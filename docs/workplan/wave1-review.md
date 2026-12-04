@@ -11,7 +11,23 @@ The integrator writes one entry for each merged work package. Wave 2 briefs use 
 
 ## WP-I1: save hotkey and game detection
 
-- Merged in this commit's parent merge. Model reported: `gemini-4-neon-high`.
+- Merged in `287142d`. Model reported: `gemini-4-neon-high`.
 - Checks on `master`: clippy clean, 18 tests passed, 2 live tests passed (`live_game_watcher_starts` 1.3 ms, `live_hotkey_listener_starts` 110 ms with no spurious events).
 - Raw Input uses `RIDEV_INPUTSINK` only, on a message-only window.
 - For wave 2 (WP-REC): `GameWatcher` tracks every process that was in the foreground, not only games, and checks all of them every 250 ms (`PID_CHECK_INTERVAL`) until they exit. The cost is small, but the recorder wakes 4 times a second during play. WP-REC must use an unbounded channel or drain it, because the watcher drops events when a bounded channel is full (`try_send`). Wave 3 review: limit tracking to the processes that armed the buffer.
+
+## WP-R1: packet ring buffer
+
+- Merged in `df5f738`. Model reported: `gemini-4-neon-high`.
+- Checks on `master`: clippy clean, 15 tests passed (64-case property tests, 2 s concurrency test with a watchdog).
+- Measured by the agent: median `push` 100 ns (the QPC resolution), p99 500 ns, 100,000 pushes into a 30 s ring.
+- Eviction keeps the span from the second keyframe to the newest video packet at or below the clip length, and keeps at least 2 keyframes. This matches the brief.
+- For wave 2 (WP-REC): audio that arrives before the first video keyframe is kept without a limit, because eviction runs only on video pushes. If the video pipeline fails while audio runs, the ring grows by about 16 KB/s. WP-REC must stop audio capture when video stops, or the ring must cap audio when there is no video. Wave 3 review.
+
+## WP-L1: clip library index
+
+- Merged in `1c74003`. Model reported: `gemini-4-neon-high`.
+- Checks on `master`: clippy clean, 8 tests passed (2 unit, 6 integration). The agent measured 2,811 writes from 2 instances in 1.1 s with 0 lock errors.
+- `#![forbid(unsafe_code)]`. The MP4 box reader returned an error, not a panic, for every truncation of its fixtures.
+- `enforce_cap` selects only rows with `favorite = 0`, oldest first, and stops when the total is at or below the cap.
+- The agent moved the API list from the `lib.rs` header into item docs. `TrashRecycler` was not run against the real Recycle Bin (desktop rule).
