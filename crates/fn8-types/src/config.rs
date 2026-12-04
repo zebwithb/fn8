@@ -54,10 +54,11 @@ impl Default for ClipConfig {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CaptureMode {
-    /// The monitor that shows the game.
-    #[default]
+    /// The monitor that shows the game. Fallback when window capture delivers no frames.
     Monitor,
-    /// The game window only (milestone M4).
+    /// The game window only: other windows, notifications and the desktop stay out of the
+    /// clip, also after an Alt+Tab. Default (owner choice, 2026-12-04).
+    #[default]
     Window,
 }
 
@@ -73,7 +74,7 @@ pub struct CaptureConfig {
 impl Default for CaptureConfig {
     fn default() -> Self {
         CaptureConfig {
-            mode: CaptureMode::Monitor,
+            mode: CaptureMode::Window,
             max_fps: 60,
             cursor: true,
         }

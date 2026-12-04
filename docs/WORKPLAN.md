@@ -126,6 +126,8 @@ The main thread writes these briefs after it reviews the wave 1 results, because
 | [WP-C1](workplan/WP-C1.md) | First clip test build: console `fn8.exe`, F8 saves the last 30 s with audio, sound and clipboard | omp Opus, high | V1, M1, R1, A1, I1, S1, L1 |
 | [WP-A2](workplan/WP-A2.md) | Game + Discord voice + microphone in one track, each switchable | agy Gemini Neon, high | A1 |
 | [WP-S2](workplan/WP-S2.md) | Tray icon in the clip test build | agy Gemini Neon, high | C1, S1, D1 |
+| [WP-G1](workplan/WP-G1.md) | Game detection and game-window capture | omp Opus, medium | C1, I1, S2, A2, A3 |
+| [WP-D3](workplan/WP-D3.md) | UI design v2: black and white, terminal style, square corners, Medal-like library and editor | omp Fable, high | D1 |
 | WP-REC | Recorder `fn8.exe` on top of WP-C1: tray, game detection, IPC, config reload, recovery | omp Opus, high | C1, P1 |
 | WP-U2 | UI screens from the design, real backend | agy Gemini Neon, xhigh | D1, U1, L1, P1, S1 |
 | WP-X1 | Trim and export: keyframe copy, NVDEC to NVENC re-encode, size retry | omp Opus, high | V1, M1 |

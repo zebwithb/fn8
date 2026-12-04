@@ -211,7 +211,9 @@ flowchart TB
 4. Use `Direct3D11CaptureFramePool::CreateFreeThreaded` with 2 buffers.
 5. Set `IsBorderRequired = false` and `IsCursorCaptureEnabled` from the settings. Guard both with `ApiInformation::IsPropertyPresent`.
 
-Window capture (game window only) is an M4 option. It hides other windows after an Alt+Tab, but it fails in exclusive fullscreen.
+Capture mode (owner choice, 2026-12-04: "if overwatch is on only capture overwatch video"): fn8 captures the game window (`CreateForWindow`), not the monitor. Other windows, notifications and the desktop stay out of the clip, also after an Alt+Tab. Window capture can fail in true exclusive fullscreen. When a window capture delivers no frames for 3 s while the game has focus, fn8 switches to the monitor of the game and says why. `capture.mode = "monitor"` always captures the monitor.
+
+Game detection: `fn8-input::GameWatcher` reports the foreground window. When `should_arm` is true (deny list, allow list, fullscreen, not a known non-game), fn8 starts the buffer on that window and records the audio of that process. The buffer stays on while the game runs, also when it loses focus, and stops when the game exits.
 
 ### 5.3 Frame pacing
 

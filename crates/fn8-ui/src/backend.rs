@@ -676,7 +676,7 @@ fn default_mock_config_toml(clip_folder: &Path) -> String {
          copy_to_clipboard = true\n\
          \n\
          [capture]\n\
-         mode = \"monitor\"\n\
+         mode = \"window\"\n\
          max_fps = 60\n\
          cursor = true\n\
          \n\
