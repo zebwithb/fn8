@@ -1,8 +1,8 @@
-//! MP4 mux with a size check, and the AAC encoder.
+//! MP4 mux with a size check, the AAC encoder, and clip loudness normalization.
 //!
-//! Work package WP-M1 (`docs/workplan/WP-M1.md`). Uses FFmpeg (libavformat,
-//! libavcodec `aac`) through `rsmpeg`. No GPU API, so it builds on any platform
-//! that has FFmpeg 8.
+//! Work packages WP-M1 (`docs/workplan/WP-M1.md`) and WP-A3 (`docs/workplan/WP-A3.md`).
+//! Uses FFmpeg (libavformat, libavcodec `aac`) through `rsmpeg`. No GPU API, so it builds
+//! on any platform that has FFmpeg 8.
 //!
 //! # API to deliver
 //!
@@ -18,16 +18,27 @@
 //!   `flush(&mut self)`. Packets carry QPC `time` from the chunk time plus the sample offset.
 //! - `AacSink::new(encoder: AacEncoder, out: Arc<dyn PacketSink>)` implements
 //!   `fn8_types::media::AudioSink`.
+//! - `normalize_audio(clip: &mut ClipPackets, target: LoudnessTarget) -> Result<LoudnessReport, MediaError>`:
+//!   decodes the clip's AAC packets, measures integrated loudness (ITU-R BS.1770-4) and
+//!   sample peak, applies one bounded gain, and re-encodes at the same bitrate while
+//!   keeping QPC `time` aligned with video.
 //!
 //! # Rules
 //!
 //! - The file on disk is never larger than `limit_bytes` when `over_limit` is false.
 //! - The saved MP4 plays in a browser `<video>` element (H.264 High + AAC-LC, `moov` first).
 
+#![warn(missing_docs)]
+
 mod aac;
 mod error;
+mod loudness;
 mod mux;
 
 pub use aac::{AacEncoder, AacSink, DEFAULT_AAC_BITRATE};
 pub use error::MediaError;
+pub use loudness::{
+    DEFAULT_PEAK_CEILING_DBFS, DEFAULT_TARGET_LUFS, LoudnessReport, LoudnessTarget,
+    measure_loudness, normalize_audio,
+};
 pub use mux::{MAX_GOPS_DROPPED, MuxStats, SaveOutcome, mux_clip, save_within_limit};

@@ -97,6 +97,7 @@ Add these flags to the command of Part B, step 1:
 | `--no-clipboard` | fn8 does not change the clipboard. |
 | `--mic off` | No microphone in the clip. |
 | `--discord off` | No Discord voice chat in the clip. |
+| `--normalize off` | Do not adjust the clip volume on save. |
 
 Without `--game`, fn8 records all sound of the PC, not only the game. That sound already contains Discord. Your microphone is also in the clip, unless you add `--mic off`.
 

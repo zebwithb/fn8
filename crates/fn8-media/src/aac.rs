@@ -294,11 +294,29 @@ impl AacEncoder {
             }
             (*self.frame).pts = self.next_frame_pts;
             let planes = std::slice::from_raw_parts((*self.frame).extended_data, ch);
-            for (c, &plane) in planes.iter().enumerate() {
-                let plane = std::slice::from_raw_parts_mut(plane.cast::<f32>(), AAC_FRAME_SAMPLES);
-                for (dst, &sample) in plane.iter_mut().zip(interleaved[c..].iter().step_by(ch)) {
-                    // A NaN or infinity would corrupt the encoder state. Use silence.
-                    *dst = if sample.is_finite() { sample } else { 0.0 };
+            if ch == 2 {
+                let l_plane =
+                    std::slice::from_raw_parts_mut(planes[0].cast::<f32>(), AAC_FRAME_SAMPLES);
+                let r_plane =
+                    std::slice::from_raw_parts_mut(planes[1].cast::<f32>(), AAC_FRAME_SAMPLES);
+                let (pairs, _) = interleaved.as_chunks::<2>();
+                for ((dl, dr), &[sl, sr]) in
+                    l_plane.iter_mut().zip(r_plane.iter_mut()).zip(pairs.iter())
+                {
+                    *dl = if sl.is_finite() { sl } else { 0.0 };
+                    *dr = if sr.is_finite() { sr } else { 0.0 };
+                }
+            } else {
+                for (c, &plane) in planes.iter().enumerate() {
+                    let plane =
+                        std::slice::from_raw_parts_mut(plane.cast::<f32>(), AAC_FRAME_SAMPLES);
+                    let mut i = 0;
+                    while i < AAC_FRAME_SAMPLES {
+                        let sample = interleaved[i * ch + c];
+                        // A NaN or infinity would corrupt the encoder state. Use silence.
+                        plane[i] = if sample.is_finite() { sample } else { 0.0 };
+                        i += 1;
+                    }
                 }
             }
             ffi::avcodec_send_frame(self.ctx, self.frame)
