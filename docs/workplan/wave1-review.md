@@ -135,3 +135,11 @@ The integrator writes one entry for each merged work package. Wave 2 briefs use 
 - NVIDIA Instant Replay is on (`ShareSettings.json` `settings.video.irEnabled = true`, `nvsphelper64.exe` runs). A run with it on is "not valid for Gate 1". The owner turns it off before the run.
 - Contract request (count frame pool recreations in `PipelineStats` instead of a tracing message): accepted for WP-REC in wave 2. The spike counter works until then.
 - Not yet proven (needs the owner's yes for a visible window): `borderless` and `exclusive` modes, the stop within 100 ms on input, the display restore after `exclusive --resolution 1920x1080`.
+
+## WP-C1: first clip test build (wave 2)
+
+- Merged after review (branch `t3/first-clip-test-build`, head `b615493`). Model: omp Opus 5.5 high. Scope clean.
+- Integrator checks on `master`: fmt and clippy clean, 17 tests passed for `fn8` and `fn8-encode`. `scripts/make-test-build.ps1` built `scratch\fn8-test\fn8.exe` (3.0 MiB, 7 FFmpeg DLLs). A synthetic 10 s run from that folder saved a clip in 66 ms (RAM 34 MB) that passed `check_clip_playback.py` with an AAC track.
+- Agent measurements: save time 91 ms (18.9 MB clip, 20 MB / 30 s) and 129 ms (46.7 MB, 50 MB / 30 s); working set 98.9 MB at 50 MB / 30 s after a one-time trim; a 30 s clip is about 29.25 s because it starts on a keyframe.
+- The audio setup is one function, `recorder::start_audio_capture`, ready for the WP-A2 `AudioPlan`. The microphone is on by default (owner choice); `--mic off` turns it off.
+- Not tested by agents: the microphone, a real F8 press, the clipboard, the save sound, a device change. The owner's first run tests them.
