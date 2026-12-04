@@ -44,3 +44,11 @@ The integrator writes one entry for each merged work package. Wave 2 briefs use 
 
 - One agy Gemini quota covered 4 finished packages (WP-S1, WP-I1, WP-R1, WP-L1, all Neon) and partial work on 5 more. Then all agy agents stopped within a few minutes. The reset is about 2026-12-04 10:15 CET.
 - Wave 2: give agy at most 2 or 3 packages at a time, prefer Neon and Hydrogen over Carbon, and keep the critical path (WP-REC, WP-X1) on omp.
+
+## WP-T1: owner test kit
+
+- Merged after the restart on omp Opus 5.5 low (branch `t3/owner-test-kit-1`, head `f264c59`). It includes the Gemini WIP commit `2fd9d56`.
+- Checks on `master`: `perf-ab.ps1 -SelfTest` 8 of 8 cases pass, each fail set gives only its own reason. `-WhatIf` started nothing and wrote nothing.
+- The restart fixed megabytes to 1,000,000 bytes and shrank the fixtures from 891 KB to 36 KB.
+- The integrator checked the pinned `PresentMon-2.6.0-x64.exe`: the SHA-256 matches, and its `--help` lists every flag that the script uses. `--terminate_existing_session` appears only in cleanup paths, which is correct (that flag stops the session and exits). PresentMon starts with `-NoNewWindow`, so no console window takes focus from the game.
+- Not verified: the v2.6 CSV column names (`FrameTime` first, with fallbacks). Owner test 1 shows them.
