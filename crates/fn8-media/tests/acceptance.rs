@@ -21,6 +21,7 @@ use tempfile::TempDir;
 
 /// Encodes `total_frames` synthetic NV12 frames with FFmpeg encoder `encoder_name`
 /// (`"h264_mf"` for headless CPU tests or `"h264_nvenc"` for GPU tests).
+#[allow(clippy::too_many_arguments)]
 fn encode_synthetic_h264(
     encoder_name: &CStr,
     width: u32,
@@ -302,7 +303,7 @@ fn probe_mp4(path: &Path) -> ProbedMp4 {
     assert!(info_ret >= 0, "avformat_find_stream_info failed: {info_ret}");
 
     // SAFETY: Reading stream descriptors from `fmt_ctx` and iterating packets via `av_read_frame`.
-    let result = unsafe {
+    unsafe {
         let nb = (*fmt_ctx).nb_streams as usize;
         assert_eq!(nb, 2, "expected 2 streams (video + audio), got {nb}");
         let streams = std::slice::from_raw_parts((*fmt_ctx).streams, nb);
@@ -375,9 +376,7 @@ fn probe_mp4(path: &Path) -> ProbedMp4 {
             video_packets,
             audio_packets,
         }
-    };
-
-    result
+    }
 }
 
 /// Acceptance 1: Round trip mux of a 10 s clip, read back with libavformat.
@@ -452,6 +451,9 @@ fn acceptance_1_round_trip_10s_mp4() {
     assert_eq!(probed.video_codec_id, ffi::AV_CODEC_ID_H264);
     assert_eq!(probed.audio_codec_id, ffi::AV_CODEC_ID_AAC);
     assert_eq!(probed.video_packets, total_frames as usize);
+    // 10 s at 48 kHz = 468.75 AAC frames, padded to 469. All start at or after time zero.
+    assert_eq!(stats.audio_packets, 469);
+    assert_eq!(probed.audio_packets, 469);
 }
 
 /// Acceptance 2: A/V sync when audio packets start 300 ms before the first video keyframe.
@@ -473,6 +475,12 @@ fn acceptance_2_av_sync_audio_300ms_before_video() {
     audio_raw.extend(aac.flush().unwrap());
     let total_audio_before_mux = audio_raw.len();
     let audio_pkts: Vec<Arc<Packet>> = audio_raw.into_iter().map(Arc::new).collect();
+    // The first kept packet sets the expected audio start in the file, relative to video.
+    let first_kept = audio_pkts
+        .iter()
+        .find(|p| p.time >= video_t0)
+        .expect("audio after video time zero");
+    let expected_offset_s = (first_kept.time - video_t0).as_secs_f64();
 
     let clip = ClipPackets {
         info: StreamInfo {
@@ -508,6 +516,13 @@ fn acceptance_2_av_sync_audio_300ms_before_video() {
         probed.audio_start_s >= 0.0,
         "audio_start_s ({:.6} s) must not precede video time zero",
         probed.audio_start_s
+    );
+    // A muxer that rebases audio to zero on its own would pass the check above with up to
+    // one AAC frame of error. Pin the start to the QPC offset of the first kept packet.
+    let offset_s = probed.audio_start_s - probed.video_start_s;
+    assert!(
+        (offset_s - expected_offset_s).abs() <= 0.001,
+        "audio starts {offset_s:.6} s after video, expected {expected_offset_s:.6} s"
     );
 }
 
@@ -563,25 +578,22 @@ fn acceptance_3_size_table_save_within_limit() {
 
     let dir = TempDir::new().unwrap();
 
-    // Measure exact muxed sizes with 0, 1, 2, and 3 GOPs dropped.
+    // Measure exact muxed sizes with 0, 1, 2, and 3 GOPs dropped. The muxer drops the
+    // audio before the new first keyframe itself.
     let mut sizes_by_drop = Vec::new();
     let mut probe_clip = base_clip.clone();
     for drop_idx in 0..=MAX_GOPS_DROPPED {
         let p = dir.path().join(format!("ref_drop_{drop_idx}.mp4"));
         let st = mux_clip(&probe_clip, &p).unwrap();
         sizes_by_drop.push(st.bytes);
-        if drop_idx < MAX_GOPS_DROPPED {
-            let next_kf = probe_clip
-                .video
-                .iter()
-                .enumerate()
-                .skip(1)
-                .find_map(|(i, pk)| pk.keyframe.then_some(i))
-                .unwrap();
-            probe_clip.video.drain(0..next_kf);
-            let new_origin = probe_clip.video[0].time;
-            probe_clip.audio.retain(|pk| pk.time >= new_origin);
-        }
+        let next_kf = probe_clip
+            .video
+            .iter()
+            .enumerate()
+            .skip(1)
+            .find_map(|(i, pk)| pk.keyframe.then_some(i))
+            .unwrap();
+        probe_clip.video.drain(0..next_kf);
     }
 
     let full_size = sizes_by_drop[0];
@@ -743,6 +755,7 @@ fn acceptance_5_aac_encoder_1s_sine() {
         packets.len()
     );
     assert_eq!(packets[0].time, start, "first AAC packet time must match input start");
+    assert_eq!(packets[0].pts, 0, "the priming packet must not be returned");
 
     for (i, pkt) in packets.iter().enumerate() {
         assert_eq!(pkt.stream, StreamKind::Audio);
@@ -758,6 +771,13 @@ fn acceptance_5_aac_encoder_1s_sine() {
             );
             assert_eq!(pkt.pts - packets[i - 1].pts, 1024);
         }
+        // Packet `pts` counts input samples. Its time is that sample on the QPC clock.
+        assert_eq!(
+            pkt.time,
+            start + Ticks(pkt.pts * Ticks::PER_SECOND / 48_000),
+            "packet {i} time does not match input sample {}",
+            pkt.pts
+        );
     }
 }
 

@@ -92,79 +92,86 @@ impl Drop for FormatGuard {
     }
 }
 
-/// Muxes `clip` into a progressive fast-start MP4 (`moov` before `mdat`) at `out`.
+/// Muxes `clip` into a fast-start MP4 (`moov` before `mdat`) at `out`.
 ///
-/// Writes to `<out>.part` first and atomically renames to `out` on completion.
-/// Uses `clip.video[0].time` as time zero for both streams and drops audio packets
-/// with `time < clip.video[0].time`. On any error, removes `<out>.part` and leaves
-/// no partial output.
+/// Writes `<out>.part` first and renames it to `out` when it is complete. Uses
+/// `clip.video[0].time` as time zero for both streams and drops audio packets with
+/// `time < clip.video[0].time`. On an error, no `<out>.part` remains and `out` is not
+/// written.
 pub fn mux_clip(clip: &ClipPackets, out: &Path) -> Result<MuxStats, MediaError> {
-    validate_clip(clip)?;
     let part = part_path(out)?;
-
-    if part.exists() {
-        let _ = std::fs::remove_file(&part);
-    }
-
-    let mux_result = mux_to_part(clip, &part).and_then(|mut stats| {
-        std::fs::rename(&part, out).map_err(|source| MediaError::Io {
-            path: out.to_path_buf(),
-            source,
-        })?;
-        let meta = std::fs::metadata(out).map_err(|source| MediaError::Io {
-            path: out.to_path_buf(),
-            source,
-        })?;
-        stats.bytes = meta.len();
+    with_part_cleanup(&part, || {
+        let stats = write_part(clip, &part)?;
+        rename_part(&part, out)?;
         Ok(stats)
-    });
-
-    if mux_result.is_err() {
-        let _ = std::fs::remove_file(&part);
-    }
-
-    mux_result
+    })
 }
 
-/// Muxes `clip` to `out`, dropping up to [`MAX_GOPS_DROPPED`] (3) oldest GOPs if
-/// needed so the output file size is at or below `limit_bytes`.
+/// Muxes `clip` to `out` and makes the file fit `limit_bytes` if it can.
 ///
-/// If the file is still larger than `limit_bytes` after removing 3 GOPs (or when
-/// only a single GOP remains), keeps the last written file and returns
-/// `over_limit = true`.
+/// While the muxed file is larger than `limit_bytes`, removes the oldest GOP (and the
+/// audio before the new first keyframe) and muxes again, at most [`MAX_GOPS_DROPPED`]
+/// times. Every attempt writes `<out>.part`. Only the last attempt is renamed to `out`.
+/// If the file is still too large after the last attempt, or no GOP is left to remove,
+/// `out` holds the last attempt and `over_limit` is `true`. On an error, no
+/// `<out>.part` remains and `out` is not written.
 pub fn save_within_limit(
     mut clip: ClipPackets,
     out: &Path,
     limit_bytes: u64,
 ) -> Result<SaveOutcome, MediaError> {
-    let mut gops_dropped = 0u32;
-    let mut stats = mux_clip(&clip, out)?;
+    let part = part_path(out)?;
+    with_part_cleanup(&part, || {
+        let mut gops_dropped = 0u32;
+        let mut stats = write_part(&clip, &part)?;
+        while stats.bytes > limit_bytes && gops_dropped < MAX_GOPS_DROPPED {
+            let Some(next_key) = clip.video.iter().skip(1).position(|p| p.keyframe) else {
+                break;
+            };
+            clip.video.drain(..=next_key);
+            gops_dropped += 1;
+            stats = write_part(&clip, &part)?;
+        }
+        rename_part(&part, out)?;
+        Ok(SaveOutcome {
+            bytes: stats.bytes,
+            duration: stats.duration,
+            gops_dropped,
+            over_limit: stats.bytes > limit_bytes,
+        })
+    })
+}
 
-    while stats.bytes > limit_bytes && gops_dropped < MAX_GOPS_DROPPED {
-        let Some(next_keyframe_idx) = clip
-            .video
-            .iter()
-            .enumerate()
-            .skip(1)
-            .find_map(|(idx, pkt)| pkt.keyframe.then_some(idx))
-        else {
-            break;
-        };
-
-        clip.video.drain(0..next_keyframe_idx);
-        let new_origin = clip.video[0].time;
-        clip.audio.retain(|pkt| pkt.time >= new_origin);
-        gops_dropped += 1;
-
-        stats = mux_clip(&clip, out)?;
+/// Runs `work`. If it fails, removes `part` so that no partial file remains.
+fn with_part_cleanup<T>(
+    part: &Path,
+    work: impl FnOnce() -> Result<T, MediaError>,
+) -> Result<T, MediaError> {
+    let result = work();
+    if result.is_err() {
+        // The file may not exist (for example when the folder does not exist).
+        let _ = std::fs::remove_file(part);
     }
+    result
+}
 
-    let over_limit = stats.bytes > limit_bytes;
-    Ok(SaveOutcome {
-        bytes: stats.bytes,
-        duration: stats.duration,
-        gops_dropped,
-        over_limit,
+/// Validates `clip`, muxes it to `part` and measures the closed file.
+fn write_part(clip: &ClipPackets, part: &Path) -> Result<MuxStats, MediaError> {
+    validate_clip(clip)?;
+    let mut stats = mux_to_part(clip, part)?;
+    stats.bytes = std::fs::metadata(part)
+        .map_err(|source| MediaError::Io {
+            path: part.to_path_buf(),
+            source,
+        })?
+        .len();
+    Ok(stats)
+}
+
+fn rename_part(part: &Path, out: &Path) -> Result<(), MediaError> {
+    std::fs::rename(part, out).map_err(|source| MediaError::Io {
+        path: out.to_path_buf(),
+        source,
     })
 }
 
@@ -287,16 +294,6 @@ fn mux_to_part(clip: &ClipPackets, part: &Path) -> Result<MuxStats, MediaError> 
         ));
     }
 
-    let fallback_sps_pps;
-    let video_extradata: &[u8] = if !v_info.extradata.is_empty() {
-        &v_info.extradata
-    } else if v_info.codec == VideoCodec::H264 {
-        fallback_sps_pps = extract_h264_annexb_sps_pps(&clip.video[0].data);
-        &fallback_sps_pps
-    } else {
-        &[]
-    };
-
     // SAFETY: `video_stream` and its `codecpar` were allocated by `avformat_new_stream`.
     unsafe {
         (*video_stream).id = 0;
@@ -321,7 +318,7 @@ fn mux_to_part(clip: &ClipPackets, part: &Path) -> Result<MuxStats, MediaError> 
         (*par).color_primaries = ffi::AVCOL_PRI_BT709;
         (*par).color_trc = ffi::AVCOL_TRC_BT709;
         (*par).color_space = ffi::AVCOL_SPC_BT709;
-        set_codecpar_extradata(par, video_extradata)?;
+        set_codecpar_extradata(par, &v_info.extradata)?;
     }
 
     // Filter audio packets to `time >= origin` (`clip.video[0].time`).
@@ -575,40 +572,4 @@ unsafe fn set_codecpar_extradata(
         (*par).extradata_size = data.len() as i32;
     }
     Ok(())
-}
-
-/// Scans an H.264 Annex B byte stream and extracts SPS (type 7) and PPS (type 8) NAL units.
-fn extract_h264_annexb_sps_pps(data: &[u8]) -> Vec<u8> {
-    let mut starts = Vec::new();
-    let mut i = 0;
-    while i + 3 <= data.len() {
-        if data[i] == 0 && data[i + 1] == 0 {
-            if i + 4 <= data.len() && data[i + 2] == 0 && data[i + 3] == 1 {
-                starts.push((i, i + 4));
-                i += 4;
-                continue;
-            }
-            if data[i + 2] == 1 {
-                starts.push((i, i + 3));
-                i += 3;
-                continue;
-            }
-        }
-        i += 1;
-    }
-
-    let mut out = Vec::new();
-    for (idx, &(_, payload_start)) in starts.iter().enumerate() {
-        let payload_end = starts
-            .get(idx + 1)
-            .map_or(data.len(), |&(next_sc, _)| next_sc);
-        if payload_start < payload_end {
-            let nal_type = data[payload_start] & 0x1F;
-            if nal_type == 7 || nal_type == 8 {
-                out.extend_from_slice(&[0, 0, 0, 1]);
-                out.extend_from_slice(&data[payload_start..payload_end]);
-            }
-        }
-    }
-    out
 }

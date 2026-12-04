@@ -17,40 +17,18 @@ use crate::error::{MediaError, ffmpeg_err};
 /// Default AAC-LC target bitrate in bits per second (128 kbps).
 pub const DEFAULT_AAC_BITRATE: u32 = DEFAULT_AUDIO_BITRATE;
 
-/// Expected AAC-LC frame size in samples per channel.
+/// AAC-LC frame size in samples per channel.
 const AAC_FRAME_SAMPLES: usize = 1024;
 
-/// Contiguous slice of unread interleaved `f32` audio frames from one [`AudioChunk`].
-struct PendingChunk {
-    /// QPC timestamp of sample frame 0 of the original [`AudioChunk`].
-    base_time: Ticks,
-    /// Interleaved samples (`total_frames * channels`).
-    samples: Vec<f32>,
-    /// Number of sample frames already consumed from `samples`.
-    consumed_frames: usize,
-}
-
-impl PendingChunk {
-    fn remaining_frames(&self, channels: usize) -> usize {
-        (self.samples.len() / channels).saturating_sub(self.consumed_frames)
-    }
-
-    fn head_time(&self, sample_rate: u32) -> Ticks {
-        self.base_time + frames_to_ticks(self.consumed_frames as u64, sample_rate)
-    }
-}
-
-fn frames_to_ticks(frames: u64, sample_rate: u32) -> Ticks {
-    let ticks = (u128::from(frames) * u128::from(Ticks::PER_SECOND as u64)) / u128::from(sample_rate);
-    Ticks(ticks as i64)
-}
-
-/// Encodes interleaved `f32` [`AudioChunk`]s into AAC-LC [`Packet`]s using
-/// FFmpeg's native `aac` encoder (1024 samples per frame, global header).
+/// Encodes interleaved `f32` [`AudioChunk`]s into AAC-LC [`Packet`]s with FFmpeg's
+/// native `aac` encoder (1024 samples per packet, global header).
 ///
-/// Priming packets (`pts < 0`) emitted due to the encoder's MDCT lookahead delay
-/// are stripped so that output packet timestamps start at sample zero and line up
-/// directly with video timestamps.
+/// Timing: packet `pts` counts input samples, so the packet with `pts = P` decodes to
+/// input samples `P..P + 1024`. Its `time` is the QPC time of input sample `P`, taken
+/// from the [`AudioChunk::time`] of the chunk that holds sample `P`. The encoder delay
+/// (1024 priming samples) gives one extra packet with `pts = -1024` before the first
+/// input sample. The encoder drops that packet, so the first packet starts at the
+/// first input sample and audio lines up with video on the QPC clock.
 pub struct AacEncoder {
     ctx: *mut ffi::AVCodecContext,
     frame: *mut ffi::AVFrame,
@@ -58,26 +36,26 @@ pub struct AacEncoder {
     sample_rate: u32,
     channels: u16,
     bitrate: u32,
-    frame_size: usize,
     extradata: Bytes,
-    pending: VecDeque<PendingChunk>,
-    pending_frames: usize,
-    /// Mapping from input `frame.pts` (in `1 / sample_rate` units) to QPC [`Ticks`].
-    pts_times: VecDeque<(i64, Ticks)>,
-    next_input_pts: i64,
-    scratch_interleaved: Vec<f32>,
+    /// Interleaved samples of an incomplete frame. Shorter than one frame between calls.
+    carry: Vec<f32>,
+    /// Sample index of the next sample that `encode` receives.
+    next_sample: i64,
+    /// Sample index of the next frame sent to FFmpeg (its `pts`).
+    next_frame_pts: i64,
+    /// `(sample index, QPC time)` of the first sample of each chunk that later packets may need.
+    anchors: VecDeque<(i64, Ticks)>,
     flushed: bool,
 }
 
-// SAFETY: `AacEncoder` owns its `AVCodecContext`, `AVFrame`, and `AVPacket`
-// exclusively and never shares them across threads without `&mut self` (or a `Mutex`).
+// SAFETY: `AacEncoder` owns its `AVCodecContext`, `AVFrame` and `AVPacket` exclusively.
+// FFmpeg encoder state has no thread affinity, and every use goes through `&mut self`.
 unsafe impl Send for AacEncoder {}
 
 impl Drop for AacEncoder {
     fn drop(&mut self) {
-        // SAFETY: `pkt`, `frame`, and `ctx` were allocated by FFmpeg constructors
-        // and owned exclusively by `self`; the `*_free` functions accept `&mut ptr`
-        // and null them out safely even if already null.
+        // SAFETY: The pointers are null or were allocated by FFmpeg and are owned by
+        // `self`. The `*_free` functions accept null and set the pointer to null.
         unsafe {
             ffi::av_packet_free(&raw mut self.pkt);
             ffi::av_frame_free(&raw mut self.frame);
@@ -92,20 +70,19 @@ impl std::fmt::Debug for AacEncoder {
             .field("sample_rate", &self.sample_rate)
             .field("channels", &self.channels)
             .field("bitrate", &self.bitrate)
-            .field("frame_size", &self.frame_size)
-            .field("pending_frames", &self.pending_frames)
-            .finish()
+            .field("next_sample", &self.next_sample)
+            .finish_non_exhaustive()
     }
 }
 
 impl AacEncoder {
-    /// Opens FFmpeg's native `aac` (AAC-LC) encoder.
+    /// Opens FFmpeg's native `aac` (AAC-LC) encoder for interleaved float input.
     ///
-    /// If `bitrate` is `0`, [`DEFAULT_AAC_BITRATE`] (128 kbps) is used.
+    /// A `bitrate` of `0` selects [`DEFAULT_AAC_BITRATE`] (128 kbps).
     pub fn new(sample_rate: u32, channels: u16, bitrate: u32) -> Result<Self, MediaError> {
         if sample_rate == 0 || sample_rate > i32::MAX as u32 {
             return Err(MediaError::InvalidConfig(format!(
-                "invalid AAC sample_rate {sample_rate}"
+                "invalid AAC sample rate {sample_rate}"
             )));
         }
         if channels == 0 || channels > 8 {
@@ -119,43 +96,39 @@ impl AacEncoder {
             bitrate
         };
 
-        // SAFETY: `"aac\0"` is a valid static C string; `avcodec_find_encoder_by_name`
-        // reads global static codec tables and is thread-safe.
+        // SAFETY: `c"aac"` is a valid C string. The lookup reads static codec tables.
         let codec = unsafe { ffi::avcodec_find_encoder_by_name(c"aac".as_ptr()) };
         if codec.is_null() {
             return Err(MediaError::ComponentNotFound("encoder 'aac'"));
         }
 
-        // SAFETY: `codec` was checked non-null above.
-        let mut ctx = unsafe { ffi::avcodec_alloc_context3(codec) };
-        if ctx.is_null() {
+        // From here on, `Drop` frees whatever was allocated when a step fails.
+        let mut enc = AacEncoder {
+            // SAFETY: `codec` is non-null. The call returns an owned context or null.
+            ctx: unsafe { ffi::avcodec_alloc_context3(codec) },
+            // SAFETY: Returns an owned frame or null.
+            frame: unsafe { ffi::av_frame_alloc() },
+            // SAFETY: Returns an owned packet or null.
+            pkt: unsafe { ffi::av_packet_alloc() },
+            sample_rate,
+            channels,
+            bitrate,
+            extradata: Bytes::new(),
+            carry: Vec::with_capacity(AAC_FRAME_SAMPLES * usize::from(channels)),
+            next_sample: 0,
+            next_frame_pts: 0,
+            anchors: VecDeque::new(),
+            flushed: false,
+        };
+        if enc.ctx.is_null() || enc.frame.is_null() || enc.pkt.is_null() {
             return Err(MediaError::InvalidConfig(
-                "avcodec_alloc_context3 returned null".into(),
+                "FFmpeg allocation for the AAC encoder failed".into(),
             ));
         }
 
-        // Allocate `frame` and `pkt` up front; clean up `ctx` on any error via a guard
-        // by constructing `Self` before fallible steps where convenient.
-        // SAFETY: `av_frame_alloc` and `av_packet_alloc` take no arguments and return
-        // owned pointers or null on OOM.
-        let mut frame = unsafe { ffi::av_frame_alloc() };
-        // SAFETY: See above.
-        let mut pkt = unsafe { ffi::av_packet_alloc() };
-        if frame.is_null() || pkt.is_null() {
-            // SAFETY: Freeing any non-null FFmpeg allocations before returning OOM error.
-            unsafe {
-                ffi::av_packet_free(&raw mut pkt);
-                ffi::av_frame_free(&raw mut frame);
-                ffi::avcodec_free_context(&raw mut ctx);
-            }
-            return Err(MediaError::InvalidConfig(
-                "failed to allocate AVFrame or AVPacket".into(),
-            ));
-        }
-
-        // Configure `AVCodecContext` for AAC-LC planar float with global header.
-        // SAFETY: `ctx` is a valid, uniquely owned `AVCodecContext` prior to `avcodec_open2`.
+        // SAFETY: `enc.ctx` is a valid, unopened context owned by `enc`.
         let open_ret = unsafe {
+            let ctx = enc.ctx;
             (*ctx).sample_fmt = ffi::AV_SAMPLE_FMT_FLTP;
             (*ctx).sample_rate = sample_rate as i32;
             ffi::av_channel_layout_default(&raw mut (*ctx).ch_layout, i32::from(channels));
@@ -166,46 +139,40 @@ impl AacEncoder {
                 den: sample_rate as i32,
             };
             (*ctx).flags |= ffi::AV_CODEC_FLAG_GLOBAL_HEADER as i32;
-
-            // Call `avcodec_open2` directly (avoids rsmpeg wrapper option double-free).
             ffi::avcodec_open2(ctx, codec, ptr::null_mut())
         };
         if open_ret < 0 {
-            // SAFETY: Cleaning up owned allocations after failed `avcodec_open2`.
-            unsafe {
-                ffi::av_packet_free(&raw mut pkt);
-                ffi::av_frame_free(&raw mut frame);
-                ffi::avcodec_free_context(&raw mut ctx);
-            }
             return Err(ffmpeg_err("avcodec_open2(aac)", open_ret));
         }
 
-        // SAFETY: `ctx` was opened successfully; reading `frame_size` and `extradata`.
-        let (frame_size, extradata) = unsafe {
-            let fs = if (*ctx).frame_size > 0 {
-                (*ctx).frame_size as usize
-            } else {
-                AAC_FRAME_SAMPLES
-            };
-            let extra = if !(*ctx).extradata.is_null() && (*ctx).extradata_size > 0 {
-                let slice =
-                    std::slice::from_raw_parts((*ctx).extradata, (*ctx).extradata_size as usize);
-                Bytes::copy_from_slice(slice)
-            } else {
-                Bytes::new()
-            };
-            (fs, extra)
+        // SAFETY: `enc.ctx` is open. `extradata` holds `extradata_size` bytes when non-null.
+        let frame_size = unsafe {
+            let ctx = enc.ctx;
+            if !(*ctx).extradata.is_null() && (*ctx).extradata_size > 0 {
+                enc.extradata = Bytes::copy_from_slice(std::slice::from_raw_parts(
+                    (*ctx).extradata,
+                    (*ctx).extradata_size as usize,
+                ));
+            }
+            (*ctx).frame_size
         };
+        if frame_size != AAC_FRAME_SAMPLES as i32 {
+            return Err(MediaError::InvalidConfig(format!(
+                "AAC encoder frame size is {frame_size}, expected {AAC_FRAME_SAMPLES}"
+            )));
+        }
 
-        // Configure the reusable input `AVFrame` buffer once.
-        // SAFETY: `frame` and `ctx` are valid and uniquely owned; `av_channel_layout_copy`
-        // and `av_frame_get_buffer` allocate planar float buffers for `frame_size` samples.
+        // SAFETY: `enc.frame` and `enc.ctx` are valid. The calls set up planar float
+        // buffers for one frame of `AAC_FRAME_SAMPLES` samples.
         let buf_ret = unsafe {
-            (*frame).nb_samples = frame_size as i32;
+            let frame = enc.frame;
+            (*frame).nb_samples = AAC_FRAME_SAMPLES as i32;
             (*frame).format = ffi::AV_SAMPLE_FMT_FLTP;
             (*frame).sample_rate = sample_rate as i32;
-            let layout_ret =
-                ffi::av_channel_layout_copy(&raw mut (*frame).ch_layout, &raw const (*ctx).ch_layout);
+            let layout_ret = ffi::av_channel_layout_copy(
+                &raw mut (*frame).ch_layout,
+                &raw const (*enc.ctx).ch_layout,
+            );
             if layout_ret < 0 {
                 layout_ret
             } else {
@@ -213,35 +180,14 @@ impl AacEncoder {
             }
         };
         if buf_ret < 0 {
-            // SAFETY: Cleaning up owned allocations after failed buffer init.
-            unsafe {
-                ffi::av_packet_free(&raw mut pkt);
-                ffi::av_frame_free(&raw mut frame);
-                ffi::avcodec_free_context(&raw mut ctx);
-            }
             return Err(ffmpeg_err("av_frame_get_buffer(aac)", buf_ret));
         }
 
-        Ok(Self {
-            ctx,
-            frame,
-            pkt,
-            sample_rate,
-            channels,
-            bitrate,
-            frame_size,
-            extradata,
-            pending: VecDeque::new(),
-            pending_frames: 0,
-            pts_times: VecDeque::new(),
-            next_input_pts: 0,
-            scratch_interleaved: Vec::with_capacity(frame_size * usize::from(channels)),
-            flushed: false,
-        })
+        Ok(enc)
     }
 
-    /// Stream metadata (codec, sample rate, channels, `1/sample_rate` time base,
-    /// `AudioSpecificConfig` extradata, and bitrate) for [`fn8_types::media::StreamInfo`].
+    /// Stream facts for [`fn8_types::media::StreamInfo`]: AAC-LC, the sample rate, the
+    /// channels, time base `1/sample_rate`, the AudioSpecificConfig and the bitrate.
     pub fn info(&self) -> AudioStreamInfo {
         AudioStreamInfo {
             codec: AudioCodec::AacLc,
@@ -253,170 +199,122 @@ impl AacEncoder {
         }
     }
 
-    /// Feeds one interleaved float [`AudioChunk`] into the encoder and returns any
-    /// complete 1024-sample AAC-LC [`Packet`]s produced so far.
+    /// Adds one chunk of interleaved float samples and returns the packets that are
+    /// complete. Samples of an incomplete frame stay in the encoder until the next call.
     pub fn encode(&mut self, chunk: &AudioChunk) -> Result<Vec<Packet>, MediaError> {
         if self.flushed {
             return Err(MediaError::InvalidConfig(
-                "cannot call AacEncoder::encode after flush".into(),
+                "AacEncoder::encode called after flush".into(),
             ));
         }
-        if chunk.sample_rate != self.sample_rate {
+        if chunk.sample_rate != self.sample_rate || chunk.channels != self.channels {
             return Err(MediaError::InvalidConfig(format!(
-                "chunk sample_rate {} does not match encoder sample_rate {}",
-                chunk.sample_rate, self.sample_rate
-            )));
-        }
-        if chunk.channels != self.channels {
-            return Err(MediaError::InvalidConfig(format!(
-                "chunk channels {} does not match encoder channels {}",
-                chunk.channels, self.channels
+                "chunk format {} Hz, {} ch does not match encoder {} Hz, {} ch",
+                chunk.sample_rate, chunk.channels, self.sample_rate, self.channels
             )));
         }
         let ch = usize::from(self.channels);
         if !chunk.samples.len().is_multiple_of(ch) {
             return Err(MediaError::InvalidConfig(format!(
-                "chunk sample len {} is not a multiple of channels {}",
-                chunk.samples.len(),
-                ch
+                "chunk has {} samples, not a multiple of {ch} channels",
+                chunk.samples.len()
             )));
         }
-        let frames = chunk.samples.len() / ch;
-        if frames == 0 {
-            return Ok(Vec::new());
-        }
-
-        self.pending.push_back(PendingChunk {
-            base_time: chunk.time,
-            samples: chunk.samples.clone(),
-            consumed_frames: 0,
-        });
-        self.pending_frames += frames;
-
         let mut out = Vec::new();
-        while self.pending_frames >= self.frame_size {
-            let frame_time = self.pop_interleaved_frames(self.frame_size);
-            self.send_scratch_frame(frame_time, &mut out)?;
+        if chunk.samples.is_empty() {
+            return Ok(out);
         }
+
+        self.anchors.push_back((self.next_sample, chunk.time));
+        self.next_sample += (chunk.samples.len() / ch) as i64;
+
+        let frame_len = AAC_FRAME_SAMPLES * ch;
+        let mut src = chunk.samples.as_slice();
+        if !self.carry.is_empty() {
+            let take = (frame_len - self.carry.len()).min(src.len());
+            self.carry.extend_from_slice(&src[..take]);
+            src = &src[take..];
+            if self.carry.len() < frame_len {
+                return Ok(out);
+            }
+            let carry = std::mem::take(&mut self.carry);
+            let sent = self.send_frame(&carry, &mut out);
+            self.carry = carry;
+            self.carry.clear();
+            sent?;
+        }
+        let mut frames = src.chunks_exact(frame_len);
+        for frame in frames.by_ref() {
+            self.send_frame(frame, &mut out)?;
+        }
+        self.carry.extend_from_slice(frames.remainder());
         Ok(out)
     }
 
-    /// Pads any buffered partial tail frame to 1024 samples, drains the encoder's
-    /// lookahead buffer, and returns the remaining AAC-LC [`Packet`]s.
+    /// Pads the incomplete frame with silence, drains the encoder and returns the last
+    /// packets. Later calls to `flush` return no packets, and `encode` returns an error.
     pub fn flush(&mut self) -> Result<Vec<Packet>, MediaError> {
+        let mut out = Vec::new();
         if self.flushed {
-            return Ok(Vec::new());
+            return Ok(out);
         }
         self.flushed = true;
 
-        if self.next_input_pts == 0 && self.pending_frames == 0 {
-            return Ok(Vec::new());
+        if !self.carry.is_empty() {
+            let mut carry = std::mem::take(&mut self.carry);
+            carry.resize(AAC_FRAME_SAMPLES * usize::from(self.channels), 0.0);
+            self.send_frame(&carry, &mut out)?;
+        }
+        if self.next_frame_pts == 0 {
+            return Ok(out);
         }
 
-        let mut out = Vec::new();
-        if self.pending_frames > 0 {
-            let remaining = self.pending_frames;
-            let frame_time = self.pop_interleaved_frames(remaining);
-            let ch = usize::from(self.channels);
-            self.scratch_interleaved.resize(self.frame_size * ch, 0.0);
-            self.send_scratch_frame(frame_time, &mut out)?;
-        }
-
-        // Send NULL frame to enter draining mode.
-        // SAFETY: `self.ctx` is an open `AVCodecContext`; passing NULL flushes delayed packets.
+        // SAFETY: `self.ctx` is an open encoder. A null frame starts draining.
         let ret = unsafe { ffi::avcodec_send_frame(self.ctx, ptr::null()) };
-        if ret < 0 && ret != ffi::AVERROR_EOF {
-            return Err(ffmpeg_err("avcodec_send_frame(flush)", ret));
+        if ret < 0 {
+            return Err(ffmpeg_err("avcodec_send_frame(aac, flush)", ret));
         }
         self.receive_packets(&mut out)?;
         Ok(out)
     }
 
-    /// Pops `count` sample frames (`<= self.pending_frames`) into `self.scratch_interleaved`
-    /// and returns the QPC [`Ticks`] of the first popped sample frame.
-    fn pop_interleaved_frames(&mut self, count: usize) -> Ticks {
+    /// Sends one full frame (`AAC_FRAME_SAMPLES * channels` interleaved samples) and
+    /// collects the packets that the encoder returns.
+    fn send_frame(&mut self, interleaved: &[f32], out: &mut Vec<Packet>) -> Result<(), MediaError> {
         let ch = usize::from(self.channels);
-        let first_time = self
-            .pending
-            .front()
-            .expect("pending non-empty when pending_frames > 0")
-            .head_time(self.sample_rate);
+        debug_assert_eq!(interleaved.len(), AAC_FRAME_SAMPLES * ch);
 
-        self.scratch_interleaved.clear();
-        self.scratch_interleaved.reserve(count * ch);
-
-        let mut needed = count;
-        while needed > 0 {
-            let front = self
-                .pending
-                .front_mut()
-                .expect("pending queue matches pending_frames");
-            let avail = front.remaining_frames(ch);
-            let take = needed.min(avail);
-            let start = front.consumed_frames * ch;
-            let end = start + take * ch;
-            self.scratch_interleaved
-                .extend_from_slice(&front.samples[start..end]);
-            front.consumed_frames += take;
-            needed -= take;
-            if front.remaining_frames(ch) == 0 {
-                self.pending.pop_front();
+        // SAFETY: `self.frame` has `ch` planar float buffers of `AAC_FRAME_SAMPLES`
+        // samples (set up in `new`). `av_frame_make_writable` makes them unshared
+        // before the writes.
+        let ret = unsafe {
+            let writable = ffi::av_frame_make_writable(self.frame);
+            if writable < 0 {
+                return Err(ffmpeg_err("av_frame_make_writable(aac)", writable));
             }
-        }
-        self.pending_frames -= count;
-        first_time
-    }
-
-    /// Deinterleaves `self.scratch_interleaved` (`frame_size * channels` floats) into
-    /// `self.frame`, submits it to `avcodec_send_frame`, and drains ready packets.
-    fn send_scratch_frame(
-        &mut self,
-        frame_time: Ticks,
-        out: &mut Vec<Packet>,
-    ) -> Result<(), MediaError> {
-        let ch = usize::from(self.channels);
-        let n = self.frame_size;
-        debug_assert_eq!(self.scratch_interleaved.len(), n * ch);
-
-        let pts = self.next_input_pts;
-        self.next_input_pts += n as i64;
-        self.pts_times.push_back((pts, frame_time));
-
-        // SAFETY: `self.frame` has allocated planar `AV_SAMPLE_FMT_FLTP` buffers for `n`
-        // samples across `ch` channels. `av_frame_make_writable` ensures unique ownership
-        // before writing into `extended_data` planes `0..ch`.
-        let send_ret = unsafe {
-            let writable_ret = ffi::av_frame_make_writable(self.frame);
-            if writable_ret < 0 {
-                return Err(ffmpeg_err("av_frame_make_writable(aac)", writable_ret));
-            }
-            (*self.frame).nb_samples = n as i32;
-            (*self.frame).pts = pts;
-
+            (*self.frame).pts = self.next_frame_pts;
             let planes = std::slice::from_raw_parts((*self.frame).extended_data, ch);
-            for (c, &plane_ptr) in planes.iter().enumerate() {
-                let plane = std::slice::from_raw_parts_mut(plane_ptr.cast::<f32>(), n);
-                for (i, dst) in plane.iter_mut().enumerate() {
-                    // Clamp non-finite samples to silence so NaN cannot poison MDCT state.
-                    let sample = self.scratch_interleaved[i * ch + c];
+            for (c, &plane) in planes.iter().enumerate() {
+                let plane = std::slice::from_raw_parts_mut(plane.cast::<f32>(), AAC_FRAME_SAMPLES);
+                for (dst, &sample) in plane.iter_mut().zip(interleaved[c..].iter().step_by(ch)) {
+                    // A NaN or infinity would corrupt the encoder state. Use silence.
                     *dst = if sample.is_finite() { sample } else { 0.0 };
                 }
             }
-
             ffi::avcodec_send_frame(self.ctx, self.frame)
         };
-        if send_ret < 0 {
-            return Err(ffmpeg_err("avcodec_send_frame(aac)", send_ret));
+        if ret < 0 {
+            return Err(ffmpeg_err("avcodec_send_frame(aac)", ret));
         }
-
+        self.next_frame_pts += AAC_FRAME_SAMPLES as i64;
         self.receive_packets(out)
     }
 
-    /// Drains all currently available `AVPacket`s from `self.ctx`.
+    /// Moves every packet that the encoder has ready into `out`.
     fn receive_packets(&mut self, out: &mut Vec<Packet>) -> Result<(), MediaError> {
         let eagain = ffi::AVERROR(ffi::EAGAIN);
         loop {
-            // SAFETY: `self.ctx` and `self.pkt` are valid and owned exclusively by `self`.
+            // SAFETY: `self.ctx` and `self.pkt` are valid and owned by `self`.
             let ret = unsafe { ffi::avcodec_receive_packet(self.ctx, self.pkt) };
             if ret == eagain || ret == ffi::AVERROR_EOF {
                 return Ok(());
@@ -424,74 +322,53 @@ impl AacEncoder {
             if ret < 0 {
                 return Err(ffmpeg_err("avcodec_receive_packet(aac)", ret));
             }
-
-            // SAFETY: `avcodec_receive_packet` returned 0, populating `self.pkt`;
-            // `av_packet_unref` releases the packet reference before the next iteration.
-            let maybe_packet = unsafe {
-                let pkt_pts = (*self.pkt).pts;
-                let pkt_dts = (*self.pkt).dts;
-                let data_slice = if (*self.pkt).data.is_null() || (*self.pkt).size <= 0 {
-                    &[][..]
+            // SAFETY: The call above returned 0, so `self.pkt` holds `size` bytes at
+            // `data`. `av_packet_unref` releases them after the copy.
+            let (pts, data) = unsafe {
+                let p = self.pkt;
+                let data = if (*p).data.is_null() || (*p).size <= 0 {
+                    Bytes::new()
                 } else {
                     std::slice::from_raw_parts((*self.pkt).data, (*self.pkt).size as usize)
                 };
-                let payload = Bytes::copy_from_slice(data_slice);
-                ffi::av_packet_unref(self.pkt);
-
-                if pkt_pts < 0 {
-                    // Drop encoder-delay priming packet (`pts = -1024`) so packet `pts = 0`
-                    // corresponds directly to the first input sample at `chunk.time`.
-                    None
-                } else {
-                    let time = self.lookup_packet_time(pkt_pts);
-                    Some(Packet {
-                        stream: StreamKind::Audio,
-                        data: payload,
-                        pts: pkt_pts,
-                        dts: if pkt_dts < 0 { pkt_pts } else { pkt_dts },
-                        duration: self.frame_size as i64,
-                        keyframe: true,
-                        time,
-                    })
-                }
+                let pts = (*p).pts;
+                ffi::av_packet_unref(p);
+                (pts, data)
             };
-
-            if let Some(packet) = maybe_packet {
-                out.push(packet);
+            // `pts < 0` is the priming packet of the encoder delay. See the type docs.
+            if pts < 0 {
+                continue;
             }
+            out.push(Packet {
+                stream: StreamKind::Audio,
+                data,
+                pts,
+                dts: pts,
+                duration: AAC_FRAME_SAMPLES as i64,
+                keyframe: true,
+                time: self.sample_time(pts),
+            });
         }
     }
 
-    /// Resolves the QPC [`Ticks`] for an output packet with `pkt_pts >= 0`.
-    fn lookup_packet_time(&mut self, pkt_pts: i64) -> Ticks {
-        while let Some(&(front_pts, _)) = self.pts_times.front() {
-            if front_pts < pkt_pts && self.pts_times.len() > 1 {
-                self.pts_times.pop_front();
-            } else {
-                break;
-            }
+    /// QPC time of input sample `index`. Calls must use increasing indexes.
+    fn sample_time(&mut self, index: i64) -> Ticks {
+        while self.anchors.len() > 1 && self.anchors[1].0 <= index {
+            self.anchors.pop_front();
         }
-        if let Some(&(front_pts, front_time)) = self.pts_times.front() {
-            let delta = pkt_pts - front_pts;
-            let result = if delta >= 0 {
-                front_time + frames_to_ticks(delta as u64, self.sample_rate)
-            } else {
-                front_time - frames_to_ticks((-delta) as u64, self.sample_rate)
-            };
-            if front_pts == pkt_pts {
-                self.pts_times.pop_front();
-            }
-            result
-        } else {
-            frames_to_ticks(pkt_pts.max(0) as u64, self.sample_rate)
-        }
+        let (start, time) = *self
+            .anchors
+            .front()
+            .expect("every encoded sample came from a chunk with an anchor");
+        let offset = i128::from(index - start) * i128::from(Ticks::PER_SECOND)
+            / i128::from(self.sample_rate);
+        time + Ticks(offset as i64)
     }
 }
 
-/// Thread-safe [`AudioSink`] that encodes incoming [`AudioChunk`]s with an
-/// [`AacEncoder`] and forwards each encoded [`Packet`] to a [`PacketSink`].
+/// [`AudioSink`] that encodes each [`AudioChunk`] with an [`AacEncoder`] and pushes the
+/// packets to a [`PacketSink`] (the ring buffer).
 pub struct AacSink {
-    info: AudioStreamInfo,
     encoder: Mutex<AacEncoder>,
     out: Arc<dyn PacketSink>,
 }
@@ -499,32 +376,27 @@ pub struct AacSink {
 impl std::fmt::Debug for AacSink {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AacSink")
-            .field("info", &self.info)
+            .field("encoder", &self.encoder)
             .finish_non_exhaustive()
     }
 }
 
 impl AacSink {
-    /// Wraps `encoder` and forwards encoded packets to `out`.
+    /// Wraps `encoder`. Encoded packets go to `out`.
     pub fn new(encoder: AacEncoder, out: Arc<dyn PacketSink>) -> Self {
-        let info = encoder.info();
-        Self {
-            info,
+        AacSink {
             encoder: Mutex::new(encoder),
             out,
         }
     }
 
-    /// Returns the [`AudioStreamInfo`] of the underlying [`AacEncoder`].
-    pub fn info(&self) -> AudioStreamInfo {
-        self.info.clone()
-    }
-
-    /// Flushes the underlying [`AacEncoder`] and pushes any final packets to `out`.
+    /// Flushes the encoder and pushes the last packets to `out`.
     pub fn flush(&self) -> Result<(), MediaError> {
-        let mut guard = self.encoder.lock().unwrap_or_else(|e| e.into_inner());
-        let packets = guard.flush()?;
-        drop(guard);
+        let packets = self
+            .encoder
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .flush()?;
         for packet in packets {
             self.out.push(packet);
         }
@@ -534,17 +406,18 @@ impl AacSink {
 
 impl AudioSink for AacSink {
     fn push(&self, chunk: AudioChunk) {
-        let mut guard = self.encoder.lock().unwrap_or_else(|e| e.into_inner());
-        match guard.encode(&chunk) {
+        let result = self
+            .encoder
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .encode(&chunk);
+        match result {
             Ok(packets) => {
-                drop(guard);
                 for packet in packets {
                     self.out.push(packet);
                 }
             }
-            Err(err) => {
-                tracing::error!(?err, "AAC encode failed in AacSink::push");
-            }
+            Err(err) => tracing::error!(%err, "AAC encode failed"),
         }
     }
 }
