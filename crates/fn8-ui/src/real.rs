@@ -5,12 +5,15 @@
 //! `None` ("not running") and the calls that need the recorder give
 //! [`BackendError::RecorderNotRunning`]. The UI never starts `fn8.exe` by itself.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use fn8_export::{ExportJob, ExportMode, kept_ms};
 use fn8_ipc::{Client, ClientReceiver, ClientSender, IpcError};
 use fn8_library::{Library, LibraryError};
 use fn8_types::clip::ClipMeta;
@@ -74,6 +77,8 @@ pub struct RealBackend {
     recycler: Arc<dyn Recycler>,
     deleted: Mutex<HashMap<PathBuf, ClipMeta>>,
     recorder: RecorderLink,
+    /// The cancel flag of the export that runs now. One export at a time.
+    export: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 impl RealBackend {
@@ -93,6 +98,7 @@ impl RealBackend {
             recycler,
             deleted: Mutex::new(HashMap::new()),
             recorder,
+            export: Mutex::new(None),
         })
     }
 
@@ -148,6 +154,49 @@ fn clip_folder(config: &Config, paths: &RealPaths) -> PathBuf {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+/// Clears the running export of [`RealBackend`] when the export ends.
+struct ExportSlot<'a>(&'a Mutex<Option<Arc<AtomicBool>>>);
+
+impl Drop for ExportSlot<'_> {
+    fn drop(&mut self) {
+        *lock(self.0) = None;
+    }
+}
+
+/// `<stem> (<what>).mp4` next to the source: `trim` for a keyframe copy, `original`, or the
+/// limit (`20 MB`). A number follows when the name is taken.
+fn export_path(source: &Path, request: &ExportRequest) -> PathBuf {
+    let what = match (request.keyframe_copy, request.target.limit_bytes()) {
+        (true, _) => "trim".to_string(),
+        (false, None) => "original".to_string(),
+        (false, Some(limit)) if limit % 1_000_000 == 0 => format!("{} MB", limit / 1_000_000),
+        (false, Some(limit)) => format!("{:.1} MB", limit as f64 / 1_000_000.0),
+    };
+    let stem = source
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("clip");
+    let folder = source.parent().unwrap_or(Path::new("."));
+    let taken = |path: &Path| {
+        let mut part = path.as_os_str().to_os_string();
+        part.push(".part");
+        path.exists() || Path::new(&part).exists()
+    };
+    let mut path = folder.join(format!("{stem} ({what}).mp4"));
+    let mut number = 2;
+    while taken(&path) {
+        path = folder.join(format!("{stem} ({what} {number}).mp4"));
+        number += 1;
+    }
+    path
+}
+
+fn now_unix_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
 /// `fn8_library` takes its own recycler trait. This passes the calls on.
@@ -302,12 +351,73 @@ impl Backend for RealBackend {
         Ok(config.clone())
     }
 
-    fn export_clip(&self, _request: &ExportRequest) -> Result<ClipMeta, BackendError> {
-        Err(BackendError::ExportUnavailable)
+    fn export_clip(&self, request: &ExportRequest) -> Result<ClipMeta, BackendError> {
+        let library = self.library()?;
+        let source = self.clip(&library, &request.clip_path)?;
+        let cancel = Arc::new(AtomicBool::new(false));
+        {
+            let mut running = lock(&self.export);
+            if running.is_some() {
+                return Err(BackendError::InvalidInput("an export runs already".into()));
+            }
+            *running = Some(Arc::clone(&cancel));
+        }
+        let _slot = ExportSlot(&self.export);
+        let job = ExportJob {
+            source: source.path.clone(),
+            out: export_path(&source.path, request),
+            segments: request.segments.clone(),
+            target: request.target.to_export(),
+            mode: if request.keyframe_copy {
+                ExportMode::KeyframeCopy
+            } else {
+                ExportMode::Reencode
+            },
+        };
+        let total_ms = kept_ms(&request.segments);
+        let sink = lock(&self.recorder.sink).clone();
+        let sent = Cell::new(None::<u32>);
+        // About 100 events per encode: one for each 1% of the selection.
+        let progress = |part: f32| {
+            let Some(sink) = sink.as_ref() else {
+                return;
+            };
+            let done_ms = (f64::from(part) * f64::from(total_ms)).round() as u32;
+            let step = (total_ms / 100).max(1);
+            if sent
+                .get()
+                .is_some_and(|last| done_ms < total_ms && done_ms.abs_diff(last) < step)
+            {
+                return;
+            }
+            sent.set(Some(done_ms));
+            sink(UiEvent::ExportProgress { done_ms, total_ms });
+        };
+        let result = fn8_export::export(&job, &progress, &cancel)?;
+        let clip = ClipMeta {
+            path: result.path,
+            game: source.game.clone(),
+            created_unix_ms: now_unix_ms(),
+            duration_ms: result.duration_ms,
+            bytes: result.bytes,
+            limit_bytes: request.target.limit_bytes().or(source.limit_bytes),
+            width: result.width,
+            height: result.height,
+            fps: result.fps,
+            favorite: false,
+            title: source.title.clone(),
+        };
+        library.add(&clip)?;
+        if request.copy_to_clipboard {
+            crate::clipboard::copy_files(std::slice::from_ref(&clip.path))?;
+        }
+        Ok(clip)
     }
 
     fn cancel_export(&self) -> Result<(), BackendError> {
-        // `export_clip` starts no export in this build, so none runs.
+        if let Some(cancel) = lock(&self.export).as_ref() {
+            cancel.store(true, Ordering::Relaxed);
+        }
         Ok(())
     }
 
@@ -563,7 +673,7 @@ mod tests {
     use fn8_types::events::RecorderState;
 
     use super::*;
-    use crate::types::ClipSort;
+    use crate::types::{ClipSort, ExportTarget};
 
     /// A fake Recycle Bin: a folder in the test directory.
     struct FolderRecycler {
@@ -953,22 +1063,163 @@ mod tests {
         recorder.join().unwrap();
     }
 
+    fn export_request(path: PathBuf, end_ms: u32, target: ExportTarget) -> ExportRequest {
+        ExportRequest {
+            clip_path: path,
+            segments: vec![fn8_export::Segment {
+                start_ms: 0,
+                end_ms,
+            }],
+            target,
+            copy_to_clipboard: false,
+            keyframe_copy: false,
+        }
+    }
+
     #[test]
-    fn export_is_a_typed_error_until_wp_x1() {
+    fn export_of_a_broken_clip_is_a_typed_error_and_adds_nothing() {
         let fixture = Fixture::new();
         let backend = fixture.backend();
         let path = sample(&fixture.paths.default_clip_folder)[0].path.clone();
-        let request = ExportRequest {
-            clip_path: path,
-            start_ms: 0,
-            end_ms: 10_000,
-            target: crate::types::ExportTarget::Fit20Mb,
-            copy_to_clipboard: true,
-            keyframe_copy: false,
-        };
+        let before = backend.list_clips(&ClipFilter::default()).unwrap();
+        let request = export_request(path.clone(), 10_000, ExportTarget::Fit20Mb);
         assert!(matches!(
             backend.export_clip(&request),
-            Err(BackendError::ExportUnavailable)
+            Err(BackendError::Export(_))
         ));
+        assert_eq!(backend.list_clips(&ClipFilter::default()).unwrap(), before);
+        let folder = fs::read_dir(path.parent().unwrap()).unwrap().count();
+        assert_eq!(folder, 2, "no output and no .part file next to the source");
+        // The slot is free again: a cancel without an export does nothing.
+        backend.cancel_export().unwrap();
+        assert!(matches!(
+            backend.export_clip(&request),
+            Err(BackendError::Export(_))
+        ));
+    }
+
+    #[test]
+    fn export_names_never_replace_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("Valorant 1.mp4");
+        let request = export_request(source.clone(), 1_000, ExportTarget::Fit20Mb);
+        let first = export_path(&source, &request);
+        assert_eq!(first, dir.path().join("Valorant 1 (20 MB).mp4"));
+        fs::write(&first, b"x").unwrap();
+        assert_eq!(
+            export_path(&source, &request),
+            dir.path().join("Valorant 1 (20 MB 2).mp4")
+        );
+        let custom = ExportRequest {
+            target: ExportTarget::Custom {
+                limit_bytes: 12_500_000,
+                max_height: None,
+                max_fps: None,
+            },
+            ..request.clone()
+        };
+        assert_eq!(
+            export_path(&source, &custom),
+            dir.path().join("Valorant 1 (12.5 MB).mp4")
+        );
+        let trim = ExportRequest {
+            keyframe_copy: true,
+            target: ExportTarget::Original,
+            ..request
+        };
+        assert_eq!(
+            export_path(&source, &trim),
+            dir.path().join("Valorant 1 (trim).mp4")
+        );
+    }
+
+    /// A real export through the backend: the new clip is in the library next to the
+    /// source, with its size, and progress events reach the window.
+    #[test]
+    #[ignore = "GPU: NVDEC and NVENC, and FFmpeg of fn8-dev for the test clip"]
+    fn gpu_export_adds_a_new_clip_and_keeps_the_source() {
+        let fixture = Fixture::new();
+        let folder = fixture.paths.default_clip_folder.join("Synthetic");
+        fs::create_dir_all(&folder).unwrap();
+        let source = folder.join("Synthetic 1.mp4");
+        let ffmpeg = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap())
+            .join(r"fn8-dev\ffmpeg-8.1.3-lgpl-shared-20261130\bin\ffmpeg.exe");
+        let status = std::process::Command::new(ffmpeg)
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=s=1600x900:r=60:d=10",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:sample_rate=48000:duration=10",
+                "-c:v",
+                "h264_nvenc",
+                "-g",
+                "60",
+                "-bf",
+                "0",
+                "-b:v",
+                "20M",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "128k",
+                "-ac",
+                "2",
+                "-movflags",
+                "+faststart",
+            ])
+            .arg(&source)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let backend = fixture.backend();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&events);
+        backend.subscribe(Arc::new(move |event| seen.lock().unwrap().push(event)));
+        let original = backend
+            .list_clips(&ClipFilter::default())
+            .unwrap()
+            .into_iter()
+            .find(|c| c.path == source)
+            .expect("the scan finds the test clip");
+
+        let request = export_request(source.clone(), 10_000, ExportTarget::Fit20Mb);
+        let made = backend.export_clip(&request).unwrap();
+        assert!(source.exists());
+        assert_eq!(made.path, folder.join("Synthetic 1 (20 MB).mp4"));
+        assert_eq!(made.bytes, fs::metadata(&made.path).unwrap().len());
+        assert!(made.bytes <= 20_000_000);
+        assert_eq!(made.limit_bytes, Some(20_000_000));
+        assert_eq!(
+            (made.game.as_str(), made.duration_ms),
+            ("Synthetic", 10_000)
+        );
+        let listed = backend.list_clips(&ClipFilter::default()).unwrap();
+        assert!(listed.contains(&made));
+        assert!(listed.contains(&original));
+        let progress: Vec<UiEvent> = events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|e| matches!(e, UiEvent::ExportProgress { .. }))
+            .cloned()
+            .collect();
+        assert!(progress.len() >= 10, "{} progress events", progress.len());
+        assert_eq!(
+            progress.last(),
+            Some(&UiEvent::ExportProgress {
+                done_ms: 10_000,
+                total_ms: 10_000
+            })
+        );
     }
 }

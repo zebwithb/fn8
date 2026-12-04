@@ -2,10 +2,8 @@
 
 use std::path::PathBuf;
 
-use fn8_types::budget::{
-    DISCORD_FREE_LIMIT_BYTES, DISCORD_NITRO_BASIC_LIMIT_BYTES, OutputFormat, pick_output,
-    video_bitrate,
-};
+use fn8_export::{ExportMode, Segment, SourceInfo, plan_source};
+use fn8_types::budget::{DISCORD_FREE_LIMIT_BYTES, DISCORD_NITRO_BASIC_LIMIT_BYTES, OutputFormat};
 use fn8_types::clip::ClipMeta;
 use fn8_types::ipc::Status;
 use serde::{Deserialize, Serialize};
@@ -196,31 +194,35 @@ impl ExportTarget {
         }
     }
 
-    /// The source format that this target permits: a Custom target can lower
-    /// the height (same aspect ratio, even width) and the frame rate.
-    pub fn capped_source(self, width: u32, height: u32, fps: u32) -> (u32, u32, u32) {
-        let ExportTarget::Custom {
-            max_height,
-            max_fps,
-            ..
-        } = self
-        else {
-            return (width, height, fps);
-        };
-        let fps = max_fps.map_or(fps, |max| fps.min(max.max(1)));
-        match max_height {
-            Some(max) if max > 0 && max < height => {
-                let exact = f64::from(width) * f64::from(max) / f64::from(height);
-                let even = ((exact / 2.0).round() * 2.0).max(2.0) as u32;
-                (even, max, fps)
-            }
-            _ => (width, height, fps),
+    /// The target of the export engine.
+    pub const fn to_export(self) -> fn8_export::ExportTarget {
+        match self {
+            ExportTarget::Original => fn8_export::ExportTarget::Original,
+            ExportTarget::Fit20Mb => fn8_export::ExportTarget::Fit {
+                limit_bytes: DISCORD_FREE_LIMIT_BYTES,
+                max_height: None,
+                max_fps: None,
+            },
+            ExportTarget::Fit50Mb => fn8_export::ExportTarget::Fit {
+                limit_bytes: DISCORD_NITRO_BASIC_LIMIT_BYTES,
+                max_height: None,
+                max_fps: None,
+            },
+            ExportTarget::Custom {
+                limit_bytes,
+                max_height,
+                max_fps,
+            } => fn8_export::ExportTarget::Fit {
+                limit_bytes,
+                max_height,
+                max_fps,
+            },
         }
     }
 }
 
 /// Parameters required to predict output format and file size before exporting.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExportPredictionRequest {
     /// Source clip width in pixels.
     pub source_width: u32,
@@ -232,10 +234,8 @@ pub struct ExportPredictionRequest {
     pub source_bytes: u64,
     /// Source clip total duration in milliseconds.
     pub source_duration_ms: u32,
-    /// Trim start position in milliseconds.
-    pub start_ms: u32,
-    /// Trim end position in milliseconds.
-    pub end_ms: u32,
+    /// Kept ranges of the source, in order. One segment is a plain trim; several are cuts.
+    pub segments: Vec<Segment>,
     /// Desired export size target.
     pub target: ExportTarget,
     /// Audio track bitrate in bits per second.
@@ -270,10 +270,8 @@ pub struct ExportPrediction {
 pub struct ExportRequest {
     /// Path to the source clip.
     pub clip_path: PathBuf,
-    /// Trim start position in milliseconds.
-    pub start_ms: u32,
-    /// Trim end position in milliseconds.
-    pub end_ms: u32,
+    /// Kept ranges of the source, in order. One segment is a plain trim; several are cuts.
+    pub segments: Vec<Segment>,
     /// Desired size target.
     pub target: ExportTarget,
     /// Whether to copy the exported file to the clipboard after export finishes.
@@ -302,107 +300,48 @@ pub struct HotkeyTestResult {
     pub key_name: String,
 }
 
-/// Compute the predicted export size and output format using [`fn8_types::budget`].
+/// Compute the predicted export size and output format of a re-encode with the rules of
+/// the export engine ([`fn8_export::plan_source`]), so the prediction and the export agree.
 ///
 /// A size target never raises the bitrate above the source bitrate, so
-/// "Fit 50 MB" on a 14 MB clip does not make a larger file.
+/// "Fit 50 MB" on a 14 MB clip does not make a larger file. For the size of a keyframe
+/// copy, send the snapped segments ([`fn8_export::snap_segments`]) with
+/// [`ExportTarget::Original`].
 pub fn predict_export_budget(
     req: &ExportPredictionRequest,
 ) -> Result<ExportPrediction, BackendError> {
-    let invalid = |msg: &str| Err(BackendError::InvalidInput(msg.into()));
-    if req.source_width == 0 || req.source_height == 0 || req.source_fps == 0 {
-        return invalid("source dimensions and fps must be greater than zero");
-    }
-    if req.source_duration_ms == 0 {
-        return invalid("source duration must be greater than zero");
-    }
-    if req.end_ms <= req.start_ms {
-        return invalid("trim end must be after trim start");
-    }
-    if req.end_ms > req.source_duration_ms {
-        return invalid("trim end cannot exceed the clip length");
-    }
-    if req.target.limit_bytes() == Some(0) {
-        return invalid("size limit must be greater than zero");
-    }
-
-    let duration_ms = req.end_ms - req.start_ms;
-    let seconds = f64::from(duration_ms) / 1000.0;
-    let (source_width, source_height, source_fps) =
-        req.target
-            .capped_source(req.source_width, req.source_height, req.source_fps);
-    let source_total_bps =
-        req.source_bytes as f64 * 8.0 * 1000.0 / f64::from(req.source_duration_ms);
-    let source_video_bps =
-        (source_total_bps - f64::from(req.audio_bitrate)).clamp(0.0, f64::from(u32::MAX)) as u32;
-    let source_output = OutputFormat {
-        width: source_width,
-        height: source_height,
-        fps: source_fps,
-        below_quality_floor: false,
+    let source = SourceInfo {
+        width: req.source_width,
+        height: req.source_height,
+        fps: req.source_fps,
+        duration_ms: req.source_duration_ms,
+        bytes: req.source_bytes,
+        audio_bitrate: req.audio_bitrate,
+        keyframes_ms: Vec::new(),
     };
-
-    let Some(limit_bytes) = req.target.limit_bytes() else {
-        let ratio = f64::from(duration_ms) / f64::from(req.source_duration_ms);
-        return Ok(ExportPrediction {
-            target: req.target,
-            duration_ms,
-            limit_bytes: None,
-            predicted_bytes: (req.source_bytes as f64 * ratio).round().max(1.0) as u64,
-            video_bitrate: Some(source_video_bps),
-            audio_bitrate: req.audio_bitrate,
-            output: source_output,
-            fits_limit: true,
-            keyframe_copy_only: true,
-        });
-    };
-
-    let budget = video_bitrate(limit_bytes, duration_ms.div_ceil(1000), req.audio_bitrate);
-    let Some(budget) = budget else {
-        return Ok(ExportPrediction {
-            target: req.target,
-            duration_ms,
-            limit_bytes: Some(limit_bytes),
-            predicted_bytes: (f64::from(req.audio_bitrate) * seconds / 8.0).round() as u64,
-            video_bitrate: None,
-            audio_bitrate: req.audio_bitrate,
-            output: pick_output(source_width, source_height, 1, source_fps),
-            fits_limit: false,
-            keyframe_copy_only: false,
-        });
-    };
-    let video_bps = if source_video_bps > 0 {
-        budget.min(source_video_bps)
-    } else {
-        budget
-    };
-    let output = if video_bps < budget {
-        source_output
-    } else {
-        pick_output(source_width, source_height, video_bps, source_fps)
-    };
-    let stream_bytes = (f64::from(video_bps) + f64::from(req.audio_bitrate)) * seconds / 8.0;
-    // About 1 KB/s of MP4 overhead (docs/PLAN.md section 5.6).
-    let predicted_bytes = (stream_bytes + seconds * 1000.0).round() as u64;
+    let plan = plan_source(
+        &source,
+        &req.segments,
+        req.target.to_export(),
+        ExportMode::Reencode,
+    )
+    .map_err(|err| BackendError::InvalidInput(err.to_string()))?;
     Ok(ExportPrediction {
         target: req.target,
-        duration_ms,
-        limit_bytes: Some(limit_bytes),
-        predicted_bytes,
-        video_bitrate: Some(video_bps),
-        audio_bitrate: req.audio_bitrate,
-        output,
-        fits_limit: predicted_bytes <= limit_bytes,
-        keyframe_copy_only: false,
+        duration_ms: plan.kept_ms,
+        limit_bytes: plan.limit_bytes,
+        predicted_bytes: plan.predicted_bytes,
+        video_bitrate: plan.video_bitrate,
+        audio_bitrate: plan.audio_bitrate,
+        output: OutputFormat {
+            width: plan.width,
+            height: plan.height,
+            fps: plan.fps,
+            below_quality_floor: plan.below_quality_floor,
+        },
+        fits_limit: plan.fits_limit,
+        keyframe_copy_only: req.target == ExportTarget::Original,
     })
-}
-
-/// Cut points of a keyframe copy ("Save copy"): the start moves down and the
-/// end moves up to whole seconds, and the end stays inside the clip.
-pub fn snap_to_seconds(start_ms: u32, end_ms: u32, duration_ms: u32) -> (u32, u32) {
-    let start = start_ms / 1000 * 1000;
-    let end = end_ms.div_ceil(1000).saturating_mul(1000).min(duration_ms);
-    (start, end)
 }
 
 /// Convert a Windows virtual-key code into a readable key label.
@@ -434,8 +373,10 @@ mod tests {
             source_fps: 60,
             source_bytes,
             source_duration_ms: 60_000,
-            start_ms: 0,
-            end_ms,
+            segments: vec![Segment {
+                start_ms: 0,
+                end_ms,
+            }],
             target,
             audio_bitrate: DEFAULT_AUDIO_BITRATE,
         }
@@ -532,10 +473,12 @@ mod tests {
     #[test]
     fn invalid_trims_are_errors() {
         let mut r = request(ExportTarget::Original, 1, 10_000);
-        r.start_ms = 10_000;
+        r.segments[0].start_ms = 10_000;
         assert!(predict_export_budget(&r).is_err());
-        r.start_ms = 0;
-        r.end_ms = 60_001;
+        r.segments[0].start_ms = 0;
+        r.segments[0].end_ms = 60_001;
+        assert!(predict_export_budget(&r).is_err());
+        r.segments.clear();
         assert!(predict_export_budget(&r).is_err());
         let zero = request(
             ExportTarget::Custom {
@@ -550,9 +493,24 @@ mod tests {
     }
 
     #[test]
-    fn snap_moves_cuts_outward_to_whole_seconds() {
-        assert_eq!(snap_to_seconds(1_400, 9_200, 30_000), (1_000, 10_000));
-        assert_eq!(snap_to_seconds(2_000, 29_500, 29_700), (2_000, 29_700));
+    fn cuts_predict_only_the_kept_parts() {
+        let mut r = request(ExportTarget::Fit20Mb, 400_000_000, 60_000);
+        r.segments = vec![
+            Segment {
+                start_ms: 0,
+                end_ms: 10_000,
+            },
+            Segment {
+                start_ms: 40_000,
+                end_ms: 60_000,
+            },
+        ];
+        let cuts = predict_export_budget(&r).unwrap();
+        let trim =
+            predict_export_budget(&request(ExportTarget::Fit20Mb, 400_000_000, 30_000)).unwrap();
+        assert_eq!(cuts.duration_ms, 30_000);
+        assert_eq!(cuts.predicted_bytes, trim.predicted_bytes);
+        assert_eq!(cuts.output, trim.output);
     }
 
     #[test]

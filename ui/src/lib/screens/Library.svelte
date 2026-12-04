@@ -243,8 +243,7 @@
       try {
         const made = await backend.exportClip({
           clip_path: clip.path,
-          start_ms: 0,
-          end_ms: clip.duration_ms,
+          segments: [{ start_ms: 0, end_ms: clip.duration_ms }],
           target: targetFor(clip),
           copy_to_clipboard: true,
           keyframe_copy: false,

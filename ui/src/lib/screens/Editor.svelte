@@ -3,7 +3,7 @@
 
   import { app, errorText, showSnack } from "../app.svelte";
   import { backend } from "../backend";
-  import { snapToSeconds, targetLimit } from "../budget";
+  import { keptMs, snapSegments, targetLimit } from "../budget";
   import Help from "../components/Help.svelte";
   import Icon from "../components/Icon.svelte";
   import InfoBar from "../components/InfoBar.svelte";
@@ -16,10 +16,12 @@
   import StatusBar from "../components/StatusBar.svelte";
   import Timeline from "../components/Timeline.svelte";
   import { clock, dateText, duration, fileName, format, limitMb, mb, seconds, timeOfDay } from "../format";
-  import type { ClipMeta, ExportPrediction, ExportPredictionRequest, ExportTarget } from "../types";
+  import type { ClipMeta, ExportPrediction, ExportPredictionRequest, ExportTarget, Segment } from "../types";
 
   // The editor (design/v2/spec.md section 6): the player, the transport, the
   // timeline and the export panel with targets, the predicted size and the actions.
+  // Cuts (WP-X1): Split divides the timeline at the playhead, Cut removes the
+  // part under the playhead. The export gets the kept parts as segments.
 
   let { path }: { path: string } = $props();
 
@@ -28,6 +30,8 @@
     ["Left/Right", "1 s"],
     [",/.", "1 frame"],
     ["I/O", "Start/End"],
+    ["S", "Split"],
+    ["X", "Cut/Keep"],
     ["M", "Mute"],
     ["1-4", "Target"],
     ["Ctrl+Enter", "Export"],
@@ -35,6 +39,8 @@
     ["Ctrl+C", "Copy"],
     ["Esc", "Back"],
   ];
+  /** The shortest part that a split makes. */
+  const MIN_PART_MS = 100;
   type Kind = ExportTarget["kind"];
   const TARGETS: { kind: Kind; name: string }[] = [
     { kind: "original", name: "Original" },
@@ -61,6 +67,10 @@
   let fitsSeconds = $state<number | null>(null);
   let keeps60Seconds = $state<number | null>(null);
 
+  /** Split points in ms, ascending. They divide the clip into parts. */
+  let splits = $state<number[]>([]);
+  /** Start of each removed part. */
+  let removed = $state<number[]>([]);
   type Phase = { kind: "ready" } | { kind: "exporting"; part: number; doneMs: number; totalMs: number } | { kind: "done"; made: ClipMeta };
   let phase = $state<Phase>({ kind: "ready" });
   let exportFailed = $state(false);
@@ -82,15 +92,39 @@
   const prediction = $derived(predictions[kind] ?? null);
   const limit = $derived(limitFor(kind));
   const over = $derived(prediction !== null && prediction.predicted_bytes > limit);
-  const whole = $derived(clip !== null && startMs === 0 && endMs === clip.duration_ms);
-  const copyRange = $derived(clip ? snapToSeconds(startMs, endMs, clip.duration_ms) : ([0, 0] as [number, number]));
+  /** The parts between the splits. */
+  const parts = $derived.by(() => {
+    if (!clip) return [];
+    const bounds = [0, ...splits, clip.duration_ms];
+    return bounds.slice(0, -1).map((start, index) => ({ start_ms: start, end_ms: bounds[index + 1], removed: removed.includes(start) }));
+  });
+  /** The kept parts of the selection, joined where they touch: what the export gets. */
+  const segments = $derived.by((): Segment[] => {
+    const kept: Segment[] = [];
+    for (const part of parts) {
+      if (part.removed) continue;
+      const start = Math.max(part.start_ms, startMs);
+      const end = Math.min(part.end_ms, endMs);
+      if (end <= start) continue;
+      const last = kept[kept.length - 1];
+      if (last && last.end_ms === start) last.end_ms = end;
+      else kept.push({ start_ms: start, end_ms: end });
+    }
+    return kept;
+  });
+  const cutParts = $derived(parts.filter((part) => part.removed));
+  const keptLength = $derived(keptMs(segments));
+  const partAtPlayhead = $derived(parts.find((part) => playheadMs >= part.start_ms && playheadMs < part.end_ms) ?? null);
+  const whole = $derived(clip !== null && segments.length === 1 && segments[0].start_ms === 0 && segments[0].end_ms === clip.duration_ms);
+  const copySegments = $derived(clip ? snapSegments(segments, clip.duration_ms) : []);
+  const keptText = $derived(segments.map((s) => `${clock(s.start_ms)} to ${clock(s.end_ms)}`).join(", "));
   const exporting = $derived(phase.kind === "exporting");
 
   /** The first notice that applies (design/spec.md section 6.5). */
   const notice = $derived.by((): { kind: "warning" | "info"; title: string; tip: string } | null => {
     if (!clip || !prediction || over) return null;
     const original = predictions.original;
-    const lengthS = Math.round((endMs - startMs) / 1000);
+    const lengthS = Math.round(keptLength / 1000);
     if (prediction.output.below_quality_floor) {
       const fix = limit < 50_000_000 ? "a shorter selection or Fit 50 MB" : "a shorter selection";
       return { kind: "warning", title: "Low quality", tip: `${lengthS} s is long for ${limitMb(limit)} MB, so use ${fix}.` };
@@ -111,59 +145,75 @@
     `Discord rejects this file, so use Fit ${limitMb(clipLimit)} MB${fitsSeconds !== null && fitsSeconds >= 1 ? ` or a selection of ${fitsSeconds} s or less` : ""}.`,
   );
 
-  function request(start: number, end: number, t: ExportTarget): ExportPredictionRequest | null {
-    if (!clip || end <= start) return null;
+  function request(segs: Segment[], t: ExportTarget): ExportPredictionRequest | null {
+    if (!clip || segs.length === 0) return null;
     return {
       source_width: clip.width,
       source_height: clip.height,
       source_fps: clip.fps,
       source_bytes: clip.bytes,
       source_duration_ms: clip.duration_ms,
-      start_ms: start,
-      end_ms: end,
+      segments: segs,
       target: t,
       audio_bitrate: audioBitrate,
     };
   }
 
-  /** The longest whole-second selection from the start for which `ok` is true. */
-  async function longest(t: ExportTarget, ok: (p: ExportPrediction) => boolean): Promise<number | null> {
+  /** The first `ms` milliseconds of the kept parts. */
+  function firstMs(segs: Segment[], ms: number): Segment[] {
+    const out: Segment[] = [];
+    let left = ms;
+    for (const s of segs) {
+      if (left <= 0) break;
+      const length = Math.min(s.end_ms - s.start_ms, left);
+      out.push({ start_ms: s.start_ms, end_ms: s.start_ms + length });
+      left -= length;
+    }
+    return out;
+  }
+
+  /** The longest whole-second kept length from the start for which `ok` is true. */
+  async function longest(segs: Segment[], t: ExportTarget, ok: (p: ExportPrediction) => boolean): Promise<number | null> {
     if (!clip) return null;
     let low = 0;
-    let high = Math.floor((endMs - startMs) / 1000);
+    let high = Math.floor(keptMs(segs) / 1000);
     while (low < high) {
       const middle = Math.ceil((low + high) / 2);
-      const req = request(startMs, Math.min(startMs + middle * 1000, clip.duration_ms), t);
+      const req = request(firstMs(segs, middle * 1000), t);
       if (req && ok(await backend.predictExport(req))) low = middle;
       else high = middle - 1;
     }
     return low > 0 ? low : null;
   }
 
-  // New predictions when the selection or the target changes. A late answer
+  // New predictions when the kept parts or the target change. A late answer
   // for old values must not replace a newer one.
   let run = 0;
   $effect(() => {
     if (!clip) return;
     const id = ++run;
-    const start = startMs;
-    const end = endMs;
+    const segs = segments;
+    const copySegs = copySegments;
     const custom = target;
     const kinds = TARGETS.map((t) => t.kind);
+    if (segs.length === 0) {
+      predictions = {};
+      copyPrediction = null;
+      return;
+    }
     void (async () => {
       try {
         const results = await Promise.all(
-          kinds.map((k) => backend.predictExport(request(start, end, k === "custom" ? custom : ({ kind: k } as ExportTarget))!)),
+          kinds.map((k) => backend.predictExport(request(segs, k === "custom" ? custom : ({ kind: k } as ExportTarget))!)),
         );
-        const [copyStart, copyEnd] = snapToSeconds(start, end, clip!.duration_ms);
-        const copy = await backend.predictExport(request(copyStart, copyEnd, { kind: "original" })!);
+        const copy = await backend.predictExport(request(copySegs, { kind: "original" })!);
         if (id !== run) return;
         predictions = Object.fromEntries(kinds.map((k, index) => [k, results[index]]));
         copyPrediction = copy;
         const selected = results[kinds.indexOf(kind)];
         const selectedLimit = limitFor(kind);
-        fitsSeconds = selected.predicted_bytes > selectedLimit ? await longest(selected.target, (p) => p.predicted_bytes <= selectedLimit) : null;
-        keeps60Seconds = selected.output.fps === 30 ? await longest(selected.target, (p) => p.output.fps >= 60) : null;
+        fitsSeconds = selected.predicted_bytes > selectedLimit ? await longest(segs, selected.target, (p) => p.predicted_bytes <= selectedLimit) : null;
+        keeps60Seconds = selected.output.fps === 30 ? await longest(segs, selected.target, (p) => p.output.fps >= 60) : null;
       } catch (err) {
         console.warn(errorText(err));
       }
@@ -174,8 +224,37 @@
     if (exporting) return;
     startMs = start;
     endMs = end;
+    changed();
+  }
+
+  /** The selection or the cuts changed: a finished or failed export no longer applies. */
+  function changed() {
     exportFailed = false;
     if (phase.kind === "done") phase = { kind: "ready" };
+  }
+
+  /** Split the part under the playhead. A split inside a removed part keeps both halves removed. */
+  function split() {
+    if (!clip || exporting) return;
+    const at = Math.round(playheadMs);
+    if (at < MIN_PART_MS || at > clip.duration_ms - MIN_PART_MS || splits.some((s) => Math.abs(s - at) < MIN_PART_MS)) return;
+    const owner = parts.find((part) => at > part.start_ms && at < part.end_ms);
+    splits = [...splits, at].sort((a, b) => a - b);
+    if (owner?.removed) removed = [...removed, at];
+    changed();
+  }
+
+  /** Remove the part under the playhead from the export, or keep it again. */
+  function toggleCut() {
+    const part = partAtPlayhead;
+    if (!part || exporting || splits.length === 0) return;
+    removed = part.removed ? removed.filter((start) => start !== part.start_ms) : [...removed, part.start_ms];
+    changed();
+  }
+
+  /** The end of the removed part at `ms`, or `ms` when it is kept. */
+  function skipCut(ms: number): number {
+    return cutParts.find((part) => ms >= part.start_ms && ms < part.end_ms)?.end_ms ?? ms;
   }
 
   function seek(ms: number) {
@@ -190,15 +269,17 @@
     if (!video) return;
     if (video.paused) {
       if (playheadMs < startMs || playheadMs >= endMs - 50) seek(startMs);
+      seek(skipCut(playheadMs));
       await video.play().catch(() => {});
     } else video.pause();
   }
 
-  /** Follow the video while it plays. At the selection end, play goes back to the start. */
+  /** Follow the video while it plays. Play skips removed parts. At the selection end, play goes back to the start. */
   function follow() {
     if (!video || video.paused) return;
     playheadMs = video.currentTime * 1000;
-    if (playheadMs >= endMs) seek(startMs);
+    if (playheadMs >= endMs) seek(skipCut(startMs));
+    else if (skipCut(playheadMs) !== playheadMs) seek(skipCut(playheadMs));
     requestAnimationFrame(follow);
   }
 
@@ -218,15 +299,14 @@
   }
 
   async function exportNow() {
-    if (!clip || exporting || !prediction || prediction.video_bitrate === null) return;
+    if (!clip || exporting || !prediction || prediction.video_bitrate === null || segments.length === 0) return;
     if (kind === "original" && whole) return copy([clip.path], clip.bytes, clipLimit);
     exportFailed = false;
-    phase = { kind: "exporting", part: 0, doneMs: 0, totalMs: endMs - startMs };
+    phase = { kind: "exporting", part: 0, doneMs: 0, totalMs: keptLength };
     try {
       const made = await backend.exportClip({
         clip_path: clip.path,
-        start_ms: startMs,
-        end_ms: endMs,
+        segments,
         target,
         copy_to_clipboard: true,
         keyframe_copy: false,
@@ -241,13 +321,12 @@
   }
 
   async function saveCopy() {
-    if (!clip || exporting || whole) return;
+    if (!clip || exporting || whole || segments.length === 0) return;
     exportFailed = false;
     try {
       const made = await backend.exportClip({
         clip_path: clip.path,
-        start_ms: startMs,
-        end_ms: endMs,
+        segments,
         target: { kind: "original" },
         copy_to_clipboard: false,
         keyframe_copy: true,
@@ -336,6 +415,8 @@
     else if (key === "," || key === ".") seek(playheadMs + (key === "." ? 1 : -1) * (1000 / clip.fps));
     else if (key.toLowerCase() === "i") setRange(Math.min(Math.round(playheadMs), endMs - 1000), endMs);
     else if (key.toLowerCase() === "o") setRange(startMs, Math.max(Math.round(playheadMs), startMs + 1000));
+    else if (key.toLowerCase() === "s") split();
+    else if (key.toLowerCase() === "x") toggleCut();
     else if (key.toLowerCase() === "m") muted = !muted;
     else if (["1", "2", "3", "4"].includes(key) && !exporting) kind = TARGETS[Number(key) - 1].kind;
     else if (key.toLowerCase() === "f") void setFavorite();
@@ -461,8 +542,18 @@
           ><Icon name={playing ? "pause" : "play"} /><span class="hint">Space</span></button
         >
         <span class="transport-time" data-content><b>{clock(playheadMs)}</b> / {clock(c.duration_ms)}</span>
+        <button class="btn btn--quiet" type="button" title="Split (S)" disabled={exporting} onclick={split}>Split<span class="hint">S</span></button>
+        <button
+          class="btn btn--quiet"
+          type="button"
+          title="{partAtPlayhead?.removed ? 'Keep' : 'Cut'} (X)"
+          aria-pressed={partAtPlayhead?.removed ?? false}
+          disabled={exporting || splits.length === 0}
+          onclick={toggleCut}>{partAtPlayhead?.removed ? "Keep" : "Cut"}<span class="hint">X</span></button
+        >
+        <Help subject="Cuts" text="Split at the playhead, then Cut removes the part under the playhead from the export." />
         <div class="transport-end">
-          <span data-content title="Selection: {clock(startMs)} to {clock(endMs)} · {seconds(endMs - startMs)}">{seconds(endMs - startMs)}</span>
+          <span data-content title="Kept: {keptText} · {seconds(keptLength)}">{seconds(keptLength)}</span>
           <button class="icon-btn icon-btn--quiet" type="button" aria-label={muted ? "Unmute" : "Mute"} title="{muted ? 'Unmute' : 'Mute'} (M)" onclick={() => (muted = !muted)}
             ><Icon name={muted ? "muted" : "volume"} /><span class="hint">M</span></button
           >
@@ -475,6 +566,10 @@
         {startMs}
         {endMs}
         {playheadMs}
+        {splits}
+        cuts={cutParts}
+        kept={segments}
+        ghosts={copySegments}
         locked={exporting}
         mediaUrl={backend.mediaUrl(c.path)}
         onrange={setRange}
@@ -592,19 +687,23 @@
               {#if kind === "original" && whole}
                 <button class="btn btn--primary btn--large btn--block" type="button" onclick={exportNow}><span>Copy</span><span class="hint">Ctrl+C</span></button>
               {:else}
-                <button class="btn btn--primary btn--large btn--block" type="button" disabled={!prediction || prediction.video_bitrate === null} onclick={exportNow}
+                <button
+                  class="btn btn--primary btn--large btn--block"
+                  type="button"
+                  disabled={!prediction || prediction.video_bitrate === null || segments.length === 0}
+                  onclick={exportNow}
                   ><span>Export</span><span class="hint">Ctrl+Enter</span></button
                 >
               {/if}
               <Help subject="Export" text="Export encodes the selection again for the target and copies the new clip." end up />
             </div>
             <div class="action-row">
-              <button class="btn btn--block" type="button" disabled={whole} onclick={saveCopy}><span>Save copy</span><span class="hint">Ctrl+S</span></button>
+              <button class="btn btn--block" type="button" disabled={whole || segments.length === 0} onclick={saveCopy}><span>Save copy</span><span class="hint">Ctrl+S</span></button>
               <Help
                 subject="Save copy"
                 text={whole
-                  ? "Move a handle first, because this is the whole clip."
-                  : `Save copy is instant and keeps the quality, but cuts on whole seconds (${duration(copyRange[0])} to ${duration(copyRange[1])}, ${copyPrediction ? mb(copyPrediction.predicted_bytes) : "?"} MB).`}
+                  ? "Move a handle or cut a part first, because this is the whole clip."
+                  : `Save copy is instant and keeps the quality, but cuts on whole seconds (${duration(copySegments[0]?.start_ms ?? 0)} to ${duration(copySegments[copySegments.length - 1]?.end_ms ?? 0)}, ${copyPrediction ? mb(copyPrediction.predicted_bytes) : "?"} MB).`}
                 end
                 up
               />

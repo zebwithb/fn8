@@ -18,6 +18,7 @@ path = "src/main.rs"
 tauri-build.workspace = true
 
 [dependencies]
+fn8-export.workspace = true
 fn8-ipc.workspace = true
 fn8-library.workspace = true
 fn8-types.workspace = true

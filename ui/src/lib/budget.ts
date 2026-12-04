@@ -1,8 +1,9 @@
-// TypeScript port of fn8_types::budget and fn8_ui::predict_export_budget.
-// Only the browser mock backend uses it: the Tauri app asks Rust. The
-// contract test checks it against predictions that Rust wrote.
+// TypeScript port of fn8_types::budget and fn8_export::plan_source (the rules
+// of fn8_ui::predict_export_budget). Only the browser mock backend predicts
+// with it: the Tauri app asks Rust. The contract test checks it against
+// predictions that Rust wrote. The editor uses the segment helpers.
 
-import type { ExportPrediction, ExportPredictionRequest, ExportTarget, OutputFormat } from "./types";
+import type { ExportPrediction, ExportPredictionRequest, ExportTarget, OutputFormat, Segment } from "./types";
 
 /** Discord free upload limit. 1 MB = 1,000,000 bytes. */
 export const DISCORD_FREE_LIMIT_BYTES = 20_000_000;
@@ -69,18 +70,36 @@ export function cappedSource(target: ExportTarget, width: number, height: number
   return [width, height, cappedFps];
 }
 
-/** Predicted size and output format of an export. Throws on invalid input. */
+/** The error of fn8_export::validate_segments, or `null`. */
+function segmentError(segments: Segment[], durationMs: number): string | null {
+  if (segments.length === 0) return "no segment to keep";
+  let previousEnd = 0;
+  for (const s of segments) {
+    if (s.end_ms <= s.start_ms) return "a segment ends before it starts";
+    if (s.start_ms < previousEnd) return "segments overlap or are out of order";
+    if (s.end_ms > durationMs) return "a segment ends after the clip";
+    previousEnd = s.end_ms;
+  }
+  return null;
+}
+
+/** Summed length of the segments in milliseconds. */
+export function keptMs(segments: Segment[]): number {
+  return segments.reduce((sum, s) => sum + s.end_ms - s.start_ms, 0);
+}
+
+/** Predicted size and output format of a re-encode. Throws on invalid input. */
 export function predictExport(req: ExportPredictionRequest): ExportPrediction {
   if (req.source_width === 0 || req.source_height === 0 || req.source_fps === 0) {
     throw new Error("invalid input: source dimensions and fps must be greater than zero");
   }
   if (req.source_duration_ms === 0) throw new Error("invalid input: source duration must be greater than zero");
-  if (req.end_ms <= req.start_ms) throw new Error("invalid input: trim end must be after trim start");
-  if (req.end_ms > req.source_duration_ms) throw new Error("invalid input: trim end cannot exceed the clip length");
+  const invalid = segmentError(req.segments, req.source_duration_ms);
+  if (invalid !== null) throw new Error(`invalid input: ${invalid}`);
   const limit = targetLimit(req.target);
   if (limit === 0) throw new Error("invalid input: size limit must be greater than zero");
 
-  const durationMs = req.end_ms - req.start_ms;
+  const durationMs = keptMs(req.segments);
   const seconds = durationMs / 1000;
   const [width, height, fps] = cappedSource(req.target, req.source_width, req.source_height, req.source_fps);
   const sourceTotalBps = (req.source_bytes * 8 * 1000) / req.source_duration_ms;
@@ -128,7 +147,19 @@ export function predictExport(req: ExportPredictionRequest): ExportPrediction {
   };
 }
 
-/** Cut points of a keyframe copy: start down, end up to whole seconds, end inside the clip. */
-export function snapToSeconds(startMs: number, endMs: number, durationMs: number): [number, number] {
-  return [Math.floor(startMs / 1000) * 1000, Math.min(Math.ceil(endMs / 1000) * 1000, durationMs)];
+/**
+ * Cut points of a keyframe copy (fn8_export::snap_segments with the 1 s GOP of
+ * fn8 clips): each start moves down and each end moves up to whole seconds,
+ * the last end stays inside the clip, and segments that then touch join.
+ */
+export function snapSegments(segments: Segment[], durationMs: number): Segment[] {
+  const snapped: Segment[] = [];
+  for (const s of segments) {
+    const start = Math.min(Math.floor(s.start_ms / 1000) * 1000, durationMs);
+    const end = Math.min(Math.ceil(s.end_ms / 1000) * 1000, durationMs);
+    const last = snapped[snapped.length - 1];
+    if (last && start <= last.end_ms) last.end_ms = Math.max(last.end_ms, end);
+    else snapped.push({ start_ms: start, end_ms: end });
+  }
+  return snapped;
 }

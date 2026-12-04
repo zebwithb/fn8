@@ -153,6 +153,12 @@ export interface OutputFormat {
   below_quality_floor: boolean;
 }
 
+/** fn8_export::Segment: one kept range of the source clip. */
+export interface Segment {
+  start_ms: number;
+  end_ms: number;
+}
+
 /** fn8_ui::ExportPredictionRequest */
 export interface ExportPredictionRequest {
   source_width: number;
@@ -160,8 +166,8 @@ export interface ExportPredictionRequest {
   source_fps: number;
   source_bytes: number;
   source_duration_ms: number;
-  start_ms: number;
-  end_ms: number;
+  /** Kept ranges, in order. One segment is a trim; several are cuts. */
+  segments: Segment[];
   target: ExportTarget;
   audio_bitrate: number;
 }
@@ -183,8 +189,8 @@ export interface ExportPrediction {
 /** fn8_ui::ExportRequest */
 export interface ExportRequest {
   clip_path: string;
-  start_ms: number;
-  end_ms: number;
+  /** Kept ranges, in order. One segment is a trim; several are cuts. */
+  segments: Segment[];
   target: ExportTarget;
   copy_to_clipboard: boolean;
   keyframe_copy: boolean;

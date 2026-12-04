@@ -375,6 +375,25 @@ const STATES: State[] = [
     },
   },
   {
+    name: "editor-cuts",
+    hash: MALENIA,
+    setup: async (page) => {
+      // The mock video is 8 s long, so the playhead stays inside it: cut 0:02 to 0:06.
+      await page.locator(".size-meter").waitFor();
+      await page.keyboard.press("2");
+      for (let i = 0; i < 2; i += 1) await page.keyboard.press("ArrowRight");
+      await page.keyboard.press("s");
+      for (let i = 0; i < 4; i += 1) await page.keyboard.press("ArrowRight");
+      await page.keyboard.press("s");
+      for (let i = 0; i < 2; i += 1) await page.keyboard.press("ArrowLeft");
+      await page.keyboard.press("x");
+      await page.locator(".cut-part").waitFor();
+      await page.getByRole("button", { name: "Keep" }).waitFor();
+      await page.locator(".transport-end span", { hasText: "56.0 s" }).waitFor();
+      await page.locator(".size-meter-format", { hasText: "56.0 s" }).waitFor();
+    },
+  },
+  {
     name: "settings",
     hash: "#/settings/clip",
     mockup: "settings",
