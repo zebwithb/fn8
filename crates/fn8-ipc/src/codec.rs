@@ -1,6 +1,8 @@
+//! JSON-line framing with a hard line limit.
+
 use std::io::{self, Read};
 
-use fn8_types::ipc::{Event, Request};
+use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{IpcError, MAX_LINE_BYTES};
 
@@ -15,13 +17,9 @@ pub(crate) struct LineReader<R> {
 
 impl<R: Read> LineReader<R> {
     pub(crate) fn new(reader: R) -> Self {
-        Self::with_pending(reader, Vec::new())
-    }
-
-    pub(crate) fn with_pending(reader: R, pending: Vec<u8>) -> Self {
         Self {
             reader,
-            pending,
+            pending: Vec::new(),
             discarding: false,
         }
     }
@@ -98,15 +96,10 @@ impl<R: Read> LineReader<R> {
     }
 }
 
-pub(crate) fn encode_request(req: &Request) -> Result<Vec<u8>, IpcError> {
-    finish_encoded(serde_json::to_vec(req).map_err(|e| IpcError::InvalidMessage(e.to_string()))?)
-}
-
-pub(crate) fn encode_event(event: &Event) -> Result<Vec<u8>, IpcError> {
-    finish_encoded(serde_json::to_vec(event).map_err(|e| IpcError::InvalidMessage(e.to_string()))?)
-}
-
-fn finish_encoded(mut bytes: Vec<u8>) -> Result<Vec<u8>, IpcError> {
+/// Serializes one message as a JSON line, `\n` included. Fails if the line exceeds the limit.
+pub(crate) fn encode<T: Serialize>(message: &T) -> Result<Vec<u8>, IpcError> {
+    let mut bytes =
+        serde_json::to_vec(message).map_err(|e| IpcError::InvalidMessage(e.to_string()))?;
     bytes.push(b'\n');
     if bytes.len() > MAX_LINE_BYTES {
         return Err(IpcError::LineTooLong {
@@ -116,14 +109,72 @@ fn finish_encoded(mut bytes: Vec<u8>) -> Result<Vec<u8>, IpcError> {
     Ok(bytes)
 }
 
-pub(crate) fn decode_request(line: &[u8]) -> Result<Request, IpcError> {
-    let s = std::str::from_utf8(line)
-        .map_err(|e| IpcError::InvalidMessage(format!("invalid UTF-8: {e}")))?;
-    serde_json::from_str(s).map_err(|e| IpcError::InvalidMessage(e.to_string()))
+/// Parses one line (without `\n`) as a message.
+pub(crate) fn decode<T: DeserializeOwned>(line: &[u8]) -> Result<T, IpcError> {
+    serde_json::from_slice(line).map_err(|e| IpcError::InvalidMessage(e.to_string()))
 }
 
-pub(crate) fn decode_event(line: &[u8]) -> Result<Event, IpcError> {
-    let s = std::str::from_utf8(line)
-        .map_err(|e| IpcError::InvalidMessage(format!("invalid UTF-8: {e}")))?;
-    serde_json::from_str(s).map_err(|e| IpcError::InvalidMessage(e.to_string()))
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Endless bytes without a newline, then one short line.
+    struct Flood {
+        left: usize,
+        tail: &'static [u8],
+    }
+
+    impl Read for Flood {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.left > 0 {
+                let n = buf.len().min(self.left);
+                buf[..n].fill(b'x');
+                self.left -= n;
+                return Ok(n);
+            }
+            let n = buf.len().min(self.tail.len());
+            buf[..n].copy_from_slice(&self.tail[..n]);
+            self.tail = &self.tail[n..];
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn huge_line_uses_bounded_memory_and_next_line_arrives() {
+        let mut reader = LineReader::new(Flood {
+            left: 50 * 1024 * 1024,
+            tail: b"\n{\"ok\":1}\n",
+        });
+        assert!(matches!(
+            reader.read_line(),
+            Err(IpcError::LineTooLong {
+                max: MAX_LINE_BYTES
+            })
+        ));
+        assert!(
+            reader.pending.capacity() <= 2 * (MAX_LINE_BYTES + READ_CHUNK),
+            "buffer grew to {} bytes",
+            reader.pending.capacity()
+        );
+        assert_eq!(reader.read_line().unwrap().unwrap(), b"{\"ok\":1}");
+        assert_eq!(reader.read_line().unwrap(), None);
+    }
+
+    #[test]
+    fn line_at_limit_passes_and_one_byte_more_fails() {
+        let mut data = vec![b'a'; MAX_LINE_BYTES - 1];
+        data.push(b'\n');
+        data.extend(vec![b'b'; MAX_LINE_BYTES]);
+        data.push(b'\n');
+        let mut reader = LineReader::new(&data[..]);
+        assert_eq!(
+            reader.read_line().unwrap().unwrap().len(),
+            MAX_LINE_BYTES - 1
+        );
+        assert!(matches!(
+            reader.read_line(),
+            Err(IpcError::LineTooLong { .. })
+        ));
+        assert_eq!(reader.read_line().unwrap(), None);
+    }
 }

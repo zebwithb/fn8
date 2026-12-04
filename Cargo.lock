@@ -504,8 +504,10 @@ version = "0.1.0"
 dependencies = [
  "fn8-types",
  "interprocess",
+ "serde",
  "serde_json",
  "thiserror",
+ "windows",
 ]
 
 [[package]]

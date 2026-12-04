@@ -1,3 +1,5 @@
+//! Windows security for the pipe: only the current user can open it.
+
 use std::{
     ffi::c_void,
     io,
@@ -5,14 +7,11 @@ use std::{
 };
 
 use interprocess::os::windows::security_descriptor::{
-    BorrowedSecurityDescriptor, SecurityDescriptor,
+    AsSecurityDescriptorExt, BorrowedSecurityDescriptor, SecurityDescriptor,
 };
 use windows::{
     Win32::{
-        Foundation::{
-            ERROR_BROKEN_PIPE, ERROR_INSUFFICIENT_BUFFER, ERROR_PIPE_NOT_CONNECTED, HANDLE, HLOCAL,
-            LocalFree,
-        },
+        Foundation::{ERROR_INSUFFICIENT_BUFFER, HANDLE, HLOCAL, LocalFree},
         Security::{
             Authorization::{
                 ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
@@ -20,10 +19,7 @@ use windows::{
             },
             GetTokenInformation, PSECURITY_DESCRIPTOR, TOKEN_QUERY, TOKEN_USER, TokenUser,
         },
-        System::{
-            Pipes::PeekNamedPipe,
-            Threading::{GetCurrentProcess, OpenProcessToken},
-        },
+        System::Threading::{GetCurrentProcess, OpenProcessToken},
     },
     core::{PCWSTR, PWSTR},
 };
@@ -42,12 +38,12 @@ impl Drop for LocalFreeGuard {
 }
 
 /// Returns the current Windows user's SID string (e.g. `"S-1-5-21-..."`).
-pub(crate) fn current_user_sid_string() -> io::Result<String> {
+fn current_user_sid_string() -> io::Result<String> {
     let mut raw_token = HANDLE::default();
     // SAFETY: `GetCurrentProcess()` returns a pseudo-handle; `raw_token` is initialized on success
     // and immediately wrapped in `OwnedHandle` so it is always closed.
     unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut raw_token) }
-        .map_err(|e| io::Error::from_raw_os_error(e.code().0))?;
+        .map_err(io::Error::from)?;
     // SAFETY: `OpenProcessToken` succeeded and returned an owned valid token handle.
     let token = unsafe { OwnedHandle::from_raw_handle(raw_token.0) };
 
@@ -65,10 +61,12 @@ pub(crate) fn current_user_sid_string() -> io::Result<String> {
     if let Err(err) = size_res
         && err.code() != ERROR_INSUFFICIENT_BUFFER.to_hresult()
     {
-        return Err(io::Error::from_raw_os_error(err.code().0));
+        return Err(err.into());
     }
     if needed < std::mem::size_of::<TOKEN_USER>() as u32 {
-        return Err(io::Error::other("GetTokenInformation returned too-small size"));
+        return Err(io::Error::other(
+            "GetTokenInformation returned too-small size",
+        ));
     }
 
     // Use u64-aligned storage so casting to `*const TOKEN_USER` satisfies pointer alignment.
@@ -84,7 +82,7 @@ pub(crate) fn current_user_sid_string() -> io::Result<String> {
             &mut needed,
         )
     }
-    .map_err(|e| io::Error::from_raw_os_error(e.code().0))?;
+    .map_err(io::Error::from)?;
 
     // SAFETY: `GetTokenInformation(TokenUser)` initializes a `TOKEN_USER` at the start of `buf`.
     let token_user = unsafe { &*(buf.as_ptr().cast::<TOKEN_USER>()) };
@@ -92,20 +90,25 @@ pub(crate) fn current_user_sid_string() -> io::Result<String> {
     let mut sid_pwstr = PWSTR::null();
     // SAFETY: `token_user.User.Sid` points into `buf`, which stays alive for this call.
     unsafe { ConvertSidToStringSidW(token_user.User.Sid, &mut sid_pwstr) }
-        .map_err(|e| io::Error::from_raw_os_error(e.code().0))?;
+        .map_err(io::Error::from)?;
     let _sid_guard = LocalFreeGuard(sid_pwstr.0.cast());
 
     // SAFETY: `ConvertSidToStringSidW` produces a valid NUL-terminated UTF-16 string.
     unsafe { sid_pwstr.to_string() }.map_err(io::Error::other)
 }
 
+/// The SDDL text of the pipe DACL: protected (`D:P`), one Allow Generic-All ACE for the
+/// current user's SID. No Everyone, Anonymous or other ACEs.
+fn current_user_only_sddl() -> io::Result<String> {
+    Ok(format!("D:P(A;;GA;;;{})", current_user_sid_string()?))
+}
+
 /// Builds a Windows [`SecurityDescriptor`] granting full access exclusively to the current user.
 pub(crate) fn current_user_only_sd() -> io::Result<SecurityDescriptor> {
-    let sid = current_user_sid_string()?;
-    // Protected DACL (`D:P`) with a single Allow Generic-All ACE for the current user's SID.
-    // No Everyone, Anonymous, or other user ACEs are present.
-    let sddl = format!("D:P(A;;GA;;;{sid})\0");
-    let sddl_utf16: Vec<u16> = sddl.encode_utf16().collect();
+    let sddl_utf16: Vec<u16> = current_user_only_sddl()?
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
 
     let mut sd_ptr = PSECURITY_DESCRIPTOR::default();
     // SAFETY: `sddl_utf16` is NUL-terminated UTF-16; `sd_ptr` is freed by `LocalFreeGuard`.
@@ -117,7 +120,7 @@ pub(crate) fn current_user_only_sd() -> io::Result<SecurityDescriptor> {
             None,
         )
     }
-    .map_err(|e| io::Error::from_raw_os_error(e.code().0))?;
+    .map_err(io::Error::from)?;
     let _sd_guard = LocalFreeGuard(sd_ptr.0);
 
     // SAFETY: `sd_ptr.0` is a valid self-relative security descriptor from SDDL conversion, and
@@ -125,27 +128,20 @@ pub(crate) fn current_user_only_sd() -> io::Result<SecurityDescriptor> {
     unsafe { BorrowedSecurityDescriptor::from_ptr(sd_ptr.0.cast_const()) }.to_owned_sd()
 }
 
-/// Peeks a named pipe without blocking.
-///
-/// Returns `Ok(Some(bytes_avail))` if open (`0` means no bytes yet), or `Ok(None)` if the peer
-/// closed the pipe.
-pub(crate) fn peek_pipe_avail(stream: &interprocess::local_socket::Stream) -> io::Result<Option<u32>> {
-    let interprocess::local_socket::Stream::NamedPipe(pipe) = stream;
-    let handle = HANDLE(pipe.as_handle().as_raw_handle());
-    let mut avail = 0u32;
-    // SAFETY: `handle` is a valid open named-pipe handle and `avail` is a valid out-pointer.
-    let res = unsafe { PeekNamedPipe(handle, None, 0, None, Some(&mut avail), None) };
-    match res {
-        Ok(()) => Ok(Some(avail)),
-        Err(e) => {
-            let code = e.code();
-            if code == ERROR_BROKEN_PIPE.to_hresult()
-                || code == ERROR_PIPE_NOT_CONNECTED.to_hresult()
-            {
-                Ok(None)
-            } else {
-                Err(io::Error::from_raw_os_error(code.0))
-            }
-        }
+#[cfg(test)]
+mod tests {
+    use windows::Win32::Security::DACL_SECURITY_INFORMATION;
+
+    use super::*;
+
+    #[test]
+    fn pipe_dacl_grants_only_current_user() {
+        let sid = current_user_sid_string().unwrap();
+        assert!(sid.starts_with("S-1-5-"), "{sid}");
+        let sd = current_user_only_sd().unwrap();
+        let dacl = sd
+            .serialize(DACL_SECURITY_INFORMATION.0, |s| s.to_string_lossy())
+            .unwrap();
+        assert_eq!(dacl, format!("D:P(A;;GA;;;{sid})"));
     }
 }
