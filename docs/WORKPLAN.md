@@ -6,25 +6,30 @@ This plan splits [PLAN.md](PLAN.md) into work packages (WPs) that agents build a
 
 ## 1. Lanes
 
-The owner asked for Fable 5.2 for UI/UX design, and for agy and omp agents to use as many tokens as possible. Two subscriptions run in parallel:
+The owner asked for Fable 5.2 for UI/UX design, for Gemini models on all agy agents, and for agy and omp agents to use as many tokens as possible. Two subscriptions run in parallel:
 
 | Lane | T3 provider | Model | Quota | Work |
 |---|---|---|---|---|
 | omp-fable | `acpRegistry_ohmp` | `anthropic/claude-fable-5-2` | Anthropic plan | UI/UX design (WP-D1), design review (WP-D2) |
 | omp-opus | `acpRegistry_ohmp` | `anthropic/claude-opus-5-5` | Anthropic plan | Critical path (WP-V1), integration (wave 2) |
-| agy-opus | `antigravity` | `claude-opus-5-5` | Google AI plan | Most module WPs |
+| agy-carbon | `antigravity` | `gemini-4-carbon` | Google AI plan | Hard modules with long test loops (WP-M1, WP-A1) |
+| agy-neon | `antigravity` | `gemini-4-neon` | Google AI plan | Normal modules (WP-R1, WP-I1, WP-S1, WP-L1, WP-U1) |
+| agy-hydrogen | `antigravity` | `gemini-4-hydrogen` | Google AI plan | Small jobs (WP-P1, WP-T1) |
+
+Google describes the 3 models like this ([Choosing a model](https://aistudio.google.com/docs/choosing-a-model)): Hydrogen is fast and fits routine code edits and parallel worker agents. Neon fits multi-file software engineering. Carbon fits long background runs and deep checks against tests, and is the escalation when Neon gets stuck.
 
 Rules:
 
-1. Thinking level follows the delegate rule: low for small jobs, medium for normal modules, high for the hard ones (see `docs/workplan/launch.json`).
-2. If an agy agent stops on a quota limit or fails twice, start the same brief on the omp-opus lane.
-3. Gemini models through agy are not used. The delegate rule allows only Opus 5.5 and Fable 5.2. The owner can allow Gemini later.
+1. agy agents use Gemini models only. The owner said: "for agy subagents/harness make sure to use gemini models". Claude models through agy also hit "Third-party quota reached" in the wave 0 smoke test.
+2. The thinking level is `high` for every agy package (the Gemini default for coding). omp levels are in `docs/workplan/launch.json`.
+3. If an agy agent gets stuck or fails twice, start the same brief one lane higher: Hydrogen to Neon, Neon to Carbon, Carbon to omp-opus (`escalation` in `launch.json`).
+4. If the Google AI plan quota runs out, the waiting packages move to the omp-opus lane.
 
 ## 2. Machines
 
 | Machine | State | Use |
 |---|---|---|
-| Desktop (this PC): Windows 11, RTX 4070, 16 threads, 32 GB, 120 GB free on C: | T3 linked, all providers | All work. GPU tests. The only machine with agy. |
+| Desktop (this PC): Windows 11, RTX 4070, 16 threads, 32 GB, 120 GB free on C: | T3 linked, all providers | All work. GPU tests. The only machine with agy (Gemini). |
 | build server: Ubuntu 24.04, 32 cores, 125 GB, 2 x RTX 3090 | SSH works, not linked to T3, no Rust | Optional: the platform-neutral crates (WP-R1, WP-L1, WP-P1) and long test runs. Needs a T3 link, a Rust install and a git remote first. |
 | VPS: 4 cores, 7 GB | T3 linked, disk 99% full | No builds. |
 | Laptop | Offline | None now. |
@@ -50,15 +55,15 @@ flowchart TB
   subgraph W1["Wave 1: 11 work packages in parallel"]
     V1["WP-V1 capture + NVENC<br/>omp Opus high"]
     D1["WP-D1 UI/UX design<br/>omp Fable high"]
-    M1["WP-M1 mux + size check + AAC<br/>agy high"]
-    A1["WP-A1 audio capture<br/>agy high"]
-    R1["WP-R1 ring buffer<br/>agy medium"]
-    I1["WP-I1 hotkey + game detection<br/>agy medium"]
-    S1["WP-S1 tray, sound, clipboard<br/>agy medium"]
-    L1["WP-L1 clip library<br/>agy medium"]
-    U1["WP-U1 UI skeleton<br/>agy medium"]
-    P1["WP-P1 IPC<br/>agy low"]
-    T1["WP-T1 owner test kit<br/>agy low"]
+    M1["WP-M1 mux + size check + AAC<br/>agy Gemini Carbon"]
+    A1["WP-A1 audio capture<br/>agy Gemini Carbon"]
+    R1["WP-R1 ring buffer<br/>agy Gemini Neon"]
+    I1["WP-I1 hotkey + game detection<br/>agy Gemini Neon"]
+    S1["WP-S1 tray, sound, clipboard<br/>agy Gemini Neon"]
+    L1["WP-L1 clip library<br/>agy Gemini Neon"]
+    U1["WP-U1 UI skeleton<br/>agy Gemini Neon"]
+    P1["WP-P1 IPC<br/>agy Gemini Hydrogen"]
+    T1["WP-T1 owner test kit<br/>agy Gemini Hydrogen"]
   end
   G1{"Gate 1<br/>merge, checks,<br/>owner M0 FPS test"}
   subgraph W2["Wave 2: integration"]
@@ -80,15 +85,15 @@ flowchart TB
 |---|---|---|---|---|
 | [WP-V1](workplan/WP-V1.md) | Capture and NVENC encode (M0) | omp Opus, high | `crates/fn8-capture`, `crates/fn8-encode` | 30 s noise encode stays inside the bitrate budget |
 | [WP-D1](workplan/WP-D1.md) | UI/UX design | omp Fable, high | `design/`, `assets/tray/`, `assets/sounds/` | Contrast, icon sizes and sound limits checked by scripts |
-| [WP-M1](workplan/WP-M1.md) | MP4 mux, size check, AAC | agy Opus, high | `crates/fn8-media` | File at or below the limit whenever `over_limit` is false |
-| [WP-A1](workplan/WP-A1.md) | Audio capture | agy Opus, high | `crates/fn8-audio` | 3 s loopback within 1% of 48 kHz, silence filled |
-| [WP-R1](workplan/WP-R1.md) | Ring buffer | agy Opus, medium | `crates/fn8-ring` | Property tests: keyframe at front, 2 keyframes kept |
-| [WP-I1](workplan/WP-I1.md) | Hotkey and game detection | agy Opus, medium | `crates/fn8-input` | Arm rules, raw key parser |
-| [WP-S1](workplan/WP-S1.md) | Tray, sounds, clipboard, autostart | agy Opus, medium | `crates/fn8-shell` | `DROPFILES` bytes, volume scaling |
-| [WP-L1](workplan/WP-L1.md) | Clip library index | agy Opus, medium | `crates/fn8-library` | Cap never removes favorites, 2 writers without lock errors |
-| [WP-U1](workplan/WP-U1.md) | UI skeleton | agy Opus, medium | `crates/fn8-ui`, `ui/` | Mock-mode screens without console errors |
-| [WP-P1](workplan/WP-P1.md) | IPC transport | agy Opus, low | `crates/fn8-ipc` | Split client without deadlock |
-| [WP-T1](workplan/WP-T1.md) | Owner test kit | agy Opus, low | `scripts/perf-ab.ps1`, `docs/owner-tests.md` | `-SelfTest` fails on each exceeded limit |
+| [WP-M1](workplan/WP-M1.md) | MP4 mux, size check, AAC | agy Gemini Carbon, high | `crates/fn8-media` | File at or below the limit whenever `over_limit` is false |
+| [WP-A1](workplan/WP-A1.md) | Audio capture | agy Gemini Carbon, high | `crates/fn8-audio` | 3 s loopback within 1% of 48 kHz, silence filled |
+| [WP-R1](workplan/WP-R1.md) | Ring buffer | agy Gemini Neon, high | `crates/fn8-ring` | Property tests: keyframe at front, 2 keyframes kept |
+| [WP-I1](workplan/WP-I1.md) | Hotkey and game detection | agy Gemini Neon, high | `crates/fn8-input` | Arm rules, raw key parser |
+| [WP-S1](workplan/WP-S1.md) | Tray, sounds, clipboard, autostart | agy Gemini Neon, high | `crates/fn8-shell` | `DROPFILES` bytes, volume scaling |
+| [WP-L1](workplan/WP-L1.md) | Clip library index | agy Gemini Neon, high | `crates/fn8-library` | Cap never removes favorites, 2 writers without lock errors |
+| [WP-U1](workplan/WP-U1.md) | UI skeleton | agy Gemini Neon, high | `crates/fn8-ui`, `ui/` | Mock-mode screens without console errors |
+| [WP-P1](workplan/WP-P1.md) | IPC transport | agy Gemini Hydrogen, high | `crates/fn8-ipc` | Split client without deadlock |
+| [WP-T1](workplan/WP-T1.md) | Owner test kit | agy Gemini Hydrogen, high | `scripts/perf-ab.ps1`, `docs/owner-tests.md` | `-SelfTest` fails on each exceeded limit |
 
 Launch order: the 8 packages with priority 1 in `launch.json` start at once. WP-U1, WP-P1 and WP-T1 start when a slot is free.
 
@@ -107,9 +112,9 @@ The main thread writes these briefs after it reviews the wave 1 results, because
 | WP | Title | Lane | Depends on |
 |---|---|---|---|
 | WP-REC | Recorder `fn8.exe`: threads, save flow, state, config reload, recovery | omp Opus, high | V1, M1, R1, A1, I1, S1, L1, P1 |
-| WP-U2 | UI screens from the design, real backend | agy Opus, high | D1, U1, L1, P1, S1 |
+| WP-U2 | UI screens from the design, real backend | agy Gemini Neon, xhigh | D1, U1, L1, P1, S1 |
 | WP-X1 | Trim and export: keyframe copy, NVDEC to NVENC re-encode, size retry | omp Opus, high | V1, M1 |
-| WP-Q1 | End-to-end tests: synthetic source to saved clip under each limit | agy Opus, medium | REC |
+| WP-Q1 | End-to-end tests: synthetic source to saved clip under each limit | agy Gemini Neon, high | REC |
 | WP-D2 | Design review of the built UI against WP-D1 | omp Fable, high | U2 |
 
 Gate 2: owner tests 2 to 4 in `docs/owner-tests.md` (Discord paste, F8 in an elevated game, tray and sounds).
@@ -130,7 +135,7 @@ Gate 2: owner tests 2 to 4 in `docs/owner-tests.md` (Discord paste, F8 in an ele
 
 ## 6. Risks
 
-1. Not tested: long agy agent runs on Windows Rust builds. The wave 0 smoke test covers only a short run.
+1. Not tested: long Gemini agent runs on Windows Rust builds through agy. The wave 0 smoke tests cover only a short run.
 2. Load on the desktop: 8 agents that compile at once slow the PC, and GPU tests use NVENC. If the owner wants to play, the main thread stops the agents with `task_cancel`.
 3. Disk: each worktree `target` folder takes several GB. Remove merged worktrees after each gate.
 4. Contract drift: two WPs can read a contract in different ways. The integrator finds this at merge time and fixes it in wave 2.

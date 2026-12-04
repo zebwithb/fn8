@@ -1,6 +1,6 @@
 # WP-T1: owner test kit
 
-Lane: Opus 5.5, thought level low (agy). Wave 1. Depends on: nothing.
+Lane: Gemini 4 Hydrogen, thought level high (agy). Wave 1. Depends on: nothing.
 
 ## Goal
 

@@ -1,6 +1,6 @@
 # WP-M1: MP4 mux with size check, AAC encoder
 
-Lane: Opus 5.5, thought level high (agy). Wave 1. Depends on: nothing.
+Lane: Gemini 4 Carbon, thought level high (agy). Wave 1. Depends on: nothing.
 
 ## Goal
 

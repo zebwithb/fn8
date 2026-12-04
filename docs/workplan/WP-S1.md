@@ -1,6 +1,6 @@
 # WP-S1: tray, sounds, clipboard, autostart
 
-Lane: Opus 5.5, thought level medium (agy). Wave 1. Depends on: nothing (the icon and sound files come from WP-D1 later; your API takes bytes).
+Lane: Gemini 4 Neon, thought level high (agy). Wave 1. Depends on: nothing (the icon and sound files come from WP-D1 later; your API takes bytes).
 
 ## Goal
 

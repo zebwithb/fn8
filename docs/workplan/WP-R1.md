@@ -1,6 +1,6 @@
 # WP-R1: packet ring buffer
 
-Lane: Opus 5.5, thought level medium (agy). Wave 1. Depends on: nothing. Platform-neutral.
+Lane: Gemini 4 Neon, thought level high (agy). Wave 1. Depends on: nothing. Platform-neutral.
 
 ## Goal
 

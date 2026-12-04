@@ -1,6 +1,6 @@
 # WP-U1: UI app skeleton (Tauri + Svelte)
 
-Lane: Opus 5.5, thought level medium (agy). Wave 1. Depends on: nothing. WP-D1 designs the look at the same time.
+Lane: Gemini 4 Neon, thought level high (agy). Wave 1. Depends on: nothing. WP-D1 designs the look at the same time.
 
 ## Goal
 

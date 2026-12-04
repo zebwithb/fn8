@@ -2,7 +2,14 @@
   "lanes": {
     "omp-fable": { "providerInstanceId": "acpRegistry_ohmp", "model": "anthropic/claude-fable-5-2" },
     "omp-opus": { "providerInstanceId": "acpRegistry_ohmp", "model": "anthropic/claude-opus-5-5" },
-    "agy-opus": { "providerInstanceId": "antigravity", "model": "claude-opus-5-5" }
+    "agy-carbon": { "providerInstanceId": "antigravity", "model": "gemini-4-carbon" },
+    "agy-neon": { "providerInstanceId": "antigravity", "model": "gemini-4-neon" },
+    "agy-hydrogen": { "providerInstanceId": "antigravity", "model": "gemini-4-hydrogen" }
+  },
+  "escalation": {
+    "agy-hydrogen": "agy-neon",
+    "agy-neon": "agy-carbon",
+    "agy-carbon": "omp-opus"
   },
   "taskTemplate": "You are work package {id} ({title}) of fn8, a Windows game-clip recorder in Rust. The owner's words: \"use shadowplay natively in a rust clipping software that aims to create clips under 50mb for easy sharing on discord\" and \"I always press the f8 key to clip\". A low FPS cost is the main goal. You work in your own git worktree. First read docs/workplan/COMMON.md: its rules are binding (nothing visible or audible on the owner's desktop, never open a microphone, commit only on your own branch, edit only your files, start no sub-agents). Then read docs/workplan/{id}.md and do the work. If the .dev folder is missing, run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev-setup.ps1. End with the final message format in COMMON.md section 5.",
   "waves": [
@@ -12,15 +19,15 @@
       "packages": [
         { "id": "WP-V1", "title": "capture and NVENC encode (M0)", "lane": "omp-opus", "options": { "thinking": "high" }, "role": "implementation", "priority": 1 },
         { "id": "WP-D1", "title": "UI/UX design", "lane": "omp-fable", "options": { "thinking": "high" }, "role": "design", "priority": 1 },
-        { "id": "WP-M1", "title": "MP4 mux with size check, AAC encoder", "lane": "agy-opus", "options": { "thought_level": "high" }, "role": "implementation", "priority": 1 },
-        { "id": "WP-A1", "title": "audio capture", "lane": "agy-opus", "options": { "thought_level": "high" }, "role": "implementation", "priority": 1 },
-        { "id": "WP-R1", "title": "packet ring buffer", "lane": "agy-opus", "options": { "thought_level": "medium" }, "role": "implementation", "priority": 1 },
-        { "id": "WP-I1", "title": "save hotkey and game detection", "lane": "agy-opus", "options": { "thought_level": "medium" }, "role": "implementation", "priority": 1 },
-        { "id": "WP-S1", "title": "tray, sounds, clipboard, autostart", "lane": "agy-opus", "options": { "thought_level": "medium" }, "role": "implementation", "priority": 1 },
-        { "id": "WP-L1", "title": "clip library index", "lane": "agy-opus", "options": { "thought_level": "medium" }, "role": "implementation", "priority": 1 },
-        { "id": "WP-U1", "title": "UI app skeleton (Tauri + Svelte)", "lane": "agy-opus", "options": { "thought_level": "medium" }, "role": "implementation", "priority": 2 },
-        { "id": "WP-P1", "title": "IPC transport", "lane": "agy-opus", "options": { "thought_level": "low" }, "role": "implementation", "priority": 2 },
-        { "id": "WP-T1", "title": "owner test kit", "lane": "agy-opus", "options": { "thought_level": "low" }, "role": "implementation", "priority": 2 }
+        { "id": "WP-M1", "title": "MP4 mux with size check, AAC encoder", "lane": "agy-carbon", "options": { "thought_level": "high" }, "role": "implementation", "priority": 1 },
+        { "id": "WP-A1", "title": "audio capture", "lane": "agy-carbon", "options": { "thought_level": "high" }, "role": "implementation", "priority": 1 },
+        { "id": "WP-R1", "title": "packet ring buffer", "lane": "agy-neon", "options": { "thought_level": "high" }, "role": "implementation", "priority": 1 },
+        { "id": "WP-I1", "title": "save hotkey and game detection", "lane": "agy-neon", "options": { "thought_level": "high" }, "role": "implementation", "priority": 1 },
+        { "id": "WP-S1", "title": "tray, sounds, clipboard, autostart", "lane": "agy-neon", "options": { "thought_level": "high" }, "role": "implementation", "priority": 1 },
+        { "id": "WP-L1", "title": "clip library index", "lane": "agy-neon", "options": { "thought_level": "high" }, "role": "implementation", "priority": 1 },
+        { "id": "WP-U1", "title": "UI app skeleton (Tauri + Svelte)", "lane": "agy-neon", "options": { "thought_level": "high" }, "role": "implementation", "priority": 2 },
+        { "id": "WP-P1", "title": "IPC transport", "lane": "agy-hydrogen", "options": { "thought_level": "high" }, "role": "implementation", "priority": 2 },
+        { "id": "WP-T1", "title": "owner test kit", "lane": "agy-hydrogen", "options": { "thought_level": "high" }, "role": "implementation", "priority": 2 }
       ]
     }
   ]
