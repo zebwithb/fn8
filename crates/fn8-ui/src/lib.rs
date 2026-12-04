@@ -1,24 +1,32 @@
-//! Tauri 2 desktop UI for `fn8` (`fn8-ui.exe`).
+//! Tauri 2 desktop UI of fn8 (`fn8-ui.exe`). Work package WP-U1.
 //!
-//! Work package WP-U1 (`docs/workplan/WP-U1.md`).
-//! The UI process starts on request and exits when the main window closes,
-//! keeping zero tray icons or hidden windows during gameplay.
+//! The UI process starts on request and exits when its window closes. It
+//! never keeps a tray icon or a hidden window, so it costs nothing during play.
 //!
-//! # Public API contract
+//! # API contract
 //!
-//! - [`Backend`]: trait encapsulating every operation required by the UI screens
-//!   (status, buffer toggle, save now, hotkey test, first run, clip list, storage usage,
-//!   favorite, title, rename, delete through [`Recycler`], undo delete, copy to clipboard,
-//!   start drag, open folder, read/write config with `toml_edit`, export prediction, export).
-//! - [`MockBackend`], [`Recycler`], [`RecordingRecycler`]: Wave 1 mock backend and fake recycler.
-//! - [`config_store`]: `toml_edit` config reader/writer that preserves comments and unknown keys.
-//! - [`single_instance::SingleInstanceGuard`]: single-instance guard for `fn8-ui.exe` only.
-//! - [`types`]: serializable request/response structs and [`types::predict_export_budget`].
-//! - [`run_with_backend`] / [`run`]: Tauri application entrypoints.
+//! - [`Backend`]: every operation the screens need: status, buffer on/off,
+//!   save now, hotkey test, first run, clip list, storage usage, favorite,
+//!   title, rename, delete through a [`Recycler`], undo delete, copy to
+//!   clipboard, drag-out, open folder, read and write config, export
+//!   prediction and export.
+//! - [`MockBackend`] with sample clips, and [`RecordingRecycler`], a fake
+//!   recycler. The real backend (IPC, library, clipboard) comes in wave 2.
+//! - [`config_store`]: `config.toml` through `toml_edit`. Writes keep comments
+//!   and unknown keys.
+//! - [`types`]: request and response types of the commands, and
+//!   [`predict_export_budget`], which uses `fn8_types::budget`.
+//! - [`SingleInstanceGuard`]: one `fn8-ui.exe` per user session. It does not
+//!   touch `fn8.exe`.
+//! - [`run`] and [`run_with_backend`]: start the window.
+//!
+//! The frontend lives in `ui/`. `ui/src/lib/types.ts` mirrors the JSON of
+//! these types, and `tests/contract.rs` writes the fixtures that its tests read.
 
 pub mod backend;
 pub mod commands;
 pub mod config_store;
+mod drag;
 pub mod error;
 pub mod single_instance;
 pub mod types;
@@ -33,29 +41,27 @@ pub use error::BackendError;
 pub use single_instance::{SingleInstanceGuard, UI_INSTANCE_MUTEX};
 pub use types::{
     ClipFilter, DeletedClip, ExportPrediction, ExportPredictionRequest, ExportRequest,
-    ExportTarget, HotkeyTestResult, StorageUsage, predict_export_budget, vk_to_label,
+    ExportTarget, HotkeyTestResult, StorageUsage, predict_export_budget, snap_to_seconds,
+    vk_to_label,
 };
 
-/// Run the Tauri UI window with the default Wave 1 [`MockBackend`].
+/// Start the window with the wave 1 [`MockBackend`].
 pub fn run() -> Result<(), tauri::Error> {
     run_with_backend(Arc::new(MockBackend::new()))
 }
 
-/// Run the Tauri UI window with the provided [`Backend`] implementation.
+/// Start the window with `backend`. Returns when the window closes.
 ///
-/// The window exits cleanly when closed; no tray icon or hidden webview is retained.
+/// The asset protocol serves only the clip folder (`$VIDEO/fn8` from
+/// `tauri.conf.json`, plus the configured folder added here).
 pub fn run_with_backend(backend: Arc<dyn Backend>) -> Result<(), tauri::Error> {
     let app_state = AppState::new(Arc::clone(&backend));
 
     tauri::Builder::default()
-        .plugin(tauri_plugin_drag::init())
         .manage(app_state)
         .setup(move |app| {
-            if let Ok(usage) = backend.storage_usage() {
-                let _ = app
-                    .asset_protocol_scope()
-                    .allow_directory(&usage.clip_folder, true);
-            }
+            let folder = backend.storage_usage()?.clip_folder;
+            app.asset_protocol_scope().allow_directory(&folder, true)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

@@ -39,7 +39,7 @@ impl SingleInstanceGuard {
 
         // SAFETY: `wide` is null-terminated and lives for the duration of `CreateMutexW`.
         let handle = unsafe { CreateMutexW(None, false, PCWSTR(wide.as_ptr())) }
-            .map_err(|err| std::io::Error::from_raw_os_error(err.code().0))?;
+            .map_err(std::io::Error::other)?;
 
         // SAFETY: `GetLastError` reads the calling thread's last-error code immediately
         // after `CreateMutexW`.
@@ -67,5 +67,20 @@ impl Drop for SingleInstanceGuard {
         use windows::Win32::Foundation::CloseHandle;
         // SAFETY: `self.handle` was created by `CreateMutexW` in `acquire` and is closed once here.
         let _ = unsafe { CloseHandle(self.handle) };
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn second_guard_is_refused_until_the_first_drops() {
+        let name = format!("Local\\fn8-ui-test-{}", std::process::id());
+        let first = SingleInstanceGuard::acquire(&name).unwrap();
+        assert!(first.is_some());
+        assert!(SingleInstanceGuard::acquire(&name).unwrap().is_none());
+        drop(first);
+        assert!(SingleInstanceGuard::acquire(&name).unwrap().is_some());
     }
 }

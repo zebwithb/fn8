@@ -14,7 +14,8 @@ use crate::config_store::{parse_config, read_config_file, update_config_toml, wr
 use crate::error::BackendError;
 use crate::types::{
     ClipFilter, DeletedClip, ExportPrediction, ExportPredictionRequest, ExportRequest,
-    HotkeyTestResult, StorageUsage, predict_export_budget, vk_to_label,
+    ExportTarget, HotkeyTestResult, StorageUsage, predict_export_budget, snap_to_seconds,
+    vk_to_label,
 };
 
 /// Abstraction for deleting a clip without permanent removal (Recycle Bin in production,
@@ -102,10 +103,12 @@ pub trait Backend: Send + Sync {
     /// Put the clip file onto the clipboard (`CF_HDROP` in production).
     fn copy_to_clipboard(&self, path: &Path) -> Result<(), BackendError>;
 
-    /// Initiate an OS drag-out of the clip file.
-    fn start_drag(&self, path: &Path) -> Result<(), BackendError>;
+    /// Check that `path` is a library clip and return the file to drag out.
+    /// The Tauri command runs the OS drag (copy effect only) with this file.
+    fn start_drag(&self, path: &Path) -> Result<PathBuf, BackendError>;
 
-    /// Open the folder containing `path` in the OS file explorer.
+    /// Show `path` in File Explorer: a folder opens, a file opens its folder
+    /// with the file selected.
     fn open_folder(&self, path: &Path) -> Result<(), BackendError>;
 
     /// Read the user configuration.
@@ -321,7 +324,7 @@ impl Backend for MockBackend {
             .cloned()
             .collect();
 
-        clips.sort_by(|a, b| b.created_unix_ms.cmp(&a.created_unix_ms));
+        clips.sort_by_key(|clip| std::cmp::Reverse(clip.created_unix_ms));
         Ok(clips)
     }
 
@@ -442,13 +445,13 @@ impl Backend for MockBackend {
         Ok(())
     }
 
-    fn start_drag(&self, path: &Path) -> Result<(), BackendError> {
+    fn start_drag(&self, path: &Path) -> Result<PathBuf, BackendError> {
         let mut state = self.state.lock().expect("mock backend mutex poisoned");
         if !state.clips.iter().any(|c| c.path == path) {
             return Err(BackendError::NotFound(path.display().to_string()));
         }
         state.audit.dragged_paths.push(path.to_path_buf());
-        Ok(())
+        Ok(path.to_path_buf())
     }
 
     fn open_folder(&self, path: &Path) -> Result<(), BackendError> {
@@ -479,6 +482,11 @@ impl Backend for MockBackend {
     }
 
     fn export_clip(&self, request: &ExportRequest) -> Result<ClipMeta, BackendError> {
+        if request.keyframe_copy && request.target != ExportTarget::Original {
+            return Err(BackendError::InvalidInput(
+                "a keyframe copy keeps the original quality; use the Original target".into(),
+            ));
+        }
         let config = self.read_config()?;
         let mut state = self.state.lock().expect("mock backend mutex poisoned");
         let source = state
@@ -488,14 +496,19 @@ impl Backend for MockBackend {
             .cloned()
             .ok_or_else(|| BackendError::NotFound(request.clip_path.display().to_string()))?;
 
+        let (start_ms, end_ms) = if request.keyframe_copy {
+            snap_to_seconds(request.start_ms, request.end_ms, source.duration_ms)
+        } else {
+            (request.start_ms, request.end_ms)
+        };
         let prediction = predict_export_budget(&ExportPredictionRequest {
             source_width: source.width,
             source_height: source.height,
             source_fps: source.fps,
             source_bytes: source.bytes,
             source_duration_ms: source.duration_ms,
-            start_ms: request.start_ms,
-            end_ms: request.end_ms,
+            start_ms,
+            end_ms,
             target: request.target,
             audio_bitrate: config.audio.bitrate,
         })?;
@@ -556,7 +569,10 @@ fn sanitize_stem(raw: &str) -> Result<String, BackendError> {
         ));
     }
     let forbidden = ['<', '>', ':', '"', '/', '\\', '|', '?', '*'];
-    if trimmed.chars().any(|c| forbidden.contains(&c) || c.is_control()) {
+    if trimmed
+        .chars()
+        .any(|c| forbidden.contains(&c) || c.is_control())
+    {
         return Err(BackendError::InvalidInput(
             "clip name contains characters forbidden in Windows file names".into(),
         ));
@@ -564,9 +580,9 @@ fn sanitize_stem(raw: &str) -> Result<String, BackendError> {
     Ok(trimmed.to_string())
 }
 
-/// Default clip folder path used when `Config.storage.folder` is `None`.
+/// Clip folder of the sample data. It does not exist on disk.
 pub fn default_mock_clip_folder() -> PathBuf {
-    PathBuf::from("C:/Users/Player/Videos/fn8")
+    PathBuf::from(r"C:\Users\Player\Videos\fn8")
 }
 
 /// Canonical sample recorder [`Status`] used by [`MockBackend`] and contract fixtures.
@@ -585,7 +601,9 @@ pub fn sample_status() -> Status {
 pub fn sample_clips(root: &Path) -> Vec<ClipMeta> {
     vec![
         ClipMeta {
-            path: root.join("Valorant").join("Valorant 2026-12-04 21-30-05.mp4"),
+            path: root
+                .join("Valorant")
+                .join("Valorant 2026-12-04 21-30-05.mp4"),
             game: "Valorant".into(),
             created_unix_ms: 1_796_419_805_000,
             duration_ms: 30_000,
@@ -613,7 +631,9 @@ pub fn sample_clips(root: &Path) -> Vec<ClipMeta> {
             title: Some("Mirage AWP collateral".into()),
         },
         ClipMeta {
-            path: root.join("Elden Ring").join("Elden Ring 2026-12-03 23-04-12.mp4"),
+            path: root
+                .join("Elden Ring")
+                .join("Elden Ring 2026-12-03 23-04-12.mp4"),
             game: "Elden Ring".into(),
             created_unix_ms: 1_796_339_052_000,
             duration_ms: 45_000,
@@ -626,7 +646,9 @@ pub fn sample_clips(root: &Path) -> Vec<ClipMeta> {
             title: None,
         },
         ClipMeta {
-            path: root.join("Valorant").join("Valorant 2026-12-03 18-45-00.mp4"),
+            path: root
+                .join("Valorant")
+                .join("Valorant 2026-12-03 18-45-00.mp4"),
             game: "Valorant".into(),
             created_unix_ms: 1_796_323_500_000,
             duration_ms: 15_000,
@@ -642,7 +664,7 @@ pub fn sample_clips(root: &Path) -> Vec<ClipMeta> {
 }
 
 fn default_mock_config_toml(clip_folder: &Path) -> String {
-    let folder = clip_folder.to_string_lossy().replace('\\', "/");
+    let folder = clip_folder.display();
     format!(
         "# fn8 user settings\n\
          start_with_windows = false\n\
@@ -671,7 +693,7 @@ fn default_mock_config_toml(clip_folder: &Path) -> String {
          volume = 60\n\
          \n\
          [storage]\n\
-         folder = \"{folder}\"\n\
+         folder = '{folder}'\n\
          cap_bytes = 50000000000\n\
          \n\
          [games]\n\
@@ -679,4 +701,246 @@ fn default_mock_config_toml(clip_folder: &Path) -> String {
          allow = [\"valorant.exe\", \"cs2.exe\"]\n\
          deny = [\"explorer.exe\"]\n"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use super::*;
+
+    struct FailingRecycler;
+
+    impl Recycler for FailingRecycler {
+        fn recycle(&self, _path: &Path) -> io::Result<()> {
+            Err(io::Error::other("recycle bin is full"))
+        }
+    }
+
+    fn first_path(backend: &MockBackend) -> PathBuf {
+        backend.list_clips(&ClipFilter::default()).unwrap()[0]
+            .path
+            .clone()
+    }
+
+    #[test]
+    fn list_is_newest_first_and_filters() {
+        let backend = MockBackend::new();
+        let all = backend.list_clips(&ClipFilter::default()).unwrap();
+        assert_eq!(all.len(), 4);
+        assert!(
+            all.windows(2)
+                .all(|w| w[0].created_unix_ms >= w[1].created_unix_ms)
+        );
+
+        let by_game = ClipFilter {
+            game: Some("valorant".into()),
+            ..ClipFilter::default()
+        };
+        assert_eq!(backend.list_clips(&by_game).unwrap().len(), 2);
+        let favorites = ClipFilter {
+            favorites_only: true,
+            ..ClipFilter::default()
+        };
+        assert!(
+            backend
+                .list_clips(&favorites)
+                .unwrap()
+                .iter()
+                .all(|c| c.favorite)
+        );
+        let query = ClipFilter {
+            query: Some("AWP".into()),
+            ..ClipFilter::default()
+        };
+        assert_eq!(
+            backend.list_clips(&query).unwrap()[0].game,
+            "Counter-Strike 2"
+        );
+    }
+
+    #[test]
+    fn delete_goes_through_the_recycler_and_undo_restores() {
+        let recycler = Arc::new(RecordingRecycler::new());
+        let backend = MockBackend::with_recycler(recycler.clone());
+        let path = first_path(&backend);
+
+        let deleted = backend.delete_clip(&path).unwrap();
+        assert!(deleted.can_undo);
+        assert_eq!(recycler.recycled_paths(), vec![path.clone()]);
+        assert_eq!(backend.list_clips(&ClipFilter::default()).unwrap().len(), 3);
+
+        backend.undo_delete(&path).unwrap();
+        assert_eq!(first_path(&backend), path);
+        assert!(matches!(
+            backend.undo_delete(&path),
+            Err(BackendError::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn failed_recycle_keeps_the_clip() {
+        let backend = MockBackend::with_recycler(Arc::new(FailingRecycler));
+        let path = first_path(&backend);
+        assert!(matches!(
+            backend.delete_clip(&path),
+            Err(BackendError::Recycle(_))
+        ));
+        assert_eq!(first_path(&backend), path);
+    }
+
+    #[test]
+    fn rename_keeps_folder_and_extension_and_rejects_bad_names() {
+        let backend = MockBackend::new();
+        let path = first_path(&backend);
+        let renamed = backend.rename_clip(&path, "  best round ").unwrap();
+        assert_eq!(renamed.path, path.with_file_name("best round.mp4"));
+        assert!(matches!(
+            backend.rename_clip(&renamed.path, "a/b"),
+            Err(BackendError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            backend.rename_clip(&renamed.path, "  "),
+            Err(BackendError::InvalidInput(_))
+        ));
+        let other = backend.list_clips(&ClipFilter::default()).unwrap()[3]
+            .path
+            .clone();
+        let taken = other.file_stem().unwrap().to_str().unwrap().to_owned();
+        let same_folder = backend.rename_clip(&renamed.path, &taken);
+        assert_eq!(
+            same_folder.is_err(),
+            other.parent() == renamed.path.parent()
+        );
+    }
+
+    #[test]
+    fn favorite_and_title() {
+        let backend = MockBackend::new();
+        let path = first_path(&backend);
+        assert!(!backend.set_favorite(&path, false).unwrap().favorite);
+        assert_eq!(
+            backend
+                .set_title(&path, Some("  ace  ".into()))
+                .unwrap()
+                .title
+                .as_deref(),
+            Some("ace")
+        );
+        assert_eq!(
+            backend.set_title(&path, Some(" ".into())).unwrap().title,
+            None
+        );
+    }
+
+    #[test]
+    fn copy_drag_and_unknown_paths() {
+        let backend = MockBackend::new();
+        let path = first_path(&backend);
+        backend.copy_to_clipboard(&path).unwrap();
+        assert_eq!(backend.start_drag(&path).unwrap(), path);
+        let log = backend.audit_log();
+        assert_eq!(log.copied_paths, vec![path.clone()]);
+        assert_eq!(log.dragged_paths, vec![path]);
+        let unknown = Path::new(r"C:\nowhere.mp4");
+        assert!(matches!(
+            backend.copy_to_clipboard(unknown),
+            Err(BackendError::NotFound(_))
+        ));
+        assert!(matches!(
+            backend.start_drag(unknown),
+            Err(BackendError::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn write_config_to_file_keeps_comments_and_updates_status() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs_write(
+            &path,
+            "# mine\n[clip]\nseconds = 20 # short\n[extra]\nkeep = true\n",
+        );
+        let backend =
+            MockBackend::with_config_path(path.clone(), Arc::new(RecordingRecycler::new()));
+        assert!(!backend.is_first_run().unwrap());
+
+        let mut config = backend.read_config().unwrap();
+        assert_eq!(config.clip.seconds, 20);
+        config.clip.limit_bytes = DISCORD_NITRO_BASIC_LIMIT_BYTES;
+        backend.write_config(&config).unwrap();
+
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.contains("# mine")
+                && text.contains("seconds = 20 # short")
+                && text.contains("keep = true")
+        );
+        assert_eq!(backend.read_config().unwrap(), config);
+        assert_eq!(
+            backend.status().unwrap().limit_bytes,
+            DISCORD_NITRO_BASIC_LIMIT_BYTES
+        );
+    }
+
+    #[test]
+    fn first_run_stores_the_discord_tier() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let backend =
+            MockBackend::with_config_path(path.clone(), Arc::new(RecordingRecycler::new()));
+        assert!(backend.is_first_run().unwrap());
+        assert!(backend.complete_first_run(0).is_err());
+        backend
+            .complete_first_run(DISCORD_NITRO_BASIC_LIMIT_BYTES)
+            .unwrap();
+        assert!(!backend.is_first_run().unwrap());
+        assert_eq!(
+            read_config_file(&path).unwrap().clip.limit_bytes,
+            DISCORD_NITRO_BASIC_LIMIT_BYTES
+        );
+    }
+
+    #[test]
+    fn export_fits_the_target_and_copy_snaps_to_seconds() {
+        let backend = MockBackend::new();
+        let source = backend.list_clips(&ClipFilter::default()).unwrap()[1].clone();
+        let request = |target, keyframe_copy| ExportRequest {
+            clip_path: source.path.clone(),
+            start_ms: 1_400,
+            end_ms: 9_200,
+            target,
+            copy_to_clipboard: true,
+            keyframe_copy,
+        };
+
+        let fit = backend
+            .export_clip(&request(
+                ExportTarget::Custom {
+                    limit_bytes: 2_000_000,
+                },
+                false,
+            ))
+            .unwrap();
+        assert!(fit.bytes <= 2_000_000, "{} B", fit.bytes);
+        assert_eq!(fit.duration_ms, 7_800);
+
+        let copy = backend
+            .export_clip(&request(ExportTarget::Original, true))
+            .unwrap();
+        assert_eq!(copy.duration_ms, 9_000);
+        assert_eq!((copy.width, copy.height), (source.width, source.height));
+        assert_ne!(copy.path, fit.path);
+        assert_eq!(backend.audit_log().copied_paths, vec![fit.path, copy.path]);
+
+        assert!(
+            backend
+                .export_clip(&request(ExportTarget::Fit20Mb, true))
+                .is_err()
+        );
+    }
+
+    fn fs_write(path: &Path, text: &str) {
+        std::fs::write(path, text).unwrap();
+    }
 }

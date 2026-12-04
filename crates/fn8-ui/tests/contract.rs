@@ -1,0 +1,135 @@
+//! JSON contract between the Rust commands and `ui/src/lib/types.ts`.
+//!
+//! This test writes sample values as JSON fixtures to `ui/src/lib/fixtures/`
+//! and fails when a committed fixture differs. `bun test` in `ui/` parses the
+//! same files with the TypeScript types, and the browser mock backend uses
+//! them as its sample data.
+//!
+//! After a deliberate contract change: `FN8_UPDATE_FIXTURES=1 cargo test -p fn8-ui --test contract`.
+
+use std::fs;
+use std::path::PathBuf;
+
+use fn8_types::clip::ClipMeta;
+use fn8_types::config::Config;
+use fn8_types::ipc::Status;
+use fn8_ui::backend::{default_mock_clip_folder, sample_clips, sample_status};
+use fn8_ui::{
+    Backend, ClipFilter, DeletedClip, ExportPrediction, ExportPredictionRequest, ExportTarget,
+    HotkeyTestResult, MockBackend, StorageUsage, predict_export_budget,
+};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+
+/// One prediction case: the request and the Rust answer. The TypeScript
+/// port of the budget (browser mock mode) must give the same answer.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct PredictionCase {
+    request: ExportPredictionRequest,
+    prediction: ExportPrediction,
+}
+
+fn fixture_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../ui/src/lib/fixtures")
+}
+
+fn prediction_cases(clips: &[ClipMeta]) -> Vec<PredictionCase> {
+    let targets = [
+        ExportTarget::Original,
+        ExportTarget::Fit20Mb,
+        ExportTarget::Fit50Mb,
+        ExportTarget::Custom {
+            limit_bytes: 8_000_000,
+        },
+        ExportTarget::Custom {
+            limit_bytes: 100_000,
+        },
+    ];
+    let trims = |duration_ms: u32| {
+        [
+            (0, duration_ms),
+            (1_400, duration_ms.min(9_250)),
+            (2_000, duration_ms - 500),
+        ]
+    };
+    let mut cases = Vec::new();
+    for clip in clips {
+        for (start_ms, end_ms) in trims(clip.duration_ms) {
+            for target in targets {
+                let request = ExportPredictionRequest {
+                    source_width: clip.width,
+                    source_height: clip.height,
+                    source_fps: clip.fps,
+                    source_bytes: clip.bytes,
+                    source_duration_ms: clip.duration_ms,
+                    start_ms,
+                    end_ms,
+                    target,
+                    audio_bitrate: 128_000,
+                };
+                let prediction = predict_export_budget(&request).expect("valid sample request");
+                cases.push(PredictionCase {
+                    request,
+                    prediction,
+                });
+            }
+        }
+    }
+    cases
+}
+
+/// Compare (or, with `FN8_UPDATE_FIXTURES=1`, write) one fixture, then read
+/// it back into the Rust type.
+fn check_fixture<T>(name: &str, value: &T) -> Result<(), String>
+where
+    T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug,
+{
+    let path = fixture_dir().join(name);
+    let expected = serde_json::to_string_pretty(value).unwrap() + "\n";
+    if std::env::var_os("FN8_UPDATE_FIXTURES").is_some_and(|v| v == "1") {
+        fs::create_dir_all(fixture_dir()).unwrap();
+        fs::write(&path, &expected).unwrap();
+    }
+    let actual = fs::read_to_string(&path)
+        .map_err(|err| format!("{name}: {err}"))?
+        .replace("\r\n", "\n");
+    if actual != expected {
+        return Err(format!("{name} is out of date"));
+    }
+    let parsed: T = serde_json::from_str(&actual).map_err(|err| format!("{name}: {err}"))?;
+    if &parsed != value {
+        return Err(format!("{name} does not read back to the same value"));
+    }
+    Ok(())
+}
+
+#[test]
+fn fixtures_match_the_rust_types() {
+    let backend = MockBackend::new();
+    let clips = sample_clips(&default_mock_clip_folder());
+    let status: Status = sample_status();
+    let config: Config = backend.read_config().unwrap();
+    let storage: StorageUsage = backend.storage_usage().unwrap();
+    let hotkey: HotkeyTestResult = backend.test_hotkey().unwrap();
+    let first = backend.list_clips(&ClipFilter::default()).unwrap()[0]
+        .path
+        .clone();
+    let deleted: DeletedClip = backend.delete_clip(&first).unwrap();
+
+    let errors: Vec<String> = [
+        check_fixture("status.json", &status),
+        check_fixture("clips.json", &clips),
+        check_fixture("config.json", &config),
+        check_fixture("storage.json", &storage),
+        check_fixture("hotkey.json", &hotkey),
+        check_fixture("deleted.json", &deleted),
+        check_fixture("predictions.json", &prediction_cases(&clips)),
+    ]
+    .into_iter()
+    .filter_map(Result::err)
+    .collect();
+    assert!(
+        errors.is_empty(),
+        "{errors:?}. Run `FN8_UPDATE_FIXTURES=1 cargo test -p fn8-ui --test contract`, then `bun test` in ui/."
+    );
+}

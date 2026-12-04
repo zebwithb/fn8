@@ -1,0 +1,8 @@
+{
+  "state": "buffering",
+  "game": "Valorant",
+  "clip_seconds": 30,
+  "limit_bytes": 20000000,
+  "encoder": "h264_nvenc 1600x900 60 fps 4.94 Mbps",
+  "error": null
+}

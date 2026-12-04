@@ -1,0 +1,187 @@
+// JSON shapes of the Rust types that the fn8-ui commands send and receive.
+// Sources: crates/fn8-types (clip, config, ipc, events, budget) and
+// crates/fn8-ui/src/types.rs. The contract test (contract.test.ts) checks
+// these shapes against fixtures that Rust writes.
+//
+// Rust u64 values (bytes) are JSON numbers. They stay below 2^53.
+
+/** fn8_types::events::RecorderState */
+export type RecorderState = "off" | "buffering" | "saving" | "error";
+
+/** fn8_types::ipc::Status */
+export interface Status {
+  state: RecorderState;
+  /** Executable name of the game that armed the buffer. */
+  game: string | null;
+  clip_seconds: number;
+  limit_bytes: number;
+  encoder: string;
+  error: string | null;
+}
+
+/** fn8_types::clip::ClipMeta */
+export interface ClipMeta {
+  path: string;
+  game: string;
+  /** Unix milliseconds, UTC. */
+  created_unix_ms: number;
+  duration_ms: number;
+  bytes: number;
+  limit_bytes: number | null;
+  width: number;
+  height: number;
+  fps: number;
+  favorite: boolean;
+  /** `null` shows the file name. */
+  title: string | null;
+}
+
+/** fn8_types::media::VideoCodec */
+export type VideoCodec = "h264" | "av1";
+/** fn8_types::config::CaptureMode */
+export type CaptureMode = "monitor" | "window";
+/** fn8_types::config::AudioSource */
+export type AudioSource = "game_only" | "system" | "off";
+
+/** fn8_types::config::ClipConfig */
+export interface ClipConfig {
+  seconds: number;
+  limit_bytes: number;
+  codec: VideoCodec;
+  copy_to_clipboard: boolean;
+}
+
+/** fn8_types::config::CaptureConfig */
+export interface CaptureConfig {
+  mode: CaptureMode;
+  max_fps: number;
+  cursor: boolean;
+}
+
+/** fn8_types::config::AudioConfig */
+export interface AudioConfig {
+  source: AudioSource;
+  microphone: boolean;
+  /** AAC bits per second. */
+  bitrate: number;
+}
+
+/** fn8_types::config::HotkeyConfig */
+export interface HotkeyConfig {
+  /** Windows virtual-key code. */
+  save_vk: number;
+}
+
+/** fn8_types::config::ConfirmConfig */
+export interface ConfirmConfig {
+  sound: boolean;
+  /** 0 to 100. */
+  volume: number;
+}
+
+/** fn8_types::config::StorageConfig */
+export interface StorageConfig {
+  /** `null` means %USERPROFILE%\Videos\fn8. */
+  folder: string | null;
+  /** `null` means fn8 never deletes clips. */
+  cap_bytes: number | null;
+}
+
+/** fn8_types::config::GamesConfig */
+export interface GamesConfig {
+  auto_arm: boolean;
+  allow: string[];
+  deny: string[];
+}
+
+/** fn8_types::config::Config */
+export interface Config {
+  clip: ClipConfig;
+  capture: CaptureConfig;
+  audio: AudioConfig;
+  hotkey: HotkeyConfig;
+  confirm: ConfirmConfig;
+  storage: StorageConfig;
+  games: GamesConfig;
+  start_with_windows: boolean;
+}
+
+/** fn8_ui::ClipFilter */
+export interface ClipFilter {
+  game: string | null;
+  favorites_only: boolean;
+  query: string | null;
+}
+
+/** fn8_ui::StorageUsage */
+export interface StorageUsage {
+  used_bytes: number;
+  cap_bytes: number | null;
+  clip_count: number;
+  clip_folder: string;
+}
+
+/** fn8_ui::ExportTarget */
+export type ExportTarget =
+  | { kind: "original" }
+  | { kind: "fit_20mb" }
+  | { kind: "fit_50mb" }
+  | { kind: "custom"; limit_bytes: number };
+
+/** fn8_types::budget::OutputFormat */
+export interface OutputFormat {
+  width: number;
+  height: number;
+  fps: number;
+  below_quality_floor: boolean;
+}
+
+/** fn8_ui::ExportPredictionRequest */
+export interface ExportPredictionRequest {
+  source_width: number;
+  source_height: number;
+  source_fps: number;
+  source_bytes: number;
+  source_duration_ms: number;
+  start_ms: number;
+  end_ms: number;
+  target: ExportTarget;
+  audio_bitrate: number;
+}
+
+/** fn8_ui::ExportPrediction */
+export interface ExportPrediction {
+  target: ExportTarget;
+  duration_ms: number;
+  limit_bytes: number | null;
+  predicted_bytes: number;
+  /** `null` when the limit leaves nothing for video. */
+  video_bitrate: number | null;
+  audio_bitrate: number;
+  output: OutputFormat;
+  fits_limit: boolean;
+  keyframe_copy_only: boolean;
+}
+
+/** fn8_ui::ExportRequest */
+export interface ExportRequest {
+  clip_path: string;
+  start_ms: number;
+  end_ms: number;
+  target: ExportTarget;
+  copy_to_clipboard: boolean;
+  keyframe_copy: boolean;
+}
+
+/** fn8_ui::DeletedClip */
+export interface DeletedClip {
+  clip: ClipMeta;
+  can_undo: boolean;
+}
+
+/** fn8_ui::HotkeyTestResult */
+export interface HotkeyTestResult {
+  pressed: boolean;
+  vk: number;
+  key_name: string;
+}

@@ -5,25 +5,23 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "dev:mock": "VITE_MOCK_BACKEND=1 vite",
+    "dev:mock": "vite --mode mock",
     "build": "vite build",
-    "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json && tsc --noEmit",
     "test": "bun test",
-    "tauri": "tauri",
-    "screenshots": "bun run scripts/capture-screenshots.ts"
+    "tauri": "TAURI_APP_PATH=../crates/fn8-ui tauri",
+    "screenshots": "bun run scripts/screenshots.ts"
   },
   "dependencies": {
-    "@crabnebula/tauri-plugin-drag": "^2.1.0",
     "@tauri-apps/api": "^2.13.0"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@tauri-apps/cli": "^2.13.0",
     "@types/bun": "^1.4.5",
+    "playwright-core": "^1.65.2",
     "svelte": "^5.60.2",
     "svelte-check": "^4.7.9",
-    "tslib": "^2.9.1",
     "typescript": "^6.0.3",
     "vite": "^8.4.1"
   }

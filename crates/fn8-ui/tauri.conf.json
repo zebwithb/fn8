@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "identifier": "local.fn8.ui",
   "build": {
-    "beforeDevCommand": "bun run --cwd ../../ui dev",
+    "beforeDevCommand": "bun run dev",
     "devUrl": "http://127.0.0.1:1420",
-    "beforeBuildCommand": "bun run --cwd ../../ui build",
+    "beforeBuildCommand": "bun run build",
     "frontendDist": "../../ui/dist"
   },
   "app": {
