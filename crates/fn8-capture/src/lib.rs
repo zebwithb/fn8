@@ -2,7 +2,7 @@
 //!
 //! Work package WP-V1 (`docs/workplan/WP-V1.md`), together with `fn8-encode`. Windows only.
 //!
-//! # API to deliver
+//! # API
 //!
 //! - `GpuDevice::new_high_performance() -> Result<GpuDevice, CaptureError>`: D3D11 device on the
 //!   adapter from `IDXGIFactory6::EnumAdapterByGpuPreference`, flags `BGRA_SUPPORT | VIDEO_SUPPORT`,
@@ -11,7 +11,8 @@
 //! - `CaptureSession::start(device, target, options, on_frame) -> Result<CaptureSession, CaptureError>`:
 //!   free-threaded frame pool with 2 buffers, border off, cursor from options,
 //!   `MinUpdateInterval` = half the output frame interval when the property exists.
-//!   `on_frame` gets the BGRA texture and its QPC `Ticks`. Handles a size change with `Recreate`.
+//!   `on_frame` gets a [`CapturedFrame`]: the BGRA texture, its QPC `Ticks` and its content size.
+//!   Handles a size change with `Recreate`.
 //! - `Pacer`: QPC ticks at the output fps. For each tick: encode the newest frame, or repeat
 //!   the last one when no new frame arrived.
 //! - `Nv12Converter`: `ID3D11VideoProcessor` blit from a BGRA texture of any size into an NV12
@@ -20,3 +21,19 @@
 //!   `GpuDevice` without a window. Tests and the spike use it.
 
 #![cfg(windows)]
+
+mod capture;
+mod clock;
+mod convert;
+mod device;
+mod error;
+mod pacer;
+mod synthetic;
+
+pub use capture::{CaptureOptions, CaptureSession, CaptureTarget, CapturedFrame};
+pub use clock::qpc_now;
+pub use convert::{Nv12Converter, Rect, letterbox};
+pub use device::{DeviceLock, GpuDevice};
+pub use error::CaptureError;
+pub use pacer::{FrameDecision, Pacer, Tick, TickAction};
+pub use synthetic::{SyntheticMode, SyntheticSource};
