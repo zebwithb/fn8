@@ -1,0 +1,52 @@
+[package]
+name = "fn8"
+description = "fn8.exe: the clip recorder. Console test build: ring buffer, F8 save, sound and clipboard."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "fn8"
+path = "src/lib.rs"
+
+[[bin]]
+name = "fn8"
+path = "src/main.rs"
+
+[dependencies]
+fn8-types.workspace = true
+anyhow.workspace = true
+toml.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+fn8-capture.workspace = true
+fn8-encode.workspace = true
+fn8-ring.workspace = true
+fn8-media.workspace = true
+fn8-audio.workspace = true
+fn8-input.workspace = true
+fn8-shell.workspace = true
+fn8-library.workspace = true
+rsmpeg.workspace = true
+wasapi.workspace = true
+crossbeam-channel.workspace = true
+
+[target.'cfg(windows)'.dependencies.windows]
+workspace = true
+features = [
+    "Win32_Foundation",
+    "Win32_System_Console",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_ProcessStatus",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+]
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

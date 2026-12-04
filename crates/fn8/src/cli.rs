@@ -1,0 +1,202 @@
+//! Command-line flags of `fn8.exe`.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+/// The usage text that `fn8 --help` prints.
+pub const USAGE: &str = "\
+fn8: keeps the last seconds of the screen in memory and saves them as an MP4 when you press F8.
+
+Usage:
+  fn8 [--game <exe name>] [--mic on|off] [--seconds N] [--limit-mb N] [--out-dir <path>]
+      [--library-db <path>] [--no-sound] [--no-clipboard] [--synthetic] [--save-after <s>]
+      [--run-for <s>]
+
+Flags:
+  --game <exe>        Wait for this process (for example Overwatch.exe) and record only its audio.
+                      Without it, fn8 records all system audio.
+  --mic on|off        Mix the default microphone into the clip (config: audio.microphone, default on).
+  --seconds N         Clip length in seconds (config: clip.seconds, default 30).
+  --limit-mb N        Size limit of a clip in MB, 1 MB = 1,000,000 bytes (default 20).
+  --out-dir <path>    Clip folder (default %USERPROFILE%\\Videos\\fn8).
+  --library-db <path> Clip index (default %LOCALAPPDATA%\\fn8\\library.db).
+  --no-sound          Do not play the save and error sounds.
+  --no-clipboard      Do not put the saved clip on the clipboard.
+  --synthetic         Record a test pattern and a test tone instead of the screen and the audio.
+  --save-after <s>    Save one clip after this many seconds, without a key press (tests).
+  --run-for <s>       Stop after this many seconds (tests).
+  --help              Show this text.
+
+Stop fn8 with Ctrl+C.";
+
+/// The parsed flags. `None` and `false` mean: use the config file value.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Args {
+    /// `--game`: executable name of the game process.
+    pub game: Option<String>,
+    /// `--seconds`: clip length.
+    pub seconds: Option<u32>,
+    /// `--limit-mb`, converted to bytes (1 MB = 1,000,000 bytes).
+    pub limit_bytes: Option<u64>,
+    /// `--out-dir`: clip folder.
+    pub out_dir: Option<PathBuf>,
+    /// `--library-db`: clip index file.
+    pub library_db: Option<PathBuf>,
+    /// `--no-sound`.
+    pub no_sound: bool,
+    /// `--no-clipboard`.
+    pub no_clipboard: bool,
+    /// `--synthetic`: test pattern and test tone instead of the screen and the audio.
+    pub synthetic: bool,
+    /// `--mic on|off`: mix the microphone into the clip.
+    pub mic: Option<bool>,
+    /// `--save-after`: save one clip this long after the buffer started.
+    pub save_after: Option<Duration>,
+    /// `--run-for`: stop this long after the buffer started.
+    pub run_for: Option<Duration>,
+    /// `--help`.
+    pub help: bool,
+}
+
+/// Highest accepted `--seconds` value. 10 minutes of 50 MB-class video is about 1 GB of RAM.
+pub const MAX_SECONDS: u32 = 600;
+
+/// Parses the flags after the program name. Returns the message to print for a bad flag.
+pub fn parse_args<I>(args: I) -> Result<Args, String>
+where
+    I: IntoIterator<Item = String>,
+{
+    let mut parsed = Args::default();
+    let mut it = args.into_iter();
+    while let Some(arg) = it.next() {
+        let mut value = |name: &str| it.next().ok_or_else(|| format!("{name} needs a value"));
+        match arg.as_str() {
+            "--game" => {
+                let game = value("--game")?;
+                if game.trim().is_empty() {
+                    return Err("--game needs an exe name, for example Overwatch.exe".into());
+                }
+                parsed.game = Some(game);
+            }
+            "--seconds" => {
+                let seconds: u32 = number(&value("--seconds")?, "--seconds")?;
+                if seconds == 0 || seconds > MAX_SECONDS {
+                    return Err(format!("--seconds must be 1 to {MAX_SECONDS}"));
+                }
+                parsed.seconds = Some(seconds);
+            }
+            "--limit-mb" => {
+                let mb: u64 = number(&value("--limit-mb")?, "--limit-mb")?;
+                if mb == 0 || mb > 10_000 {
+                    return Err("--limit-mb must be 1 to 10000".into());
+                }
+                parsed.limit_bytes = Some(mb * 1_000_000);
+            }
+            "--out-dir" => parsed.out_dir = Some(PathBuf::from(value("--out-dir")?)),
+            "--library-db" => parsed.library_db = Some(PathBuf::from(value("--library-db")?)),
+            "--no-sound" => parsed.no_sound = true,
+            "--no-clipboard" => parsed.no_clipboard = true,
+            "--synthetic" => parsed.synthetic = true,
+            "--mic" => {
+                parsed.mic = Some(match value("--mic")?.to_ascii_lowercase().as_str() {
+                    "on" => true,
+                    "off" => false,
+                    other => return Err(format!("--mic needs on or off, not {other}")),
+                })
+            }
+            "--save-after" => {
+                parsed.save_after = Some(seconds(&value("--save-after")?, "--save-after")?)
+            }
+            "--run-for" => parsed.run_for = Some(seconds(&value("--run-for")?, "--run-for")?),
+            "--help" | "-h" | "/?" => parsed.help = true,
+            other => return Err(format!("unknown flag {other}. Run fn8 --help")),
+        }
+    }
+    Ok(parsed)
+}
+
+fn number<T: std::str::FromStr>(text: &str, name: &str) -> Result<T, String> {
+    text.trim()
+        .parse()
+        .map_err(|_| format!("{name} needs a whole number, not {text}"))
+}
+
+fn seconds(text: &str, name: &str) -> Result<Duration, String> {
+    let value: f64 = text
+        .trim()
+        .parse()
+        .map_err(|_| format!("{name} needs a number of seconds, not {text}"))?;
+    if !value.is_finite() || value <= 0.0 || value > 86_400.0 {
+        return Err(format!(
+            "{name} must be more than 0 and at most 86400 seconds"
+        ));
+    }
+    Ok(Duration::from_secs_f64(value))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(line: &str) -> Result<Args, String> {
+        parse_args(line.split_whitespace().map(String::from))
+    }
+
+    #[test]
+    fn test_flags_of_the_acceptance_run() {
+        let args = parse(
+            "--synthetic --seconds 30 --limit-mb 20 --save-after 35 --run-for 40 --no-sound \
+             --no-clipboard --out-dir scratch/c1 --library-db scratch/c1/lib.db --mic off",
+        )
+        .unwrap();
+        assert_eq!(
+            args,
+            Args {
+                seconds: Some(30),
+                limit_bytes: Some(20_000_000),
+                out_dir: Some(PathBuf::from("scratch/c1")),
+                library_db: Some(PathBuf::from("scratch/c1/lib.db")),
+                no_sound: true,
+                no_clipboard: true,
+                synthetic: true,
+                save_after: Some(Duration::from_secs(35)),
+                run_for: Some(Duration::from_secs(40)),
+                mic: Some(false),
+                ..Args::default()
+            }
+        );
+    }
+
+    #[test]
+    fn limit_uses_decimal_megabytes() {
+        assert_eq!(
+            parse("--limit-mb 50").unwrap().limit_bytes,
+            Some(50_000_000)
+        );
+    }
+
+    #[test]
+    fn mic_flag_takes_on_or_off() {
+        assert_eq!(parse("--mic on").unwrap().mic, Some(true));
+        assert_eq!(parse("--mic OFF").unwrap().mic, Some(false));
+        assert_eq!(parse("").unwrap().mic, None);
+    }
+
+    #[test]
+    fn bad_values_are_rejected() {
+        for line in [
+            "--seconds 0",
+            "--seconds 601",
+            "--seconds x",
+            "--limit-mb 0",
+            "--save-after -1",
+            "--run-for",
+            "--game",
+            "--fast",
+            "--mic",
+            "--mic yes",
+        ] {
+            assert!(parse(line).is_err(), "{line} was accepted");
+        }
+    }
+}

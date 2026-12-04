@@ -943,6 +943,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "fn8"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "crossbeam-channel",
+ "fn8-audio",
+ "fn8-capture",
+ "fn8-encode",
+ "fn8-input",
+ "fn8-library",
+ "fn8-media",
+ "fn8-ring",
+ "fn8-shell",
+ "fn8-types",
+ "rsmpeg",
+ "tempfile",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+ "wasapi",
+ "windows",
+]
+
+[[package]]
 name = "fn8-audio"
 version = "0.1.0"
 dependencies = [

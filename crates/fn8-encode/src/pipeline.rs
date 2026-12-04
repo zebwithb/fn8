@@ -6,17 +6,18 @@ use std::time::{Duration, Instant};
 
 use fn8_capture::{
     CaptureOptions, CaptureSession, CaptureTarget, CapturedFrame, FrameDecision, GpuDevice,
-    Nv12Converter, Pacer, TickAction, qpc_now,
+    Nv12Converter, Pacer, SyntheticMode, SyntheticSource, Tick, TickAction, qpc_now,
 };
 use fn8_types::Ticks;
 use fn8_types::media::{PacketSink, VideoStreamInfo};
+use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 
 use crate::{EncodeError, EncoderSettings, HwFrame, NvencEncoder};
 
 /// Counters of a running [`VideoPipeline`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PipelineStats {
-    /// Frames that Windows.Graphics.Capture delivered.
+    /// Frames that Windows.Graphics.Capture delivered (or that the synthetic source drew).
     pub frames_captured: u64,
     /// New frames converted and encoded.
     pub frames_encoded: u64,
@@ -30,6 +31,10 @@ pub struct PipelineStats {
     /// of a new one (content that NVENC cannot compress enough). They are also counted in
     /// `frames_encoded` or `frames_repeated`.
     pub frames_held: u64,
+    /// Frame pool recreations: frames that arrived with a content size other than the pool
+    /// size, which is the condition on which `fn8-capture` calls
+    /// `Direct3D11CaptureFramePool::Recreate` (a resolution change of the target).
+    pub frames_pool_recreated: u64,
     /// Mean time of the `avcodec_send_frame` and `avcodec_receive_packet` calls per output frame.
     pub encode_time_mean: Duration,
     /// Longest such time.
@@ -44,6 +49,7 @@ struct Counters {
     dropped: AtomicU64,
     missed: AtomicU64,
     held: AtomicU64,
+    pool_recreated: AtomicU64,
     encode_nanos_total: AtomicU64,
     encode_nanos_max: AtomicU64,
 }
@@ -61,6 +67,7 @@ impl Counters {
             frames_dropped: self.dropped.load(Ordering::Relaxed),
             ticks_missed: self.missed.load(Ordering::Relaxed),
             frames_held: self.held.load(Ordering::Relaxed),
+            frames_pool_recreated: self.pool_recreated.load(Ordering::Relaxed),
             encode_time_mean: Duration::from_nanos(total.checked_div(outputs).unwrap_or(0)),
             encode_time_max: Duration::from_nanos(self.encode_nanos_max.load(Ordering::Relaxed)),
         }
@@ -79,7 +86,20 @@ struct Shared {
     frame: Option<CapturedFrame>,
 }
 
-/// Capture, pacer, converter and encoder on one thread ("fn8-video").
+/// Where a [`VideoPipeline`] gets its frames.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Source {
+    /// Windows.Graphics.Capture of a monitor or a window.
+    Capture { target: CaptureTarget, cursor: bool },
+    /// A [`SyntheticSource`] that draws one new frame on every output tick.
+    Synthetic {
+        width: u32,
+        height: u32,
+        mode: SyntheticMode,
+    },
+}
+
+/// Capture (or a synthetic source), pacer, converter and encoder on one thread ("fn8-video").
 ///
 /// Each output tick encodes the newest captured frame, or repeats the last one, so the
 /// stream has a constant frame rate. The tick number is the `pts`; the tick time is the
@@ -102,6 +122,38 @@ impl VideoPipeline {
         settings: &EncoderSettings,
         sink: Arc<dyn PacketSink>,
     ) -> Result<VideoPipeline, EncodeError> {
+        Self::start_source(device, Source::Capture { target, cursor }, settings, sink)
+    }
+
+    /// Like [`VideoPipeline::start`], but a [`SyntheticSource`] of `width` x `height` draws a
+    /// new frame on every output tick instead of a screen capture. Tests use it: it needs no
+    /// window and records nothing from the screen. The packet times are on the QPC clock.
+    pub fn start_synthetic(
+        device: &GpuDevice,
+        width: u32,
+        height: u32,
+        mode: SyntheticMode,
+        settings: &EncoderSettings,
+        sink: Arc<dyn PacketSink>,
+    ) -> Result<VideoPipeline, EncodeError> {
+        Self::start_source(
+            device,
+            Source::Synthetic {
+                width,
+                height,
+                mode,
+            },
+            settings,
+            sink,
+        )
+    }
+
+    fn start_source(
+        device: &GpuDevice,
+        source: Source,
+        settings: &EncoderSettings,
+        sink: Arc<dyn PacketSink>,
+    ) -> Result<VideoPipeline, EncodeError> {
         let stop = Arc::new(AtomicBool::new(false));
         let counters = Arc::new(Counters::default());
         let (ready_tx, ready_rx) = mpsc::channel();
@@ -112,7 +164,7 @@ impl VideoPipeline {
         let thread = std::thread::Builder::new()
             .name("fn8-video".into())
             .spawn(move || {
-                let setup = Setup::new(&device, target, cursor, &settings, &thread_counters);
+                let setup = Setup::new(&device, source, &settings, &thread_counters);
                 match setup {
                     Ok(setup) => {
                         let _ = ready_tx
@@ -190,28 +242,58 @@ impl Drop for VideoPipeline {
     }
 }
 
-struct Setup {
-    encoder: NvencEncoder,
-    converter: Nv12Converter,
-    shared: Arc<Mutex<Shared>>,
-    session: CaptureSession,
+/// A new frame for one tick: its texture and the size of the picture in it.
+enum NewFrame {
+    Captured(CapturedFrame),
+    Synthetic {
+        texture: ID3D11Texture2D,
+        width: u32,
+        height: u32,
+    },
 }
 
-impl Setup {
-    fn new(
+impl NewFrame {
+    fn texture(&self) -> &ID3D11Texture2D {
+        match self {
+            NewFrame::Captured(frame) => frame.texture(),
+            NewFrame::Synthetic { texture, .. } => texture,
+        }
+    }
+
+    fn content_size(&self) -> (u32, u32) {
+        match self {
+            NewFrame::Captured(frame) => frame.content_size(),
+            NewFrame::Synthetic { width, height, .. } => (*width, *height),
+        }
+    }
+}
+
+/// The frame input of the pipeline thread.
+enum Input {
+    Capture {
+        shared: Arc<Mutex<Shared>>,
+        session: CaptureSession,
+    },
+    Synthetic {
+        source: SyntheticSource,
+        pacer: Pacer,
+    },
+}
+
+impl Input {
+    fn capture(
         device: &GpuDevice,
         target: CaptureTarget,
         cursor: bool,
-        settings: &EncoderSettings,
+        fps: u32,
         counters: &Arc<Counters>,
-    ) -> Result<Setup, EncodeError> {
-        let encoder = NvencEncoder::open(device, settings)?;
-        let output = settings.output;
-        let converter = Nv12Converter::new(device, output.width, output.height)?;
+    ) -> Result<Input, EncodeError> {
         let shared = Arc::new(Mutex::new(Shared {
-            pacer: Pacer::new(qpc_now(), output.fps),
+            pacer: Pacer::new(qpc_now(), fps),
             frame: None,
         }));
+        // The pool starts at the target size, as in `CaptureSession::start`.
+        let mut pool_size = target.source_size()?;
         let callback_shared = Arc::clone(&shared);
         let callback_counters = Arc::clone(counters);
         let session = CaptureSession::start(
@@ -219,9 +301,16 @@ impl Setup {
             target,
             CaptureOptions {
                 cursor,
-                output_fps: output.fps,
+                output_fps: fps,
             },
             move |frame| {
+                let content = frame.content_size();
+                if content != pool_size && content.0 > 0 && content.1 > 0 {
+                    pool_size = content;
+                    callback_counters
+                        .pool_recreated
+                        .fetch_add(1, Ordering::Relaxed);
+                }
                 let mut shared = callback_shared.lock().unwrap_or_else(|p| p.into_inner());
                 callback_counters.captured.fetch_add(1, Ordering::Relaxed);
                 if shared.pacer.on_frame() == FrameDecision::ReplacesPending {
@@ -231,11 +320,97 @@ impl Setup {
                 shared.frame = Some(frame);
             },
         )?;
+        Ok(Input::Capture { shared, session })
+    }
+
+    fn is_closed(&self) -> bool {
+        match self {
+            Input::Capture { session, .. } => session.is_closed(),
+            Input::Synthetic { .. } => false,
+        }
+    }
+
+    fn next_tick_time(&self) -> Ticks {
+        match self {
+            Input::Capture { shared, .. } => lock(shared).pacer.next_tick_time(),
+            Input::Synthetic { pacer, .. } => pacer.next_tick_time(),
+        }
+    }
+
+    /// The tick at `now`, if one is due, and the new frame to encode on it.
+    fn tick(&mut self, now: Ticks, counters: &Counters) -> Option<(Tick, Option<NewFrame>)> {
+        match self {
+            Input::Capture { shared, .. } => {
+                let mut shared = lock(shared);
+                let tick = shared.pacer.on_tick(now)?;
+                let frame = if tick.action == TickAction::New {
+                    shared.frame.take().map(NewFrame::Captured)
+                } else {
+                    None
+                };
+                Some((tick, frame))
+            }
+            Input::Synthetic { source, pacer } => {
+                let tick = pacer.on_tick(now)?;
+                let (width, height) = source.size();
+                let texture = source.next_frame().clone();
+                counters.captured.fetch_add(1, Ordering::Relaxed);
+                // Mark the next tick as new as well: the source draws a frame on every tick.
+                pacer.on_frame();
+                Some((
+                    tick,
+                    Some(NewFrame::Synthetic {
+                        texture,
+                        width,
+                        height,
+                    }),
+                ))
+            }
+        }
+    }
+}
+
+fn lock(shared: &Mutex<Shared>) -> std::sync::MutexGuard<'_, Shared> {
+    shared.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+struct Setup {
+    encoder: NvencEncoder,
+    converter: Nv12Converter,
+    input: Input,
+}
+
+impl Setup {
+    fn new(
+        device: &GpuDevice,
+        source: Source,
+        settings: &EncoderSettings,
+        counters: &Arc<Counters>,
+    ) -> Result<Setup, EncodeError> {
+        let encoder = NvencEncoder::open(device, settings)?;
+        let output = settings.output;
+        let converter = Nv12Converter::new(device, output.width, output.height)?;
+        let input = match source {
+            Source::Capture { target, cursor } => {
+                Input::capture(device, target, cursor, output.fps, counters)?
+            }
+            Source::Synthetic {
+                width,
+                height,
+                mode,
+            } => {
+                let mut pacer = Pacer::new(qpc_now(), output.fps);
+                pacer.on_frame();
+                Input::Synthetic {
+                    source: SyntheticSource::new(device, width, height, mode)?,
+                    pacer,
+                }
+            }
+        };
         Ok(Setup {
             encoder,
             converter,
-            shared,
-            session,
+            input,
         })
     }
 
@@ -247,24 +422,16 @@ impl Setup {
     ) -> Result<(), EncodeError> {
         let mut last: Option<HwFrame> = None;
         while !stop.load(Ordering::Acquire) {
-            if self.session.is_closed() {
+            if self.input.is_closed() {
                 return Err(EncodeError::CaptureClosed);
             }
-            let next = self.lock_shared().pacer.next_tick_time();
-            let wait = next - qpc_now();
+            let wait = self.input.next_tick_time() - qpc_now();
             if wait > Ticks::ZERO {
                 std::thread::sleep(Duration::from_nanos(wait.0 as u64 * 100));
             }
-            let (tick, frame) = {
-                let mut shared = self.lock_shared();
-                let tick = shared.pacer.on_tick(qpc_now());
-                let frame = match tick {
-                    Some(t) if t.action == TickAction::New => shared.frame.take(),
-                    _ => None,
-                };
-                (tick, frame)
+            let Some((tick, frame)) = self.input.tick(qpc_now(), counters) else {
+                continue;
             };
-            let Some(tick) = tick else { continue };
             counters.missed.fetch_add(tick.missed, Ordering::Relaxed);
             let pts = tick.index as i64;
 
@@ -290,11 +457,7 @@ impl Setup {
                 .held
                 .store(self.encoder.frames_held(), Ordering::Relaxed);
         }
-        drop(self.session);
+        drop(self.input);
         self.encoder.flush(sink)
-    }
-
-    fn lock_shared(&self) -> std::sync::MutexGuard<'_, Shared> {
-        self.shared.lock().unwrap_or_else(|p| p.into_inner())
     }
 }

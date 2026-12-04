@@ -21,7 +21,9 @@
 //!   (`NvencEncoder::frames_held`), so every clip window stays inside bitrate x (seconds + 1 s).
 //! - `VideoPipeline::start(device, target, cursor, settings, sink: Arc<dyn PacketSink>) -> Result<VideoPipeline, EncodeError>`:
 //!   capture, pacer, converter and encoder on one thread. `stop()`, `stats()` (frames captured,
-//!   encoded, repeated, dropped, held for the bitrate cap, encode time per frame).
+//!   encoded, repeated, dropped, held for the bitrate cap, frame pool recreations, encode time per frame).
+//! - `VideoPipeline::start_synthetic(device, width, height, mode, settings, sink)`: the same thread
+//!   with a `SyntheticSource` that draws a new frame on every tick, for tests without the screen.
 //! - Example `spike`: `cargo run -p fn8-encode --example spike -- --seconds 10 --out scratch/spike.mp4 [--synthetic]`.
 //!   It muxes with libavformat directly, so it does not depend on `fn8-media`.
 
