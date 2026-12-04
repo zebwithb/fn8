@@ -350,6 +350,7 @@ Section 10.6 gives the tooltip of each row.
 | Audio | `Source` | Segments: `Game`, `System`, `Off` | `audio.source` |
 | Audio | `Discord voice` | Switch | `audio.discord_voice` (new) |
 | Audio | `Microphone` | Switch | `audio.microphone` |
+| Audio | `Mic device` | Select: `Default · <name>`, then each active input device by its full Windows name. Disabled while `Microphone` is off. A saved device that is not connected shows a warning mark and `Missing`. | `audio.microphone_device` (new, WP-A5) |
 | Audio | `Loudness` | Switch | `audio.normalize` (new) |
 | Audio | `Bitrate` | Select: 96, 128, 160, 192 kbps | `audio.bitrate` (new) |
 | Save | `Key` | The key, `Change`, `Test` | `hotkey.save_vk` |
@@ -511,7 +512,8 @@ The numbers in a tooltip are computed (the limit, the range, the size, the secon
 | Capture | `Pointer` | | `Shows the mouse pointer in the clip.` |
 | Audio | `Source` | `Game`, `System`, `Off` | `Game keeps music players and browsers out of the clip.` |
 | Audio | `Discord voice` | | `Adds the voice chat of Discord to each clip.` |
-| Audio | `Microphone` | | `Adds the default microphone, which fn8 opens only while the buffer is on.` |
+| Audio | `Microphone` | | `Adds the microphone, which fn8 opens only while the buffer is on.` |
+| Audio | `Mic device` | `Default · <name>`, `Missing` | `The microphone that fn8 adds to each clip.` When missing: `This microphone is not connected, so fn8 records the default device.` |
 | Audio | `Loudness` | | `fn8 sets each saved clip to a common loudness.` |
 | Audio | `Bitrate` | | `A higher value leaves less of the size limit for the picture.` |
 | Save | `Key` | `Change`, `Test`, `Cancel` | `The game also receives this key.` |
