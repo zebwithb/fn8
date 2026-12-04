@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>fn8 clip playback check</title>
+  <style>
+    body {
+      margin: 0;
+      background: #000;
+      color: #fff;
+      font-family: sans-serif;
+    }
+    video {
+      display: block;
+      width: 640px;
+      height: 360px;
+    }
+  </style>
+</head>
+<body>
+  <video id="player" muted playsinline preload="auto"></video>
+  <script>
+    function formatMediaError(err) {
+      if (!err) return null;
+      const names = {
+        1: "MEDIA_ERR_ABORTED",
+        2: "MEDIA_ERR_NETWORK",
+        3: "MEDIA_ERR_DECODE",
+        4: "MEDIA_ERR_SRC_NOT_SUPPORTED",
+      };
+      const name = names[err.code] || ("MEDIA_ERR_" + err.code);
+      return {
+        code: err.code,
+        name,
+        message: err.message || "",
+      };
+    }
+
+    function rmsWindow(audioBuffer, startSec, endSec) {
+      const sr = audioBuffer.sampleRate;
+      const startIdx = Math.max(0, Math.floor(startSec * sr));
+      const endIdx = Math.min(audioBuffer.length, Math.floor(endSec * sr));
+      if (endIdx <= startIdx) {
+        return { rms: 0, samples: 0 };
+      }
+      const channels = audioBuffer.numberOfChannels;
+      let sumSq = 0;
+      let count = 0;
+      for (let ch = 0; ch < channels; ch++) {
+        const data = audioBuffer.getChannelData(ch);
+        for (let i = startIdx; i < endIdx; i++) {
+          const v = data[i];
+          sumSq += v * v;
+        }
+        count += (endIdx - startIdx);
+      }
+      return {
+        rms: count > 0 ? Math.sqrt(sumSq / count) : 0,
+        samples: endIdx - startIdx,
+      };
+    }
+
+    window.fn8Check = {
+      async checkVideo(videoUrl, opts) {
+        const readyTimeoutMs = (opts && opts.readyTimeoutMs) || 10000;
+        const playMs = (opts && opts.playMs) || 2000;
+        const video = document.getElementById("player");
+
+        video.pause();
+        video.removeAttribute("src");
+        video.load();
+        video.muted = true;
+        video.defaultMuted = true;
+        video.preload = "auto";
+
+        let errorObj = null;
+        const onError = () => {
+          errorObj = formatMediaError(video.error) || {
+            code: 0,
+            name: "MEDIA_ERR_UNKNOWN",
+            message: "video error event fired without video.error",
+          };
+        };
+        video.addEventListener("error", onError);
+
+        try {
+          const readyPromise = new Promise((resolve) => {
+            let done = false;
+            const finish = (reason) => {
+              if (done) return;
+              done = true;
+              clearTimeout(timer);
+              video.removeEventListener("loadeddata", checkReady);
+              video.removeEventListener("canplay", checkReady);
+              video.removeEventListener("error", onErrStop);
+              resolve(reason);
+            };
+            const checkReady = () => {
+              if (video.readyState >= 2) {
+                finish("ready");
+              }
+            };
+            const onErrStop = () => finish("error");
+            const timer = setTimeout(() => finish("timeout"), readyTimeoutMs);
+
+            video.addEventListener("loadeddata", checkReady);
+            video.addEventListener("canplay", checkReady);
+            video.addEventListener("error", onErrStop);
+
+            video.src = videoUrl;
+            video.load();
+            if (video.readyState >= 2) {
+              finish("ready");
+            }
+          });
+
+          const readyReason = await readyPromise;
+          const initialReadyState = video.readyState;
+          const duration = Number.isFinite(video.duration) ? video.duration : null;
+          const videoWidth = video.videoWidth;
+          const videoHeight = video.videoHeight;
+
+          if (errorObj || initialReadyState < 2) {
+            return {
+              readyReason,
+              readyState: initialReadyState,
+              duration,
+              videoWidth,
+              videoHeight,
+              error: errorObj,
+              played: false,
+              startTime: video.currentTime,
+              endTime: video.currentTime,
+              advanceSec: 0,
+              totalVideoFrames: 0,
+              droppedVideoFrames: 0,
+              playError: null,
+            };
+          }
+
+          const startTime = video.currentTime;
+          let playError = null;
+          try {
+            await video.play();
+          } catch (e) {
+            playError = String(e);
+          }
+
+          if (!playError && !errorObj) {
+            await new Promise((resolve) => {
+              const onErrDuringPlay = () => {
+                clearTimeout(t);
+                video.removeEventListener("error", onErrDuringPlay);
+                resolve();
+              };
+              const t = setTimeout(() => {
+                video.removeEventListener("error", onErrDuringPlay);
+                resolve();
+              }, playMs);
+              video.addEventListener("error", onErrDuringPlay);
+            });
+          }
+
+          const endTime = video.currentTime;
+          const quality = typeof video.getVideoPlaybackQuality === "function"
+            ? video.getVideoPlaybackQuality()
+            : { totalVideoFrames: 0, droppedVideoFrames: 0 };
+          video.pause();
+
+          return {
+            readyReason,
+            readyState: initialReadyState,
+            duration,
+            videoWidth,
+            videoHeight,
+            error: errorObj,
+            played: !playError && !errorObj,
+            startTime,
+            endTime,
+            advanceSec: endTime - startTime,
+            totalVideoFrames: quality.totalVideoFrames || 0,
+            droppedVideoFrames: quality.droppedVideoFrames || 0,
+            playError,
+          };
+        } finally {
+          video.removeEventListener("error", onError);
+        }
+      },
+
+      async checkAudio(videoUrl, expectToneAt) {
+        const resp = await fetch(videoUrl);
+        if (!resp.ok) {
+          return { ok: false, error: `HTTP ${resp.status} fetching clip` };
+        }
+        const arrayBuf = await resp.arrayBuffer();
+        // OfflineAudioContext decodes in memory and opens no audio output device.
+        const ctx = new OfflineAudioContext(2, 48000, 48000);
+        let decoded;
+        try {
+          decoded = await ctx.decodeAudioData(arrayBuf);
+        } catch (e) {
+          return { ok: false, error: `decodeAudioData failed: ${e}` };
+        }
+
+        const result = {
+          ok: true,
+          sampleRate: decoded.sampleRate,
+          numberOfChannels: decoded.numberOfChannels,
+          duration: decoded.duration,
+          length: decoded.length,
+          toneCheck: null,
+        };
+
+        if (expectToneAt !== null && expectToneAt !== undefined) {
+          const beforeEnd = expectToneAt - 0.1;
+          const afterStart = expectToneAt + 0.1;
+          const before = rmsWindow(decoded, 0, beforeEnd);
+          const after = rmsWindow(decoded, afterStart, decoded.duration);
+          const floor = 1e-12;
+          const deltaDb = after.rms > 0
+            ? 20 * Math.log10(after.rms / Math.max(before.rms, floor))
+            : -Infinity;
+          result.toneCheck = {
+            expectToneAt,
+            beforeEnd,
+            afterStart,
+            rmsBefore: before.rms,
+            rmsAfter: after.rms,
+            samplesBefore: before.samples,
+            samplesAfter: after.samples,
+            deltaDb,
+          };
+        }
+
+        return result;
+      },
+    };
+  </script>
+</body>
+</html>
