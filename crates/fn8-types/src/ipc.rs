@@ -20,7 +20,11 @@ pub enum Request {
     SaveNow,
     ReloadConfig,
     /// The next save-key press sends `Event::HotkeyPressed` and does not save.
+    /// The test ends after that press, after 10 s, on `CancelHotkeyTest`, or when the
+    /// UI disconnects. Then the save key saves clips again.
     TestHotkey,
+    /// Ends a running `TestHotkey` at once.
+    CancelHotkeyTest,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,6 +56,7 @@ mod tests {
     fn wire_names_are_stable() {
         assert_eq!(serde_json::to_string(&Request::SetBuffer { on: true }).unwrap(), r#"{"type":"set_buffer","on":true}"#);
         assert_eq!(serde_json::to_string(&Request::GetStatus).unwrap(), r#"{"type":"get_status"}"#);
+        assert_eq!(serde_json::to_string(&Request::CancelHotkeyTest).unwrap(), r#"{"type":"cancel_hotkey_test"}"#);
         let saved = Event::ClipSaved { path: "C:/clips/a.mp4".into(), bytes: 1 };
         assert_eq!(serde_json::to_string(&saved).unwrap(), r#"{"type":"clip_saved","path":"C:/clips/a.mp4","bytes":1}"#);
         let status: Event = serde_json::from_str(

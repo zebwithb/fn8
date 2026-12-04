@@ -20,6 +20,6 @@ pub struct ClipMeta {
     pub height: u32,
     pub fps: u32,
     pub favorite: bool,
-    /// User title. `None` shows the file name.
+    /// User title. `None` shows the game name. The UI shows the file name in the tooltip.
     pub title: Option<String>,
 }

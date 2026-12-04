@@ -24,6 +24,7 @@ pub struct Config {
     pub confirm: ConfirmConfig,
     pub storage: StorageConfig,
     pub games: GamesConfig,
+    pub ui: UiConfig,
     pub start_with_windows: bool,
 }
 
@@ -150,6 +151,23 @@ impl Default for GamesConfig {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Theme {
+    #[default]
+    Dark,
+    Light,
+    /// Follow the Windows app theme.
+    System,
+}
+
+/// Settings that only `fn8-ui.exe` reads. The recorder ignores them.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UiConfig {
+    pub theme: Theme,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,11 +184,13 @@ mod tests {
 
     #[test]
     fn partial_file_keeps_other_defaults() {
-        let c: Config = toml::from_str("[clip]\nlimit_bytes = 50000000\n[audio]\nsource = \"system\"\n").unwrap();
+        let c: Config =
+            toml::from_str("[clip]\nlimit_bytes = 50000000\n[audio]\nsource = \"system\"\n[ui]\ntheme = \"light\"\n").unwrap();
         assert_eq!(c.clip.limit_bytes, 50_000_000);
         assert_eq!(c.clip.seconds, 30);
         assert_eq!(c.audio.source, AudioSource::System);
         assert_eq!(c.audio.bitrate, DEFAULT_AUDIO_BITRATE);
+        assert_eq!(c.ui.theme, Theme::Light);
     }
 
     #[test]

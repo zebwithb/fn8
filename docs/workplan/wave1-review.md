@@ -90,3 +90,12 @@ The integrator writes one entry for each merged work package. Wave 2 briefs use 
 - Accepted contract changes inside its own crates: `VideoPipeline::start(device, target, cursor, settings, sink)`, `on_frame` gets a `CapturedFrame` (texture, QPC time, content size), `frames_held` in the stats.
 - Budget guard: NVENC VBR stayed at 5.94 Mbps for a 4.94 Mbps target on full-frame noise. The guard repeats the last frame while the 0.75 s token bucket is empty. On noise it held 601 of 1800 frames and kept 99.1% of the budget. PLAN 5.4 now has the guard and a rule: more than 1% held frames in a real game means M2 tunes the encoder. Owner test 1 now asks for `frames_held`.
 - Not verified (live): WGC capture, `Recreate`, border off, `MinUpdateInterval`, exclusive fullscreen. Owner test 1 covers the first ones.
+
+## WP-D1: UI/UX design
+
+- Merged in `21998c5`. Model: omp Fable 5.2 high. 94 files (5.1 MB of PNG screenshots) under `design/`, `assets/tray/`, `assets/sounds/`.
+- Checks on `master`: `python design/check.py` passes 5 of 5 (contrast 86 pairs per theme, lowest 4.83:1; ICO sizes 16/20/24/32; sounds 180 and 190 ms at -6 dBFS; 0 color literals in `components.css`; 19 mockups, 38 headless renders, 0 problems). The agent showed that each check fails on bad input.
+- The integrator compared the trim mockup with `fn8_types::budget`: 34 s at Fit 20 MB gives 4.34 Mbps and 1600x900 at 60 fps, the same as the code.
+- Contract changes applied by the integrator in `fn8-types`: `Request::CancelHotkeyTest`, a 10 s end for `TestHotkey`, `Config.ui.theme` (`dark`, `light`, `system`), and the `ClipMeta.title` doc (untitled clips show the game name). WP-U1 started before these changes: WP-U2 adds them to the TypeScript types.
+- Design decisions approved by the integrator (spec section 12): a tray click opens the menu and never toggles the buffer; untitled clips show the game name; the size badge compares with the clip's own limit; "Export and copy" copies without a second click; the first run shows when `config.toml` is missing; the first-run encoder check turns the buffer on for a short time.
+- Owner tests: listen to the 2 sounds, look at the 4 tray icons on the real taskbar, open `design/screens/index.html`.
