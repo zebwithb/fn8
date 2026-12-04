@@ -37,7 +37,6 @@ clipboard-win = "5.4.3"
 trash = "5.4.0"
 tauri = "2.13.0"
 tauri-build = "2.8.0"
-tauri-plugin-drag = "2.1.1"
 
 # Data and IPC
 serde = { version = "1.0.229", features = ["derive"] }

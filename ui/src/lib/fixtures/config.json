@@ -1,0 +1,43 @@
+{
+  "clip": {
+    "seconds": 30,
+    "limit_bytes": 20000000,
+    "codec": "h264",
+    "copy_to_clipboard": true
+  },
+  "capture": {
+    "mode": "monitor",
+    "max_fps": 60,
+    "cursor": true
+  },
+  "audio": {
+    "source": "game_only",
+    "microphone": false,
+    "bitrate": 128000
+  },
+  "hotkey": {
+    "save_vk": 119
+  },
+  "confirm": {
+    "sound": true,
+    "volume": 60
+  },
+  "storage": {
+    "folder": "C:\\Users\\Player\\Videos\\fn8",
+    "cap_bytes": 50000000000
+  },
+  "games": {
+    "auto_arm": true,
+    "allow": [
+      "valorant.exe",
+      "cs2.exe"
+    ],
+    "deny": [
+      "explorer.exe"
+    ]
+  },
+  "ui": {
+    "theme": "dark"
+  },
+  "start_with_windows": false
+}

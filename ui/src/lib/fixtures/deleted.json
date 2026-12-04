@@ -1,0 +1,16 @@
+{
+  "clip": {
+    "path": "C:\\Users\\Player\\Videos\\fn8\\Valorant\\Valorant 2026-12-04 21-30-05.mp4",
+    "game": "Valorant",
+    "created_unix_ms": 1796419805000,
+    "duration_ms": 30000,
+    "bytes": 18400000,
+    "limit_bytes": 20000000,
+    "width": 1600,
+    "height": 900,
+    "fps": 60,
+    "favorite": true,
+    "title": "Ascent 1v4 clutch"
+  },
+  "can_undo": true
+}

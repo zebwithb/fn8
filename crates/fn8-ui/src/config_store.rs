@@ -1,0 +1,348 @@
+//! Read and write `config.toml` with `toml_edit`. Writes keep comments,
+//! formatting and unknown keys.
+
+use std::fs;
+use std::path::Path;
+
+use fn8_types::config::{
+    AudioConfig, CaptureConfig, ClipConfig, Config, ConfirmConfig, GamesConfig, HotkeyConfig,
+    StorageConfig, UiConfig,
+};
+use serde::Serialize;
+use toml_edit::{DocumentMut, Item, Table, TableLike, Value};
+
+use crate::error::BackendError;
+
+/// Parse a [`Config`] from TOML text. Missing fields get their defaults.
+pub fn parse_config(toml_text: &str) -> Result<Config, BackendError> {
+    toml::from_str::<Config>(toml_text).map_err(|err| BackendError::Config(err.to_string()))
+}
+
+/// Return `existing_toml` with every [`Config`] field set from `config`.
+///
+/// Comments, key order, formatting and keys that `Config` does not know stay
+/// as they are. A `None` field removes its key.
+pub fn update_config_toml(existing_toml: &str, config: &Config) -> Result<String, BackendError> {
+    let mut doc: DocumentMut = existing_toml
+        .parse()
+        .map_err(|err: toml_edit::TomlError| BackendError::Config(err.to_string()))?;
+
+    // Full destructuring: a new field in `fn8-types` is a compile error here
+    // until this function writes it.
+    let Config {
+        clip,
+        capture,
+        audio,
+        hotkey,
+        confirm,
+        storage,
+        games,
+        ui,
+        start_with_windows,
+    } = config;
+    let root = doc.as_table_mut();
+    set(
+        root,
+        "start_with_windows",
+        Some(edit_value(start_with_windows)?),
+    );
+
+    let ClipConfig {
+        seconds,
+        limit_bytes,
+        codec,
+        copy_to_clipboard,
+    } = clip;
+    let t = section(root, "clip");
+    set(t, "seconds", Some(edit_value(seconds)?));
+    set(t, "limit_bytes", Some(edit_value(limit_bytes)?));
+    set(t, "codec", Some(edit_value(codec)?));
+    set(t, "copy_to_clipboard", Some(edit_value(copy_to_clipboard)?));
+
+    let CaptureConfig {
+        mode,
+        max_fps,
+        cursor,
+    } = capture;
+    let t = section(root, "capture");
+    set(t, "mode", Some(edit_value(mode)?));
+    set(t, "max_fps", Some(edit_value(max_fps)?));
+    set(t, "cursor", Some(edit_value(cursor)?));
+
+    let AudioConfig {
+        source,
+        microphone,
+        bitrate,
+    } = audio;
+    let t = section(root, "audio");
+    set(t, "source", Some(edit_value(source)?));
+    set(t, "microphone", Some(edit_value(microphone)?));
+    set(t, "bitrate", Some(edit_value(bitrate)?));
+
+    let HotkeyConfig { save_vk } = hotkey;
+    let t = section(root, "hotkey");
+    set(t, "save_vk", Some(edit_value(save_vk)?));
+
+    let ConfirmConfig { sound, volume } = confirm;
+    let t = section(root, "confirm");
+    set(t, "sound", Some(edit_value(sound)?));
+    set(t, "volume", Some(edit_value(volume)?));
+
+    let StorageConfig { folder, cap_bytes } = storage;
+    let t = section(root, "storage");
+    set(t, "folder", folder.as_ref().map(edit_value).transpose()?);
+    set(
+        t,
+        "cap_bytes",
+        cap_bytes.as_ref().map(edit_value).transpose()?,
+    );
+
+    let GamesConfig {
+        auto_arm,
+        allow,
+        deny,
+    } = games;
+    let t = section(root, "games");
+    set(t, "auto_arm", Some(edit_value(auto_arm)?));
+    set(t, "allow", Some(edit_value(allow)?));
+    set(t, "deny", Some(edit_value(deny)?));
+
+    let UiConfig { theme } = ui;
+    let t = section(root, "ui");
+    set(t, "theme", Some(edit_value(theme)?));
+
+    Ok(doc.to_string())
+}
+
+/// Read [`Config`] from `path`. A missing file gives [`Config::default`].
+pub fn read_config_file(path: &Path) -> Result<Config, BackendError> {
+    match fs::read_to_string(path) {
+        Ok(text) => parse_config(&text),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
+        Err(err) => Err(err.into()),
+    }
+}
+
+/// Write `config` to `path` with [`update_config_toml`] and return the new text.
+///
+/// The text goes to `<path>.part` first and then replaces `path`, so a crash
+/// never leaves a half-written config.
+pub fn write_config_file(path: &Path, config: &Config) -> Result<String, BackendError> {
+    let existing = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(err) => return Err(err.into()),
+    };
+    let updated = update_config_toml(&existing, config)?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp_path = path.with_extension("toml.part");
+    fs::write(&tmp_path, &updated)?;
+    fs::rename(&tmp_path, path)?;
+    Ok(updated)
+}
+
+/// The table `name` under `root`. Creates it when it is missing. Accepts
+/// both `[name]` tables and inline tables.
+fn section<'a>(root: &'a mut Table, name: &str) -> &'a mut dyn TableLike {
+    let item = root
+        .entry(name)
+        .or_insert_with(|| Item::Table(Table::new()));
+    if !item.is_table_like() {
+        *item = Item::Table(Table::new());
+    }
+    item.as_table_like_mut().expect("item is a table")
+}
+
+/// Set `key` to `value` and keep the comments and spacing around the old
+/// value. `None` removes the key.
+fn set(table: &mut dyn TableLike, key: &str, value: Option<Value>) {
+    let Some(mut value) = value else {
+        table.remove(key);
+        return;
+    };
+    match table.get_mut(key) {
+        Some(Item::Value(old)) => {
+            *value.decor_mut() = old.decor().clone();
+            *old = value;
+        }
+        Some(other) => *other = Item::Value(value),
+        None => {
+            table.insert(key, Item::Value(value));
+        }
+    }
+}
+
+/// Convert a serde value to a `toml_edit` value with default formatting.
+/// Enums get their serde names, so this file never repeats them.
+fn edit_value<T: Serialize + ?Sized>(field: &T) -> Result<Value, BackendError> {
+    let plain =
+        toml::Value::try_from(field).map_err(|err| BackendError::Config(err.to_string()))?;
+    let mut value: Value = plain
+        .to_string()
+        .parse()
+        .map_err(|err: toml_edit::TomlError| BackendError::Config(err.to_string()))?;
+    value.decor_mut().clear();
+    Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use fn8_types::config::{AudioSource, CaptureMode, Theme};
+    use fn8_types::media::VideoCodec;
+
+    use super::*;
+
+    const USER_FILE: &str = "\
+# fn8 settings, edited by hand
+start_with_windows = false
+theme = \"dark\" # unknown key
+
+# How long a clip is
+[clip]
+# seconds before the key press
+seconds = 45 # my choice
+limit_bytes = 50000000
+codec = \"av1\"
+
+[audio]
+source = \"system\"
+microphone = false
+
+[storage]
+folder = 'D:\\Clips'
+cap_bytes = 100000000000
+
+[future_section]
+answer = 42
+";
+
+    /// Every field differs from its default.
+    fn changed_config() -> Config {
+        Config {
+            clip: ClipConfig {
+                seconds: 15,
+                limit_bytes: 20_000_000,
+                codec: VideoCodec::H264,
+                copy_to_clipboard: false,
+            },
+            capture: CaptureConfig {
+                mode: CaptureMode::Window,
+                max_fps: 30,
+                cursor: false,
+            },
+            audio: AudioConfig {
+                source: AudioSource::Off,
+                microphone: true,
+                bitrate: 96_000,
+            },
+            hotkey: HotkeyConfig { save_vk: 0x78 },
+            confirm: ConfirmConfig {
+                sound: false,
+                volume: 10,
+            },
+            storage: StorageConfig {
+                folder: Some(PathBuf::from(r"E:\fn8 clips")),
+                cap_bytes: Some(1),
+            },
+            games: GamesConfig {
+                auto_arm: false,
+                allow: vec!["cs2.exe".into()],
+                deny: vec!["explorer.exe".into(), "obs64.exe".into()],
+            },
+            ui: UiConfig {
+                theme: Theme::Light,
+            },
+            start_with_windows: true,
+        }
+    }
+
+    #[test]
+    fn write_keeps_comments_and_unknown_keys() {
+        let text = update_config_toml(USER_FILE, &changed_config()).unwrap();
+        for kept in [
+            "# fn8 settings, edited by hand",
+            "theme = \"dark\" # unknown key",
+            "# How long a clip is\n[clip]",
+            "# seconds before the key press\nseconds = 15 # my choice",
+            "[future_section]\nanswer = 42",
+        ] {
+            assert!(text.contains(kept), "lost {kept:?} in:\n{text}");
+        }
+    }
+
+    #[test]
+    fn write_then_read_gives_the_same_config() {
+        let config = changed_config();
+        let text = update_config_toml(USER_FILE, &config).unwrap();
+        assert_eq!(parse_config(&text).unwrap(), config);
+        let from_empty = update_config_toml("", &config).unwrap();
+        assert_eq!(parse_config(&from_empty).unwrap(), config);
+    }
+
+    #[test]
+    fn none_removes_the_key() {
+        let mut config = parse_config(USER_FILE).unwrap();
+        config.storage.folder = None;
+        config.storage.cap_bytes = None;
+        let text = update_config_toml(USER_FILE, &config).unwrap();
+        assert!(!text.contains("folder"), "{text}");
+        assert!(!text.contains("cap_bytes"), "{text}");
+        assert_eq!(parse_config(&text).unwrap(), config);
+    }
+
+    #[test]
+    fn inline_tables_stay_inline() {
+        let text =
+            update_config_toml("clip = { seconds = 20, extra = 1 }\n", &Config::default()).unwrap();
+        assert!(text.contains("clip = {"), "{text}");
+        assert!(text.contains("extra = 1"), "{text}");
+        assert_eq!(parse_config(&text).unwrap(), Config::default());
+    }
+
+    #[test]
+    fn too_large_integer_is_an_error() {
+        let mut config = Config::default();
+        config.storage.cap_bytes = Some(u64::MAX);
+        assert!(matches!(
+            update_config_toml("", &config),
+            Err(BackendError::Config(_))
+        ));
+    }
+
+    /// An older file with values outside the settings screen: one save of
+    /// one field must keep all other values.
+    #[test]
+    fn first_write_of_an_old_file_keeps_its_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fn8").join("config.toml");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, USER_FILE).unwrap();
+
+        let mut config = read_config_file(&path).unwrap();
+        config.confirm.volume = 5;
+        write_config_file(&path, &config).unwrap();
+
+        let reloaded = read_config_file(&path).unwrap();
+        assert_eq!(reloaded, config);
+        assert_eq!(reloaded.clip.seconds, 45);
+        assert_eq!(reloaded.clip.codec, VideoCodec::Av1);
+        assert_eq!(reloaded.audio.source, AudioSource::System);
+        assert_eq!(reloaded.storage.folder, Some(PathBuf::from(r"D:\Clips")));
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("theme = \"dark\" # unknown key"));
+        assert!(!path.with_extension("toml.part").exists());
+    }
+
+    #[test]
+    fn missing_file_reads_as_defaults_and_write_creates_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("new").join("config.toml");
+        assert_eq!(read_config_file(&path).unwrap(), Config::default());
+        write_config_file(&path, &changed_config()).unwrap();
+        assert_eq!(read_config_file(&path).unwrap(), changed_config());
+    }
+}
