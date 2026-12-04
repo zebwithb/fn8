@@ -35,3 +35,4 @@ The integrator writes one entry for each merged work package. Wave 2 briefs use 
 ## Failures and restarts
 
 - WP-A1 on agy `gemini-4-carbon-high` stopped with "Individual quota reached ... Resets in 4h40m25s" (Google AI plan). Its unfinished work (about 1,600 lines) is committed as `6d6ab61` on `t3/wp-a1-audio-capture`. The restart runs on omp Opus 5.5 high and starts by merging that branch.
+- WP-U1 on agy `gemini-4-neon-high` stopped on the same quota (it covers Neon too, so it is one quota for the agy plan, not one per model). Its unfinished work (35 files, no `ui/src` yet) is committed as `242dcbd` on `t3/wp-u1-ui-app-skeleton`. The restart runs on omp Opus 5.5 medium and starts by merging that branch.
