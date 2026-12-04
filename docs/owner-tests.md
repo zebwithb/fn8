@@ -121,6 +121,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/perf-ab.ps1 -Compare
 1. The full `-Compare` output for the GPU-limited game.
 2. The full `-Compare` output for the esports game.
 3. For each game: game name, display mode (borderless or fullscreen), resolution, and ShadowPlay bitrate setting.
+4. At M0: the last 10 lines of the spike window. They show `frames_held`, the number of frames that the budget guard repeated.
 
 ---
 

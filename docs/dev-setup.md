@@ -20,7 +20,7 @@ The script needs no admin rights. It does not change environment variables, PATH
 3. It extracts the tools into versioned folders:
    - `%LOCALAPPDATA%\fn8-dev\ffmpeg-8.1.3-lgpl-shared-20261130\` (`bin`, `include`, `lib`)
    - `%LOCALAPPDATA%\fn8-dev\libclang-18.1.1\libclang.dll`
-4. It makes the folder `<checkout>\.dev\` and fills it with hardlinks to the DLLs, the import libraries (`.lib`), the headers and `libclang.dll` (159 files). Hardlinks use no extra disk space.
+4. It makes the folder `<checkout>\.dev\` and fills it with hardlinks to the DLLs, the import libraries (`.lib`), the headers and `libclang.dll` (159 files). Hardlinks use no extra disk space. `ffmpeg.exe` and `ffprobe.exe` are not linked: run them from `%LOCALAPPDATA%\fn8-dev\ffmpeg-8.1.3-lgpl-shared-20261130\bin\`.
 5. It runs the checks of `-Check` (see below).
 
 When several worktrees run the script at the same time, one run installs and the other runs wait.

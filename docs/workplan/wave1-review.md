@@ -80,3 +80,13 @@ The integrator writes one entry for each merged work package. Wave 2 briefs use 
 - `AacEncoder::flush` returns `Result<Vec<Packet>, MediaError>` (the `lib.rs` header says only `flush(&mut self)`). The names match.
 - For wave 2 (WP-REC): FFmpeg logs to stderr. The recorder sets the FFmpeg log level (`av_log_set_level`) and sends FFmpeg logs to `tracing`. The first 21 ms of audio in a clip can sound like a short fade-in, because the AAC decoder has no previous packet.
 - Owner test: play a saved clip in the Discord preview.
+
+## WP-V1: capture and NVENC encode (M0)
+
+- Merged in this commit's parent merge (branch `t3/wp-v1-capture-nvenc-encode`, head `acf80f4`). Model: omp Opus 5.5 high.
+- Checks on `master`: fmt and clippy clean, 14 tests passed, 8 GPU tests passed (`--ignored --test-threads=1`): BT.709 colors and black bars, blit timing, synthetic encode, noise budget, repeated frames, AV1. `live_pipeline_primary_monitor` skips its checks without `FN8_ALLOW_LIVE_CAPTURE=1`.
+- Agent measurements: NVENC open 65 to 105 ms. Encode call at 60 fps pacing 0.34 ms mean, 0.45 ms p95. `VideoProcessorBlt` 2560x1440 to 1600x900: 0.15 to 0.35 ms mean on the GPU.
+- `unsafe`: every block has a `SAFETY` comment. The 2 `unsafe impl Send` have one too.
+- Accepted contract changes inside its own crates: `VideoPipeline::start(device, target, cursor, settings, sink)`, `on_frame` gets a `CapturedFrame` (texture, QPC time, content size), `frames_held` in the stats.
+- Budget guard: NVENC VBR stayed at 5.94 Mbps for a 4.94 Mbps target on full-frame noise. The guard repeats the last frame while the 0.75 s token bucket is empty. On noise it held 601 of 1800 frames and kept 99.1% of the budget. PLAN 5.4 now has the guard and a rule: more than 1% held frames in a real game means M2 tunes the encoder. Owner test 1 now asks for `frames_held`.
+- Not verified (live): WGC capture, `Recreate`, border off, `MinUpdateInterval`, exclusive fullscreen. Owner test 1 covers the first ones.

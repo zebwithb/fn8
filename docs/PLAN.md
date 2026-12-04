@@ -230,6 +230,7 @@ A game can render 300 FPS, but the clip needs 60 fps.
 | `rc` | `vbr` | Calm scenes give smaller files. |
 | `b`, `maxrate` | Target video bitrate (section 5.6) | The cap keeps the clip under the limit. |
 | `bufsize` | Target bitrate × 1 s | Limits the overshoot. |
+| Budget guard | Token bucket of 0.75 s at the target bitrate | NVENC VBR overshoots `maxrate` when the content is too detailed for the bitrate (WP-V1 measured 5.94 Mbps for a 4.94 Mbps target on full-frame noise, at the highest quantizer). While the bucket is empty, fn8 encodes the last frame again instead of a new frame. Thus every clip window stays at or below bitrate × (seconds + 1 s). The stream keeps its frame rate, but the picture updates less often. |
 | `g` | Output fps (1 s GOP) | The ring cuts on keyframes, so this sets the cut precision. |
 | `forced-idr` | `1` | Without it, a forced keyframe is not marked as a keyframe. |
 | `bf` | `0` in M0 | Simple timestamps. M2 tests `2` for quality. |
@@ -242,7 +243,9 @@ Implementation traps found by Backsight:
 1. FFmpeg 8.1 `nvenc.c` does not lock the D3D11 device. Wrap `avcodec_send_frame` and `avcodec_receive_packet` in `ID3D11Multithread::Enter` and `Leave`.
 2. Set `initial_pool_size = 0` on the hardware frame pool.
 3. Call `avcodec_open2` directly. The `rsmpeg` 0.18 `open()` frees the options twice on failure.
-4. The first NVENC open takes 6 to 10 s. Open the encoder when `fn8.exe` starts, not when F8 is pressed.
+4. Open the encoder when `fn8.exe` starts, not when F8 is pressed. Backsight reported 6 to 10 s for the first open. On the owner PC, WP-V1 measured about 100 ms.
+
+The budget guard must not trigger in normal play. The recorder logs `frames_held`. Owner test 1 (live spike) reports it. If more than 1% of the frames are held in a real game, M2 lowers the encoder target or tests `rc=cbr`.
 
 ### 5.5 Audio
 
