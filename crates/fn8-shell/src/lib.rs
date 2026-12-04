@@ -18,3 +18,22 @@
 //!   and the volume scaling of a WAV buffer.
 
 #![cfg(windows)]
+#![deny(missing_docs)]
+
+pub mod autostart;
+pub mod clipboard;
+pub mod error;
+pub mod sounds;
+pub mod tray;
+
+pub use autostart::{
+    RUN_SUBKEY, RUN_VALUE_NAME, delete_hkcu_key, delete_hkcu_value, format_run_value,
+    is_start_with_windows_enabled, read_hkcu_string, set_start_with_windows, write_hkcu_string,
+};
+pub use clipboard::{
+    DROPEFFECT_COPY, DROPFILES_HEADER_SIZE, PREFERRED_DROP_EFFECT_FORMAT, build_dropfiles_buffer,
+    copy_file_to_clipboard, preferred_drop_effect_copy_bytes,
+};
+pub use error::ShellError;
+pub use sounds::{Sounds, WavInfo, parse_pcm16_wav, scale_wav_volume};
+pub use tray::{IcoEntry, Tray, TrayCommand, TrayIcons, parse_ico_entries, select_best_ico_entry};
