@@ -29,6 +29,8 @@
     mediaUrl,
     onrange,
     onseek,
+    onjoin,
+    onsplitkey,
   }: {
     durationMs: number;
     fps: number;
@@ -48,11 +50,17 @@
     onrange: (startMs: number, endMs: number) => void;
     /** `preview`: a handle moves, so the player shows the frame at the handle. */
     onseek: (ms: number, preview: boolean) => void;
+    /** Remove the split at `ms` (a click on its ✕). */
+    onjoin: (ms: number) => void;
+    /** A key on the focused split line at `ms`. Returns true when the key removed the split. */
+    onsplitkey: (ms: number, key: string) => boolean;
   } = $props();
 
   let box = $state<HTMLElement | null>(null);
   const canvases: HTMLCanvasElement[] = $state([]);
   let dragging: "start" | "end" | "playhead" | null = null;
+  /** Pointer x minus playhead x when the playhead itself is grabbed, so the playhead does not jump under the pointer. */
+  let grabOffsetPx = 0;
 
   const seconds = $derived(Math.max(1, Math.round(durationMs / 1000)));
   const labels = $derived(Array.from({ length: Math.ceil(seconds / 10) }, (_, index) => index * 10));
@@ -84,19 +92,26 @@
     onseek(end, true);
   }
 
-  function onpointerdown(event: PointerEvent, what: "start" | "end" | "playhead") {
+  /** `jump`: the playhead goes to the pointer at once (ruler and filmstrip), not when the playhead itself is grabbed. */
+  function onpointerdown(event: PointerEvent, what: "start" | "end" | "playhead", jump = true) {
     if (locked || event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
     (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
     dragging = what;
-    if (what === "playhead") onseek(msAt(event.clientX, false), false);
-    else (event.currentTarget as HTMLElement).focus();
+    grabOffsetPx = 0;
+    if (what === "playhead") {
+      if (jump) onseek(msAt(event.clientX, false), false);
+      else if (box) {
+        const area = box.getBoundingClientRect();
+        grabOffsetPx = event.clientX - (area.left + (playheadMs / durationMs) * area.width);
+      }
+    } else (event.currentTarget as HTMLElement).focus();
   }
 
   function onpointermove(event: PointerEvent) {
     if (dragging === null) return;
-    const ms = msAt(event.clientX, dragging !== "playhead" && !event.altKey);
+    const ms = msAt(event.clientX - grabOffsetPx, dragging !== "playhead" && !event.altKey);
     if (dragging === "start") setStart(ms);
     else if (dragging === "end") setEnd(ms);
     else onseek(ms, false);
@@ -174,7 +189,25 @@
     <div class="cut-part" style:left={percent(cut.start_ms)} style:width={percent(cut.end_ms - cut.start_ms)}></div>
   {/each}
   {#each splits as at (at)}
-    <div class="split" style:left={percent(at)}></div>
+    <button
+      class="split"
+      type="button"
+      style:left={percent(at)}
+      disabled={locked}
+      aria-label="Remove split {clock(at)}"
+      title="Remove split (Del)"
+      onclick={(event) => {
+        // A click on the ✕, or Enter and Space, removes the split. A click on the line seeks to it.
+        if (event.detail === 0 || (event.target as HTMLElement).closest(".split-remove")) onjoin(at);
+        else onseek(at, false);
+      }}
+      onkeydown={(event) => {
+        if (onsplitkey(at, event.key)) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}><span class="split-remove" aria-hidden="true">✕</span></button
+    >
   {/each}
   {#if ghostsDiffer}
     {#each ghosts as ghost (ghost.start_ms)}
@@ -213,5 +246,7 @@
       <span class="handle-label" data-content>{clock(endMs)}</span>
     </div>
   </div>
-  <div class="playhead" style:left={percent(playheadMs)}></div>
+  <div class="playhead-grab" aria-hidden="true" style:left={percent(playheadMs)} onpointerdown={(event) => onpointerdown(event, "playhead", false)}>
+    <div class="playhead"></div>
+  </div>
 </div>
