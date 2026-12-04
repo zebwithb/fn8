@@ -25,17 +25,17 @@
     "volume": 60
   },
   "storage": {
-    "folder": "C:\\Users\\Player\\Videos\\fn8",
+    "folder": "C:\\Users\\Sam\\Videos\\fn8",
     "cap_bytes": 50000000000
   },
   "games": {
     "auto_arm": true,
     "allow": [
-      "valorant.exe",
-      "cs2.exe"
+      "osu!.exe",
+      "Minecraft.Windows.exe"
     ],
     "deny": [
-      "explorer.exe"
+      "blender.exe"
     ]
   },
   "ui": {

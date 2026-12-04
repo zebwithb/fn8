@@ -1,4 +1,4 @@
-//! Tauri 2 desktop UI of fn8 (`fn8-ui.exe`). Work package WP-U1.
+//! Tauri 2 desktop UI of fn8 (`fn8-ui.exe`). Work packages WP-U1 and WP-U2.
 //!
 //! The UI process starts on request and exits when its window closes. It
 //! never keeps a tray icon or a hidden window, so it costs nothing during play.
@@ -6,54 +6,72 @@
 //! # API contract
 //!
 //! - [`Backend`]: every operation the screens need: status, buffer on/off,
-//!   save now, hotkey test, first run, clip list, storage usage, favorite,
-//!   title, rename, delete through a [`Recycler`], undo delete, copy to
-//!   clipboard, drag-out, open folder, read and write config, export
-//!   prediction and export.
+//!   save now, hotkey test, first run, clip list (filter, search, sort),
+//!   storage usage, favorite, title, rename, delete through a [`Recycler`],
+//!   undo delete, copy to clipboard, drag-out, open folder, read and write
+//!   config, export prediction, export and its cancel, and the recorder events.
+//! - [`RealBackend`]: the release backend. Clip library (`fn8-library`), the
+//!   config file, the clipboard (`fn8-shell`), the Recycle Bin ([`RecycleBin`])
+//!   and the recorder pipe (`fn8-ipc`). Without the recorder, the status is
+//!   `None` ("not running"). Export gives [`BackendError::ExportUnavailable`]
+//!   until WP-X1.
 //! - [`MockBackend`] with sample clips, and [`RecordingRecycler`], a fake
-//!   recycler. The real backend (IPC, library, clipboard) comes in wave 2.
+//!   recycler, for tests and development.
 //! - [`config_store`]: `config.toml` through `toml_edit`. Writes keep comments
 //!   and unknown keys.
-//! - [`types`]: request and response types of the commands, and
-//!   [`predict_export_budget`], which uses `fn8_types::budget`.
+//! - [`types`]: request and response types of the commands, the recorder
+//!   events ([`UiEvent`]), and [`predict_export_budget`], which uses `fn8_types::budget`.
 //! - [`SingleInstanceGuard`]: one `fn8-ui.exe` per user session. It does not
 //!   touch `fn8.exe`.
-//! - [`run`] and [`run_with_backend`]: start the window.
+//! - [`run`] and [`run_with_backend`]: start the window. The window has
+//!   square corners (`DWMWCP_DONOTROUND`) and a title bar in the theme color.
 //!
 //! The frontend lives in `ui/`. `ui/src/lib/types.ts` mirrors the JSON of
 //! these types, and `tests/contract.rs` writes the fixtures that its tests read.
 
+#[cfg(not(windows))]
+compile_error!("fn8-ui is a Windows app: it needs the Windows shell, clipboard and window manager");
+
 pub mod backend;
+mod clipboard;
 pub mod commands;
 pub mod config_store;
 mod drag;
 pub mod error;
+pub mod real;
 pub mod single_instance;
+mod system;
 pub mod types;
+mod window;
 
 use std::sync::Arc;
 
-use tauri::Manager;
+use fn8_types::config::Theme;
+use tauri::{Emitter, Manager};
 
-pub use backend::{Backend, MockAuditLog, MockBackend, RecordingRecycler, Recycler};
+pub use backend::{Backend, EventSink, MockAuditLog, MockBackend, RecordingRecycler, Recycler};
 pub use commands::AppState;
 pub use error::BackendError;
+pub use real::{RealBackend, RealPaths, RecycleBin};
 pub use single_instance::{SingleInstanceGuard, UI_INSTANCE_MUTEX};
 pub use types::{
-    ClipFilter, DeletedClip, ExportPrediction, ExportPredictionRequest, ExportRequest,
-    ExportTarget, HotkeyTestResult, StorageUsage, predict_export_budget, snap_to_seconds,
-    vk_to_label,
+    AppInfo, ClipFilter, ClipSort, DeletedClip, ExportPrediction, ExportPredictionRequest,
+    ExportRequest, ExportTarget, HotkeyTestResult, RunningProgram, StorageUsage, UI_EVENT, UiEvent,
+    predict_export_budget, snap_to_seconds, vk_to_label,
 };
 
-/// Start the window with the wave 1 [`MockBackend`].
-pub fn run() -> Result<(), tauri::Error> {
-    run_with_backend(Arc::new(MockBackend::new()))
+/// Start the window with the [`RealBackend`] of the current Windows user.
+pub fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let backend = RealBackend::open_default()?;
+    run_with_backend(Arc::new(backend))?;
+    Ok(())
 }
 
 /// Start the window with `backend`. Returns when the window closes.
 ///
 /// The asset protocol serves only the clip folder (`$VIDEO/fn8` from
-/// `tauri.conf.json`, plus the configured folder added here).
+/// `tauri.conf.json`, plus the configured folder added here). The recorder
+/// events of the backend go to the window as the event [`UI_EVENT`].
 pub fn run_with_backend(backend: Arc<dyn Backend>) -> Result<(), tauri::Error> {
     let app_state = AppState::new(Arc::clone(&backend));
 
@@ -62,6 +80,22 @@ pub fn run_with_backend(backend: Arc<dyn Backend>) -> Result<(), tauri::Error> {
         .setup(move |app| {
             let folder = backend.storage_usage()?.clip_folder;
             app.asset_protocol_scope().allow_directory(&folder, true)?;
+
+            let handle = app.handle().clone();
+            backend.subscribe(Arc::new(move |event: UiEvent| {
+                if let Err(err) = handle.emit(UI_EVENT, event) {
+                    tracing::warn!("cannot send a recorder event to the window: {err}");
+                }
+            }));
+
+            if let Some(window) = app.get_webview_window("main") {
+                let dark = match backend.read_config().map(|c| c.ui.theme) {
+                    Ok(Theme::Light) => false,
+                    Ok(Theme::System) => window.theme().map_or(true, |t| t == tauri::Theme::Dark),
+                    Ok(Theme::Dark) | Err(_) => true,
+                };
+                window::apply_frame_style(&window, dark)?;
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -85,6 +119,15 @@ pub fn run_with_backend(backend: Arc<dyn Backend>) -> Result<(), tauri::Error> {
             commands::write_config,
             commands::predict_export,
             commands::export_clip,
+            commands::cancel_export,
+            commands::app_info,
+            commands::set_frame_theme,
+            commands::open_config,
+            commands::start_recorder,
+            commands::play_save_sound,
+            commands::running_programs,
+            commands::pick_folder,
+            commands::pick_program,
         ])
         .run(tauri::generate_context!())
 }

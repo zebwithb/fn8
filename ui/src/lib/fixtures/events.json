@@ -1,0 +1,31 @@
+[
+  {
+    "type": "status",
+    "status": {
+      "state": "error",
+      "game": "Valorant",
+      "clip_seconds": 30,
+      "limit_bytes": 20000000,
+      "encoder": "h264_nvenc 1600x900 60 fps 4.94 Mbps",
+      "error": "Encoder stopped"
+    }
+  },
+  {
+    "type": "status",
+    "status": null
+  },
+  {
+    "type": "clip_saved",
+    "path": "C:\\Users\\Sam\\Videos\\fn8\\Valorant\\Valorant 2026-12-04 21-30-33.mp4",
+    "bytes": 20600000
+  },
+  {
+    "type": "recorder_error",
+    "message": "Disk full"
+  },
+  {
+    "type": "export_progress",
+    "done_ms": 21100,
+    "total_ms": 34000
+  }
+]

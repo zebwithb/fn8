@@ -12,11 +12,13 @@ use std::path::PathBuf;
 
 use fn8_types::clip::ClipMeta;
 use fn8_types::config::Config;
+use fn8_types::events::RecorderState;
 use fn8_types::ipc::Status;
 use fn8_ui::backend::{default_mock_clip_folder, sample_clips, sample_status};
 use fn8_ui::{
-    Backend, ClipFilter, DeletedClip, ExportPrediction, ExportPredictionRequest, ExportTarget,
-    HotkeyTestResult, MockBackend, StorageUsage, predict_export_budget,
+    AppInfo, Backend, ClipFilter, ClipSort, DeletedClip, ExportPrediction, ExportPredictionRequest,
+    ExportTarget, HotkeyTestResult, MockBackend, RunningProgram, StorageUsage, UiEvent,
+    predict_export_budget,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -40,9 +42,18 @@ fn prediction_cases(clips: &[ClipMeta]) -> Vec<PredictionCase> {
         ExportTarget::Fit50Mb,
         ExportTarget::Custom {
             limit_bytes: 8_000_000,
+            max_height: None,
+            max_fps: None,
         },
         ExportTarget::Custom {
             limit_bytes: 100_000,
+            max_height: None,
+            max_fps: None,
+        },
+        ExportTarget::Custom {
+            limit_bytes: 25_000_000,
+            max_height: Some(720),
+            max_fps: Some(30),
         },
     ];
     let trims = |duration_ms: u32| {
@@ -115,6 +126,49 @@ fn fixtures_match_the_rust_types() {
         .path
         .clone();
     let deleted: DeletedClip = backend.delete_clip(&first).unwrap();
+    let filter = ClipFilter {
+        game: Some("Valorant".into()),
+        favorites_only: true,
+        query: Some("clutch".into()),
+        sort: ClipSort::Largest,
+    };
+    let events = vec![
+        UiEvent::Status {
+            status: Some(Status {
+                state: RecorderState::Error,
+                error: Some("Encoder stopped".into()),
+                ..status.clone()
+            }),
+        },
+        UiEvent::Status { status: None },
+        UiEvent::ClipSaved {
+            path: first.clone(),
+            bytes: 20_600_000,
+        },
+        UiEvent::RecorderError {
+            message: "Disk full".into(),
+        },
+        UiEvent::ExportProgress {
+            done_ms: 21_100,
+            total_ms: 34_000,
+        },
+    ];
+    let info = AppInfo {
+        version: "0.1.0".into(),
+        config_path: Some(PathBuf::from(
+            r"C:\Users\Sam\AppData\Roaming\fn8\config.toml",
+        )),
+    };
+    let programs = vec![
+        RunningProgram {
+            exe: "cs2.exe".into(),
+            window: true,
+        },
+        RunningProgram {
+            exe: "Medal.exe".into(),
+            window: false,
+        },
+    ];
 
     let errors: Vec<String> = [
         check_fixture("status.json", &status),
@@ -124,6 +178,10 @@ fn fixtures_match_the_rust_types() {
         check_fixture("hotkey.json", &hotkey),
         check_fixture("deleted.json", &deleted),
         check_fixture("predictions.json", &prediction_cases(&clips)),
+        check_fixture("filter.json", &filter),
+        check_fixture("events.json", &events),
+        check_fixture("app_info.json", &info),
+        check_fixture("programs.json", &programs),
     ]
     .into_iter()
     .filter_map(Result::err)

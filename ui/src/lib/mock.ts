@@ -1,15 +1,20 @@
 // Browser mock backend for `bun run dev:mock`. Same rules as the Rust
 // MockBackend (crates/fn8-ui/src/backend.rs). Its sample data are the
 // fixtures that Rust writes, so both mocks show the same clips.
+//
+// A scenario in the address (`?mock=<name>`) gives the states of the design
+// mockups that the sample data alone does not show. See `SCENARIOS`.
 
 import type { Backend } from "./backend";
 import { predictExport, snapToSeconds } from "./budget";
 import clipsFixture from "./fixtures/clips.json";
 import configFixture from "./fixtures/config.json";
+import programsFixture from "./fixtures/programs.json";
 import statusFixture from "./fixtures/status.json";
 import storageFixture from "./fixtures/storage.json";
-import { codeToVk, fileStem, vkLabel } from "./format";
+import { codeToVk, fileStem, folderOf, vkLabel } from "./format";
 import type {
+  AppInfo,
   ClipFilter,
   ClipMeta,
   Config,
@@ -18,30 +23,98 @@ import type {
   ExportPredictionRequest,
   ExportRequest,
   HotkeyTestResult,
+  RunningProgram,
   Status,
+  StorageUsage,
+  UiEvent,
 } from "./types";
 
-/** How long the mock hotkey test waits for the save key. */
-const HOTKEY_TEST_MS = 30_000;
+/** The scenarios of `?mock=<name>`. */
+export const SCENARIOS = [
+  "default",
+  "empty",
+  "encoder-error",
+  "no-frames",
+  "save-failed",
+  "over",
+  "no-recorder",
+  "first-run",
+  "first-run-failed",
+  "export-slow",
+  "export-failed",
+] as const;
+export type Scenario = (typeof SCENARIOS)[number];
+
+/** How long the mock hotkey test waits for the save key, like the recorder. */
+const HOTKEY_TEST_MS = 10_000;
+/** The mock export takes this long. */
+const EXPORT_MS = 1_200;
+/** `export-slow` stops at this part of the export until Cancel. */
+const SLOW_EXPORT_STOP = 0.62;
 const FORBIDDEN_NAME = /[<>:"/\\|?*\u0000-\u001f]/;
 
 /** Side effects that the mock records instead of doing them. */
 export interface MockAuditLog {
-  copied: string[];
-  dragged: string[];
+  copied: string[][];
+  dragged: string[][];
   opened: string[];
   recycled: string[];
+  restored: string[];
+  sounds: number[];
   saveNowCount: number;
 }
 
 export class MockBackend implements Backend {
   readonly isMock = true;
-  readonly audit: MockAuditLog = { copied: [], dragged: [], opened: [], recycled: [], saveNowCount: 0 };
-  private state: Status = structuredClone(statusFixture) as Status;
+  readonly scenario: Scenario;
+  readonly audit: MockAuditLog = {
+    copied: [],
+    dragged: [],
+    opened: [],
+    recycled: [],
+    restored: [],
+    sounds: [],
+    saveNowCount: 0,
+  };
+  private state: Status | null = structuredClone(statusFixture) as Status;
   private clips: ClipMeta[] = structuredClone(clipsFixture);
   private deleted = new Map<string, ClipMeta>();
   private config: Config = structuredClone(configFixture) as Config;
   private firstRun = false;
+  private handlers = new Set<(event: UiEvent) => void>();
+  private scenarioSent = false;
+  private cancelExportRun: (() => void) | null = null;
+
+  /** `scenario`: a name of `SCENARIOS`. `theme`: the `ui.theme` of the mock config. */
+  constructor(scenario: string | null = null, theme: string | null = null) {
+    this.scenario = SCENARIOS.find((name) => name === scenario) ?? "default";
+    if (theme === "dark" || theme === "light" || theme === "system") this.config.ui.theme = theme;
+    switch (this.scenario) {
+      case "empty":
+        this.clips = [];
+        this.state = { ...(this.state as Status), state: "off", game: null };
+        this.config.storage.cap_bytes = null;
+        break;
+      case "encoder-error":
+        this.state = { ...(this.state as Status), state: "error", error: "Encoder stopped" };
+        break;
+      case "no-frames":
+        this.state = { ...(this.state as Status), state: "error", error: "No frames from the game window" };
+        break;
+      case "no-recorder":
+        this.state = null;
+        break;
+      case "first-run":
+        this.firstRun = true;
+        break;
+      case "first-run-failed":
+        this.firstRun = true;
+        this.state = { ...(this.state as Status), state: "error", error: "Cannot open the NVENC encoder" };
+        break;
+      default:
+        break;
+    }
+  }
 
   private find(path: string): ClipMeta {
     const clip = this.clips.find((c) => c.path === path);
@@ -49,21 +122,62 @@ export class MockBackend implements Backend {
     return clip;
   }
 
-  async status(): Promise<Status> {
+  private emit(event: UiEvent) {
+    for (const handler of this.handlers) handler(event);
+  }
+
+  private recorder(): Status {
+    if (this.state === null) throw new Error("the recorder is not running");
+    return this.state;
+  }
+
+  /** The events of the scenario, once, after the first subscriber. */
+  private sendScenarioEvents() {
+    if (this.scenarioSent) return;
+    this.scenarioSent = true;
+    if (this.scenario === "save-failed") {
+      this.emit({ type: "recorder_error", message: `Disk full · ${this.clipFolder()}\\Valorant` });
+    }
+    if (this.scenario === "over") {
+      const now = Date.now();
+      const stamp = new Date(now);
+      const pad = (n: number) => String(n).padStart(2, "0");
+      const name = `Valorant ${stamp.getFullYear()}-${pad(stamp.getMonth() + 1)}-${pad(stamp.getDate())} ${pad(stamp.getHours())}-${pad(stamp.getMinutes())}-${pad(stamp.getSeconds())}.mp4`;
+      const clip: ClipMeta = {
+        ...structuredClone(this.clips[1]),
+        path: `${this.clipFolder()}\\Valorant\\${name}`,
+        created_unix_ms: now,
+        bytes: 20_552_000,
+        favorite: false,
+        title: null,
+      };
+      this.clips.push(clip);
+      this.emit({ type: "clip_saved", path: clip.path, bytes: clip.bytes });
+    }
+  }
+
+  private clipFolder(): string {
+    return this.config.storage.folder ?? storageFixture.clip_folder;
+  }
+
+  async status(): Promise<Status | null> {
     return structuredClone(this.state);
   }
 
   async setBuffer(on: boolean): Promise<Status> {
-    this.state = { ...this.state, state: on ? "buffering" : "off", error: null };
-    return this.status();
+    this.state = { ...this.recorder(), state: on ? "buffering" : "off", error: null };
+    this.emit({ type: "status", status: structuredClone(this.state) });
+    return structuredClone(this.state);
   }
 
   async saveNow(): Promise<void> {
+    this.recorder();
     this.audit.saveNowCount += 1;
   }
 
   /** Waits for the save key in this browser window, like the recorder waits for it in Windows. */
   async testHotkey(): Promise<HotkeyTestResult> {
+    this.recorder();
     const vk = this.config.hotkey.save_vk;
     const result = (pressed: boolean): HotkeyTestResult => ({ pressed, vk, key_name: vkLabel(vk) });
     if (typeof window === "undefined") return result(false);
@@ -76,10 +190,10 @@ export class MockBackend implements Backend {
     const timer = setTimeout(() => finish(false), HOTKEY_TEST_MS);
     const finish = (pressed: boolean) => {
       clearTimeout(timer);
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, true);
       resolve(result(pressed));
     };
-    window.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
     return promise;
   }
 
@@ -97,6 +211,13 @@ export class MockBackend implements Backend {
   async listClips(filter: ClipFilter): Promise<ClipMeta[]> {
     const game = filter.game?.trim().toLowerCase() || null;
     const query = filter.query?.trim().toLowerCase() || null;
+    const newest = (a: ClipMeta, b: ClipMeta) => b.created_unix_ms - a.created_unix_ms || (b.path < a.path ? -1 : 1);
+    const order: Record<ClipFilter["sort"], (a: ClipMeta, b: ClipMeta) => number> = {
+      newest,
+      oldest: (a, b) => newest(b, a),
+      largest: (a, b) => b.bytes - a.bytes || newest(a, b),
+      smallest: (a, b) => a.bytes - b.bytes || newest(a, b),
+    };
     return structuredClone(
       this.clips
         .filter((c) => !filter.favorites_only || c.favorite)
@@ -106,16 +227,16 @@ export class MockBackend implements Backend {
             query === null ||
             [c.game, c.title ?? "", c.path.split(/[\\/]/).pop() ?? ""].some((s) => s.toLowerCase().includes(query)),
         )
-        .sort((a, b) => b.created_unix_ms - a.created_unix_ms),
+        .sort(order[filter.sort]),
     );
   }
 
-  async storageUsage() {
+  async storageUsage(): Promise<StorageUsage> {
     return {
       used_bytes: this.clips.reduce((sum, c) => sum + c.bytes, 0),
       cap_bytes: this.config.storage.cap_bytes,
       clip_count: this.clips.length,
-      clip_folder: this.config.storage.folder ?? storageFixture.clip_folder,
+      clip_folder: this.clipFolder(),
     };
   }
 
@@ -138,9 +259,8 @@ export class MockBackend implements Backend {
       throw new Error("invalid input: clip name contains characters forbidden in Windows file names");
     }
     const clip = this.find(path);
-    const slash = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"));
     const ext = path.slice(path.lastIndexOf(".") + 1) || "mp4";
-    const newPath = `${path.slice(0, slash + 1)}${stem}.${ext}`;
+    const newPath = `${folderOf(path)}\\${stem}.${ext}`;
     if (newPath !== path && this.clips.some((c) => c.path === newPath)) {
       throw new Error(`invalid input: a clip already exists at ${newPath}`);
     }
@@ -160,18 +280,20 @@ export class MockBackend implements Backend {
     const clip = this.deleted.get(path);
     if (!clip) throw new Error(`clip not found: ${path}`);
     this.deleted.delete(path);
+    this.audit.restored.push(path);
     this.clips.push(clip);
     return structuredClone(clip);
   }
 
-  async copyToClipboard(path: string): Promise<void> {
-    this.find(path);
-    this.audit.copied.push(path);
+  async copyToClipboard(paths: string[]): Promise<void> {
+    if (paths.length === 0) throw new Error("invalid input: no clip given");
+    paths.forEach((path) => this.find(path));
+    this.audit.copied.push([...paths]);
   }
 
-  async startDrag(path: string): Promise<void> {
-    this.find(path);
-    this.audit.dragged.push(path);
+  async startDrag(paths: string[]): Promise<void> {
+    paths.forEach((path) => this.find(path));
+    this.audit.dragged.push([...paths]);
   }
 
   async openFolder(path: string): Promise<void> {
@@ -184,7 +306,9 @@ export class MockBackend implements Backend {
 
   async writeConfig(config: Config): Promise<Config> {
     this.config = structuredClone(config);
-    this.state = { ...this.state, clip_seconds: config.clip.seconds, limit_bytes: config.clip.limit_bytes };
+    if (this.state !== null) {
+      this.state = { ...this.state, clip_seconds: config.clip.seconds, limit_bytes: config.clip.limit_bytes };
+    }
     return this.readConfig();
   }
 
@@ -211,27 +335,105 @@ export class MockBackend implements Backend {
       target: request.target,
       audio_bitrate: this.config.audio.bitrate,
     });
-    const suffix = request.keyframe_copy ? "copy" : "export";
+    if (!request.keyframe_copy) await this.encode(prediction.duration_ms);
+    const suffix = request.keyframe_copy
+      ? "trim"
+      : request.target.kind === "original"
+        ? "original"
+        : request.target.kind === "custom"
+          ? "custom"
+          : `${(prediction.limit_bytes ?? 0) / 1_000_000} MB`;
     const stem = fileStem(source.path);
-    const folder = source.path.slice(0, Math.max(source.path.lastIndexOf("\\"), source.path.lastIndexOf("/")) + 1);
-    let path = `${folder}${stem} (${suffix}).mp4`;
-    for (let n = 2; this.clips.some((c) => c.path === path); n += 1) path = `${folder}${stem} (${suffix} ${n}).mp4`;
+    const folder = folderOf(source.path);
+    let path = `${folder}\\${stem} (${suffix}).mp4`;
+    for (let n = 2; this.clips.some((c) => c.path === path); n += 1) path = `${folder}\\${stem} (${suffix} ${n}).mp4`;
     const exported: ClipMeta = {
       path,
       game: source.game,
-      created_unix_ms: source.created_unix_ms + 1_000,
+      created_unix_ms: Date.now(),
       duration_ms: prediction.duration_ms,
       bytes: prediction.predicted_bytes,
-      limit_bytes: prediction.limit_bytes,
+      limit_bytes: prediction.limit_bytes ?? source.limit_bytes,
       width: prediction.output.width,
       height: prediction.output.height,
       fps: prediction.output.fps,
       favorite: false,
-      title: `${source.title ?? stem} (${suffix})`,
+      title: source.title,
     };
-    if (request.copy_to_clipboard) this.audit.copied.push(path);
+    if (request.copy_to_clipboard) this.audit.copied.push([path]);
     this.clips.push(exported);
     return structuredClone(exported);
+  }
+
+  /** Progress events over `EXPORT_MS`. `export-slow` stops and waits for Cancel. */
+  private encode(totalMs: number): Promise<void> {
+    const { promise, resolve, reject } = Promise.withResolvers<void>();
+    const started = performance.now();
+    const stopAt = this.scenario === "export-slow" ? SLOW_EXPORT_STOP : 1;
+    const tick = () => {
+      const part = Math.min((performance.now() - started) / EXPORT_MS, stopAt);
+      this.emit({ type: "export_progress", done_ms: Math.round(totalMs * part), total_ms: totalMs });
+      if (part >= 1) {
+        clearInterval(timer);
+        this.cancelExportRun = null;
+        if (this.scenario === "export-failed") reject(new Error("encoder error: the mock export failed"));
+        else resolve();
+      }
+    };
+    const timer = setInterval(tick, 100);
+    this.cancelExportRun = () => {
+      clearInterval(timer);
+      this.cancelExportRun = null;
+      reject(new Error("cancelled"));
+    };
+    tick();
+    return promise;
+  }
+
+  async cancelExport(): Promise<void> {
+    this.cancelExportRun?.();
+  }
+
+  async appInfo(): Promise<AppInfo> {
+    return { version: "0.1.0", config_path: "%APPDATA%\\fn8\\config.toml" };
+  }
+
+  async setFrameTheme(): Promise<void> {}
+
+  async openConfig(): Promise<void> {
+    this.audit.opened.push("config.toml");
+  }
+
+  async startRecorder(): Promise<void> {
+    this.state = structuredClone(statusFixture) as Status;
+    this.state.state = "off";
+    this.state.game = null;
+    this.emit({ type: "status", status: structuredClone(this.state) });
+  }
+
+  async playSaveSound(volume: number): Promise<void> {
+    this.audit.sounds.push(volume);
+  }
+
+  async runningPrograms(): Promise<RunningProgram[]> {
+    return structuredClone(programsFixture).concat([
+      { exe: "Overwatch.exe", window: true },
+      { exe: "Discord.exe", window: true },
+    ]);
+  }
+
+  async pickFolder(): Promise<string | null> {
+    return "D:\\Clips";
+  }
+
+  async pickProgram(): Promise<string | null> {
+    return "game.exe";
+  }
+
+  onEvent(handler: (event: UiEvent) => void): () => void {
+    this.handlers.add(handler);
+    setTimeout(() => this.sendScenarioEvents(), 0);
+    return () => this.handlers.delete(handler);
   }
 
   /** Every mock clip plays the same short sample video (mock-public/sample.webm). */

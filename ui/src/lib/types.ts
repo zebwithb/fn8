@@ -32,7 +32,7 @@ export interface ClipMeta {
   height: number;
   fps: number;
   favorite: boolean;
-  /** `null` shows the file name. */
+  /** `null` shows the game name. */
   title: string | null;
 }
 
@@ -118,11 +118,16 @@ export interface Config {
   start_with_windows: boolean;
 }
 
+/** fn8_ui::ClipSort */
+export type ClipSort = "newest" | "oldest" | "largest" | "smallest";
+
 /** fn8_ui::ClipFilter */
 export interface ClipFilter {
   game: string | null;
   favorites_only: boolean;
+  /** Text in the title, the game or the file name. Not case-sensitive. */
   query: string | null;
+  sort: ClipSort;
 }
 
 /** fn8_ui::StorageUsage */
@@ -138,7 +143,7 @@ export type ExportTarget =
   | { kind: "original" }
   | { kind: "fit_20mb" }
   | { kind: "fit_50mb" }
-  | { kind: "custom"; limit_bytes: number };
+  | { kind: "custom"; limit_bytes: number; max_height: number | null; max_fps: number | null };
 
 /** fn8_types::budget::OutputFormat */
 export interface OutputFormat {
@@ -196,4 +201,24 @@ export interface HotkeyTestResult {
   pressed: boolean;
   vk: number;
   key_name: string;
+}
+
+/** fn8_ui::UiEvent: the Tauri event "fn8://event". */
+export type UiEvent =
+  | { type: "status"; status: Status | null }
+  | { type: "clip_saved"; path: string; bytes: number }
+  | { type: "recorder_error"; message: string }
+  | { type: "export_progress"; done_ms: number; total_ms: number };
+
+/** fn8_ui::AppInfo */
+export interface AppInfo {
+  version: string;
+  config_path: string | null;
+}
+
+/** fn8_ui::RunningProgram */
+export interface RunningProgram {
+  exe: string;
+  /** True when the program has a visible window. */
+  window: boolean;
 }

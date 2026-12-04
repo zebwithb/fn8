@@ -10,7 +10,7 @@
     "check": "svelte-check --tsconfig ./tsconfig.json && tsc --noEmit",
     "test": "bun test",
     "tauri": "TAURI_APP_PATH=../crates/fn8-ui tauri",
-    "screenshots": "bun run scripts/screenshots.ts"
+    "design-check": "bun run scripts/design-check.ts"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0"
