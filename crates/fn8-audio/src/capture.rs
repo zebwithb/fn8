@@ -1,9 +1,11 @@
-//! WASAPI process loopback, system loopback fallback, and optional microphone capture.
+//! WASAPI process loopback (game and Discord), system loopback fallback, and optional microphone capture.
 
+use std::collections::HashSet;
 use std::mem::size_of;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 use fn8_types::Ticks;
 use fn8_types::media::{AudioChunk, AudioSink};
@@ -24,8 +26,8 @@ use windows::Win32::System::Threading::{
 };
 use windows::core::HRESULT;
 
-use crate::mixer::StreamMixer;
-use crate::silence::{SilenceFiller, silence_frames_for_gap};
+use crate::discord::{DiscordRoot, find_running_discord_roots};
+use crate::mixer::{MultiStreamMixer, StreamId};
 
 /// Output sample rate of [`AudioCapture`] in Hz.
 pub const SAMPLE_RATE: u32 = 48_000;
@@ -42,37 +44,83 @@ const BYTES_PER_FRAME: usize = CHANNELS as usize * BYTES_PER_SAMPLE;
 /// Shared-mode buffer duration requested from WASAPI (`40 ms` in 100 ns units).
 const LOOPBACK_BUFFER_DURATION_HNS: i64 = 400_000;
 
-/// Maximum wait interval on the audio thread (`10 ms`) so silence gaps are filled in real time.
+/// Maximum wait interval on the audio thread (`10 ms`) so mixed output advances in real time.
 const WAIT_POLL_MS: u32 = 10;
 
-/// Lag behind the QPC clock for silence fill while the stream runs.
+/// Windows `MAXIMUM_WAIT_OBJECTS` limit for `WaitForMultipleObjects`.
+const MAX_WAIT_HANDLES: usize = 64;
+
+/// Lag behind the QPC clock before emitting mixed output while the stream runs.
 ///
-/// A loopback packet reaches this thread some time after the QPC time of its first sample.
-/// Silence emitted for that interval would force the filler to drop the start of the packet
-/// (the onset of a sound). The lag must be longer than that delivery delay (one engine
-/// period plus scheduling, typically 10 to 30 ms). The cost is only that, during silence,
-/// chunks reach the encoder 100 ms late. Real packets pass at once.
-const REALTIME_SILENCE_LAG: Ticks = Ticks::from_millis(100);
+/// Every capture stream delivers packets some time after the QPC time of their first
+/// sample (typically 10 to 30 ms). Holding the output horizon 100 ms behind `now` lets
+/// late packets from all streams (game, Discord, microphone) arrive and mix cleanly
+/// before the chunk is emitted. Each emitted chunk still carries the true QPC capture
+/// time of its first sample.
+const REALTIME_MIX_LAG: Ticks = Ticks::from_millis(100);
 
 /// Packet timestamps more than this far ahead of the QPC clock are treated as invalid,
-/// so a corrupt timestamp cannot make the filler emit a huge block of silence.
+/// so a corrupt timestamp cannot shift the mixer timeline far into the future.
 const MAX_FUTURE_TIMESTAMP: Ticks = Ticks::from_millis(100);
 
-/// Minimum step size (`10 ms` = 480 frames at 48 kHz) for real-time silence chunks while idle.
-const REALTIME_SILENCE_MIN_STEP: Ticks = Ticks::from_millis(10);
+/// Minimum step size (`10 ms` = 480 frames at 48 kHz) for real-time output chunks.
+const REALTIME_EMIT_MIN_STEP: Ticks = Ticks::from_millis(10);
 
-/// Maximum microphone FIFO depth (`500 ms` at 48 kHz). In steady state the FIFO holds the
-/// delivery lag between microphone and game chunks, at most [`REALTIME_SILENCE_LAG`] plus jitter.
-const MIC_FIFO_MAX_FRAMES: usize = (SAMPLE_RATE as usize) / 2;
+/// Interval between rescans for newly started or exited Discord root processes.
+const DISCORD_RESCAN_INTERVAL: Duration = Duration::from_secs(5);
 
-/// Audio source target for [`AudioCapture::start`].
+/// Audio source target for [`AudioCapture::start`] and [`AudioPlan::primary`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AudioTarget {
     /// Capture only the audio of `pid` and its child processes via WASAPI process loopback.
-    /// If process loopback fails, [`AudioCapture::start`] falls back to [`AudioTarget::System`].
+    /// If process loopback fails, [`AudioCapture`] falls back to [`AudioTarget::System`].
     Process(u32),
     /// Capture all system audio from the default output endpoint.
     System,
+}
+
+/// Multi-source capture plan passed to [`AudioCapture::start_plan`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AudioPlan {
+    /// Primary audio source: a game process tree or all system audio.
+    pub primary: AudioTarget,
+    /// Capture running Discord desktop clients (`Discord.exe`, `DiscordPTB.exe`,
+    /// `DiscordCanary.exe`) via process loopback and mix them into the output.
+    ///
+    /// Ignored when `primary` is [`AudioTarget::System`] (or falls back to it),
+    /// because system loopback already contains Discord audio.
+    pub discord_voice: bool,
+    /// Mix the default Windows capture device (microphone) into the output.
+    pub microphone: bool,
+}
+
+/// Role of one audio source managed by [`AudioCapture`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SourceKind {
+    /// Primary game process loopback (`AudioTarget::Process(pid)`).
+    Game,
+    /// System-wide output loopback (`AudioTarget::System`, requested or fallback).
+    System,
+    /// Discord voice client process loopback (`Discord.exe`, `DiscordPTB.exe`, `DiscordCanary.exe`).
+    Discord,
+    /// Default Windows microphone capture device.
+    Microphone,
+}
+
+/// Current attachment state of one audio source in [`AudioCapture::sources`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceStatus {
+    /// Role of this source in the mix.
+    pub kind: SourceKind,
+    /// Process ID for process-loopback sources, or `None` for system audio,
+    /// microphone, or a waiting Discord slot when no Discord process runs.
+    pub pid: Option<u32>,
+    /// Optional executable or source label (for example `"Discord.exe"` or `"DiscordPTB.exe"`).
+    pub name: Option<String>,
+    /// Whether the WASAPI stream for this source is currently open and capturing.
+    pub attached: bool,
+    /// Fallback reason or error text when the source fell back or is not attached.
+    pub detail: Option<String>,
 }
 
 /// Error returned when [`AudioCapture`] cannot start.
@@ -93,6 +141,17 @@ pub enum AudioError {
     /// The audio worker thread exited before reporting its startup outcome.
     #[error("audio capture thread exited unexpectedly during startup")]
     StartupAborted,
+}
+
+/// Returns `true` when Discord process loopback should be active for `plan`
+/// given the `active_primary` target actually opened.
+///
+/// With `primary = System` (or when `Process(pid)` falls back to `System`),
+/// system audio already contains Discord, so Discord process loopback is ignored.
+pub fn should_capture_discord(plan: &AudioPlan, active_primary: AudioTarget) -> bool {
+    plan.discord_voice
+        && !matches!(plan.primary, AudioTarget::System)
+        && !matches!(active_primary, AudioTarget::System)
 }
 
 /// Thread-safe RAII wrapper around a manual-reset Win32 event `HANDLE`.
@@ -152,7 +211,7 @@ impl Drop for ComGuard {
     fn drop(&mut self) {
         if self.should_uninit {
             // SAFETY: Balances the successful `CoInitializeEx` on the same thread after all COM
-            // interfaces created in `run_worker` have already been dropped.
+            // interfaces created in `run_audio_worker` have already been dropped.
             unsafe { CoUninitialize() };
         }
     }
@@ -340,17 +399,17 @@ fn open_system_loopback_stream() -> Result<OpenWasapiStream, AudioError> {
     })
 }
 
-fn open_optional_microphone_stream() -> Option<OpenWasapiStream> {
+fn open_optional_microphone_stream() -> Result<OpenWasapiStream, String> {
     let mut client = match AudioClient::new_default_device_client(Direction::Capture) {
         Ok(c) => c,
         Err(_) => DeviceEnumerator::new()
             .and_then(|e| e.get_default_device(Direction::Capture))
             .and_then(|d| d.get_iaudioclient())
             .map_err(|e| {
-                tracing::warn!("microphone device unavailable, continuing without mic: {e}");
-                e
-            })
-            .ok()?,
+                let msg = format!("microphone device unavailable: {e}");
+                tracing::warn!("{msg}, continuing without mic");
+                msg
+            })?,
     };
 
     let mode = StreamMode::EventsShared {
@@ -379,30 +438,28 @@ fn open_optional_microphone_stream() -> Option<OpenWasapiStream> {
     {
         1
     } else {
-        tracing::warn!("microphone format initialization failed, continuing without mic");
-        return None;
+        let msg = "microphone format initialization failed".to_owned();
+        tracing::warn!("{msg}, continuing without mic");
+        return Err(msg);
     };
 
-    let event = match client.set_get_eventhandle() {
-        Ok(ev) => ev,
-        Err(e) => {
-            tracing::warn!("microphone event handle setup failed, continuing without mic: {e}");
-            return None;
-        }
-    };
-    let capture = match client.get_audiocaptureclient() {
-        Ok(cap) => cap,
-        Err(e) => {
-            tracing::warn!("microphone capture service failed, continuing without mic: {e}");
-            return None;
-        }
-    };
-    if let Err(e) = client.start_stream() {
-        tracing::warn!("microphone stream start failed, continuing without mic: {e}");
-        return None;
-    }
+    let event = client.set_get_eventhandle().map_err(|e| {
+        let msg = format!("microphone event handle setup failed: {e}");
+        tracing::warn!("{msg}, continuing without mic");
+        msg
+    })?;
+    let capture = client.get_audiocaptureclient().map_err(|e| {
+        let msg = format!("microphone capture service failed: {e}");
+        tracing::warn!("{msg}, continuing without mic");
+        msg
+    })?;
+    client.start_stream().map_err(|e| {
+        let msg = format!("microphone stream start failed: {e}");
+        tracing::warn!("{msg}, continuing without mic");
+        msg
+    })?;
 
-    Some(OpenWasapiStream {
+    Ok(OpenWasapiStream {
         client,
         capture,
         event,
@@ -429,110 +486,288 @@ fn packet_time(info: &BufferInfo) -> Option<Ticks> {
     (time <= qpc_now_ticks() + MAX_FUTURE_TIMESTAMP).then_some(time)
 }
 
-/// Reads all queued microphone packets into `mixer`.
+/// Drains all queued packets from `stream` into `mixer` under `stream_id`.
 ///
-/// `align_start` holds the QPC start of the game timeline until the first microphone
-/// packet arrives. That packet is preceded by silence for the time between both starts,
-/// so microphone frame `k` lines up with game frame `k`.
-fn drain_mic_packets(
-    mic: &OpenWasapiStream,
+/// Returns `false` when WASAPI reports a read/query error on the stream.
+fn drain_stream_packets(
+    stream: &OpenWasapiStream,
+    stream_id: StreamId,
+    label: &str,
     raw_buf: &mut Vec<u8>,
-    decoded: &mut Vec<f32>,
-    mixer: &mut StreamMixer,
-    align_start: &mut Option<Ticks>,
-) {
-    let bytes_per_frame = mic.channels as usize * BYTES_PER_SAMPLE;
+    decoded_buf: &mut Vec<f32>,
+    mixer: &mut MultiStreamMixer,
+) -> bool {
+    let bytes_per_frame = stream.channels as usize * BYTES_PER_SAMPLE;
     loop {
-        let next_frames = match mic.capture.get_next_packet_size() {
+        let next_frames = match stream.capture.get_next_packet_size() {
             Ok(Some(n)) if n > 0 => n as usize,
-            Ok(_) => break,
+            Ok(_) => return true,
             Err(err) => {
-                tracing::debug!("microphone packet query error: {err}");
-                break;
+                tracing::warn!(source = label, "WASAPI packet query error: {err}");
+                return false;
             }
         };
         let min_bytes = next_frames * bytes_per_frame;
         if raw_buf.len() < min_bytes {
             raw_buf.resize(min_bytes, 0);
         }
-        match mic.capture.read_from_device(raw_buf) {
+        match stream.capture.read_from_device(raw_buf) {
             Ok((frames_read, info)) if frames_read > 0 => {
-                if let Some(start) = align_start.take()
-                    && let Some(time) = packet_time(&info)
-                {
-                    mixer.push_mic_silence(silence_frames_for_gap(
-                        time - start,
-                        SAMPLE_RATE,
-                        Ticks::ZERO,
-                    ));
+                let sample_count = frames_read as usize * stream.channels as usize;
+                if info.flags.silent {
+                    decoded_buf.clear();
+                    decoded_buf.resize(sample_count, 0.0);
+                } else {
+                    let valid_bytes = frames_read as usize * bytes_per_frame;
+                    decode_f32_le(&raw_buf[..valid_bytes], decoded_buf);
                 }
-                let valid_bytes = frames_read as usize * bytes_per_frame;
-                decode_f32_le(&raw_buf[..valid_bytes], decoded);
-                mixer.push_mic_samples(decoded, mic.channels);
+
+                let pkt_time = packet_time(&info).unwrap_or_else(|| {
+                    mixer
+                        .stream_next_time(stream_id)
+                        .unwrap_or_else(qpc_now_ticks)
+                });
+                mixer.push_samples(stream_id, pkt_time, decoded_buf, stream.channels);
             }
-            Ok(_) => break,
+            Ok(_) => return true,
             Err(err) => {
-                tracing::debug!("microphone read error: {err}");
-                break;
+                tracing::warn!(source = label, "WASAPI read error: {err}");
+                return false;
             }
         }
     }
 }
 
-fn drain_loopback_packets(
-    loopback: &OpenWasapiStream,
+struct ActiveDiscordStream {
+    pid: u32,
+    exe: String,
+    stream: OpenWasapiStream,
+    stream_id: StreamId,
+    failed: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FailedDiscordRoot {
+    pid: u32,
+    exe: String,
+    error: String,
+}
+
+fn build_source_statuses(
+    plan: &AudioPlan,
+    active_target: AudioTarget,
+    fallback_reason: Option<&str>,
+    attached_discord: &[(u32, String)],
+    failed_discord: &[FailedDiscordRoot],
+    mic_state: Option<Result<(), &str>>,
+) -> Vec<SourceStatus> {
+    let mut out = Vec::new();
+
+    match active_target {
+        AudioTarget::Process(pid) => out.push(SourceStatus {
+            kind: SourceKind::Game,
+            pid: Some(pid),
+            name: None,
+            attached: true,
+            detail: None,
+        }),
+        AudioTarget::System => out.push(SourceStatus {
+            kind: SourceKind::System,
+            pid: None,
+            name: None,
+            attached: true,
+            detail: fallback_reason.map(str::to_owned),
+        }),
+    }
+
+    if should_capture_discord(plan, active_target) {
+        if attached_discord.is_empty() && failed_discord.is_empty() {
+            out.push(SourceStatus {
+                kind: SourceKind::Discord,
+                pid: None,
+                name: None,
+                attached: false,
+                detail: Some("Discord is not running".to_owned()),
+            });
+        } else {
+            for (pid, exe) in attached_discord {
+                out.push(SourceStatus {
+                    kind: SourceKind::Discord,
+                    pid: Some(*pid),
+                    name: Some(exe.clone()),
+                    attached: true,
+                    detail: None,
+                });
+            }
+            for failed in failed_discord {
+                out.push(SourceStatus {
+                    kind: SourceKind::Discord,
+                    pid: Some(failed.pid),
+                    name: Some(failed.exe.clone()),
+                    attached: false,
+                    detail: Some(failed.error.clone()),
+                });
+            }
+        }
+    }
+
+    if let Some(mic) = mic_state {
+        match mic {
+            Ok(()) => out.push(SourceStatus {
+                kind: SourceKind::Microphone,
+                pid: None,
+                name: None,
+                attached: true,
+                detail: None,
+            }),
+            Err(err) => out.push(SourceStatus {
+                kind: SourceKind::Microphone,
+                pid: None,
+                name: None,
+                attached: false,
+                detail: Some(err.to_owned()),
+            }),
+        }
+    }
+
+    out
+}
+
+type DiscordScanner = Box<dyn FnMut() -> Vec<DiscordRoot> + Send>;
+
+fn default_discord_scanner() -> DiscordScanner {
+    Box::new(|| match find_running_discord_roots() {
+        Ok(roots) => roots,
+        Err(err) => {
+            tracing::warn!("failed to enumerate processes for Discord scan: {err}");
+            Vec::new()
+        }
+    })
+}
+
+fn open_and_start_process_loopback(pid: u32) -> Result<OpenWasapiStream, String> {
+    let stream = open_process_loopback_stream(pid)?;
+    stream
+        .client
+        .start_stream()
+        .map_err(|e| format!("process loopback start failed for PID {pid}: {e}"))?;
+    Ok(stream)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn reconcile_discord_sources(
+    scanner: &mut DiscordScanner,
+    exclude_pid: Option<u32>,
+    discord_streams: &mut Vec<ActiveDiscordStream>,
+    failed_discord: &mut Vec<FailedDiscordRoot>,
+    mixer: &mut MultiStreamMixer,
     raw_buf: &mut Vec<u8>,
-    filler: &mut SilenceFiller,
-    out_chunks: &mut Vec<AudioChunk>,
+    decoded_buf: &mut Vec<f32>,
 ) {
-    loop {
-        let next_frames = match loopback.capture.get_next_packet_size() {
-            Ok(Some(n)) if n > 0 => n as usize,
-            Ok(_) => break,
-            Err(err) => {
-                tracing::warn!("WASAPI loopback packet query error: {err}");
-                break;
+    let mut desired = scanner();
+    if let Some(primary_pid) = exclude_pid {
+        desired.retain(|root| root.pid != primary_pid);
+    }
+
+    let desired_pids: HashSet<u32> = desired.iter().map(|r| r.pid).collect();
+
+    // Detach streams whose process exited or whose WASAPI stream failed.
+    let mut i = 0;
+    while i < discord_streams.len() {
+        let should_drop = discord_streams[i].failed
+            || !desired_pids.contains(&discord_streams[i].pid)
+            || verify_process_alive(discord_streams[i].pid).is_err();
+        if should_drop {
+            let entry = discord_streams.remove(i);
+            let _ = entry.stream.client.stop_stream();
+            if !entry.failed {
+                let _ = drain_stream_packets(
+                    &entry.stream,
+                    entry.stream_id,
+                    &entry.exe,
+                    raw_buf,
+                    decoded_buf,
+                    mixer,
+                );
             }
-        };
-        let min_bytes = next_frames * BYTES_PER_FRAME;
-        if raw_buf.len() < min_bytes {
-            raw_buf.resize(min_bytes, 0);
+            mixer.remove_stream(entry.stream_id);
+            tracing::info!(
+                pid = entry.pid,
+                exe = %entry.exe,
+                "detached Discord audio source"
+            );
+        } else {
+            i += 1;
         }
-        match loopback.capture.read_from_device(raw_buf) {
-            Ok((frames_read, info)) if frames_read > 0 => {
-                let valid_bytes = frames_read as usize * BYTES_PER_FRAME;
-                let mut samples = Vec::with_capacity(frames_read as usize * CHANNELS as usize);
-                decode_f32_le(&raw_buf[..valid_bytes], &mut samples);
+    }
 
-                let pkt_time = packet_time(&info)
-                    .unwrap_or_else(|| filler.expected_next_time().unwrap_or_else(qpc_now_ticks));
-
-                let chunk = AudioChunk {
-                    time: pkt_time,
-                    sample_rate: SAMPLE_RATE,
-                    channels: CHANNELS,
-                    samples,
-                };
-                filler.push_chunk(chunk, out_chunks);
+    // Attach newly discovered Discord root processes.
+    failed_discord.clear();
+    for root in desired {
+        if discord_streams.iter().any(|s| s.pid == root.pid) {
+            continue;
+        }
+        match open_and_start_process_loopback(root.pid) {
+            Ok(stream) => {
+                let stream_id = mixer.add_stream();
+                tracing::info!(
+                    pid = root.pid,
+                    exe = %root.exe,
+                    "attached Discord audio source"
+                );
+                discord_streams.push(ActiveDiscordStream {
+                    pid: root.pid,
+                    exe: root.exe,
+                    stream,
+                    stream_id,
+                    failed: false,
+                });
             }
-            Ok(_) => break,
             Err(err) => {
-                tracing::warn!("WASAPI loopback read error: {err}");
-                break;
+                tracing::warn!(
+                    pid = root.pid,
+                    exe = %root.exe,
+                    error = %err,
+                    "failed to attach Discord audio source"
+                );
+                failed_discord.push(FailedDiscordRoot {
+                    pid: root.pid,
+                    exe: root.exe,
+                    error: err,
+                });
             }
         }
     }
 }
 
-fn flush_chunks(
-    pending: &mut Vec<AudioChunk>,
-    mut mixer: Option<&mut StreamMixer>,
-    sink: &dyn AudioSink,
+fn publish_statuses(
+    shared: &Mutex<Vec<SourceStatus>>,
+    plan: &AudioPlan,
+    active_target: AudioTarget,
+    fallback_reason: Option<&str>,
+    discord_streams: &[ActiveDiscordStream],
+    failed_discord: &[FailedDiscordRoot],
+    mic_state: Option<Result<(), &str>>,
 ) {
-    for mut chunk in pending.drain(..) {
-        if let Some(m) = mixer.as_deref_mut() {
-            m.mix_into_chunk(&mut chunk);
-        }
+    let attached_discord: Vec<(u32, String)> = discord_streams
+        .iter()
+        .map(|s| (s.pid, s.exe.clone()))
+        .collect();
+    let statuses = build_source_statuses(
+        plan,
+        active_target,
+        fallback_reason,
+        &attached_discord,
+        failed_discord,
+        mic_state,
+    );
+    if let Ok(mut guard) = shared.lock() {
+        *guard = statuses;
+    }
+}
+
+fn flush_chunks(pending: &mut Vec<AudioChunk>, sink: &dyn AudioSink) {
+    for chunk in pending.drain(..) {
         sink.push(chunk);
     }
 }
@@ -542,12 +777,16 @@ struct StartupOutcome {
     fallback_reason: Option<String>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_audio_worker(
-    target: AudioTarget,
-    microphone: bool,
+    plan: AudioPlan,
     sink: Arc<dyn AudioSink>,
     stop_flag: Arc<AtomicBool>,
     stop_event: Arc<EventHandle>,
+    sources_state: Arc<Mutex<Vec<SourceStatus>>>,
+    mut discord_scanner: DiscordScanner,
+    exclude_primary_from_discord: bool,
+    discord_rescan_interval: Duration,
     startup_tx: mpsc::SyncSender<Result<StartupOutcome, AudioError>>,
 ) {
     // `_com` MUST remain the first binding so all COM interfaces drop before `CoUninitialize`.
@@ -559,8 +798,8 @@ fn run_audio_worker(
         }
     };
 
-    let (loopback, active_target, fallback_reason) = match open_with_fallback(
-        target,
+    let (primary, active_target, fallback_reason) = match open_with_fallback(
+        plan.primary,
         open_process_loopback_stream,
         open_system_loopback_stream,
     ) {
@@ -571,106 +810,254 @@ fn run_audio_worker(
         }
     };
 
-    if let Err(err) = loopback.client.start_stream() {
+    if let Err(err) = primary.client.start_stream() {
         let _ = startup_tx.send(Err(AudioError::Wasapi(err)));
         return;
     }
-    let start_time = qpc_now_ticks();
 
-    let mic_stream = if microphone {
-        open_optional_microphone_stream()
+    let (mic_stream, mic_error): (Option<OpenWasapiStream>, Option<String>) = if plan.microphone {
+        match open_optional_microphone_stream() {
+            Ok(s) => (Some(s), None),
+            Err(err) => (None, Some(err)),
+        }
     } else {
-        None
+        (None, None)
     };
-    let mut stream_mixer = mic_stream
-        .as_ref()
-        .map(|_| StreamMixer::new(CHANNELS, MIC_FIFO_MAX_FRAMES));
+
+    let mut raw_buf = vec![0_u8; SAMPLE_RATE as usize * BYTES_PER_FRAME];
+    let mut decoded_buf = Vec::with_capacity(SAMPLE_RATE as usize * CHANNELS as usize / 10);
+
+    let discord_enabled = should_capture_discord(&plan, active_target);
+    let exclude_pid = match active_target {
+        AudioTarget::Process(pid) if exclude_primary_from_discord => Some(pid),
+        _ => None,
+    };
+
+    let mut initial_discord_open: Vec<(u32, String, OpenWasapiStream)> = Vec::new();
+    let mut failed_discord: Vec<FailedDiscordRoot> = Vec::new();
+
+    if discord_enabled {
+        let mut desired = discord_scanner();
+        if let Some(primary_pid) = exclude_pid {
+            desired.retain(|root| root.pid != primary_pid);
+        }
+        for root in desired {
+            match open_and_start_process_loopback(root.pid) {
+                Ok(stream) => {
+                    tracing::info!(
+                        pid = root.pid,
+                        exe = %root.exe,
+                        "attached Discord audio source"
+                    );
+                    initial_discord_open.push((root.pid, root.exe, stream));
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        pid = root.pid,
+                        exe = %root.exe,
+                        error = %err,
+                        "failed to attach Discord audio source"
+                    );
+                    failed_discord.push(FailedDiscordRoot {
+                        pid: root.pid,
+                        exe: root.exe,
+                        error: err,
+                    });
+                }
+            }
+        }
+    }
+    let mut last_discord_scan = Instant::now();
+
+    // Anchor the QPC timeline after all initial WASAPI streams are open and running,
+    // right before returning from `start_plan`, so startup latency does not skew the
+    // captured duration.
+    let start_time = qpc_now_ticks();
+    let mut mixer = MultiStreamMixer::new(SAMPLE_RATE, CHANNELS, start_time);
+    let primary_stream_id = mixer.add_stream();
+    let mic_stream_id = mic_stream.as_ref().map(|_| mixer.add_stream());
+    let mut discord_streams: Vec<ActiveDiscordStream> = initial_discord_open
+        .into_iter()
+        .map(|(pid, exe, stream)| ActiveDiscordStream {
+            pid,
+            exe,
+            stream,
+            stream_id: mixer.add_stream(),
+            failed: false,
+        })
+        .collect();
+
+    let mic_status = if !plan.microphone {
+        None
+    } else if mic_stream.is_some() {
+        Some(Ok(()))
+    } else {
+        Some(Err(mic_error
+            .as_deref()
+            .unwrap_or("microphone unavailable")))
+    };
+
+    publish_statuses(
+        &sources_state,
+        &plan,
+        active_target,
+        fallback_reason.as_deref(),
+        &discord_streams,
+        &failed_discord,
+        mic_status,
+    );
 
     if startup_tx
         .send(Ok(StartupOutcome {
             active_target,
-            fallback_reason,
+            fallback_reason: fallback_reason.clone(),
         }))
         .is_err()
     {
-        let _ = loopback.client.stop_stream();
+        let _ = primary.client.stop_stream();
         if let Some(mic) = &mic_stream {
             let _ = mic.client.stop_stream();
+        }
+        for d in &discord_streams {
+            let _ = d.stream.client.stop_stream();
         }
         return;
     }
 
-    let mut filler = SilenceFiller::with_start_time(SAMPLE_RATE, CHANNELS, start_time);
-    let mut loopback_raw_buf = vec![0_u8; SAMPLE_RATE as usize * BYTES_PER_FRAME];
-    let mut mic_raw_buf = if mic_stream.is_some() {
-        vec![0_u8; (SAMPLE_RATE as usize / 4) * BYTES_PER_FRAME]
-    } else {
-        Vec::new()
-    };
-    let mut mic_decoded_buf = Vec::new();
     let mut out_chunks = Vec::with_capacity(8);
-    let mut mic_align_start = Some(start_time);
+    let mut wait_handles: Vec<HANDLE> = Vec::with_capacity(8);
 
     loop {
-        let wait_result = if let Some(mic) = &mic_stream {
-            let handles = [
-                stop_event.raw(),
-                loopback.event.as_handle(),
-                mic.event.as_handle(),
-            ];
-            // SAFETY: All three handles in `handles` remain open and valid for the duration of this loop.
-            unsafe { WaitForMultipleObjects(&handles, false, WAIT_POLL_MS) }
-        } else {
-            let handles = [stop_event.raw(), loopback.event.as_handle()];
-            // SAFETY: Both handles in `handles` remain open and valid for the duration of this loop.
-            unsafe { WaitForMultipleObjects(&handles, false, WAIT_POLL_MS) }
-        };
+        wait_handles.clear();
+        wait_handles.push(stop_event.raw());
+        wait_handles.push(primary.event.as_handle());
+        if let Some(mic) = &mic_stream {
+            wait_handles.push(mic.event.as_handle());
+        }
+        for d in &discord_streams {
+            if wait_handles.len() >= MAX_WAIT_HANDLES {
+                break;
+            }
+            wait_handles.push(d.stream.event.as_handle());
+        }
+
+        // SAFETY: Every handle in `wait_handles` belongs to `stop_event` or an open WASAPI
+        // stream kept alive for the entire call, and `1 <= wait_handles.len() <= 64`.
+        let wait_result = unsafe { WaitForMultipleObjects(&wait_handles, false, WAIT_POLL_MS) };
 
         let stopping = wait_result == WAIT_OBJECT_0 || stop_flag.load(Ordering::Acquire);
 
-        if let (Some(mic), Some(mixer)) = (&mic_stream, stream_mixer.as_mut()) {
-            drain_mic_packets(
+        let _ = drain_stream_packets(
+            &primary,
+            primary_stream_id,
+            "primary",
+            &mut raw_buf,
+            &mut decoded_buf,
+            &mut mixer,
+        );
+
+        if let (Some(mic), Some(mic_id)) = (&mic_stream, mic_stream_id) {
+            let _ = drain_stream_packets(
                 mic,
-                &mut mic_raw_buf,
-                &mut mic_decoded_buf,
-                mixer,
-                &mut mic_align_start,
+                mic_id,
+                "microphone",
+                &mut raw_buf,
+                &mut decoded_buf,
+                &mut mixer,
             );
         }
 
-        drain_loopback_packets(
-            &loopback,
-            &mut loopback_raw_buf,
-            &mut filler,
-            &mut out_chunks,
-        );
+        let mut any_discord_failed = false;
+        for d in &mut discord_streams {
+            if !drain_stream_packets(
+                &d.stream,
+                d.stream_id,
+                &d.exe,
+                &mut raw_buf,
+                &mut decoded_buf,
+                &mut mixer,
+            ) {
+                d.failed = true;
+                any_discord_failed = true;
+            }
+        }
 
         if stopping {
             let stop_time = qpc_now_ticks();
-            let _ = loopback.client.stop_stream();
+            let _ = primary.client.stop_stream();
             if let Some(mic) = &mic_stream {
                 let _ = mic.client.stop_stream();
             }
-            drain_loopback_packets(
-                &loopback,
-                &mut loopback_raw_buf,
-                &mut filler,
-                &mut out_chunks,
+            for d in &discord_streams {
+                let _ = d.stream.client.stop_stream();
+            }
+
+            let _ = drain_stream_packets(
+                &primary,
+                primary_stream_id,
+                "primary",
+                &mut raw_buf,
+                &mut decoded_buf,
+                &mut mixer,
             );
-            filler.fill_until(stop_time, &mut out_chunks);
-            flush_chunks(&mut out_chunks, stream_mixer.as_mut(), &*sink);
+            if let (Some(mic), Some(mic_id)) = (&mic_stream, mic_stream_id) {
+                let _ = drain_stream_packets(
+                    mic,
+                    mic_id,
+                    "microphone",
+                    &mut raw_buf,
+                    &mut decoded_buf,
+                    &mut mixer,
+                );
+            }
+            for d in &discord_streams {
+                if !d.failed {
+                    let _ = drain_stream_packets(
+                        &d.stream,
+                        d.stream_id,
+                        &d.exe,
+                        &mut raw_buf,
+                        &mut decoded_buf,
+                        &mut mixer,
+                    );
+                }
+            }
+
+            mixer.emit_until(stop_time, &mut out_chunks);
+            flush_chunks(&mut out_chunks, &*sink);
             break;
         }
 
-        let now = qpc_now_ticks();
-        let safe_fill_target = now - REALTIME_SILENCE_LAG;
-        if let Some(expected) = filler.expected_next_time()
-            && (safe_fill_target - expected) >= REALTIME_SILENCE_MIN_STEP
+        if discord_enabled
+            && (any_discord_failed || last_discord_scan.elapsed() >= discord_rescan_interval)
         {
-            filler.fill_until(safe_fill_target, &mut out_chunks);
+            reconcile_discord_sources(
+                &mut discord_scanner,
+                exclude_pid,
+                &mut discord_streams,
+                &mut failed_discord,
+                &mut mixer,
+                &mut raw_buf,
+                &mut decoded_buf,
+            );
+            publish_statuses(
+                &sources_state,
+                &plan,
+                active_target,
+                fallback_reason.as_deref(),
+                &discord_streams,
+                &failed_discord,
+                mic_status,
+            );
+            last_discord_scan = Instant::now();
         }
 
-        flush_chunks(&mut out_chunks, stream_mixer.as_mut(), &*sink);
+        let now = qpc_now_ticks();
+        let safe_emit_target = now - REALTIME_MIX_LAG;
+        if (safe_emit_target - mixer.next_emit_time()) >= REALTIME_EMIT_MIN_STEP {
+            mixer.emit_until(safe_emit_target, &mut out_chunks);
+            flush_chunks(&mut out_chunks, &*sink);
+        }
     }
 }
 
@@ -678,6 +1065,7 @@ fn run_audio_worker(
 pub struct AudioCapture {
     active_target: AudioTarget,
     fallback_reason: Option<String>,
+    sources_state: Arc<Mutex<Vec<SourceStatus>>>,
     stop_flag: Arc<AtomicBool>,
     stop_event: Arc<EventHandle>,
     worker: Option<JoinHandle<()>>,
@@ -697,21 +1085,61 @@ impl AudioCapture {
         microphone: bool,
         sink: Arc<dyn AudioSink>,
     ) -> Result<Self, AudioError> {
+        Self::start_plan(
+            &AudioPlan {
+                primary: target,
+                discord_voice: false,
+                microphone,
+            },
+            sink,
+        )
+    }
+
+    /// Starts multi-source audio capture according to `plan` and pushes mixed 48 kHz,
+    /// 32-bit float, stereo [`AudioChunk`]s to `sink`.
+    ///
+    /// - Mixes the primary source, running Discord voice clients (`Discord.exe`,
+    ///   `DiscordPTB.exe`, `DiscordCanary.exe`, rescanned every 5 s), and optional
+    ///   microphone into one QPC-aligned track.
+    /// - Ignores `plan.discord_voice` when `plan.primary` is [`AudioTarget::System`]
+    ///   or falls back to it, because system loopback already contains Discord.
+    pub fn start_plan(plan: &AudioPlan, sink: Arc<dyn AudioSink>) -> Result<Self, AudioError> {
+        Self::start_plan_internal(
+            *plan,
+            sink,
+            default_discord_scanner(),
+            true,
+            DISCORD_RESCAN_INTERVAL,
+        )
+    }
+
+    fn start_plan_internal(
+        plan: AudioPlan,
+        sink: Arc<dyn AudioSink>,
+        discord_scanner: DiscordScanner,
+        exclude_primary_from_discord: bool,
+        discord_rescan_interval: Duration,
+    ) -> Result<Self, AudioError> {
         let stop_flag = Arc::new(AtomicBool::new(false));
         let stop_event = Arc::new(EventHandle::new_manual_reset()?);
+        let sources_state = Arc::new(Mutex::new(Vec::new()));
         let (startup_tx, startup_rx) = mpsc::sync_channel(1);
 
         let worker_stop_flag = Arc::clone(&stop_flag);
         let worker_stop_event = Arc::clone(&stop_event);
+        let worker_sources = Arc::clone(&sources_state);
         let worker = thread::Builder::new()
             .name("fn8-audio".to_owned())
             .spawn(move || {
                 run_audio_worker(
-                    target,
-                    microphone,
+                    plan,
                     sink,
                     worker_stop_flag,
                     worker_stop_event,
+                    worker_sources,
+                    discord_scanner,
+                    exclude_primary_from_discord,
+                    discord_rescan_interval,
                     startup_tx,
                 );
             })
@@ -721,6 +1149,7 @@ impl AudioCapture {
             Ok(Ok(outcome)) => Ok(Self {
                 active_target: outcome.active_target,
                 fallback_reason: outcome.fallback_reason,
+                sources_state,
                 stop_flag,
                 stop_event,
                 worker: Some(worker),
@@ -736,7 +1165,7 @@ impl AudioCapture {
         }
     }
 
-    /// Returns the target actually being captured ([`AudioTarget::System`] if process loopback fell back).
+    /// Returns the primary target actually being captured ([`AudioTarget::System`] if process loopback fell back).
     pub fn active_target(&self) -> AudioTarget {
         self.active_target
     }
@@ -746,7 +1175,19 @@ impl AudioCapture {
         self.fallback_reason.as_deref()
     }
 
-    /// Stops audio capture, flushes silence up to the stop timestamp, and joins the worker thread.
+    /// Returns a snapshot of all audio sources currently tracked by this capture session.
+    ///
+    /// Includes the primary source, any Discord voice sources (or a waiting entry when
+    /// `discord_voice` is active and no Discord client runs), and the microphone when enabled.
+    pub fn sources(&self) -> Vec<SourceStatus> {
+        self.sources_state
+            .lock()
+            .map(|guard| guard.clone())
+            .unwrap_or_default()
+    }
+
+    /// Stops audio capture, flushes buffered and silent frames up to the stop timestamp,
+    /// and joins the worker thread.
     pub fn stop(mut self) {
         self.shutdown_worker();
     }
@@ -858,10 +1299,117 @@ mod tests {
         assert_eq!(packet_time(&BufferInfo::new(0, 0, future.0 as u64)), None);
     }
 
+    #[test]
+    fn plan_rules_system_ignores_discord_voice() {
+        let sys_plan = AudioPlan {
+            primary: AudioTarget::System,
+            discord_voice: true,
+            microphone: false,
+        };
+        assert!(!should_capture_discord(&sys_plan, AudioTarget::System));
+
+        let game_plan = AudioPlan {
+            primary: AudioTarget::Process(4242),
+            discord_voice: true,
+            microphone: true,
+        };
+        assert!(should_capture_discord(
+            &game_plan,
+            AudioTarget::Process(4242)
+        ));
+        // If game process loopback falls back to System, system loopback already contains Discord.
+        assert!(!should_capture_discord(&game_plan, AudioTarget::System));
+
+        let discord_off = AudioPlan {
+            primary: AudioTarget::Process(4242),
+            discord_voice: false,
+            microphone: false,
+        };
+        assert!(!should_capture_discord(
+            &discord_off,
+            AudioTarget::Process(4242)
+        ));
+
+        // Verify source status list omits Discord when System is active.
+        let statuses = build_source_statuses(
+            &sys_plan,
+            AudioTarget::System,
+            None,
+            &[(999, "Discord.exe".to_owned())],
+            &[],
+            None,
+        );
+        assert_eq!(
+            statuses,
+            vec![SourceStatus {
+                kind: SourceKind::System,
+                pid: None,
+                name: None,
+                attached: true,
+                detail: None,
+            }]
+        );
+    }
+
+    #[test]
+    fn build_source_statuses_reports_game_discord_and_mic_states() {
+        let plan = AudioPlan {
+            primary: AudioTarget::Process(1000),
+            discord_voice: true,
+            microphone: true,
+        };
+
+        // Waiting for Discord + mic failed.
+        let waiting = build_source_statuses(
+            &plan,
+            AudioTarget::Process(1000),
+            None,
+            &[],
+            &[],
+            Some(Err("no mic")),
+        );
+        assert_eq!(waiting.len(), 3);
+        assert_eq!(waiting[0].kind, SourceKind::Game);
+        assert_eq!(waiting[0].pid, Some(1000));
+        assert!(waiting[0].attached);
+        assert_eq!(waiting[1].kind, SourceKind::Discord);
+        assert_eq!(waiting[1].pid, None);
+        assert!(!waiting[1].attached);
+        assert!(waiting[1].detail.is_some());
+        assert_eq!(waiting[2].kind, SourceKind::Microphone);
+        assert!(!waiting[2].attached);
+        assert_eq!(waiting[2].detail.as_deref(), Some("no mic"));
+
+        // Two attached Discord roots (Discord + DiscordPTB) + one failed + mic attached.
+        let attached = build_source_statuses(
+            &plan,
+            AudioTarget::Process(1000),
+            None,
+            &[
+                (2000, "Discord.exe".to_owned()),
+                (3000, "DiscordPTB.exe".to_owned()),
+            ],
+            &[FailedDiscordRoot {
+                pid: 4000,
+                exe: "DiscordCanary.exe".to_owned(),
+                error: "access error".to_owned(),
+            }],
+            Some(Ok(())),
+        );
+        assert_eq!(attached.len(), 5);
+        assert!(attached[1].attached && attached[1].pid == Some(2000));
+        assert!(attached[2].attached && attached[2].pid == Some(3000));
+        assert!(!attached[3].attached && attached[3].pid == Some(4000));
+        assert_eq!(attached[3].detail.as_deref(), Some("access error"));
+        assert_eq!(attached[4].kind, SourceKind::Microphone);
+        assert!(attached[4].attached);
+    }
+
     /// Result of one bounded live capture run.
     struct LiveRun {
         active_target: AudioTarget,
         fallback_reason: Option<String>,
+        sources: Vec<SourceStatus>,
         start: Ticks,
         stop: Ticks,
         chunks: Vec<AudioChunk>,
@@ -877,11 +1425,13 @@ mod tests {
         thread::sleep(duration);
         let active_target = capture.active_target();
         let fallback_reason = capture.fallback_reason().map(str::to_owned);
+        let sources = capture.sources();
         capture.stop();
         let stop = qpc_now_ticks();
         LiveRun {
             active_target,
             fallback_reason,
+            sources,
             start,
             stop,
             chunks: sink.take_chunks(),
@@ -964,6 +1514,9 @@ mod tests {
         let run = live_run(AudioTarget::System, Duration::from_secs(3));
         assert_eq!(run.active_target, AudioTarget::System);
         assert!(run.fallback_reason.is_none());
+        assert_eq!(run.sources.len(), 1);
+        assert_eq!(run.sources[0].kind, SourceKind::System);
+        assert!(run.sources[0].attached);
         assert_continuous_stream("live_system_loopback", &run, 3 * SAMPLE_RATE as usize);
     }
 
@@ -979,7 +1532,260 @@ mod tests {
             run.fallback_reason
         );
         assert!(run.fallback_reason.is_none());
+        assert_eq!(run.sources.len(), 1);
+        assert_eq!(run.sources[0].kind, SourceKind::Game);
+        assert_eq!(run.sources[0].pid, Some(pid));
+        assert!(run.sources[0].attached);
         assert_continuous_stream("live_process_loopback_self", &run, 2 * SAMPLE_RATE as usize);
+    }
+
+    #[test]
+    #[ignore = "touches live Windows WASAPI audio"]
+    fn live_plan_two_process_sources() {
+        let own_pid = std::process::id();
+        let plan = AudioPlan {
+            primary: AudioTarget::Process(own_pid),
+            discord_voice: true,
+            // `microphone = false`: the microphone is never opened.
+            microphone: false,
+        };
+        let sink = Arc::new(CollectingSink::default());
+        let sink_dyn: Arc<dyn AudioSink> = sink.clone();
+        let scanner: DiscordScanner = Box::new(move || {
+            vec![DiscordRoot {
+                pid: own_pid,
+                exe: "self-secondary.exe".to_owned(),
+            }]
+        });
+
+        let start = qpc_now_ticks();
+        let capture = AudioCapture::start_plan_internal(
+            plan,
+            sink_dyn,
+            scanner,
+            false,
+            DISCORD_RESCAN_INTERVAL,
+        )
+        .expect("two-source plan must start");
+        thread::sleep(Duration::from_secs(2));
+        let active_target = capture.active_target();
+        let fallback_reason = capture.fallback_reason().map(str::to_owned);
+        let sources = capture.sources();
+        capture.stop();
+        let stop = qpc_now_ticks();
+
+        let run = LiveRun {
+            active_target,
+            fallback_reason,
+            sources,
+            start,
+            stop,
+            chunks: sink.take_chunks(),
+        };
+
+        assert_eq!(
+            run.active_target,
+            AudioTarget::Process(own_pid),
+            "primary process loopback fell back: {:?}",
+            run.fallback_reason
+        );
+        assert!(run.fallback_reason.is_none());
+        println!("live_plan_two_process_sources: sources={:?}", run.sources);
+        assert_eq!(run.sources.len(), 2, "expected primary + secondary sources");
+        assert!(
+            run.sources
+                .iter()
+                .all(|s| s.attached && s.pid == Some(own_pid)),
+            "both sources must be attached to own PID {own_pid}: {:?}",
+            run.sources
+        );
+        assert_continuous_stream(
+            "live_plan_two_process_sources",
+            &run,
+            2 * SAMPLE_RATE as usize,
+        );
+    }
+
+    #[test]
+    #[ignore = "touches live Windows WASAPI audio"]
+    fn live_plan_dynamic_attach_and_drop() {
+        let own_pid = std::process::id();
+        let plan = AudioPlan {
+            primary: AudioTarget::Process(own_pid),
+            discord_voice: true,
+            // `microphone = false`: the microphone is never opened.
+            microphone: false,
+        };
+        let sink = Arc::new(CollectingSink::default());
+        let sink_dyn: Arc<dyn AudioSink> = sink.clone();
+
+        let secondary_visible = Arc::new(AtomicBool::new(false));
+        let scanner_visible = Arc::clone(&secondary_visible);
+        let scanner: DiscordScanner = Box::new(move || {
+            if scanner_visible.load(Ordering::Acquire) {
+                vec![DiscordRoot {
+                    pid: own_pid,
+                    exe: "dynamic-secondary.exe".to_owned(),
+                }]
+            } else {
+                Vec::new()
+            }
+        });
+
+        let start = qpc_now_ticks();
+        let capture = AudioCapture::start_plan_internal(
+            plan,
+            sink_dyn,
+            scanner,
+            false,
+            Duration::from_millis(150),
+        )
+        .expect("dynamic plan must start");
+        let active_start = qpc_now_ticks();
+
+        // Phase 1: secondary not running yet -> waiting Discord entry.
+        let initial = capture.sources();
+        assert!(
+            initial
+                .iter()
+                .any(|s| s.kind == SourceKind::Discord && !s.attached),
+            "expected waiting Discord entry initially: {initial:?}"
+        );
+
+        // Phase 2: secondary starts -> attaches on rescan.
+        secondary_visible.store(true, Ordering::Release);
+        let attach_deadline = Instant::now() + Duration::from_secs(2);
+        let mut attached = false;
+        while Instant::now() < attach_deadline {
+            if capture
+                .sources()
+                .iter()
+                .any(|s| s.kind == SourceKind::Discord && s.attached && s.pid == Some(own_pid))
+            {
+                attached = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(30));
+        }
+        assert!(attached, "secondary source must attach dynamically");
+
+        thread::sleep(Duration::from_millis(300));
+
+        // Phase 3: secondary exits -> detaches on rescan.
+        secondary_visible.store(false, Ordering::Release);
+        let detach_deadline = Instant::now() + Duration::from_secs(2);
+        let mut detached = false;
+        while Instant::now() < detach_deadline {
+            if capture
+                .sources()
+                .iter()
+                .all(|s| s.kind != SourceKind::Discord || !s.attached)
+            {
+                detached = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(30));
+        }
+        assert!(detached, "secondary source must detach dynamically");
+
+        thread::sleep(Duration::from_millis(300));
+        let active_target = capture.active_target();
+        let fallback_reason = capture.fallback_reason().map(str::to_owned);
+        let sources = capture.sources();
+        let active_stop = qpc_now_ticks();
+        capture.stop();
+        let stop = qpc_now_ticks();
+
+        let elapsed_secs = (active_stop - active_start).as_secs_f64();
+        let expected_frames = (elapsed_secs * SAMPLE_RATE as f64).round() as usize;
+        let run = LiveRun {
+            active_target,
+            fallback_reason,
+            sources,
+            start,
+            stop,
+            chunks: sink.take_chunks(),
+        };
+        assert_continuous_stream("live_plan_dynamic_attach_and_drop", &run, expected_frames);
+    }
+
+    #[test]
+    #[ignore = "touches live Windows WASAPI audio"]
+    fn live_discord_attach() {
+        let roots = find_running_discord_roots().expect("process enumeration must succeed");
+        println!(
+            "live_discord_attach: found {} Discord root(s): {:?}",
+            roots.len(),
+            roots
+        );
+        if roots.is_empty() {
+            println!("skipped: Discord is not running");
+            return;
+        }
+
+        let own_pid = std::process::id();
+        let plan = AudioPlan {
+            primary: AudioTarget::Process(own_pid),
+            discord_voice: true,
+            // `microphone = false`: the microphone is never opened.
+            microphone: false,
+        };
+        let sink = Arc::new(CollectingSink::default());
+        let sink_dyn: Arc<dyn AudioSink> = sink.clone();
+
+        let start = qpc_now_ticks();
+        let capture = AudioCapture::start_plan(&plan, sink_dyn).expect("plan must start");
+        let active_start = qpc_now_ticks();
+
+        let deadline = Instant::now() + Duration::from_secs(6);
+        let mut attached_discord = Vec::new();
+        while Instant::now() < deadline {
+            let sources = capture.sources();
+            attached_discord = sources
+                .iter()
+                .filter(|s| s.kind == SourceKind::Discord && s.attached)
+                .cloned()
+                .collect();
+            if !attached_discord.is_empty() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+
+        // Capture for at least 2 s total so we verify continuous mixed output too.
+        let min_end = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < min_end {
+            thread::sleep(Duration::from_millis(50));
+        }
+
+        let all_sources = capture.sources();
+        let active_target = capture.active_target();
+        let fallback_reason = capture.fallback_reason().map(str::to_owned);
+        let active_stop = qpc_now_ticks();
+        capture.stop();
+        let stop = qpc_now_ticks();
+
+        let chunks = sink.take_chunks();
+        let total_frames: usize = chunks.iter().map(AudioChunk::frames).sum();
+        let elapsed_secs = (active_stop - active_start).as_secs_f64();
+        let expected_frames = (elapsed_secs * SAMPLE_RATE as f64).round() as usize;
+        println!(
+            "live_discord_attach: attached_discord={attached_discord:?} all_sources={all_sources:?} frames={total_frames}"
+        );
+
+        assert!(
+            !attached_discord.is_empty(),
+            "expected at least one Discord source attached within 6 s; sources={all_sources:?}"
+        );
+        let run = LiveRun {
+            active_target,
+            fallback_reason,
+            sources: all_sources,
+            start,
+            stop,
+            chunks,
+        };
+        assert_continuous_stream("live_discord_attach", &run, expected_frames);
     }
 
     /// Amplitude of the test tone: -120 dBFS, far below the noise floor of any DAC and
@@ -1100,6 +1906,10 @@ mod tests {
             .expect("a fallback must report a reason");
         println!("live_process_loopback_missing_pid_falls_back_to_system: reason={reason}");
         assert!(reason.contains(&missing_pid.to_string()));
+        assert_eq!(run.sources.len(), 1);
+        assert_eq!(run.sources[0].kind, SourceKind::System);
+        assert!(run.sources[0].attached);
+        assert_eq!(run.sources[0].detail.as_deref(), Some(reason));
         assert_continuous_stream("live_fallback", &run, SAMPLE_RATE as usize);
     }
 }
