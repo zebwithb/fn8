@@ -267,7 +267,8 @@ function Read-RecorderSampleState {
     if ($ElapsedSeconds -gt 0 -and $LogicalCores -gt 0 -and $recRunning) {
         $cpuPct = 100.0 * $deltaCpuSec / ($ElapsedSeconds * $LogicalCores)
     }
-    $wsMB = [double]$totalWsBytes / 1MB
+    # PLAN uses decimal megabytes: 1 MB = 1,000,000 bytes.
+    $wsMB = [double]$totalWsBytes / 1000000.0
     $wvChild = Get-WebView2ChildState -RecorderPids $recPids -UiPids $uiPids
 
     return @{
