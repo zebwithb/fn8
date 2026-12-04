@@ -1765,6 +1765,10 @@ button.thumb-cell.is-hover {
   font: var(--font-caption);
 }
 
+.size-meter-format .help {
+  margin-left: auto;
+}
+
 .size-meter-over-by {
   padding: 0 var(--space-1);
   background: var(--inv);
