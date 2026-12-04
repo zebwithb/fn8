@@ -133,6 +133,7 @@ The main thread writes these briefs after it reviews the wave 1 results, because
 | [WP-X1](workplan/WP-X1.md) | Export engine `fn8-export`: keyframe copy, cuts, NVDEC to NVENC re-encode, size retry; wired into the editor | omp Opus, high | V1, M1, U2 |
 | [WP-U2F](workplan/WP-U2F.md) | Editor fixes: grab the whole playhead, remove a split | omp Opus, low | X1 |
 | [WP-Q2](workplan/WP-Q2.md) | Measurement: 1080p60 inside 20 MB (H.264, AV1, HEVC; live and export settings; VMAF) | omp Opus, low | none |
+| [WP-A5](workplan/WP-A5.md) | Choose the microphone (input device) in Settings; recorder opens it by ID | omp Opus, medium | REC, U2, X1 |
 | [WP-D4](workplan/WP-D4.md) | Editor design v2.1: cuts, track volume and mute, speed, 9:16 crop, text, waveform lanes | omp Fable, high | D3 |
 | [WP-R2](workplan/WP-R2.md) | Research: smooth motion (interpolation, frame blending) with demos on an owner clip | omp Opus, low | none |
 | WP-A4 | Separate audio tracks: game, Discord, mic each kept in the ring and saved to a file next to the clip (the Discord clip stays one track) | omp Opus, high | REC (same files) |

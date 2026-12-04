@@ -72,6 +72,7 @@ pub fn update_config_toml(existing_toml: &str, config: &Config) -> Result<String
     let AudioConfig {
         source,
         microphone,
+        microphone_device,
         discord_voice,
         bitrate,
         normalize,
@@ -79,6 +80,11 @@ pub fn update_config_toml(existing_toml: &str, config: &Config) -> Result<String
     let t = section(root, "audio");
     set(t, "source", Some(edit_value(source)?));
     set(t, "microphone", Some(edit_value(microphone)?));
+    set(
+        t,
+        "microphone_device",
+        microphone_device.as_ref().map(edit_value).transpose()?,
+    );
     set(t, "discord_voice", Some(edit_value(discord_voice)?));
     set(t, "bitrate", Some(edit_value(bitrate)?));
     set(t, "normalize", Some(edit_value(normalize)?));
@@ -241,6 +247,7 @@ answer = 42
             audio: AudioConfig {
                 source: AudioSource::Off,
                 microphone: false,
+                microphone_device: Some("{0.0.1.00000000}.{fn8-test-mic}".to_string()),
                 discord_voice: false,
                 bitrate: 96_000,
                 normalize: false,

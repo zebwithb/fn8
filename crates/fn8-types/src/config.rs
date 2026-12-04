@@ -96,8 +96,14 @@ pub enum AudioSource {
 #[serde(default)]
 pub struct AudioConfig {
     pub source: AudioSource,
-    /// Mix the default microphone into the clip. On by default (owner choice, 2026-12-04).
+    /// Mix the microphone (`microphone_device`) into the clip. On by default (owner choice,
+    /// 2026-12-04).
     pub microphone: bool,
+    /// Endpoint ID of the microphone to record (`IMMDevice::GetId`, for example
+    /// `{0.0.1.00000000}.{guid}`). `None` = the Windows default input device, which follows a
+    /// change of the default. When the chosen device is missing, fn8 records the default
+    /// device and reports it. The owner asked to choose the input device (2026-12-04).
+    pub microphone_device: Option<String>,
     /// Mix the voice chat of Discord into the clip (process loopback of the `Discord.exe`,
     /// `DiscordPTB.exe` and `DiscordCanary.exe` process trees). Used with
     /// `source = game_only`. `system` already contains it. On by default (owner choice).
@@ -115,6 +121,7 @@ impl Default for AudioConfig {
         AudioConfig {
             source: AudioSource::GameOnly,
             microphone: true,
+            microphone_device: None,
             discord_voice: true,
             bitrate: DEFAULT_AUDIO_BITRATE,
             normalize: true,

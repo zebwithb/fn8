@@ -64,6 +64,8 @@ export interface CaptureConfig {
 export interface AudioConfig {
   source: AudioSource;
   microphone: boolean;
+  /** Endpoint ID of the microphone; null = the Windows default input device. */
+  microphone_device: string | null;
   /** Mix Discord voice chat into the clip (with source "game_only"). */
   discord_voice: boolean;
   /** AAC bits per second. */

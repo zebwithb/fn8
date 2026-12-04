@@ -13,6 +13,7 @@
   "audio": {
     "source": "game_only",
     "microphone": true,
+    "microphone_device": null,
     "discord_voice": true,
     "bitrate": 128000,
     "normalize": true

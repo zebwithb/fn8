@@ -13,9 +13,9 @@ The look stays design v2, which the owner approved: black and white only, square
 
 ## Your files
 
-- `ui/**`
+- `ui/**`, except the files of WP-A5 below
 
-Read-only: everything else, also `design/**`.
+Read-only: everything else, also `design/**`. WP-A5 (microphone choice) works at the same time and owns `ui/src/lib/screens/Settings.svelte`, `ui/src/lib/backend.ts`, `ui/src/lib/mock.ts`, `ui/src/lib/types.ts` and `ui/src/lib/fixtures/**`: do not edit those.
 
 ## Deliver
 
