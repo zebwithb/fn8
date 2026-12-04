@@ -44,8 +44,6 @@ pub const fn embedded_icons() -> TrayIcons {
 /// Static run metadata used when formatting tray tooltips.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TooltipContext {
-    /// Display name of the game (without `.exe`), or `"Desktop"` when no `--game` was given.
-    pub game_name: String,
     /// Clip length in seconds.
     pub seconds: u32,
     /// Size limit of a clip in bytes (decimal megabytes: `1 MB = 1_000_000` bytes).
@@ -62,6 +60,8 @@ pub enum TooltipKind<'a> {
     },
     /// Buffer is running and recording packets.
     Buffering {
+        /// What the buffer records, for example `Overwatch (window)`.
+        label: &'a str,
         /// Human-readable audio description (from `Recorder::audio_label`).
         audio_label: &'a str,
     },
@@ -140,17 +140,18 @@ pub fn format_tooltip(ctx: &TooltipContext, kind: &TooltipKind<'_>) -> String {
                 format!("fn8: off | waiting for {}", game.trim())
             }
         }
-        TooltipKind::Buffering { audio_label } => {
+        TooltipKind::Buffering { label, audio_label } => {
             let mb = format_limit_mb(ctx.limit_bytes);
             if audio_label.trim().is_empty() {
                 format!(
                     "fn8: buffering {} | {} s, {mb} MB",
-                    ctx.game_name, ctx.seconds
+                    label.trim(),
+                    ctx.seconds
                 )
             } else {
                 format!(
                     "fn8: buffering {} | {} s, {mb} MB | {}",
-                    ctx.game_name,
+                    label.trim(),
                     ctx.seconds,
                     audio_label.trim()
                 )
@@ -170,15 +171,27 @@ pub fn format_tooltip(ctx: &TooltipContext, kind: &TooltipKind<'_>) -> String {
     truncate_tooltip(&raw)
 }
 
+/// What a started buffer records, for the tooltip.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BufferStatus {
+    /// The game and the capture mode, for example `Overwatch (window)`.
+    pub label: String,
+    /// Description of the active audio sources.
+    pub audio_label: String,
+}
+
 /// Events fed into [`TrayStateMachine`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TrayEvent {
-    /// fn8 is waiting for a game process before starting the buffer.
+    /// fn8 waits for a game (the text after "waiting for", for example `a game`).
     WaitingForGame(String),
-    /// The buffer started (on startup, after finding the game, or after toggling buffer on).
-    BufferStarted {
-        /// Description of the active audio sources.
-        audio_label: String,
+    /// The buffer started (a game armed, or the user turned the buffer on).
+    BufferStarted(BufferStatus),
+    /// The capture changed while buffering, for example a window capture fell back to the
+    /// monitor. The new label names the game and the capture mode.
+    CaptureChanged {
+        /// The new label.
+        label: String,
     },
     /// Audio sources changed while buffering (for example, default audio device switched).
     AudioUpdated {
@@ -222,6 +235,7 @@ pub struct TrayStateMachine {
     state: RecorderState,
     tooltip: String,
     waiting_for: Option<String>,
+    label: String,
     audio_label: String,
     buffer_running: bool,
     off_notice_active: bool,
@@ -237,6 +251,7 @@ impl TrayStateMachine {
             state: RecorderState::Off,
             tooltip,
             waiting_for: None,
+            label: String::new(),
             audio_label: String::new(),
             buffer_running: false,
             off_notice_active: false,
@@ -274,9 +289,12 @@ impl TrayStateMachine {
         self.quit_requested
     }
 
-    /// Last known audio label while buffering.
-    pub fn audio_label(&self) -> &str {
-        &self.audio_label
+    /// What the buffer records and its audio, as last reported.
+    pub fn buffer_status(&self) -> BufferStatus {
+        BufferStatus {
+            label: self.label.clone(),
+            audio_label: self.audio_label.clone(),
+        }
     }
 
     /// Returns the initial [`TrayEffect`] to push the starting state to the tray.
@@ -303,33 +321,23 @@ impl TrayStateMachine {
                 );
                 vec![self.current_set_state()]
             }
-            TrayEvent::BufferStarted { audio_label } => {
+            TrayEvent::BufferStarted(status) => {
                 self.waiting_for = None;
                 self.buffer_running = true;
                 self.off_notice_active = false;
-                self.audio_label = audio_label;
+                self.label = status.label;
+                self.audio_label = status.audio_label;
                 self.state = RecorderState::Buffering;
-                self.tooltip = format_tooltip(
-                    &self.context,
-                    &TooltipKind::Buffering {
-                        audio_label: &self.audio_label,
-                    },
-                );
+                self.tooltip = self.buffering_tooltip();
                 vec![self.current_set_state()]
+            }
+            TrayEvent::CaptureChanged { label } => {
+                self.label = label;
+                self.refresh_buffering()
             }
             TrayEvent::AudioUpdated { audio_label } => {
                 self.audio_label = audio_label;
-                if self.state == RecorderState::Buffering {
-                    self.tooltip = format_tooltip(
-                        &self.context,
-                        &TooltipKind::Buffering {
-                            audio_label: &self.audio_label,
-                        },
-                    );
-                    vec![self.current_set_state()]
-                } else {
-                    Vec::new()
-                }
+                self.refresh_buffering()
             }
             TrayEvent::SaveOk => {
                 if !self.buffer_running {
@@ -338,12 +346,7 @@ impl TrayStateMachine {
                 self.off_notice_active = false;
                 if self.state != RecorderState::Buffering {
                     self.state = RecorderState::Buffering;
-                    self.tooltip = format_tooltip(
-                        &self.context,
-                        &TooltipKind::Buffering {
-                            audio_label: &self.audio_label,
-                        },
-                    );
+                    self.tooltip = self.buffering_tooltip();
                     vec![self.current_set_state(), TrayEffect::Flash]
                 } else {
                     vec![TrayEffect::Flash]
@@ -405,6 +408,26 @@ impl TrayStateMachine {
         }
     }
 
+    fn buffering_tooltip(&self) -> String {
+        format_tooltip(
+            &self.context,
+            &TooltipKind::Buffering {
+                label: &self.label,
+                audio_label: &self.audio_label,
+            },
+        )
+    }
+
+    /// Shows the new label or audio in the tooltip if the state is Buffering.
+    fn refresh_buffering(&mut self) -> Vec<TrayEffect> {
+        if self.state == RecorderState::Buffering {
+            self.tooltip = self.buffering_tooltip();
+            vec![self.current_set_state()]
+        } else {
+            Vec::new()
+        }
+    }
+
     fn current_set_state(&self) -> TrayEffect {
         TrayEffect::SetState {
             state: self.state,
@@ -435,8 +458,8 @@ pub trait MenuTarget {
     fn save_now(&mut self) -> bool;
     /// Stops the recorder and clears the packet ring.
     fn stop_buffer(&mut self);
-    /// Starts the recorder, returning its audio label on success or an error message on failure.
-    fn start_buffer(&mut self) -> Result<String, String>;
+    /// Starts the recorder, returning what it records on success or an error message on failure.
+    fn start_buffer(&mut self) -> Result<BufferStatus, String>;
     /// Opens the clip folder in File Explorer.
     fn open_library(&mut self) -> Result<(), String>;
     /// Creates `%APPDATA%\fn8\config.toml` if missing and opens it with the default editor.
@@ -466,11 +489,11 @@ pub fn handle_tray_command(
                 model.on_event(TrayEvent::BufferStopped)
             } else if model.is_buffer_running() {
                 // Buffer is still running (e.g. after a save error); restore the Buffering state.
-                let audio_label = model.audio_label().to_string();
-                model.on_event(TrayEvent::BufferStarted { audio_label })
+                let status = model.buffer_status();
+                model.on_event(TrayEvent::BufferStarted(status))
             } else {
                 match target.start_buffer() {
-                    Ok(audio_label) => model.on_event(TrayEvent::BufferStarted { audio_label }),
+                    Ok(status) => model.on_event(TrayEvent::BufferStarted(status)),
                     Err(reason) => {
                         target.play_error_sound();
                         model.on_event(TrayEvent::VideoStopped(reason))
@@ -594,9 +617,15 @@ mod tests {
 
     fn ctx() -> TooltipContext {
         TooltipContext {
-            game_name: "Overwatch".into(),
             seconds: 30,
             limit_bytes: 20_000_000,
+        }
+    }
+
+    fn status(label: &str, audio_label: &str) -> BufferStatus {
+        BufferStatus {
+            label: label.into(),
+            audio_label: audio_label.into(),
         }
     }
 
@@ -637,29 +666,29 @@ mod tests {
         assert!(!sm.is_buffer_checked());
         assert!(!sm.quit_requested());
 
-        // Waiting for game: still off, tooltip names game.
-        let fx = sm.on_event(TrayEvent::WaitingForGame("Overwatch".into()));
+        // Waiting for a game: still off.
+        let fx = sm.on_event(TrayEvent::WaitingForGame("a game".into()));
         assert_eq!(sm.state(), RecorderState::Off);
-        assert_eq!(sm.tooltip(), "fn8: off | waiting for Overwatch");
+        assert_eq!(sm.tooltip(), "fn8: off | waiting for a game");
         assert_eq!(
             fx,
             vec![TrayEffect::SetState {
                 state: RecorderState::Off,
-                tooltip: "fn8: off | waiting for Overwatch".into(),
+                tooltip: "fn8: off | waiting for a game".into(),
             }]
         );
 
-        // Game found -> buffering.
-        let audio = "game audio + Discord voice + microphone";
-        let fx = sm.on_event(TrayEvent::BufferStarted {
-            audio_label: audio.into(),
-        });
+        // Game armed -> buffering, the tooltip names the game and the capture mode.
+        let fx = sm.on_event(TrayEvent::BufferStarted(status(
+            "Overwatch (window)",
+            "game audio + Discord voice + microphone",
+        )));
         assert_eq!(sm.state(), RecorderState::Buffering);
         assert!(sm.is_buffer_running());
         assert!(sm.is_buffer_checked());
         assert_eq!(
             sm.tooltip(),
-            "fn8: buffering Overwatch | 30 s, 20 MB | game audio + Discord voice + microphone"
+            "fn8: buffering Overwatch (window) | 30 s, 20 MB | game audio + Discord voice + microphone"
         );
         assert_eq!(
             fx,
@@ -696,12 +725,22 @@ mod tests {
                 TrayEffect::SetState {
                     state: RecorderState::Buffering,
                     tooltip:
-                        "fn8: buffering Overwatch | 30 s, 20 MB | game audio + Discord voice + microphone"
+                        "fn8: buffering Overwatch (window) | 30 s, 20 MB | game audio + Discord voice + microphone"
                             .into(),
                 },
                 TrayEffect::Flash,
             ]
         );
+
+        // The window capture falls back to the monitor: the tooltip says why.
+        let fx = sm.on_event(TrayEvent::CaptureChanged {
+            label: "Overwatch (monitor: no window frames)".into(),
+        });
+        assert_eq!(
+            sm.tooltip(),
+            "fn8: buffering Overwatch (monitor: no window frames) | 30 s, 20 MB | game audio + Discord voice + microphone"
+        );
+        assert_eq!(fx.len(), 1);
 
         // Video stopped -> error state, buffer no longer running.
         let fx = sm.on_event(TrayEvent::VideoStopped("no video packet for 2 s".into()));
@@ -717,14 +756,15 @@ mod tests {
         );
 
         // Buffer toggled on again -> buffering.
-        let fx = sm.on_event(TrayEvent::BufferStarted {
-            audio_label: "system audio".into(),
-        });
+        let fx = sm.on_event(TrayEvent::BufferStarted(status(
+            "Desktop (monitor)",
+            "system audio",
+        )));
         assert_eq!(sm.state(), RecorderState::Buffering);
         assert!(sm.is_buffer_running());
         assert_eq!(
             sm.tooltip(),
-            "fn8: buffering Overwatch | 30 s, 20 MB | system audio"
+            "fn8: buffering Desktop (monitor) | 30 s, 20 MB | system audio"
         );
         assert_eq!(fx.len(), 1);
 
@@ -791,14 +831,21 @@ mod tests {
             format_tooltip(
                 &c,
                 &TooltipKind::Buffering {
+                    label: "Overwatch (window)",
                     audio_label: "game audio + Discord voice + microphone"
                 }
             ),
-            "fn8: buffering Overwatch | 30 s, 20 MB | game audio + Discord voice + microphone"
+            "fn8: buffering Overwatch (window) | 30 s, 20 MB | game audio + Discord voice + microphone"
         );
         assert_eq!(
-            format_tooltip(&c, &TooltipKind::Buffering { audio_label: "" }),
-            "fn8: buffering Overwatch | 30 s, 20 MB"
+            format_tooltip(
+                &c,
+                &TooltipKind::Buffering {
+                    label: "Overwatch (window)",
+                    audio_label: ""
+                }
+            ),
+            "fn8: buffering Overwatch (window) | 30 s, 20 MB"
         );
         assert_eq!(format_tooltip(&c, &TooltipKind::Saving), "fn8: saving clip");
         assert_eq!(
@@ -894,13 +941,13 @@ mod tests {
             self.ring_cleared_count += 1;
         }
 
-        fn start_buffer(&mut self) -> Result<String, String> {
+        fn start_buffer(&mut self) -> Result<BufferStatus, String> {
             self.start_calls += 1;
             if let Some(err) = self.fail_next_start.take() {
                 return Err(err);
             }
             self.running = true;
-            Ok("game audio + microphone".into())
+            Ok(status("Overwatch (window)", "game audio + microphone"))
         }
 
         fn open_library(&mut self) -> Result<(), String> {
@@ -944,7 +991,9 @@ mod tests {
             fx,
             vec![TrayEffect::SetState {
                 state: RecorderState::Buffering,
-                tooltip: "fn8: buffering Overwatch | 30 s, 20 MB | game audio + microphone".into(),
+                tooltip:
+                    "fn8: buffering Overwatch (window) | 30 s, 20 MB | game audio + microphone"
+                        .into(),
             }]
         );
 

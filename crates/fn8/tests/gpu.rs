@@ -3,16 +3,26 @@
 //! clip is as large as the limit allows). They use NVENC and the video processor, but no
 //! window, no screen capture and no audio device (synthetic video and a test tone).
 //! Run them with `cargo test -p fn8 -- --ignored --test-threads=1`.
+//!
+//! The window fallback test also captures the primary monitor in memory, so it runs only when
+//! `FN8_ALLOW_LIVE_CAPTURE=1` is set (`docs/workplan/COMMON.md` section 2).
 #![cfg(windows)]
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use fn8::recorder::{AudioInput, Health, Recorder, RecorderConfig, VideoInput};
+use fn8::recorder::{AudioInput, Health, Recorder, RecorderConfig, VideoInput, WindowFallback};
 use fn8::save::{SaveTarget, save_clip};
-use fn8::win::{MemoryUse, memory_use, trim_working_set};
+use fn8::win::{MemoryUse, keep_mta_alive, memory_use, trim_working_set};
+use fn8_capture::CaptureTarget;
 use fn8_capture::{SyntheticMode, qpc_now};
 use fn8_library::{ClipFilter, Library};
 use fn8_types::budget::{DEFAULT_AUDIO_BITRATE, video_bitrate};
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DestroyWindow, SW_SHOWNOACTIVATE, ShowWindow, WINDOW_EX_STYLE,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+};
+use windows::core::{BOOL, w};
 
 const SECONDS: u32 = 30;
 /// Acceptance limit of WP-C1: working set at or below 150 MB at 50 MB / 30 s.
@@ -34,7 +44,7 @@ fn record_and_save(limit_bytes: u64) -> MemoryUse {
     // As `fn8.exe` does after the start.
     trim_working_set();
     std::thread::sleep(Duration::from_millis(31_500));
-    assert_eq!(recorder.check_video(), Health::Running);
+    assert_eq!(recorder.check_video(false), Health::Running);
 
     let ring = recorder.ring().stats();
     let before_save = memory_use();
@@ -102,4 +112,145 @@ fn gpu_noise_50mb_30s_clip_fits_and_working_set_stays_under_150mb() {
 #[ignore = "GPU: NVENC for about 33 s"]
 fn gpu_noise_20mb_30s_clip_fits() {
     record_and_save(20_000_000);
+}
+
+/// The longest time from the start of a window capture without frames to the monitor capture
+/// (WP-G1 acceptance 3).
+const FALLBACK_LIMIT: Duration = Duration::from_secs(4);
+
+/// A test window outside every monitor: no taskbar button (tool window), never activated.
+/// `shown` false keeps it hidden. `shown` true shows it without activation at -32000, -32000,
+/// where no monitor shows it.
+struct TestWindow(windows::Win32::Foundation::HWND);
+
+impl TestWindow {
+    fn new(shown: bool) -> TestWindow {
+        // SAFETY: the system class STATIC needs no registration; without WS_VISIBLE and
+        // without a ShowWindow call the window stays hidden. `Drop` destroys it.
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0),
+                w!("STATIC"),
+                w!("fn8 fallback test"),
+                WS_POPUP,
+                -32000,
+                -32000,
+                320,
+                240,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        .expect("CreateWindowExW");
+        if shown {
+            let cloak = BOOL::from(true);
+            // SAFETY: `hwnd` is a window of this thread; `cloak` is a BOOL of the given size.
+            // A cloaked window is never drawn on the screen.
+            unsafe {
+                DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_CLOAK,
+                    (&cloak as *const BOOL).cast(),
+                    size_of::<BOOL>() as u32,
+                )
+            }
+            .expect("DWMWA_CLOAK");
+            // SAFETY: `hwnd` is a window of this thread. SW_SHOWNOACTIVATE does not change the
+            // focus or the foreground window.
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        }
+        TestWindow(hwnd)
+    }
+}
+
+impl Drop for TestWindow {
+    fn drop(&mut self) {
+        // SAFETY: this thread created the window and destroys it once.
+        let _ = unsafe { DestroyWindow(self.0) };
+    }
+}
+
+#[test]
+#[ignore = "GPU and live capture: NVENC and the primary monitor for about 3 s"]
+fn gpu_hidden_window_switches_to_the_monitor_within_4_s() {
+    window_without_frames_switches_to_the_monitor(false);
+}
+
+#[test]
+#[ignore = "GPU and live capture: NVENC and the primary monitor for about 6 s"]
+fn gpu_offscreen_window_without_new_frames_switches_to_the_monitor_within_4_s() {
+    window_without_frames_switches_to_the_monitor(true);
+}
+
+fn window_without_frames_switches_to_the_monitor(shown: bool) {
+    if std::env::var("FN8_ALLOW_LIVE_CAPTURE").as_deref() != Ok("1") {
+        eprintln!("window fallback test: not run, FN8_ALLOW_LIVE_CAPTURE is not 1");
+        return;
+    }
+    // Each test runs on its own thread; keep the apartment as `fn8.exe` does.
+    keep_mta_alive();
+    let window = TestWindow::new(shown);
+    let mut started = Instant::now();
+    let mut recorder = Recorder::start(RecorderConfig {
+        video: VideoInput::Capture {
+            target: CaptureTarget::Window(window.0.0 as isize),
+            cursor: false,
+        },
+        audio: AudioInput::Synthetic,
+        seconds: 10,
+        limit_bytes: 20_000_000,
+        max_fps: 60,
+    })
+    .unwrap();
+    if recorder.fallback().is_none() {
+        // The window capture runs: count from its start.
+        started = Instant::now();
+    }
+
+    // The game has focus the whole time (the test cannot give a hidden window the focus).
+    let how = loop {
+        if let Some(WindowFallback::StartFailed(reason)) = recorder.fallback() {
+            break format!("at the start: {reason}");
+        }
+        match recorder.check_video(true) {
+            Health::Running => {}
+            Health::SwitchedToMonitor(reason) => break format!("after no frames: {reason}"),
+            other => panic!("unexpected health {other:?}"),
+        }
+        assert!(
+            started.elapsed() <= FALLBACK_LIMIT,
+            "no switch to the monitor after {:?}; {:?}",
+            started.elapsed(),
+            recorder.stats()
+        );
+        // The check interval of `fn8.exe` (`VIDEO_CHECK_EVERY`).
+        std::thread::sleep(Duration::from_millis(500));
+    };
+    let elapsed = started.elapsed();
+    println!(
+        "switched to the monitor in {elapsed:?} ({how}); capture {}",
+        recorder.capture_label()
+    );
+    assert!(elapsed <= FALLBACK_LIMIT, "switch took {elapsed:?}");
+    assert!(
+        matches!(
+            recorder.video_input(),
+            VideoInput::Capture {
+                target: CaptureTarget::Monitor(_),
+                ..
+            }
+        ),
+        "{:?}",
+        recorder.video_input()
+    );
+
+    // The monitor capture delivers video: packets reach the ring.
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(recorder.check_video(true), Health::Running);
+    let ring = recorder.ring().stats();
+    assert!(ring.video_span > fn8_types::Ticks::ZERO, "{ring:?}");
+    let stats = recorder.stop().unwrap();
+    assert!(stats.frames_encoded > 0, "{stats:?}");
 }

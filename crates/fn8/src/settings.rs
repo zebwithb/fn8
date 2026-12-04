@@ -4,23 +4,25 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::Context;
-use fn8_types::config::{AudioConfig, Config};
+use fn8_types::config::{AudioConfig, CaptureMode, Config, GamesConfig};
 
 use crate::cli::Args;
 
 /// Folder name under `%APPDATA%` and `%LOCALAPPDATA%`.
 const APP_DIR: &str = "fn8";
 
-/// Clip folder name for a run without `--game`.
+/// Clip folder name for a buffer without a game (started from the tray).
 pub const DESKTOP_NAME: &str = "Desktop";
 
 /// Everything one run of `fn8.exe` needs to know.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RunSettings {
-    /// Executable name of the game, from `--game`.
-    pub game_exe: Option<String>,
-    /// Name for the clip folder and file: the exe name without `.exe`, or `Desktop`.
-    pub game_name: String,
+    /// Game detection rules of the config. `--game` adds its exe to `allow`.
+    pub games: GamesConfig,
+    /// Window or monitor capture: `capture.mode`, or `--capture`.
+    pub capture_mode: CaptureMode,
+    /// Arm on the window that has focus when fn8 starts, whatever it is (`--capture-foreground`).
+    pub capture_foreground: bool,
     /// Clip length and ring length in seconds.
     pub seconds: u32,
     /// Size limit of a clip in bytes.
@@ -128,12 +130,16 @@ pub fn resolve(
         "clip.seconds in the config must be 1 to {}",
         crate::cli::MAX_SECONDS
     );
+    let mut games = config.games.clone();
+    if let Some(exe) = &args.game
+        && !games.allow.iter().any(|e| e.eq_ignore_ascii_case(exe))
+    {
+        games.allow.push(exe.clone());
+    }
     Ok(RunSettings {
-        game_name: args
-            .game
-            .as_deref()
-            .map_or_else(|| DESKTOP_NAME.to_string(), game_name),
-        game_exe: args.game.clone(),
+        games,
+        capture_mode: args.capture.unwrap_or(config.capture.mode),
+        capture_foreground: args.capture_foreground,
         seconds,
         limit_bytes,
         max_fps: config.capture.max_fps.clamp(1, 240),
@@ -180,7 +186,9 @@ mod tests {
         assert_eq!((s.seconds, s.limit_bytes), (30, 20_000_000));
         assert_eq!(s.save_vk, fn8_types::config::VK_F8);
         assert_eq!(s.audio, AudioConfig::default());
-        assert_eq!(s.game_name, DESKTOP_NAME);
+        assert_eq!(s.games, GamesConfig::default());
+        assert_eq!(s.capture_mode, CaptureMode::Window);
+        assert!(!s.capture_foreground);
         assert!(s.sound && s.clipboard);
     }
 
@@ -202,7 +210,7 @@ mod tests {
         assert_eq!((s.seconds, s.limit_bytes), (15, 50_000_000));
         assert_eq!(s.out_dir, PathBuf::from(r"D:\clips"));
         assert!(!s.audio.microphone);
-        assert_eq!(s.game_name, "Overwatch");
+        assert_eq!(s.games.allow, vec!["Overwatch.exe".to_string()]);
         assert!(!s.sound && !s.clipboard);
     }
 
@@ -266,6 +274,34 @@ mod tests {
         assert_eq!(s.audio.source, AudioSource::Off);
         assert!(!s.audio.microphone);
         assert!(!s.sound && !s.clipboard);
+    }
+
+    #[test]
+    fn game_flag_joins_the_allow_list_once_and_capture_flag_overrides_the_mode() {
+        let mut config = Config::default();
+        config.games.allow = vec!["cs2.exe".into(), "OVERWATCH.EXE".into()];
+        config.games.deny = vec!["chrome.exe".into()];
+        config.capture.mode = CaptureMode::Window;
+        let args = Args {
+            game: Some("Overwatch.exe".into()),
+            capture: Some(CaptureMode::Monitor),
+            ..Args::default()
+        };
+        let s = resolve(&config, &args, env, same).unwrap();
+        assert_eq!(s.games.allow, config.games.allow);
+        assert_eq!(s.games.deny, config.games.deny);
+        assert_eq!(s.capture_mode, CaptureMode::Monitor);
+
+        let args = Args {
+            game: Some("eldenring.exe".into()),
+            ..Args::default()
+        };
+        let s = resolve(&config, &args, env, same).unwrap();
+        assert_eq!(
+            s.games.allow.last().map(String::as_str),
+            Some("eldenring.exe")
+        );
+        assert_eq!(s.capture_mode, CaptureMode::Window);
     }
 
     #[test]
