@@ -127,6 +127,7 @@
         <label><input type="radio" value="system" bind:group={config.audio.source} /> All system audio</label>
         <label><input type="radio" value="off" bind:group={config.audio.source} /> No audio</label>
         <label><input type="checkbox" bind:checked={config.audio.microphone} /> Add my microphone</label>
+        <label><input type="checkbox" bind:checked={config.audio.discord_voice} disabled={config.audio.source !== "game_only"} /> Add Discord voice chat</label>
         <label>
           Audio quality
           <select bind:value={config.audio.bitrate}>

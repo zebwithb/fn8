@@ -64,6 +64,8 @@ export interface CaptureConfig {
 export interface AudioConfig {
   source: AudioSource;
   microphone: boolean;
+  /** Mix Discord voice chat into the clip (with source "game_only"). */
+  discord_voice: boolean;
   /** AAC bits per second. */
   bitrate: number;
 }

@@ -95,8 +95,12 @@ pub enum AudioSource {
 #[serde(default)]
 pub struct AudioConfig {
     pub source: AudioSource,
-    /// Mix the default microphone into the clip. Off by default.
+    /// Mix the default microphone into the clip. On by default (owner choice, 2026-12-04).
     pub microphone: bool,
+    /// Mix the voice chat of Discord into the clip (process loopback of the `Discord.exe`,
+    /// `DiscordPTB.exe` and `DiscordCanary.exe` process trees). Used with
+    /// `source = game_only`. `system` already contains it. On by default (owner choice).
+    pub discord_voice: bool,
     /// AAC bitrate in bits per second.
     pub bitrate: u32,
 }
@@ -105,7 +109,8 @@ impl Default for AudioConfig {
     fn default() -> Self {
         AudioConfig {
             source: AudioSource::GameOnly,
-            microphone: false,
+            microphone: true,
+            discord_voice: true,
             bitrate: DEFAULT_AUDIO_BITRATE,
         }
     }
@@ -198,7 +203,8 @@ mod tests {
         assert_eq!(c, Config::default());
         assert_eq!(c.clip.limit_bytes, 20_000_000);
         assert_eq!(c.hotkey.save_vk, VK_F8);
-        assert!(!c.audio.microphone);
+        assert!(c.audio.microphone);
+        assert!(c.audio.discord_voice);
         assert_eq!(c.storage.cap_bytes, None);
     }
 

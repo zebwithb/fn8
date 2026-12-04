@@ -682,7 +682,8 @@ fn default_mock_config_toml(clip_folder: &Path) -> String {
          \n\
          [audio]\n\
          source = \"game_only\"\n\
-         microphone = false\n\
+         microphone = true\n\
+         discord_voice = true\n\
          bitrate = 128000\n\
          \n\
          [hotkey]\n\
