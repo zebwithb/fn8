@@ -394,6 +394,21 @@ const STATES: State[] = [
     },
   },
   {
+    name: "editor-split-handle",
+    hash: MALENIA,
+    setup: async (page) => {
+      // A split at 0:03: S on the split reads Join, then the focused split line shows its ✕.
+      await page.locator(".size-meter").waitFor();
+      for (let i = 0; i < 3; i += 1) await page.keyboard.press("ArrowRight");
+      await page.keyboard.press("s");
+      await page.locator(".transport button", { hasText: "Join" }).waitFor();
+      await page.keyboard.press("ArrowRight");
+      await page.locator(".transport button", { hasText: "Split" }).waitFor();
+      await page.getByRole("button", { name: "Remove split 0:03.0" }).focus();
+      await page.locator(".split-remove").waitFor({ state: "visible" });
+    },
+  },
+  {
     name: "settings",
     hash: "#/settings/clip",
     mockup: "settings",

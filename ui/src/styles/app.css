@@ -183,11 +183,74 @@ input.visually-hidden {
   pointer-events: none;
 }
 
+/* A split (WP-U2F) is a button: a dashed line in a 9 px hit area, with a ✕ at its top on hover and on focus. */
 .split {
   position: absolute;
   top: var(--ruler-height);
+  z-index: 1;
+  width: 9px;
   height: var(--filmstrip-height);
-  margin-left: -1px;
-  border-left: var(--line-strong) dashed var(--handle);
+  margin-left: -4px;
+  padding: 0;
+  border: 0;
+  background: repeating-linear-gradient(var(--handle) 0, var(--handle) 4px, transparent 4px, transparent 8px) no-repeat center / var(--line-strong) 100%;
+  cursor: pointer;
+}
+
+.split:focus-visible {
+  outline: var(--line-strong) solid var(--focus);
+  outline-offset: 0;
+}
+
+.split-remove {
+  position: absolute;
+  top: 0;
+  left: -3px;
+  display: none;
+  width: 15px;
+  height: 15px;
+  outline: var(--line) solid var(--on-handle);
+  background: var(--handle);
+  color: var(--on-handle);
+  font: var(--font-caption-strong);
+  line-height: 15px;
+  text-align: center;
+}
+
+.split:hover .split-remove,
+.split:focus-visible .split-remove {
+  display: block;
+}
+
+.split:disabled {
+  cursor: default;
+}
+
+.split:disabled .split-remove {
+  display: none;
+}
+
+/* The whole playhead is a drag target: the square and the line, 11 px wide over the ruler and the filmstrip. */
+.playhead-grab {
+  position: absolute;
+  top: 0;
+  z-index: 2;
+  width: 11px;
+  height: calc(var(--ruler-height) + var(--filmstrip-height));
+  margin-left: -5px;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.playhead-grab .playhead {
+  left: 5px;
+}
+
+/* The selection frame lets clicks through to the filmstrip, so a click inside the selection seeks. */
+.selection {
   pointer-events: none;
+}
+
+.selection .handle {
+  pointer-events: auto;
 }
