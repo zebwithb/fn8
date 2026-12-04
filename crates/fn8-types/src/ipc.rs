@@ -16,7 +16,9 @@ pub const PIPE_BASE_NAME: &str = "fn8";
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Request {
     GetStatus,
-    SetBuffer { on: bool },
+    SetBuffer {
+        on: bool,
+    },
     SaveNow,
     ReloadConfig,
     /// The next save-key press sends `Event::HotkeyPressed` and does not save.
@@ -54,15 +56,36 @@ mod tests {
 
     #[test]
     fn wire_names_are_stable() {
-        assert_eq!(serde_json::to_string(&Request::SetBuffer { on: true }).unwrap(), r#"{"type":"set_buffer","on":true}"#);
-        assert_eq!(serde_json::to_string(&Request::GetStatus).unwrap(), r#"{"type":"get_status"}"#);
-        assert_eq!(serde_json::to_string(&Request::CancelHotkeyTest).unwrap(), r#"{"type":"cancel_hotkey_test"}"#);
-        let saved = Event::ClipSaved { path: "C:/clips/a.mp4".into(), bytes: 1 };
-        assert_eq!(serde_json::to_string(&saved).unwrap(), r#"{"type":"clip_saved","path":"C:/clips/a.mp4","bytes":1}"#);
+        assert_eq!(
+            serde_json::to_string(&Request::SetBuffer { on: true }).unwrap(),
+            r#"{"type":"set_buffer","on":true}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&Request::GetStatus).unwrap(),
+            r#"{"type":"get_status"}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&Request::CancelHotkeyTest).unwrap(),
+            r#"{"type":"cancel_hotkey_test"}"#
+        );
+        let saved = Event::ClipSaved {
+            path: "C:/clips/a.mp4".into(),
+            bytes: 1,
+        };
+        assert_eq!(
+            serde_json::to_string(&saved).unwrap(),
+            r#"{"type":"clip_saved","path":"C:/clips/a.mp4","bytes":1}"#
+        );
         let status: Event = serde_json::from_str(
             r#"{"type":"status","state":"buffering","game":"cs2.exe","clip_seconds":30,"limit_bytes":20000000,"encoder":"","error":null}"#,
         )
         .unwrap();
-        assert!(matches!(status, Event::Status(Status { state: RecorderState::Buffering, .. })));
+        assert!(matches!(
+            status,
+            Event::Status(Status {
+                state: RecorderState::Buffering,
+                ..
+            })
+        ));
     }
 }

@@ -123,7 +123,11 @@ pub struct AudioChunk {
 
 impl AudioChunk {
     pub fn frames(&self) -> usize {
-        if self.channels == 0 { 0 } else { self.samples.len() / self.channels as usize }
+        if self.channels == 0 {
+            0
+        } else {
+            self.samples.len() / self.channels as usize
+        }
     }
 }
 

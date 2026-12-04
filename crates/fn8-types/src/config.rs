@@ -42,7 +42,12 @@ pub struct ClipConfig {
 
 impl Default for ClipConfig {
     fn default() -> Self {
-        ClipConfig { seconds: 30, limit_bytes: DISCORD_FREE_LIMIT_BYTES, codec: VideoCodec::H264, copy_to_clipboard: true }
+        ClipConfig {
+            seconds: 30,
+            limit_bytes: DISCORD_FREE_LIMIT_BYTES,
+            codec: VideoCodec::H264,
+            copy_to_clipboard: true,
+        }
     }
 }
 
@@ -67,7 +72,11 @@ pub struct CaptureConfig {
 
 impl Default for CaptureConfig {
     fn default() -> Self {
-        CaptureConfig { mode: CaptureMode::Monitor, max_fps: 60, cursor: true }
+        CaptureConfig {
+            mode: CaptureMode::Monitor,
+            max_fps: 60,
+            cursor: true,
+        }
     }
 }
 
@@ -94,7 +103,11 @@ pub struct AudioConfig {
 
 impl Default for AudioConfig {
     fn default() -> Self {
-        AudioConfig { source: AudioSource::GameOnly, microphone: false, bitrate: DEFAULT_AUDIO_BITRATE }
+        AudioConfig {
+            source: AudioSource::GameOnly,
+            microphone: false,
+            bitrate: DEFAULT_AUDIO_BITRATE,
+        }
     }
 }
 
@@ -121,7 +134,10 @@ pub struct ConfirmConfig {
 
 impl Default for ConfirmConfig {
     fn default() -> Self {
-        ConfirmConfig { sound: true, volume: 60 }
+        ConfirmConfig {
+            sound: true,
+            volume: 60,
+        }
     }
 }
 
@@ -147,7 +163,11 @@ pub struct GamesConfig {
 
 impl Default for GamesConfig {
     fn default() -> Self {
-        GamesConfig { auto_arm: true, allow: Vec::new(), deny: Vec::new() }
+        GamesConfig {
+            auto_arm: true,
+            allow: Vec::new(),
+            deny: Vec::new(),
+        }
     }
 }
 

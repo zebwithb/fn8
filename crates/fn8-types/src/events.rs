@@ -37,5 +37,7 @@ pub struct ForegroundWindow {
 pub enum GameEvent {
     Foreground(ForegroundWindow),
     /// A process that was reported in `Foreground` has ended.
-    Exited { pid: u32 },
+    Exited {
+        pid: u32,
+    },
 }

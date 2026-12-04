@@ -147,7 +147,7 @@ One crate for each work package keeps the file owners apart, so parallel agents 
 | Clip index | `rusqlite` (feature `bundled`) | 0.43.0 | MIT |
 | Config file | `toml_edit` | 0.25.21 | MIT OR Apache-2.0 |
 | Named pipe | `interprocess` | 2.4.11 | 0BSD OR Apache-2.0 |
-| UI | `tauri`, `tauri-plugin-drag` | 2.13.0, 2.1.1 | Apache-2.0 OR MIT |
+| UI | `tauri` (drag-out of a clip uses the Windows shell `SHDoDragDrop`, copy only) | 2.13.0 | Apache-2.0 OR MIT |
 | Logs and errors | `tracing`, `tracing-appender`, `anyhow`, `thiserror` | 0.1.44, 0.2.5, 1.0.105, 2.0.21 | MIT or dual |
 
 Run `cargo tree -d` in M0. If two `windows` versions appear in the recorder, align them before M1.

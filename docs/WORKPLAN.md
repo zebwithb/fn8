@@ -1,6 +1,6 @@
 # fn8 work plan for parallel agents
 
-Status: wave 0 done, 2026-12-04. All 4 lanes (omp Opus, agy Gemini Carbon, Neon, Hydrogen) passed a worktree smoke test: the setup script ran, `cargo test -p fn8-types` and `cargo check -p fn8-media` passed. Wave 1 is ready to launch.
+Status, 2026-12-04: wave 1 is merged (11 of 11 packages). 5 packages finished on agy Gemini or omp in their first run. 5 agy packages stopped on the agy quota and finished on omp Opus. Gate 1 automated checks passed (fmt, clippy, 141 tests, 15 GPU and live tests, UI check, test, build and screenshots, design checks). Gate 1 waits for owner test 1 (FPS A/B with the spike). Review notes: [workplan/wave1-review.md](workplan/wave1-review.md).
 
 This plan splits [PLAN.md](PLAN.md) into work packages (WPs) that agents build at the same time, each in its own git worktree. The main thread is the integrator: it writes the briefs, merges the branches, runs the gates and commits. Agents never push.
 

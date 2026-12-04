@@ -99,3 +99,12 @@ The integrator writes one entry for each merged work package. Wave 2 briefs use 
 - Contract changes applied by the integrator in `fn8-types`: `Request::CancelHotkeyTest`, a 10 s end for `TestHotkey`, `Config.ui.theme` (`dark`, `light`, `system`), and the `ClipMeta.title` doc (untitled clips show the game name). WP-U1 started before these changes: WP-U2 adds them to the TypeScript types.
 - Design decisions approved by the integrator (spec section 12): a tray click opens the menu and never toggles the buffer; untitled clips show the game name; the size badge compares with the clip's own limit; "Export and copy" copies without a second click; the first run shows when `config.toml` is missing; the first-run encoder check turns the buffer on for a short time.
 - Owner tests: listen to the 2 sounds, look at the 4 tray icons on the real taskbar, open `design/screens/index.html`.
+
+## WP-U1: UI app skeleton (Tauri + Svelte)
+
+- Merged in `a51a527` after the restart on omp Opus 5.5 medium (branch `t3/ui-app-skeleton-tauri-svelte`, head `7b818ef`). It includes the Gemini WIP commit `242dcbd`.
+- The merge had a `Cargo.lock` conflict. The integrator took the WP-U1 lock (it has the Tauri tree) and let Cargo update it.
+- Contract request applied: `tauri-plugin-drag` is removed from the workspace. Its gtk-rs crates need a different `gdk-3` version than `tauri` 2.13, and Cargo rejects that on every platform. Drag-out uses `SHDoDragDrop` with copy only, so a drop never moves a clip.
+- The integrator added `Config.ui.theme` (from WP-D1) to the config writer, the TypeScript types, the contract test and the fixtures. The config writer destructures `Config` fully, so a new field stops the build until the writer handles it. That check worked.
+- Not tested (needs the visible window): drag-out, the asset protocol player, single instance in a real session, exit on close. Owner test: `cd ui && bun run tauri dev`.
+- For wave 2 (WP-U2): Windows shell thumbnails (now `<video preload="metadata">`), live status (now it refreshes on focus), bring the first window to the front when a second `fn8-ui.exe` starts, the theme control in Settings, and `CancelHotkeyTest` in the hotkey test. Release builds need `bun run tauri build`, because `cargo build --release` does not include the frontend files.
