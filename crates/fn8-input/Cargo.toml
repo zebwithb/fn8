@@ -1,0 +1,17 @@
+[package]
+name = "fn8-input"
+description = "Save hotkey through Raw Input (the game keeps the key) and game detection through a foreground WinEvent hook."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+fn8-types.workspace = true
+windows.workspace = true
+crossbeam-channel.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

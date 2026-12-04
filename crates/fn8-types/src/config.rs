@@ -1,0 +1,184 @@
+//! User settings, stored as `%APPDATA%\fn8\config.toml`.
+//!
+//! Every field has a default, so an empty or partial file is valid. The UI
+//! edits the file with `toml_edit` (keeps comments and unknown keys) and then
+//! sends `Request::ReloadConfig`.
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use crate::budget::{DEFAULT_AUDIO_BITRATE, DISCORD_FREE_LIMIT_BYTES};
+use crate::media::VideoCodec;
+
+/// Windows virtual-key code of F8, the default save key.
+pub const VK_F8: u16 = 0x77;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub clip: ClipConfig,
+    pub capture: CaptureConfig,
+    pub audio: AudioConfig,
+    pub hotkey: HotkeyConfig,
+    pub confirm: ConfirmConfig,
+    pub storage: StorageConfig,
+    pub games: GamesConfig,
+    pub start_with_windows: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClipConfig {
+    /// Length of a saved clip and of the ring buffer.
+    pub seconds: u32,
+    /// Size limit of a saved clip in bytes. Discord free: 20,000,000. Nitro Basic: 50,000,000.
+    pub limit_bytes: u64,
+    pub codec: VideoCodec,
+    /// Put each saved clip on the clipboard as a file (`CF_HDROP`).
+    pub copy_to_clipboard: bool,
+}
+
+impl Default for ClipConfig {
+    fn default() -> Self {
+        ClipConfig { seconds: 30, limit_bytes: DISCORD_FREE_LIMIT_BYTES, codec: VideoCodec::H264, copy_to_clipboard: true }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CaptureMode {
+    /// The monitor that shows the game.
+    #[default]
+    Monitor,
+    /// The game window only (milestone M4).
+    Window,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CaptureConfig {
+    pub mode: CaptureMode,
+    /// Highest output frame rate. The size budget can lower it to 30.
+    pub max_fps: u32,
+    pub cursor: bool,
+}
+
+impl Default for CaptureConfig {
+    fn default() -> Self {
+        CaptureConfig { mode: CaptureMode::Monitor, max_fps: 60, cursor: true }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioSource {
+    /// Process loopback of the game process tree. Falls back to `System` if it fails.
+    #[default]
+    GameOnly,
+    /// All system audio (WASAPI loopback of the default output device).
+    System,
+    Off,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AudioConfig {
+    pub source: AudioSource,
+    /// Mix the default microphone into the clip. Off by default.
+    pub microphone: bool,
+    /// AAC bitrate in bits per second.
+    pub bitrate: u32,
+}
+
+impl Default for AudioConfig {
+    fn default() -> Self {
+        AudioConfig { source: AudioSource::GameOnly, microphone: false, bitrate: DEFAULT_AUDIO_BITRATE }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HotkeyConfig {
+    /// Windows virtual-key code of the save key.
+    pub save_vk: u16,
+}
+
+impl Default for HotkeyConfig {
+    fn default() -> Self {
+        HotkeyConfig { save_vk: VK_F8 }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConfirmConfig {
+    pub sound: bool,
+    /// Sound volume in percent, 0 to 100.
+    pub volume: u8,
+}
+
+impl Default for ConfirmConfig {
+    fn default() -> Self {
+        ConfirmConfig { sound: true, volume: 60 }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StorageConfig {
+    /// Clip folder. `None` means `%USERPROFILE%\Videos\fn8`.
+    pub folder: Option<PathBuf>,
+    /// Total size cap for the clip folder. `None` means fn8 never deletes clips.
+    pub cap_bytes: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GamesConfig {
+    /// Start the buffer when a fullscreen or borderless game gets focus.
+    pub auto_arm: bool,
+    /// Executable names (for example `cs2.exe`) that always arm the buffer. Case-insensitive.
+    pub allow: Vec<String>,
+    /// Executable names that never arm the buffer. Case-insensitive. Wins over `allow`.
+    pub deny: Vec<String>,
+}
+
+impl Default for GamesConfig {
+    fn default() -> Self {
+        GamesConfig { auto_arm: true, allow: Vec::new(), deny: Vec::new() }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_file_gives_defaults() {
+        let c: Config = toml::from_str("").unwrap();
+        assert_eq!(c, Config::default());
+        assert_eq!(c.clip.limit_bytes, 20_000_000);
+        assert_eq!(c.hotkey.save_vk, VK_F8);
+        assert!(!c.audio.microphone);
+        assert_eq!(c.storage.cap_bytes, None);
+    }
+
+    #[test]
+    fn partial_file_keeps_other_defaults() {
+        let c: Config = toml::from_str("[clip]\nlimit_bytes = 50000000\n[audio]\nsource = \"system\"\n").unwrap();
+        assert_eq!(c.clip.limit_bytes, 50_000_000);
+        assert_eq!(c.clip.seconds, 30);
+        assert_eq!(c.audio.source, AudioSource::System);
+        assert_eq!(c.audio.bitrate, DEFAULT_AUDIO_BITRATE);
+    }
+
+    #[test]
+    fn round_trip() {
+        let mut c = Config::default();
+        c.games.deny.push("explorer.exe".into());
+        c.storage.cap_bytes = Some(50_000_000_000);
+        let text = toml::to_string(&c).unwrap();
+        assert_eq!(toml::from_str::<Config>(&text).unwrap(), c);
+    }
+}

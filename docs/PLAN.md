@@ -109,18 +109,30 @@ The tooltip gives the reason for an error, for example "Encoder stopped" or "No 
 
 ```
 fn8/
-  Cargo.toml              Cargo workspace
+  Cargo.toml              Cargo workspace; [workspace.dependencies] pins every version
+  rust-toolchain.toml     Rust 1.100.1
   crates/
-    fn8-core/             library: gpu, capture, encode, audio, ring, mux, sizefit, library, config
-    fn8-ipc/              message types and named-pipe helpers, shared by both programs
-    fn8/                  binary fn8.exe: recorder and tray, no Tauri
+    fn8-types/            shared contracts: packets, time, size budget, config, events, IPC messages
+    fn8-ring/             RAM ring buffer of packets (platform-neutral)
+    fn8-ipc/              named-pipe transport (platform-neutral)
+    fn8-library/          clip index, folder scan, storage cap (platform-neutral)
+    fn8-media/            MP4 mux with size check, AAC encoder (FFmpeg, no GPU API)
+    fn8-capture/          D3D11 device, WGC capture, pacer, NV12 conversion (Windows)
+    fn8-encode/           NVENC through FFmpeg D3D11 frames, video pipeline (Windows)
+    fn8-audio/            WASAPI process loopback, microphone mix (Windows)
+    fn8-input/            Raw Input hotkey, game detection (Windows)
+    fn8-shell/            tray, sounds, clipboard, autostart (Windows)
+    fn8/                  binary fn8.exe: recorder and tray, no Tauri (wave 2)
     fn8-ui/               binary fn8-ui.exe: Tauri 2 app (Rust side)
   ui/                     Svelte 5 + Vite + TypeScript frontend for fn8-ui
+  design/                 UI/UX design: tokens, screen mockups, icons, sounds
   scripts/
-    fetch-ffmpeg.ps1      downloads the pinned FFmpeg LGPL build and checks its SHA-256
+    dev-setup.ps1         downloads the pinned FFmpeg LGPL build and libclang, links them into .dev
     perf-ab.ps1           PresentMon A/B test that the owner runs
   docs/
 ```
+
+One crate for each work package keeps the file owners apart, so parallel agents do not edit the same files. See [WORKPLAN.md](WORKPLAN.md).
 
 ### 4.2 Rust crates
 
@@ -142,9 +154,9 @@ Run `cargo tree -d` in M0. If two `windows` versions appear in the recorder, ali
 
 ### 4.3 FFmpeg
 
-- Use an FFmpeg 8.x LGPL shared build (for example the BtbN `lgpl-shared` build). Pin the exact build and its SHA-256 in `scripts/fetch-ffmpeg.ps1`.
+- Use an FFmpeg 8.x LGPL shared build. `scripts/dev-setup.ps1` pins the exact build and its SHA-256.
 - Ship the DLLs unchanged next to `fn8.exe`. The LGPL notice and a source link go into the license step later.
-- `rsmpeg` generates bindings with bindgen, so the build machine needs LLVM (libclang).
+- `rsmpeg` generates bindings with bindgen, so the build needs libclang. `scripts/dev-setup.ps1` gets it without a system install. See [dev-setup.md](dev-setup.md).
 - Do not use a GPL build. fn8 does not need x264.
 
 ### 4.4 Frontend and toolchain
@@ -246,15 +258,15 @@ If process loopback fails, fn8 records all system audio. The tray tooltip shows 
 
 Video bitrate = limit_bytes × 8 × 0.95 / clip_seconds − 128,000.
 
-The 0.95 margin covers the encoder buffer overshoot and about 1 KB/s of MP4 overhead. The output resolution is the largest one with at least 0.05 bits per pixel per frame. fn8 never scales up.
+The 0.95 margin covers the encoder buffer overshoot and about 1 KB/s of MP4 overhead. The output format is the largest one with at least 0.05 bits per pixel per frame. fn8 tries every height at 60 fps first, then every height at 30 fps. fn8 never scales up. `fn8_types::budget` implements this rule, and its tests pin this table.
 
-| Limit | Clip length | Video bitrate | Output (from a 1080p or larger game) |
-|---|---|---|---|
-| 20 MB | 15 s | 10.0 Mbps | 1080p60 |
-| 20 MB | 30 s | 4.94 Mbps | 900p60 |
-| 20 MB | 60 s | 2.41 Mbps | 720p30 |
-| 50 MB | 30 s | 12.5 Mbps | 1080p60 |
-| 50 MB | 60 s | 6.21 Mbps | 900p60 |
+| Limit | Clip length | Video bitrate | Output from a 1080p game | Output from a 1440p game |
+|---|---|---|---|---|
+| 20 MB | 15 s | 10.0 Mbps | 1080p60 | 1080p60 |
+| 20 MB | 30 s | 4.94 Mbps | 900p60 | 900p60 |
+| 20 MB | 60 s | 2.41 Mbps | 900p30 | 900p30 |
+| 50 MB | 30 s | 12.5 Mbps | 1080p60 | 1440p60 |
+| 50 MB | 60 s | 6.21 Mbps | 900p60 | 900p60 |
 
 [INFERENCE] The 0.05 threshold is a start value. M2 tunes it with real clips that the owner watches.
 
@@ -317,7 +329,7 @@ If `fn8-ui.exe` starts and the recorder does not run, the UI starts `fn8.exe`.
 | M3 UI | Library, trim and export, settings, first run. | 4 screens, IPC client, export module (NVDEC decode, NVENC re-encode) | 2 in parallel: library + settings + first run / trim + export | Export size tests pass. Owner exports one Fit 20 MB clip. |
 | M4 Reach | HDR tone mapping, Desktop Duplication fallback, AV1 option, AMD and Intel encoders, admin mode for elevated games, controller button, window capture | 7 features, each independent | Up to 4 in parallel | Each feature has its own check |
 
-Before M1 starts, the main thread fixes the shared contracts in `fn8-core`: the `Packet` type, the encoder output trait, and the config struct. Then the M1 delegates work on separate files.
+[WORKPLAN.md](WORKPLAN.md) splits these milestones into work packages for parallel agents. The shared contracts are in `crates/fn8-types`.
 
 If M0 fails the gate, try these in order: tune `MinUpdateInterval`, preset `p1`, 720p output, then a Desktop Duplication capture backend (1 more module). If the cost is still too high, the owner decides.
 

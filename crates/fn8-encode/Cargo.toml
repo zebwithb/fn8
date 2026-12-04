@@ -1,0 +1,19 @@
+[package]
+name = "fn8-encode"
+description = "NVENC video encoder through FFmpeg with D3D11 hardware frames, and the video pipeline thread."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+fn8-types.workspace = true
+fn8-capture.workspace = true
+rsmpeg.workspace = true
+windows.workspace = true
+bytes.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

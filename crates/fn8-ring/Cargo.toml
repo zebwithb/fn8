@@ -1,0 +1,18 @@
+[package]
+name = "fn8-ring"
+description = "RAM ring buffer of encoded packets, cut on keyframes (OBS replay-buffer design)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+fn8-types.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+bytes.workspace = true
+proptest.workspace = true
+
+[lints]
+workspace = true

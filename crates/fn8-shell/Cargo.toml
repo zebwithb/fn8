@@ -1,0 +1,20 @@
+[package]
+name = "fn8-shell"
+description = "Desktop integration of the recorder: tray icon and menu, sounds, clipboard file copy, start with Windows."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+fn8-types.workspace = true
+tray-icon.workspace = true
+muda.workspace = true
+clipboard-win.workspace = true
+windows.workspace = true
+crossbeam-channel.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

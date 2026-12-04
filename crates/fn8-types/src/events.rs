@@ -1,0 +1,41 @@
+//! Events from input and game detection to the recorder, and the recorder state.
+
+use serde::{Deserialize, Serialize};
+
+use crate::time::Ticks;
+
+/// What the tray icon shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecorderState {
+    #[default]
+    Off,
+    Buffering,
+    Saving,
+    Error,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InputEvent {
+    /// The save key went down. `time` is the QPC time of the key event.
+    SaveKey { time: Ticks },
+}
+
+/// The window that has focus.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForegroundWindow {
+    /// `HWND` value.
+    pub hwnd: isize,
+    pub pid: u32,
+    /// Executable file name, for example `cs2.exe`.
+    pub exe: String,
+    /// True if the window covers its whole monitor (exclusive fullscreen or borderless).
+    pub fullscreen: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GameEvent {
+    Foreground(ForegroundWindow),
+    /// A process that was reported in `Foreground` has ended.
+    Exited { pid: u32 },
+}

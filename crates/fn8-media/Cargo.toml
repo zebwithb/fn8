@@ -1,0 +1,20 @@
+[package]
+name = "fn8-media"
+description = "FFmpeg media work that needs no GPU API: MP4 mux with size check, AAC encoder."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+fn8-types.workspace = true
+rsmpeg.workspace = true
+bytes.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

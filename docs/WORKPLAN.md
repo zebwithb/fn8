@@ -1,0 +1,136 @@
+# fn8 work plan for parallel agents
+
+Status: wave 0 done, 2026-12-04. Wave 1 is ready to launch.
+
+This plan splits [PLAN.md](PLAN.md) into work packages (WPs) that agents build at the same time, each in its own git worktree. The main thread is the integrator: it writes the briefs, merges the branches, runs the gates and commits. Agents never push.
+
+## 1. Lanes
+
+The owner asked for Fable 5.2 for UI/UX design, and for agy and omp agents to use as many tokens as possible. Two subscriptions run in parallel:
+
+| Lane | T3 provider | Model | Quota | Work |
+|---|---|---|---|---|
+| omp-fable | `acpRegistry_ohmp` | `anthropic/claude-fable-5-2` | Anthropic plan | UI/UX design (WP-D1), design review (WP-D2) |
+| omp-opus | `acpRegistry_ohmp` | `anthropic/claude-opus-5-5` | Anthropic plan | Critical path (WP-V1), integration (wave 2) |
+| agy-opus | `antigravity` | `claude-opus-5-5` | Google AI plan | Most module WPs |
+
+Rules:
+
+1. Thinking level follows the delegate rule: low for small jobs, medium for normal modules, high for the hard ones (see `docs/workplan/launch.json`).
+2. If an agy agent stops on a quota limit or fails twice, start the same brief on the omp-opus lane.
+3. Gemini models through agy are not used. The delegate rule allows only Opus 5.5 and Fable 5.2. The owner can allow Gemini later.
+
+## 2. Machines
+
+| Machine | State | Use |
+|---|---|---|
+| Desktop (this PC): Windows 11, RTX 4070, 16 threads, 32 GB, 120 GB free on C: | T3 linked, all providers | All work. GPU tests. The only machine with agy. |
+| build server: Ubuntu 24.04, 32 cores, 125 GB, 2 x RTX 3090 | SSH works, not linked to T3, no Rust | Optional: the platform-neutral crates (WP-R1, WP-L1, WP-P1) and long test runs. Needs a T3 link, a Rust install and a git remote first. |
+| VPS: 4 cores, 7 GB | T3 linked, disk 99% full | No builds. |
+| Laptop | Offline | None now. |
+
+Desktop limits: at most 8 agents at once. Each worktree builds its own `target` folder (several GB each). Cargo uses 6 jobs per build (`.cargo/config.toml`).
+
+## 3. Git and worktrees
+
+1. `master` is the integration branch. Only the main thread commits to it.
+2. Each WP runs as a T3 delegate with `isolation: "worktree"`. T3 makes a new checkout and branch from the `master` commit at launch time. Commit wave 0 before the launch, because uncommitted files do not reach the worktrees.
+3. Each new checkout needs `scripts/dev-setup.ps1` once. The T3 project runs it when it makes a worktree. The brief also tells the agent to run it if `.dev` is missing.
+4. The agent commits on its own branch. Its last line gives the branch and the head commit.
+5. File ownership: one WP owns each path (the "Your files" list in each brief). `crates/fn8-types`, the root `Cargo.toml`, `.cargo/`, `rust-toolchain.toml`, `scripts/dev-setup.ps1` and `docs/` belong to the integrator.
+6. Merge order after a wave: the leaf crates first (WP-R1, WP-P1, WP-L1, WP-M1, WP-A1, WP-I1, WP-S1), then WP-V1, WP-U1, WP-D1, WP-T1. Use `git merge --no-ff`. If `Cargo.lock` conflicts, keep the `master` version, run `cargo check --workspace`, and commit the regenerated file.
+7. A contract change request goes to the integrator. The integrator changes `fn8-types` on `master` and sends the change to the running agents that it affects.
+8. CAUTION: before `git worktree remove`, run `scripts/dev-setup.ps1` in the main checkout. An old `.dev` junction makes Git delete the shared tools (see `docs/dev-setup.md`).
+
+## 4. Waves
+
+```mermaid
+flowchart TB
+  W0["Wave 0 (done)<br/>contracts in fn8-types, crate scaffold,<br/>dev setup, briefs"]
+  subgraph W1["Wave 1: 11 work packages in parallel"]
+    V1["WP-V1 capture + NVENC<br/>omp Opus high"]
+    D1["WP-D1 UI/UX design<br/>omp Fable high"]
+    M1["WP-M1 mux + size check + AAC<br/>agy high"]
+    A1["WP-A1 audio capture<br/>agy high"]
+    R1["WP-R1 ring buffer<br/>agy medium"]
+    I1["WP-I1 hotkey + game detection<br/>agy medium"]
+    S1["WP-S1 tray, sound, clipboard<br/>agy medium"]
+    L1["WP-L1 clip library<br/>agy medium"]
+    U1["WP-U1 UI skeleton<br/>agy medium"]
+    P1["WP-P1 IPC<br/>agy low"]
+    T1["WP-T1 owner test kit<br/>agy low"]
+  end
+  G1{"Gate 1<br/>merge, checks,<br/>owner M0 FPS test"}
+  subgraph W2["Wave 2: integration"]
+    REC["WP-REC recorder fn8.exe"]
+    U2["WP-U2 UI from design"]
+    X1["WP-X1 trim + export"]
+    Q1["WP-Q1 end-to-end tests"]
+    D2["WP-D2 design review (Fable)"]
+  end
+  G2{"Gate 2<br/>owner tests 2 to 4"}
+  W3["Wave 3: reviews and fixes"]
+  W4["Wave 4: reach (M4)<br/>HDR, DDA, AV1, AMD/Intel,<br/>admin mode, controller, window capture"]
+  W0 --> W1 --> G1 --> W2 --> G2 --> W3 --> W4
+```
+
+### Wave 1
+
+| WP | Title | Lane, level | Your files | Key check |
+|---|---|---|---|---|
+| [WP-V1](workplan/WP-V1.md) | Capture and NVENC encode (M0) | omp Opus, high | `crates/fn8-capture`, `crates/fn8-encode` | 30 s noise encode stays inside the bitrate budget |
+| [WP-D1](workplan/WP-D1.md) | UI/UX design | omp Fable, high | `design/`, `assets/tray/`, `assets/sounds/` | Contrast, icon sizes and sound limits checked by scripts |
+| [WP-M1](workplan/WP-M1.md) | MP4 mux, size check, AAC | agy Opus, high | `crates/fn8-media` | File at or below the limit whenever `over_limit` is false |
+| [WP-A1](workplan/WP-A1.md) | Audio capture | agy Opus, high | `crates/fn8-audio` | 3 s loopback within 1% of 48 kHz, silence filled |
+| [WP-R1](workplan/WP-R1.md) | Ring buffer | agy Opus, medium | `crates/fn8-ring` | Property tests: keyframe at front, 2 keyframes kept |
+| [WP-I1](workplan/WP-I1.md) | Hotkey and game detection | agy Opus, medium | `crates/fn8-input` | Arm rules, raw key parser |
+| [WP-S1](workplan/WP-S1.md) | Tray, sounds, clipboard, autostart | agy Opus, medium | `crates/fn8-shell` | `DROPFILES` bytes, volume scaling |
+| [WP-L1](workplan/WP-L1.md) | Clip library index | agy Opus, medium | `crates/fn8-library` | Cap never removes favorites, 2 writers without lock errors |
+| [WP-U1](workplan/WP-U1.md) | UI skeleton | agy Opus, medium | `crates/fn8-ui`, `ui/` | Mock-mode screens without console errors |
+| [WP-P1](workplan/WP-P1.md) | IPC transport | agy Opus, low | `crates/fn8-ipc` | Split client without deadlock |
+| [WP-T1](workplan/WP-T1.md) | Owner test kit | agy Opus, low | `scripts/perf-ab.ps1`, `docs/owner-tests.md` | `-SelfTest` fails on each exceeded limit |
+
+Launch order: the 8 packages with priority 1 in `launch.json` start at once. WP-U1, WP-P1 and WP-T1 start when a slot is free.
+
+Gate 1:
+
+1. All wave 1 branches are merged.
+2. `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` pass.
+3. `cargo test --workspace -- --ignored` passes on the desktop (GPU and live tests).
+4. In `ui/`: `bun run check`, `bun run build`, `bun test` pass. The WP-D1 check scripts pass.
+5. Owner test 1 with the spike in live mode: the FPS cost is within 1 point of ShadowPlay. If it fails, the fallback order in PLAN.md section 6 applies before wave 2.
+
+### Wave 2
+
+The main thread writes these briefs after it reviews the wave 1 results, because they depend on what wave 1 delivers.
+
+| WP | Title | Lane | Depends on |
+|---|---|---|---|
+| WP-REC | Recorder `fn8.exe`: threads, save flow, state, config reload, recovery | omp Opus, high | V1, M1, R1, A1, I1, S1, L1, P1 |
+| WP-U2 | UI screens from the design, real backend | agy Opus, high | D1, U1, L1, P1, S1 |
+| WP-X1 | Trim and export: keyframe copy, NVDEC to NVENC re-encode, size retry | omp Opus, high | V1, M1 |
+| WP-Q1 | End-to-end tests: synthetic source to saved clip under each limit | agy Opus, medium | REC |
+| WP-D2 | Design review of the built UI against WP-D1 | omp Fable, high | U2 |
+
+Gate 2: owner tests 2 to 4 in `docs/owner-tests.md` (Discord paste, F8 in an elevated game, tray and sounds).
+
+### Waves 3 and 4
+
+- Wave 3: one review agent for each area (capture and encode, media and ring, shell and input, UI), then fixes. The main thread fixes small findings itself.
+- Wave 4: the 7 features of milestone M4 as independent WPs, at most 4 at once.
+
+## 5. Launch procedure
+
+1. Commit wave 0 on `master`.
+2. Read `docs/workplan/launch.json`.
+3. For each package: call `delegate_task` with the lane provider and model, the options, `isolation: "worktree"`, `mode: "async"`, a unique `clientRequestId`, and the `taskTemplate` with `{id}` and `{title}` filled in.
+4. Save each `taskId` and thread link to `scratch/runs/wave-<n>.json`.
+5. Wait for the completion messages. Do not poll.
+6. Review each report. Then merge (section 3) and run the gate.
+
+## 6. Risks
+
+1. Not tested: long agy agent runs on Windows Rust builds. The wave 0 smoke test covers only a short run.
+2. Load on the desktop: 8 agents that compile at once slow the PC, and GPU tests use NVENC. If the owner wants to play, the main thread stops the agents with `task_cancel`.
+3. Disk: each worktree `target` folder takes several GB. Remove merged worktrees after each gate.
+4. Contract drift: two WPs can read a contract in different ways. The integrator finds this at merge time and fixes it in wave 2.

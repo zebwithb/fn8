@@ -1,0 +1,22 @@
+//! Save hotkey and game detection.
+//!
+//! Work package WP-I1 (`docs/workplan/WP-I1.md`). Windows only.
+//!
+//! # API to deliver
+//!
+//! - `HotkeyListener::start(vk: u16, tx: Sender<InputEvent>) -> Result<HotkeyListener, InputError>`:
+//!   own thread, message-only window (`HWND_MESSAGE`), `RegisterRawInputDevices` with
+//!   `RIDEV_INPUTSINK` for the keyboard. Sends `InputEvent::SaveKey { time }` on key-down only
+//!   (no auto-repeat). `set_key(&self, vk)`, `stop(self)`. Never `RegisterHotKey`, never a
+//!   low-level keyboard hook, never `RIDEV_NOLEGACY`: the game must still receive the key.
+//! - `GameWatcher::start(tx: Sender<GameEvent>) -> Result<GameWatcher, InputError>`:
+//!   `SetWinEventHook(EVENT_SYSTEM_FOREGROUND, ..., WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS)`.
+//!   Sends `GameEvent::Foreground` with the exe name (`QueryFullProcessImageNameW`, process
+//!   opened with `PROCESS_QUERY_LIMITED_INFORMATION` only) and the fullscreen flag, and
+//!   `GameEvent::Exited` when that process ends.
+//! - Pure functions with tests: `is_fullscreen(window_rect, monitor_rect)`,
+//!   `should_arm(&ForegroundWindow, &GamesConfig) -> bool` (deny list wins, then allow list,
+//!   then fullscreen and not on a built-in list of non-games such as `explorer.exe` and browsers),
+//!   and the parser for one `RAWKEYBOARD` record.
+
+#![cfg(windows)]

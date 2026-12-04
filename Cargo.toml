@@ -1,0 +1,67 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+# Work packages use `dep.workspace = true`. Only the integrator edits this table.
+# Versions checked on crates.io on 2026-12-04. `windows` 0.62.2 is the version
+# that `wasapi` 0.28 and `trash` 5.4 require, so the build has one copy.
+[workspace.dependencies]
+# Internal crates
+fn8-types = { path = "crates/fn8-types" }
+fn8-ring = { path = "crates/fn8-ring" }
+fn8-ipc = { path = "crates/fn8-ipc" }
+fn8-library = { path = "crates/fn8-library" }
+fn8-capture = { path = "crates/fn8-capture" }
+fn8-encode = { path = "crates/fn8-encode" }
+fn8-media = { path = "crates/fn8-media" }
+fn8-audio = { path = "crates/fn8-audio" }
+fn8-input = { path = "crates/fn8-input" }
+fn8-shell = { path = "crates/fn8-shell" }
+
+# Windows and media
+windows = "0.62.2"
+windows-core = "0.62.2"
+rsmpeg = { version = "0.18.0", default-features = false, features = ["ffmpeg8"] }
+wasapi = "0.28.0"
+
+# Desktop shell
+tray-icon = "0.28.0"
+muda = "0.22.1"
+clipboard-win = "5.4.3"
+trash = "5.4.0"
+tauri = "2.13.0"
+tauri-build = "2.8.0"
+tauri-plugin-drag = "2.1.1"
+
+# Data and IPC
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+toml = "1.2.3"
+toml_edit = "0.25.21"
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+interprocess = "2.4.11"
+bytes = "1.12.2"
+crossbeam-channel = "0.5.17"
+
+# Errors and logs
+thiserror = "2.0.21"
+anyhow = "1.0.105"
+tracing = "0.1.44"
+tracing-subscriber = "0.3.23"
+tracing-appender = "0.2.5"
+
+# Tests
+proptest = "1.12.0"
+tempfile = "3.27.0"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "warn"

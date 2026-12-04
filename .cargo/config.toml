@@ -1,0 +1,23 @@
+# Build settings shared by every fn8 checkout and git worktree.
+# The tools live in %LOCALAPPDATA%\fn8-dev. scripts/dev-setup.ps1 hardlinks them into <repo>\.dev.
+# Run `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev-setup.ps1` once per checkout.
+# See docs/dev-setup.md. Folder names must match the pins in scripts/dev-setup.ps1.
+
+[build]
+# Several agents build at the same time on one 16-thread PC.
+jobs = 6
+
+[env]
+# Read by the rusty_ffmpeg build script (dependency of rsmpeg). `relative = true` resolves the
+# path from the folder that holds .cargo/, so it works from any cwd in any checkout.
+# `force = true` makes these win over variables set in the user environment.
+FFMPEG_INCLUDE_DIR = { value = '.dev\ffmpeg-8.1.3-lgpl-shared-20261130\include', relative = true, force = true }
+FFMPEG_LIBS_DIR = { value = '.dev\ffmpeg-8.1.3-lgpl-shared-20261130\lib', relative = true, force = true }
+FFMPEG_LINK_MODE = { value = 'dynamic', force = true }
+# Read by clang-sys (bindgen) to load libclang.dll at build time.
+LIBCLANG_PATH = { value = '.dev\libclang-18.1.1', relative = true, force = true }
+
+[target.x86_64-pc-windows-msvc]
+# cargo run/test/bench start the binary through this script. It puts the FFmpeg DLLs on PATH.
+# A runner path with a slash is resolved from the folder that holds .cargo/.
+runner = 'scripts/with-dev-path.cmd'

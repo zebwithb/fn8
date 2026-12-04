@@ -1,0 +1,17 @@
+[package]
+name = "fn8-capture"
+description = "GPU side of fn8: D3D11 device, Windows.Graphics.Capture, frame pacing, NV12 conversion, synthetic test source."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+fn8-types.workspace = true
+windows.workspace = true
+windows-core.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

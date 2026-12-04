@@ -1,0 +1,19 @@
+[package]
+name = "fn8-library"
+description = "Clip library: SQLite index of saved clips, folder scan, file names, storage cap."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+fn8-types.workspace = true
+rusqlite.workspace = true
+trash.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

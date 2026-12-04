@@ -1,0 +1,17 @@
+[package]
+name = "fn8-audio"
+description = "Audio capture: WASAPI process loopback for the game, system loopback fallback, optional microphone mix."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+fn8-types.workspace = true
+wasapi.workspace = true
+windows.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true
