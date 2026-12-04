@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" shape-rendering="crispEdges" role="img" aria-label="fn8 app icon, variant B (key cap)" data-variant="B">
+  <title>fn8 app icon, variant B (key cap)</title>
+  <path fill="#000000" d="M16 16H240V240H16Z"/>
+  <path fill="#ffffff" d="M24 24H232V232H24Z"/>
+  <path fill="#000000" d="M40 40H216V200H40Z"/>
+  <path fill="#ffffff" d="M56 56H72V184H56Z M56 56H112V72H56Z M56 108H100V124H56Z M136 56H200V72H136Z M140 108H196V124H140Z M136 168H200V184H136Z M136 56H152V108H136Z M184 56H200V108H184Z M136 124H152V184H136Z M184 124H200V184H184Z"/>
+</svg>

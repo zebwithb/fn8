@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" shape-rendering="crispEdges" role="img" aria-label="fn8 app icon, variant A (tile)" data-variant="A">
+  <title>fn8 app icon, variant A (tile)</title>
+  <path fill="#000000" d="M16 16H240V240H16Z"/>
+  <path fill="#ffffff" d="M24 24H232V232H24Z"/>
+  <path fill="#000000" d="M40 56H64V200H40Z M40 56H112V80H40Z M40 112H96V136H40Z M136 56H216V80H136Z M144 112H208V136H144Z M136 176H216V200H136Z M136 56H160V112H136Z M192 56H216V112H192Z M136 136H160V200H136Z M192 136H216V200H192Z"/>
+</svg>
