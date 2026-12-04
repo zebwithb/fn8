@@ -1,6 +1,6 @@
 [package]
 name = "fn8-audio"
-description = "Audio capture: WASAPI process loopback for the game, system loopback fallback, optional microphone mix."
+description = "Audio capture: WASAPI process loopback for the game and Discord, system loopback fallback, optional microphone mix."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,6 +13,7 @@ windows = { workspace = true, features = [
     "Wdk_System_SystemServices",
     "Win32_Foundation",
     "Win32_System_Com",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_Performance",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
