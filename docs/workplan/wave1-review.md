@@ -38,3 +38,9 @@ The integrator writes one entry for each merged work package. Wave 2 briefs use 
 - WP-U1 on agy `gemini-4-neon-high` stopped on the same quota (it covers Neon too, so it is one quota for the agy plan, not one per model). Its unfinished work (35 files, no `ui/src` yet) is committed as `242dcbd` on `t3/wp-u1-ui-app-skeleton`. The restart runs on omp Opus 5.5 medium and starts by merging that branch.
 - WP-P1 on agy `gemini-4-hydrogen-high` stopped on the same quota. Its unfinished work (about 300 lines: `codec.rs`, `win.rs`) is committed as `5cfb3ee` on `t3/wp-p1-ipc-transport`. The restart runs on omp Opus 5.5 medium and starts by merging that branch.
 - WP-T1 on agy `gemini-4-hydrogen-high` stopped on the same quota. Its unfinished work (`perf-ab.ps1` 811 lines, `owner-tests.md`, 891 KB of fixtures) is committed as `2fd9d56` on `t3/owner-test-kit`. The restart runs on omp Opus 5.5 low, merges that branch first and shrinks the fixtures.
+- WP-M1 on agy `gemini-4-carbon-high` stopped on the same quota. Its unfinished work (about 2,100 lines: `mux.rs`, `aac.rs`, `error.rs`, `tests/acceptance.rs`) is committed as `7ea799e` on `t3/wp-m1-mp4-mux-aac-encoder`. The restart runs on omp Opus 5.5 high and merges that branch first.
+
+## agy quota lesson for wave 2
+
+- One agy Gemini quota covered 4 finished packages (WP-S1, WP-I1, WP-R1, WP-L1, all Neon) and partial work on 5 more. Then all agy agents stopped within a few minutes. The reset is about 2026-12-04 10:15 CET.
+- Wave 2: give agy at most 2 or 3 packages at a time, prefer Neon and Hydrogen over Carbon, and keep the critical path (WP-REC, WP-X1) on omp.
