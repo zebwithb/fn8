@@ -12,8 +12,9 @@
 //! - `GameWatcher::start(tx: Sender<GameEvent>) -> Result<GameWatcher, InputError>`:
 //!   `SetWinEventHook(EVENT_SYSTEM_FOREGROUND, ..., WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS)`.
 //!   Sends `GameEvent::Foreground` with the exe name (`QueryFullProcessImageNameW`, process
-//!   opened with `PROCESS_QUERY_LIMITED_INFORMATION` only) and the fullscreen flag, and
-//!   `GameEvent::Exited` when that process ends.
+//!   opened with `PROCESS_QUERY_LIMITED_INFORMATION` only) and the fullscreen flag.
+//!   `GameWatcher::watch_exit(Option<u32>)`: `GameEvent::Exited` is sent only for the process
+//!   that this call names (the armed game).
 //! - Pure functions with tests: `is_fullscreen(window_rect, monitor_rect)`,
 //!   `should_arm(&ForegroundWindow, &GamesConfig) -> bool` (deny list wins, then allow list,
 //!   then fullscreen and not on a built-in list of non-games such as `explorer.exe` and browsers),

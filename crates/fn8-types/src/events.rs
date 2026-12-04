@@ -36,7 +36,7 @@ pub struct ForegroundWindow {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GameEvent {
     Foreground(ForegroundWindow),
-    /// A process that was reported in `Foreground` has ended.
+    /// The process named in `GameWatcher::watch_exit` has ended.
     Exited {
         pid: u32,
     },
