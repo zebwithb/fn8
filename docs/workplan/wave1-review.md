@@ -31,3 +31,7 @@ The integrator writes one entry for each merged work package. Wave 2 briefs use 
 - `#![forbid(unsafe_code)]`. The MP4 box reader returned an error, not a panic, for every truncation of its fixtures.
 - `enforce_cap` selects only rows with `favorite = 0`, oldest first, and stops when the total is at or below the cap.
 - The agent moved the API list from the `lib.rs` header into item docs. `TrashRecycler` was not run against the real Recycle Bin (desktop rule).
+
+## Failures and restarts
+
+- WP-A1 on agy `gemini-4-carbon-high` stopped with "Individual quota reached ... Resets in 4h40m25s" (Google AI plan). Its unfinished work (about 1,600 lines) is committed as `6d6ab61` on `t3/wp-a1-audio-capture`. The restart runs on omp Opus 5.5 high and starts by merging that branch.
