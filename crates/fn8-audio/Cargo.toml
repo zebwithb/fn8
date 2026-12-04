@@ -9,7 +9,14 @@ publish.workspace = true
 [target.'cfg(windows)'.dependencies]
 fn8-types.workspace = true
 wasapi.workspace = true
-windows.workspace = true
+windows = { workspace = true, features = [
+    "Wdk_System_SystemServices",
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_Performance",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }
 thiserror.workspace = true
 tracing.workspace = true
 
