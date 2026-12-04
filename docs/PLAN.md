@@ -1,0 +1,363 @@
+# fn8 implementation plan
+
+Status: draft 1, 2026-12-04. Scope: UI/UX, stack and backend.
+Out of scope for now: name registration, domains, license choice, installer signing.
+
+The research behind each decision is in [docs/research](research/). Each claim there has a source URL.
+
+## 1. Goal
+
+fn8 is a Windows clip recorder in Rust. Press **F8**, and fn8 saves the last 30 s of the game as an MP4 that fits the Discord upload limit.
+
+Requirements from the owner:
+
+1. The FPS cost is close to NVIDIA Instant Replay (ShadowPlay). Independent tests measured 2 to 3% for ShadowPlay. Medal costs an estimated 5 to 20%.
+2. Clips fit Discord: 20 MB (free) or 50 MB (Nitro Basic). 1 MB = 1,000,000 bytes.
+3. F8 is the default save key. The game still receives F8.
+4. fn8 injects nothing into game processes, because anti-cheat software can flag injection.
+5. fn8 has no uploads, no accounts and no ads. It writes local files only.
+
+Not in v1:
+
+- AMD and Intel encoders (planned for M4).
+- Live streaming, cloud sharing, social features, automatic highlights.
+- macOS and Linux.
+
+Assumptions (the owner did not decide these yet):
+
+- Build option 1: fn8 has its own capture and encode pipeline. It does not wrap ShadowPlay and does not fork Backsight.
+- Both size targets exist as presets: 20 MB and 50 MB. The limit is a setting, because Discord says that it is "experimenting with various file upload size limits".
+- The default clip length is 30 s.
+
+## 2. Decisions
+
+| Area | Decision | Reason |
+|---|---|---|
+| Process model | Two programs. `fn8.exe` is the recorder and tray icon, with no webview. `fn8-ui.exe` is the Tauri UI. It starts on request and exits when the window closes. | A hidden WebView2 window keeps about 73 MB and keeps running scripts (tauri#16618). A closed UI costs nothing during play. Hindsight and Rewind use the same split. |
+| Capture | Windows.Graphics.Capture (WGC) through the `windows` crate. Monitor capture by default. | ShadowPlay uses the same API since NVIDIA removed NVFBC. The `windows-capture` crate does not let fn8 select the GPU or read encoded packets. |
+| Color conversion | `ID3D11VideoProcessor`: one blit scales and converts BGRA to NV12. | The frame stays on the GPU. Backsight, Hindsight and Rewind all use it. |
+| Video encoder | FFmpeg 8 LGPL shared DLLs, `h264_nvenc` with D3D11 hardware frames, through the raw FFI of `rsmpeg`. | No copy from the GPU texture. Full control of bitrate and keyframes. AMD and Intel encoders use the same API later. NVENC is legal in an LGPL build. |
+| MP4 mux | libavformat from the same FFmpeg, with `movflags=+faststart`. | FFmpeg is already loaded for the encoder, so one dependency does both jobs. The pure-Rust `muxide` crate is the fallback if fn8 stops using FFmpeg. |
+| Audio | `wasapi` process loopback for the game process. Optional microphone. One mixed AAC-LC track at 128 kbps (FFmpeg `aac` encoder). | Players praise game-only audio in Steam Game Recording. Discord plays only the first audio track. |
+| Ring buffer | Encoded packets in RAM. Eviction removes whole GOPs and keeps at least 2 keyframes (the OBS design). GOP = 1 s. | A save is a copy of packet references plus a remux. There is no re-encode. |
+| Size fit | Encode the ring at the target bitrate. After the mux, measure the file. If it is too large, remove the oldest GOP and mux again. | The size limit becomes a check that can fail, not a hope. |
+| Hotkey | Raw Input with `RIDEV_INPUTSINK` on a message-only window. | Raw Input only listens. `RegisterHotKey` (used by the `global-hotkey` crate) takes F8 away from the game. |
+| Game detection | `SetWinEventHook(EVENT_SYSTEM_FOREGROUND)`, a fullscreen test, and an allow list and a deny list. | It reacts to events, so idle CPU is near zero. |
+| UI framework | Tauri 2 with Svelte 5, Vite and TypeScript. | The HTML `<video>` element plays H.264 and AV1 with hardware decode. egui has no maintained video widget. |
+| Save confirmation | A short sound and a tray icon flash. | Windows Do Not Disturb moves toasts to the notification center during games. |
+| Discord share | Copy the clip file to the clipboard (`CF_HDROP`). Drag a clip out of the library. | The user pastes into Discord with Ctrl+V. One manual paste test is still necessary. |
+
+The audio research recommended `muxide` and the Media Foundation AAC encoder. It assumed that fn8 has no FFmpeg. fn8 loads FFmpeg for NVENC, so libavformat and the FFmpeg `aac` encoder replace both. This keeps one media library.
+
+## 3. UI/UX
+
+### 3.1 Rules
+
+1. Show the buffer state in the tray icon at all times. Never fail without a signal. ShadowPlay users lose clips when Instant Replay turns off without a message.
+2. Confirm each save with a sound and a tray flash. Do not use a toast.
+3. Show the file size next to each clip and each export, for example "18.4 / 20 MB" in green or red.
+4. Give one-click "Fit 20 MB" and "Fit 50 MB" export presets.
+5. Give Copy and drag-out on each clip. Never upload.
+6. Delete old clips only when the user sets a storage cap. Send them to the Recycle Bin. Never delete favorites.
+7. Record game-only audio by default.
+8. Start the buffer when a game gets focus. One tray click stops it.
+
+### 3.2 Save flow
+
+1. A game gets focus. fn8 starts the buffer. The tray icon changes to "buffering".
+2. The user presses F8.
+3. fn8 saves the last 30 s to the clip folder.
+4. fn8 plays the save sound and flashes the tray icon. It puts the clip on the clipboard (setting, on by default).
+5. The user opens Discord and presses Ctrl+V.
+
+The save does not re-encode, so the game sees no extra GPU work.
+
+### 3.3 Trim and export flow
+
+1. The user opens the library from the tray.
+2. The user selects a clip. The trim screen opens.
+3. The user drags the start and end handles.
+4. The user selects one target: Original, Fit 20 MB, Fit 50 MB, or Custom.
+5. fn8 shows the predicted size and the output resolution before the export starts.
+
+"Save copy" cuts on keyframes without a re-encode, so it is instant. The cut points snap to 1 s steps. An exact cut or a smaller size needs a re-encode.
+
+### 3.4 Screens
+
+| Screen | Where | Main controls |
+|---|---|---|
+| Tray menu | `fn8.exe`, native menu | Status line ("Buffering: Valorant, 30 s, 20 MB"), Save clip (F8), Buffer on/off, Open library, Settings, Quit |
+| Library | `fn8-ui.exe` | Thumbnail grid grouped by day. Each card: game, length, size badge. Card actions: Copy, drag, Favorite, Rename, Delete with undo. Filter by game. Storage bar. |
+| Trim and export | `fn8-ui.exe` | Video player, filmstrip with start and end handles, Save copy (instant), targets Original / Fit 20 MB / Fit 50 MB / Custom, predicted size, Copy after export |
+| Settings | `fn8-ui.exe` | Capture (monitor, fps), Clip (length, size limit, codec), Audio (game only, all system audio, microphone), Hotkey (F8, conflict warning), Confirmation (sound, volume), Storage (folder, cap), Games (allow list, deny list), Start with Windows |
+| First run | `fn8-ui.exe`, once | Encoder check, Discord tier (20 or 50 MB), F8 test press with the save sound |
+
+### 3.5 Tray states and sounds
+
+| State | Tray icon | Sound |
+|---|---|---|
+| Off | Gray | None |
+| Buffering | Green dot | None |
+| Saving | White flash for 1 s | Save sound when the file is on disk |
+| Error | Red | Error sound once, at the time of the error |
+
+The tooltip gives the reason for an error, for example "Encoder stopped" or "No frames: use borderless mode".
+
+## 4. Stack
+
+### 4.1 Workspace layout
+
+```
+fn8/
+  Cargo.toml              Cargo workspace
+  crates/
+    fn8-core/             library: gpu, capture, encode, audio, ring, mux, sizefit, library, config
+    fn8-ipc/              message types and named-pipe helpers, shared by both programs
+    fn8/                  binary fn8.exe: recorder and tray, no Tauri
+    fn8-ui/               binary fn8-ui.exe: Tauri 2 app (Rust side)
+  ui/                     Svelte 5 + Vite + TypeScript frontend for fn8-ui
+  scripts/
+    fetch-ffmpeg.ps1      downloads the pinned FFmpeg LGPL build and checks its SHA-256
+    perf-ab.ps1           PresentMon A/B test that the owner runs
+  docs/
+```
+
+### 4.2 Rust crates
+
+| Use | Crate | Version (2026-12-04) | License |
+|---|---|---|---|
+| Win32 and WinRT | `windows` | 0.62.2 (the version that `wasapi` 0.28 and `trash` 5.4 require) | MIT OR Apache-2.0 |
+| FFmpeg bindings | `rsmpeg` | 0.18.0+ffmpeg.8.0 | MIT |
+| Audio capture | `wasapi` | 0.28.0 | MIT |
+| Tray icon and menu | `tray-icon`, `muda` | 0.28.0, 0.22.1 | MIT OR Apache-2.0 |
+| Clipboard file copy | `clipboard-win` | 5.4.3 | BSL-1.0 |
+| Recycle Bin | `trash` | 5.4.0 | MIT |
+| Clip index | `rusqlite` (feature `bundled`) | 0.43.0 | MIT |
+| Config file | `toml_edit` | 0.25.21 | MIT OR Apache-2.0 |
+| Named pipe | `interprocess` | 2.4.11 | 0BSD OR Apache-2.0 |
+| UI | `tauri`, `tauri-plugin-drag` | 2.13.0, 2.1.1 | Apache-2.0 OR MIT |
+| Logs and errors | `tracing`, `tracing-appender`, `anyhow`, `thiserror` | 0.1.44, 0.2.5, 1.0.105, 2.0.21 | MIT or dual |
+
+Run `cargo tree -d` in M0. If two `windows` versions appear in the recorder, align them before M1.
+
+### 4.3 FFmpeg
+
+- Use an FFmpeg 8.x LGPL shared build (for example the BtbN `lgpl-shared` build). Pin the exact build and its SHA-256 in `scripts/fetch-ffmpeg.ps1`.
+- Ship the DLLs unchanged next to `fn8.exe`. The LGPL notice and a source link go into the license step later.
+- `rsmpeg` generates bindings with bindgen, so the build machine needs LLVM (libclang).
+- Do not use a GPL build. fn8 does not need x264.
+
+### 4.4 Frontend and toolchain
+
+- Svelte 5.60, Vite 8.4, Tauri CLI 2.13. Use Bun as the package manager.
+- Rust stable with the MSVC toolchain and the Windows 11 SDK.
+- Clip files play in the UI through the Tauri asset protocol. Its scope is the clip folder only.
+
+## 5. Backend
+
+### 5.1 Processes and threads
+
+```mermaid
+flowchart TB
+  subgraph REC["fn8.exe: recorder and tray, always on"]
+    HOOK["Game detection<br/>SetWinEventHook"] --> WGC["Windows.Graphics.Capture<br/>BGRA texture"]
+    WGC --> PACE["QPC pacer<br/>1 frame per tick"]
+    PACE --> VP["ID3D11VideoProcessor<br/>scale + NV12"]
+    VP --> NVENC["h264_nvenc<br/>D3D11 frames, no copy"]
+    WAS["WASAPI game loopback<br/>+ optional mic"] --> AAC["AAC 128 kbps"]
+    NVENC --> RING["RAM ring buffer<br/>packets, 1 s GOPs"]
+    AAC --> RING
+    F8["F8 via Raw Input"] --> SAVE["Save thread<br/>mux MP4 + size check"]
+    RING --> SAVE
+    SAVE --> TRAY["Tray flash + sound"]
+  end
+  SAVE --> FILES[("Videos/fn8/*.mp4")]
+  SAVE --> CB["Clipboard CF_HDROP<br/>Ctrl+V in Discord"]
+  subgraph UI["fn8-ui.exe: Tauri, only while open"]
+    direction LR
+    LIB["Library"] --- TRIM["Trim / Fit 20 or 50 MB"] --- SET["Settings"]
+  end
+  FILES --> LIB
+  UI <-->|"named pipe"| REC
+```
+
+`fn8.exe` threads:
+
+| Thread | Work |
+|---|---|
+| Main | Tray icon, message-only window for Raw Input, WinEvent hook, message loop |
+| Video | WGC frame callback, pacer, video processor blit, NVENC send and receive, push to the ring |
+| Audio | WASAPI event loop, mix, AAC encode, push to the ring |
+| Save | Copy packet references, mux, size check, clipboard, storage cap |
+| IPC | Named-pipe server for `fn8-ui.exe` |
+
+### 5.2 GPU device and capture
+
+1. Create the D3D11 device on the NVIDIA GPU with `IDXGIFactory6::EnumAdapterByGpuPreference`. Use the flags `BGRA_SUPPORT | VIDEO_SUPPORT`.
+2. Call `ID3D11Multithread::SetMultithreadProtected(TRUE)`.
+3. Capture the monitor that shows the game with `IGraphicsCaptureItemInterop::CreateForMonitor`.
+4. Use `Direct3D11CaptureFramePool::CreateFreeThreaded` with 2 buffers.
+5. Set `IsBorderRequired = false` and `IsCursorCaptureEnabled` from the settings. Guard both with `ApiInformation::IsPropertyPresent`.
+
+Window capture (game window only) is an M4 option. It hides other windows after an Alt+Tab, but it fails in exclusive fullscreen.
+
+### 5.3 Frame pacing
+
+A game can render 300 FPS, but the clip needs 60 fps.
+
+1. Set `GraphicsCaptureSession.MinUpdateInterval` to half the output frame interval. This property needs build 26100 or later. The owner PC has build 26200. Thus WGC copies fewer frames.
+2. Run a pacer on the QPC clock at the output frame rate.
+3. On each tick, if a new frame arrived, blit it into a new NV12 frame and encode it.
+4. If no new frame arrived, encode the last NV12 frame again. WGC sends frames only when the screen changes.
+5. Use the tick number as the presentation timestamp. The output has a constant frame rate.
+
+### 5.4 Encoder settings
+
+| Option | Start value | Reason |
+|---|---|---|
+| `rc` | `vbr` | Calm scenes give smaller files. |
+| `b`, `maxrate` | Target video bitrate (section 5.6) | The cap keeps the clip under the limit. |
+| `bufsize` | Target bitrate × 1 s | Limits the overshoot. |
+| `g` | Output fps (1 s GOP) | The ring cuts on keyframes, so this sets the cut precision. |
+| `forced-idr` | `1` | Without it, a forced keyframe is not marked as a keyframe. |
+| `bf` | `0` in M0 | Simple timestamps. M2 tests `2` for quality. |
+| `preset`, `tune` | `p5`, `hq` | M0 compares `p1`, `p4` and `p7` for FPS cost. |
+| `spatial-aq`, `temporal-aq`, `rc-lookahead`, `multipass` | Off | These run on the GPU cores that the game uses. Backsight measured 0.8 to 1.6 FPS points for them. |
+| `profile`, color | `high`, BT.709 limited range, tagged | Plays in every Discord client. |
+
+Implementation traps found by Backsight:
+
+1. FFmpeg 8.1 `nvenc.c` does not lock the D3D11 device. Wrap `avcodec_send_frame` and `avcodec_receive_packet` in `ID3D11Multithread::Enter` and `Leave`.
+2. Set `initial_pool_size = 0` on the hardware frame pool.
+3. Call `avcodec_open2` directly. The `rsmpeg` 0.18 `open()` frees the options twice on failure.
+4. The first NVENC open takes 6 to 10 s. Open the encoder when `fn8.exe` starts, not when F8 is pressed.
+
+### 5.5 Audio
+
+1. Get the game process ID from the game window (`GetWindowThreadProcessId`).
+2. Open `AudioClient::new_application_loopback_client(pid, true)`. The `true` includes child processes.
+3. Request 48 kHz, 32-bit float, stereo, with automatic conversion. In this mode `get_mixformat` does not work.
+4. Read the QPC timestamp of each buffer. Insert silence where packets are missing, because loopback sends nothing during silence.
+5. Mix the microphone in, if the setting is on (default off). Encode one AAC-LC track at 128 kbps.
+
+If process loopback fails, fn8 records all system audio. The tray tooltip shows "Audio: system".
+
+### 5.6 Size budget
+
+Video bitrate = limit_bytes × 8 × 0.95 / clip_seconds − 128,000.
+
+The 0.95 margin covers the encoder buffer overshoot and about 1 KB/s of MP4 overhead. The output resolution is the largest one with at least 0.05 bits per pixel per frame. fn8 never scales up.
+
+| Limit | Clip length | Video bitrate | Output (from a 1080p or larger game) |
+|---|---|---|---|
+| 20 MB | 15 s | 10.0 Mbps | 1080p60 |
+| 20 MB | 30 s | 4.94 Mbps | 900p60 |
+| 20 MB | 60 s | 2.41 Mbps | 720p30 |
+| 50 MB | 30 s | 12.5 Mbps | 1080p60 |
+| 50 MB | 60 s | 6.21 Mbps | 900p60 |
+
+[INFERENCE] The 0.05 threshold is a start value. M2 tunes it with real clips that the owner watches.
+
+Ring memory: 12.5 Mbps × 31 s = about 49 MB. 4.94 Mbps × 31 s = about 19 MB.
+
+### 5.7 Ring buffer and save
+
+Packet: `{ data: Bytes, pts, dts, t_qpc (100 ns), key: bool, stream: Video | Audio }` in a `VecDeque<Arc<Packet>>` behind a mutex.
+
+Eviction: before each push, remove whole GOPs from the front while the buffer is longer than the clip length plus 1 GOP. Always keep at least 2 keyframes. The front packet is always a video keyframe.
+
+Save:
+
+1. Read the QPC time of the F8 key event.
+2. Wait until a video packet with a later time arrives (at most 1 frame).
+3. Find the first video keyframe at or after (press time − clip length).
+4. Copy the packet references from that keyframe to the press time. Release the lock.
+5. Set the first timestamp of each stream to zero. Sort by decode time.
+6. Mux to `<name>.mp4.part` with `+faststart`. Rename it to `<name>.mp4`.
+7. Measure the file. If it is over the limit, remove the oldest GOP and mux again (at most 3 times).
+8. Add the clip to the index. Copy it to the clipboard. Play the save sound.
+
+### 5.8 Clip library and storage
+
+- Clip folder: `%USERPROFILE%\Videos\fn8\<Game>\<Game> 2026-12-04 21-30-05.mp4`. The MP4 files are the source of truth.
+- Index: `%LOCALAPPDATA%\fn8\library.db` (SQLite, WAL mode). It holds game, length, size, limit, favorite and title. Both programs can write to it. When the library opens, a folder scan adds new files and removes missing files.
+- Thumbnails: Windows shell thumbnails (`IShellItemImageFactory::GetImage`), cached in `%LOCALAPPDATA%\fn8\thumbs`. The UI makes them, not the recorder.
+- Storage cap: off by default. If the user sets a cap, the recorder sends the oldest clips that are not favorites to the Recycle Bin after each save.
+
+### 5.9 Config and IPC
+
+- Config: `%APPDATA%\fn8\config.toml`. The UI edits it with `toml_edit`, which keeps comments and unknown keys. Then the UI sends `ReloadConfig`.
+- The recorder checks the new values. If the bitrate or the resolution changed, it rebuilds the encoder, but not during a save.
+- IPC: a named pipe for the current user, one JSON message per line.
+
+| Direction | Messages |
+|---|---|
+| UI to recorder | `GetStatus`, `SetBuffer { on }`, `SaveNow`, `ReloadConfig`, `TestHotkey` |
+| Recorder to UI | `Status { state, game, clip_s, limit_mb, encoder, error }`, `ClipSaved { path, bytes }`, `HotkeyPressed` |
+
+If `fn8-ui.exe` starts and the recorder does not run, the UI starts `fn8.exe`.
+
+### 5.10 Errors and recovery
+
+| Event | fn8 action |
+|---|---|
+| GPU device lost (driver update, driver reset) | Make the device, frame pool and encoder again. Show the error state until capture works. |
+| Display resolution change | `Direct3D11CaptureFramePool::Recreate`. The output size stays the same. The video processor adds black bars if the shape changes. |
+| No video packet for 2 s while the buffer is on | Restart the pipeline once. If it fails again, show the error state and play the error sound. |
+| No frames from a fullscreen game | Show the hint "Use borderless mode". Exclusive fullscreen can freeze WGC on Windows 11 24H2 and later (OBS issue 14021). |
+| F8 while the buffer is off | Play the error sound. The tooltip says "Buffer is off". |
+
+## 6. Milestones
+
+| Milestone | Result | Scope | Delegates | Gate |
+|---|---|---|---|---|
+| M0 Spike | 10 s MP4 from capture, NV12 and NVENC. No audio, no ring. | 3 modules (`gpu`, `capture`, `encode`), `examples/spike.rs`, 2 scripts | 1 (Opus 5.5, high effort) | FPS cost within 1 point of ShadowPlay on the owner PC (section 7) |
+| M1 Recorder core | F8 saves a 30 s clip with game audio under the limit. Console mode, no tray. | 5 modules (`audio`, `ring`, `mux`, `sizefit`, `hotkey`) and the save thread | 3 in parallel: audio / ring + mux + sizefit / hotkey + save | Size tests pass. Owner pastes a clip into Discord. |
+| M2 Tray app | fn8 starts with Windows, arms on game focus, shows its state. | 6 modules (tray, sounds, game detection, config, clipboard, storage) | 2 in parallel | Owner plays one session without opening a window |
+| M3 UI | Library, trim and export, settings, first run. | 4 screens, IPC client, export module (NVDEC decode, NVENC re-encode) | 2 in parallel: library + settings + first run / trim + export | Export size tests pass. Owner exports one Fit 20 MB clip. |
+| M4 Reach | HDR tone mapping, Desktop Duplication fallback, AV1 option, AMD and Intel encoders, admin mode for elevated games, controller button, window capture | 7 features, each independent | Up to 4 in parallel | Each feature has its own check |
+
+Before M1 starts, the main thread fixes the shared contracts in `fn8-core`: the `Packet` type, the encoder output trait, and the config struct. Then the M1 delegates work on separate files.
+
+If M0 fails the gate, try these in order: tune `MinUpdateInterval`, preset `p1`, 720p output, then a Desktop Duplication capture backend (1 more module). If the cost is still too high, the owner decides.
+
+## 7. Verification
+
+Each check fails when its limit is exceeded.
+
+| Check | Limit | Method |
+|---|---|---|
+| FPS cost, GPU-limited game | Within 1 point of ShadowPlay, and 3% or less | `scripts/perf-ab.ps1`: PresentMon, 3 runs of 60 s each with fn8 off, ShadowPlay on, and fn8 on |
+| 1% low FPS cost | 5% or less | Same runs |
+| Clip size | At or below the limit for each preset in section 5.6 | Integration test with a random-noise video source (worst case for the encoder) |
+| Recorder CPU while buffering | 1% of total CPU or less | `perf-ab.ps1` logs the CPU of `fn8.exe` |
+| Recorder memory | 150 MB working set or less at 50 MB / 30 s | Same log |
+| UI cost during play | No `fn8-ui.exe` and no WebView2 process from fn8 | `perf-ab.ps1` reads the process list |
+| Save time | File on disk 1 s or less after F8, at 50 MB / 30 s | Recorder log timestamps |
+| A/V sync | 1 frame or less | Test source that sends a white frame and a click at the same QPC time |
+
+Unit tests: ring eviction (keyframe at the front, 2 keyframes kept), the save window, the size formula, the resolution rule, the fullscreen test.
+
+Tests that only the owner can do, because fn8 must not start games on the desktop:
+
+1. Run `scripts/perf-ab.ps1` in one GPU-limited game and one esports game (M0 and M2).
+2. Paste a clip into Discord with Ctrl+V (M1).
+3. Press F8 in a game that runs as administrator (M4).
+
+## 8. Risks and open points
+
+1. **WGC cost.** Backsight measured WGC alone at about 2.3% FPS, conversion at about 1.2 points more and NVENC at 2 to 3 points more (1440p, GPU-limited). That total is above ShadowPlay. The M0 gate measures this on the owner PC first.
+2. **Exclusive fullscreen.** WGC can freeze. fn8 shows the borderless hint.
+3. **Elevated games.** Raw Input probably gets no keys while a game that runs as administrator has focus. M4 adds an admin mode.
+4. **Discord paste.** Reports disagree on whether Discord accepts a pasted `CF_HDROP` video. The M1 owner test decides. Drag-out is the fallback.
+5. **Licenses of other clippers.** Backsight and Rewind are GPL-3. Hindsight is PolyForm Noncommercial. Read their code for ideas only. Do not copy it.
+
+Owner decisions still open: build option 1, both presets, 30 s default, clipboard copy on save (default on), microphone off by default. Section 1 lists these as assumptions.
+
+## 9. Sources
+
+- Capture and encode: [research/capture-encode.md](research/capture-encode.md)
+- Audio, ring buffer, mux, size fit, hotkey, clipboard: [research/audio-mux-hotkey.md](research/audio-mux-hotkey.md)
+- UI framework, UX patterns, prior art, game detection: [research/ui-ux.md](research/ui-ux.md)
+- FPS tests: [LTT Labs](https://www.lttlabs.com/articles/2026/08/24/your-screen-recorder-wants-to-steal-your-frames), [TechSpot](https://www.techspot.com/review/3140-nvidia-app-performance/)
+- Discord limits: [File Attachments FAQ](https://support.discord.com/hc/en-us/articles/25444343291031-File-Attachments-FAQ)
