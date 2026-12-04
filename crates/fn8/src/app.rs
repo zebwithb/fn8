@@ -231,6 +231,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         hinted: false,
         last_stats: None,
         video_failed: false,
+        mic_reported: None,
     };
 
     if ctrl.settings.synthetic {
@@ -420,6 +421,8 @@ struct LiveController {
     hinted: bool,
     last_stats: Option<PipelineStats>,
     video_failed: bool,
+    /// The missing chosen microphone that fn8 last reported, so it reports each one once.
+    mic_reported: Option<String>,
 }
 
 impl LiveController {
@@ -651,6 +654,26 @@ impl LiveController {
         {
             ipc.send(event);
         }
+    }
+
+    /// When the running capture records the default microphone because the chosen one is
+    /// missing: prints one line and sends `Event::Error` with the device name, once for each
+    /// time the device goes missing.
+    fn report_missing_microphone(&mut self) {
+        let Some(rec) = &self.recorder else {
+            return;
+        };
+        let missing = rec.missing_microphone();
+        if missing == self.mic_reported.as_deref() {
+            return;
+        }
+        let missing = missing.map(str::to_owned);
+        if let Some(name) = &missing {
+            let message = missing_microphone_message(name);
+            println!("{message}");
+            self.send_event(Event::Error { message });
+        }
+        self.mic_reported = missing;
     }
 
     /// The state for the fn8 app.
@@ -1154,10 +1177,13 @@ fn main_loop(
 
         if ctrl.recorder.is_some() && ctrl.next_device_check.is_some_and(|at| now >= at) {
             ctrl.next_device_check = Some(now + DEVICE_CHECK_EVERY);
-            let device_changed = ctrl.device.changed(ctrl.settings.audio.microphone);
+            let device_changed = ctrl.device.changed(
+                ctrl.settings.audio.microphone,
+                ctrl.settings.audio.microphone_device.as_deref(),
+            );
             if let Some(rec) = &mut ctrl.recorder {
-                let why = if device_changed {
-                    Some("The default audio device changed")
+                let why = if let Some(change) = device_changed {
+                    Some(change)
                 } else if rec.audio_failed() {
                     Some("The audio capture stopped with an error")
                 } else {
@@ -1178,6 +1204,8 @@ fn main_loop(
                 }
             }
         }
+
+        ctrl.report_missing_microphone();
 
         if let Some(rec) = &ctrl.recorder
             && ctrl.next_status.is_some_and(|at| now >= at)
@@ -1372,11 +1400,14 @@ fn play_error(sounds: &Option<Arc<Sounds>>, volume: u8) {
     }
 }
 
-/// Watches the IDs of the default audio output and input devices.
+/// Watches the IDs of the default audio output and input devices, and the state of the
+/// chosen microphone.
 struct AudioDevice {
     enumerator: Option<wasapi::DeviceEnumerator>,
     /// The last output and input device IDs.
     last: [Option<String>; 2],
+    /// The chosen microphone and whether it was active at the last call.
+    chosen: Option<(String, bool)>,
     /// A `--test-fault audio-device-change` waits.
     injected: bool,
 }
@@ -1388,6 +1419,7 @@ impl AudioDevice {
         let mut device = AudioDevice {
             enumerator: None,
             last: [None, None],
+            chosen: None,
             injected: false,
         };
         if !watch {
@@ -1420,29 +1452,58 @@ impl AudioDevice {
         self.injected = true;
     }
 
-    /// True if the default output device, or with `microphone` the default input device, is
-    /// now another device than at the last call. No device (all unplugged) is no change.
-    fn changed(&mut self, microphone: bool) -> bool {
+    /// Why the audio must start again, or `None`:
+    ///
+    /// - The default output device is now another device than at the last call.
+    /// - With `microphone` and no chosen device (`chosen` is `None`): the default input
+    ///   device is another device.
+    /// - With `microphone` and a chosen device: that device came back or went away.
+    ///
+    /// No default device (all unplugged) is no change.
+    fn changed(&mut self, microphone: bool, chosen: Option<&str>) -> Option<&'static str> {
+        const DEFAULT_CHANGED: &str = "The default audio device changed";
         if std::mem::take(&mut self.injected) {
-            return true;
+            return Some(DEFAULT_CHANGED);
         }
-        if self.enumerator.is_none() {
-            return false;
-        }
-        let mut changed = false;
+        let enumerator = self.enumerator.as_ref()?;
+        let mut changed = None;
         for (index, direction) in [wasapi::Direction::Render, wasapi::Direction::Capture]
             .into_iter()
             .enumerate()
         {
             let now = self.current(direction);
             if now.is_some() && now != self.last[index] {
-                let counts = index == 0 || microphone;
-                changed |= counts && self.last[index].is_some();
+                let counts = index == 0 || (microphone && chosen.is_none());
+                if counts && self.last[index].is_some() {
+                    changed = Some(DEFAULT_CHANGED);
+                }
                 self.last[index] = now;
             }
         }
+        match chosen.filter(|_| microphone) {
+            Some(id) => {
+                let active = fn8_audio::is_endpoint_active(enumerator, id);
+                if let Some((last_id, was_active)) = &self.chosen
+                    && last_id == id
+                    && *was_active != active
+                {
+                    changed = Some(if active {
+                        "The chosen microphone came back"
+                    } else {
+                        "The chosen microphone went away"
+                    });
+                }
+                self.chosen = Some((id.to_owned(), active));
+            }
+            None => self.chosen = None,
+        }
         changed
     }
+}
+
+/// The console line and the `Event::Error` text when the chosen microphone `name` is missing.
+fn missing_microphone_message(name: &str) -> String {
+    format!("The microphone \"{name}\" is missing. fn8 records the default microphone.")
 }
 
 /// One save request for the save thread, with the settings at the time of the request.

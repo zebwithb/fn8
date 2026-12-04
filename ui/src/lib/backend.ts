@@ -17,6 +17,7 @@ import type {
   ExportPredictionRequest,
   ExportRequest,
   HotkeyTestResult,
+  InputDevice,
   RunningProgram,
   Status,
   StorageUsage,
@@ -55,6 +56,8 @@ export interface Backend {
   startRecorder(): Promise<void>;
   playSaveSound(volume: number): Promise<void>;
   runningPrograms(): Promise<RunningProgram[]>;
+  /** The active microphones. Opens no microphone. */
+  listInputDevices(): Promise<InputDevice[]>;
   /** `null`: the user cancelled. */
   pickFolder(start: string | null): Promise<string | null>;
   /** The file name of the chosen program. `null`: the user cancelled. */
@@ -96,6 +99,7 @@ const tauriBackend: Backend = {
   startRecorder: () => invoke("start_recorder"),
   playSaveSound: (volume) => invoke("play_save_sound", { volume }),
   runningPrograms: () => invoke("running_programs"),
+  listInputDevices: () => invoke("list_input_devices"),
   pickFolder: (start) => invoke("pick_folder", { start }),
   pickProgram: () => invoke("pick_program"),
   onEvent(handler) {

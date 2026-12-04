@@ -571,6 +571,42 @@ fn gpu_an_audio_device_change_and_a_failed_stream_restart_the_audio_within_2_s()
     assert!(length - (last_start + last_len) > 3.0, "{runs:?}");
 }
 
+/// WP-A5: a reload that changes only `audio.microphone_device` restarts only the audio. The
+/// audio source is the test tone (a fake device source: nothing opens a microphone). The
+/// ring stays, so the next clip is longer than the time since the reload.
+#[test]
+#[ignore = "GPU: NVENC for about 12 s"]
+fn gpu_a_new_microphone_device_restarts_only_the_audio_and_keeps_the_ring() {
+    let run = Run::start("micdev", "[clip]\nseconds = 12\n", &[]);
+    run.wait_line("Buffer on:", Duration::from_secs(20));
+    let mut app = App::connect(&run.pipe);
+    std::thread::sleep(Duration::from_secs(6));
+
+    run.write_config(
+        "[clip]\nseconds = 12\n\n[audio]\nmicrophone_device = \"{0.0.1.00000000}.{fn8-test-mic}\"\n",
+    );
+    app.drain();
+    let reload = Instant::now();
+    app.send(&Request::ReloadConfig);
+    let restarted = run.wait_line("New audio settings.", AUDIO_RESTART);
+    println!("audio restarted {:?} after the reload", restarted - reload);
+    assert_eq!(
+        run.count_lines("fn8 starts the buffer again"),
+        0,
+        "the reload started a new buffer"
+    );
+
+    std::thread::sleep(Duration::from_secs(1));
+    let (path, bytes) = app.save();
+    let since_reload = reload.elapsed().as_secs_f64();
+    let length = clip_seconds(&path);
+    println!("clip {length:.2} s, {bytes} bytes, {since_reload:.2} s after the reload");
+    assert!(
+        length > since_reload + 1.0,
+        "the clip ({length:.2} s) is not longer than the time since the reload ({since_reload:.2} s): the ring was cleared"
+    );
+}
+
 #[test]
 #[ignore = "live: game watcher and save key hooks for about 3 s"]
 fn live_a_second_copy_exits_with_code_2_within_1_s_and_the_first_runs_on() {

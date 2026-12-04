@@ -15,7 +15,8 @@ use wasapi::{
 };
 use windows::Wdk::System::SystemServices::RtlGetVersion;
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_ACCESS_DENIED, FILETIME, HANDLE, S_FALSE, S_OK, WAIT_OBJECT_0,
+    CloseHandle, ERROR_ACCESS_DENIED, FILETIME, HANDLE, RPC_E_CHANGED_MODE, S_FALSE, S_OK,
+    WAIT_OBJECT_0,
 };
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
@@ -26,6 +27,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::core::HRESULT;
 
+use crate::device::{MicEndpoint, choose_input_device, endpoint_name, enumerate_input_devices};
 use crate::discord::{DiscordRoot, find_running_discord_roots};
 use crate::mixer::{MultiStreamMixer, StreamId};
 
@@ -80,7 +82,7 @@ pub enum AudioTarget {
 }
 
 /// Multi-source capture plan passed to [`AudioCapture::start_plan`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AudioPlan {
     /// Primary audio source: a game process tree or all system audio.
     pub primary: AudioTarget,
@@ -90,8 +92,13 @@ pub struct AudioPlan {
     /// Ignored when `primary` is [`AudioTarget::System`] (or falls back to it),
     /// because system loopback already contains Discord audio.
     pub discord_voice: bool,
-    /// Mix the default Windows capture device (microphone) into the output.
+    /// Mix a Windows capture device (microphone) into the output.
     pub microphone: bool,
+    /// Endpoint ID of the microphone (see [`crate::InputDevice::id`]). `None` = the Windows
+    /// default input device, which follows a change of the default. A device that is not
+    /// active at the start records the default device instead
+    /// ([`AudioCapture::missing_microphone`]).
+    pub microphone_device: Option<String>,
 }
 
 /// Role of one audio source managed by [`AudioCapture`].
@@ -103,7 +110,7 @@ pub enum SourceKind {
     System,
     /// Discord voice client process loopback (`Discord.exe`, `DiscordPTB.exe`, `DiscordCanary.exe`).
     Discord,
-    /// Default Windows microphone capture device.
+    /// Microphone: the chosen capture device or the Windows default input device.
     Microphone,
 }
 
@@ -189,7 +196,7 @@ impl Drop for EventHandle {
 }
 
 /// Balances `CoInitializeEx` with `CoUninitialize` on thread exit.
-struct ComGuard {
+pub(crate) struct ComGuard {
     should_uninit: bool,
 }
 
@@ -200,6 +207,24 @@ impl ComGuard {
         if hr == S_OK || hr == S_FALSE {
             Ok(Self {
                 should_uninit: true,
+            })
+        } else {
+            Err(AudioError::ComInit(windows::core::Error::from(hr)))
+        }
+    }
+
+    /// Like `init_mta`, but a thread that is already in a single-threaded apartment
+    /// (`RPC_E_CHANGED_MODE`) stays in it: the device enumerator works there too.
+    pub(crate) fn join() -> Result<Self, AudioError> {
+        // SAFETY: Initializes COM in the multithreaded apartment for the calling thread.
+        let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        if hr == S_OK || hr == S_FALSE {
+            Ok(Self {
+                should_uninit: true,
+            })
+        } else if hr == RPC_E_CHANGED_MODE {
+            Ok(Self {
+                should_uninit: false,
             })
         } else {
             Err(AudioError::ComInit(windows::core::Error::from(hr)))
@@ -399,17 +424,39 @@ fn open_system_loopback_stream() -> Result<OpenWasapiStream, AudioError> {
     })
 }
 
-fn open_optional_microphone_stream() -> Result<OpenWasapiStream, String> {
-    let mut client = match AudioClient::new_default_device_client(Direction::Capture) {
-        Ok(c) => c,
-        Err(_) => DeviceEnumerator::new()
-            .and_then(|e| e.get_default_device(Direction::Capture))
+/// The microphone endpoint for the configured device ID and, when that device is not
+/// active, its name. `None` keeps the default device without a device list.
+fn resolve_microphone(configured: Option<&str>) -> (MicEndpoint, Option<String>) {
+    let Some(id) = configured else {
+        return (MicEndpoint::Default, None);
+    };
+    let Ok(enumerator) = DeviceEnumerator::new() else {
+        return (MicEndpoint::Default, Some(id.to_owned()));
+    };
+    let devices = enumerate_input_devices(&enumerator).unwrap_or_else(|err| {
+        tracing::warn!("cannot list the microphones: {err}");
+        Vec::new()
+    });
+    let choice = choose_input_device(Some(id), &devices);
+    let missing = choice.missing.then(|| endpoint_name(&enumerator, id));
+    (choice.endpoint, missing)
+}
+
+/// Opens and starts the microphone stream on `endpoint`.
+fn open_microphone_stream(endpoint: &MicEndpoint) -> Result<OpenWasapiStream, String> {
+    let unavailable = |e: wasapi::WasapiError| format!("microphone device unavailable: {e}");
+    let mut client = match endpoint {
+        MicEndpoint::Default => match AudioClient::new_default_device_client(Direction::Capture) {
+            Ok(c) => c,
+            Err(_) => DeviceEnumerator::new()
+                .and_then(|e| e.get_default_device(Direction::Capture))
+                .and_then(|d| d.get_iaudioclient())
+                .map_err(unavailable)?,
+        },
+        MicEndpoint::Device(id) => DeviceEnumerator::new()
+            .and_then(|e| e.get_device(id))
             .and_then(|d| d.get_iaudioclient())
-            .map_err(|e| {
-                let msg = format!("microphone device unavailable: {e}");
-                tracing::warn!("{msg}, continuing without mic");
-                msg
-            })?,
+            .map_err(unavailable)?,
     };
 
     let mode = StreamMode::EventsShared {
@@ -438,26 +485,18 @@ fn open_optional_microphone_stream() -> Result<OpenWasapiStream, String> {
     {
         1
     } else {
-        let msg = "microphone format initialization failed".to_owned();
-        tracing::warn!("{msg}, continuing without mic");
-        return Err(msg);
+        return Err("microphone format initialization failed".to_owned());
     };
 
-    let event = client.set_get_eventhandle().map_err(|e| {
-        let msg = format!("microphone event handle setup failed: {e}");
-        tracing::warn!("{msg}, continuing without mic");
-        msg
-    })?;
-    let capture = client.get_audiocaptureclient().map_err(|e| {
-        let msg = format!("microphone capture service failed: {e}");
-        tracing::warn!("{msg}, continuing without mic");
-        msg
-    })?;
-    client.start_stream().map_err(|e| {
-        let msg = format!("microphone stream start failed: {e}");
-        tracing::warn!("{msg}, continuing without mic");
-        msg
-    })?;
+    let event = client
+        .set_get_eventhandle()
+        .map_err(|e| format!("microphone event handle setup failed: {e}"))?;
+    let capture = client
+        .get_audiocaptureclient()
+        .map_err(|e| format!("microphone capture service failed: {e}"))?;
+    client
+        .start_stream()
+        .map_err(|e| format!("microphone stream start failed: {e}"))?;
 
     Ok(OpenWasapiStream {
         client,
@@ -775,6 +814,29 @@ fn flush_chunks(pending: &mut Vec<AudioChunk>, sink: &dyn AudioSink) {
 struct StartupOutcome {
     active_target: AudioTarget,
     fallback_reason: Option<String>,
+    missing_microphone: Option<String>,
+}
+
+/// Opens the microphone of `plan`: the chosen device, or the default device when none is
+/// chosen or the chosen one is missing. Returns the stream or the error text, and the name
+/// of a chosen device that is missing.
+fn open_plan_microphone(plan: &AudioPlan) -> (Result<OpenWasapiStream, String>, Option<String>) {
+    let (endpoint, mut missing) = resolve_microphone(plan.microphone_device.as_deref());
+    let mut opened = open_microphone_stream(&endpoint);
+    if let (Err(err), MicEndpoint::Device(id)) = (&opened, &endpoint) {
+        // The device went away between the list and the open: record the default device.
+        tracing::warn!(device = %id, "the chosen microphone does not open ({err}); using the default microphone");
+        missing = Some(
+            DeviceEnumerator::new()
+                .map(|e| endpoint_name(&e, id))
+                .unwrap_or_else(|_| id.clone()),
+        );
+        opened = open_microphone_stream(&MicEndpoint::Default);
+    }
+    if let Some(name) = &missing {
+        tracing::warn!(device = %name, "the chosen microphone is missing; recording the default microphone");
+    }
+    (opened, missing)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -816,10 +878,16 @@ fn run_audio_worker(
         return;
     }
 
+    let mut missing_microphone = None;
     let (mic_stream, mic_error): (Option<OpenWasapiStream>, Option<String>) = if plan.microphone {
-        match open_optional_microphone_stream() {
+        let (opened, missing) = open_plan_microphone(&plan);
+        missing_microphone = missing;
+        match opened {
             Ok(s) => (Some(s), None),
-            Err(err) => (None, Some(err)),
+            Err(err) => {
+                tracing::warn!("{err}, continuing without mic");
+                (None, Some(err))
+            }
         }
     } else {
         (None, None)
@@ -912,6 +980,7 @@ fn run_audio_worker(
         .send(Ok(StartupOutcome {
             active_target,
             fallback_reason: fallback_reason.clone(),
+            missing_microphone,
         }))
         .is_err()
     {
@@ -1074,6 +1143,7 @@ fn run_audio_worker(
 pub struct AudioCapture {
     active_target: AudioTarget,
     fallback_reason: Option<String>,
+    missing_microphone: Option<String>,
     sources_state: Arc<Mutex<Vec<SourceStatus>>>,
     stop_flag: Arc<AtomicBool>,
     stop_event: Arc<EventHandle>,
@@ -1100,6 +1170,7 @@ impl AudioCapture {
                 primary: target,
                 discord_voice: false,
                 microphone,
+                microphone_device: None,
             },
             sink,
         )
@@ -1113,9 +1184,12 @@ impl AudioCapture {
     ///   microphone into one QPC-aligned track.
     /// - Ignores `plan.discord_voice` when `plan.primary` is [`AudioTarget::System`]
     ///   or falls back to it, because system loopback already contains Discord.
+    /// - Opens the microphone `plan.microphone_device` by its endpoint ID, or the default
+    ///   input device for `None`. A chosen device that is not active records the default
+    ///   device: [`AudioCapture::missing_microphone`] gives its name.
     pub fn start_plan(plan: &AudioPlan, sink: Arc<dyn AudioSink>) -> Result<Self, AudioError> {
         Self::start_plan_internal(
-            *plan,
+            plan.clone(),
             sink,
             default_discord_scanner(),
             true,
@@ -1162,6 +1236,7 @@ impl AudioCapture {
             Ok(Ok(outcome)) => Ok(Self {
                 active_target: outcome.active_target,
                 fallback_reason: outcome.fallback_reason,
+                missing_microphone: outcome.missing_microphone,
                 sources_state,
                 stop_flag,
                 stop_event,
@@ -1187,6 +1262,13 @@ impl AudioCapture {
     /// When [`AudioTarget::Process`] fell back to [`AudioTarget::System`], returns the reason.
     pub fn fallback_reason(&self) -> Option<&str> {
         self.fallback_reason.as_deref()
+    }
+
+    /// The name of the chosen microphone (`AudioPlan::microphone_device`) when it was not
+    /// active at the start, so the capture records the default microphone instead. `None`
+    /// when no device was chosen or the chosen device records.
+    pub fn missing_microphone(&self) -> Option<&str> {
+        self.missing_microphone.as_deref()
     }
 
     /// Returns a snapshot of all audio sources currently tracked by this capture session.
@@ -1326,6 +1408,7 @@ mod tests {
             primary: AudioTarget::System,
             discord_voice: true,
             microphone: false,
+            microphone_device: None,
         };
         assert!(!should_capture_discord(&sys_plan, AudioTarget::System));
 
@@ -1333,6 +1416,7 @@ mod tests {
             primary: AudioTarget::Process(4242),
             discord_voice: true,
             microphone: true,
+            microphone_device: None,
         };
         assert!(should_capture_discord(
             &game_plan,
@@ -1345,6 +1429,7 @@ mod tests {
             primary: AudioTarget::Process(4242),
             discord_voice: false,
             microphone: false,
+            microphone_device: None,
         };
         assert!(!should_capture_discord(
             &discord_off,
@@ -1378,6 +1463,7 @@ mod tests {
             primary: AudioTarget::Process(1000),
             discord_voice: true,
             microphone: true,
+            microphone_device: None,
         };
 
         // Waiting for Discord + mic failed.
@@ -1569,6 +1655,7 @@ mod tests {
             discord_voice: true,
             // `microphone = false`: the microphone is never opened.
             microphone: false,
+            microphone_device: None,
         };
         let sink = Arc::new(CollectingSink::default());
         let sink_dyn: Arc<dyn AudioSink> = sink.clone();
@@ -1636,6 +1723,7 @@ mod tests {
             discord_voice: true,
             // `microphone = false`: the microphone is never opened.
             microphone: false,
+            microphone_device: None,
         };
         let sink = Arc::new(CollectingSink::default());
         let sink_dyn: Arc<dyn AudioSink> = sink.clone();
@@ -1750,6 +1838,7 @@ mod tests {
             discord_voice: true,
             // `microphone = false`: the microphone is never opened.
             microphone: false,
+            microphone_device: None,
         };
         let sink = Arc::new(CollectingSink::default());
         let sink_dyn: Arc<dyn AudioSink> = sink.clone();

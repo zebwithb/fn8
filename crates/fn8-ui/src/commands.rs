@@ -17,7 +17,7 @@ use crate::backend::Backend;
 use crate::error::BackendError;
 use crate::types::{
     AppInfo, ClipFilter, DeletedClip, ExportPrediction, ExportPredictionRequest, ExportRequest,
-    HotkeyTestResult, RunningProgram, StorageUsage,
+    HotkeyTestResult, InputDevice, RunningProgram, StorageUsage,
 };
 
 /// Tauri state that holds the active [`Backend`].
@@ -246,6 +246,12 @@ pub fn play_save_sound(volume: u8) {
 #[tauri::command(async)]
 pub fn running_programs() -> CommandResult<Vec<RunningProgram>> {
     text(crate::system::running_programs())
+}
+
+/// The active microphones, for the `Mic device` setting. Opens no microphone.
+#[tauri::command(async)]
+pub fn list_input_devices(state: State<'_, AppState>) -> CommandResult<Vec<InputDevice>> {
+    text(state.backend().list_input_devices())
 }
 
 /// The Windows folder picker. `null`: the user cancelled.

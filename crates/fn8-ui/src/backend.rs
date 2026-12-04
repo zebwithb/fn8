@@ -14,7 +14,8 @@ use crate::config_store::{parse_config, read_config_file, update_config_toml, wr
 use crate::error::BackendError;
 use crate::types::{
     ClipFilter, DeletedClip, ExportPrediction, ExportPredictionRequest, ExportRequest,
-    ExportTarget, HotkeyTestResult, StorageUsage, UiEvent, predict_export_budget, vk_to_label,
+    ExportTarget, HotkeyTestResult, InputDevice, StorageUsage, UiEvent, predict_export_budget,
+    vk_to_label,
 };
 
 /// Abstraction for deleting a clip without permanent removal (Recycle Bin in production,
@@ -156,6 +157,10 @@ pub trait Backend: Send + Sync {
 
     /// The config file, if the backend has one.
     fn config_path(&self) -> Option<PathBuf>;
+
+    /// The active microphones (capture endpoints) with their full Windows names. Opens no
+    /// microphone.
+    fn list_input_devices(&self) -> Result<Vec<InputDevice>, BackendError>;
 
     /// Send each later [`UiEvent`] to `sink`. A backend without events ignores it.
     fn subscribe(&self, sink: EventSink) {
@@ -577,6 +582,10 @@ impl Backend for MockBackend {
             .clone()
     }
 
+    fn list_input_devices(&self) -> Result<Vec<InputDevice>, BackendError> {
+        Ok(sample_input_devices())
+    }
+
     fn subscribe(&self, sink: EventSink) {
         *self.sink.lock().expect("mock backend mutex poisoned") = Some(sink);
     }
@@ -630,6 +639,33 @@ pub fn sample_status() -> Status {
         encoder: "h264_nvenc 1600x900 60 fps 4.94 Mbps".into(),
         error: None,
     }
+}
+
+/// Sample microphones used by [`MockBackend`] and the contract fixtures: the default device,
+/// a SteelSeries Sonar virtual device with a long name, and a headset.
+pub fn sample_input_devices() -> Vec<InputDevice> {
+    let device = |guid: &str, name: &str, is_default| InputDevice {
+        id: format!("{{0.0.1.00000000}}.{{{guid}}}"),
+        name: name.into(),
+        is_default,
+    };
+    vec![
+        device(
+            "5f0c2a1e-7b3d-4c8e-9a61-2d4b8e0f13a7",
+            "Microphone (Fifine AM8)",
+            true,
+        ),
+        device(
+            "a93e6d42-1c57-4f0b-8e2d-6b7a9c3f5e01",
+            "Sonar - Microphone (SteelSeries Sonar Virtual Audio Device)",
+            false,
+        ),
+        device(
+            "c1d47b88-3e2a-4b6f-a0c9-8f5e2d1b7a64",
+            "Headset Microphone (Arctis Nova 7)",
+            false,
+        ),
+    ]
 }
 
 /// Canonical sample clips used by [`MockBackend`] and contract fixtures: the

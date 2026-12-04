@@ -26,7 +26,8 @@ Flags:
   --capture window|monitor
                       Record only the game window, or its whole monitor (config: capture.mode,
                       default window).
-  --mic on|off        Mix the default microphone into the clip (config: audio.microphone, default on).
+  --mic on|off        Mix the microphone into the clip (config: audio.microphone, default on;
+                      the device: audio.microphone_device, default the Windows default input).
   --discord on|off    Mix Discord voice chat into the clip, with --game (config: audio.discord_voice,
                       default on). System audio already contains Discord.
   --normalize on|off  Even out the clip loudness on save (config: audio.normalize, default on).

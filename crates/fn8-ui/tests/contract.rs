@@ -17,8 +17,8 @@ use fn8_types::ipc::Status;
 use fn8_ui::backend::{default_mock_clip_folder, sample_clips, sample_status};
 use fn8_ui::{
     AppInfo, Backend, ClipFilter, ClipSort, DeletedClip, ExportPrediction, ExportPredictionRequest,
-    ExportTarget, HotkeyTestResult, MockBackend, RunningProgram, Segment, StorageUsage, UiEvent,
-    predict_export_budget,
+    ExportTarget, HotkeyTestResult, InputDevice, MockBackend, RunningProgram, Segment,
+    StorageUsage, UiEvent, predict_export_budget,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -175,6 +175,7 @@ fn fixtures_match_the_rust_types() {
             window: false,
         },
     ];
+    let input_devices: Vec<InputDevice> = backend.list_input_devices().unwrap();
 
     let errors: Vec<String> = [
         check_fixture("status.json", &status),
@@ -188,6 +189,7 @@ fn fixtures_match_the_rust_types() {
         check_fixture("events.json", &events),
         check_fixture("app_info.json", &info),
         check_fixture("programs.json", &programs),
+        check_fixture("input_devices.json", &input_devices),
     ]
     .into_iter()
     .filter_map(Result::err)
