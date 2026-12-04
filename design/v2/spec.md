@@ -260,30 +260,68 @@ Position and times stay. Content: a symbol, 1 or 2 words, keys or a badge, 1 but
 
 ## 6. Editor (the Trim screen)
 
-Mockups: `editor.html`, `editor-over.html`, `editor-exporting.html`, `editor-done.html`, `editor-keys.html`.
+Version 2.1 (WP-D4, 2026-12-04) adds 5 edits and the sound lanes. The owner asked: "in the editor is it possible to do more eidting, also seeing the spectograms like in fl studio to see the audio levels/activity through different audio tracks?" The owner then chose cuts, volume and mute for each track, speed, crop to 9:16, text, and waveforms (not spectrograms). Sections 6.1 to 6.3 and 6.5 to 6.7 changed. Sections 6.8 to 6.14 are new. The look of version 2 stays.
+
+| Mockup | Content |
+|---|---|
+| `editor.html` | The 3 sound lanes. `Discord` is at -6 dB. `Mic` is muted. |
+| `editor-cuts.html` | A split at the playhead, a removed part, the new length and the new predicted size |
+| `editor-speed.html` | Cuts with speed: a part at 2x and a part at 0.5x |
+| `editor-crop.html` | The 9:16 crop frame, the output format, and one text item with its bar in the text lane |
+| `editor-mix.html` | An old clip: one `Mix` lane |
+| `editor-over.html` | A clip that is over its limit, with no edit |
+| `editor-edits-over.html` | Over the limit after an edit: a slow part makes the clip too long |
+| `editor-exporting.html`, `editor-failed.html`, `editor-done.html` | The export states |
+| `editor-keys.html` | The Keys list |
+
+`components.html` shows the other states: the tools during an export, `Restore`, a lane at -12 dB and at +6 dB, a muted lane, a text item while the user types, and the crop frame at the left.
 
 ### 6.1 Layout
 
 1. Header, 44 px: Back (arrow with the hint `Esc`), the title, one line of data (`Elden Ring · Thu 3 Dec, 23:05 · 1:00 · 1600 x 900 · 60 fps`), the size badge, `Copy` with the hint `Ctrl+C`, and `More`.
-2. `More` opens: `Favorite` (or `Unfavorite`), `Rename`, `Folder`, separator, `Delete`. These 4 actions are not buttons in the header.
-3. Left: the player, the transport row, the timeline.
+2. `More` opens: `Favorite` (or `Unfavorite`), `Rename`, `Folder`, `Reset edits`, separator, `Delete`. These actions are not buttons in the header.
+3. Left, from top to bottom: the player, the transport row (28 px), the tools row (28 px), the timeline.
 4. Right, 320 px: the export panel.
+5. The timeline has a fixed height: 20 px for the ruler, 20 px for the text lane (only if the clip has a text item), 56 px for the video, 44 px for each sound lane, and 24 px for the times of the handles. The player gets the rest.
+
+The height of the player in a window of 1280 x 800 (measured in the mockups):
+
+| Clip | Timeline | Player |
+|---|---|---|
+| 3 lanes | 232 px | 352 px |
+| 3 lanes and a text lane | 252 px | 332 px |
+| 1 lane (`Mix`) | 144 px | 440 px |
 
 ### 6.2 Transport
 
-From left to right: Play (symbol with the hint `Space`), the time (`0:23.4 / 1:00.0`), then at the right the length of the selection (`34.0 s`, with the full range in its `title`), Mute (symbol with the hint `M`) and the volume slider.
+From left to right: Play (symbol with the hint `Space`), the time (`0:23.4 / 1:00.0`), then at the right the length of the export (`34.0 s`), Mute (symbol with the hint `M`) and the volume slider.
 
-The buttons `Set start` and `Set end` are gone. The keys I and O stay. The times of the 2 handles are below the handles.
+1. The length of the export is the selection, less the removed parts, with the speed of each part. Its `title` gives the details, for example `Export: 41.0 s. Selection: 0:08.0 to 0:52.0. Removed: 6.0 s. Speed: 2 parts.`
+2. Mute and the volume slider of this row change only what the user hears in the editor. They do not change the export. The lanes change the export (section 6.13).
+3. The buttons `Set start` and `Set end` are gone. The keys I and O stay.
 
 ### 6.3 Timeline
 
-The behavior stays. The look:
+The timeline is a stack of rows. Each row has a head at the left (176 px) and a body. All bodies have the same time axis, and the timeline always shows the whole clip. There is no zoom and no scroll bar.
 
-1. The ruler has a tick for each second and a label for each 10 s.
-2. The selection has a white line above and below, and 2 white handles of 12 px with a black grip line. The area outside is dark.
-3. The time below a handle is inverse.
-4. The range that `Save copy` uses is a hatched bar of 5 px below the filmstrip (it was blue).
-5. During an export the timeline has 50% opacity.
+| Row | Head | Body |
+|---|---|---|
+| Ruler | `TRACKS` and a help glyph | A tick for each second and a label for each 10 s |
+| Text lane | `TEXT`, and the start and the length of the selected text item | One bar for each text item (section 6.12). The row shows only if the clip has a text item. |
+| Video | `VIDEO` | The filmstrip |
+| Sound lane | The name, the peak level, the mute toggle, the volume | The waveform (section 6.13) |
+
+The marks on the timeline:
+
+1. The selection has 2 white handles of 12 px with a black grip line, at the video row. Each handle continues as a thin line through the lanes, because a trim also cuts the sound. The time of each handle is inverse, below the last lane.
+2. A kept part has a white line above and below the video.
+3. A range that the export drops is dark on the video and faded on the lanes. These ranges are: before the start handle, after the end handle, and each removed part.
+4. The playhead crosses each row. It has a square at the top.
+5. A split is a thin line through each row, with a short bar at the top (section 6.9).
+6. The range that `Save copy` uses is a hatched bar of 5 px below the last lane. With cuts, each kept part has its own bar.
+7. During an export the tools row and the timeline have 50% opacity, and their controls are disabled.
+
+A click in a body moves the playhead. A drag of a handle changes the selection, as before.
 
 ### 6.4 Targets
 
@@ -302,23 +340,159 @@ One row of 36 px for each target: the key (1 to 4), a square radio mark, the nam
 
 The verdict sentence, the bitrate line and the warning info bar `Discord rejects files over 20 MB` are gone. The cross, the hatch and `+1.3 MB` say it. The help glyph gives the fix.
 
+Each edit changes the prediction at once. The prediction uses the length of the export (section 6.2) and the size of the export picture (with a crop: `506 x 900`). Each target still gives a file that fits its limit. `Original` has no limit of its own, so it can go over the limit of the clip. Examples in the mockups:
+
+| Mockup | Edits | Length | `Original` | `Fit 20 MB` |
+|---|---|---|---|---|
+| `editor.html` | Selection only | 34.0 s | `26.7/50 MB` | `19.0/20 MB`, `1600 x 900 · 60 fps` |
+| `editor-cuts.html` | 6.0 s removed | 38.0 s | `29.8/50 MB` | `19.0/20 MB` |
+| `editor-speed.html` | 6.0 s removed, 6.0 s at 2x, 6.0 s at 0.5x | 41.0 s | `32.2/50 MB` | `19.0/20 MB`, `1280 x 720 · 60 fps` |
+| `editor-crop.html` | Crop 9:16 | 34.0 s | `8.8/50 MB`, `506 x 900 · 60 fps` | `8.8/20 MB` |
+| `editor-edits-over.html` | The whole clip, 9.0 s at 0.5x | 69.0 s | `54.2/50 MB`, over by `+4.2 MB` | `19.0/20 MB` |
+
+Over the limit after an edit looks the same as before: an inverse cross, the hatch, the amount. Only the tooltip changes: it names the edit and the fix (`Slow motion makes the clip longer, so use Fit 50 MB or remove 5.3 s.`).
+
 Other notices of `design/spec.md` section 6.5 are info bars in the panel, between the predicted size and the buttons (section 10.5): `Low quality`, `30 fps`, `Already fits`, `Game running`, `Export failed`.
 
 ### 6.6 Actions
 
-| Button | Change |
+| Button | Rule |
 |---|---|
-| `Export` | The new name of `Export and copy`. Inverse, 36 px, hint `Ctrl+Enter`, and a help glyph. It still copies the new clip. |
-| `Copy` | Replaces `Export` when the target is `Original` and the selection is the whole clip. Hint `Ctrl+C`. |
-| `Save copy` | Hint `Ctrl+S` and a help glyph. The note below the button is the tooltip now. It has the computed range and size. |
+| `Export` | The new name of `Export and copy`. Inverse, 36 px, hint `Ctrl+Enter`, and a help glyph. It still copies the new clip. It applies each edit. |
+| `Copy` | Replaces `Export` when the target is `Original`, the selection is the whole clip, and the clip has no edit. Hint `Ctrl+C`. |
+| `Save copy` | Hint `Ctrl+S` and a help glyph. The tooltip has the computed range and size. |
+
+`Save copy` does not encode the video. Thus:
+
+| Edits of the clip | `Save copy` | Tooltip |
+|---|---|---|
+| None, and the selection is the whole clip | Disabled | `Move a handle first, because this is the whole clip.` |
+| A selection | On | `Save copy is instant and keeps the quality, but cuts on whole seconds (0:12 to 0:46, 26.7 MB).` |
+| Cuts | On. Each kept part starts on a whole second. | `Save copy is instant and keeps the quality, but each part starts on a whole second (29.8 MB).` |
+| Volume or mute of a track | On. fn8 copies the video and mixes the sound again. | The tooltip of the row above that applies |
+| Speed, crop or text | Disabled | `Speed, crop and text need Export, because Save copy does not encode the video.` |
 
 ### 6.7 Export states
 
 | State | Panel content |
 |---|---|
-| Exporting | Targets at 50% opacity. Label `EXPORTING`, `62%` at 40 px, a progress bar, `21.1/34.0 s · 1600 x 900 · 60 fps`, and `Cancel`. |
+| Exporting | Targets at 50% opacity. Label `EXPORTING`, `62%` at 40 px, a progress bar, `21.1/34.0 s · 1600 x 900 · 60 fps`, and `Cancel`. The tools row and the timeline are locked (section 6.3). |
 | Done | A check mark and `Copied` with a help glyph. The size badge of the new clip and the keys Ctrl+V. The file name. `Copy again` (has the focus) and `Folder`. At the bottom: `New export`. |
-| Failed | The Ready content and the info bar `Export failed` with `Retry` |
+| Failed | The Ready content and the info bar `Export failed` with `Retry`. The edits stay. |
+
+`Cancel` and a failed export change no edit and no file.
+
+### 6.8 Edits: rules for all 5
+
+Terms:
+
+| Term | Meaning |
+|---|---|
+| Edit | A change that the export applies: the selection, a split, a removed part, a speed, the crop, a text item, the volume or mute of a track |
+| Split | A border between 2 parts |
+| Part | The range between 2 splits, or between a split and a handle. With no split, the selection is 1 part. |
+| Part at the playhead | The part that contains the playhead. If the playhead is on a split, it is the part at the right. |
+| Lane | The row of one sound track |
+
+Rules:
+
+1. An edit never changes the clip file. fn8 stores the edits with the clip. When the user opens the clip again, the edits are there. There is no "save" step and no question when the user leaves the editor.
+2. `Export` and `Save copy` make a new clip. The new clip has no edits. It has one sound track, so its editor shows one `Mix` lane.
+3. `Reset edits` in the `More` menu removes all edits of the clip. `Undo` brings them back.
+4. `Undo` (Ctrl+Z) takes back the last edit. Ctrl+Y does it again. The steps live until the user leaves the editor. `Undo` is disabled if there is no step.
+5. The tools row, from left to right: `Split`, `Remove`, `SPEED` with 4 segments, `CROP` with 2 segments, `Text`, and `Undo` at the right. `Split`, `Remove` and `SPEED` apply to the part at the playhead. `SPEED` and `Remove` show the state of that part.
+6. A tool is one action: a button or a key does the edit at once. There are no tool modes.
+7. While the user types in a text item or in a field, a letter key types a letter. The edit keys are off.
+8. The player shows the result of the edits: it skips a removed part, plays each part at its speed, shows the crop shades and the text items, and plays the mix of the lanes.
+
+### 6.9 Cuts
+
+1. `Split` (key S) makes a split at the playhead. The part at the playhead becomes 2 parts. Both parts keep its speed.
+2. `Remove` (key X) removes the part at the playhead. The export drops this part and joins the parts around it.
+3. On a removed part, the button is `Restore`. The key X brings the part back.
+4. `Remove` is disabled when the clip has only 1 kept part. `Split` does nothing at less than 1 frame from a split or a handle.
+5. To remove the middle of a clip: S at its start, S at its end, then X between them.
+6. A removed part stays on the timeline and gets dark. A tag at its top left has a cross and its length (`6.0 s`). The timeline does not close the gap. Thus `Restore` is 1 key, and the lanes stay in line with the video.
+7. A drag of a split moves it. A double-click on a split removes it: the 2 parts become 1 part with the speed and the state of the left part.
+8. A cut applies to the video and to each track. A split line crosses each row.
+9. The handles and the keys I and O work as before. A split outside the selection stays, and has no effect.
+
+### 6.10 Speed
+
+1. `SPEED` has 4 segments: `0.5x`, `1x`, `2x`, `4x`. A click sets the speed of the part at the playhead. The key `[` selects the next slower speed, and `]` the next faster speed.
+2. For slow motion of one moment: S before it, S after it, then `[`.
+3. A part with a speed other than 1x has a white band of 16 px along the top of its video, with the speed (`0.5x`). The `title` of the band gives the lengths: `0.5x: 6.0 s becomes 12.0 s`.
+4. The timeline stays in clip time: the part keeps its width. The length of the export changes (section 6.2), and thus the predicted size.
+5. The sound of the part follows the speed and keeps its pitch.
+6. fn8 adds no pictures. A part at 0.5x from a clip of 60 fps shows 30 different pictures each second.
+7. On a removed part, `SPEED` is disabled.
+8. `0.25x` is not in this version: it gives 15 pictures each second. It can come with the result of WP-R2 (pictures between the frames).
+
+### 6.11 Crop 9:16
+
+1. `CROP` has 2 segments: `Full` (the whole picture) and `9:16` (the vertical format of TikTok and Shorts). The key C changes between them.
+2. With `9:16`, the player shows the crop frame on the picture: a white frame with the full height of the picture. Its width is 9/16 of the height. The picture outside the frame is dark.
+3. A new crop frame is in the center. A drag moves it left and right. With the focus on the frame, Left and Right move it by 1% of the free width, and Shift makes that 10%. The frame has a grip on its left and right edge.
+4. The clip has one crop position. It does not change during the clip.
+5. A cell at the top left of the frame gives the size of the export picture, for example `506 x 900` from a clip of 1600 x 900. The width is an even number. fn8 does not scale up. The same size is in the data line below the predicted size.
+6. The export picture is smaller, so the predicted size is smaller (section 6.5).
+7. A text item stays inside the crop frame. If the user turns the crop on, fn8 moves a text item that is outside to the nearest position inside.
+8. Other formats (1:1, 4:5), a zoom, and a blurred background at the sides are not in this version.
+
+### 6.12 Text
+
+1. `Text` (key T) adds a text item at the playhead. It is 3.0 s long, or ends at the end handle. It is at the center, at 70% of the height, in size `M`. The caret is in it: the user types at once.
+2. Enter, Esc or a click outside ends the typing. A text item with no text goes away.
+3. A text item has one style: Cascadia Mono Bold (the UI font), white, with a black edge. It has one line. There is no font, color or animation setting.
+4. The size is a part of the height of the export picture: `S` 5%, `M` 8%, `L` 12%. fn8 stops the typing when the text is as wide as the picture (or as the crop frame).
+5. A click on a text item selects it. The selected text item has a thin white frame and, below it, a small bar: the segments `S`, `M`, `L`, and Remove (bin symbol with the hint `X`).
+6. A drag moves the selected text item. With the focus on it, the arrow keys move it by 1%. Enter or a double-click starts the typing: the frame is dashed and has a caret.
+7. While a text item is selected, the key X removes the text item, not the part at the playhead.
+8. Esc has 3 steps: it ends the typing, then it clears the selection, then it goes back to the library.
+9. The text lane shows one bar for each text item. The bar starts and ends with the text item, and shows its text. The bar of the selected text item has a frame, bold text and thick ends. A drag of an end changes the start or the end. A drag of the bar moves it in time. The shortest text item is 0.5 s.
+10. The head of the text lane shows the start and the length of the selected text item (`0:36.0 · 8.0 s`).
+11. Text items do not overlap in time: the picture shows one text item at a time. A drag stops at the next text item.
+12. The times of a text item are clip times. A text item in a removed part does not show. A text item in a part at 0.5x shows for twice the time.
+
+### 6.13 Sound lanes
+
+The clip for Discord keeps one mixed sound track. The separate tracks are in a small file next to the clip. The editor shows them as lanes, below the video, in this order: `Game`, `Discord`, `Mic`. A track that was off when fn8 saved the clip has no lane.
+
+The head of a lane has 2 rows:
+
+| Row | Content |
+|---|---|
+| 1 | The name, the peak level (`-3.1 dB`), the mute toggle |
+| 2 | The volume slider, the volume (`+0 dB`) |
+
+1. Mute toggle: a button with the speaker symbol and `aria-pressed`. The keys Shift+1, Shift+2 and Shift+3 change the mute of lane 1, 2 and 3. The `title` gives the key (`Mute Game (Shift+1)`).
+2. A muted lane has 4 signals: the toggle is inverse, its symbol is the crossed speaker, the waveform is an outline with no fill, and the peak level is gone. The export has no sound from a muted track.
+3. Volume: from -24 dB to +12 dB in steps of 1 dB. A new clip has +0 dB. The slider has a mark at 0 dB. A double-click sets 0 dB. With the focus on the slider, Left and Right change it by 1 dB.
+4. With each lane at +0 dB and not muted, the export sounds the same as the clip.
+5. Peak level: the highest level of the track in the kept parts, after its volume, in dB below full level (0 dB), with a sign and 1 decimal. A peak level over 0 dB is inverse and bold (`+2.9 dB`): the export limits the sound, and the user can hear that.
+6. The player plays the lanes with their volume and mute. What the user hears is what the export has.
+7. Until fn8 has the levels of a track, its lane shows only the center line.
+
+The waveform:
+
+| Property | Rule |
+|---|---|
+| Shape | Steps with straight lines, mirrored around the center line of the lane. One column for each 3 px. |
+| 2 shapes | The outer shape, in gray (`--stroke-control`), is the peak level of the column. The inner shape, solid in the text color, is the average level (RMS). |
+| Height | The level in dB. The edge of the lane is 0 dB. The center is -48 dB or less. Thus quiet speech is still visible. |
+| Loud and quiet | A loud part is high and mostly solid. A quiet part is low. A part with no sound is the center line only. A short loud sound is a gray spike. |
+| Volume | The waveform shows the level after the volume of the lane. At -12 dB the shape is lower. |
+| Muted | The outline of the peak shape, 1 px, no fill |
+| Dropped ranges | Faded to the background (`--lane-dim`) |
+| Color | None. The name in the head and the order give the track. |
+
+### 6.14 Old clip: one `Mix` lane
+
+A clip that fn8 saved before the separate tracks has only the mixed sound. A clip that an export made is the same (section 6.8).
+
+1. The editor shows one lane with the name `Mix`. It has the same head: peak level, mute toggle (Shift+1), volume.
+2. There are no controls for Game, Discord and Mic. The tooltip of `TRACKS` says why (section 10.3).
+3. Each other edit works the same: cuts, speed, crop, text.
 
 ## 7. Settings
 
@@ -448,20 +622,58 @@ This section replaces each UI text of `design/spec.md`. Data (titles, games, siz
 | Place | Text | Tooltip of the help glyph |
 |---|---|---|
 | Header | `Copy` | |
-| `More` menu | `Favorite`, `Unfavorite`, `Rename`, `Folder`, `Delete` | |
+| `More` menu | `Favorite`, `Unfavorite`, `Rename`, `Folder`, `Reset edits`, `Delete` | |
+| Tools row | `Split`, `Remove`, `Restore`, `Text`, `Undo` | |
+| Tools row, speed | `SPEED`, `0.5x`, `1x`, `2x`, `4x` | `The speed applies to the part at the playhead, and the sound keeps its pitch.` |
+| Tools row, crop | `CROP`, `Full`, `9:16` | `9:16 is the vertical format for TikTok and Shorts, and a drag moves the frame.` |
+| Timeline heads | `TRACKS`, `TEXT`, `VIDEO` | `Each lane shows one sound track, with its volume and its peak level in dB.` |
+| Timeline heads, old clip | `TRACKS` | `This clip has only the mixed sound, because an older fn8 version saved it.` |
+| Lane names | `Game`, `Discord`, `Mic`, `Mix` | |
+| Text item | `S`, `M`, `L` | |
 | Panel | `EXPORT`, `PREDICTED`, `EXPORTING` | |
 | Targets | `Original`, `Fit 20 MB`, `Fit 50 MB`, `Custom` | |
 | Custom fields | `Limit`, `Height`, `FPS` | |
 | Over the limit | (data: `+1.3 MB`) | `Discord rejects this file, so use Fit 20 MB or a selection of 28 s or less.` |
+| Over the limit after an edit | (data: `+4.2 MB`) | `Slow motion makes the clip longer, so use Fit 50 MB or remove 5.3 s.` |
 | Main button | `Export` | `Export encodes the selection again for the target and copies the new clip.` |
 | Second button | `Save copy` | `Save copy is instant and keeps the quality, but cuts on whole seconds (0:12 to 0:46, 26.7 MB).` |
+| Second button, with cuts | `Save copy` | `Save copy is instant and keeps the quality, but each part starts on a whole second (29.8 MB).` |
 | Second button, disabled | `Save copy` | `Move a handle first, because this is the whole clip.` |
+| Second button, disabled by an edit | `Save copy` | `Speed, crop and text need Export, because Save copy does not encode the video.` |
 | Exporting | `Cancel` | |
+| Export failed | `Export failed`, `Retry` | `The encoder returned an error, and the original clip did not change.` |
 | Done | `Copied`, `Copy again`, `Folder`, `New export` | `The new clip is on the clipboard and in the library, under Today.` |
 
-`aria-label` of the symbol buttons: `Library` (Back), `More`, `Play`, `Pause`, `Mute`, `Unmute`.
+The key hints in the tools row: `S`, `X`, `[ ]`, `C`, `T`, `Ctrl+Z`.
 
-The numbers in a tooltip are computed (the limit, the range, the size, the seconds).
+`aria-label` of the symbol buttons: `Library` (Back), `More`, `Play`, `Pause`, `Mute`, `Unmute`, `Mute Game`, `Mute Discord`, `Mute Mic`, `Mute Mix`, `Remove text`. A lane mute toggle keeps its label and changes `aria-pressed`.
+
+Other names for a screen reader:
+
+| Element | Name |
+|---|---|
+| Tools row (`role="toolbar"`) | `Edit` |
+| Speed segments, crop segments, size segments | `Speed of this part`, `Crop`, `Text size` |
+| Lane (`role="group"`) | `Game track`, `Discord track`, `Mic track`, `Mix track` |
+| Waveform (`role="img"`) | `Game waveform`, and the same for each track |
+| Volume slider | `Game volume`, with the value text `+0 dB` |
+| Handles, crop frame | `Clip start`, `Clip end`, `Crop position` |
+
+The `title` of a control with no help glyph (1 line, with the key):
+
+| Control | `title` |
+|---|---|
+| `Split` | `Split at the playhead (S)` |
+| `Remove`, `Restore` | `Remove this part (X)`, `Restore this part (X)` |
+| `Text` | `Add text at the playhead (T)` |
+| Mute toggle | `Mute Game (Shift+1)` |
+| Peak level | `Peak level of the kept parts`. Over 0 dB: `Peak level of the kept parts. Over 0 dB: the export limits it.` |
+| Tag of a removed part | `Removed: 0:20.0 to 0:26.0` |
+| Speed band | `0.5x: 6.0 s becomes 12.0 s` |
+| Bar of a text item | `0:36.0 to 0:44.0` |
+| Hatched bar | `Save copy uses this range` |
+
+The numbers in a tooltip and in a `title` are computed (the limit, the range, the size, the seconds).
 
 ### 10.4 Snackbars
 
@@ -556,20 +768,30 @@ Keys list of the library:
 | / | `Search` |
 | Ctrl+, | `Settings` |
 
-Keys list of the editor:
+Keys list of the editor (version 2.1). The 8 rows from `S` to Ctrl+Y are new. The row of M has a new text, because there are 2 kinds of mute now.
 
-| Key | Text |
-|---|---|
-| Space | `Play` |
-| Left/Right | `1 s` |
-| ,/. | `1 frame` |
-| I/O | `Start/End` |
-| M | `Mute` |
-| 1-4 | `Target` |
-| Ctrl+Enter | `Export` |
-| Ctrl+S | `Save copy` |
-| Ctrl+C | `Copy` |
-| Esc | `Back` |
+| Key | Text | What it does |
+|---|---|---|
+| Space | `Play` | |
+| Left/Right | `1 s` | |
+| ,/. | `1 frame` | |
+| I/O | `Start/End` | |
+| S | `Split` | Split at the playhead |
+| X | `Remove` | Remove or restore the part at the playhead. With a selected text item: remove the text item. |
+| [/] | `Speed` | Slower and faster for the part at the playhead |
+| C | `Crop` | `Full` or `9:16` |
+| T | `Text` | Add a text item at the playhead |
+| Shift+1-3 | `Mute track` | Mute or unmute lane 1, 2, 3 |
+| M | `Mute player` | Was `Mute`. The key and the function did not change. |
+| Ctrl+Z | `Undo` | |
+| Ctrl+Y | `Redo` | |
+| 1-4 | `Target` | |
+| Ctrl+Enter | `Export` | |
+| Ctrl+S | `Save copy` | |
+| Ctrl+C | `Copy` | |
+| Esc | `Back` | With a text item: section 6.12 rule 8 |
+
+No new key is a key of version 2. The keys of the `More` menu also stay free: F (`Favorite`), F2 (`Rename`), Del (`Delete`, which deletes the clip). Thus `Remove` uses X and not Del. S, C and X have no Ctrl, so they are different from Ctrl+S, Ctrl+C and the cut command of Windows (Ctrl+X, not used). Shift+1-3 are different from 1-4. The UI reads the position of a key (`KeyboardEvent.code`), so `[`, `]` and Shift+1 work on each keyboard layout.
 
 The Keys list of the settings: Tab `Next`, Up/Down `Section`, Ctrl+1 `Library`.
 
@@ -608,3 +830,74 @@ Run all checks: `python design/v2/check.py`. Add `--screenshots` to write the PN
 Not counted by the word check: data (`data-content`), tooltips (`role="tooltip"`), key hints, hidden text for a screen reader, and on the 3 sheets (components, tray icons, index) the text about the design (`data-doc`).
 
 The mockup checks need the Python packages `playwright` (with Chromium) and `Pillow`. The browser is headless: no window opens.
+
+## 13. Editor version 2.1: signals, tokens, checks, decisions
+
+### 13.1 States with no color (additions to section 9)
+
+| State | Signal |
+|---|---|
+| Kept part | White line above and below the video |
+| Removed part | Dark video, faded lanes, a tag with a cross and the length |
+| Split | Thin line through each row with a short bar at the top. The playhead has a square at the top. |
+| Part with a speed | White band along the top of the video with the speed as text |
+| Active speed, active crop, active text size | Inverse segment (as each segment in version 2) |
+| Loud sound | High and solid waveform |
+| Quiet sound | Low waveform |
+| No sound | Center line only |
+| Muted lane | Inverse toggle, crossed speaker, waveform as an outline with no fill, no peak level |
+| Peak level over 0 dB | Inverse cell, bold, plus sign |
+| Crop | White frame with 2 grips, dark picture outside, a cell with the output size |
+| Selected text item | Thin white frame on the picture. Frame, bold text and thick ends on its bar. |
+| Text item while the user types | Dashed frame and a caret |
+| Tools and timeline during an export | 50% opacity, controls disabled |
+
+The hatch keeps its 2 meanings of version 2 (over the limit, the range of `Save copy`). A removed part is not hatched.
+
+### 13.2 Symbol and tokens
+
+1. One new symbol: the crossed speaker (`mute` in `build.py`), for a muted lane. It has straight lines only.
+2. New tokens in `tokens.css` (no existing token changed): `--lane-dim` (dark and light), `--video-text`, `--video-text-edge`, `--lane-head-width`, `--lane-height`, `--lane-text-height`, `--handle-label-room`.
+3. New pair in the contrast check: `--video-text` on `--video-text-edge` (21:1). The pair `--on-handle` on `--handle` has the text limit now, because the speed band has text.
+4. `components.css` has the new parts under `Editor: crop and text on the picture`, `Editor: edit tools`, `Editor: timeline`, `Editor: sound lanes` and `Editor: marks on the timeline`. The class `.trim-dim` is gone (`.tl-drop` replaces it). The time of a handle (`.handle-label`) is a child of `.selection` now.
+5. The muted look uses `.lane:has(.lane-mute[aria-pressed="true"])`. Thus `aria-pressed` is the only place for the mute state, and the look cannot disagree with it.
+
+### 13.3 Checks (additions to section 12)
+
+| Check | Fails when |
+|---|---|
+| mockups: lanes | A sound lane (`.lane`) is not a `role="group"` with a name. Its waveform (`svg.wave`) is not a `role="img"` with a name. A lane does not have exactly 1 mute toggle. A mute toggle (`.lane-mute`) is not a button, or has no `aria-pressed` of `true` or `false`. A muted lane does not show the outline look, or a lane with sound shows it. A waveform or a mute toggle is outside a lane. |
+| mockups: overflow | Also for the tools row, each tool group, each head of the timeline, each lane row, the speed band, the tag of a removed part and the controls of a selected text item |
+| mockups: words | `.lane-name` is a label (3 words or fewer) |
+
+The self-test has 65 cases now (section 12 says 59). The 6 new cases are bad lanes: no name on the lane, no name on the waveform, no `aria-pressed`, a toggle that is not a button, no toggle, and a muted lane that looks like a lane with sound. Each case must make the lane check fail.
+
+### 13.4 Decisions that the integrator must know
+
+Packages: WP-X1 (export engine, cuts), WP-A4 (separate tracks), WP-U3 (builds this editor), WP-X2 (export of speed, crop, text, track mix).
+
+1. The edits of a clip are one small record. A possible form: `start_ms`, `end_ms`, `splits: [ms]`, for each part `removed` and `speed`, `crop_x` (0 to 1, or none), `texts: [{start_ms, end_ms, text, x, y, size}]`, `tracks: [{id, gain_db, muted}]`. fn8 must store it with the clip (section 6.8 rule 1). The place is open.
+2. `fn8-export` has kept segments and one target (`ExportJob`). Cuts fit that form. Speed, crop, text and the track mix need more fields (WP-X2).
+3. `plan()` must give the predicted size for the edits: the length after the speed, and the picture size after the crop. The UI shows only what `plan()` returns.
+4. `Save copy` with several kept parts is `ExportMode::KeyframeCopy` with several segments. [INFERENCE] `Save copy` with a changed track volume can copy the video and encode only the mixed sound. If WP-X2 cannot do that, disable `Save copy` for a volume or mute change, and add `track volume` to the tooltip of section 6.6.
+5. The separate tracks must have the same gain as the saved mix (the loudness gain of `audio.normalize`), or fn8 must store that gain. If not, rule 4 of section 6.13 is false.
+6. The export does not apply the loudness rule again: the user set the levels. It limits the mix at -1 dBFS.
+7. The UI needs the levels of each track: for each column, the peak and the average level (RMS). For example `levels(clip, track, columns) -> [(peak_db, rms_db)]`, computed one time and kept. At 728 px a lane has 243 columns.
+8. [INFERENCE] Text needs no font code in the export: the UI can draw each text item to a transparent picture, and the export lays it on the video. The font is Cascadia Mono Bold, which Windows 11 has.
+9. [INFERENCE] The sound of a part with a speed can use the FFmpeg filter `atempo`, which keeps the pitch.
+10. The player must show the edits (section 6.8 rule 8). The video element can skip removed parts and set the play speed of a part. The mix of 3 tracks in the player needs the separate tracks as sound sources.
+11. The product needs a box with the size of the video picture (without the letterbox) for the crop frame and the text items. In the mockups the fake picture is that box.
+12. Nobody used this design with a real pointer, a real keyboard or real sound. The mockups are static, and the levels in the lanes are made by `build.py`. The owner must accept the look.
+
+### 13.5 Not in this version
+
+| Left out | Reason |
+|---|---|
+| Spectrograms | The owner chose waveforms. |
+| Solo, fades, pan, effects for a track | 3 tracks with mute and volume do the job. |
+| A zoom of the timeline | A clip is 15 to 120 s. The keys `,` and `.` move by 1 frame. |
+| Parts in a new order, several clips in one export | fn8 edits one clip. |
+| `0.25x`, speed curves, frame blending | Section 6.10 rule 8. WP-R2 examines this. |
+| Crop formats other than 9:16, a crop that moves, a blurred background | One format and one position: 1 key. |
+| Fonts, colors, animation and several lines for text | One style that is readable on each picture. |
+| Transitions, music, stickers, freeze frame, subtitles | Not in the owner's 5 edits. |

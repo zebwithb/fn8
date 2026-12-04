@@ -30,6 +30,9 @@ Checks:
                 tooltip (aria-describedby, role="tooltip") of 1 sentence that is hidden
                 by default and shows inside the window on keyboard focus
               - each button with no word has an aria-label
+              - each sound lane of the editor is a group with a name, its waveform is an
+                image with a name, and its mute toggle is a button with a pressed state
+                (aria-pressed). A muted lane must look different: an outline with no fill.
 6. self-test  Each check above gets a bad input (for example a 2 px radius, a blue text
               color, a sentence of 9 words, a tooltip that is always visible, a symbol
               button with no aria-label) and must report it. A check that cannot fail is
@@ -88,7 +91,8 @@ PAIRS: list[tuple[str, list[str], float, str]] = [
     ("--focus", ["--bg", "--surface", "--surface-raised", "--selected"], SHAPE_LIMIT, "focus ring"),
     ("--inv", ["--bg", "--surface", "--surface-raised", "--surface-hover", "--selected"], SHAPE_LIMIT, "inverse fill next to a surface"),
     ("--mid", ["--bg", "--surface", "--surface-raised"], SHAPE_LIMIT, "warning tag next to a surface"),
-    ("--on-handle", ["--handle"], SHAPE_LIMIT, "grip mark and edge of a trim handle"),
+    ("--on-handle", ["--handle"], TEXT_LIMIT, "grip mark and edge of a trim handle, text of a speed band"),
+    ("--video-text", ["--video-text-edge"], TEXT_LIMIT, "text on the video against its edge"),
 ]
 
 # Text tokens that the check leaves out on purpose.
@@ -294,12 +298,13 @@ ALLOWED_CHARACTERS = "·…"
 # Containers whose content must not be wider than the container.
 NO_OVERFLOW_X = (
     ".topbar, .tab, .status, .toolbar, .statusbar, .sidebar, .nav-item, .card-foot, .card-progress, .editor-header, "
-    ".transport, .panel, .target, .size-meter, .size-meter-format, .export-actions, .action-row, .result, .result-row, "
+    ".transport, .tools, .tool-group, .panel, .target, .size-meter, .size-meter-format, .export-actions, .action-row, .result, .result-row, "
+    ".tl-head, .lane-row, .speed, .cut-tag, .video-text-tools, "
     ".setting, .setting-control, .firstrun-body, .firstrun-foot, .choices, .choice, .stepper, .check, .infobar, .snackbar, "
     ".menu-item, .custom-fields, .keys-list, .badge-size, .btn, .icon-btn, .segmented, .switch, .tip"
 )
 # Containers whose content must not be higher than the container.
-NO_OVERFLOW_Y = ".topbar, .statusbar, .toolbar, .panel, .sidebar, .settings-pane, .firstrun-body, .editor-header, .transport"
+NO_OVERFLOW_Y = ".topbar, .statusbar, .toolbar, .panel, .sidebar, .settings-pane, .firstrun-body, .editor-header, .transport, .tools, .tl-head"
 
 # The word limits of the design. A word is a group of characters with a letter or a digit.
 WORD_LIMITS = {
@@ -307,7 +312,7 @@ WORD_LIMITS = {
     "label": 3,
     "button": 2,
     "tip": 20,  # a tooltip is 1 sentence
-    "labelSelector": ".label, .setting-name, .infobar-title, .target-name, .check-name, .nav-item, .tab, .step, .statusbar-mode, .topbar-title",
+    "labelSelector": ".label, .setting-name, .infobar-title, .target-name, .check-name, .nav-item, .tab, .step, .statusbar-mode, .topbar-title, .lane-name",
     "buttonSelector": "button, .btn, .icon-btn, [role=button], [role=menuitem]",
 }
 
@@ -542,6 +547,49 @@ PAGE_TEST = r"""([allowedCharacters, noOverflowX, noOverflowY, isSheet, width, h
     }
   }
 
+  // ---- Sound lanes: a name for the lane and for its waveform, and a mute toggle with a pressed state.
+  const named = (element) => {
+    if ((element.getAttribute("aria-label") || "").trim() !== "") return true;
+    const label = document.getElementById(element.getAttribute("aria-labelledby") || "");
+    return label !== null && label.textContent.trim() !== "";
+  };
+  for (const lane of document.body.querySelectorAll(".lane")) {
+    const where = describe(lane);
+    if (lane.getAttribute("role") !== "group" || !named(lane)) {
+      add(`lane: ${where}: a waveform lane has no accessible name (role="group" with an aria-label)`);
+    }
+    const wave = lane.querySelector("svg.wave");
+    if (wave === null) {
+      add(`lane: ${where}: the lane has no waveform (svg.wave)`);
+    } else if (wave.getAttribute("role") !== "img" || !named(wave)) {
+      add(`lane: ${where}: the waveform has no accessible name (role="img" with an aria-label)`);
+    }
+    const toggles = lane.querySelectorAll(".lane-mute").length;
+    if (toggles !== 1) add(`lane: ${where}: a lane must have 1 mute toggle, this lane has ${toggles}`);
+  }
+  for (const wave of document.body.querySelectorAll("svg.wave")) {
+    if (wave.closest(".lane") === null) add(`lane: ${describe(wave)}: a waveform is outside a lane`);
+  }
+  for (const toggle of document.body.querySelectorAll(".lane-mute")) {
+    const where = `${describe(toggle)} '${toggle.getAttribute("aria-label") || ""}'`;
+    const pressed = toggle.getAttribute("aria-pressed");
+    if (toggle.tagName !== "BUTTON") add(`lane: ${where}: the mute toggle is not a button`);
+    if (pressed !== "true" && pressed !== "false") {
+      add(`lane: ${where}: the mute toggle has no pressed state (aria-pressed="true" or "false")`);
+      continue;
+    }
+    const lane = toggle.closest(".lane");
+    const peak = lane === null ? null : lane.querySelector(".wave-peak");
+    const average = lane === null ? null : lane.querySelector(".wave-rms");
+    if (lane === null) add(`lane: ${where}: the mute toggle is outside a lane`);
+    if (peak === null || average === null) continue;
+    // A muted lane shows the outline of the peak level only.
+    const outline = getComputedStyle(peak).fill === "none" && getComputedStyle(average).display === "none";
+    if (outline !== (pressed === "true")) {
+      add(`lane: ${where}: the waveform does not show the mute state (muted: an outline with no fill, not muted: solid)`);
+    }
+  }
+
   // ---- The boxes of the game pictures, for the pixel check.
   const boxes = [...document.querySelectorAll(".footage")].map((footage) => {
     const box = footage.getBoundingClientRect();
@@ -649,6 +697,15 @@ GOOD_HELP = (
 )
 SYMBOL = '<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2H14V14H2Z"/></svg>'
 
+# One sound lane of the editor that passes the lane check. A case below changes one thing in it.
+GOOD_LANE = (
+    '<div class="timeline" style="--seconds: 60"><div class="tl-row lane" role="group" aria-label="Game track">'
+    '<div class="tl-head lane-head"><div class="lane-row"><span class="lane-name">Game</span>'
+    f'<button class="lane-mute" type="button" aria-pressed="false" aria-label="Mute Game">{SYMBOL}</button></div></div>'
+    '<div class="tl-body lane-wave"><svg class="wave" viewBox="0 0 4 100" preserveAspectRatio="none" role="img" aria-label="Game waveform">'
+    '<path class="wave-peak" d="M0 50V20H4V80H0Z"/><path class="wave-rms" d="M0 50V35H4V65H0Z"/></svg></div></div></div>'
+)
+
 # (name, body of the page, text that the report must contain). The first page is good: it must have no problem.
 PAGE_CASES: list[tuple[str, str, str | None]] = [
     (
@@ -656,7 +713,9 @@ PAGE_CASES: list[tuple[str, str, str | None]] = [
         '<p>Fits · 18.4/20 MB…</p><div class="thumb" style="width: 160px"><div class="footage footage--valorant"></div></div>'
         '<p data-content>A clip title of the user that has more than six words</p>'
         f'<p><span class="label">Size limit</span> {GOOD_HELP}</p>'
-        f'<button class="icon-btn" type="button" aria-label="More">{SYMBOL}</button><button class="btn" type="button">Save copy<span class="hint">Ctrl+S</span></button>',
+        f'<button class="icon-btn" type="button" aria-label="More">{SYMBOL}</button><button class="btn" type="button">Save copy<span class="hint">Ctrl+S</span></button>'
+        + GOOD_LANE
+        + GOOD_LANE.replace("Game", "Mic").replace('aria-pressed="false"', 'aria-pressed="true"'),
         None,
     ),
     ("a sentence of 9 words on a screen", "<p>fn8 keeps this much of the game in memory.</p>", "has 9 words, the limit is 6"),
@@ -701,6 +760,16 @@ PAGE_CASES: list[tuple[str, str, str | None]] = [
     ),
     ("a symbol button with no aria-label", f'<button class="icon-btn" type="button">{SYMBOL}</button>', "a button with no word has no aria-label"),
     ("a symbol button with only a key hint", f'<button class="icon-btn" type="button">{SYMBOL}<span class="hint">Del</span></button>', "a button with no word has no aria-label"),
+    ("a waveform lane with no accessible name", GOOD_LANE.replace(' aria-label="Game track"', ""), "a waveform lane has no accessible name"),
+    ("a waveform with no accessible name", GOOD_LANE.replace(' aria-label="Game waveform"', ""), "the waveform has no accessible name"),
+    ("a mute toggle with no pressed state", GOOD_LANE.replace(' aria-pressed="false"', ""), "the mute toggle has no pressed state"),
+    ("a mute toggle that is not a button", GOOD_LANE.replace("<button", "<span").replace("</button>", "</span>").replace(' type="button"', ' role="button"'), "the mute toggle is not a button"),
+    ("a lane with no mute toggle", GOOD_LANE.replace('class="lane-mute"', 'class="icon-btn"'), "a lane must have 1 mute toggle"),
+    (
+        "a muted lane that looks like a lane with sound",
+        GOOD_LANE.replace('aria-pressed="false"', 'aria-pressed="true"').replace('class="wave-rms"', 'class="wave-rms" style="display: inline"'),
+        "the waveform does not show the mute state",
+    ),
     ("a 2 px radius on an element", '<div style="width: 40px; height: 40px; border-radius: 2px"></div>', "radius:"),
     ("a 2 px radius in a hover rule", "<style>.bad:hover { border-top-left-radius: 2px; }</style><p class=\"bad\">text</p>", "radius: rule"),
     ("a 2 px radius on a scroll bar thumb", "<style>.bad::-webkit-scrollbar-thumb { border-radius: 2px; }</style><p class=\"bad\">text</p>", "radius: rule"),

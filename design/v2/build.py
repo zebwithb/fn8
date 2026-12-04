@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import itertools
 import math
+import random
 import sys
 from html import escape
 from pathlib import Path
@@ -54,6 +55,7 @@ ICONS = {
     "plus": "M7 2 H9 V7 H14 V9 H9 V14 H7 V9 H2 V7 H7 Z",
     "bin": "M2 3 H6 V1.5 H10 V3 H14 V5 H2 Z M3 6 H13 V14.5 H3 Z M5.5 8 V12.5 H7 V8 Z M9 8 V12.5 H10.5 V8 Z",
     "volume": "M1.5 6 H4.5 L8.5 2 V14 L4.5 10 H1.5 Z M10.5 5 H12 V11 H10.5 Z M13.5 3 H15 V13 H13.5 Z",
+    "mute": "M1.5 6 H4.5 L8.5 2 V14 L4.5 10 H1.5 Z M10.25 6.5 L11.25 5.5 L12.75 7 L14.25 5.5 L15.25 6.5 L13.75 8 L15.25 9.5 L14.25 10.5 L12.75 9 L11.25 10.5 L10.25 9.5 L11.75 8 Z",
     # Recorder states: the same shapes as the tray icons.
     "state-off": "M1 1 H15 V15 H1 Z M3 3 V13 H13 V3 Z",
     "state-buffering": "M1 1 H15 V15 H1 Z M3 3 V13 H13 V3 Z M5 5 H11 V11 H5 Z",
@@ -119,12 +121,12 @@ def mark(kind: str) -> str:
     return f'<span class="mark{cls}" role="img" aria-label="{word}">{ico(icon)}</span>'
 
 
-def infobar(kind: str, title: str, detail: str = "", tip: str = "", actions: str = "", role: str = "alert") -> str:
+def infobar(kind: str, title: str, detail: str = "", tip: str = "", actions: str = "", role: str = "alert", tip_cls: str = "") -> str:
     return (
         f'<div class="infobar{" infobar--error" if kind == "error" else ""}" role="{role}">{mark(kind)}'
         f'<span class="infobar-title">{title}</span>'
         + (data(detail, "infobar-data") if detail else "")
-        + (help_tip(title, tip) if tip else "")
+        + (help_tip(title, tip, tip_cls) if tip else "")
         + (f'<div class="infobar-actions">{actions}</div>' if actions else "")
         + "</div>"
     )
@@ -589,7 +591,15 @@ EDITOR_KEYS = [
     ("Left/Right", "1 s"),
     (",/.", "1 frame"),
     ("I/O", "Start/End"),
-    ("M", "Mute"),
+    ("S", "Split"),
+    ("X", "Remove"),
+    ("[/]", "Speed"),
+    ("C", "Crop"),
+    ("T", "Text"),
+    ("Shift+1-3", "Mute track"),
+    ("M", "Mute player"),
+    ("Ctrl+Z", "Undo"),
+    ("Ctrl+Y", "Redo"),
     ("1-4", "Target"),
     ("Ctrl+Enter", "Export"),
     ("Ctrl+S", "Save copy"),
@@ -597,12 +607,22 @@ EDITOR_KEYS = [
     ("Esc", "Back"),
 ]
 
-EDITOR_MENU = [("Favorite", "F", "active"), ("Rename", "F2", ""), ("Folder", "", ""), None, ("Delete", "Del", "")]
+EDITOR_MENU = [("Favorite", "F", "active"), ("Rename", "F2", ""), ("Folder", "", ""), ("Reset edits", "", ""), None, ("Delete", "Del", "")]
 
 TIP_EXPORT = "Export encodes the selection again for the target and copies the new clip."
 TIP_SAVE_COPY = "Save copy is instant and keeps the quality, but cuts on whole seconds (0:12 to 0:46, 26.7 MB)."
+TIP_SAVE_COPY_PARTS = "Save copy is instant and keeps the quality, but each part starts on a whole second (29.8 MB)."
 TIP_SAVE_COPY_OFF = "Move a handle first, because this is the whole clip."
+TIP_SAVE_COPY_EDITS = "Speed, crop and text need Export, because Save copy does not encode the video."
 TIP_OVER = "Discord rejects this file, so use Fit 20 MB or a selection of 28 s or less."
+TIP_OVER_EDITS = "Slow motion makes the clip longer, so use Fit 50 MB or remove 5.3 s."
+TIP_EXPORT_FAILED = "The encoder returned an error, and the original clip did not change."
+TIP_TRACKS = "Each lane shows one sound track, with its volume and its peak level in dB."
+TIP_MIX = "This clip has only the mixed sound, because an older fn8 version saved it."
+TIP_SPEED = "The speed applies to the part at the playhead, and the sound keeps its pitch."
+TIP_CROP = "9:16 is the vertical format for TikTok and Shorts, and a drag moves the frame."
+
+SPEEDS = ["0.5x", "1x", "2x", "4x"]
 
 
 def target(key: int, name: str, size: str = "", limit: str = "", over: bool = False, selected: bool = False) -> str:
@@ -613,38 +633,234 @@ def target(key: int, name: str, size: str = "", limit: str = "", over: bool = Fa
     )
 
 
-def timeline(seconds: int, scene: str, start: float, end: float, playhead: float, ghost: tuple[float, float] | None = None, locked: bool = False) -> str:
-    def percent(value: float) -> str:
-        return f"{value / seconds * 100:.3f}%"
+# ---- Sound lanes. The levels are synthetic: build.py reads no sound file.
 
-    def clock(value: float) -> str:
-        return f"{int(value // 60)}:{value % 60:04.1f}"
+TRACK_NAMES = {"game": "Game", "discord": "Discord", "mic": "Mic", "mix": "Mix"}
+WAVE_COLUMNS = 240  # the product draws one column for each 3 px of the lane
+WAVE_FLOOR = -48.0  # dB. A level at the floor or below has no height.
+SILENCE = -120.0
 
-    labels = "".join(f'<span style="left: {percent(tick)}" data-content>{tick // 60}:{tick % 60:02d}</span>' for tick in range(0, seconds, 10))
-    frames = f'<div class="frame"><div class="footage footage--{scene}"></div></div>' * 12
-    ghost_html = ""
-    if ghost:
-        ghost_html = f'<div class="ghost" style="left: {percent(ghost[0])}; width: {percent(ghost[1] - ghost[0])}" title="Save copy uses this range"></div>'
+# The moments of a 60 s clip, as parts of its length: (center, width, strength) of each fight in the
+# game, and (start, end, average level in dB) of each time that a person speaks.
+GAME_FIGHTS = [(0.27, 0.06, 0.8), (0.50, 0.065, 0.9), (0.635, 0.04, 1.15), (0.87, 0.05, 0.45)]
+SPEECH = {
+    "discord": [(0.05, 0.09, -20), (0.15, 0.17, -24), (0.30, 0.36, -17), (0.41, 0.435, -22), (0.65, 0.725, -13), (0.78, 0.82, -19), (0.92, 0.95, -22)],
+    "mic": [(0.275, 0.29, -22), (0.625, 0.675, -11), (0.69, 0.71, -16), (0.83, 0.85, -24)],
+}
+
+
+def track_levels(kind: str) -> list[tuple[float, float]]:
+    """The peak level and the average level (RMS) in dB for each column of a lane. The same on each run."""
+    if kind == "mix":
+        parts = [track_levels(name) for name in ("game", "discord", "mic")]
+        return [
+            (max(peak for peak, _ in column), 10 * math.log10(sum(10 ** (rms / 10) for _, rms in column)))
+            for column in zip(*parts)
+        ]
+    noise = random.Random(f"fn8 {kind}")
+    levels = []
+    for index in range(WAVE_COLUMNS):
+        at = (index + 0.5) / WAVE_COLUMNS
+        if kind == "game":
+            fight = max(strength * math.exp(-(((at - center) / width) ** 2)) for center, width, strength in GAME_FIGHTS)
+            rms = -40 + 23 * fight + 2 * math.sin(index * 0.35) + noise.uniform(-2, 2)
+            peak = rms + noise.uniform(4, 7) + (6 if noise.random() < 0.14 else 0)  # some shots are louder
+        else:
+            level = next((level for start, end, level in SPEECH[kind] if start <= at < end), None)
+            if level is None or noise.random() < 0.16:  # no speech, or a pause between 2 words
+                levels.append((SILENCE, SILENCE))
+                continue
+            rms = level - noise.uniform(0, 9)
+            peak = rms + noise.uniform(5, 9)
+        levels.append((min(peak, -1.0), rms))
+    return levels
+
+
+def wave_path(levels: list[float]) -> str:
+    """A shape of steps around the center line of a 100 unit high box. Straight lines only."""
+
+    def number(value: float) -> str:
+        return f"{round(value, 1):g}"
+
+    halves = [max(0.0, min(1.0, (level - WAVE_FLOOR) / -WAVE_FLOOR)) * 48 for level in levels]
+    steps = ["M0 50"]
+    for index, half in enumerate(halves):
+        steps.append(f"V{number(50 - half)}H{index + 1}")
+    steps.append("V50")
+    for index in range(len(halves) - 1, -1, -1):
+        steps.append(f"V{number(50 + halves[index])}H{index}")
+    return "".join(steps) + "Z"
+
+
+def volume_slider(name: str, gain: int) -> str:
+    """The volume of one track: -24 to +12 dB, with a mark at 0 dB."""
+    percent = f"{(gain + 24) / 36 * 100:.3f}%"
     return (
-        f'<div class="timeline{" is-locked" if locked else ""}" style="--seconds: {seconds}">'
-        f'<div class="ruler" aria-hidden="true">{labels}</div><div class="filmstrip">{frames}</div>'
-        f'<div class="trim-dim" style="left: 0; width: {percent(start)}"></div>'
-        f'<div class="trim-dim" style="left: {percent(end)}; right: 0"></div>{ghost_html}'
-        f'<div class="selection" style="left: {percent(start)}; right: {percent(seconds - end)}">'
-        f'<div class="handle handle--start" role="slider" tabindex="0" aria-label="Clip start" aria-valuemin="0" aria-valuemax="{seconds}" '
-        f'aria-valuenow="{start:g}" aria-valuetext="{clock(start)}">{data(clock(start), "handle-label")}</div>'
-        f'<div class="handle handle--end" role="slider" tabindex="0" aria-label="Clip end" aria-valuemin="0" aria-valuemax="{seconds}" '
-        f'aria-valuenow="{end:g}" aria-valuetext="{clock(end)}">{data(clock(end), "handle-label")}</div></div>'
-        f'<div class="playhead" style="left: {percent(playhead)}"></div></div>'
+        f'<div class="slider slider--lane" role="slider" tabindex="0" aria-label="{name} volume" aria-valuemin="-24" aria-valuemax="12" '
+        f'aria-valuenow="{gain}" aria-valuetext="{gain:+d} dB"><div class="slider-track"></div><div class="slider-zero" style="left: 66.667%"></div>'
+        f'<div class="slider-fill" style="width: {percent}"></div><div class="slider-thumb" style="left: {percent}"></div></div>'
     )
 
 
-def size_meter(size: str, limit: str, fill: float, format_line: str, over_by: str = "", over_from: float | None = None) -> str:
+def lane(kind: str, number: int, kept: list[tuple[float, float]], seconds: float, gain: int = 0, muted: bool = False) -> str:
+    """One sound lane. `kept` gives the parts that the export keeps: the peak readout is their highest level."""
+    name = TRACK_NAMES[kind]
+    levels = [(peak + gain, rms + gain) for peak, rms in track_levels(kind)]
+    in_kept = [
+        peak
+        for index, (peak, _) in enumerate(levels)
+        if any(start <= (index + 0.5) / WAVE_COLUMNS * seconds < end for start, end in kept)
+    ]
+    peak = max(in_kept)
+    peak_title = "Peak level of the kept parts" + (". Over 0 dB: the export limits it." if peak > 0 else "")
+    peak_html = "" if muted else f'<span class="lane-peak{" is-over" if peak > 0 else ""}" title="{peak_title}" data-content>{peak:+.1f} dB</span>'
+    mute = (
+        f'<button class="lane-mute" type="button" aria-pressed="{"true" if muted else "false"}" aria-label="Mute {name}" '
+        f'title="Mute {name} (Shift+{number})">{ico("mute" if muted else "volume")}</button>'
+    )
+    return (
+        f'<div class="tl-row lane" role="group" aria-label="{name} track">'
+        f'<div class="tl-head lane-head"><div class="lane-row"><span class="lane-name">{name}</span>{peak_html}{mute}</div>'
+        f'<div class="lane-row">{volume_slider(name, gain)}{data(f"{gain:+d} dB", "lane-gain")}</div></div>'
+        f'<div class="tl-body lane-wave"><svg class="wave" viewBox="0 0 {WAVE_COLUMNS} 100" preserveAspectRatio="none" role="img" aria-label="{name} waveform">'
+        f'<path class="wave-peak" d="{wave_path([peak for peak, _ in levels])}"/>'
+        f'<path class="wave-rms" d="{wave_path([rms for _, rms in levels])}"/></svg></div></div>'
+    )
+
+
+# (track, volume in dB, muted)
+TRACKS = [("game", 0, False), ("discord", 0, False), ("mic", 0, False)]
+
+
+def clock(value: float) -> str:
+    return f"{int(value // 60)}:{value % 60:04.1f}"
+
+
+def timeline(
+    seconds: int,
+    scene: str,
+    start: float,
+    end: float,
+    playhead: float,
+    tracks: list[tuple[str, int, bool]] | None = None,
+    splits: tuple[float, ...] = (),
+    removed: tuple[tuple[float, float], ...] = (),
+    speeds: tuple[tuple[float, float, str], ...] = (),
+    texts: tuple[tuple[float, float, str, bool], ...] = (),
+    ghosts: tuple[tuple[float, float], ...] = (),
+    locked: bool = False,
+) -> str:
+    """The ruler, the text lane, the video and the sound lanes, with the marks of the edits.
+
+    `splits` are the borders between parts. `removed` are the parts that the export drops. `speeds` are parts with
+    a speed other than 1x: (start, end, speed). `texts` are text items: (start, end, text, selected). `ghosts` are
+    the whole-second ranges that Save copy uses.
+    """
+
+    def percent(value: float) -> str:
+        return f"{value / seconds * 100:.3f}%"
+
+    def span(first: float, last: float) -> str:
+        return f"left: {percent(first)}; width: {percent(last - first)}"
+
+    tracks = TRACKS if tracks is None else tracks
+    borders = [start, *(time for part in sorted(removed) for time in part), end]
+    kept = list(zip(borders[0::2], borders[1::2]))
+    dropped = [(0, start), *removed, (end, seconds)]
+
+    labels = "".join(f'<span style="left: {percent(tick)}" data-content>{tick // 60}:{tick % 60:02d}</span>' for tick in range(0, seconds, 10))
+    frames = f'<div class="frame"><div class="footage footage--{scene}"></div></div>' * 12
+    tip = TIP_MIX if tracks[0][0] == "mix" else TIP_TRACKS
+    rows = f'<div class="tl-row tl-row--ruler"><div class="tl-head"><span class="label">Tracks</span>{help_tip("Tracks", tip)}</div><div class="tl-body ruler" aria-hidden="true">{labels}</div></div>'
+    if texts:
+        bars = "".join(
+            f'<button class="text-bar{" is-selected" if selected else ""}" type="button" style="{span(first, last)}" '
+            f'title="{clock(first)} to {clock(last)}"{CURRENT if selected else ""}>{data(text)}</button>'
+            for first, last, text, selected in texts
+        )
+        ranges = "".join(
+            f'<span class="tl-head-data" title="Selected text: {clock(first)} to {clock(last)}" data-content>{clock(first)} · {last - first:.1f} s</span>'
+            for first, last, _, selected in texts
+            if selected
+        )
+        rows += f'<div class="tl-row tl-row--text"><div class="tl-head"><span class="label">Text</span>{ranges}</div><div class="tl-body">{bars}</div></div>'
+    rows += f'<div class="tl-row tl-row--video"><div class="tl-head"><span class="label">Video</span></div><div class="tl-body filmstrip">{frames}</div></div>'
+    rows += "".join(lane(kind, number, kept, seconds, gain, muted) for number, (kind, gain, muted) in enumerate(tracks, 1))
+
+    marks = "".join(f'<div class="tl-drop" style="{span(first, last)}"></div>' for first, last in dropped if last > first)
+    marks += "".join(f'<div class="kept" style="{span(first, last)}"></div>' for first, last in kept)
+    marks += (
+        f'<div class="selection" style="left: {percent(start)}; right: {percent(seconds - end)}">'
+        f'<div class="handle handle--start" role="slider" tabindex="0" aria-label="Clip start" aria-valuemin="0" aria-valuemax="{seconds}" '
+        f'aria-valuenow="{start:g}" aria-valuetext="{clock(start)}"></div>'
+        f'<div class="handle handle--end" role="slider" tabindex="0" aria-label="Clip end" aria-valuemin="0" aria-valuemax="{seconds}" '
+        f'aria-valuenow="{end:g}" aria-valuetext="{clock(end)}"></div>'
+        f'{data(clock(start), "handle-label handle-label--start")}{data(clock(end), "handle-label handle-label--end")}</div>'
+    )
+    marks += "".join(f'<div class="split" style="left: {percent(time)}" title="Split at {clock(time)}"></div>' for time in splits)
+    marks += "".join(
+        f'<span class="cut-tag" style="left: {percent(first)}" title="Removed: {clock(first)} to {clock(last)}">{ico("cross")}{data(f"{last - first:.1f} s")}</span>'
+        for first, last in removed
+    )
+    marks += "".join(
+        f'<span class="speed" style="{span(first, last)}" title="{speed}: {last - first:.1f} s becomes {(last - first) / float(speed[:-1]):.1f} s" data-content>{speed}</span>'
+        for first, last, speed in speeds
+    )
+    marks += "".join(f'<div class="ghost" style="{span(first, last)}" title="Save copy uses this range"></div>' for first, last in ghosts)
+    marks += f'<div class="playhead" style="left: {percent(playhead)}"></div>'
+    classes = "timeline" + (" timeline--text" if texts else "") + (" is-locked" if locked else "")
+    return f'<div class="{classes}" style="--seconds: {seconds}">{rows}<div class="tl-over">{marks}</div></div>'
+
+
+def tools(speed: str = "1x", crop: str = "Full", removed: bool = False, parts: bool = False, undo: bool = True, locked: bool = False) -> str:
+    """The edit tools above the timeline.
+
+    `speed` and `removed` give the state of the part at the playhead. `parts` says that the clip has a split:
+    with 1 part, Remove is disabled. `undo` says that the clip has an edit.
+    """
+
+    def tool(label: str, key: str, title: str, on: bool = True) -> str:
+        return button(label, key, attrs=f'title="{title} ({key})"' + ("" if on and not locked else " disabled"))
+
+    return (
+        f'<div class="tools{" is-locked" if locked else ""}" role="toolbar" aria-label="Edit">'
+        + tool("Split", "S", "Split at the playhead")
+        + (tool("Restore", "X", "Restore this part") if removed else tool("Remove", "X", "Remove this part", parts))
+        + f'<div class="tool-group"><span class="label">Speed</span>{help_tip("Speed", TIP_SPEED)}{segmented(SPEEDS, speed, "Speed of this part")}{hint("[ ]")}</div>'
+        + f'<div class="tool-group"><span class="label">Crop</span>{help_tip("Crop", TIP_CROP)}{segmented(["Full", "9:16"], crop, "Crop")}{hint("C")}</div>'
+        + f'<div class="tool-group">{tool("Text", "T", "Add text at the playhead")}</div>'
+        + f'<div class="tools-end">{button("Undo", "Ctrl+Z", attrs="" if undo and not locked else "disabled")}</div></div>'
+    )
+
+
+def crop_frame(position: float, output: str) -> str:
+    """The 9:16 crop on a 16:9 picture. `position` is 0 (left) to 1 (right). `output` is the size of the export."""
+    width = 81 / 256 * 100
+    left = position * (100 - width)
+    return (
+        f'<div class="crop-shade" style="left: 0; width: {left:.3f}%"></div><div class="crop-shade" style="left: {left + width:.3f}%; right: 0"></div>'
+        f'<div class="crop-frame" role="slider" tabindex="0" aria-label="Crop position" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{position * 100:g}" '
+        f'style="left: {left:.3f}%; width: {width:.3f}%">{data(output, "crop-format")}</div>'
+    )
+
+
+def video_text(text: str, left: float, top: float, pixels: int, state: str = "", size: str = "M") -> str:
+    """A text item on the picture. `state`: "", "is-selected" (with its controls) or "is-editing"."""
+    controls = ""
+    if state == "is-selected":
+        controls = f'<div class="video-text-tools">{segmented(["S", "M", "L"], size, "Text size")}{icon_button("bin", "Remove text", "X")}</div>'
+    return (
+        f'<div class="video-text{" " + state if state else ""}" style="left: {left:g}%; top: {top:g}%; font-size: {pixels}px">'
+        f"{data(text)}{controls}</div>"
+    )
+
+
+def size_meter(size: str, limit: str, fill: float, format_line: str, over_by: str = "", over_from: float | None = None, over_tip: str = TIP_OVER) -> str:
     """The predicted size. Over the limit: a cross, a hatch after the limit, and the amount over the limit."""
     over = over_from is not None
     over_html = f'<div class="size-meter-over" style="left: {over_from}%"></div>' if over else ""
     over_text = f'{data(over_by, "size-meter-over-by")}' if over else ""
-    tip = help_tip("Over the limit", TIP_OVER, "help--end") if over else ""
+    tip = help_tip("Over the limit", over_tip, "help--end") if over else ""
     return (
         '<div class="size-meter" role="status"><span class="label">Predicted</span>'
         f'<div class="size-meter-figure">{data(size)}<small data-content>/{limit}</small>{mark("fail" if over else "ok")}</div>'
@@ -654,17 +870,37 @@ def size_meter(size: str, limit: str, fill: float, format_line: str, over_by: st
     )
 
 
-def export_actions(main: str, save_copy_on: bool = True) -> str:
+def export_actions(main: str, save_copy_tip: str = TIP_SAVE_COPY) -> str:
+    """The 2 buttons of the panel. Save copy is disabled with a tooltip that says why."""
+    save_copy_on = save_copy_tip in (TIP_SAVE_COPY, TIP_SAVE_COPY_PARTS)
     save = button("Save copy", "Ctrl+S", "btn--block", "" if save_copy_on else "disabled")
-    save_tip = help_tip("Save copy", TIP_SAVE_COPY if save_copy_on else TIP_SAVE_COPY_OFF, "help--end help--up")
     return (
         '<div class="export-actions">'
         f'<div class="action-row">{main}{help_tip("Export", TIP_EXPORT, "help--end help--up")}</div>'
-        f'<div class="action-row">{save}{save_tip}</div></div>'
+        f'<div class="action-row">{save}{help_tip("Save copy", save_copy_tip, "help--end help--up")}</div></div>'
     )
 
 
-def editor(title: str, clip_title: str, meta: str, clip_badge: str, scene: str, time: str, selection: str, file: str, line: str, panel: str, extra: str = "") -> str:
+EXPORT_BUTTON = button("Export", "Ctrl+Enter", "btn--primary btn--large btn--block")
+
+
+def editor(
+    title: str,
+    clip_title: str,
+    meta: str,
+    clip_badge: str,
+    scene: str,
+    time: str,
+    length: str,
+    length_title: str,
+    file: str,
+    line: str,
+    panel: str,
+    tool_row: str = "",
+    stage: str = "",
+    extra: str = "",
+) -> str:
+    """One editor screen. `length` is the length of the export. `stage` is what lies on the picture (crop, text)."""
     header = (
         '<header class="editor-header">'
         f'<a class="icon-btn" href="library.html" aria-label="Library" title="Library (Esc)">{ico("back")}{hint("Esc")}</a>'
@@ -674,14 +910,14 @@ def editor(title: str, clip_title: str, meta: str, clip_badge: str, scene: str, 
     )
     main = (
         '<section class="editor-main" aria-label="Player">'
-        f'<div class="player"><div class="footage footage--{scene}"></div></div>'
+        f'<div class="player"><div class="footage footage--{scene}">{stage}</div></div>'
         '<div class="transport">'
         + icon_button("play", "Play", "Space")
         + data(time, "transport-time")
-        + f'<div class="transport-end"><span data-content title="Selection: {selection}">{selection.split(" · ")[-1]}</span>'
+        + f'<div class="transport-end"><span data-content title="{length_title}">{length}</span>'
         + icon_button("volume", "Mute", "M", "icon-btn--quiet")
         + slider(70, "Player volume", small=True)
-        + f"</div></div>{line}</section>"
+        + f"</div></div>{tool_row or tools(undo=False)}{line}</section>"
     )
     body = (
         topbar("library")
@@ -697,31 +933,128 @@ MALENIA = dict(
     meta="Elden Ring · Thu 3 Dec, 23:05 · 1:00 · 1600 x 900 · 60 fps",
     clip_badge=badge("47.1", "50 MB"),
     scene="eldenring footage--bars",
-    time="<b>0:23.4</b> / 1:00.0",
-    selection="0:12.0 to 0:46.0 · 34.0 s",
     file="Elden Ring 2026-12-03 23-05-41.mp4",
 )
 
+# The Malenia clip with the selection 0:12.0 to 0:46.0 and no other edit.
+MALENIA_TRIM = dict(time="<b>0:23.4</b> / 1:00.0", length="34.0 s", length_title="Selection: 0:12.0 to 0:46.0", **MALENIA)
 
-def malenia_targets(disabled: bool = False) -> str:
+
+def malenia_targets(sizes: tuple[str, str, str] = ("26.7", "19.0", "26.7"), selected: int = 2, over: bool = False, disabled: bool = False) -> str:
+    """The 4 targets of the Malenia clip (limit 50 MB). `sizes`: Original, Fit 20 MB, Fit 50 MB."""
     return (
         f'<div class="targets{" is-disabled" if disabled else ""}" role="radiogroup" aria-label="Export target">'
-        + target(1, "Original", "26.7", "50 MB")
-        + target(2, "Fit 20 MB", "19.0", "20 MB", selected=True)
-        + target(3, "Fit 50 MB", "26.7", "50 MB")
+        + target(1, "Original", sizes[0], "50 MB", over=over, selected=selected == 1)
+        + target(2, "Fit 20 MB", sizes[1], "20 MB", selected=selected == 2)
+        + target(3, "Fit 50 MB", sizes[2], "50 MB", selected=selected == 3)
         + target(4, "Custom")
         + "</div>"
     )
 
 
-def editor_ready() -> str:
-    panel = (
+def malenia_ready_panel(notice: str = "") -> str:
+    return (
         '<h2 class="label">Export</h2>'
         + malenia_targets()
         + size_meter("19.0", "20 MB", 95, "1600 x 900 · 60 fps · 34.0 s")
-        + export_actions(button("Export", "Ctrl+Enter", "btn--primary btn--large btn--block"))
+        + notice
+        + export_actions(EXPORT_BUTTON)
     )
-    return editor("Editor", line=timeline(60, "eldenring", 12, 46, 23.4), panel=panel, **MALENIA)
+
+
+def editor_ready() -> str:
+    """The 3 sound lanes: Game, Discord at -6 dB, and a muted Mic."""
+    line = timeline(60, "eldenring", 12, 46, 23.4, tracks=[("game", 0, False), ("discord", -6, False), ("mic", 0, True)])
+    return editor("Editor", line=line, panel=malenia_ready_panel(), tool_row=tools(), **MALENIA_TRIM)
+
+
+def editor_cuts() -> str:
+    """Cuts: the playhead is on a new split, and the part before it is removed."""
+    panel = (
+        '<h2 class="label">Export</h2>'
+        + malenia_targets(("29.8", "19.0", "29.8"), selected=1)
+        + size_meter("29.8", "50 MB", 59.6, "1600 x 900 · 60 fps · 38.0 s")
+        + export_actions(EXPORT_BUTTON, TIP_SAVE_COPY_PARTS)
+    )
+    return editor(
+        "Editor, cuts",
+        time="<b>0:26.0</b> / 1:00.0",
+        length="38.0 s",
+        length_title="Export: 38.0 s. Selection: 0:08.0 to 0:52.0. Removed: 6.0 s.",
+        line=timeline(60, "eldenring", 8, 52, 26, splits=(20, 26), removed=((20, 26),)),
+        panel=panel,
+        tool_row=tools(parts=True),
+        **MALENIA,
+    )
+
+
+def editor_speed() -> str:
+    """Cuts with speed: one part at 2x, one removed part, one part at 0.5x. The playhead is in the slow part."""
+    panel = (
+        '<h2 class="label">Export</h2>'
+        + malenia_targets(("32.2", "19.0", "32.2"))
+        + size_meter("19.0", "20 MB", 95, "1280 x 720 · 60 fps · 41.0 s")
+        + export_actions(EXPORT_BUTTON, TIP_SAVE_COPY_EDITS)
+    )
+    return editor(
+        "Editor, cuts and speed",
+        time="<b>0:37.2</b> / 1:00.0",
+        length="41.0 s",
+        length_title="Export: 41.0 s. Selection: 0:08.0 to 0:52.0. Removed: 6.0 s. Speed: 2 parts.",
+        line=timeline(60, "eldenring", 8, 52, 37.2, splits=(14, 20, 26, 34, 40), removed=((20, 26),), speeds=((8, 14, "2x"), (34, 40, "0.5x"))),
+        panel=panel,
+        tool_row=tools(speed="0.5x", parts=True),
+        **MALENIA,
+    )
+
+
+def editor_crop() -> str:
+    """The 9:16 crop and one text item. The text item is selected."""
+    panel = (
+        '<h2 class="label">Export</h2>'
+        + malenia_targets(("8.8", "8.8", "8.8"), selected=1)
+        + size_meter("8.8", "50 MB", 17.6, "506 x 900 · 60 fps · 34.0 s")
+        + export_actions(EXPORT_BUTTON, TIP_SAVE_COPY_EDITS)
+    )
+    return editor(
+        "Editor, crop 9:16 and text",
+        time="<b>0:38.0</b> / 1:00.0",
+        length="34.0 s",
+        length_title="Selection: 0:12.0 to 0:46.0",
+        line=timeline(60, "eldenring", 12, 46, 38, texts=((36, 44, "FINALLY", True),)),
+        panel=panel,
+        tool_row=tools(crop="9:16"),
+        stage=crop_frame(0.5, "506 x 900") + video_text("FINALLY", 50, 70, 26, "is-selected"),
+        **MALENIA,
+    )
+
+
+def editor_mix() -> str:
+    """A clip from before the separate tracks: one Mix lane."""
+    panel = (
+        '<h2 class="label">Export</h2>'
+        '<div class="targets" role="radiogroup" aria-label="Export target">'
+        + target(1, "Original", "18.8", "20 MB", selected=True)
+        + target(2, "Fit 20 MB", "18.8", "20 MB")
+        + target(3, "Fit 50 MB", "18.8", "50 MB")
+        + target(4, "Custom")
+        + "</div>"
+        + size_meter("18.8", "20 MB", 94, "1600 x 900 · 60 fps · 30.0 s")
+        + export_actions(button("Copy", "Ctrl+C", "btn--primary btn--large btn--block"), TIP_SAVE_COPY_OFF)
+    )
+    return editor(
+        "Editor, old clip with one Mix lane",
+        clip_title="Widow 4k",
+        meta="Overwatch 2 · Wed 2 Dec, 22:10 · 0:30 · 1600 x 900 · 60 fps",
+        clip_badge=badge("18.8", "20 MB"),
+        scene="overwatch footage--hud",
+        time="<b>0:11.3</b> / 0:30.0",
+        length="30.0 s",
+        length_title="Selection: 0:00.0 to 0:30.0",
+        file="Overwatch 2 2026-12-02 22-10-17.mp4",
+        line=timeline(30, "overwatch", 0, 30, 11.3, tracks=[("mix", 0, False)]),
+        panel=panel,
+    )
 
 
 def editor_over() -> str:
@@ -734,7 +1067,7 @@ def editor_over() -> str:
         + target(4, "Custom")
         + "</div>"
         + size_meter("21.3", "20 MB", 93.9, "1600 x 900 · 60 fps · 30.0 s", "+1.3 MB", 93.9)
-        + export_actions(button("Copy", "Ctrl+C", "btn--primary btn--large btn--block"), save_copy_on=False)
+        + export_actions(button("Copy", "Ctrl+C", "btn--primary btn--large btn--block"), TIP_SAVE_COPY_OFF)
     )
     return editor(
         "Editor, clip over the limit",
@@ -743,10 +1076,31 @@ def editor_over() -> str:
         clip_badge=badge("21.3", "20 MB", over=True),
         scene="cs2 footage--hud",
         time="<b>0:21.7</b> / 0:30.0",
-        selection="0:00.0 to 0:30.0 · 30.0 s",
+        length="30.0 s",
+        length_title="Selection: 0:00.0 to 0:30.0",
         file="Counter-Strike 2 2026-12-04 20-47-33.mp4",
         line=timeline(30, "cs2", 0, 30, 21.7),
         panel=panel,
+    )
+
+
+def editor_edits_over() -> str:
+    """Over the limit after an edit: a slow part makes the whole clip longer than the limit permits."""
+    panel = (
+        '<h2 class="label">Export</h2>'
+        + malenia_targets(("54.2", "19.0", "47.5"), selected=1, over=True)
+        + size_meter("54.2", "50 MB", 92.3, "1600 x 900 · 60 fps · 69.0 s", "+4.2 MB", 92.3, TIP_OVER_EDITS)
+        + export_actions(EXPORT_BUTTON, TIP_SAVE_COPY_EDITS)
+    )
+    return editor(
+        "Editor, over the limit after edits",
+        time="<b>0:35.0</b> / 1:00.0",
+        length="69.0 s",
+        length_title="Export: 69.0 s. Selection: 0:00.0 to 1:00.0. Speed: 1 part.",
+        line=timeline(60, "eldenring", 0, 60, 35, splits=(31, 40), speeds=((31, 40, "0.5x"),)),
+        panel=panel,
+        tool_row=tools(speed="0.5x", parts=True),
+        **MALENIA,
     )
 
 
@@ -761,7 +1115,18 @@ def editor_exporting() -> str:
         f'<div class="size-meter-format">{data("21.1/34.0 s · 1600 x 900 · 60 fps")}</div></div>'
         f'<div class="export-actions">{button("Cancel", cls="btn--large btn--block")}</div>'
     )
-    return editor("Editor, export in progress", line=timeline(60, "eldenring", 12, 46, 23.4, locked=True), panel=panel, **MALENIA)
+    return editor(
+        "Editor, export in progress",
+        line=timeline(60, "eldenring", 12, 46, 23.4, locked=True),
+        panel=panel,
+        tool_row=tools(locked=True),
+        **MALENIA_TRIM,
+    )
+
+
+def editor_failed() -> str:
+    notice = infobar("error", "Export failed", tip=TIP_EXPORT_FAILED, actions=button("Retry"), tip_cls="help--end")
+    return editor("Editor, export failed", line=timeline(60, "eldenring", 12, 46, 23.4), panel=malenia_ready_panel(notice), tool_row=tools(), **MALENIA_TRIM)
 
 
 def editor_done() -> str:
@@ -774,18 +1139,19 @@ def editor_done() -> str:
         f'<div class="result-row">{button("Copy again", cls="is-focus")}{button("Folder")}</div></div>'
         f'<div class="export-actions">{button("New export", cls="btn--block")}</div>'
     )
-    return editor("Editor, export complete", line=timeline(60, "eldenring", 12, 46, 23.4), panel=panel, **MALENIA)
+    return editor("Editor, export complete", line=timeline(60, "eldenring", 12, 46, 23.4), panel=panel, tool_row=tools(), **MALENIA_TRIM)
 
 
 def editor_keys() -> str:
     """The editor with the list that the Keys button opens."""
-    panel = (
-        '<h2 class="label">Export</h2>'
-        + malenia_targets()
-        + size_meter("19.0", "20 MB", 95, "1600 x 900 · 60 fps · 34.0 s")
-        + export_actions(button("Export", "Ctrl+Enter", "btn--primary btn--large btn--block"))
+    return editor(
+        "Editor, keys",
+        line=timeline(60, "eldenring", 12, 46, 23.4),
+        panel=malenia_ready_panel(),
+        tool_row=tools(),
+        extra=keys_list(EDITOR_KEYS),
+        **MALENIA_TRIM,
     )
-    return editor("Editor, keys", line=timeline(60, "eldenring", 12, 46, 23.4), panel=panel, extra=keys_list(EDITOR_KEYS), **MALENIA)
 
 
 # ---------------------------------------------------------------- settings
@@ -1031,6 +1397,16 @@ def specimen(label: str, content: str, cls: str = "") -> str:
     return f'<div class="specimen{" " + cls if cls else ""}">{content}{doc("small", label)}</div>'
 
 
+def lane_specimen(kind: str, gain: int, muted: bool) -> str:
+    """One sound lane with no other row."""
+    return f'<div class="timeline" style="--seconds: 60">{lane(kind, 1, [(0, 60)], 60, gain, muted)}</div>'
+
+
+def stage_specimen(content: str) -> str:
+    """A small player with a part that lies on the picture."""
+    return f'<div class="player" style="flex: none; width: 320px; height: 180px"><div class="footage footage--eldenring">{content}</div></div>'
+
+
 def row(*items: str) -> str:
     return f'<div class="sheet-row">{"".join(items)}</div>'
 
@@ -1188,8 +1564,47 @@ def components() -> str:
             specimen("New clip, 2 s", card(plain, state="is-new"), "specimen--card"),
             specimen("During a drag", card(plain, state="is-dragging"), "specimen--card"),
         )
-        + doc("h2", "Timeline: the hatch is the range that Save copy uses")
-        + row(specimen("Selection 0:12.4 to 0:45.6. Save copy uses 0:12 to 0:46.", timeline(60, "eldenring", 12.4, 45.6, 30.0, ghost=(12, 46))))
+        + doc("h2", "Edit tools: Split, Remove and the speed apply to the part at the playhead")
+        + row(
+            specimen("No edit yet: Undo is disabled", tools(undo=False)),
+            specimen("The part at the playhead is removed, at 2x", tools(speed="2x", removed=True, parts=True)),
+        )
+        + row(specimen("During an export", tools(locked=True)))
+        + doc("h2", "Sound lanes: gray is the peak level, the solid shape is the average level, the height is dB")
+        + row(
+            specimen("0 dB", lane_specimen("game", 0, False)),
+            specimen("-12 dB: the waveform gets lower", lane_specimen("game", -12, False)),
+        )
+        + row(
+            specimen("+6 dB: the peak level is over 0 dB (inverse)", lane_specimen("game", 6, False)),
+            specimen("A track with pauses: the flat line is silence", lane_specimen("discord", 0, False)),
+        )
+        + row(specimen("Muted: inverse toggle, crossed speaker, outline with no fill", lane_specimen("discord", 0, True)))
+        + doc("h2", "Timeline: cuts, speed, text, and the hatch of Save copy")
+        + row(
+            specimen(
+                "Parts at 2x and 0.5x, a removed part, 2 text items. Save copy uses 0:12 to 0:20 and 0:26 to 0:46.",
+                timeline(
+                    60,
+                    "eldenring",
+                    12.4,
+                    45.6,
+                    30.0,
+                    tracks=[("mix", 0, False)],
+                    splits=(16, 20.4, 26.2, 34, 40),
+                    removed=((20.4, 26.2),),
+                    speeds=((12.4, 16, "2x"), (34, 40, "0.5x")),
+                    texts=((13, 19, "WAIT FOR IT", False), (36, 44, "FINALLY", True)),
+                    ghosts=((12, 20), (26, 46)),
+                ),
+            )
+        )
+        + doc("h2", "On the picture: crop frame and text item")
+        + row(
+            specimen("Crop 9:16 at the left", stage_specimen(crop_frame(0.0, "506 x 900"))),
+            specimen("Text, size S", stage_specimen(video_text("FINALLY", 50, 70, 10))),
+            specimen("Text, size L, the user types", stage_specimen(video_text("FINA", 50, 50, 22, "is-editing"))),
+        )
         + doc("h2", "Custom target")
         + row(specimen("Custom is selected: 3 fields show", custom, "specimen--panel"))
         + doc("h2", "Setting rows")
@@ -1275,9 +1690,15 @@ PAGES = {
     "library-error": ("Error: encoder", "Status.state = error", library_error),
     "library-save-failed": ("Error: save failed", "The buffer is still on", library_save_failed),
     "library-over": ("Error: new clip over the limit", "The warning bar and the new card", library_over),
-    "editor": ("Editor", "Player, timeline, targets, predicted size", editor_ready),
+    "editor": ("Editor", "3 sound lanes, edit tools, targets, predicted size", editor_ready),
+    "editor-cuts": ("Editor, cuts", "A split at the playhead, a removed part, the new size", editor_cuts),
+    "editor-speed": ("Editor, cuts and speed", "Parts at 2x and 0.5x", editor_speed),
+    "editor-crop": ("Editor, crop 9:16 and text", "Crop frame, text item, output format", editor_crop),
+    "editor-mix": ("Editor, old clip", "One Mix lane", editor_mix),
     "editor-over": ("Editor, clip over the limit", "Cross, hatch after the limit, amount over the limit", editor_over),
-    "editor-exporting": ("Editor, export in progress", "Progress, locked timeline", editor_exporting),
+    "editor-edits-over": ("Editor, over the limit after edits", "A slow part makes the clip too long", editor_edits_over),
+    "editor-exporting": ("Editor, export in progress", "Progress, locked tools and timeline", editor_exporting),
+    "editor-failed": ("Editor, export failed", "Info bar with Retry", editor_failed),
     "editor-done": ("Editor, export complete", "Copied", editor_done),
     "editor-keys": ("Editor, keys", "The list that the Keys button opens", editor_keys),
     "settings": ("Settings: Clip", "With an open help tooltip", settings_clip),
