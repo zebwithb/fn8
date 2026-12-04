@@ -1,0 +1,610 @@
+# fn8 UI v2: what changes against `design/spec.md`
+
+Status: WP-D3 result, 2026-12-04. Reader: WP-U2 (builds the UI) and the owner.
+
+`design/spec.md` (WP-D1) stays the behavior spec: states, flows, shortcuts, focus order, formats, the approved decisions. This document gives only the changes. If this document and `design/spec.md` disagree, this document is correct. All UI text of `design/spec.md` is replaced by the short text in section 10.
+
+| File | Content |
+|---|---|
+| `design/v2/tokens.css` | Colors (black theme and white theme), type, sizes |
+| `design/v2/components.css` | The styles of each component. Copy this file into the UI. |
+| `design/v2/screens/*.html` | Static mockups at 1280 x 800. Open `design/v2/screens/index.html`. `build.py` writes them. |
+| `design/v2/screens/components.html` | Each component state that the screen mockups do not show |
+| `design/v2/screenshots/*.png` | Renders of each mockup, dark and light |
+| `design/v2/icons/`, `assets/tray/*.ico` | Monochrome tray icons |
+| `design/v2/references.md` | The references behind the decisions |
+| `design/v2/check.py` | The checks (section 12) |
+
+`screens/mock.css` and `screens/mock.js` are for the mockups only. Do not copy them into the product.
+
+## 1. Rules of the look
+
+1. Black and white only. Each color has R = G = B. There is no accent color.
+2. Each corner is square. There is no radius token. An icon has straight lines only.
+3. One font for all text: Cascadia Mono, then Consolas. Both come with Windows 11. fn8 bundles no font. Weights: 400 and 700.
+4. Few words. A label has 1 to 3 words. A button has 1 or 2 words, or a symbol with an `aria-label`. A screen has no sentence.
+5. An explanation is the tooltip of a help glyph (section 3.6). The tooltip is 1 sentence.
+6. A state is a symbol, not a word (section 3.5).
+7. Each screen shows its main action. Other actions are in a `More` menu or show on hover and on keyboard focus.
+8. The style is a modern terminal: a grid, thin lines, text controls, key hints. It is not retro: no scan lines, no green text, no ASCII art.
+
+The 4 signals that replace color:
+
+| Signal | Meaning |
+|---|---|
+| Inverse fill (`--inv`, `--on-inv`) | The primary action. The active value of a switch or a segment. A clip that is over its limit. An error. |
+| A frame in the text color | The selected item (card, target, choice) |
+| A hatch | The part of a size that is over the limit. The range that `Save copy` uses. |
+| A mark (a 20 px cell with a symbol) | A state: check, cross, triangle, exclamation mark, `i`, 3 squares |
+
+## 2. Terms
+
+| Term | Change |
+|---|---|
+| Editor | The new name of the Trim screen. `Edit` opens it. |
+| Size badge | A rectangle, not a pill. Format `18.4/20 MB`, with no spaces around the slash. |
+| Help glyph | The `?` cell next to a label. It holds the explanation. |
+| Mark | The cell with a symbol that gives a state. |
+| Keys list | The list of shortcuts of the screen. The `Keys` button opens it. |
+
+## 3. Rules for all screens
+
+### 3.1 Window
+
+1. The window has square corners: set `DWMWA_WINDOW_CORNER_PREFERENCE` to `DWMWCP_DONOTROUND` on the window of `fn8-ui.exe`.
+2. The native title bar stays. Set `DWMWA_USE_IMMERSIVE_DARK_MODE` to match the theme, and set `DWMWA_CAPTION_COLOR` to `--bg` (black or white).
+3. Scroll bars are square, 10 px, gray on the background.
+
+### 3.2 Top bar
+
+Height 40 px. From left to right:
+
+1. `fn8` in an inverse cell.
+2. Two tabs: `Library` and `Settings`. The selected tab has bold text and a 2 px line below it. The key (Ctrl+1, Ctrl+,) is in the `title` and in the Keys list, not on the tab.
+3. The recorder status: a symbol and data (section 3.3).
+4. `Buffer` with a switch of 2 cells: `Off` and `On`. The cell of the current state is inverse.
+
+The first run has `fn8` and `Setup` only.
+
+### 3.3 Recorder status
+
+The symbol has the same shape as the tray icon. The text on the screen is data only. The full text of `design/spec.md` section 3.3 is the `aria-label` and the `title` of the status.
+
+| State | Symbol | Text on the screen | `aria-label` and `title` |
+|---|---|---|---|
+| Off | Empty square frame | `Off` | `Off. Starts when a game has focus.` |
+| Buffering | Square frame with a solid square | `Valorant · 30 s · 20 MB` | `Buffering: Valorant, 30 s, 20 MB` |
+| Saving | Solid square with a down arrow | `Saving` | `Saving clip` |
+| Error | Solid triangle with an exclamation mark | `Status.error`, bold, for example `Encoder stopped` | `Error: Encoder stopped` |
+| No pipe | Empty square frame | `Not running` and the button `Start` | `The recorder is not running` |
+
+### 3.4 Status bar
+
+Each screen has a line of 28 px at the bottom:
+
+1. The screen name in an inverse cell: `LIBRARY`, `SELECT`, `EDITOR`, `SETTINGS`, `SETUP`.
+2. One data item. Library: the clip folder path. A click opens the folder (`aria-label="Open folder"`). Editor: the file name. Settings: `fn8` and the version. First run: `1/3`.
+3. At the right: the button `Keys` with the hint `?`. It opens the Keys list of the screen (section 10.7). The key `?` also opens it. Esc closes it. The first run has no `Keys` button.
+
+The footer of `design/spec.md` section 5.6 is gone. The clip count is in the game list. The storage is in the sidebar.
+
+### 3.5 Symbols
+
+fn8 uses no icon font. Each symbol is an inline SVG with one path on a 16 x 16 grid. A path has straight lines only (commands M, L, H, V, Z). The paths are in `build.py` (`ICONS`). A symbol takes the text color.
+
+| Symbol | Use |
+|---|---|
+| Check | Fits. Done. Selected (in the select box). Copied. |
+| Cross | Over the limit. Failed. Close. Remove a program. Clear the selection. |
+| Triangle with exclamation mark | Recorder error. Error info bar. |
+| Exclamation mark | Warning info bar (on a mid gray mark) |
+| `i` | Info |
+| 3 squares | `More` menu. Waiting (on a mark with a dashed frame). |
+| Star, star outline | Favorite, not a favorite |
+| Play triangle, speaker, left arrow, down triangle, plus, bin | Play, Mute, Back, Select, Add, Delete |
+
+Only 2 characters outside ASCII are permitted in UI text: `·` and `…`. Both fonts contain them.
+
+### 3.6 Help glyph
+
+1. Markup: `<span class="help"><button class="help-glyph" type="button" aria-label="Help: Limit" aria-describedby="tip-1">?</button><span class="tip" role="tooltip" id="tip-1">…</span></span>`.
+2. The tooltip is hidden. It shows while the pointer is on the glyph, and while the glyph has the focus (Tab, or a click). Esc hides it and keeps the focus.
+3. The glyph is in the Tab order, after its label and before its control.
+4. The tooltip opens below the glyph, left edges aligned. Use `help--end` near the right edge and `help--up` near the bottom edge. The product can use a popover that keeps the tooltip inside the window.
+5. The tooltip has 1 sentence and 20 words or fewer.
+6. A help glyph is not on a clip card and not in a menu.
+
+### 3.7 Formats (changes to `design/spec.md` section 3.6)
+
+| Value | Rule | Example |
+|---|---|---|
+| Size badge | Size, slash, limit, unit. No spaces around the slash. | `18.4/20 MB` |
+| Storage | The same form | `3.2/50 GB` |
+| Day header | The day in uppercase, then the clip count as a number | `TODAY 4`, `WED 2 DEC 4` |
+| Card detail line | Game, middle dot, time of day | `Valorant · 21:30` |
+| Over the limit by | Plus sign, amount, unit | `+1.3 MB` |
+
+### 3.8 Size badge
+
+1. Fits: a frame, a check mark, regular text. Hidden text for a screen reader: `Fits: `.
+2. Over the limit: inverse fill, a cross, bold text. Hidden text: `Over the limit: `.
+3. The 2 states differ by symbol, fill and weight. No hue is necessary.
+
+### 3.9 Info bar
+
+One line of 36 px: a mark, a title of 1 to 3 words, data (optional), a help glyph, and 1 or 2 buttons at the right. An error info bar has a frame in the text color. Section 10.5 gives each info bar.
+
+### 3.10 Theme
+
+1. Dark: black background (`#000000`), white inverse fill. Light: white background, black inverse fill.
+2. The Theme setting keeps 3 values. The select shows `Dark`, `Light`, `System`. The field is `ui.theme`, which is in `fn8-types` now.
+
+### 3.11 Motion
+
+1. Hover, press, focus, menus, tooltips and screen changes have no animation (0 ms).
+2. Only a progress fill moves (100 ms, linear). With `prefers-reduced-motion: reduce` it does not move.
+3. The times of `design/spec.md` for states stay: 2 s for `Copied` and for a new card, 4 s for a snackbar, 8 s with `Undo`.
+
+## 4. Tray
+
+The menu, the clicks and the tooltips of `design/spec.md` section 4 stay. The 4 icons are new. They keep the file names.
+
+| State | File | Shape |
+|---|---|---|
+| Off | `assets/tray/off.ico` | An empty square frame |
+| Buffering | `assets/tray/buffering.ico` | A square frame with a solid square in the center |
+| Saving | `assets/tray/saving.ico` | A solid square with a down arrow |
+| Error | `assets/tray/error.ico` | A solid triangle with an exclamation mark |
+
+1. Each icon is white with a black edge. The white shape shows on a dark taskbar. The black edge and the black marks show on a light taskbar. No pixel has a hue.
+2. Each ICO has 16, 20, 24 and 32 px images. Each size has its own drawing in whole pixels.
+3. To make the icons again: `python design/v2/icons/make_icons.py`. It gives the same bytes on each run.
+4. `design/icons/` (WP-D1) still has the old drawings. They are history.
+
+## 5. Library
+
+Mockups: `library.html`, `library-select.html`, `library-search.html`, `library-empty.html`, `library-error.html`, `library-save-failed.html`, `library-over.html`.
+
+### 5.1 Layout
+
+1. Left: a sidebar of 208 px. It has the game list and the storage.
+2. Right: a toolbar of 44 px, an info bar (only with an error or a warning), and the clip grid.
+3. The grid uses `repeat(auto-fill, minmax(240px, 1fr))` with a 12 px gap. At 1280 px it has 4 columns.
+
+### 5.2 Game list (replaces the filter chips)
+
+1. The first row is `All games` with the total count. Then one row for each game, most clips first. The list scrolls. There is no `More` menu.
+2. A click selects one game. The selected row has a 2 px bar at the left, a lighter fill and bold text.
+3. Arrow keys move in the list. The list is one Tab stop.
+
+### 5.3 Storage
+
+1. With a cap: the label `STORAGE`, a help glyph, `3.2/50 GB` and a bar.
+2. With no cap: the label, a help glyph and `0.0 GB`.
+
+### 5.4 Toolbar
+
+From left to right:
+
+1. Search (new, section 5.7).
+2. Sort (new): a select with `Newest`, `Oldest`, `Largest`, `Smallest`. `Newest` is selected when the window opens.
+3. Favorites: a toggle button with a star and the count of favorites. `aria-label="Favorites only"`. It works together with the game and the search.
+4. At the right, only while a search has text: found and total, for example `4/148`.
+
+With the sort `Largest` or `Smallest`, the grid has no day headers.
+
+### 5.5 Clip card
+
+| Part | Content |
+|---|---|
+| Thumbnail | 16:9. The length is in a cell at the bottom right. |
+| Select box | Top left. It shows on hover, on focus, and on each card while a clip is selected. |
+| Star | Top right. A favorite shows it at all times. On hover and focus, each card shows it. A click changes the state. |
+| `More` | Bottom left, on hover and focus. It opens the card menu. |
+| Line 1 | The title. If the clip has no title: the game name. |
+| Line 2 | With a title: `Valorant · 21:30`. With no title: `21:30`. |
+| Size badge | Bottom left. Always visible. |
+| Main button | Bottom right. Always visible. `Copy`, or `Fit` (inverse) for a clip over its limit. |
+
+1. The buttons Rename and Delete are not on the card. They are in the `More` menu and on the keys F2 and Del.
+2. `Fit` on a card has `aria-label="Fit 20 MB"` with the limit of the clip. It does the same as before (`design/spec.md` section 5.3).
+3. Fit in progress: the card foot shows `62%`, a progress bar and `Cancel`.
+4. A new clip has a 2 px frame in the text color for 2 s.
+5. The card menu: `Copy`, `Edit`, `Select`, `Favorite` (or `Unfavorite`), `Rename`, `Folder`, separator, `Delete`. A clip over its limit has `Fit` as the first item. The item with the focus is inverse.
+
+### 5.6 Multi-select (new)
+
+`design/spec.md` section 11 said "not in version 1". It is in this version.
+
+| Input | Result |
+|---|---|
+| Click on the select box, or Space | Selects the clip, or removes it from the selection |
+| Ctrl+click on a card | The same |
+| Shift+click, Shift+arrow | Selects the range from the last selected card |
+| Ctrl+A | Selects each clip of the current filter |
+| Esc, or the cross at the right of the toolbar | Clears the selection |
+| Click on a card while a clip is selected | Changes the selection of that card. Enter still opens the editor. |
+
+While 1 or more clips are selected:
+
+1. A selected card has a 2 px frame, a lighter fill and an inverse select box with a check mark. It has `aria-selected="true"`.
+2. The toolbar becomes the selection toolbar. The status bar shows `SELECT`.
+3. The selection toolbar, from left to right: `3 selected` (inverse), the total size (`86.8 MB`), an over badge with the count of clips over their limit (only if there is one), `Copy`, Favorite (star), `Fit`, Delete (bin), and Clear (cross) at the right.
+
+| Action | Key | Result |
+|---|---|---|
+| `Copy` | Ctrl+C | All selected files go to the clipboard in one `CF_HDROP`. Snackbar: `Copied` and the keys Ctrl+V. |
+| Favorite | F | If a selected clip is not a favorite, all become favorites. If all are favorites, all are removed from the favorites. |
+| `Fit` | | Exports each selected clip that is over its limit, one after the other, with the Fit target of its limit. Disabled if no selected clip is over its limit. It does not copy. |
+| Delete | Del | All selected cards go away. One snackbar `Deleted` with `Undo` for 8 s. `Undo` and Ctrl+Z bring all of them back. |
+
+A drag of a selected card drags all selected files.
+
+### 5.7 Search (new)
+
+`design/spec.md` section 11 said "not in version 1". It is in this version.
+
+1. The field shows the key `/` and the placeholder `Search`. The keys `/` and Ctrl+F put the focus in the field.
+2. The search looks in the title, the game name and the file name. It is not case-sensitive. The grid changes 150 ms after the last key.
+3. The found text is inverse in line 1 and line 2 of the card.
+4. Esc in the field removes the text. A second Esc moves the focus to the grid.
+5. With no result: the mark `i`, the text `No match` and the button `Clear`.
+
+### 5.8 Empty library
+
+Centered: the large `F8` key, one line (`No clips yet` with a help glyph) and one button (`Test F8`). The sidebar shows `All games 0`. The 3 numbered steps of `design/spec.md` section 5.7 are gone.
+
+### 5.9 Snackbar
+
+Position and times stay. Content: a symbol, 1 or 2 words, keys or a badge, 1 button, and a cross to close it. Section 10.4 gives each snackbar.
+
+## 6. Editor (the Trim screen)
+
+Mockups: `editor.html`, `editor-over.html`, `editor-exporting.html`, `editor-done.html`, `editor-keys.html`.
+
+### 6.1 Layout
+
+1. Header, 44 px: Back (arrow with the hint `Esc`), the title, one line of data (`Elden Ring · Thu 3 Dec, 23:05 · 1:00 · 1600 x 900 · 60 fps`), the size badge, `Copy` with the hint `Ctrl+C`, and `More`.
+2. `More` opens: `Favorite` (or `Unfavorite`), `Rename`, `Folder`, separator, `Delete`. These 4 actions are not buttons in the header.
+3. Left: the player, the transport row, the timeline.
+4. Right, 320 px: the export panel.
+
+### 6.2 Transport
+
+From left to right: Play (symbol with the hint `Space`), the time (`0:23.4 / 1:00.0`), then at the right the length of the selection (`34.0 s`, with the full range in its `title`), Mute (symbol with the hint `M`) and the volume slider.
+
+The buttons `Set start` and `Set end` are gone. The keys I and O stay. The times of the 2 handles are below the handles.
+
+### 6.3 Timeline
+
+The behavior stays. The look:
+
+1. The ruler has a tick for each second and a label for each 10 s.
+2. The selection has a white line above and below, and 2 white handles of 12 px with a black grip line. The area outside is dark.
+3. The time below a handle is inverse.
+4. The range that `Save copy` uses is a hatched bar of 5 px below the filmstrip (it was blue).
+5. During an export the timeline has 50% opacity.
+
+### 6.4 Targets
+
+One row of 36 px for each target: the key (1 to 4), a square radio mark, the name, the size badge of the prediction. The detail lines (`Same quality`, the format) are gone: the format of the selected target is below the predicted size. The selected row has a frame and bold text.
+
+`Custom` selected: 3 fields show below the list: `Limit` (MB), `Height`, `FPS`.
+
+### 6.5 Predicted size
+
+| Line | Fits | Over the limit |
+|---|---|---|
+| Label | `PREDICTED` | `PREDICTED` |
+| Figure | `19.0` at 40 px, `/20 MB`, a check mark at the right | `21.3`, `/20 MB`, an inverse cross at the right |
+| Bar | A solid fill up to the size. A tick at the limit. | A solid fill up to the limit, a tick, then a hatch up to the size. |
+| Data | `1600 x 900 · 60 fps · 34.0 s` | `+1.3 MB` (inverse), the same data, and a help glyph |
+
+The verdict sentence, the bitrate line and the warning info bar `Discord rejects files over 20 MB` are gone. The cross, the hatch and `+1.3 MB` say it. The help glyph gives the fix.
+
+Other notices of `design/spec.md` section 6.5 are info bars in the panel, between the predicted size and the buttons (section 10.5): `Low quality`, `30 fps`, `Already fits`, `Game running`, `Export failed`.
+
+### 6.6 Actions
+
+| Button | Change |
+|---|---|
+| `Export` | The new name of `Export and copy`. Inverse, 36 px, hint `Ctrl+Enter`, and a help glyph. It still copies the new clip. |
+| `Copy` | Replaces `Export` when the target is `Original` and the selection is the whole clip. Hint `Ctrl+C`. |
+| `Save copy` | Hint `Ctrl+S` and a help glyph. The note below the button is the tooltip now. It has the computed range and size. |
+
+### 6.7 Export states
+
+| State | Panel content |
+|---|---|
+| Exporting | Targets at 50% opacity. Label `EXPORTING`, `62%` at 40 px, a progress bar, `21.1/34.0 s · 1600 x 900 · 60 fps`, and `Cancel`. |
+| Done | A check mark and `Copied` with a help glyph. The size badge of the new clip and the keys Ctrl+V. The file name. `Copy again` (has the focus) and `Folder`. At the bottom: `New export`. |
+| Failed | The Ready content and the info bar `Export failed` with `Retry` |
+
+## 7. Settings
+
+Mockups: `settings.html` (Clip), `settings-capture.html`, `settings-audio.html`, `settings-save.html`, `settings-storage.html`, `settings-games.html`, `settings-app.html`.
+
+### 7.1 Layout
+
+1. Left: the list of 7 sections, 208 px. A click shows that section. The pane shows one section at a time (it was one long page).
+2. Right: the section name and its rows, 640 px wide at most.
+3. One row of 44 px for each setting: the name (1 to 3 words), a help glyph, and the control at the right. There is no description line.
+4. A switch has 2 cells, `Off` and `On`. The word next to the switch is gone.
+5. The control has an `aria-label` with the name of the row.
+6. Up and Down in the section list change the section.
+
+### 7.2 Rows
+
+Section 10.6 gives the tooltip of each row.
+
+| Section | Row | Control | Config field |
+|---|---|---|---|
+| Clip | `Length` | Select: 15, 30, 45, 60, 90, 120 s | `clip.seconds` |
+| Clip | `Limit` | Segments: `20 MB`, `50 MB`, `Custom`. `Custom` shows a number field and `MB`. | `clip.limit_bytes` |
+| Clip | `Output` | Data, no control: `1600 x 900 · 60 fps` | From the size budget |
+| Clip | `Format` | Data: `H.264`. A select when AV1 is supported. | `clip.codec` |
+| Clip | `Auto copy` | Switch | `clip.copy_to_clipboard` |
+| Capture | `Source` | Segments: `Window`, `Monitor` | `capture.mode` (new) |
+| Capture | `Max FPS` | Select: `60`, `30` | `capture.max_fps` |
+| Capture | `Pointer` | Switch | `capture.cursor` |
+| Audio | `Source` | Segments: `Game`, `System`, `Off` | `audio.source` |
+| Audio | `Discord voice` | Switch | `audio.discord_voice` (new) |
+| Audio | `Microphone` | Switch | `audio.microphone` |
+| Audio | `Loudness` | Switch | `audio.normalize` (new) |
+| Audio | `Bitrate` | Select: 96, 128, 160, 192 kbps | `audio.bitrate` (new) |
+| Save | `Key` | The key, `Change`, `Test` | `hotkey.save_vk` |
+| Save | `Sound` | Switch | `confirm.sound` |
+| Save | `Volume` | Slider, the number, Play (symbol) | `confirm.volume` |
+| Storage | `Folder` | The path, `Change`, `Open` | `storage.folder` |
+| Storage | `Cap` | Number field with `GB`, and a switch | `storage.cap_bytes` |
+| Games | `Auto start` | Switch | `games.auto_arm` |
+| Games | `Now` | Data: the status symbol and the game that fn8 records. `None` if no game. | `Status.game` |
+| Games | `Always` | Programs, and Add (plus symbol) | `games.allow` |
+| Games | `Never` | Programs, and Add (plus symbol) | `games.deny` |
+| App | `Startup` | Switch | `start_with_windows` |
+| App | `Theme` | Select: `Dark`, `Light`, `System` | `ui.theme` |
+| App | `Config` | The path of `config.toml`, and `Open` | |
+
+More rules:
+
+1. The section `Save` replaces the sections Hotkey and Confirmation. The section `App` replaces Startup, Appearance and About. The row `Tray icon` (information only) is gone. The version is in the status bar.
+2. `Discord voice` is disabled when `Source` is `System` or `Off`. Its tooltip is then: `System audio already has the voice chat.`
+3. `Loudness` and `Bitrate` are disabled when `Source` is `Off` and `Microphone` is off.
+4. A program in a list is a cell with its name and a cross (`aria-label="Remove cs2.exe"`). Add opens a menu with the programs that have a window now, and the item `Other`.
+5. `Key`, `Change`: the key has a dashed frame, and the buttons are replaced by `Cancel` with the hint `Esc`. The tooltip is: `Press the new key, or press Esc to cancel.`
+6. The warnings of the save key and the results of `Test` are info bars below the row (section 10.5).
+7. A change of `Length`, `Limit` or `Format` while the recorder is buffering shows the info bar `Buffer restarts` for 4 s.
+
+## 8. First run
+
+Mockups: `first-run-1.html`, `first-run-1-failed.html`, `first-run-2.html`, `first-run-3.html`, `first-run-3-done.html`.
+
+1. The step list has 3 steps: `Encoder`, `Limit`, `Key`. A done step has a check mark. The current step has an inverse number, bold text and a help glyph. The help glyph holds the explanation of the step.
+2. A step has no title and no text below the step list. The content is in the center, 480 px wide.
+3. Bottom: `Skip` at the left. `Back` (from step 2) and `Next` or `Finish` with the hint `Enter` at the right.
+
+| Step | Content |
+|---|---|
+| 1, check passed | 2 lines: a check mark and `Recorder`. A check mark, `Encoder` and `Status.encoder`. |
+| 1, check runs | Each line has the waiting mark (3 squares, dashed frame). |
+| 1, check failed | The `Encoder` line has an inverse cross, `Status.error`, a help glyph and `Retry`. `Next` is disabled. |
+| 2 | 2 choices. `20 MB`, `Discord free`, `1600 x 900 · 60 fps`. `50 MB`, `Nitro Basic`, `1920 x 1080 · 60 fps`. The selected choice has a frame. |
+| 3, waiting | The large `F8` key with a dashed frame. Below: the waiting mark and `Press F8`. `Finish` is disabled. |
+| 3, received | The large key is inverse. Below: a check mark and `Received`. Then one row: the volume slider, the number, Play (symbol), `Change key`. |
+
+## 9. States with no color
+
+| State | Signal |
+|---|---|
+| Clip fits | Check mark, frame, regular weight, hidden text `Fits:` |
+| Clip is over its limit | Cross, inverse fill, bold, hidden text `Over the limit:`. The main button is `Fit` (inverse). |
+| Predicted size over the limit | Inverse cross, hatch after the limit tick, `+1.3 MB` inverse |
+| Selected tab | Bold, 2 px line below |
+| Selected row in a list | 2 px bar at the left, lighter fill, bold |
+| Selected card, target, choice | Frame in the text color, lighter fill, bold or filled radio mark |
+| Selected clip (multi-select) | 2 px frame, inverse select box with a check mark |
+| Switch, segment | The active cell is inverse and bold |
+| Recorder state | Symbol shape (frame, frame with square, square with arrow, triangle) |
+| Info bar kind | Mark: inverse triangle, mid gray exclamation mark, `i`, check mark |
+| Focus | 2 px outline in `--focus` with a 2 px offset |
+| Disabled | `--text-disabled` and a `--stroke` border. Never the only signal of a state. |
+
+Contrast: `check.py` computes 51 token pairs for each theme. The lowest text contrast is 5.07:1 in dark and 5.12:1 in light (`--text-tertiary` on `--control-press`). Text on a picture is in a cell with the scrim `rgba(0, 0, 0, 0.78)`: white text has 4.5:1 or more on each picture.
+
+## 10. UI text
+
+This section replaces each UI text of `design/spec.md`. Data (titles, games, sizes, times, paths, error text of the recorder) is not in the tables.
+
+### 10.1 Shell
+
+| Place | Text |
+|---|---|
+| Tabs | `Library`, `Settings` |
+| First run top bar | `Setup` |
+| Switch | `Buffer`, `Off`, `On` |
+| Status | `Off`, `Saving`, `Not running`, `Start` |
+| Status bar | `LIBRARY`, `SELECT`, `EDITOR`, `SETTINGS`, `SETUP`, `Keys` |
+
+### 10.2 Library
+
+| Place | Text | Tooltip of the help glyph |
+|---|---|---|
+| Sidebar | `GAMES`, `All games` | |
+| Sidebar, with a cap | `STORAGE` | `Over the cap, fn8 moves the oldest clips to the Recycle Bin, but favorites stay.` |
+| Sidebar, no cap | `STORAGE` | `No storage cap is set, so fn8 never deletes clips.` |
+| Search | `Search` | |
+| Sort | `Newest`, `Oldest`, `Largest`, `Smallest` | |
+| Day headers | `TODAY`, `YESTERDAY`, then the date | |
+| Card | `Copy`, `Copied`, `Fit`, `Cancel` | |
+| Card menu | `Fit`, `Copy`, `Edit`, `Select`, `Favorite`, `Unfavorite`, `Rename`, `Folder`, `Delete` | |
+| Selection toolbar | `selected` (after the count), `Copy`, `Fit` | |
+| Empty | `No clips yet`, `Test F8` | `Press F8 in a game to save the last 30 s here.` |
+| No search result | `No match`, `Clear` | |
+
+`aria-label` of the symbol buttons: `Favorite`, `Unfavorite`, `More`, `Select`, `Favorites only`, `Delete`, `Clear selection`, `Close`, `Open folder`.
+
+### 10.3 Editor
+
+| Place | Text | Tooltip of the help glyph |
+|---|---|---|
+| Header | `Copy` | |
+| `More` menu | `Favorite`, `Unfavorite`, `Rename`, `Folder`, `Delete` | |
+| Panel | `EXPORT`, `PREDICTED`, `EXPORTING` | |
+| Targets | `Original`, `Fit 20 MB`, `Fit 50 MB`, `Custom` | |
+| Custom fields | `Limit`, `Height`, `FPS` | |
+| Over the limit | (data: `+1.3 MB`) | `Discord rejects this file, so use Fit 20 MB or a selection of 28 s or less.` |
+| Main button | `Export` | `Export encodes the selection again for the target and copies the new clip.` |
+| Second button | `Save copy` | `Save copy is instant and keeps the quality, but cuts on whole seconds (0:12 to 0:46, 26.7 MB).` |
+| Second button, disabled | `Save copy` | `Move a handle first, because this is the whole clip.` |
+| Exporting | `Cancel` | |
+| Done | `Copied`, `Copy again`, `Folder`, `New export` | `The new clip is on the clipboard and in the library, under Today.` |
+
+`aria-label` of the symbol buttons: `Library` (Back), `More`, `Play`, `Pause`, `Mute`, `Unmute`.
+
+The numbers in a tooltip are computed (the limit, the range, the size, the seconds).
+
+### 10.4 Snackbars
+
+| Event | Symbol | Text | Then |
+|---|---|---|---|
+| Copy of 1 clip or of a selection | Check | `Copied` | The keys `Ctrl` + `V` |
+| Copy of a clip over its limit | Cross | `Over 20 MB` | Button `Fit` |
+| Delete of 1 clip or of a selection | | `Deleted` | Button `Undo` with the hint `Ctrl+Z` |
+| Save copy | Check | `Saved` | The size badge and the button `Copy` |
+| Fit from a card is complete | Check | `Copied` | The keys, the size badge and the button `Delete original` |
+| New folder | `i` | `Folder changed` | |
+
+### 10.5 Info bars
+
+| Mark | Title | Data | Tooltip | Buttons | Where |
+|---|---|---|---|---|---|
+| Error | `Status.error`, for example `Encoder stopped` | | `fn8 cannot save clips now, but your saved clips are safe.` | `Retry`, `Details` | Library |
+| Error | `Save failed` | The reason and the folder | `fn8 cannot write to the clip folder, but the buffer is still on.` | `Change folder` | Library |
+| Warning | `Over 20 MB` | Game, time, size of the new clip | `Discord rejects this clip, but Fit makes a smaller copy and keeps the original.` | `Fit` | Library, after a save over the limit |
+| Warning | `No frames` | | `Set the game to borderless mode, because exclusive full screen can stop the capture.` | | Library |
+| Error | `Export failed` | | `The encoder returned an error, and the original clip did not change.` | `Retry` | Editor panel |
+| Warning | `Low quality` | | `120 s is long for 20 MB, so use a shorter selection or Fit 50 MB.` | | Editor panel, Settings (Clip) |
+| Warning | `30 fps` | | `A selection of 52 s or less keeps 60 fps.` | | Editor panel |
+| Warning | `Game running` | | `An export uses the graphics card and can lower the FPS of the game.` | | Editor panel |
+| Info | `Already fits` | | `This clip already fits 20 MB, so Save copy or Copy is enough.` | | Editor panel |
+| Error | `Settings not saved` | The path of `config.toml` | `fn8 cannot write the settings file.` | | Settings |
+| Info | `Buffer restarts` | | `The buffer starts again with the new settings.` | | Settings (Clip) |
+| Warning | `Game key` | The key | `Games and chat use this key, so a function key is safer.` | | Settings (Save) |
+| Warning | `F8 clash` | The program, for example `Medal` | `Medal is running and also uses F8, so change the key in one program.` | | Settings (Save) |
+| OK | `F8 works` | | `fn8 received the key and played the save sound.` | | Settings (Save), after `Test` |
+| Warning | `No key` | The key | `If the game runs as administrator, fn8 cannot see the key.` | `Retry` | Settings (Save), 10 s after `Test` |
+| Error | `Key not permitted` | The key | `Esc, Enter, Space and Tab control the UI, so fn8 cannot use them.` | | Settings (Save) |
+
+`Details` shows `Status.encoder` and the error text as data that the user can select.
+
+### 10.6 Settings
+
+| Section | Row | Other text | Tooltip |
+|---|---|---|---|
+| Clip | `Length` | | `fn8 keeps this much of the game in memory.` |
+| Clip | `Limit` | `20 MB`, `50 MB`, `Custom`, `MB` | `Discord free is 20 MB and Nitro Basic is 50 MB, and each new clip fits this limit.` |
+| Clip | `Output` | | `The picture that fits this length and limit, at video 4.94 Mbps and 20 MB of memory.` |
+| Clip | `Format` | | `H.264 plays in Discord on each device.` |
+| Clip | `Auto copy` | | `After each save, press Ctrl+V in Discord.` |
+| Capture | `Source` | `Window`, `Monitor` | `Window shows only the game, and fn8 uses the monitor if the window gives no frames for 3 s.` |
+| Capture | `Max FPS` | | `fn8 uses 30 fps when a long clip needs it to stay sharp.` |
+| Capture | `Pointer` | | `Shows the mouse pointer in the clip.` |
+| Audio | `Source` | `Game`, `System`, `Off` | `Game keeps music players and browsers out of the clip.` |
+| Audio | `Discord voice` | | `Adds the voice chat of Discord to each clip.` |
+| Audio | `Microphone` | | `Adds the default microphone, which fn8 opens only while the buffer is on.` |
+| Audio | `Loudness` | | `fn8 sets each saved clip to a common loudness.` |
+| Audio | `Bitrate` | | `A higher value leaves less of the size limit for the picture.` |
+| Save | `Key` | `Change`, `Test`, `Cancel` | `The game also receives this key.` |
+| Save | `Sound` | | `fn8 plays a short sound when the clip is on the disk.` |
+| Save | `Volume` | | `The volume of the save sound and the error sound.` |
+| Storage | `Folder` | `Change`, `Open` | `New clips go here, and fn8 does not move old clips.` |
+| Storage | `Cap` | `GB` | The 2 Storage tooltips of section 10.2 |
+| Games | `Auto start` | | `The buffer starts when a game window has focus and stays on until the game closes.` |
+| Games | `Now` | `None` | `fn8 records this game now.` |
+| Games | `Always` | `Other` | `Programs that always start the buffer when they have focus.` |
+| Games | `Never` | `Other` | `Programs that never start the buffer, also when they are in Always.` |
+| App | `Startup` | | `fn8 starts in the tray with Windows and opens no window.` |
+| App | `Theme` | `Dark`, `Light`, `System` | `Dark is black and light is white.` |
+| App | `Config` | `Open` | `A change applies at once, and fn8 keeps the comments in the file.` |
+
+Section names: `Clip`, `Capture`, `Audio`, `Save`, `Storage`, `Games`, `App`.
+
+`aria-label` of the symbol buttons: `Play sound`, `Add program to Always`, `Add program to Never`, `Remove ` and the program name.
+
+### 10.7 First run and Keys lists
+
+| Place | Text | Tooltip |
+|---|---|---|
+| Step 1 | `Encoder`, `Recorder`, `Retry` | `fn8 records with the encoder of your graphics card, which keeps the FPS cost low.` |
+| Step 1, failed line | | `fn8 needs an NVIDIA graphics card (GTX 900 series or newer) and a current driver.` |
+| Step 2 | `Limit`, `Discord free`, `Nitro Basic` | `fn8 makes each clip fit this limit, and you can change it in Settings.` |
+| Step 3 | `Key`, `Press F8`, `Received`, `Change key` | `In a game, F8 saves the last 30 s, so press F8 now to test it.` |
+| Buttons | `Skip`, `Back`, `Next`, `Finish` | |
+
+Keys list of the library:
+
+| Key | Text |
+|---|---|
+| Enter | `Edit` |
+| Space | `Select` |
+| Ctrl+C | `Copy` |
+| F | `Favorite` |
+| F2 | `Rename` |
+| Del | `Delete` |
+| Ctrl+Z | `Undo` |
+| Ctrl+A | `Select all` |
+| / | `Search` |
+| Ctrl+, | `Settings` |
+
+Keys list of the editor:
+
+| Key | Text |
+|---|---|
+| Space | `Play` |
+| Left/Right | `1 s` |
+| ,/. | `1 frame` |
+| I/O | `Start/End` |
+| M | `Mute` |
+| 1-4 | `Target` |
+| Ctrl+Enter | `Export` |
+| Ctrl+S | `Save copy` |
+| Ctrl+C | `Copy` |
+| Esc | `Back` |
+
+The Keys list of the settings: Tab `Next`, Up/Down `Section`, Ctrl+1 `Library`.
+
+## 11. Decisions that the integrator must know
+
+1. The UI needs no icon font and no font file. Symbols are inline SVG paths.
+2. Multi-select and text search are in this version (sections 5.6 and 5.7). Sort is new (section 5.4). The library crate must give clips for a search text and a sort order, or the UI filters the list that it has.
+3. Settings show one section at a time (section 7.1).
+4. The size badge format is `18.4/20 MB` (section 3.7).
+5. `Export and copy` is named `Export`. The behavior is the same.
+6. The fn8 window needs `DWMWCP_DONOTROUND` (section 3.1). Without it, Windows 11 rounds the window corners.
+7. Mark data in the UI with the attribute `data-content` (titles, games, sizes, times, paths, recorder text). The word check skips it.
+8. The tray icons in `assets/tray/` are new. `crates/fn8/src/tray.rs` includes the files by name, so no code changes.
+9. Nobody used the design with a real pointer or keyboard. The mockups are static. The owner must accept the look.
+
+## 12. Checks
+
+Run all checks: `python design/v2/check.py`. Add `--screenshots` to write the PNG files again. The exit code is 1 if a check fails. To write the mockups again: `python design/v2/build.py`.
+
+| Check | Fails when |
+|---|---|
+| contrast | A text pair is below 4.5:1, a shape pair is below 3:1, or a text token is in no pair |
+| css | A CSS file has a radius other than 0 or a radius token. `components.css` has a color literal. `tokens.css` or `mock.css` has a color with a hue (the fake game pictures are content). |
+| build | A file in `screens/` is not equal to the output of `build.py` |
+| icons | An ICO has no 16, 20, 24 or 32 px image. A state is hard to see at 16 px. Two states look alike without color. A pixel has a hue. |
+| mockups: load | A page has a console message, a script error, a missing file or a network request |
+| mockups: overflow | A page is wider than 1280 px, a screen is higher than 800 px, or a checked container cuts off its content |
+| mockups: radius | An element or a style rule has a computed radius other than 0. An inline SVG has `rx`, `ry`, a circle, an ellipse, a curve or a round join. |
+| mockups: color | A computed color or a style rule has R, G, B that are not equal. A screenshot has a pixel with a hue outside a game picture. A game picture is outside a thumbnail, the player or the filmstrip. |
+| mockups: font | An element does not use the monospace stack, or the text has a character that one of the 2 fonts does not contain |
+| mockups: words | The own text of an element on a screen has more than 6 words. A label has more than 3 words. A button has more than 2 words. `data-doc` is on a page that is not a sheet. |
+| mockups: help | A help glyph has no `aria-label`, does not take the keyboard focus, or has no tooltip with `role="tooltip"`. A tooltip is visible by default, does not show on focus, is cut off, has more than 1 sentence or more than 20 words. |
+| mockups: names | A button with no word has no `aria-label` |
+| self-test | One of the checks above does not report its bad input (59 cases) |
+
+Not counted by the word check: data (`data-content`), tooltips (`role="tooltip"`), key hints, hidden text for a screen reader, and on the 3 sheets (components, tray icons, index) the text about the design (`data-doc`).
+
+The mockup checks need the Python packages `playwright` (with Chromium) and `Pillow`. The browser is headless: no window opens.

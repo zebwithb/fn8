@@ -1,0 +1,2075 @@
+/*
+ * fn8 components, version 2: black and white, terminal style, few words.
+ *
+ * Copy this file and tokens.css into the UI. This file has no color literal
+ * and no radius: each color comes from tokens.css, and each corner is square.
+ * design/v2/check.py fails if one of these rules is broken.
+ *
+ * The signals of the design (there is no hue):
+ * - Inverse fill (--inv with --on-inv): the primary action, the active value
+ *   of a switch or a segment, and a clip that is over its limit.
+ * - A frame in the text color: the selected item.
+ * - A hatch: the part of a size that is over the limit, and the range that
+ *   Save copy uses.
+ * - A mark: a small cell with a symbol gives a state (check, cross, triangle).
+ *
+ * Text rules: a label has 1 to 3 words. A screen has no sentence. An
+ * explanation goes into a help glyph (.help): its tooltip shows on hover and
+ * on keyboard focus.
+ */
+
+/* ---------- Base ---------- */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  border-radius: 0;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font: var(--font-body);
+  font-variant-ligatures: none;
+  cursor: default;
+  user-select: none;
+}
+
+h1,
+h2,
+h3,
+p,
+ul,
+ol,
+dl,
+dd {
+  margin: 0;
+  padding: 0;
+  font: inherit;
+}
+
+ul,
+ol {
+  list-style: none;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button,
+input,
+select {
+  margin: 0;
+  color: inherit;
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+::selection {
+  background: var(--inv);
+  color: var(--on-inv);
+}
+
+:focus {
+  outline: none;
+}
+
+:focus-visible,
+.is-focus {
+  outline: var(--line-strong) solid var(--focus);
+  outline-offset: 2px;
+}
+
+::-webkit-scrollbar {
+  width: var(--scrollbar-size);
+  height: var(--scrollbar-size);
+  background: var(--bg);
+}
+
+::-webkit-scrollbar-thumb {
+  border: var(--line-strong) solid var(--bg);
+  border-radius: 0;
+  background: var(--stroke-control);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text);
+}
+
+::-webkit-scrollbar-corner {
+  background: var(--bg);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* An icon is an inline SVG with straight lines only. It takes the text color. */
+.ico {
+  flex: none;
+  width: var(--icon-size);
+  height: var(--icon-size);
+  fill: currentColor;
+}
+
+/* An uppercase label: section names, panel names. */
+.label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-secondary);
+  font: var(--font-caption-strong);
+  letter-spacing: var(--label-spacing);
+  text-transform: uppercase;
+}
+
+.dim {
+  color: var(--text-tertiary);
+}
+
+.path {
+  color: var(--text-secondary);
+  font: var(--font-caption);
+  user-select: text;
+}
+
+/* A path that opens its folder. */
+.link {
+  padding: 0;
+  border: 0;
+  border-bottom: var(--line) solid var(--stroke-control);
+  background: transparent;
+  cursor: pointer;
+}
+
+.link:hover {
+  border-bottom-color: var(--text);
+  color: var(--text);
+}
+
+/* A key name, for example Ctrl or F8. */
+.kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 var(--space-1);
+  border: var(--line) solid var(--stroke-control);
+  color: var(--text);
+  font: var(--font-caption);
+}
+
+/* A key hint in a button or a menu item. */
+.hint {
+  color: var(--text-tertiary);
+  font: var(--font-caption);
+}
+
+/* The found text of a search. */
+mark {
+  background: var(--inv);
+  color: var(--on-inv);
+}
+
+/* ---------- Help glyph ---------- */
+
+/* The only place for an explanation. The glyph is a button, so it takes the
+   keyboard focus. The tooltip is hidden until hover or focus. The glyph has
+   aria-describedby with the id of the tooltip. */
+.help {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+.help-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: var(--line) solid var(--stroke-control);
+  background: transparent;
+  color: var(--text-tertiary);
+  font: var(--font-caption);
+  letter-spacing: 0;
+  cursor: help;
+}
+
+.help-glyph:hover,
+.help-glyph:focus,
+.help.is-open .help-glyph {
+  border-color: var(--inv);
+  background: var(--inv);
+  color: var(--on-inv);
+}
+
+.tip {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 10;
+  display: none;
+  width: max-content;
+  max-width: 280px;
+  padding: var(--space-1) var(--space-2);
+  border: var(--line) solid var(--text);
+  background: var(--surface-raised);
+  color: var(--text);
+  font: var(--font-caption);
+  letter-spacing: 0;
+  text-align: left;
+  text-transform: none;
+  white-space: normal;
+}
+
+.help:hover .tip,
+.help-glyph:focus + .tip,
+.help.is-open .tip {
+  display: block;
+}
+
+/* For a glyph near the right edge or the bottom edge. */
+.help--end .tip {
+  right: 0;
+  left: auto;
+}
+
+.help--up .tip {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+
+/* ---------- Mark: a state as a symbol ---------- */
+
+.mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: var(--line) solid var(--stroke-control);
+  color: var(--text);
+}
+
+.mark .ico {
+  width: 12px;
+  height: 12px;
+}
+
+/* Error, failed, over the limit. */
+.mark--inv {
+  border-color: var(--inv);
+  background: var(--inv);
+  color: var(--on-inv);
+}
+
+/* Warning. */
+.mark--mid {
+  border-color: var(--mid);
+  background: var(--mid);
+  color: var(--on-mid);
+}
+
+/* In progress. */
+.mark--wait {
+  border-style: dashed;
+  color: var(--text-tertiary);
+}
+
+/* ---------- App shell ---------- */
+
+.app {
+  display: flex;
+  flex-direction: column;
+}
+
+.topbar {
+  display: flex;
+  flex: none;
+  align-items: stretch;
+  height: var(--topbar-height);
+  border-bottom: var(--line) solid var(--stroke);
+  background: var(--surface);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  background: var(--inv);
+  color: var(--on-inv);
+  font: var(--font-body-strong);
+}
+
+.tabs {
+  display: flex;
+}
+
+.tab {
+  display: flex;
+  align-items: center;
+  padding: 0 var(--space-4);
+  border-right: var(--line) solid var(--stroke);
+  border-bottom: var(--line-strong) solid transparent;
+  color: var(--text-secondary);
+}
+
+.tab:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.tab[aria-current="page"] {
+  border-bottom-color: var(--text);
+  color: var(--text);
+  font-weight: 700;
+}
+
+.topbar-title {
+  display: flex;
+  align-items: center;
+  padding: 0 var(--space-4);
+}
+
+/* The recorder state: a symbol with the same shape as the tray icon, then data. */
+.status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  margin-left: auto;
+  padding: 0 var(--space-4);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.status .ico {
+  color: var(--text);
+}
+
+.status--error {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.topbar .switch {
+  padding-right: var(--space-4);
+}
+
+.screen {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* The line at the bottom of each screen: the screen name, one data item, the Keys button. */
+.statusbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-4);
+  height: var(--statusbar-height);
+  padding-right: var(--space-2);
+  border-top: var(--line) solid var(--stroke);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font: var(--font-caption);
+  white-space: nowrap;
+}
+
+.statusbar-mode {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  padding: 0 var(--space-3);
+  background: var(--inv);
+  color: var(--on-inv);
+  font: var(--font-caption-strong);
+  letter-spacing: var(--label-spacing);
+  text-transform: uppercase;
+}
+
+.statusbar-end {
+  margin-left: auto;
+}
+
+.statusbar .btn {
+  height: 20px;
+  padding: 0 var(--space-2);
+  font: var(--font-caption);
+}
+
+/* The list that the Keys button opens. */
+.keys-list {
+  display: inline-grid;
+  grid-template-columns: auto auto;
+  align-items: center;
+  gap: var(--space-1) var(--space-4);
+  padding: var(--space-2) var(--space-3);
+  border: var(--line) solid var(--stroke-control);
+  background: var(--surface-raised);
+  font: var(--font-caption);
+}
+
+.keys-list dt {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.keys-list dd {
+  color: var(--text-secondary);
+}
+
+.screen > .keys-list {
+  position: absolute;
+  right: var(--space-2);
+  bottom: calc(var(--statusbar-height) + var(--space-2));
+  z-index: 5;
+}
+
+/* ---------- Buttons ---------- */
+
+.btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  height: var(--control-height);
+  padding: 0 var(--space-3);
+  border: var(--line) solid var(--stroke-control);
+  background: var(--control);
+  color: var(--text);
+  font: var(--font-body);
+  white-space: nowrap;
+}
+
+.btn:hover,
+.btn.is-hover {
+  border-color: var(--text);
+  background: var(--control-hover);
+}
+
+.btn:active,
+.btn.is-press {
+  background: var(--control-press);
+}
+
+.btn[aria-pressed="true"] {
+  border-color: var(--text);
+  background: var(--selected);
+}
+
+.btn:disabled,
+.btn.is-disabled {
+  border-color: var(--stroke);
+  background: var(--control);
+  color: var(--text-disabled);
+  cursor: default;
+}
+
+.btn:disabled .hint {
+  color: var(--text-disabled);
+}
+
+.btn--primary {
+  border-color: var(--inv);
+  background: var(--inv);
+  color: var(--on-inv);
+  font-weight: 700;
+}
+
+.btn--primary .hint {
+  color: var(--on-inv);
+  font-weight: 400;
+}
+
+.btn--primary:hover,
+.btn--primary.is-hover {
+  border-color: var(--inv-hover);
+  background: var(--inv-hover);
+}
+
+.btn--primary:active,
+.btn--primary.is-press {
+  border-color: var(--inv-press);
+  background: var(--inv-press);
+}
+
+.btn--quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.btn--quiet:hover,
+.btn--quiet.is-hover {
+  border-color: var(--stroke-control);
+  color: var(--text);
+}
+
+.btn--large {
+  height: var(--control-height-large);
+  padding: 0 var(--space-4);
+}
+
+/* A full-width button: the name at the left, the key hint at the right. */
+.btn--block {
+  flex: 1;
+  justify-content: space-between;
+  width: 100%;
+}
+
+/* A button with a symbol and no word. It must have an aria-label. */
+.icon-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  min-width: var(--control-height);
+  height: var(--control-height);
+  padding: 0 6px;
+  border: var(--line) solid var(--stroke-control);
+  background: var(--control);
+  color: var(--text);
+}
+
+.icon-btn:hover,
+.icon-btn.is-hover {
+  border-color: var(--text);
+  background: var(--control-hover);
+}
+
+.icon-btn--quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+/* ---------- Inputs ---------- */
+
+.input,
+.select,
+.search {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--control-height);
+  padding: 0 var(--space-2);
+  border: var(--line) solid var(--stroke-control);
+  background: var(--control);
+  color: var(--text);
+  font: var(--font-body);
+}
+
+.input::placeholder,
+.search input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.input:hover,
+.select:hover,
+.search:hover {
+  border-color: var(--text);
+}
+
+.input:disabled {
+  border-color: var(--stroke);
+  color: var(--text-disabled);
+}
+
+.input--number {
+  width: 56px;
+  text-align: right;
+}
+
+.input--title {
+  width: 100%;
+  height: 20px;
+  padding: 0 var(--space-1);
+  font: var(--font-body-strong);
+}
+
+.select {
+  justify-content: space-between;
+  min-width: 88px;
+}
+
+.search {
+  width: 240px;
+}
+
+.search:focus-within {
+  border-color: var(--text);
+  outline: var(--line-strong) solid var(--focus);
+  outline-offset: 2px;
+}
+
+.search input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+}
+
+.field-unit {
+  color: var(--text-secondary);
+}
+
+/* A switch has 2 cells. The cell of the current state is inverse. */
+.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  cursor: pointer;
+}
+
+.switch-cells {
+  display: inline-flex;
+}
+
+.switch-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  height: 24px;
+  padding: 0 var(--space-2);
+  border: var(--line) solid var(--stroke-control);
+  color: var(--text-tertiary);
+  font: var(--font-caption);
+}
+
+.switch-cell + .switch-cell {
+  border-left: 0;
+}
+
+.switch input:not(:checked) ~ .switch-cells .switch-cell--off,
+.switch input:checked ~ .switch-cells .switch-cell--on {
+  border-color: var(--inv);
+  background: var(--inv);
+  color: var(--on-inv);
+  font-weight: 700;
+}
+
+.switch input:focus-visible ~ .switch-cells {
+  outline: var(--line-strong) solid var(--focus);
+  outline-offset: 2px;
+}
+
+.switch input:disabled ~ .switch-cells .switch-cell {
+  border-color: var(--stroke);
+  background: transparent;
+  color: var(--text-disabled);
+}
+
+/* The mark of a radio button and of a select box: a square. */
+.radio-mark,
+.check-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border: var(--line) solid var(--stroke-control);
+  background: var(--control);
+}
+
+input:checked + .radio-mark {
+  border-color: var(--text);
+}
+
+input:checked + .radio-mark::after {
+  width: 6px;
+  height: 6px;
+  background: var(--text);
+  content: "";
+}
+
+input:focus-visible + .radio-mark,
+input:focus-visible + .check-mark {
+  outline: var(--line-strong) solid var(--focus);
+  outline-offset: 2px;
+}
+
+.check-mark .ico {
+  display: none;
+  width: 12px;
+  height: 12px;
+}
+
+input:checked + .check-mark,
+.check-mark.is-checked {
+  border-color: var(--inv);
+  background: var(--inv);
+  color: var(--on-inv);
+}
+
+input:checked + .check-mark .ico,
+.check-mark.is-checked .ico {
+  display: block;
+}
+
+.segmented {
+  display: inline-flex;
+}
+
+.segment {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: var(--control-height);
+  padding: 0 var(--space-3);
+  border: var(--line) solid var(--stroke-control);
+  background: var(--control);
+  color: var(--text-secondary);
+}
+
+.segment + .segment {
+  margin-left: calc(-1 * var(--line));
+}
+
+.segment:hover {
+  background: var(--control-hover);
+  color: var(--text);
+}
+
+.segment[aria-checked="true"] {
+  z-index: 1;
+  border-color: var(--inv);
+  background: var(--inv);
+  color: var(--on-inv);
+  font-weight: 700;
+}
+
+.slider {
+  position: relative;
+  flex: none;
+  width: 144px;
+  height: var(--control-height);
+}
+
+.slider-track {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  left: 0;
+  height: 4px;
+  margin-top: -2px;
+  border: var(--line) solid var(--stroke-control);
+  background: var(--sunken);
+}
+
+.slider-fill {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  height: 4px;
+  margin-top: -2px;
+  background: var(--text);
+}
+
+.slider-thumb {
+  position: absolute;
+  top: 50%;
+  width: 8px;
+  height: 16px;
+  margin: -8px 0 0 -4px;
+  border: var(--line) solid var(--bg);
+  background: var(--text);
+}
+
+.slider--small {
+  width: 72px;
+}
+
+.keycap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 40px;
+  height: var(--control-height);
+  padding: 0 var(--space-2);
+  border: var(--line) solid var(--text);
+  border-bottom-width: 3px;
+  background: var(--control);
+  font: var(--font-body-strong);
+}
+
+.keycap--hero {
+  min-width: 128px;
+  height: 96px;
+  border-width: var(--line-strong);
+  border-bottom-width: 8px;
+  font: var(--font-display);
+}
+
+.keycap--listening {
+  border-style: dashed;
+  color: var(--text-secondary);
+}
+
+.keycap--pressed {
+  border-color: var(--inv);
+  background: var(--inv);
+  color: var(--on-inv);
+}
+
+/* ---------- Size badge ---------- */
+
+/* "18.4/20 MB" with a symbol. Fits: a frame and a check mark. Over the limit:
+   inverse fill, bold text and a cross. No hue is necessary. */
+.badge-size {
+  display: inline-flex;
+  flex: none;
+  align-items: stretch;
+  height: 24px;
+  border: var(--line) solid var(--stroke-control);
+  color: var(--text);
+  font: var(--font-caption);
+  white-space: nowrap;
+}
+
+.badge-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  border-right: var(--line) solid var(--stroke-control);
+}
+
+.badge-mark .ico {
+  width: 12px;
+  height: 12px;
+}
+
+.badge-text {
+  display: flex;
+  align-items: center;
+  padding: 0 var(--space-2);
+}
+
+.badge-size--over {
+  border-color: var(--inv);
+  background: var(--inv);
+  color: var(--on-inv);
+  font-weight: 700;
+}
+
+.badge-size--over .badge-mark {
+  border-right-color: var(--on-inv);
+}
+
+/* ---------- Info bar, snackbar, menu, progress ---------- */
+
+/* One line: a mark, 1 to 3 words, data, a help glyph, 1 action. */
+.infobar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 36px;
+  padding-right: var(--space-1);
+  border: var(--line) solid var(--stroke-control);
+  background: var(--surface);
+  white-space: nowrap;
+}
+
+.infobar > .mark {
+  align-self: stretch;
+  width: 36px;
+  height: auto;
+  margin-right: var(--space-1);
+  border-width: 0 var(--line) 0 0;
+}
+
+.infobar-title {
+  font: var(--font-body-strong);
+}
+
+.infobar-data {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  text-overflow: ellipsis;
+  user-select: text;
+}
+
+.infobar-actions {
+  display: flex;
+  flex: none;
+  gap: var(--space-1);
+  margin-left: auto;
+  padding-left: var(--space-2);
+}
+
+.infobar--error {
+  border-color: var(--text);
+}
+
+.snackbar {
+  position: absolute;
+  bottom: calc(var(--statusbar-height) + var(--space-4));
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
+  border: var(--line) solid var(--text);
+  background: var(--surface-raised);
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.snackbar-keys {
+  display: inline-flex;
+  align-items: center;
+  margin: 0 var(--space-2);
+}
+
+.menu {
+  display: inline-flex;
+  flex-direction: column;
+  min-width: 168px;
+  padding: var(--space-1) 0;
+  border: var(--line) solid var(--stroke-control);
+  background: var(--surface-raised);
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-6);
+  height: var(--control-height);
+  padding: 0 var(--space-3);
+  white-space: nowrap;
+}
+
+/* The item below the pointer or with the keyboard focus is inverse, as in a terminal menu. */
+.menu-item:hover,
+.menu-item.is-active {
+  background: var(--inv);
+  color: var(--on-inv);
+}
+
+.menu-item:hover .hint,
+.menu-item.is-active .hint {
+  color: var(--on-inv);
+}
+
+.menu-item[aria-checked="true"] {
+  font-weight: 700;
+}
+
+.menu-separator {
+  height: var(--line);
+  margin: var(--space-1) 0;
+  background: var(--stroke);
+}
+
+/* A progress bar looks like a row of block characters. */
+.progress {
+  position: relative;
+  height: 12px;
+  border: var(--line) solid var(--stroke-control);
+  background: var(--sunken);
+}
+
+.progress-fill {
+  height: 100%;
+  background: var(--text);
+  transition: width var(--dur-progress) linear;
+}
+
+.progress::after {
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(90deg, transparent 0, transparent 7px, var(--sunken) 7px, var(--sunken) 8px);
+  content: "";
+}
+
+/* ---------- Library ---------- */
+
+.library-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.sidebar {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: var(--sidebar-width);
+  border-right: var(--line) solid var(--stroke);
+  background: var(--surface);
+}
+
+.sidebar-section {
+  padding: var(--space-3) 0 var(--space-1);
+}
+
+.sidebar-section > .label {
+  padding: 0 var(--space-4) var(--space-1);
+}
+
+.nav-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  height: var(--control-height);
+  padding: 0 var(--space-4) 0 calc(var(--space-4) - var(--line-strong));
+  border-left: var(--line-strong) solid transparent;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.nav-item:hover,
+.nav-item.is-hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.nav-item[aria-current="true"] {
+  border-left-color: var(--text);
+  background: var(--selected);
+  color: var(--text);
+  font-weight: 700;
+}
+
+.nav-item > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nav-count {
+  color: var(--text-tertiary);
+  font: var(--font-caption);
+}
+
+.storage {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: auto;
+  padding: var(--space-3) var(--space-4);
+  border-top: var(--line) solid var(--stroke);
+}
+
+.library-main {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.library-main > .infobar {
+  flex: none;
+  margin: var(--space-3) var(--space-4) 0;
+}
+
+.toolbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--toolbar-height);
+  padding: 0 var(--space-4);
+  border-bottom: var(--line) solid var(--stroke);
+  white-space: nowrap;
+}
+
+.toolbar-end {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+.toolbar-count {
+  padding: 0 var(--space-2);
+  color: var(--text-secondary);
+  font: var(--font-caption);
+}
+
+/* The toolbar while clips are selected. */
+.toolbar--selection {
+  border-bottom-color: var(--text);
+  background: var(--selected);
+}
+
+.selection-count {
+  display: flex;
+  align-items: center;
+  gap: 1ch;
+  height: var(--control-height);
+  padding: 0 var(--space-3);
+  background: var(--inv);
+  color: var(--on-inv);
+  font: var(--font-body-strong);
+}
+
+.clip-scroll {
+  flex: 1;
+  min-height: 0;
+  padding: 0 var(--space-4) var(--space-4);
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+/* "TODAY 4" and a line to the right edge. */
+.day-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: 40px;
+}
+
+.day-header::after {
+  flex: 1;
+  height: var(--line);
+  background: var(--stroke);
+  content: "";
+}
+
+.day-header .label {
+  color: var(--text);
+}
+
+.day-meta {
+  color: var(--text-tertiary);
+  font: var(--font-caption);
+}
+
+.clip-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--card-min-width), 1fr));
+  gap: var(--space-3);
+}
+
+.clip-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: var(--line) solid var(--stroke);
+  background: var(--surface);
+}
+
+.clip-card:hover,
+.clip-card.is-hover {
+  border-color: var(--stroke-control);
+  background: var(--surface-hover);
+}
+
+/* Selected, or new for 2 s: a frame of 2 px in the text color. */
+.clip-card.is-selected,
+.clip-card.is-new {
+  border-color: var(--text);
+  outline: var(--line) solid var(--text);
+}
+
+.clip-card.is-selected {
+  background: var(--selected);
+}
+
+.clip-card.is-focus {
+  outline: var(--line-strong) solid var(--focus);
+  outline-offset: 2px;
+}
+
+.clip-card.is-dragging {
+  opacity: 0.5;
+}
+
+.thumb {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: var(--video-bg);
+}
+
+/* A cell on a picture. The scrim gives the symbol a known background. */
+.thumb-cell {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 var(--space-1);
+  border: 0;
+  background: var(--scrim);
+  color: var(--on-scrim);
+  font: var(--font-caption);
+}
+
+.thumb-cell .ico {
+  width: 12px;
+  height: 12px;
+}
+
+button.thumb-cell:hover,
+button.thumb-cell.is-hover {
+  background: var(--inv);
+  color: var(--on-inv);
+}
+
+.thumb-length {
+  right: 0;
+  bottom: 0;
+}
+
+/* These 3 cells show on hover and on focus. The star also shows on a favorite.
+   The select box also shows on each card while a clip is selected. */
+.thumb-select,
+.thumb-fav,
+.thumb-more {
+  display: none;
+}
+
+.thumb-select {
+  top: 0;
+  left: 0;
+}
+
+.thumb-fav {
+  top: 0;
+  right: 0;
+}
+
+.thumb-more {
+  bottom: 0;
+  left: 0;
+}
+
+.thumb-select .check-mark {
+  width: 12px;
+  height: 12px;
+  border-color: var(--on-scrim);
+  background: transparent;
+}
+
+.clip-card:hover .thumb-cell,
+.clip-card.is-hover .thumb-cell,
+.clip-card.is-focus .thumb-cell,
+.clip-grid.is-selecting .thumb-select,
+.thumb-fav[aria-pressed="true"] {
+  display: flex;
+}
+
+.clip-card.is-selected .thumb-select {
+  display: flex;
+  background: var(--inv);
+  color: var(--on-inv);
+}
+
+.clip-card.is-selected .thumb-select .check-mark {
+  border-color: var(--inv);
+  background: var(--inv);
+  color: var(--on-inv);
+}
+
+.clip-card.is-selected .thumb-select .ico {
+  display: block;
+}
+
+.card-body {
+  min-width: 0;
+  padding: var(--space-2) 10px 0;
+}
+
+.card-title {
+  overflow: hidden;
+  font: var(--font-body-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card-meta {
+  overflow: hidden;
+  color: var(--text-secondary);
+  font: var(--font-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) 10px 10px;
+}
+
+.card-foot .btn {
+  height: 24px;
+  padding: 0 10px;
+}
+
+.card-progress {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  font: var(--font-caption);
+}
+
+.card-progress .progress {
+  flex: 1;
+}
+
+.empty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+}
+
+.empty-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-secondary);
+}
+
+/* ---------- Editor ---------- */
+
+.editor {
+  display: grid;
+  flex: 1;
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) var(--panel-width);
+  min-height: 0;
+}
+
+.editor-header {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: var(--space-2);
+  height: 44px;
+  padding: 0 var(--space-4);
+  border-bottom: var(--line) solid var(--stroke);
+  white-space: nowrap;
+}
+
+.editor-heading {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: var(--space-3);
+  min-width: 0;
+  margin: 0 var(--space-2);
+}
+
+.editor-title {
+  flex: none;
+  max-width: 60%;
+  overflow: hidden;
+  font: var(--font-subtitle);
+  text-overflow: ellipsis;
+}
+
+.editor-meta {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font: var(--font-caption);
+  text-overflow: ellipsis;
+}
+
+.editor-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: 0;
+  padding: var(--space-3) var(--space-4);
+}
+
+.player {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  overflow: hidden;
+  border: var(--line) solid var(--stroke);
+  background: var(--video-bg);
+}
+
+/* The product puts a video element in the player. It keeps its shape. */
+.player video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.player .footage {
+  position: relative;
+  height: 100%;
+  max-width: 100%;
+  aspect-ratio: 16 / 9;
+}
+
+.transport {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--control-height);
+  white-space: nowrap;
+}
+
+.transport-time {
+  flex: none;
+  padding: 0 var(--space-2);
+  color: var(--text-secondary);
+}
+
+.transport-time b {
+  color: var(--text);
+  font-weight: 700;
+}
+
+/* The length of the selection, then the sound controls. */
+.transport-end {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+  color: var(--text-secondary);
+  font: var(--font-caption);
+}
+
+.timeline {
+  position: relative;
+  flex: none;
+  height: calc(var(--ruler-height) + var(--filmstrip-height) + 28px);
+  margin: 0 var(--handle-width);
+}
+
+.timeline.is-locked {
+  opacity: 0.5;
+}
+
+/* The ruler: one tick for each second, and a label for each 10 s. */
+.ruler {
+  position: relative;
+  height: var(--ruler-height);
+  background: repeating-linear-gradient(
+      90deg,
+      var(--stroke-control) 0,
+      var(--stroke-control) 1px,
+      transparent 1px,
+      transparent calc(100% / var(--seconds))
+    )
+    left bottom / 100% 5px no-repeat;
+}
+
+.ruler span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  padding-left: var(--space-1);
+  border-left: var(--line) solid var(--stroke-control);
+  color: var(--text-tertiary);
+  font: var(--font-caption);
+}
+
+.filmstrip {
+  display: flex;
+  height: var(--filmstrip-height);
+  overflow: hidden;
+  background: var(--video-bg);
+}
+
+.frame {
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+  border-right: var(--line) solid var(--video-bg);
+}
+
+.trim-dim {
+  position: absolute;
+  top: var(--ruler-height);
+  height: var(--filmstrip-height);
+  background: var(--scrim);
+}
+
+.selection {
+  position: absolute;
+  top: var(--ruler-height);
+  height: var(--filmstrip-height);
+  border-top: var(--line-strong) solid var(--handle);
+  border-bottom: var(--line-strong) solid var(--handle);
+}
+
+/* A handle is outside the selection: its inner edge is the cut point. */
+.handle {
+  position: absolute;
+  top: calc(-1 * var(--line-strong));
+  bottom: calc(-1 * var(--line-strong));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--handle-width);
+  border: var(--line) solid var(--on-handle);
+  background: var(--handle);
+  cursor: ew-resize;
+}
+
+.handle::before {
+  width: 2px;
+  height: 16px;
+  background: var(--on-handle);
+  content: "";
+}
+
+.handle--start {
+  left: calc(-1 * var(--handle-width));
+}
+
+.handle--end {
+  right: calc(-1 * var(--handle-width));
+}
+
+.handle-label {
+  position: absolute;
+  top: calc(100% + 6px);
+  padding: 0 var(--space-1);
+  background: var(--inv);
+  color: var(--on-inv);
+  font: var(--font-caption-strong);
+  white-space: nowrap;
+}
+
+.handle--start .handle-label {
+  left: -1px;
+}
+
+.handle--end .handle-label {
+  right: -1px;
+}
+
+/* The whole-second range that Save copy uses, when a handle is between 2 seconds. */
+.ghost {
+  position: absolute;
+  top: calc(var(--ruler-height) + var(--filmstrip-height) + 2px);
+  height: 5px;
+  border: solid var(--text);
+  border-width: 0 var(--line);
+  background: repeating-linear-gradient(135deg, var(--text) 0, var(--text) 1px, transparent 1px, transparent var(--hatch-step));
+}
+
+.playhead {
+  position: absolute;
+  top: 4px;
+  width: 2px;
+  height: calc(var(--ruler-height) + var(--filmstrip-height) - 4px);
+  margin-left: -1px;
+  border: 0;
+  outline: var(--line) solid var(--on-handle);
+  background: var(--handle);
+}
+
+.playhead::before {
+  position: absolute;
+  top: -4px;
+  left: -4px;
+  width: 10px;
+  height: 10px;
+  outline: var(--line) solid var(--on-handle);
+  background: var(--handle);
+  content: "";
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+  padding: var(--space-3) var(--space-4);
+  border-left: var(--line) solid var(--stroke);
+  background: var(--surface);
+}
+
+.targets {
+  display: flex;
+  flex-direction: column;
+}
+
+.targets.is-disabled {
+  opacity: 0.5;
+}
+
+/* One line: the key, the radio mark, the name, the predicted size. */
+.target {
+  position: relative;
+  display: grid;
+  grid-template-columns: 12px 14px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+  height: 36px;
+  padding: 0 6px 0 var(--space-2);
+  border: var(--line) solid var(--stroke);
+  cursor: pointer;
+}
+
+.target + .target {
+  margin-top: calc(-1 * var(--line));
+}
+
+.target:hover {
+  background: var(--surface-hover);
+}
+
+.target.is-selected {
+  z-index: 1;
+  border-color: var(--text);
+  background: var(--selected);
+}
+
+.target.is-selected .target-name {
+  font-weight: 700;
+}
+
+.custom-fields {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 6px var(--space-2);
+  padding: var(--space-2);
+  border: var(--line) solid var(--text);
+  border-top: 0;
+}
+
+.custom-fields > div {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  justify-self: end;
+}
+
+.size-meter {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.size-meter-figure {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font: var(--font-display);
+}
+
+.size-meter-figure small {
+  align-self: flex-end;
+  margin-right: auto;
+  padding-bottom: 6px;
+  color: var(--text-secondary);
+  font: var(--font-subtitle);
+  font-weight: 400;
+}
+
+.size-meter-figure .mark {
+  width: 28px;
+  height: 28px;
+}
+
+.size-meter-figure .mark .ico {
+  width: 16px;
+  height: 16px;
+}
+
+.size-meter-bar {
+  position: relative;
+  height: 12px;
+  margin: var(--space-1) 0;
+  border: var(--line) solid var(--stroke-control);
+  background: var(--sunken);
+}
+
+.size-meter-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  background: var(--text);
+}
+
+/* The part of the size that is over the limit: a hatch. */
+.size-meter-over {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  background: repeating-linear-gradient(135deg, var(--text) 0, var(--text) 1px, var(--bg) 1px, var(--bg) var(--hatch-step));
+}
+
+.size-meter-limit {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  margin-left: -1px;
+  outline: var(--line) solid var(--surface);
+  background: var(--text);
+}
+
+/* The format of the export. With a size over the limit: first the amount over the limit, inverse. */
+.size-meter-format {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-secondary);
+  font: var(--font-caption);
+}
+
+.size-meter-format .help {
+  margin-left: auto;
+}
+
+.size-meter-over-by {
+  padding: 0 var(--space-1);
+  background: var(--inv);
+  color: var(--on-inv);
+  font: var(--font-caption-strong);
+}
+
+.export-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: auto;
+}
+
+.action-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.result {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+  user-select: text;
+}
+
+.result-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font: var(--font-subtitle);
+}
+
+.result-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* ---------- Settings ---------- */
+
+/* One section at a time. One row for each setting: the name, the help glyph, the control. */
+.settings-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.settings-pane {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-2) var(--space-6);
+  overflow-y: auto;
+}
+
+.settings-group {
+  max-width: var(--settings-max-width);
+}
+
+.setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-6);
+  min-height: 44px;
+  padding: 6px 0;
+  border-bottom: var(--line) solid var(--stroke);
+}
+
+.setting-name {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.setting-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+}
+
+.setting-control .path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.exe {
+  display: inline-flex;
+  align-items: stretch;
+  height: 24px;
+  border: var(--line) solid var(--stroke-control);
+  font: var(--font-caption);
+}
+
+.exe > span {
+  display: flex;
+  align-items: center;
+  padding: 0 var(--space-2);
+}
+
+.exe button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  padding: 0;
+  border: 0;
+  border-left: var(--line) solid var(--stroke-control);
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.exe button:hover {
+  background: var(--inv);
+  color: var(--on-inv);
+}
+
+.exe .ico {
+  width: 10px;
+  height: 10px;
+}
+
+.setting-control .icon-btn {
+  min-width: 24px;
+  height: 24px;
+  padding: 0;
+}
+
+/* ---------- First run ---------- */
+
+.firstrun {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  min-height: 0;
+}
+
+.stepper {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-3);
+  height: 64px;
+}
+
+.step {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-tertiary);
+}
+
+.step-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: var(--line) solid var(--stroke-control);
+  font: var(--font-caption-strong);
+}
+
+.step-mark .ico {
+  width: 12px;
+  height: 12px;
+}
+
+.step.is-done {
+  color: var(--text);
+}
+
+.step.is-done .step-mark {
+  border-color: var(--text);
+}
+
+.step.is-current {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.step.is-current .step-mark {
+  border-color: var(--inv);
+  background: var(--inv);
+  color: var(--on-inv);
+}
+
+.step-line {
+  width: 48px;
+  height: var(--line);
+  background: var(--stroke-control);
+}
+
+.firstrun-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+  width: var(--firstrun-width);
+  min-height: 0;
+}
+
+/* The results of the encoder check: one line for each check. */
+.checks {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  border: var(--line) solid var(--stroke);
+  background: var(--surface);
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 44px;
+  padding: 0 var(--space-3);
+  white-space: nowrap;
+}
+
+.check + .check {
+  border-top: var(--line) solid var(--stroke);
+}
+
+.check-name {
+  font: var(--font-body-strong);
+}
+
+.check-data {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font: var(--font-caption);
+  text-overflow: ellipsis;
+  user-select: text;
+}
+
+.choices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-self: stretch;
+  gap: var(--space-3);
+}
+
+.choice {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-4);
+  border: var(--line) solid var(--stroke-control);
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.choice:hover {
+  background: var(--surface-hover);
+}
+
+.choice.is-selected {
+  border-color: var(--text);
+  outline: var(--line) solid var(--text);
+  background: var(--selected);
+}
+
+.choice .radio-mark {
+  position: absolute;
+  top: var(--space-4);
+  right: var(--space-4);
+}
+
+.choice-size {
+  font: var(--font-title);
+}
+
+.choice-data {
+  color: var(--text-secondary);
+  font: var(--font-caption);
+}
+
+.firstrun-foot {
+  display: flex;
+  flex: none;
+  justify-content: space-between;
+  width: var(--firstrun-width);
+  padding: var(--space-4) 0 var(--space-6);
+  border-top: var(--line) solid var(--stroke);
+}
+
+.inline-control {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}

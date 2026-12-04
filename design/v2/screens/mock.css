@@ -1,0 +1,410 @@
+/*
+ * Styles for the mockups only. Nothing in this file goes into the product:
+ * the fake game pictures, the size of the fake video, the fixed positions of
+ * open menus, and the layout of the sheets. The product styles are in
+ * ../tokens.css and ../components.css.
+ *
+ * The class "footage" marks a fake game picture. A game picture is content,
+ * not UI, so design/v2/check.py does not apply the grayscale rule to it.
+ * The check permits "footage" only in a thumbnail, the player and the filmstrip.
+ */
+
+/* ---------- Fake game pictures (CSS only, no image files) ---------- */
+
+.footage {
+  background-color: #101010;
+  background-repeat: no-repeat;
+}
+
+.thumb .footage,
+.frame .footage {
+  position: absolute;
+  inset: 0;
+}
+
+/* The product uses a video element with "object-fit: contain". The mockup gets the same box. */
+.player {
+  container-type: size;
+}
+
+.player .footage {
+  width: min(100cqw, 100cqh * 16 / 9);
+  max-width: none;
+  height: min(100cqh, 100cqw * 9 / 16);
+}
+
+.footage--valorant {
+  background-image:
+    linear-gradient(#d9b98a, #d9b98a), linear-gradient(#b08a5e, #b08a5e), linear-gradient(#7c5a3c, #7c5a3c),
+    linear-gradient(180deg, #3f6f7d 0%, #9cc0b8 46%, #e3cfa3 54%, #a88458 54%, #6f5238 100%);
+  background-position:
+    8% 34%,
+    78% 30%,
+    52% 44%,
+    0 0;
+  background-size:
+    24% 34%,
+    30% 40%,
+    12% 18%,
+    100% 100%;
+}
+
+.footage--cs2 {
+  background-image:
+    linear-gradient(#e6cf9c, #e6cf9c), linear-gradient(#c9a86c, #c9a86c), linear-gradient(#8a6d43, #8a6d43),
+    linear-gradient(180deg, #6fa3cf 0%, #b9d4e6 44%, #d8c08a 52%, #b39660 52%, #6b5536 100%);
+  background-position:
+    0 26%,
+    100% 22%,
+    46% 40%,
+    0 0;
+  background-size:
+    30% 46%,
+    36% 52%,
+    16% 24%,
+    100% 100%;
+}
+
+.footage--rocketleague {
+  background-image:
+    linear-gradient(#ffffff, #ffffff), linear-gradient(#ffffff, #ffffff), linear-gradient(#f28c28, #f28c28),
+    linear-gradient(180deg, #14205c 0%, #2f5fc4 48%, #2f9a4f 48%, #1b6634 100%);
+  background-position:
+    50% 62%,
+    50% 100%,
+    62% 30%,
+    0 0;
+  background-size:
+    100% 1%,
+    1% 52%,
+    9% 14%,
+    100% 100%;
+}
+
+.footage--eldenring {
+  background-image:
+    linear-gradient(180deg, #ffe9a6, #d9a441), linear-gradient(#2b2118, #2b2118), linear-gradient(#3a2c1e, #3a2c1e),
+    linear-gradient(180deg, #17151c 0%, #3a2f2a 50%, #5a472c 62%, #14110d 62%, #0c0a08 100%);
+  background-position:
+    50% 12%,
+    14% 60%,
+    84% 58%,
+    0 0;
+  background-size:
+    5% 52%,
+    22% 30%,
+    26% 34%,
+    100% 100%;
+}
+
+.footage--helldivers {
+  background-image:
+    linear-gradient(#ffd23f, #ffd23f), linear-gradient(#f2f2c9, #f2f2c9), linear-gradient(#22262b, #22262b),
+    linear-gradient(180deg, #1b2026 0%, #3d444c 56%, #23272c 56%, #111315 100%);
+  background-position:
+    64% 34%,
+    66% 38%,
+    20% 62%,
+    0 0;
+  background-size:
+    18% 26%,
+    8% 12%,
+    28% 22%,
+    100% 100%;
+}
+
+.footage--overwatch {
+  background-image:
+    linear-gradient(#f4f4f4, #f4f4f4), linear-gradient(#f59b2e, #f59b2e), linear-gradient(#d8e3ea, #d8e3ea),
+    linear-gradient(180deg, #4aa7d9 0%, #a6dcf2 46%, #c9ccd1 54%, #8d9299 54%, #5d6168 100%);
+  background-position:
+    12% 30%,
+    12% 54%,
+    80% 36%,
+    0 0;
+  background-size:
+    26% 36%,
+    26% 5%,
+    28% 44%,
+    100% 100%;
+}
+
+.footage--apex {
+  background-image:
+    linear-gradient(#7d2f24, #7d2f24), linear-gradient(#a8452f, #a8452f), linear-gradient(#ffcf9a, #ffcf9a),
+    linear-gradient(180deg, #f2a86b 0%, #e3774a 42%, #8f3a2a 54%, #5a2219 54%, #2f1410 100%);
+  background-position:
+    0 40%,
+    100% 36%,
+    58% 18%,
+    0 0;
+  background-size:
+    34% 40%,
+    30% 46%,
+    7% 11%,
+    100% 100%;
+}
+
+/* A crosshair and two HUD bars, so that a picture reads as a game. */
+.footage--hud::before {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(#ffffff, #ffffff) center / 2px 7% no-repeat,
+    linear-gradient(#ffffff, #ffffff) center / 4% 2px no-repeat;
+  content: "";
+}
+
+.footage--hud::after {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(#ffffff, #ffffff) 5% 91% / 16% 4% no-repeat,
+    linear-gradient(#59d98e, #59d98e) 5% 91% / 11% 4% no-repeat,
+    linear-gradient(#ffffff, #ffffff) 95% 91% / 9% 4% no-repeat,
+    linear-gradient(#e84d4d, #e84d4d) 50% 6% / 22% 2.5% no-repeat;
+  content: "";
+}
+
+/* A boss health bar, for a game with no crosshair. */
+.footage--bars::after {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, #b3402f 0 62%, #3a2a26 62% 100%) 50% 90% / 56% 2.5% no-repeat;
+  content: "";
+}
+
+.frame:nth-child(3n + 1) .footage {
+  filter: brightness(0.85);
+}
+
+.frame:nth-child(4n + 2) .footage {
+  filter: brightness(1.15);
+}
+
+/* ---------- Fixed positions of things that the product places with script ---------- */
+
+.mock-menu {
+  position: absolute;
+  z-index: 5;
+}
+
+.mock-menu--sort {
+  top: 38px;
+  left: 264px;
+}
+
+/* ---------- Sheets: components.html, tray-icons.html, index.html ---------- */
+
+body.sheet {
+  height: auto;
+  min-height: 100%;
+  padding: var(--space-8);
+  overflow: auto;
+  user-select: text;
+}
+
+.sheet h1 {
+  margin-bottom: var(--space-2);
+  font: var(--font-title);
+}
+
+.sheet h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: var(--space-8) 0 var(--space-3);
+  color: var(--text);
+  font: var(--font-caption-strong);
+  letter-spacing: var(--label-spacing);
+  text-transform: uppercase;
+}
+
+.sheet h2::after {
+  flex: 1;
+  height: var(--line);
+  background: var(--stroke);
+  content: "";
+}
+
+.sheet-lead {
+  max-width: 800px;
+  color: var(--text-secondary);
+}
+
+.sheet-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-6);
+}
+
+.sheet-row + .sheet-row {
+  margin-top: var(--space-6);
+}
+
+.specimen {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.specimen > small {
+  color: var(--text-tertiary);
+  font: var(--font-caption);
+}
+
+.specimen--card {
+  width: 251px;
+}
+
+.specimen--card .clip-card {
+  width: 100%;
+}
+
+.specimen--panel {
+  width: 288px;
+}
+
+.specimen--bar {
+  width: 440px;
+}
+
+.specimen--panel > *:not(small),
+.specimen--bar > *:not(small) {
+  align-self: stretch;
+}
+
+/* Room for an open tooltip. */
+.specimen--tip {
+  width: 300px;
+  padding-bottom: var(--space-10);
+}
+
+.specimen--tip > small {
+  order: -1;
+}
+
+.specimen .snackbar {
+  position: static;
+  transform: none;
+}
+
+.specimen .timeline {
+  width: 696px;
+}
+
+.sheet-table {
+  width: 100%;
+  max-width: 960px;
+  border-collapse: collapse;
+}
+
+.sheet-table th,
+.sheet-table td {
+  padding: var(--space-2) var(--space-4) var(--space-2) 0;
+  border-bottom: var(--line) solid var(--stroke);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.sheet-table th {
+  color: var(--text-secondary);
+  font: var(--font-caption-strong);
+  letter-spacing: var(--label-spacing);
+  text-transform: uppercase;
+}
+
+.sheet-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2) var(--space-6);
+  max-width: 1100px;
+}
+
+.sheet-list a {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: var(--line) solid var(--stroke);
+  background: var(--surface);
+}
+
+.sheet-list a:hover {
+  border-color: var(--text);
+}
+
+.swatch-token {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font: var(--font-caption);
+}
+
+.swatch-token i {
+  width: 32px;
+  height: 20px;
+  border: var(--line) solid var(--stroke-control);
+}
+
+/* ---------- Tray icon sheet: the 2 taskbar colors of Windows 11 ---------- */
+
+.swatch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+}
+
+.swatch--dark {
+  background: #202020;
+}
+
+.swatch--light {
+  background: #f3f3f3;
+}
+
+.swatch img {
+  display: block;
+}
+
+.swatch--zoom {
+  width: 144px;
+  height: 144px;
+}
+
+.swatch--zoom img {
+  width: 128px;
+  height: 128px;
+  image-rendering: pixelated;
+}
+
+.taskbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+  width: 420px;
+  height: 48px;
+  padding: 0 16px;
+  font: var(--font-caption);
+}
+
+.taskbar--dark {
+  background: #202020;
+  color: #ffffff;
+}
+
+.taskbar--light {
+  background: #f3f3f3;
+  color: #1a1a1a;
+}
+
+.taskbar img {
+  display: block;
+  width: 16px;
+  height: 16px;
+}

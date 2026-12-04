@@ -1,0 +1,897 @@
+"""Runs every check of fn8 design version 2. Exit code 1 if a check fails.
+
+Checks:
+1. contrast   Each text and background token pair in tokens.css is 4.5:1 or more, in the
+              dark and in the light theme. Each shape pair is 3:1 or more.
+2. css        No CSS file of the design has a border radius other than 0. components.css
+              has no color literal. Each color in tokens.css and mock.css has R = G = B.
+              (The fake game pictures of mock.css are content: they can have a hue.)
+3. build      Each file in screens/ is equal to the output of build.py.
+4. icons      Each tray ICO has 16, 20, 24 and 32 px images, the 4 states are visible and
+              different at 16 px without color on a dark and a light taskbar (the WP-D1
+              check, design/icons/check_icons.py), and no icon pixel has a hue.
+5. mockups    Each page in screens/ loads in a headless browser, in both themes, with:
+              - no console message, no script error, no missing file, no network request
+              - no horizontal overflow at 1280 x 800, no container that cuts off content
+              - a computed border radius of 0 px on each element (all 4 corners)
+              - inline SVG with straight edges only: no rx or ry, no circle, no ellipse,
+                no curve in a path, no round line join
+              - computed colors with R = G = B (text, background, border, outline, SVG fill
+                and stroke, gradient, shadow), also in rules for states that the page does
+                not show (hover, focus, selection, scroll bar)
+              - a screenshot in which each pixel outside a game picture has R = G = B
+              - the monospace font stack on each element, and only characters that
+                Cascadia Mono and Consolas both contain
+              - few words: text on a screen has 6 words or fewer for each element, a
+                label has 3 words or fewer, a button has 2 words or fewer. Data (the
+                attribute data-content) and tooltips are not counted. On a sheet, text
+                about the design (the attribute data-doc) is not counted.
+              - each help glyph has an aria-label, takes the keyboard focus, and has a
+                tooltip (aria-describedby, role="tooltip") of 1 sentence that is hidden
+                by default and shows inside the window on keyboard focus
+              - each button with no word has an aria-label
+6. self-test  Each check above gets a bad input (for example a 2 px radius, a blue text
+              color, a sentence of 9 words, a tooltip that is always visible, a symbol
+              button with no aria-label) and must report it. A check that cannot fail is
+              a failure.
+
+Usage:
+    python design/v2/check.py                 run the checks
+    python design/v2/check.py --screenshots   run the checks and write screenshots/*.png
+
+Checks 1 to 4 use only the Python standard library. Checks 5 and 6 need the Python
+packages "playwright" (with its Chromium browser) and "Pillow". The browser is
+headless: no window opens.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import importlib.util
+import io
+import re
+import shutil
+import struct
+import sys
+import tempfile
+from pathlib import Path
+from typing import Callable
+
+V2 = Path(__file__).resolve().parent
+DESIGN = V2.parent
+SCREENS = V2 / "screens"
+SHOTS = V2 / "screenshots"
+WIDTH, HEIGHT = 1280, 800
+THEMES = ("dark", "light")
+
+# The check loads build.py, make_icons.py and the WP-D1 icon check as modules.
+# It must leave no __pycache__ folder next to them.
+sys.dont_write_bytecode = True
+
+# ---------------------------------------------------------------- 1. contrast
+
+TEXT_LIMIT = 4.5
+SHAPE_LIMIT = 3.0
+
+# Backgrounds that can be behind ordinary text.
+SURFACES = ["--bg", "--surface", "--surface-raised", "--surface-hover", "--selected", "--control", "--control-hover", "--control-press"]
+
+# (foreground, backgrounds, limit, where it is used)
+PAIRS: list[tuple[str, list[str], float, str]] = [
+    ("--text", SURFACES + ["--sunken"], TEXT_LIMIT, "primary text"),
+    ("--text-secondary", SURFACES, TEXT_LIMIT, "secondary text"),
+    ("--text-tertiary", SURFACES, TEXT_LIMIT, "captions, key hints, config keys"),
+    ("--on-inv", ["--inv", "--inv-hover", "--inv-press"], TEXT_LIMIT, "text on an inverse fill"),
+    ("--on-mid", ["--mid"], TEXT_LIMIT, "text on the warning tag"),
+    ("--on-scrim", ["--scrim"], TEXT_LIMIT, "text in a cell on a picture"),
+    ("--stroke-control", SURFACES, SHAPE_LIMIT, "border of a control"),
+    ("--focus", ["--bg", "--surface", "--surface-raised", "--selected"], SHAPE_LIMIT, "focus ring"),
+    ("--inv", ["--bg", "--surface", "--surface-raised", "--surface-hover", "--selected"], SHAPE_LIMIT, "inverse fill next to a surface"),
+    ("--mid", ["--bg", "--surface", "--surface-raised"], SHAPE_LIMIT, "warning tag next to a surface"),
+    ("--on-handle", ["--handle"], SHAPE_LIMIT, "grip mark and edge of a trim handle"),
+]
+
+# Text tokens that the check leaves out on purpose.
+EXEMPT = {"--text-disabled": "disabled controls have no contrast requirement (WCAG 1.4.3)"}
+
+# A translucent token is checked over the lightest backdrop that it can have.
+WORST_BACKDROP = {"--scrim": (255.0, 255.0, 255.0)}
+
+HEX6 = re.compile(r"^#([0-9a-fA-F]{6})$")
+RGBA = re.compile(r"^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([0-9.]+)\s*)?\)$")
+DECLARATION = re.compile(r"(--[a-z0-9-]+)\s*:\s*([^;]+);")
+
+
+def strip_comments(css: str) -> str:
+    return re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+
+
+def parse_block(css: str, selector: str) -> dict[str, str]:
+    """Returns the custom properties of the first rule with exactly this selector."""
+    match = re.search(r"(?:^|\})\s*" + re.escape(selector) + r"\s*\{(.*?)\}", strip_comments(css), flags=re.S)
+    if not match:
+        raise ValueError(f"no rule '{selector}' in tokens.css")
+    return {name: value.strip() for name, value in DECLARATION.findall(match.group(1))}
+
+
+def to_rgb(value: str, backdrop: tuple[float, float, float] | None) -> tuple[float, float, float]:
+    """Converts a hex or rgba() value to RGB in 0..255. A translucent value needs a backdrop."""
+    match = HEX6.match(value)
+    if match:
+        number = int(match.group(1), 16)
+        return float(number >> 16), float((number >> 8) & 255), float(number & 255)
+    match = RGBA.match(value)
+    if match:
+        red, green, blue = (float(match.group(index)) for index in (1, 2, 3))
+        alpha = float(match.group(4) or 1)
+        if alpha < 1 and backdrop is None:
+            raise ValueError(f"'{value}' is translucent and has no backdrop in WORST_BACKDROP")
+        under = backdrop or (0.0, 0.0, 0.0)
+        return tuple(alpha * top + (1 - alpha) * low for top, low in zip((red, green, blue), under))  # type: ignore[return-value]
+    raise ValueError(f"'{value}' is not a hex or rgba() color")
+
+
+def luminance(rgb: tuple[float, float, float]) -> float:
+    """Relative luminance (WCAG 2.x)."""
+
+    def channel(value: float) -> float:
+        srgb = value / 255.0
+        return srgb / 12.92 if srgb <= 0.04045 else ((srgb + 0.055) / 1.055) ** 2.4
+
+    return 0.2126 * channel(rgb[0]) + 0.7152 * channel(rgb[1]) + 0.0722 * channel(rgb[2])
+
+
+def contrast(first: tuple[float, float, float], second: tuple[float, float, float]) -> float:
+    lighter, darker = sorted((luminance(first), luminance(second)), reverse=True)
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+def contrast_problems(tokens_css: str, report: list[str] | None = None) -> list[str]:
+    """Checks each pair in both themes. Adds one summary line for each theme to `report`."""
+    problems: list[str] = []
+    dark = parse_block(tokens_css, ":root")
+    themes = {"dark": dark, "light": {**dark, **parse_block(tokens_css, ':root[data-theme="light"]')}}
+    for name, theme in themes.items():
+        checked = 0
+        lowest: tuple[float, str] = (99.0, "")
+        for foreground, backgrounds, limit, use in PAIRS:
+            for background in backgrounds:
+                try:
+                    ratio = contrast(
+                        to_rgb(theme[foreground], WORST_BACKDROP.get(foreground)),
+                        to_rgb(theme[background], WORST_BACKDROP.get(background)),
+                    )
+                except (KeyError, ValueError) as problem:
+                    problems.append(f"contrast, {name}: {foreground} on {background}: {problem}")
+                    continue
+                checked += 1
+                if limit == TEXT_LIMIT and ratio < lowest[0]:
+                    lowest = (ratio, f"{foreground} on {background}")
+                if ratio < limit:
+                    problems.append(f"contrast, {name}: {foreground} on {background} is {ratio:.2f}:1, the limit is {limit}:1 ({use})")
+        covered = {foreground for foreground, _, _, _ in PAIRS}
+        for token in theme:
+            if token.startswith(("--text", "--on-")) and token not in covered and token not in EXEMPT:
+                problems.append(f"contrast, {name}: the text token {token} is in no pair of PAIRS")
+        if report is not None:
+            report.append(f"{name}: {checked} pairs, lowest text contrast {lowest[0]:.2f}:1 ({lowest[1]})")
+    return problems
+
+
+# ---------------------------------------------------------------- 2. css
+
+RADIUS_DECLARATION = re.compile(r"(border(?:-[a-z]+)*-radius)\s*:\s*([^;}]+)")
+COLOR_LITERAL = re.compile(r"#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix)\(")
+HEX_ANY = re.compile(r"#([0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b")
+RGB_ANY = re.compile(r"rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)")
+OTHER_COLOR = re.compile(r"\b(?:hsla?|hwb|lab|lch|oklab|oklch|color|color-mix)\(")
+RULE = re.compile(r"([^{}]+)\{([^{}]*)\}")
+
+
+def hue_literals(text: str) -> list[str]:
+    """Returns the color literals in `text` that do not have R = G = B, or that the check cannot read."""
+    found = []
+    for match in HEX_ANY.finditer(text):
+        digits = match.group(1)
+        if len(digits) in (3, 4):
+            red, green, blue = digits[0], digits[1], digits[2]
+        else:
+            red, green, blue = digits[0:2], digits[2:4], digits[4:6]
+        if not red.lower() == green.lower() == blue.lower():
+            found.append(match.group(0))
+    for match in RGB_ANY.finditer(text):
+        if not match.group(1) == match.group(2) == match.group(3):
+            found.append(match.group(0) + ")")
+    found += [match.group(0) + "...)" for match in OTHER_COLOR.finditer(text)]
+    return found
+
+
+def css_problems(files: dict[str, str]) -> list[str]:
+    """`files` gives the text of tokens.css, components.css and mock.css by name."""
+    problems = []
+    for name, raw in files.items():
+        text = strip_comments(raw)
+        for prop, value in RADIUS_DECLARATION.findall(text):
+            if any(float(number) != 0 for number in re.findall(r"\d*\.?\d+", value)) or not re.search(r"\d", value):
+                problems.append(f"css: {name}: '{prop}: {value.strip()}' is a radius other than 0")
+        if re.search(r"--[a-z0-9-]*radius[a-z0-9-]*\s*:", text):
+            problems.append(f"css: {name}: a radius token exists. The design has no radius.")
+        if name == "components.css":
+            for number, line in enumerate(text.splitlines(), 1):
+                if COLOR_LITERAL.search(line):
+                    problems.append(f"css: components.css line {number}: color literal '{line.strip()}'. Use a token.")
+            continue
+        for selector, body in RULE.findall(text):
+            if name == "mock.css" and "footage" in selector:
+                continue  # a fake game picture is content
+            for literal in hue_literals(body):
+                problems.append(f"css: {name}: '{selector.strip().splitlines()[-1].strip()}' has the color {literal}, which has a hue")
+    return problems
+
+
+# ---------------------------------------------------------------- 3. build
+
+
+def load_module(path: Path, name: str):
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise ImportError(str(path))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def build_problems(folder: Path) -> list[str]:
+    """Compares each file that build.py makes with the file in `folder`."""
+    expected = load_module(V2 / "build.py", "fn8_v2_build").build()
+    problems = []
+    for name, text in expected.items():
+        path = folder / name
+        if not path.exists():
+            problems.append(f"build: {name} is missing. Run design/v2/build.py.")
+        elif path.read_text(encoding="utf-8") != text:
+            problems.append(f"build: {name} is not equal to the output of build.py. Run design/v2/build.py.")
+    for path in sorted(folder.glob("*.html")):
+        if path.name not in expected:
+            problems.append(f"build: {path.name} is not a page of build.py")
+    return problems
+
+
+# ---------------------------------------------------------------- 4. icons
+
+
+def icon_problems(ico_dir: Path, report: list[str] | None = None) -> list[str]:
+    """Runs the WP-D1 icon check on `ico_dir`, then looks for a pixel with a hue."""
+    checker = load_module(DESIGN / "icons" / "check_icons.py", "fn8_check_icons")
+    checker.ICO_DIR = ico_dir
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        code = checker.main()
+    lines = output.getvalue().splitlines()
+    problems = [f"icons: {line}" for line in lines if line.startswith("FAIL ")] if code else []
+    if code and not problems:
+        problems.append("icons: design/icons/check_icons.py failed")
+    if report is not None and lines:
+        report.append(lines[-1])
+    for state in checker.STATES:
+        try:
+            images = checker.read_ico(ico_dir / f"{state}.ico")
+        except (OSError, ValueError, struct.error):
+            continue  # the WP-D1 check reported this file
+        hue = sum(1 for rows in images.values() for row in rows for red, green, blue, alpha in row if alpha and not red == green == blue)
+        if hue:
+            problems.append(f"icons: {state}.ico has {hue} pixels with a hue. A tray icon is black, white and gray only.")
+    return problems
+
+
+# ---------------------------------------------------------------- 5. mockups
+
+# Characters outside ASCII that Cascadia Mono and Consolas both contain (measured in
+# Chromium, 2026-12-04). A character that is not in the font comes from a different
+# font, with a different width and possibly a color.
+ALLOWED_CHARACTERS = "·…"
+
+# Containers whose content must not be wider than the container.
+NO_OVERFLOW_X = (
+    ".topbar, .tab, .status, .toolbar, .statusbar, .sidebar, .nav-item, .card-foot, .card-progress, .editor-header, "
+    ".transport, .panel, .target, .size-meter, .size-meter-format, .export-actions, .action-row, .result, .result-row, "
+    ".setting, .setting-control, .firstrun-body, .firstrun-foot, .choices, .choice, .stepper, .check, .infobar, .snackbar, "
+    ".menu-item, .custom-fields, .keys-list, .badge-size, .btn, .icon-btn, .segmented, .switch, .tip"
+)
+# Containers whose content must not be higher than the container.
+NO_OVERFLOW_Y = ".topbar, .statusbar, .toolbar, .panel, .sidebar, .settings-pane, .firstrun-body, .editor-header, .transport"
+
+# The word limits of the design. A word is a group of characters with a letter or a digit.
+WORD_LIMITS = {
+    "text": 6,  # the own text of one element on a screen
+    "label": 3,
+    "button": 2,
+    "tip": 20,  # a tooltip is 1 sentence
+    "labelSelector": ".label, .setting-name, .infobar-title, .target-name, .check-name, .nav-item, .tab, .step, .statusbar-mode, .topbar-title",
+    "buttonSelector": "button, .btn, .icon-btn, [role=button], [role=menuitem]",
+}
+
+PAGE_TEST = r"""([allowedCharacters, noOverflowX, noOverflowY, isSheet, width, height, fontStack, limits]) => {
+  const problems = [];
+  const seen = new Set();
+  const add = (text) => { if (!seen.has(text)) { seen.add(text); problems.push(text); } };
+  const describe = (element, pseudo) => {
+    const name = typeof element.className === "string" ? element.className : (element.getAttribute("class") || "");
+    return `<${element.tagName.toLowerCase()}${name ? ` class="${name}"` : ""}>${pseudo || ""}`;
+  };
+
+  const COLOR_PROPERTIES = ["color", "background-color", "border-top-color", "border-right-color", "border-bottom-color",
+    "border-left-color", "outline-color", "text-decoration-color", "caret-color", "column-rule-color", "fill", "stroke",
+    "-webkit-text-fill-color", "-webkit-text-stroke-color", "stop-color", "flood-color", "lighting-color",
+    "background-image", "border-image-source", "box-shadow", "text-shadow", "filter", "backdrop-filter", "mask-image"];
+  const RADIUS_PROPERTIES = ["border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius"];
+  const RGB = /rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)/g;
+  const OTHER = /\b(?:hsla?|hwb|lab|lch|oklab|oklch|color|color-mix)\(/;
+
+  // Reports each color of a computed value that does not have R = G = B.
+  const checkColor = (value, where, property) => {
+    if (!value || value === "none" || value === "auto" || value === "normal") return;
+    if (OTHER.test(value)) { add(`color: ${where}: ${property} is '${value}'. The check reads rgb() only.`); return; }
+    for (const match of value.matchAll(RGB)) {
+      if (match[4] !== undefined && Number(match[4]) === 0) continue;
+      if (!(match[1] === match[2] && match[2] === match[3])) add(`color: ${where}: ${property} ${match[0]} has a hue`);
+    }
+  };
+  const isZero = (value) => (value.match(/-?\d*\.?\d+/g) || ["x"]).every((number) => Number(number) === 0);
+
+  // ---- Each element and its ::before and ::after: radius, color, font.
+  const inFootage = (element) => element.closest(".footage") !== null;
+  for (const element of document.body.querySelectorAll("*")) {
+    if (element.tagName === "SCRIPT" || element.tagName === "STYLE") continue;
+    for (const pseudo of [null, "::before", "::after"]) {
+      const style = getComputedStyle(element, pseudo);
+      if (pseudo && (style.content === "none" || style.content === "normal")) continue;
+      const where = describe(element, pseudo);
+      for (const property of RADIUS_PROPERTIES) {
+        const value = style.getPropertyValue(property);
+        if (!isZero(value)) add(`radius: ${where}: ${property} is ${value}`);
+      }
+      if (inFootage(element)) continue;
+      for (const property of COLOR_PROPERTIES) checkColor(style.getPropertyValue(property), where, property);
+      if (!pseudo && element.closest("svg") === null && style.fontFamily !== fontStack) {
+        add(`font: ${where}: font-family is ${style.fontFamily}, not the monospace stack`);
+      }
+    }
+  }
+
+  // ---- Each style rule, also for a state that the page does not show (hover, focus, selection, scroll bar).
+  const probe = document.createElement("div");
+  document.body.appendChild(probe);
+  const resolve = (property, value) => {
+    probe.style.cssText = "";
+    probe.style.setProperty(property, value);
+    return getComputedStyle(probe).getPropertyValue(property);
+  };
+  const isColor = (value) => {
+    probe.style.cssText = "";
+    probe.style.color = value;
+    return probe.style.color !== "";
+  };
+  const checkRules = (rules, sheetName) => {
+    for (const rule of rules) {
+      if (rule.cssRules && !rule.selectorText) { checkRules(rule.cssRules, sheetName); continue; }
+      if (!rule.style) continue;
+      const selector = rule.selectorText || "";
+      const footage = sheetName.endsWith("mock.css") && selector.includes("footage");
+      for (const property of rule.style) {
+        const value = rule.style.getPropertyValue(property);
+        const where = `rule '${selector}' in ${sheetName}`;
+        if (property.startsWith("--")) {
+          if (!footage && isColor(value.trim())) checkColor(resolve("color", value.trim()), where, property);
+          continue;
+        }
+        if (property.includes("radius") && !isZero(resolve(property, value))) add(`radius: ${where}: ${property} is ${value}`);
+        if (!footage && COLOR_PROPERTIES.includes(property)) checkColor(resolve(property, value), where, property);
+      }
+    }
+  };
+  for (const sheet of document.styleSheets) {
+    const sheetName = sheet.href ? sheet.href.split("/").pop() : "a style element";
+    try { checkRules(sheet.cssRules, sheetName); } catch (problem) { add(`css: the check cannot read ${sheetName}: ${problem}`); }
+  }
+  probe.remove();
+
+  // ---- Inline SVG: straight edges only.
+  for (const shape of document.body.querySelectorAll("svg *")) {
+    const where = describe(shape.closest("svg")) + " " + describe(shape);
+    for (const attribute of ["rx", "ry"]) {
+      if (shape.hasAttribute(attribute) && Number.parseFloat(shape.getAttribute(attribute)) !== 0) {
+        add(`radius: ${where}: ${attribute}="${shape.getAttribute(attribute)}"`);
+      }
+      const computed = getComputedStyle(shape).getPropertyValue(attribute);
+      if (computed && computed !== "auto" && !isZero(computed)) add(`radius: ${where}: computed ${attribute} is ${computed}`);
+    }
+    if (shape.tagName === "circle" || shape.tagName === "ellipse") add(`radius: ${where}: a ${shape.tagName} element is a round shape`);
+    if (shape.tagName === "path" && /[^MLHVZmlhvz\d\s.,-]/.test(shape.getAttribute("d") || "")) {
+      add(`radius: ${where}: the path has a curve. Use M, L, H, V and Z only.`);
+    }
+    const style = getComputedStyle(shape);
+    if (style.stroke !== "none" && (style.strokeLinejoin === "round" || style.strokeLinecap === "round")) {
+      add(`radius: ${where}: the stroke has a round join or a round cap`);
+    }
+  }
+
+  // ---- A game picture is permitted only where the product shows a picture or a video.
+  for (const footage of document.querySelectorAll(".footage")) {
+    if (footage.parentElement.closest(".thumb, .player, .frame") === null) {
+      add(`color: ${describe(footage)}: a game picture is permitted only in .thumb, .player and .frame`);
+    }
+  }
+
+  // ---- Overflow.
+  const root = document.documentElement;
+  if (root.scrollWidth > width) add(`overflow: the page is ${root.scrollWidth} px wide, the window is ${width} px`);
+  if (!isSheet && root.scrollHeight > height) add(`overflow: the page is ${root.scrollHeight} px high, the window is ${height} px`);
+  for (const element of document.querySelectorAll(noOverflowX)) {
+    if (element.scrollWidth > element.clientWidth + 1) {
+      add(`overflow: ${describe(element)}: content ${element.scrollWidth} px, box ${element.clientWidth} px wide`);
+    }
+  }
+  for (const element of document.querySelectorAll(noOverflowY)) {
+    if (element.scrollHeight > element.clientHeight + 1) {
+      add(`overflow: ${describe(element)}: content ${element.scrollHeight} px, box ${element.clientHeight} px high`);
+    }
+  }
+  for (const image of document.images) {
+    if (!image.complete || image.naturalWidth === 0) add(`missing file: the image ${image.getAttribute("src")} did not load`);
+  }
+
+  // ---- Characters.
+  let text = document.body.innerText;
+  for (const element of document.body.querySelectorAll("[title], [aria-label], [placeholder], [alt], input[value]")) {
+    for (const attribute of ["title", "aria-label", "placeholder", "alt", "value"]) text += element.getAttribute(attribute) || "";
+  }
+  for (const character of new Set(text)) {
+    const code = character.codePointAt(0);
+    if (code > 126 && !allowedCharacters.includes(character)) {
+      add(`character: '${character}' (U+${code.toString(16).toUpperCase().padStart(4, "0")}) is not in the list of characters that both fonts contain`);
+    }
+  }
+
+  // ---- Words. Data and tooltips are not counted. On a sheet, text about the design is not counted.
+  const countWords = (text) => (text.match(/\S+/g) || []).filter((word) => /[\p{L}\p{N}]/u.test(word)).length;
+  const visible = (element) => {
+    if (element.closest(".visually-hidden") !== null) return false;
+    const style = getComputedStyle(element);
+    if (style.display === "none" || style.visibility !== "visible") return false;
+    const box = element.getBoundingClientRect();
+    return box.width > 0 && box.height > 0;
+  };
+  const notCounted = (element) => element.closest("[data-content], [role=tooltip]") !== null || (isSheet && element.closest("[data-doc]") !== null);
+  // The text of an element with its children, without data, key hints, tooltips and hidden text.
+  const ownWords = (element) => {
+    const copy = element.cloneNode(true);
+    for (const part of copy.querySelectorAll("[data-content], [role=tooltip], .hint, .kbd, .visually-hidden, svg")) part.remove();
+    return copy.textContent;
+  };
+  if (!isSheet && document.querySelector("[data-doc]") !== null) add("words: the attribute data-doc is permitted on a sheet only");
+  for (const element of document.body.querySelectorAll("*")) {
+    if (element.tagName === "SCRIPT" || element.tagName === "STYLE" || notCounted(element) || !visible(element)) continue;
+    let direct = "";
+    for (const node of element.childNodes) if (node.nodeType === Node.TEXT_NODE) direct += " " + node.textContent;
+    const sample = (text) => text.trim().replace(/\s+/g, " ").slice(0, 60);
+    if (countWords(direct) > limits.text) {
+      add(`words: ${describe(element)}: '${sample(direct)}' has ${countWords(direct)} words, the limit is ${limits.text}`);
+    }
+    if (element.matches(limits.labelSelector) && countWords(ownWords(element)) > limits.label) {
+      add(`words: ${describe(element)}: the label '${sample(ownWords(element))}' has ${countWords(ownWords(element))} words, the limit is ${limits.label}`);
+    }
+    if (element.matches(limits.buttonSelector) && countWords(ownWords(element)) > limits.button) {
+      add(`words: ${describe(element)}: the button '${sample(ownWords(element))}' has ${countWords(ownWords(element))} words, the limit is ${limits.button}`);
+    }
+  }
+  for (const input of document.body.querySelectorAll("input[placeholder]")) {
+    if (countWords(input.placeholder) > limits.label) add(`words: ${describe(input)}: the placeholder '${input.placeholder}' has more than ${limits.label} words`);
+  }
+
+  // ---- Help glyphs: a name, keyboard focus, and a tooltip that is hidden until hover or focus.
+  for (const glyph of document.body.querySelectorAll(".help-glyph")) {
+    const name = (glyph.getAttribute("aria-label") || "").trim();
+    const where = `${describe(glyph)} '${name}'`;
+    if (name === "") add(`help: ${where}: the help glyph has no aria-label`);
+    if (glyph.tabIndex < 0 || glyph.disabled) add(`help: ${where}: the help glyph is not reachable by keyboard`);
+    const id = glyph.getAttribute("aria-describedby");
+    const tip = id ? document.getElementById(id) : null;
+    if (tip === null || tip.getAttribute("role") !== "tooltip") {
+      add(`help: ${where}: aria-describedby does not give an element with role="tooltip"`);
+      continue;
+    }
+    if (document.querySelectorAll(`[id="${id}"]`).length > 1) add(`help: ${where}: the id ${id} is on more than one element`);
+    const text = tip.textContent.trim();
+    const sentences = (text.match(/[.!?](?=\s|$)/g) || []).length;
+    if (text === "") add(`help: ${where}: the tooltip has no text`);
+    if (countWords(text) > limits.tip || sentences > 1) {
+      add(`help: ${where}: the tooltip has ${countWords(text)} words in ${sentences} sentences, the limit is ${limits.tip} words in 1 sentence`);
+    }
+    // A mockup can show a tooltip with the class is-open. The check removes the class for the test.
+    const shown = glyph.closest(".is-open");
+    if (shown !== null) shown.classList.remove("is-open");
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    if (visible(tip)) add(`help: ${where}: the tooltip is visible by default`);
+    glyph.focus();
+    if (document.activeElement !== glyph || !visible(tip)) {
+      add(`help: ${where}: the tooltip does not show on keyboard focus`);
+    } else {
+      const box = tip.getBoundingClientRect();
+      let cut = box.left < 0 || box.top < 0 || box.right > width || (!isSheet && box.bottom > height);
+      for (let parent = tip.parentElement; parent !== null && parent !== document.body; parent = parent.parentElement) {
+        const style = getComputedStyle(parent);
+        if (style.overflowX === "visible" && style.overflowY === "visible") continue;
+        const frame = parent.getBoundingClientRect();
+        if (box.left < frame.left || box.top < frame.top || box.right > frame.right || box.bottom > frame.bottom) cut = true;
+      }
+      if (cut) add(`help: ${where}: the open tooltip is cut off (window or a container with overflow)`);
+    }
+    glyph.blur();
+    if (shown !== null) shown.classList.add("is-open");
+  }
+
+  // ---- A button with no word must have an aria-label.
+  for (const control of document.body.querySelectorAll("button, a[href], [role=button], [role=menuitem]")) {
+    const copy = control.cloneNode(true);
+    for (const part of copy.querySelectorAll(".hint, svg")) part.remove();
+    if (countWords(copy.textContent) > 0) continue;
+    const labelledBy = control.getAttribute("aria-labelledby");
+    if ((control.getAttribute("aria-label") || "").trim() === "" && !(labelledBy && document.getElementById(labelledBy))) {
+      add(`name: ${describe(control)}: a button with no word has no aria-label`);
+    }
+  }
+
+  // ---- The boxes of the game pictures, for the pixel check.
+  const boxes = [...document.querySelectorAll(".footage")].map((footage) => {
+    const box = footage.getBoundingClientRect();
+    return [Math.floor(box.left + scrollX) - 1, Math.floor(box.top + scrollY) - 1, Math.ceil(box.right + scrollX) + 1, Math.ceil(box.bottom + scrollY) + 1];
+  });
+  return [problems, boxes];
+}"""
+
+
+def hue_pixel_problem(png: bytes, boxes: list[list[int]]) -> str | None:
+    """Looks for a pixel with a hue outside the boxes of the game pictures."""
+    from PIL import Image, ImageChops
+
+    image = Image.open(io.BytesIO(png)).convert("RGB")
+    red, green, blue = image.split()
+    difference = ImageChops.lighter(ImageChops.difference(red, green), ImageChops.difference(green, blue))
+    for left, top, right, bottom in boxes:
+        difference.paste(0, (max(left, 0), max(top, 0), min(right, image.width), min(bottom, image.height)))
+    count = image.width * image.height - difference.histogram()[0]
+    if count == 0:
+        return None
+    left, top, right, bottom = difference.getbbox()
+    return f"color: the screenshot has {count} pixels with a hue outside the game pictures, in the box x {left} to {right}, y {top} to {bottom}"
+
+
+def font_stack(tokens_css: str) -> str:
+    """The value of --font-mono as the browser gives it for font-family."""
+    return parse_block(tokens_css, ":root")["--font-mono"]
+
+
+def inspect_page(browser, url: str, theme: str, stack: str, shot: Path | None = None) -> list[str]:
+    """Loads one page in one theme and returns its problems."""
+    problems: list[str] = []
+    page = browser.new_page(viewport={"width": WIDTH, "height": HEIGHT}, device_scale_factor=1)
+    page.set_default_timeout(15_000)
+    page.on("console", lambda message: problems.append(f"console {message.type}: {message.text}") if message.type in ("error", "warning") else None)
+    page.on("pageerror", lambda error: problems.append(f"script error: {error}"))
+    page.on("requestfailed", lambda request: problems.append(f"missing file: {request.url.split('/')[-1]}"))
+    page.on("request", lambda request: problems.append(f"network request: {request.url}") if not request.url.startswith(("file:", "data:")) else None)
+    try:
+        page.goto(url + ("#light" if theme == "light" else ""), wait_until="load")
+        page.evaluate("() => document.fonts.ready.then(() => true)")
+        if page.evaluate("() => document.documentElement.dataset.theme") != theme:
+            problems.append(f"the page did not select the {theme} theme")
+        is_sheet = page.evaluate("() => document.body.hasAttribute('data-sheet')")
+        found, boxes = page.evaluate(PAGE_TEST, [ALLOWED_CHARACTERS, NO_OVERFLOW_X, NO_OVERFLOW_Y, is_sheet, WIDTH, HEIGHT, stack, WORD_LIMITS])
+        problems += found
+        png = page.screenshot(full_page=bool(is_sheet))
+        pixel_problem = hue_pixel_problem(png, boxes)
+        if pixel_problem:
+            problems.append(pixel_problem)
+        if shot is not None:
+            shot.write_bytes(png)
+    finally:
+        page.close()
+    return problems
+
+
+def launch(playwright):
+    # --allow-file-access-from-files lets the page test read the rules of the CSS files.
+    # --disable-lcd-text gives gray text edges, so that the pixel check sees UI colors only.
+    return playwright.chromium.launch(headless=True, args=["--allow-file-access-from-files", "--disable-lcd-text"])
+
+
+def mockup_problems(browser, write_screenshots: bool, report: list[str]) -> list[str]:
+    pages = sorted(SCREENS.glob("*.html"))
+    if not pages:
+        return [f"mockups: no pages in {SCREENS}"]
+    if write_screenshots:
+        SHOTS.mkdir(exist_ok=True)
+    stack = font_stack((V2 / "tokens.css").read_text(encoding="utf-8"))
+    problems = []
+    for path in pages:
+        for theme in THEMES:
+            shot = SHOTS / f"{path.stem}-{theme}.png" if write_screenshots else None
+            problems += [f"{path.name} ({theme}): {problem}" for problem in inspect_page(browser, path.as_uri(), theme, stack, shot)]
+    written = f", {len(pages) * len(THEMES)} screenshots written to {SHOTS.relative_to(DESIGN.parent).as_posix()}" if write_screenshots else ""
+    report.append(f"{len(pages)} pages, {len(pages) * len(THEMES)} renders (dark and light){written}")
+    return problems
+
+
+# ---------------------------------------------------------------- 6. self-test
+
+FIXTURE = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>fn8 check fixture</title>
+<link rel="stylesheet" href="{v2}/tokens.css">
+<link rel="stylesheet" href="{v2}/components.css">
+<link rel="stylesheet" href="{v2}/screens/mock.css">
+<script src="{v2}/screens/mock.js"></script>
+</head>
+<body class="app">
+<main class="screen">{body}</main>
+</body>
+</html>
+"""
+
+RED_IMAGE = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Cpath fill='%23e00000' d='M0 0H32V32H0Z'/%3E%3C/svg%3E"
+
+GOOD_HELP = (
+    '<span class="help"><button class="help-glyph" type="button" aria-label="Help: Limit" aria-describedby="tip-good">?</button>'
+    '<span class="tip" role="tooltip" id="tip-good">Discord free is 20 MB and Nitro Basic is 50 MB.</span></span>'
+)
+SYMBOL = '<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2H14V14H2Z"/></svg>'
+
+# (name, body of the page, text that the report must contain). The first page is good: it must have no problem.
+PAGE_CASES: list[tuple[str, str, str | None]] = [
+    (
+        "a good page",
+        '<p>Fits · 18.4/20 MB…</p><div class="thumb" style="width: 160px"><div class="footage footage--valorant"></div></div>'
+        '<p data-content>A clip title of the user that has more than six words</p>'
+        f'<p><span class="label">Size limit</span> {GOOD_HELP}</p>'
+        f'<button class="icon-btn" type="button" aria-label="More">{SYMBOL}</button><button class="btn" type="button">Save copy<span class="hint">Ctrl+S</span></button>',
+        None,
+    ),
+    ("a sentence of 9 words on a screen", "<p>fn8 keeps this much of the game in memory.</p>", "has 9 words, the limit is 6"),
+    ("a label of 4 words", '<span class="label">Size limit of clips</span>', "the label 'Size limit of clips' has 4 words"),
+    ("a button of 3 words", '<button class="btn" type="button">Export and copy</button>', "the button 'Export and copy' has 3 words"),
+    ("a sentence with data-doc on a screen", "<p data-doc>fn8 keeps this much of the game in memory.</p>", "data-doc is permitted on a sheet only"),
+    (
+        "a tooltip that is always visible",
+        '<span class="help"><button class="help-glyph" type="button" aria-label="Help" aria-describedby="t1">?</button>'
+        '<span class="tip" role="tooltip" id="t1" style="display: block">Short text.</span></span>',
+        "the tooltip is visible by default",
+    ),
+    (
+        "a tooltip that does not show on keyboard focus",
+        '<span class="help"><span class="tip" role="tooltip" id="t1">Short text.</span>'
+        '<button class="help-glyph" type="button" aria-label="Help" aria-describedby="t1" style="pointer-events: none">?</button></span>',
+        "the tooltip does not show on keyboard focus",
+    ),
+    (
+        "a help glyph that does not take the keyboard focus",
+        '<span class="help"><span class="help-glyph" aria-label="Help" aria-describedby="t1">?</span>'
+        '<span class="tip" role="tooltip" id="t1">Short text.</span></span>',
+        "is not reachable by keyboard",
+    ),
+    ("a help glyph with no tooltip", '<span class="help"><button class="help-glyph" type="button" aria-label="Help">?</button></span>', "aria-describedby does not give"),
+    (
+        "a help glyph with no aria-label",
+        '<span class="help"><button class="help-glyph" type="button" aria-describedby="t1">?</button><span class="tip" role="tooltip" id="t1">Short text.</span></span>',
+        "the help glyph has no aria-label",
+    ),
+    (
+        "a tooltip of 2 sentences",
+        '<span class="help"><button class="help-glyph" type="button" aria-label="Help" aria-describedby="t1">?</button>'
+        '<span class="tip" role="tooltip" id="t1">The first sentence. The second sentence.</span></span>',
+        "in 2 sentences",
+    ),
+    (
+        "a tooltip that a container cuts off",
+        '<div style="width: 40px; height: 20px; overflow: hidden"><span class="help"><button class="help-glyph" type="button" aria-label="Help" aria-describedby="t1">?</button>'
+        '<span class="tip" role="tooltip" id="t1">Short text.</span></span></div>',
+        "the open tooltip is cut off",
+    ),
+    ("a symbol button with no aria-label", f'<button class="icon-btn" type="button">{SYMBOL}</button>', "a button with no word has no aria-label"),
+    ("a symbol button with only a key hint", f'<button class="icon-btn" type="button">{SYMBOL}<span class="hint">Del</span></button>', "a button with no word has no aria-label"),
+    ("a 2 px radius on an element", '<div style="width: 40px; height: 40px; border-radius: 2px"></div>', "radius:"),
+    ("a 2 px radius in a hover rule", "<style>.bad:hover { border-top-left-radius: 2px; }</style><p class=\"bad\">text</p>", "radius: rule"),
+    ("a 2 px radius on a scroll bar thumb", "<style>.bad::-webkit-scrollbar-thumb { border-radius: 2px; }</style><p class=\"bad\">text</p>", "radius: rule"),
+    ("an SVG rectangle with rx", '<svg width="16" height="16" viewBox="0 0 16 16"><rect width="8" height="8" rx="2"/></svg>', 'rx="2"'),
+    ("an SVG circle", '<svg width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="4"/></svg>', "round shape"),
+    ("an SVG path with a curve", '<svg width="16" height="16" viewBox="0 0 16 16"><path d="M2 2 C4 4 6 6 8 8 Z"/></svg>', "curve"),
+    ("a blue text color", '<p style="color: #3b82f6">text</p>', "color rgb(59, 130, 246) has a hue"),
+    ("a blue border", '<p style="border: 1px solid #3b82f6">text</p>', "border-top-color rgb(59, 130, 246) has a hue"),
+    ("a blue outline", '<p style="outline: 2px solid #3b82f6">text</p>', "outline-color rgb(59, 130, 246) has a hue"),
+    ("a blue background", '<p style="background: #3b82f6">text</p>', "background-color rgb(59, 130, 246) has a hue"),
+    ("a blue gradient", '<p style="background-image: linear-gradient(#3b82f6, #000000)">text</p>', "background-image rgb(59, 130, 246) has a hue"),
+    ("a blue SVG fill", '<svg width="16" height="16" viewBox="0 0 16 16"><path fill="#3b82f6" d="M0 0H8V8H0Z"/></svg>', "fill rgb(59, 130, 246) has a hue"),
+    ("a blue SVG stroke", '<svg width="16" height="16" viewBox="0 0 16 16"><path fill="none" stroke="#3b82f6" d="M0 0H8V8H0Z"/></svg>', "stroke rgb(59, 130, 246) has a hue"),
+    ("a blue color in a hover rule", "<style>.bad:hover { color: #3b82f6; }</style><p class=\"bad\">text</p>", "color: rule '.bad:hover'"),
+    ("a named color in a focus rule", "<style>.bad:focus { outline-color: red; }</style><p class=\"bad\">text</p>", "color: rule '.bad:focus'"),
+    ("a blue selection color", "<style>.bad::selection { background: #3b82f6; }</style><p class=\"bad\">text</p>", "color: rule '.bad::selection'"),
+    ("an oklch color", '<p style="color: oklch(0.7 0.2 250)">text</p>', "The check reads rgb() only"),
+    ("a picture with a hue outside a game picture", f'<img alt="" width="32" height="32" src="{RED_IMAGE}">', "pixels with a hue"),
+    ("a game picture outside a thumbnail", '<div class="footage footage--valorant" style="width: 60px; height: 40px"></div>', "a game picture is permitted only"),
+    ("content wider than the window", '<div style="width: 1400px; height: 10px"></div>', "overflow: the page is"),
+    ("a status bar with too much content", f'<footer class="statusbar"><span>{"fn8 " * 400}</span></footer>', 'overflow: <footer class="statusbar">'),
+    ("a console error", '<script>console.error("boom")</script>', "console error: boom"),
+    ("a script error", "<script>missingFunction()</script>", "script error"),
+    ("a missing file", '<img alt="" src="missing.png">', "missing file"),
+    ("a character that the fonts do not contain", "<p>★ Favorite</p>", "character: '★'"),
+    ("a font that is not monospace", '<p style="font-family: Arial">text</p>', "font:"),
+]
+
+
+def write_ico(path: Path, images: dict[int, list[list[tuple[int, int, int, int]]]], maker) -> None:
+    data = [maker.dib_image(images[size]) for size in images]
+    directory = struct.pack("<HHH", 0, 1, len(images))
+    offset = 6 + 16 * len(images)
+    for size, image in zip(images, data):
+        directory += struct.pack("<BBBBHHII", size, size, 0, 0, 1, 32, len(image), offset)
+        offset += len(image)
+    path.write_bytes(directory + b"".join(data))
+
+
+def self_test(browser, folder: Path) -> list[str]:
+    """Gives each check a bad input. Returns the cases in which the check did not report it."""
+    failures: list[str] = []
+    cases = 0
+
+    def expect(name: str, problems: list[str], needle: str | None) -> None:
+        nonlocal cases
+        cases += 1
+        if needle is None:
+            if problems:
+                failures.append(f"self-test: {name}: the check reported a problem on a good input: {problems[0]}")
+            return
+        hits = [problem for problem in problems if needle in problem]
+        if hits:
+            print(f"ok, the check fails on {name}: {hits[0][:150]}")
+        else:
+            failures.append(f"self-test: {name}: the check did not report '{needle}'")
+
+    tokens = (V2 / "tokens.css").read_text(encoding="utf-8")
+    components = (V2 / "components.css").read_text(encoding="utf-8")
+    mock = (SCREENS / "mock.css").read_text(encoding="utf-8")
+
+    # 1. contrast
+    expect("the real tokens (contrast)", contrast_problems(tokens), None)
+    low = tokens.replace("--text-tertiary: #9e9e9e;", "--text-tertiary: #5c5c5c;")
+    assert low != tokens, "the self-test did not find --text-tertiary in tokens.css"
+    expect("a text token with low contrast", contrast_problems(low), "the limit is 4.5:1")
+    expect("a text token in no pair", contrast_problems(tokens.replace("--focus: #ffffff;", "--focus: #ffffff;\n  --text-new: #ffffff;")), "is in no pair")
+
+    # 2. css
+    real = {"tokens.css": tokens, "components.css": components, "mock.css": mock}
+    expect("the real CSS files", css_problems(real), None)
+    expect("a 2 px radius in components.css", css_problems({**real, "components.css": components + "\n.bad { border-radius: 2px; }\n"}), "is a radius other than 0")
+    expect("a radius token", css_problems({**real, "tokens.css": tokens + "\n:root { --radius-card: 8px; }\n"}), "a radius token exists")
+    expect("a color literal in components.css", css_problems({**real, "components.css": components + "\n.bad { color: #3b82f6; }\n"}), "color literal")
+    expect("a token with a hue", css_problems({**real, "tokens.css": tokens.replace("--stroke: #333333;", "--stroke: #333344;")}), "#333344, which has a hue")
+    expect("a mock style with a hue outside a game picture", css_problems({**real, "mock.css": mock + "\n.sheet h1 { color: rgb(0, 95, 184); }\n"}), "has a hue")
+
+    # 3. build
+    stale = folder / "stale"
+    shutil.copytree(SCREENS, stale)
+    expect("the real screens folder (build)", build_problems(stale), None)
+    with (stale / "library.html").open("a", encoding="utf-8") as file:
+        file.write("<!-- changed by hand -->\n")
+    (stale / "editor.html").unlink()
+    (stale / "extra.html").write_text("<!doctype html>", encoding="utf-8")
+    problems = build_problems(stale)
+    expect("a page that was changed by hand", problems, "library.html is not equal")
+    expect("a page that is missing", problems, "editor.html is missing")
+    expect("a page that build.py does not make", problems, "extra.html is not a page")
+
+    # 4. icons
+    maker = load_module(V2 / "icons" / "make_icons.py", "fn8_v2_make_icons")
+    good = {state: {size: maker.render(maker.layers_for(state, size), size) for size in maker.SIZES} for state in maker.STATES}
+
+    def icon_case(name: str, change: Callable[[dict], None], needle: str | None) -> None:
+        target = folder / f"icons-{cases}"
+        target.mkdir()
+        images = {state: dict(sizes) for state, sizes in good.items()}
+        change(images)
+        for state, sizes in images.items():
+            write_ico(target / f"{state}.ico", sizes, maker)
+        expect(name, icon_problems(target), needle)
+
+    def same_as_off(images: dict) -> None:
+        images["buffering"] = dict(images["off"])
+
+    def no_32(images: dict) -> None:
+        del images["off"][32]
+
+    def red_error(images: dict) -> None:
+        images["error"] = {
+            size: [[(224, 68, 62, alpha) if (red, alpha) == (255, 255) else (red, green, blue, alpha) for red, green, blue, alpha in row] for row in rows]
+            for size, rows in images["error"].items()
+        }
+
+    def faint(images: dict) -> None:
+        images["off"] = {size: [[(40, 40, 40, alpha) if alpha else (0, 0, 0, 0) for _, _, _, alpha in row] for row in rows] for size, rows in images["off"].items()}
+
+    icon_case("icons that build.py-style code just made", lambda images: None, None)
+    icon_case("2 tray states that look alike", same_as_off, "different, dark taskbar, off and buffering")
+    icon_case("a tray icon with no 32 px image", no_32, "no image at 32 px")
+    icon_case("a tray icon with red pixels", red_error, "pixels with a hue")
+    icon_case("a tray icon that is hard to see on a dark taskbar", faint, "visible, dark taskbar, off")
+
+    # 5. mockups
+    stack = font_stack(tokens)
+    for index, (name, body, needle) in enumerate(PAGE_CASES):
+        path = folder / f"case-{index}.html"
+        path.write_text(FIXTURE.format(v2=V2.as_uri(), body=body), encoding="utf-8")
+        expect(name, inspect_page(browser, path.as_uri(), "dark", stack), needle)
+    light = folder / "case-light.html"
+    light.write_text(FIXTURE.format(v2=V2.as_uri(), body='<p style="color: #005fb8">text</p>'), encoding="utf-8")
+    expect("a blue text color in the light theme", inspect_page(browser, light.as_uri(), "light", stack), "color rgb(0, 95, 184) has a hue")
+
+    print(f"self-test: {cases} cases, {len(failures)} in which a check did not do its work")
+    return failures
+
+
+# ---------------------------------------------------------------- main
+
+
+def main() -> int:
+    write_screenshots = "--screenshots" in sys.argv[1:]
+    results: dict[str, list[str]] = {}
+
+    def section(name: str, problems: list[str], report: list[str]) -> None:
+        print(f"== {name}")
+        for problem in problems:
+            print(f"FAIL {problem}")
+        for line in report:
+            print(line)
+        print(f"{name}: {len(problems)} problems")
+        results[name] = problems
+
+    tokens = (V2 / "tokens.css").read_text(encoding="utf-8")
+    report: list[str] = []
+    section("contrast", contrast_problems(tokens, report), report)
+
+    files = {"tokens.css": tokens, "components.css": (V2 / "components.css").read_text(encoding="utf-8"), "mock.css": (SCREENS / "mock.css").read_text(encoding="utf-8")}
+    uses = len(re.findall(r"var\(--", files["components.css"]))
+    section("css", css_problems(files), [f"components.css: {uses} token uses, no color literal, no radius"])
+
+    section("build", build_problems(SCREENS), [])
+
+    report = []
+    section("icons", icon_problems(DESIGN.parent / "assets" / "tray", report), report)
+
+    try:
+        from playwright.sync_api import sync_playwright
+
+        import PIL  # noqa: F401
+    except ImportError as problem:
+        section("mockups", [f"the Python packages 'playwright' and 'Pillow' are necessary: {problem}"], [])
+        section("self-test", ["the self-test did not run"], [])
+    else:
+        with sync_playwright() as playwright, tempfile.TemporaryDirectory(prefix="fn8-design-check-") as folder:
+            browser = launch(playwright)
+            try:
+                report = []
+                section("mockups", mockup_problems(browser, write_screenshots, report), report)
+                print("== self-test (each check must fail on a bad input)")
+                failures = self_test(browser, Path(folder))
+                section("self-test", failures, [])
+            finally:
+                browser.close()
+
+    print("== result")
+    for name, problems in results.items():
+        print(f"{'PASS' if not problems else 'FAIL'} {name}")
+    return 0 if not any(results.values()) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
