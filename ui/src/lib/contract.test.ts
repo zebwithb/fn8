@@ -101,7 +101,7 @@ const checks = {
   config: object<Config>({
     clip: object<ClipConfig>({ seconds: uint, limit_bytes: uint, codec: oneOf("h264", "av1"), copy_to_clipboard: bool }),
     capture: object<CaptureConfig>({ mode: oneOf("monitor", "window"), max_fps: uint, cursor: bool }),
-    audio: object<AudioConfig>({ source: oneOf("game_only", "system", "off"), microphone: bool, discord_voice: bool, bitrate: uint }),
+    audio: object<AudioConfig>({ source: oneOf("game_only", "system", "off"), microphone: bool, discord_voice: bool, bitrate: uint, normalize: bool }),
     hotkey: object<HotkeyConfig>({ save_vk: uint }),
     confirm: object<ConfirmConfig>({ sound: bool, volume: uint }),
     storage: object<StorageConfig>({ folder: nullable(str), cap_bytes: nullable(uint) }),

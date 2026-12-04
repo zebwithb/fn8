@@ -14,7 +14,8 @@
     "source": "game_only",
     "microphone": true,
     "discord_voice": true,
-    "bitrate": 128000
+    "bitrate": 128000,
+    "normalize": true
   },
   "hotkey": {
     "save_vk": 119

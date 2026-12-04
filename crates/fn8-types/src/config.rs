@@ -103,6 +103,10 @@ pub struct AudioConfig {
     pub discord_voice: bool,
     /// AAC bitrate in bits per second.
     pub bitrate: u32,
+    /// Raise or lower the clip sound to a common loudness when a clip is saved (one gain for
+    /// the whole clip, never above the peak ceiling). Games and voice apps often render far
+    /// below what the owner hears after mixer software such as SteelSeries Sonar. On by default.
+    pub normalize: bool,
 }
 
 impl Default for AudioConfig {
@@ -112,6 +116,7 @@ impl Default for AudioConfig {
             microphone: true,
             discord_voice: true,
             bitrate: DEFAULT_AUDIO_BITRATE,
+            normalize: true,
         }
     }
 }
@@ -205,6 +210,7 @@ mod tests {
         assert_eq!(c.hotkey.save_vk, VK_F8);
         assert!(c.audio.microphone);
         assert!(c.audio.discord_voice);
+        assert!(c.audio.normalize);
         assert_eq!(c.storage.cap_bytes, None);
     }
 

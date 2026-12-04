@@ -74,12 +74,14 @@ pub fn update_config_toml(existing_toml: &str, config: &Config) -> Result<String
         microphone,
         discord_voice,
         bitrate,
+        normalize,
     } = audio;
     let t = section(root, "audio");
     set(t, "source", Some(edit_value(source)?));
     set(t, "microphone", Some(edit_value(microphone)?));
     set(t, "discord_voice", Some(edit_value(discord_voice)?));
     set(t, "bitrate", Some(edit_value(bitrate)?));
+    set(t, "normalize", Some(edit_value(normalize)?));
 
     let HotkeyConfig { save_vk } = hotkey;
     let t = section(root, "hotkey");
@@ -241,6 +243,7 @@ answer = 42
                 microphone: false,
                 discord_voice: false,
                 bitrate: 96_000,
+                normalize: false,
             },
             hotkey: HotkeyConfig { save_vk: 0x78 },
             confirm: ConfirmConfig {

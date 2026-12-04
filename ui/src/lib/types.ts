@@ -68,6 +68,8 @@ export interface AudioConfig {
   discord_voice: boolean;
   /** AAC bits per second. */
   bitrate: number;
+  /** Even out the clip loudness on save. */
+  normalize: boolean;
 }
 
 /** fn8_types::config::HotkeyConfig */

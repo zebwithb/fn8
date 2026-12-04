@@ -685,6 +685,7 @@ fn default_mock_config_toml(clip_folder: &Path) -> String {
          microphone = true\n\
          discord_voice = true\n\
          bitrate = 128000\n\
+         normalize = true\n\
          \n\
          [hotkey]\n\
          save_vk = 119\n\
