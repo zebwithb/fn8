@@ -143,3 +143,11 @@ The integrator writes one entry for each merged work package. Wave 2 briefs use 
 - Agent measurements: save time 91 ms (18.9 MB clip, 20 MB / 30 s) and 129 ms (46.7 MB, 50 MB / 30 s); working set 98.9 MB at 50 MB / 30 s after a one-time trim; a 30 s clip is about 29.25 s because it starts on a keyframe.
 - The audio setup is one function, `recorder::start_audio_capture`, ready for the WP-A2 `AudioPlan`. The microphone is on by default (owner choice); `--mic off` turns it off.
 - Not tested by agents: the microphone, a real F8 press, the clipboard, the save sound, a device change. The owner's first run tests them.
+
+## WP-A2: game + Discord voice + mic audio (wave 2)
+
+- Merged after review (branch `t3/wp-a2-game-discord-mic-audio`, head `7f4b6c3`). Model reported: `gemini-4-neon-high`. Scope clean. Agent: 26 tests and 7 live tests pass; 2 Discord roots found on this PC (Discord.exe, DiscordPTB.exe); live frame counts within 0.03%.
+- Integrator integration in `crates/fn8`: `recorder::start_audio_capture` now builds an `AudioPlan` (game or system, `discord_voice`, `microphone`); new flag `--discord on|off`; the `Buffer on` line names the attached Discord clients. `docs/clip-test.md` updated.
+- Integrator checks: clippy clean for `fn8` and `fn8-audio`, 15 + 26 tests pass. Live 14 s run with `--game Overwatch.exe --mic off`: both Discord clients attached at start, label `game audio + Discord voice (Discord.exe, DiscordPTB.exe) + microphone off`, a 10 s clip of 13.45 MB saved in 68 ms and passed `check_clip_playback.py` with AAC; RAM 52 MB. The clip was deleted.
+- The owner's first `fn8.exe` (WP-C1 build) was running from `scratch\fn8-test` during this work, so the new build went to `scratch\fn8-test-next` instead of overwriting it. `make-test-build.ps1` fails on a running exe: wave 3 adds a check.
+- Not verified: the microphone in the mix, a real call with friends, a Discord restart during recording, a device change.

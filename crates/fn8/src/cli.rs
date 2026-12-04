@@ -8,14 +8,16 @@ pub const USAGE: &str = "\
 fn8: keeps the last seconds of the screen in memory and saves them as an MP4 when you press F8.
 
 Usage:
-  fn8 [--game <exe name>] [--mic on|off] [--seconds N] [--limit-mb N] [--out-dir <path>]
-      [--library-db <path>] [--no-sound] [--no-clipboard] [--synthetic] [--save-after <s>]
-      [--run-for <s>]
+  fn8 [--game <exe name>] [--mic on|off] [--discord on|off] [--seconds N] [--limit-mb N]
+      [--out-dir <path>] [--library-db <path>] [--no-sound] [--no-clipboard] [--synthetic]
+      [--save-after <s>] [--run-for <s>]
 
 Flags:
   --game <exe>        Wait for this process (for example Overwatch.exe) and record only its audio.
                       Without it, fn8 records all system audio.
   --mic on|off        Mix the default microphone into the clip (config: audio.microphone, default on).
+  --discord on|off    Mix Discord voice chat into the clip, with --game (config: audio.discord_voice,
+                      default on). System audio already contains Discord.
   --seconds N         Clip length in seconds (config: clip.seconds, default 30).
   --limit-mb N        Size limit of a clip in MB, 1 MB = 1,000,000 bytes (default 20).
   --out-dir <path>    Clip folder (default %USERPROFILE%\\Videos\\fn8).
@@ -50,6 +52,8 @@ pub struct Args {
     pub synthetic: bool,
     /// `--mic on|off`: mix the microphone into the clip.
     pub mic: Option<bool>,
+    /// `--discord on|off`: mix Discord voice chat into the clip.
+    pub discord: Option<bool>,
     /// `--save-after`: save one clip this long after the buffer started.
     pub save_after: Option<Duration>,
     /// `--run-for`: stop this long after the buffer started.
@@ -97,13 +101,8 @@ where
             "--no-sound" => parsed.no_sound = true,
             "--no-clipboard" => parsed.no_clipboard = true,
             "--synthetic" => parsed.synthetic = true,
-            "--mic" => {
-                parsed.mic = Some(match value("--mic")?.to_ascii_lowercase().as_str() {
-                    "on" => true,
-                    "off" => false,
-                    other => return Err(format!("--mic needs on or off, not {other}")),
-                })
-            }
+            "--mic" => parsed.mic = Some(on_off(&value("--mic")?, "--mic")?),
+            "--discord" => parsed.discord = Some(on_off(&value("--discord")?, "--discord")?),
             "--save-after" => {
                 parsed.save_after = Some(seconds(&value("--save-after")?, "--save-after")?)
             }
@@ -113,6 +112,14 @@ where
         }
     }
     Ok(parsed)
+}
+
+fn on_off(text: &str, name: &str) -> Result<bool, String> {
+    match text.to_ascii_lowercase().as_str() {
+        "on" => Ok(true),
+        "off" => Ok(false),
+        other => Err(format!("{name} needs on or off, not {other}")),
+    }
 }
 
 fn number<T: std::str::FromStr>(text: &str, name: &str) -> Result<T, String> {
@@ -180,6 +187,14 @@ mod tests {
         assert_eq!(parse("--mic on").unwrap().mic, Some(true));
         assert_eq!(parse("--mic OFF").unwrap().mic, Some(false));
         assert_eq!(parse("").unwrap().mic, None);
+    }
+
+    #[test]
+    fn discord_flag_takes_on_or_off() {
+        assert_eq!(parse("--discord off").unwrap().discord, Some(false));
+        assert_eq!(parse("--discord ON").unwrap().discord, Some(true));
+        assert_eq!(parse("").unwrap().discord, None);
+        assert!(parse("--discord maybe").is_err());
     }
 
     #[test]

@@ -8,9 +8,8 @@
 //!   (`fn8_types::config::Config`, a missing file gives the defaults) with the flags on top,
 //!   as one `RunSettings`.
 //! - `recorder::start_audio_capture(audio: &AudioConfig, game_pid, sink) -> Result<Option<AudioCapture>, AudioError>`:
-//!   the one place that turns the audio settings into a live capture (source, game PID,
-//!   `microphone`). `discord_voice` is not used yet: the integrator switches this function
-//!   to the multi-source `AudioPlan` of WP-A2.
+//!   the one place that turns the audio settings into a live capture: a `fn8_audio::AudioPlan`
+//!   with the game (or system audio), `discord_voice` and `microphone`.
 //! - `recorder::Recorder::start(RecorderConfig) -> anyhow::Result<Recorder>`: GPU device,
 //!   NVENC (opened at start), video pipeline (screen or synthetic) and audio (live through
 //!   `start_audio_capture`, or a test tone) into one `fn8_ring::PacketRing`. The output format

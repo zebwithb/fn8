@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use fn8_audio::{AudioCapture, AudioError, AudioTarget};
+use fn8_audio::{AudioCapture, AudioError, AudioPlan, AudioTarget, SourceKind};
 use fn8_capture::{CaptureTarget, GpuDevice, SyntheticMode, qpc_now};
 use fn8_encode::{EncoderSettings, PipelineStats, VideoPipeline};
 use fn8_media::{AacEncoder, AacSink};
@@ -73,21 +73,25 @@ impl AudioInput {
 /// - `game_only` with a game process: process loopback of its process tree (falls back to
 ///   system audio inside `fn8-audio`). Without a game process: system audio.
 /// - `system`: system audio.
+/// - `discord_voice`: mixes the running Discord clients in (`fn8-audio` ignores it for system
+///   audio, which already contains Discord).
 /// - `microphone`: mixes the default microphone in.
-///
-/// `discord_voice` is not used yet: the next build switches this function to the
-/// multi-source capture of WP-A2.
 pub fn start_audio_capture(
     audio: &AudioConfig,
     game_pid: Option<u32>,
     sink: Arc<dyn AudioSink>,
 ) -> Result<Option<AudioCapture>, AudioError> {
-    let target = match (audio.source, game_pid) {
+    let primary = match (audio.source, game_pid) {
         (ConfigAudioSource::Off, _) => return Ok(None),
         (ConfigAudioSource::GameOnly, Some(pid)) => AudioTarget::Process(pid),
         (ConfigAudioSource::GameOnly, None) | (ConfigAudioSource::System, _) => AudioTarget::System,
     };
-    AudioCapture::start(target, audio.microphone, sink).map(Some)
+    let plan = AudioPlan {
+        primary,
+        discord_voice: audio.discord_voice,
+        microphone: audio.microphone,
+    };
+    AudioCapture::start_plan(&plan, sink).map(Some)
 }
 
 /// What the recorder records.
@@ -298,7 +302,7 @@ impl Recorder {
         let audio_sink: Arc<dyn AudioSink> = sink.clone();
         match start_audio_capture(config, *game_pid, audio_sink) {
             Ok(Some(capture)) => {
-                self.audio_label = live_label(&capture, config.microphone);
+                self.audio_label = live_label(&capture, config);
                 self.audio = Some(AudioRun {
                     source: AudioSource::Live(capture),
                     sink,
@@ -368,7 +372,7 @@ impl Recorder {
                 let Some(capture) = start_audio_capture(config, *game_pid, audio_sink)? else {
                     return Ok(None);
                 };
-                let label = live_label(&capture, config.microphone);
+                let label = live_label(&capture, config);
                 (AudioSource::Live(capture), label)
             }
             AudioInput::Synthetic => (
@@ -388,19 +392,33 @@ impl Drop for Recorder {
     }
 }
 
-fn live_label(capture: &AudioCapture, microphone: bool) -> String {
-    let base = match (capture.active_target(), capture.fallback_reason()) {
+fn live_label(capture: &AudioCapture, config: &AudioConfig) -> String {
+    let mut parts = vec![match (capture.active_target(), capture.fallback_reason()) {
         (AudioTarget::Process(_), _) => "game audio".to_string(),
         (AudioTarget::System, Some(reason)) => {
             format!("system audio (game audio failed: {reason})")
         }
         (AudioTarget::System, None) => "system audio".to_string(),
-    };
-    if microphone {
-        format!("{base} + microphone")
-    } else {
-        format!("{base}, microphone off")
+    }];
+    if config.discord_voice && matches!(capture.active_target(), AudioTarget::Process(_)) {
+        let attached: Vec<String> = capture
+            .sources()
+            .into_iter()
+            .filter(|s| s.kind == SourceKind::Discord && s.attached)
+            .map(|s| s.name.unwrap_or_else(|| "Discord".into()))
+            .collect();
+        parts.push(if attached.is_empty() {
+            "Discord voice (waiting for Discord)".to_string()
+        } else {
+            format!("Discord voice ({})", attached.join(", "))
+        });
     }
+    parts.push(if config.microphone {
+        "microphone".into()
+    } else {
+        "microphone off".into()
+    });
+    parts.join(" + ")
 }
 
 fn start_video(

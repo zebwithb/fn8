@@ -76,9 +76,6 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     route_ctrl_c(ctrl_tx)?;
 
     println!("fn8 test build. Press Ctrl+C to stop.");
-    if settings.audio.discord_voice && !settings.synthetic {
-        println!("Discord voice is not in this build. The next build adds it.");
-    }
     let game_pid = match wait_for_game(&settings, &ctrl_rx) {
         GameWait::NoGame => None,
         GameWait::Found(pid) => Some(pid),

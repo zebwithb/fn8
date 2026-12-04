@@ -111,6 +111,9 @@ pub fn resolve(
     if let Some(mic) = args.mic {
         audio.microphone = mic;
     }
+    if let Some(discord) = args.discord {
+        audio.discord_voice = discord;
+    }
     let limit_bytes = args.limit_bytes.unwrap_or(config.clip.limit_bytes);
     anyhow::ensure!(
         limit_bytes > 0,
@@ -209,6 +212,22 @@ mod tests {
             ..Args::default()
         };
         assert!(resolve(&config, &args, env, same).unwrap().audio.microphone);
+    }
+
+    #[test]
+    fn discord_flag_overrides_the_config() {
+        let config = Config::default();
+        assert!(config.audio.discord_voice);
+        let args = Args {
+            discord: Some(false),
+            ..Args::default()
+        };
+        assert!(
+            !resolve(&config, &args, env, same)
+                .unwrap()
+                .audio
+                .discord_voice
+        );
     }
 
     #[test]

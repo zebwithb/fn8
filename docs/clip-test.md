@@ -4,12 +4,15 @@ This test checks the first fn8 build in a real game. fn8 keeps the last 30 secon
 
 This build has no tray icon and no window. It runs in a PowerShell window.
 
-The clip sound has two parts in this build:
+The clip sound has three parts. Each part has its own on/off switch:
 
 1. The game sound.
-2. Your microphone.
+2. The voice chat in Discord (Discord and Discord PTB). Music and browser sound stay out.
+3. Your microphone.
 
-The Discord voice chat comes in the next build. This build does not record it yet.
+When fn8 starts, the `Buffer on` line names the parts that it records, for example `game audio + Discord voice (Discord.exe, DiscordPTB.exe) + microphone`. If Discord starts later, fn8 adds it within 5 seconds.
+
+If you hear your friends twice in a clip, your microphone records your speakers. Use a headset, or add `--mic off`.
 
 ## Before the test
 
@@ -61,7 +64,7 @@ Every 10 seconds, fn8 also writes one status line that starts with `Buffer`.
 1. Press Windows+R.
 2. Type `%USERPROFILE%\Videos\fn8\Overwatch` and press Enter.
 3. Make sure that the folder has one MP4 file for each F8 press.
-4. Open a clip and watch it. Make sure that you hear the game sound and your voice.
+4. Open a clip and watch it. Make sure that you hear the game sound, the Discord voice chat and your voice.
 
 ## Part D: Paste the clip into Discord
 
@@ -92,9 +95,10 @@ Add these flags to the command of Part B, step 1:
 | `--seconds 15` | Clips of 15 seconds. |
 | `--no-sound` | No save sound. |
 | `--no-clipboard` | fn8 does not change the clipboard. |
-| `--mic off` | No microphone in the clip. Only the game sound. |
+| `--mic off` | No microphone in the clip. |
+| `--discord off` | No Discord voice chat in the clip. |
 
-Without `--game`, fn8 records all sound of the PC, not only the game. Your microphone is also in the clip, unless you add `--mic off`.
+Without `--game`, fn8 records all sound of the PC, not only the game. That sound already contains Discord. Your microphone is also in the clip, unless you add `--mic off`.
 
 ## What to send back
 
