@@ -70,3 +70,13 @@ The integrator writes one entry for each merged work package. Wave 2 briefs use 
 - Integrator fix: the tone test (`live_process_loopback_self_tone_is_on_qpc_clock`) rendered a -120 dBFS tone to the owner's default output. It is inaudible, but it is an output stream that appears in the Volume Mixer. It now runs only with `FN8_ALLOW_AUDIO_RENDER=1`. COMMON.md desktop rule 1 now names audio output streams.
 - For wave 2 (WP-REC): the capture does not reopen the stream when the output device changes (for example, a headset is plugged in). It then delivers only silence. WP-REC must detect the device change and restart capture, or wave 3 adds it to `fn8-audio`.
 - Owner tests: a clip from a real game has only game audio and is in sync. A device switch during recording.
+
+## WP-M1: MP4 mux with size check, AAC encoder
+
+- Merged after the restart on omp Opus 5.5 high (branch `t3/mp4-mux-aac-encoder`, head `20dbba2`). It includes the Gemini WIP commit `7ea799e`.
+- Checks on `master`: fmt and clippy clean, 8 tests passed with `--include-ignored` (also `gpu_nvenc_round_trip`, 3 s of 720p60 on NVENC). No `.part` file remains.
+- The restart fixed a real bug in the Gemini work: each size attempt replaced `<out>`, so a failed retry left an over-limit file. Now every attempt writes `<out>.part`, and only the last attempt is renamed.
+- The agent proved the onset test with a mutation: a one-frame AAC priming error made it fail (0.5215 s against a 3 ms limit). Measured audio onset: 0.500208 s for a tone at 0.5 s.
+- `AacEncoder::flush` returns `Result<Vec<Packet>, MediaError>` (the `lib.rs` header says only `flush(&mut self)`). The names match.
+- For wave 2 (WP-REC): FFmpeg logs to stderr. The recorder sets the FFmpeg log level (`av_log_set_level`) and sends FFmpeg logs to `tracing`. The first 21 ms of audio in a clip can sound like a short fade-in, because the AAC decoder has no previous packet.
+- Owner test: play a saved clip in the Discord preview.
