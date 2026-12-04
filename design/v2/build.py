@@ -1,0 +1,1343 @@
+"""Writes the static mockups of design version 2 to design/v2/screens/*.html.
+
+The mockups are plain HTML files with no framework and no network request.
+This script exists so that each screen uses the same top bar, the same icons
+and the same sample data. The output is the same on each run.
+design/v2/check.py fails if a file in screens/ is not equal to this output.
+
+Text rules of the design (check.py enforces them):
+- A label has 1 to 3 words. A screen has no sentence.
+- An explanation is the tooltip of a help glyph: help_tip().
+- Data (clip titles, games, sizes, times, paths) has the attribute data-content.
+- On a sheet (components, tray icons, index), text about the design has data-doc.
+
+Usage: python design/v2/build.py
+Only the Python standard library is necessary.
+"""
+
+from __future__ import annotations
+
+import itertools
+import math
+import sys
+from html import escape
+from pathlib import Path
+
+SCREENS = Path(__file__).resolve().parent / "screens"
+
+# ---------------------------------------------------------------- icons
+
+# Each icon is one path on a 16 x 16 grid. The paths use straight lines only
+# (M, L, H, V, Z) and fill with the even-odd rule. check.py fails on a curve.
+
+
+def _star(scale: float = 1.0) -> str:
+    points = []
+    for index in range(10):
+        radius = (7.2 if index % 2 == 0 else 3.0) * scale
+        angle = math.pi * (index / 5 - 0.5)
+        points.append(f"{8 + radius * math.cos(angle):.2f} {8.6 + radius * math.sin(angle):.2f}")
+    return "M" + " L".join(points) + " Z"
+
+
+ICONS = {
+    "check": "M1.5 8.5 L3.5 6.5 L6.5 9.5 L12.5 3.5 L14.5 5.5 L6.5 13.5 Z",
+    "cross": "M3.4 2 L8 6.6 L12.6 2 L14 3.4 L9.4 8 L14 12.6 L12.6 14 L8 9.4 L3.4 14 L2 12.6 L6.6 8 L2 3.4 Z",
+    "bang": "M7 2 H9 V10 H7 Z M7 12 H9 V14 H7 Z",
+    "info": "M7 2 H9 V4 H7 Z M7 6 H9 V14 H7 Z",
+    "more": "M2 6.5 H5 V9.5 H2 Z M6.5 6.5 H9.5 V9.5 H6.5 Z M11 6.5 H14 V9.5 H11 Z",
+    "star": _star(),
+    "star-off": _star() + " " + _star(0.58),
+    "play": "M4 2 L13 8 L4 14 Z",
+    "back": "M7 3 L2 8 L7 13 L8.4 11.6 L5.8 9 H14 V7 H5.8 L8.4 4.4 Z",
+    "down": "M3 6 H13 L8 11 Z",
+    "plus": "M7 2 H9 V7 H14 V9 H9 V14 H7 V9 H2 V7 H7 Z",
+    "bin": "M2 3 H6 V1.5 H10 V3 H14 V5 H2 Z M3 6 H13 V14.5 H3 Z M5.5 8 V12.5 H7 V8 Z M9 8 V12.5 H10.5 V8 Z",
+    "volume": "M1.5 6 H4.5 L8.5 2 V14 L4.5 10 H1.5 Z M10.5 5 H12 V11 H10.5 Z M13.5 3 H15 V13 H13.5 Z",
+    # Recorder states: the same shapes as the tray icons.
+    "state-off": "M1 1 H15 V15 H1 Z M3 3 V13 H13 V3 Z",
+    "state-buffering": "M1 1 H15 V15 H1 Z M3 3 V13 H13 V3 Z M5 5 H11 V11 H5 Z",
+    "state-saving": "M1 1 H15 V15 H1 Z M7 4 V8 H4 L8 12 L12 8 H9 V4 Z",
+    "state-error": "M8 1 L15.5 14.5 H0.5 Z M7 6 V10 H9 V6 Z M7 11.5 V13.5 H9 V11.5 Z",
+}
+
+
+def ico(name: str) -> str:
+    return f'<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="{ICONS[name]}"/></svg>'
+
+
+# ---------------------------------------------------------------- small parts
+
+_tip_numbers = itertools.count(1)
+
+
+def data(text: str, cls: str = "") -> str:
+    """Marks data, so that the word limit of check.py does not apply to it."""
+    class_html = f' class="{cls}"' if cls else ""
+    return f"<span{class_html} data-content>{text}</span>"
+
+
+def help_tip(subject: str, text: str, cls: str = "", is_open: bool = False) -> str:
+    """A help glyph with its tooltip. `text` is one sentence. `is_open` shows the tooltip in a mockup."""
+    number = next(_tip_numbers)
+    classes = "help" + (f" {cls}" if cls else "") + (" is-open" if is_open else "")
+    return (
+        f'<span class="{classes}"><button class="help-glyph" type="button" aria-label="Help: {subject}" '
+        f'aria-describedby="tip-{number}">?</button><span class="tip" role="tooltip" id="tip-{number}">{text}</span></span>'
+    )
+
+
+def hint(text: str) -> str:
+    return f'<span class="hint">{text}</span>'
+
+
+def kbd(*keys: str) -> str:
+    return "+".join(f'<span class="kbd">{key}</span>' for key in keys)
+
+
+def badge(size: str, limit: str, over: bool = False) -> str:
+    """The size badge: a symbol and "18.4/20 MB". A screen reader gets a word for the symbol."""
+    kind, icon, word = ("over", "cross", "Over the limit") if over else ("ok", "check", "Fits")
+    return (
+        f'<span class="badge-size badge-size--{kind}"><span class="badge-mark">{ico(icon)}</span>'
+        f'<span class="badge-text" data-content><span class="visually-hidden">{word}: </span>{size}/{limit}</span></span>'
+    )
+
+
+MARKS = {
+    "ok": ("check", "", "OK"),
+    "fail": ("cross", " mark--inv", "Failed"),
+    "error": ("state-error", " mark--inv", "Error"),
+    "warning": ("bang", " mark--mid", "Warning"),
+    "info": ("info", "", "Info"),
+    "wait": ("more", " mark--wait", "Waiting"),
+}
+
+
+def mark(kind: str) -> str:
+    icon, cls, word = MARKS[kind]
+    return f'<span class="mark{cls}" role="img" aria-label="{word}">{ico(icon)}</span>'
+
+
+def infobar(kind: str, title: str, detail: str = "", tip: str = "", actions: str = "", role: str = "alert") -> str:
+    return (
+        f'<div class="infobar{" infobar--error" if kind == "error" else ""}" role="{role}">{mark(kind)}'
+        f'<span class="infobar-title">{title}</span>'
+        + (data(detail, "infobar-data") if detail else "")
+        + (help_tip(title, tip) if tip else "")
+        + (f'<div class="infobar-actions">{actions}</div>' if actions else "")
+        + "</div>"
+    )
+
+
+def button(label: str, key: str = "", cls: str = "", attrs: str = "", icon: str = "") -> str:
+    icon_html = ico(icon) if icon else ""
+    label_html = f"<span>{label}</span>" if "btn--block" in cls else label
+    return (
+        f'<button class="btn{" " + cls if cls else ""}" type="button"{" " + attrs if attrs else ""}>'
+        f'{icon_html}{label_html}{hint(key) if key else ""}</button>'
+    )
+
+
+def icon_button(icon: str, label: str, key: str = "", cls: str = "", attrs: str = "") -> str:
+    """A button with a symbol and no word. The aria-label gives the name."""
+    title = f"{label} ({key})" if key else label
+    return (
+        f'<button class="icon-btn{" " + cls if cls else ""}" type="button" aria-label="{label}" title="{title}"'
+        f'{" " + attrs if attrs else ""}>{ico(icon)}{hint(key) if key else ""}</button>'
+    )
+
+
+def switch(aria: str, on: bool, label: str = "", disabled: bool = False) -> str:
+    label_html = f"<span>{label}</span>" if label else ""
+    return (
+        f'<label class="switch">{label_html}<input class="visually-hidden" type="checkbox" role="switch" aria-label="{aria}"'
+        f'{" checked" if on else ""}{" disabled" if disabled else ""}>'
+        '<span class="switch-cells" aria-hidden="true"><span class="switch-cell switch-cell--off">Off</span>'
+        '<span class="switch-cell switch-cell--on">On</span></span></label>'
+    )
+
+
+def select(value: str, aria: str) -> str:
+    return f'<button class="select" type="button" aria-haspopup="listbox" aria-label="{aria}">{data(value)}{ico("down")}</button>'
+
+
+def segmented(options: list[str], selected: str, aria: str) -> str:
+    cells = "".join(
+        f'<button class="segment" type="button" role="radio" aria-checked="{"true" if option == selected else "false"}">{option}</button>'
+        for option in options
+    )
+    return f'<div class="segmented" role="radiogroup" aria-label="{aria}">{cells}</div>'
+
+
+def slider(percent: int, aria: str, small: bool = False) -> str:
+    return (
+        f'<div class="slider{" slider--small" if small else ""}" role="slider" tabindex="0" aria-label="{aria}" '
+        f'aria-valuenow="{percent}" aria-valuemin="0" aria-valuemax="100"><div class="slider-track"></div>'
+        f'<div class="slider-fill" style="width: {percent}%"></div><div class="slider-thumb" style="left: {percent}%"></div></div>'
+    )
+
+
+def menu(items: list, cls: str = "", aria: str = "Menu") -> str:
+    """Each item: (label, key hint, state). State: "", "active" or "checked". None is a separator."""
+    rows = []
+    for item in items:
+        if item is None:
+            rows.append('<div class="menu-separator" role="separator"></div>')
+            continue
+        label, key, state = item
+        extra = " is-active" if state == "active" else ""
+        checked = ' aria-checked="true"' if state == "checked" else ""
+        end = ico("check") if state == "checked" else hint(key) if key else ""
+        rows.append(f'<div class="menu-item{extra}" role="menuitem" tabindex="-1"{checked}><span>{label}</span>{end}</div>')
+    return f'<div class="menu{" " + cls if cls else ""}" role="menu" aria-label="{aria}">{"".join(rows)}</div>'
+
+
+def keys_list(items: list[tuple[str, str]]) -> str:
+    """The list that the Keys button opens."""
+    rows = "".join(f"<dt>{key}</dt><dd>{label}</dd>" for key, label in items)
+    return f'<dl class="keys-list" aria-label="Keys">{rows}</dl>'
+
+
+# ---------------------------------------------------------------- page shell
+
+# state: (icon, text on the screen, full text for the tooltip and the screen reader, class)
+STATUS = {
+    "buffering": ("state-buffering", "Valorant · 30 s · 20 MB", "Buffering: Valorant, 30 s, 20 MB", ""),
+    "off": ("state-off", "Off", "Off. Starts when a game has focus.", ""),
+    "saving": ("state-saving", "Saving", "Saving clip", ""),
+    "error": ("state-error", "Encoder stopped", "Error: Encoder stopped", " status--error"),
+    "save-error": ("state-error", "Disk full", "Error: the disk is full", " status--error"),
+}
+
+
+def status(kind: str) -> str:
+    icon, text, full, cls = STATUS[kind]
+    return f'<div class="status{cls}" role="status" aria-label="{full}" title="{full}">{ico(icon)}{data(text)}</div>'
+
+
+def topbar(active: str, state: str = "buffering") -> str:
+    def tab(name: str, label: str, key: str, href: str) -> str:
+        current = ' aria-current="page"' if name == active else ""
+        return f'<a class="tab" href="{href}" title="{label} ({key})"{current}>{label}</a>'
+
+    if active == "setup":
+        return '<header class="topbar"><span class="brand">fn8</span><span class="topbar-title">Setup</span></header>'
+    buffer_on = state in ("buffering", "saving", "save-error")
+    return (
+        '<header class="topbar"><span class="brand">fn8</span><nav class="tabs" aria-label="Screens">'
+        + tab("library", "Library", "Ctrl+1", "library.html")
+        + tab("settings", "Settings", "Ctrl+,", "settings.html")
+        + "</nav>"
+        + status(state)
+        + switch("Buffer", buffer_on, "Buffer")
+        + "</header>"
+    )
+
+
+def statusbar(mode: str, left: str = "", keys: bool = True) -> str:
+    end = f'<span class="statusbar-end">{button("Keys", "?", attrs=EXPANDS)}</span>' if keys else ""
+    return f'<footer class="statusbar"><span class="statusbar-mode">{mode}</span>{left}{end}</footer>'
+
+
+def page(title: str, body: str, sheet: bool = False) -> str:
+    body_attrs = 'class="sheet" data-sheet' if sheet else 'class="app"'
+    return (
+        "<!doctype html>\n"
+        '<html lang="en">\n'
+        "<head>\n"
+        '<meta charset="utf-8">\n'
+        f"<title>fn8 v2 mockup: {title}</title>\n"
+        '<meta name="viewport" content="width=1280">\n'
+        '<link rel="stylesheet" href="../tokens.css">\n'
+        '<link rel="stylesheet" href="../components.css">\n'
+        '<link rel="stylesheet" href="mock.css">\n'
+        '<script src="mock.js"></script>\n'
+        "</head>\n"
+        f"<body {body_attrs}>\n{body}\n</body>\n"
+        "</html>\n"
+    )
+
+
+# ---------------------------------------------------------------- library
+
+CURRENT = ' aria-current="true"'
+SELECTED = ' aria-selected="true"'
+EXPANDS = 'aria-haspopup="true"'
+OPENS_MENU = 'aria-haspopup="menu"'
+
+GAMES = [
+    ("Valorant", 61),
+    ("Counter-Strike 2", 38),
+    ("Rocket League", 22),
+    ("Elden Ring", 9),
+    ("Helldivers 2", 8),
+    ("Overwatch 2", 6),
+    ("Apex Legends", 4),
+]
+
+SCENES = {
+    "Valorant": "valorant footage--hud",
+    "Counter-Strike 2": "cs2 footage--hud",
+    "Rocket League": "rocketleague",
+    "Elden Ring": "eldenring footage--bars",
+    "Helldivers 2": "helldivers footage--hud",
+    "Overwatch 2": "overwatch footage--hud",
+    "Apex Legends": "apex footage--hud",
+}
+
+FILE_DAY = {"Today": "2026-12-04", "Yesterday": "2026-12-03", "Wed 2 Dec": "2026-12-02", "Tue 1 Dec": "2026-12-01"}
+
+TIP_STORAGE_CAP = "Over the cap, fn8 moves the oldest clips to the Recycle Bin, but favorites stay."
+TIP_STORAGE_NONE = "No storage cap is set, so fn8 never deletes clips."
+
+LIBRARY_KEYS = [
+    ("Enter", "Edit"),
+    ("Space", "Select"),
+    ("Ctrl+C", "Copy"),
+    ("F", "Favorite"),
+    ("F2", "Rename"),
+    ("Del", "Delete"),
+    ("Ctrl+Z", "Undo"),
+    ("Ctrl+A", "Select all"),
+    ("/", "Search"),
+    ("Ctrl+,", "Settings"),
+]
+
+CARD_MENU = [
+    ("Copy", "Ctrl+C", "active"),
+    ("Edit", "Enter", ""),
+    ("Select", "Space", ""),
+    ("Favorite", "F", ""),
+    ("Rename", "F2", ""),
+    ("Folder", "", ""),
+    None,
+    ("Delete", "Del", ""),
+]
+
+
+def clip(title: str | None, game: str, time: str, length: str, size: str, limit: str = "20 MB", **flags: bool) -> dict:
+    return {"title": title, "game": game, "time": time, "length": length, "size": size, "limit": limit, **flags}
+
+
+DAYS = [
+    (
+        "Today",
+        [
+            clip("Clutch 1v3 on Ascent", "Valorant", "21:30", "0:30", "18.4", favorite=True),
+            clip(None, "Valorant", "21:12", "0:30", "18.9"),
+            clip("Ace on Mirage", "Counter-Strike 2", "20:47", "0:30", "21.3", over=True),
+            clip("Ceiling shot", "Rocket League", "19:58", "0:30", "17.6"),
+        ],
+    ),
+    (
+        "Yesterday",
+        [
+            clip("Malenia, finally", "Elden Ring", "23:05", "1:00", "47.1", "50 MB", favorite=True),
+            clip(None, "Counter-Strike 2", "22:41", "0:30", "18.7"),
+            clip(None, "Helldivers 2", "21:15", "0:30", "19.2"),
+            clip("Double save", "Rocket League", "20:02", "0:15", "9.6"),
+        ],
+    ),
+    (
+        "Wed 2 Dec",
+        [
+            clip("Widow 4k", "Overwatch 2", "22:10", "0:30", "18.8"),
+            clip(None, "Apex Legends", "21:44", "0:30", "19.4"),
+            clip("Flick", "Valorant", "20:31", "0:30", "18.2"),
+            clip(None, "Valorant", "20:05", "0:30", "18.5"),
+        ],
+    ),
+]
+
+
+def marked(text: str, query: str) -> str:
+    """Puts the found part of a search in a mark element."""
+    position = text.lower().find(query.lower()) if query else -1
+    if position < 0:
+        return escape(text)
+    end = position + len(query)
+    return f"{escape(text[:position])}<mark>{escape(text[position:end])}</mark>{escape(text[end:])}"
+
+
+def card(item: dict, day: str = "Today", state: str = "", query: str = "", foot: str = "") -> str:
+    """One clip card. `state` is a list of state classes for the mockup, for example "is-hover"."""
+    title, game, over = item["title"], item["game"], item.get("over", False)
+    favorite = item.get("favorite", False)
+    line1 = marked(title or game, query)
+    line2 = f"{marked(game, query)} · {item['time']}" if title else item["time"]
+    seconds = int(item["length"].split(":")[0]) * 60 + int(item["length"].split(":")[1])
+    megabytes = f'{item["size"]} of {item["limit"].split()[0]} megabytes'
+    label = f"{title + ', ' if title else ''}{game}, {seconds} seconds, {megabytes}{', over the limit' if over else ''}"
+    file_name = f"{game} {FILE_DAY.get(day, '2026-12-01')} {item['time'].replace(':', '-')}-33.mp4"
+    tooltip = f"{file_name} · 1600 x 900 · 60 fps"
+    favorite_label = "Unfavorite" if favorite else "Favorite"
+    if not foot:
+        if over:
+            main = button("Fit", cls="btn--primary", attrs=f'aria-label="Fit {item["limit"]}" title="Fit {item["limit"]}"')
+        elif item.get("copied"):
+            main = button("Copied", icon="check", attrs='aria-live="polite"')
+        else:
+            main = button("Copy")
+        foot = f'{badge(item["size"], item["limit"], over)}{main}'
+    if "is-rename" in state:
+        line1 = f'<input class="input input--title is-focus" type="text" value="{escape(title or "")}" maxlength="80" aria-label="Clip title">'
+    selected = "is-selected" in state
+    return (
+        f'<article class="clip-card{" " + state if state else ""}" tabindex="0" aria-label="{escape(label)}" title="{escape(tooltip)}"'
+        f'{SELECTED if selected else ""}>'
+        f'<div class="thumb"><div class="footage footage--{SCENES[game]}"></div>'
+        f'<label class="thumb-cell thumb-select"><input class="visually-hidden" type="checkbox" aria-label="Select"{" checked" if selected else ""}>'
+        f'<span class="check-mark">{ico("check")}</span></label>'
+        f'<button class="thumb-cell thumb-fav" type="button" aria-label="{favorite_label}" title="{favorite_label} (F)" '
+        f'aria-pressed="{"true" if favorite else "false"}">{ico("star" if favorite else "star-off")}</button>'
+        f'<button class="thumb-cell thumb-more" type="button" aria-label="More" title="More" aria-haspopup="menu">{ico("more")}</button>'
+        f'{data(item["length"], "thumb-cell thumb-length")}</div>'
+        f'<div class="card-body"><h3 class="card-title" data-content>{line1}</h3><p class="card-meta" data-content>{line2}</p></div>'
+        f'<div class="card-foot">{foot}</div></article>'
+    )
+
+
+def storage(cap: bool) -> str:
+    if cap:
+        return (
+            f'<div class="storage"><span class="label">Storage{help_tip("Storage", TIP_STORAGE_CAP, "help--up")}</span>'
+            f'{data("3.2/50 GB")}'
+            '<div class="progress" role="progressbar" aria-label="Storage" aria-valuenow="6" aria-valuemin="0" aria-valuemax="100">'
+            '<div class="progress-fill" style="width: 6.4%"></div></div></div>'
+        )
+    return f'<div class="storage"><span class="label">Storage{help_tip("Storage", TIP_STORAGE_NONE, "help--up")}</span>{data("0.0 GB")}</div>'
+
+
+def sidebar_library(current: str = "All games", cap: bool = True, games: list | None = None, total: int = 148) -> str:
+    rows = [("All games", total)] + (GAMES if games is None else games)
+    items = "".join(
+        f'<li><a class="nav-item" href="library.html"{CURRENT if name == current else ""}>'
+        f'{data(name) if name != "All games" else "<span>All games</span>"}{data(str(count), "nav-count")}</a></li>'
+        for name, count in rows
+    )
+    return (
+        '<aside class="sidebar" aria-label="Games"><nav class="sidebar-section"><span class="label">Games</span>'
+        f"<ul>{items}</ul></nav>{storage(cap)}</aside>"
+    )
+
+
+def toolbar(query: str = "", count: str = "") -> str:
+    return (
+        '<div class="toolbar" role="toolbar" aria-label="Clips">'
+        f'<label class="search{" is-focus" if query else ""}"><span class="kbd">/</span>'
+        f'<input type="text" placeholder="Search" value="{escape(query)}" aria-label="Search clips"></label>'
+        f"{select('Newest', 'Sort')}"
+        f'<button class="btn" type="button" aria-pressed="false" aria-label="Favorites only" title="Favorites only">{ico("star-off")}{data("12")}</button>'
+        + (f'<div class="toolbar-end">{data(count, "toolbar-count")}</div>' if count else "")
+        + "</div>"
+    )
+
+
+FOLDER_LINK = '<button class="link path" type="button" aria-label="Open folder" title="Open folder" data-content>C:\\Users\\Sam\\Videos\\fn8</button>'
+
+
+def day_header(name: str, count: int) -> str:
+    return f'<h2 class="day-header"><span class="label">{name}</span>{data(str(count), "day-meta")}</h2>'
+
+
+def library(
+    title: str,
+    state: str = "buffering",
+    bar: str = "",
+    tool: str = "",
+    grid: str = "",
+    extra: str = "",
+    mode: str = "Library",
+    selecting: bool = False,
+) -> str:
+    if not grid:
+        grid = grid_with({}, selecting=selecting)
+    body = (
+        topbar("library", state)
+        + '<main class="screen"><div class="library-body">'
+        + sidebar_library()
+        + f'<section class="library-main" aria-label="Clips">{tool or toolbar()}{bar}<div class="clip-scroll">{grid}</div>{extra}</section>'
+        + "</div>"
+        + statusbar(mode, FOLDER_LINK)
+        + "</main>"
+    )
+    return page(title, body)
+
+
+def grid_with(states: dict[str, str], overrides: dict[str, dict] | None = None, selecting: bool = False, days: list | None = None, query: str = "") -> str:
+    """The clip grid. `states` gives a state class to a clip, by its title or by "game time"."""
+    overrides = overrides or {}
+    html = ""
+    for name, clips in days or DAYS:
+        cards = ""
+        for item in clips:
+            key = item["title"] or f'{item["game"]} {item["time"]}'
+            cards += card({**item, **overrides.get(key, {})}, name, states.get(key, ""), query)
+        html += day_header(name, len(clips)) + f'<div class="clip-grid{" is-selecting" if selecting else ""}">{cards}</div>'
+    return html
+
+
+def snackbar(icon: str, text: str, keys: str = "", actions: str = "") -> str:
+    keys_html = f'<span class="snackbar-keys">{keys}</span>' if keys else ""
+    return (
+        f'<div class="snackbar" role="status">{ico(icon) if icon else ""}<span>{text}</span>{keys_html}{actions}'
+        f'{icon_button("cross", "Close", cls="icon-btn--quiet")}</div>'
+    )
+
+
+def library_default() -> str:
+    grid = grid_with({"Clutch 1v3 on Ascent": "is-hover"}, {"Ceiling shot": {"copied": True}})
+    return library("Library", grid=grid, extra=snackbar("check", "Copied", kbd("Ctrl", "V")))
+
+
+def library_select() -> str:
+    states = {"Clutch 1v3 on Ascent": "is-selected", "Ace on Mirage": "is-selected is-focus", "Malenia, finally": "is-selected"}
+    over = (
+        f'<span class="badge-size badge-size--over" title="1 clip is over its limit"><span class="badge-mark">{ico("cross")}</span>'
+        '<span class="badge-text" data-content><span class="visually-hidden">Over the limit: </span>1</span></span>'
+    )
+    tool = (
+        '<div class="toolbar toolbar--selection" role="toolbar" aria-label="Selected clips">'
+        f'<span class="selection-count">{data("3")}selected</span>{data("86.8 MB", "toolbar-count")}{over}'
+        + button("Copy", "Ctrl+C", "btn--primary")
+        + icon_button("star-off", "Favorite", "F")
+        + button("Fit", attrs='title="Fit each selected clip that is over its limit"')
+        + icon_button("bin", "Delete", "Del")
+        + '<div class="toolbar-end">'
+        + icon_button("cross", "Clear selection", "Esc", "icon-btn--quiet")
+        + "</div></div>"
+    )
+    return library("Library, 3 clips selected", tool=tool, grid=grid_with(states, selecting=True), mode="Select", selecting=True)
+
+
+def library_search() -> str:
+    found = [
+        ("Today", [clip("Ceiling shot", "Rocket League", "19:58", "0:30", "17.6")]),
+        ("Yesterday", [clip("Flip reset shot", "Rocket League", "18:26", "0:30", "17.9", favorite=True)]),
+        (
+            "Tue 1 Dec",
+            [
+                clip("Pinch shot from midfield", "Rocket League", "22:14", "0:15", "9.1"),
+                clip("No-scope shot", "Counter-Strike 2", "20:40", "0:30", "18.3"),
+            ],
+        ),
+    ]
+    sort_menu = menu(
+        [("Newest", "", "checked"), ("Oldest", "", "active"), ("Largest", "", ""), ("Smallest", "", "")],
+        "mock-menu mock-menu--sort",
+        "Sort",
+    )
+    return library("Library, search and sort", tool=toolbar("shot", "4/148"), grid=grid_with({}, days=found, query="shot"), extra=sort_menu)
+
+
+def library_empty() -> str:
+    body = (
+        topbar("library", "off")
+        + '<main class="screen"><div class="library-body">'
+        + sidebar_library(cap=False, games=[], total=0)
+        + '<section class="library-main" aria-label="Clips"><div class="empty">'
+        '<span class="keycap keycap--hero">F8</span>'
+        f'<p class="empty-line">No clips yet{help_tip("No clips yet", "Press F8 in a game to save the last 30 s here.")}</p>'
+        + button("Test F8")
+        + "</div></section></div>"
+        + statusbar("Library", FOLDER_LINK)
+        + "</main>"
+    )
+    return page("Library, empty", body)
+
+
+def library_error() -> str:
+    bar = infobar(
+        "error",
+        "Encoder stopped",
+        tip="fn8 cannot save clips now, but your saved clips are safe.",
+        actions=button("Retry", cls="btn--primary") + button("Details"),
+    )
+    return library("Library, encoder error", state="error", bar=bar)
+
+
+def library_save_failed() -> str:
+    bar = infobar(
+        "error",
+        "Save failed",
+        "Disk full · D:\\Clips\\Valorant",
+        "fn8 cannot write to the clip folder, but the buffer is still on.",
+        button("Change folder", cls="btn--primary"),
+    )
+    return library("Library, save failed", state="save-error", bar=bar)
+
+
+def library_over() -> str:
+    new_clip = clip(None, "Valorant", "21:52", "0:30", "20.6", over=True)
+    days = [("Today", [new_clip] + DAYS[0][1])] + DAYS[1:]
+    grid = grid_with({"Valorant 21:52": "is-new"}, days=days)
+    bar = infobar(
+        "warning",
+        "Over 20 MB",
+        "Valorant · 21:52 · 20.6 MB",
+        "Discord rejects this clip, but Fit makes a smaller copy and keeps the original.",
+        button("Fit", cls="btn--primary", attrs='aria-label="Fit 20 MB"'),
+    )
+    return library("Library, new clip over the limit", bar=bar, grid=grid)
+
+
+# ---------------------------------------------------------------- editor
+
+EDITOR_KEYS = [
+    ("Space", "Play"),
+    ("Left/Right", "1 s"),
+    (",/.", "1 frame"),
+    ("I/O", "Start/End"),
+    ("M", "Mute"),
+    ("1-4", "Target"),
+    ("Ctrl+Enter", "Export"),
+    ("Ctrl+S", "Save copy"),
+    ("Ctrl+C", "Copy"),
+    ("Esc", "Back"),
+]
+
+EDITOR_MENU = [("Favorite", "F", "active"), ("Rename", "F2", ""), ("Folder", "", ""), None, ("Delete", "Del", "")]
+
+TIP_EXPORT = "Export encodes the selection again for the target and copies the new clip."
+TIP_SAVE_COPY = "Save copy is instant and keeps the quality, but cuts on whole seconds (0:12 to 0:46, 26.7 MB)."
+TIP_SAVE_COPY_OFF = "Move a handle first, because this is the whole clip."
+TIP_OVER = "Discord rejects this file, so use Fit 20 MB or a selection of 28 s or less."
+
+
+def target(key: int, name: str, size: str = "", limit: str = "", over: bool = False, selected: bool = False) -> str:
+    return (
+        f'<label class="target{" is-selected" if selected else ""}"><span class="hint">{key}</span>'
+        f'<input class="visually-hidden" type="radio" name="target"{" checked" if selected else ""}><span class="radio-mark"></span>'
+        f'<span class="target-name">{name}</span>{badge(size, limit, over) if size else ""}</label>'
+    )
+
+
+def timeline(seconds: int, scene: str, start: float, end: float, playhead: float, ghost: tuple[float, float] | None = None, locked: bool = False) -> str:
+    def percent(value: float) -> str:
+        return f"{value / seconds * 100:.3f}%"
+
+    def clock(value: float) -> str:
+        return f"{int(value // 60)}:{value % 60:04.1f}"
+
+    labels = "".join(f'<span style="left: {percent(tick)}" data-content>{tick // 60}:{tick % 60:02d}</span>' for tick in range(0, seconds, 10))
+    frames = f'<div class="frame"><div class="footage footage--{scene}"></div></div>' * 12
+    ghost_html = ""
+    if ghost:
+        ghost_html = f'<div class="ghost" style="left: {percent(ghost[0])}; width: {percent(ghost[1] - ghost[0])}" title="Save copy uses this range"></div>'
+    return (
+        f'<div class="timeline{" is-locked" if locked else ""}" style="--seconds: {seconds}">'
+        f'<div class="ruler" aria-hidden="true">{labels}</div><div class="filmstrip">{frames}</div>'
+        f'<div class="trim-dim" style="left: 0; width: {percent(start)}"></div>'
+        f'<div class="trim-dim" style="left: {percent(end)}; right: 0"></div>{ghost_html}'
+        f'<div class="selection" style="left: {percent(start)}; right: {percent(seconds - end)}">'
+        f'<div class="handle handle--start" role="slider" tabindex="0" aria-label="Clip start" aria-valuemin="0" aria-valuemax="{seconds}" '
+        f'aria-valuenow="{start:g}" aria-valuetext="{clock(start)}">{data(clock(start), "handle-label")}</div>'
+        f'<div class="handle handle--end" role="slider" tabindex="0" aria-label="Clip end" aria-valuemin="0" aria-valuemax="{seconds}" '
+        f'aria-valuenow="{end:g}" aria-valuetext="{clock(end)}">{data(clock(end), "handle-label")}</div></div>'
+        f'<div class="playhead" style="left: {percent(playhead)}"></div></div>'
+    )
+
+
+def size_meter(size: str, limit: str, fill: float, format_line: str, over_by: str = "", over_from: float | None = None) -> str:
+    """The predicted size. Over the limit: a cross, a hatch after the limit, and the amount over the limit."""
+    over = over_from is not None
+    over_html = f'<div class="size-meter-over" style="left: {over_from}%"></div>' if over else ""
+    over_text = f'{data(over_by, "size-meter-over-by")}' if over else ""
+    tip = help_tip("Over the limit", TIP_OVER, "help--end") if over else ""
+    return (
+        '<div class="size-meter" role="status"><span class="label">Predicted</span>'
+        f'<div class="size-meter-figure">{data(size)}<small data-content>/{limit}</small>{mark("fail" if over else "ok")}</div>'
+        f'<div class="size-meter-bar"><div class="size-meter-fill" style="width: {fill}%"></div>{over_html}'
+        f'<div class="size-meter-limit" style="left: {over_from if over else 100}%"></div></div>'
+        f'<div class="size-meter-format">{over_text}{data(format_line)}{tip}</div></div>'
+    )
+
+
+def export_actions(main: str, save_copy_on: bool = True) -> str:
+    save = button("Save copy", "Ctrl+S", "btn--block", "" if save_copy_on else "disabled")
+    save_tip = help_tip("Save copy", TIP_SAVE_COPY if save_copy_on else TIP_SAVE_COPY_OFF, "help--end help--up")
+    return (
+        '<div class="export-actions">'
+        f'<div class="action-row">{main}{help_tip("Export", TIP_EXPORT, "help--end help--up")}</div>'
+        f'<div class="action-row">{save}{save_tip}</div></div>'
+    )
+
+
+def editor(title: str, clip_title: str, meta: str, clip_badge: str, scene: str, time: str, selection: str, file: str, line: str, panel: str, extra: str = "") -> str:
+    header = (
+        '<header class="editor-header">'
+        f'<a class="icon-btn" href="library.html" aria-label="Library" title="Library (Esc)">{ico("back")}{hint("Esc")}</a>'
+        f'<div class="editor-heading"><h1 class="editor-title" data-content>{clip_title}</h1><p class="editor-meta" data-content>{meta}</p></div>'
+        f"{clip_badge}{button('Copy', 'Ctrl+C')}{icon_button('more', 'More', attrs=OPENS_MENU)}"
+        "</header>"
+    )
+    main = (
+        '<section class="editor-main" aria-label="Player">'
+        f'<div class="player"><div class="footage footage--{scene}"></div></div>'
+        '<div class="transport">'
+        + icon_button("play", "Play", "Space")
+        + data(time, "transport-time")
+        + f'<div class="transport-end"><span data-content title="Selection: {selection}">{selection.split(" · ")[-1]}</span>'
+        + icon_button("volume", "Mute", "M", "icon-btn--quiet")
+        + slider(70, "Player volume", small=True)
+        + f"</div></div>{line}</section>"
+    )
+    body = (
+        topbar("library")
+        + f'<main class="screen"><div class="editor">{header}{main}<aside class="panel" aria-label="Export">{panel}</aside></div>{extra}'
+        + statusbar("Editor", data(file, "path"))
+        + "</main>"
+    )
+    return page(title, body)
+
+
+MALENIA = dict(
+    clip_title="Malenia, finally",
+    meta="Elden Ring · Thu 3 Dec, 23:05 · 1:00 · 1600 x 900 · 60 fps",
+    clip_badge=badge("47.1", "50 MB"),
+    scene="eldenring footage--bars",
+    time="<b>0:23.4</b> / 1:00.0",
+    selection="0:12.0 to 0:46.0 · 34.0 s",
+    file="Elden Ring 2026-12-03 23-05-41.mp4",
+)
+
+
+def malenia_targets(disabled: bool = False) -> str:
+    return (
+        f'<div class="targets{" is-disabled" if disabled else ""}" role="radiogroup" aria-label="Export target">'
+        + target(1, "Original", "26.7", "50 MB")
+        + target(2, "Fit 20 MB", "19.0", "20 MB", selected=True)
+        + target(3, "Fit 50 MB", "26.7", "50 MB")
+        + target(4, "Custom")
+        + "</div>"
+    )
+
+
+def editor_ready() -> str:
+    panel = (
+        '<h2 class="label">Export</h2>'
+        + malenia_targets()
+        + size_meter("19.0", "20 MB", 95, "1600 x 900 · 60 fps · 34.0 s")
+        + export_actions(button("Export", "Ctrl+Enter", "btn--primary btn--large btn--block"))
+    )
+    return editor("Editor", line=timeline(60, "eldenring", 12, 46, 23.4), panel=panel, **MALENIA)
+
+
+def editor_over() -> str:
+    panel = (
+        '<h2 class="label">Export</h2>'
+        '<div class="targets" role="radiogroup" aria-label="Export target">'
+        + target(1, "Original", "21.3", "20 MB", over=True, selected=True)
+        + target(2, "Fit 20 MB", "19.0", "20 MB")
+        + target(3, "Fit 50 MB", "21.3", "50 MB")
+        + target(4, "Custom")
+        + "</div>"
+        + size_meter("21.3", "20 MB", 93.9, "1600 x 900 · 60 fps · 30.0 s", "+1.3 MB", 93.9)
+        + export_actions(button("Copy", "Ctrl+C", "btn--primary btn--large btn--block"), save_copy_on=False)
+    )
+    return editor(
+        "Editor, clip over the limit",
+        clip_title="Ace on Mirage",
+        meta="Counter-Strike 2 · Fri 4 Dec, 20:47 · 0:30 · 1600 x 900 · 60 fps",
+        clip_badge=badge("21.3", "20 MB", over=True),
+        scene="cs2 footage--hud",
+        time="<b>0:21.7</b> / 0:30.0",
+        selection="0:00.0 to 0:30.0 · 30.0 s",
+        file="Counter-Strike 2 2026-12-04 20-47-33.mp4",
+        line=timeline(30, "cs2", 0, 30, 21.7),
+        panel=panel,
+    )
+
+
+def editor_exporting() -> str:
+    panel = (
+        '<h2 class="label">Export</h2>'
+        + malenia_targets(disabled=True)
+        + '<div class="size-meter" role="status" aria-live="polite"><span class="label">Exporting</span>'
+        f'<div class="size-meter-figure">{data("62%")}</div>'
+        '<div class="progress" role="progressbar" aria-valuenow="62" aria-valuemin="0" aria-valuemax="100" aria-label="Export progress">'
+        '<div class="progress-fill" style="width: 62%"></div></div>'
+        f'<div class="size-meter-format">{data("21.1/34.0 s · 1600 x 900 · 60 fps")}</div></div>'
+        f'<div class="export-actions">{button("Cancel", cls="btn--large btn--block")}</div>'
+    )
+    return editor("Editor, export in progress", line=timeline(60, "eldenring", 12, 46, 23.4, locked=True), panel=panel, **MALENIA)
+
+
+def editor_done() -> str:
+    panel = (
+        '<h2 class="label">Export</h2>'
+        f'<div class="result" role="status"><p class="result-title">{mark("ok")}Copied'
+        f'{help_tip("Copied", "The new clip is on the clipboard and in the library, under Today.", "help--end")}</p>'
+        f'<div class="result-row">{badge("18.7", "20 MB")}<span class="snackbar-keys">{kbd("Ctrl", "V")}</span></div>'
+        f'{data("Elden Ring 2026-12-03 23-05-41 (20 MB).mp4", "path")}'
+        f'<div class="result-row">{button("Copy again", cls="is-focus")}{button("Folder")}</div></div>'
+        f'<div class="export-actions">{button("New export", cls="btn--block")}</div>'
+    )
+    return editor("Editor, export complete", line=timeline(60, "eldenring", 12, 46, 23.4), panel=panel, **MALENIA)
+
+
+def editor_keys() -> str:
+    """The editor with the list that the Keys button opens."""
+    panel = (
+        '<h2 class="label">Export</h2>'
+        + malenia_targets()
+        + size_meter("19.0", "20 MB", 95, "1600 x 900 · 60 fps · 34.0 s")
+        + export_actions(button("Export", "Ctrl+Enter", "btn--primary btn--large btn--block"))
+    )
+    return editor("Editor, keys", line=timeline(60, "eldenring", 12, 46, 23.4), panel=panel, extra=keys_list(EDITOR_KEYS), **MALENIA)
+
+
+# ---------------------------------------------------------------- settings
+
+SECTIONS = {
+    "Clip": "settings.html",
+    "Capture": "settings-capture.html",
+    "Audio": "settings-audio.html",
+    "Save": "settings-save.html",
+    "Storage": "settings-storage.html",
+    "Games": "settings-games.html",
+    "App": "settings-app.html",
+}
+
+CONFIG_PATH = "%APPDATA%\\fn8\\config.toml"
+
+
+def setting(name: str, tip: str, control: str, tip_open: bool = False) -> str:
+    """One row: the name, the help glyph, the control."""
+    return (
+        f'<div class="setting"><div class="setting-name"><span>{name}</span>{help_tip(name, tip, is_open=tip_open)}</div>'
+        f'<div class="setting-control">{control}</div></div>'
+    )
+
+
+def settings(current: str, rows: str) -> str:
+    items = "".join(
+        f'<li><a class="nav-item" href="{href}"{CURRENT if name == current else ""}><span>{name}</span></a></li>' for name, href in SECTIONS.items()
+    )
+    side = f'<aside class="sidebar" aria-label="Sections"><nav class="sidebar-section"><span class="label">Settings</span><ul>{items}</ul></nav></aside>'
+    pane = (
+        f'<div class="settings-pane"><section class="settings-group" aria-label="{current}">'
+        f'<h2 class="day-header"><span class="label">{current}</span></h2>{rows}</section></div>'
+    )
+    body = (
+        topbar("settings")
+        + f'<main class="screen"><div class="settings-body">{side}{pane}</div>'
+        + statusbar("Settings", data("fn8 0.1.0"))
+        + "</main>"
+    )
+    return page(f"Settings, {current}", body)
+
+
+def exe_list(names: list[str], aria: str) -> str:
+    chips = "".join(
+        f'<span class="exe">{data(name)}<button type="button" aria-label="Remove {name}">{ico("cross")}</button></span>' for name in names
+    )
+    return chips + icon_button("plus", f"Add program to {aria}", attrs='aria-haspopup="menu"')
+
+
+def settings_clip() -> str:
+    return settings(
+        "Clip",
+        setting("Length", "fn8 keeps this much of the game in memory.", select("30 s", "Length"))
+        + setting(
+            "Limit",
+            "Discord free is 20 MB and Nitro Basic is 50 MB, and each new clip fits this limit.",
+            segmented(["20 MB", "50 MB", "Custom"], "20 MB", "Limit"),
+            tip_open=True,
+        )
+        + setting("Output", "The picture that fits this length and limit, at video 4.94 Mbps and 20 MB of memory.", data("1600 x 900 · 60 fps"))
+        + setting("Format", "H.264 plays in Discord on each device.", data("H.264"))
+        + setting("Auto copy", "After each save, press Ctrl+V in Discord.", switch("Auto copy", True)),
+    )
+
+
+def settings_capture() -> str:
+    return settings(
+        "Capture",
+        setting(
+            "Source",
+            "Window shows only the game, and fn8 uses the monitor if the window gives no frames for 3 s.",
+            segmented(["Window", "Monitor"], "Window", "Source"),
+        )
+        + setting("Max FPS", "fn8 uses 30 fps when a long clip needs it to stay sharp.", select("60", "Max FPS"))
+        + setting("Pointer", "Shows the mouse pointer in the clip.", switch("Pointer", True)),
+    )
+
+
+def settings_audio() -> str:
+    return settings(
+        "Audio",
+        setting(
+            "Source",
+            "Game keeps music players and browsers out of the clip.",
+            segmented(["Game", "System", "Off"], "Game", "Source"),
+        )
+        + setting("Discord voice", "Adds the voice chat of Discord to each clip.", switch("Discord voice", True))
+        + setting("Microphone", "Adds the default microphone, which fn8 opens only while the buffer is on.", switch("Microphone", True))
+        + setting("Loudness", "fn8 sets each saved clip to a common loudness.", switch("Loudness", True))
+        + setting("Bitrate", "A higher value leaves less of the size limit for the picture.", select("128 kbps", "Bitrate")),
+    )
+
+
+def settings_save() -> str:
+    return settings(
+        "Save",
+        setting("Key", "The game also receives this key.", '<span class="keycap" data-content>F8</span>' + button("Change") + button("Test"))
+        + setting("Sound", "fn8 plays a short sound when the clip is on the disk.", switch("Sound", True))
+        + setting("Volume", "The volume of the save sound and the error sound.", slider(60, "Volume") + data("60") + icon_button("play", "Play sound")),
+    )
+
+
+def settings_storage() -> str:
+    return settings(
+        "Storage",
+        setting("Folder", "New clips go here, and fn8 does not move old clips.", data("C:\\Users\\Sam\\Videos\\fn8", "path") + button("Change") + button("Open"))
+        + setting(
+            "Cap",
+            TIP_STORAGE_CAP,
+            '<input class="input input--number" type="text" value="50" aria-label="Cap in GB"><span class="field-unit">GB</span>' + switch("Cap", True),
+        ),
+    )
+
+
+def settings_games() -> str:
+    return settings(
+        "Games",
+        setting("Auto start", "The buffer starts when a game window has focus and stays on until the game closes.", switch("Auto start", True))
+        + setting("Now", "fn8 records this game now.", ico("state-buffering") + data("Valorant"))
+        + setting("Always", "Programs that always start the buffer when they have focus.", exe_list(["osu!.exe", "Minecraft.Windows.exe"], "Always"))
+        + setting("Never", "Programs that never start the buffer, also when they are in Always.", exe_list(["blender.exe"], "Never")),
+    )
+
+
+def settings_app() -> str:
+    return settings(
+        "App",
+        setting("Startup", "fn8 starts in the tray with Windows and opens no window.", switch("Startup", False))
+        + setting("Theme", "Dark is black and light is white.", select("Dark", "Theme"))
+        + setting("Config", "A change applies at once, and fn8 keeps the comments in the file.", data(CONFIG_PATH, "path") + button("Open")),
+    )
+
+
+# ---------------------------------------------------------------- first run
+
+STEP_TIPS = {
+    1: "fn8 records with the encoder of your graphics card, which keeps the FPS cost low.",
+    2: "fn8 makes each clip fit this limit, and you can change it in Settings.",
+    3: "In a game, F8 saves the last 30 s, so press F8 now to test it.",
+}
+
+
+def stepper(current: int) -> str:
+    names = ["Encoder", "Limit", "Key"]
+    parts = []
+    for index, name in enumerate(names, 1):
+        state = "is-done" if index < current else "is-current" if index == current else ""
+        step_mark = ico("check") if index < current else str(index)
+        current_attr = ' aria-current="step"' if index == current else ""
+        tip = help_tip(name, STEP_TIPS[index]) if index == current else ""
+        parts.append(f'<li class="step{" " + state if state else ""}"{current_attr}><span class="step-mark">{step_mark}</span>{name}{tip}</li>')
+    return '<ol class="stepper" aria-label="Setup steps">' + '<li class="step-line" aria-hidden="true"></li>'.join(parts) + "</ol>"
+
+
+def first_run(title: str, step: int, content: str, next_label: str = "Next", next_disabled: bool = False, next_focus: bool = False) -> str:
+    next_class = "btn--primary" + (" is-focus" if next_focus else "")
+    foot = (
+        '<div class="firstrun-foot">'
+        + button("Skip", cls="btn--quiet")
+        + '<div class="inline-control">'
+        + (button("Back") if step > 1 else "")
+        + button(next_label, "Enter", next_class, "disabled" if next_disabled else "")
+        + "</div></div>"
+    )
+    body = (
+        topbar("setup")
+        + f'<main class="screen"><div class="firstrun">{stepper(step)}<div class="firstrun-body">{content}</div>{foot}</div>'
+        + statusbar("Setup", data(f"{step}/3"), keys=False)
+        + "</main>"
+    )
+    return page(title, body)
+
+
+def check_row(kind: str, name: str, detail: str = "", tip: str = "", action: str = "") -> str:
+    return (
+        f'<li class="check">{mark(kind)}<span class="check-name">{name}</span>{data(detail, "check-data") if detail else ""}'
+        f'{help_tip(name, tip, "help--end") if tip else ""}{action}</li>'
+    )
+
+
+def first_run_1() -> str:
+    content = '<ul class="checks">' + check_row("ok", "Recorder") + check_row("ok", "Encoder", "h264_nvenc 1600x900 60 fps 4.94 Mbps") + "</ul>"
+    return first_run("First run, step 1", 1, content, next_focus=True)
+
+
+def first_run_1_failed() -> str:
+    content = (
+        '<ul class="checks">'
+        + check_row("ok", "Recorder")
+        + check_row(
+            "fail",
+            "Encoder",
+            "Cannot open the NVENC encoder",
+            "fn8 needs an NVIDIA graphics card (GTX 900 series or newer) and a current driver.",
+            button("Retry"),
+        )
+        + "</ul>"
+    )
+    return first_run("First run, step 1, encoder error", 1, content, next_disabled=True)
+
+
+def first_run_2() -> str:
+    def choice(size: str, name: str, detail: str, selected: bool) -> str:
+        return (
+            f'<label class="choice{" is-selected" if selected else ""}"><input class="visually-hidden" type="radio" name="limit"{" checked" if selected else ""}>'
+            f'<span class="radio-mark"></span><span class="choice-size">{size}</span><span>{name}</span>{data(detail, "choice-data")}</label>'
+        )
+
+    content = (
+        '<div class="choices" role="radiogroup" aria-label="Discord upload limit">'
+        + choice("20 MB", "Discord free", "1600 x 900 · 60 fps", True)
+        + choice("50 MB", "Nitro Basic", "1920 x 1080 · 60 fps", False)
+        + "</div>"
+    )
+    return first_run("First run, step 2", 2, content)
+
+
+def first_run_3() -> str:
+    content = '<span class="keycap keycap--hero keycap--listening">F8</span>' f'<p class="inline-control" role="status">{mark("wait")}Press F8</p>'
+    return first_run("First run, step 3", 3, content, next_label="Finish", next_disabled=True)
+
+
+def first_run_3_done() -> str:
+    content = (
+        '<span class="keycap keycap--hero keycap--pressed">F8</span>'
+        f'<p class="inline-control" role="status">{mark("ok")}Received</p>'
+        f'<div class="inline-control">{slider(60, "Sound volume")}{data("60")}{icon_button("play", "Play sound")}{button("Change key")}</div>'
+    )
+    return first_run("First run, step 3, key received", 3, content, next_label="Finish", next_focus=True)
+
+
+# ---------------------------------------------------------------- sheets
+
+
+def doc(tag: str, text: str, cls: str = "") -> str:
+    """Text about the design on a sheet. It is not UI text, so the word limit does not apply."""
+    class_html = f' class="{cls}"' if cls else ""
+    return f"<{tag}{class_html} data-doc>{text}</{tag}>"
+
+
+def specimen(label: str, content: str, cls: str = "") -> str:
+    return f'<div class="specimen{" " + cls if cls else ""}">{content}{doc("small", label)}</div>'
+
+
+def row(*items: str) -> str:
+    return f'<div class="sheet-row">{"".join(items)}</div>'
+
+
+def components() -> str:
+    sample = DAYS[0][1][0]
+    plain = DAYS[0][1][1]
+    over = DAYS[0][1][2]
+    tokens = ["--bg", "--surface", "--surface-raised", "--surface-hover", "--selected", "--control-press", "--stroke", "--stroke-control", "--text-tertiary", "--text-secondary", "--text", "--mid", "--inv"]
+    swatches = "".join(f'<span class="swatch-token" data-doc><i style="background: var({name})"></i>{name}</span>' for name in tokens)
+    type_rows = "".join(
+        f'<tr><td style="font: var({name})" data-doc>{sample_text}</td><td class="dim" data-doc>{name}</td><td class="dim" data-doc>{use}</td></tr>'
+        for name, sample_text, use in [
+            ("--font-display", "19.0", "Predicted size, large key"),
+            ("--font-title", "20 MB", "Choice in the first run"),
+            ("--font-subtitle", "Malenia, finally", "Clip title in the editor"),
+            ("--font-body-strong", "Clutch 1v3 on Ascent", "Names, active values"),
+            ("--font-body", "Save copy", "Text, controls"),
+            ("--font-caption-strong", "TODAY", "Labels (uppercase)"),
+            ("--font-caption", "Valorant · 21:30", "Data, key hints, tooltips"),
+        ]
+    )
+    fit_foot = (
+        f'<div class="card-progress">{data("62%")}'
+        '<div class="progress" role="progressbar" aria-valuenow="62" aria-valuemin="0" aria-valuemax="100" aria-label="Fit 20 MB">'
+        '<div class="progress-fill" style="width: 62%"></div></div></div>' + button("Cancel")
+    )
+    no_pipe = f'<div class="status" role="status" aria-label="The recorder is not running">{ico("state-off")}<span>Not running</span>{button("Start")}</div>'
+    custom = (
+        '<div class="targets" role="radiogroup" aria-label="Export target">'
+        + target(3, "Fit 50 MB", "26.7", "50 MB")
+        + target(4, "Custom", "24.0", "25 MB", selected=True)
+        + '</div><div class="custom-fields">'
+        '<span>Limit</span><div><input class="input input--number" type="text" value="25" aria-label="Limit in MB"><span class="field-unit">MB</span></div>'
+        f'<span>Height</span><div>{select("Source", "Height")}</div>'
+        f'<span>FPS</span><div>{select("60", "FPS")}</div></div>'
+    )
+    notices = [
+        ("error", "Export failed", "", "The encoder returned an error, and the original clip did not change.", button("Retry")),
+        ("error", "Settings not saved", CONFIG_PATH, "fn8 cannot write the settings file.", ""),
+        ("warning", "No frames", "", "Set the game to borderless mode, because exclusive full screen can stop the capture.", ""),
+        ("warning", "F8 clash", "Medal", "Medal is running and also uses F8, so change the key in one program.", ""),
+        ("warning", "Game key", "G", "Games and chat use this key, so a function key is safer.", ""),
+        ("warning", "No key", "F8", "If the game runs as administrator, fn8 cannot see the key.", button("Retry")),
+        ("warning", "Low quality", "", "120 s is long for 20 MB, so use a shorter selection or Fit 50 MB.", ""),
+        ("warning", "30 fps", "", "A selection of 52 s or less keeps 60 fps.", ""),
+        ("warning", "Game running", "", "An export uses the graphics card and can lower the FPS of the game.", ""),
+        ("info", "Already fits", "", "This clip already fits 20 MB, so Save copy or Copy is enough.", ""),
+        ("info", "Buffer restarts", "", "The buffer starts again with the new settings.", ""),
+        ("ok", "F8 works", "", "fn8 received the key and played the save sound.", ""),
+    ]
+    notice_html = "".join(specimen(kind, infobar(kind, title, detail, tip, actions), "specimen--bar") for kind, title, detail, tip, actions in notices)
+    body = (
+        doc("h1", "fn8 v2 components")
+        + doc("p", 'Each state that the screen mockups do not show. Add "#light" to the address for the light theme.', "sheet-lead")
+        + doc("h2", "Color tokens")
+        + row(swatches)
+        + doc("h2", "Type: Cascadia Mono, weights 400 and 700")
+        + f'<table class="sheet-table"><tbody>{type_rows}</tbody></table>'
+        + doc("h2", "Help glyph: the only place for an explanation")
+        + row(
+            specimen("Rest", f'<span class="inline-control">Limit{help_tip("Limit", "Discord free is 20 MB and Nitro Basic is 50 MB.")}</span>'),
+            specimen(
+                "Hover or keyboard focus",
+                f'<span class="inline-control">Limit{help_tip("Limit", "Discord free is 20 MB and Nitro Basic is 50 MB.", is_open=True)}</span>',
+                "specimen--tip",
+            ),
+        )
+        + doc("h2", "Marks: a state is a symbol")
+        + row(*[specimen(MARKS[kind][2], mark(kind)) for kind in MARKS])
+        + doc("h2", "Buttons")
+        + row(
+            specimen("Standard", button("Copy")),
+            specimen("Hover", button("Copy", cls="is-hover")),
+            specimen("Pressed", button("Copy", cls="is-press")),
+            specimen("Focus", button("Copy", cls="is-focus")),
+            specimen("Disabled", button("Save copy", attrs="disabled")),
+            specimen("Key hint", button("Copy", "Ctrl+C")),
+            specimen("Done, 2 s", button("Copied", icon="check")),
+            specimen("Primary", button("Fit", cls="btn--primary")),
+            specimen("Primary, hover", button("Fit", cls="btn--primary is-hover")),
+            specimen("Primary, pressed", button("Fit", cls="btn--primary is-press")),
+            specimen("Quiet", button("Skip", cls="btn--quiet")),
+            specimen("Symbol", icon_button("more", "More")),
+            specimen("Symbol, hover", icon_button("bin", "Delete", "Del", "is-hover")),
+            specimen("Symbol, quiet", icon_button("volume", "Mute", "M", "icon-btn--quiet")),
+        )
+        + row(
+            specimen("Large, full width", button("Export", "Ctrl+Enter", "btn--primary btn--large btn--block"), "specimen--panel"),
+            specimen("Full width", button("Save copy", "Ctrl+S", "btn--block"), "specimen--panel"),
+        )
+        + doc("h2", "Inputs")
+        + row(
+            specimen("Switch, on", switch("Buffer", True, "Buffer")),
+            specimen("Switch, off", switch("Buffer", False, "Buffer")),
+            specimen("Switch, disabled", switch("Cap", False, disabled=True)),
+            specimen("Segments", segmented(["20 MB", "50 MB", "Custom"], "50 MB", "Limit")),
+            specimen("Select", select("30 s", "Length")),
+            specimen("Number", '<span class="inline-control"><input class="input input--number" type="text" value="25" aria-label="Limit in MB"><span class="field-unit">MB</span></span>'),
+            specimen("Number, disabled", '<input class="input input--number" type="text" value="50" disabled aria-label="Cap in GB">'),
+            specimen("Slider", slider(60, "Volume")),
+            specimen("Select box", f'<span class="inline-control"><span class="check-mark">{ico("check")}</span><span class="check-mark is-checked">{ico("check")}</span></span>'),
+        )
+        + row(
+            specimen("Search", '<label class="search"><span class="kbd">/</span><input type="text" placeholder="Search" aria-label="Search clips"></label>'),
+            specimen("Search, focus", '<label class="search is-focus"><span class="kbd">/</span><input type="text" value="shot" aria-label="Search clips"></label>'),
+            specimen("Found text", f'<p data-content>Ceiling <mark>shot</mark></p>'),
+            specimen("Key", '<span class="keycap">F8</span>'),
+            specimen("Key, listening", '<span class="keycap keycap--listening">F8</span>'),
+            specimen("Key, pressed", '<span class="keycap keycap--pressed">F8</span>'),
+        )
+        + doc("h2", "Size badge: fits and over the limit differ by symbol, fill and weight")
+        + row(
+            specimen("Fits", badge("18.4", "20 MB")),
+            specimen("Fits, 50 MB", badge("47.1", "50 MB")),
+            specimen("Over the limit", badge("21.3", "20 MB", over=True)),
+            specimen("Over, 1,000 MB or more", badge("1.24 GB", "20 MB", over=True)),
+        )
+        + row(
+            specimen("Predicted, fits", size_meter("19.0", "20 MB", 95, "1600 x 900 · 60 fps · 34.0 s"), "specimen--panel"),
+            specimen("Predicted, over: hatch after the limit", size_meter("26.7", "20 MB", 74.9, "1600 x 900 · 60 fps · 34.0 s", "+6.7 MB", 74.9), "specimen--panel"),
+        )
+        + doc("h2", "Info bars: a mark, 1 to 3 words, data, help, 1 action")
+        + row(notice_html)
+        + doc("h2", "Snackbars")
+        + row(
+            specimen("Copied", snackbar("check", "Copied", kbd("Ctrl", "V"))),
+            specimen("Deleted, Undo for 8 s", snackbar("", "Deleted", actions=button("Undo", "Ctrl+Z"))),
+            specimen("Copied a clip over its limit", snackbar("cross", "Over 20 MB", actions=button("Fit", cls="btn--primary"))),
+            specimen("Saved a copy", snackbar("check", "Saved", actions=badge("26.7", "50 MB") + button("Copy"))),
+            specimen("Fit complete", snackbar("check", "Copied", kbd("Ctrl", "V"), badge("19.0", "20 MB") + button("Delete original"))),
+        )
+        + doc("h2", "Menus and key lists")
+        + row(
+            specimen("Card: More", menu(CARD_MENU, aria="Clip")),
+            specimen("Card over its limit", menu([("Fit", "", "active")] + [(a, b, "") for a, b, _ in CARD_MENU[:2]] + CARD_MENU[5:], aria="Clip over the limit")),
+            specimen("Editor: More", menu(EDITOR_MENU, aria="Clip")),
+            specimen("Sort", menu([("Newest", "", "checked"), ("Oldest", "", ""), ("Largest", "", ""), ("Smallest", "", "")], aria="Sort")),
+            specimen("Add program", menu([("cs2.exe", "", "active"), ("Overwatch.exe", "", ""), None, ("Other", "", "")], aria="Add program")),
+            specimen("Keys: library", keys_list(LIBRARY_KEYS)),
+            specimen("Keys: editor", keys_list(EDITOR_KEYS)),
+        )
+        + doc("h2", "Recorder status: the same shapes as the tray icons")
+        + row(*[specimen(name, status(name)) for name in STATUS], specimen("no pipe connection", no_pipe))
+        + doc("h2", "Clip card states")
+        + row(
+            specimen("Rest", card(plain), "specimen--card"),
+            specimen("Hover: select box, star, More", card(plain, state="is-hover"), "specimen--card"),
+            specimen("Keyboard focus", card(sample, state="is-focus"), "specimen--card"),
+            specimen("Selected", card(sample, state="is-selected"), "specimen--card"),
+            specimen("Over its limit", card(over), "specimen--card"),
+            specimen("Copied, 2 s", card({**plain, "copied": True}), "specimen--card"),
+            specimen("Rename", card(sample, state="is-rename"), "specimen--card"),
+            specimen("Fit in progress", card(over, foot=fit_foot), "specimen--card"),
+            specimen("New clip, 2 s", card(plain, state="is-new"), "specimen--card"),
+            specimen("During a drag", card(plain, state="is-dragging"), "specimen--card"),
+        )
+        + doc("h2", "Timeline: the hatch is the range that Save copy uses")
+        + row(specimen("Selection 0:12.4 to 0:45.6. Save copy uses 0:12 to 0:46.", timeline(60, "eldenring", 12.4, 45.6, 30.0, ghost=(12, 46))))
+        + doc("h2", "Custom target")
+        + row(specimen("Custom is selected: 3 fields show", custom, "specimen--panel"))
+        + doc("h2", "Setting rows")
+        + row(
+            specimen(
+                "Limit, Custom",
+                setting(
+                    "Limit",
+                    "Discord free is 20 MB and Nitro Basic is 50 MB, and each new clip fits this limit.",
+                    segmented(["20 MB", "50 MB", "Custom"], "Custom", "Limit")
+                    + '<input class="input input--number" type="text" value="25" aria-label="Limit in MB"><span class="field-unit">MB</span>',
+                ),
+                "specimen--bar",
+            ),
+            specimen(
+                "Key, listening",
+                setting("Key", "Press the new key, or press Esc to cancel.", '<span class="keycap keycap--listening">F8</span>' + button("Cancel", "Esc")),
+                "specimen--bar",
+            ),
+            specimen(
+                "Cap, off",
+                setting(
+                    "Cap",
+                    TIP_STORAGE_NONE,
+                    '<input class="input input--number" type="text" value="50" disabled aria-label="Cap in GB"><span class="field-unit">GB</span>' + switch("Cap", False),
+                ),
+                "specimen--bar",
+            ),
+        )
+    )
+    return page("Components", body, sheet=True)
+
+
+def tray_icons() -> str:
+    states = [
+        ("off", "Off", "An empty square frame", "fn8: off"),
+        ("buffering", "Buffering", "A square frame with a solid square in the center", "fn8: buffering Valorant, 30 s, 20 MB"),
+        ("saving", "Saving", "A solid square with a down arrow, for 1 s", "fn8: saving clip"),
+        ("error", "Error", "A solid triangle with an exclamation mark", "fn8: Encoder stopped"),
+    ]
+    rows = ""
+    for state, name, shape, tooltip in states:
+        sizes = "".join(
+            f'<span class="swatch swatch--{theme}"><img src="../icons/preview/{state}-{size}.png" width="{size}" height="{size}" alt="{name}, {size} px, {theme} taskbar"></span>'
+            for theme in ("dark", "light")
+            for size in (16, 20, 24, 32)
+        )
+        zoom = "".join(
+            f'<span class="swatch swatch--zoom swatch--{theme}"><img src="../icons/preview/{state}-16.png" alt="{name}, 16 px, 8 times larger, {theme} taskbar"></span>'
+            for theme in ("dark", "light")
+        )
+        rows += (
+            f'<tr><td data-doc><b>{name}</b><br><span class="dim">assets/tray/{state}.ico</span></td><td data-doc>{shape}</td>'
+            f'<td><div class="inline-control">{sizes}</div></td><td><div class="inline-control">{zoom}</div></td><td class="dim" data-doc>{tooltip}</td></tr>'
+        )
+
+    def taskbar(theme: str) -> str:
+        icons = "".join(f'<img src="../icons/preview/{state}-16.png" alt="{state}">' for state, _, _, _ in states)
+        return f'<div class="taskbar taskbar--{theme}">{icons}<span data-doc>21:30<br>04/12/2026</span></div>'
+
+    head = "".join(doc("th", text) for text in ("State", "Shape", "Dark and light taskbar", "16 px, 8 times larger", "Tooltip"))
+    body = (
+        doc("h1", "fn8 v2 tray icons")
+        + doc(
+            "p",
+            "White shapes with a black edge. The white shape shows on a dark taskbar. The black edge and the black marks show on a light taskbar. "
+            "No icon has a hue or a curve. Each size has its own drawing in whole pixels.",
+            "sheet-lead",
+        )
+        + doc("h2", "The 4 states at 16, 20, 24 and 32 px")
+        + f'<table class="sheet-table"><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table>'
+        + doc("h2", "In the taskbar at 100% scale")
+        + row(specimen("Dark taskbar", taskbar("dark")), specimen("Light taskbar", taskbar("light")))
+    )
+    return page("Tray icons", body, sheet=True)
+
+
+PAGES = {
+    "library": ("Library", "Hover on a card, a clip over its limit, the Copied state", library_default),
+    "library-select": ("Library, multi-select", "3 clips selected, the selection toolbar", library_select),
+    "library-search": ("Library, search and sort", "Found text, the open Sort menu", library_search),
+    "library-empty": ("Library, empty", "One line and one action", library_empty),
+    "library-error": ("Error: encoder", "Status.state = error", library_error),
+    "library-save-failed": ("Error: save failed", "The buffer is still on", library_save_failed),
+    "library-over": ("Error: new clip over the limit", "The warning bar and the new card", library_over),
+    "editor": ("Editor", "Player, timeline, targets, predicted size", editor_ready),
+    "editor-over": ("Editor, clip over the limit", "Cross, hatch after the limit, amount over the limit", editor_over),
+    "editor-exporting": ("Editor, export in progress", "Progress, locked timeline", editor_exporting),
+    "editor-done": ("Editor, export complete", "Copied", editor_done),
+    "editor-keys": ("Editor, keys", "The list that the Keys button opens", editor_keys),
+    "settings": ("Settings: Clip", "With an open help tooltip", settings_clip),
+    "settings-capture": ("Settings: Capture", "Game window or monitor", settings_capture),
+    "settings-audio": ("Settings: Audio", "Discord voice, microphone, loudness", settings_audio),
+    "settings-save": ("Settings: Save", "Save key, sound, volume", settings_save),
+    "settings-storage": ("Settings: Storage", "Folder and cap", settings_storage),
+    "settings-games": ("Settings: Games", "Game detection and the 2 lists", settings_games),
+    "settings-app": ("Settings: App", "Startup, theme, config file", settings_app),
+    "first-run-1": ("First run 1: encoder", "The check passed", first_run_1),
+    "first-run-1-failed": ("First run 1: encoder error", "The check failed", first_run_1_failed),
+    "first-run-2": ("First run 2: limit", "20 MB or 50 MB", first_run_2),
+    "first-run-3": ("First run 3: key", "Waiting for the key", first_run_3),
+    "first-run-3-done": ("First run 3: key received", "The key and the sound work", first_run_3_done),
+    "components": ("Components", "Each state of each component", components),
+    "tray-icons": ("Tray icons", "The 4 monochrome icons on both taskbars", tray_icons),
+}
+
+
+def index() -> str:
+    links = "".join(
+        f'<a href="{name}.html" data-doc><span><b>{title}</b><br><span class="dim">{note}</span></span><span class="dim">{name}.html</span></a>'
+        for name, (title, note, _) in PAGES.items()
+    )
+    body = (
+        doc("h1", "fn8 UI design, version 2")
+        + doc(
+            "p",
+            "Black and white, terminal style, square corners, few words. Each mockup is 1280 x 800 and shows the content area below the Windows title bar. "
+            'Add "#light" to the address of a mockup for the light theme.',
+            "sheet-lead",
+        )
+        + doc("h2", "Mockups")
+        + f'<div class="sheet-list">{links}</div>'
+    )
+    return page("Index", body, sheet=True)
+
+
+def build() -> dict[str, str]:
+    """Returns each file name with its content."""
+    global _tip_numbers
+    files = {}
+    for name, (_, _, make) in PAGES.items():
+        _tip_numbers = itertools.count(1)  # the ids of the tooltips start again on each page
+        files[f"{name}.html"] = make()
+    files["index.html"] = index()
+    return files
+
+
+def main() -> int:
+    SCREENS.mkdir(parents=True, exist_ok=True)
+    files = build()
+    for stale in SCREENS.glob("*.html"):
+        if stale.name not in files:
+            stale.unlink()
+    for name, text in files.items():
+        (SCREENS / name).write_text(text, encoding="utf-8", newline="\n")
+    print(f"build: wrote {len(files)} files to {SCREENS}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
