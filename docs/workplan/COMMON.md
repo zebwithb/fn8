@@ -24,7 +24,7 @@ The full design is in `docs/PLAN.md`. The research with sources is in `docs/rese
 
 The owner uses this PC while you work.
 
-1. Start nothing the owner can see or hear: no windows, no tray icons, no notifications, no sounds, no focus changes, no simulated keys or mouse input (`SendInput`), no clipboard writes. Use headless browsers only.
+1. Start nothing the owner can see or hear: no windows, no tray icons, no notifications, no sounds, no audio output streams (also not inaudible ones: they appear in the Volume Mixer), no focus changes, no simulated keys or mouse input (`SendInput`), no clipboard writes. Use headless browsers only. A test that must render audio runs only when `FN8_ALLOW_AUDIO_RENDER` is `1`.
 2. Never open a microphone.
 3. Do not capture the real screen unless the environment variable `FN8_ALLOW_LIVE_CAPTURE` is `1`. The owner sets it after a yes. Use `SyntheticSource` or fixtures instead.
 4. Registry writes only under `HKCU\Software\fn8-test`. Delete the key at the end of the test. Never write the `Run` key.

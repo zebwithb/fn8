@@ -61,3 +61,12 @@ The integrator writes one entry for each merged work package. Wave 2 briefs use 
 - Additions beside the contract: `Server::bind_to`, `Client::connect_to` (unique names for tests), a one-line handshake (`ok` or `busy`).
 - For wave 2 (WP-REC): `EventSender::send` blocks while the pipe buffer is full. Send events from the IPC thread or a thread that may wait, never from the video or audio thread.
 - Not verified: that a second Windows user cannot open the pipe. The test checks the descriptor that the server passes, not the live pipe.
+
+## WP-A1: audio capture
+
+- Merged after the restart on omp Opus 5.5 high (branch `t3/wp-a1-audio-capture-1`, head `5f67b7c`). It includes the Gemini WIP commit `6d6ab61`.
+- Checks on `master`: clippy clean, fmt clean, 14 tests passed, 4 live tests passed. Agent measurements: system loopback 143,969 of 144,000 frames (0.022%), process loopback 96,025 of 96,000 (0.026%), largest hole 0.71 ms.
+- 15 `unsafe` blocks, 15 `SAFETY` comments.
+- Integrator fix: the tone test (`live_process_loopback_self_tone_is_on_qpc_clock`) rendered a -120 dBFS tone to the owner's default output. It is inaudible, but it is an output stream that appears in the Volume Mixer. It now runs only with `FN8_ALLOW_AUDIO_RENDER=1`. COMMON.md desktop rule 1 now names audio output streams.
+- For wave 2 (WP-REC): the capture does not reopen the stream when the output device changes (for example, a headset is plugged in). It then delivers only silence. WP-REC must detect the device change and restart capture, or wave 3 adds it to `fn8-audio`.
+- Owner tests: a clip from a real game has only game audio and is in sync. A device switch during recording.

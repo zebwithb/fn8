@@ -1036,9 +1036,16 @@ mod tests {
 
     /// Proves that real process loopback packets (not only silence fill) carry QPC times:
     /// this process plays an inaudible tone from 300 ms to 1,300 ms of a 2 s capture.
+    ///
+    /// It renders to the owner's default output device and adds a session to the Volume
+    /// Mixer, so it runs only when the owner sets `FN8_ALLOW_AUDIO_RENDER=1`.
     #[test]
-    #[ignore = "touches live Windows WASAPI audio"]
+    #[ignore = "renders to the live default audio output; needs FN8_ALLOW_AUDIO_RENDER=1"]
     fn live_process_loopback_self_tone_is_on_qpc_clock() {
+        if std::env::var("FN8_ALLOW_AUDIO_RENDER").as_deref() != Ok("1") {
+            eprintln!("skipped: set FN8_ALLOW_AUDIO_RENDER=1 to render the inaudible test tone");
+            return;
+        }
         let pid = std::process::id();
         let tone = thread::spawn(|| {
             thread::sleep(Duration::from_millis(300));
