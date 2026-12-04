@@ -13,6 +13,8 @@ What the owner wants, in order:
 3. **Sharp edges.** No rounded corners anywhere: radius 0 on every element (cards, buttons, inputs, badges, thumbnails, menus, tooltips, scrollbars, focus rings).
 4. **A clip library like Medal**, with an editor.
 
+5. **Minimal and concise.** The owner, after the first brief: "Make it more minimalist (for the wp-d3) it's way too verboses, and also explanation can be solved with little symbols or helps symbols or whatever :) -> need to make it much more concise". Labels of 1 to 3 words, no explanatory sentences on screen, explanations in a small help glyph with a tooltip (hover and keyboard focus), state shown by monochrome symbols, buttons of 1 or 2 words or an icon with an `aria-label` and a key hint, secondary actions in a `...` menu, settings as one row (label, control, help glyph). `check.py` fails on a visible non-data text node of more than 6 words, a help glyph without a hidden, focus-reachable tooltip, or an icon-only button without `aria-label`.
+
 What the owner rejected or did not ask for: the WP-D1 look (dark with a blue accent and rounded cards). The WP-D1 behavior spec (`design/spec.md`: states, flows, keyboard shortcuts, focus order, UI text, the 6 approved decisions) stays valid unless this brief changes it.
 
 Product facts the design must show (unchanged): fn8 saves the last 30 s on F8; clips must fit Discord (20 MB free, 50 MB Nitro Basic); the size badge and Copy are the most important controls on a clip; the recorder is invisible during play; game-window capture with automatic game detection is the default; the clip sound is game + Discord voice + mic, with loudness evened out on save.
