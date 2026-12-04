@@ -111,3 +111,10 @@ The integrator writes one entry for each merged work package. Wave 2 briefs use 
 - Integrator live check (owner said "live ok", 2026-12-04): `spike --seconds 10` (release) on the primary monitor, 2560x1440 to 1600x900 at 60 fps, 4.94 Mbps target. NVENC open 86 ms. Captured 162 frames (WGC sends frames only on change), encoded 158, repeated 444, dropped 4, held for bitrate 0, ticks missed 8, encode call mean 0.118 ms (max 0.885 ms). ffprobe: h264 High, 1600x900, 60/1, 602 frames, 10.03 s, 1.59 MB, BT.709 tv, keyframe every 60 frames, boxes `ftyp moov free mdat`. Picture: YMAX 238, so the frames hold real screen content (dark theme). The file was deleted after the check.
 - For wave 2: the pacer missed 8 of about 610 ticks on an idle desktop. WP-REC checks the timer (a high-resolution waitable timer) before the FPS test in a game. Not checked live: the border (the owner sees it), cursor capture, `Recreate` on a resolution change, exclusive fullscreen.
 - Owner answer about the 10 s live capture: "nop didt see" a yellow border. `IsBorderRequired = false` works for the unpackaged spike on this PC (Windows build 26200).
+
+## WP-T3: automatic clip playback check (wave 1b)
+
+- Merged after review (branch `t3/wp-t3-auto-clip-playback-check`, head `f4f5284`). Model reported: `gemini-4-neon-high`.
+- Integrator checks on `master`: clippy clean for `fn8-media`. A new `sample_clip` (h264_mf + AAC, 15 s) passed all 15 checks in `check_clip_playback.py`: H.264 High level 4.2, yuv420p, BT.709, CFR 60, `moov` before `mdat`, AAC-LC 48 kHz stereo, headless Edge 158 played 123 frames in 2 s with 0 dropped, audio decoded and the tone found at 2.0 s. The 3 bad files (no faststart, HEVC, over the limit) each failed for their own reason.
+- Cosmetic: the tone delta prints 227.9 dB because the silent part has an RMS of 0 and the floor is very small. The pass logic is correct (tone RMS 0.247, at least 20 dB).
+- Still manual: the real Discord upload, embed and Ctrl+V.
