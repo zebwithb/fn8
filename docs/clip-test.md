@@ -104,7 +104,30 @@ Click or right-click the tray icon to open the menu:
 5. `Settings` opens `%APPDATA%\fn8\config.toml` in your default editor. If the file does not exist, fn8 creates it with the default settings first.
 6. `Quit` stops fn8 cleanly, the same as Ctrl+C.
 
-## Part E: Stop fn8
+## Part E: Control fn8 from the clip library app
+
+The clip library app (`fn8-ui.exe`) connects to the running `fn8.exe`. It shows the live state of fn8 and can turn the buffer off and on.
+
+1. Start fn8 as in Part B. Keep it running.
+2. Run the second command that `make-test-build.ps1` showed. It looks like this:
+
+```powershell
+& "C:\...\fn8\scratch\fn8-test\fn8-ui.exe"
+```
+
+3. Make sure that the app shows the state of fn8, not `Not running`. While fn8 records Overwatch, the state is `Buffering` and the app names `Overwatch.exe`.
+4. Turn the buffer off in the app. Make sure that the app shows `Off` and the tray icon turns gray.
+5. Turn the buffer on in the app. Make sure that the app shows `Buffering` and the tray icon turns green.
+6. Open `Settings` in the app and change the clip length, for example from 30 to 15 seconds. Save.
+7. Make sure that the app shows the new clip length. fn8 shows the line `Config reloaded: clip 15 s, ...` and starts the buffer again. The clips in the buffer before the change are lost.
+8. Play for 20 seconds and press F8. Make sure that the new clip is about 15 seconds long and shows in the app.
+9. In `Settings`, start the save key test and press F8. Make sure that the app shows that it got the key, and that fn8 saves no clip for this press.
+
+Only one fn8 runs for each Windows user. If you start a second `fn8.exe`, it shows `fn8 already runs for this user. This second copy stops now.` and stops. The first fn8 keeps running.
+
+If you plug in a headset or change the default sound device, fn8 starts the audio again within 2 seconds. It shows the line `The default audio device changed. fn8 restarted the audio capture`. The buffer keeps the video.
+
+## Part F: Stop fn8
 
 1. Click the tray icon and select `Quit`. Or click the PowerShell window and press Ctrl+C.
 2. Make sure that fn8 shows a line that starts with `Stopped.` and the tray icon disappears.
@@ -137,5 +160,6 @@ Send these items to the agent after the test:
 4. Tell whether the game felt slower while fn8 ran.
 5. Tell whether the tray icon showed each state, flashed on F8, opened its menu, and exited on `Quit`.
 6. Tell whether fn8 started the buffer by itself when Overwatch got focus, and whether the tooltip named Overwatch.
+7. Tell whether the app of Part E showed the live state, turned the buffer off and on, and applied the new clip length.
 
 If something fails, also send the line that starts with `fn8:`, `Save failed`, `Video stopped` or `No frames`. If the PowerShell window closed, start fn8 again and send the first 10 lines.

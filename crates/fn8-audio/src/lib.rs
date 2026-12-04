@@ -16,6 +16,8 @@
 //!   `DiscordCanary.exe`, rescanned every 5 s), and optional microphone into one stereo float track.
 //!   Ignores `discord_voice` when `primary` is `System` (or falls back to `System`).
 //! - `AudioCapture::active_target(&self)`, `fallback_reason(&self)`, `sources(&self) -> Vec<SourceStatus>`, `stop(self)`.
+//!   `has_failed(&self)`: the primary stream or the microphone had a read error (device
+//!   removed). The capture does not recover by itself; the recorder starts a new one.
 //! - Pure functions with tests: the Discord root-finder (`find_discord_roots`), plan rules
 //!   (`should_capture_discord`), the N-stream QPC mixer (`MultiStreamMixer`, plus WP-A1's
 //!   `StreamMixer` and `mix_sample`), and silence fill (`SilenceFiller`, `silence_frames_for_gap`).

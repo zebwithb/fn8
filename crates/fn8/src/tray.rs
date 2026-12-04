@@ -240,6 +240,8 @@ pub struct TrayStateMachine {
     buffer_running: bool,
     off_notice_active: bool,
     quit_requested: bool,
+    /// The reason of the last save or video error.
+    error: String,
 }
 
 impl TrayStateMachine {
@@ -256,7 +258,21 @@ impl TrayStateMachine {
             buffer_running: false,
             off_notice_active: false,
             quit_requested: false,
+            error: String::new(),
         }
+    }
+
+    /// Uses a new clip length and size limit in the tooltip (config reload).
+    pub fn set_context(&mut self, context: TooltipContext) -> Vec<TrayEffect> {
+        self.context = context;
+        self.refresh_buffering()
+    }
+
+    /// The reason of the error while the state is `Error` because of a save or video error,
+    /// else `None`. The short "buffer is off" notice is no error.
+    pub fn error(&self) -> Option<&str> {
+        (self.state == RecorderState::Error && !self.off_notice_active)
+            .then_some(self.error.as_str())
     }
 
     /// Current steady icon state.
@@ -357,6 +373,7 @@ impl TrayStateMachine {
                 self.state = RecorderState::Error;
                 self.tooltip =
                     format_tooltip(&self.context, &TooltipKind::Error { reason: &reason });
+                self.error = reason;
                 vec![self.current_set_state()]
             }
             TrayEvent::SaveWhileOff => {
@@ -390,6 +407,7 @@ impl TrayStateMachine {
                 self.state = RecorderState::Error;
                 self.tooltip =
                     format_tooltip(&self.context, &TooltipKind::Error { reason: &reason });
+                self.error = reason;
                 vec![self.current_set_state()]
             }
             TrayEvent::BufferStopped => {

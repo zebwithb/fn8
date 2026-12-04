@@ -1,11 +1,15 @@
-//! Small Windows helpers: the WinRT apartment, CPU time, memory use, local time and Ctrl+C.
+//! Small Windows helpers: the one-copy lock, the WinRT apartment, CPU time, memory use,
+//! local time and Ctrl+C.
 
 use std::sync::{Once, OnceLock};
 use std::time::Duration;
 
+use anyhow::Context;
 use crossbeam_channel::Sender;
 use fn8_library::LocalStamp;
-use windows::Win32::Foundation::FILETIME;
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_ALREADY_EXISTS, FILETIME, GetLastError, HANDLE,
+};
 use windows::Win32::System::Com::CoIncrementMTAUsage;
 use windows::Win32::System::Console::{
     CTRL_BREAK_EVENT, CTRL_C_EVENT, CTRL_CLOSE_EVENT, SetConsoleCtrlHandler,
@@ -14,8 +18,40 @@ use windows::Win32::System::ProcessStatus::{
     EmptyWorkingSet, GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
 };
 use windows::Win32::System::SystemInformation::GetLocalTime;
-use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
-use windows::core::BOOL;
+use windows::Win32::System::Threading::{CreateMutexW, GetCurrentProcess, GetProcessTimes};
+use windows::core::{BOOL, PCWSTR};
+
+/// The one-copy lock of fn8: a named mutex in the Windows session of the user. Only one
+/// recorder runs for each key (the pipe name). The lock ends when the value is dropped or
+/// the process ends.
+pub struct InstanceLock(HANDLE);
+
+impl InstanceLock {
+    /// Takes the lock for `key`. `Ok(None)`: another fn8 holds it.
+    pub fn acquire(key: &str) -> anyhow::Result<Option<InstanceLock>> {
+        let name: Vec<u16> = format!("Local\\fn8-recorder-{key}")
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
+        // SAFETY: `name` is a NUL-terminated UTF-16 string that lives for the whole call.
+        let handle = unsafe { CreateMutexW(None, false, PCWSTR(name.as_ptr())) }
+            .context("cannot create the one-copy lock")?;
+        // SAFETY: reads the last error of this thread, set by `CreateMutexW` just before.
+        if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+            // SAFETY: `handle` came from `CreateMutexW` and is closed once, here.
+            let _ = unsafe { CloseHandle(handle) };
+            return Ok(None);
+        }
+        Ok(Some(InstanceLock(handle)))
+    }
+}
+
+impl Drop for InstanceLock {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` came from `CreateMutexW` and is closed once, here.
+        let _ = unsafe { CloseHandle(self.0) };
+    }
+}
 
 /// Working set and peak working set of this process in bytes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -149,5 +185,20 @@ mod tests {
         }
         std::hint::black_box(x);
         assert!(cpu_time() > before);
+    }
+
+    #[test]
+    fn instance_lock_admits_one_holder_per_key() {
+        let key = format!("unit-test-{}", std::process::id());
+        let first = InstanceLock::acquire(&key).unwrap();
+        assert!(first.is_some());
+        assert!(InstanceLock::acquire(&key).unwrap().is_none());
+        assert!(
+            InstanceLock::acquire(&format!("{key}-other"))
+                .unwrap()
+                .is_some()
+        );
+        drop(first);
+        assert!(InstanceLock::acquire(&key).unwrap().is_some());
     }
 }

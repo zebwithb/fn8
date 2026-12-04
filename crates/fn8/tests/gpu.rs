@@ -17,6 +17,7 @@ use fn8_capture::CaptureTarget;
 use fn8_capture::{SyntheticMode, qpc_now};
 use fn8_library::{ClipFilter, Library};
 use fn8_types::budget::{DEFAULT_AUDIO_BITRATE, video_bitrate};
+use fn8_types::media::VideoCodec;
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, SW_SHOWNOACTIVATE, ShowWindow, WINDOW_EX_STYLE,
@@ -39,6 +40,8 @@ fn record_and_save(limit_bytes: u64) -> MemoryUse {
         seconds: SECONDS,
         limit_bytes,
         max_fps: 60,
+        codec: VideoCodec::H264,
+        fault_hooks: false,
     })
     .unwrap();
     // As `fn8.exe` does after the start.
@@ -202,6 +205,8 @@ fn window_without_frames_switches_to_the_monitor(shown: bool) {
         seconds: 10,
         limit_bytes: 20_000_000,
         max_fps: 60,
+        codec: VideoCodec::H264,
+        fault_hooks: false,
     })
     .unwrap();
     if recorder.fallback().is_none() {

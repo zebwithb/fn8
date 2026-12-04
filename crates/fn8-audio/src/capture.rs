@@ -787,6 +787,7 @@ fn run_audio_worker(
     mut discord_scanner: DiscordScanner,
     exclude_primary_from_discord: bool,
     discord_rescan_interval: Duration,
+    failed: Arc<AtomicBool>,
     startup_tx: mpsc::SyncSender<Result<StartupOutcome, AudioError>>,
 ) {
     // `_com` MUST remain the first binding so all COM interfaces drop before `CoUninitialize`.
@@ -947,24 +948,32 @@ fn run_audio_worker(
 
         let stopping = wait_result == WAIT_OBJECT_0 || stop_flag.load(Ordering::Acquire);
 
-        let _ = drain_stream_packets(
+        // A read error on the primary stream or the microphone (for example
+        // `AUDCLNT_E_DEVICE_INVALIDATED` after the device was removed) does not heal by
+        // itself. The owner of the capture sees it through `AudioCapture::has_failed` and
+        // starts a new capture.
+        if !drain_stream_packets(
             &primary,
             primary_stream_id,
             "primary",
             &mut raw_buf,
             &mut decoded_buf,
             &mut mixer,
-        );
+        ) {
+            failed.store(true, Ordering::Release);
+        }
 
-        if let (Some(mic), Some(mic_id)) = (&mic_stream, mic_stream_id) {
-            let _ = drain_stream_packets(
+        if let (Some(mic), Some(mic_id)) = (&mic_stream, mic_stream_id)
+            && !drain_stream_packets(
                 mic,
                 mic_id,
                 "microphone",
                 &mut raw_buf,
                 &mut decoded_buf,
                 &mut mixer,
-            );
+            )
+        {
+            failed.store(true, Ordering::Release);
         }
 
         let mut any_discord_failed = false;
@@ -1068,6 +1077,7 @@ pub struct AudioCapture {
     sources_state: Arc<Mutex<Vec<SourceStatus>>>,
     stop_flag: Arc<AtomicBool>,
     stop_event: Arc<EventHandle>,
+    failed: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -1123,6 +1133,8 @@ impl AudioCapture {
         let stop_flag = Arc::new(AtomicBool::new(false));
         let stop_event = Arc::new(EventHandle::new_manual_reset()?);
         let sources_state = Arc::new(Mutex::new(Vec::new()));
+        let failed = Arc::new(AtomicBool::new(false));
+        let worker_failed = Arc::clone(&failed);
         let (startup_tx, startup_rx) = mpsc::sync_channel(1);
 
         let worker_stop_flag = Arc::clone(&stop_flag);
@@ -1140,6 +1152,7 @@ impl AudioCapture {
                     discord_scanner,
                     exclude_primary_from_discord,
                     discord_rescan_interval,
+                    worker_failed,
                     startup_tx,
                 );
             })
@@ -1152,6 +1165,7 @@ impl AudioCapture {
                 sources_state,
                 stop_flag,
                 stop_event,
+                failed,
                 worker: Some(worker),
             }),
             Ok(Err(err)) => {
@@ -1184,6 +1198,13 @@ impl AudioCapture {
             .lock()
             .map(|guard| guard.clone())
             .unwrap_or_default()
+    }
+
+    /// True after a read error on the primary stream or the microphone, for example when
+    /// the device was removed. The stream does not recover: stop this capture and start a
+    /// new one. Discord sources are not counted: the capture reattaches them by itself.
+    pub fn has_failed(&self) -> bool {
+        self.failed.load(Ordering::Acquire)
     }
 
     /// Stops audio capture, flushes buffered and silent frames up to the stop timestamp,

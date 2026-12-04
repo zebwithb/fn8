@@ -28,6 +28,7 @@ fn8-ring.workspace = true
 fn8-media.workspace = true
 fn8-audio.workspace = true
 fn8-input.workspace = true
+fn8-ipc.workspace = true
 fn8-shell.workspace = true
 fn8-library.workspace = true
 rsmpeg.workspace = true
@@ -38,8 +39,10 @@ crossbeam-channel.workspace = true
 workspace = true
 features = [
     "Win32_Foundation",
+    "Win32_Graphics_Direct3D11",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
+    "Win32_Security",
     "Win32_System_Com",
     "Win32_System_Console",
     "Win32_System_ProcessStatus",
