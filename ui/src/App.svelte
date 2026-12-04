@@ -1,57 +1,96 @@
 <script lang="ts">
   import { onMount } from "svelte";
 
+  import { app, loadConfig, watchStatus } from "./lib/app.svelte";
   import { backend } from "./lib/backend";
-  import StatusBar from "./lib/components/StatusBar.svelte";
-  import ClipScreen from "./lib/screens/ClipScreen.svelte";
+  import Snackbar from "./lib/components/Snackbar.svelte";
+  import TopBar from "./lib/components/TopBar.svelte";
+  import Editor from "./lib/screens/Editor.svelte";
   import FirstRun from "./lib/screens/FirstRun.svelte";
   import Library from "./lib/screens/Library.svelte";
   import Settings from "./lib/screens/Settings.svelte";
 
   type Route =
     | { screen: "library" }
-    | { screen: "clip"; path: string }
-    | { screen: "settings" }
-    | { screen: "first-run" };
+    | { screen: "editor"; path: string }
+    | { screen: "settings"; section: string; test: boolean }
+    | { screen: "setup"; step: number };
 
-  // Hash routes: #/library, #/clip/<encoded path>, #/settings, #/first-run.
+  // Hash routes: #/library, #/editor/<encoded path>, #/settings/<section>[/test], #/setup/<step>.
   function parse(hash: string): Route {
-    const [, screen, rest] = /^#\/([^/]*)\/?(.*)$/.exec(hash) ?? [];
-    if (screen === "clip" && rest) return { screen: "clip", path: decodeURIComponent(rest) };
-    if (screen === "settings" || screen === "first-run") return { screen };
+    const [, screen = "", rest = ""] = /^#\/([^/]*)\/?(.*)$/.exec(hash) ?? [];
+    if (screen === "editor" && rest) return { screen: "editor", path: decodeURIComponent(rest) };
+    if (screen === "settings") {
+      const [section = "clip", test] = rest.split("/");
+      return { screen: "settings", section, test: test === "test" };
+    }
+    if (screen === "setup") return { screen: "setup", step: Math.min(Math.max(Number(rest) || 1, 1), 3) };
     return { screen: "library" };
   }
 
   let route = $state(parse(location.hash));
+  let ready = $state(false);
+  let systemDark = $state(matchMedia("(prefers-color-scheme: dark)").matches);
+
+  const theme = $derived(app.config?.ui.theme ?? "dark");
+  const dark = $derived(theme === "dark" || (theme === "system" && systemDark));
+  const tab = $derived(route.screen === "settings" ? "settings" : route.screen === "setup" ? "setup" : "library");
+
+  $effect(() => {
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+    void backend.setFrameTheme(dark).catch(() => {});
+  });
+
+  /** Global keys: Ctrl+1 Library, Ctrl+, Settings, ? the Keys list, Esc closes it. */
+  function onkeydown(event: KeyboardEvent) {
+    const typing = event.target instanceof HTMLInputElement && (event.target.type === "text" || event.target.type === "number");
+    if (event.ctrlKey && event.key === "1" && route.screen !== "setup") location.hash = "#/library";
+    else if (event.ctrlKey && event.key === "," && route.screen !== "setup") location.hash = "#/settings";
+    else if (event.key === "?" && !typing && route.screen !== "setup") app.keysOpen = !app.keysOpen;
+    else if (event.key === "Escape" && app.keysOpen) app.keysOpen = false;
+    else return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
 
   onMount(() => {
-    const onHash = () => (route = parse(location.hash));
+    const onHash = () => {
+      route = parse(location.hash);
+      app.keysOpen = false;
+    };
+    const scheme = matchMedia("(prefers-color-scheme: dark)");
+    const onScheme = () => (systemDark = scheme.matches);
     window.addEventListener("hashchange", onHash);
-    backend.isFirstRun().then((first) => {
-      if (first && route.screen !== "first-run") location.hash = "#/first-run";
+    scheme.addEventListener("change", onScheme);
+    window.addEventListener("keydown", onkeydown, true);
+    const stopStatus = watchStatus();
+    void Promise.all([loadConfig(), backend.isFirstRun()]).then(([, first]) => {
+      if (first && route.screen !== "setup") location.hash = "#/setup/1";
+      ready = true;
     });
-    return () => window.removeEventListener("hashchange", onHash);
+    return () => {
+      window.removeEventListener("hashchange", onHash);
+      scheme.removeEventListener("change", onScheme);
+      window.removeEventListener("keydown", onkeydown, true);
+      stopStatus();
+    };
   });
 </script>
 
-<header class="app-header">
-  <nav class="app-nav" aria-label="Screens">
-    <a href="#/library" aria-current={route.screen === "library" ? "page" : undefined}>Library</a>
-    <a href="#/settings" aria-current={route.screen === "settings" ? "page" : undefined}>Settings</a>
-  </nav>
-  <StatusBar />
-</header>
-
-<main class="app-main">
-  {#if route.screen === "clip"}
-    {#key route.path}
-      <ClipScreen path={route.path} />
-    {/key}
-  {:else if route.screen === "settings"}
-    <Settings />
-  {:else if route.screen === "first-run"}
-    <FirstRun />
-  {:else}
-    <Library />
+<TopBar active={tab} />
+<main class="screen">
+  {#if ready}
+    {#if route.screen === "editor"}
+      {#key route.path}
+        <Editor path={route.path} />
+      {/key}
+    {:else if route.screen === "settings"}
+      <Settings section={route.section} startTest={route.test} />
+    {:else if route.screen === "setup"}
+      <FirstRun step={route.step} />
+    {:else}
+      <Library />
+    {/if}
   {/if}
+  <Snackbar />
 </main>

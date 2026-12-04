@@ -6,31 +6,40 @@
 import { describe, expect, test } from "bun:test";
 
 import { predictExport } from "./budget";
+import appInfo from "./fixtures/app_info.json";
 import clips from "./fixtures/clips.json";
 import config from "./fixtures/config.json";
 import deleted from "./fixtures/deleted.json";
+import events from "./fixtures/events.json";
+import filter from "./fixtures/filter.json";
 import hotkey from "./fixtures/hotkey.json";
 import predictions from "./fixtures/predictions.json";
-import status from "./fixtures/status.json";
+import programs from "./fixtures/programs.json";
+import statusFixture from "./fixtures/status.json";
 import storage from "./fixtures/storage.json";
 import type {
+  AppInfo,
   AudioConfig,
   CaptureConfig,
   ClipConfig,
+  ClipFilter,
   ClipMeta,
   Config,
   ConfirmConfig,
   DeletedClip,
   ExportPrediction,
   ExportPredictionRequest,
+  ExportTarget,
   GamesConfig,
   HotkeyConfig,
   HotkeyTestResult,
   OutputFormat,
+  RunningProgram,
   Status,
   StorageConfig,
   StorageUsage,
   UiConfig,
+  UiEvent,
 } from "./types";
 
 /** Throws with a JSON path when the value does not match. */
@@ -70,8 +79,31 @@ const object =
 
 const exportTarget: Check = (v, at) => {
   const kind = (v as { kind?: unknown } | null)?.kind;
-  if (kind === "custom") object<{ kind: string; limit_bytes: number }>({ kind: str, limit_bytes: uint })(v, at);
-  else object<{ kind: string }>({ kind: oneOf("original", "fit_20mb", "fit_50mb") })(v, at);
+  if (kind === "custom") {
+    object<Extract<ExportTarget, { kind: "custom" }>>({ kind: str, limit_bytes: uint, max_height: nullable(uint), max_fps: nullable(uint) })(v, at);
+  } else object<{ kind: string }>({ kind: oneOf("original", "fit_20mb", "fit_50mb") })(v, at);
+};
+
+const status = object<Status>({
+  state: oneOf("off", "buffering", "saving", "error"),
+  game: nullable(str),
+  clip_seconds: uint,
+  limit_bytes: uint,
+  encoder: str,
+  error: nullable(str),
+});
+
+const uiEvent: Check = (v, at) => {
+  const type = (v as { type?: unknown } | null)?.type;
+  const shapes: Record<UiEvent["type"], Check> = {
+    status: object<Extract<UiEvent, { type: "status" }>>({ type: str, status: nullable(status) }),
+    clip_saved: object<Extract<UiEvent, { type: "clip_saved" }>>({ type: str, path: str, bytes: uint }),
+    recorder_error: object<Extract<UiEvent, { type: "recorder_error" }>>({ type: str, message: str }),
+    export_progress: object<Extract<UiEvent, { type: "export_progress" }>>({ type: str, done_ms: uint, total_ms: uint }),
+  };
+  const check = shapes[type as UiEvent["type"]];
+  if (!check) fail(`${at}.type`, Object.keys(shapes).join(" | "), type);
+  check(v, at);
 };
 
 const clipMeta = object<ClipMeta>({
@@ -89,14 +121,7 @@ const clipMeta = object<ClipMeta>({
 });
 
 const checks = {
-  status: object<Status>({
-    state: oneOf("off", "buffering", "saving", "error"),
-    game: nullable(str),
-    clip_seconds: uint,
-    limit_bytes: uint,
-    encoder: str,
-    error: nullable(str),
-  }),
+  status,
   clips: array(clipMeta),
   config: object<Config>({
     clip: object<ClipConfig>({ seconds: uint, limit_bytes: uint, codec: oneOf("h264", "av1"), copy_to_clipboard: bool }),
@@ -138,16 +163,29 @@ const checks = {
       }),
     }),
   ),
+  filter: object<ClipFilter>({
+    game: nullable(str),
+    favorites_only: bool,
+    query: nullable(str),
+    sort: oneOf("newest", "oldest", "largest", "smallest"),
+  }),
+  events: array(uiEvent),
+  app_info: object<AppInfo>({ version: str, config_path: nullable(str) }),
+  programs: array(object<RunningProgram>({ exe: str, window: bool })),
 };
 
 const fixtures: Record<keyof typeof checks, unknown> = {
-  status,
+  status: statusFixture,
   clips,
   config,
   storage,
   hotkey,
   deleted,
   predictions,
+  filter,
+  events,
+  app_info: appInfo,
+  programs,
 };
 
 describe("Rust fixtures parse with the TypeScript types", () => {
@@ -156,8 +194,10 @@ describe("Rust fixtures parse with the TypeScript types", () => {
   }
 
   test("the checker rejects a wrong value", () => {
-    expect(() => checks.status({ ...status, state: "paused" }, "status")).toThrow("status.state");
-    expect(() => checks.status({ ...status, extra: 1 }, "status")).toThrow();
+    expect(() => checks.status({ ...statusFixture, state: "paused" }, "status")).toThrow("status.state");
+    expect(() => checks.status({ ...statusFixture, extra: 1 }, "status")).toThrow();
+    expect(() => checks.events([{ type: "status", status: null, extra: 1 }], "events")).toThrow();
+    expect(() => checks.events([{ type: "new_thing" }], "events")).toThrow("events[0].type");
   });
 });
 

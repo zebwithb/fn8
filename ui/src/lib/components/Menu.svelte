@@ -1,0 +1,96 @@
+<script lang="ts" module>
+  /** One menu item. `null` in a list of items is a separator. */
+  export interface MenuItem {
+    label: string;
+    /** Key hint at the right, for example "Ctrl+C". */
+    hint?: string;
+    /** A check mark at the right: the current value of a select. */
+    checked?: boolean;
+    run: () => void;
+  }
+</script>
+
+<script lang="ts">
+  import { onMount } from "svelte";
+
+  import Icon from "./Icon.svelte";
+
+  // A menu that a button opens. The item with the focus is inverse. Up and
+  // Down move, Enter and Space choose, Esc and Tab close. A click outside
+  // closes it. `onclose` gets `true` when the menu closes because of a choice.
+  let {
+    items,
+    aria,
+    end = false,
+    up = false,
+    onclose,
+  }: { items: (MenuItem | null)[]; aria: string; end?: boolean; up?: boolean; onclose: (chosen: boolean) => void } =
+    $props();
+
+  const indexes = $derived(items.flatMap((item, index) => (item === null ? [] : [index])));
+  let active = $state(0);
+  let menu = $state<HTMLElement | null>(null);
+
+  function focusItem(index: number) {
+    active = index;
+    menu?.querySelector<HTMLElement>(`[data-index="${index}"]`)?.focus();
+  }
+
+  function choose(index: number) {
+    const item = items[index];
+    if (!item) return;
+    onclose(true);
+    item.run();
+  }
+
+  function onkeydown(event: KeyboardEvent) {
+    const at = indexes.indexOf(active);
+    const moves: Record<string, number> = {
+      ArrowDown: indexes[(at + 1) % indexes.length],
+      ArrowUp: indexes[(at - 1 + indexes.length) % indexes.length],
+      Home: indexes[0],
+      End: indexes[indexes.length - 1],
+    };
+    if (event.key in moves) focusItem(moves[event.key]);
+    else if (event.key === "Enter" || event.key === " ") choose(active);
+    else if (event.key === "Escape" || event.key === "Tab") onclose(false);
+    else return;
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
+  onMount(() => {
+    const checked = items.findIndex((item) => item?.checked);
+    focusItem(checked >= 0 ? checked : indexes[0]);
+    const outside = (event: PointerEvent) => {
+      if (menu && !menu.contains(event.target as Node) && !(menu.parentElement?.contains(event.target as Node) ?? false)) {
+        onclose(false);
+      }
+    };
+    window.addEventListener("pointerdown", outside, true);
+    return () => window.removeEventListener("pointerdown", outside, true);
+  });
+</script>
+
+<div class="menu" class:menu--end={end} class:menu--up={up} role="menu" aria-label={aria} bind:this={menu} tabindex="-1" {onkeydown}>
+  {#each items as item, index (index)}
+    {#if item === null}
+      <div class="menu-separator" role="separator"></div>
+    {:else}
+      <div
+        class="menu-item"
+        class:is-active={index === active}
+        role={item.checked === undefined ? "menuitem" : "menuitemradio"}
+        aria-checked={item.checked === undefined ? undefined : item.checked}
+        tabindex="-1"
+        data-index={index}
+        onmouseenter={() => focusItem(index)}
+        onclick={() => choose(index)}
+        onkeydown={() => {}}
+      >
+        <span>{item.label}</span>
+        {#if item.checked}<Icon name="check" />{:else if item.hint}<span class="hint">{item.hint}</span>{/if}
+      </div>
+    {/if}
+  {/each}
+</div>

@@ -1,18 +1,26 @@
 import { describe, expect, test } from "bun:test";
 
-import { mb, sizeBadge, vkLabel, codeToVk } from "./format";
+import { clock, codeToVk, dayLabel, mb, sizeBadge, storageText, vkLabel } from "./format";
 import { MockBackend } from "./mock";
+import type { ClipFilter } from "./types";
 
-const all = { game: null, favorites_only: false, query: null };
+const all: ClipFilter = { game: null, favorites_only: false, query: null, sort: "newest" };
 
 describe("browser mock backend", () => {
-  test("lists newest first and filters like the Rust mock", async () => {
+  test("lists, filters, searches and sorts like the Rust backend", async () => {
     const mock = new MockBackend();
     const clips = await mock.listClips(all);
-    expect(clips.length).toBe(4);
+    expect(clips.length).toBe(15);
     expect(clips.map((c) => c.created_unix_ms)).toEqual([...clips.map((c) => c.created_unix_ms)].sort((a, b) => b - a));
-    expect((await mock.listClips({ ...all, game: "valorant" })).length).toBe(2);
-    expect((await mock.listClips({ ...all, query: "awp" }))[0].game).toBe("Counter-Strike 2");
+    expect((await mock.listClips({ ...all, game: "valorant" })).length).toBe(4);
+    expect((await mock.listClips({ ...all, query: "MIRAGE" }))[0].game).toBe("Counter-Strike 2");
+    expect((await mock.listClips({ ...all, query: "shot" })).length).toBe(4);
+    const largest = await mock.listClips({ ...all, sort: "largest" });
+    expect(largest[0].title).toBe("Malenia, finally");
+    const smallest = await mock.listClips({ ...all, sort: "smallest" });
+    expect(smallest[0].bytes).toBeLessThanOrEqual(smallest[1].bytes);
+    const oldest = await mock.listClips({ ...all, sort: "oldest" });
+    expect(oldest[0].path).toBe(clips[clips.length - 1].path);
   });
 
   test("delete records the recycle and undo restores", async () => {
@@ -20,9 +28,18 @@ describe("browser mock backend", () => {
     const [first] = await mock.listClips(all);
     await mock.deleteClip(first.path);
     expect(mock.audit.recycled).toEqual([first.path]);
-    expect((await mock.listClips(all)).length).toBe(3);
+    expect((await mock.listClips(all)).length).toBe(14);
     await mock.undoDelete(first.path);
+    expect(mock.audit.restored).toEqual([first.path]);
     expect((await mock.listClips(all))[0].path).toBe(first.path);
+  });
+
+  test("a scenario changes the recorder state and the clips", async () => {
+    expect(await new MockBackend("no-recorder").status()).toBeNull();
+    await expect(new MockBackend("no-recorder").setBuffer(true)).rejects.toThrow("not running");
+    expect((await new MockBackend("encoder-error").status())?.error).toBe("Encoder stopped");
+    expect((await new MockBackend("empty").listClips(all)).length).toBe(0);
+    expect(await new MockBackend("first-run").isFirstRun()).toBe(true);
   });
 
   test("rename rejects Windows-forbidden names", async () => {
@@ -39,19 +56,30 @@ describe("browser mock backend", () => {
     const request = { clip_path: source.path, start_ms: 1_400, end_ms: 9_200, copy_to_clipboard: true };
     const copy = await mock.exportClip({ ...request, target: { kind: "original" }, keyframe_copy: true });
     expect(copy.duration_ms).toBe(9_000);
-    expect(mock.audit.copied).toEqual([copy.path]);
+    expect(mock.audit.copied).toEqual([[copy.path]]);
     await expect(mock.exportClip({ ...request, target: { kind: "fit_20mb" }, keyframe_copy: true })).rejects.toThrow();
-    const fit = await mock.exportClip({ ...request, target: { kind: "custom", limit_bytes: 2_000_000 }, keyframe_copy: false });
-    expect(fit.bytes).toBeLessThanOrEqual(2_000_000);
   });
 });
 
 describe("formats", () => {
-  test("size badge rounds down and flags clips over the limit", () => {
-    expect(sizeBadge(18_400_000, 20_000_000)).toEqual({ text: "18.4 / 20 MB", over: false });
-    expect(sizeBadge(19_999_999, 20_000_000).text).toBe("19.9 / 20 MB");
-    expect(sizeBadge(21_600_000, 20_000_000)).toEqual({ text: "21.6 / 20 MB", over: true });
+  test("size badge rounds up and flags clips over the limit", () => {
+    expect(sizeBadge(18_352_000, 20_000_000)).toEqual({ text: "18.4/20 MB", over: false });
+    expect(sizeBadge(19_990_000, 20_000_000)).toEqual({ text: "20.0/20 MB", over: false });
+    expect(sizeBadge(20_001_000, 20_000_000)).toEqual({ text: "20.1/20 MB", over: true });
+    expect(sizeBadge(1_240_000_000, 20_000_000).text).toBe("1.24 GB/20 MB");
     expect(mb(46_200_000)).toBe("46.2");
+    expect(storageText(3_200_000_000, 50_000_000_000)).toBe("3.2/50 GB");
+    expect(storageText(0, null)).toBe("0.0 GB");
+  });
+
+  test("times and day headers", () => {
+    expect(clock(23_400)).toBe("0:23.4");
+    expect(clock(60_000)).toBe("1:00.0");
+    const now = new Date(2026, 11, 4, 22, 0).getTime();
+    expect(dayLabel(new Date(2026, 11, 4, 9, 0).getTime(), now)).toBe("Today");
+    expect(dayLabel(new Date(2026, 11, 3, 23, 0).getTime(), now)).toBe("Yesterday");
+    expect(dayLabel(new Date(2026, 11, 2, 20, 0).getTime(), now)).toBe("Wed 2 Dec");
+    expect(dayLabel(new Date(2025, 11, 2, 20, 0).getTime(), now)).toBe("Tue 2 Dec 2025");
   });
 
   test("save key labels match the Rust table", () => {
@@ -59,5 +87,6 @@ describe("formats", () => {
     expect(codeToVk("F8")).toBe(0x77);
     expect(vkLabel(codeToVk("KeyQ") ?? 0)).toBe("Q");
     expect(codeToVk("ShiftLeft")).toBeNull();
+    expect(codeToVk("Space")).toBeNull();
   });
 });

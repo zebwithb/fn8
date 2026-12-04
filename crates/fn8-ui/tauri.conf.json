@@ -14,18 +14,21 @@
       {
         "label": "main",
         "title": "fn8",
-        "width": 1200,
-        "height": 780,
-        "minWidth": 900,
-        "minHeight": 620,
-        "resizable": true
+        "width": 1280,
+        "height": 800,
+        "minWidth": 960,
+        "minHeight": 600,
+        "resizable": true,
+        "backgroundColor": "#000000"
       }
     ],
     "security": {
       "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost data:; media-src 'self' asset: http://asset.localhost blob: data:; style-src 'self' 'unsafe-inline'; script-src 'self'",
       "assetProtocol": {
         "enable": true,
-        "scope": ["$VIDEO/fn8/**"]
+        "scope": [
+          "$VIDEO/fn8/**"
+        ]
       }
     }
   },

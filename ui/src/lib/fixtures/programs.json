@@ -1,0 +1,10 @@
+[
+  {
+    "exe": "cs2.exe",
+    "window": true
+  },
+  {
+    "exe": "Medal.exe",
+    "window": false
+  }
+]

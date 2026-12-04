@@ -1,106 +1,178 @@
 <script lang="ts">
   import { onMount } from "svelte";
 
+  import { app, loadConfig, refreshStatus, saveConfig } from "../app.svelte";
   import { backend } from "../backend";
-  import { DISCORD_FREE_LIMIT_BYTES, DISCORD_NITRO_BASIC_LIMIT_BYTES } from "../budget";
+  import Help from "../components/Help.svelte";
+  import Icon from "../components/Icon.svelte";
+  import InfoBar from "../components/InfoBar.svelte";
+  import Mark from "../components/Mark.svelte";
+  import Slider from "../components/Slider.svelte";
+  import StatusBar from "../components/StatusBar.svelte";
   import { vkLabel } from "../format";
-  import type { HotkeyTestResult, Status } from "../types";
 
-  let step = $state(1);
-  let status = $state<Status | null>(null);
-  let limitBytes = $state(DISCORD_FREE_LIMIT_BYTES);
-  let saveKey = $state(0x77);
-  let testing = $state(false);
-  let test = $state<HotkeyTestResult | null>(null);
-  let notice = $state("");
+  // The first run (design/v2/spec.md section 8): 3 steps, Encoder, Limit, Key.
 
-  async function checkEncoder() {
+  let { step }: { step: number } = $props();
+
+  const NAMES = ["Encoder", "Limit", "Key"];
+  const CHOICES = [
+    { bytes: 20_000_000, size: "20 MB", name: "Discord free", detail: "1600 x 900 · 60 fps" },
+    { bytes: 50_000_000, size: "50 MB", name: "Nitro Basic", detail: "1920 x 1080 · 60 fps" },
+  ];
+
+  let checking = $state(true);
+  let limit = $state(20_000_000);
+  let key = $state<"waiting" | "received" | "missed">("waiting");
+  let nextButton = $state<HTMLButtonElement | null>(null);
+
+  const keyName = $derived(vkLabel(app.config?.hotkey.save_vk ?? 0x77));
+  const seconds = $derived(app.config?.clip.seconds ?? 30);
+  const tips = $derived([
+    "fn8 records with the encoder of your graphics card, which keeps the FPS cost low.",
+    "fn8 makes each clip fit this limit, and you can change it in Settings.",
+    `In a game, ${keyName} saves the last ${seconds} s, so press ${keyName} now to test it.`,
+  ]);
+  const recorder = $derived(app.status);
+  const encoderFailed = $derived(recorder?.state === "error");
+  const blocked = $derived((step === 1 && (checking || !recorder || encoderFailed)) || (step === 3 && key === "waiting"));
+
+  async function check() {
+    checking = true;
+    await refreshStatus();
+    checking = false;
+  }
+
+  async function testKey() {
+    key = "waiting";
     try {
-      status = await backend.status();
-      notice = "";
-    } catch (err) {
-      notice = String(err);
+      key = (await backend.testHotkey()).pressed ? "received" : "missed";
+    } catch {
+      key = "missed";
     }
   }
 
-  onMount(async () => {
-    await checkEncoder();
-    try {
-      saveKey = (await backend.readConfig()).hotkey.save_vk;
-    } catch (err) {
-      notice = String(err);
-    }
+  function go(to: number) {
+    location.hash = `#/setup/${to}`;
+  }
+
+  async function finish(chosen: number) {
+    await backend.completeFirstRun(chosen);
+    await loadConfig();
+    location.hash = "#/library";
+  }
+
+  async function startRecorder() {
+    await backend.startRecorder().catch(() => {});
+    await check();
+  }
+
+  $effect(() => {
+    if (step !== 3 || key !== "waiting") return;
+    if (app.status) void testKey();
+    else if (app.status === null) key = "missed";
   });
 
-  const encoderOk = $derived(status !== null && status.state !== "error" && status.encoder !== "");
+  $effect(() => {
+    if (!blocked) nextButton?.focus();
+  });
 
-  async function runKeyTest() {
-    testing = true;
-    test = null;
-    try {
-      test = await backend.testHotkey();
-    } catch (err) {
-      notice = String(err);
-    }
-    testing = false;
+  function onkeydown(event: KeyboardEvent) {
+    if (event.key !== "Enter" || blocked || (event.target as HTMLElement).closest("button, a, input") !== null) return;
+    event.preventDefault();
+    if (step < 3) go(step + 1);
+    else void finish(limit);
   }
 
-  async function finish() {
-    try {
-      await backend.completeFirstRun(limitBytes);
-      location.hash = "#/library";
-    } catch (err) {
-      notice = String(err);
-    }
-  }
+  onMount(() => {
+    void check();
+    window.addEventListener("keydown", onkeydown);
+    return () => window.removeEventListener("keydown", onkeydown);
+  });
 </script>
 
-<section class="first-run" aria-labelledby="first-run-heading">
-  <h1 id="first-run-heading">Set up fn8</h1>
-  <p>Step {step} of 3</p>
-
-  {#if step === 1}
-    <section aria-labelledby="step-encoder">
-      <h2 id="step-encoder">1. Check the encoder</h2>
-      {#if status === null}
-        <p>Checking the encoder.</p>
-      {:else if encoderOk}
-        <p>The encoder works: {status.encoder}.</p>
+<div class="firstrun">
+  <ol class="stepper" aria-label="Setup steps">
+    {#each NAMES as name, index (name)}
+      {@const number = index + 1}
+      {#if index > 0}<li class="step-line" aria-hidden="true"></li>{/if}
+      <li class="step" class:is-done={number < step} class:is-current={number === step} aria-current={number === step ? "step" : undefined}>
+        <span class="step-mark">{#if number < step}<Icon name="check" />{:else}{number}{/if}</span>{name}
+        {#if number === step}<Help subject={name} text={tips[index]} />{/if}
+      </li>
+    {/each}
+  </ol>
+  <div class="firstrun-body">
+    {#if step === 1}
+      <ul class="checks">
+        <li class="check">
+          <Mark kind={checking ? "wait" : recorder ? "ok" : "fail"} /><span class="check-name">Recorder</span>
+          {#if !checking && !recorder}
+            <span class="check-data" data-content>Not running</span>
+            <button class="btn" type="button" onclick={startRecorder}>Start</button>
+          {/if}
+        </li>
+        <li class="check">
+          <Mark kind={checking || !recorder ? "wait" : encoderFailed ? "fail" : "ok"} /><span class="check-name">Encoder</span>
+          {#if !checking && recorder}
+            <span class="check-data" data-content>{encoderFailed ? (recorder.error ?? "") : recorder.encoder}</span>
+            {#if encoderFailed}
+              <Help subject="Encoder" text="fn8 needs an NVIDIA graphics card (GTX 900 series or newer) and a current driver." end />
+              <button class="btn" type="button" onclick={check}>Retry</button>
+            {/if}
+          {/if}
+        </li>
+      </ul>
+    {:else if step === 2}
+      <div class="choices" role="radiogroup" aria-label="Discord upload limit">
+        {#each CHOICES as choice (choice.bytes)}
+          <label class="choice" class:is-selected={limit === choice.bytes}>
+            <input class="visually-hidden" type="radio" name="limit" checked={limit === choice.bytes} onchange={() => (limit = choice.bytes)} />
+            <span class="radio-mark"></span>
+            <span class="choice-size">{choice.size}</span>
+            <span>{choice.name}</span>
+            <span class="choice-data" data-content>{choice.detail}</span>
+          </label>
+        {/each}
+      </div>
+    {:else}
+      <span class="keycap keycap--hero" class:keycap--listening={key !== "received"} class:keycap--pressed={key === "received"} data-content
+        >{keyName}</span
+      >
+      {#if key === "received"}
+        <p class="inline-control" role="status"><Mark kind="ok" />Received</p>
+        {#if app.config}
+          {@const config = app.config}
+          <div class="inline-control">
+            <Slider value={config.confirm.volume} aria="Sound volume" onchange={(value) => saveConfig({ ...config, confirm: { ...config.confirm, volume: value } })} />
+            <span data-content>{config.confirm.volume}</span>
+            <button class="icon-btn" type="button" aria-label="Play sound" title="Play sound" onclick={() => backend.playSaveSound(config.confirm.volume)}
+              ><Icon name="play" /></button
+            >
+            <button class="btn" type="button" onclick={() => finish(limit).then(() => (location.hash = "#/settings/save"))}>Change key</button>
+          </div>
+        {/if}
+      {:else if key === "missed"}
+        <InfoBar kind="warning" title="No key" detail={keyName} tip="If the game runs as administrator, fn8 cannot see the key.">
+          {#snippet actions()}<button class="btn" type="button" onclick={testKey}>Retry</button>{/snippet}
+        </InfoBar>
       {:else}
-        <p role="alert">The encoder does not work: {status.error ?? "no encoder found"}.</p>
-        <button type="button" onclick={checkEncoder}>Check again</button>
+        <p class="inline-control" role="status"><Mark kind="wait" />Press {keyName}</p>
       {/if}
-      <button type="button" onclick={() => (step = 2)} disabled={!encoderOk}>Next</button>
-    </section>
-  {:else if step === 2}
-    <section aria-labelledby="step-tier">
-      <h2 id="step-tier">2. Choose your Discord upload limit</h2>
-      <fieldset>
-        <legend>Discord account</legend>
-        <label><input type="radio" value={DISCORD_FREE_LIMIT_BYTES} bind:group={limitBytes} /> Free: clips up to 20 MB</label>
-        <label>
-          <input type="radio" value={DISCORD_NITRO_BASIC_LIMIT_BYTES} bind:group={limitBytes} /> Nitro Basic: clips up to 50 MB
-        </label>
-      </fieldset>
-      <button type="button" onclick={() => (step = 1)}>Back</button>
-      <button type="button" onclick={() => (step = 3)}>Next</button>
-    </section>
-  {:else}
-    <section aria-labelledby="step-key">
-      <h2 id="step-key">3. Test the save key</h2>
-      <p>Select Start test. Then press <kbd>{vkLabel(saveKey)}</kbd>. fn8 plays the save sound and does not save a clip.</p>
-      <button type="button" onclick={runKeyTest} disabled={testing}>
-        {testing ? `Waiting for ${vkLabel(saveKey)}` : "Start test"}
-      </button>
-      {#if test}
-        <p role="status">
-          {test.pressed ? `${test.key_name} works.` : `fn8 did not detect ${test.key_name}. Try again.`}
-        </p>
-      {/if}
-      <button type="button" onclick={() => (step = 2)}>Back</button>
-      <button type="button" onclick={finish}>Finish</button>
-    </section>
-  {/if}
-
-  {#if notice}<p class="notice" role="alert">{notice}</p>{/if}
-</section>
+    {/if}
+  </div>
+  <div class="firstrun-foot">
+    <button class="btn btn--quiet" type="button" onclick={() => finish(limit)}>Skip</button>
+    <div class="inline-control">
+      {#if step > 1}<button class="btn" type="button" onclick={() => go(step - 1)}>Back</button>{/if}
+      <button
+        class="btn btn--primary"
+        type="button"
+        disabled={blocked}
+        bind:this={nextButton}
+        onclick={() => (step < 3 ? go(step + 1) : finish(limit))}>{step < 3 ? "Next" : "Finish"}<span class="hint">Enter</span></button
+      >
+    </div>
+  </div>
+</div>
+<StatusBar mode="Setup" keys={false}><span data-content>{step}/3</span></StatusBar>

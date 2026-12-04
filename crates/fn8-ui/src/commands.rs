@@ -1,7 +1,8 @@
-//! Tauri commands. Each one calls the active [`Backend`].
+//! Tauri commands. Each one calls the active [`Backend`] or a Windows call
+//! of [`crate::system`].
 //!
 //! The commands run on the async runtime (`async` attribute), not on the
-//! window thread, so a slow backend call never freezes the window. Only the
+//! window thread, so a slow call never freezes the window. Only the
 //! drag-out runs on the window thread, because Windows needs it there.
 
 use std::path::PathBuf;
@@ -15,8 +16,8 @@ use tauri::{Manager, State, WebviewWindow};
 use crate::backend::Backend;
 use crate::error::BackendError;
 use crate::types::{
-    ClipFilter, DeletedClip, ExportPrediction, ExportPredictionRequest, ExportRequest,
-    HotkeyTestResult, StorageUsage,
+    AppInfo, ClipFilter, DeletedClip, ExportPrediction, ExportPredictionRequest, ExportRequest,
+    HotkeyTestResult, RunningProgram, StorageUsage,
 };
 
 /// Tauri state that holds the active [`Backend`].
@@ -43,9 +44,9 @@ fn text<T>(result: Result<T, BackendError>) -> CommandResult<T> {
     result.map_err(|err| err.to_string())
 }
 
-/// Current recorder status.
+/// Current recorder status. `null`: the recorder is not running.
 #[tauri::command(async)]
-pub fn get_status(state: State<'_, AppState>) -> CommandResult<Status> {
+pub fn get_status(state: State<'_, AppState>) -> CommandResult<Option<Status>> {
     text(state.backend().status())
 }
 
@@ -79,7 +80,7 @@ pub fn complete_first_run(state: State<'_, AppState>, limit_bytes: u64) -> Comma
     text(state.backend().complete_first_run(limit_bytes))
 }
 
-/// Clips that match `filter`, newest first.
+/// Clips that match `filter`, in its sort order.
 #[tauri::command(async)]
 pub fn list_clips(
     state: State<'_, AppState>,
@@ -136,22 +137,22 @@ pub fn undo_delete(state: State<'_, AppState>, path: PathBuf) -> CommandResult<C
     text(state.backend().undo_delete(&path))
 }
 
-/// Put a clip file on the clipboard.
+/// Put clip files on the clipboard.
 #[tauri::command(async)]
-pub fn copy_to_clipboard(state: State<'_, AppState>, path: PathBuf) -> CommandResult<()> {
-    text(state.backend().copy_to_clipboard(&path))
+pub fn copy_to_clipboard(state: State<'_, AppState>, paths: Vec<PathBuf>) -> CommandResult<()> {
+    text(state.backend().copy_to_clipboard(&paths))
 }
 
-/// Start an OS drag-out of a clip file. The frontend calls this from
+/// Start an OS drag-out of clip files. The frontend calls this from
 /// `dragstart` while the mouse button is down.
 #[tauri::command(async)]
 pub fn start_drag(
     window: WebviewWindow,
     state: State<'_, AppState>,
-    path: PathBuf,
+    paths: Vec<PathBuf>,
 ) -> CommandResult<()> {
-    let file = text(state.backend().start_drag(&path))?;
-    crate::drag::start(&window, file)
+    let files = text(state.backend().start_drag(&paths))?;
+    crate::drag::start(&window, files)
 }
 
 /// Show `path` (a folder, or a file in its folder) in File Explorer.
@@ -196,4 +197,83 @@ pub fn predict_export(
 #[tauri::command(async)]
 pub fn export_clip(state: State<'_, AppState>, request: ExportRequest) -> CommandResult<ClipMeta> {
     text(state.backend().export_clip(&request))
+}
+
+/// Stop the running export.
+#[tauri::command(async)]
+pub fn cancel_export(state: State<'_, AppState>) -> CommandResult<()> {
+    text(state.backend().cancel_export())
+}
+
+/// The version and the config file, for the Settings screen.
+#[tauri::command(async)]
+pub fn app_info(window: WebviewWindow, state: State<'_, AppState>) -> AppInfo {
+    AppInfo {
+        version: window.package_info().version.to_string(),
+        config_path: state.backend().config_path(),
+    }
+}
+
+/// Square corners and the title bar colors for the dark or the light theme.
+#[tauri::command]
+pub fn set_frame_theme(window: WebviewWindow, dark: bool) -> CommandResult<()> {
+    crate::window::apply_frame_style(&window, dark)
+}
+
+/// Open the config file in the program that Windows uses for `.toml`.
+#[tauri::command(async)]
+pub fn open_config(state: State<'_, AppState>) -> CommandResult<()> {
+    let path = state
+        .backend()
+        .config_path()
+        .ok_or_else(|| "this backend has no config file".to_string())?;
+    text(crate::system::open_with_default_program(&path))
+}
+
+/// Start `fn8.exe`, on the `Start` button of the status "not running".
+#[tauri::command(async)]
+pub fn start_recorder() -> CommandResult<()> {
+    text(crate::system::start_recorder())
+}
+
+/// Play the save sound at `volume`, on the Play button of the volume setting.
+#[tauri::command(async)]
+pub fn play_save_sound(volume: u8) {
+    crate::system::play_save_sound(volume);
+}
+
+/// The programs that run now.
+#[tauri::command(async)]
+pub fn running_programs() -> CommandResult<Vec<RunningProgram>> {
+    text(crate::system::running_programs())
+}
+
+/// The Windows folder picker. `null`: the user cancelled.
+#[tauri::command(async)]
+pub fn pick_folder(
+    window: WebviewWindow,
+    start: Option<PathBuf>,
+) -> CommandResult<Option<PathBuf>> {
+    let owner = window.hwnd().map_err(|err| err.to_string())?.0 as isize;
+    text(crate::system::pick(
+        owner,
+        crate::system::PickKind::Folder,
+        start,
+    ))
+}
+
+/// The Windows file picker for a program (`*.exe`). Returns the file name
+/// only, for example `osu!.exe`. `null`: the user cancelled.
+#[tauri::command(async)]
+pub fn pick_program(window: WebviewWindow) -> CommandResult<Option<String>> {
+    let owner = window.hwnd().map_err(|err| err.to_string())?.0 as isize;
+    let picked = text(crate::system::pick(
+        owner,
+        crate::system::PickKind::Program,
+        None,
+    ))?;
+    Ok(picked.and_then(|path| {
+        path.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+    }))
 }

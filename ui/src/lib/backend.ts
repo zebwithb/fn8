@@ -4,9 +4,11 @@
 // browser.
 
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 import { MockBackend } from "./mock";
 import type {
+  AppInfo,
   ClipFilter,
   ClipMeta,
   Config,
@@ -15,13 +17,16 @@ import type {
   ExportPredictionRequest,
   ExportRequest,
   HotkeyTestResult,
+  RunningProgram,
   Status,
   StorageUsage,
+  UiEvent,
 } from "./types";
 
-/** Mirror of the Rust `Backend` trait, plus the media URL of a clip. */
+/** Mirror of the Rust `Backend` trait and the Windows commands, plus the media URL of a clip. */
 export interface Backend {
-  status(): Promise<Status>;
+  /** `null`: the recorder is not running. */
+  status(): Promise<Status | null>;
   setBuffer(on: boolean): Promise<Status>;
   saveNow(): Promise<void>;
   testHotkey(): Promise<HotkeyTestResult>;
@@ -34,14 +39,28 @@ export interface Backend {
   renameClip(path: string, newStem: string): Promise<ClipMeta>;
   deleteClip(path: string): Promise<DeletedClip>;
   undoDelete(path: string): Promise<ClipMeta>;
-  copyToClipboard(path: string): Promise<void>;
+  copyToClipboard(paths: string[]): Promise<void>;
   /** Starts the OS drag-out. Call it from `dragstart`. */
-  startDrag(path: string): Promise<void>;
+  startDrag(paths: string[]): Promise<void>;
   openFolder(path: string): Promise<void>;
   readConfig(): Promise<Config>;
   writeConfig(config: Config): Promise<Config>;
   predictExport(request: ExportPredictionRequest): Promise<ExportPrediction>;
   exportClip(request: ExportRequest): Promise<ClipMeta>;
+  cancelExport(): Promise<void>;
+  appInfo(): Promise<AppInfo>;
+  /** Square window corners and the title bar color of the theme. */
+  setFrameTheme(dark: boolean): Promise<void>;
+  openConfig(): Promise<void>;
+  startRecorder(): Promise<void>;
+  playSaveSound(volume: number): Promise<void>;
+  runningPrograms(): Promise<RunningProgram[]>;
+  /** `null`: the user cancelled. */
+  pickFolder(start: string | null): Promise<string | null>;
+  /** The file name of the chosen program. `null`: the user cancelled. */
+  pickProgram(): Promise<string | null>;
+  /** Calls `handler` for each recorder event. Returns the function that stops it. */
+  onEvent(handler: (event: UiEvent) => void): () => void;
   /** URL that a `<video>` element can play. Tauri: the asset protocol, limited to the clip folder. */
   mediaUrl(path: string): string;
   /** True for the browser mock backend. Its drag-out is the browser drag, not the OS drag. */
@@ -63,16 +82,36 @@ const tauriBackend: Backend = {
   renameClip: (path, newStem) => invoke("rename_clip", { path, newStem }),
   deleteClip: (path) => invoke("delete_clip", { path }),
   undoDelete: (path) => invoke("undo_delete", { path }),
-  copyToClipboard: (path) => invoke("copy_to_clipboard", { path }),
-  startDrag: (path) => invoke("start_drag", { path }),
+  copyToClipboard: (paths) => invoke("copy_to_clipboard", { paths }),
+  startDrag: (paths) => invoke("start_drag", { paths }),
   openFolder: (path) => invoke("open_folder", { path }),
   readConfig: () => invoke("read_config"),
   writeConfig: (config) => invoke("write_config", { config }),
   predictExport: (request) => invoke("predict_export", { request }),
   exportClip: (request) => invoke("export_clip", { request }),
+  cancelExport: () => invoke("cancel_export"),
+  appInfo: () => invoke("app_info"),
+  setFrameTheme: (dark) => invoke("set_frame_theme", { dark }),
+  openConfig: () => invoke("open_config"),
+  startRecorder: () => invoke("start_recorder"),
+  playSaveSound: (volume) => invoke("play_save_sound", { volume }),
+  runningPrograms: () => invoke("running_programs"),
+  pickFolder: (start) => invoke("pick_folder", { start }),
+  pickProgram: () => invoke("pick_program"),
+  onEvent(handler) {
+    const stop = listen<UiEvent>("fn8://event", (event) => handler(event.payload));
+    return () => void stop.then((unlisten) => unlisten());
+  },
   mediaUrl: (path) => convertFileSrc(path),
   isMock: false,
 };
 
 /** The active backend. Vite replaces the condition at build time. */
-export const backend: Backend = import.meta.env.VITE_MOCK_BACKEND === "1" ? new MockBackend() : tauriBackend;
+export const backend: Backend =
+  import.meta.env.VITE_MOCK_BACKEND === "1" ? mockFromAddress() : tauriBackend;
+
+/** The mock backend with the scenario and the theme of the address: `?mock=empty&theme=light`. */
+function mockFromAddress(): MockBackend {
+  const params = new URLSearchParams(location.search);
+  return new MockBackend(params.get("mock"), params.get("theme"));
+}

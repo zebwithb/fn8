@@ -1,0 +1,156 @@
+/*
+ * fn8 design tokens, version 2: black and white, terminal style.
+ *
+ * Dark (black) is the default theme. Light (white) is active when the root
+ * element has data-theme="light". Each color in components.css comes from
+ * these custom properties.
+ *
+ * Rules that design/v2/check.py enforces:
+ * - Each color has R = G = B. There is no accent hue.
+ * - There is no radius token. Each corner is square.
+ * - Each text and background pair in the PAIRS table of check.py is 4.5:1 or
+ *   more. Add a pair there when you add a text token.
+ *
+ * Fonts: all text uses a monospace font that ships with Windows 11.
+ * "Cascadia Mono" comes with Windows Terminal, which is a part of Windows 11
+ * (found in C:\Windows\Fonts on Windows 11 build 26200). "Consolas" is the
+ * fallback and is in each Windows version since Windows Vista. fn8 bundles
+ * no font file.
+ */
+
+:root {
+  color-scheme: dark;
+
+  /* ---- Surfaces ---- */
+  --bg: #000000; /* window background */
+  --surface: #0d0d0d; /* top bar, sidebar, cards, panels, status bar */
+  --surface-raised: #171717; /* menus, snackbars, tooltips */
+  --surface-hover: #1f1f1f; /* hovered card or row */
+  --selected: #262626; /* selected row in a list (with the bar at the left) */
+  --control: #000000; /* button, input, select at rest */
+  --control-hover: #1f1f1f;
+  --control-press: #2e2e2e;
+  --sunken: #1f1f1f; /* progress track, slider track */
+  --video-bg: #000000; /* letterbox around the video, both themes */
+
+  /* ---- Lines ---- */
+  --stroke: #333333; /* dividers and card borders: decoration */
+  --stroke-control: #8c8c8c; /* borders that identify a control, 3:1 or more */
+
+  /* ---- Text ---- */
+  --text: #f2f2f2;
+  --text-secondary: #bdbdbd;
+  --text-tertiary: #9e9e9e; /* captions, placeholders, key hints, config keys */
+  --text-disabled: #616161; /* disabled controls only */
+
+  /* ---- Inverse: the only emphasis. Primary action, active value, "over the limit". ---- */
+  --inv: #ffffff;
+  --inv-hover: #d9d9d9;
+  --inv-press: #bfbfbf;
+  --on-inv: #000000;
+
+  /* ---- Mid gray fill: the warning tag ---- */
+  --mid: #8c8c8c;
+  --on-mid: #000000;
+
+  --focus: #ffffff; /* focus ring */
+
+  /* ---- Overlays on thumbnails and video ---- */
+  --scrim: rgba(0, 0, 0, 0.78); /* label cells on a picture, filmstrip outside the selection */
+  --on-scrim: #ffffff;
+  --handle: #ffffff; /* trim handle, selection frame, playhead */
+  --on-handle: #000000; /* grip mark on a handle */
+
+  /* ---- Type ---- */
+  --font-mono: "Cascadia Mono", Consolas, monospace;
+
+  --font-caption: 400 12px/16px var(--font-mono);
+  --font-caption-strong: 700 12px/16px var(--font-mono);
+  --font-body: 400 13px/20px var(--font-mono);
+  --font-body-strong: 700 13px/20px var(--font-mono);
+  --font-subtitle: 700 16px/24px var(--font-mono);
+  --font-title: 700 24px/32px var(--font-mono);
+  --font-display: 700 40px/48px var(--font-mono); /* predicted size figure */
+  --label-spacing: 0.08em; /* letter spacing of an uppercase label */
+
+  --icon-size: 16px;
+
+  /* ---- Lines and spacing: 4 px grid ---- */
+  --line: 1px;
+  --line-strong: 2px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+
+  /* ---- Sizes ---- */
+  --topbar-height: 40px;
+  --toolbar-height: 44px;
+  --statusbar-height: 28px;
+  --control-height: 28px;
+  --control-height-large: 36px;
+  --sidebar-width: 208px; /* game list of the library, section list of the settings */
+  --card-min-width: 240px;
+  --panel-width: 320px; /* export panel */
+  --settings-max-width: 640px;
+  --firstrun-width: 480px;
+  --handle-width: 12px;
+  --filmstrip-height: 56px;
+  --ruler-height: 20px;
+  --scrollbar-size: 10px;
+  --hatch-step: 5px; /* distance between the lines of a hatch */
+
+  /* ---- Motion: a state changes at once. Only a progress fill moves. ---- */
+  --dur-instant: 0ms; /* hover, press, focus, menu, screen change */
+  --dur-progress: 100ms; /* width of a progress fill */
+  --dur-confirm: 2000ms; /* "Copied" state of a Copy button, frame of a new card */
+  --dur-snackbar: 4000ms; /* snackbar lifetime */
+  --dur-undo: 8000ms; /* lifetime of a snackbar with Undo */
+  --dur-tray-flash: 1000ms; /* tray "saving" flash */
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --bg: #ffffff;
+  --surface: #f5f5f5;
+  --surface-raised: #ffffff;
+  --surface-hover: #ebebeb;
+  --selected: #e0e0e0;
+  --control: #ffffff;
+  --control-hover: #ebebeb;
+  --control-press: #d9d9d9;
+  --sunken: #e0e0e0;
+
+  --stroke: #cccccc;
+  --stroke-control: #6b6b6b;
+
+  --text: #0a0a0a;
+  --text-secondary: #404040;
+  --text-tertiary: #575757;
+  --text-disabled: #a3a3a3;
+
+  --inv: #000000;
+  --inv-hover: #262626;
+  --inv-press: #404040;
+  --on-inv: #ffffff;
+
+  --mid: #6b6b6b;
+  --on-mid: #ffffff;
+
+  --focus: #000000;
+
+  --handle: #ffffff;
+  --on-handle: #000000;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-progress: 0ms;
+  }
+}

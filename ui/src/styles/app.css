@@ -1,0 +1,175 @@
+/*
+ * Product rules that the static mockups do not need: the root element, the
+ * placement of menus and tooltips that script opens, video and canvas
+ * elements in place of the fake pictures of the mockups. Each color comes
+ * from tokens.css and each corner is square, as in components.css.
+ */
+
+#app {
+  height: 100%;
+}
+
+/* Edge draws a native radio button round, also when it is hidden, unless it has no native look. */
+input.visually-hidden {
+  appearance: none;
+}
+
+/* Esc hides an open tooltip and keeps the focus on the glyph. */
+.help.is-closed .tip,
+.help.is-closed:hover .tip {
+  display: none;
+}
+
+/* A menu opens below its button, or above it near the bottom edge. */
+.menu-anchor {
+  position: relative;
+  display: inline-flex;
+}
+
+.menu-anchor > .menu {
+  position: absolute;
+  top: calc(100% + var(--space-1));
+  left: 0;
+  z-index: 20;
+}
+
+.menu-anchor > .menu--end {
+  right: 0;
+  left: auto;
+}
+
+.menu-anchor > .menu--up {
+  top: auto;
+  bottom: calc(100% + var(--space-1));
+}
+
+.menu-item {
+  cursor: pointer;
+}
+
+.menu-item:hover:not(.is-active) {
+  background: transparent;
+  color: inherit;
+}
+
+.menu-item:hover:not(.is-active) .hint {
+  color: var(--text-tertiary);
+}
+
+/* Pictures: a video frame fills the thumbnail and the filmstrip cell. */
+.thumb video,
+.frame canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.player video {
+  display: block;
+  cursor: pointer;
+}
+
+.thumb-picture {
+  position: absolute;
+  inset: 0;
+}
+
+/* The card menu opens below the thumbnail, over the card body. */
+.card-menu {
+  position: absolute;
+  left: 0;
+  z-index: 20;
+}
+
+/* Space above a grid with no day headers (sort by size). */
+.grid-gap {
+  height: var(--space-3);
+}
+
+.ruler,
+.filmstrip {
+  cursor: pointer;
+}
+
+.handle:focus-visible {
+  outline: var(--line-strong) solid var(--focus);
+  outline-offset: 2px;
+}
+
+.clip-card {
+  cursor: pointer;
+}
+
+.clip-card:focus-visible {
+  outline: var(--line-strong) solid var(--focus);
+  outline-offset: 2px;
+}
+
+.clip-card:focus-visible .thumb-cell,
+.clip-card:focus-within .thumb-cell {
+  display: flex;
+}
+
+.thumb-cell.thumb-length {
+  display: flex;
+}
+
+/* The title field of a card or of the editor during a rename. */
+.editor-heading .input--title {
+  max-width: 60%;
+  height: 28px;
+  font: var(--font-subtitle);
+}
+
+/* The Start button of the status "not running". */
+.status .btn {
+  height: 24px;
+}
+
+/* The slider takes the pointer. */
+.slider {
+  cursor: pointer;
+  touch-action: none;
+}
+
+/* Details of an error info bar: text that the user can select. */
+.details {
+  margin: var(--space-2) var(--space-4) 0;
+  padding: var(--space-2) var(--space-3);
+  border: var(--line) solid var(--stroke-control);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font: var(--font-caption);
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+/* Info bars in the export panel and below a setting row. */
+.panel > .infobar,
+.settings-group > .infobar {
+  flex: none;
+}
+
+.settings-group > .infobar {
+  margin: var(--space-2) 0;
+}
+
+.firstrun-body > .infobar {
+  align-self: stretch;
+}
+
+/* An empty filter result in the clip grid. */
+.no-match {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-6) 0;
+  color: var(--text-secondary);
+}
+
+/* A program name in the Add field of the Always and Never lists. */
+.input--program {
+  width: 160px;
+}

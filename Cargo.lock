@@ -1096,6 +1096,10 @@ dependencies = [
 name = "fn8-ui"
 version = "0.1.0"
 dependencies = [
+ "clipboard-win",
+ "fn8-ipc",
+ "fn8-library",
+ "fn8-shell",
  "fn8-types",
  "serde",
  "serde_json",
@@ -1107,6 +1111,7 @@ dependencies = [
  "toml_edit",
  "tracing",
  "tracing-subscriber",
+ "trash",
  "windows",
 ]
 

@@ -1,91 +1,229 @@
 <script lang="ts">
-  import { backend } from "../backend";
-  import { duration, fileName, fileStem, timeOfDay } from "../format";
-  import type { ClipMeta } from "../types";
-  import SizeBadge from "./SizeBadge.svelte";
+  import { onMount } from "svelte";
 
+  import { duration, fileName, format, limitMb, mb, timeOfDay } from "../format";
+  import type { ClipMeta } from "../types";
+  import Highlight from "./Highlight.svelte";
+  import Icon from "./Icon.svelte";
+  import Menu, { type MenuItem } from "./Menu.svelte";
+  import SizeBadge from "./SizeBadge.svelte";
+  import Thumb from "./Thumb.svelte";
+
+  // One clip card (design/v2/spec.md section 5.5). The Library owns the
+  // selection, the focus and the actions. The card shows them.
   let {
     clip,
-    onchange,
-    ondelete,
-    onnotice,
+    limit,
+    query,
+    selected,
+    isNew,
+    copied,
+    fitPart,
+    renaming,
+    focusable,
+    menu,
+    onactivate,
+    onfavorite,
+    onmore,
+    onmenuclose,
+    oncopy,
+    onfit,
+    oncancelfit,
+    onrename,
+    ondragstart,
+    onfocus,
+    onkeydown,
   }: {
     clip: ClipMeta;
-    /** The backend returned a new version of this clip. */
-    onchange: (old: ClipMeta, updated: ClipMeta) => void;
-    ondelete: (clip: ClipMeta) => void;
-    onnotice: (text: string) => void;
+    /** The limit of the clip: its own, or the limit of the config. */
+    limit: number;
+    query: string;
+    selected: boolean;
+    isNew: boolean;
+    copied: boolean;
+    /** Progress of a Fit of this card, 0 to 1. `null`: no Fit runs. */
+    fitPart: number | null;
+    renaming: boolean;
+    /** The card is the Tab stop of the grid. */
+    focusable: boolean;
+    /** The items of the open card menu, or `null`. */
+    menu: (MenuItem | null)[] | null;
+    onactivate: (event: MouseEvent) => void;
+    onfavorite: () => void;
+    onmore: () => void;
+    onmenuclose: (chosen: boolean) => void;
+    oncopy: () => void;
+    onfit: () => void;
+    oncancelfit: () => void;
+    /** A new title (`null` removes it), or `undefined` to cancel. */
+    onrename: (title: string | null | undefined) => void;
+    ondragstart: (event: DragEvent) => void;
+    onfocus: () => void;
+    onkeydown: (event: KeyboardEvent) => void;
   } = $props();
 
-  let renaming = $state(false);
-  let newName = $state("");
-  const title = $derived(clip.title ?? fileName(clip.path));
+  const over = $derived(clip.bytes > limit);
+  const label = $derived(
+    `${clip.title ? `${clip.title}, ` : ""}${clip.game}, ${Math.round(clip.duration_ms / 1000)} seconds, ` +
+      `${mb(clip.bytes)} of ${limitMb(limit)} megabytes${over ? ", over the limit" : ""}`,
+  );
+  const favoriteLabel = $derived(clip.favorite ? "Unfavorite" : "Favorite");
+  /** Tab order of the controls in the card: only in the card that is the Tab stop. */
+  const inner = $derived(focusable ? 0 : -1);
 
-  async function run(action: () => Promise<void>) {
-    try {
-      await action();
-    } catch (err) {
-      onnotice(String(err));
+  let input = $state<HTMLInputElement | null>(null);
+  let done = false;
+
+  $effect(() => {
+    if (renaming && input) {
+      done = false;
+      input.focus();
+      input.select();
     }
+  });
+
+  function finishRename(save: boolean) {
+    if (done) return;
+    done = true;
+    onrename(save ? input?.value.trim() || null : undefined);
   }
 
-  const copy = () =>
-    run(async () => {
-      await backend.copyToClipboard(clip.path);
-      onnotice(`Copied ${title}. Paste it in Discord with Ctrl+V.`);
-    });
-
-  const toggleFavorite = () => run(async () => onchange(clip, await backend.setFavorite(clip.path, !clip.favorite)));
-
-  function startRename() {
-    newName = fileStem(clip.path);
-    renaming = true;
-  }
-
-  const rename = (event: SubmitEvent) => {
-    event.preventDefault();
-    return run(async () => {
-      onchange(clip, await backend.renameClip(clip.path, newName));
-      renaming = false;
-    });
-  };
-
-  // Tauri: the OS drag starts in Rust, so the browser drag must not start.
-  // Mock: the browser drag carries the path as text.
-  function drag(event: DragEvent) {
-    if (backend.isMock) {
-      event.dataTransfer?.setData("text/plain", clip.path);
-    } else {
-      event.preventDefault();
-    }
-    run(() => backend.startDrag(clip.path));
-  }
+  onMount(() => () => (done = true));
 </script>
 
-<article class="clip-card" draggable="true" ondragstart={drag} aria-label={title}>
-  <a class="clip-open" href={`#/clip/${encodeURIComponent(clip.path)}`} draggable="false">
-    <video class="clip-thumb" src={`${backend.mediaUrl(clip.path)}#t=1`} preload="metadata" muted tabindex="-1"></video>
-    <h3 class="clip-title">{title}</h3>
-  </a>
-  <p class="clip-meta">
-    <span class="clip-game">{clip.game}</span>,
-    <span class="clip-length">{duration(clip.duration_ms)}</span>,
-    <time datetime={new Date(clip.created_unix_ms).toISOString()}>{timeOfDay(clip.created_unix_ms)}</time>
-  </p>
-  <SizeBadge bytes={clip.bytes} limit={clip.limit_bytes} />
-  {#if renaming}
-    <form class="clip-rename" onsubmit={rename}>
-      <label>File name <input type="text" bind:value={newName} required /></label>
-      <button type="submit">Save name</button>
-      <button type="button" onclick={() => (renaming = false)}>Cancel</button>
-    </form>
-  {/if}
-  <div class="clip-actions">
-    <button type="button" onclick={copy}>Copy</button>
-    <button type="button" onclick={toggleFavorite} aria-pressed={clip.favorite}>
-      {clip.favorite ? "Favorite" : "Mark favorite"}
-    </button>
-    <button type="button" onclick={startRename} disabled={renaming}>Rename</button>
-    <button type="button" onclick={() => ondelete(clip)}>Delete</button>
+<div
+  class="clip-card"
+  class:is-selected={selected}
+  class:is-new={isNew}
+  role="option"
+  tabindex={focusable ? 0 : -1}
+  aria-label={label}
+  aria-selected={selected}
+  title="{fileName(clip.path)} · {format(clip.width, clip.height, clip.fps)}"
+  draggable={!renaming}
+  data-path={clip.path}
+  onclick={(event) => (event.target as HTMLElement).closest(".thumb-select") === null && onactivate(event)}
+  {ondragstart}
+  {onkeydown}
+  onfocus={(event) => event.target === event.currentTarget && onfocus()}
+>
+  <div class="thumb">
+    <Thumb path={clip.path} />
+    <label class="thumb-cell thumb-select">
+      <input
+        class="visually-hidden"
+        type="checkbox"
+        aria-label="Select"
+        tabindex={inner}
+        checked={selected}
+        onchange={() => onactivate(new MouseEvent("click", { ctrlKey: true }))}
+      />
+      <span class="check-mark"><Icon name="check" /></span>
+    </label>
+    <button
+      class="thumb-cell thumb-fav"
+      type="button"
+      tabindex={inner}
+      aria-label={favoriteLabel}
+      title="{favoriteLabel} (F)"
+      aria-pressed={clip.favorite}
+      onclick={(event) => {
+        event.stopPropagation();
+        onfavorite();
+      }}><Icon name={clip.favorite ? "star" : "star-off"} /></button
+    >
+    <button
+      class="thumb-cell thumb-more"
+      type="button"
+      tabindex={inner}
+      aria-label="More"
+      title="More"
+      aria-haspopup="menu"
+      aria-expanded={menu !== null}
+      onclick={(event) => {
+        event.stopPropagation();
+        onmore();
+      }}><Icon name="more" /></button
+    >
+    <span class="thumb-cell thumb-length" data-content>{duration(clip.duration_ms)}</span>
   </div>
-</article>
+  {#if menu}
+    <!-- svelte-ignore a11y_click_events_have_key_events -->
+    <div class="card-menu" role="presentation" onclick={(event) => event.stopPropagation()}>
+      <Menu items={menu} aria="Clip" onclose={onmenuclose} />
+    </div>
+  {/if}
+  <div class="card-body">
+    {#if renaming}
+      <input
+        class="input input--title"
+        type="text"
+        value={clip.title ?? ""}
+        placeholder={clip.game}
+        maxlength="80"
+        aria-label="Clip title"
+        bind:this={input}
+        onclick={(event) => event.stopPropagation()}
+        onkeydown={(event) => {
+          event.stopPropagation();
+          if (event.key === "Enter") finishRename(true);
+          if (event.key === "Escape") finishRename(false);
+        }}
+        onblur={() => finishRename(true)}
+      />
+    {:else}
+      <h3 class="card-title" data-content><Highlight text={clip.title ?? clip.game} {query} /></h3>
+    {/if}
+    <p class="card-meta" data-content>
+      {#if clip.title}<Highlight text={clip.game} {query} /> · {timeOfDay(clip.created_unix_ms)}{:else}{timeOfDay(clip.created_unix_ms)}{/if}
+    </p>
+  </div>
+  <div class="card-foot">
+    {#if fitPart !== null}
+      <div class="card-progress">
+        <span data-content>{Math.round(fitPart * 100)}%</span>
+        <div class="progress" role="progressbar" aria-valuenow={Math.round(fitPart * 100)} aria-valuemin="0" aria-valuemax="100" aria-label="Fit {limitMb(limit)} MB">
+          <div class="progress-fill" style:width="{fitPart * 100}%"></div>
+        </div>
+      </div>
+      <button
+        class="btn"
+        type="button"
+        tabindex={inner}
+        onclick={(event) => {
+          event.stopPropagation();
+          oncancelfit();
+        }}>Cancel</button
+      >
+    {:else}
+      <SizeBadge bytes={clip.bytes} {limit} />
+      {#if over}
+        <button
+          class="btn btn--primary"
+          type="button"
+          tabindex={inner}
+          aria-label="Fit {limitMb(limit)} MB"
+          title="Fit {limitMb(limit)} MB"
+          onclick={(event) => {
+            event.stopPropagation();
+            onfit();
+          }}>Fit</button
+        >
+      {:else if copied}
+        <button class="btn" type="button" tabindex={inner} aria-live="polite" onclick={(event) => event.stopPropagation()}
+          ><Icon name="check" />Copied</button
+        >
+      {:else}
+        <button
+          class="btn"
+          type="button"
+          tabindex={inner}
+          onclick={(event) => {
+            event.stopPropagation();
+            oncopy();
+          }}>Copy</button
+        >
+      {/if}
+    {/if}
+  </div>
+</div>

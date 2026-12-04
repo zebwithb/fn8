@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use fn8_types::budget::{DISCORD_FREE_LIMIT_BYTES, DISCORD_NITRO_BASIC_LIMIT_BYTES};
+use fn8_types::budget::DISCORD_FREE_LIMIT_BYTES;
 use fn8_types::clip::ClipMeta;
 use fn8_types::config::Config;
 use fn8_types::events::RecorderState;
@@ -14,7 +14,7 @@ use crate::config_store::{parse_config, read_config_file, update_config_toml, wr
 use crate::error::BackendError;
 use crate::types::{
     ClipFilter, DeletedClip, ExportPrediction, ExportPredictionRequest, ExportRequest,
-    ExportTarget, HotkeyTestResult, StorageUsage, predict_export_budget, snap_to_seconds,
+    ExportTarget, HotkeyTestResult, StorageUsage, UiEvent, predict_export_budget, snap_to_seconds,
     vk_to_label,
 };
 
@@ -23,12 +23,19 @@ use crate::types::{
 pub trait Recycler: Send + Sync {
     /// Send the file at `path` to the recycler.
     fn recycle(&self, path: &Path) -> std::io::Result<()>;
+
+    /// Bring the file that [`Recycler::recycle`] took for `path` back to `path`.
+    fn restore(&self, path: &Path) -> std::io::Result<()>;
 }
+
+/// Receives the [`UiEvent`]s of a backend. The app sends them to the window.
+pub type EventSink = Arc<dyn Fn(UiEvent) + Send + Sync>;
 
 /// Fake recycler that records deleted paths in memory without touching the OS Recycle Bin.
 #[derive(Debug, Default)]
 pub struct RecordingRecycler {
     recycled: Mutex<Vec<PathBuf>>,
+    restored: Mutex<Vec<PathBuf>>,
 }
 
 impl RecordingRecycler {
@@ -44,6 +51,14 @@ impl RecordingRecycler {
             .expect("recording recycler mutex poisoned")
             .clone()
     }
+
+    /// Return all paths passed to [`Recycler::restore`] so far.
+    pub fn restored_paths(&self) -> Vec<PathBuf> {
+        self.restored
+            .lock()
+            .expect("recording recycler mutex poisoned")
+            .clone()
+    }
 }
 
 impl Recycler for RecordingRecycler {
@@ -54,15 +69,23 @@ impl Recycler for RecordingRecycler {
             .push(path.to_path_buf());
         Ok(())
     }
+
+    fn restore(&self, path: &Path) -> std::io::Result<()> {
+        self.restored
+            .lock()
+            .expect("recording recycler mutex poisoned")
+            .push(path.to_path_buf());
+        Ok(())
+    }
 }
 
 /// Operations required by the `fn8-ui` screens.
 ///
-/// Wave 1 ships [`MockBackend`]. Wave 2 wires the real IPC, library, and clipboard backend
-/// behind this trait without changing the Tauri commands or Svelte frontend.
+/// [`MockBackend`] has sample data. [`crate::RealBackend`] uses the clip
+/// library, the config file, the clipboard, the Recycle Bin and the recorder pipe.
 pub trait Backend: Send + Sync {
-    /// Fetch the current recorder status.
-    fn status(&self) -> Result<Status, BackendError>;
+    /// Fetch the current recorder status. `None`: the recorder is not running.
+    fn status(&self) -> Result<Option<Status>, BackendError>;
 
     /// Turn the recorder buffer on or off and return the updated status.
     fn set_buffer(&self, on: bool) -> Result<Status, BackendError>;
@@ -79,7 +102,7 @@ pub trait Backend: Send + Sync {
     /// Finish the first-run wizard by persisting the chosen Discord upload size limit.
     fn complete_first_run(&self, limit_bytes: u64) -> Result<Config, BackendError>;
 
-    /// List clips matching `filter`, ordered newest first.
+    /// List clips matching `filter`, in the order of `filter.sort`.
     fn list_clips(&self, filter: &ClipFilter) -> Result<Vec<ClipMeta>, BackendError>;
 
     /// Return clip folder usage and configured storage cap.
@@ -97,15 +120,16 @@ pub trait Backend: Send + Sync {
     /// Remove a clip by sending it through the configured [`Recycler`].
     fn delete_clip(&self, path: &Path) -> Result<DeletedClip, BackendError>;
 
-    /// Restore a recently deleted clip when undo is available.
+    /// Bring back a clip that [`Backend::delete_clip`] removed in this session.
     fn undo_delete(&self, path: &Path) -> Result<ClipMeta, BackendError>;
 
-    /// Put the clip file onto the clipboard (`CF_HDROP` in production).
-    fn copy_to_clipboard(&self, path: &Path) -> Result<(), BackendError>;
+    /// Put the clip files onto the clipboard in one `CF_HDROP`, so one
+    /// Ctrl+V in Discord attaches all of them.
+    fn copy_to_clipboard(&self, paths: &[PathBuf]) -> Result<(), BackendError>;
 
-    /// Check that `path` is a library clip and return the file to drag out.
-    /// The Tauri command runs the OS drag (copy effect only) with this file.
-    fn start_drag(&self, path: &Path) -> Result<PathBuf, BackendError>;
+    /// Check that each path is a library clip and return the files to drag out.
+    /// The Tauri command runs the OS drag (copy effect only) with these files.
+    fn start_drag(&self, paths: &[PathBuf]) -> Result<Vec<PathBuf>, BackendError>;
 
     /// Show `path` in File Explorer: a folder opens, a file opens its folder
     /// with the file selected.
@@ -127,6 +151,17 @@ pub trait Backend: Send + Sync {
 
     /// Export a trimmed clip (or instant keyframe copy) and return metadata for the output clip.
     fn export_clip(&self, request: &ExportRequest) -> Result<ClipMeta, BackendError>;
+
+    /// Stop the export that runs now. Without a running export, nothing happens.
+    fn cancel_export(&self) -> Result<(), BackendError>;
+
+    /// The config file, if the backend has one.
+    fn config_path(&self) -> Option<PathBuf>;
+
+    /// Send each later [`UiEvent`] to `sink`. A backend without events ignores it.
+    fn subscribe(&self, sink: EventSink) {
+        drop(sink);
+    }
 }
 
 /// Snapshot of side-effect calls recorded by [`MockBackend`] for automated tests.
@@ -158,6 +193,7 @@ struct MockState {
 pub struct MockBackend {
     state: Mutex<MockState>,
     recycler: Arc<dyn Recycler>,
+    sink: Mutex<Option<EventSink>>,
 }
 
 impl MockBackend {
@@ -183,6 +219,7 @@ impl MockBackend {
         Self {
             state: Mutex::new(state),
             recycler,
+            sink: Mutex::new(None),
         }
     }
 
@@ -223,9 +260,9 @@ impl Default for MockBackend {
 }
 
 impl Backend for MockBackend {
-    fn status(&self) -> Result<Status, BackendError> {
+    fn status(&self) -> Result<Option<Status>, BackendError> {
         let state = self.state.lock().expect("mock backend mutex poisoned");
-        Ok(state.status.clone())
+        Ok(Some(state.status.clone()))
     }
 
     fn set_buffer(&self, on: bool) -> Result<Status, BackendError> {
@@ -279,53 +316,7 @@ impl Backend for MockBackend {
 
     fn list_clips(&self, filter: &ClipFilter) -> Result<Vec<ClipMeta>, BackendError> {
         let state = self.state.lock().expect("mock backend mutex poisoned");
-        let game_filter = filter
-            .game
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_lowercase);
-        let query_filter = filter
-            .query
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_lowercase);
-
-        let mut clips: Vec<ClipMeta> = state
-            .clips
-            .iter()
-            .filter(|clip| {
-                if filter.favorites_only && !clip.favorite {
-                    return false;
-                }
-                if let Some(ref game) = game_filter
-                    && clip.game.to_lowercase() != *game
-                {
-                    return false;
-                }
-                if let Some(ref query) = query_filter {
-                    let in_game = clip.game.to_lowercase().contains(query);
-                    let in_title = clip
-                        .title
-                        .as_deref()
-                        .is_some_and(|t| t.to_lowercase().contains(query));
-                    let in_file = clip
-                        .path
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .is_some_and(|n| n.to_lowercase().contains(query));
-                    if !(in_game || in_title || in_file) {
-                        return false;
-                    }
-                }
-                true
-            })
-            .cloned()
-            .collect();
-
-        clips.sort_by_key(|clip| std::cmp::Reverse(clip.created_unix_ms));
-        Ok(clips)
+        Ok(filter.apply(state.clips.clone()))
     }
 
     fn storage_usage(&self) -> Result<StorageUsage, BackendError> {
@@ -432,26 +423,26 @@ impl Backend for MockBackend {
             .deleted
             .remove(path)
             .ok_or_else(|| BackendError::NotFound(path.display().to_string()))?;
+        if let Err(err) = self.recycler.restore(path) {
+            state.deleted.insert(clip.path.clone(), clip);
+            return Err(BackendError::Recycle(err.to_string()));
+        }
         state.clips.push(clip.clone());
         Ok(clip)
     }
 
-    fn copy_to_clipboard(&self, path: &Path) -> Result<(), BackendError> {
+    fn copy_to_clipboard(&self, paths: &[PathBuf]) -> Result<(), BackendError> {
         let mut state = self.state.lock().expect("mock backend mutex poisoned");
-        if !state.clips.iter().any(|c| c.path == path) {
-            return Err(BackendError::NotFound(path.display().to_string()));
-        }
-        state.audit.copied_paths.push(path.to_path_buf());
+        state.check_known(paths)?;
+        state.audit.copied_paths.extend_from_slice(paths);
         Ok(())
     }
 
-    fn start_drag(&self, path: &Path) -> Result<PathBuf, BackendError> {
+    fn start_drag(&self, paths: &[PathBuf]) -> Result<Vec<PathBuf>, BackendError> {
         let mut state = self.state.lock().expect("mock backend mutex poisoned");
-        if !state.clips.iter().any(|c| c.path == path) {
-            return Err(BackendError::NotFound(path.display().to_string()));
-        }
-        state.audit.dragged_paths.push(path.to_path_buf());
-        Ok(path.to_path_buf())
+        state.check_known(paths)?;
+        state.audit.dragged_paths.extend_from_slice(paths);
+        Ok(paths.to_vec())
     }
 
     fn open_folder(&self, path: &Path) -> Result<(), BackendError> {
@@ -557,7 +548,53 @@ impl Backend for MockBackend {
             state.audit.copied_paths.push(exported.path.clone());
         }
         state.clips.push(exported.clone());
+        drop(state);
+        // The mock "encodes" at once: one progress event at the start, one at the end.
+        let sink = self
+            .sink
+            .lock()
+            .expect("mock backend mutex poisoned")
+            .clone();
+        if let Some(sink) = sink {
+            for done_ms in [0, exported.duration_ms] {
+                sink(UiEvent::ExportProgress {
+                    done_ms,
+                    total_ms: exported.duration_ms,
+                });
+            }
+        }
         Ok(exported)
+    }
+
+    fn cancel_export(&self) -> Result<(), BackendError> {
+        // The mock export completes inside `export_clip`, so no export runs here.
+        Ok(())
+    }
+
+    fn config_path(&self) -> Option<PathBuf> {
+        self.state
+            .lock()
+            .expect("mock backend mutex poisoned")
+            .config_path
+            .clone()
+    }
+
+    fn subscribe(&self, sink: EventSink) {
+        *self.sink.lock().expect("mock backend mutex poisoned") = Some(sink);
+    }
+}
+
+impl MockState {
+    /// `NotFound` for the first path that is not a sample clip.
+    fn check_known(&self, paths: &[PathBuf]) -> Result<(), BackendError> {
+        match paths
+            .iter()
+            .find(|path| !self.clips.iter().any(|c| &c.path == *path))
+        {
+            Some(unknown) => Err(BackendError::NotFound(unknown.display().to_string())),
+            None if paths.is_empty() => Err(BackendError::InvalidInput("no clip given".into())),
+            None => Ok(()),
+        }
     }
 }
 
@@ -582,7 +619,7 @@ fn sanitize_stem(raw: &str) -> Result<String, BackendError> {
 
 /// Clip folder of the sample data. It does not exist on disk.
 pub fn default_mock_clip_folder() -> PathBuf {
-    PathBuf::from(r"C:\Users\Player\Videos\fn8")
+    PathBuf::from(r"C:\Users\Sam\Videos\fn8")
 }
 
 /// Canonical sample recorder [`Status`] used by [`MockBackend`] and contract fixtures.
@@ -597,69 +634,183 @@ pub fn sample_status() -> Status {
     }
 }
 
-/// Canonical sample clips used by [`MockBackend`] and contract fixtures.
+/// Canonical sample clips used by [`MockBackend`] and contract fixtures: the
+/// clips of the design v2 mockups. The times are Central European Time on
+/// 1 to 4 December 2026.
 pub fn sample_clips(root: &Path) -> Vec<ClipMeta> {
+    let limit = |mb: u64| Some(mb * 1_000_000);
+    #[allow(clippy::too_many_arguments)]
+    let sample = |game: &str,
+                  file: &str,
+                  created_unix_ms: i64,
+                  duration_ms: u32,
+                  bytes: u64,
+                  limit_mb: u64,
+                  favorite: bool,
+                  title: Option<&str>| ClipMeta {
+        path: root.join(game).join(file),
+        game: game.into(),
+        created_unix_ms,
+        duration_ms,
+        bytes,
+        limit_bytes: limit(limit_mb),
+        width: 1600,
+        height: 900,
+        fps: 60,
+        favorite,
+        title: title.map(str::to_string),
+    };
     vec![
-        ClipMeta {
-            path: root
-                .join("Valorant")
-                .join("Valorant 2026-12-04 21-30-05.mp4"),
-            game: "Valorant".into(),
-            created_unix_ms: 1_796_419_805_000,
-            duration_ms: 30_000,
-            bytes: 18_400_000,
-            limit_bytes: Some(DISCORD_FREE_LIMIT_BYTES),
-            width: 1600,
-            height: 900,
-            fps: 60,
-            favorite: true,
-            title: Some("Ascent 1v4 clutch".into()),
-        },
-        ClipMeta {
-            path: root
-                .join("Counter-Strike 2")
-                .join("Counter-Strike 2 2026-12-04 19-12-40.mp4"),
-            game: "Counter-Strike 2".into(),
-            created_unix_ms: 1_796_411_560_000,
-            duration_ms: 30_000,
-            bytes: 21_600_000,
-            limit_bytes: Some(DISCORD_FREE_LIMIT_BYTES),
-            width: 1920,
-            height: 1080,
-            fps: 60,
-            favorite: false,
-            title: Some("Mirage AWP collateral".into()),
-        },
-        ClipMeta {
-            path: root
-                .join("Elden Ring")
-                .join("Elden Ring 2026-12-03 23-04-12.mp4"),
-            game: "Elden Ring".into(),
-            created_unix_ms: 1_796_339_052_000,
-            duration_ms: 45_000,
-            bytes: 46_200_000,
-            limit_bytes: Some(DISCORD_NITRO_BASIC_LIMIT_BYTES),
-            width: 2560,
-            height: 1440,
-            fps: 60,
-            favorite: true,
-            title: None,
-        },
-        ClipMeta {
-            path: root
-                .join("Valorant")
-                .join("Valorant 2026-12-03 18-45-00.mp4"),
-            game: "Valorant".into(),
-            created_unix_ms: 1_796_323_500_000,
-            duration_ms: 15_000,
-            bytes: 14_100_000,
-            limit_bytes: Some(DISCORD_FREE_LIMIT_BYTES),
-            width: 1920,
-            height: 1080,
-            fps: 60,
-            favorite: false,
-            title: Some("Pistol ace".into()),
-        },
+        sample(
+            "Valorant",
+            "Valorant 2026-12-04 21-30-33.mp4",
+            1_796_416_233_000,
+            30_000,
+            18_352_000,
+            20,
+            true,
+            Some("Clutch 1v3 on Ascent"),
+        ),
+        sample(
+            "Valorant",
+            "Valorant 2026-12-04 21-12-33.mp4",
+            1_796_415_153_000,
+            30_000,
+            18_852_000,
+            20,
+            false,
+            None,
+        ),
+        sample(
+            "Counter-Strike 2",
+            "Counter-Strike 2 2026-12-04 20-47-33.mp4",
+            1_796_413_653_000,
+            30_000,
+            21_252_000,
+            20,
+            false,
+            Some("Ace on Mirage"),
+        ),
+        sample(
+            "Rocket League",
+            "Rocket League 2026-12-04 19-58-33.mp4",
+            1_796_410_713_000,
+            30_000,
+            17_552_000,
+            20,
+            false,
+            Some("Ceiling shot"),
+        ),
+        sample(
+            "Elden Ring",
+            "Elden Ring 2026-12-03 23-05-41.mp4",
+            1_796_335_541_000,
+            60_000,
+            47_052_000,
+            50,
+            true,
+            Some("Malenia, finally"),
+        ),
+        sample(
+            "Counter-Strike 2",
+            "Counter-Strike 2 2026-12-03 22-41-33.mp4",
+            1_796_334_093_000,
+            30_000,
+            18_652_000,
+            20,
+            false,
+            None,
+        ),
+        sample(
+            "Helldivers 2",
+            "Helldivers 2 2026-12-03 21-15-33.mp4",
+            1_796_328_933_000,
+            30_000,
+            19_152_000,
+            20,
+            false,
+            None,
+        ),
+        sample(
+            "Rocket League",
+            "Rocket League 2026-12-03 20-02-33.mp4",
+            1_796_324_553_000,
+            15_000,
+            9_552_000,
+            20,
+            false,
+            Some("Double save"),
+        ),
+        sample(
+            "Rocket League",
+            "Rocket League 2026-12-03 18-26-33.mp4",
+            1_796_318_793_000,
+            30_000,
+            17_852_000,
+            20,
+            true,
+            Some("Flip reset shot"),
+        ),
+        sample(
+            "Overwatch 2",
+            "Overwatch 2 2026-12-02 22-10-33.mp4",
+            1_796_245_833_000,
+            30_000,
+            18_752_000,
+            20,
+            false,
+            Some("Widow 4k"),
+        ),
+        sample(
+            "Apex Legends",
+            "Apex Legends 2026-12-02 21-44-33.mp4",
+            1_796_244_273_000,
+            30_000,
+            19_352_000,
+            20,
+            false,
+            None,
+        ),
+        sample(
+            "Valorant",
+            "Valorant 2026-12-02 20-31-33.mp4",
+            1_796_239_893_000,
+            30_000,
+            18_152_000,
+            20,
+            false,
+            Some("Flick"),
+        ),
+        sample(
+            "Valorant",
+            "Valorant 2026-12-02 20-05-33.mp4",
+            1_796_238_333_000,
+            30_000,
+            18_452_000,
+            20,
+            false,
+            None,
+        ),
+        sample(
+            "Rocket League",
+            "Rocket League 2026-12-01 22-14-33.mp4",
+            1_796_159_673_000,
+            15_000,
+            9_052_000,
+            20,
+            false,
+            Some("Pinch shot from midfield"),
+        ),
+        sample(
+            "Counter-Strike 2",
+            "Counter-Strike 2 2026-12-01 20-40-33.mp4",
+            1_796_154_033_000,
+            30_000,
+            18_252_000,
+            20,
+            false,
+            Some("No-scope shot"),
+        ),
     ]
 }
 
@@ -700,14 +851,16 @@ fn default_mock_config_toml(clip_folder: &Path) -> String {
          \n\
          [games]\n\
          auto_arm = true\n\
-         allow = [\"valorant.exe\", \"cs2.exe\"]\n\
-         deny = [\"explorer.exe\"]\n"
+         allow = [\"osu!.exe\", \"Minecraft.Windows.exe\"]\n\
+         deny = [\"blender.exe\"]\n"
     )
 }
 
 #[cfg(test)]
 mod tests {
     use std::io;
+
+    use fn8_types::budget::DISCORD_NITRO_BASIC_LIMIT_BYTES;
 
     use super::*;
 
@@ -716,6 +869,10 @@ mod tests {
     impl Recycler for FailingRecycler {
         fn recycle(&self, _path: &Path) -> io::Result<()> {
             Err(io::Error::other("recycle bin is full"))
+        }
+
+        fn restore(&self, _path: &Path) -> io::Result<()> {
+            Err(io::Error::other("nothing to restore"))
         }
     }
 
@@ -729,7 +886,7 @@ mod tests {
     fn list_is_newest_first_and_filters() {
         let backend = MockBackend::new();
         let all = backend.list_clips(&ClipFilter::default()).unwrap();
-        assert_eq!(all.len(), 4);
+        assert_eq!(all.len(), 15);
         assert!(
             all.windows(2)
                 .all(|w| w[0].created_unix_ms >= w[1].created_unix_ms)
@@ -739,7 +896,18 @@ mod tests {
             game: Some("valorant".into()),
             ..ClipFilter::default()
         };
-        assert_eq!(backend.list_clips(&by_game).unwrap().len(), 2);
+        let largest = ClipFilter {
+            sort: crate::types::ClipSort::Largest,
+            ..ClipFilter::default()
+        };
+        let sizes: Vec<u64> = backend
+            .list_clips(&largest)
+            .unwrap()
+            .iter()
+            .map(|c| c.bytes)
+            .collect();
+        assert!(sizes.windows(2).all(|w| w[0] >= w[1]), "{sizes:?}");
+        assert_eq!(backend.list_clips(&by_game).unwrap().len(), 4);
         let favorites = ClipFilter {
             favorites_only: true,
             ..ClipFilter::default()
@@ -752,7 +920,7 @@ mod tests {
                 .all(|c| c.favorite)
         );
         let query = ClipFilter {
-            query: Some("AWP".into()),
+            query: Some("MIRAGE".into()),
             ..ClipFilter::default()
         };
         assert_eq!(
@@ -770,9 +938,13 @@ mod tests {
         let deleted = backend.delete_clip(&path).unwrap();
         assert!(deleted.can_undo);
         assert_eq!(recycler.recycled_paths(), vec![path.clone()]);
-        assert_eq!(backend.list_clips(&ClipFilter::default()).unwrap().len(), 3);
+        assert_eq!(
+            backend.list_clips(&ClipFilter::default()).unwrap().len(),
+            14
+        );
 
         backend.undo_delete(&path).unwrap();
+        assert_eq!(recycler.restored_paths(), vec![path.clone()]);
         assert_eq!(first_path(&backend), path);
         assert!(matches!(
             backend.undo_delete(&path),
@@ -839,20 +1011,22 @@ mod tests {
     fn copy_drag_and_unknown_paths() {
         let backend = MockBackend::new();
         let path = first_path(&backend);
-        backend.copy_to_clipboard(&path).unwrap();
-        assert_eq!(backend.start_drag(&path).unwrap(), path);
+        let one = [path.clone()];
+        backend.copy_to_clipboard(&one).unwrap();
+        assert_eq!(backend.start_drag(&one).unwrap(), one);
         let log = backend.audit_log();
         assert_eq!(log.copied_paths, vec![path.clone()]);
-        assert_eq!(log.dragged_paths, vec![path]);
-        let unknown = Path::new(r"C:\nowhere.mp4");
+        assert_eq!(log.dragged_paths, vec![path.clone()]);
+        let unknown = [path, PathBuf::from(r"C:\nowhere.mp4")];
         assert!(matches!(
-            backend.copy_to_clipboard(unknown),
+            backend.copy_to_clipboard(&unknown),
             Err(BackendError::NotFound(_))
         ));
         assert!(matches!(
-            backend.start_drag(unknown),
+            backend.start_drag(&unknown),
             Err(BackendError::NotFound(_))
         ));
+        assert!(backend.copy_to_clipboard(&[]).is_err());
     }
 
     #[test]
@@ -880,9 +1054,10 @@ mod tests {
         );
         assert_eq!(backend.read_config().unwrap(), config);
         assert_eq!(
-            backend.status().unwrap().limit_bytes,
+            backend.status().unwrap().unwrap().limit_bytes,
             DISCORD_NITRO_BASIC_LIMIT_BYTES
         );
+        assert_eq!(backend.config_path(), Some(path));
     }
 
     #[test]
@@ -906,6 +1081,9 @@ mod tests {
     #[test]
     fn export_fits_the_target_and_copy_snaps_to_seconds() {
         let backend = MockBackend::new();
+        let progress = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&progress);
+        backend.subscribe(Arc::new(move |event| seen.lock().unwrap().push(event)));
         let source = backend.list_clips(&ClipFilter::default()).unwrap()[1].clone();
         let request = |target, keyframe_copy| ExportRequest {
             clip_path: source.path.clone(),
@@ -920,12 +1098,21 @@ mod tests {
             .export_clip(&request(
                 ExportTarget::Custom {
                     limit_bytes: 2_000_000,
+                    max_height: None,
+                    max_fps: None,
                 },
                 false,
             ))
             .unwrap();
         assert!(fit.bytes <= 2_000_000, "{} B", fit.bytes);
         assert_eq!(fit.duration_ms, 7_800);
+        assert_eq!(
+            progress.lock().unwrap().last(),
+            Some(&UiEvent::ExportProgress {
+                done_ms: 7_800,
+                total_ms: 7_800
+            })
+        );
 
         let copy = backend
             .export_clip(&request(ExportTarget::Original, true))

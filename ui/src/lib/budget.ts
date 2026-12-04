@@ -59,6 +59,16 @@ function pickOutput(sourceWidth: number, sourceHeight: number, bitrate: number, 
   };
 }
 
+/** The source format that a target permits: Custom can lower the height and the frame rate. */
+export function cappedSource(target: ExportTarget, width: number, height: number, fps: number): [number, number, number] {
+  if (target.kind !== "custom") return [width, height, fps];
+  const cappedFps = target.max_fps === null ? fps : Math.min(fps, Math.max(target.max_fps, 1));
+  if (target.max_height !== null && target.max_height > 0 && target.max_height < height) {
+    return [scaledWidth(width, height, target.max_height), target.max_height, cappedFps];
+  }
+  return [width, height, cappedFps];
+}
+
 /** Predicted size and output format of an export. Throws on invalid input. */
 export function predictExport(req: ExportPredictionRequest): ExportPrediction {
   if (req.source_width === 0 || req.source_height === 0 || req.source_fps === 0) {
@@ -72,14 +82,10 @@ export function predictExport(req: ExportPredictionRequest): ExportPrediction {
 
   const durationMs = req.end_ms - req.start_ms;
   const seconds = durationMs / 1000;
+  const [width, height, fps] = cappedSource(req.target, req.source_width, req.source_height, req.source_fps);
   const sourceTotalBps = (req.source_bytes * 8 * 1000) / req.source_duration_ms;
   const sourceVideoBps = Math.trunc(Math.min(Math.max(sourceTotalBps - req.audio_bitrate, 0), U32_MAX));
-  const sourceOutput: OutputFormat = {
-    width: req.source_width,
-    height: req.source_height,
-    fps: req.source_fps,
-    below_quality_floor: false,
-  };
+  const sourceOutput: OutputFormat = { width, height, fps, below_quality_floor: false };
   const base = { target: req.target, duration_ms: durationMs, audio_bitrate: req.audio_bitrate };
 
   if (limit === null) {
@@ -101,14 +107,14 @@ export function predictExport(req: ExportPredictionRequest): ExportPrediction {
       limit_bytes: limit,
       predicted_bytes: Math.round((req.audio_bitrate * seconds) / 8),
       video_bitrate: null,
-      output: pickOutput(req.source_width, req.source_height, 1, req.source_fps),
+      output: pickOutput(width, height, 1, fps),
       fits_limit: false,
       keyframe_copy_only: false,
     };
   }
   const videoBps = sourceVideoBps > 0 ? Math.min(budget, sourceVideoBps) : budget;
   const output =
-    videoBps < budget ? sourceOutput : pickOutput(req.source_width, req.source_height, videoBps, req.source_fps);
+    videoBps < budget ? sourceOutput : pickOutput(width, height, videoBps, fps);
   const streamBytes = ((videoBps + req.audio_bitrate) * seconds) / 8;
   const predicted = Math.round(streamBytes + seconds * 1000);
   return {
