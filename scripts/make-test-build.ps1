@@ -27,6 +27,20 @@ $dllDir = Join-Path $repo ".dev\$FfmpegDir\bin"
 if (-not (Test-Path -LiteralPath $dllDir)) {
     throw "FFmpeg is missing ($dllDir). Run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev-setup.ps1"
 }
+$out = Join-Path $repo 'scratch\fn8-test'
+
+# A running fn8.exe or fn8-ui.exe locks its file. A removal that fails half way leaves the
+# folder without some DLLs, so check before the build and again before the removal.
+function Assert-NothingRunsFrom([string]$folder) {
+    $prefix = $folder.TrimEnd('\') + '\'
+    $running = @(Get-Process -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -and $_.Path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) })
+    if ($running.Count -gt 0) {
+        $names = ($running | ForEach-Object { "$($_.ProcessName).exe (PID $($_.Id))" }) -join ', '
+        throw "Close these programs first, they run from ${folder}: $names. Nothing was changed."
+    }
+}
+Assert-NothingRunsFrom $out
 
 Push-Location $repo
 try {
@@ -53,8 +67,8 @@ foreach ($file in @($exe, $uiExe)) {
     if (-not (Test-Path -LiteralPath $file)) { throw "The build made no $file" }
 }
 
-$out = Join-Path $repo 'scratch\fn8-test'
 New-Item -ItemType Directory -Force -Path $out | Out-Null
+Assert-NothingRunsFrom $out
 Get-ChildItem -LiteralPath $out -File | Where-Object { $_.Extension -in '.exe', '.dll' } | Remove-Item -Force
 
 Copy-Item -LiteralPath $exe, $uiExe -Destination $out
