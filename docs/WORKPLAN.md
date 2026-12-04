@@ -131,6 +131,8 @@ The main thread writes these briefs after it reviews the wave 1 results, because
 | [WP-REC](workplan/WP-REC.md) | Recorder IPC server, config reload, recovery (also audio device change), single instance | omp Opus, high | C1, P1, S2, G1 |
 | [WP-U2](workplan/WP-U2.md) | UI screens from design v2, real backend | omp Opus, high | D3, U1, L1, P1, S1 |
 | [WP-X1](workplan/WP-X1.md) | Export engine `fn8-export`: keyframe copy, cuts, NVDEC to NVENC re-encode, size retry; wired into the editor | omp Opus, high | V1, M1, U2 |
+| [WP-U2F](workplan/WP-U2F.md) | Editor fixes: grab the whole playhead, remove a split | omp Opus, low | X1 |
+| [WP-Q2](workplan/WP-Q2.md) | Measurement: 1080p60 inside 20 MB (H.264, AV1, HEVC; live and export settings; VMAF) | omp Opus, low | none |
 | [WP-D4](workplan/WP-D4.md) | Editor design v2.1: cuts, track volume and mute, speed, 9:16 crop, text, waveform lanes | omp Fable, high | D3 |
 | [WP-R2](workplan/WP-R2.md) | Research: smooth motion (interpolation, frame blending) with demos on an owner clip | omp Opus, low | none |
 | WP-A4 | Separate audio tracks: game, Discord, mic each kept in the ring and saved to a file next to the clip (the Discord clip stays one track) | omp Opus, high | REC (same files) |
