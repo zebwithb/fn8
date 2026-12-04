@@ -954,6 +954,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "fn8-bench"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "windows",
+]
+
+[[package]]
 name = "fn8-capture"
 version = "0.1.0"
 dependencies = [

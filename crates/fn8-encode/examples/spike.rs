@@ -2,12 +2,16 @@
 //!
 //! ```text
 //! cargo run -p fn8-encode --example spike -- --seconds 10 --out scratch/spike.mp4 [--synthetic] [--noise]
-//!     [--preset p1..p7] [--bitrate <bits per second>]
+//!     [--preset p1..p7] [--bitrate <bits per second>] [--stats-json <file.json>]
 //! ```
 //!
 //! Without `--synthetic`, the spike captures the primary monitor. That needs the environment
 //! variable `FN8_ALLOW_LIVE_CAPTURE=1`. The default bitrate is the 20 MB / 30 s budget.
 //! The spike muxes with libavformat directly, so it does not depend on `fn8-media`.
+//!
+//! `--stats-json` writes the printed numbers as one JSON object after the MP4: the pipeline
+//! counters (`null` where the synthetic mode has none), packets, keyframes, bytes, the MP4
+//! size and the frame pool recreations. `scripts/auto-fps-ab.ps1` reads it.
 
 #[cfg(not(windows))]
 fn main() {
@@ -34,6 +38,7 @@ mod spike {
     use std::ffi::CString;
     use std::path::{Path, PathBuf};
     use std::ptr;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
@@ -66,6 +71,7 @@ mod spike {
         noise: bool,
         preset: NvencPreset,
         bitrate: u32,
+        stats_json: Option<PathBuf>,
     }
 
     fn parse_args() -> Result<Args, Failure> {
@@ -78,6 +84,7 @@ mod spike {
             noise: false,
             preset: NvencPreset::P5,
             bitrate: default_bitrate,
+            stats_json: None,
         };
         let mut it = std::env::args().skip(1);
         while let Some(arg) = it.next() {
@@ -104,6 +111,7 @@ mod spike {
                         .parse()
                         .map_err(|_| Failure::Usage("--bitrate needs a number".into()))?
                 }
+                "--stats-json" => args.stats_json = Some(PathBuf::from(value("--stats-json")?)),
                 other => return Err(Failure::Usage(format!("unknown argument {other}"))),
             }
         }
@@ -131,6 +139,107 @@ mod spike {
         }
     }
 
+    /// The numbers that the spike prints, for `--stats-json`.
+    #[derive(Default)]
+    struct Stats {
+        mode: &'static str,
+        nvenc_open_ms: f64,
+        frames_captured: Option<u64>,
+        frames_encoded: u64,
+        frames_repeated: Option<u64>,
+        frames_dropped: Option<u64>,
+        frames_held: u64,
+        ticks_missed: Option<u64>,
+        encode_ms_mean: f64,
+        encode_ms_p95: Option<f64>,
+        encode_ms_max: f64,
+        frame_pool_recreations: Option<u64>,
+        packets: usize,
+        keyframes: usize,
+        bytes: usize,
+        video_kbps: f64,
+        output_bytes: u64,
+    }
+
+    fn json_opt<T: std::fmt::Display>(value: Option<T>) -> String {
+        value.map_or_else(|| "null".to_string(), |v| v.to_string())
+    }
+
+    fn json_string(text: &str) -> String {
+        let mut out = String::with_capacity(text.len() + 2);
+        out.push('"');
+        for c in text.chars() {
+            match c {
+                '"' => out.push_str("\\\""),
+                '\\' => out.push_str("\\\\"),
+                c if u32::from(c) < 0x20 => out.push_str(&format!("\\u{:04x}", u32::from(c))),
+                c => out.push(c),
+            }
+        }
+        out.push('"');
+        out
+    }
+
+    impl Stats {
+        fn to_json(&self, out: &Path) -> String {
+            format!(
+                "{{\n  \"mode\": {},\n  \"out\": {},\n  \"nvenc_open_ms\": {},\n  \"frames_captured\": {},\n  \"frames_encoded\": {},\n  \"frames_repeated\": {},\n  \"frames_dropped\": {},\n  \"frames_held\": {},\n  \"ticks_missed\": {},\n  \"encode_ms_mean\": {},\n  \"encode_ms_p95\": {},\n  \"encode_ms_max\": {},\n  \"frame_pool_recreations\": {},\n  \"packets\": {},\n  \"keyframes\": {},\n  \"bytes\": {},\n  \"video_kbps\": {},\n  \"output_bytes\": {}\n}}\n",
+                json_string(self.mode),
+                json_string(&out.to_string_lossy()),
+                self.nvenc_open_ms,
+                json_opt(self.frames_captured),
+                self.frames_encoded,
+                json_opt(self.frames_repeated),
+                json_opt(self.frames_dropped),
+                self.frames_held,
+                json_opt(self.ticks_missed),
+                self.encode_ms_mean,
+                json_opt(self.encode_ms_p95),
+                self.encode_ms_max,
+                json_opt(self.frame_pool_recreations),
+                self.packets,
+                self.keyframes,
+                self.bytes,
+                self.video_kbps,
+                self.output_bytes,
+            )
+        }
+    }
+
+    /// Counts the "capture size changed" events of `fn8-capture`: each one is a frame pool
+    /// `Recreate`. `PipelineStats` has no such counter. It ignores every other event.
+    struct RecreateCounter(Arc<AtomicU64>);
+
+    struct IsRecreate(bool);
+
+    impl tracing::field::Visit for IsRecreate {
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            if field.name() == "message" && format!("{value:?}") == "capture size changed" {
+                self.0 = true;
+            }
+        }
+    }
+
+    impl tracing::Subscriber for RecreateCounter {
+        fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
+            metadata.is_event() && metadata.target().starts_with("fn8_capture")
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            let mut visit = IsRecreate(false);
+            event.record(&mut visit);
+            if visit.0 {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
     pub fn run() -> Result<(), Failure> {
         let args = parse_args()?;
         if !args.synthetic && std::env::var("FN8_ALLOW_LIVE_CAPTURE").as_deref() != Ok("1") {
@@ -141,7 +250,7 @@ mod spike {
         let device = GpuDevice::new_high_performance().map_err(run_error)?;
         println!("adapter: {}", device.adapter_name());
         let sink = Arc::new(VecSink::default());
-        let info = if args.synthetic {
+        let (info, mut stats) = if args.synthetic {
             run_synthetic(&device, &args, &sink)?
         } else {
             run_live(&device, &args, &sink)?
@@ -150,20 +259,36 @@ mod spike {
         if packets.is_empty() {
             return Err(Failure::Run("the encoder made no packets".into()));
         }
-        let bytes: usize = packets.iter().map(|p| p.data.len()).sum();
+        stats.packets = packets.len();
+        stats.keyframes = packets.iter().filter(|p| p.keyframe).count();
+        stats.bytes = packets.iter().map(|p| p.data.len()).sum();
         let seconds = packets.len() as f64 / f64::from(info.fps.num);
+        stats.video_kbps = stats.bytes as f64 * 8.0 / seconds / 1000.0;
         println!(
-            "packets: {}, keyframes: {}, bytes: {bytes}, video bitrate: {:.0} kbps (target {} kbps)",
-            packets.len(),
-            packets.iter().filter(|p| p.keyframe).count(),
-            bytes as f64 * 8.0 / seconds / 1000.0,
+            "packets: {}, keyframes: {}, bytes: {}, video bitrate: {:.0} kbps (target {} kbps)",
+            stats.packets,
+            stats.keyframes,
+            stats.bytes,
+            stats.video_kbps,
             info.bitrate / 1000
         );
         if let Some(dir) = args.out.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(dir).map_err(run_error)?;
         }
         write_mp4(&args.out, &info, &packets).map_err(Failure::Run)?;
-        println!("wrote {}", args.out.display());
+        stats.output_bytes = std::fs::metadata(&args.out).map_err(run_error)?.len();
+        println!(
+            "wrote {} ({} bytes)",
+            args.out.display(),
+            stats.output_bytes
+        );
+        if let Some(path) = &args.stats_json {
+            if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+                std::fs::create_dir_all(dir).map_err(run_error)?;
+            }
+            std::fs::write(path, stats.to_json(&args.out)).map_err(run_error)?;
+            println!("stats: {}", path.display());
+        }
         Ok(())
     }
 
@@ -189,7 +314,7 @@ mod spike {
         device: &GpuDevice,
         args: &Args,
         sink: &Arc<VecSink>,
-    ) -> Result<VideoStreamInfo, Failure> {
+    ) -> Result<(VideoStreamInfo, Stats), Failure> {
         let settings = settings_for(args, SYNTHETIC_SIZE);
         let out = settings.output;
         let mode = if args.noise {
@@ -201,10 +326,8 @@ mod spike {
             .map_err(run_error)?;
         let mut converter = Nv12Converter::new(device, out.width, out.height).map_err(run_error)?;
         let mut encoder = NvencEncoder::open(device, &settings).map_err(run_error)?;
-        println!(
-            "NVENC open: {:.0} ms",
-            encoder.open_time().as_secs_f64() * 1000.0
-        );
+        let nvenc_open_ms = encoder.open_time().as_secs_f64() * 1000.0;
+        println!("NVENC open: {nvenc_open_ms:.0} ms");
 
         let frames = u64::from(args.seconds) * u64::from(out.fps);
         let interval = Duration::from_secs(1) / out.fps;
@@ -236,14 +359,24 @@ mod spike {
         }
         encoder.flush(sink.as_ref()).map_err(run_error)?;
         encode_ms.sort_by(f64::total_cmp);
+        let stats = Stats {
+            mode: "synthetic",
+            nvenc_open_ms,
+            frames_encoded: frames,
+            frames_held: encoder.frames_held(),
+            encode_ms_mean: encode_ms.iter().sum::<f64>() / encode_ms.len() as f64,
+            encode_ms_p95: Some(encode_ms[encode_ms.len() * 95 / 100]),
+            encode_ms_max: encode_ms[encode_ms.len() - 1],
+            ..Stats::default()
+        };
         println!(
             "encode call per frame: mean {:.3} ms, p95 {:.3} ms, max {:.3} ms ({frames} frames, {} held for bitrate)",
-            encode_ms.iter().sum::<f64>() / encode_ms.len() as f64,
+            stats.encode_ms_mean,
             encode_ms[encode_ms.len() * 95 / 100],
-            encode_ms[encode_ms.len() - 1],
-            encoder.frames_held()
+            stats.encode_ms_max,
+            stats.frames_held
         );
-        Ok(encoder.stream_info())
+        Ok((encoder.stream_info(), stats))
     }
 
     /// The primary monitor through the full video pipeline.
@@ -251,34 +384,51 @@ mod spike {
         device: &GpuDevice,
         args: &Args,
         sink: &Arc<VecSink>,
-    ) -> Result<VideoStreamInfo, Failure> {
+    ) -> Result<(VideoStreamInfo, Stats), Failure> {
+        let recreations = Arc::new(AtomicU64::new(0));
+        tracing::subscriber::set_global_default(RecreateCounter(Arc::clone(&recreations)))
+            .map_err(run_error)?;
         let target = CaptureTarget::primary_monitor();
         let settings = settings_for(args, target.source_size().map_err(run_error)?);
         let pipeline_sink: Arc<dyn PacketSink> = sink.clone();
         let pipeline = VideoPipeline::start(device, target, true, &settings, pipeline_sink)
             .map_err(run_error)?;
-        println!(
-            "NVENC open: {:.0} ms",
-            pipeline.encoder_open_time().as_secs_f64() * 1000.0
-        );
+        let nvenc_open_ms = pipeline.encoder_open_time().as_secs_f64() * 1000.0;
+        println!("NVENC open: {nvenc_open_ms:.0} ms");
         let info = pipeline.stream_info().clone();
         let end = Instant::now() + Duration::from_secs(u64::from(args.seconds));
         while Instant::now() < end && pipeline.is_running() {
             std::thread::sleep(Duration::from_millis(100));
         }
-        let stats = pipeline.stop().map_err(run_error)?;
+        let p = pipeline.stop().map_err(run_error)?;
+        let stats = Stats {
+            mode: "live",
+            nvenc_open_ms,
+            frames_captured: Some(p.frames_captured),
+            frames_encoded: p.frames_encoded,
+            frames_repeated: Some(p.frames_repeated),
+            frames_dropped: Some(p.frames_dropped),
+            frames_held: p.frames_held,
+            ticks_missed: Some(p.ticks_missed),
+            encode_ms_mean: p.encode_time_mean.as_secs_f64() * 1000.0,
+            encode_ms_p95: None,
+            encode_ms_max: p.encode_time_max.as_secs_f64() * 1000.0,
+            frame_pool_recreations: Some(recreations.load(Ordering::Relaxed)),
+            ..Stats::default()
+        };
         println!(
-            "captured {}, encoded {}, repeated {}, dropped {}, held for bitrate {}, ticks missed {}, encode call mean {:.3} ms, max {:.3} ms",
-            stats.frames_captured,
-            stats.frames_encoded,
-            stats.frames_repeated,
-            stats.frames_dropped,
-            stats.frames_held,
-            stats.ticks_missed,
-            stats.encode_time_mean.as_secs_f64() * 1000.0,
-            stats.encode_time_max.as_secs_f64() * 1000.0
+            "captured {}, encoded {}, repeated {}, dropped {}, held for bitrate {}, ticks missed {}, encode call mean {:.3} ms, max {:.3} ms, frame pool recreations {}",
+            p.frames_captured,
+            p.frames_encoded,
+            p.frames_repeated,
+            p.frames_dropped,
+            p.frames_held,
+            p.ticks_missed,
+            stats.encode_ms_mean,
+            stats.encode_ms_max,
+            recreations.load(Ordering::Relaxed)
         );
-        Ok(info)
+        Ok((info, stats))
     }
 
     fn check(call: &str, code: i32) -> Result<(), String> {
