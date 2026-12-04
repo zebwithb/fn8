@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>fn8 mockup: Trim and export, export in progress</title>
+<meta name="viewport" content="width=1280">
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="mock.css">
+<script src="mock.js"></script>
+</head>
+<body class="app">
+  <header class="topbar">
+    <span class="brand">fn<b>8</b></span>
+    <nav class="tabs" aria-label="Screens">
+      <a class="tab" href="library.html" aria-current="page">Library</a>
+      <a class="tab" href="settings.html">Settings</a>
+    </nav>
+    <div class="status status--buffering" role="status"><svg class="state-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="8" cy="8" r="3" fill="currentColor"/></svg><span>Buffering: Valorant, 30 s, 20 MB</span></div>
+    <label class="switch"><span>Buffer</span><input type="checkbox" role="switch" checked><span class="switch-track"></span></label>
+  </header>
+  <main class="screen trim">
+    <header class="trim-header">
+      <a class="icon-btn" href="library.html" aria-label="Back to library (Esc)" title="Back to library (Esc)"><span class="icon" aria-hidden="true">&#xE72B;</span></a>
+      <div class="trim-heading">
+        <h1 class="trim-title">Malenia, finally</h1>
+        <p class="trim-meta">Elden Ring · Thu 3 Dec 2026, 23:05 · 1:00 · 1600 x 900, 60 fps</p>
+      </div>
+      <span class="badge-size badge-size--ok"><span class="icon" aria-hidden="true">&#xE73E;</span><span class="visually-hidden">Fits: </span>47.1 / 50 MB</span>
+      <button class="btn" type="button"><span class="icon" aria-hidden="true">&#xE8C8;</span>Copy</button>
+      <button class="icon-btn" type="button" aria-label="Remove from favorites (F)" title="Remove from favorites (F)" aria-pressed="true"><span class="icon" aria-hidden="true">&#xE735;</span></button>
+      <button class="icon-btn" type="button" aria-label="Rename (F2)" title="Rename (F2)"><span class="icon" aria-hidden="true">&#xE8AC;</span></button>
+      <button class="icon-btn" type="button" aria-label="Show in folder" title="Show in folder"><span class="icon" aria-hidden="true">&#xE838;</span></button>
+      <button class="icon-btn" type="button" aria-label="Delete (Del)" title="Delete (Del)"><span class="icon" aria-hidden="true">&#xE74D;</span></button>
+    </header>
+    <section class="trim-main" aria-label="Player">
+      <div class="player mock-scene mock-scene--eldenring mock-scene--bars"></div>
+      <div class="transport">
+        <button class="icon-btn" type="button" aria-label="Play (Space)" title="Play (Space)"><span class="icon" aria-hidden="true">&#xE768;</span></button>
+        <span class="transport-time"><b>0:23.4</b> / 1:00.0</span>
+        <button class="btn btn--subtle is-disabled" type="button" title="Set start at the playhead (I)">Set start</button>
+        <button class="btn btn--subtle is-disabled" type="button" title="Set end at the playhead (O)">Set end</button>
+        <span class="transport-selection">Selection: 0:12.0 to 0:46.0 · 34.0 s</span>
+        <button class="icon-btn" type="button" aria-label="Mute (M)" title="Mute (M)"><span class="icon" aria-hidden="true">&#xE767;</span></button>
+        <div class="slider slider--small" role="slider" tabindex="0" aria-label="Player volume" aria-valuenow="70" aria-valuemin="0" aria-valuemax="100"><div class="slider-track"></div><div class="slider-fill" style="width: 70%"></div><div class="slider-thumb" style="left: 70%"></div></div>
+      </div>
+      <div class="timeline is-disabled" style="--seconds: 60">
+        <div class="ruler" aria-hidden="true"><span style="left: 0.000%">0:00</span><span style="left: 16.667%">0:10</span><span style="left: 33.333%">0:20</span><span style="left: 50.000%">0:30</span><span style="left: 66.667%">0:40</span><span style="left: 83.333%">0:50</span></div>
+        <div class="filmstrip"><div class="frame mock-scene mock-scene--eldenring"></div><div class="frame mock-scene mock-scene--eldenring"></div><div class="frame mock-scene mock-scene--eldenring"></div><div class="frame mock-scene mock-scene--eldenring"></div><div class="frame mock-scene mock-scene--eldenring"></div><div class="frame mock-scene mock-scene--eldenring"></div><div class="frame mock-scene mock-scene--eldenring"></div><div class="frame mock-scene mock-scene--eldenring"></div><div class="frame mock-scene mock-scene--eldenring"></div><div class="frame mock-scene mock-scene--eldenring"></div><div class="frame mock-scene mock-scene--eldenring"></div><div class="frame mock-scene mock-scene--eldenring"></div></div>
+        <div class="second-marks" aria-hidden="true"></div>
+        <div class="trim-dim" style="left: 0; width: 20.0%"></div>
+        <div class="trim-dim" style="left: 76.667%; right: 0"></div>
+        
+        <div class="selection" style="left: 20.0%; right: 23.333%">
+          <div class="handle handle--start" role="slider" tabindex="0" aria-label="Clip start" aria-valuemin="0" aria-valuemax="60" aria-valuenow="12" aria-valuetext="0:12.0"><span class="handle-label">0:12.0</span></div>
+          <div class="handle handle--end" role="slider" tabindex="0" aria-label="Clip end" aria-valuemin="0" aria-valuemax="60" aria-valuenow="46" aria-valuetext="0:46.0"><span class="handle-label">0:46.0</span></div>
+        </div>
+        <div class="playhead" style="left: 39.0%"></div>
+        <div class="timeline-foot"></div>
+      </div>
+    </section>
+    <aside class="panel" aria-label="Export">
+      <h2 class="panel-title">Export</h2>
+      <div class="targets is-disabled" role="radiogroup" aria-label="Export target">
+        <label class="target"><input type="radio" name="target"><span class="radio-mark"></span>
+          <span class="target-text"><span class="target-name">Original</span><br><span class="target-sub">Same quality</span></span>
+          <span class="badge-size badge-size--ok"><span class="icon" aria-hidden="true">&#xE73E;</span><span class="visually-hidden">Fits: </span>26.7 / 50 MB</span></label>
+        <label class="target is-selected"><input type="radio" name="target" checked><span class="radio-mark"></span>
+          <span class="target-text"><span class="target-name">Fit 20 MB</span><br><span class="target-sub">1600 x 900, 60 fps</span></span>
+          <span class="badge-size badge-size--ok"><span class="icon" aria-hidden="true">&#xE73E;</span><span class="visually-hidden">Fits: </span>19.0 / 20 MB</span></label>
+        <label class="target"><input type="radio" name="target"><span class="radio-mark"></span>
+          <span class="target-text"><span class="target-name">Fit 50 MB</span><br><span class="target-sub">Same as Original</span></span>
+          <span class="badge-size badge-size--ok"><span class="icon" aria-hidden="true">&#xE73E;</span><span class="visually-hidden">Fits: </span>26.7 / 50 MB</span></label>
+        <label class="target"><input type="radio" name="target"><span class="radio-mark"></span>
+          <span class="target-text"><span class="target-name">Custom</span><br><span class="target-sub">Your own limits</span></span>
+          </label>
+      </div>
+      <div class="size-meter" role="status" aria-live="polite">
+        <span class="size-meter-label">Exporting: Fit 20 MB</span>
+        <div class="size-meter-figure"><span>62</span><small>%</small></div>
+        <div class="progress" role="progressbar" aria-valuenow="62" aria-valuemin="0" aria-valuemax="100" aria-label="Export progress"><div class="progress-fill" style="width: 62%"></div></div>
+        <span class="size-meter-format">1600 x 900 · 60 fps · H.264</span>
+        <span class="size-meter-detail">21.1 of 34.0 s encoded</span>
+      </div>
+      <div class="export-actions">
+        <button class="btn btn--large btn--block" type="button">Cancel</button>
+        <p class="action-note">fn8 copies the clip when the export is complete.</p>
+      </div>
+    </aside>
+  </main>
+</body>
+</html>

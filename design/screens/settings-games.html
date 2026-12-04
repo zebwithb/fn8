@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>fn8 mockup: Settings, Games to About</title>
+<meta name="viewport" content="width=1280">
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="mock.css">
+<script src="mock.js"></script>
+</head>
+<body class="app">
+  <header class="topbar">
+    <span class="brand">fn<b>8</b></span>
+    <nav class="tabs" aria-label="Screens">
+      <a class="tab" href="library.html">Library</a>
+      <a class="tab" href="settings.html" aria-current="page">Settings</a>
+    </nav>
+    <div class="status status--buffering" role="status"><svg class="state-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="8" cy="8" r="3" fill="currentColor"/></svg><span>Buffering: Valorant, 30 s, 20 MB</span></div>
+    <label class="switch"><span>Buffer</span><input type="checkbox" role="switch" checked><span class="switch-track"></span></label>
+  </header>
+  <main class="settings">
+    <nav class="settings-nav" aria-label="Settings sections">
+      <a href="#"><span class="icon" aria-hidden="true">&#xE714;</span>Clip</a>
+      <a href="#"><span class="icon" aria-hidden="true">&#xE7F4;</span>Capture</a>
+      <a href="#"><span class="icon" aria-hidden="true">&#xE8D6;</span>Audio</a>
+      <a href="#"><span class="icon" aria-hidden="true">&#xE765;</span>Hotkey</a>
+      <a href="#"><span class="icon" aria-hidden="true">&#xE767;</span>Confirmation</a>
+      <a href="#"><span class="icon" aria-hidden="true">&#xEDA2;</span>Storage</a>
+      <a href="#" aria-current="true"><span class="icon" aria-hidden="true">&#xE7FC;</span>Games</a>
+      <a href="#"><span class="icon" aria-hidden="true">&#xE7E8;</span>Startup</a>
+      <a href="#"><span class="icon" aria-hidden="true">&#xE790;</span>Appearance</a>
+      <a href="#"><span class="icon" aria-hidden="true">&#xE946;</span>About</a>
+    </nav>
+    <div class="settings-scroll">
+      <section class="settings-group" aria-labelledby="g-games">
+        <h2 class="settings-group-title" id="g-games">Games</h2>
+        <div class="setting">
+          
+          <div class="setting-text"><p>Start with a game</p><p class="setting-desc">The buffer starts when a full-screen game has focus.</p></div>
+          <div class="setting-control"><label class="switch"><input type="checkbox" role="switch" checked aria-label="Start with a game"><span class="switch-track"></span><span class="switch-state">On</span></label></div>
+        </div>
+        <div class="setting">
+          
+          <div class="setting-text"><p>Always start for</p><p class="setting-desc">Programs that start the buffer when they have focus.<span class="exe-list"><span class="exe">cs2.exe<button class="icon-btn" type="button" aria-label="Remove cs2.exe"><span class="icon" aria-hidden="true">&#xE711;</span></button></span><span class="exe">RocketLeague.exe<button class="icon-btn" type="button" aria-label="Remove RocketLeague.exe"><span class="icon" aria-hidden="true">&#xE711;</span></button></span></span></p></div>
+          <div class="setting-control"><button class="btn" type="button"><span class="icon" aria-hidden="true">&#xE710;</span>Add program</button></div>
+        </div>
+        <div class="setting">
+          
+          <div class="setting-text"><p>Never start for</p><p class="setting-desc">If a program is in both lists, fn8 does not start.<span class="exe-list"><span class="exe">chrome.exe<button class="icon-btn" type="button" aria-label="Remove chrome.exe"><span class="icon" aria-hidden="true">&#xE711;</span></button></span><span class="exe">obs64.exe<button class="icon-btn" type="button" aria-label="Remove obs64.exe"><span class="icon" aria-hidden="true">&#xE711;</span></button></span><span class="exe">vlc.exe<button class="icon-btn" type="button" aria-label="Remove vlc.exe"><span class="icon" aria-hidden="true">&#xE711;</span></button></span></span></p></div>
+          <div class="setting-control"><button class="btn" type="button"><span class="icon" aria-hidden="true">&#xE710;</span>Add program</button></div>
+        </div>
+      </section>
+      <section class="settings-group" aria-labelledby="g-startup">
+        <h2 class="settings-group-title" id="g-startup">Startup</h2>
+        <div class="setting">
+          
+          <div class="setting-text"><p>Start fn8 with Windows</p><p class="setting-desc">fn8 starts in the tray. It opens no window.</p></div>
+          <div class="setting-control"><label class="switch"><input type="checkbox" role="switch" checked aria-label="Start fn8 with Windows"><span class="switch-track"></span><span class="switch-state">On</span></label></div>
+        </div>
+      </section>
+      <section class="settings-group" aria-labelledby="g-appearance">
+        <h2 class="settings-group-title" id="g-appearance">Appearance</h2>
+        <div class="setting">
+          
+          <div class="setting-text"><p>Theme</p></div>
+          <div class="setting-control"><button class="select" type="button" role="combobox" aria-label="Theme" aria-expanded="false">Dark<span class="icon" aria-hidden="true">&#xE70D;</span></button></div>
+        </div>
+      </section>
+      <section class="settings-group" aria-labelledby="g-about">
+        <h2 class="settings-group-title" id="g-about">About</h2>
+        <div class="setting">
+          
+          <div class="setting-text"><p>fn8 0.1.0</p><p class="setting-desc"><span class="path">C:\Users\Sam\AppData\Roaming\fn8\config.toml</span></p></div>
+          <div class="setting-control"><button class="btn" type="button">Open config file</button></div>
+        </div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>fn8 mockup: First run, step 2, Discord limit</title>
+<meta name="viewport" content="width=1280">
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="mock.css">
+<script src="mock.js"></script>
+</head>
+<body class="app">
+  <header class="topbar">
+    <span class="brand">fn<b>8</b></span>
+    <span class="tabs"></span>
+    <span class="status">Setup</span>
+  </header>
+  <main class="firstrun">
+    <ol class="stepper" aria-label="Setup steps"><li class="is-done"><span class="step-mark"><span class="icon" aria-hidden="true">&#xE73E;</span></span>Encoder<span class="visually-hidden"> (done)</span></li><li aria-current="step"><span class="step-mark">2</span>Discord</li><li><span class="step-mark">3</span>F8 test</li></ol>
+    <div class="firstrun-body">
+      <h1 class="firstrun-title">Select your Discord upload limit</h1>
+      <p class="firstrun-lead">fn8 makes each clip fit this limit. Discord rejects a larger file.</p>
+      <div class="choices" role="radiogroup" aria-label="Discord upload limit">
+        <label class="choice is-selected"><input type="radio" name="tier" checked><span class="radio-mark"></span>
+          <span class="choice-size">20 MB</span><span class="choice-name">Discord free</span>
+          <span class="choice-detail">A 30 s clip: 1600 x 900, 60 fps</span></label>
+        <label class="choice"><input type="radio" name="tier"><span class="radio-mark"></span>
+          <span class="choice-size">50 MB</span><span class="choice-name">Nitro Basic</span>
+          <span class="choice-detail">A 30 s clip: 1920 x 1080, 60 fps</span></label>
+      </div>
+      <p class="action-note">You can change the limit in Settings. You can also export one clip for the other limit.</p>
+    </div>
+    <div class="firstrun-foot">
+      <a class="link" href="library-empty.html">Skip setup</a>
+      <a class="btn btn--large" href="first-run-1.html">Back</a>
+      <a class="btn btn--accent btn--large" href="first-run-3.html">Next</a>
+    </div>
+  </main>
+</body>
+</html>

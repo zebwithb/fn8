@@ -1,0 +1,188 @@
+/*
+ * fn8 design tokens.
+ *
+ * Dark is the default theme. Light is active when the root element has
+ * data-theme="light". Components use only these custom properties: they
+ * contain no color, size or duration literals of their own.
+ *
+ * Rules for color tokens:
+ * - A token that carries text is a solid hex color, so that
+ *   design/contrast.py can compute its contrast.
+ * - design/contrast.py lists each permitted text and background pair.
+ *   It fails below 4.5:1. Add a pair there when you add a text token.
+ */
+
+:root {
+  color-scheme: dark;
+
+  /* ---- Surfaces ---- */
+  --bg: #17181b; /* window background */
+  --surface: #1f2024; /* top bar, cards, panels */
+  --surface-raised: #292a2f; /* menus, snackbars, tooltips */
+  --surface-hover: #2a2c32; /* hovered card or row */
+  --control: #2d2f35; /* standard button, input, chip at rest */
+  --control-hover: #373940;
+  --control-press: #292b30;
+  --sunken: #101113; /* filmstrip well, progress track */
+  --video-bg: #000000; /* letterbox around the video, both themes */
+
+  /* ---- Lines ---- */
+  --stroke: #303238; /* decorative dividers and card borders */
+  --stroke-control: #7d818b; /* borders that identify a control, 3:1 or more */
+
+  /* ---- Text ---- */
+  --text: #f1f2f4;
+  --text-secondary: #bcc0c8;
+  --text-tertiary: #a3a8b2; /* captions, placeholders */
+  --text-disabled: #6c7079; /* disabled controls only */
+
+  /* ---- Accent ---- */
+  --accent: #62c6ff; /* primary button fill, selection marks, links */
+  --accent-hover: #80d1ff;
+  --accent-press: #4eb2ea;
+  --on-accent: #04121b; /* text and icons on an accent fill */
+  --accent-subtle: #17303f; /* selected row or selected choice card */
+  --focus: #ffffff; /* focus ring */
+
+  /* ---- Semantic states ---- */
+  --size-ok: #6fd162; /* clip is at or below its limit */
+  --size-ok-bg: #1b3320;
+  --size-over: #ff9aa5; /* clip is above its limit */
+  --size-over-bg: #47262a;
+  --buffering: #6fd162; /* recorder state: buffer on */
+  --saving: #ffffff; /* recorder state: save in progress */
+  --off: #a3a8b2; /* recorder state: buffer off */
+  --error: #ff9aa5; /* recorder or export error */
+  --error-bg: #47262a;
+  --warning: #f3d250; /* quality or hotkey warning */
+  --warning-bg: #3d3316;
+  --info-bg: #17303f;
+  --favorite: #f3d250; /* filled favorite star */
+
+  /* ---- Overlays on thumbnails and video ---- */
+  --scrim: rgba(0, 0, 0, 0.72);
+  --on-scrim: #ffffff;
+  --trim-dim: rgba(0, 0, 0, 0.62); /* filmstrip outside the selection */
+  --handle: #ffffff; /* trim handle and selection frame */
+  --on-handle: #17181b; /* grip marks on a handle */
+  --playhead: #ffffff;
+
+  /* ---- Shadows ---- */
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-flyout: 0 8px 16px rgba(0, 0, 0, 0.36);
+  --shadow-dialog: 0 24px 48px rgba(0, 0, 0, 0.5);
+  --shadow-handle: 0 0 0 1px rgba(0, 0, 0, 0.6);
+
+  /* ---- Type ---- */
+  --font-ui: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", Consolas, monospace;
+  --font-icon: "Segoe Fluent Icons", "Segoe MDL2 Assets";
+
+  --font-caption: 400 12px/16px var(--font-ui);
+  --font-caption-strong: 600 12px/16px var(--font-ui);
+  --font-body: 400 14px/20px var(--font-ui);
+  --font-body-strong: 600 14px/20px var(--font-ui);
+  --font-body-large: 400 18px/24px var(--font-ui);
+  --font-subtitle: 600 20px/28px var(--font-display);
+  --font-title: 600 28px/36px var(--font-display);
+  --font-display-size: 600 40px/52px var(--font-display); /* predicted size figure */
+  --font-path: 400 12px/16px var(--font-mono);
+
+  --icon-size: 16px;
+  --icon-size-large: 20px;
+
+  /* ---- Spacing: 4 px grid ---- */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+
+  /* ---- Sizes ---- */
+  --topbar-height: 48px;
+  --footer-height: 40px;
+  --control-height: 32px;
+  --control-height-large: 40px;
+  --card-min-width: 280px;
+  --panel-width: 344px; /* export panel */
+  --settings-nav-width: 200px;
+  --settings-max-width: 760px;
+  --handle-width: 12px;
+  --filmstrip-height: 56px;
+  --ruler-height: 20px; /* time labels over the filmstrip */
+
+  /* ---- Radius ---- */
+  --radius-control: 4px; /* buttons, inputs, bars */
+  --radius-card: 8px; /* cards, menus, snackbars, dialogs */
+  --radius-pill: 999px; /* badges, chips, switches */
+
+  /* ---- Motion ---- */
+  --dur-fast: 83ms; /* opacity changes */
+  --dur-normal: 167ms; /* hover, press, entrance, exit */
+  --dur-slow: 250ms; /* panel and page changes */
+  --dur-confirm: 2000ms; /* "Copied" state of a Copy button, highlight of a new card */
+  --dur-snackbar: 4000ms; /* snackbar lifetime */
+  --dur-undo: 8000ms; /* lifetime of a snackbar with Undo */
+  --dur-tray-flash: 1000ms; /* tray "saving" flash */
+  --ease-out: cubic-bezier(0, 0, 0, 1);
+  --ease-in-out: cubic-bezier(0.55, 0.55, 0, 1);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --bg: #f3f4f6;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-hover: #f5f6f8;
+  --control: #ffffff;
+  --control-hover: #f0f1f4;
+  --control-press: #e7e9ed;
+  --sunken: #e2e4e9;
+
+  --stroke: #dfe1e6;
+  --stroke-control: #858a94;
+
+  --text: #1a1b1e;
+  --text-secondary: #474b54;
+  --text-tertiary: #5e636d;
+  --text-disabled: #9a9ea7;
+
+  --accent: #005fb8;
+  --accent-hover: #1a6fc0;
+  --accent-press: #00529f;
+  --on-accent: #ffffff;
+  --accent-subtle: #e3effa;
+  --focus: #1a1b1e;
+
+  --size-ok: #0e6b0e;
+  --size-ok-bg: #dff3dc;
+  --size-over: #b3261a;
+  --size-over-bg: #fde4e2;
+  --buffering: #0e6b0e;
+  --saving: #1a1b1e;
+  --off: #5e636d;
+  --error: #b3261a;
+  --error-bg: #fde4e2;
+  --warning: #7a4a00;
+  --warning-bg: #fff1c9;
+  --info-bg: #e3effa;
+  --favorite: #8a5a00;
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.08);
+  --shadow-flyout: 0 8px 16px rgba(0, 0, 0, 0.14);
+  --shadow-dialog: 0 24px 48px rgba(0, 0, 0, 0.22);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+    --dur-normal: 0ms;
+    --dur-slow: 0ms;
+  }
+}

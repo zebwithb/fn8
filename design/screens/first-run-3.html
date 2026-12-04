@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>fn8 mockup: First run, step 3, F8 test, waiting</title>
+<meta name="viewport" content="width=1280">
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="mock.css">
+<script src="mock.js"></script>
+</head>
+<body class="app">
+  <header class="topbar">
+    <span class="brand">fn<b>8</b></span>
+    <span class="tabs"></span>
+    <span class="status">Setup</span>
+  </header>
+  <main class="firstrun">
+    <ol class="stepper" aria-label="Setup steps"><li class="is-done"><span class="step-mark"><span class="icon" aria-hidden="true">&#xE73E;</span></span>Encoder<span class="visually-hidden"> (done)</span></li><li class="is-done"><span class="step-mark"><span class="icon" aria-hidden="true">&#xE73E;</span></span>Discord<span class="visually-hidden"> (done)</span></li><li aria-current="step"><span class="step-mark">3</span>F8 test</li></ol>
+    <div class="firstrun-body">
+      <h1 class="firstrun-title">Press F8</h1>
+      <p class="firstrun-lead">In a game, F8 saves the last 30 s. Press F8 now to test the key and the sound.</p>
+      <div class="firstrun-center" role="status">
+        <span class="keycap keycap--hero keycap--listening">F8</span>
+        <p>Waiting for F8…</p>
+      </div>
+      <div class="inline-control"><button class="btn" type="button">Use a different key</button></div>
+    </div>
+    <div class="firstrun-foot">
+      <a class="link" href="library-empty.html">Skip setup</a>
+      <a class="btn btn--large" href="first-run-2.html">Back</a>
+      <button class="btn btn--accent btn--large is-disabled" type="button" disabled>Finish</button>
+    </div>
+  </main>
+</body>
+</html>

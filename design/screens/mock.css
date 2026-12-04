@@ -1,0 +1,353 @@
+/*
+ * Styles for the mockups only. Nothing in this file goes into the product:
+ * fake game pictures, the fake desktop of the tray mockup, and the layout of
+ * the sheets. The product styles are in ../tokens.css and ../components.css.
+ */
+
+/* ---------- Scrollbars of the mockups ---------- */
+
+.clip-scroll,
+.settings-scroll,
+.panel {
+  scrollbar-width: thin;
+  scrollbar-color: var(--stroke-control) transparent;
+}
+
+/* ---------- Fake game pictures (CSS only, no image files) ---------- */
+
+.mock-scene {
+  background-size: cover;
+}
+
+.mock-scene--valorant {
+  background-image:
+    radial-gradient(120% 80% at 72% 18%, #f4c9a4 0%, transparent 55%),
+    linear-gradient(180deg, #2f4a5c 0%, #6a8a8f 48%, #c9a27a 52%, #7d5a44 100%);
+}
+
+.mock-scene--cs2 {
+  background-image:
+    radial-gradient(90% 70% at 28% 28%, #ffe2a8 0%, transparent 60%),
+    linear-gradient(180deg, #8fb3d1 0%, #d9c7a0 50%, #a88b5e 54%, #5b4a36 100%);
+}
+
+.mock-scene--rocketleague {
+  background-image:
+    radial-gradient(60% 50% at 62% 30%, #ffb347 0%, transparent 55%),
+    linear-gradient(180deg, #1b2a6b 0%, #3d6fd1 46%, #3fae5a 50%, #1f6b3a 100%);
+}
+
+.mock-scene--eldenring {
+  background-image:
+    radial-gradient(46% 62% at 50% 34%, #f6d98a 0%, transparent 62%),
+    linear-gradient(180deg, #1c1a22 0%, #4a3b2a 56%, #16130f 100%);
+}
+
+.mock-scene--helldivers {
+  background-image:
+    radial-gradient(70% 60% at 62% 40%, #ffd23f 0%, transparent 55%),
+    linear-gradient(180deg, #20252b 0%, #3b4046 55%, #14171a 100%);
+}
+
+.mock-scene--apex {
+  background-image:
+    radial-gradient(80% 60% at 40% 30%, #ffb38a 0%, transparent 60%),
+    linear-gradient(180deg, #5a1f2a 0%, #b3432f 50%, #3a1a1a 100%);
+}
+
+/* A crosshair and two HUD bars, so that a picture reads as a game. */
+.mock-scene--hud::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(#fff, #fff) center / 2px 7% no-repeat,
+    linear-gradient(#fff, #fff) center / 4% 2px no-repeat;
+  opacity: 0.8;
+}
+
+.mock-scene--hud::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0.85)) 5% 91% / 16% 4% no-repeat,
+    linear-gradient(rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0.6)) 50% 6% / 22% 2.5% no-repeat;
+}
+
+/* A boss health bar, for a game with no crosshair. */
+.mock-scene--bars::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, #b3402f 0 62%, #3a2a26 62% 100%) 50% 90% / 56% 2.5% no-repeat;
+}
+
+.frame {
+  flex: 1;
+  border-right: 1px solid rgba(0, 0, 0, 0.5);
+}
+
+.frame:nth-child(3n + 1) {
+  filter: brightness(0.85);
+}
+
+.frame:nth-child(4n + 2) {
+  filter: brightness(1.15) saturate(1.2);
+}
+
+.frame:nth-child(5n + 3) {
+  filter: hue-rotate(-12deg);
+}
+
+/* ---------- Fake desktop for the tray mockup ---------- */
+
+.desktop {
+  position: relative;
+  height: 100%;
+  background:
+    radial-gradient(60% 80% at 30% 60%, #3b6fd6 0%, transparent 60%),
+    radial-gradient(50% 70% at 70% 40%, #7a4fd0 0%, transparent 60%),
+    linear-gradient(180deg, #0b1437 0%, #101a4a 100%);
+}
+
+:root[data-theme="light"] .desktop {
+  background:
+    radial-gradient(60% 80% at 30% 60%, #9cc4ff 0%, transparent 60%),
+    radial-gradient(50% 70% at 70% 40%, #c9b3ff 0%, transparent 60%),
+    linear-gradient(180deg, #dbe9ff 0%, #eef3ff 100%);
+}
+
+.taskbar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+  height: 48px;
+  padding: 0 16px;
+  background: #202020;
+  border-top: 1px solid #3a3a3a;
+  color: #ffffff;
+  font: var(--font-caption);
+}
+
+:root[data-theme="light"] .taskbar {
+  background: #f3f3f3;
+  border-top-color: #dcdcdc;
+  color: #1a1a1a;
+}
+
+.taskbar img {
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+
+.tray-slot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 32px;
+  border-radius: 4px;
+}
+
+.tray-slot--open {
+  background: rgba(128, 128, 128, 0.28);
+}
+
+.taskbar-clock {
+  text-align: right;
+}
+
+.tray-menu {
+  position: absolute;
+  right: 96px;
+  bottom: 60px;
+}
+
+.tray-menu .menu-item--default {
+  font-weight: 600;
+}
+
+.tray-notes {
+  position: absolute;
+  top: 40px;
+  left: 40px;
+  width: 720px;
+  padding: var(--space-5);
+  border: 1px solid var(--stroke);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-dialog);
+}
+
+.tray-notes h1 {
+  margin-bottom: var(--space-3);
+  font: var(--font-subtitle);
+}
+
+.tray-notes p {
+  margin-top: var(--space-3);
+  color: var(--text-secondary);
+}
+
+.tray-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.tray-table th,
+.tray-table td {
+  padding: var(--space-2) var(--space-3) var(--space-2) 0;
+  border-bottom: 1px solid var(--stroke);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.tray-table th {
+  color: var(--text-secondary);
+  font: var(--font-caption-strong);
+}
+
+.swatch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 4px;
+}
+
+.swatch--dark {
+  background: #202020;
+}
+
+.swatch--light {
+  background: #f3f3f3;
+  box-shadow: inset 0 0 0 1px #dcdcdc;
+}
+
+.swatch img {
+  display: block;
+}
+
+.swatch--zoom {
+  width: 144px;
+  height: 144px;
+}
+
+.swatch--zoom img {
+  width: 128px;
+  height: 128px;
+  image-rendering: pixelated;
+}
+
+.swatch--vector img {
+  width: 128px;
+  height: 128px;
+}
+
+/* ---------- Sheets: components.html, tray-icons.html, index.html ---------- */
+
+body.sheet {
+  height: auto;
+  min-height: 100%;
+  padding: var(--space-8);
+  overflow: auto;
+  user-select: text;
+}
+
+.sheet h1 {
+  margin-bottom: var(--space-2);
+  font: var(--font-title);
+}
+
+.sheet h2 {
+  margin: var(--space-8) 0 var(--space-3);
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--stroke);
+  font: var(--font-subtitle);
+}
+
+.sheet-lead {
+  max-width: 760px;
+  color: var(--text-secondary);
+}
+
+.sheet-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-6);
+}
+
+.specimen {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.specimen > small {
+  color: var(--text-tertiary);
+  font: var(--font-caption);
+}
+
+.specimen .clip-card {
+  width: 296px;
+}
+
+.specimen .snackbar {
+  position: static;
+  transform: none;
+}
+
+.specimen .infobar {
+  width: 560px;
+}
+
+.specimen .timeline {
+  width: 560px;
+}
+
+.specimen .custom-fields {
+  width: 312px;
+}
+
+.drag-image {
+  position: relative;
+  width: 160px;
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-dialog);
+  overflow: hidden;
+  opacity: 0.9;
+}
+
+.drag-image .badge-size {
+  position: absolute;
+  left: var(--space-2);
+  bottom: var(--space-2);
+}
+
+.index-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2) var(--space-6);
+  max-width: 1080px;
+}
+
+.index-list li {
+  display: flex;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--stroke);
+}
+
+.index-list span {
+  margin-right: auto;
+}

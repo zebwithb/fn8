@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>fn8 mockup: Settings, Audio to Storage</title>
+<meta name="viewport" content="width=1280">
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="mock.css">
+<script src="mock.js"></script>
+</head>
+<body class="app">
+  <header class="topbar">
+    <span class="brand">fn<b>8</b></span>
+    <nav class="tabs" aria-label="Screens">
+      <a class="tab" href="library.html">Library</a>
+      <a class="tab" href="settings.html" aria-current="page">Settings</a>
+    </nav>
+    <div class="status status--buffering" role="status"><svg class="state-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="8" cy="8" r="3" fill="currentColor"/></svg><span>Buffering: Valorant, 30 s, 20 MB</span></div>
+    <label class="switch"><span>Buffer</span><input type="checkbox" role="switch" checked><span class="switch-track"></span></label>
+  </header>
+  <main class="settings">
+    <nav class="settings-nav" aria-label="Settings sections">
+      <a href="#"><span class="icon" aria-hidden="true">&#xE714;</span>Clip</a>
+      <a href="#"><span class="icon" aria-hidden="true">&#xE7F4;</span>Capture</a>
+      <a href="#"><span class="icon" aria-hidden="true">&#xE8D6;</span>Audio</a>
+      <a href="#" aria-current="true"><span class="icon" aria-hidden="true">&#xE765;</span>Hotkey</a>
+      <a href="#"><span class="icon" aria-hidden="true">&#xE767;</span>Confirmation</a>
+      <a href="#"><span class="icon" aria-hidden="true">&#xEDA2;</span>Storage</a>
+      <a href="#"><span class="icon" aria-hidden="true">&#xE7FC;</span>Games</a>
+      <a href="#"><span class="icon" aria-hidden="true">&#xE7E8;</span>Startup</a>
+      <a href="#"><span class="icon" aria-hidden="true">&#xE790;</span>Appearance</a>
+      <a href="#"><span class="icon" aria-hidden="true">&#xE946;</span>About</a>
+    </nav>
+    <div class="settings-scroll">
+      <section class="settings-group" aria-labelledby="g-audio">
+        <h2 class="settings-group-title" id="g-audio">Audio</h2>
+        <div class="setting setting--stack">
+          
+          <div class="setting-text"><p>Sound source</p><p class="setting-desc">With Game only, the clip has no sound from a music player, a browser or voice chat.</p></div>
+          <div class="setting-control"><label class="radio"><input type="radio" name="audio" checked><span class="radio-mark"></span>Game only</label><label class="radio"><input type="radio" name="audio"><span class="radio-mark"></span>All system audio</label><label class="radio"><input type="radio" name="audio"><span class="radio-mark"></span>No sound</label></div>
+        </div>
+        <div class="setting">
+          
+          <div class="setting-text"><p>Microphone</p><p class="setting-desc">Adds the default microphone to each clip.</p></div>
+          <div class="setting-control"><label class="switch"><input type="checkbox" role="switch" aria-label="Microphone"><span class="switch-track"></span><span class="switch-state">Off</span></label></div>
+        </div>
+      </section>
+      <section class="settings-group" aria-labelledby="g-hotkey">
+        <h2 class="settings-group-title" id="g-hotkey">Hotkey</h2>
+        <div class="setting">
+          
+          <div class="setting-text"><p>Save key</p><p class="setting-desc">The game also receives this key.</p></div>
+          <div class="setting-control"><span class="keycap">F8</span><button class="btn" type="button">Change</button><button class="btn" type="button">Test</button></div>
+        </div>
+        <div class="infobar infobar--warning" role="alert">
+        <span class="icon" aria-hidden="true">&#xE7BA;</span>
+        <div class="infobar-body"><p class="infobar-title">Medal also uses F8</p><p class="infobar-text">Medal is running. One press of F8 saves a clip in both programs. Change the key in one of them.</p></div>
+        
+      </div>
+      </section>
+      <section class="settings-group" aria-labelledby="g-confirm">
+        <h2 class="settings-group-title" id="g-confirm">Confirmation</h2>
+        <div class="setting">
+          
+          <div class="setting-text"><p>Save sound</p><p class="setting-desc">fn8 plays a short sound when the clip is on the disk.</p></div>
+          <div class="setting-control"><label class="switch"><input type="checkbox" role="switch" checked aria-label="Save sound"><span class="switch-track"></span><span class="switch-state">On</span></label></div>
+        </div>
+        <div class="setting">
+          
+          <div class="setting-text"><p>Volume</p></div>
+          <div class="setting-control"><div class="slider" role="slider" tabindex="0" aria-label="Sound volume" aria-valuenow="60" aria-valuemin="0" aria-valuemax="100"><div class="slider-track"></div><div class="slider-fill" style="width: 60%"></div><div class="slider-thumb" style="left: 60%"></div></div><span class="num field-unit">60</span><button class="btn" type="button"><span class="icon" aria-hidden="true">&#xE768;</span>Play</button></div>
+        </div>
+        <div class="setting">
+          
+          <div class="setting-text"><p>Tray icon</p><p class="setting-desc">The tray icon changes for 1 s after each save. It shows a triangle while fn8 has an error.</p></div>
+          <div class="setting-control"></div>
+        </div>
+      </section>
+      <section class="settings-group" aria-labelledby="g-storage">
+        <h2 class="settings-group-title" id="g-storage">Storage</h2>
+        <div class="setting">
+          
+          <div class="setting-text"><p>Clip folder</p><p class="setting-desc"><span class="path">C:\Users\Sam\Videos\fn8</span></p></div>
+          <div class="setting-control"><button class="btn" type="button">Change</button><button class="btn" type="button">Open</button></div>
+        </div>
+        <div class="setting">
+          
+          <div class="setting-text"><p>Storage cap</p><p class="setting-desc">When the folder is larger than the cap, fn8 moves the oldest clips to the Recycle Bin. Favorites stay.</p></div>
+          <div class="setting-control"><input class="input input--number num" type="text" inputmode="numeric" value="50" aria-label="Storage cap in gigabytes"><span class="field-unit">GB</span><label class="switch"><input type="checkbox" role="switch" checked aria-label="Storage cap"><span class="switch-track"></span><span class="switch-state">On</span></label></div>
+        </div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>
