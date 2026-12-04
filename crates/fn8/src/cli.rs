@@ -3,19 +3,28 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use fn8_types::config::CaptureMode;
+
 /// The usage text that `fn8 --help` prints.
 pub const USAGE: &str = "\
-fn8: keeps the last seconds of the screen in memory and saves them as an MP4 when you press F8.
+fn8: keeps the last seconds of a game in memory and saves them as an MP4 when you press F8.
+
+fn8 waits until a game gets focus: a fullscreen or borderless window that is not a known
+non-game (config: games.auto_arm, games.allow, games.deny). Then it records that game until
+the game ends.
 
 Usage:
-  fn8 [--game <exe name>] [--mic on|off] [--discord on|off] [--normalize on|off] [--seconds N]
-      [--limit-mb N] [--out-dir <path>] [--library-db <path>] [--no-sound] [--no-clipboard]
-      [--no-tray]
-      [--synthetic] [--save-after <s>] [--run-for <s>]
+  fn8 [--game <exe name>] [--capture window|monitor] [--mic on|off] [--discord on|off]
+      [--normalize on|off] [--seconds N] [--limit-mb N] [--out-dir <path>]
+      [--library-db <path>] [--no-sound] [--no-clipboard] [--no-tray]
+      [--synthetic] [--capture-foreground] [--save-after <s>] [--run-for <s>]
 
 Flags:
-  --game <exe>        Wait for this process (for example Overwatch.exe) and record only its audio.
-                      Without it, fn8 records all system audio.
+  --game <exe>        Also record this game when it is not fullscreen (for example
+                      Overwatch.exe). It joins games.allow for this run.
+  --capture window|monitor
+                      Record only the game window, or its whole monitor (config: capture.mode,
+                      default window).
   --mic on|off        Mix the default microphone into the clip (config: audio.microphone, default on).
   --discord on|off    Mix Discord voice chat into the clip, with --game (config: audio.discord_voice,
                       default on). System audio already contains Discord.
@@ -28,8 +37,11 @@ Flags:
   --no-clipboard      Do not put the saved clip on the clipboard.
   --no-tray           Do not show the system tray icon.
   --synthetic         Record a test pattern and a test tone instead of the screen and the audio.
-  --save-after <s>    Save one clip after this many seconds, without a key press (tests).
-  --run-for <s>       Stop after this many seconds (tests).
+  --capture-foreground
+                      Record the window that has focus when fn8 starts, also if it is no game
+                      (tests).
+  --save-after <s>    Save one clip this many seconds after the buffer starts (tests).
+  --run-for <s>       Stop this many seconds after fn8 starts (tests).
   --help              Show this text.
 
 Stop fn8 with Ctrl+C.";
@@ -37,8 +49,12 @@ Stop fn8 with Ctrl+C.";
 /// The parsed flags. `None` and `false` mean: use the config file value.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Args {
-    /// `--game`: executable name of the game process.
+    /// `--game`: executable name of a game that arms also when it is not fullscreen.
     pub game: Option<String>,
+    /// `--capture window|monitor`: overrides `capture.mode`.
+    pub capture: Option<CaptureMode>,
+    /// `--capture-foreground`: arm on the window that has focus at the start (tests).
+    pub capture_foreground: bool,
     /// `--seconds`: clip length.
     pub seconds: Option<u32>,
     /// `--limit-mb`, converted to bytes (1 MB = 1,000,000 bytes).
@@ -63,7 +79,7 @@ pub struct Args {
     pub normalize: Option<bool>,
     /// `--save-after`: save one clip this long after the buffer started.
     pub save_after: Option<Duration>,
-    /// `--run-for`: stop this long after the buffer started.
+    /// `--run-for`: stop this long after fn8 started.
     pub run_for: Option<Duration>,
     /// `--help`.
     pub help: bool,
@@ -89,6 +105,14 @@ where
                 }
                 parsed.game = Some(game);
             }
+            "--capture" => {
+                parsed.capture = Some(match value("--capture")?.to_ascii_lowercase().as_str() {
+                    "window" => CaptureMode::Window,
+                    "monitor" => CaptureMode::Monitor,
+                    other => return Err(format!("--capture needs window or monitor, not {other}")),
+                })
+            }
+            "--capture-foreground" => parsed.capture_foreground = true,
             "--seconds" => {
                 let seconds: u32 = number(&value("--seconds")?, "--seconds")?;
                 if seconds == 0 || seconds > MAX_SECONDS {
@@ -215,6 +239,22 @@ mod tests {
         assert_eq!(parse("").unwrap().normalize, None);
         assert!(parse("--normalize").is_err());
         assert!(parse("--normalize maybe").is_err());
+    }
+
+    #[test]
+    fn capture_flags_parse() {
+        assert_eq!(
+            parse("--capture window").unwrap().capture,
+            Some(CaptureMode::Window)
+        );
+        assert_eq!(
+            parse("--capture MONITOR").unwrap().capture,
+            Some(CaptureMode::Monitor)
+        );
+        assert_eq!(parse("").unwrap().capture, None);
+        assert!(parse("--capture-foreground").unwrap().capture_foreground);
+        assert!(parse("--capture screen").is_err());
+        assert!(parse("--capture").is_err());
     }
 
     #[test]

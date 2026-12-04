@@ -1,5 +1,7 @@
 //! The recorder core: video pipeline and audio capture into one packet ring.
 
+use std::ffi::c_void;
+use std::fmt;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -13,6 +15,9 @@ use fn8_types::Ticks;
 use fn8_types::budget::{DEFAULT_AUDIO_BITRATE, OutputFormat, pick_output, video_bitrate};
 use fn8_types::config::{AudioConfig, AudioSource as ConfigAudioSource};
 use fn8_types::media::{AudioSink, AudioStreamInfo, PacketSink, StreamInfo, VideoStreamInfo};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
+use windows::Win32::UI::WindowsAndMessaging::IsWindow;
 
 use crate::synthetic_audio::SyntheticAudio;
 
@@ -27,12 +32,21 @@ pub const SYNTHETIC_NOISE_DRAW_SIZE: (u32, u32) = (960, 540);
 const STARTUP_GRACE: Duration = Duration::from_secs(3);
 /// No video packet for this long means the video pipeline is stuck (`docs/PLAN.md` 5.10).
 const STALL: Ticks = Ticks::from_secs(2);
+/// A window capture without a new frame while the game had focus for this long switches to
+/// the monitor of the game (`docs/PLAN.md` section 5.2: exclusive fullscreen can stop WGC).
+/// A game with focus draws all the time, so a window that sends no new frame does not reach
+/// the screen through DWM.
+pub const WINDOW_NO_FRAMES: Duration = Duration::from_secs(3);
 
 /// Where the video comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VideoInput {
-    /// The primary monitor through Windows.Graphics.Capture.
-    Screen {
+    /// A monitor or a window through Windows.Graphics.Capture. A window capture that does not
+    /// start, or that gives no new frame for [`WINDOW_NO_FRAMES`] of focus time, switches to
+    /// the monitor of that window.
+    Capture {
+        /// The monitor or the window.
+        target: CaptureTarget,
         /// Draw the mouse cursor.
         cursor: bool,
     },
@@ -109,11 +123,94 @@ pub struct RecorderConfig {
     pub max_fps: u32,
 }
 
+/// The monitor that shows most of window `hwnd`, as a capture target.
+pub fn monitor_of_window(hwnd: isize) -> CaptureTarget {
+    // SAFETY: plain query; MONITOR_DEFAULTTONEAREST returns a monitor also for a stale handle.
+    let monitor = unsafe { MonitorFromWindow(HWND(hwnd as *mut c_void), MONITOR_DEFAULTTONEAREST) };
+    CaptureTarget::Monitor(monitor.0 as isize)
+}
+
+/// True while window `hwnd` exists.
+fn window_exists(hwnd: isize) -> bool {
+    // SAFETY: plain query; any handle value is allowed.
+    unsafe { IsWindow(Some(HWND(hwnd as *mut c_void))) }.as_bool()
+}
+
+/// Why a window capture became a monitor capture.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WindowFallback {
+    /// The window capture did not start (the error text).
+    StartFailed(String),
+    /// The window gave no new frame while the game had focus for [`WINDOW_NO_FRAMES`].
+    NoFrames,
+}
+
+impl WindowFallback {
+    /// A short form for the tray tooltip.
+    pub fn short(&self) -> &'static str {
+        match self {
+            WindowFallback::StartFailed(_) => "window capture failed",
+            WindowFallback::NoFrames => "no window frames",
+        }
+    }
+}
+
+impl fmt::Display for WindowFallback {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            WindowFallback::StartFailed(e) => write!(f, "the window capture did not start: {e}"),
+            WindowFallback::NoFrames => write!(
+                f,
+                "the game window gave no new frame in {} s with focus (exclusive fullscreen?)",
+                WINDOW_NO_FRAMES.as_secs()
+            ),
+        }
+    }
+}
+
+/// Adds up the time that the game had focus since the last new frame of its window capture.
+#[derive(Clone, Copy, Debug)]
+pub struct NoFrameWatch {
+    focused: Duration,
+    last: Instant,
+    frames: u64,
+}
+
+impl NoFrameWatch {
+    /// Starts the count at `start` (the start of the window capture, no frames yet).
+    pub fn new(start: Instant) -> NoFrameWatch {
+        NoFrameWatch {
+            focused: Duration::ZERO,
+            last: start,
+            frames: 0,
+        }
+    }
+
+    /// `frames` is the count of captured frames so far. A new frame sets the focus time to
+    /// zero. Else, if the game has focus now, adds the time since the last call. True when the
+    /// focus time reached [`WINDOW_NO_FRAMES`].
+    pub fn update(&mut self, now: Instant, focused: bool, frames: u64) -> bool {
+        if frames != self.frames {
+            self.frames = frames;
+            self.focused = Duration::ZERO;
+        } else if focused {
+            self.focused += now.saturating_duration_since(self.last);
+        }
+        self.last = now;
+        self.focused >= WINDOW_NO_FRAMES
+    }
+}
+
 /// The result of [`Recorder::check_video`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Health {
-    /// Video packets arrive.
+    /// Video packets arrive, or a window capture waits for its first frame.
     Running,
+    /// The window capture gave no frame (the reason): the video now comes from the monitor of
+    /// the window. The ring was cleared. Audio runs on.
+    SwitchedToMonitor(String),
+    /// The captured window is gone. Video and audio are stopped.
+    TargetClosed,
     /// The video stopped (the reason) and the recorder restarted video and audio once.
     /// The ring was cleared.
     Restarted(String),
@@ -152,24 +249,25 @@ pub struct Recorder {
     ring: Arc<PacketRing>,
     video: Option<VideoPipeline>,
     video_info: VideoStreamInfo,
+    source: (u32, u32),
     audio: Option<AudioRun>,
+    audio_info: Option<AudioStreamInfo>,
     audio_label: String,
     started: Instant,
     restarted: bool,
     nvenc_open: Duration,
+    fallback: Option<WindowFallback>,
+    no_frame: NoFrameWatch,
 }
 
 impl Recorder {
     /// Opens the GPU device and the encoder, and starts video and audio. Audio that fails
     /// to start is logged and the clips have no audio track.
-    pub fn start(config: RecorderConfig) -> anyhow::Result<Recorder> {
+    ///
+    /// A window capture that does not start falls back to the monitor of the window
+    /// ([`Recorder::fallback`] tells why).
+    pub fn start(mut config: RecorderConfig) -> anyhow::Result<Recorder> {
         let device = GpuDevice::new_high_performance().context("no D3D11 GPU device")?;
-        let source = match config.video {
-            VideoInput::Screen { .. } => CaptureTarget::primary_monitor()
-                .source_size()
-                .context("cannot read the size of the primary monitor")?,
-            VideoInput::Synthetic(_) => SYNTHETIC_SIZE,
-        };
         let audio_bitrate = config.audio.bitrate();
         let bitrate = video_bitrate(config.limit_bytes, config.seconds, audio_bitrate)
             .with_context(|| {
@@ -178,12 +276,35 @@ impl Recorder {
                     config.limit_bytes, config.seconds
                 )
             })?;
-        let output = pick_output(source.0, source.1, bitrate, config.max_fps);
-        let settings = EncoderSettings::new(output, bitrate);
         let ring = Arc::new(PacketRing::new(Ticks::from_secs(i64::from(config.seconds))));
-        let video = start_video(&device, config.video, &settings, &ring)?;
+        let mut fallback = None;
+        let opened = match open_video(&device, config.video, bitrate, config.max_fps, &ring) {
+            Ok(opened) => opened,
+            Err(e) => match config.video {
+                VideoInput::Capture {
+                    target: CaptureTarget::Window(hwnd),
+                    cursor,
+                } => {
+                    let reason = WindowFallback::StartFailed(format!("{e:#}"));
+                    tracing::warn!("{reason}; fn8 captures the monitor of the window");
+                    config.video = VideoInput::Capture {
+                        target: monitor_of_window(hwnd),
+                        cursor,
+                    };
+                    fallback = Some(reason);
+                    open_video(&device, config.video, bitrate, config.max_fps, &ring)?
+                }
+                _ => return Err(e),
+            },
+        };
+        let OpenedVideo {
+            video,
+            settings,
+            source,
+        } = opened;
         let video_info = video.stream_info().clone();
         let nvenc_open = video.encoder_open_time();
+        let now = Instant::now();
         let mut recorder = Recorder {
             device,
             config,
@@ -191,11 +312,15 @@ impl Recorder {
             ring,
             video: Some(video),
             video_info,
+            source,
             audio: None,
+            audio_info: None,
             audio_label: String::new(),
-            started: Instant::now(),
+            started: now,
             restarted: false,
             nvenc_open,
+            fallback,
+            no_frame: NoFrameWatch::new(now),
         };
         recorder.start_audio();
         Ok(recorder)
@@ -204,6 +329,38 @@ impl Recorder {
     /// The ring that holds the last seconds of packets.
     pub fn ring(&self) -> &Arc<PacketRing> {
         &self.ring
+    }
+
+    /// What the video records now: after a fallback, the monitor of the window.
+    pub fn video_input(&self) -> VideoInput {
+        self.config.video
+    }
+
+    /// Why a window capture became a monitor capture, or `None`.
+    pub fn fallback(&self) -> Option<&WindowFallback> {
+        self.fallback.as_ref()
+    }
+
+    /// The capture mode for the console and the tray: `window`, `monitor`,
+    /// `monitor: <short fallback reason>` or `test pattern`.
+    pub fn capture_label(&self) -> String {
+        match (self.config.video, &self.fallback) {
+            (VideoInput::Synthetic(_), _) => "test pattern".into(),
+            (_, Some(fallback)) => format!("monitor: {}", fallback.short()),
+            (
+                VideoInput::Capture {
+                    target: CaptureTarget::Window(_),
+                    ..
+                },
+                None,
+            ) => "window".into(),
+            (_, None) => "monitor".into(),
+        }
+    }
+
+    /// The source size in pixels at the start of the video (window, monitor or pattern).
+    pub fn source_size(&self) -> (u32, u32) {
+        self.source
     }
 
     /// The output size, frame rate and the quality flag.
@@ -243,11 +400,34 @@ impl Recorder {
     /// Checks that video packets still arrive. If the pipeline stopped or no video packet
     /// came for 2 s, stops the audio too (so the ring does not grow with audio only) and
     /// restarts both once per run (`docs/PLAN.md` section 5.10).
-    pub fn check_video(&mut self) -> Health {
+    ///
+    /// A window capture: a closed window gives [`Health::TargetClosed`]. When `game_focused`
+    /// adds up to [`WINDOW_NO_FRAMES`] without a new frame, the video switches to the monitor
+    /// of the window. Until the first frame, the stall check waits.
+    pub fn check_video(&mut self, game_focused: bool) -> Health {
         let Some(video) = &self.video else {
             return Health::Failed("video is stopped".into());
         };
         let running = video.is_running();
+        if let VideoInput::Capture {
+            target: CaptureTarget::Window(hwnd),
+            cursor,
+        } = self.config.video
+        {
+            if !window_exists(hwnd) {
+                self.stop_media();
+                return Health::TargetClosed;
+            }
+            if running {
+                let frames = video.stats().frames_captured;
+                if self.no_frame.update(Instant::now(), game_focused, frames) {
+                    return self.switch_to_monitor(hwnd, cursor, WindowFallback::NoFrames);
+                }
+                if frames == 0 {
+                    return Health::Running;
+                }
+            }
+        }
         let stalled = self.started.elapsed() > STARTUP_GRACE
             && !self.ring.wait_for(qpc_now() - STALL, Duration::ZERO);
         if running && !stalled {
@@ -272,10 +452,65 @@ impl Recorder {
                 self.video_info = video.stream_info().clone();
                 self.video = Some(video);
                 self.started = Instant::now();
+                self.no_frame = NoFrameWatch::new(self.started);
                 self.start_audio();
                 Health::Restarted(reason)
             }
             Err(e) => Health::Failed(format!("{reason}; restart failed: {e:#}")),
+        }
+    }
+
+    /// Stops the window capture and starts the video on the monitor of window `hwnd`, with
+    /// the output size for that monitor. The audio runs on.
+    fn switch_to_monitor(&mut self, hwnd: isize, cursor: bool, why: WindowFallback) -> Health {
+        if let Some(video) = self.video.take()
+            && let Err(e) = video.stop()
+        {
+            tracing::warn!("window capture stopped with an error: {e}");
+        }
+        let reason = why.to_string();
+        self.config.video = VideoInput::Capture {
+            target: monitor_of_window(hwnd),
+            cursor,
+        };
+        self.ring.clear();
+        match open_video(
+            &self.device,
+            self.config.video,
+            self.settings.bitrate,
+            self.config.max_fps,
+            &self.ring,
+        ) {
+            Ok(OpenedVideo {
+                video,
+                settings,
+                source,
+            }) => {
+                self.settings = settings;
+                self.source = source;
+                self.video_info = video.stream_info().clone();
+                self.video = Some(video);
+                self.started = Instant::now();
+                self.set_stream_info(self.audio_info.clone());
+                self.fallback = Some(why);
+                Health::SwitchedToMonitor(reason)
+            }
+            Err(e) => {
+                self.stop_media();
+                Health::Failed(format!("{reason}; the monitor capture failed: {e:#}"))
+            }
+        }
+    }
+
+    /// Stops video and audio without a restart.
+    fn stop_media(&mut self) {
+        if let Some(video) = self.video.take()
+            && let Err(e) = video.stop()
+        {
+            tracing::warn!("video stopped with an error: {e}");
+        }
+        if let Some(audio) = self.audio.take() {
+            audio.stop();
         }
     }
 
@@ -331,7 +566,8 @@ impl Recorder {
         }
     }
 
-    fn set_stream_info(&self, audio: Option<AudioStreamInfo>) {
+    fn set_stream_info(&mut self, audio: Option<AudioStreamInfo>) {
+        self.audio_info = audio.clone();
         self.ring.set_stream_info(StreamInfo {
             video: self.video_info.clone(),
             audio,
@@ -421,6 +657,43 @@ fn live_label(capture: &AudioCapture, config: &AudioConfig) -> String {
     parts.join(" + ")
 }
 
+/// A started video pipeline with its encoder settings and source size.
+struct OpenedVideo {
+    video: VideoPipeline,
+    settings: EncoderSettings,
+    source: (u32, u32),
+}
+
+/// Reads the source size, picks the output format for `bitrate` and starts the video.
+fn open_video(
+    device: &GpuDevice,
+    input: VideoInput,
+    bitrate: u32,
+    max_fps: u32,
+    ring: &Arc<PacketRing>,
+) -> anyhow::Result<OpenedVideo> {
+    let source = match input {
+        VideoInput::Capture { target, .. } => target
+            .source_size()
+            .with_context(|| format!("cannot read the size of {target:?}"))?,
+        VideoInput::Synthetic(_) => SYNTHETIC_SIZE,
+    };
+    anyhow::ensure!(
+        source.0 > 0 && source.1 > 0,
+        "the capture target has no size ({}x{})",
+        source.0,
+        source.1
+    );
+    let output = pick_output(source.0, source.1, bitrate, max_fps);
+    let settings = EncoderSettings::new(output, bitrate);
+    let video = start_video(device, input, &settings, ring)?;
+    Ok(OpenedVideo {
+        video,
+        settings,
+        source,
+    })
+}
+
 fn start_video(
     device: &GpuDevice,
     input: VideoInput,
@@ -429,13 +702,9 @@ fn start_video(
 ) -> anyhow::Result<VideoPipeline> {
     let sink: Arc<dyn PacketSink> = ring.clone();
     let pipeline = match input {
-        VideoInput::Screen { cursor } => VideoPipeline::start(
-            device,
-            CaptureTarget::primary_monitor(),
-            cursor,
-            settings,
-            sink,
-        ),
+        VideoInput::Capture { target, cursor } => {
+            VideoPipeline::start(device, target, cursor, settings, sink)
+        }
         VideoInput::Synthetic(mode) => {
             let (width, height) = match mode {
                 SyntheticMode::Pattern => SYNTHETIC_SIZE,
@@ -445,4 +714,38 @@ fn start_video(
         }
     };
     pipeline.context("the video pipeline does not start (capture or NVENC)")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_frame_watch_counts_only_focus_time_without_new_frames() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut watch = NoFrameWatch::new(t0);
+        // 2.5 s with focus, then 10 s without focus: not yet.
+        assert!(!watch.update(at(2_500), true, 0));
+        assert!(!watch.update(at(12_500), false, 0));
+        // 0.5 s more focus reaches 3 s.
+        assert!(watch.update(at(13_000), true, 0));
+    }
+
+    #[test]
+    fn no_frame_watch_restarts_on_a_new_frame() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut watch = NoFrameWatch::new(t0);
+        assert!(!watch.update(at(2_900), true, 0));
+        // A frame came: the count starts again.
+        assert!(!watch.update(at(3_000), true, 1));
+        assert!(!watch.update(at(5_900), true, 1));
+        assert!(watch.update(at(6_000), true, 1));
+        // Frames every check never reach the limit.
+        let mut busy = NoFrameWatch::new(t0);
+        for i in 1..100u64 {
+            assert!(!busy.update(at(i * 500), true, i));
+        }
+    }
 }

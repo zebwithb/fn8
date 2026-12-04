@@ -1,24 +1,24 @@
 //! Foreground game detection, fullscreen checks, arming rules, and elevation checks.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::ffi::c_void;
 use std::mem::size_of;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crossbeam_channel::Sender;
 use fn8_types::config::GamesConfig;
 use fn8_types::events::{ForegroundWindow, GameEvent};
-use windows::Win32::Foundation::{HWND, RECT, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{HANDLE, HWND, RECT, WAIT_OBJECT_0};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
 };
 use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
 use windows::Win32::System::Threading::{
     INFINITE, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_SYNCHRONIZE, ResetEvent,
 };
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -33,9 +33,6 @@ use crate::InputError;
 use crate::win_util::{
     EventHandle, OwnedHandle, extract_exe_name, is_process_exited, query_process_info,
 };
-
-/// How often the watcher checks whether previously focused processes have exited.
-const PID_CHECK_INTERVAL: Duration = Duration::from_millis(250);
 
 /// Built-in lowercase executable names that never auto-arm the replay buffer, even
 /// when running fullscreen (unless the user explicitly adds them to `GamesConfig::allow`).
@@ -249,33 +246,70 @@ pub fn is_elevated(pid: u32) -> Option<bool> {
 /// Foreground window and process-exit watcher backed by Win32 `SetWinEventHook`.
 ///
 /// Uses `EVENT_SYSTEM_FOREGROUND` with `WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS`
-/// on its own message thread so idle CPU cost is near zero.
+/// on its own message thread. The thread sleeps in `MsgWaitForMultipleObjectsEx` without a
+/// timeout: it wakes only for a focus change, a [`GameWatcher::watch_exit`] call, the exit of
+/// the watched process, or the stop. Exit tracking covers only the one process that
+/// [`GameWatcher::watch_exit`] names (the armed game), never every focused process.
 pub struct GameWatcher {
     stop_flag: Arc<AtomicBool>,
     stop_event: Arc<EventHandle>,
+    watch: Arc<ExitWatchRequest>,
     thread: Option<JoinHandle<()>>,
 }
 
+/// The process whose exit the watcher reports, shared with the watcher thread.
+struct ExitWatchRequest {
+    pid: Mutex<Option<u32>>,
+    changed: EventHandle,
+}
+
+impl ExitWatchRequest {
+    fn pid(&self) -> Option<u32> {
+        *self.pid.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Clears the request if it still names `pid`, so that a later call for the same
+    /// process opens it again.
+    fn clear_if(&self, pid: u32) {
+        let mut guard = self.pid.lock().unwrap_or_else(|p| p.into_inner());
+        if *guard == Some(pid) {
+            *guard = None;
+        }
+    }
+}
+
 impl GameWatcher {
-    /// Starts watching foreground window changes and exits of reported processes.
+    /// Starts watching foreground window changes. No process exit is tracked until
+    /// [`GameWatcher::watch_exit`] names one.
     pub fn start(tx: Sender<GameEvent>) -> Result<Self, InputError> {
+        let new_event = || {
+            EventHandle::new_manual_reset().map_err(|err| InputError::Win32 {
+                action: "CreateEventW",
+                source: err,
+            })
+        };
         let stop_flag = Arc::new(AtomicBool::new(false));
-        let stop_event =
-            Arc::new(
-                EventHandle::new_manual_reset().map_err(|err| InputError::Win32 {
-                    action: "CreateEventW",
-                    source: err,
-                })?,
-            );
+        let stop_event = Arc::new(new_event()?);
+        let watch = Arc::new(ExitWatchRequest {
+            pid: Mutex::new(None),
+            changed: new_event()?,
+        });
 
         let worker_stop_flag = Arc::clone(&stop_flag);
         let worker_stop_event = Arc::clone(&stop_event);
+        let worker_watch = Arc::clone(&watch);
         let (ready_tx, ready_rx) = crossbeam_channel::bounded::<Result<(), InputError>>(1);
 
         let thread = thread::Builder::new()
             .name("fn8-game-watch".to_owned())
             .spawn(move || {
-                watcher_thread_main(tx, worker_stop_flag, worker_stop_event, ready_tx);
+                watcher_thread_main(
+                    tx,
+                    worker_stop_flag,
+                    worker_stop_event,
+                    worker_watch,
+                    ready_tx,
+                );
             })
             .map_err(InputError::ThreadSpawn)?;
 
@@ -283,6 +317,7 @@ impl GameWatcher {
             Ok(Ok(())) => Ok(Self {
                 stop_flag,
                 stop_event,
+                watch,
                 thread: Some(thread),
             }),
             Ok(Err(err)) => {
@@ -294,6 +329,14 @@ impl GameWatcher {
                 Err(InputError::StartupAborted)
             }
         }
+    }
+
+    /// Sends `GameEvent::Exited { pid }` once when process `pid` ends, and stops tracking the
+    /// process that an earlier call named. `None` tracks no process. A process that is
+    /// already gone gives the event at once.
+    pub fn watch_exit(&self, pid: Option<u32>) {
+        *self.watch.pid.lock().unwrap_or_else(|p| p.into_inner()) = pid;
+        self.watch.changed.signal();
     }
 
     /// Stops the watcher thread, unhooks the WinEvent hook, and waits for the thread to exit.
@@ -316,61 +359,63 @@ impl Drop for GameWatcher {
     }
 }
 
+/// How the watcher thread learns that the watched process ended.
+enum ExitTracker {
+    /// No process is watched.
+    Idle,
+    /// A `SYNCHRONIZE` handle that the thread waits on: no polling.
+    Handle { pid: u32, handle: OwnedHandle },
+    /// Windows denied `SYNCHRONIZE` (for example a process that anti-cheat software
+    /// protects): a check once per [`EXIT_POLL_INTERVAL`].
+    Poll {
+        pid: u32,
+        creation_time: Option<u64>,
+    },
+}
+
+/// Check interval for a watched process that cannot be opened with `SYNCHRONIZE`.
+const EXIT_POLL_INTERVAL: Duration = Duration::from_secs(1);
+
+impl ExitTracker {
+    /// Opens `pid` for exit tracking. `None` if the process is already gone.
+    fn open(pid: u32) -> Option<ExitTracker> {
+        // SAFETY: `SYNCHRONIZE` only allows a wait on the process; the handle is closed by
+        // `OwnedHandle`.
+        match unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) } {
+            Ok(handle) => Some(ExitTracker::Handle {
+                pid,
+                handle: OwnedHandle::new(handle),
+            }),
+            Err(_) => {
+                let creation_time = query_process_info(pid)?.creation_time;
+                if is_process_exited(pid, creation_time) {
+                    None
+                } else {
+                    Some(ExitTracker::Poll { pid, creation_time })
+                }
+            }
+        }
+    }
+
+    fn pid(&self) -> Option<u32> {
+        match self {
+            ExitTracker::Idle => None,
+            ExitTracker::Handle { pid, .. } | ExitTracker::Poll { pid, .. } => Some(*pid),
+        }
+    }
+}
+
 struct WatcherState {
     tx: Sender<GameEvent>,
-    /// Processes reported via `GameEvent::Foreground`, mapped to their creation `FILETIME`.
-    tracked: HashMap<u32, Option<u64>>,
 }
 
 impl WatcherState {
-    fn new(tx: Sender<GameEvent>) -> Self {
-        Self {
-            tx,
-            tracked: HashMap::new(),
+    fn handle_foreground(&self, hwnd: HWND) {
+        if let Some(window) = inspect_foreground_window(hwnd)
+            && let Err(err) = self.tx.try_send(GameEvent::Foreground(window))
+        {
+            tracing::debug!(?err, "could not deliver Foreground event");
         }
-    }
-
-    fn handle_foreground(&mut self, hwnd: HWND) {
-        if let Some((window, creation_time)) = inspect_foreground_window(hwnd) {
-            let pid = window.pid;
-            match self.tracked.get(&pid).copied() {
-                Some(Some(old_ct)) if creation_time.is_some_and(|new_ct| new_ct != old_ct) => {
-                    if let Err(err) = self.tx.try_send(GameEvent::Exited { pid }) {
-                        tracing::debug!(?err, pid, "could not deliver recycled-PID Exited event");
-                    }
-                    self.tracked.insert(pid, creation_time);
-                }
-                None => {
-                    self.tracked.insert(pid, creation_time);
-                }
-                _ => {}
-            }
-            if let Err(err) = self.tx.try_send(GameEvent::Foreground(window)) {
-                tracing::debug!(?err, "could not deliver Foreground event");
-            }
-        }
-    }
-
-    fn poll_exited_processes(&mut self) {
-        if self.tracked.is_empty() {
-            return;
-        }
-        let mut exited = Vec::new();
-        for (&pid, &creation_time) in &self.tracked {
-            if is_process_exited(pid, creation_time) {
-                exited.push(pid);
-            }
-        }
-        for pid in exited {
-            self.tracked.remove(&pid);
-            if let Err(err) = self.tx.try_send(GameEvent::Exited { pid }) {
-                tracing::debug!(?err, pid, "could not deliver Exited event");
-            }
-        }
-    }
-
-    fn has_tracked(&self) -> bool {
-        !self.tracked.is_empty()
     }
 }
 
@@ -382,10 +427,11 @@ fn watcher_thread_main(
     tx: Sender<GameEvent>,
     stop_flag: Arc<AtomicBool>,
     stop_event: Arc<EventHandle>,
+    watch: Arc<ExitWatchRequest>,
     ready_tx: Sender<Result<(), InputError>>,
 ) {
     WATCHER_STATE.with(|slot| {
-        *slot.borrow_mut() = Some(WatcherState::new(tx));
+        *slot.borrow_mut() = Some(WatcherState { tx: tx.clone() });
     });
 
     // SAFETY: `WINEVENT_OUTOFCONTEXT` delivers callbacks on this thread during message
@@ -418,8 +464,8 @@ fn watcher_thread_main(
     let initial_hwnd = unsafe { GetForegroundWindow() };
     if !initial_hwnd.0.is_null() {
         WATCHER_STATE.with(|slot| {
-            if let Ok(mut guard) = slot.try_borrow_mut()
-                && let Some(state) = guard.as_mut()
+            if let Ok(guard) = slot.try_borrow()
+                && let Some(state) = guard.as_ref()
             {
                 state.handle_foreground(initial_hwnd);
             }
@@ -431,9 +477,14 @@ fn watcher_thread_main(
         return;
     }
 
-    let mut last_pid_check = Instant::now();
-    let handles = [stop_event.raw()];
+    let mut tracker = ExitTracker::Idle;
     let mut msg = MSG::default();
+    let send_exited = |pid: u32| {
+        watch.clear_if(pid);
+        if let Err(err) = tx.try_send(GameEvent::Exited { pid }) {
+            tracing::debug!(?err, pid, "could not deliver Exited event");
+        }
+    };
 
     while !stop_flag.load(Ordering::Acquire) {
         // Drain all queued Win32 / WinEvent messages before sleeping.
@@ -457,32 +508,29 @@ fn watcher_thread_main(
             break;
         }
 
-        let has_tracked = WATCHER_STATE.with(|slot| {
-            if let Ok(mut guard) = slot.try_borrow_mut()
-                && let Some(state) = guard.as_mut()
-            {
-                if last_pid_check.elapsed() >= PID_CHECK_INTERVAL {
-                    state.poll_exited_processes();
-                    last_pid_check = Instant::now();
-                }
-                state.has_tracked()
-            } else {
-                false
-            }
-        });
+        if let ExitTracker::Poll { pid, creation_time } = tracker
+            && is_process_exited(pid, creation_time)
+        {
+            tracker = ExitTracker::Idle;
+            send_exited(pid);
+        }
 
-        let timeout_ms = if has_tracked {
-            let remaining = PID_CHECK_INTERVAL.saturating_sub(last_pid_check.elapsed());
-            remaining.as_millis().clamp(1, u128::from(u32::MAX - 1)) as u32
-        } else {
-            INFINITE
+        let mut handles = [stop_event.raw(), watch.changed.raw(), HANDLE::default()];
+        let mut count = 2;
+        if let ExitTracker::Handle { handle, .. } = &tracker {
+            handles[2] = handle.raw();
+            count = 3;
+        }
+        let timeout_ms = match tracker {
+            ExitTracker::Poll { .. } => EXIT_POLL_INTERVAL.as_millis() as u32,
+            _ => INFINITE,
         };
 
-        // SAFETY: `handles` contains the valid manual-reset `stop_event` handle owned by
-        // `Arc<EventHandle>` for the duration of this call.
+        // SAFETY: the first `count` entries of `handles` are valid handles (the stop event,
+        // the change event and the process handle of `tracker`) that outlive this call.
         let wait = unsafe {
             MsgWaitForMultipleObjectsEx(
-                Some(&handles),
+                Some(&handles[..count]),
                 timeout_ms,
                 QS_ALLINPUT,
                 MWMO_INPUTAVAILABLE,
@@ -490,6 +538,26 @@ fn watcher_thread_main(
         };
         if wait == WAIT_OBJECT_0 {
             break;
+        }
+        if wait.0 == WAIT_OBJECT_0.0 + 1 {
+            // SAFETY: `watch.changed` is a valid manual-reset event owned by `watch`.
+            let _ = unsafe { ResetEvent(watch.changed.raw()) };
+            let wanted = watch.pid();
+            if wanted != tracker.pid() {
+                tracker = ExitTracker::Idle;
+                if let Some(pid) = wanted {
+                    match ExitTracker::open(pid) {
+                        Some(opened) => tracker = opened,
+                        None => send_exited(pid),
+                    }
+                }
+            }
+        } else if count == 3
+            && wait.0 == WAIT_OBJECT_0.0 + 2
+            && let Some(pid) = tracker.pid()
+        {
+            tracker = ExitTracker::Idle;
+            send_exited(pid);
         }
     }
 
@@ -522,15 +590,15 @@ unsafe extern "system" fn win_event_proc(
     }
 
     WATCHER_STATE.with(|slot| {
-        if let Ok(mut guard) = slot.try_borrow_mut()
-            && let Some(state) = guard.as_mut()
+        if let Ok(guard) = slot.try_borrow()
+            && let Some(state) = guard.as_ref()
         {
             state.handle_foreground(hwnd);
         }
     });
 }
 
-fn inspect_foreground_window(hwnd: HWND) -> Option<(ForegroundWindow, Option<u64>)> {
+fn inspect_foreground_window(hwnd: HWND) -> Option<ForegroundWindow> {
     if hwnd.0.is_null() {
         return None;
     }
@@ -547,13 +615,12 @@ fn inspect_foreground_window(hwnd: HWND) -> Option<(ForegroundWindow, Option<u64
     let info = query_process_info(pid)?;
     let fullscreen = is_hwnd_fullscreen(hwnd);
 
-    let window = ForegroundWindow {
+    Some(ForegroundWindow {
         hwnd: hwnd.0 as isize,
         pid,
         exe: info.exe,
         fullscreen,
-    };
-    Some((window, info.creation_time))
+    })
 }
 
 fn is_hwnd_fullscreen(hwnd: HWND) -> bool {
@@ -589,6 +656,7 @@ fn is_hwnd_fullscreen(hwnd: HWND) -> bool {
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
+    use std::time::Instant;
 
     use super::*;
 
@@ -775,25 +843,73 @@ mod tests {
     }
 
     #[test]
-    fn watcher_state_emits_exited_once_for_gone_pid() {
-        let (tx, rx) = crossbeam_channel::bounded(8);
-        let mut state = WatcherState::new(tx);
-        let missing_pid = u32::MAX - 1;
-        let self_pid = std::process::id();
-        let self_info = query_process_info(self_pid).expect("must query current process");
+    fn exit_tracker_waits_on_a_live_process_and_rejects_a_gone_one() {
+        let tracker = ExitTracker::open(std::process::id()).expect("this process runs");
+        assert!(matches!(tracker, ExitTracker::Handle { .. }));
+        assert_eq!(tracker.pid(), Some(std::process::id()));
+        assert!(ExitTracker::open(u32::MAX - 1).is_none());
+    }
 
-        state.tracked.insert(missing_pid, None);
-        state.tracked.insert(self_pid, self_info.creation_time);
+    /// A child process without a window that runs until the test ends it.
+    fn quiet_child() -> std::process::Child {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::process::Command::new("ping")
+            .args(["-n", "60", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .expect("ping starts")
+    }
 
-        state.poll_exited_processes();
-        assert_eq!(rx.try_recv(), Ok(GameEvent::Exited { pid: missing_pid }));
-        assert!(rx.try_recv().is_err());
-        assert!(!state.tracked.contains_key(&missing_pid));
-        assert!(state.tracked.contains_key(&self_pid));
+    fn next_exit(rx: &crossbeam_channel::Receiver<GameEvent>, limit: Duration) -> Option<u32> {
+        let deadline = Instant::now() + limit;
+        while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+            match rx.recv_timeout(left) {
+                Ok(GameEvent::Exited { pid }) => return Some(pid),
+                Ok(GameEvent::Foreground(_)) => {}
+                Err(_) => return None,
+            }
+        }
+        None
+    }
 
-        // Polling again does not duplicate the Exited event.
-        state.poll_exited_processes();
-        assert!(rx.try_recv().is_err());
+    #[test]
+    #[ignore = "live Windows WinEvent hook test; run with --ignored"]
+    fn live_watch_exit_reports_only_the_watched_process() {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let watcher = GameWatcher::start(tx).expect("GameWatcher must start");
+        let mut watched = quiet_child();
+        let mut other = quiet_child();
+        watcher.watch_exit(Some(watched.id()));
+        // Give the watcher thread time to open the process before it ends.
+        std::thread::sleep(Duration::from_millis(100));
+
+        other.kill().unwrap();
+        other.wait().unwrap();
+        assert_eq!(
+            next_exit(&rx, Duration::from_millis(500)),
+            None,
+            "an unwatched process must not give an Exited event"
+        );
+
+        let killed = Instant::now();
+        watched.kill().unwrap();
+        watched.wait().unwrap();
+        assert_eq!(next_exit(&rx, Duration::from_secs(1)), Some(watched.id()));
+        let latency = killed.elapsed();
+        println!("live_watch_exit latency={latency:?}");
+        assert_eq!(
+            next_exit(&rx, Duration::from_millis(300)),
+            None,
+            "one event only"
+        );
+
+        // A process that is already gone gives the event at once.
+        watcher.watch_exit(Some(u32::MAX - 1));
+        assert_eq!(next_exit(&rx, Duration::from_secs(1)), Some(u32::MAX - 1));
+        watcher.stop();
     }
 
     #[test]

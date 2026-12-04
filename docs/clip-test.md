@@ -1,6 +1,6 @@
 # Clip test with fn8.exe
 
-This test checks the first fn8 build in a real game. fn8 keeps the last 30 seconds of your main monitor in memory. When you press F8, fn8 saves these 30 seconds as an MP4 file under the Discord limit (20 MB). Then you paste the clip into Discord.
+This test checks fn8 in a real game. fn8 waits until a game gets focus. Then it keeps the last 30 seconds of the game window in memory. Other windows, notifications and the desktop stay out of the clip, also after Alt+Tab. When you press F8, fn8 saves these 30 seconds as an MP4 file under the Discord limit (20 MB). Then you paste the clip into Discord.
 
 This build shows a tray icon and runs in a PowerShell window. Keep the PowerShell window open so you can copy its text after the test.
 
@@ -16,9 +16,8 @@ If you hear your friends twice in a clip, your microphone records your speakers.
 
 ## Before the test
 
-1. Put the game on your main monitor. fn8 records only the main monitor.
-2. Set the game to borderless window mode, if the game has it. Exclusive fullscreen can stop the screen capture.
-3. Keep NVIDIA Instant Replay as it is. This test does not measure the FPS.
+1. Set the game to borderless window mode, if the game has it. In exclusive fullscreen, fn8 can get no picture from the game window. Then fn8 records the whole monitor of the game and tells you why.
+2. Keep NVIDIA Instant Replay as it is. This test does not measure the FPS.
 
 ## Part A: Make the test build
 
@@ -42,14 +41,19 @@ If the script says `FFmpeg is missing`, run `powershell -NoProfile -ExecutionPol
 
 ## Part B: Record a clip
 
+fn8 starts the buffer for a game when the game window gets focus and covers the whole monitor (fullscreen or borderless). The `--game Overwatch.exe` flag also starts it for Overwatch in a window. fn8 stops the buffer when the game ends.
+
 1. Paste the command into the PowerShell window and press Enter.
-2. Make sure that fn8 shows `Waiting for Overwatch.exe. Start the game now.`
-3. Start Overwatch.
-4. Make sure that fn8 shows `Found Overwatch.exe` and `Buffer on: ...`.
+2. Make sure that fn8 shows `Waiting for a game. fn8 starts the buffer when a game gets focus (window capture).`
+3. Start Overwatch and click its window.
+4. Make sure that fn8 shows `Game: Overwatch.exe` and `Buffer on: Overwatch (window), ...`.
 5. Play for at least 30 seconds.
-6. Press F8 at a moment that you want to keep.
-7. Listen for the save sound. The game also receives F8.
-8. Play on. Press F8 again for more clips. Each clip holds the 30 seconds before its key press.
+6. Press Alt+Tab once, look at another window for 5 seconds, and go back to the game.
+7. Press F8 at a moment that you want to keep.
+8. Listen for the save sound. The game also receives F8.
+9. Play on. Press F8 again for more clips. Each clip holds the 30 seconds before its key press.
+
+If fn8 shows `the game window gave no new frame` or `the window capture did not start`, fn8 records the whole monitor of the game from then on. Send that line to the agent.
 
 Each save writes one line in the PowerShell window, for example:
 
@@ -65,6 +69,7 @@ Every 10 seconds, fn8 also writes one status line that starts with `Buffer`.
 2. Type `%USERPROFILE%\Videos\fn8\Overwatch` and press Enter.
 3. Make sure that the folder has one MP4 file for each F8 press.
 4. Open a clip and watch it. Make sure that you hear the game sound, the Discord voice chat and your voice.
+5. Make sure that the clip shows only the game, also at the moment of the Alt+Tab of Part B, step 6. The other window must not be in the clip.
 
 ## Part D: Paste the clip into Discord
 
@@ -81,11 +86,11 @@ If you saved another clip after the clip that you want, drag the file from the f
 
 ## Tray icon
 
-When `fn8.exe` runs, an icon shows in the Windows system tray (near the clock). Move the mouse pointer over the icon to see the status tooltip.
+When `fn8.exe` runs, an icon shows in the Windows system tray (near the clock). Move the mouse pointer over the icon to see the status tooltip. While fn8 records a game, the tooltip names the game and the capture mode, for example `fn8: buffering Overwatch (window) | 30 s, 20 MB | ...`.
 
 | Icon | State |
 |---|---|
-| Gray ring | Off (waiting for the game, or buffer off) |
+| Gray ring | Off (waiting for a game, or buffer off) |
 | Green ring with a dot | Buffering |
 | White disc with an arrow (1 second) | Clip saved |
 | Red triangle | Error (the tooltip names the error) |
@@ -94,7 +99,7 @@ Click or right-click the tray icon to open the menu:
 
 1. The top line shows the current status.
 2. `Save clip (F8)` saves the last 30 seconds, the same as pressing F8.
-3. `Buffer on` turns the buffer off or on. Turning it off stops the recorder and clears the buffer in memory.
+3. `Buffer on` turns the buffer off or on. Turning it off stops the recorder, clears the buffer in memory, and stops the game detection. Turning it on records the game that has focus. If no game has focus, fn8 records the main monitor (clip folder `Desktop`) until a game gets focus.
 4. `Open library` opens the clip folder in File Explorer.
 5. `Settings` opens `%APPDATA%\fn8\config.toml` in your default editor. If the file does not exist, fn8 creates it with the default settings first.
 6. `Quit` stops fn8 cleanly, the same as Ctrl+C.
@@ -111,6 +116,7 @@ Add these flags to the command of Part B, step 1:
 | Flag | Result |
 |---|---|
 | `--limit-mb 50` | Clips up to 50 MB for Discord Nitro Basic. The picture is sharper. |
+| `--capture monitor` | Record the whole monitor of the game, not only the game window. |
 | `--seconds 15` | Clips of 15 seconds. |
 | `--no-sound` | No save sound. |
 | `--no-clipboard` | fn8 does not change the clipboard. |
@@ -119,7 +125,7 @@ Add these flags to the command of Part B, step 1:
 | `--discord off` | No Discord voice chat in the clip. |
 | `--normalize off` | Do not adjust the clip volume on save. |
 
-Without `--game`, fn8 records all sound of the PC, not only the game. That sound already contains Discord. Your microphone is also in the clip, unless you add `--mic off`.
+When fn8 records a game, the clip has the sound of that game and the Discord voice chat. Other sound of the PC stays out. Your microphone is also in the clip, unless you add `--mic off`.
 
 ## What to send back
 
@@ -130,5 +136,6 @@ Send these items to the agent after the test:
 3. Tell whether the clip played in Discord, with sound.
 4. Tell whether the game felt slower while fn8 ran.
 5. Tell whether the tray icon showed each state, flashed on F8, opened its menu, and exited on `Quit`.
+6. Tell whether fn8 started the buffer by itself when Overwatch got focus, and whether the tooltip named Overwatch.
 
 If something fails, also send the line that starts with `fn8:`, `Save failed`, `Video stopped` or `No frames`. If the PowerShell window closed, start fn8 again and send the first 10 lines.
