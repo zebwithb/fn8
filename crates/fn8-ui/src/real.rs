@@ -24,7 +24,8 @@ use crate::backend::{Backend, EventSink, Recycler};
 use crate::config_store::{read_config_file, write_config_file};
 use crate::error::BackendError;
 use crate::types::{
-    ClipFilter, DeletedClip, ExportRequest, HotkeyTestResult, StorageUsage, UiEvent, vk_to_label,
+    ClipFilter, DeletedClip, ExportRequest, HotkeyTestResult, InputDevice, StorageUsage, UiEvent,
+    vk_to_label,
 };
 
 /// How long a connect attempt waits for the pipe of the recorder.
@@ -423,6 +424,13 @@ impl Backend for RealBackend {
 
     fn config_path(&self) -> Option<PathBuf> {
         Some(self.paths.config.clone())
+    }
+
+    fn list_input_devices(&self) -> Result<Vec<InputDevice>, BackendError> {
+        Ok(fn8_audio::list_input_devices()?
+            .into_iter()
+            .map(InputDevice::from)
+            .collect())
     }
 
     fn subscribe(&self, sink: EventSink) {

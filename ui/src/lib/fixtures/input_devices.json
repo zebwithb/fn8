@@ -1,0 +1,17 @@
+[
+  {
+    "id": "{0.0.1.00000000}.{5f0c2a1e-7b3d-4c8e-9a61-2d4b8e0f13a7}",
+    "name": "Microphone (Fifine AM8)",
+    "is_default": true
+  },
+  {
+    "id": "{0.0.1.00000000}.{a93e6d42-1c57-4f0b-8e2d-6b7a9c3f5e01}",
+    "name": "Sonar - Microphone (SteelSeries Sonar Virtual Audio Device)",
+    "is_default": false
+  },
+  {
+    "id": "{0.0.1.00000000}.{c1d47b88-3e2a-4b6f-a0c9-8f5e2d1b7a64}",
+    "name": "Headset Microphone (Arctis Nova 7)",
+    "is_default": false
+  }
+]

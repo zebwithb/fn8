@@ -6,7 +6,9 @@
 //! # API to deliver
 //!
 //! - `AudioTarget::{Process(u32), System}`.
-//! - `AudioPlan { primary: AudioTarget, discord_voice: bool, microphone: bool }`.
+//! - `AudioPlan { primary: AudioTarget, discord_voice: bool, microphone: bool,
+//!   microphone_device: Option<String> }` (WP-A5: the endpoint ID of the microphone, `None` =
+//!   the default input device).
 //! - `AudioCapture::start(target, microphone: bool, sink: Arc<dyn AudioSink>) -> Result<AudioCapture, AudioError>`:
 //!   48 kHz, 32-bit float, stereo, delivered as `AudioChunk` with the QPC `Ticks` of the first sample.
 //!   `Process(pid)` uses `wasapi::AudioClient::new_application_loopback_client(pid, true)`.
@@ -18,6 +20,13 @@
 //! - `AudioCapture::active_target(&self)`, `fallback_reason(&self)`, `sources(&self) -> Vec<SourceStatus>`, `stop(self)`.
 //!   `has_failed(&self)`: the primary stream or the microphone had a read error (device
 //!   removed). The capture does not recover by itself; the recorder starts a new one.
+//!   `missing_microphone(&self) -> Option<&str>`: the name of a chosen microphone that was
+//!   not active at the start (the capture records the default microphone instead).
+//! - WP-A5 (`docs/workplan/WP-A5.md`): `list_input_devices() -> Result<Vec<InputDevice>, AudioError>`,
+//!   `InputDevice { id, name, is_default }`: the active capture endpoints, without an audio
+//!   client (listing never opens a microphone). `choose_input_device(configured, devices) ->
+//!   MicChoice { endpoint: MicEndpoint, missing }`: the pure device choice.
+//!   `is_endpoint_active(enumerator, id)`: the state of one endpoint, for the device watch.
 //! - Pure functions with tests: the Discord root-finder (`find_discord_roots`), plan rules
 //!   (`should_capture_discord`), the N-stream QPC mixer (`MultiStreamMixer`, plus WP-A1's
 //!   `StreamMixer` and `mix_sample`), and silence fill (`SilenceFiller`, `silence_frames_for_gap`).
@@ -26,6 +35,7 @@
 #![warn(missing_docs)]
 
 pub mod capture;
+pub mod device;
 pub mod discord;
 pub mod mixer;
 pub mod silence;
@@ -33,6 +43,10 @@ pub mod silence;
 pub use capture::{
     AudioCapture, AudioError, AudioPlan, AudioTarget, CHANNELS, MIN_PROCESS_LOOPBACK_BUILD,
     SAMPLE_RATE, SourceKind, SourceStatus, qpc_now_ticks, should_capture_discord,
+};
+pub use device::{
+    InputDevice, MicChoice, MicEndpoint, choose_input_device, is_endpoint_active,
+    list_input_devices,
 };
 pub use discord::{
     DISCORD_EXES, DiscordRoot, ProcessInfo, find_discord_roots, find_running_discord_roots,

@@ -230,3 +230,13 @@ export interface RunningProgram {
   /** True when the program has a visible window. */
   window: boolean;
 }
+
+/** fn8_ui::InputDevice: an active microphone. */
+export interface InputDevice {
+  /** Endpoint ID, the value of `audio.microphone_device`. */
+  id: string;
+  /** Full Windows name. */
+  name: string;
+  /** True for the Windows default input device. */
+  is_default: boolean;
+}

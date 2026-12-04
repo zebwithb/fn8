@@ -144,6 +144,33 @@ pub struct RunningProgram {
     pub window: bool,
 }
 
+/// An active microphone (capture endpoint), for the `Mic device` setting.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InputDevice {
+    /// Endpoint ID, the value of `audio.microphone_device`.
+    pub id: String,
+    /// Full Windows name, for example `Sonar - Microphone (SteelSeries Sonar Virtual Audio
+    /// Device)`.
+    pub name: String,
+    /// True for the Windows default input device.
+    pub is_default: bool,
+}
+
+impl From<fn8_audio::InputDevice> for InputDevice {
+    fn from(device: fn8_audio::InputDevice) -> Self {
+        let fn8_audio::InputDevice {
+            id,
+            name,
+            is_default,
+        } = device;
+        InputDevice {
+            id,
+            name,
+            is_default,
+        }
+    }
+}
+
 /// Disk usage summary for the clip folder shown in the library storage bar.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorageUsage {

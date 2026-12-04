@@ -93,7 +93,9 @@ impl AudioInput {
 /// - `system`: system audio.
 /// - `discord_voice`: mixes the running Discord clients in (`fn8-audio` ignores it for system
 ///   audio, which already contains Discord).
-/// - `microphone`: mixes the default microphone in.
+/// - `microphone`: mixes the microphone in: `microphone_device` by its endpoint ID, or the
+///   default input device. A chosen device that is missing records the default device
+///   ([`Recorder::missing_microphone`]).
 pub fn start_audio_capture(
     audio: &AudioConfig,
     game_pid: Option<u32>,
@@ -108,6 +110,7 @@ pub fn start_audio_capture(
         primary,
         discord_voice: audio.discord_voice,
         microphone: audio.microphone,
+        microphone_device: audio.microphone_device.clone(),
     };
     AudioCapture::start_plan(&plan, sink).map(Some)
 }
@@ -687,6 +690,15 @@ impl Recorder {
         })
     }
 
+    /// The name of the chosen microphone when the running capture records the default
+    /// microphone because the chosen one was missing at the audio start.
+    pub fn missing_microphone(&self) -> Option<&str> {
+        match self.audio.as_ref()?.source.as_ref()? {
+            AudioSource::Live(capture) => capture.missing_microphone(),
+            AudioSource::Synthetic(_) => None,
+        }
+    }
+
     /// Stops the audio capture and starts it again into the same encoder, for example after
     /// the default audio device changed. The video and the ring run on. The time between the
     /// two captures becomes silence in the clip, so audio and video stay in time.
@@ -852,10 +864,10 @@ fn live_label(capture: &AudioCapture, config: &AudioConfig) -> String {
             format!("Discord voice ({})", attached.join(", "))
         });
     }
-    parts.push(if config.microphone {
-        "microphone".into()
-    } else {
-        "microphone off".into()
+    parts.push(match (config.microphone, capture.missing_microphone()) {
+        (false, _) => "microphone off".into(),
+        (true, Some(name)) => format!("default microphone ({name} is missing)"),
+        (true, None) => "microphone".into(),
     });
     parts.join(" + ")
 }

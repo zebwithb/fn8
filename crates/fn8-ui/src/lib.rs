@@ -9,12 +9,14 @@
 //!   save now, hotkey test, first run, clip list (filter, search, sort),
 //!   storage usage, favorite, title, rename, delete through a [`Recycler`],
 //!   undo delete, copy to clipboard, drag-out, open folder, read and write
-//!   config, export prediction, export and its cancel, and the recorder events.
+//!   config, export prediction, export and its cancel, the active microphones
+//!   ([`Backend::list_input_devices`], WP-A5), and the recorder events.
 //! - [`RealBackend`]: the release backend. Clip library (`fn8-library`), the
 //!   config file, the clipboard (`fn8-shell`), the Recycle Bin ([`RecycleBin`]),
-//!   the recorder pipe (`fn8-ipc`) and the export engine (`fn8-export`). Without
-//!   the recorder, the status is `None` ("not running"). One export runs at a
-//!   time; [`Backend::cancel_export`] stops it.
+//!   the recorder pipe (`fn8-ipc`), the export engine (`fn8-export`) and the
+//!   microphone list (`fn8_audio::list_input_devices`). Without the recorder,
+//!   the status is `None` ("not running"). One export runs at a time;
+//!   [`Backend::cancel_export`] stops it.
 //! - [`MockBackend`] with sample clips, and [`RecordingRecycler`], a fake
 //!   recycler, for tests and development.
 //! - [`config_store`]: `config.toml` through `toml_edit`. Writes keep comments
@@ -59,8 +61,8 @@ pub use real::{RealBackend, RealPaths, RecycleBin};
 pub use single_instance::{SingleInstanceGuard, UI_INSTANCE_MUTEX};
 pub use types::{
     AppInfo, ClipFilter, ClipSort, DeletedClip, ExportPrediction, ExportPredictionRequest,
-    ExportRequest, ExportTarget, HotkeyTestResult, RunningProgram, StorageUsage, UI_EVENT, UiEvent,
-    predict_export_budget, vk_to_label,
+    ExportRequest, ExportTarget, HotkeyTestResult, InputDevice, RunningProgram, StorageUsage,
+    UI_EVENT, UiEvent, predict_export_budget, vk_to_label,
 };
 
 /// Start the window with the [`RealBackend`] of the current Windows user.
@@ -129,6 +131,7 @@ pub fn run_with_backend(backend: Arc<dyn Backend>) -> Result<(), tauri::Error> {
             commands::start_recorder,
             commands::play_save_sound,
             commands::running_programs,
+            commands::list_input_devices,
             commands::pick_folder,
             commands::pick_program,
         ])

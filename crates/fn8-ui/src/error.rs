@@ -44,6 +44,9 @@ pub enum BackendError {
     /// A Windows call failed.
     #[error("Windows error: {0}")]
     Windows(#[from] windows::core::Error),
+    /// Listing the audio devices failed.
+    #[error("audio device error: {0}")]
+    Audio(#[from] fn8_audio::AudioError),
 }
 
 impl From<fn8_export::ExportError> for BackendError {

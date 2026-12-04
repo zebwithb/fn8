@@ -1112,6 +1112,7 @@ name = "fn8-ui"
 version = "0.1.0"
 dependencies = [
  "clipboard-win",
+ "fn8-audio",
  "fn8-export",
  "fn8-ipc",
  "fn8-library",

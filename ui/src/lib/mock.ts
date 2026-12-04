@@ -9,6 +9,7 @@ import type { Backend } from "./backend";
 import { predictExport, snapSegments } from "./budget";
 import clipsFixture from "./fixtures/clips.json";
 import configFixture from "./fixtures/config.json";
+import inputDevicesFixture from "./fixtures/input_devices.json";
 import programsFixture from "./fixtures/programs.json";
 import statusFixture from "./fixtures/status.json";
 import storageFixture from "./fixtures/storage.json";
@@ -23,6 +24,7 @@ import type {
   ExportPredictionRequest,
   ExportRequest,
   HotkeyTestResult,
+  InputDevice,
   RunningProgram,
   Status,
   StorageUsage,
@@ -42,6 +44,7 @@ export const SCENARIOS = [
   "first-run-failed",
   "export-slow",
   "export-failed",
+  "mic-missing",
 ] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
@@ -110,6 +113,10 @@ export class MockBackend implements Backend {
       case "first-run-failed":
         this.firstRun = true;
         this.state = { ...(this.state as Status), state: "error", error: "Cannot open the NVENC encoder" };
+        break;
+      case "mic-missing":
+        // A saved microphone that is not active now (unplugged).
+        this.config.audio.microphone_device = "{0.0.1.00000000}.{fn8-unplugged-mic}";
         break;
       default:
         break;
@@ -417,6 +424,10 @@ export class MockBackend implements Backend {
       { exe: "Overwatch.exe", window: true },
       { exe: "Discord.exe", window: true },
     ]);
+  }
+
+  async listInputDevices(): Promise<InputDevice[]> {
+    return structuredClone(inputDevicesFixture);
   }
 
   async pickFolder(): Promise<string | null> {

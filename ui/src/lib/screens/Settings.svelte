@@ -7,6 +7,7 @@
   import Icon from "../components/Icon.svelte";
   import InfoBar from "../components/InfoBar.svelte";
   import KeysList from "../components/KeysList.svelte";
+  import Mark from "../components/Mark.svelte";
   import Menu, { type MenuItem } from "../components/Menu.svelte";
   import Segmented from "../components/Segmented.svelte";
   import Select from "../components/Select.svelte";
@@ -15,7 +16,7 @@
   import Switch from "../components/Switch.svelte";
   import { codeToVk, format, gameName, isFunctionKey, mb, reservedKeyName, vkLabel } from "../format";
   import type { IconName } from "../icons";
-  import type { AppInfo, AudioSource, CaptureMode, Config, ExportPrediction, Theme, VideoCodec } from "../types";
+  import type { AppInfo, AudioSource, CaptureMode, Config, ExportPrediction, InputDevice, Theme, VideoCodec } from "../types";
 
   // The settings (design/v2/spec.md section 7): one section at a time, one
   // row for each setting, a help glyph for each explanation. A change
@@ -57,6 +58,8 @@
   let addMenu = $state<"allow" | "deny" | null>(null);
   let addItems = $state<(MenuItem | null)[]>([]);
   let sectionList = $state<HTMLElement | null>(null);
+  /** The active microphones. `null`: not read yet, or the list failed. */
+  let devices = $state<InputDevice[] | null>(null);
 
   async function update(change: (config: Config) => void, restartsBuffer = false) {
     if (!config) return;
@@ -106,6 +109,15 @@
         () => (clash = null),
       );
     } else clash = null;
+  });
+
+  // The active microphones, read each time the Audio section opens.
+  $effect(() => {
+    if (current !== "Audio") return;
+    void backend.listInputDevices().then(
+      (list) => (devices = list),
+      () => (devices = null),
+    );
   });
 
   async function testKey() {
@@ -198,6 +210,19 @@
   );
   const lowQuality = $derived(output?.output.below_quality_floor ?? false);
   const audioOff = $derived(config ? config.audio.source === "off" && !config.audio.microphone : false);
+  const savedMic = $derived(config?.audio.microphone_device ?? null);
+  /** The saved microphone is not active now: fn8 records the default device. */
+  const micMissing = $derived(savedMic !== null && devices !== null && !devices.some((d) => d.id === savedMic));
+  const micOptions = $derived.by(() => {
+    const list = devices ?? [];
+    const fallback = list.find((d) => d.is_default);
+    const options = [
+      { value: "", label: fallback ? `Default · ${fallback.name}` : "Default" },
+      ...list.map((d) => ({ value: d.id, label: d.name })),
+    ];
+    if (savedMic !== null && !list.some((d) => d.id === savedMic)) options.push({ value: savedMic, label: micMissing ? "Missing" : "…" });
+    return options;
+  });
 </script>
 
 {#snippet row(name: string, tip: string, control: import("svelte").Snippet)}
@@ -381,7 +406,22 @@
           {#snippet microphone()}
             <Switch aria="Microphone" checked={c.audio.microphone} onchange={(on) => update((next) => (next.audio.microphone = on))} />
           {/snippet}
-          {@render row("Microphone", "Adds the default microphone, which fn8 opens only while the buffer is on.", microphone)}
+          {@render row("Microphone", "Adds the microphone, which fn8 opens only while the buffer is on.", microphone)}
+          {#snippet micDevice()}
+            {#if micMissing}<Mark kind="warning" />{/if}
+            <Select
+              options={micOptions}
+              value={c.audio.microphone_device ?? ""}
+              aria="Mic device"
+              disabled={!c.audio.microphone}
+              onchange={(value) => update((next) => (next.audio.microphone_device = value === "" ? null : value))}
+            />
+          {/snippet}
+          {@render row(
+            "Mic device",
+            micMissing ? "This microphone is not connected, so fn8 records the default device." : "The microphone that fn8 adds to each clip.",
+            micDevice,
+          )}
           {#snippet loudness()}
             <Switch aria="Loudness" checked={c.audio.normalize} disabled={audioOff} onchange={(on) => update((next) => (next.audio.normalize = on))} />
           {/snippet}
