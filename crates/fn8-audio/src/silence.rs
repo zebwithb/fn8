@@ -1,7 +1,7 @@
 //! Silence detection and zero-sample gap filling on the QPC timeline.
 //!
 //! WASAPI loopback delivers no buffers while the target process or output endpoint
-//! is silent. [`SilenceFiller`] and [`fill_silence_gaps`] turn gaps in QPC [`Ticks`]
+//! is silent. [`SilenceFiller`] turns gaps in QPC [`Ticks`]
 //! into zero-valued [`AudioChunk`]s so downstream AAC encoding sees an unbroken stream.
 
 use fn8_types::Ticks;
@@ -24,29 +24,11 @@ pub fn silence_frames_for_gap(gap: Ticks, sample_rate: u32, min_gap: Ticks) -> u
     ((gap.0 as i128 * sample_rate as i128 + half_sec) / Ticks::PER_SECOND as i128) as usize
 }
 
-/// Inserts zero-sample [`AudioChunk`]s wherever consecutive chunks in `chunks` have a QPC
-/// gap of at least [`DEFAULT_MIN_SILENCE_GAP`].
-///
-/// Continuous chunks pass through with no extra frames, and emitted chunk timestamps
-/// strictly increase.
-pub fn fill_silence_gaps<I>(chunks: I, sample_rate: u32, channels: u16) -> Vec<AudioChunk>
-where
-    I: IntoIterator<Item = AudioChunk>,
-{
-    let mut filler = SilenceFiller::new(sample_rate, channels);
-    let mut out = Vec::new();
-    for chunk in chunks {
-        filler.push_chunk(chunk, &mut out);
-    }
-    out
-}
-
 /// Stateful QPC timeline tracker that fills silent loopback intervals with zero samples.
 #[derive(Clone, Debug)]
 pub struct SilenceFiller {
     sample_rate: u32,
     channels: u16,
-    min_gap: Ticks,
     anchor_time: Option<Ticks>,
     frames_since_anchor: u64,
     last_emitted_time: Option<Ticks>,
@@ -59,7 +41,6 @@ impl SilenceFiller {
         Self {
             sample_rate,
             channels,
-            min_gap: DEFAULT_MIN_SILENCE_GAP,
             anchor_time: None,
             frames_since_anchor: 0,
             last_emitted_time: None,
@@ -73,18 +54,11 @@ impl SilenceFiller {
         Self {
             sample_rate,
             channels,
-            min_gap: DEFAULT_MIN_SILENCE_GAP,
             anchor_time: Some(start_time),
             frames_since_anchor: 0,
             last_emitted_time: None,
             last_was_silence_fill: false,
         }
-    }
-
-    /// Sets a custom minimum QPC gap threshold before zero samples are inserted.
-    pub fn with_min_gap(mut self, min_gap: Ticks) -> Self {
-        self.min_gap = min_gap;
-        self
     }
 
     /// Expected QPC [`Ticks`] of the next sample frame based on the current anchor.
@@ -115,8 +89,8 @@ impl SilenceFiller {
         };
 
         let gap = chunk.time - expected;
-        if gap >= self.min_gap {
-            let gap_frames = silence_frames_for_gap(gap, self.sample_rate, self.min_gap);
+        if gap >= DEFAULT_MIN_SILENCE_GAP {
+            let gap_frames = silence_frames_for_gap(gap, self.sample_rate, DEFAULT_MIN_SILENCE_GAP);
             if gap_frames > 0 {
                 self.emit_zero_frames(gap_frames, out);
             }
@@ -167,7 +141,7 @@ impl SilenceFiller {
         let Some(expected) = self.expected_next_time() else {
             return;
         };
-        if target_time <= expected || (target_time - expected) < self.min_gap {
+        if target_time <= expected || (target_time - expected) < DEFAULT_MIN_SILENCE_GAP {
             return;
         }
 
@@ -218,6 +192,19 @@ impl SilenceFiller {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Feeds `chunks` through a filler anchored on the first chunk.
+    fn fill_silence_gaps<I>(chunks: I, sample_rate: u32, channels: u16) -> Vec<AudioChunk>
+    where
+        I: IntoIterator<Item = AudioChunk>,
+    {
+        let mut filler = SilenceFiller::new(sample_rate, channels);
+        let mut out = Vec::new();
+        for chunk in chunks {
+            filler.push_chunk(chunk, &mut out);
+        }
+        out
+    }
 
     fn make_chunk(time: Ticks, frames: usize, value: f32) -> AudioChunk {
         AudioChunk {

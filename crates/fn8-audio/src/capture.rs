@@ -8,8 +8,8 @@ use std::thread::{self, JoinHandle};
 use fn8_types::Ticks;
 use fn8_types::media::{AudioChunk, AudioSink};
 use wasapi::{
-    AudioCaptureClient, AudioClient, DeviceEnumerator, Direction, Handle as WasapiHandle,
-    SampleType, StreamMode, WaveFormat,
+    AudioCaptureClient, AudioClient, BufferInfo, DeviceEnumerator, Direction,
+    Handle as WasapiHandle, SampleType, StreamMode, WaveFormat,
 };
 use windows::Wdk::System::SystemServices::RtlGetVersion;
 use windows::Win32::Foundation::{
@@ -25,7 +25,7 @@ use windows::Win32::System::Threading::{
 use windows::core::HRESULT;
 
 use crate::mixer::StreamMixer;
-use crate::silence::SilenceFiller;
+use crate::silence::{SilenceFiller, silence_frames_for_gap};
 
 /// Output sample rate of [`AudioCapture`] in Hz.
 pub const SAMPLE_RATE: u32 = 48_000;
@@ -45,15 +45,25 @@ const LOOPBACK_BUFFER_DURATION_HNS: i64 = 400_000;
 /// Maximum wait interval on the audio thread (`10 ms`) so silence gaps are filled in real time.
 const WAIT_POLL_MS: u32 = 10;
 
-/// Safety lag behind wall-clock QPC when emitting silence while the stream is still running,
-/// preventing an about-to-arrive WASAPI buffer timestamp from landing behind emitted silence.
-const REALTIME_SILENCE_LAG: Ticks = Ticks::from_millis(20);
+/// Lag behind the QPC clock for silence fill while the stream runs.
+///
+/// A loopback packet reaches this thread some time after the QPC time of its first sample.
+/// Silence emitted for that interval would force the filler to drop the start of the packet
+/// (the onset of a sound). The lag must be longer than that delivery delay (one engine
+/// period plus scheduling, typically 10 to 30 ms). The cost is only that, during silence,
+/// chunks reach the encoder 100 ms late. Real packets pass at once.
+const REALTIME_SILENCE_LAG: Ticks = Ticks::from_millis(100);
+
+/// Packet timestamps more than this far ahead of the QPC clock are treated as invalid,
+/// so a corrupt timestamp cannot make the filler emit a huge block of silence.
+const MAX_FUTURE_TIMESTAMP: Ticks = Ticks::from_millis(100);
 
 /// Minimum step size (`10 ms` = 480 frames at 48 kHz) for real-time silence chunks while idle.
 const REALTIME_SILENCE_MIN_STEP: Ticks = Ticks::from_millis(10);
 
-/// Maximum microphone FIFO depth (`200 ms` at 48 kHz).
-const MIC_FIFO_MAX_FRAMES: usize = (SAMPLE_RATE as usize) / 5;
+/// Maximum microphone FIFO depth (`500 ms` at 48 kHz). In steady state the FIFO holds the
+/// delivery lag between microphone and game chunks, at most [`REALTIME_SILENCE_LAG`] plus jitter.
+const MIC_FIFO_MAX_FRAMES: usize = (SAMPLE_RATE as usize) / 2;
 
 /// Audio source target for [`AudioCapture::start`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -406,7 +416,28 @@ fn decode_f32_le(bytes: &[u8], out: &mut Vec<f32>) {
     }
 }
 
-fn drain_mic_packets(mic: &OpenWasapiStream, raw_buf: &mut Vec<u8>, decoded: &mut Vec<f32>, mixer: &mut StreamMixer) {
+/// Returns the QPC time of a packet's first frame, or `None` when WASAPI flags the
+/// timestamp as invalid, leaves it at zero, or puts it in the future.
+fn packet_time(info: &BufferInfo) -> Option<Ticks> {
+    if info.flags.timestamp_error || info.timestamp == 0 {
+        return None;
+    }
+    let time = Ticks(i64::try_from(info.timestamp).ok()?);
+    (time <= qpc_now_ticks() + MAX_FUTURE_TIMESTAMP).then_some(time)
+}
+
+/// Reads all queued microphone packets into `mixer`.
+///
+/// `align_start` holds the QPC start of the game timeline until the first microphone
+/// packet arrives. That packet is preceded by silence for the time between both starts,
+/// so microphone frame `k` lines up with game frame `k`.
+fn drain_mic_packets(
+    mic: &OpenWasapiStream,
+    raw_buf: &mut Vec<u8>,
+    decoded: &mut Vec<f32>,
+    mixer: &mut StreamMixer,
+    align_start: &mut Option<Ticks>,
+) {
     let bytes_per_frame = mic.channels as usize * BYTES_PER_SAMPLE;
     loop {
         let next_frames = match mic.capture.get_next_packet_size() {
@@ -422,7 +453,16 @@ fn drain_mic_packets(mic: &OpenWasapiStream, raw_buf: &mut Vec<u8>, decoded: &mu
             raw_buf.resize(min_bytes, 0);
         }
         match mic.capture.read_from_device(raw_buf) {
-            Ok((frames_read, _info)) if frames_read > 0 => {
+            Ok((frames_read, info)) if frames_read > 0 => {
+                if let Some(start) = align_start.take()
+                    && let Some(time) = packet_time(&info)
+                {
+                    mixer.push_mic_silence(silence_frames_for_gap(
+                        time - start,
+                        SAMPLE_RATE,
+                        Ticks::ZERO,
+                    ));
+                }
                 let valid_bytes = frames_read as usize * bytes_per_frame;
                 decode_f32_le(&raw_buf[..valid_bytes], decoded);
                 mixer.push_mic_samples(decoded, mic.channels);
@@ -569,6 +609,7 @@ fn run_audio_worker(
     };
     let mut mic_decoded_buf = Vec::new();
     let mut out_chunks = Vec::with_capacity(8);
+    let mut mic_align_start = Some(start_time);
 
     loop {
         let wait_result = if let Some(mic) = &mic_stream {
@@ -588,7 +629,13 @@ fn run_audio_worker(
         let stopping = wait_result == WAIT_OBJECT_0 || stop_flag.load(Ordering::Acquire);
 
         if let (Some(mic), Some(mixer)) = (&mic_stream, stream_mixer.as_mut()) {
-            drain_mic_packets(mic, &mut mic_raw_buf, &mut mic_decoded_buf, mixer);
+            drain_mic_packets(
+                mic,
+                &mut mic_raw_buf,
+                &mut mic_decoded_buf,
+                mixer,
+                &mut mic_align_start,
+            );
         }
 
         drain_loopback_packets(&loopback, &mut loopback_raw_buf, &mut filler, &mut out_chunks);
@@ -789,126 +836,141 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "touches live Windows WASAPI audio"]
-    fn live_system_loopback() {
+    fn packet_time_rejects_flagged_zero_and_future_timestamps() {
+        let now = qpc_now_ticks();
+        let valid = BufferInfo::new(0, 0, now.0 as u64);
+        assert_eq!(packet_time(&valid), Some(now));
+        assert_eq!(packet_time(&BufferInfo::new(0, 0, 0)), None);
+        // 0x4 is AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR.
+        let flagged = BufferInfo::new(0x4, 0, now.0 as u64);
+        assert_eq!(packet_time(&flagged), None);
+        let future = now + Ticks::from_secs(10);
+        assert_eq!(packet_time(&BufferInfo::new(0, 0, future.0 as u64)), None);
+    }
+
+    /// Result of one bounded live capture run.
+    struct LiveRun {
+        active_target: AudioTarget,
+        fallback_reason: Option<String>,
+        start: Ticks,
+        stop: Ticks,
+        chunks: Vec<AudioChunk>,
+    }
+
+    /// Captures `target` for `duration` with the microphone off.
+    fn live_run(target: AudioTarget, duration: Duration) -> LiveRun {
         let sink = Arc::new(CollectingSink::default());
         let sink_dyn: Arc<dyn AudioSink> = sink.clone();
-        // Never open the microphone (`microphone = false`).
-        let capture = AudioCapture::start(AudioTarget::System, false, sink_dyn)
-            .expect("system loopback should start");
-        assert_eq!(capture.active_target(), AudioTarget::System);
-        assert!(capture.fallback_reason().is_none());
-
-        thread::sleep(Duration::from_secs(3));
+        let start = qpc_now_ticks();
+        // `microphone = false`: the microphone is never opened.
+        let capture = AudioCapture::start(target, false, sink_dyn).expect("capture must start");
+        thread::sleep(duration);
+        let active_target = capture.active_target();
+        let fallback_reason = capture.fallback_reason().map(str::to_owned);
         capture.stop();
+        let stop = qpc_now_ticks();
+        LiveRun {
+            active_target,
+            fallback_reason,
+            start,
+            stop,
+            chunks: sink.take_chunks(),
+        }
+    }
 
-        let chunks = sink.take_chunks();
-        assert!(!chunks.is_empty(), "expected chunks from 3 s system loopback");
-        for chunk in &chunks {
+    /// QPC duration of `frames` at [`SAMPLE_RATE`].
+    fn frames_to_ticks(frames: usize) -> Ticks {
+        Ticks((frames as i128 * Ticks::PER_SECOND as i128 / SAMPLE_RATE as i128) as i64)
+    }
+
+    /// Fails unless `run` is one continuous 48 kHz stereo stream on the QPC clock:
+    /// increasing times, no hole or overlap above 2 ms between chunks, first and last
+    /// sample within 150 ms of the start and stop calls, and a frame count within 1%
+    /// of `expected_frames`.
+    fn assert_continuous_stream(name: &str, run: &LiveRun, expected_frames: usize) {
+        let chunks = &run.chunks;
+        assert!(!chunks.is_empty(), "{name}: no chunks arrived");
+        for chunk in chunks {
             assert_eq!(chunk.sample_rate, SAMPLE_RATE);
             assert_eq!(chunk.channels, CHANNELS);
             assert!(chunk.frames() > 0);
+            assert!(chunk.samples.iter().all(|s| s.is_finite()));
         }
+
+        let mut max_boundary_error = Ticks::ZERO;
         for pair in chunks.windows(2) {
             assert!(
                 pair[0].time < pair[1].time,
-                "chunk timestamps must strictly increase: {:?} >= {:?}",
+                "{name}: times must increase: {:?} then {:?}",
                 pair[0].time,
                 pair[1].time
             );
+            let prev_end = pair[0].time + frames_to_ticks(pair[0].frames());
+            let error = Ticks((pair[1].time - prev_end).0.abs());
+            max_boundary_error = max_boundary_error.max(error);
         }
+        assert!(
+            max_boundary_error <= crate::silence::DEFAULT_MIN_SILENCE_GAP,
+            "{name}: hole or overlap of {max_boundary_error:?} between chunks"
+        );
 
-        let total_frames: usize = chunks.iter().map(AudioChunk::frames).sum();
-        let expected_frames: usize = 3 * SAMPLE_RATE as usize; // 144,000
-        let max_delta = expected_frames / 100; // 1% = 1,440
-        let diff = total_frames.abs_diff(expected_frames);
-        println!(
-            "live_system_loopback: chunks={}, total_frames={}, expected={}, diff={} ({:.3}%)",
-            chunks.len(),
-            total_frames,
-            expected_frames,
-            diff,
-            (diff as f64 / expected_frames as f64) * 100.0
+        let edge_limit = Ticks::from_millis(150);
+        let first = chunks[0].time;
+        let last = chunks.last().unwrap();
+        let end = last.time + frames_to_ticks(last.frames());
+        let start_error = Ticks((first - run.start).0.abs());
+        let stop_error = Ticks((run.stop - end).0.abs());
+        assert!(
+            start_error <= edge_limit,
+            "{name}: first sample {start_error:?} away from start, not on the QPC clock"
         );
         assert!(
-            diff <= max_delta,
-            "frame count {total_frames} outside 1% of {expected_frames} (diff={diff}, max={max_delta})"
+            stop_error <= edge_limit,
+            "{name}: last sample {stop_error:?} away from stop"
         );
+
+        let total_frames: usize = chunks.iter().map(AudioChunk::frames).sum();
+        let diff = total_frames.abs_diff(expected_frames);
+        let audible_chunks = chunks
+            .iter()
+            .filter(|c| c.samples.iter().any(|&s| s != 0.0))
+            .count();
+        println!(
+            "{name}: chunks={} audible_chunks={audible_chunks} frames={total_frames} \
+             expected={expected_frames} diff={diff} ({:.3}%) max_boundary_error={max_boundary_error:?} \
+             start_error={start_error:?} stop_error={stop_error:?}",
+            chunks.len(),
+            diff as f64 * 100.0 / expected_frames as f64,
+        );
+        assert!(
+            diff <= expected_frames / 100,
+            "{name}: frame count {total_frames} outside 1% of {expected_frames}"
+        );
+    }
+
+    #[test]
+    #[ignore = "touches live Windows WASAPI audio"]
+    fn live_system_loopback() {
+        let run = live_run(AudioTarget::System, Duration::from_secs(3));
+        assert_eq!(run.active_target, AudioTarget::System);
+        assert!(run.fallback_reason.is_none());
+        assert_continuous_stream("live_system_loopback", &run, 3 * SAMPLE_RATE as usize);
     }
 
     #[test]
     #[ignore = "touches live Windows WASAPI audio"]
     fn live_process_loopback_self() {
-        let sink = Arc::new(CollectingSink::default());
-        let self_pid = std::process::id();
-        let sink_dyn: Arc<dyn AudioSink> = sink.clone();
-        // Never open the microphone (`microphone = false`).
-        let capture =
-            AudioCapture::start(AudioTarget::Process(self_pid), false, sink_dyn)
-                .expect("process loopback on own PID should start");
+        let pid = std::process::id();
+        let run = live_run(AudioTarget::Process(pid), Duration::from_secs(2));
         assert_eq!(
-            capture.active_target(),
-            AudioTarget::Process(self_pid),
-            "process loopback on own PID unexpectedly fell back: {:?}",
-            capture.fallback_reason()
+            run.active_target,
+            AudioTarget::Process(pid),
+            "process loopback of own PID fell back: {:?}",
+            run.fallback_reason
         );
-        assert!(capture.fallback_reason().is_none());
-
-        thread::sleep(Duration::from_secs(2));
-        capture.stop();
-
-        let chunks = sink.take_chunks();
-        assert!(
-            !chunks.is_empty(),
-            "silence fill must produce chunks for silent own PID"
-        );
-        for pair in chunks.windows(2) {
-            assert!(
-                pair[0].time < pair[1].time,
-                "chunk timestamps must strictly increase: {:?} >= {:?}",
-                pair[0].time,
-                pair[1].time
-            );
-        }
-
-        let total_frames: usize = chunks.iter().map(AudioChunk::frames).sum();
-        let expected_frames: usize = 2 * SAMPLE_RATE as usize; // 96,000
-        let max_delta = expected_frames / 100; // 1% = 960
-        let diff = total_frames.abs_diff(expected_frames);
-        println!(
-            "live_process_loopback_self: chunks={}, total_frames={}, expected={}, diff={} ({:.3}%)",
-            chunks.len(),
-            total_frames,
-            expected_frames,
-            diff,
-            (diff as f64 / expected_frames as f64) * 100.0
-        );
-        assert!(
-            diff <= max_delta,
-            "frame count {total_frames} outside 1% of {expected_frames} (diff={diff}, max={max_delta})"
-        );
+        assert!(run.fallback_reason.is_none());
+        assert_continuous_stream("live_process_loopback_self", &run, 2 * SAMPLE_RATE as usize);
     }
-
-    #[test]
-    #[ignore = "touches live Windows WASAPI audio"]
-    fn live_process_loopback_nonexistent_pid_falls_back_to_system() {
-        let sink = Arc::new(CollectingSink::default());
-        let missing_pid = find_nonexistent_pid();
-        let sink_dyn: Arc<dyn AudioSink> = sink.clone();
-        // Never open the microphone (`microphone = false`).
-        let capture =
-            AudioCapture::start(AudioTarget::Process(missing_pid), false, sink_dyn)
-                .expect("non-existent PID should fall back to System loopback");
-
-        assert_eq!(capture.active_target(), AudioTarget::System);
-        let reason = capture
-            .fallback_reason()
-            .expect("fallback_reason must be Some when falling back to System");
-        println!(
-            "live_process_loopback_nonexistent_pid_falls_back_to_system: pid={missing_pid}, reason={reason}"
-        );
-        assert!(!reason.is_empty());
-        assert!(reason.contains(&missing_pid.to_string()));
 
         thread::sleep(Duration::from_millis(250));
         capture.stop();

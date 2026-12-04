@@ -23,9 +23,5 @@ pub use capture::{
     AudioCapture, AudioError, AudioTarget, CHANNELS, MIN_PROCESS_LOOPBACK_BUILD, SAMPLE_RATE,
     qpc_now_ticks,
 };
-pub use mixer::{
-    StreamMixer, mix_chunks, mix_sample, mix_samples, mix_samples_in_place, upmix_mono_to_stereo,
-};
-pub use silence::{
-    DEFAULT_MIN_SILENCE_GAP, SilenceFiller, fill_silence_gaps, silence_frames_for_gap,
-};
+pub use mixer::{StreamMixer, mix_sample};
+pub use silence::{DEFAULT_MIN_SILENCE_GAP, SilenceFiller, silence_frames_for_gap};
