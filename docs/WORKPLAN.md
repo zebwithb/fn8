@@ -123,7 +123,8 @@ The main thread writes these briefs after it reviews the wave 1 results, because
 
 | WP | Title | Lane | Depends on |
 |---|---|---|---|
-| WP-REC | Recorder `fn8.exe`: threads, save flow, state, config reload, recovery | omp Opus, high | V1, M1, R1, A1, I1, S1, L1, P1 |
+| [WP-C1](workplan/WP-C1.md) | First clip test build: console `fn8.exe`, F8 saves the last 30 s with audio, sound and clipboard | omp Opus, high | V1, M1, R1, A1, I1, S1, L1 |
+| WP-REC | Recorder `fn8.exe` on top of WP-C1: tray, game detection, IPC, config reload, recovery | omp Opus, high | C1, P1 |
 | WP-U2 | UI screens from the design, real backend | agy Gemini Neon, xhigh | D1, U1, L1, P1, S1 |
 | WP-X1 | Trim and export: keyframe copy, NVDEC to NVENC re-encode, size retry | omp Opus, high | V1, M1 |
 | WP-Q1 | End-to-end tests: synthetic source to saved clip under each limit | agy Gemini Neon, high | REC |
