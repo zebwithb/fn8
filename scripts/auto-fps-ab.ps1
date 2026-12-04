@@ -46,12 +46,12 @@ param(
     [double]$MaxWaitHours = 8,
 
     [Parameter(ParameterSetName = 'Run')]
-    [ValidateRange(1, 10)]
-    [int]$Rounds = 3,
+    [ValidateRange(3, 10)]
+    [int]$Rounds = 5,
 
     [Parameter(ParameterSetName = 'Run')]
     [ValidateRange(5, 600)]
-    [int]$Seconds = 60,
+    [int]$Seconds = 45,
 
     [Parameter(ParameterSetName = 'Run')]
     [ValidateRange(0, 60)]
@@ -196,6 +196,28 @@ function Measure-SpikeSamples {
     return [PSCustomObject]@{ Samples = $count; MeanCpuPct = $cpuSum / $count; MaxCpuPct = $cpuMax; MaxWorkingSetMB = $wsMax }
 }
 
+# Two-sided 95% Student t quantiles for 2 to 9 degrees of freedom; 2.228 (df = 10) above that.
+$script:T95 = @{ 2 = 4.303; 3 = 3.182; 4 = 2.776; 5 = 2.571; 6 = 2.447; 7 = 2.365; 8 = 2.306; 9 = 2.262 }
+
+function Measure-RoundCostCi {
+    # Paired cost of each round (A-i against B-i, run next to each other) and its 95% interval.
+    # Null with fewer than 3 pairs: the interval is not meaningful.
+    param($A, $B)
+    $n = [Math]::Min(@($A.Rounds).Count, @($B.Rounds).Count)
+    if ($n -lt 3) { return $null }
+    $costs = @()
+    for ($i = 0; $i -lt $n; $i++) {
+        $costs += (($A.Rounds[$i].AvgFps - $B.Rounds[$i].AvgFps) / $A.Rounds[$i].AvgFps) * 100.0
+    }
+    $mean = ($costs | Measure-Object -Average).Average
+    $ss = 0.0
+    foreach ($c in $costs) { $ss += ($c - $mean) * ($c - $mean) }
+    $sd = [Math]::Sqrt($ss / ($n - 1))
+    $t = $(if ($script:T95.ContainsKey($n - 1)) { $script:T95[$n - 1] } else { 2.228 })
+    $half = $t * $sd / [Math]::Sqrt($n)
+    return [PSCustomObject]@{ Rounds = $n; CostsPct = $costs; MeanPct = $mean; SdPct = $sd; LowerPct = $mean - $half; UpperPct = $mean + $half }
+}
+
 function Invoke-AbCompare {
     param([Parameter(Mandatory = $true)][string]$Folder)
 
@@ -207,13 +229,14 @@ function Invoke-AbCompare {
         $a = Measure-Side -Folder $Folder -Load $load -Side 'A'
         $b = Measure-Side -Folder $Folder -Load $load -Side 'B'
         $spike = Measure-SpikeSamples -Folder $Folder -Load $load
-        $entry = [ordered]@{ A = $a; B = $b; Spike = $spike; FpsCostPct = $null; Low1CostPct = $null }
+        $entry = [ordered]@{ A = $a; B = $b; Spike = $spike; FpsCostPct = $null; Low1CostPct = $null; Ci = $null }
         if ($null -eq $a) { $reasons.Add("MISSING_DATA_$($load.ToUpperInvariant())_A"); $details.Add("No $load-A-*.frames.json in '$Folder'.") }
         if ($null -eq $b) { $reasons.Add("MISSING_DATA_$($load.ToUpperInvariant())_B"); $details.Add("No $load-B-*.frames.json in '$Folder'.") }
         if ($null -eq $spike) { $reasons.Add("MISSING_SPIKE_SAMPLES_$($load.ToUpperInvariant())"); $details.Add("No spike samples taken while the $load bench ran.") }
         if ($null -ne $a -and $null -ne $b) {
             $entry.FpsCostPct = (($a.Total.AvgFps - $b.Total.AvgFps) / $a.Total.AvgFps) * 100.0
             $entry.Low1CostPct = (($a.Total.Low1Fps - $b.Total.Low1Fps) / $a.Total.Low1Fps) * 100.0
+            $entry.Ci = Measure-RoundCostCi -A $a -B $b
         }
         $loads[$load] = [PSCustomObject]$entry
     }
@@ -223,6 +246,10 @@ function Invoke-AbCompare {
     if ($null -ne $heavy.FpsCostPct -and $heavy.FpsCostPct -gt $script:LimitFpsCostPct) {
         $reasons.Add('LIMIT_FPS_COST')
         $details.Add(("Heavy load: fn8 FPS cost {0}% exceeds {1}%." -f (F $heavy.FpsCostPct), (F $script:LimitFpsCostPct 1)))
+    } elseif ($null -ne $heavy.Ci -and $heavy.Ci.UpperPct -gt $script:LimitFpsCostPct) {
+        # The mean is inside the limit, but the round-to-round spread does not exclude a breach.
+        $reasons.Add('INCONCLUSIVE_FPS_COST')
+        $details.Add(("Heavy load: fn8 FPS cost {0}% is inside {1}%, but the 95% interval of the {2} paired rounds reaches {3}%. Run more rounds or a quieter PC." -f (F $heavy.FpsCostPct), (F $script:LimitFpsCostPct 1), $heavy.Ci.Rounds, (F $heavy.Ci.UpperPct)))
     }
     if ($null -ne $heavy.Low1CostPct -and $heavy.Low1CostPct -gt $script:LimitLow1CostPct) {
         $reasons.Add('LIMIT_LOW1_COST')
@@ -276,6 +303,9 @@ function Format-Compare {
         if ($null -ne $e.FpsCostPct) {
             $lines.Add(("  {0,-5} cost: avg {1}%  1% low {2}%" -f $load, (F $e.FpsCostPct), (F $e.Low1CostPct)))
         }
+        if ($null -ne $e.Ci) {
+            $lines.Add(("  {0,-5} paired rounds: n={1}  mean cost {2}%  95% interval {3}% to {4}%" -f $load, $e.Ci.Rounds, (F $e.Ci.MeanPct), (F $e.Ci.LowerPct), (F $e.Ci.UpperPct)))
+        }
         if ($null -ne $e.Spike) {
             $lines.Add(("  {0,-5} spike: cpu mean {1}% (max {2}%)  working set peak {3} MB  samples {4}" -f $load, (F $e.Spike.MeanCpuPct), (F $e.Spike.MaxCpuPct), (F $e.Spike.MaxWorkingSetMB 1), $e.Spike.Samples))
         }
@@ -299,6 +329,7 @@ function Invoke-SelfTestMode {
         @{ Name = 'fail-low1-cost'; ExpectPass = $false; ExpectReasons = @('LIMIT_LOW1_COST'); ExpectGate = $true },
         @{ Name = 'fail-cpu';       ExpectPass = $false; ExpectReasons = @('LIMIT_CPU');       ExpectGate = $true },
         @{ Name = 'fail-memory';    ExpectPass = $false; ExpectReasons = @('LIMIT_MEMORY');    ExpectGate = $true },
+        @{ Name = 'fail-inconclusive'; ExpectPass = $false; ExpectReasons = @('INCONCLUSIVE_FPS_COST'); ExpectGate = $true },
         @{ Name = 'instant-replay-on'; ExpectPass = $true; ExpectReasons = @();                ExpectGate = $false }
     )
     $failures = 0
@@ -734,6 +765,13 @@ function Write-Summary {
         }
     }
     $md.Add('')
+    foreach ($load in @('heavy', 'light')) {
+        $ci = $Compare.Loads[$load].Ci
+        if ($null -eq $ci) { continue }
+        $perRound = ($ci.CostsPct | ForEach-Object { (F $_) + '%' }) -join ', '
+        $md.Add(("Paired round costs, {0}: {1}. Mean {2}%, 95% interval {3}% to {4}%." -f $load, $perRound, (F $ci.MeanPct), (F $ci.LowerPct), (F $ci.UpperPct)))
+        $md.Add('')
+    }
     $md.Add('## Exclusive fullscreen with the spike (no limit)')
     $md.Add('')
     $md.Add('| Run | Bench FPS | Fullscreen kept | Captured | Encoded | Repeated | Frame pool recreations | Display reset after |')

@@ -10,12 +10,12 @@ This test measures the FPS cost of fn8 on the owner PC without a real game. A sy
    - Total CPU load of 10% or less over 60 s.
    - It stops waiting after 8 hours (`-MaxWaitHours`). Then it runs nothing and exits with code 2.
 2. The script calibrates the heavy load once. `fn8-bench` finds the shader loop count that gives about 144 FPS. All heavy runs use this loop count.
-3. The script runs 2 loads. Each load has 3 rounds in the order A B A B A B:
+3. The script runs 2 loads. Each load has 5 rounds (`-Rounds`, 3 to 10) in the order A B A B, one A and one B per round:
    - A: `fn8-bench` alone.
    - B: the spike records the screen. It starts 3 s before `fn8-bench` and stops after it.
    - `heavy`: a full-screen shader that limits the frame rate on the GPU, like a demanding game.
    - `light`: a trivial shader with no frame cap, like an esports game.
-   - Each run has a 5 s warmup and 60 s of measurement.
+   - Each run has a 5 s warmup and 45 s of measurement (`-Seconds`).
 4. The script then runs 2 exclusive fullscreen checks with the spike, 15 s each:
    - At the current display mode.
    - At 1920 x 1080. The display mode changes for this run.
@@ -37,6 +37,8 @@ The script applies the limits of `docs/PLAN.md` section 7 to the heavy load:
 The light load and the exclusive checks have no limits. The script reports their numbers.
 
 Average FPS and 1% low have the same definitions as in `scripts/perf-ab.ps1`. The script pools the frame times of all rounds of one side. Average FPS = 1000 / mean frame time in ms. 1% low = 1000 / the 99th percentile frame time (the sorted value at index `min(n - 1, floor(0.99 * n))`).
+
+The frame rate of one run varies by about 3% on this PC (offscreen test with other programs running). A single cost value can thus pass by chance. The script also computes the cost of each round (A-i against B-i, which run next to each other) and the 95% interval of these costs (Student t). When the pooled cost is inside 3.0% but the upper end of the interval is above 3.0%, the result is `INCONCLUSIVE_FPS_COST`. That is not a pass: run the test again with more rounds or on a quieter PC.
 
 ## 3. NVIDIA Instant Replay
 
@@ -100,7 +102,7 @@ An exclusive fullscreen run can change the display mode. `fn8-bench` restores it
 
 5. Read `scratch\auto-perf\<date-time>\summary.md`.
 
-The full run takes about 16 minutes after the PC becomes idle. This is the sum of the run lengths: 1 calibration, 12 A and B runs of 65 to 75 s, 2 exclusive runs, and pauses. Each B run records the screen for about 73 s. The owner must allow this before the integrator starts it.
+The full run takes about 20 minutes after the PC becomes idle. This is the sum of the run lengths: 1 calibration, 20 A and B runs of 52 to 58 s, 2 exclusive runs, and pauses. Each B run records the screen for about 58 s. The owner must allow this before the integrator starts it.
 
 Exit codes of the script:
 
@@ -117,7 +119,7 @@ Exit codes of the script:
 2. **Valid for Gate 1**: "yes" only when Instant Replay was off. "no" or "unknown" means: do not use the numbers for Gate 1.
 3. **Heavy load: limits**: the 4 checks of section 2, with the measured value and pass or FAIL.
 4. **Frame rates per load**: pooled average FPS and 1% low for A and B. The light line gives the cost without a limit.
-5. **Rounds**: the numbers of each run. A large spread between rounds of the same side means a noisy PC. Then run the test again.
+5. **Rounds**: the numbers of each run, and the cost of each round with its 95% interval. A large spread between rounds means a noisy PC. Then run the test again.
 6. **Exclusive fullscreen**: the bench FPS, whether the swap chain stayed in fullscreen, and the spike counters. Few captured frames mean a frozen capture (OBS issue 14021). The 1920 x 1080 run must show 1 or more frame pool recreations. "Display reset after" must be False. True means that a mode change stayed behind and the script reset it.
 
 The folder also has one `.bench.json` (report), `.frames.json` (all frame times in ms), `.spike.json` (spike counters) and `.samples.json` (spike CPU and working set, once per second) per run.
