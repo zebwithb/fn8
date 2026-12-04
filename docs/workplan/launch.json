@@ -1,10 +1,25 @@
 {
   "lanes": {
-    "omp-fable": { "providerInstanceId": "acpRegistry_ohmp", "model": "anthropic/claude-fable-5-2" },
-    "omp-opus": { "providerInstanceId": "acpRegistry_ohmp", "model": "anthropic/claude-opus-5-5" },
-    "agy-carbon": { "providerInstanceId": "antigravity", "model": "gemini-4-carbon" },
-    "agy-neon": { "providerInstanceId": "antigravity", "model": "gemini-4-neon" },
-    "agy-hydrogen": { "providerInstanceId": "antigravity", "model": "gemini-4-hydrogen" }
+    "omp-fable": {
+      "providerInstanceId": "acpRegistry_ohmp",
+      "model": "anthropic/claude-fable-5-2"
+    },
+    "omp-opus": {
+      "providerInstanceId": "acpRegistry_ohmp",
+      "model": "anthropic/claude-opus-5-5"
+    },
+    "agy-carbon": {
+      "providerInstanceId": "antigravity",
+      "model": "gemini-4-carbon"
+    },
+    "agy-neon": {
+      "providerInstanceId": "antigravity",
+      "model": "gemini-4-neon"
+    },
+    "agy-hydrogen": {
+      "providerInstanceId": "antigravity",
+      "model": "gemini-4-hydrogen"
+    }
   },
   "escalation": {
     "agy-hydrogen": "agy-neon",
@@ -17,17 +32,152 @@
       "wave": 1,
       "maxConcurrent": 8,
       "packages": [
-        { "id": "WP-V1", "title": "capture and NVENC encode (M0)", "lane": "omp-opus", "options": { "thinking": "high" }, "role": "implementation", "priority": 1 },
-        { "id": "WP-D1", "title": "UI/UX design", "lane": "omp-fable", "options": { "thinking": "high" }, "role": "design", "priority": 1 },
-        { "id": "WP-M1", "title": "MP4 mux with size check, AAC encoder", "lane": "agy-carbon", "options": { "thought_level": "high" }, "role": "implementation", "priority": 1 },
-        { "id": "WP-A1", "title": "audio capture", "lane": "agy-carbon", "options": { "thought_level": "high" }, "role": "implementation", "priority": 1 },
-        { "id": "WP-R1", "title": "packet ring buffer", "lane": "agy-neon", "options": { "thought_level": "high" }, "role": "implementation", "priority": 1 },
-        { "id": "WP-I1", "title": "save hotkey and game detection", "lane": "agy-neon", "options": { "thought_level": "high" }, "role": "implementation", "priority": 1 },
-        { "id": "WP-S1", "title": "tray, sounds, clipboard, autostart", "lane": "agy-neon", "options": { "thought_level": "high" }, "role": "implementation", "priority": 1 },
-        { "id": "WP-L1", "title": "clip library index", "lane": "agy-neon", "options": { "thought_level": "high" }, "role": "implementation", "priority": 1 },
-        { "id": "WP-U1", "title": "UI app skeleton (Tauri + Svelte)", "lane": "agy-neon", "options": { "thought_level": "high" }, "role": "implementation", "priority": 2 },
-        { "id": "WP-P1", "title": "IPC transport", "lane": "agy-hydrogen", "options": { "thought_level": "high" }, "role": "implementation", "priority": 2 },
-        { "id": "WP-T1", "title": "owner test kit", "lane": "agy-hydrogen", "options": { "thought_level": "high" }, "role": "implementation", "priority": 2 }
+        {
+          "id": "WP-V1",
+          "title": "capture and NVENC encode (M0)",
+          "lane": "omp-opus",
+          "options": {
+            "thinking": "high"
+          },
+          "role": "implementation",
+          "priority": 1
+        },
+        {
+          "id": "WP-D1",
+          "title": "UI/UX design",
+          "lane": "omp-fable",
+          "options": {
+            "thinking": "high"
+          },
+          "role": "design",
+          "priority": 1
+        },
+        {
+          "id": "WP-M1",
+          "title": "MP4 mux with size check, AAC encoder",
+          "lane": "agy-carbon",
+          "options": {
+            "thought_level": "high"
+          },
+          "role": "implementation",
+          "priority": 1
+        },
+        {
+          "id": "WP-A1",
+          "title": "audio capture",
+          "lane": "agy-carbon",
+          "options": {
+            "thought_level": "high"
+          },
+          "role": "implementation",
+          "priority": 1
+        },
+        {
+          "id": "WP-R1",
+          "title": "packet ring buffer",
+          "lane": "agy-neon",
+          "options": {
+            "thought_level": "high"
+          },
+          "role": "implementation",
+          "priority": 1
+        },
+        {
+          "id": "WP-I1",
+          "title": "save hotkey and game detection",
+          "lane": "agy-neon",
+          "options": {
+            "thought_level": "high"
+          },
+          "role": "implementation",
+          "priority": 1
+        },
+        {
+          "id": "WP-S1",
+          "title": "tray, sounds, clipboard, autostart",
+          "lane": "agy-neon",
+          "options": {
+            "thought_level": "high"
+          },
+          "role": "implementation",
+          "priority": 1
+        },
+        {
+          "id": "WP-L1",
+          "title": "clip library index",
+          "lane": "agy-neon",
+          "options": {
+            "thought_level": "high"
+          },
+          "role": "implementation",
+          "priority": 1
+        },
+        {
+          "id": "WP-U1",
+          "title": "UI app skeleton (Tauri + Svelte)",
+          "lane": "agy-neon",
+          "options": {
+            "thought_level": "high"
+          },
+          "role": "implementation",
+          "priority": 2
+        },
+        {
+          "id": "WP-P1",
+          "title": "IPC transport",
+          "lane": "agy-hydrogen",
+          "options": {
+            "thought_level": "high"
+          },
+          "role": "implementation",
+          "priority": 2
+        },
+        {
+          "id": "WP-T1",
+          "title": "owner test kit",
+          "lane": "agy-hydrogen",
+          "options": {
+            "thought_level": "high"
+          },
+          "role": "implementation",
+          "priority": 2
+        }
+      ]
+    },
+    {
+      "wave": "1b",
+      "maxConcurrent": 3,
+      "packages": [
+        {
+          "id": "WP-T2",
+          "title": "synthetic game and automatic FPS A/B",
+          "lane": "omp-opus",
+          "options": {
+            "thinking": "high"
+          },
+          "role": "implementation",
+          "priority": 1
+        },
+        {
+          "id": "WP-T3",
+          "title": "automatic clip playback check",
+          "lane": "agy-neon",
+          "options": {
+            "thought_level": "high"
+          },
+          "role": "test",
+          "priority": 1
+        },
+        {
+          "id": "WP-T4",
+          "title": "live system checks",
+          "lane": "agy-neon",
+          "options": {
+            "thought_level": "high"
+          },
+          "role": "test",
+          "priority": 1
+        }
       ]
     }
   ]

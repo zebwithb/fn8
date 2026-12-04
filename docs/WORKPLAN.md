@@ -103,7 +103,19 @@ Gate 1:
 2. `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` pass.
 3. `cargo test --workspace -- --ignored` passes on the desktop (GPU and live tests).
 4. In `ui/`: `bun run check`, `bun run build`, `bun test` pass. The WP-D1 check scripts pass.
-5. Owner test 1 with the spike in live mode: the FPS cost is within 1 point of ShadowPlay. If it fails, the fallback order in PLAN.md section 6 applies before wave 2.
+5. The FPS cost in live capture meets PLAN section 7. Wave 1b measures it automatically with a synthetic game (WP-T2). The comparison with ShadowPlay needs Instant Replay on for one session, so it stays an owner step or uses the published 2 to 3%. If the cost fails, the fallback order in PLAN.md section 6 applies before wave 2.
+
+### Wave 1b: automatic owner tests
+
+The owner asked: "can you autonomously test most of these?" These packages turn owner tests into automatic tests.
+
+| WP | Title | Lane, level | Your files | Key check |
+|---|---|---|---|---|
+| [WP-T2](workplan/WP-T2.md) | Synthetic game and automatic FPS A/B | omp Opus, high | `crates/fn8-bench`, `scripts/auto-fps-ab.ps1`, spike stats | Runs only when the owner is idle, stops on input, enforces the PLAN 7 limits |
+| [WP-T3](workplan/WP-T3.md) | Clip playback check (Discord preview proxy) | agy Gemini Neon, high | `scripts/check_clip_playback.py`, `fn8-media` example | Headless Edge plays the clip, audio decodes, bad files fail |
+| [WP-T4](workplan/WP-T4.md) | Live system checks | agy Gemini Neon, high | 3 `live_` test files | Other principal cannot open the pipe, Recycle Bin round trip, cursor in capture |
+
+Still manual after wave 1b: Ctrl+V into Discord, F8 in a real (and an elevated) game, the sounds and the look, a headset switch during recording.
 
 ### Wave 2
 
