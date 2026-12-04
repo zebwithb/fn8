@@ -329,7 +329,10 @@ impl AacEncoder {
                 let data = if (*p).data.is_null() || (*p).size <= 0 {
                     Bytes::new()
                 } else {
-                    std::slice::from_raw_parts((*self.pkt).data, (*self.pkt).size as usize)
+                    Bytes::copy_from_slice(std::slice::from_raw_parts(
+                        (*p).data,
+                        (*p).size as usize,
+                    ))
                 };
                 let pts = (*p).pts;
                 ffi::av_packet_unref(p);

@@ -1,7 +1,7 @@
 //! Acceptance and edge-case tests for `fn8-media` (WP-M1).
 
-use std::ffi::{CStr, CString};
 use std::f32::consts::TAU;
+use std::ffi::{CStr, CString};
 use std::path::Path;
 use std::ptr;
 use std::sync::{Arc, Mutex};
@@ -98,25 +98,24 @@ fn encode_synthetic_h264(
     let mut raw_packets: Vec<(Bytes, bool)> = Vec::with_capacity(total_frames as usize);
     let eagain = ffi::AVERROR(ffi::EAGAIN);
 
-    let drain = |ctx: *mut ffi::AVCodecContext,
-                 pkt: *mut ffi::AVPacket,
-                 out: &mut Vec<(Bytes, bool)>| {
-        loop {
-            // SAFETY: `ctx` and `pkt` are valid and owned exclusively in this helper.
-            let r = unsafe { ffi::avcodec_receive_packet(ctx, pkt) };
-            if r == eagain || r == ffi::AVERROR_EOF {
-                break;
+    let drain =
+        |ctx: *mut ffi::AVCodecContext, pkt: *mut ffi::AVPacket, out: &mut Vec<(Bytes, bool)>| {
+            loop {
+                // SAFETY: `ctx` and `pkt` are valid and owned exclusively in this helper.
+                let r = unsafe { ffi::avcodec_receive_packet(ctx, pkt) };
+                if r == eagain || r == ffi::AVERROR_EOF {
+                    break;
+                }
+                assert!(r >= 0, "avcodec_receive_packet failed: {r}");
+                // SAFETY: `pkt` holds a valid encoded packet until `av_packet_unref`.
+                unsafe {
+                    let slice = std::slice::from_raw_parts((*pkt).data, (*pkt).size as usize);
+                    let is_key = ((*pkt).flags & ffi::AV_PKT_FLAG_KEY as i32) != 0;
+                    out.push((Bytes::copy_from_slice(slice), is_key));
+                    ffi::av_packet_unref(pkt);
+                }
             }
-            assert!(r >= 0, "avcodec_receive_packet failed: {r}");
-            // SAFETY: `pkt` holds a valid encoded packet until `av_packet_unref`.
-            unsafe {
-                let slice = std::slice::from_raw_parts((*pkt).data, (*pkt).size as usize);
-                let is_key = ((*pkt).flags & ffi::AV_PKT_FLAG_KEY as i32) != 0;
-                out.push((Bytes::copy_from_slice(slice), is_key));
-                ffi::av_packet_unref(pkt);
-            }
-        }
-    };
+        };
 
     for idx in 0..total_frames {
         // SAFETY: `frame` has valid NV12 planes; `av_frame_make_writable` guarantees
@@ -131,7 +130,8 @@ fn encode_synthetic_h264(
             let h = height as usize;
 
             let y_plane = std::slice::from_raw_parts_mut((*frame).data[0], y_stride * h);
-            let mut state = (idx as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xD1B5_4A32_D192_ED03;
+            let mut state =
+                (idx as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xD1B5_4A32_D192_ED03;
             for row in 0..h {
                 let row_slice = &mut y_plane[row * y_stride..row * y_stride + w];
                 for (col, px) in row_slice.iter_mut().enumerate() {
@@ -171,7 +171,10 @@ fn encode_synthetic_h264(
     // Flush encoder.
     // SAFETY: Passing NULL flushes remaining frames from `ctx`.
     let flush_ret = unsafe { ffi::avcodec_send_frame(ctx, ptr::null()) };
-    assert!(flush_ret >= 0, "avcodec_send_frame(NULL) failed: {flush_ret}");
+    assert!(
+        flush_ret >= 0,
+        "avcodec_send_frame(NULL) failed: {flush_ret}"
+    );
     drain(ctx, pkt, &mut raw_packets);
 
     // Read extradata after encoding (Media Foundation MFT populates extradata once streaming starts).
@@ -197,15 +200,17 @@ fn encode_synthetic_h264(
         total_frames as usize,
         "expected 1 output packet per input frame (bf=0)"
     );
-    assert!(raw_packets[0].1, "first encoded H.264 packet must be a keyframe");
+    assert!(
+        raw_packets[0].1,
+        "first encoded H.264 packet must be a keyframe"
+    );
 
     // Assign exact CFR frame index timestamps and QPC ticks (`bf=0`, so `pts == dts == i`).
     let packets: Vec<Arc<Packet>> = raw_packets
         .into_iter()
         .enumerate()
         .map(|(i, (data, keyframe))| {
-            let offset_ticks =
-                (i as i128 * i128::from(Ticks::PER_SECOND)) / i128::from(fps);
+            let offset_ticks = (i as i128 * i128::from(Ticks::PER_SECOND)) / i128::from(fps);
             Arc::new(Packet {
                 stream: StreamKind::Video,
                 data,
@@ -232,7 +237,12 @@ fn encode_synthetic_h264(
 }
 
 /// Generates an interleaved stereo 440 Hz sine wave [`AudioChunk`].
-fn make_sine_chunk(start_time: Ticks, sample_rate: u32, channels: u16, frames: usize) -> AudioChunk {
+fn make_sine_chunk(
+    start_time: Ticks,
+    sample_rate: u32,
+    channels: u16,
+    frames: usize,
+) -> AudioChunk {
     let ch = usize::from(channels);
     let mut samples = Vec::with_capacity(frames * ch);
     for i in 0..frames {
@@ -264,7 +274,10 @@ fn parse_top_level_boxes(path: &Path) -> Vec<[u8; 4]> {
         } else if size32 == 0 {
             (bytes.len() - offset) as u64
         } else {
-            assert!(size32 >= 8, "invalid MP4 box size {size32} at offset {offset}");
+            assert!(
+                size32 >= 8,
+                "invalid MP4 box size {size32} at offset {offset}"
+            );
             size32
         };
         boxes.push(fourcc);
@@ -294,13 +307,21 @@ fn probe_mp4(path: &Path) -> ProbedMp4 {
 
     // SAFETY: `c_path` is a valid C string; opens the MP4 file for reading.
     let open_ret = unsafe {
-        ffi::avformat_open_input(&raw mut fmt_ctx, c_path.as_ptr(), ptr::null(), ptr::null_mut())
+        ffi::avformat_open_input(
+            &raw mut fmt_ctx,
+            c_path.as_ptr(),
+            ptr::null(),
+            ptr::null_mut(),
+        )
     };
     assert!(open_ret >= 0, "avformat_open_input failed: {open_ret}");
 
     // SAFETY: `fmt_ctx` was opened above; populates stream parameters and durations.
     let info_ret = unsafe { ffi::avformat_find_stream_info(fmt_ctx, ptr::null_mut()) };
-    assert!(info_ret >= 0, "avformat_find_stream_info failed: {info_ret}");
+    assert!(
+        info_ret >= 0,
+        "avformat_find_stream_info failed: {info_ret}"
+    );
 
     // SAFETY: Reading stream descriptors from `fmt_ctx` and iterating packets via `av_read_frame`.
     unsafe {
@@ -326,8 +347,7 @@ fn probe_mp4(path: &Path) -> ProbedMp4 {
         let a_tb = (*a_st).time_base;
 
         let container_duration_s = (*fmt_ctx).duration as f64 / f64::from(ffi::AV_TIME_BASE);
-        let video_duration_s =
-            (*v_st).duration as f64 * f64::from(v_tb.num) / f64::from(v_tb.den);
+        let video_duration_s = (*v_st).duration as f64 * f64::from(v_tb.num) / f64::from(v_tb.den);
 
         let video_codec_id = (*(*v_st).codecpar).codec_id;
         let audio_codec_id = (*(*a_st).codecpar).codec_id;
@@ -347,16 +367,14 @@ fn probe_mp4(path: &Path) -> ProbedMp4 {
                 video_packets += 1;
                 if first_video_keyframe.is_none() {
                     first_video_keyframe = Some(((*pkt).flags & ffi::AV_PKT_FLAG_KEY as i32) != 0);
-                    first_video_pts_s = Some(
-                        (*pkt).pts as f64 * f64::from(v_tb.num) / f64::from(v_tb.den),
-                    );
+                    first_video_pts_s =
+                        Some((*pkt).pts as f64 * f64::from(v_tb.num) / f64::from(v_tb.den));
                 }
             } else if si == a_idx {
                 audio_packets += 1;
                 if first_audio_pts_s.is_none() {
-                    first_audio_pts_s = Some(
-                        (*pkt).pts as f64 * f64::from(a_tb.num) / f64::from(a_tb.den),
-                    );
+                    first_audio_pts_s =
+                        Some((*pkt).pts as f64 * f64::from(a_tb.num) / f64::from(a_tb.den));
                 }
             }
             ffi::av_packet_unref(pkt);
@@ -447,7 +465,10 @@ fn acceptance_1_round_trip_10s_mp4() {
         "container duration {} s too far from 10.0 s",
         probed.container_duration_s
     );
-    assert!(probed.first_video_keyframe, "first video packet must be a keyframe");
+    assert!(
+        probed.first_video_keyframe,
+        "first video packet must be a keyframe"
+    );
     assert_eq!(probed.video_codec_id, ffi::AV_CODEC_ID_H264);
     assert_eq!(probed.audio_codec_id, ffi::AV_CODEC_ID_AAC);
     assert_eq!(probed.video_packets, total_frames as usize);
@@ -523,6 +544,140 @@ fn acceptance_2_av_sync_audio_300ms_before_video() {
     assert!(
         (offset_s - expected_offset_s).abs() <= 0.001,
         "audio starts {offset_s:.6} s after video, expected {expected_offset_s:.6} s"
+    );
+}
+
+/// Decodes the audio track of `path` and returns the file time in seconds of the first
+/// video packet and of the first decoded left-channel sample with `|x| >= threshold`.
+fn video_start_and_audio_onset_s(path: &Path, threshold: f32) -> (f64, f64) {
+    let c_path = CString::new(path.to_str().unwrap()).unwrap();
+    let mut fmt: *mut ffi::AVFormatContext = ptr::null_mut();
+    // SAFETY: Test-only FFmpeg demux and decode. Every pointer comes from the FFmpeg
+    // allocator, is checked, and is freed before return.
+    unsafe {
+        let ret =
+            ffi::avformat_open_input(&raw mut fmt, c_path.as_ptr(), ptr::null(), ptr::null_mut());
+        assert!(ret >= 0, "avformat_open_input failed: {ret}");
+        assert!(ffi::avformat_find_stream_info(fmt, ptr::null_mut()) >= 0);
+        let streams = std::slice::from_raw_parts((*fmt).streams, (*fmt).nb_streams as usize);
+        let kind = |t| {
+            streams
+                .iter()
+                .position(|&s| (*(*s).codecpar).codec_type == t)
+                .unwrap()
+        };
+        let (v_idx, a_idx) = (kind(ffi::AVMEDIA_TYPE_VIDEO), kind(ffi::AVMEDIA_TYPE_AUDIO));
+        let v_tb = (*streams[v_idx]).time_base;
+        let a_st = streams[a_idx];
+        let a_tb = (*a_st).time_base;
+        let sample_rate = f64::from((*(*a_st).codecpar).sample_rate);
+
+        let codec = ffi::avcodec_find_decoder((*(*a_st).codecpar).codec_id);
+        assert!(!codec.is_null());
+        let mut dec = ffi::avcodec_alloc_context3(codec);
+        assert!(ffi::avcodec_parameters_to_context(dec, (*a_st).codecpar) >= 0);
+        (*dec).pkt_timebase = a_tb;
+        assert!(ffi::avcodec_open2(dec, codec, ptr::null_mut()) >= 0);
+        let mut pkt = ffi::av_packet_alloc();
+        let mut frame = ffi::av_frame_alloc();
+
+        let mut video_start = None;
+        let mut onset = None;
+        while onset.is_none() && ffi::av_read_frame(fmt, pkt) >= 0 {
+            let si = (*pkt).stream_index as usize;
+            if si == v_idx && video_start.is_none() {
+                video_start = Some((*pkt).pts as f64 * f64::from(v_tb.num) / f64::from(v_tb.den));
+            } else if si == a_idx {
+                assert!(ffi::avcodec_send_packet(dec, pkt) >= 0);
+                while ffi::avcodec_receive_frame(dec, frame) >= 0 {
+                    assert_eq!((*frame).format, ffi::AV_SAMPLE_FMT_FLTP);
+                    let left = std::slice::from_raw_parts(
+                        (*frame).data[0].cast::<f32>(),
+                        (*frame).nb_samples as usize,
+                    );
+                    if onset.is_none()
+                        && let Some(i) = left.iter().position(|x| x.abs() >= threshold)
+                    {
+                        let frame_s =
+                            (*frame).pts as f64 * f64::from(a_tb.num) / f64::from(a_tb.den);
+                        onset = Some(frame_s + i as f64 / sample_rate);
+                    }
+                    ffi::av_frame_unref(frame);
+                }
+            }
+            ffi::av_packet_unref(pkt);
+        }
+
+        ffi::av_frame_free(&raw mut frame);
+        ffi::av_packet_free(&raw mut pkt);
+        ffi::avcodec_free_context(&raw mut dec);
+        ffi::avformat_close_input(&raw mut fmt);
+        (
+            video_start.expect("no video packet before the audio onset"),
+            onset.expect("no audio onset found"),
+        )
+    }
+}
+
+/// The encoder delay (1024 priming samples) must not shift audio against video. A tone
+/// starts at a known QPC time. After AAC encode, mux and AAC decode, it must start at the
+/// same offset from video time zero. A priming error shifts it by one AAC frame (21.3 ms).
+#[test]
+fn audio_onset_lines_up_with_video_after_encoder_delay() {
+    const RATE: usize = 48_000;
+    let video_t0 = Ticks::from_secs(10);
+    let audio_t0 = video_t0 - Ticks::from_millis(300);
+    let onset_after_video = Ticks::from_millis(500);
+    let onset_sample =
+        (RATE as i64 * (onset_after_video + video_t0 - audio_t0).0 / Ticks::PER_SECOND) as usize;
+
+    let (video_info, video_pkts) =
+        encode_synthetic_h264(c"h264_mf", 320, 240, 60, 60, 800_000, 120, video_t0);
+
+    let mut aac = AacEncoder::new(RATE as u32, 2, DEFAULT_AAC_BITRATE).unwrap();
+    let audio_info = aac.info();
+    let total = RATE * 23 / 10;
+    let mut audio = Vec::new();
+    // 10 ms chunks (480 samples = 100,000 ticks exactly), as WASAPI delivers them.
+    for start in (0..total).step_by(480) {
+        let mut samples = Vec::with_capacity(480 * 2);
+        for i in start..start + 480 {
+            let v = if i >= onset_sample {
+                0.5 * (TAU * 440.0 * ((i - onset_sample) as f32 / RATE as f32)).sin()
+            } else {
+                0.0
+            };
+            samples.extend([v, v]);
+        }
+        let chunk = AudioChunk {
+            time: audio_t0 + Ticks(start as i64 * Ticks::PER_SECOND / RATE as i64),
+            sample_rate: RATE as u32,
+            channels: 2,
+            samples,
+        };
+        audio.extend(aac.encode(&chunk).unwrap());
+    }
+    audio.extend(aac.flush().unwrap());
+
+    let clip = ClipPackets {
+        info: StreamInfo {
+            video: video_info,
+            audio: Some(audio_info),
+        },
+        video: video_pkts,
+        audio: audio.into_iter().map(Arc::new).collect(),
+    };
+    let dir = TempDir::new().unwrap();
+    let out_path = dir.path().join("onset.mp4");
+    mux_clip(&clip, &out_path).unwrap();
+
+    let (video_start_s, onset_s) = video_start_and_audio_onset_s(&out_path, 0.25);
+    let measured = onset_s - video_start_s;
+    let expected = onset_after_video.as_secs_f64();
+    println!("tone onset after video time zero: {measured:.6} s (expected {expected:.6} s)");
+    assert!(
+        (measured - expected).abs() <= 0.003,
+        "tone starts {measured:.6} s after video time zero, expected {expected:.6} s (limit 3 ms)"
     );
 }
 
@@ -613,22 +768,42 @@ fn acceptance_3_size_table_save_within_limit() {
     let mid_2_3 = (two_gops_less_size + three_gops_less_size) / 2;
 
     let limits = [
-        full_size * 10,             // far above
-        full_size,                  // exact full size
-        full_size - 1,              // 1 byte below full size -> must drop >= 1 GOP
-        mid_0_1,                    // between full and 1 GOP less
-        one_gop_less_size,          // exact 1 GOP less
-        mid_1_2,                    // between 1 and 2 GOPs less
-        mid_2_3,                    // between 2 and 3 GOPs less
-        three_gops_less_size,       // exact 3 GOPs less
-        three_gops_less_size / 2,   // below 3 GOPs less -> over_limit = true
-        1_024,                      // far below -> over_limit = true
+        full_size * 10,           // far above
+        full_size,                // exact full size
+        full_size - 1,            // 1 byte below full size -> must drop >= 1 GOP
+        mid_0_1,                  // between full and 1 GOP less
+        one_gop_less_size,        // exact 1 GOP less
+        mid_1_2,                  // between 1 and 2 GOPs less
+        mid_2_3,                  // between 2 and 3 GOPs less
+        three_gops_less_size,     // exact 3 GOPs less
+        three_gops_less_size / 2, // below 3 GOPs less -> over_limit = true
+        1_024,                    // far below -> over_limit = true
     ];
 
     for (case_idx, &limit) in limits.iter().enumerate() {
         let out_path = dir.path().join(format!("table_case_{case_idx}.mp4"));
         let outcome = save_within_limit(base_clip.clone(), &out_path, limit).unwrap();
         let disk_bytes = std::fs::metadata(&out_path).unwrap().len();
+        assert!(
+            !dir.path()
+                .join(format!("table_case_{case_idx}.mp4.part"))
+                .exists(),
+            "limit={limit}: .part file remains after success"
+        );
+        // The fewest dropped GOPs that fit, or 3 and over_limit when nothing fits.
+        match sizes_by_drop.iter().position(|&s| s <= limit) {
+            Some(drops) => {
+                assert!(
+                    !outcome.over_limit,
+                    "limit={limit}: {drops} dropped GOPs fit"
+                );
+                assert_eq!(outcome.gops_dropped, drops as u32, "limit={limit}");
+            }
+            None => {
+                assert!(outcome.over_limit, "limit={limit}: nothing fits");
+                assert_eq!(outcome.gops_dropped, MAX_GOPS_DROPPED, "limit={limit}");
+            }
+        }
         assert_eq!(
             outcome.bytes, disk_bytes,
             "SaveOutcome.bytes must equal actual file size on disk"
@@ -684,7 +859,10 @@ fn acceptance_4_no_part_file_after_success_or_error() {
     let ok_part = dir.path().join("ok.mp4.part");
     mux_clip(&clip, &ok_path).expect("mux to valid folder should succeed");
     assert!(ok_path.exists(), "final MP4 should exist");
-    assert!(!ok_part.exists(), ".part file must not remain after success");
+    assert!(
+        !ok_part.exists(),
+        ".part file must not remain after success"
+    );
 
     // Error case 1: writing to a folder that does not exist.
     let missing_dir = dir.path().join("does_not_exist_subdir");
@@ -709,7 +887,21 @@ fn acceptance_4_no_part_file_after_success_or_error() {
     std::fs::write(&invalid_part, b"stale").unwrap();
     let _ = mux_clip(&bad_clip, &invalid_out).expect_err("non-keyframe clip must fail");
     assert!(!invalid_out.exists());
-    // Note: validation runs before touching disk; also test corrupt mux cleanup by locking `out` as a directory!
+    assert!(
+        !invalid_part.exists(),
+        "stale .part file must be removed on error"
+    );
+
+    // Error case 3: `save_within_limit` to a folder that does not exist.
+    let err = save_within_limit(clip.clone(), &bad_path, 1_000)
+        .expect_err("save to missing folder must fail");
+    assert!(
+        matches!(err, MediaError::Ffmpeg { .. }),
+        "unexpected error: {err:?}"
+    );
+    assert!(!bad_path.exists() && !bad_part.exists());
+
+    // Error case 4: the final rename fails after the `.part` file was written.
     let dir_target = dir.path().join("target_is_a_dir.mp4");
     let dir_target_part = dir.path().join("target_is_a_dir.mp4.part");
     std::fs::create_dir(&dir_target).unwrap();
@@ -730,7 +922,10 @@ fn acceptance_5_aac_encoder_1s_sine() {
     assert_eq!(info.sample_rate, 48_000);
     assert_eq!(info.channels, 2);
     assert_eq!(info.bitrate, 128_000);
-    assert!(!info.extradata.is_empty(), "AAC AudioSpecificConfig extradata required");
+    assert!(
+        !info.extradata.is_empty(),
+        "AAC AudioSpecificConfig extradata required"
+    );
 
     // Feed in realistic 10 ms (480-frame) WASAPI-sized chunks across 1.0 s = 100 chunks.
     let start = Ticks::from_secs(12);
@@ -754,7 +949,10 @@ fn acceptance_5_aac_encoder_1s_sine() {
         "expected 47 or 48 AAC packets for 1 s at 48 kHz, got {}",
         packets.len()
     );
-    assert_eq!(packets[0].time, start, "first AAC packet time must match input start");
+    assert_eq!(
+        packets[0].time, start,
+        "first AAC packet time must match input start"
+    );
     assert_eq!(packets[0].pts, 0, "the priming packet must not be returned");
 
     for (i, pkt) in packets.iter().enumerate() {
@@ -802,7 +1000,12 @@ fn acceptance_6_aac_sink_delivers_packets() {
     let t0 = Ticks::from_secs(3);
     // Push two 250 ms chunks (total 0.5 s = 24,000 frames).
     aac_sink.push(make_sine_chunk(t0, 48_000, 2, 12_000));
-    aac_sink.push(make_sine_chunk(t0 + Ticks::from_millis(250), 48_000, 2, 12_000));
+    aac_sink.push(make_sine_chunk(
+        t0 + Ticks::from_millis(250),
+        48_000,
+        2,
+        12_000,
+    ));
     aac_sink.flush().unwrap();
 
     let collected = test_sink.packets.lock().unwrap();
@@ -812,7 +1015,11 @@ fn acceptance_6_aac_sink_delivers_packets() {
         "expected 23 or 24 packets for 0.5 s, got {}",
         collected.len()
     );
-    assert!(collected.iter().all(|p| p.stream == StreamKind::Audio && p.duration == 1024));
+    assert!(
+        collected
+            .iter()
+            .all(|p| p.stream == StreamKind::Audio && p.duration == 1024)
+    );
 }
 
 /// GPU integration check: muxes real `h264_nvenc` High-profile packets + AAC and verifies
@@ -824,8 +1031,16 @@ fn gpu_nvenc_round_trip() {
     let total_frames = 180u32; // 3.0 s
     let t0 = Ticks::from_secs(20);
 
-    let (video_info, video_pkts) =
-        encode_synthetic_h264(c"h264_nvenc", 1280, 720, fps, fps, 4_000_000, total_frames, t0);
+    let (video_info, video_pkts) = encode_synthetic_h264(
+        c"h264_nvenc",
+        1280,
+        720,
+        fps,
+        fps,
+        4_000_000,
+        total_frames,
+        t0,
+    );
     assert!(
         !video_info.extradata.is_empty(),
         "h264_nvenc with GLOBAL_HEADER must populate extradata"

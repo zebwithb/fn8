@@ -240,8 +240,8 @@ fn mux_to_part(clip: &ClipPackets, part: &Path) -> Result<MuxStats, MediaError> 
     let part_str = part
         .to_str()
         .ok_or_else(|| MediaError::InvalidOutputPath(part.to_path_buf()))?;
-    let c_url = CString::new(part_str)
-        .map_err(|_| MediaError::InvalidOutputPath(part.to_path_buf()))?;
+    let c_url =
+        CString::new(part_str).map_err(|_| MediaError::InvalidOutputPath(part.to_path_buf()))?;
 
     let mut fmt_ctx: *mut ffi::AVFormatContext = ptr::null_mut();
     // SAFETY: `c_url` and `c"mp4"` are valid NUL-terminated C strings; passing `c_url`
@@ -266,7 +266,9 @@ fn mux_to_part(clip: &ClipPackets, part: &Path) -> Result<MuxStats, MediaError> 
     let pkt = unsafe { ffi::av_packet_alloc() };
     let mut guard = FormatGuard { fmt_ctx, pkt };
     if guard.pkt.is_null() {
-        return Err(MediaError::InvalidConfig("av_packet_alloc returned null".into()));
+        return Err(MediaError::InvalidConfig(
+            "av_packet_alloc returned null".into(),
+        ));
     }
 
     let origin = clip.video[0].time;
@@ -330,7 +332,10 @@ fn mux_to_part(clip: &ClipPackets, part: &Path) -> Result<MuxStats, MediaError> 
         .collect();
 
     let mut audio_stream: *mut ffi::AVStream = ptr::null_mut();
-    let mut a_in_tb = ffi::AVRational { num: 1, den: 48_000 };
+    let mut a_in_tb = ffi::AVRational {
+        num: 1,
+        den: 48_000,
+    };
     let mut default_a_dur = 1024i64;
 
     if let (Some(a_info), false) = (&clip.info.audio, kept_audio.is_empty()) {
@@ -391,7 +396,12 @@ fn mux_to_part(clip: &ClipPackets, part: &Path) -> Result<MuxStats, MediaError> 
     // SAFETY: Setting dictionary key `movflags=+faststart` and calling `avformat_write_header`,
     // then freeing any remaining dictionary entries regardless of outcome.
     let hdr_ret = unsafe {
-        let dict_ret = ffi::av_dict_set(&raw mut opts, c"movflags".as_ptr(), c"+faststart".as_ptr(), 0);
+        let dict_ret = ffi::av_dict_set(
+            &raw mut opts,
+            c"movflags".as_ptr(),
+            c"+faststart".as_ptr(),
+            0,
+        );
         if dict_ret < 0 {
             ffi::av_dict_free(&raw mut opts);
             return Err(ffmpeg_err("av_dict_set(movflags)", dict_ret));
