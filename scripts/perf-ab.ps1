@@ -393,6 +393,9 @@ function Invoke-RecordMode {
         $prevCpuByPid = $initSample.CpuByPid
 
         $pmProc = Start-Process -FilePath $pmExe -ArgumentList $pmArgs -NoNewWindow -PassThru
+        # .NET fills ExitCode of a Start-Process -PassThru object only if the handle was read
+        # while the process ran. Without this line ExitCode stays empty and the check below fails.
+        $null = $pmProc.Handle
         $deadlineUtc = (Get-Date).ToUniversalTime().AddSeconds($Seconds + 30)
 
         try {
