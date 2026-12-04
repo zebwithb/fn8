@@ -38,6 +38,7 @@ clipboard-win = "5.4.3"
 trash = "5.4.0"
 tauri = "2.13.0"
 tauri-build = "2.8.0"
+embed-resource = "3.0.12"
 
 # Data and IPC
 serde = { version = "1.0.229", features = ["derive"] }

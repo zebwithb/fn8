@@ -134,6 +134,8 @@ The main thread writes these briefs after it reviews the wave 1 results, because
 | [WP-U2F](workplan/WP-U2F.md) | Editor fixes: grab the whole playhead, remove a split | omp Opus, low | X1 |
 | [WP-Q2](workplan/WP-Q2.md) | Measurement: 1080p60 inside 20 MB (H.264, AV1, HEVC; live and export settings; VMAF) | omp Opus, low | none |
 | [WP-A5](workplan/WP-A5.md) | Choose the microphone (input device) in Settings; recorder opens it by ID | omp Opus, medium | REC, U2, X1 |
+| [WP-D5](workplan/WP-D5.md) | App icon: a clean "F8", black and white, square corners, 16 to 256 px | omp Fable, high | D3 |
+| [WP-UP1](workplan/WP-UP1.md) | Install folder, one `fn8` shortcut, no console window, in-app update from a local channel | omp Opus, high | REC, U2, A5 |
 | [WP-D4](workplan/WP-D4.md) | Editor design v2.1: cuts, track volume and mute, speed, 9:16 crop, text, waveform lanes | omp Fable, high | D3 |
 | [WP-R2](workplan/WP-R2.md) | Research: smooth motion (interpolation, frame blending) with demos on an owner clip | omp Opus, low | none |
 | WP-A4 | Separate audio tracks: game, Discord, mic each kept in the ring and saved to a file next to the clip (the Discord clip stays one track) | omp Opus, high | REC (same files) |
