@@ -1,6 +1,7 @@
 //! The settings of one run: the config file values with the flags on top.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::Context;
@@ -13,6 +14,16 @@ const APP_DIR: &str = "fn8";
 
 /// Clip folder name for a run without `--game`.
 pub const DESKTOP_NAME: &str = "Desktop";
+
+/// Latest `audio.normalize` resolved for the running process. Default `true` matches
+/// [`AudioConfig::default`].
+static RESOLVED_NORMALIZE: AtomicBool = AtomicBool::new(true);
+
+/// Returns the resolved `audio.normalize` setting for [`crate::save::save_clip`].
+#[cfg(windows)]
+pub(crate) fn resolved_normalize() -> bool {
+    RESOLVED_NORMALIZE.load(Ordering::Relaxed)
+}
 
 /// Everything one run of `fn8.exe` needs to know.
 #[derive(Clone, Debug, PartialEq)]
@@ -29,8 +40,8 @@ pub struct RunSettings {
     pub max_fps: u32,
     /// Capture the mouse cursor.
     pub cursor: bool,
-    /// Audio settings of the config, with `--mic` applied to `microphone`.
-    /// `--synthetic` ignores them and records a test tone.
+    /// Audio settings of the config, with `--mic`, `--discord` and `--normalize` applied.
+    /// `--synthetic` ignores the capture sources and records a test tone.
     pub audio: AudioConfig,
     /// Windows virtual-key code of the save key.
     pub save_vk: u16,
@@ -114,6 +125,11 @@ pub fn resolve(
     if let Some(discord) = args.discord {
         audio.discord_voice = discord;
     }
+    if let Some(normalize) = args.normalize {
+        audio.normalize = normalize;
+    }
+    #[cfg(not(test))]
+    RESOLVED_NORMALIZE.store(audio.normalize, Ordering::Relaxed);
     let limit_bytes = args.limit_bytes.unwrap_or(config.clip.limit_bytes);
     anyhow::ensure!(
         limit_bytes > 0,
@@ -228,6 +244,24 @@ mod tests {
                 .audio
                 .discord_voice
         );
+    }
+
+    #[test]
+    fn normalize_flag_overrides_the_config() {
+        let mut config = Config::default();
+        assert!(config.audio.normalize);
+        let off = Args {
+            normalize: Some(false),
+            ..Args::default()
+        };
+        assert!(!resolve(&config, &off, env, same).unwrap().audio.normalize);
+
+        config.audio.normalize = false;
+        let on = Args {
+            normalize: Some(true),
+            ..Args::default()
+        };
+        assert!(resolve(&config, &on, env, same).unwrap().audio.normalize);
     }
 
     #[test]

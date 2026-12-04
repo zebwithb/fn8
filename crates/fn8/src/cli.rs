@@ -8,9 +8,9 @@ pub const USAGE: &str = "\
 fn8: keeps the last seconds of the screen in memory and saves them as an MP4 when you press F8.
 
 Usage:
-  fn8 [--game <exe name>] [--mic on|off] [--discord on|off] [--seconds N] [--limit-mb N]
-      [--out-dir <path>] [--library-db <path>] [--no-sound] [--no-clipboard] [--synthetic]
-      [--save-after <s>] [--run-for <s>]
+  fn8 [--game <exe name>] [--mic on|off] [--discord on|off] [--normalize on|off] [--seconds N]
+      [--limit-mb N] [--out-dir <path>] [--library-db <path>] [--no-sound] [--no-clipboard]
+      [--synthetic] [--save-after <s>] [--run-for <s>]
 
 Flags:
   --game <exe>        Wait for this process (for example Overwatch.exe) and record only its audio.
@@ -18,6 +18,7 @@ Flags:
   --mic on|off        Mix the default microphone into the clip (config: audio.microphone, default on).
   --discord on|off    Mix Discord voice chat into the clip, with --game (config: audio.discord_voice,
                       default on). System audio already contains Discord.
+  --normalize on|off  Even out the clip loudness on save (config: audio.normalize, default on).
   --seconds N         Clip length in seconds (config: clip.seconds, default 30).
   --limit-mb N        Size limit of a clip in MB, 1 MB = 1,000,000 bytes (default 20).
   --out-dir <path>    Clip folder (default %USERPROFILE%\\Videos\\fn8).
@@ -54,6 +55,8 @@ pub struct Args {
     pub mic: Option<bool>,
     /// `--discord on|off`: mix Discord voice chat into the clip.
     pub discord: Option<bool>,
+    /// `--normalize on|off`: even out the clip loudness on save.
+    pub normalize: Option<bool>,
     /// `--save-after`: save one clip this long after the buffer started.
     pub save_after: Option<Duration>,
     /// `--run-for`: stop this long after the buffer started.
@@ -103,6 +106,9 @@ where
             "--synthetic" => parsed.synthetic = true,
             "--mic" => parsed.mic = Some(on_off(&value("--mic")?, "--mic")?),
             "--discord" => parsed.discord = Some(on_off(&value("--discord")?, "--discord")?),
+            "--normalize" => {
+                parsed.normalize = Some(on_off(&value("--normalize")?, "--normalize")?)
+            }
             "--save-after" => {
                 parsed.save_after = Some(seconds(&value("--save-after")?, "--save-after")?)
             }
@@ -195,6 +201,15 @@ mod tests {
         assert_eq!(parse("--discord ON").unwrap().discord, Some(true));
         assert_eq!(parse("").unwrap().discord, None);
         assert!(parse("--discord maybe").is_err());
+    }
+
+    #[test]
+    fn normalize_flag_takes_on_or_off() {
+        assert_eq!(parse("--normalize off").unwrap().normalize, Some(false));
+        assert_eq!(parse("--normalize ON").unwrap().normalize, Some(true));
+        assert_eq!(parse("").unwrap().normalize, None);
+        assert!(parse("--normalize").is_err());
+        assert!(parse("--normalize maybe").is_err());
     }
 
     #[test]
