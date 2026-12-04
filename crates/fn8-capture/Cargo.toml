@@ -33,5 +33,12 @@ features = [
     "Win32_System_WinRT_Graphics_Capture",
 ]
 
+[target.'cfg(windows)'.dev-dependencies.windows]
+workspace = true
+features = [
+    "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
+]
+
 [lints]
 workspace = true
