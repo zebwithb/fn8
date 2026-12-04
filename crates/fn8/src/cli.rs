@@ -9,8 +9,8 @@ fn8: keeps the last seconds of the screen in memory and saves them as an MP4 whe
 
 Usage:
   fn8 [--game <exe name>] [--mic on|off] [--discord on|off] [--seconds N] [--limit-mb N]
-      [--out-dir <path>] [--library-db <path>] [--no-sound] [--no-clipboard] [--synthetic]
-      [--save-after <s>] [--run-for <s>]
+      [--out-dir <path>] [--library-db <path>] [--no-sound] [--no-clipboard] [--no-tray]
+      [--synthetic] [--save-after <s>] [--run-for <s>]
 
 Flags:
   --game <exe>        Wait for this process (for example Overwatch.exe) and record only its audio.
@@ -24,6 +24,7 @@ Flags:
   --library-db <path> Clip index (default %LOCALAPPDATA%\\fn8\\library.db).
   --no-sound          Do not play the save and error sounds.
   --no-clipboard      Do not put the saved clip on the clipboard.
+  --no-tray           Do not show the system tray icon.
   --synthetic         Record a test pattern and a test tone instead of the screen and the audio.
   --save-after <s>    Save one clip after this many seconds, without a key press (tests).
   --run-for <s>       Stop after this many seconds (tests).
@@ -48,6 +49,8 @@ pub struct Args {
     pub no_sound: bool,
     /// `--no-clipboard`.
     pub no_clipboard: bool,
+    /// `--no-tray`.
+    pub no_tray: bool,
     /// `--synthetic`: test pattern and test tone instead of the screen and the audio.
     pub synthetic: bool,
     /// `--mic on|off`: mix the microphone into the clip.
@@ -100,6 +103,7 @@ where
             "--library-db" => parsed.library_db = Some(PathBuf::from(value("--library-db")?)),
             "--no-sound" => parsed.no_sound = true,
             "--no-clipboard" => parsed.no_clipboard = true,
+            "--no-tray" => parsed.no_tray = true,
             "--synthetic" => parsed.synthetic = true,
             "--mic" => parsed.mic = Some(on_off(&value("--mic")?, "--mic")?),
             "--discord" => parsed.discord = Some(on_off(&value("--discord")?, "--discord")?),

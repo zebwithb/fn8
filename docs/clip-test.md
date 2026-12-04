@@ -2,7 +2,7 @@
 
 This test checks the first fn8 build in a real game. fn8 keeps the last 30 seconds of your main monitor in memory. When you press F8, fn8 saves these 30 seconds as an MP4 file under the Discord limit (20 MB). Then you paste the clip into Discord.
 
-This build has no tray icon and no window. It runs in a PowerShell window.
+This build shows a tray icon and runs in a PowerShell window. Keep the PowerShell window open so you can copy its text after the test.
 
 The clip sound has three parts. Each part has its own on/off switch:
 
@@ -79,11 +79,30 @@ fn8 puts the last saved clip on the clipboard.
 
 If you saved another clip after the clip that you want, drag the file from the folder of Part C into Discord.
 
+## Tray icon
+
+When `fn8.exe` runs, an icon shows in the Windows system tray (near the clock). Move the mouse pointer over the icon to see the status tooltip.
+
+| Icon | State |
+|---|---|
+| Gray ring | Off (waiting for the game, or buffer off) |
+| Green ring with a dot | Buffering |
+| White disc with an arrow (1 second) | Clip saved |
+| Red triangle | Error (the tooltip names the error) |
+
+Click or right-click the tray icon to open the menu:
+
+1. The top line shows the current status.
+2. `Save clip (F8)` saves the last 30 seconds, the same as pressing F8.
+3. `Buffer on` turns the buffer off or on. Turning it off stops the recorder and clears the buffer in memory.
+4. `Open library` opens the clip folder in File Explorer.
+5. `Settings` opens `%APPDATA%\fn8\config.toml` in your default editor. If the file does not exist, fn8 creates it with the default settings first.
+6. `Quit` stops fn8 cleanly, the same as Ctrl+C.
+
 ## Part E: Stop fn8
 
-1. Click the PowerShell window.
-2. Press Ctrl+C.
-3. Make sure that fn8 shows a line that starts with `Stopped.`
+1. Click the tray icon and select `Quit`. Or click the PowerShell window and press Ctrl+C.
+2. Make sure that fn8 shows a line that starts with `Stopped.` and the tray icon disappears.
 
 ## Options
 
@@ -95,6 +114,7 @@ Add these flags to the command of Part B, step 1:
 | `--seconds 15` | Clips of 15 seconds. |
 | `--no-sound` | No save sound. |
 | `--no-clipboard` | fn8 does not change the clipboard. |
+| `--no-tray` | No system tray icon. |
 | `--mic off` | No microphone in the clip. |
 | `--discord off` | No Discord voice chat in the clip. |
 
@@ -108,5 +128,6 @@ Send these items to the agent after the test:
 2. Tell whether you heard the save sound.
 3. Tell whether the clip played in Discord, with sound.
 4. Tell whether the game felt slower while fn8 ran.
+5. Tell whether the tray icon showed each state, flashed on F8, opened its menu, and exited on `Quit`.
 
 If something fails, also send the line that starts with `fn8:`, `Save failed`, `Video stopped` or `No frames`. If the PowerShell window closed, start fn8 again and send the first 10 lines.
