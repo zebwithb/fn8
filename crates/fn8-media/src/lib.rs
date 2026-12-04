@@ -23,3 +23,11 @@
 //!
 //! - The file on disk is never larger than `limit_bytes` when `over_limit` is false.
 //! - The saved MP4 plays in a browser `<video>` element (H.264 High + AAC-LC, `moov` first).
+
+mod aac;
+mod error;
+mod mux;
+
+pub use aac::{AacEncoder, AacSink, DEFAULT_AAC_BITRATE};
+pub use error::MediaError;
+pub use mux::{MAX_GOPS_DROPPED, MuxStats, SaveOutcome, mux_clip, save_within_limit};
