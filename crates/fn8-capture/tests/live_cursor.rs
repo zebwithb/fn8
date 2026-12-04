@@ -38,8 +38,13 @@ use windows::Win32::{
 };
 
 const REGION_SIZE: u32 = 64;
-const ATTEMPTS: usize = 3;
-const REQUIRED_PASSES: usize = 2;
+/// Attempts before the test gives up and reports that the screen was not stable.
+const MAX_ATTEMPTS: usize = 8;
+/// Valid attempts (cursor and screen stable) that must all show the cursor toggle.
+const REQUIRED_VALID: usize = 2;
+/// Changed pixels allowed between the two captures with the same cursor setting. Raw
+/// captures of a stable screen are identical, so this only absorbs single-pixel noise.
+const MAX_REFERENCE_CHANGED_PIXELS: usize = 2;
 const FRAME_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Per-channel absolute difference threshold for counting a pixel as changed.
@@ -388,10 +393,18 @@ fn run_cursor_toggle_check(first_cursor: bool, second_cursor: bool) {
     let device = GpuDevice::new_high_performance().expect("create D3D11 device");
     let target = CaptureTarget::primary_monitor();
 
-    let mut passes = 0usize;
-    let mut summaries = Vec::with_capacity(ATTEMPTS);
+    // Each attempt captures A (first setting), B (second setting) and C (first setting again).
+    // A and C prove that the cursor and the screen were stable: hover effects, a blinking
+    // caret or a moving mouse change the cursor region without a cursor toggle. Only stable
+    // attempts count, and each stable attempt must show the toggle between A and B.
+    let mut valid = 0usize;
+    let mut failed = 0usize;
+    let mut summaries = Vec::with_capacity(MAX_ATTEMPTS);
 
-    for attempt in 1..=ATTEMPTS {
+    for attempt in 1..=MAX_ATTEMPTS {
+        if valid >= REQUIRED_VALID {
+            break;
+        }
         let pt_before = match read_cursor_pos().expect("read cursor position before capture") {
             CursorPosResult::Point(pt) => pt,
             CursorPosResult::AccessDenied => {
@@ -414,29 +427,39 @@ fn run_cursor_toggle_check(first_cursor: bool, second_cursor: bool) {
             capture_one_frame(&device, target, first_cursor).expect("capture first frame");
         let frame_b =
             capture_one_frame(&device, target, second_cursor).expect("capture second frame");
-        let pair_ms = started.elapsed().as_millis();
+        let frame_c =
+            capture_one_frame(&device, target, first_cursor).expect("capture reference frame");
+        let triple_ms = started.elapsed().as_millis();
 
         let pt_after = match read_cursor_pos().expect("read cursor position after capture") {
             CursorPosResult::Point(pt) => pt,
             CursorPosResult::AccessDenied => pt_before,
         };
-        assert_eq!(
-            (frame_a.width, frame_a.height),
-            (frame_b.width, frame_b.height),
-            "monitor resolution changed mid-pair"
+        assert!(
+            (frame_a.width, frame_a.height) == (frame_b.width, frame_b.height)
+                && (frame_a.width, frame_a.height) == (frame_c.width, frame_c.height),
+            "monitor resolution changed during an attempt"
         );
 
         let (cx, cy) = map_cursor_to_frame(pt_before, &monitor, frame_a.width, frame_a.height);
-        let (attempt_ok, cursor_diff, control_diff) = evaluate_pair(&frame_a, &frame_b, cx, cy);
-        if attempt_ok {
-            passes += 1;
+        let (toggle_ok, cursor_diff, control_diff) = evaluate_pair(&frame_a, &frame_b, cx, cy);
+        let (_, reference_diff, reference_control) = evaluate_pair(&frame_a, &frame_c, cx, cy);
+        let stable = pt_after.x == pt_before.x
+            && pt_after.y == pt_before.y
+            && reference_diff.changed_pixels <= MAX_REFERENCE_CHANGED_PIXELS
+            && reference_control.changed_pixels <= MAX_REFERENCE_CHANGED_PIXELS;
+        if stable {
+            valid += 1;
+            if !toggle_ok {
+                failed += 1;
+            }
         }
 
         let summary = format!(
-            "attempt {attempt}/{ATTEMPTS}: ok={attempt_ok} pair={pair_ms}ms showing={showing} \
-             cursor=({cx},{cy}) moved=({},{}) frame={}x{} \
-             cursor_region[changed={} mean={:.2} max={}] \
-             control_region[changed={} mean={:.2} max={}]",
+            "attempt {attempt}/{MAX_ATTEMPTS}: stable={stable} toggle_ok={toggle_ok} \
+             triple={triple_ms}ms showing={showing} cursor=({cx},{cy}) moved=({},{}) \
+             frame={}x{} cursor_region[changed={} mean={:.2} max={}] \
+             control_region[changed={} mean={:.2} max={}] reference[changed={}]",
             pt_after.x - pt_before.x,
             pt_after.y - pt_before.y,
             frame_a.width,
@@ -447,18 +470,26 @@ fn run_cursor_toggle_check(first_cursor: bool, second_cursor: bool) {
             control_diff.changed_pixels,
             control_diff.mean_abs_diff,
             control_diff.max_channel_diff,
+            reference_diff.changed_pixels,
         );
         println!("{summary}");
         summaries.push(summary);
 
-        if attempt < ATTEMPTS {
+        if attempt < MAX_ATTEMPTS {
             thread::sleep(Duration::from_millis(50));
         }
     }
 
+    if valid < REQUIRED_VALID {
+        println!(
+            "skipped: only {valid} of {MAX_ATTEMPTS} attempts had a stable cursor and screen \
+             (need {REQUIRED_VALID}); run again while the mouse is still"
+        );
+        return;
+    }
     assert!(
-        passes >= REQUIRED_PASSES,
-        "cursor toggle check passed {passes}/{ATTEMPTS} attempts (need {REQUIRED_PASSES}/{ATTEMPTS}):\n{}",
+        failed == 0,
+        "cursor toggle missing in {failed} of {valid} stable attempts:\n{}",
         summaries.join("\n")
     );
 }

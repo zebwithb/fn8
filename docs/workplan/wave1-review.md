@@ -118,3 +118,11 @@ The integrator writes one entry for each merged work package. Wave 2 briefs use 
 - Integrator checks on `master`: clippy clean for `fn8-media`. A new `sample_clip` (h264_mf + AAC, 15 s) passed all 15 checks in `check_clip_playback.py`: H.264 High level 4.2, yuv420p, BT.709, CFR 60, `moov` before `mdat`, AAC-LC 48 kHz stereo, headless Edge 158 played 123 frames in 2 s with 0 dropped, audio decoded and the tone found at 2.0 s. The 3 bad files (no faststart, HEVC, over the limit) each failed for their own reason.
 - Cosmetic: the tone delta prints 227.9 dB because the silent part has an RMS of 0 and the floor is very small. The pass logic is correct (tone RMS 0.247, at least 20 dB).
 - Still manual: the real Discord upload, embed and Ctrl+V.
+
+## WP-T4: live system checks (wave 1b)
+
+- Merged after review (branch `t3/wp-t4-live-system-checks`, head `6d29458`). Model reported: `gemini-4-neon-high`. The agent reported BLOCKED for the cursor test only.
+- Integrator checks on `master`: clippy clean for `fn8-ipc`, `fn8-library`, `fn8-capture`. `live_pipe_denies_other_principal` passed: a restricted token (user SID deny-only) gets `ERROR_ACCESS_DENIED`, and the live pipe DACL reads `D:P(A;;FA;;;<user SID>)`. The agent's mutation (DACL with Everyone) made it fail. `live_trash_recycler_round_trip` passed and purged only its own item.
+- agy finding: agy runs shell commands on an isolated desktop (`exebox-...`), not `WinSta0\Default`. `GetCursorPos` returns `ERROR_ACCESS_DENIED` there. Tests that need the owner's input state (cursor, `GetLastInputInfo`, foreground window) must run from the integrator's shell or an omp agent.
+- The cursor test passed from the integrator's shell (3 of 3, 125 changed pixels near the cursor, 0 in the control region). The integrator's mutation (both captures without the cursor) still passed, because the owner moved the mouse and hover effects changed the region. The integrator fixed the test: each attempt now captures A (cursor on), B (off), C (on); only attempts where the mouse did not move and A equals C count; every such attempt must show the toggle; with fewer than 2 stable attempts out of 8 it prints "skipped".
+- Not yet done: the fixed test and its mutation with a still mouse. The integrator runs both before the idle FPS run.
