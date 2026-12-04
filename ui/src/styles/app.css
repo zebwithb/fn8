@@ -173,3 +173,21 @@ input.visually-hidden {
 .input--program {
   width: 160px;
 }
+
+/* Cuts in the editor timeline (WP-X1): a removed part is dark with a hatch, a split is a dashed line. */
+.cut-part {
+  position: absolute;
+  top: var(--ruler-height);
+  height: var(--filmstrip-height);
+  background: repeating-linear-gradient(135deg, var(--handle) 0, var(--handle) 1px, var(--scrim) 1px, var(--scrim) var(--hatch-step));
+  pointer-events: none;
+}
+
+.split {
+  position: absolute;
+  top: var(--ruler-height);
+  height: var(--filmstrip-height);
+  margin-left: -1px;
+  border-left: var(--line-strong) dashed var(--handle);
+  pointer-events: none;
+}

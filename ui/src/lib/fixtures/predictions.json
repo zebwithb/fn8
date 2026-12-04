@@ -6,8 +6,12 @@
       "source_fps": 60,
       "source_bytes": 18352000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -39,8 +43,12 @@
       "source_fps": 60,
       "source_bytes": 18352000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -72,8 +80,12 @@
       "source_fps": 60,
       "source_bytes": 18352000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -105,8 +117,12 @@
       "source_fps": 60,
       "source_bytes": 18352000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -144,8 +160,12 @@
       "source_fps": 60,
       "source_bytes": 18352000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -183,8 +203,12 @@
       "source_fps": 60,
       "source_bytes": 18352000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -222,8 +246,12 @@
       "source_fps": 60,
       "source_bytes": 18352000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -255,8 +283,12 @@
       "source_fps": 60,
       "source_bytes": 18352000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -288,8 +320,12 @@
       "source_fps": 60,
       "source_bytes": 18352000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -321,8 +357,12 @@
       "source_fps": 60,
       "source_bytes": 18352000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -360,8 +400,12 @@
       "source_fps": 60,
       "source_bytes": 18352000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -399,8 +443,12 @@
       "source_fps": 60,
       "source_bytes": 18352000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -438,8 +486,12 @@
       "source_fps": 60,
       "source_bytes": 18352000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -471,8 +523,12 @@
       "source_fps": 60,
       "source_bytes": 18352000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -504,8 +560,12 @@
       "source_fps": 60,
       "source_bytes": 18352000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -537,8 +597,12 @@
       "source_fps": 60,
       "source_bytes": 18352000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -576,8 +640,12 @@
       "source_fps": 60,
       "source_bytes": 18352000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -615,8 +683,12 @@
       "source_fps": 60,
       "source_bytes": 18352000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -652,10 +724,302 @@
       "source_width": 1600,
       "source_height": 900,
       "source_fps": 60,
+      "source_bytes": 18352000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "original"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "original"
+      },
+      "duration_ms": 22500,
+      "limit_bytes": null,
+      "predicted_bytes": 13764000,
+      "video_bitrate": 4765866,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": true
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 18352000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "fit_20mb"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "fit_20mb"
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 20000000,
+      "predicted_bytes": 13786498,
+      "video_bitrate": 4765866,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 18352000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "fit_50mb"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "fit_50mb"
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 50000000,
+      "predicted_bytes": 13786498,
+      "video_bitrate": 4765866,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 18352000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 8000000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 8000000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 8000000,
+      "predicted_bytes": 7457282,
+      "video_bitrate": 2515478,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 30,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 18352000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 100000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 100000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 100000,
+      "predicted_bytes": 360000,
+      "video_bitrate": null,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "below_quality_floor": true
+      },
+      "fits_limit": false,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 18352000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 25000000,
+        "max_height": 720,
+        "max_fps": 30
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 25000000,
+        "max_height": 720,
+        "max_fps": 30
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 25000000,
+      "predicted_bytes": 13786498,
+      "video_bitrate": 4765866,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
       "source_bytes": 18852000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -687,8 +1051,12 @@
       "source_fps": 60,
       "source_bytes": 18852000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -720,8 +1088,12 @@
       "source_fps": 60,
       "source_bytes": 18852000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -753,8 +1125,12 @@
       "source_fps": 60,
       "source_bytes": 18852000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -792,8 +1168,12 @@
       "source_fps": 60,
       "source_bytes": 18852000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -831,8 +1211,12 @@
       "source_fps": 60,
       "source_bytes": 18852000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -870,8 +1254,12 @@
       "source_fps": 60,
       "source_bytes": 18852000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -903,8 +1291,12 @@
       "source_fps": 60,
       "source_bytes": 18852000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -936,8 +1328,12 @@
       "source_fps": 60,
       "source_bytes": 18852000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -969,8 +1365,12 @@
       "source_fps": 60,
       "source_bytes": 18852000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -1008,8 +1408,12 @@
       "source_fps": 60,
       "source_bytes": 18852000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -1047,8 +1451,12 @@
       "source_fps": 60,
       "source_bytes": 18852000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -1086,8 +1494,12 @@
       "source_fps": 60,
       "source_bytes": 18852000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -1119,8 +1531,12 @@
       "source_fps": 60,
       "source_bytes": 18852000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -1152,8 +1568,12 @@
       "source_fps": 60,
       "source_bytes": 18852000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -1185,8 +1605,12 @@
       "source_fps": 60,
       "source_bytes": 18852000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -1224,8 +1648,12 @@
       "source_fps": 60,
       "source_bytes": 18852000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -1263,8 +1691,12 @@
       "source_fps": 60,
       "source_bytes": 18852000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -1300,10 +1732,302 @@
       "source_width": 1600,
       "source_height": 900,
       "source_fps": 60,
+      "source_bytes": 18852000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "original"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "original"
+      },
+      "duration_ms": 22500,
+      "limit_bytes": null,
+      "predicted_bytes": 14139000,
+      "video_bitrate": 4899200,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": true
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 18852000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "fit_20mb"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "fit_20mb"
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 20000000,
+      "predicted_bytes": 14161500,
+      "video_bitrate": 4899200,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 18852000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "fit_50mb"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "fit_50mb"
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 50000000,
+      "predicted_bytes": 14161500,
+      "video_bitrate": 4899200,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 18852000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 8000000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 8000000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 8000000,
+      "predicted_bytes": 7457282,
+      "video_bitrate": 2515478,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 30,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 18852000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 100000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 100000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 100000,
+      "predicted_bytes": 360000,
+      "video_bitrate": null,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "below_quality_floor": true
+      },
+      "fits_limit": false,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 18852000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 25000000,
+        "max_height": 720,
+        "max_fps": 30
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 25000000,
+        "max_height": 720,
+        "max_fps": 30
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 25000000,
+      "predicted_bytes": 14161500,
+      "video_bitrate": 4899200,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
       "source_bytes": 21252000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -1335,8 +2059,12 @@
       "source_fps": 60,
       "source_bytes": 21252000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -1368,8 +2096,12 @@
       "source_fps": 60,
       "source_bytes": 21252000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -1401,8 +2133,12 @@
       "source_fps": 60,
       "source_bytes": 21252000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -1440,8 +2176,12 @@
       "source_fps": 60,
       "source_bytes": 21252000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -1479,8 +2219,12 @@
       "source_fps": 60,
       "source_bytes": 21252000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -1518,8 +2262,12 @@
       "source_fps": 60,
       "source_bytes": 21252000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -1551,8 +2299,12 @@
       "source_fps": 60,
       "source_bytes": 21252000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -1584,8 +2336,12 @@
       "source_fps": 60,
       "source_bytes": 21252000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -1617,8 +2373,12 @@
       "source_fps": 60,
       "source_bytes": 21252000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -1656,8 +2416,12 @@
       "source_fps": 60,
       "source_bytes": 21252000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -1695,8 +2459,12 @@
       "source_fps": 60,
       "source_bytes": 21252000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -1734,8 +2502,12 @@
       "source_fps": 60,
       "source_bytes": 21252000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -1767,8 +2539,12 @@
       "source_fps": 60,
       "source_bytes": 21252000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -1800,8 +2576,12 @@
       "source_fps": 60,
       "source_bytes": 21252000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -1833,8 +2613,12 @@
       "source_fps": 60,
       "source_bytes": 21252000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -1872,8 +2656,12 @@
       "source_fps": 60,
       "source_bytes": 21252000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -1911,8 +2699,12 @@
       "source_fps": 60,
       "source_bytes": 21252000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -1948,10 +2740,302 @@
       "source_width": 1600,
       "source_height": 900,
       "source_fps": 60,
+      "source_bytes": 21252000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "original"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "original"
+      },
+      "duration_ms": 22500,
+      "limit_bytes": null,
+      "predicted_bytes": 15939000,
+      "video_bitrate": 5539200,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": true
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 21252000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "fit_20mb"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "fit_20mb"
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 20000000,
+      "predicted_bytes": 15961500,
+      "video_bitrate": 5539200,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 21252000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "fit_50mb"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "fit_50mb"
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 50000000,
+      "predicted_bytes": 15961500,
+      "video_bitrate": 5539200,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 21252000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 8000000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 8000000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 8000000,
+      "predicted_bytes": 7457282,
+      "video_bitrate": 2515478,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 30,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 21252000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 100000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 100000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 100000,
+      "predicted_bytes": 360000,
+      "video_bitrate": null,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "below_quality_floor": true
+      },
+      "fits_limit": false,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 21252000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 25000000,
+        "max_height": 720,
+        "max_fps": 30
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 25000000,
+        "max_height": 720,
+        "max_fps": 30
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 25000000,
+      "predicted_bytes": 15961500,
+      "video_bitrate": 5539200,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
       "source_bytes": 17552000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -1983,8 +3067,12 @@
       "source_fps": 60,
       "source_bytes": 17552000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -2016,8 +3104,12 @@
       "source_fps": 60,
       "source_bytes": 17552000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -2049,8 +3141,12 @@
       "source_fps": 60,
       "source_bytes": 17552000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -2088,8 +3184,12 @@
       "source_fps": 60,
       "source_bytes": 17552000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -2127,8 +3227,12 @@
       "source_fps": 60,
       "source_bytes": 17552000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -2166,8 +3270,12 @@
       "source_fps": 60,
       "source_bytes": 17552000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -2199,8 +3307,12 @@
       "source_fps": 60,
       "source_bytes": 17552000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -2232,8 +3344,12 @@
       "source_fps": 60,
       "source_bytes": 17552000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -2265,8 +3381,12 @@
       "source_fps": 60,
       "source_bytes": 17552000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -2304,8 +3424,12 @@
       "source_fps": 60,
       "source_bytes": 17552000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -2343,8 +3467,12 @@
       "source_fps": 60,
       "source_bytes": 17552000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -2382,8 +3510,12 @@
       "source_fps": 60,
       "source_bytes": 17552000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -2415,8 +3547,12 @@
       "source_fps": 60,
       "source_bytes": 17552000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -2448,8 +3584,12 @@
       "source_fps": 60,
       "source_bytes": 17552000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -2481,8 +3621,12 @@
       "source_fps": 60,
       "source_bytes": 17552000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -2520,8 +3664,12 @@
       "source_fps": 60,
       "source_bytes": 17552000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -2559,8 +3707,12 @@
       "source_fps": 60,
       "source_bytes": 17552000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -2596,10 +3748,302 @@
       "source_width": 1600,
       "source_height": 900,
       "source_fps": 60,
+      "source_bytes": 17552000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "original"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "original"
+      },
+      "duration_ms": 22500,
+      "limit_bytes": null,
+      "predicted_bytes": 13164000,
+      "video_bitrate": 4552533,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": true
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 17552000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "fit_20mb"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "fit_20mb"
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 20000000,
+      "predicted_bytes": 13186499,
+      "video_bitrate": 4552533,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 17552000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "fit_50mb"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "fit_50mb"
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 50000000,
+      "predicted_bytes": 13186499,
+      "video_bitrate": 4552533,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 17552000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 8000000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 8000000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 8000000,
+      "predicted_bytes": 7457282,
+      "video_bitrate": 2515478,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 30,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 17552000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 100000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 100000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 100000,
+      "predicted_bytes": 360000,
+      "video_bitrate": null,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "below_quality_floor": true
+      },
+      "fits_limit": false,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 17552000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 25000000,
+        "max_height": 720,
+        "max_fps": 30
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 25000000,
+        "max_height": 720,
+        "max_fps": 30
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 25000000,
+      "predicted_bytes": 13186499,
+      "video_bitrate": 4552533,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
       "source_bytes": 47052000,
       "source_duration_ms": 60000,
-      "start_ms": 0,
-      "end_ms": 60000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 60000
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -2631,8 +4075,12 @@
       "source_fps": 60,
       "source_bytes": 47052000,
       "source_duration_ms": 60000,
-      "start_ms": 0,
-      "end_ms": 60000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 60000
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -2664,8 +4112,12 @@
       "source_fps": 60,
       "source_bytes": 47052000,
       "source_duration_ms": 60000,
-      "start_ms": 0,
-      "end_ms": 60000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 60000
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -2697,8 +4149,12 @@
       "source_fps": 60,
       "source_bytes": 47052000,
       "source_duration_ms": 60000,
-      "start_ms": 0,
-      "end_ms": 60000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 60000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -2736,8 +4192,12 @@
       "source_fps": 60,
       "source_bytes": 47052000,
       "source_duration_ms": 60000,
-      "start_ms": 0,
-      "end_ms": 60000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 60000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -2775,8 +4235,12 @@
       "source_fps": 60,
       "source_bytes": 47052000,
       "source_duration_ms": 60000,
-      "start_ms": 0,
-      "end_ms": 60000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 60000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -2814,8 +4278,12 @@
       "source_fps": 60,
       "source_bytes": 47052000,
       "source_duration_ms": 60000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -2847,8 +4315,12 @@
       "source_fps": 60,
       "source_bytes": 47052000,
       "source_duration_ms": 60000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -2880,8 +4352,12 @@
       "source_fps": 60,
       "source_bytes": 47052000,
       "source_duration_ms": 60000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -2913,8 +4389,12 @@
       "source_fps": 60,
       "source_bytes": 47052000,
       "source_duration_ms": 60000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -2952,8 +4432,12 @@
       "source_fps": 60,
       "source_bytes": 47052000,
       "source_duration_ms": 60000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -2991,8 +4475,12 @@
       "source_fps": 60,
       "source_bytes": 47052000,
       "source_duration_ms": 60000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -3030,8 +4518,12 @@
       "source_fps": 60,
       "source_bytes": 47052000,
       "source_duration_ms": 60000,
-      "start_ms": 2000,
-      "end_ms": 59500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 59500
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -3063,8 +4555,12 @@
       "source_fps": 60,
       "source_bytes": 47052000,
       "source_duration_ms": 60000,
-      "start_ms": 2000,
-      "end_ms": 59500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 59500
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -3096,8 +4592,12 @@
       "source_fps": 60,
       "source_bytes": 47052000,
       "source_duration_ms": 60000,
-      "start_ms": 2000,
-      "end_ms": 59500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 59500
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -3129,8 +4629,12 @@
       "source_fps": 60,
       "source_bytes": 47052000,
       "source_duration_ms": 60000,
-      "start_ms": 2000,
-      "end_ms": 59500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 59500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -3168,8 +4672,12 @@
       "source_fps": 60,
       "source_bytes": 47052000,
       "source_duration_ms": 60000,
-      "start_ms": 2000,
-      "end_ms": 59500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 59500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -3207,8 +4715,12 @@
       "source_fps": 60,
       "source_bytes": 47052000,
       "source_duration_ms": 60000,
-      "start_ms": 2000,
-      "end_ms": 59500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 59500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -3244,10 +4756,302 @@
       "source_width": 1600,
       "source_height": 900,
       "source_fps": 60,
+      "source_bytes": 47052000,
+      "source_duration_ms": 60000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 12000
+        },
+        {
+          "start_ms": 18000,
+          "end_ms": 36000
+        },
+        {
+          "start_ms": 45000,
+          "end_ms": 60000
+        }
+      ],
+      "target": {
+        "kind": "original"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "original"
+      },
+      "duration_ms": 45000,
+      "limit_bytes": null,
+      "predicted_bytes": 35289000,
+      "video_bitrate": 6145600,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": true
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 47052000,
+      "source_duration_ms": 60000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 12000
+        },
+        {
+          "start_ms": 18000,
+          "end_ms": 36000
+        },
+        {
+          "start_ms": 45000,
+          "end_ms": 60000
+        }
+      ],
+      "target": {
+        "kind": "fit_20mb"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "fit_20mb"
+      },
+      "duration_ms": 45000,
+      "limit_bytes": 20000000,
+      "predicted_bytes": 19044996,
+      "video_bitrate": 3249777,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1280,
+        "height": 720,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 47052000,
+      "source_duration_ms": 60000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 12000
+        },
+        {
+          "start_ms": 18000,
+          "end_ms": 36000
+        },
+        {
+          "start_ms": 45000,
+          "end_ms": 60000
+        }
+      ],
+      "target": {
+        "kind": "fit_50mb"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "fit_50mb"
+      },
+      "duration_ms": 45000,
+      "limit_bytes": 50000000,
+      "predicted_bytes": 35334000,
+      "video_bitrate": 6145600,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 47052000,
+      "source_duration_ms": 60000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 12000
+        },
+        {
+          "start_ms": 18000,
+          "end_ms": 36000
+        },
+        {
+          "start_ms": 45000,
+          "end_ms": 60000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 8000000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 8000000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "duration_ms": 45000,
+      "limit_bytes": 8000000,
+      "predicted_bytes": 7644999,
+      "video_bitrate": 1223111,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "below_quality_floor": true
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 47052000,
+      "source_duration_ms": 60000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 12000
+        },
+        {
+          "start_ms": 18000,
+          "end_ms": 36000
+        },
+        {
+          "start_ms": 45000,
+          "end_ms": 60000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 100000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 100000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "duration_ms": 45000,
+      "limit_bytes": 100000,
+      "predicted_bytes": 720000,
+      "video_bitrate": null,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "below_quality_floor": true
+      },
+      "fits_limit": false,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 47052000,
+      "source_duration_ms": 60000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 12000
+        },
+        {
+          "start_ms": 18000,
+          "end_ms": 36000
+        },
+        {
+          "start_ms": 45000,
+          "end_ms": 60000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 25000000,
+        "max_height": 720,
+        "max_fps": 30
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 25000000,
+        "max_height": 720,
+        "max_fps": 30
+      },
+      "duration_ms": 45000,
+      "limit_bytes": 25000000,
+      "predicted_bytes": 23794999,
+      "video_bitrate": 4094222,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
       "source_bytes": 18652000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -3279,8 +5083,12 @@
       "source_fps": 60,
       "source_bytes": 18652000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -3312,8 +5120,12 @@
       "source_fps": 60,
       "source_bytes": 18652000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -3345,8 +5157,12 @@
       "source_fps": 60,
       "source_bytes": 18652000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -3384,8 +5200,12 @@
       "source_fps": 60,
       "source_bytes": 18652000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -3423,8 +5243,12 @@
       "source_fps": 60,
       "source_bytes": 18652000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -3462,8 +5286,12 @@
       "source_fps": 60,
       "source_bytes": 18652000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -3495,8 +5323,12 @@
       "source_fps": 60,
       "source_bytes": 18652000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -3528,8 +5360,12 @@
       "source_fps": 60,
       "source_bytes": 18652000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -3561,8 +5397,12 @@
       "source_fps": 60,
       "source_bytes": 18652000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -3600,8 +5440,12 @@
       "source_fps": 60,
       "source_bytes": 18652000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -3639,8 +5483,12 @@
       "source_fps": 60,
       "source_bytes": 18652000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -3678,8 +5526,12 @@
       "source_fps": 60,
       "source_bytes": 18652000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -3711,8 +5563,12 @@
       "source_fps": 60,
       "source_bytes": 18652000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -3744,8 +5600,12 @@
       "source_fps": 60,
       "source_bytes": 18652000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -3777,8 +5637,12 @@
       "source_fps": 60,
       "source_bytes": 18652000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -3816,8 +5680,12 @@
       "source_fps": 60,
       "source_bytes": 18652000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -3855,8 +5723,12 @@
       "source_fps": 60,
       "source_bytes": 18652000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -3892,10 +5764,302 @@
       "source_width": 1600,
       "source_height": 900,
       "source_fps": 60,
+      "source_bytes": 18652000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "original"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "original"
+      },
+      "duration_ms": 22500,
+      "limit_bytes": null,
+      "predicted_bytes": 13989000,
+      "video_bitrate": 4845866,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": true
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 18652000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "fit_20mb"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "fit_20mb"
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 20000000,
+      "predicted_bytes": 14011498,
+      "video_bitrate": 4845866,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 18652000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "fit_50mb"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "fit_50mb"
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 50000000,
+      "predicted_bytes": 14011498,
+      "video_bitrate": 4845866,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 18652000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 8000000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 8000000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 8000000,
+      "predicted_bytes": 7457282,
+      "video_bitrate": 2515478,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 30,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 18652000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 100000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 100000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 100000,
+      "predicted_bytes": 360000,
+      "video_bitrate": null,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "below_quality_floor": true
+      },
+      "fits_limit": false,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 18652000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 25000000,
+        "max_height": 720,
+        "max_fps": 30
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 25000000,
+        "max_height": 720,
+        "max_fps": 30
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 25000000,
+      "predicted_bytes": 14011498,
+      "video_bitrate": 4845866,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
       "source_bytes": 19152000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -3927,8 +6091,12 @@
       "source_fps": 60,
       "source_bytes": 19152000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -3960,8 +6128,12 @@
       "source_fps": 60,
       "source_bytes": 19152000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -3993,8 +6165,12 @@
       "source_fps": 60,
       "source_bytes": 19152000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -4032,8 +6208,12 @@
       "source_fps": 60,
       "source_bytes": 19152000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -4071,8 +6251,12 @@
       "source_fps": 60,
       "source_bytes": 19152000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -4110,8 +6294,12 @@
       "source_fps": 60,
       "source_bytes": 19152000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -4143,8 +6331,12 @@
       "source_fps": 60,
       "source_bytes": 19152000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -4176,8 +6368,12 @@
       "source_fps": 60,
       "source_bytes": 19152000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -4209,8 +6405,12 @@
       "source_fps": 60,
       "source_bytes": 19152000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -4248,8 +6448,12 @@
       "source_fps": 60,
       "source_bytes": 19152000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -4287,8 +6491,12 @@
       "source_fps": 60,
       "source_bytes": 19152000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -4326,8 +6534,12 @@
       "source_fps": 60,
       "source_bytes": 19152000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -4359,8 +6571,12 @@
       "source_fps": 60,
       "source_bytes": 19152000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -4392,8 +6608,12 @@
       "source_fps": 60,
       "source_bytes": 19152000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -4425,8 +6645,12 @@
       "source_fps": 60,
       "source_bytes": 19152000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -4464,8 +6688,12 @@
       "source_fps": 60,
       "source_bytes": 19152000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -4503,8 +6731,12 @@
       "source_fps": 60,
       "source_bytes": 19152000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -4540,10 +6772,302 @@
       "source_width": 1600,
       "source_height": 900,
       "source_fps": 60,
+      "source_bytes": 19152000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "original"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "original"
+      },
+      "duration_ms": 22500,
+      "limit_bytes": null,
+      "predicted_bytes": 14364000,
+      "video_bitrate": 4979200,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": true
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 19152000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "fit_20mb"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "fit_20mb"
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 20000000,
+      "predicted_bytes": 14386500,
+      "video_bitrate": 4979200,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 19152000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "fit_50mb"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "fit_50mb"
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 50000000,
+      "predicted_bytes": 14386500,
+      "video_bitrate": 4979200,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 19152000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 8000000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 8000000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 8000000,
+      "predicted_bytes": 7457282,
+      "video_bitrate": 2515478,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 30,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 19152000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 100000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 100000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 100000,
+      "predicted_bytes": 360000,
+      "video_bitrate": null,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "below_quality_floor": true
+      },
+      "fits_limit": false,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 19152000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 25000000,
+        "max_height": 720,
+        "max_fps": 30
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 25000000,
+        "max_height": 720,
+        "max_fps": 30
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 25000000,
+      "predicted_bytes": 14386500,
+      "video_bitrate": 4979200,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
       "source_bytes": 9552000,
       "source_duration_ms": 15000,
-      "start_ms": 0,
-      "end_ms": 15000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 15000
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -4575,8 +7099,12 @@
       "source_fps": 60,
       "source_bytes": 9552000,
       "source_duration_ms": 15000,
-      "start_ms": 0,
-      "end_ms": 15000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 15000
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -4608,8 +7136,12 @@
       "source_fps": 60,
       "source_bytes": 9552000,
       "source_duration_ms": 15000,
-      "start_ms": 0,
-      "end_ms": 15000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 15000
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -4641,8 +7173,12 @@
       "source_fps": 60,
       "source_bytes": 9552000,
       "source_duration_ms": 15000,
-      "start_ms": 0,
-      "end_ms": 15000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 15000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -4680,8 +7216,12 @@
       "source_fps": 60,
       "source_bytes": 9552000,
       "source_duration_ms": 15000,
-      "start_ms": 0,
-      "end_ms": 15000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 15000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -4719,8 +7259,12 @@
       "source_fps": 60,
       "source_bytes": 9552000,
       "source_duration_ms": 15000,
-      "start_ms": 0,
-      "end_ms": 15000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 15000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -4758,8 +7302,12 @@
       "source_fps": 60,
       "source_bytes": 9552000,
       "source_duration_ms": 15000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -4791,8 +7339,12 @@
       "source_fps": 60,
       "source_bytes": 9552000,
       "source_duration_ms": 15000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -4824,8 +7376,12 @@
       "source_fps": 60,
       "source_bytes": 9552000,
       "source_duration_ms": 15000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -4857,8 +7413,12 @@
       "source_fps": 60,
       "source_bytes": 9552000,
       "source_duration_ms": 15000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -4896,8 +7456,12 @@
       "source_fps": 60,
       "source_bytes": 9552000,
       "source_duration_ms": 15000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -4935,8 +7499,12 @@
       "source_fps": 60,
       "source_bytes": 9552000,
       "source_duration_ms": 15000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -4974,8 +7542,12 @@
       "source_fps": 60,
       "source_bytes": 9552000,
       "source_duration_ms": 15000,
-      "start_ms": 2000,
-      "end_ms": 14500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 14500
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -5007,8 +7579,12 @@
       "source_fps": 60,
       "source_bytes": 9552000,
       "source_duration_ms": 15000,
-      "start_ms": 2000,
-      "end_ms": 14500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 14500
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -5040,8 +7616,12 @@
       "source_fps": 60,
       "source_bytes": 9552000,
       "source_duration_ms": 15000,
-      "start_ms": 2000,
-      "end_ms": 14500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 14500
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -5073,8 +7653,12 @@
       "source_fps": 60,
       "source_bytes": 9552000,
       "source_duration_ms": 15000,
-      "start_ms": 2000,
-      "end_ms": 14500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 14500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -5112,8 +7696,12 @@
       "source_fps": 60,
       "source_bytes": 9552000,
       "source_duration_ms": 15000,
-      "start_ms": 2000,
-      "end_ms": 14500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 14500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -5151,8 +7739,12 @@
       "source_fps": 60,
       "source_bytes": 9552000,
       "source_duration_ms": 15000,
-      "start_ms": 2000,
-      "end_ms": 14500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 14500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -5188,10 +7780,302 @@
       "source_width": 1600,
       "source_height": 900,
       "source_fps": 60,
+      "source_bytes": 9552000,
+      "source_duration_ms": 15000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 3000
+        },
+        {
+          "start_ms": 4500,
+          "end_ms": 9000
+        },
+        {
+          "start_ms": 11250,
+          "end_ms": 15000
+        }
+      ],
+      "target": {
+        "kind": "original"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "original"
+      },
+      "duration_ms": 11250,
+      "limit_bytes": null,
+      "predicted_bytes": 7164000,
+      "video_bitrate": 4966400,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": true
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 9552000,
+      "source_duration_ms": 15000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 3000
+        },
+        {
+          "start_ms": 4500,
+          "end_ms": 9000
+        },
+        {
+          "start_ms": 11250,
+          "end_ms": 15000
+        }
+      ],
+      "target": {
+        "kind": "fit_20mb"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "fit_20mb"
+      },
+      "duration_ms": 11250,
+      "limit_bytes": 20000000,
+      "predicted_bytes": 7175250,
+      "video_bitrate": 4966400,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 9552000,
+      "source_duration_ms": 15000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 3000
+        },
+        {
+          "start_ms": 4500,
+          "end_ms": 9000
+        },
+        {
+          "start_ms": 11250,
+          "end_ms": 15000
+        }
+      ],
+      "target": {
+        "kind": "fit_50mb"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "fit_50mb"
+      },
+      "duration_ms": 11250,
+      "limit_bytes": 50000000,
+      "predicted_bytes": 7175250,
+      "video_bitrate": 4966400,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 9552000,
+      "source_duration_ms": 15000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 3000
+        },
+        {
+          "start_ms": 4500,
+          "end_ms": 9000
+        },
+        {
+          "start_ms": 11250,
+          "end_ms": 15000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 8000000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 8000000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "duration_ms": 11250,
+      "limit_bytes": 8000000,
+      "predicted_bytes": 7136249,
+      "video_bitrate": 4938666,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 9552000,
+      "source_duration_ms": 15000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 3000
+        },
+        {
+          "start_ms": 4500,
+          "end_ms": 9000
+        },
+        {
+          "start_ms": 11250,
+          "end_ms": 15000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 100000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 100000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "duration_ms": 11250,
+      "limit_bytes": 100000,
+      "predicted_bytes": 180000,
+      "video_bitrate": null,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "below_quality_floor": true
+      },
+      "fits_limit": false,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 9552000,
+      "source_duration_ms": 15000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 3000
+        },
+        {
+          "start_ms": 4500,
+          "end_ms": 9000
+        },
+        {
+          "start_ms": 11250,
+          "end_ms": 15000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 25000000,
+        "max_height": 720,
+        "max_fps": 30
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 25000000,
+        "max_height": 720,
+        "max_fps": 30
+      },
+      "duration_ms": 11250,
+      "limit_bytes": 25000000,
+      "predicted_bytes": 7175250,
+      "video_bitrate": 4966400,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
       "source_bytes": 17852000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -5223,8 +8107,12 @@
       "source_fps": 60,
       "source_bytes": 17852000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -5256,8 +8144,12 @@
       "source_fps": 60,
       "source_bytes": 17852000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -5289,8 +8181,12 @@
       "source_fps": 60,
       "source_bytes": 17852000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -5328,8 +8224,12 @@
       "source_fps": 60,
       "source_bytes": 17852000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -5367,8 +8267,12 @@
       "source_fps": 60,
       "source_bytes": 17852000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -5406,8 +8310,12 @@
       "source_fps": 60,
       "source_bytes": 17852000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -5439,8 +8347,12 @@
       "source_fps": 60,
       "source_bytes": 17852000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -5472,8 +8384,12 @@
       "source_fps": 60,
       "source_bytes": 17852000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -5505,8 +8421,12 @@
       "source_fps": 60,
       "source_bytes": 17852000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -5544,8 +8464,12 @@
       "source_fps": 60,
       "source_bytes": 17852000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -5583,8 +8507,12 @@
       "source_fps": 60,
       "source_bytes": 17852000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -5622,8 +8550,12 @@
       "source_fps": 60,
       "source_bytes": 17852000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -5655,8 +8587,12 @@
       "source_fps": 60,
       "source_bytes": 17852000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -5688,8 +8624,12 @@
       "source_fps": 60,
       "source_bytes": 17852000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -5721,8 +8661,12 @@
       "source_fps": 60,
       "source_bytes": 17852000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -5760,8 +8704,12 @@
       "source_fps": 60,
       "source_bytes": 17852000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -5799,8 +8747,12 @@
       "source_fps": 60,
       "source_bytes": 17852000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -5836,10 +8788,302 @@
       "source_width": 1600,
       "source_height": 900,
       "source_fps": 60,
+      "source_bytes": 17852000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "original"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "original"
+      },
+      "duration_ms": 22500,
+      "limit_bytes": null,
+      "predicted_bytes": 13389000,
+      "video_bitrate": 4632533,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": true
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 17852000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "fit_20mb"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "fit_20mb"
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 20000000,
+      "predicted_bytes": 13411499,
+      "video_bitrate": 4632533,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 17852000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "fit_50mb"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "fit_50mb"
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 50000000,
+      "predicted_bytes": 13411499,
+      "video_bitrate": 4632533,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 17852000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 8000000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 8000000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 8000000,
+      "predicted_bytes": 7457282,
+      "video_bitrate": 2515478,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 30,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 17852000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 100000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 100000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 100000,
+      "predicted_bytes": 360000,
+      "video_bitrate": null,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "below_quality_floor": true
+      },
+      "fits_limit": false,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 17852000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 25000000,
+        "max_height": 720,
+        "max_fps": 30
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 25000000,
+        "max_height": 720,
+        "max_fps": 30
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 25000000,
+      "predicted_bytes": 13411499,
+      "video_bitrate": 4632533,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
       "source_bytes": 18752000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -5871,8 +9115,12 @@
       "source_fps": 60,
       "source_bytes": 18752000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -5904,8 +9152,12 @@
       "source_fps": 60,
       "source_bytes": 18752000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -5937,8 +9189,12 @@
       "source_fps": 60,
       "source_bytes": 18752000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -5976,8 +9232,12 @@
       "source_fps": 60,
       "source_bytes": 18752000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -6015,8 +9275,12 @@
       "source_fps": 60,
       "source_bytes": 18752000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -6054,8 +9318,12 @@
       "source_fps": 60,
       "source_bytes": 18752000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -6087,8 +9355,12 @@
       "source_fps": 60,
       "source_bytes": 18752000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -6120,8 +9392,12 @@
       "source_fps": 60,
       "source_bytes": 18752000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -6153,8 +9429,12 @@
       "source_fps": 60,
       "source_bytes": 18752000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -6192,8 +9472,12 @@
       "source_fps": 60,
       "source_bytes": 18752000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -6231,8 +9515,12 @@
       "source_fps": 60,
       "source_bytes": 18752000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -6270,8 +9558,12 @@
       "source_fps": 60,
       "source_bytes": 18752000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -6303,8 +9595,12 @@
       "source_fps": 60,
       "source_bytes": 18752000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -6336,8 +9632,12 @@
       "source_fps": 60,
       "source_bytes": 18752000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -6369,8 +9669,12 @@
       "source_fps": 60,
       "source_bytes": 18752000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -6408,8 +9712,12 @@
       "source_fps": 60,
       "source_bytes": 18752000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -6447,8 +9755,12 @@
       "source_fps": 60,
       "source_bytes": 18752000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -6484,10 +9796,302 @@
       "source_width": 1600,
       "source_height": 900,
       "source_fps": 60,
+      "source_bytes": 18752000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "original"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "original"
+      },
+      "duration_ms": 22500,
+      "limit_bytes": null,
+      "predicted_bytes": 14064000,
+      "video_bitrate": 4872533,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": true
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 18752000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "fit_20mb"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "fit_20mb"
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 20000000,
+      "predicted_bytes": 14086499,
+      "video_bitrate": 4872533,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 18752000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "fit_50mb"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "fit_50mb"
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 50000000,
+      "predicted_bytes": 14086499,
+      "video_bitrate": 4872533,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 18752000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 8000000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 8000000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 8000000,
+      "predicted_bytes": 7457282,
+      "video_bitrate": 2515478,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 30,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 18752000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 100000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 100000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 100000,
+      "predicted_bytes": 360000,
+      "video_bitrate": null,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "below_quality_floor": true
+      },
+      "fits_limit": false,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 18752000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 25000000,
+        "max_height": 720,
+        "max_fps": 30
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 25000000,
+        "max_height": 720,
+        "max_fps": 30
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 25000000,
+      "predicted_bytes": 14086499,
+      "video_bitrate": 4872533,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
       "source_bytes": 19352000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -6519,8 +10123,12 @@
       "source_fps": 60,
       "source_bytes": 19352000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -6552,8 +10160,12 @@
       "source_fps": 60,
       "source_bytes": 19352000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -6585,8 +10197,12 @@
       "source_fps": 60,
       "source_bytes": 19352000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -6624,8 +10240,12 @@
       "source_fps": 60,
       "source_bytes": 19352000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -6663,8 +10283,12 @@
       "source_fps": 60,
       "source_bytes": 19352000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -6702,8 +10326,12 @@
       "source_fps": 60,
       "source_bytes": 19352000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -6735,8 +10363,12 @@
       "source_fps": 60,
       "source_bytes": 19352000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -6768,8 +10400,12 @@
       "source_fps": 60,
       "source_bytes": 19352000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -6801,8 +10437,12 @@
       "source_fps": 60,
       "source_bytes": 19352000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -6840,8 +10480,12 @@
       "source_fps": 60,
       "source_bytes": 19352000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -6879,8 +10523,12 @@
       "source_fps": 60,
       "source_bytes": 19352000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -6918,8 +10566,12 @@
       "source_fps": 60,
       "source_bytes": 19352000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -6951,8 +10603,12 @@
       "source_fps": 60,
       "source_bytes": 19352000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -6984,8 +10640,12 @@
       "source_fps": 60,
       "source_bytes": 19352000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -7017,8 +10677,12 @@
       "source_fps": 60,
       "source_bytes": 19352000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -7056,8 +10720,12 @@
       "source_fps": 60,
       "source_bytes": 19352000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -7095,8 +10763,12 @@
       "source_fps": 60,
       "source_bytes": 19352000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -7132,10 +10804,302 @@
       "source_width": 1600,
       "source_height": 900,
       "source_fps": 60,
+      "source_bytes": 19352000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "original"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "original"
+      },
+      "duration_ms": 22500,
+      "limit_bytes": null,
+      "predicted_bytes": 14514000,
+      "video_bitrate": 5032533,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": true
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 19352000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "fit_20mb"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "fit_20mb"
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 20000000,
+      "predicted_bytes": 14536499,
+      "video_bitrate": 5032533,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 19352000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "fit_50mb"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "fit_50mb"
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 50000000,
+      "predicted_bytes": 14536499,
+      "video_bitrate": 5032533,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 19352000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 8000000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 8000000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 8000000,
+      "predicted_bytes": 7457282,
+      "video_bitrate": 2515478,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 30,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 19352000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 100000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 100000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 100000,
+      "predicted_bytes": 360000,
+      "video_bitrate": null,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "below_quality_floor": true
+      },
+      "fits_limit": false,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 19352000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 25000000,
+        "max_height": 720,
+        "max_fps": 30
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 25000000,
+        "max_height": 720,
+        "max_fps": 30
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 25000000,
+      "predicted_bytes": 14536499,
+      "video_bitrate": 5032533,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
       "source_bytes": 18152000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -7167,8 +11131,12 @@
       "source_fps": 60,
       "source_bytes": 18152000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -7200,8 +11168,12 @@
       "source_fps": 60,
       "source_bytes": 18152000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -7233,8 +11205,12 @@
       "source_fps": 60,
       "source_bytes": 18152000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -7272,8 +11248,12 @@
       "source_fps": 60,
       "source_bytes": 18152000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -7311,8 +11291,12 @@
       "source_fps": 60,
       "source_bytes": 18152000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -7350,8 +11334,12 @@
       "source_fps": 60,
       "source_bytes": 18152000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -7383,8 +11371,12 @@
       "source_fps": 60,
       "source_bytes": 18152000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -7416,8 +11408,12 @@
       "source_fps": 60,
       "source_bytes": 18152000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -7449,8 +11445,12 @@
       "source_fps": 60,
       "source_bytes": 18152000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -7488,8 +11488,12 @@
       "source_fps": 60,
       "source_bytes": 18152000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -7527,8 +11531,12 @@
       "source_fps": 60,
       "source_bytes": 18152000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -7566,8 +11574,12 @@
       "source_fps": 60,
       "source_bytes": 18152000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -7599,8 +11611,12 @@
       "source_fps": 60,
       "source_bytes": 18152000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -7632,8 +11648,12 @@
       "source_fps": 60,
       "source_bytes": 18152000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -7665,8 +11685,12 @@
       "source_fps": 60,
       "source_bytes": 18152000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -7704,8 +11728,12 @@
       "source_fps": 60,
       "source_bytes": 18152000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -7743,8 +11771,12 @@
       "source_fps": 60,
       "source_bytes": 18152000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -7780,10 +11812,302 @@
       "source_width": 1600,
       "source_height": 900,
       "source_fps": 60,
+      "source_bytes": 18152000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "original"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "original"
+      },
+      "duration_ms": 22500,
+      "limit_bytes": null,
+      "predicted_bytes": 13614000,
+      "video_bitrate": 4712533,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": true
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 18152000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "fit_20mb"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "fit_20mb"
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 20000000,
+      "predicted_bytes": 13636499,
+      "video_bitrate": 4712533,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 18152000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "fit_50mb"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "fit_50mb"
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 50000000,
+      "predicted_bytes": 13636499,
+      "video_bitrate": 4712533,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 18152000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 8000000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 8000000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 8000000,
+      "predicted_bytes": 7457282,
+      "video_bitrate": 2515478,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 30,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 18152000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 100000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 100000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 100000,
+      "predicted_bytes": 360000,
+      "video_bitrate": null,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "below_quality_floor": true
+      },
+      "fits_limit": false,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 18152000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 25000000,
+        "max_height": 720,
+        "max_fps": 30
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 25000000,
+        "max_height": 720,
+        "max_fps": 30
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 25000000,
+      "predicted_bytes": 13636499,
+      "video_bitrate": 4712533,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
       "source_bytes": 18452000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -7815,8 +12139,12 @@
       "source_fps": 60,
       "source_bytes": 18452000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -7848,8 +12176,12 @@
       "source_fps": 60,
       "source_bytes": 18452000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -7881,8 +12213,12 @@
       "source_fps": 60,
       "source_bytes": 18452000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -7920,8 +12256,12 @@
       "source_fps": 60,
       "source_bytes": 18452000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -7959,8 +12299,12 @@
       "source_fps": 60,
       "source_bytes": 18452000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -7998,8 +12342,12 @@
       "source_fps": 60,
       "source_bytes": 18452000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -8031,8 +12379,12 @@
       "source_fps": 60,
       "source_bytes": 18452000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -8064,8 +12416,12 @@
       "source_fps": 60,
       "source_bytes": 18452000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -8097,8 +12453,12 @@
       "source_fps": 60,
       "source_bytes": 18452000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -8136,8 +12496,12 @@
       "source_fps": 60,
       "source_bytes": 18452000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -8175,8 +12539,12 @@
       "source_fps": 60,
       "source_bytes": 18452000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -8214,8 +12582,12 @@
       "source_fps": 60,
       "source_bytes": 18452000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -8247,8 +12619,12 @@
       "source_fps": 60,
       "source_bytes": 18452000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -8280,8 +12656,12 @@
       "source_fps": 60,
       "source_bytes": 18452000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -8313,8 +12693,12 @@
       "source_fps": 60,
       "source_bytes": 18452000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -8352,8 +12736,12 @@
       "source_fps": 60,
       "source_bytes": 18452000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -8391,8 +12779,12 @@
       "source_fps": 60,
       "source_bytes": 18452000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -8428,10 +12820,302 @@
       "source_width": 1600,
       "source_height": 900,
       "source_fps": 60,
+      "source_bytes": 18452000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "original"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "original"
+      },
+      "duration_ms": 22500,
+      "limit_bytes": null,
+      "predicted_bytes": 13839000,
+      "video_bitrate": 4792533,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": true
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 18452000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "fit_20mb"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "fit_20mb"
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 20000000,
+      "predicted_bytes": 13861499,
+      "video_bitrate": 4792533,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 18452000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "fit_50mb"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "fit_50mb"
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 50000000,
+      "predicted_bytes": 13861499,
+      "video_bitrate": 4792533,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 18452000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 8000000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 8000000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 8000000,
+      "predicted_bytes": 7457282,
+      "video_bitrate": 2515478,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 30,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 18452000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 100000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 100000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 100000,
+      "predicted_bytes": 360000,
+      "video_bitrate": null,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "below_quality_floor": true
+      },
+      "fits_limit": false,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 18452000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 25000000,
+        "max_height": 720,
+        "max_fps": 30
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 25000000,
+        "max_height": 720,
+        "max_fps": 30
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 25000000,
+      "predicted_bytes": 13861499,
+      "video_bitrate": 4792533,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
       "source_bytes": 9052000,
       "source_duration_ms": 15000,
-      "start_ms": 0,
-      "end_ms": 15000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 15000
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -8463,8 +13147,12 @@
       "source_fps": 60,
       "source_bytes": 9052000,
       "source_duration_ms": 15000,
-      "start_ms": 0,
-      "end_ms": 15000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 15000
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -8496,8 +13184,12 @@
       "source_fps": 60,
       "source_bytes": 9052000,
       "source_duration_ms": 15000,
-      "start_ms": 0,
-      "end_ms": 15000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 15000
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -8529,8 +13221,12 @@
       "source_fps": 60,
       "source_bytes": 9052000,
       "source_duration_ms": 15000,
-      "start_ms": 0,
-      "end_ms": 15000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 15000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -8568,8 +13264,12 @@
       "source_fps": 60,
       "source_bytes": 9052000,
       "source_duration_ms": 15000,
-      "start_ms": 0,
-      "end_ms": 15000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 15000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -8607,8 +13307,12 @@
       "source_fps": 60,
       "source_bytes": 9052000,
       "source_duration_ms": 15000,
-      "start_ms": 0,
-      "end_ms": 15000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 15000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -8646,8 +13350,12 @@
       "source_fps": 60,
       "source_bytes": 9052000,
       "source_duration_ms": 15000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -8679,8 +13387,12 @@
       "source_fps": 60,
       "source_bytes": 9052000,
       "source_duration_ms": 15000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -8712,8 +13424,12 @@
       "source_fps": 60,
       "source_bytes": 9052000,
       "source_duration_ms": 15000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -8745,8 +13461,12 @@
       "source_fps": 60,
       "source_bytes": 9052000,
       "source_duration_ms": 15000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -8784,8 +13504,12 @@
       "source_fps": 60,
       "source_bytes": 9052000,
       "source_duration_ms": 15000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -8823,8 +13547,12 @@
       "source_fps": 60,
       "source_bytes": 9052000,
       "source_duration_ms": 15000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -8862,8 +13590,12 @@
       "source_fps": 60,
       "source_bytes": 9052000,
       "source_duration_ms": 15000,
-      "start_ms": 2000,
-      "end_ms": 14500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 14500
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -8895,8 +13627,12 @@
       "source_fps": 60,
       "source_bytes": 9052000,
       "source_duration_ms": 15000,
-      "start_ms": 2000,
-      "end_ms": 14500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 14500
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -8928,8 +13664,12 @@
       "source_fps": 60,
       "source_bytes": 9052000,
       "source_duration_ms": 15000,
-      "start_ms": 2000,
-      "end_ms": 14500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 14500
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -8961,8 +13701,12 @@
       "source_fps": 60,
       "source_bytes": 9052000,
       "source_duration_ms": 15000,
-      "start_ms": 2000,
-      "end_ms": 14500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 14500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -9000,8 +13744,12 @@
       "source_fps": 60,
       "source_bytes": 9052000,
       "source_duration_ms": 15000,
-      "start_ms": 2000,
-      "end_ms": 14500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 14500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -9039,8 +13787,12 @@
       "source_fps": 60,
       "source_bytes": 9052000,
       "source_duration_ms": 15000,
-      "start_ms": 2000,
-      "end_ms": 14500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 14500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -9076,10 +13828,302 @@
       "source_width": 1600,
       "source_height": 900,
       "source_fps": 60,
+      "source_bytes": 9052000,
+      "source_duration_ms": 15000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 3000
+        },
+        {
+          "start_ms": 4500,
+          "end_ms": 9000
+        },
+        {
+          "start_ms": 11250,
+          "end_ms": 15000
+        }
+      ],
+      "target": {
+        "kind": "original"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "original"
+      },
+      "duration_ms": 11250,
+      "limit_bytes": null,
+      "predicted_bytes": 6789000,
+      "video_bitrate": 4699733,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": true
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 9052000,
+      "source_duration_ms": 15000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 3000
+        },
+        {
+          "start_ms": 4500,
+          "end_ms": 9000
+        },
+        {
+          "start_ms": 11250,
+          "end_ms": 15000
+        }
+      ],
+      "target": {
+        "kind": "fit_20mb"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "fit_20mb"
+      },
+      "duration_ms": 11250,
+      "limit_bytes": 20000000,
+      "predicted_bytes": 6800250,
+      "video_bitrate": 4699733,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 9052000,
+      "source_duration_ms": 15000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 3000
+        },
+        {
+          "start_ms": 4500,
+          "end_ms": 9000
+        },
+        {
+          "start_ms": 11250,
+          "end_ms": 15000
+        }
+      ],
+      "target": {
+        "kind": "fit_50mb"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "fit_50mb"
+      },
+      "duration_ms": 11250,
+      "limit_bytes": 50000000,
+      "predicted_bytes": 6800250,
+      "video_bitrate": 4699733,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 9052000,
+      "source_duration_ms": 15000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 3000
+        },
+        {
+          "start_ms": 4500,
+          "end_ms": 9000
+        },
+        {
+          "start_ms": 11250,
+          "end_ms": 15000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 8000000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 8000000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "duration_ms": 11250,
+      "limit_bytes": 8000000,
+      "predicted_bytes": 6800250,
+      "video_bitrate": 4699733,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 9052000,
+      "source_duration_ms": 15000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 3000
+        },
+        {
+          "start_ms": 4500,
+          "end_ms": 9000
+        },
+        {
+          "start_ms": 11250,
+          "end_ms": 15000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 100000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 100000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "duration_ms": 11250,
+      "limit_bytes": 100000,
+      "predicted_bytes": 180000,
+      "video_bitrate": null,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "below_quality_floor": true
+      },
+      "fits_limit": false,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 9052000,
+      "source_duration_ms": 15000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 3000
+        },
+        {
+          "start_ms": 4500,
+          "end_ms": 9000
+        },
+        {
+          "start_ms": 11250,
+          "end_ms": 15000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 25000000,
+        "max_height": 720,
+        "max_fps": 30
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 25000000,
+        "max_height": 720,
+        "max_fps": 30
+      },
+      "duration_ms": 11250,
+      "limit_bytes": 25000000,
+      "predicted_bytes": 6800250,
+      "video_bitrate": 4699733,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
       "source_bytes": 18252000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -9111,8 +14155,12 @@
       "source_fps": 60,
       "source_bytes": 18252000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -9144,8 +14192,12 @@
       "source_fps": 60,
       "source_bytes": 18252000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -9177,8 +14229,12 @@
       "source_fps": 60,
       "source_bytes": 18252000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -9216,8 +14272,12 @@
       "source_fps": 60,
       "source_bytes": 18252000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -9255,8 +14315,12 @@
       "source_fps": 60,
       "source_bytes": 18252000,
       "source_duration_ms": 30000,
-      "start_ms": 0,
-      "end_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -9294,8 +14358,12 @@
       "source_fps": 60,
       "source_bytes": 18252000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -9327,8 +14395,12 @@
       "source_fps": 60,
       "source_bytes": 18252000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -9360,8 +14432,12 @@
       "source_fps": 60,
       "source_bytes": 18252000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -9393,8 +14469,12 @@
       "source_fps": 60,
       "source_bytes": 18252000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -9432,8 +14512,12 @@
       "source_fps": 60,
       "source_bytes": 18252000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -9471,8 +14555,12 @@
       "source_fps": 60,
       "source_bytes": 18252000,
       "source_duration_ms": 30000,
-      "start_ms": 1400,
-      "end_ms": 9250,
+      "segments": [
+        {
+          "start_ms": 1400,
+          "end_ms": 9250
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -9510,8 +14598,12 @@
       "source_fps": 60,
       "source_bytes": 18252000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "original"
       },
@@ -9543,8 +14635,12 @@
       "source_fps": 60,
       "source_bytes": 18252000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "fit_20mb"
       },
@@ -9576,8 +14672,12 @@
       "source_fps": 60,
       "source_bytes": 18252000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "fit_50mb"
       },
@@ -9609,8 +14709,12 @@
       "source_fps": 60,
       "source_bytes": 18252000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 8000000,
@@ -9648,8 +14752,12 @@
       "source_fps": 60,
       "source_bytes": 18252000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 100000,
@@ -9687,8 +14795,12 @@
       "source_fps": 60,
       "source_bytes": 18252000,
       "source_duration_ms": 30000,
-      "start_ms": 2000,
-      "end_ms": 29500,
+      "segments": [
+        {
+          "start_ms": 2000,
+          "end_ms": 29500
+        }
+      ],
       "target": {
         "kind": "custom",
         "limit_bytes": 25000000,
@@ -9707,6 +14819,294 @@
       "duration_ms": 27500,
       "limit_bytes": 25000000,
       "predicted_bytes": 16758500,
+      "video_bitrate": 4739200,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 18252000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "original"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "original"
+      },
+      "duration_ms": 22500,
+      "limit_bytes": null,
+      "predicted_bytes": 13689000,
+      "video_bitrate": 4739200,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": true
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 18252000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "fit_20mb"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "fit_20mb"
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 20000000,
+      "predicted_bytes": 13711500,
+      "video_bitrate": 4739200,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 18252000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "fit_50mb"
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "fit_50mb"
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 50000000,
+      "predicted_bytes": 13711500,
+      "video_bitrate": 4739200,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 18252000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 8000000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 8000000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 8000000,
+      "predicted_bytes": 7457282,
+      "video_bitrate": 2515478,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1600,
+        "height": 900,
+        "fps": 30,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 18252000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 100000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 100000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 100000,
+      "predicted_bytes": 360000,
+      "video_bitrate": null,
+      "audio_bitrate": 128000,
+      "output": {
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "below_quality_floor": true
+      },
+      "fits_limit": false,
+      "keyframe_copy_only": false
+    }
+  },
+  {
+    "request": {
+      "source_width": 1600,
+      "source_height": 900,
+      "source_fps": 60,
+      "source_bytes": 18252000,
+      "source_duration_ms": 30000,
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        },
+        {
+          "start_ms": 9000,
+          "end_ms": 18000
+        },
+        {
+          "start_ms": 22500,
+          "end_ms": 30000
+        }
+      ],
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 25000000,
+        "max_height": 720,
+        "max_fps": 30
+      },
+      "audio_bitrate": 128000
+    },
+    "prediction": {
+      "target": {
+        "kind": "custom",
+        "limit_bytes": 25000000,
+        "max_height": 720,
+        "max_fps": 30
+      },
+      "duration_ms": 22500,
+      "limit_bytes": 25000000,
+      "predicted_bytes": 13711500,
       "video_bitrate": 4739200,
       "audio_bitrate": 128000,
       "output": {

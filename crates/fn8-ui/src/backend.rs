@@ -14,8 +14,7 @@ use crate::config_store::{parse_config, read_config_file, update_config_toml, wr
 use crate::error::BackendError;
 use crate::types::{
     ClipFilter, DeletedClip, ExportPrediction, ExportPredictionRequest, ExportRequest,
-    ExportTarget, HotkeyTestResult, StorageUsage, UiEvent, predict_export_budget, snap_to_seconds,
-    vk_to_label,
+    ExportTarget, HotkeyTestResult, StorageUsage, UiEvent, predict_export_budget, vk_to_label,
 };
 
 /// Abstraction for deleting a clip without permanent removal (Recycle Bin in production,
@@ -487,10 +486,10 @@ impl Backend for MockBackend {
             .cloned()
             .ok_or_else(|| BackendError::NotFound(request.clip_path.display().to_string()))?;
 
-        let (start_ms, end_ms) = if request.keyframe_copy {
-            snap_to_seconds(request.start_ms, request.end_ms, source.duration_ms)
+        let segments = if request.keyframe_copy {
+            fn8_export::snap_segments(&request.segments, &[], source.duration_ms)
         } else {
-            (request.start_ms, request.end_ms)
+            request.segments.clone()
         };
         let prediction = predict_export_budget(&ExportPredictionRequest {
             source_width: source.width,
@@ -498,8 +497,7 @@ impl Backend for MockBackend {
             source_fps: source.fps,
             source_bytes: source.bytes,
             source_duration_ms: source.duration_ms,
-            start_ms,
-            end_ms,
+            segments,
             target: request.target,
             audio_bitrate: config.audio.bitrate,
         })?;
@@ -1087,8 +1085,10 @@ mod tests {
         let source = backend.list_clips(&ClipFilter::default()).unwrap()[1].clone();
         let request = |target, keyframe_copy| ExportRequest {
             clip_path: source.path.clone(),
-            start_ms: 1_400,
-            end_ms: 9_200,
+            segments: vec![fn8_export::Segment {
+                start_ms: 1_400,
+                end_ms: 9_200,
+            }],
             target,
             copy_to_clipboard: true,
             keyframe_copy,

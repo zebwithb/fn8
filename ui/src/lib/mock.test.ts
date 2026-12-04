@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
+import { predictExport } from "./budget";
 import { clock, codeToVk, dayLabel, mb, sizeBadge, storageText, vkLabel } from "./format";
 import { MockBackend } from "./mock";
 import type { ClipFilter } from "./types";
@@ -53,11 +54,46 @@ describe("browser mock backend", () => {
   test("save copy snaps to whole seconds and needs the Original target", async () => {
     const mock = new MockBackend();
     const source = (await mock.listClips(all))[1];
-    const request = { clip_path: source.path, start_ms: 1_400, end_ms: 9_200, copy_to_clipboard: true };
+    const request = { clip_path: source.path, segments: [{ start_ms: 1_400, end_ms: 9_200 }], copy_to_clipboard: true };
     const copy = await mock.exportClip({ ...request, target: { kind: "original" }, keyframe_copy: true });
     expect(copy.duration_ms).toBe(9_000);
     expect(mock.audit.copied).toEqual([[copy.path]]);
     await expect(mock.exportClip({ ...request, target: { kind: "fit_20mb" }, keyframe_copy: true })).rejects.toThrow();
+  });
+
+  test("a save copy with cuts snaps each part and joins parts that then touch", async () => {
+    const mock = new MockBackend();
+    const source = (await mock.listClips(all))[1];
+    const copy = await mock.exportClip({
+      clip_path: source.path,
+      segments: [
+        { start_ms: 1_400, end_ms: 4_200 },
+        { start_ms: 4_800, end_ms: 9_200 },
+        { start_ms: 15_000, end_ms: 20_500 },
+      ],
+      target: { kind: "original" },
+      copy_to_clipboard: false,
+      keyframe_copy: true,
+    });
+    expect(copy.duration_ms).toBe(9_000 + 6_000);
+  });
+
+  test("a prediction rejects overlapping segments", () => {
+    const request = {
+      source_width: 1600,
+      source_height: 900,
+      source_fps: 60,
+      source_bytes: 20_000_000,
+      source_duration_ms: 30_000,
+      segments: [
+        { start_ms: 5_000, end_ms: 6_000 },
+        { start_ms: 5_500, end_ms: 7_000 },
+      ],
+      target: { kind: "fit_20mb" as const },
+      audio_bitrate: 128_000,
+    };
+    expect(() => predictExport(request)).toThrow("overlap");
+    expect(predictExport({ ...request, segments: [request.segments[0], { start_ms: 6_500, end_ms: 7_000 }] }).duration_ms).toBe(1_500);
   });
 });
 

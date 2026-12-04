@@ -6,7 +6,7 @@
 // mockups that the sample data alone does not show. See `SCENARIOS`.
 
 import type { Backend } from "./backend";
-import { predictExport, snapToSeconds } from "./budget";
+import { predictExport, snapSegments } from "./budget";
 import clipsFixture from "./fixtures/clips.json";
 import configFixture from "./fixtures/config.json";
 import programsFixture from "./fixtures/programs.json";
@@ -321,17 +321,14 @@ export class MockBackend implements Backend {
       throw new Error("invalid input: a keyframe copy keeps the original quality; use the Original target");
     }
     const source = this.find(request.clip_path);
-    const [start, end] = request.keyframe_copy
-      ? snapToSeconds(request.start_ms, request.end_ms, source.duration_ms)
-      : [request.start_ms, request.end_ms];
+    const segments = request.keyframe_copy ? snapSegments(request.segments, source.duration_ms) : request.segments;
     const prediction = predictExport({
       source_width: source.width,
       source_height: source.height,
       source_fps: source.fps,
       source_bytes: source.bytes,
       source_duration_ms: source.duration_ms,
-      start_ms: start,
-      end_ms: end,
+      segments,
       target: request.target,
       audio_bitrate: this.config.audio.bitrate,
     });

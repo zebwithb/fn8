@@ -1,12 +1,13 @@
 <script lang="ts">
   import { onMount } from "svelte";
 
-  import { snapToSeconds } from "../budget";
   import { clock } from "../format";
+  import type { Segment } from "../types";
 
   // The timeline of the editor (design/spec.md section 6.3, design/v2/spec.md
   // section 6.3): the ruler, a filmstrip of 12 frames, the selection with 2
-  // handles, the range that Save copy uses, and the playhead.
+  // handles, the ranges that Save copy uses, the playhead, and the cuts
+  // (WP-X1): a line at each split and a hatch over each removed part.
 
   /** The shortest selection. */
   const MIN_LENGTH_MS = 1_000;
@@ -20,6 +21,10 @@
     startMs,
     endMs,
     playheadMs,
+    splits,
+    cuts,
+    kept,
+    ghosts,
     locked,
     mediaUrl,
     onrange,
@@ -30,6 +35,14 @@
     startMs: number;
     endMs: number;
     playheadMs: number;
+    /** Split points in ms. */
+    splits: number[];
+    /** The removed parts. */
+    cuts: Segment[];
+    /** The kept parts of the selection. */
+    kept: Segment[];
+    /** The whole-second ranges that Save copy uses. */
+    ghosts: Segment[];
     locked: boolean;
     mediaUrl: string;
     onrange: (startMs: number, endMs: number) => void;
@@ -44,7 +57,8 @@
   const seconds = $derived(Math.max(1, Math.round(durationMs / 1000)));
   const labels = $derived(Array.from({ length: Math.ceil(seconds / 10) }, (_, index) => index * 10));
   const percent = (ms: number) => `${(Math.min(Math.max(ms, 0), durationMs) / durationMs) * 100}%`;
-  const ghost = $derived(snapToSeconds(startMs, endMs, durationMs));
+  /** Show the Save copy ranges only where they differ from the kept parts. */
+  const ghostsDiffer = $derived(JSON.stringify(ghosts) !== JSON.stringify(kept));
   const frameMs = $derived(1000 / Math.max(fps, 1));
 
   /** The time at a pointer position: frame steps, and the magnet to whole seconds. */
@@ -156,8 +170,16 @@
   </div>
   <div class="trim-dim" style:left="0" style:width={percent(startMs)}></div>
   <div class="trim-dim" style:left={percent(endMs)} style:right="0"></div>
-  {#if ghost[0] !== startMs || ghost[1] !== endMs}
-    <div class="ghost" style:left={percent(ghost[0])} style:width={percent(ghost[1] - ghost[0])} title="Save copy uses this range"></div>
+  {#each cuts as cut (cut.start_ms)}
+    <div class="cut-part" style:left={percent(cut.start_ms)} style:width={percent(cut.end_ms - cut.start_ms)}></div>
+  {/each}
+  {#each splits as at (at)}
+    <div class="split" style:left={percent(at)}></div>
+  {/each}
+  {#if ghostsDiffer}
+    {#each ghosts as ghost (ghost.start_ms)}
+      <div class="ghost" style:left={percent(ghost.start_ms)} style:width={percent(ghost.end_ms - ghost.start_ms)} title="Save copy uses this range"></div>
+    {/each}
   {/if}
   <div class="selection" style:left={percent(startMs)} style:right={percent(durationMs - endMs)}>
     <div

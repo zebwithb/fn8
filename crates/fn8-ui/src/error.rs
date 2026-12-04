@@ -35,10 +35,23 @@ pub enum BackendError {
     /// The pipe to the recorder failed.
     #[error("recorder connection error: {0}")]
     Ipc(#[from] fn8_ipc::IpcError),
-    /// This build cannot export clips yet. Work package WP-X1 adds the export.
-    #[error("export is not available in this build")]
-    ExportUnavailable,
+    /// The export engine failed. The source clip did not change.
+    #[error("export error: {0}")]
+    Export(String),
+    /// The user stopped the export. The UI shows no error for it.
+    #[error("cancelled")]
+    Cancelled,
     /// A Windows call failed.
     #[error("Windows error: {0}")]
     Windows(#[from] windows::core::Error),
+}
+
+impl From<fn8_export::ExportError> for BackendError {
+    fn from(err: fn8_export::ExportError) -> Self {
+        match err {
+            fn8_export::ExportError::Cancelled => BackendError::Cancelled,
+            fn8_export::ExportError::InvalidJob(text) => BackendError::InvalidInput(text),
+            other => BackendError::Export(other.to_string()),
+        }
+    }
 }

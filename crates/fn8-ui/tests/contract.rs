@@ -17,7 +17,7 @@ use fn8_types::ipc::Status;
 use fn8_ui::backend::{default_mock_clip_folder, sample_clips, sample_status};
 use fn8_ui::{
     AppInfo, Backend, ClipFilter, ClipSort, DeletedClip, ExportPrediction, ExportPredictionRequest,
-    ExportTarget, HotkeyTestResult, MockBackend, RunningProgram, StorageUsage, UiEvent,
+    ExportTarget, HotkeyTestResult, MockBackend, RunningProgram, Segment, StorageUsage, UiEvent,
     predict_export_budget,
 };
 use serde::de::DeserializeOwned;
@@ -56,16 +56,23 @@ fn prediction_cases(clips: &[ClipMeta]) -> Vec<PredictionCase> {
             max_fps: Some(30),
         },
     ];
+    let seg = |start_ms, end_ms| Segment { start_ms, end_ms };
     let trims = |duration_ms: u32| {
         [
-            (0, duration_ms),
-            (1_400, duration_ms.min(9_250)),
-            (2_000, duration_ms - 500),
+            vec![seg(0, duration_ms)],
+            vec![seg(1_400, duration_ms.min(9_250))],
+            vec![seg(2_000, duration_ms - 500)],
+            // Cuts: 2 removed parts.
+            vec![
+                seg(0, duration_ms / 5),
+                seg(duration_ms * 3 / 10, duration_ms * 6 / 10),
+                seg(duration_ms * 3 / 4, duration_ms),
+            ],
         ]
     };
     let mut cases = Vec::new();
     for clip in clips {
-        for (start_ms, end_ms) in trims(clip.duration_ms) {
+        for segments in trims(clip.duration_ms) {
             for target in targets {
                 let request = ExportPredictionRequest {
                     source_width: clip.width,
@@ -73,8 +80,7 @@ fn prediction_cases(clips: &[ClipMeta]) -> Vec<PredictionCase> {
                     source_fps: clip.fps,
                     source_bytes: clip.bytes,
                     source_duration_ms: clip.duration_ms,
-                    start_ms,
-                    end_ms,
+                    segments: segments.clone(),
                     target,
                     audio_bitrate: 128_000,
                 };
