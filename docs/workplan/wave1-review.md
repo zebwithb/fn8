@@ -52,3 +52,12 @@ The integrator writes one entry for each merged work package. Wave 2 briefs use 
 - The restart fixed megabytes to 1,000,000 bytes and shrank the fixtures from 891 KB to 36 KB.
 - The integrator checked the pinned `PresentMon-2.6.0-x64.exe`: the SHA-256 matches, and its `--help` lists every flag that the script uses. `--terminate_existing_session` appears only in cleanup paths, which is correct (that flag stops the session and exits). PresentMon starts with `-NoNewWindow`, so no console window takes focus from the game.
 - Not verified: the v2.6 CSV column names (`FrameTime` first, with fallbacks). Owner test 1 shows them.
+
+## WP-P1: IPC transport
+
+- Merged after the restart on omp Opus 5.5 medium (branch `t3/wp-p1-ipc-transport-1`, head `1f3ef3a`). It includes the Gemini WIP commit `5cfb3ee`.
+- Checks on `master`: clippy clean, 12 tests passed. The agent ran the suite 28 times with 0 failures.
+- Raw Win32 only builds the current-user DACL (`D:P(A;;GA;;;<user SID>)`). 10 `unsafe` blocks, 10 `SAFETY` comments. Everything else uses `interprocess`.
+- Additions beside the contract: `Server::bind_to`, `Client::connect_to` (unique names for tests), a one-line handshake (`ok` or `busy`).
+- For wave 2 (WP-REC): `EventSender::send` blocks while the pipe buffer is full. Send events from the IPC thread or a thread that may wait, never from the video or audio thread.
+- Not verified: that a second Windows user cannot open the pipe. The test checks the descriptor that the server passes, not the live pipe.
