@@ -79,9 +79,13 @@ pub const NON_GAME_EXES: &[&str] = &[
     "mpc-hc64.exe",
     "mpv.exe",
     "plex.exe",
+    "potplayer.exe",
+    "potplayer64.exe",
     "potplayermini.exe",
     "potplayermini64.exe",
     "spotify.exe",
+    "stremio-shell-ng.exe",
+    "stremio.exe",
     "video.ui.exe",
     "vlc.exe",
     "wmplayer.exe",
@@ -823,6 +827,8 @@ mod tests {
             "mpv.exe",
             "fn8.exe",
             "fn8-ui.exe",
+            // The owner watched Stremio fullscreen and fn8 armed it (2026-12-04).
+            "stremio-shell-ng.exe",
         ] {
             assert!(
                 is_non_game_exe(required),
