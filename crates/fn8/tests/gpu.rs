@@ -43,6 +43,7 @@ fn record_and_save(limit_bytes: u64) -> MemoryUse {
         game_name: "Noise".into(),
         seconds: SECONDS,
         limit_bytes,
+        normalize: true,
     };
     let clip = save_clip(recorder.ring(), &library, &target, qpc_now()).unwrap();
     let after_save = memory_use();

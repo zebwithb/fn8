@@ -27,6 +27,8 @@ pub struct SaveTarget {
     pub seconds: u32,
     /// Size limit in bytes.
     pub limit_bytes: u64,
+    /// Even out the audio loudness before the mux (`audio.normalize`).
+    pub normalize: bool,
 }
 
 /// A clip on disk.
@@ -91,31 +93,13 @@ fn format_mb(bytes: u64) -> String {
 /// Saves the `seconds` before `press` from `ring` as an MP4 and adds it to `library`.
 ///
 /// Steps (`docs/PLAN.md` section 5.7): wait at most 1 s for a video packet after the
-/// press, copy the packet references, normalize audio when `audio.normalize` is enabled,
-/// mux with the size check, and add the index row.
+/// press, copy the packet references, normalize the audio when `target.normalize` is set
+/// and the clip has audio, mux with the size check, and add the index row.
 pub fn save_clip(
     ring: &PacketRing,
     library: &Library,
     target: &SaveTarget,
     press: Ticks,
-) -> anyhow::Result<SavedClip> {
-    save_clip_with_normalize(
-        ring,
-        library,
-        target,
-        press,
-        crate::settings::resolved_normalize(),
-    )
-}
-
-/// Saves the `seconds` before `press` from `ring` as an MP4, normalizing clip loudness
-/// before [`save_within_limit`] when `normalize` is `true` and the clip has audio.
-pub fn save_clip_with_normalize(
-    ring: &PacketRing,
-    library: &Library,
-    target: &SaveTarget,
-    press: Ticks,
-    normalize: bool,
 ) -> anyhow::Result<SavedClip> {
     if !ring.wait_for(press, PACKET_WAIT) {
         tracing::warn!("no video packet after the key press within 1 s; the clip ends earlier");
@@ -124,7 +108,7 @@ pub fn save_clip_with_normalize(
         .clip(press, Ticks::from_secs(i64::from(target.seconds)))
         .context("the buffer has no clip yet")?;
     let video = clip.info.video.clone();
-    let loudness = if normalize && !clip.audio.is_empty() {
+    let loudness = if target.normalize && !clip.audio.is_empty() {
         Some(
             normalize_audio(&mut clip, LoudnessTarget::default())
                 .context("cannot normalize the clip audio")?,
@@ -400,8 +384,9 @@ mod tests {
             game_name: "Overwatch".into(),
             seconds: 4,
             limit_bytes: 20_000_000,
+            normalize: true,
         };
-        let saved_on = save_clip_with_normalize(&ring, &library, &target_on, press, true).unwrap();
+        let saved_on = save_clip(&ring, &library, &target_on, press).unwrap();
         let rep = saved_on.loudness.expect("loudness report present");
         assert!(rep.applied);
         assert!((rep.gain_db - 30.0).abs() <= 1e-6);
@@ -412,9 +397,9 @@ mod tests {
             game_name: "Overwatch".into(),
             seconds: 4,
             limit_bytes: 20_000_000,
+            normalize: false,
         };
-        let saved_off =
-            save_clip_with_normalize(&ring, &library, &target_off, press, false).unwrap();
+        let saved_off = save_clip(&ring, &library, &target_off, press).unwrap();
         assert!(saved_off.loudness.is_none());
         assert!(!saved_off.summary().contains("audio"));
 
@@ -425,9 +410,9 @@ mod tests {
             game_name: "Overwatch".into(),
             seconds: 4,
             limit_bytes: tight_limit,
+            normalize: true,
         };
-        let saved_tight =
-            save_clip_with_normalize(&ring, &library, &target_tight, press, true).unwrap();
+        let saved_tight = save_clip(&ring, &library, &target_tight, press).unwrap();
         assert!(saved_tight.gops_dropped >= 1);
         assert!(!saved_tight.over_limit);
         assert!(saved_tight.bytes <= tight_limit);
@@ -608,7 +593,7 @@ mod tests {
             .unwrap();
         raw_audio.extend(aac.flush().unwrap());
 
-        // Stamp timestamps ending right at `qpc_now()` so `save_clip_with_normalize` measures
+        // Stamp timestamps ending right at `qpc_now()` so `save_clip` measures
         // the exact save work (`clip` + `normalize_audio` + `save_within_limit` + `library.add`).
         let span = Ticks::from_secs(i64::from(seconds));
         let t0 = qpc_now() - span;
@@ -644,9 +629,10 @@ mod tests {
             game_name: "Overwatch".into(),
             seconds,
             limit_bytes,
+            normalize: true,
         };
         let started = Instant::now();
-        let saved = save_clip_with_normalize(&ring, &library, &target, last_v_time, true).unwrap();
+        let saved = save_clip(&ring, &library, &target, last_v_time).unwrap();
         let elapsed = started.elapsed();
         (saved, elapsed)
     }

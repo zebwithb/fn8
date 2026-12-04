@@ -151,3 +151,9 @@ The integrator writes one entry for each merged work package. Wave 2 briefs use 
 - Integrator checks: clippy clean for `fn8` and `fn8-audio`, 15 + 26 tests pass. Live 14 s run with `--game Overwatch.exe --mic off`: both Discord clients attached at start, label `game audio + Discord voice (Discord.exe, DiscordPTB.exe) + microphone off`, a 10 s clip of 13.45 MB saved in 68 ms and passed `check_clip_playback.py` with AAC; RAM 52 MB. The clip was deleted.
 - The owner's first `fn8.exe` (WP-C1 build) was running from `scratch\fn8-test` during this work, so the new build went to `scratch\fn8-test-next` instead of overwriting it. `make-test-build.ps1` fails on a running exe: wave 3 adds a check.
 - Not verified: the microphone in the mix, a real call with friends, a Discord restart during recording, a device change.
+
+## WP-A3: clip loudness on save (wave 2)
+
+- Merged after review (branch `t3/even-out-clip-loudness`, head `ef9a928`). Model reported: `gemini-4-carbon-high`. Scope clean. BS.1770-4 within 0.04 LU of FFmpeg `ebur128` on 3 signals; A/V onset after normalization 0.167 ms off (limit 3 ms).
+- Integrator fixes: (1) the agent passed `audio.normalize` to the save through a global `AtomicBool` set in `settings::resolve`, because `app.rs` was not its file. Replaced by `SaveTarget.normalize`; `save_clip_with_normalize` removed. (2) Save time: the re-encode used the `twoloop` AAC coder (about 500 ms for 30 s). The re-encode now uses `AacEncoder::new_fast` (`aac_coder=fast`); the live encoder keeps `twoloop`. Release, 30 s clip, +30 dB: 20 MB 700 -> 363 ms, 50 MB 814 -> 532 ms (`save::tests::gpu_save_time_...`, limit 1 s, enforced).
+- Open: `tests/gpu.rs` saves with a live CPU noise source and other agent builds running took 1113 to 1183 ms (no limit in that test; it did not change with the fast coder, so the cost is elsewhere under CPU contention). The owner's `Saved` lines in a real game give the real number.

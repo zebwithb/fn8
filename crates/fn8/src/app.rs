@@ -131,6 +131,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
             game_name: settings.game_name.clone(),
             seconds: settings.seconds,
             limit_bytes: settings.limit_bytes,
+            normalize: settings.audio.normalize,
         },
         clipboard: settings.clipboard,
         sounds: sounds.clone(),

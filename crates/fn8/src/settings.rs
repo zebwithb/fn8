@@ -1,7 +1,6 @@
 //! The settings of one run: the config file values with the flags on top.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::Context;
@@ -14,16 +13,6 @@ const APP_DIR: &str = "fn8";
 
 /// Clip folder name for a run without `--game`.
 pub const DESKTOP_NAME: &str = "Desktop";
-
-/// Latest `audio.normalize` resolved for the running process. Default `true` matches
-/// [`AudioConfig::default`].
-static RESOLVED_NORMALIZE: AtomicBool = AtomicBool::new(true);
-
-/// Returns the resolved `audio.normalize` setting for [`crate::save::save_clip`].
-#[cfg(windows)]
-pub(crate) fn resolved_normalize() -> bool {
-    RESOLVED_NORMALIZE.load(Ordering::Relaxed)
-}
 
 /// Everything one run of `fn8.exe` needs to know.
 #[derive(Clone, Debug, PartialEq)]
@@ -128,8 +117,6 @@ pub fn resolve(
     if let Some(normalize) = args.normalize {
         audio.normalize = normalize;
     }
-    #[cfg(not(test))]
-    RESOLVED_NORMALIZE.store(audio.normalize, Ordering::Relaxed);
     let limit_bytes = args.limit_bytes.unwrap_or(config.clip.limit_bytes);
     anyhow::ensure!(
         limit_bytes > 0,

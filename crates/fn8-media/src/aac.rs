@@ -76,10 +76,26 @@ impl std::fmt::Debug for AacEncoder {
 }
 
 impl AacEncoder {
-    /// Opens FFmpeg's native `aac` (AAC-LC) encoder for interleaved float input.
+    /// Opens FFmpeg's native `aac` (AAC-LC) encoder for interleaved float input, with its
+    /// default `twoloop` coder (best quality, for the live stream).
     ///
     /// A `bitrate` of `0` selects [`DEFAULT_AAC_BITRATE`] (128 kbps).
     pub fn new(sample_rate: u32, channels: u16, bitrate: u32) -> Result<Self, MediaError> {
+        Self::open(sample_rate, channels, bitrate, c"twoloop")
+    }
+
+    /// Like [`AacEncoder::new`], but with the `fast` coder: about half the CPU time. The save
+    /// path uses it to re-encode a whole clip within the save-time limit (PLAN section 7).
+    pub fn new_fast(sample_rate: u32, channels: u16, bitrate: u32) -> Result<Self, MediaError> {
+        Self::open(sample_rate, channels, bitrate, c"fast")
+    }
+
+    fn open(
+        sample_rate: u32,
+        channels: u16,
+        bitrate: u32,
+        coder: &std::ffi::CStr,
+    ) -> Result<Self, MediaError> {
         if sample_rate == 0 || sample_rate > i32::MAX as u32 {
             return Err(MediaError::InvalidConfig(format!(
                 "invalid AAC sample rate {sample_rate}"
@@ -126,7 +142,8 @@ impl AacEncoder {
             ));
         }
 
-        // SAFETY: `enc.ctx` is a valid, unopened context owned by `enc`.
+        // SAFETY: `enc.ctx` is a valid, unopened context owned by `enc`. Its `priv_data` is the
+        // AAC encoder's private context, allocated by `avcodec_alloc_context3(codec)`.
         let open_ret = unsafe {
             let ctx = enc.ctx;
             (*ctx).sample_fmt = ffi::AV_SAMPLE_FMT_FLTP;
@@ -139,7 +156,13 @@ impl AacEncoder {
                 den: sample_rate as i32,
             };
             (*ctx).flags |= ffi::AV_CODEC_FLAG_GLOBAL_HEADER as i32;
-            ffi::avcodec_open2(ctx, codec, ptr::null_mut())
+            let opt_ret =
+                ffi::av_opt_set((*ctx).priv_data, c"aac_coder".as_ptr(), coder.as_ptr(), 0);
+            if opt_ret < 0 {
+                opt_ret
+            } else {
+                ffi::avcodec_open2(ctx, codec, ptr::null_mut())
+            }
         };
         if open_ret < 0 {
             return Err(ffmpeg_err("avcodec_open2(aac)", open_ret));
