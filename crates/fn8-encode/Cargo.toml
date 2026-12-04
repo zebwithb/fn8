@@ -10,10 +10,13 @@ publish.workspace = true
 fn8-types.workspace = true
 fn8-capture.workspace = true
 rsmpeg.workspace = true
-windows.workspace = true
 bytes.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+
+[target.'cfg(windows)'.dependencies.windows]
+workspace = true
+features = ["Win32_Foundation", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi_Common"]
 
 [lints]
 workspace = true
