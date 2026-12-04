@@ -149,8 +149,8 @@ impl SilenceFiller {
         if elapsed_ticks <= 0 {
             return;
         }
-        let target_frames = (elapsed_ticks as i128 * self.sample_rate as i128
-            / Ticks::PER_SECOND as i128) as u64;
+        let target_frames =
+            (elapsed_ticks as i128 * self.sample_rate as i128 / Ticks::PER_SECOND as i128) as u64;
         if target_frames > self.frames_since_anchor {
             let needed = (target_frames - self.frames_since_anchor) as usize;
             self.emit_zero_frames(needed, out);
@@ -251,11 +251,18 @@ mod tests {
         }
 
         let filled = fill_silence_gaps(input.clone(), 48_000, 2);
-        assert_eq!(filled.len(), input.len(), "must not insert silence into continuous audio");
+        assert_eq!(
+            filled.len(),
+            input.len(),
+            "must not insert silence into continuous audio"
+        );
         let total_frames: usize = filled.iter().map(AudioChunk::frames).sum();
         assert_eq!(total_frames, 10 * 480);
         for pair in filled.windows(2) {
-            assert!(pair[0].time < pair[1].time, "timestamps must strictly increase");
+            assert!(
+                pair[0].time < pair[1].time,
+                "timestamps must strictly increase"
+            );
         }
     }
 
@@ -299,6 +306,42 @@ mod tests {
 
         let total_frames: usize = out.iter().map(AudioChunk::frames).sum();
         assert_eq!(total_frames, 3 * 48_000);
+        for pair in out.windows(2) {
+            assert!(pair[0].time < pair[1].time);
+        }
+    }
+
+    #[test]
+    fn late_packet_after_realtime_fill_keeps_one_continuous_timeline() {
+        let start = Ticks::from_secs(50);
+        let mut filler = SilenceFiller::with_start_time(48_000, 2, start);
+        let mut out = Vec::new();
+
+        // Real-time fill covers 0..100 ms with silence.
+        filler.fill_until(start + Ticks::from_millis(100), &mut out);
+        assert_eq!(out.iter().map(AudioChunk::frames).sum::<usize>(), 4_800);
+
+        // A packet stamped at 90 ms arrives late: its first 10 ms overlap the silence and
+        // are dropped, the rest continues the timeline at exactly 100 ms.
+        filler.push_chunk(
+            make_chunk(start + Ticks::from_millis(90), 960, 0.5),
+            &mut out,
+        );
+        let last = out.last().unwrap();
+        assert_eq!(last.frames(), 480);
+        assert_eq!(last.time, start + Ticks::from_millis(100));
+
+        // A packet stamped entirely inside the filled range is dropped.
+        filler.fill_until(start + Ticks::from_millis(200), &mut out);
+        let before = out.len();
+        filler.push_chunk(
+            make_chunk(start + Ticks::from_millis(150), 480, 0.5),
+            &mut out,
+        );
+        assert_eq!(out.len(), before);
+
+        // Frame total matches elapsed QPC time, and times increase.
+        assert_eq!(out.iter().map(AudioChunk::frames).sum::<usize>(), 9_600);
         for pair in out.windows(2) {
             assert!(pair[0].time < pair[1].time);
         }

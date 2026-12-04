@@ -217,15 +217,8 @@ fn verify_process_alive(pid: u32) -> Result<(), String> {
     let mut kernel = FILETIME::default();
     let mut user = FILETIME::default();
     // SAFETY: `handle` has `PROCESS_QUERY_LIMITED_INFORMATION` access and all `FILETIME` pointers are valid.
-    let times_res = unsafe {
-        GetProcessTimes(
-            handle,
-            &mut creation,
-            &mut exit,
-            &mut kernel,
-            &mut user,
-        )
-    };
+    let times_res =
+        unsafe { GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user) };
     // SAFETY: `handle` was returned by `OpenProcess` above and is not used after this point.
     let _ = unsafe { CloseHandle(handle) };
 
@@ -366,12 +359,22 @@ fn open_optional_microphone_stream() -> Option<OpenWasapiStream> {
     };
 
     let chosen_channels = if client
-        .initialize_client(&desired_stereo_float_format(2), Direction::Capture, mode, None)
+        .initialize_client(
+            &desired_stereo_float_format(2),
+            Direction::Capture,
+            mode,
+            None,
+        )
         .is_ok()
     {
         2
     } else if client
-        .initialize_client(&desired_stereo_float_format(1), Direction::Capture, mode, None)
+        .initialize_client(
+            &desired_stereo_float_format(1),
+            Direction::Capture,
+            mode,
+            None,
+        )
         .is_ok()
     {
         1
@@ -501,11 +504,8 @@ fn drain_loopback_packets(
                 let mut samples = Vec::with_capacity(frames_read as usize * CHANNELS as usize);
                 decode_f32_le(&raw_buf[..valid_bytes], &mut samples);
 
-                let pkt_time = if info.flags.timestamp_error || info.timestamp == 0 {
-                    filler.expected_next_time().unwrap_or_else(qpc_now_ticks)
-                } else {
-                    Ticks(info.timestamp as i64)
-                };
+                let pkt_time = packet_time(&info)
+                    .unwrap_or_else(|| filler.expected_next_time().unwrap_or_else(qpc_now_ticks));
 
                 let chunk = AudioChunk {
                     time: pkt_time,
@@ -638,7 +638,12 @@ fn run_audio_worker(
             );
         }
 
-        drain_loopback_packets(&loopback, &mut loopback_raw_buf, &mut filler, &mut out_chunks);
+        drain_loopback_packets(
+            &loopback,
+            &mut loopback_raw_buf,
+            &mut filler,
+            &mut out_chunks,
+        );
 
         if stopping {
             let stop_time = qpc_now_ticks();
@@ -646,7 +651,12 @@ fn run_audio_worker(
             if let Some(mic) = &mic_stream {
                 let _ = mic.client.stop_stream();
             }
-            drain_loopback_packets(&loopback, &mut loopback_raw_buf, &mut filler, &mut out_chunks);
+            drain_loopback_packets(
+                &loopback,
+                &mut loopback_raw_buf,
+                &mut filler,
+                &mut out_chunks,
+            );
             filler.fill_until(stop_time, &mut out_chunks);
             flush_chunks(&mut out_chunks, stream_mixer.as_mut(), &*sink);
             break;
@@ -972,10 +982,117 @@ mod tests {
         assert_continuous_stream("live_process_loopback_self", &run, 2 * SAMPLE_RATE as usize);
     }
 
-        thread::sleep(Duration::from_millis(250));
-        capture.stop();
+    /// Amplitude of the test tone: -120 dBFS, far below the noise floor of any DAC and
+    /// amplifier, so nothing is audible on the owner's speakers.
+    const TONE_AMPLITUDE: f32 = 1e-6;
 
-        let chunks = sink.take_chunks();
-        assert!(!chunks.is_empty(), "fallback System loopback should deliver chunks");
+    /// Renders a 500 Hz square wave at [`TONE_AMPLITUDE`] from this process to the default
+    /// output for `duration`. Returns the QPC time just before the stream starts.
+    fn render_inaudible_tone(duration: Duration) -> Ticks {
+        let _com = ComGuard::init_mta().expect("COM");
+        let mut client = AudioClient::new_default_device_client(Direction::Render).unwrap();
+        let mode = StreamMode::EventsShared {
+            autoconvert: true,
+            buffer_duration_hns: LOOPBACK_BUFFER_DURATION_HNS,
+        };
+        client
+            .initialize_client(
+                &desired_stereo_float_format(CHANNELS),
+                Direction::Render,
+                mode,
+                None,
+            )
+            .unwrap();
+        let event = client.set_get_eventhandle().unwrap();
+        let render = client.get_audiorenderclient().unwrap();
+        let mut bytes = Vec::new();
+        let mut frame_index = 0_u64;
+        let start = qpc_now_ticks();
+        client.start_stream().unwrap();
+        let deadline = std::time::Instant::now() + duration;
+        while std::time::Instant::now() < deadline {
+            let frames = client.get_available_space_in_frames().unwrap();
+            if frames > 0 {
+                bytes.clear();
+                for _ in 0..frames {
+                    // 48 frames per half period: 500 Hz at 48 kHz.
+                    let sample = if (frame_index / 48).is_multiple_of(2) {
+                        TONE_AMPLITUDE
+                    } else {
+                        -TONE_AMPLITUDE
+                    };
+                    frame_index += 1;
+                    for _ in 0..CHANNELS {
+                        bytes.extend_from_slice(&sample.to_le_bytes());
+                    }
+                }
+                render.write_to_device(&bytes, None).unwrap();
+            }
+            let _ = event.wait_for_event(100);
+        }
+        client.stop_stream().unwrap();
+        start
+    }
+
+    /// Proves that real process loopback packets (not only silence fill) carry QPC times:
+    /// this process plays an inaudible tone from 300 ms to 1,300 ms of a 2 s capture.
+    #[test]
+    #[ignore = "touches live Windows WASAPI audio"]
+    fn live_process_loopback_self_tone_is_on_qpc_clock() {
+        let pid = std::process::id();
+        let tone = thread::spawn(|| {
+            thread::sleep(Duration::from_millis(300));
+            render_inaudible_tone(Duration::from_secs(1))
+        });
+        let run = live_run(AudioTarget::Process(pid), Duration::from_secs(2));
+        let tone_start = tone.join().expect("tone thread");
+        assert_eq!(run.active_target, AudioTarget::Process(pid));
+        assert_continuous_stream("live_tone", &run, 2 * SAMPLE_RATE as usize);
+
+        let audible: Vec<&AudioChunk> = run
+            .chunks
+            .iter()
+            .filter(|c| c.samples.iter().any(|&s| s != 0.0))
+            .collect();
+        let first = audible
+            .first()
+            .expect("the tone must reach process loopback");
+        let peak = audible
+            .iter()
+            .flat_map(|c| c.samples.iter())
+            .fold(0.0_f32, |m, s| m.max(s.abs()));
+        let audible_frames: usize = audible.iter().map(|c| c.frames()).sum();
+        let onset_error = first.time - tone_start;
+        println!(
+            "live_tone: onset_error={onset_error:?} audible_frames={audible_frames} peak={peak:e}"
+        );
+        assert!(
+            peak <= TONE_AMPLITUDE * 2.0,
+            "only this process's tone may be captured, peak {peak}"
+        );
+        assert!(
+            onset_error >= Ticks::from_millis(-20) && onset_error <= Ticks::from_millis(150),
+            "first tone packet is {onset_error:?} from the render start, not on the QPC clock"
+        );
+        let tone_frames = SAMPLE_RATE as usize;
+        assert!(
+            audible_frames.abs_diff(tone_frames) <= tone_frames / 10,
+            "captured {audible_frames} tone frames, expected {tone_frames} within 10%"
+        );
+    }
+
+    #[test]
+    #[ignore = "touches live Windows WASAPI audio"]
+    fn live_process_loopback_missing_pid_falls_back_to_system() {
+        let missing_pid = find_nonexistent_pid();
+        let run = live_run(AudioTarget::Process(missing_pid), Duration::from_secs(1));
+        assert_eq!(run.active_target, AudioTarget::System);
+        let reason = run
+            .fallback_reason
+            .as_deref()
+            .expect("a fallback must report a reason");
+        println!("live_process_loopback_missing_pid_falls_back_to_system: reason={reason}");
+        assert!(reason.contains(&missing_pid.to_string()));
+        assert_continuous_stream("live_fallback", &run, SAMPLE_RATE as usize);
     }
 }

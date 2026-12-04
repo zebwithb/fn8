@@ -60,7 +60,18 @@ impl StreamMixer {
         self.mic_fifo.len() / self.channels as usize
     }
 
-    /// Appends interleaved microphone samples to the FIFO, upmixing mono to stereo if needed.
+    /// Queues `frames` frames of microphone silence, for example to align the first
+    /// microphone packet with the game timeline.
+    pub fn push_mic_silence(&mut self, frames: usize) {
+        let samples = frames.saturating_mul(self.channels as usize);
+        self.mic_fifo.extend(std::iter::repeat_n(
+            0.0,
+            samples.min(self.max_buffered_samples),
+        ));
+        self.enforce_capacity();
+    }
+
+    /// Queues interleaved microphone samples with `mic_channels` channels.
     ///
     /// Each input frame is mapped to the output channel count: a missing channel repeats
     /// the first input channel (mono becomes stereo), extra input channels are dropped.
@@ -142,10 +153,26 @@ mod tests {
     }
 
     #[test]
-    fn clips_to_minus_one_and_plus_one_without_wraparound() {
-        let game = [0.8_f32, -0.8, 1.0, -1.0, 15.0, -15.0, f32::INFINITY, f32::NAN];
-        let mic = [0.7_f32, -0.7, 0.9, -0.9, 25.0, -25.0, 0.5, 0.4];
-        let mixed = mix_samples(&game, &mic);
+    fn clips_to_unit_range_without_wraparound() {
+        let mut mixer = StreamMixer::new(2, 4_800);
+        mixer.push_mic_samples(&[0.7, -0.7, 0.9, -0.9, 25.0, -25.0, 0.5, 0.4], 2);
+        let mut chunk = game(vec![
+            0.8,
+            -0.8,
+            1.0,
+            -1.0,
+            15.0,
+            -15.0,
+            f32::INFINITY,
+            f32::NAN,
+        ]);
+        mixer.mix_into_chunk(&mut chunk);
+        assert_eq!(&chunk.samples[..7], &[1.0, -1.0, 1.0, -1.0, 1.0, -1.0, 1.0]);
+        assert!(
+            (chunk.samples[7] - 0.4).abs() < 1e-6,
+            "NaN must count as silence"
+        );
+        assert!(chunk.samples.iter().all(|s| (-1.0..=1.0).contains(s)));
 
         // Opposite infinities must not give NaN, and headroom above 1.0 survives the sum.
         assert!((-1.0..=1.0).contains(&mix_sample(f32::INFINITY, f32::NEG_INFINITY)));
