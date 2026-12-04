@@ -157,6 +157,12 @@ impl GameController {
     pub fn release(&mut self) -> Option<ArmedGame> {
         self.armed.take()
     }
+
+    /// Uses new detection rules from the next focus change on (config reload). The armed
+    /// game stays armed, also if the new rules would not arm it.
+    pub fn set_games(&mut self, games: GamesConfig) {
+        self.games = games;
+    }
 }
 
 #[cfg(test)]

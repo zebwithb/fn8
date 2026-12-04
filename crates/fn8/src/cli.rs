@@ -18,6 +18,7 @@ Usage:
       [--normalize on|off] [--seconds N] [--limit-mb N] [--out-dir <path>]
       [--library-db <path>] [--no-sound] [--no-clipboard] [--no-tray]
       [--synthetic] [--capture-foreground] [--save-after <s>] [--run-for <s>]
+      [--pipe <name>] [--no-ipc] [--test-fault <kind>@<s>]
 
 Flags:
   --game <exe>        Also record this game when it is not fullscreen (for example
@@ -42,9 +43,42 @@ Flags:
                       (tests).
   --save-after <s>    Save one clip this many seconds after the buffer starts (tests).
   --run-for <s>       Stop this many seconds after fn8 starts (tests).
+  --pipe <name>       Name of the pipe for the fn8 app, and of the one-copy lock (tests).
+                      Letters, digits, - and _ only. Default: fn8-<user name>.
+  --no-ipc            Do not open the pipe for the fn8 app (tests).
+  --test-fault <kind>@<s>
+                      With --synthetic only: make a fault this many seconds after fn8
+                      starts (tests). Kinds: video-stall, gpu-lost, audio-device-change,
+                      audio-stream-fail. Use the flag again for more faults.
   --help              Show this text.
 
-Stop fn8 with Ctrl+C.";
+Stop fn8 with Ctrl+C. Only one fn8 runs for each user: a second copy exits with code 2.";
+
+/// A failure that `--test-fault` makes in a `--synthetic` run, so tests can check the
+/// recovery (`docs/PLAN.md` section 5.10) without a broken GPU or a removed device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TestFault {
+    /// Video packets stop reaching the ring until the video pipeline starts again.
+    VideoStall,
+    /// Like `VideoStall`, and the recorder sees the GPU device as lost.
+    GpuLost,
+    /// The audio stream goes silent and the default audio device changes.
+    AudioDeviceChange,
+    /// The audio stream stops with a read error, as after a removed device.
+    AudioStreamFail,
+}
+
+impl TestFault {
+    /// The name in `--test-fault`.
+    pub fn name(self) -> &'static str {
+        match self {
+            TestFault::VideoStall => "video-stall",
+            TestFault::GpuLost => "gpu-lost",
+            TestFault::AudioDeviceChange => "audio-device-change",
+            TestFault::AudioStreamFail => "audio-stream-fail",
+        }
+    }
+}
 
 /// The parsed flags. `None` and `false` mean: use the config file value.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -81,6 +115,12 @@ pub struct Args {
     pub save_after: Option<Duration>,
     /// `--run-for`: stop this long after fn8 started.
     pub run_for: Option<Duration>,
+    /// `--pipe`: pipe name for the fn8 app and key of the one-copy lock.
+    pub pipe: Option<String>,
+    /// `--no-ipc`: no pipe for the fn8 app.
+    pub no_ipc: bool,
+    /// `--test-fault`: faults and their times after the start, in the order given.
+    pub test_faults: Vec<(TestFault, Duration)>,
     /// `--help`.
     pub help: bool,
 }
@@ -142,11 +182,45 @@ where
                 parsed.save_after = Some(seconds(&value("--save-after")?, "--save-after")?)
             }
             "--run-for" => parsed.run_for = Some(seconds(&value("--run-for")?, "--run-for")?),
+            "--pipe" => {
+                let name = value("--pipe")?;
+                let valid = !name.is_empty()
+                    && name.len() <= 100
+                    && name
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+                if !valid {
+                    return Err("--pipe needs 1 to 100 letters, digits, - or _ characters".into());
+                }
+                parsed.pipe = Some(name);
+            }
+            "--no-ipc" => parsed.no_ipc = true,
+            "--test-fault" => {
+                let spec = value("--test-fault")?;
+                parsed.test_faults.push(test_fault(&spec)?);
+            }
             "--help" | "-h" | "/?" => parsed.help = true,
             other => return Err(format!("unknown flag {other}. Run fn8 --help")),
         }
     }
+    if !parsed.test_faults.is_empty() && !parsed.synthetic {
+        return Err("--test-fault needs --synthetic".into());
+    }
     Ok(parsed)
+}
+
+fn test_fault(spec: &str) -> Result<(TestFault, Duration), String> {
+    let (kind, at) = spec
+        .split_once('@')
+        .ok_or_else(|| format!("--test-fault needs <kind>@<seconds>, not {spec}"))?;
+    let kind = match kind {
+        "video-stall" => TestFault::VideoStall,
+        "gpu-lost" => TestFault::GpuLost,
+        "audio-device-change" => TestFault::AudioDeviceChange,
+        "audio-stream-fail" => TestFault::AudioStreamFail,
+        other => return Err(format!("--test-fault: unknown kind {other}")),
+    };
+    Ok((kind, seconds(at, "--test-fault")?))
 }
 
 fn on_off(text: &str, name: &str) -> Result<bool, String> {
@@ -258,6 +332,24 @@ mod tests {
     }
 
     #[test]
+    fn test_flags_for_pipe_and_faults_parse() {
+        let args = parse(
+            "--synthetic --pipe fn8-test_1 --no-ipc --test-fault video-stall@3 \
+             --test-fault audio-device-change@4.5",
+        )
+        .unwrap();
+        assert_eq!(args.pipe.as_deref(), Some("fn8-test_1"));
+        assert!(args.no_ipc);
+        assert_eq!(
+            args.test_faults,
+            vec![
+                (TestFault::VideoStall, Duration::from_secs(3)),
+                (TestFault::AudioDeviceChange, Duration::from_millis(4500)),
+            ]
+        );
+    }
+
+    #[test]
     fn bad_values_are_rejected() {
         for line in [
             "--seconds 0",
@@ -270,6 +362,13 @@ mod tests {
             "--fast",
             "--mic",
             "--mic yes",
+            "--pipe",
+            "--pipe a\\b",
+            "--pipe a.b",
+            "--test-fault video-stall@3",
+            "--synthetic --test-fault video-stall",
+            "--synthetic --test-fault melt@3",
+            "--synthetic --test-fault gpu-lost@0",
         ] {
             assert!(parse(line).is_err(), "{line} was accepted");
         }

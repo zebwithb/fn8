@@ -1,13 +1,15 @@
 //! `fn8.exe`, the clip recorder. Console test build (work package WP-C1,
-//! `docs/workplan/WP-C1.md`), with the tray (WP-S2) and game detection with game-window
-//! capture (WP-G1). WP-REC adds IPC on top of it.
+//! `docs/workplan/WP-C1.md`), with the tray (WP-S2), game detection with game-window
+//! capture (WP-G1), and the IPC server, config reload and recovery (WP-REC).
 //!
 //! # API
 //!
 //! - `cli::parse_args(args) -> Result<Args, String>` and `cli::USAGE`: the flags of `fn8.exe`.
+//!   Test flags: `--pipe <name>`, `--no-ipc`, `--test-fault <kind>@<s>` (`cli::TestFault`).
 //! - `settings::{load_config, config_path, resolve}`: `%APPDATA%\fn8\config.toml`
 //!   (`fn8_types::config::Config`, a missing file gives the defaults) with the flags on top,
-//!   as one `RunSettings`.
+//!   as one `RunSettings`. `settings::ReloadPlan::between(old, new)`: what a config reload
+//!   changes (new recorder, audio restart, library, save key).
 //! - `recorder::start_audio_capture(audio: &AudioConfig, game_pid, sink) -> Result<Option<AudioCapture>, AudioError>`:
 //!   the one place that turns the audio settings into a live capture: a `fn8_audio::AudioPlan`
 //!   with the game (or system audio), `discord_voice` and `microphone`.
@@ -19,20 +21,25 @@
 //!   window or a monitor, or synthetic) and audio (live through `start_audio_capture`, or a
 //!   test tone) into one `fn8_ring::PacketRing`. The output format and the bitrate come from
 //!   `fn8_types::budget` for the size limit, the clip length and the source size.
-//!   `ring()`, `output()`, `source_size()`, `stats()`, `audio_label()`, `capture_label()`,
-//!   `fallback()`, `video_input()`, `check_video(game_focused) -> Health` (stops audio when
-//!   video stops; restarts both once; a window capture without frames for 3 s of focus, or
-//!   one that does not start, switches to the monitor of the window), `restart_audio()`,
-//!   `stop()`.
+//!   `ring()`, `config()`, `output()`, `source_size()`, `stats()`, `encoder_line()`,
+//!   `audio_label()`, `capture_label()`, `fallback()`, `video_input()`,
+//!   `check_video(game_focused) -> Health` (stops audio when video stops; restarts both once;
+//!   a lost GPU device gets a new device and does not count as the restart; a window capture
+//!   without frames for 3 s of focus, or one that does not start, switches to the monitor of
+//!   the window), `set_audio_config(&AudioConfig)`, `audio_failed()`, `restart_audio()`
+//!   (keeps the video ring; the gap becomes silence), `inject(Fault)` (tests), `stop()`.
 //! - `save::save_clip(ring, library, target, press) -> anyhow::Result<SavedClip>`: wait for a
 //!   video packet after the press (at most 1 s), cut the clip, `fn8_media::save_within_limit`
 //!   to `fn8_library::clip_path`, add the index row. `SavedClip::summary()` is the console line.
-//! - `app::run(Args) -> anyhow::Result<ExitCode>`: the console program. Waits for a game
-//!   through `fn8_input::GameWatcher` (event-driven, no polling), save key through
+//! - `app::run(Args) -> anyhow::Result<ExitCode>`: the console program. One copy per user
+//!   (`win::InstanceLock`; a second copy exits with code 2). Waits for a game through
+//!   `fn8_input::GameWatcher` (event-driven, no polling), save key through
 //!   `fn8_input::HotkeyListener`, one save thread, sound and clipboard through `fn8-shell`,
-//!   a status line every 10 s, Ctrl+C stops cleanly.
+//!   the IPC server, a status line every 10 s, Ctrl+C stops cleanly.
+//! - `ipc::IpcHost`: the named-pipe server for `fn8-ui.exe` on its own threads. The main loop
+//!   answers every `fn8_types::ipc::Request` and pushes `Event::Status` on each state change.
 //! - `ffmpeg_log::route_to_tracing()`: FFmpeg log level "warning", messages to `tracing`.
-//! - `win`: WinRT apartment lifetime, CPU time, working set, local time, Ctrl+C.
+//! - `win`: one-copy lock, WinRT apartment lifetime, CPU time, working set, local time, Ctrl+C.
 
 pub mod cli;
 pub mod settings;
@@ -43,6 +50,8 @@ pub mod app;
 pub mod ffmpeg_log;
 #[cfg(windows)]
 pub mod game;
+#[cfg(windows)]
+pub mod ipc;
 #[cfg(windows)]
 pub mod recorder;
 #[cfg(windows)]

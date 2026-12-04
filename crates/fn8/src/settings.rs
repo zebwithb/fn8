@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::Context;
-use fn8_types::config::{AudioConfig, CaptureMode, Config, GamesConfig};
+use fn8_types::config::{AudioConfig, AudioSource, CaptureMode, Config, GamesConfig};
+use fn8_types::media::VideoCodec;
 
 use crate::cli::Args;
 
@@ -27,6 +28,8 @@ pub struct RunSettings {
     pub seconds: u32,
     /// Size limit of a clip in bytes.
     pub limit_bytes: u64,
+    /// Video codec of the clips: `clip.codec`.
+    pub codec: VideoCodec,
     /// Highest output frame rate.
     pub max_fps: u32,
     /// Capture the mouse cursor.
@@ -143,6 +146,7 @@ pub fn resolve(
         seconds,
         limit_bytes,
         max_fps: config.capture.max_fps.clamp(1, 240),
+        codec: config.clip.codec,
         cursor: config.capture.cursor,
         audio,
         save_vk: config.hotkey.save_vk,
@@ -157,9 +161,51 @@ pub fn resolve(
     })
 }
 
+/// What a config reload must change in a running fn8 (`docs/PLAN.md` section 5.9).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ReloadPlan {
+    /// The buffer must start again with new encoder settings: the clip length, the size
+    /// limit, the codec, the frame rate, the cursor, the capture mode or the audio track
+    /// (on, off or its bitrate) changed. The clips in the ring are lost.
+    pub rebuild: bool,
+    /// Only the audio sources changed (game or system audio, Discord voice, microphone):
+    /// the audio capture starts again with them. The video ring stays.
+    pub restart_audio: bool,
+    /// The clip folder changed: the library index opens again with the new folder.
+    pub reopen_library: bool,
+    /// The save key changed.
+    pub save_key: bool,
+}
+
+impl ReloadPlan {
+    /// The changes from `old` to `new`.
+    pub fn between(old: &RunSettings, new: &RunSettings) -> ReloadPlan {
+        let track = |s: &RunSettings| match s.audio.source {
+            AudioSource::Off => 0,
+            _ => s.audio.bitrate,
+        };
+        let rebuild = old.seconds != new.seconds
+            || old.limit_bytes != new.limit_bytes
+            || old.codec != new.codec
+            || old.max_fps != new.max_fps
+            || old.cursor != new.cursor
+            || old.capture_mode != new.capture_mode
+            || track(old) != track(new);
+        let sources_changed = old.audio.source != new.audio.source
+            || old.audio.microphone != new.audio.microphone
+            || old.audio.discord_voice != new.audio.discord_voice;
+        ReloadPlan {
+            rebuild,
+            restart_audio: sources_changed && !rebuild,
+            reopen_library: old.out_dir != new.out_dir,
+            save_key: old.save_vk != new.save_vk,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use fn8_types::config::AudioSource;
+    use fn8_types::config::VK_F8;
 
     use super::*;
 
@@ -324,5 +370,66 @@ mod tests {
         let path = dir.path().join("config.toml");
         std::fs::write(&path, "[clip]\nseconds = \"long\"\n").unwrap();
         assert!(load_config(Some(&path)).is_err());
+    }
+
+    fn settings(config: &Config) -> RunSettings {
+        resolve(config, &Args::default(), env, same).unwrap()
+    }
+
+    #[test]
+    fn reload_rebuilds_for_encoder_changes_only() {
+        let old_config = Config::default();
+        let old = settings(&old_config);
+        assert_eq!(ReloadPlan::between(&old, &old), ReloadPlan::default());
+
+        let changes: [fn(&mut Config); 7] = [
+            |c| c.clip.seconds = 10,
+            |c| c.clip.limit_bytes = 50_000_000,
+            |c| c.clip.codec = VideoCodec::Av1,
+            |c| c.capture.max_fps = 30,
+            |c| c.capture.cursor = false,
+            |c| c.capture.mode = CaptureMode::Monitor,
+            |c| c.audio.source = AudioSource::Off,
+        ];
+        for change in changes {
+            let mut config = old_config.clone();
+            change(&mut config);
+            let plan = ReloadPlan::between(&old, &settings(&config));
+            assert!(plan.rebuild, "{config:?}");
+            assert!(!plan.restart_audio, "{config:?}");
+        }
+    }
+
+    #[test]
+    fn reload_restarts_only_the_audio_for_source_switches() {
+        let old_config = Config::default();
+        let old = settings(&old_config);
+        let changes: [fn(&mut Config); 3] = [
+            |c| c.audio.microphone = false,
+            |c| c.audio.discord_voice = false,
+            |c| c.audio.source = AudioSource::System,
+        ];
+        for change in changes {
+            let mut config = old_config.clone();
+            change(&mut config);
+            let plan = ReloadPlan::between(&old, &settings(&config));
+            assert!(plan.restart_audio && !plan.rebuild, "{config:?}");
+        }
+
+        // Loudness, sound, clipboard and games apply without a restart of anything.
+        let mut config = old_config.clone();
+        config.audio.normalize = false;
+        config.confirm.sound = false;
+        config.clip.copy_to_clipboard = false;
+        config.games.auto_arm = false;
+        assert_eq!(
+            ReloadPlan::between(&old, &settings(&config)),
+            ReloadPlan::default()
+        );
+
+        config.hotkey.save_vk = VK_F8 + 1;
+        config.storage.folder = Some(PathBuf::from(r"D:\clips"));
+        let plan = ReloadPlan::between(&old, &settings(&config));
+        assert!(plan.save_key && plan.reopen_library && !plan.rebuild);
     }
 }

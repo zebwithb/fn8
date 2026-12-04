@@ -952,6 +952,7 @@ dependencies = [
  "fn8-capture",
  "fn8-encode",
  "fn8-input",
+ "fn8-ipc",
  "fn8-library",
  "fn8-media",
  "fn8-ring",
