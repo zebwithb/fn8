@@ -1,8 +1,8 @@
 """Makes the two fn8 confirmation sounds and checks them.
 
-Output:
-    assets/sounds/saved.wav   soft and positive: two short bell notes that go up
-    assets/sounds/error.wav   clearly different: two low hollow pulses that go down
+Output (owner choice, 2026-12-04: "soft retro is the best one"):
+    assets/sounds/saved.wav   soft retro: a filtered triangle wave, two low "bloop" notes that go up (G4, C5)
+    assets/sounds/error.wav   the same style, lower and going down (A3, E3), so it is clearly different
 
 Format: 48 kHz, 16-bit, mono. Limits (the script fails if one is exceeded):
     length  200 ms or shorter
@@ -44,53 +44,73 @@ def raised_cosine(position: float) -> float:
     return 0.5 - 0.5 * math.cos(math.pi * min(max(position, 0.0), 1.0))
 
 
-def note(
-    seconds: float, frequency: float, harmonics: list[tuple[int, float]], attack: float, release: float, decay_tau: float | None
-) -> list[float]:
-    """One note: a sum of harmonics with a smooth attack, an optional decay and a smooth release."""
-    count = round(seconds * RATE)
+def triangle_note(seconds: float, frequency: float, attack: float, decay_tau: float) -> list[float]:
+    """One triangle-wave note (the retro-console voice) with a raised-cosine attack and an exponential decay."""
     samples = []
-    for index in range(count):
+    phase = 0.0
+    for index in range(round(seconds * RATE)):
+        phase = (phase + frequency / RATE) % 1.0
         time = index / RATE
-        value = sum(level * math.sin(2 * math.pi * frequency * number * time) for number, level in harmonics)
-        envelope = raised_cosine(time / attack) * raised_cosine((seconds - time) / release)
-        if decay_tau is not None:
-            envelope *= math.exp(-time / decay_tau)
-        samples.append(value * envelope)
+        envelope = raised_cosine(time / attack) * math.exp(-max(0.0, time - attack) / decay_tau)
+        samples.append((4 * abs(phase - 0.5) - 1) * envelope)
+    return samples
+
+
+def lowpass(samples: list[float], cutoff: float, q: float = 0.707) -> list[float]:
+    """RBJ biquad low-pass. It rounds off the triangle's sharp corners: the 'soft' in soft retro."""
+    w = 2 * math.pi * cutoff / RATE
+    alpha = math.sin(w) / (2 * q)
+    b0 = b2 = (1 - math.cos(w)) / 2
+    b1 = 1 - math.cos(w)
+    a0, a1, a2 = 1 + alpha, -2 * math.cos(w), 1 - alpha
+    out, x1, x2, y1, y2 = [], 0.0, 0.0, 0.0, 0.0
+    for value in samples:
+        y = (b0 * value + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2) / a0
+        x2, x1, y2, y1 = x1, value, y1, y
+        out.append(y)
+    return out
+
+
+def fade_out(samples: list[float], seconds: float = 0.012) -> list[float]:
+    """Raised-cosine fade over the last samples, so the sound ends without a click."""
+    count = min(len(samples), round(seconds * RATE))
+    for index in range(count):
+        samples[-1 - index] *= raised_cosine(index / count)
     return samples
 
 
 def mix(parts: list[tuple[float, list[float]]], seconds: float) -> list[float]:
-    """Adds notes into one buffer. Each part is (start time in seconds, samples)."""
+    """Adds notes into one buffer. Each part is (start time in seconds, samples); samples past the end are cut."""
     buffer = [0.0] * round(seconds * RATE)
     for start, samples in parts:
         offset = round(start * RATE)
-        for index, value in enumerate(samples):
+        for index, value in enumerate(samples[: len(buffer) - offset]):
             buffer[offset + index] += value
     return buffer
 
 
-def to_pcm(samples: list[float]) -> list[int]:
-    """Scales the buffer so that its peak is at TARGET_PEAK_DBFS, as 16-bit integers."""
+def to_pcm(samples: list[float], peak_dbfs: float = TARGET_PEAK_DBFS) -> list[int]:
+    """Scales the buffer so that its peak is at `peak_dbfs`, as 16-bit integers."""
     peak = max(abs(value) for value in samples)
-    scale = FULL_SCALE * 10 ** (TARGET_PEAK_DBFS / 20) / peak
+    scale = FULL_SCALE * 10 ** (peak_dbfs / 20) / peak
     return [round(value * scale) for value in samples]
 
 
 def saved_sound() -> list[int]:
-    """A5 then E6 (a rising fifth). A sine with a weak octave gives a soft bell tone."""
-    bell = [(1, 1.0), (2, 0.22)]
-    first = note(0.100, 880.00, bell, attack=0.006, release=0.030, decay_tau=0.050)
-    second = note(0.110, 1318.51, bell, attack=0.006, release=0.040, decay_tau=0.055)
-    return to_pcm(mix([(0.000, first), (0.070, second)], seconds=0.180))
+    """Soft retro: G4 then C5 (a rising fourth), triangle waves through a 2.2 kHz low-pass.
+
+    The peak level is the one the owner heard in the preview (-7.6 dBFS).
+    """
+    first = triangle_note(0.090, 392.00, attack=0.004, decay_tau=0.035)
+    second = triangle_note(0.110, 523.25, attack=0.004, decay_tau=0.035)
+    return to_pcm(fade_out(lowpass(mix([(0.000, first), (0.060, second)], seconds=0.170), 2200)), peak_dbfs=-7.6)
 
 
 def error_sound() -> list[int]:
-    """D#4 then A#3 (a falling fourth) as two separate pulses. Odd harmonics give a hollow tone."""
-    hollow = [(1, 1.0), (3, 0.30), (5, 0.14)]
-    first = note(0.080, 311.13, hollow, attack=0.004, release=0.012, decay_tau=None)
-    second = note(0.090, 233.08, hollow, attack=0.004, release=0.016, decay_tau=None)
-    return to_pcm(mix([(0.000, first), (0.100, second)], seconds=0.190))
+    """The same voice, lower and falling: A3 then E3, with a longer hold, through a 1.8 kHz low-pass."""
+    first = triangle_note(0.095, 220.00, attack=0.005, decay_tau=0.060)
+    second = triangle_note(0.105, 164.81, attack=0.005, decay_tau=0.060)
+    return to_pcm(fade_out(lowpass(mix([(0.000, first), (0.085, second)], seconds=0.190), 1800)), peak_dbfs=-7.6)
 
 
 def write_wav(path: Path, samples: list[int]) -> None:
