@@ -1,5 +1,7 @@
 # fn8 UI: interaction spec
 
+> `design/v2/spec.md` (WP-D3, approved by the owner on 2026-12-04) replaces the look and the UI text of this document. The behavior in this document stays valid where `design/v2/spec.md` does not change it.
+
 Status: WP-D1 result, 2026-12-04. Reader: WP-U2 (builds the UI in Svelte) and the owner.
 
 This document gives the behavior of the 5 screens in `docs/PLAN.md` section 3.4. The look is in these files:

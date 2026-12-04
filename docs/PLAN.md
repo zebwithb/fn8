@@ -55,7 +55,7 @@ The audio research recommended `muxide` and the Media Foundation AAC encoder. It
 
 1. Show the buffer state in the tray icon at all times. Never fail without a signal. ShadowPlay users lose clips when Instant Replay turns off without a message.
 2. Confirm each save with a sound and a tray flash. Do not use a toast.
-3. Show the file size next to each clip and each export, for example "18.4 / 20 MB" in green or red.
+3. Show the file size next to each clip and each export, for example "18.4/20 MB". A clip that fits has a check mark. A clip over the limit has an inverted badge with a cross (`design/v2/spec.md` section 3.8). The UI has no hue.
 4. Give one-click "Fit 20 MB" and "Fit 50 MB" export presets.
 5. Give Copy and drag-out on each clip. Never upload.
 6. Delete old clips only when the user sets a storage cap. Send them to the Recycle Bin. Never delete favorites.
@@ -94,12 +94,12 @@ The save does not re-encode, so the game sees no extra GPU work.
 
 ### 3.5 Tray states and sounds
 
-| State | Tray icon | Sound |
+| State | Tray icon (`design/v2/spec.md` section 4) | Sound |
 |---|---|---|
-| Off | Gray | None |
-| Buffering | Green dot | None |
-| Saving | White flash for 1 s | Save sound when the file is on disk |
-| Error | Red | Error sound once, at the time of the error |
+| Off | An empty square frame | None |
+| Buffering | A square frame with a solid square in the center | None |
+| Saving | A solid square with a down arrow, for 1 s | Save sound when the file is on disk |
+| Error | A solid triangle with an exclamation mark | Error sound once, at the time of the error |
 
 The tooltip gives the reason for an error, for example "Encoder stopped" or "No frames: use borderless mode".
 

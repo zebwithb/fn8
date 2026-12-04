@@ -129,7 +129,7 @@ The main thread writes these briefs after it reviews the wave 1 results, because
 | [WP-G1](workplan/WP-G1.md) | Game detection and game-window capture | omp Opus, medium | C1, I1, S2, A2, A3 |
 | [WP-D3](workplan/WP-D3.md) | UI design v2: black and white, terminal style, square corners, Medal-like library and editor | omp Fable, high | D1 |
 | WP-REC | Recorder `fn8.exe` on top of WP-C1: tray, game detection, IPC, config reload, recovery | omp Opus, high | C1, P1 |
-| WP-U2 | UI screens from the design, real backend | agy Gemini Neon, xhigh | D1, U1, L1, P1, S1 |
+| [WP-U2](workplan/WP-U2.md) | UI screens from design v2, real backend | omp Opus, high | D3, U1, L1, P1, S1 |
 | WP-X1 | Trim and export: keyframe copy, NVDEC to NVENC re-encode, size retry | omp Opus, high | V1, M1 |
 | WP-Q1 | End-to-end tests: synthetic source to saved clip under each limit | agy Gemini Neon, high | REC |
 | WP-D2 | Design review of the built UI against WP-D1 | omp Fable, high | U2 |
