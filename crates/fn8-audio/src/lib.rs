@@ -14,3 +14,14 @@
 //!   (loopback sends nothing during silence, so gaps in QPC time become zero samples).
 
 #![cfg(windows)]
+
+pub mod capture;
+pub mod mixer;
+pub mod silence;
+
+pub use capture::{
+    AudioCapture, AudioError, AudioTarget, CHANNELS, MIN_PROCESS_LOOPBACK_BUILD, SAMPLE_RATE,
+    qpc_now_ticks,
+};
+pub use mixer::{StreamMixer, mix_sample};
+pub use silence::{DEFAULT_MIN_SILENCE_GAP, SilenceFiller, silence_frames_for_gap};
