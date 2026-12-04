@@ -128,11 +128,16 @@ The main thread writes these briefs after it reviews the wave 1 results, because
 | [WP-S2](workplan/WP-S2.md) | Tray icon in the clip test build | agy Gemini Neon, high | C1, S1, D1 |
 | [WP-G1](workplan/WP-G1.md) | Game detection and game-window capture | omp Opus, medium | C1, I1, S2, A2, A3 |
 | [WP-D3](workplan/WP-D3.md) | UI design v2: black and white, terminal style, square corners, Medal-like library and editor | omp Fable, high | D1 |
-| WP-REC | Recorder `fn8.exe` on top of WP-C1: tray, game detection, IPC, config reload, recovery | omp Opus, high | C1, P1 |
+| [WP-REC](workplan/WP-REC.md) | Recorder IPC server, config reload, recovery (also audio device change), single instance | omp Opus, high | C1, P1, S2, G1 |
 | [WP-U2](workplan/WP-U2.md) | UI screens from design v2, real backend | omp Opus, high | D3, U1, L1, P1, S1 |
-| WP-X1 | Trim and export: keyframe copy, NVDEC to NVENC re-encode, size retry | omp Opus, high | V1, M1 |
+| [WP-X1](workplan/WP-X1.md) | Export engine `fn8-export`: keyframe copy, cuts, NVDEC to NVENC re-encode, size retry; wired into the editor | omp Opus, high | V1, M1, U2 |
+| [WP-D4](workplan/WP-D4.md) | Editor design v2.1: cuts, track volume and mute, speed, 9:16 crop, text, waveform lanes | omp Fable, high | D3 |
+| [WP-R2](workplan/WP-R2.md) | Research: smooth motion (interpolation, frame blending) with demos on an owner clip | omp Opus, low | none |
+| WP-A4 | Separate audio tracks: game, Discord, mic each kept in the ring and saved to a file next to the clip (the Discord clip stays one track) | omp Opus, high | REC (same files) |
+| WP-U3 | Build editor v2.1 in `ui/` | omp Opus, high | D4 approved by the owner, X1, A4 |
+| WP-X2 | Export of speed, crop, text and track volumes | omp Opus, high | D4 approved, X1, A4 |
 | WP-Q1 | End-to-end tests: synthetic source to saved clip under each limit | agy Gemini Neon, high | REC |
-| WP-D2 | Design review of the built UI against WP-D1 | omp Fable, high | U2 |
+| WP-D2 | Design review of the built UI against design v2 | omp Fable, high | U2, U3 |
 
 Gate 2: owner tests 2 to 4 in `docs/owner-tests.md` (Discord paste, F8 in an elevated game, tray and sounds).
 

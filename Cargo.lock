@@ -1013,6 +1013,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "fn8-export"
+version = "0.1.0"
+dependencies = [
+ "fn8-types",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "fn8-input"
 version = "0.1.0"
 dependencies = [

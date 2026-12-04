@@ -23,6 +23,7 @@ fn8-media = { path = "crates/fn8-media" }
 fn8-audio = { path = "crates/fn8-audio" }
 fn8-input = { path = "crates/fn8-input" }
 fn8-shell = { path = "crates/fn8-shell" }
+fn8-export = { path = "crates/fn8-export" }
 
 # Windows and media
 windows = "0.62.2"
