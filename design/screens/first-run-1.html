@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>fn8 mockup: First run, step 1, encoder check</title>
+<meta name="viewport" content="width=1280">
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="mock.css">
+<script src="mock.js"></script>
+</head>
+<body class="app">
+  <header class="topbar">
+    <span class="brand">fn<b>8</b></span>
+    <span class="tabs"></span>
+    <span class="status">Setup</span>
+  </header>
+  <main class="firstrun">
+    <ol class="stepper" aria-label="Setup steps"><li aria-current="step"><span class="step-mark">1</span>Encoder</li><li><span class="step-mark">2</span>Discord</li><li><span class="step-mark">3</span>F8 test</li></ol>
+    <div class="firstrun-body">
+      <h1 class="firstrun-title">Check the video encoder</h1>
+      <p class="firstrun-lead">fn8 records with the encoder of your graphics card. This keeps the FPS cost low.</p>
+      <ul class="checks" role="status">
+        <li class="check check--ok"><span class="icon" aria-hidden="true">&#xE930;</span><div><p>The recorder is running</p><p class="check-detail">fn8.exe answers.</p></div></li>
+        <li class="check check--ok"><span class="icon" aria-hidden="true">&#xE930;</span><div><p>The encoder is ready</p><p class="check-detail"><span class="path">h264_nvenc 1600x900 60 fps 4.94 Mbps</span></p></div></li>
+      </ul>
+    </div>
+    <div class="firstrun-foot">
+      <a class="link" href="library-empty.html">Skip setup</a>
+      <a class="btn btn--accent btn--large" href="first-run-2.html">Next</a>
+    </div>
+  </main>
+</body>
+</html>

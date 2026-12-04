@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>fn8 mockup: Library, empty</title>
+<meta name="viewport" content="width=1280">
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="mock.css">
+<script src="mock.js"></script>
+</head>
+<body class="app">
+  <header class="topbar">
+    <span class="brand">fn<b>8</b></span>
+    <nav class="tabs" aria-label="Screens">
+      <a class="tab" href="library.html" aria-current="page">Library</a>
+      <a class="tab" href="settings.html">Settings</a>
+    </nav>
+    <div class="status status--off" role="status"><svg class="state-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="2"/></svg><span>Off. Starts when a game has focus.</span></div>
+    <label class="switch"><span>Buffer</span><input type="checkbox" role="switch"><span class="switch-track"></span></label>
+  </header>
+  <main class="library">
+    <div></div>
+    <div class="empty">
+      <span class="keycap keycap--hero" aria-hidden="true">F8</span>
+      <h1 class="empty-title">No clips yet</h1>
+      <ol class="steps">
+        <li>Start a game.</li>
+        <li>Press <span class="keycap">F8</span> after a good moment.</li>
+        <li>fn8 saves the last 30 s here and copies the clip for Discord.</li>
+      </ol>
+      <button class="btn" type="button"><span class="icon" aria-hidden="true">&#xE765;</span>Test the F8 key</button>
+      <p class="empty-status">The buffer is off. It starts when a game has focus.</p>
+    </div>
+    <footer class="footerbar">
+      <span class="num">0 clips</span>
+      <span class="path">C:\Users\Sam\Videos\fn8</span>
+      <button class="btn btn--subtle" type="button"><span class="icon" aria-hidden="true">&#xE838;</span>Open folder</button>
+      <div class="storage"><span>No storage cap. fn8 never deletes clips.</span></div>
+    </footer>
+  </main>
+</body>
+</html>

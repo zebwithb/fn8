@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>fn8 mockup: Library, encoder error</title>
+<meta name="viewport" content="width=1280">
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="mock.css">
+<script src="mock.js"></script>
+</head>
+<body class="app">
+  <header class="topbar">
+    <span class="brand">fn<b>8</b></span>
+    <nav class="tabs" aria-label="Screens">
+      <a class="tab" href="library.html" aria-current="page">Library</a>
+      <a class="tab" href="settings.html">Settings</a>
+    </nav>
+    <div class="status status--error" role="status"><svg class="state-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2 14 13H2Z" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M8 6v3" stroke="var(--surface)" stroke-width="2" stroke-linecap="round"/><circle cx="8" cy="11.5" r="1" fill="var(--surface)"/></svg><span>Error: Encoder stopped</span></div>
+    <label class="switch"><span>Buffer</span><input type="checkbox" role="switch" checked><span class="switch-track"></span></label>
+  </header>
+  <main class="library">
+    <div class="library-top">
+      <div class="infobar infobar--error" role="alert">
+        <span class="icon" aria-hidden="true">&#xEA39;</span>
+        <div class="infobar-body"><p class="infobar-title">Encoder stopped</p><p class="infobar-text">fn8 cannot save clips now. Your saved clips are safe.</p></div>
+        <div class="infobar-actions"><button class="btn" type="button">Try again</button><button class="btn btn--subtle" type="button">Details</button></div>
+      </div>
+      <div class="filterbar" role="toolbar" aria-label="Filter clips">
+      <button class="chip" type="button" aria-pressed="true">All games <span class="chip-count">148</span></button>
+      <button class="chip" type="button" aria-pressed="false">Valorant <span class="chip-count">61</span></button>
+      <button class="chip" type="button" aria-pressed="false">Counter-Strike 2 <span class="chip-count">38</span></button>
+      <button class="chip" type="button" aria-pressed="false">Rocket League <span class="chip-count">22</span></button>
+      <button class="chip" type="button" aria-pressed="false">Elden Ring <span class="chip-count">9</span></button>
+      <button class="chip" type="button" aria-pressed="false">Helldivers 2 <span class="chip-count">8</span></button>
+      <button class="chip" type="button" aria-haspopup="menu">More <span class="icon" aria-hidden="true">&#xE70D;</span></button>
+      <span class="chip-divider"></span>
+      <button class="chip" type="button" aria-pressed="false"><span class="icon" aria-hidden="true">&#xE734;</span>Favorites <span class="chip-count">12</span></button>
+    </div>
+    </div>
+    <div class="clip-scroll">
+      <section class="day" aria-labelledby="day-1">
+        <h2 class="day-header" id="day-1">Today <span>Fri 4 Dec · 4 clips</span></h2>
+        <div class="clip-grid">
+        <article class="clip-card is-hover" tabindex="0" aria-label="Clutch 1v3 on Ascent, Valorant · 21:30, length 0:30, 18.4 of 20 megabytes">
+          <div class="thumb mock-scene mock-scene--valorant mock-scene--hud">
+            <span class="thumb-fav" title="Favorite"><span class="icon" aria-hidden="true">&#xE735;</span></span>
+            <span class="thumb-length">0:30</span>
+            <div class="card-actions">
+              <button class="icon-btn" type="button" aria-label="Remove from favorites (F)" title="Remove from favorites (F)" aria-pressed="true"><span class="icon" aria-hidden="true">&#xE735;</span></button>
+              <button class="icon-btn" type="button" aria-label="Rename (F2)" title="Rename (F2)"><span class="icon" aria-hidden="true">&#xE8AC;</span></button>
+              <button class="icon-btn" type="button" aria-label="Delete (Del)" title="Delete (Del)"><span class="icon" aria-hidden="true">&#xE74D;</span></button>
+            </div>
+          </div>
+          <div class="card-body">
+            <h3 class="card-title">Clutch 1v3 on Ascent</h3>
+            <p class="card-meta">Valorant · 21:30</p>
+            <div class="card-foot"><span class="badge-size badge-size--ok"><span class="icon" aria-hidden="true">&#xE73E;</span><span class="visually-hidden">Fits: </span>18.4 / 20 MB</span><button class="btn" type="button"><span class="icon" aria-hidden="true">&#xE8C8;</span>Copy</button></div>
+          </div>
+        </article>
+        <article class="clip-card" tabindex="0" aria-label="Valorant, 21:12, length 0:30, 18.9 of 20 megabytes">
+          <div class="thumb mock-scene mock-scene--valorant mock-scene--hud">
+            
+            <span class="thumb-length">0:30</span>
+            <div class="card-actions">
+              <button class="icon-btn" type="button" aria-label="Favorite (F)" title="Favorite (F)" aria-pressed="false"><span class="icon" aria-hidden="true">&#xE734;</span></button>
+              <button class="icon-btn" type="button" aria-label="Rename (F2)" title="Rename (F2)"><span class="icon" aria-hidden="true">&#xE8AC;</span></button>
+              <button class="icon-btn" type="button" aria-label="Delete (Del)" title="Delete (Del)"><span class="icon" aria-hidden="true">&#xE74D;</span></button>
+            </div>
+          </div>
+          <div class="card-body">
+            <h3 class="card-title">Valorant</h3>
+            <p class="card-meta">21:12</p>
+            <div class="card-foot"><span class="badge-size badge-size--ok"><span class="icon" aria-hidden="true">&#xE73E;</span><span class="visually-hidden">Fits: </span>18.9 / 20 MB</span><button class="btn" type="button"><span class="icon" aria-hidden="true">&#xE8C8;</span>Copy</button></div>
+          </div>
+        </article>
+        <article class="clip-card" tabindex="0" aria-label="Ace on Mirage, Counter-Strike 2 · 20:47, length 0:30, 21.3 of 20 megabytes, over the limit">
+          <div class="thumb mock-scene mock-scene--cs2 mock-scene--hud">
+            
+            <span class="thumb-length">0:30</span>
+            <div class="card-actions">
+              <button class="icon-btn" type="button" aria-label="Favorite (F)" title="Favorite (F)" aria-pressed="false"><span class="icon" aria-hidden="true">&#xE734;</span></button>
+              <button class="icon-btn" type="button" aria-label="Rename (F2)" title="Rename (F2)"><span class="icon" aria-hidden="true">&#xE8AC;</span></button>
+              <button class="icon-btn" type="button" aria-label="Delete (Del)" title="Delete (Del)"><span class="icon" aria-hidden="true">&#xE74D;</span></button>
+            </div>
+          </div>
+          <div class="card-body">
+            <h3 class="card-title">Ace on Mirage</h3>
+            <p class="card-meta">Counter-Strike 2 · 20:47</p>
+            <div class="card-foot"><span class="badge-size badge-size--over"><span class="icon" aria-hidden="true">&#xE7BA;</span><span class="visually-hidden">Over the limit: </span>21.3 / 20 MB</span><button class="btn btn--accent" type="button">Fit 20 MB</button></div>
+          </div>
+        </article>
+        <article class="clip-card" tabindex="0" aria-label="Ceiling shot, Rocket League · 19:58, length 0:30, 17.6 of 20 megabytes">
+          <div class="thumb mock-scene mock-scene--rocketleague">
+            
+            <span class="thumb-length">0:30</span>
+            <div class="card-actions">
+              <button class="icon-btn" type="button" aria-label="Favorite (F)" title="Favorite (F)" aria-pressed="false"><span class="icon" aria-hidden="true">&#xE734;</span></button>
+              <button class="icon-btn" type="button" aria-label="Rename (F2)" title="Rename (F2)"><span class="icon" aria-hidden="true">&#xE8AC;</span></button>
+              <button class="icon-btn" type="button" aria-label="Delete (Del)" title="Delete (Del)"><span class="icon" aria-hidden="true">&#xE74D;</span></button>
+            </div>
+          </div>
+          <div class="card-body">
+            <h3 class="card-title">Ceiling shot</h3>
+            <p class="card-meta">Rocket League · 19:58</p>
+            <div class="card-foot"><span class="badge-size badge-size--ok"><span class="icon" aria-hidden="true">&#xE73E;</span><span class="visually-hidden">Fits: </span>17.6 / 20 MB</span><button class="btn" type="button"><span class="icon" aria-hidden="true">&#xE8C8;</span>Copy</button></div>
+          </div>
+        </article>
+        </div>
+      </section>
+      <section class="day" aria-labelledby="day-2">
+        <h2 class="day-header" id="day-2">Yesterday <span>Thu 3 Dec · 4 clips</span></h2>
+        <div class="clip-grid">
+        <article class="clip-card" tabindex="0" aria-label="Malenia, finally, Elden Ring · 23:05, length 1:00, 47.1 of 50 megabytes">
+          <div class="thumb mock-scene mock-scene--eldenring mock-scene--bars">
+            <span class="thumb-fav" title="Favorite"><span class="icon" aria-hidden="true">&#xE735;</span></span>
+            <span class="thumb-length">1:00</span>
+            <div class="card-actions">
+              <button class="icon-btn" type="button" aria-label="Remove from favorites (F)" title="Remove from favorites (F)" aria-pressed="true"><span class="icon" aria-hidden="true">&#xE735;</span></button>
+              <button class="icon-btn" type="button" aria-label="Rename (F2)" title="Rename (F2)"><span class="icon" aria-hidden="true">&#xE8AC;</span></button>
+              <button class="icon-btn" type="button" aria-label="Delete (Del)" title="Delete (Del)"><span class="icon" aria-hidden="true">&#xE74D;</span></button>
+            </div>
+          </div>
+          <div class="card-body">
+            <h3 class="card-title">Malenia, finally</h3>
+            <p class="card-meta">Elden Ring · 23:05</p>
+            <div class="card-foot"><span class="badge-size badge-size--ok"><span class="icon" aria-hidden="true">&#xE73E;</span><span class="visually-hidden">Fits: </span>47.1 / 50 MB</span><button class="btn" type="button"><span class="icon" aria-hidden="true">&#xE8C8;</span>Copy</button></div>
+          </div>
+        </article>
+        <article class="clip-card" tabindex="0" aria-label="Counter-Strike 2, 22:41, length 0:30, 18.7 of 20 megabytes">
+          <div class="thumb mock-scene mock-scene--cs2 mock-scene--hud">
+            
+            <span class="thumb-length">0:30</span>
+            <div class="card-actions">
+              <button class="icon-btn" type="button" aria-label="Favorite (F)" title="Favorite (F)" aria-pressed="false"><span class="icon" aria-hidden="true">&#xE734;</span></button>
+              <button class="icon-btn" type="button" aria-label="Rename (F2)" title="Rename (F2)"><span class="icon" aria-hidden="true">&#xE8AC;</span></button>
+              <button class="icon-btn" type="button" aria-label="Delete (Del)" title="Delete (Del)"><span class="icon" aria-hidden="true">&#xE74D;</span></button>
+            </div>
+          </div>
+          <div class="card-body">
+            <h3 class="card-title">Counter-Strike 2</h3>
+            <p class="card-meta">22:41</p>
+            <div class="card-foot"><span class="badge-size badge-size--ok"><span class="icon" aria-hidden="true">&#xE73E;</span><span class="visually-hidden">Fits: </span>18.7 / 20 MB</span><button class="btn" type="button"><span class="icon" aria-hidden="true">&#xE8C8;</span>Copy</button></div>
+          </div>
+        </article>
+        <article class="clip-card" tabindex="0" aria-label="Helldivers 2, 21:15, length 0:30, 19.0 of 20 megabytes">
+          <div class="thumb mock-scene mock-scene--helldivers mock-scene--hud">
+            
+            <span class="thumb-length">0:30</span>
+            <div class="card-actions">
+              <button class="icon-btn" type="button" aria-label="Favorite (F)" title="Favorite (F)" aria-pressed="false"><span class="icon" aria-hidden="true">&#xE734;</span></button>
+              <button class="icon-btn" type="button" aria-label="Rename (F2)" title="Rename (F2)"><span class="icon" aria-hidden="true">&#xE8AC;</span></button>
+              <button class="icon-btn" type="button" aria-label="Delete (Del)" title="Delete (Del)"><span class="icon" aria-hidden="true">&#xE74D;</span></button>
+            </div>
+          </div>
+          <div class="card-body">
+            <h3 class="card-title">Helldivers 2</h3>
+            <p class="card-meta">21:15</p>
+            <div class="card-foot"><span class="badge-size badge-size--ok"><span class="icon" aria-hidden="true">&#xE73E;</span><span class="visually-hidden">Fits: </span>19.0 / 20 MB</span><button class="btn" type="button"><span class="icon" aria-hidden="true">&#xE8C8;</span>Copy</button></div>
+          </div>
+        </article>
+        <article class="clip-card" tabindex="0" aria-label="Double save, Rocket League · 20:02, length 0:15, 9.6 of 20 megabytes">
+          <div class="thumb mock-scene mock-scene--rocketleague">
+            
+            <span class="thumb-length">0:15</span>
+            <div class="card-actions">
+              <button class="icon-btn" type="button" aria-label="Favorite (F)" title="Favorite (F)" aria-pressed="false"><span class="icon" aria-hidden="true">&#xE734;</span></button>
+              <button class="icon-btn" type="button" aria-label="Rename (F2)" title="Rename (F2)"><span class="icon" aria-hidden="true">&#xE8AC;</span></button>
+              <button class="icon-btn" type="button" aria-label="Delete (Del)" title="Delete (Del)"><span class="icon" aria-hidden="true">&#xE74D;</span></button>
+            </div>
+          </div>
+          <div class="card-body">
+            <h3 class="card-title">Double save</h3>
+            <p class="card-meta">Rocket League · 20:02</p>
+            <div class="card-foot"><span class="badge-size badge-size--ok"><span class="icon" aria-hidden="true">&#xE73E;</span><span class="visually-hidden">Fits: </span>9.6 / 20 MB</span><button class="btn" type="button"><span class="icon" aria-hidden="true">&#xE8C8;</span>Copy</button></div>
+          </div>
+        </article>
+        </div>
+      </section>
+      <section class="day" aria-labelledby="day-3">
+        <h2 class="day-header" id="day-3">Wed 2 Dec <span>3 clips</span></h2>
+        <div class="clip-grid">
+        <article class="clip-card" tabindex="0" aria-label="Valorant, 22:18, length 0:30, 18.8 of 20 megabytes">
+          <div class="thumb mock-scene mock-scene--valorant mock-scene--hud">
+            
+            <span class="thumb-length">0:30</span>
+            <div class="card-actions">
+              <button class="icon-btn" type="button" aria-label="Favorite (F)" title="Favorite (F)" aria-pressed="false"><span class="icon" aria-hidden="true">&#xE734;</span></button>
+              <button class="icon-btn" type="button" aria-label="Rename (F2)" title="Rename (F2)"><span class="icon" aria-hidden="true">&#xE8AC;</span></button>
+              <button class="icon-btn" type="button" aria-label="Delete (Del)" title="Delete (Del)"><span class="icon" aria-hidden="true">&#xE74D;</span></button>
+            </div>
+          </div>
+          <div class="card-body">
+            <h3 class="card-title">Valorant</h3>
+            <p class="card-meta">22:18</p>
+            <div class="card-foot"><span class="badge-size badge-size--ok"><span class="icon" aria-hidden="true">&#xE73E;</span><span class="visually-hidden">Fits: </span>18.8 / 20 MB</span><button class="btn" type="button"><span class="icon" aria-hidden="true">&#xE8C8;</span>Copy</button></div>
+          </div>
+        </article>
+        <article class="clip-card" tabindex="0" aria-label="Third party wipe, Apex Legends · 21:44, length 0:30, 19.1 of 20 megabytes">
+          <div class="thumb mock-scene mock-scene--apex mock-scene--hud">
+            
+            <span class="thumb-length">0:30</span>
+            <div class="card-actions">
+              <button class="icon-btn" type="button" aria-label="Favorite (F)" title="Favorite (F)" aria-pressed="false"><span class="icon" aria-hidden="true">&#xE734;</span></button>
+              <button class="icon-btn" type="button" aria-label="Rename (F2)" title="Rename (F2)"><span class="icon" aria-hidden="true">&#xE8AC;</span></button>
+              <button class="icon-btn" type="button" aria-label="Delete (Del)" title="Delete (Del)"><span class="icon" aria-hidden="true">&#xE74D;</span></button>
+            </div>
+          </div>
+          <div class="card-body">
+            <h3 class="card-title">Third party wipe</h3>
+            <p class="card-meta">Apex Legends · 21:44</p>
+            <div class="card-foot"><span class="badge-size badge-size--ok"><span class="icon" aria-hidden="true">&#xE73E;</span><span class="visually-hidden">Fits: </span>19.1 / 20 MB</span><button class="btn" type="button"><span class="icon" aria-hidden="true">&#xE8C8;</span>Copy</button></div>
+          </div>
+        </article>
+        <article class="clip-card" tabindex="0" aria-label="Counter-Strike 2, 20:09, length 0:30, 18.2 of 20 megabytes">
+          <div class="thumb mock-scene mock-scene--cs2 mock-scene--hud">
+            
+            <span class="thumb-length">0:30</span>
+            <div class="card-actions">
+              <button class="icon-btn" type="button" aria-label="Favorite (F)" title="Favorite (F)" aria-pressed="false"><span class="icon" aria-hidden="true">&#xE734;</span></button>
+              <button class="icon-btn" type="button" aria-label="Rename (F2)" title="Rename (F2)"><span class="icon" aria-hidden="true">&#xE8AC;</span></button>
+              <button class="icon-btn" type="button" aria-label="Delete (Del)" title="Delete (Del)"><span class="icon" aria-hidden="true">&#xE74D;</span></button>
+            </div>
+          </div>
+          <div class="card-body">
+            <h3 class="card-title">Counter-Strike 2</h3>
+            <p class="card-meta">20:09</p>
+            <div class="card-foot"><span class="badge-size badge-size--ok"><span class="icon" aria-hidden="true">&#xE73E;</span><span class="visually-hidden">Fits: </span>18.2 / 20 MB</span><button class="btn" type="button"><span class="icon" aria-hidden="true">&#xE8C8;</span>Copy</button></div>
+          </div>
+        </article>
+        </div>
+      </section>
+    </div>
+    <footer class="footerbar">
+      <span class="num">148 clips · 3.2 GB</span>
+      <span class="path">C:\Users\Sam\Videos\fn8</span>
+      <button class="btn btn--subtle" type="button"><span class="icon" aria-hidden="true">&#xE838;</span>Open folder</button>
+      <div class="storage"><span>Storage cap</span><div class="progress" role="meter" aria-label="Storage used" aria-valuenow="3.2" aria-valuemin="0" aria-valuemax="50"><div class="progress-fill" style="width: 6.4%"></div></div><span class="num">3.2 / 50 GB</span></div>
+    </footer>
+  </main>
+</body>
+</html>

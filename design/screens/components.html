@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>fn8 mockup: Component states</title>
+<meta name="viewport" content="width=1280">
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="mock.css">
+<script src="mock.js"></script>
+</head>
+<body class="sheet" data-sheet>
+  <h1>Component states</h1>
+  <p class="sheet-lead">Each state that the 5 screens use. The screens show the usual case. This sheet shows the other cases.</p>
+
+  <h2>Recorder status (top bar and tray menu use the same words)</h2>
+  <div class="sheet-row">
+    <div class="specimen"><div class="status status--off" role="status"><svg class="state-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="2"/></svg><span>Off. Starts when a game has focus.</span></div><small>Off, auto start on</small></div>
+    <div class="specimen"><div class="status status--off" role="status"><svg class="state-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="2"/></svg><span>Off</span></div><small>Off, auto start off</small></div>
+    <div class="specimen"><div class="status status--buffering" role="status"><svg class="state-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="8" cy="8" r="3" fill="currentColor"/></svg><span>Buffering: Valorant, 30 s, 20 MB</span></div><small>Buffering, game</small></div>
+    <div class="specimen"><div class="status status--buffering" role="status"><svg class="state-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="8" cy="8" r="3" fill="currentColor"/></svg><span>Buffering: screen, 30 s, 20 MB</span></div><small>Buffering, no game</small></div>
+    <div class="specimen"><div class="status status--saving" role="status"><svg class="state-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="currentColor"/><path d="M8 4.5V11M5.25 8.25 8 11l2.75-2.75" fill="none" stroke="var(--surface)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Saving clip</span></div><small>Saving</small></div>
+    <div class="specimen"><div class="status status--error" role="status"><svg class="state-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2 14 13H2Z" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M8 6v3" stroke="var(--surface)" stroke-width="2" stroke-linecap="round"/><circle cx="8" cy="11.5" r="1" fill="var(--surface)"/></svg><span>Error: Encoder stopped</span></div><small>Error</small></div>
+    <div class="specimen"><div class="status status--off" role="status"><svg class="state-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="2"/></svg><span>The recorder is not running</span></div><button class="btn" type="button">Start</button><small>Recorder not running</small></div>
+  </div>
+
+  <h2>Buttons</h2>
+  <div class="sheet-row">
+    <div class="specimen"><button class="btn" type="button"><span class="icon" aria-hidden="true">&#xE8C8;</span>Copy</button><small>Standard</small></div>
+    <div class="specimen"><button class="btn is-hover" type="button"><span class="icon" aria-hidden="true">&#xE8C8;</span>Copy</button><small>Hover</small></div>
+    <div class="specimen"><button class="btn is-pressed" type="button"><span class="icon" aria-hidden="true">&#xE8C8;</span>Copy</button><small>Pressed</small></div>
+    <div class="specimen"><button class="btn is-focus" type="button"><span class="icon" aria-hidden="true">&#xE8C8;</span>Copy</button><small>Focus</small></div>
+    <div class="specimen"><button class="btn" type="button"><span class="icon" aria-hidden="true">&#xE73E;</span>Copied</button><small>Confirmed, 2 s</small></div>
+    <div class="specimen"><button class="btn is-disabled" type="button" disabled><span class="icon" aria-hidden="true">&#xE8C8;</span>Copy</button><small>Disabled</small></div>
+    <div class="specimen"><button class="btn btn--accent" type="button">Fit 20 MB</button><small>Accent</small></div>
+    <div class="specimen"><button class="btn btn--accent is-hover" type="button">Fit 20 MB</button><small>Accent, hover</small></div>
+    <div class="specimen"><button class="btn btn--subtle" type="button"><span class="icon" aria-hidden="true">&#xE838;</span>Open folder</button><small>Subtle</small></div>
+    <div class="specimen"><div class="result-row"><button class="icon-btn" type="button" aria-label="Favorite" title="Favorite" aria-pressed="false"><span class="icon" aria-hidden="true">&#xE734;</span></button><button class="icon-btn" type="button" aria-label="Remove from favorites" title="Remove from favorites" aria-pressed="true"><span class="icon" aria-hidden="true">&#xE735;</span></button><button class="icon-btn" type="button" aria-label="Rename" title="Rename"><span class="icon" aria-hidden="true">&#xE8AC;</span></button><button class="icon-btn is-hover" type="button" aria-label="Delete" title="Delete"><span class="icon" aria-hidden="true">&#xE74D;</span></button></div><small>Icon buttons: rest, favorite on, rest, hover</small></div>
+  </div>
+
+  <h2>Size badge</h2>
+  <div class="sheet-row">
+    <div class="specimen"><span class="badge-size badge-size--ok"><span class="icon" aria-hidden="true">&#xE73E;</span><span class="visually-hidden">Fits: </span>18.4 / 20 MB</span><small>At or below the limit</small></div>
+    <div class="specimen"><span class="badge-size badge-size--ok"><span class="icon" aria-hidden="true">&#xE73E;</span><span class="visually-hidden">Fits: </span>20.0 / 20 MB</span><small>Exactly at the limit</small></div>
+    <div class="specimen"><span class="badge-size badge-size--over"><span class="icon" aria-hidden="true">&#xE7BA;</span><span class="visually-hidden">Over the limit: </span>21.3 / 20 MB</span><small>Above the limit</small></div>
+    <div class="specimen"><span class="badge-size badge-size--ok"><span class="icon" aria-hidden="true">&#xE73E;</span><span class="visually-hidden">Fits: </span>47.1 / 50 MB</span><small>Made for 50 MB</small></div>
+    <div class="specimen"><span class="badge-size badge-size--over"><span class="icon" aria-hidden="true">&#xE7BA;</span><span class="visually-hidden">Over the limit: </span>1.24 GB / 20 MB</span><small>1 GB or more</small></div>
+    <div class="specimen"><span class="badge-size badge-size--plain">3.2 GB</span><small>Size only (storage)</small></div>
+  </div>
+
+  <h2>Clip card</h2>
+  <div class="sheet-row">
+    <div class="specimen"><article class="clip-card" tabindex="0" aria-label="Valorant, 21:12, length 0:30, 18.9 of 20 megabytes">
+          <div class="thumb mock-scene mock-scene--valorant mock-scene--hud">
+            
+            <span class="thumb-length">0:30</span>
+            <div class="card-actions">
+              <button class="icon-btn" type="button" aria-label="Favorite (F)" title="Favorite (F)" aria-pressed="false"><span class="icon" aria-hidden="true">&#xE734;</span></button>
+              <button class="icon-btn" type="button" aria-label="Rename (F2)" title="Rename (F2)"><span class="icon" aria-hidden="true">&#xE8AC;</span></button>
+              <button class="icon-btn" type="button" aria-label="Delete (Del)" title="Delete (Del)"><span class="icon" aria-hidden="true">&#xE74D;</span></button>
+            </div>
+          </div>
+          <div class="card-body">
+            <h3 class="card-title">Valorant</h3>
+            <p class="card-meta">21:12</p>
+            <div class="card-foot"><span class="badge-size badge-size--ok"><span class="icon" aria-hidden="true">&#xE73E;</span><span class="visually-hidden">Fits: </span>18.9 / 20 MB</span><button class="btn" type="button"><span class="icon" aria-hidden="true">&#xE8C8;</span>Copy</button></div>
+          </div>
+        </article><small>Rest, no title: the game is the title</small></div>
+    <div class="specimen"><article class="clip-card is-hover" tabindex="0" aria-label="Clutch 1v3 on Ascent, Valorant · 21:30, length 0:30, 18.4 of 20 megabytes">
+          <div class="thumb mock-scene mock-scene--valorant mock-scene--hud">
+            <span class="thumb-fav" title="Favorite"><span class="icon" aria-hidden="true">&#xE735;</span></span>
+            <span class="thumb-length">0:30</span>
+            <div class="card-actions">
+              <button class="icon-btn" type="button" aria-label="Remove from favorites (F)" title="Remove from favorites (F)" aria-pressed="true"><span class="icon" aria-hidden="true">&#xE735;</span></button>
+              <button class="icon-btn" type="button" aria-label="Rename (F2)" title="Rename (F2)"><span class="icon" aria-hidden="true">&#xE8AC;</span></button>
+              <button class="icon-btn" type="button" aria-label="Delete (Del)" title="Delete (Del)"><span class="icon" aria-hidden="true">&#xE74D;</span></button>
+            </div>
+          </div>
+          <div class="card-body">
+            <h3 class="card-title">Clutch 1v3 on Ascent</h3>
+            <p class="card-meta">Valorant · 21:30</p>
+            <div class="card-foot"><span class="badge-size badge-size--ok"><span class="icon" aria-hidden="true">&#xE73E;</span><span class="visually-hidden">Fits: </span>18.4 / 20 MB</span><button class="btn" type="button"><span class="icon" aria-hidden="true">&#xE8C8;</span>Copy</button></div>
+          </div>
+        </article><small>Hover: actions show</small></div>
+    <div class="specimen"><article class="clip-card is-focus" tabindex="0" aria-label="Helldivers 2, 21:15, length 0:30, 19.0 of 20 megabytes">
+          <div class="thumb mock-scene mock-scene--helldivers mock-scene--hud">
+            
+            <span class="thumb-length">0:30</span>
+            <div class="card-actions">
+              <button class="icon-btn" type="button" aria-label="Favorite (F)" title="Favorite (F)" aria-pressed="false"><span class="icon" aria-hidden="true">&#xE734;</span></button>
+              <button class="icon-btn" type="button" aria-label="Rename (F2)" title="Rename (F2)"><span class="icon" aria-hidden="true">&#xE8AC;</span></button>
+              <button class="icon-btn" type="button" aria-label="Delete (Del)" title="Delete (Del)"><span class="icon" aria-hidden="true">&#xE74D;</span></button>
+            </div>
+          </div>
+          <div class="card-body">
+            <h3 class="card-title">Helldivers 2</h3>
+            <p class="card-meta">21:15</p>
+            <div class="card-foot"><span class="badge-size badge-size--ok"><span class="icon" aria-hidden="true">&#xE73E;</span><span class="visually-hidden">Fits: </span>19.0 / 20 MB</span><button class="btn" type="button"><span class="icon" aria-hidden="true">&#xE8C8;</span>Copy</button></div>
+          </div>
+        </article><small>Keyboard focus</small></div>
+    <div class="specimen"><article class="clip-card" tabindex="0" aria-label="Ceiling shot, Rocket League · 19:58, length 0:30, 17.6 of 20 megabytes">
+          <div class="thumb mock-scene mock-scene--rocketleague">
+            
+            <span class="thumb-length">0:30</span>
+            <div class="card-actions">
+              <button class="icon-btn" type="button" aria-label="Favorite (F)" title="Favorite (F)" aria-pressed="false"><span class="icon" aria-hidden="true">&#xE734;</span></button>
+              <button class="icon-btn" type="button" aria-label="Rename (F2)" title="Rename (F2)"><span class="icon" aria-hidden="true">&#xE8AC;</span></button>
+              <button class="icon-btn" type="button" aria-label="Delete (Del)" title="Delete (Del)"><span class="icon" aria-hidden="true">&#xE74D;</span></button>
+            </div>
+          </div>
+          <div class="card-body">
+            <h3 class="card-title">Ceiling shot</h3>
+            <p class="card-meta">Rocket League · 19:58</p>
+            <div class="card-foot"><span class="badge-size badge-size--ok"><span class="icon" aria-hidden="true">&#xE73E;</span><span class="visually-hidden">Fits: </span>17.6 / 20 MB</span><button class="btn" type="button"><span class="icon" aria-hidden="true">&#xE73E;</span>Copied</button></div>
+          </div>
+        </article><small>Copied, 2 s</small></div>
+  </div>
+  <div class="sheet-row" style="margin-top: var(--space-6)">
+    <div class="specimen"><article class="clip-card" tabindex="0" aria-label="Ace on Mirage, Counter-Strike 2 · 20:47, length 0:30, 21.3 of 20 megabytes, over the limit">
+          <div class="thumb mock-scene mock-scene--cs2 mock-scene--hud">
+            
+            <span class="thumb-length">0:30</span>
+            <div class="card-actions">
+              <button class="icon-btn" type="button" aria-label="Favorite (F)" title="Favorite (F)" aria-pressed="false"><span class="icon" aria-hidden="true">&#xE734;</span></button>
+              <button class="icon-btn" type="button" aria-label="Rename (F2)" title="Rename (F2)"><span class="icon" aria-hidden="true">&#xE8AC;</span></button>
+              <button class="icon-btn" type="button" aria-label="Delete (Del)" title="Delete (Del)"><span class="icon" aria-hidden="true">&#xE74D;</span></button>
+            </div>
+          </div>
+          <div class="card-body">
+            <h3 class="card-title">Ace on Mirage</h3>
+            <p class="card-meta">Counter-Strike 2 · 20:47</p>
+            <div class="card-foot"><span class="badge-size badge-size--over"><span class="icon" aria-hidden="true">&#xE7BA;</span><span class="visually-hidden">Over the limit: </span>21.3 / 20 MB</span><button class="btn btn--accent" type="button">Fit 20 MB</button></div>
+          </div>
+        </article><small>Over the limit: Fit replaces Copy</small></div>
+    <div class="specimen"><article class="clip-card" tabindex="0" aria-label="Ace on Mirage, Counter-Strike 2 · 20:47, length 0:30, 21.3 of 20 megabytes, over the limit">
+          <div class="thumb mock-scene mock-scene--cs2 mock-scene--hud">
+            
+            <span class="thumb-length">0:30</span>
+            <div class="card-actions">
+              <button class="icon-btn" type="button" aria-label="Favorite (F)" title="Favorite (F)" aria-pressed="false"><span class="icon" aria-hidden="true">&#xE734;</span></button>
+              <button class="icon-btn" type="button" aria-label="Rename (F2)" title="Rename (F2)"><span class="icon" aria-hidden="true">&#xE8AC;</span></button>
+              <button class="icon-btn" type="button" aria-label="Delete (Del)" title="Delete (Del)"><span class="icon" aria-hidden="true">&#xE74D;</span></button>
+            </div>
+          </div>
+          <div class="card-body">
+            <h3 class="card-title">Ace on Mirage</h3>
+            <p class="card-meta">Counter-Strike 2 · 20:47</p>
+            <div class="card-foot"><div class="card-progress">Fit 20 MB: 62%<div class="progress"><div class="progress-fill" style="width: 62%"></div></div></div><button class="btn" type="button">Cancel</button></div>
+          </div>
+        </article><small>Fit in progress</small></div>
+    <div class="specimen"><article class="clip-card" tabindex="0" aria-label="Ace on Mirage, Counter-Strike 2 · 20:47, length 0:30, 21.3 of 20 megabytes, over the limit">
+          <div class="thumb mock-scene mock-scene--cs2 mock-scene--hud">
+            
+            <span class="thumb-length">0:30</span>
+            <div class="card-actions">
+              <button class="icon-btn" type="button" aria-label="Favorite (F)" title="Favorite (F)" aria-pressed="false"><span class="icon" aria-hidden="true">&#xE734;</span></button>
+              <button class="icon-btn" type="button" aria-label="Rename (F2)" title="Rename (F2)"><span class="icon" aria-hidden="true">&#xE8AC;</span></button>
+              <button class="icon-btn" type="button" aria-label="Delete (Del)" title="Delete (Del)"><span class="icon" aria-hidden="true">&#xE74D;</span></button>
+            </div>
+          </div>
+          <div class="card-body">
+            <input class="input input--title is-focus" type="text" value="Ace on Mirage" aria-label="Clip title">
+            <p class="card-meta">Counter-Strike 2 · 20:47</p>
+            <div class="card-foot"><span class="badge-size badge-size--over"><span class="icon" aria-hidden="true">&#xE7BA;</span><span class="visually-hidden">Over the limit: </span>21.3 / 20 MB</span><button class="btn btn--accent" type="button">Fit 20 MB</button></div>
+          </div>
+        </article><small>Rename (F2)</small></div>
+    <div class="specimen"><div class="drag-image"><div class="thumb mock-scene mock-scene--valorant mock-scene--hud"></div><span class="badge-size badge-size--ok"><span class="icon" aria-hidden="true">&#xE73E;</span><span class="visually-hidden">Fits: </span>18.4 / 20 MB</span></div><small>Drag image</small></div>
+  </div>
+
+  <h2>Card menu (right-click or Shift+F10)</h2>
+  <div class="sheet-row">
+    <div class="specimen"><div class="menu" role="menu">
+      <div class="menu-item is-hover" role="menuitem"><span class="icon" aria-hidden="true">&#xE8C8;</span>Copy<span class="menu-key">Ctrl+C</span></div>
+      <div class="menu-item" role="menuitem"><span class="icon" aria-hidden="true">&#xE78A;</span>Trim and export<span class="menu-key">Enter</span></div>
+      <div class="menu-separator"></div>
+      <div class="menu-item" role="menuitem"><span class="icon" aria-hidden="true">&#xE734;</span>Favorite<span class="menu-key">F</span></div>
+      <div class="menu-item" role="menuitem"><span class="icon" aria-hidden="true">&#xE8AC;</span>Rename<span class="menu-key">F2</span></div>
+      <div class="menu-item" role="menuitem"><span class="icon" aria-hidden="true">&#xE838;</span>Show in folder</div>
+      <div class="menu-separator"></div>
+      <div class="menu-item" role="menuitem"><span class="icon" aria-hidden="true">&#xE74D;</span>Delete<span class="menu-key">Del</span></div>
+    </div><small>Clip that fits</small></div>
+    <div class="specimen"><div class="menu" role="menu">
+      <div class="menu-item is-hover" role="menuitem"><span class="icon" aria-hidden="true">&#xE714;</span>Fit 20 MB</div>
+      <div class="menu-item" role="menuitem"><span class="icon" aria-hidden="true">&#xE8C8;</span>Copy<span class="menu-key">Ctrl+C</span></div>
+      <div class="menu-item" role="menuitem"><span class="icon" aria-hidden="true">&#xE78A;</span>Trim and export<span class="menu-key">Enter</span></div>
+      <div class="menu-separator"></div>
+      <div class="menu-item" role="menuitem"><span class="icon" aria-hidden="true">&#xE734;</span>Favorite<span class="menu-key">F</span></div>
+      <div class="menu-item" role="menuitem"><span class="icon" aria-hidden="true">&#xE8AC;</span>Rename<span class="menu-key">F2</span></div>
+      <div class="menu-item" role="menuitem"><span class="icon" aria-hidden="true">&#xE838;</span>Show in folder</div>
+      <div class="menu-separator"></div>
+      <div class="menu-item" role="menuitem"><span class="icon" aria-hidden="true">&#xE74D;</span>Delete<span class="menu-key">Del</span></div>
+    </div><small>Clip over its limit</small></div>
+    <div class="specimen"><span class="tooltip">Valorant 2026-12-04 21-12-33.mp4 · 1600 x 900, 60 fps</span><small>Tooltip</small></div>
+  </div>
+
+  <h2>Snackbar (bottom center, one at a time)</h2>
+  <div class="sheet-row">
+    <div class="specimen"><div class="snackbar" role="status"><span class="icon" aria-hidden="true">&#xE73E;</span><span>Copied "Ceiling shot". Press <span class="kbd">Ctrl</span>+<span class="kbd">V</span> in Discord.</span><button class="icon-btn" type="button" aria-label="Close"><span class="icon" aria-hidden="true">&#xE711;</span></button></div><small>Copy</small></div>
+    <div class="specimen"><div class="snackbar" role="status"><span class="icon" aria-hidden="true">&#xE74D;</span><span>Deleted "Double save".</span><button class="btn" type="button"><span class="icon" aria-hidden="true">&#xE7A7;</span>Undo <span class="kbd">Ctrl</span>+<span class="kbd">Z</span></button></div><small>Delete: 8 s to undo</small></div>
+    <div class="specimen"><div class="snackbar snackbar--warning" role="status"><span class="icon" aria-hidden="true">&#xE7BA;</span><span>Copied, but the clip is over 20 MB. Discord rejects it.</span><button class="btn" type="button">Fit 20 MB</button></div><small>Copy of a clip over its limit</small></div>
+    <div class="specimen"><div class="snackbar" role="status"><span class="icon" aria-hidden="true">&#xE73E;</span><span>Exported and copied: 19.0 / 20 MB. Press <span class="kbd">Ctrl</span>+<span class="kbd">V</span> in Discord.</span><button class="btn" type="button">Delete the original</button></div><small>Fit from a card</small></div>
+    <div class="specimen"><div class="snackbar" role="status"><span class="icon" aria-hidden="true">&#xE73E;</span><span>Saved a copy: 12.1 / 20 MB.</span><button class="btn" type="button"><span class="icon" aria-hidden="true">&#xE8C8;</span>Copy</button></div><small>Save copy</small></div>
+  </div>
+
+  <h2>Info bar</h2>
+  <div class="sheet-row">
+    <div class="specimen"><div class="infobar infobar--error" role="alert">
+        <span class="icon" aria-hidden="true">&#xEA39;</span>
+        <div class="infobar-body"><p class="infobar-title">Encoder stopped</p><p class="infobar-text">fn8 cannot save clips now. Your saved clips are safe.</p></div>
+        <div class="infobar-actions"><button class="btn" type="button">Try again</button></div>
+      </div><small>Error: recorder</small></div>
+    <div class="specimen"><div class="infobar infobar--error" role="alert">
+        <span class="icon" aria-hidden="true">&#xEA39;</span>
+        <div class="infobar-body"><p class="infobar-title">No frames from the game</p><p class="infobar-text">Set the game to borderless mode. Exclusive full screen can stop the capture.</p></div>
+        <div class="infobar-actions"><button class="btn" type="button">Try again</button></div>
+      </div><small>Error: no frames</small></div>
+    <div class="specimen"><div class="infobar infobar--error" role="alert">
+        <span class="icon" aria-hidden="true">&#xEA39;</span>
+        <div class="infobar-body"><p class="infobar-title">The export failed</p><p class="infobar-text">The encoder returned an error. The original clip did not change.</p></div>
+        <div class="infobar-actions"><button class="btn" type="button">Try again</button></div>
+      </div><small>Error: export</small></div>
+    <div class="specimen"><div class="infobar infobar--warning" role="alert">
+        <span class="icon" aria-hidden="true">&#xE7BA;</span>
+        <div class="infobar-body"><p class="infobar-title">Low picture quality</p><p class="infobar-text">120 s is long for 20 MB. Make the selection shorter, or use Fit 50 MB.</p></div>
+        
+      </div><small>Warning: quality</small></div>
+    <div class="specimen"><div class="infobar infobar--warning" role="alert">
+        <span class="icon" aria-hidden="true">&#xE7BA;</span>
+        <div class="infobar-body"><p class="infobar-title">The export uses 30 fps</p><p class="infobar-text">A selection of 52 s or less keeps 60 fps.</p></div>
+        
+      </div><small>Warning: 30 fps</small></div>
+    <div class="specimen"><div class="infobar infobar--warning" role="alert">
+        <span class="icon" aria-hidden="true">&#xE7BA;</span>
+        <div class="infobar-body"><p class="infobar-title">A game is running</p><p class="infobar-text">An export uses the graphics card and can lower the FPS of the game.</p></div>
+        
+      </div><small>Warning: game is running</small></div>
+    <div class="specimen"><div class="infobar infobar--info" role="status">
+        <span class="icon" aria-hidden="true">&#xE946;</span>
+        <div class="infobar-body"><p class="infobar-title">This clip already fits 20 MB</p><p class="infobar-text">Use Save copy or Copy. An export does not make it better.</p></div>
+        
+      </div><small>Info</small></div>
+    <div class="specimen"><div class="infobar infobar--success" role="status">
+        <span class="icon" aria-hidden="true">&#xE930;</span>
+        <div class="infobar-body"><p class="infobar-title">fn8 received F8</p><p class="infobar-text">The key and the sound work.</p></div>
+        
+      </div><small>Success: hotkey test</small></div>
+    <div class="specimen"><div class="infobar infobar--warning" role="alert">
+        <span class="icon" aria-hidden="true">&#xE7BA;</span>
+        <div class="infobar-body"><p class="infobar-title">fn8 did not receive F8</p><p class="infobar-text">If the game runs as administrator, fn8 cannot see the key. Use a different key, or start fn8 as administrator.</p></div>
+        <div class="infobar-actions"><button class="btn" type="button">Test again</button></div>
+      </div><small>Warning: hotkey test, no key in 10 s</small></div>
+    <div class="specimen"><div class="infobar infobar--warning" role="alert">
+        <span class="icon" aria-hidden="true">&#xE7BA;</span>
+        <div class="infobar-body"><p class="infobar-title">Games and chat use this key</p><p class="infobar-text">fn8 saves a clip each time that you press G. A function key is safer.</p></div>
+        
+      </div><small>Warning: key used for typing</small></div>
+  </div>
+
+  <h2>Inputs</h2>
+  <div class="sheet-row">
+    <div class="specimen"><label class="switch"><input type="checkbox" role="switch" checked aria-label="Example on"><span class="switch-track"></span><span class="switch-state">On</span></label><small>Switch on</small></div>
+    <div class="specimen"><label class="switch"><input type="checkbox" role="switch" aria-label="Example off"><span class="switch-track"></span><span class="switch-state">Off</span></label><small>Switch off</small></div>
+    <div class="specimen"><label class="radio"><input type="radio" name="x" checked><span class="radio-mark"></span>Game only</label><label class="radio"><input type="radio" name="x"><span class="radio-mark"></span>All system audio</label><small>Radio</small></div>
+    <div class="specimen"><div class="segmented" role="radiogroup" aria-label="Size limit"><button class="segment" type="button" role="radio" aria-checked="false">20 MB</button><button class="segment" type="button" role="radio" aria-checked="false">50 MB</button><button class="segment" type="button" role="radio" aria-checked="true">Custom</button></div><span class="inline-control" style="margin-top: var(--space-2)"><input class="input input--number num" type="text" value="25" aria-label="Custom size limit in megabytes"><span class="field-unit">MB</span></span><small>Segmented</small></div>
+    <div class="specimen"><button class="select" type="button" role="combobox" aria-label="Clip length" aria-expanded="false">30 s<span class="icon" aria-hidden="true">&#xE70D;</span></button><small>Select</small></div>
+    <div class="specimen"><div class="slider" role="slider" tabindex="0" aria-label="Sound volume" aria-valuenow="60" aria-valuemin="0" aria-valuemax="100"><div class="slider-track"></div><div class="slider-fill" style="width: 60%"></div><div class="slider-thumb" style="left: 60%"></div></div><small>Slider</small></div>
+    <div class="specimen"><span class="keycap">F8</span><small>Save key</small></div>
+    <div class="specimen"><span class="keycap keycap--listening">Press a key</span><small>Save key: waiting for a key</small></div>
+    <div class="specimen"><span class="inline-control"><label class="switch"><input type="checkbox" role="switch" aria-label="Storage cap"><span class="switch-track"></span><span class="switch-state">Off</span></label></span><small>Storage cap off</small></div>
+  </div>
+
+  <h2>Timeline: handles between two seconds</h2>
+  <div class="sheet-row">
+    <div class="specimen"><div class="timeline" style="--seconds: 60">
+        <div class="ruler" aria-hidden="true"><span style="left: 0.000%">0:00</span><span style="left: 16.667%">0:10</span><span style="left: 33.333%">0:20</span><span style="left: 50.000%">0:30</span><span style="left: 66.667%">0:40</span><span style="left: 83.333%">0:50</span></div>
+        <div class="filmstrip"><div class="frame mock-scene mock-scene--eldenring"></div><div class="frame mock-scene mock-scene--eldenring"></div><div class="frame mock-scene mock-scene--eldenring"></div><div class="frame mock-scene mock-scene--eldenring"></div><div class="frame mock-scene mock-scene--eldenring"></div><div class="frame mock-scene mock-scene--eldenring"></div><div class="frame mock-scene mock-scene--eldenring"></div><div class="frame mock-scene mock-scene--eldenring"></div><div class="frame mock-scene mock-scene--eldenring"></div><div class="frame mock-scene mock-scene--eldenring"></div><div class="frame mock-scene mock-scene--eldenring"></div><div class="frame mock-scene mock-scene--eldenring"></div></div>
+        <div class="second-marks" aria-hidden="true"></div>
+        <div class="trim-dim" style="left: 0; width: 20.667%"></div>
+        <div class="trim-dim" style="left: 76.167%; right: 0"></div>
+        <div class="ghost" style="left: 20.0%; right: 23.333%"></div>
+        <div class="selection" style="left: 20.667%; right: 23.833%">
+          <div class="handle handle--start is-focus" role="slider" tabindex="0" aria-label="Clip start" aria-valuemin="0" aria-valuemax="60" aria-valuenow="12" aria-valuetext="0:12.4"><span class="handle-label">0:12.4</span></div>
+          <div class="handle handle--end" role="slider" tabindex="0" aria-label="Clip end" aria-valuemin="0" aria-valuemax="60" aria-valuenow="46" aria-valuetext="0:45.7"><span class="handle-label">0:45.7</span></div>
+        </div>
+        <div class="playhead" style="left: 39.0%"></div>
+        <div class="timeline-foot"></div>
+      </div><small>Start at 0:12.4 and end at 0:45.7. The bar under the filmstrip is the range of Save copy: 0:12 to 0:46. The start handle has keyboard focus.</small></div>
+    <div class="specimen"><div class="custom-fields">
+      <span>Size limit</span><span class="inline-control"><input class="input input--number num" type="text" value="25" aria-label="Size limit in megabytes"><span class="field-unit">MB</span></span>
+      <span>Resolution</span><button class="select" type="button" role="combobox" aria-label="Resolution" aria-expanded="false">Source (1600 x 900)<span class="icon" aria-hidden="true">&#xE70D;</span></button>
+      <span>Frame rate</span><button class="select" type="button" role="combobox" aria-label="Frame rate" aria-expanded="false">60 fps<span class="icon" aria-hidden="true">&#xE70D;</span></button>
+    </div><small>Custom target</small></div>
+  </div>
+</body>
+</html>

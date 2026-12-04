@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>fn8 mockup: Tray menu</title>
+<meta name="viewport" content="width=1280">
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="mock.css">
+<script src="mock.js"></script>
+</head>
+<body class="">
+  <div class="desktop">
+    <section class="tray-notes" aria-label="Tray states">
+      <h1>Tray icon: 4 states</h1>
+      <table class="tray-table">
+        <tr><th>Icon</th><th>State</th><th>Tooltip</th><th>Sound</th></tr>
+        <tr>
+          <td><span class="swatch swatch--dark"><img src="../icons/preview/off-16.png" alt="Off icon on a dark taskbar"></span>
+              <span class="swatch swatch--light"><img src="../icons/preview/off-16.png" alt="Off icon on a light taskbar"></span></td>
+          <td>Off</td><td><span class="tooltip">fn8: off</span></td><td>None</td>
+        </tr>
+        <tr>
+          <td><span class="swatch swatch--dark"><img src="../icons/preview/buffering-16.png" alt="Buffering icon on a dark taskbar"></span>
+              <span class="swatch swatch--light"><img src="../icons/preview/buffering-16.png" alt="Buffering icon on a light taskbar"></span></td>
+          <td>Buffering</td><td><span class="tooltip">fn8: buffering Valorant, 30 s, 20 MB</span></td><td>None</td>
+        </tr>
+        <tr>
+          <td><span class="swatch swatch--dark"><img src="../icons/preview/saving-16.png" alt="Saving (1 s) icon on a dark taskbar"></span>
+              <span class="swatch swatch--light"><img src="../icons/preview/saving-16.png" alt="Saving (1 s) icon on a light taskbar"></span></td>
+          <td>Saving (1 s)</td><td><span class="tooltip">fn8: saving clip</span></td><td>Save sound</td>
+        </tr>
+        <tr>
+          <td><span class="swatch swatch--dark"><img src="../icons/preview/error-16.png" alt="Error icon on a dark taskbar"></span>
+              <span class="swatch swatch--light"><img src="../icons/preview/error-16.png" alt="Error icon on a light taskbar"></span></td>
+          <td>Error</td><td><span class="tooltip">fn8: Encoder stopped</span></td><td>Error sound, one time</td>
+        </tr>
+      </table>
+      <p>A click or a right-click on the icon opens the menu. A double-click opens the library. The menu is a native Windows menu.</p>
+    </section>
+    <div class="menu tray-menu" role="menu" aria-label="fn8">
+      <div class="menu-item menu-item--status" role="menuitem" aria-disabled="true"><svg class="state-icon" style="color: var(--buffering)" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="8" cy="8" r="3" fill="currentColor"/></svg>Buffering: Valorant, 30 s, 20 MB</div>
+      <div class="menu-separator"></div>
+      <div class="menu-item is-hover" role="menuitem"><span class="icon"></span>Save clip<span class="menu-key">F8</span></div>
+      <div class="menu-item" role="menuitemcheckbox" aria-checked="true"><span class="icon" aria-hidden="true">&#xE73E;</span>Buffer on</div>
+      <div class="menu-separator"></div>
+      <div class="menu-item menu-item--default" role="menuitem"><span class="icon"></span>Open library</div>
+      <div class="menu-item" role="menuitem"><span class="icon"></span>Settings</div>
+      <div class="menu-separator"></div>
+      <div class="menu-item" role="menuitem"><span class="icon"></span>Quit fn8</div>
+    </div>
+    <div class="taskbar" aria-label="Windows taskbar">
+      <span class="tray-slot"><span class="icon" aria-hidden="true">&#xE70E;</span></span>
+      <span class="tray-slot tray-slot--open"><img src="../icons/preview/buffering-16.png" alt="fn8 tray icon, buffering"></span>
+      <span class="tray-slot"><span class="icon" aria-hidden="true">&#xE701;</span></span>
+      <span class="tray-slot"><span class="icon" aria-hidden="true">&#xE767;</span></span>
+      <span class="taskbar-clock">21:31<br>04/12/2026</span>
+    </div>
+  </div>
+</body>
+</html>

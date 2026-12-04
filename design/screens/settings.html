@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>fn8 mockup: Settings, Clip and Capture</title>
+<meta name="viewport" content="width=1280">
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="mock.css">
+<script src="mock.js"></script>
+</head>
+<body class="app">
+  <header class="topbar">
+    <span class="brand">fn<b>8</b></span>
+    <nav class="tabs" aria-label="Screens">
+      <a class="tab" href="library.html">Library</a>
+      <a class="tab" href="settings.html" aria-current="page">Settings</a>
+    </nav>
+    <div class="status status--buffering" role="status"><svg class="state-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="8" cy="8" r="3" fill="currentColor"/></svg><span>Buffering: Valorant, 30 s, 20 MB</span></div>
+    <label class="switch"><span>Buffer</span><input type="checkbox" role="switch" checked><span class="switch-track"></span></label>
+  </header>
+  <main class="settings">
+    <nav class="settings-nav" aria-label="Settings sections">
+      <a href="#" aria-current="true"><span class="icon" aria-hidden="true">&#xE714;</span>Clip</a>
+      <a href="#"><span class="icon" aria-hidden="true">&#xE7F4;</span>Capture</a>
+      <a href="#"><span class="icon" aria-hidden="true">&#xE8D6;</span>Audio</a>
+      <a href="#"><span class="icon" aria-hidden="true">&#xE765;</span>Hotkey</a>
+      <a href="#"><span class="icon" aria-hidden="true">&#xE767;</span>Confirmation</a>
+      <a href="#"><span class="icon" aria-hidden="true">&#xEDA2;</span>Storage</a>
+      <a href="#"><span class="icon" aria-hidden="true">&#xE7FC;</span>Games</a>
+      <a href="#"><span class="icon" aria-hidden="true">&#xE7E8;</span>Startup</a>
+      <a href="#"><span class="icon" aria-hidden="true">&#xE790;</span>Appearance</a>
+      <a href="#"><span class="icon" aria-hidden="true">&#xE946;</span>About</a>
+    </nav>
+    <div class="settings-scroll">
+      <section class="settings-group" aria-labelledby="g-clip">
+        <h2 class="settings-group-title" id="g-clip">Clip</h2>
+        <div class="setting">
+          
+          <div class="setting-text"><p>Clip length</p><p class="setting-desc">fn8 keeps this much of the game in memory.</p></div>
+          <div class="setting-control"><button class="select" type="button" role="combobox" aria-label="Clip length" aria-expanded="false">30 s<span class="icon" aria-hidden="true">&#xE70D;</span></button></div>
+        </div>
+        <div class="setting">
+          
+          <div class="setting-text"><p>Size limit</p><p class="setting-desc">Discord free: 20 MB. Nitro Basic: 50 MB. fn8 makes each new clip fit the limit.</p></div>
+          <div class="setting-control"><div class="segmented" role="radiogroup" aria-label="Size limit"><button class="segment" type="button" role="radio" aria-checked="true">20 MB</button><button class="segment" type="button" role="radio" aria-checked="false">50 MB</button><button class="segment" type="button" role="radio" aria-checked="false">Custom</button></div></div>
+        </div>
+        <div class="infobar infobar--info" role="status">
+        <span class="icon" aria-hidden="true">&#xE946;</span>
+        <div class="infobar-body"><p class="infobar-title">A 30 s clip at 20 MB is 1600 x 900 at 60 fps</p><p class="infobar-text">Video 4.94 Mbps. The buffer uses about 20 MB of memory.</p></div>
+        
+      </div>
+        <div class="setting">
+          
+          <div class="setting-text"><p>Video format</p><p class="setting-desc">H.264 plays in Discord on each device.</p></div>
+          <div class="setting-control"><button class="select" type="button" role="combobox" aria-label="Video format" aria-expanded="false">H.264<span class="icon" aria-hidden="true">&#xE70D;</span></button></div>
+        </div>
+        <div class="setting">
+          
+          <div class="setting-text"><p>Copy each saved clip</p><p class="setting-desc">After a save, press Ctrl+V in Discord.</p></div>
+          <div class="setting-control"><label class="switch"><input type="checkbox" role="switch" checked aria-label="Copy each saved clip"><span class="switch-track"></span><span class="switch-state">On</span></label></div>
+        </div>
+      </section>
+      <section class="settings-group" aria-labelledby="g-capture">
+        <h2 class="settings-group-title" id="g-capture">Capture</h2>
+        <div class="setting">
+          
+          <div class="setting-text"><p>Screen</p><p class="setting-desc">fn8 records the monitor that shows the game.</p></div>
+          <div class="setting-control"></div>
+        </div>
+        <div class="setting">
+          
+          <div class="setting-text"><p>Maximum frame rate</p><p class="setting-desc">fn8 uses 30 fps when a long clip needs it to stay sharp.</p></div>
+          <div class="setting-control"><button class="select" type="button" role="combobox" aria-label="Maximum frame rate" aria-expanded="false">60 fps<span class="icon" aria-hidden="true">&#xE70D;</span></button></div>
+        </div>
+        <div class="setting">
+          
+          <div class="setting-text"><p>Show the mouse pointer</p></div>
+          <div class="setting-control"><label class="switch"><input type="checkbox" role="switch" checked aria-label="Show the mouse pointer"><span class="switch-track"></span><span class="switch-state">On</span></label></div>
+        </div>
+      </section>
+      <section class="settings-group" aria-labelledby="g-audio">
+        <h2 class="settings-group-title" id="g-audio">Audio</h2>
+        <div class="setting setting--stack">
+          
+          <div class="setting-text"><p>Sound source</p><p class="setting-desc">With Game only, the clip has no sound from a music player, a browser or voice chat.</p></div>
+          <div class="setting-control"><label class="radio"><input type="radio" name="audio" checked><span class="radio-mark"></span>Game only</label><label class="radio"><input type="radio" name="audio"><span class="radio-mark"></span>All system audio</label><label class="radio"><input type="radio" name="audio"><span class="radio-mark"></span>No sound</label></div>
+        </div>
+        <div class="setting">
+          
+          <div class="setting-text"><p>Microphone</p><p class="setting-desc">Adds the default microphone to each clip.</p></div>
+          <div class="setting-control"><label class="switch"><input type="checkbox" role="switch" aria-label="Microphone"><span class="switch-track"></span><span class="switch-state">Off</span></label></div>
+        </div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>
