@@ -1,6 +1,6 @@
 # fn8 work plan for parallel agents
 
-Status: wave 0 done, 2026-12-04. Wave 1 is ready to launch.
+Status: wave 0 done, 2026-12-04. All 4 lanes (omp Opus, agy Gemini Carbon, Neon, Hydrogen) passed a worktree smoke test: the setup script ran, `cargo test -p fn8-types` and `cargo check -p fn8-media` passed. Wave 1 is ready to launch.
 
 This plan splits [PLAN.md](PLAN.md) into work packages (WPs) that agents build at the same time, each in its own git worktree. The main thread is the integrator: it writes the briefs, merges the branches, runs the gates and commits. Agents never push.
 
