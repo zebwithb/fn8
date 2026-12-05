@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
 
-  import { app, errorText, saveConfig, showSnack } from "../app.svelte";
+  import { app, checkUpdateNow, errorText, saveConfig, showSnack } from "../app.svelte";
   import { backend } from "../backend";
   import { hasAv1 } from "../budget";
   import Help from "../components/Help.svelte";
@@ -19,6 +19,7 @@
   import { codeToVk, format, gameName, isFunctionKey, mb, reservedKeyName, versionText, vkLabel } from "../format";
   import type { IconName } from "../icons";
   import type { AppInfo, AudioSource, CaptureMode, Config, EncodeProfile, ExportPrediction, InputDevice, Theme } from "../types";
+  import { checkButton } from "../update_check";
 
   // The settings (design/v2/spec.md section 7): one section at a time, one
   // row for each setting, a help glyph for each explanation. A change
@@ -573,9 +574,17 @@
           {/snippet}
           {@render row("Config", "A change applies at once, and fn8 keeps the comments in the file.", configFile)}
           {#snippet version()}
+            {@const check = app.updateCheck}
+            {@const button = checkButton(info?.sha ?? null, check)}
+            {#if check.kind === "none"}
+              <span class="check-state"><Mark kind="ok" /><span>Up to date</span></span>
+            {:else if check.kind === "failed"}
+              <span class="check-state"><Mark kind="warning" /><span>Check failed</span><Help subject="Check failed" text={check.error} /></span>
+            {/if}
             <span data-content>{info ? versionText(info.version, info.sha) : ""}</span>
+            <button class="btn" type="button" disabled={!info || button.disabled} title={button.tip} onclick={() => void checkUpdateNow()}>{button.label}</button>
           {/snippet}
-          {@render row("Version", "The installed version and its git commit.", version)}
+          {@render row("Version", info !== null && info.sha === null ? "Only the installed fn8 updates." : "The installed version and its git commit.", version)}
           <UpdateBar />
         {/if}
       </section>
@@ -591,9 +600,15 @@
     gap: var(--space-2);
   }
 
-  .profile-option {
+  .profile-option,
+  .check-state {
     display: inline-flex;
     align-items: center;
     gap: var(--space-1);
+  }
+
+  /* The result of the update check stands apart from the version. */
+  .check-state {
+    margin-right: var(--space-2);
   }
 </style>

@@ -474,6 +474,35 @@ const STATES: State[] = [
       await page.locator(".snackbar", { hasText: "Updated" }).hover();
     },
   },
+  // WP-UP2: the Check button of the row Version, in each state.
+  {
+    name: "settings-app-checking",
+    scenario: "update-none",
+    hash: "#/settings/app",
+    setup: async (page) => void (await page.getByRole("button", { name: "Checking" }).waitFor()),
+  },
+  {
+    name: "settings-app-up-to-date",
+    scenario: "update-none",
+    hash: "#/settings/app",
+    setup: async (page) => void (await page.getByText("Up to date").waitFor()),
+  },
+  {
+    name: "settings-app-update-ready",
+    scenario: "update-ready",
+    hash: "#/settings/app",
+    setup: async (page) => {
+      await page.getByRole("button", { name: "Check", exact: true }).click();
+      await page.getByText("Update ready").waitFor();
+    },
+  },
+  {
+    name: "settings-app-check-failed",
+    scenario: "update-error",
+    hash: "#/settings/app",
+    setup: async (page) => void (await page.getByText("Check failed").waitFor()),
+  },
+  { name: "settings-app-dev", scenario: "update-dev", hash: "#/settings/app" },
   { name: "first-run-1", scenario: "first-run", hash: "#/setup/1", mockup: "first-run-1" },
   { name: "first-run-1-failed", scenario: "first-run-failed", hash: "#/setup/1", mockup: "first-run-1-failed" },
   { name: "first-run-2", scenario: "first-run", hash: "#/setup/2", mockup: "first-run-2" },

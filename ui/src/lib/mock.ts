@@ -50,6 +50,10 @@ export const SCENARIOS = [
   "no-av1",
   "update",
   "updated",
+  "update-none",
+  "update-ready",
+  "update-error",
+  "update-dev",
 ] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
@@ -57,6 +61,8 @@ export type Scenario = (typeof SCENARIOS)[number];
 const HOTKEY_TEST_MS = 10_000;
 /** The mock export takes this long. */
 const EXPORT_MS = 1_200;
+/** The update checks of the `update-*` scenarios take this long, so `Checking` shows. */
+const UPDATE_CHECK_DELAY_MS = 800;
 /** `export-slow` stops at this part of the export until Cancel. */
 const SLOW_EXPORT_STOP = 0.62;
 const FORBIDDEN_NAME = /[<>:"/\\|?*\u0000-\u001f]/;
@@ -72,6 +78,8 @@ export interface MockAuditLog {
   saveNowCount: number;
   /** Install clicks of the info bar `Update ready`. */
   updatesInstalled: number;
+  /** Calls of `checkUpdate`. */
+  updateChecks: number;
 }
 
 export class MockBackend implements Backend {
@@ -86,6 +94,7 @@ export class MockBackend implements Backend {
     sounds: [],
     saveNowCount: 0,
     updatesInstalled: 0,
+    updateChecks: 0,
   };
   private state: Status | null = structuredClone(statusFixture) as Status;
   private clips: ClipMeta[] = structuredClone(clipsFixture) as ClipMeta[];
@@ -419,15 +428,27 @@ export class MockBackend implements Backend {
     this.cancelExportRun?.();
   }
 
-  /** `updated`: the version of the package that the update installed. */
+  /** `updated`: the version of the package that the update installed. `update-dev`: a development build. */
   async appInfo(): Promise<AppInfo> {
-    const installed = this.scenario === "updated" ? updateInfoFixture : { version: "0.1.412", sha: "fc74e60" };
+    const installed = this.scenario === "updated" ? updateInfoFixture : { version: "0.1.412", sha: this.scenario === "update-dev" ? null : "fc74e60" };
     return { version: installed.version, sha: installed.sha, config_path: "%APPDATA%\\fn8\\config.toml" };
   }
 
-  /** `update`: a newer complete package waits in the update folder. */
+  /**
+   * `update`: a newer complete package waits in the update folder. The `update-*`
+   * scenarios wait 800 ms. `update-none`: no package. `update-ready`: no package at
+   * the first check, then a package. `update-error`: the check fails.
+   */
   async checkUpdate(): Promise<UpdateInfo | null> {
-    return this.scenario === "update" ? structuredClone(updateInfoFixture) : null;
+    this.audit.updateChecks += 1;
+    if (this.scenario.startsWith("update-")) {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      setTimeout(resolve, UPDATE_CHECK_DELAY_MS);
+      await promise;
+    }
+    if (this.scenario === "update-error") throw new Error("Cannot read the update folder");
+    const offer = this.scenario === "update" || (this.scenario === "update-ready" && this.audit.updateChecks > 1);
+    return offer ? structuredClone(updateInfoFixture) : null;
   }
 
   async installUpdate(): Promise<void> {
