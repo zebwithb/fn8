@@ -424,6 +424,7 @@ mod tests {
     fn measure_30s_nvenc_save_with_normalization(limit_bytes: u64) -> (SavedClip, Duration) {
         use fn8_media::{AacEncoder, DEFAULT_AAC_BITRATE};
         use fn8_types::budget::{pick_output, video_bitrate};
+        use fn8_types::config::EncodeProfile;
         use fn8_types::media::{
             AudioChunk, Packet, PacketSink, Rational, StreamInfo, StreamKind, VideoCodec,
             VideoStreamInfo,
@@ -435,7 +436,13 @@ mod tests {
 
         let seconds = 30u32;
         let v_bitrate = video_bitrate(limit_bytes, seconds, DEFAULT_AAC_BITRATE).unwrap();
-        let output = pick_output(1920, 1080, v_bitrate, 60);
+        let output = pick_output(
+            1920,
+            1080,
+            v_bitrate,
+            60,
+            EncodeProfile::Classic.encoding(true),
+        );
         let fps = output.fps;
         let width = output.width;
         let height = output.height;

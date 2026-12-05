@@ -50,13 +50,15 @@ pub fn update_config_toml(existing_toml: &str, config: &Config) -> Result<String
     let ClipConfig {
         seconds,
         limit_bytes,
-        codec,
+        profile,
         copy_to_clipboard,
     } = clip;
     let t = section(root, "clip");
     set(t, "seconds", Some(edit_value(seconds)?));
     set(t, "limit_bytes", Some(edit_value(limit_bytes)?));
-    set(t, "codec", Some(edit_value(codec)?));
+    set(t, "profile", Some(edit_value(profile)?));
+    // `clip.codec` of earlier builds: the profile replaces it.
+    set(t, "codec", None);
     set(t, "copy_to_clipboard", Some(edit_value(copy_to_clipboard)?));
 
     let CaptureConfig {
@@ -201,8 +203,7 @@ fn edit_value<T: Serialize + ?Sized>(field: &T) -> Result<Value, BackendError> {
 mod tests {
     use std::path::PathBuf;
 
-    use fn8_types::config::{AudioSource, CaptureMode, Theme};
-    use fn8_types::media::VideoCodec;
+    use fn8_types::config::{AudioSource, CaptureMode, EncodeProfile, Theme};
 
     use super::*;
 
@@ -217,6 +218,7 @@ theme = \"dark\" # unknown key
 seconds = 45 # my choice
 limit_bytes = 50000000
 codec = \"av1\"
+profile = \"sharp\"
 
 [audio]
 source = \"system\"
@@ -236,7 +238,7 @@ answer = 42
             clip: ClipConfig {
                 seconds: 15,
                 limit_bytes: 20_000_000,
-                codec: VideoCodec::H264,
+                profile: EncodeProfile::Classic,
                 copy_to_clipboard: false,
             },
             capture: CaptureConfig {
@@ -342,12 +344,31 @@ answer = 42
         let reloaded = read_config_file(&path).unwrap();
         assert_eq!(reloaded, config);
         assert_eq!(reloaded.clip.seconds, 45);
-        assert_eq!(reloaded.clip.codec, VideoCodec::Av1);
+        assert_eq!(reloaded.clip.profile, EncodeProfile::Sharp);
         assert_eq!(reloaded.audio.source, AudioSource::System);
         assert_eq!(reloaded.storage.folder, Some(PathBuf::from(r"D:\Clips")));
         let text = fs::read_to_string(&path).unwrap();
         assert!(text.contains("theme = \"dark\" # unknown key"));
         assert!(!path.with_extension("toml.part").exists());
+    }
+
+    /// A file of an earlier build has `clip.codec`: the first write replaces it with
+    /// `clip.profile` and keeps the other clip values.
+    #[test]
+    fn first_write_replaces_the_old_codec_key_with_the_profile() {
+        let old = "[clip]\nseconds = 45\ncodec = \"h264\" # old key\nlimit_bytes = 50000000\n";
+        let mut config = parse_config(old).unwrap();
+        assert_eq!(config.clip.profile, EncodeProfile::Fluid);
+        config.clip.profile = EncodeProfile::Classic;
+        let text = update_config_toml(old, &config).unwrap();
+        assert!(!text.contains("codec"), "{text}");
+        assert!(text.contains("profile = \"classic\""), "{text}");
+        let reloaded = parse_config(&text).unwrap();
+        assert_eq!(reloaded, config);
+        assert_eq!(
+            (reloaded.clip.seconds, reloaded.clip.limit_bytes),
+            (45, 50_000_000)
+        );
     }
 
     #[test]

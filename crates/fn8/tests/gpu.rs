@@ -8,6 +8,8 @@
 //! `FN8_ALLOW_LIVE_CAPTURE=1` is set (`docs/workplan/COMMON.md` section 2).
 #![cfg(windows)]
 
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 use fn8::recorder::{AudioInput, Health, Recorder, RecorderConfig, VideoInput, WindowFallback};
@@ -16,8 +18,8 @@ use fn8::win::{MemoryUse, keep_mta_alive, memory_use, trim_working_set};
 use fn8_capture::CaptureTarget;
 use fn8_capture::{SyntheticMode, qpc_now};
 use fn8_library::{ClipFilter, Library};
-use fn8_types::budget::{DEFAULT_AUDIO_BITRATE, video_bitrate};
-use fn8_types::media::VideoCodec;
+use fn8_types::budget::{DEFAULT_AUDIO_BITRATE, NO_AV1_MARK, video_bitrate};
+use fn8_types::config::EncodeProfile;
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, SW_SHOWNOACTIVATE, ShowWindow, WINDOW_EX_STYLE,
@@ -40,8 +42,9 @@ fn record_and_save(limit_bytes: u64) -> MemoryUse {
         seconds: SECONDS,
         limit_bytes,
         max_fps: 60,
-        codec: VideoCodec::H264,
+        profile: EncodeProfile::Classic,
         fault_hooks: false,
+        fault_no_av1: false,
     })
     .unwrap();
     // As `fn8.exe` does after the start.
@@ -205,8 +208,9 @@ fn window_without_frames_switches_to_the_monitor(shown: bool) {
         seconds: 10,
         limit_bytes: 20_000_000,
         max_fps: 60,
-        codec: VideoCodec::H264,
+        profile: EncodeProfile::Classic,
         fault_hooks: false,
+        fault_no_av1: false,
     })
     .unwrap();
     if recorder.fallback().is_none() {

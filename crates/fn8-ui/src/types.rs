@@ -3,8 +3,11 @@
 use std::path::PathBuf;
 
 use fn8_export::{ExportMode, Segment, SourceInfo, plan_source};
-use fn8_types::budget::{DISCORD_FREE_LIMIT_BYTES, DISCORD_NITRO_BASIC_LIMIT_BYTES, OutputFormat};
+use fn8_types::budget::{
+    DISCORD_FREE_LIMIT_BYTES, DISCORD_NITRO_BASIC_LIMIT_BYTES, Encoding, NO_AV1_MARK, OutputFormat,
+};
 use fn8_types::clip::ClipMeta;
+use fn8_types::config::EncodeProfile;
 use fn8_types::ipc::Status;
 use serde::{Deserialize, Serialize};
 
@@ -346,8 +349,9 @@ pub struct HotkeyTestResult {
     pub key_name: String,
 }
 
-/// Compute the predicted export size and output format of a re-encode with the rules of
-/// the export engine ([`fn8_export::plan_source`]), so the prediction and the export agree.
+/// Compute the predicted export size and output format of a re-encode with `encoding` and
+/// the rules of the export engine ([`fn8_export::plan_source`]), so the prediction and the
+/// export agree.
 ///
 /// A size target never raises the bitrate above the source bitrate, so
 /// "Fit 50 MB" on a 14 MB clip does not make a larger file. For the size of a keyframe
@@ -355,6 +359,7 @@ pub struct HotkeyTestResult {
 /// [`ExportTarget::Original`].
 pub fn predict_export_budget(
     req: &ExportPredictionRequest,
+    encoding: Encoding,
 ) -> Result<ExportPrediction, BackendError> {
     let source = SourceInfo {
         width: req.source_width,
@@ -370,6 +375,7 @@ pub fn predict_export_budget(
         &req.segments,
         req.target.to_export(),
         ExportMode::Reencode,
+        encoding,
     )
     .map_err(|err| BackendError::InvalidInput(err.to_string()))?;
     Ok(ExportPrediction {
@@ -390,6 +396,13 @@ pub fn predict_export_budget(
     })
 }
 
+/// The encoding of `profile` for the recorder that sent `status`: H.264 when its encoder line
+/// has [`NO_AV1_MARK`] (the GPU has no AV1 encoder), else the codec of the profile.
+pub fn profile_encoding(profile: EncodeProfile, status: Option<&Status>) -> Encoding {
+    let av1 = !status.is_some_and(|s| s.encoder.contains(NO_AV1_MARK));
+    profile.encoding(av1)
+}
+
 /// Convert a Windows virtual-key code into a readable key label.
 pub fn vk_to_label(vk: u16) -> String {
     match vk {
@@ -408,9 +421,15 @@ pub fn vk_to_label(vk: u16) -> String {
 
 #[cfg(test)]
 mod tests {
-    use fn8_types::budget::DEFAULT_AUDIO_BITRATE;
+    use fn8_types::budget::{DEFAULT_AUDIO_BITRATE, OutputOrder};
+    use fn8_types::media::VideoCodec;
 
     use super::*;
+
+    /// [`predict_export_budget`] with the `Classic` profile (H.264).
+    fn predict(req: &ExportPredictionRequest) -> Result<ExportPrediction, BackendError> {
+        predict_export_budget(req, EncodeProfile::Classic.encoding(true))
+    }
 
     fn request(target: ExportTarget, source_bytes: u64, end_ms: u32) -> ExportPredictionRequest {
         ExportPredictionRequest {
@@ -441,7 +460,7 @@ mod tests {
         ];
         for target in targets {
             for end_ms in [1_500, 5_000, 15_000, 30_000, 45_500, 60_000] {
-                let p = predict_export_budget(&request(target, 400_000_000, end_ms)).unwrap();
+                let p = predict(&request(target, 400_000_000, end_ms)).unwrap();
                 let limit = target.limit_bytes().unwrap();
                 assert!(
                     p.predicted_bytes <= limit,
@@ -455,14 +474,12 @@ mod tests {
 
     #[test]
     fn fit_uses_the_plan_output_formats() {
-        let p =
-            predict_export_budget(&request(ExportTarget::Fit20Mb, 400_000_000, 30_000)).unwrap();
+        let p = predict(&request(ExportTarget::Fit20Mb, 400_000_000, 30_000)).unwrap();
         assert_eq!(
             (p.output.width, p.output.height, p.output.fps),
             (1600, 900, 60)
         );
-        let p =
-            predict_export_budget(&request(ExportTarget::Fit50Mb, 400_000_000, 30_000)).unwrap();
+        let p = predict(&request(ExportTarget::Fit50Mb, 400_000_000, 30_000)).unwrap();
         assert_eq!(
             (p.output.width, p.output.height, p.output.fps),
             (1920, 1080, 60)
@@ -472,7 +489,7 @@ mod tests {
     #[test]
     fn fit_never_makes_a_larger_file_than_the_source_part() {
         // 14 MB for 60 s: Fit 50 MB of 30 s must stay near 7 MB, at source size.
-        let p = predict_export_budget(&request(ExportTarget::Fit50Mb, 14_000_000, 30_000)).unwrap();
+        let p = predict(&request(ExportTarget::Fit50Mb, 14_000_000, 30_000)).unwrap();
         assert!(p.predicted_bytes <= 7_100_000, "{} B", p.predicted_bytes);
         assert_eq!((p.output.width, p.output.height), (1920, 1080));
     }
@@ -484,7 +501,7 @@ mod tests {
             max_height: Some(720),
             max_fps: Some(30),
         };
-        let p = predict_export_budget(&request(target, 400_000_000, 30_000)).unwrap();
+        let p = predict(&request(target, 400_000_000, 30_000)).unwrap();
         assert_eq!(
             (p.output.width, p.output.height, p.output.fps),
             (1280, 720, 30)
@@ -494,15 +511,14 @@ mod tests {
 
     #[test]
     fn original_scales_with_the_trim() {
-        let p =
-            predict_export_budget(&request(ExportTarget::Original, 40_000_000, 15_000)).unwrap();
+        let p = predict(&request(ExportTarget::Original, 40_000_000, 15_000)).unwrap();
         assert_eq!(p.predicted_bytes, 10_000_000);
         assert!(p.keyframe_copy_only && p.fits_limit);
     }
 
     #[test]
     fn too_small_limit_reports_no_video() {
-        let p = predict_export_budget(&request(
+        let p = predict(&request(
             ExportTarget::Custom {
                 limit_bytes: 100_000,
                 max_height: None,
@@ -520,12 +536,12 @@ mod tests {
     fn invalid_trims_are_errors() {
         let mut r = request(ExportTarget::Original, 1, 10_000);
         r.segments[0].start_ms = 10_000;
-        assert!(predict_export_budget(&r).is_err());
+        assert!(predict(&r).is_err());
         r.segments[0].start_ms = 0;
         r.segments[0].end_ms = 60_001;
-        assert!(predict_export_budget(&r).is_err());
+        assert!(predict(&r).is_err());
         r.segments.clear();
-        assert!(predict_export_budget(&r).is_err());
+        assert!(predict(&r).is_err());
         let zero = request(
             ExportTarget::Custom {
                 limit_bytes: 0,
@@ -535,7 +551,7 @@ mod tests {
             1,
             10_000,
         );
-        assert!(predict_export_budget(&zero).is_err());
+        assert!(predict(&zero).is_err());
     }
 
     #[test]
@@ -551,9 +567,8 @@ mod tests {
                 end_ms: 60_000,
             },
         ];
-        let cuts = predict_export_budget(&r).unwrap();
-        let trim =
-            predict_export_budget(&request(ExportTarget::Fit20Mb, 400_000_000, 30_000)).unwrap();
+        let cuts = predict(&r).unwrap();
+        let trim = predict(&request(ExportTarget::Fit20Mb, 400_000_000, 30_000)).unwrap();
         assert_eq!(cuts.duration_ms, 30_000);
         assert_eq!(cuts.predicted_bytes, trim.predicted_bytes);
         assert_eq!(cuts.output, trim.output);

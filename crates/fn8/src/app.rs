@@ -312,6 +312,9 @@ fn print_start(settings: &RunSettings, label: &str, recorder: &Recorder) {
     if let Some(fallback) = recorder.fallback() {
         say!("{fallback}. fn8 records the monitor of the game.");
     }
+    if let Some(reason) = recorder.no_av1() {
+        say!("No AV1 encoder ({reason}): fn8 records H.264.");
+    }
     say!(
         "Buffer on: {label}, source {}x{}, output {}x{} at {} fps, video {:.2} Mbps, clip {} s, limit {} MB, audio: {}.",
         source.0,
@@ -475,8 +478,9 @@ impl LiveController {
             seconds: self.settings.seconds,
             limit_bytes: self.settings.limit_bytes,
             max_fps: self.settings.max_fps,
-            codec: self.settings.codec,
+            profile: self.settings.profile,
             fault_hooks: !self.args.test_faults.is_empty(),
+            fault_no_av1: false,
         })?;
         let status = BufferStatus {
             label: buffer_label(&name, &recorder),

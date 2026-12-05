@@ -1,7 +1,7 @@
 //! The size rules: segment checks, keyframe snapping, output format and predicted size.
 //! No file access, so `fn8-ui` predicts with the same code.
 
-use fn8_types::budget::{OutputFormat, pick_output, video_bitrate};
+use fn8_types::budget::{Encoding, OutputFormat, pick_output, video_bitrate};
 
 use crate::{ExportError, ExportMode, ExportPlan, ExportTarget, Segment, SourceInfo};
 
@@ -106,7 +106,8 @@ fn capped_source(target: ExportTarget, width: u32, height: u32, fps: u32) -> (u3
     }
 }
 
-/// The plan of an export of `source`, without a file.
+/// The plan of an export of `source` with `encoding` (the codec and the format order of the
+/// re-encode), without a file.
 ///
 /// Rules:
 /// - A keyframe copy uses [`snap_segments`]. It keeps the source format, and its size is
@@ -114,13 +115,14 @@ fn capped_source(target: ExportTarget, width: u32, height: u32, fps: u32) -> (u3
 /// - [`ExportTarget::Original`] keeps the source format and the source video bitrate.
 /// - A [`ExportTarget::Fit`] re-encode uses `fn8_types::budget::video_bitrate` for the kept
 ///   length in whole seconds (rounded up), but never more than the source video bitrate.
-///   The output format is `pick_output`, or the source format when the source bitrate
-///   is lower than the budget.
+///   The output format is `pick_output` with `encoding`, or the source format when the
+///   source bitrate is lower than the budget.
 pub fn plan_source(
     source: &SourceInfo,
     segments: &[Segment],
     target: ExportTarget,
     mode: ExportMode,
+    encoding: Encoding,
 ) -> Result<ExportPlan, ExportError> {
     if source.width == 0 || source.height == 0 || source.fps == 0 {
         return invalid("source dimensions and fps must be greater than zero");
@@ -178,7 +180,11 @@ pub fn plan_source(
 
     let Some(budget) = video_bitrate(limit_bytes, kept.div_ceil(1000), source.audio_bitrate) else {
         let predicted = (f64::from(source.audio_bitrate) * seconds / 8.0).round() as u64;
-        return Ok(plan(pick_output(width, height, 1, fps), None, predicted));
+        return Ok(plan(
+            pick_output(width, height, 1, fps, encoding),
+            None,
+            predicted,
+        ));
     };
     let video_bps = if source_video_bps > 0 {
         budget.min(source_video_bps)
@@ -188,7 +194,7 @@ pub fn plan_source(
     let output = if video_bps < budget {
         source_output
     } else {
-        pick_output(width, height, video_bps, fps)
+        pick_output(width, height, video_bps, fps, encoding)
     };
     let stream_bytes = (f64::from(video_bps) + f64::from(source.audio_bitrate)) * seconds / 8.0;
     let predicted = (stream_bytes + seconds * MP4_OVERHEAD_BYTES_PER_SECOND).round() as u64;
@@ -205,7 +211,25 @@ pub fn retry_bitrate(bitrate: u32, bytes: u64, limit_bytes: u64) -> u32 {
 
 #[cfg(test)]
 mod tests {
+    use fn8_types::config::EncodeProfile;
+
     use super::*;
+
+    /// [`plan_source`] with the `Classic` profile (H.264), the rules of `docs/PLAN.md` 5.6.
+    fn classic(
+        source: &SourceInfo,
+        segments: &[Segment],
+        target: ExportTarget,
+        mode: ExportMode,
+    ) -> Result<ExportPlan, ExportError> {
+        plan_source(
+            source,
+            segments,
+            target,
+            mode,
+            EncodeProfile::Classic.encoding(true),
+        )
+    }
 
     fn seg(start_ms: u32, end_ms: u32) -> Segment {
         Segment { start_ms, end_ms }
@@ -274,7 +298,7 @@ mod tests {
     fn fit_20mb_matches_the_plan_table() {
         // docs/PLAN.md section 5.6: 20 MB, 30 s from 1600 x 900 is 4.94 Mbps at 900p60.
         let source = source_1600x900(60_000_000, 30_000);
-        let plan = plan_source(
+        let plan = classic(
             &source,
             &[seg(0, 30_000)],
             fit(20_000_000),
@@ -287,7 +311,7 @@ mod tests {
         assert!(plan.predicted_bytes <= 20_000_000);
         // 60 s drops to 30 fps.
         let source = source_1600x900(120_000_000, 60_000);
-        let plan = plan_source(
+        let plan = classic(
             &source,
             &[seg(0, 60_000)],
             fit(20_000_000),
@@ -304,7 +328,7 @@ mod tests {
             height: 1080,
             ..source_1600x900(190_000_000, 60_000)
         };
-        let plan = plan_source(
+        let plan = classic(
             &source,
             &[seg(0, 60_000)],
             fit(50_000_000),
@@ -319,7 +343,7 @@ mod tests {
     fn cuts_count_only_the_kept_length() {
         let source = source_1600x900(60_000_000, 30_000);
         let cuts = [seg(0, 8_000), seg(12_000, 20_000), seg(26_000, 30_000)];
-        let plan = plan_source(&source, &cuts, fit(20_000_000), ExportMode::Reencode).unwrap();
+        let plan = classic(&source, &cuts, fit(20_000_000), ExportMode::Reencode).unwrap();
         assert_eq!(plan.kept_ms, 20_000);
         assert_eq!(plan.segments, cuts.to_vec());
         assert_eq!(plan.video_bitrate, video_bitrate(20_000_000, 20, 128_000));
@@ -328,7 +352,7 @@ mod tests {
     #[test]
     fn a_target_never_raises_the_source_bitrate() {
         let source = source_1600x900(14_000_000, 30_000);
-        let plan = plan_source(
+        let plan = classic(
             &source,
             &[seg(0, 30_000)],
             fit(50_000_000),
@@ -343,7 +367,7 @@ mod tests {
     #[test]
     fn a_tiny_limit_leaves_no_video() {
         let source = source_1600x900(60_000_000, 30_000);
-        let plan = plan_source(
+        let plan = classic(
             &source,
             &[seg(0, 30_000)],
             fit(100_000),
@@ -352,13 +376,13 @@ mod tests {
         .unwrap();
         assert_eq!(plan.video_bitrate, None);
         assert!(!plan.fits_limit);
-        assert!(plan_source(&source, &[seg(0, 30_000)], fit(0), ExportMode::Reencode).is_err());
+        assert!(classic(&source, &[seg(0, 30_000)], fit(0), ExportMode::Reencode).is_err());
     }
 
     #[test]
     fn copy_size_is_the_part_of_the_source_with_snapped_ranges() {
         let source = source_1600x900(30_000_000, 30_000);
-        let plan = plan_source(
+        let plan = classic(
             &source,
             &[seg(1_400, 9_250)],
             ExportTarget::Original,
@@ -369,7 +393,7 @@ mod tests {
         assert_eq!(plan.predicted_bytes, 9_000_000);
         assert_eq!((plan.width, plan.height, plan.fps), (1600, 900, 60));
         // A copy for a Fit target only fits when the copy is small enough.
-        let plan = plan_source(
+        let plan = classic(
             &source,
             &[seg(0, 30_000)],
             fit(20_000_000),
@@ -387,8 +411,35 @@ mod tests {
             max_height: Some(720),
             max_fps: Some(30),
         };
-        let plan = plan_source(&source, &[seg(0, 30_000)], target, ExportMode::Reencode).unwrap();
+        let plan = classic(&source, &[seg(0, 30_000)], target, ExportMode::Reencode).unwrap();
         assert_eq!((plan.width, plan.height, plan.fps), (1280, 720, 30));
+    }
+
+    #[test]
+    fn fit_20mb_of_30_s_from_1440p_follows_the_profile() {
+        let source = SourceInfo {
+            width: 2560,
+            height: 1440,
+            ..source_1600x900(100_000_000, 30_000)
+        };
+        let format = |profile: EncodeProfile, av1: bool| {
+            let plan = plan_source(
+                &source,
+                &[seg(0, 30_000)],
+                fit(20_000_000),
+                ExportMode::Reencode,
+                profile.encoding(av1),
+            )
+            .unwrap();
+            assert!(plan.fits_limit);
+            (plan.width, plan.height, plan.fps)
+        };
+        assert_eq!(format(EncodeProfile::Fluid, true), (1920, 1080, 60));
+        assert_eq!(format(EncodeProfile::Sharp, true), (2560, 1440, 30));
+        assert_eq!(format(EncodeProfile::Classic, true), (1600, 900, 60));
+        // Without an AV1 encoder: H.264 with the order of the profile.
+        assert_eq!(format(EncodeProfile::Fluid, false), (1600, 900, 60));
+        assert_eq!(format(EncodeProfile::Sharp, false), (1920, 1080, 30));
     }
 
     #[test]

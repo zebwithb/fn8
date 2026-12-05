@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 use fn8_export::{
     ExportError, ExportJob, ExportMode, ExportResult, ExportTarget, Segment, export, kept_ms, plan,
 };
+use fn8_types::config::EncodeProfile;
+use fn8_types::media::VideoCodec;
 
 /// One GPU test at a time, so that the timings are not shared.
 static GPU: Mutex<()> = Mutex::new(());
@@ -124,6 +126,7 @@ fn out_path(name: &str) -> PathBuf {
     path
 }
 
+/// A job with the `Classic` profile (H.264), the codec of the WP-X1 limits.
 fn job(
     source: &Path,
     out: &Path,
@@ -137,6 +140,7 @@ fn job(
         segments: segments.to_vec(),
         target,
         mode,
+        profile: EncodeProfile::Classic,
     }
 }
 
@@ -283,23 +287,35 @@ fn file_size(path: &Path) -> u64 {
     std::fs::metadata(path).unwrap().len()
 }
 
-fn check_fit(source: &Path, name: &str, limit: u64, time_limit: Option<Duration>) {
+/// Fit `limit` with `profile`: the file is at or under the limit, its format and codec match
+/// the plan, and the predicted size is within 10%. Returns the result.
+fn check_fit(
+    source: &Path,
+    name: &str,
+    limit: u64,
+    profile: EncodeProfile,
+    time_limit: Option<Duration>,
+) -> ExportResult {
     let out = out_path(name);
     let source_ms = probe_duration_ms(source);
-    let job = job(
-        source,
-        &out,
-        &[seg(0, source_ms)],
-        fit(limit),
-        ExportMode::Reencode,
-    );
+    let job = ExportJob {
+        profile,
+        ..job(
+            source,
+            &out,
+            &[seg(0, source_ms)],
+            fit(limit),
+            ExportMode::Reencode,
+        )
+    };
     let planned = plan(&job).unwrap();
     let (result, took) = timed_export(&job);
     let bytes = file_size(&out);
     let error = (planned.predicted_bytes as f64 - bytes as f64).abs() / bytes as f64;
     println!(
-        "{name}: {bytes} bytes (limit {limit}), predicted {}, error {:.1}%, retries {}, \
-         frames held {}, {}x{}@{}, {:.2} s",
+        "{name}: {profile:?} {:?}, {bytes} bytes (limit {limit}), predicted {}, error {:.1}%, \
+         retries {}, frames held {}, {}x{}@{}, {:.2} s",
+        result.codec,
         planned.predicted_bytes,
         error * 100.0,
         result.retries,
@@ -310,6 +326,7 @@ fn check_fit(source: &Path, name: &str, limit: u64, time_limit: Option<Duration>
         took.as_secs_f64()
     );
     assert_eq!(bytes, result.bytes);
+    assert_eq!(result.codec, profile.codec(), "{profile:?}");
     assert!(bytes <= limit, "{bytes} > {limit}");
     assert!(error <= 0.10, "prediction error {:.1}%", error * 100.0);
     assert_eq!(
@@ -325,6 +342,7 @@ fn check_fit(source: &Path, name: &str, limit: u64, time_limit: Option<Duration>
         "not a constant frame rate"
     );
     finish(&out);
+    result
 }
 
 fn probe_duration_ms(path: &Path) -> u32 {
@@ -352,9 +370,84 @@ fn gpu_fit_20_and_50_mb_for_30_s_900p60_noise() {
         &source,
         "fit20_30s.mp4",
         20_000_000,
+        EncodeProfile::Classic,
         Some(Duration::from_secs(15)),
     );
-    check_fit(&source, "fit50_30s.mp4", 50_000_000, None);
+    check_fit(
+        &source,
+        "fit50_30s.mp4",
+        50_000_000,
+        EncodeProfile::Classic,
+        None,
+    );
+}
+
+/// WP-E1 acceptance 4: Fit 20 MB of a 30 s 1440p clip with `Fluid` is AV1 1080p60.
+#[test]
+#[ignore = "GPU: NVDEC and NVENC"]
+fn gpu_fit_20_mb_for_30_s_1440p60_with_fluid_is_av1_1080p60() {
+    let _gpu = GPU.lock().unwrap_or_else(|p| p.into_inner());
+    let source = fixture(2560, 1440, 30);
+    let result = check_fit(
+        &source,
+        "fit20_fluid_1440p.mp4",
+        20_000_000,
+        EncodeProfile::Fluid,
+        None,
+    );
+    assert_eq!(result.codec, VideoCodec::Av1);
+    assert_eq!((result.width, result.height, result.fps), (1920, 1080, 60));
+    assert!(result.bytes <= 20_000_000, "{result:?}");
+}
+
+/// A `Fluid` clip is AV1: its re-encode decodes with NVDEC (the native `av1` decoder, not
+/// `libdav1d`) and keeps the length and the audio sync.
+#[test]
+#[ignore = "GPU: NVDEC and NVENC"]
+fn gpu_reencode_of_an_av1_clip_keeps_length_and_sync() {
+    let _gpu = GPU.lock().unwrap_or_else(|p| p.into_inner());
+    let fixture = fixture(1600, 900, 30);
+    let av1 = out_path("av1_source.mp4");
+    let made = export(
+        &ExportJob {
+            profile: EncodeProfile::Fluid,
+            ..job(
+                &fixture,
+                &av1,
+                &[seg(0, 30_000)],
+                fit(50_000_000),
+                ExportMode::Reencode,
+            )
+        },
+        &|_| {},
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    assert_eq!(made.codec, VideoCodec::Av1);
+
+    let out = out_path("from_av1.mp4");
+    let job = job(
+        &av1,
+        &out,
+        &[seg(2_000, 12_000), seg(18_000, 28_000)],
+        fit(20_000_000),
+        ExportMode::Reencode,
+    );
+    let (result, took) = timed_export(&job);
+    let worst = assert_in_sync(&out, result.fps);
+    println!(
+        "AV1 source to {:?}: {} bytes, {} ms, sync worst {:.1} ms, {:.2} s",
+        result.codec,
+        result.bytes,
+        result.duration_ms,
+        worst * 1000.0,
+        took.as_secs_f64()
+    );
+    assert_eq!(result.codec, VideoCodec::H264);
+    assert!(result.bytes <= 20_000_000, "{result:?}");
+    assert!(result.duration_ms.abs_diff(20_000) <= 17, "{result:?}");
+    finish(&out);
+    finish(&av1);
 }
 
 #[test]
@@ -362,8 +455,20 @@ fn gpu_fit_20_and_50_mb_for_30_s_900p60_noise() {
 fn gpu_fit_20_and_50_mb_for_60_s_1080p60_noise() {
     let _gpu = GPU.lock().unwrap_or_else(|p| p.into_inner());
     let source = fixture(1920, 1080, 60);
-    check_fit(&source, "fit20_60s.mp4", 20_000_000, None);
-    check_fit(&source, "fit50_60s.mp4", 50_000_000, None);
+    check_fit(
+        &source,
+        "fit20_60s.mp4",
+        20_000_000,
+        EncodeProfile::Classic,
+        None,
+    );
+    check_fit(
+        &source,
+        "fit50_60s.mp4",
+        50_000_000,
+        EncodeProfile::Classic,
+        None,
+    );
 }
 
 /// A 30 s clip with 2 removed parts (11.1 s kept out of 30 s is removed in 2 places).

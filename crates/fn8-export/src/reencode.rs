@@ -1,5 +1,6 @@
 //! Re-encode: NVDEC decode into CUDA frames, `scale_cuda` when the output is smaller, and
-//! `h264_nvenc` with the settings of `docs/PLAN.md` section 5.4. Exact cut points.
+//! `h264_nvenc` or `av1_nvenc` with the settings of `docs/PLAN.md` section 5.4. Exact cut
+//! points.
 
 use std::ffi::CString;
 use std::ptr;
@@ -24,6 +25,8 @@ const PRESET: &str = "p5";
 /// The output of one encode.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct EncodeSettings {
+    /// H.264 or AV1.
+    pub(crate) codec: VideoCodec,
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) fps: u32,
@@ -104,8 +107,16 @@ impl Decoder {
         input.keep_only(&[source.video_index]);
         // SAFETY: the stream belongs to `input`; its parameters stay valid with it.
         let par = unsafe { (*input.stream(source.video_index)).codecpar };
-        // SAFETY: `par` is valid; the lookup reads static codec tables.
-        let decoder = unsafe { ffi::avcodec_find_decoder((*par).codec_id) };
+        // SAFETY: `par` is valid; the lookups read static codec tables. For AV1 the first
+        // registered decoder is `libdav1d`, which has no NVDEC path: take the native `av1`
+        // decoder, which decodes with NVDEC.
+        let decoder = unsafe {
+            if (*par).codec_id == ffi::AV_CODEC_ID_AV1 {
+                ffi::avcodec_find_decoder_by_name(c"av1".as_ptr())
+            } else {
+                ffi::avcodec_find_decoder((*par).codec_id)
+            }
+        };
         if decoder.is_null() {
             return Err(ExportError::ComponentNotFound(
                 "video decoder of the source",
@@ -338,7 +349,7 @@ impl Scaler {
     }
 }
 
-/// `h264_nvenc` on CUDA frames, with the packets it made.
+/// `h264_nvenc` or `av1_nvenc` on CUDA frames, with the packets it made.
 struct Encoder {
     ctx: CodecContext,
     packet: AvPacket,
@@ -348,19 +359,29 @@ struct Encoder {
 }
 
 impl Encoder {
+    /// Opens the encoder of `settings.codec`. An AV1 encoder that is missing or does not
+    /// open gives [`ExportError::NoAv1Encoder`].
     fn open(
         frames: *mut ffi::AVBufferRef,
         settings: &EncodeSettings,
     ) -> Result<Encoder, ExportError> {
+        let (name, label) = match settings.codec {
+            VideoCodec::H264 => (c"h264_nvenc", "encoder 'h264_nvenc'"),
+            VideoCodec::Av1 => (c"av1_nvenc", "encoder 'av1_nvenc'"),
+        };
+        let no_av1 = |err: ExportError| match settings.codec {
+            VideoCodec::Av1 => ExportError::NoAv1Encoder(err.to_string()),
+            VideoCodec::H264 => err,
+        };
         // SAFETY: valid C string; the lookup reads static codec tables.
-        let codec = unsafe { ffi::avcodec_find_encoder_by_name(c"h264_nvenc".as_ptr()) };
+        let codec = unsafe { ffi::avcodec_find_encoder_by_name(name.as_ptr()) };
         if codec.is_null() {
-            return Err(ExportError::ComponentNotFound("encoder 'h264_nvenc'"));
+            return Err(no_av1(ExportError::ComponentNotFound(label)));
         }
         let ctx = CodecContext::new(codec)?;
         let fps = settings.fps as i32;
         let bitrate = settings.bitrate;
-        let options = [
+        let mut options = vec![
             ("preset", PRESET.to_string()),
             ("tune", "hq".to_string()),
             ("rc", "vbr".to_string()),
@@ -369,8 +390,10 @@ impl Encoder {
             ("temporal-aq", "0".to_string()),
             ("rc-lookahead", "0".to_string()),
             ("multipass", "disabled".to_string()),
-            ("profile", "high".to_string()),
         ];
+        if settings.codec == VideoCodec::H264 {
+            options.push(("profile", "high".to_string()));
+        }
         // SAFETY: `ctx.0` is a new context for `codec`; `frames` is a valid CUDA frame pool,
         // of which the context takes its own reference.
         unsafe {
@@ -396,7 +419,7 @@ impl Encoder {
             if (*c).hw_frames_ctx.is_null() {
                 return Err(no_memory("av_buffer_ref"));
             }
-            open_codec(c, codec, &options)?;
+            open_codec(c, codec, &options).map_err(no_av1)?;
         }
         // SAFETY: the open encoder keeps `extradata_size` bytes at `extradata`.
         let extradata = unsafe {
@@ -414,7 +437,7 @@ impl Encoder {
             ctx,
             packet: AvPacket::new()?,
             info: VideoStreamInfo {
-                codec: VideoCodec::H264,
+                codec: settings.codec,
                 width: settings.width,
                 height: settings.height,
                 fps: Rational::new(fps, 1),

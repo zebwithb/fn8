@@ -71,7 +71,7 @@ pub use single_instance::{SingleInstanceGuard, UI_INSTANCE_MUTEX, focus_running_
 pub use types::{
     AppInfo, ClipFilter, ClipSort, DeletedClip, ExportPrediction, ExportPredictionRequest,
     ExportRequest, ExportTarget, HotkeyTestResult, InputDevice, RunningProgram, StorageUsage,
-    UI_EVENT, UiEvent, UpdateInfo, predict_export_budget, vk_to_label,
+    UI_EVENT, UiEvent, UpdateInfo, predict_export_budget, profile_encoding, vk_to_label,
 };
 
 /// Start the window with the [`RealBackend`] of the current Windows user.

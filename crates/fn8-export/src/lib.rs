@@ -5,14 +5,15 @@
 //!
 //! # API to deliver
 //!
-//! - `ExportJob { source: PathBuf, out: PathBuf, segments: Vec<Segment>, target: ExportTarget, mode: ExportMode }`.
+//! - `ExportJob { source: PathBuf, out: PathBuf, segments: Vec<Segment>, target: ExportTarget, mode: ExportMode, profile: EncodeProfile }`.
 //!   `Segment { start_ms: u32, end_ms: u32 }`: the kept ranges of the source, in source order,
 //!   not overlapping. One segment is a plain trim. Several segments are cuts: the parts
 //!   between them are removed and the segments are joined.
 //! - `ExportMode::KeyframeCopy`: no re-encode. Each segment start snaps back to the keyframe
 //!   at or before it (1 s GOP). Instant. Only for a target that the copy already fits.
-//! - `ExportMode::Reencode`: exact cut points. Decode on the GPU (NVDEC), encode with
-//!   `h264_nvenc`. Output format and bitrate from `fn8_types::budget` for the kept length.
+//! - `ExportMode::Reencode`: exact cut points. Decode on the GPU (NVDEC), encode with the
+//!   codec of the profile (`av1_nvenc` for `Fluid` and `Sharp`, `h264_nvenc` for `Classic`).
+//!   Output format and bitrate from `fn8_types::budget` for the kept length and the profile.
 //! - `plan(job: &ExportJob) -> Result<ExportPlan, ExportError>`: output width, height, fps,
 //!   video bitrate, kept length, predicted bytes. No file is written.
 //! - `export(job: &ExportJob, progress: &dyn Fn(f32), cancel: &AtomicBool) -> Result<ExportResult, ExportError>`:
@@ -29,6 +30,10 @@
 //!   prediction in the editor and the export use the same rules.
 //! - A keyframe copy also moves each segment end up to the next keyframe (whole GOPs), and
 //!   joins segments that then touch or overlap. [`snap_segments`] gives these cut points.
+//!   It keeps the codec of the source.
+//! - When `av1_nvenc` does not open (a GPU without an AV1 encoder), an AV1 profile encodes
+//!   with `h264_nvenc`, the format order of the profile and the H.264 quality floor.
+//!   [`ExportResult::codec`] tells which codec the file has.
 //! - The re-encode decodes with NVDEC into CUDA frames, scales with `scale_cuda` when the
 //!   output is smaller, and encodes with the settings of `docs/PLAN.md` section 5.4. With a
 //!   size limit, a budget guard (token bucket of 0.75 s) repeats the last frame while the
@@ -49,6 +54,8 @@ mod run;
 
 use std::path::PathBuf;
 
+use fn8_types::config::EncodeProfile;
+use fn8_types::media::VideoCodec;
 use serde::{Deserialize, Serialize};
 
 pub use error::ExportError;
@@ -122,6 +129,9 @@ pub struct ExportJob {
     pub target: ExportTarget,
     /// Keyframe copy or re-encode.
     pub mode: ExportMode,
+    /// The encoding profile of a re-encode: the codec and the order of the output formats.
+    /// A keyframe copy ignores it.
+    pub profile: EncodeProfile,
 }
 
 /// The facts about a source clip that the size rules need.
@@ -188,6 +198,8 @@ pub struct ExportResult {
     pub height: u32,
     /// Output frame rate.
     pub fps: u32,
+    /// Video codec of the file: the source codec for a keyframe copy.
+    pub codec: VideoCodec,
     /// Video bitrate of the last encode, `None` for a keyframe copy.
     pub video_bitrate: Option<u32>,
     /// Encodes after the first one that the size limit needed (`0..=2`).

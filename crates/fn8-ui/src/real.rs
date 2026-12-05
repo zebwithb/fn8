@@ -374,6 +374,8 @@ impl Backend for RealBackend {
             } else {
                 ExportMode::Reencode
             },
+            // The profile of the config at export time.
+            profile: self.read_config()?.clip.profile,
         };
         let total_ms = kept_ms(&request.segments);
         let sink = lock(&self.recorder.sink).clone();

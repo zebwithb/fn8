@@ -9,6 +9,7 @@ use std::time::Duration;
 use fn8_capture::{CaptureTarget, GpuDevice};
 use fn8_encode::{EncoderSettings, VideoPipeline};
 use fn8_types::budget::pick_output;
+use fn8_types::config::EncodeProfile;
 use fn8_types::media::{Packet, PacketSink};
 
 #[derive(Default)]

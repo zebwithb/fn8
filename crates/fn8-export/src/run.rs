@@ -6,7 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use fn8_media::mux_clip;
 use fn8_types::Ticks;
-use fn8_types::media::{ClipPackets, Packet, StreamInfo, VideoStreamInfo};
+use fn8_types::budget::Encoding;
+use fn8_types::media::{ClipPackets, Packet, StreamInfo, VideoCodec, VideoStreamInfo};
 
 use crate::audio::{self, AudioOut, Coder};
 use crate::copy::copy_video;
@@ -26,10 +27,17 @@ pub(crate) struct VideoOut {
     pub(crate) frames_held: u64,
 }
 
-/// The plan of `job`: reads the source, writes nothing.
+/// The plan of `job`: reads the source, writes nothing. A re-encode plan assumes that the GPU
+/// has the encoder of the profile.
 pub fn plan(job: &ExportJob) -> Result<ExportPlan, ExportError> {
     let source = probe(&job.source)?;
-    plan_source(&source.info, &job.segments, job.target, job.mode)
+    plan_source(
+        &source.info,
+        &job.segments,
+        job.target,
+        job.mode,
+        job.profile.encoding(true),
+    )
 }
 
 /// Runs `job`. Writes `<out>.part`, then renames it to `out`.
@@ -38,6 +46,9 @@ pub fn plan(job: &ExportJob) -> Result<ExportPlan, ExportError> {
 /// starts again at 0.0. When `cancel` becomes true, the export stops within one frame,
 /// deletes `<out>.part` and returns [`ExportError::Cancelled`]. On any error, no
 /// `<out>.part` remains and `out` is not written.
+///
+/// When the profile asks for AV1 and `av1_nvenc` does not open, the export plans again with
+/// H.264 (`EncodeProfile::encoding(false)`) and encodes with `h264_nvenc`.
 pub fn export(
     job: &ExportJob,
     progress: &dyn Fn(f32),
@@ -54,8 +65,18 @@ pub fn export(
     }
     let part = part_path(&job.out)?;
     let source = probe(&job.source)?;
-    let plan = plan_source(&source.info, &job.segments, job.target, job.mode)?;
-    match run(&source, job, &plan, &part, progress, cancel) {
+    let attempt = |encoding: Encoding| {
+        let plan = plan_source(&source.info, &job.segments, job.target, job.mode, encoding)?;
+        run(&source, job, &plan, encoding.codec, &part, progress, cancel)
+    };
+    let outcome = match attempt(job.profile.encoding(true)) {
+        Err(ExportError::NoAv1Encoder(reason)) => {
+            tracing::warn!("no AV1 encoder ({reason}); the export uses H.264");
+            attempt(job.profile.encoding(false))
+        }
+        other => other,
+    };
+    match outcome {
         Ok(result) => {
             std::fs::rename(&part, &job.out).map_err(|err| {
                 remove_part(&part);
@@ -106,6 +127,7 @@ fn run(
     source: &Source,
     job: &ExportJob,
     plan: &ExportPlan,
+    codec: VideoCodec,
     part: &Path,
     progress: &dyn Fn(f32),
     cancel: &AtomicBool,
@@ -119,6 +141,7 @@ fn run(
             width: video.info.width,
             height: video.info.height,
             fps: plan.fps,
+            codec: video.info.codec,
             video_bitrate: None,
             retries: 0,
             frames_held: video.frames_held,
@@ -151,6 +174,7 @@ fn run(
             let mut retries = 0;
             loop {
                 let settings = EncodeSettings {
+                    codec,
                     width: plan.width,
                     height: plan.height,
                     fps: plan.fps,

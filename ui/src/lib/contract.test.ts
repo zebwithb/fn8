@@ -5,7 +5,7 @@
 
 import { describe, expect, test } from "bun:test";
 
-import { predictExport } from "./budget";
+import { hasAv1, predictExport, profileEncoding } from "./budget";
 import appInfo from "./fixtures/app_info.json";
 import clips from "./fixtures/clips.json";
 import config from "./fixtures/config.json";
@@ -28,6 +28,7 @@ import type {
   Config,
   ConfirmConfig,
   DeletedClip,
+  EncodeProfile,
   ExportPrediction,
   ExportPredictionRequest,
   ExportTarget,
@@ -48,6 +49,8 @@ import type {
 /** Throws with a JSON path when the value does not match. */
 type Check = (value: unknown, at: string) => void;
 type Shape<T> = { [K in keyof T]-?: Check };
+/** One case of predictions.json: the request, the profile, AV1 support and the Rust answer. */
+type PredictionCase = { request: ExportPredictionRequest; profile: EncodeProfile; av1: boolean; prediction: ExportPrediction };
 
 const fail = (at: string, want: string, value: unknown): never => {
   throw new Error(`${at}: expected ${want}, got ${JSON.stringify(value)}`);
@@ -127,7 +130,7 @@ const checks = {
   status,
   clips: array(clipMeta),
   config: object<Config>({
-    clip: object<ClipConfig>({ seconds: uint, limit_bytes: uint, codec: oneOf("h264", "av1"), copy_to_clipboard: bool }),
+    clip: object<ClipConfig>({ seconds: uint, limit_bytes: uint, profile: oneOf("fluid", "sharp", "classic"), copy_to_clipboard: bool }),
     capture: object<CaptureConfig>({ mode: oneOf("monitor", "window"), max_fps: uint, cursor: bool }),
     audio: object<AudioConfig>({ source: oneOf("game_only", "system", "off"), microphone: bool, microphone_device: nullable(str), discord_voice: bool, bitrate: uint, normalize: bool }),
     hotkey: object<HotkeyConfig>({ save_vk: uint }),
@@ -141,7 +144,7 @@ const checks = {
   hotkey: object<HotkeyTestResult>({ pressed: bool, vk: uint, key_name: str }),
   deleted: object<DeletedClip>({ clip: clipMeta, can_undo: bool }),
   predictions: array(
-    object<{ request: ExportPredictionRequest; prediction: ExportPrediction }>({
+    object<PredictionCase>({
       request: object<ExportPredictionRequest>({
         source_width: uint,
         source_height: uint,
@@ -152,6 +155,8 @@ const checks = {
         target: exportTarget,
         audio_bitrate: uint,
       }),
+      profile: oneOf("fluid", "sharp", "classic"),
+      av1: bool,
       prediction: object<ExportPrediction>({
         target: exportTarget,
         duration_ms: uint,
@@ -207,17 +212,51 @@ describe("Rust fixtures parse with the TypeScript types", () => {
 
 describe("TypeScript budget port", () => {
   test("gives the Rust prediction for every fixture case", () => {
-    const cases = predictions as { request: ExportPredictionRequest; prediction: ExportPrediction }[];
+    const cases = predictions as PredictionCase[];
     expect(cases.length).toBeGreaterThan(20);
-    for (const { request, prediction } of cases) {
-      expect(predictExport(request)).toEqual(prediction);
+    for (const { request, profile, av1, prediction } of cases) {
+      expect(predictExport(request, profileEncoding(profile, av1))).toEqual(prediction);
     }
   });
 
-  test("covers every target and the too-small limit", () => {
-    const cases = predictions as { prediction: ExportPrediction }[];
+  test("covers every target, every profile with and without AV1, and the too-small limit", () => {
+    const cases = predictions as PredictionCase[];
     const kinds = new Set(cases.map((c) => c.prediction.target.kind));
     expect([...kinds].sort()).toEqual(["custom", "fit_20mb", "fit_50mb", "original"]);
+    const profiles = new Set(cases.map((c) => `${c.profile} ${c.av1}`));
+    expect([...profiles].sort()).toEqual(["classic false", "classic true", "fluid false", "fluid true", "sharp false", "sharp true"]);
     expect(cases.some((c) => c.prediction.video_bitrate === null)).toBe(true);
+  });
+
+  test("the profiles pick the WP-E1 formats for a 1440p source", () => {
+    const request = (seconds: number): ExportPredictionRequest => ({
+      source_width: 2560,
+      source_height: 1440,
+      source_fps: 60,
+      source_bytes: 1_000_000_000,
+      source_duration_ms: seconds * 1000,
+      segments: [{ start_ms: 0, end_ms: seconds * 1000 }],
+      target: { kind: "fit_20mb" },
+      audio_bitrate: 128_000,
+    });
+    const format = (seconds: number, profile: EncodeProfile) => {
+      const { width, height, fps } = predictExport(request(seconds), profileEncoding(profile, true)).output;
+      return [width, height, fps];
+    };
+    expect(format(30, "fluid")).toEqual([1920, 1080, 60]);
+    expect(format(30, "sharp")).toEqual([2560, 1440, 30]);
+    expect(format(30, "classic")).toEqual([1600, 900, 60]);
+    expect(format(60, "fluid")).toEqual([1280, 720, 60]);
+    expect(format(60, "sharp")).toEqual([1920, 1080, 30]);
+    expect(format(60, "classic")).toEqual([1600, 900, 30]);
+  });
+
+  test("an encoder line with the no-AV1 mark means H.264", () => {
+    const status = { ...statusFixture, encoder: "h264_nvenc (no AV1) 1600x900 60 fps 4.94 Mbps" } as Status;
+    expect(hasAv1(status)).toBe(false);
+    expect(hasAv1(statusFixture as Status)).toBe(true);
+    expect(hasAv1(null)).toBe(true);
+    expect(profileEncoding("fluid", false)).toEqual({ codec: "h264", order: "frame_rate" });
+    expect(profileEncoding("sharp", false)).toEqual({ codec: "h264", order: "size" });
   });
 });

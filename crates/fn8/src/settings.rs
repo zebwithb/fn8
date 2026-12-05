@@ -28,8 +28,8 @@ pub struct RunSettings {
     pub seconds: u32,
     /// Size limit of a clip in bytes.
     pub limit_bytes: u64,
-    /// Video codec of the clips: `clip.codec`.
-    pub codec: VideoCodec,
+    /// Encoding profile of the clips: `clip.profile`. It picks the codec and the output order.
+    pub profile: EncodeProfile,
     /// Highest output frame rate.
     pub max_fps: u32,
     /// Capture the mouse cursor.
@@ -146,7 +146,7 @@ pub fn resolve(
         seconds,
         limit_bytes,
         max_fps: config.capture.max_fps.clamp(1, 240),
-        codec: config.clip.codec,
+        profile: config.clip.profile,
         cursor: config.capture.cursor,
         audio,
         save_vk: config.hotkey.save_vk,
@@ -165,7 +165,7 @@ pub fn resolve(
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ReloadPlan {
     /// The buffer must start again with new encoder settings: the clip length, the size
-    /// limit, the codec, the frame rate, the cursor, the capture mode or the audio track
+    /// limit, the profile, the frame rate, the cursor, the capture mode or the audio track
     /// (on, off or its bitrate) changed. The clips in the ring are lost.
     pub rebuild: bool,
     /// Only the audio sources changed (game or system audio, Discord voice, microphone, the
@@ -186,7 +186,7 @@ impl ReloadPlan {
         };
         let rebuild = old.seconds != new.seconds
             || old.limit_bytes != new.limit_bytes
-            || old.codec != new.codec
+            || old.profile != new.profile
             || old.max_fps != new.max_fps
             || old.cursor != new.cursor
             || old.capture_mode != new.capture_mode
@@ -383,10 +383,11 @@ mod tests {
         let old = settings(&old_config);
         assert_eq!(ReloadPlan::between(&old, &old), ReloadPlan::default());
 
-        let changes: [fn(&mut Config); 7] = [
+        let changes: [fn(&mut Config); 8] = [
             |c| c.clip.seconds = 10,
             |c| c.clip.limit_bytes = 50_000_000,
-            |c| c.clip.codec = VideoCodec::Av1,
+            |c| c.clip.profile = EncodeProfile::Classic,
+            |c| c.clip.profile = EncodeProfile::Sharp,
             |c| c.capture.max_fps = 30,
             |c| c.capture.cursor = false,
             |c| c.capture.mode = CaptureMode::Monitor,
