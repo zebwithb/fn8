@@ -12,7 +12,7 @@
     /** The volume of the lane in dB. */
     gainDb: number;
     muted: boolean;
-    /** The peak level of the kept parts after the volume, or `null`. */
+    /** The peak level of the kept parts before the lane volume, or `null`. */
     peakDb: number | null;
   }
 </script>
@@ -413,7 +413,8 @@
       <span class="handle-label handle-label--start" data-content>{clock(edits.start_ms)}</span>
       <span class="handle-label handle-label--end" data-content>{clock(edits.end_ms)}</span>
     </div>
-    {#each splits as at (at)}
+    <!-- Keyed by place, not by time: a dragged split keeps its element and its pointer capture. -->
+    {#each splits as at, index (index)}
       <button
         class="split"
         type="button"

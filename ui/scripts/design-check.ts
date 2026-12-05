@@ -13,12 +13,16 @@
 //    - name: a button with no word and no aria-label;
 //    - overflow: the page, or a container that must not cut off its
 //      content, is wider than its box;
+//    - lanes: a sound lane without a named group, a named waveform or exactly
+//      one mute toggle with aria-pressed, or with a look that disagrees with
+//      aria-pressed (design/v2/spec.md section 13.3);
 //    - console: a console error, a page error or a failed request.
 // 3. Side-by-side sheets in scratch/u2/: the app next to each mockup of
-//    design/v2/screens/, dark and light.
+//    design/v2/screens/, dark and light. The editor sheets (WP-U3) also go to
+//    scratch/u3/sheets/.
 //
 // Run: bun run design-check. Nothing opens on the desktop: the browser is
-// headless and muted. Exit code 1 when a check fails.
+// headless and muted, and no state plays sound. Exit code 1 when a check fails.
 
 import { mkdir, readFile, rm } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -28,6 +32,7 @@ import { createServer } from "vite";
 
 const ROOT = resolve(import.meta.dir, "..");
 const OUT = resolve(ROOT, "../scratch/u2");
+const OUT_EDITOR = resolve(ROOT, "../scratch/u3/sheets");
 const DESIGN = resolve(ROOT, "../design/v2/screenshots");
 const WIDTH = 1280;
 const HEIGHT = 800;
@@ -44,7 +49,8 @@ const NO_OVERFLOW_X =
   ".topbar, .tab, .status, .toolbar, .statusbar, .sidebar, .nav-item, .card-foot, .card-progress, .editor-header, " +
   ".transport, .panel, .target, .size-meter, .size-meter-format, .export-actions, .action-row, .result, .result-row, " +
   ".setting, .setting-control, .firstrun-body, .firstrun-foot, .choices, .choice, .stepper, .check, .infobar, .snackbar, " +
-  ".menu-item, .custom-fields, .keys-list, .badge-size, .btn, .icon-btn, .segmented, .switch, .tip";
+  ".menu-item, .custom-fields, .keys-list, .badge-size, .btn, .icon-btn, .segmented, .switch, .tip, " +
+  ".tools, .tool-group, .tl-head, .lane-row, .speed, .cut-tag, .video-text-tools, .panel-row";
 const WORD_LIMIT = 6;
 
 const deadline = setTimeout(() => {
@@ -176,6 +182,29 @@ function pageRules([noOverflowX, wordLimit, width]: [string, number, number]): s
     if ((control.getAttribute("aria-label") ?? "").trim() === "") problems.add(`name: ${describe(control)} has no word and no aria-label`);
   }
 
+  // Sound lanes (design/v2/spec.md section 13.3): a named group, a named waveform, exactly one mute
+  // toggle that is a button with aria-pressed, and the outline look exactly when it is pressed.
+  for (const lane of document.querySelectorAll(".lane")) {
+    const where = `${describe(lane)} '${lane.getAttribute("aria-label") ?? ""}'`;
+    if (lane.getAttribute("role") !== "group" || !(lane.getAttribute("aria-label") ?? "").trim()) problems.add(`lanes: ${where} is not a group with a name`);
+    const wave = lane.querySelector("svg.wave");
+    if (!wave || wave.getAttribute("role") !== "img" || !(wave.getAttribute("aria-label") ?? "").trim()) problems.add(`lanes: ${where} has no waveform image with a name`);
+    const toggles = lane.querySelectorAll(".lane-mute");
+    if (toggles.length !== 1) {
+      problems.add(`lanes: ${where} has ${toggles.length} mute toggles`);
+      continue;
+    }
+    const toggle = toggles[0];
+    const pressed = toggle.getAttribute("aria-pressed");
+    if (toggle.tagName !== "BUTTON") problems.add(`lanes: ${where}: the mute toggle is not a button`);
+    if (pressed !== "true" && pressed !== "false") problems.add(`lanes: ${where}: the mute toggle has no aria-pressed`);
+    const peak = lane.querySelector(".wave-peak");
+    if (peak && (getComputedStyle(peak).fill === "none") !== (pressed === "true")) problems.add(`lanes: ${where}: the waveform look does not match aria-pressed`);
+  }
+  for (const part of document.querySelectorAll("svg.wave, .lane-mute")) {
+    if (!part.closest(".lane")) problems.add(`lanes: ${describe(part)} is outside a lane`);
+  }
+
   // Horizontal overflow of the page and of the containers that must not cut off their content.
   if (document.documentElement.scrollWidth > width) problems.add(`overflow: the page is ${document.documentElement.scrollWidth} px wide`);
   for (const element of document.querySelectorAll(noOverflowX)) {
@@ -194,26 +223,55 @@ interface State {
   hash: string;
   mockup?: string;
   clock?: Date;
+  /** The mock video (8 s) acts as a 60 s video, so the playhead can reach each time of the clip. */
+  long?: boolean;
   setup?: (page: Page) => Promise<void>;
 }
 
 const MALENIA = "#/editor/" + encodeURIComponent("C:\\Users\\Sam\\Videos\\fn8\\Elden Ring\\Elden Ring 2026-12-03 23-05-41.mp4");
 const MIRAGE = "#/editor/" + encodeURIComponent("C:\\Users\\Sam\\Videos\\fn8\\Counter-Strike 2\\Counter-Strike 2 2026-12-04 20-47-33.mp4");
+const WIDOW = "#/editor/" + encodeURIComponent("C:\\Users\\Sam\\Videos\\fn8\\Overwatch 2\\Overwatch 2 2026-12-02 22-10-33.mp4");
 
 const card = (page: Page, title: string) => page.locator(".clip-card", { hasText: title }).first();
+
+const blur = (page: Page) => page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+
+/** Move the selection handles to whole seconds with their keys. */
+async function select(page: Page, startS: number, endS: number, durationS = 60) {
+  const start = page.getByRole("slider", { name: "Clip start" });
+  await start.focus();
+  for (let i = 0; i < startS; i += 1) await start.press("ArrowRight");
+  const end = page.getByRole("slider", { name: "Clip end" });
+  await end.focus();
+  for (let i = 0; i < durationS - endS; i += 1) await end.press("ArrowLeft");
+  await blur(page);
+}
+
+/** Move the playhead from 0:00 to `ms` with the keys: 1 s, then 1 frame (60 fps). */
+async function seekTo(page: Page, ms: number) {
+  await blur(page);
+  for (let i = 0; i < 60; i += 1) await page.keyboard.press("ArrowLeft");
+  for (let i = 0; i < Math.floor(ms / 1000); i += 1) await page.keyboard.press("ArrowRight");
+  for (let i = 0; i < Math.round(((ms % 1000) * 60) / 1000); i += 1) await page.keyboard.press(".");
+}
+
+/** Split at each time, then remove the parts at `remove`, as a user does with S and X. */
+async function cut(page: Page, splitsMs: number[], removeMs: number[] = []) {
+  for (const ms of splitsMs) {
+    await seekTo(page, ms);
+    await page.keyboard.press("s");
+  }
+  for (const ms of removeMs) {
+    await seekTo(page, ms);
+    await page.keyboard.press("x");
+  }
+}
 
 /** The editor of the Malenia clip with Fit 20 MB and the selection 0:12 to 0:46, as in the mockup. */
 async function malenia(page: Page) {
   await page.locator(".size-meter").waitFor();
   await page.keyboard.press("2");
-  const start = page.getByRole("slider", { name: "Clip start" });
-  await start.focus();
-  for (let i = 0; i < 12; i += 1) await start.press("ArrowRight");
-  const end = page.getByRole("slider", { name: "Clip end" });
-  await end.focus();
-  for (let i = 0; i < 14; i += 1) await end.press("ArrowLeft");
-  await page.locator(".player").click({ position: { x: 5, y: 5 }, trial: true });
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await select(page, 12, 46);
   await page.locator(".size-meter small", { hasText: "/20 MB" }).waitFor();
 }
 
@@ -306,7 +364,111 @@ const STATES: State[] = [
     },
   },
   { name: "library-keys", hash: "#/library", setup: async (page) => page.keyboard.press("?") },
-  { name: "editor", hash: MALENIA, mockup: "editor", setup: malenia },
+  {
+    name: "editor",
+    hash: MALENIA,
+    mockup: "editor",
+    long: true,
+    setup: async (page) => {
+      // The 3 lanes: Discord at -6 dB, Mic muted, the playhead at 0:23.4.
+      await malenia(page);
+      const discord = page.getByRole("slider", { name: "Discord volume" });
+      await discord.focus();
+      for (let i = 0; i < 6; i += 1) await discord.press("ArrowLeft");
+      await blur(page);
+      await page.keyboard.press("Shift+Digit3");
+      await seekTo(page, 23_400);
+      await page.locator(".lane-gain", { hasText: "-6 dB" }).waitFor();
+      await page.locator(".wave-peak").first().waitFor();
+    },
+  },
+  {
+    name: "editor-cuts",
+    hash: MALENIA,
+    mockup: "editor-cuts",
+    long: true,
+    setup: async (page) => {
+      // A removed part 0:20 to 0:26 in the selection 0:08 to 0:52, the playhead on the split at 0:26.
+      await page.locator(".size-meter").waitFor();
+      await select(page, 8, 52);
+      await cut(page, [20_000, 26_000], [23_000]);
+      await seekTo(page, 26_000);
+      await page.locator(".cut-tag").waitFor();
+      await page.locator(".transport-end span", { hasText: "38.0 s" }).waitFor();
+      await page.locator(".size-meter-format", { hasText: "38.0 s" }).waitFor();
+    },
+  },
+  {
+    name: "editor-speed",
+    hash: MALENIA,
+    mockup: "editor-speed",
+    long: true,
+    setup: async (page) => {
+      // 6.0 s removed, 6.0 s at 2x and 6.0 s at 0.5x: the export is 41.0 s.
+      await page.locator(".size-meter").waitFor();
+      await page.keyboard.press("2");
+      await select(page, 8, 52);
+      await cut(page, [14_000, 20_000, 26_000, 34_000, 40_000], [23_000]);
+      await seekTo(page, 10_000);
+      await page.keyboard.press("]");
+      await seekTo(page, 37_200);
+      await page.keyboard.press("[");
+      await page.locator(".transport-end span", { hasText: "41.0 s" }).waitFor();
+      await page.locator(".speed", { hasText: "0.5x" }).waitFor();
+    },
+  },
+  {
+    name: "editor-crop",
+    hash: MALENIA,
+    mockup: "editor-crop",
+    long: true,
+    setup: async (page) => {
+      // The 9:16 frame and the text item FINALLY from 0:36 to 0:44, selected.
+      await page.locator(".size-meter").waitFor();
+      await select(page, 12, 46);
+      await seekTo(page, 36_000);
+      await page.keyboard.press("t");
+      await page.keyboard.type("FINALLY");
+      await page.keyboard.press("Enter");
+      const over = (await page.locator(".tl-over").boundingBox())!;
+      const grip = (await page.locator(".text-bar-end--end").boundingBox())!;
+      await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(over.x + (44 / 60) * over.width, grip.y + grip.height / 2, { steps: 8 });
+      await page.mouse.up();
+      await page.keyboard.press("c");
+      await seekTo(page, 38_000);
+      await page.locator(".tl-head-data", { hasText: "8.0 s" }).waitFor();
+      await page.locator(".crop-format", { hasText: "506 x 900" }).waitFor();
+    },
+  },
+  {
+    name: "editor-mix",
+    hash: WIDOW,
+    mockup: "editor-mix",
+    long: true,
+    setup: async (page) => {
+      // An old clip: one Mix lane. The playhead at 0:11.3.
+      await page.locator(".size-meter").waitFor();
+      await seekTo(page, 11_300);
+      await page.getByRole("group", { name: "Mix track" }).locator(".wave-peak").waitFor();
+    },
+  },
+  {
+    name: "editor-edits-over",
+    hash: MALENIA,
+    mockup: "editor-edits-over",
+    long: true,
+    setup: async (page) => {
+      // The whole clip with 9.0 s at 0.5x: 69.0 s, over the limit of Original.
+      await page.locator(".size-meter").waitFor();
+      await page.keyboard.press("1");
+      await cut(page, [31_000, 40_000]);
+      await seekTo(page, 35_000);
+      await page.keyboard.press("[");
+      await page.locator(".size-meter-over-by").waitFor();
+    },
+  },
   {
     name: "editor-over",
     hash: MIRAGE,
@@ -375,22 +537,15 @@ const STATES: State[] = [
     },
   },
   {
-    name: "editor-cuts",
+    name: "editor-text-typing",
     hash: MALENIA,
     setup: async (page) => {
-      // The mock video is 8 s long, so the playhead stays inside it: cut 0:02 to 0:06.
+      // A text item while the user types: a dashed frame and a caret.
       await page.locator(".size-meter").waitFor();
-      await page.keyboard.press("2");
-      for (let i = 0; i < 2; i += 1) await page.keyboard.press("ArrowRight");
-      await page.keyboard.press("s");
-      for (let i = 0; i < 4; i += 1) await page.keyboard.press("ArrowRight");
-      await page.keyboard.press("s");
-      for (let i = 0; i < 2; i += 1) await page.keyboard.press("ArrowLeft");
-      await page.keyboard.press("x");
-      await page.locator(".cut-part").waitFor();
-      await page.getByRole("button", { name: "Keep" }).waitFor();
-      await page.locator(".transport-end span", { hasText: "56.0 s" }).waitFor();
-      await page.locator(".size-meter-format", { hasText: "56.0 s" }).waitFor();
+      await seekTo(page, 2_000);
+      await page.keyboard.press("t");
+      await page.keyboard.type("GG");
+      await page.locator(".video-text.is-editing").waitFor();
     },
   },
   {
@@ -401,9 +556,9 @@ const STATES: State[] = [
       await page.locator(".size-meter").waitFor();
       for (let i = 0; i < 3; i += 1) await page.keyboard.press("ArrowRight");
       await page.keyboard.press("s");
-      await page.locator(".transport button", { hasText: "Join" }).waitFor();
+      await page.locator(".tools button", { hasText: "Join" }).waitFor();
       await page.keyboard.press("ArrowRight");
-      await page.locator(".transport button", { hasText: "Split" }).waitFor();
+      await page.locator(".tools button", { hasText: "Split" }).waitFor();
       await page.getByRole("button", { name: "Remove split 0:03.0" }).focus();
       await page.locator(".split-remove").waitFor({ state: "visible" });
     },
@@ -495,6 +650,22 @@ async function openState(browser: Browser, base: string, state: State, theme: Th
   const context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT }, timezoneId: "Europe/Amsterdam", locale: "en-GB" });
   const page = await context.newPage();
   await page.clock.setFixedTime(state.clock ?? NOW);
+  if (state.long) {
+    // The same stand-in as scripts/timeline-check.ts: each media element reports 60 s and keeps the time it gets.
+    await page.addInitScript(() => {
+      const times = new WeakMap<HTMLMediaElement, number>();
+      Object.defineProperty(HTMLMediaElement.prototype, "duration", { get: () => 60 });
+      Object.defineProperty(HTMLMediaElement.prototype, "currentTime", {
+        get(this: HTMLMediaElement) {
+          return times.get(this) ?? 0;
+        },
+        set(this: HTMLMediaElement, value: number) {
+          times.set(this, value);
+          this.dispatchEvent(new Event("seeked"));
+        },
+      });
+    });
+  }
   page.on("console", (msg) => {
     if (msg.type() === "error") errors.push(`console: ${state.name} ${theme}: ${msg.text()}`);
   });
@@ -520,7 +691,7 @@ async function checkState(page: Page): Promise<string[]> {
 /** Each rule must find its bad input exactly where the script put it. */
 async function selfTest(browser: Browser, base: string): Promise<string[]> {
   const failures: string[] = [];
-  const cases: { rule: string; inject: string }[] = [
+  const cases: { rule: string; inject: string; hash?: string }[] = [
     { rule: "radius", inject: `document.querySelector(".btn").style.borderRadius = "4px"` },
     { rule: "color", inject: `document.querySelector(".tab").style.color = "rgb(40, 120, 255)"` },
     {
@@ -535,10 +706,26 @@ async function selfTest(browser: Browser, base: string): Promise<string[]> {
     },
     { rule: "overflow", inject: `document.querySelector(".statusbar").append(Object.assign(document.createElement("div"), { style: "flex: none; width: 3000px; height: 1px" }))` },
     { rule: "console", inject: `console.error("bad input for the self-test")` },
+    // The 6 bad lanes of design/v2/spec.md section 13.3.
+    { rule: "lanes", hash: MALENIA, inject: `document.querySelector(".lane").removeAttribute("aria-label")` },
+    { rule: "lanes", hash: MALENIA, inject: `document.querySelector(".wave").removeAttribute("aria-label")` },
+    { rule: "lanes", hash: MALENIA, inject: `document.querySelector(".lane-mute").removeAttribute("aria-pressed")` },
+    {
+      rule: "lanes",
+      hash: MALENIA,
+      inject: `{ const b = document.querySelector(".lane-mute"); const s = document.createElement("span"); s.className = "lane-mute"; s.setAttribute("aria-pressed", "false"); b.replaceWith(s); }`,
+    },
+    { rule: "lanes", hash: MALENIA, inject: `document.querySelector(".lane-mute").remove()` },
+    {
+      rule: "lanes",
+      hash: MALENIA,
+      inject: `{ const lane = document.querySelector(".lane"); lane.querySelector(".lane-mute").setAttribute("aria-pressed", "true"); lane.querySelector(".wave-peak").style.fill = "rgb(136, 136, 136)"; }`,
+    },
   ];
-  for (const { rule, inject } of cases) {
+  for (const { rule, inject, hash } of cases) {
     const errors: string[] = [];
-    const page = await openState(browser, base, { name: `self-test ${rule}`, hash: "#/settings/clip" }, "dark", errors);
+    const page = await openState(browser, base, { name: `self-test ${rule}`, hash: hash ?? "#/settings/clip" }, "dark", errors);
+    if (hash) await page.locator(".wave-peak").first().waitFor();
     const clean = [...(await checkState(page)), ...errors];
     await page.evaluate(inject);
     await page.waitForTimeout(50);
@@ -568,12 +755,15 @@ async function sideBySide(browser: Browser, name: string, mockup: string, theme:
       `<img src="data:image/png;base64,${design}" width="${WIDTH}" height="${HEIGHT}" style="border:1px solid #888"></figure></div></body>`,
   );
   await page.screenshot({ path: `${OUT}/${mockup}-${theme}.png` });
+  if (mockup.startsWith("editor")) await page.screenshot({ path: `${OUT_EDITOR}/${mockup}-${theme}.png` });
   await page.close();
 }
 
 const errors: string[] = [];
 await rm(OUT, { recursive: true, force: true });
 await mkdir(`${OUT}/app`, { recursive: true });
+await rm(OUT_EDITOR, { recursive: true, force: true });
+await mkdir(OUT_EDITOR, { recursive: true });
 const server = await createServer({
   root: ROOT,
   mode: "mock",
@@ -618,4 +808,4 @@ if (errors.length > 0) {
   console.error(`${errors.length} problem(s):\n${errors.join("\n")}`);
   process.exit(1);
 }
-console.log(`${checked} screens (${STATES.length} states, dark and light), 7 rules, 0 problems. Sheets in ${OUT}`);
+console.log(`${checked} screens (${STATES.length} states, dark and light), 8 rules, 0 problems. Sheets in ${OUT} and ${OUT_EDITOR}`);

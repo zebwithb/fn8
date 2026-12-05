@@ -104,7 +104,8 @@
 
   let clip = $state<ClipMeta | null>(null);
   let missing = $state(false);
-  let edits = $state<ClipEdits>(newEdits(1));
+  /** Each edit makes a new value (src/lib/edits.ts), so the value needs no deep state. */
+  let edits = $state.raw<ClipEdits>(newEdits(1));
   /** False until the stored edits are loaded: nothing is stored before. */
   let loaded = $state(false);
   const history = new EditHistory();
@@ -146,7 +147,7 @@
   let titleInput = $state<HTMLInputElement | null>(null);
   let textInput = $state<HTMLInputElement | null>(null);
   let copyAgain = $state<HTMLButtonElement | null>(null);
-  let player: Player | null = null;
+  let player = $state.raw<Player | null>(null);
 
   const durationMs = $derived(clip?.duration_ms ?? 1);
   const frameMs = $derived(1000 / (clip?.fps || 60));
@@ -335,7 +336,7 @@
   $effect(() => {
     if (!clip || !loaded) return;
     const clipPath = clip.path;
-    const stored = valid ? (edited ? $state.snapshot(exportEdits) : null) : undefined;
+    const stored = valid ? (edited ? exportEdits : null) : undefined;
     if (stored === undefined) return;
     clearTimeout(saveTimer);
     pendingSave = () => backend.setClipEdits(clipPath, stored).catch((err) => console.warn(errorText(err)));
@@ -348,15 +349,16 @@
   /** Make `next` the edits, with an undo step. Changes with the same `key` in a short time make one step. */
   function commit(next: ClipEdits, key: string | null = null) {
     if (next === edits || exporting) return;
-    history.push($state.snapshot(edits) as ClipEdits, key);
+    history.push(edits, key);
     edits = next;
     historyTick += 1;
     changed();
   }
 
   function undo() {
-    const before = history.undo($state.snapshot(edits) as ClipEdits);
-    if (!before || exporting) return;
+    if (exporting) return;
+    const before = history.undo(edits);
+    if (!before) return;
     edits = before;
     historyTick += 1;
     editingText = false;
@@ -365,8 +367,9 @@
   }
 
   function redo() {
-    const after = history.redo($state.snapshot(edits) as ClipEdits);
-    if (!after || exporting) return;
+    if (exporting) return;
+    const after = history.redo(edits);
+    if (!after) return;
     edits = after;
     historyTick += 1;
     if (selectedText !== null && !edits.texts[selectedText]) selectedText = null;
@@ -506,7 +509,7 @@
     try {
       const made = await backend.exportClip({
         clip_path: clip.path,
-        edits: $state.snapshot(exportEdits) as ClipEdits,
+        edits: exportEdits,
         target,
         copy_to_clipboard: true,
         keyframe_copy: false,
@@ -526,7 +529,7 @@
     try {
       const made = await backend.exportClip({
         clip_path: clip.path,
-        edits: $state.snapshot(exportEdits) as ClipEdits,
+        edits: exportEdits,
         target: { kind: "original" },
         copy_to_clipboard: false,
         keyframe_copy: true,
@@ -720,15 +723,25 @@
     if (!video || !clip || player) return;
     player = new Player(
       video,
-      $state.snapshot(exportEdits) as ClipEdits,
+      exportEdits,
       playerLanes,
       (ms) => (playheadMs = ms),
       (on) => (playing = on),
     );
   });
-  $effect(() => player?.setEdits($state.snapshot(exportEdits) as ClipEdits));
-  $effect(() => player?.setLanes(playerLanes));
-  $effect(() => player?.setVolume(volume / 100, muted));
+  $effect(() => {
+    const next = exportEdits;
+    player?.setEdits(next);
+  });
+  $effect(() => {
+    const lanesNow = playerLanes;
+    player?.setLanes(lanesNow);
+  });
+  $effect(() => {
+    const level = volume / 100;
+    const silent = muted;
+    player?.setVolume(level, silent);
+  });
 
   // The picture box: the video picture without the letterbox (spec section 13.4 rule 11).
   $effect(() => {
@@ -1004,7 +1017,7 @@
         {lanes}
         {oldClip}
         {selectedText}
-        ghosts={copySegments}
+        ghosts={cutsOnly ? copySegments : []}
         locked={exporting}
         mediaUrl={backend.mediaUrl(c.path)}
         onrange={setRange}
@@ -1013,8 +1026,9 @@
         onsplitmove={(at, to) => {
           const next = moveSplit(edits, at, to, frameMs);
           const index = edits.parts.findIndex((p, i) => i > 0 && p.start_ms === at);
+          if (next === edits || index < 0 || exporting) return at;
           commit(next, "split-move");
-          return next === edits || index < 0 ? at : next.parts[index].start_ms;
+          return next.parts[index].start_ms;
         }}
         onsplitkey={(at, key) => {
           if (exporting || (key !== "Delete" && key !== "Backspace")) return false;

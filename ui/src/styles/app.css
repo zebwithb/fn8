@@ -221,7 +221,7 @@ input.visually-hidden {
   cursor: grab;
 }
 
-/* The ends of a text bar take a drag that changes the start or the end. */
+/* The thick ends of the selected text bar take a drag that changes the start or the end. */
 .text-bar-end {
   position: absolute;
   top: 0;
@@ -231,11 +231,11 @@ input.visually-hidden {
 }
 
 .text-bar-end--start {
-  left: -3px;
+  left: 0;
 }
 
 .text-bar-end--end {
-  right: -3px;
+  right: 0;
 }
 
 /* A split (WP-U2F) is a button: the line of the design, a 9 px hit area, a ✕ at its top on hover and on focus. */
