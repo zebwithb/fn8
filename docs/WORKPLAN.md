@@ -136,12 +136,13 @@ The main thread writes these briefs after it reviews the wave 1 results, because
 | [WP-A5](workplan/WP-A5.md) | Choose the microphone (input device) in Settings; recorder opens it by ID | omp Opus, medium | REC, U2, X1 |
 | [WP-D5](workplan/WP-D5.md) | App icon: a clean "F8", black and white, square corners, 16 to 256 px | omp Fable, high | D3 |
 | [WP-E1](workplan/WP-E1.md) | Encoding profiles Fluid (AV1, 60 fps first), Sharp (AV1, resolution first), Classic (H.264); AV1 live and export | omp Opus, high | Q2, X1, REC, UP1 |
+| [WP-N1](workplan/WP-N1.md) | Spike: native fn8 app with CPUI (library, player, design v2 theme), measured against Tauri + WebView2; decides a move | omp Opus, high | none |
 | [WP-D6](workplan/WP-D6.md) | App icon: terminal-style spin-offs of variant B (not like 7-Zip) | omp Fable, high | D5 (branch) |
 | [WP-UP1](workplan/WP-UP1.md) | Install folder, one `fn8` shortcut, no console window, in-app update from a local channel | omp Opus, high | REC, U2, A5 |
 | [WP-D4](workplan/WP-D4.md) | Editor design v2.1: cuts, track volume and mute, speed, 9:16 crop, text, waveform lanes | omp Fable, high | D3 |
 | [WP-R2](workplan/WP-R2.md) | Research: smooth motion (interpolation, frame blending) with demos on an owner clip | omp Opus, low | none |
 | [WP-A4](workplan/WP-A4.md) | Separate audio tracks: game, Discord, mic in a `.tracks.m4a` next to each clip (the Discord clip stays one track); library moves it with the clip; `track_levels` | omp Opus, high | REC, A5 |
-| WP-U3 | Build editor v2.1 in `ui/` | omp Opus, high | D4 approved by the owner, X1, A4 |
+| WP-U3 | Build editor v2.1 in `ui/` | omp Opus, high | D4 approved by the owner, X1, A4, N1 decision (Svelte or CPUI) |
 | WP-X2 | Export of speed, crop, text, track volumes, and the Smooth export (RIFE 4x + 4-frame blend; owner: "the smooth demo is nice") | omp Opus, high | D4 approved, X1, A4, E1 |
 | WP-Q1 | End-to-end tests: synthetic source to saved clip under each limit | agy Gemini Neon, high | REC |
 | WP-D2 | Design review of the built UI against design v2 | omp Fable, high | U2, U3 |

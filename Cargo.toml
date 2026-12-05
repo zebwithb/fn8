@@ -39,6 +39,8 @@ trash = "5.4.0"
 tauri = "2.13.0"
 tauri-build = "2.8.0"
 embed-resource = "3.0.12"
+# Native CPU-rendered UI, evaluated in WP-N1 (owner: "there's a github repo cpui we could use").
+cpui = { version = "0.1.3", features = ["png"] }
 
 # Data and IPC
 serde = { version = "1.0.229", features = ["derive"] }
