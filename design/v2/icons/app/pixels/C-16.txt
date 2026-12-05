@@ -1,0 +1,16 @@
+................
+#######.########
+#ooooo#.#oooooo#
+#ooooo#.#oooooo#
+#oo####.#oo##oo#
+#oo#....#oo##oo#
+#oo###..#oo##oo#
+#oooo#..##oooo##
+#oooo#..##oooo##
+#oo###..#oo##oo#
+#oo#....#oo##oo#
+#oo#....#oo##oo#
+#oo#....#oooooo#
+#oo#....#oooooo#
+####....########
+................
