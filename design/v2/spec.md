@@ -12,6 +12,7 @@ Status: WP-D3 result, 2026-12-04. Reader: WP-U2 (builds the UI) and the owner.
 | `design/v2/screens/components.html` | Each component state that the screen mockups do not show |
 | `design/v2/screenshots/*.png` | Renders of each mockup, dark and light |
 | `design/v2/icons/`, `assets/tray/*.ico` | Monochrome tray icons |
+| `design/v2/icons/app/`, `assets/app/fn8.svg`, `crates/fn8-ui/icons/` | The F8 app icon (WP-D5): generator, variants, checks; `fn8.exe`, `fn8-update.exe` and `fn8-ui.exe` embed `crates/fn8-ui/icons/icon.ico` |
 | `design/v2/references.md` | The references behind the decisions |
 | `design/v2/check.py` | The checks (section 12) |
 
@@ -158,7 +159,7 @@ The menu, the clicks and the tooltips of `design/spec.md` section 4 stay. The 4 
 
 1. Each icon is white with a black edge. The white shape shows on a dark taskbar. The black edge and the black marks show on a light taskbar. No pixel has a hue.
 2. Each ICO has 16, 20, 24 and 32 px images. Each size has its own drawing in whole pixels.
-3. To make the icons again: `python design/v2/icons/make_icons.py`. It gives the same bytes on each run.
+3. To make the icons again: `python design/v2/icons/make_icons.py` (tray) and `python design/v2/icons/app/make_app_icon.py [--variant A|B|C]` (app icon). Both give the same bytes on each run.
 4. `design/icons/` (WP-D1) still has the old drawings. They are history.
 
 ## 5. Library

@@ -55,7 +55,9 @@ PIXEL_DIR = APP_DIR / "pixels"
 
 VARIANTS = ("A", "B", "C")
 VARIANT_NAMES = {"A": "tile", "B": "key cap", "C": "letters"}
-RECOMMENDED = "A"
+# The owner picked B as the closest ("icon B seems p good", 2026-12-05) and asked for a
+# terminal-style spin-off of it (WP-D6). B is the app icon until then.
+RECOMMENDED = "B"
 
 PIXEL_SIZES = (16, 20, 24, 32)  # drawn by hand
 ICO_SIZES = (16, 20, 24, 32, 40, 48, 64, 256)

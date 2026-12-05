@@ -1,4 +1,4 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<img src="assets/app/fn8.svg" width="64" height="64" alt="">
 
 # fn8
 
