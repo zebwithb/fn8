@@ -1,222 +1,29 @@
-//! End-to-end tests of `fn8-update.exe` (WP-UP1 acceptance 3 and 4) in temp folders under
-//! `scratch/wp-up1`: the install root, the update folder, the shortcut folders, the log
-//! folder and `APPDATA` are all test folders (`FN8_INSTALL_ROOT`, `FN8_UPDATES_DIR`,
-//! `FN8_SHORTCUT_DIRS`, `FN8_LOG_DIR`), and each recorder uses a pipe of its own. The real
-//! install folder, update folder, shortcuts and the owner's running fn8 are never touched.
+//! End-to-end tests of `fn8-update.exe` with local packages (WP-UP1 acceptance 3 and 4,
+//! WP-UP3 acceptance 1) in test folders (see `common`).
 //!
-//! "Publish" here is `fn8-update --pack` on a staged folder, the step of
+//! "Publish" here is `fn8-update --pack --key` on a staged folder, the step of
 //! `scripts/publish.ps1` after its release build.
 //!
 //! The `gpu_` tests run the real `fn8.exe --synthetic` (NVENC). Build it first, then run
 //! `cargo build -p fn8 && cargo test -p fn8-update -- --ignored --test-threads=1`.
 
+mod common;
+
 use std::io::{BufRead, BufReader};
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output, Stdio};
+use std::path::Path;
+use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use fn8_ipc::Client;
-use fn8_types::ipc::{Event, Request};
-use fn8_update::VersionInfo;
-use fn8_update::layout::Layout;
+use common::{Env, UPDATER, answers, built_recorder, text};
+use ed25519_dalek::SigningKey;
+use fn8_update::package;
 use fn8_update::process::wait_until_none_in;
 use fn8_update::shortcut::{read_target, write_shortcut};
 
 /// Acceptance limit: from the start of a new recorder that does not answer to the end of
 /// the rollback.
 const ROLLBACK_LIMIT: Duration = Duration::from_secs(15);
-
-const UPDATER: &str = env!("CARGO_BIN_EXE_fn8-update");
-
-/// The test folders of one test.
-struct Env {
-    dir: tempfile::TempDir,
-    pipe: String,
-}
-
-impl Env {
-    fn new(tag: &str) -> Env {
-        let root =
-            std::path::absolute(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scratch/wp-up1"))
-                .unwrap();
-        std::fs::create_dir_all(&root).unwrap();
-        let dir = tempfile::Builder::new()
-            .prefix(&format!("{tag}-"))
-            .tempdir_in(root)
-            .unwrap();
-        for sub in [
-            "root",
-            "updates",
-            "desktop",
-            "start",
-            "logs",
-            "appdata/fn8",
-            "clips",
-        ] {
-            std::fs::create_dir_all(dir.path().join(sub)).unwrap();
-        }
-        let pipe = format!("fn8-up1-test-{tag}-{}", std::process::id());
-        Env { dir, pipe }
-    }
-
-    fn path(&self, sub: &str) -> PathBuf {
-        self.dir.path().join(sub)
-    }
-
-    fn layout(&self) -> Layout {
-        Layout::new(self.path("root"))
-    }
-
-    fn shortcut_dirs(&self) -> [PathBuf; 2] {
-        [self.path("desktop"), self.path("start")]
-    }
-
-    /// `fn8-update` with the test folders.
-    fn updater(&self) -> Command {
-        let mut command = Command::new(UPDATER);
-        command
-            .arg("--console")
-            .env("FN8_INSTALL_ROOT", self.path("root"))
-            .env("FN8_UPDATES_DIR", self.path("updates"))
-            .env("FN8_LOG_DIR", self.path("logs"))
-            .env(
-                "FN8_SHORTCUT_DIRS",
-                std::env::join_paths(self.shortcut_dirs()).unwrap(),
-            )
-            .env("APPDATA", self.path("appdata"))
-            .stdin(Stdio::null());
-        command
-    }
-
-    /// Stages a package `version` with `recorder` as its `fn8.exe` and publishes it with
-    /// `fn8-update --pack`. The app is a stand-in that exits at once (a copy of the
-    /// updater, which refuses the flag `--updated`): no window opens.
-    fn publish(&self, version: &str, recorder: &Path) -> PathBuf {
-        let package = self.path("updates").join(format!("{version}+abc1234"));
-        std::fs::create_dir_all(package.join("bin")).unwrap();
-        std::fs::copy(recorder, package.join("fn8.exe")).unwrap();
-        std::fs::copy(UPDATER, package.join("fn8-ui.exe")).unwrap();
-        std::fs::copy(UPDATER, package.join("fn8-update.exe")).unwrap();
-        std::fs::write(package.join("bin").join("marker.txt"), version).unwrap();
-        let notes = self.path(&format!("notes-{version}.txt"));
-        std::fs::write(&notes, format!("Merge WP-T{version}: a change\n")).unwrap();
-        let output = self
-            .updater()
-            .arg("--pack")
-            .arg(&package)
-            .args(["--version", version, "--sha", "abc1234", "--notes-file"])
-            .arg(&notes)
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "pack: {}", text(&output));
-        package
-    }
-
-    fn install(&self, package: &Path) {
-        let output = self
-            .updater()
-            .arg("--install")
-            .arg(package)
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "install: {}", text(&output));
-    }
-
-    /// The flags of a synthetic test recorder on the test pipe.
-    fn recorder_args(&self, run_for: &str) -> Vec<String> {
-        let mut args: Vec<String> = [
-            "--console",
-            "--synthetic",
-            "--no-tray",
-            "--no-sound",
-            "--no-clipboard",
-            "--mic",
-            "off",
-            "--normalize",
-            "off",
-            "--seconds",
-            "5",
-            "--run-for",
-            run_for,
-            "--pipe",
-        ]
-        .map(String::from)
-        .to_vec();
-        args.push(self.pipe.clone());
-        args.push("--out-dir".into());
-        args.push(self.path("clips").display().to_string());
-        args.push("--library-db".into());
-        args.push(self.path("library.db").display().to_string());
-        args
-    }
-
-    /// Starts the installed recorder as the app would, and waits until it answers.
-    fn start_installed_recorder(&self) -> Child {
-        let mut child = Command::new(self.layout().app().join("fn8.exe"))
-            .args(self.recorder_args("60"))
-            .env("APPDATA", self.path("appdata"))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        assert!(
-            answers(&self.pipe, Duration::from_secs(20)),
-            "the installed recorder does not answer"
-        );
-        assert!(child.try_wait().unwrap().is_none());
-        child
-    }
-
-    /// Ends the test recorder on the pipe with `Quit` and waits until no program of the
-    /// install root runs.
-    fn quit_recorder(&self) {
-        if let Ok(client) = Client::connect_to(&self.pipe, Duration::from_secs(1)) {
-            let (mut sender, _) = client.split();
-            let _ = sender.send(&Request::Quit);
-        }
-        let left = wait_until_none_in(&self.path("root"), Instant::now() + Duration::from_secs(25))
-            .unwrap();
-        assert_eq!(left, [], "programs of the test install still run");
-    }
-}
-
-fn text(output: &Output) -> String {
-    format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    )
-}
-
-/// True if the recorder on `pipe` answers `GetStatus` within `limit`.
-fn answers(pipe: &str, limit: Duration) -> bool {
-    let deadline = Instant::now() + limit;
-    while Instant::now() < deadline {
-        if let Ok(client) = Client::connect_to(pipe, Duration::from_millis(500)) {
-            let (mut sender, mut receiver) = client.split();
-            if sender.send(&Request::GetStatus).is_ok()
-                && let Ok(Some(Event::Status(_))) = receiver.recv()
-            {
-                return true;
-            }
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    false
-}
-
-/// `target/debug/fn8.exe`, next to the updater.
-fn built_recorder() -> PathBuf {
-    let exe = Path::new(UPDATER).with_file_name("fn8.exe");
-    assert!(
-        exe.is_file(),
-        "{} is missing: run `cargo build -p fn8` first",
-        exe.display()
-    );
-    exe
-}
 
 /// Runs `fn8-update --update` and collects its log lines with their arrival times.
 fn run_update(
@@ -251,17 +58,7 @@ fn run_update(
             }
         });
     }
-    let deadline = Instant::now() + Duration::from_secs(60);
-    let status = loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            break status;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "fn8-update did not end within 60 s"
-        );
-        std::thread::sleep(Duration::from_millis(20));
-    };
+    let status = common::wait_limited(&mut child, Duration::from_secs(60));
     let exited = Instant::now();
     // The last lines were written before the exit: give the reader a moment.
     std::thread::sleep(Duration::from_millis(300));
@@ -276,10 +73,6 @@ fn line_time(lines: &[(Instant, String)], needle: &str) -> Instant {
         .find(|(_, line)| line.contains(needle))
         .unwrap_or_else(|| panic!("no log line with {needle:?}"))
         .0
-}
-
-fn installed(env: &Env) -> VersionInfo {
-    env.layout().installed().expect("app\\version.json")
 }
 
 #[test]
@@ -319,7 +112,7 @@ fn first_install_makes_one_fn8_shortcut_and_removes_only_the_test_build_shortcut
     let package = env.publish("0.1.1", Path::new(UPDATER));
     env.install(&package);
 
-    assert_eq!(installed(&env).version, "0.1.1");
+    assert_eq!(env.installed().version, "0.1.1");
     assert!(env.layout().app().join("bin").join("marker.txt").is_file());
     let app_exe = env.layout().app().join("fn8-ui.exe");
     for links in env.shortcut_dirs() {
@@ -346,6 +139,83 @@ fn first_install_makes_one_fn8_shortcut_and_removes_only_the_test_build_shortcut
     }
 }
 
+/// WP-UP3 acceptance 1: a valid package installs; a changed manifest, a wrong key, a
+/// missing `.sig` or a file with a wrong SHA-256 is refused, and nothing changes.
+#[test]
+fn only_a_validly_signed_package_installs_and_a_refused_one_changes_nothing() {
+    let env = Env::new("signed");
+    let a = env.publish("0.1.1", Path::new(UPDATER));
+    env.install(&a);
+    let before = env.snapshot_root();
+    let b = env.publish("0.1.2", Path::new(UPDATER));
+    let manifest = std::fs::read(b.join("manifest.json")).unwrap();
+    let signature = std::fs::read(b.join("manifest.sig")).unwrap();
+    let verify = |package: &Path| env.updater().arg("--verify").arg(package).output().unwrap();
+    assert!(verify(&b).status.success(), "{}", text(&verify(&b)));
+
+    let refused = |case: &str, needle: &str| {
+        let output = env.try_install(&b);
+        assert_eq!(output.status.code(), Some(1), "{case}: {}", text(&output));
+        assert!(
+            text(&output).contains(needle),
+            "{case}: no {needle:?} in {}",
+            text(&output)
+        );
+        assert!(!verify(&b).status.success(), "{case}: --verify accepts it");
+        assert_eq!(env.snapshot_root(), before, "{case}: the install changed");
+    };
+
+    // 1. A changed manifest: one note more, the files still match.
+    let changed = String::from_utf8(manifest.clone())
+        .unwrap()
+        .replace("a change", "a change, and more");
+    std::fs::write(b.join("manifest.json"), changed).unwrap();
+    refused("changed manifest", "signature is invalid");
+    std::fs::write(b.join("manifest.json"), &manifest).unwrap();
+
+    // 2. Signed with a key that the updater does not trust.
+    let info = fn8_update::Manifest::parse(std::str::from_utf8(&manifest).unwrap())
+        .unwrap()
+        .info();
+    package::write_manifest(&b, &info, vec![], Some(&SigningKey::from_bytes(&[9u8; 32]))).unwrap();
+    refused("wrong key", "signature is invalid");
+
+    // 3. No signature.
+    std::fs::write(b.join("manifest.json"), &manifest).unwrap();
+    std::fs::remove_file(b.join("manifest.sig")).unwrap();
+    refused("missing manifest.sig", "not signed");
+
+    // 4. A file with a wrong SHA-256 (same size).
+    std::fs::write(b.join("manifest.sig"), &signature).unwrap();
+    std::fs::write(b.join("bin").join("marker.txt"), "0.1.9").unwrap();
+    refused(
+        "wrong SHA-256",
+        "bin/marker.txt is not the file of the manifest",
+    );
+
+    // `--pack` refuses a key that this build does not trust.
+    let other = env.path("keys").join("other.key");
+    let output = env.updater().arg("--keygen").arg(&other).output().unwrap();
+    assert!(output.status.success());
+    let output = env
+        .updater()
+        .arg("--pack")
+        .arg(&b)
+        .args(["--version", "0.1.2", "--sha", "abc1234", "--key"])
+        .arg(&other)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert!(text(&output).contains("is not in TRUSTED_KEYS"));
+
+    // The valid package installs.
+    std::fs::write(b.join("bin").join("marker.txt"), "0.1.2").unwrap();
+    std::fs::write(b.join("manifest.json"), &manifest).unwrap();
+    std::fs::write(b.join("manifest.sig"), &signature).unwrap();
+    env.install(&b);
+    assert_eq!(env.installed().version, "0.1.2");
+}
+
 #[test]
 fn a_new_recorder_that_ends_at_once_is_rolled_back_and_a_broken_package_changes_nothing() {
     let env = Env::new("crash");
@@ -358,7 +228,7 @@ fn a_new_recorder_that_ends_at_once_is_rolled_back_and_a_broken_package_changes_
     std::fs::write(b.join("bin").join("marker.txt"), "0.1.9").unwrap();
     let (code, _) = run_update(&env, &b, &env.recorder_args("5"));
     assert_eq!(code, Some(1));
-    assert_eq!(installed(&env).version, "0.1.1");
+    assert_eq!(env.installed().version, "0.1.1");
     std::fs::write(b.join("bin").join("marker.txt"), "0.1.2").unwrap();
 
     let (code, lines) = run_update(&env, &b, &env.recorder_args("5"));
@@ -366,7 +236,7 @@ fn a_new_recorder_that_ends_at_once_is_rolled_back_and_a_broken_package_changes_
     let took = line_time(&lines, "<exit>") - line_time(&lines, "starting the new recorder");
     println!("rollback {took:?} after the start of the new recorder");
     assert!(took <= ROLLBACK_LIMIT, "rollback took {took:?}");
-    assert_eq!(installed(&env).version, "0.1.1");
+    assert_eq!(env.installed().version, "0.1.1");
     assert_eq!(
         std::fs::read_to_string(env.layout().app().join("bin").join("marker.txt")).unwrap(),
         "0.1.1"
@@ -391,7 +261,7 @@ fn gpu_update_from_a_to_b_replaces_the_files_and_the_new_recorder_answers() {
     assert_eq!(code, Some(0), "exit code of an update");
     // A ended by itself after Quit (the updater never ends a process by force).
     assert!(old.wait().unwrap().success(), "recorder A after Quit");
-    let info = installed(&env);
+    let info = env.installed();
     assert_eq!(
         (info.version.as_str(), info.sha.as_str()),
         ("0.1.2", "abc1234")
@@ -436,7 +306,7 @@ fn gpu_a_new_recorder_that_never_answers_is_rolled_back_within_15_s() {
         took <= ROLLBACK_LIMIT,
         "rollback took {took:?}, limit {ROLLBACK_LIMIT:?}"
     );
-    let info = installed(&env);
+    let info = env.installed();
     assert_eq!(info.version, "0.1.1");
     assert_eq!(
         std::fs::read_to_string(env.layout().app().join("bin").join("marker.txt")).unwrap(),

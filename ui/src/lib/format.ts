@@ -27,6 +27,11 @@ export function sizeBadge(bytes: number, limit: number): { text: string; over: b
   return { text: `${mb(bytes)}/${limitMb(limit)} MB`, over: bytes > limit };
 }
 
+/** The download of an update, for example "12.4/31.8 MB". */
+export function downloadText(done: number, total: number): string {
+  return `${mb(Math.min(done, total))}/${mb(total)} MB`;
+}
+
 /** Storage in the sidebar: "3.2/50 GB", or "3.2 GB" with no cap. */
 export function storageText(used: number, cap: number | null): string {
   return cap === null ? `${gb(used)} GB` : `${gb(used)}/${limitMb(cap / 1000)} GB`;

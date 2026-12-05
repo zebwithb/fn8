@@ -540,7 +540,8 @@ Section 10.6 gives the tooltip of each row.
 | App | `Startup` | Switch | `start_with_windows` |
 | App | `Theme` | Select: `Dark`, `Light`, `System` | `ui.theme` |
 | App | `Config` | The path of `config.toml`, and `Open` | |
-| App | `Version` | Data: `<version> · <sha>`, then `Check`. While a check runs: `Checking`, disabled. After a check: check mark and `Up to date`, or warning mark and `Check failed`. Development build: `Check` disabled. fn8 also checks at the start and once an hour. A click restarts the hour (WP-UP2). | |
+| App | `Version` | Data: `<version> · <sha>`, then `Check`. While a check runs: `Checking`, disabled. After a check: check mark and `Up to date`, or warning mark and `Check failed`. Development build: `Check` disabled. fn8 also checks at the start and once an hour. A click restarts the hour (WP-UP2). A click always looks on GitHub too (WP-UP3). | |
+| App | `Online check` | Switch. On: the check at the start and once an hour also looks for a new release on GitHub. Off: no network at all; a click on `Check` still looks (WP-UP3). | `updates.check_online` |
 
 More rules:
 
@@ -716,6 +717,7 @@ The numbers in a tooltip and in a `title` are computed (the limit, the range, th
 | Warning | `No key` | The key | `If the game runs as administrator, fn8 cannot see the key.` | `Retry` | Settings (Save), 10 s after `Test` |
 | Error | `Key not permitted` | The key | `Esc, Enter, Space and Tab control the UI, so fn8 cannot use them.` | | Settings (Save) |
 | Info | `Update ready` | `<version> · <sha>` | The notes of the package, 5 lines or fewer | `Install` | Library, Settings (App), also after `Check` (WP-UP1, WP-UP2) |
+| Waiting | `Downloading` | `<done>/<total> MB` | `fn8 downloads only the changed files, then checks the signature.` | `Cancel` | After `Install` of a release on GitHub. Cancel or a failed download changes nothing; a failed download shows the snackbar `Update failed` (WP-UP3) |
 
 `Details` shows `Status.encoder` and the error text as data that the user can select.
 
@@ -749,9 +751,10 @@ The numbers in a tooltip and in a `title` are computed (the limit, the range, th
 | App | `Theme` | `Dark`, `Light`, `System` | `Dark is black and light is white.` |
 | App | `Config` | `Open` | `A change applies at once, and fn8 keeps the comments in the file.` |
 | App | `Version` | `<version> · <sha>` | `The installed version and its git commit.` |
-| App | `Version` | `Check` | `Look in the update folder now.` |
+| App | `Version` | `Check` | `Look for a new version now.` |
 | App | `Version` | `Check` (development build) | `Only the installed fn8 updates.` |
 | App | `Version` | `Check failed` | The error of the check. |
+| App | `Online check` | | `Looks for new fn8 releases on GitHub.` |
 
 Section names: `Clip`, `Capture`, `Audio`, `Save`, `Storage`, `Games`, `App`.
 

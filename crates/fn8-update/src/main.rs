@@ -5,24 +5,28 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::path::{Path, PathBuf};
+use std::io::{BufRead, Write};
 use std::process::ExitCode;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use fn8_update::cli::{Job, USAGE, parse_args};
 use fn8_update::layout::Layout;
 use fn8_update::manifest::{VersionInfo, utc_now};
+use fn8_update::online::{OnlineError, Progress};
 use fn8_update::paths::Paths;
-use fn8_update::update::{self, UpdateOutcome, UpdatePlan};
-use fn8_update::{package, shortcut};
+use fn8_update::update::{self, DownloadLine, UpdateError, UpdateOutcome, UpdatePlan};
+use fn8_update::{logging, package, shortcut, sign};
 
-/// The log file name.
-const LOG_FILE: &str = "fn8-update.log";
-/// A log larger than this moves to `fn8-update.1.log` at the start.
-const LOG_LIMIT: u64 = 1_000_000;
 /// Exit code: the new version failed and the old one runs again.
 const EXIT_ROLLED_BACK: u8 = 3;
 /// Exit code: fn8 did not exit, nothing changed.
 const EXIT_NOT_REPLACED: u8 = 4;
+/// Exit code: the download was cancelled, nothing changed.
+const EXIT_CANCELLED: u8 = 5;
+/// The shortest time between two progress lines of `--download`.
+const PROGRESS_EVERY: Duration = Duration::from_millis(100);
 
 fn main() -> ExitCode {
     let args = match parse_args(std::env::args().skip(1)) {
@@ -33,22 +37,29 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    if args.console || args.job == Job::Help {
+    let prints = matches!(
+        args.job,
+        Job::Help | Job::Keygen { .. } | Job::Verify { .. }
+    );
+    if args.console || prints {
         attach_parent_console();
     }
     if args.job == Job::Help {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
     }
-    let Some(paths) = Paths::from_env(|name| std::env::var_os(name).map(PathBuf::from)) else {
+    let Some(paths) = Paths::from_process() else {
         eprintln!("fn8-update: LOCALAPPDATA is not set");
         return ExitCode::FAILURE;
     };
-    init_log(args.console, &paths.logs);
+    logging::init(args.console, &paths.logs);
     match run(args.job, &paths) {
         Ok(code) => code,
         Err(message) => {
             tracing::error!("{message}");
+            if prints {
+                eprintln!("fn8-update: {message}");
+            }
             ExitCode::FAILURE
         }
     }
@@ -58,18 +69,34 @@ fn run(job: Job, paths: &Paths) -> Result<ExitCode, String> {
     let layout = Layout::new(&paths.install_root);
     match job {
         Job::Help => unreachable!("--help returns before the log starts"),
-        Job::Check => {
-            let result = update::check(&layout, &paths.updates);
+        Job::Check { online } => {
+            let local = [paths.updates.as_path(), paths.downloads.as_path()];
+            let url = online.then_some(paths.release_url.as_str());
+            let result = update::check(&layout, &local, url);
             println!(
                 "{}",
                 serde_json::to_string(&result).map_err(|e| e.to_string())?
             );
+        }
+        Job::Download => return Ok(download(&layout, paths)),
+        Job::Keygen { file } => {
+            let public =
+                sign::generate_key(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+            tracing::info!("new release key {public} in {}", file.display());
+            println!(
+                "Private key: {} (only this user can read it).",
+                file.display()
+            );
+            println!("Public key:  {public}");
+            println!("Add this line to TRUSTED_KEYS in crates/fn8-update/src/sign.rs:");
+            println!("    \"{public}\",");
         }
         Job::Pack {
             dir,
             version,
             sha,
             notes_file,
+            key,
         } => {
             let notes = match notes_file {
                 Some(file) => std::fs::read_to_string(&file)
@@ -81,18 +108,41 @@ fn run(job: Job, paths: &Paths) -> Result<ExitCode, String> {
                     .collect(),
                 None => Vec::new(),
             };
+            let key = key.map(|file| sign::read_key(&file)).transpose()?;
+            if let Some(key) = &key
+                && !sign::is_trusted(&key.verifying_key())
+            {
+                return Err(format!(
+                    "the key {} is not in TRUSTED_KEYS of this build: a package signed with it \
+                     does not install. Add it to crates/fn8-update/src/sign.rs and build again",
+                    sign::public_key_hex(key)
+                ));
+            }
             let info = VersionInfo {
                 version,
                 sha,
                 built_at: utc_now(),
             };
-            let manifest =
-                package::write_manifest(&dir, &info, notes).map_err(|e| e.to_string())?;
+            let manifest = package::write_manifest(&dir, &info, notes, key.as_ref())
+                .map_err(|e| e.to_string())?;
             tracing::info!(
-                "manifest of {} with {} files written in {}",
+                "manifest of {} with {} files written in {}{}",
                 info.package_name(),
                 manifest.files.len(),
-                dir.display()
+                dir.display(),
+                if key.is_some() {
+                    ", signed"
+                } else {
+                    ", not signed"
+                }
+            );
+        }
+        Job::Verify { package } => {
+            let verified = package::verify(&package).map_err(|e| e.to_string())?;
+            println!(
+                "{} verified: signature and {} files.",
+                verified.manifest.info().package_name(),
+                verified.manifest.files.len()
             );
         }
         Job::Install { package } => {
@@ -129,28 +179,72 @@ fn run(job: Job, paths: &Paths) -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// The log: stderr with `--console`, else `fn8-update.log` in `dir` (appended; a log over
-/// [`LOG_LIMIT`] moves to `fn8-update.1.log` first). Without a log folder the log is lost.
-fn init_log(console: bool, dir: &Path) {
-    let builder = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .with_target(false);
-    if console {
-        builder.with_writer(std::io::stderr).init();
-        return;
+/// `--download`: JSON lines on stdout ([`DownloadLine`]). A line `cancel` on stdin sets the
+/// cancel flag; the end of stdin does not.
+fn download(layout: &Layout, paths: &Paths) -> ExitCode {
+    let cancel = Arc::new(AtomicBool::new(false));
+    {
+        let cancel = Arc::clone(&cancel);
+        std::thread::spawn(move || {
+            for line in std::io::stdin().lock().lines() {
+                match line {
+                    Ok(line) if line.trim() == "cancel" => {
+                        tracing::info!("download cancelled by the app");
+                        cancel.store(true, Ordering::Relaxed);
+                        return;
+                    }
+                    Ok(_) => {}
+                    Err(_) => return,
+                }
+            }
+        });
     }
-    if std::fs::create_dir_all(dir).is_err() {
-        builder.with_writer(std::io::sink).init();
-        return;
+    let mut last: Option<Instant> = None;
+    let progress = |p: Progress| {
+        let due = last.is_none_or(|at| at.elapsed() >= PROGRESS_EVERY);
+        if due || p.done == p.total {
+            last = Some(Instant::now());
+            emit(&DownloadLine::Progress {
+                done_bytes: p.done,
+                total_bytes: p.total,
+            });
+        }
+    };
+    match update::download(
+        layout,
+        &paths.downloads,
+        &paths.release_url,
+        progress,
+        &cancel,
+    ) {
+        Ok(package) => {
+            tracing::info!("downloaded and verified {}", package.dir.display());
+            emit(&DownloadLine::Done {
+                package: package.dir,
+            });
+            ExitCode::SUCCESS
+        }
+        Err(UpdateError::Online(OnlineError::Cancelled)) => {
+            emit(&DownloadLine::Cancelled);
+            ExitCode::from(EXIT_CANCELLED)
+        }
+        Err(e) => {
+            tracing::error!("download failed: {e}");
+            emit(&DownloadLine::Failed {
+                error: e.to_string(),
+            });
+            ExitCode::FAILURE
+        }
     }
-    let log = dir.join(LOG_FILE);
-    if std::fs::metadata(&log).is_ok_and(|m| m.len() > LOG_LIMIT) {
-        let _ = std::fs::rename(&log, dir.join("fn8-update.1.log"));
+}
+
+/// Prints one JSON line on stdout and flushes it.
+fn emit(line: &DownloadLine) {
+    let mut out = std::io::stdout().lock();
+    if let Ok(text) = serde_json::to_string(line) {
+        let _ = writeln!(out, "{text}");
+        let _ = out.flush();
     }
-    builder
-        .with_ansi(false)
-        .with_writer(tracing_appender::rolling::never(dir, LOG_FILE))
-        .init();
 }
 
 /// Joins the console of the program that started this one, when stdout goes nowhere (the

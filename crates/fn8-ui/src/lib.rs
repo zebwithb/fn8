@@ -37,12 +37,17 @@
 //!   square corners (`DWMWCP_DONOTROUND`) and a title bar in the theme color.
 //!   [`run`] first starts `fn8.exe` from its own folder, hidden, when the
 //!   recorder pipe is absent. Closing the window leaves the recorder running.
-//! - Updates (WP-UP1, `docs/install.md`): the commands `check_update` (runs
-//!   `fn8-update.exe --check` on the local update folder, no network; only an
-//!   installed app, from `<root>\app\`, checks), `install_update` (starts the
-//!   updater of the package and exits) and `take_updated` (the version of
-//!   `--updated <version>`, once). [`AppInfo`] has the version and git commit
-//!   of `version.json`; [`UpdateInfo`] is one newer package.
+//! - Updates (WP-UP1, WP-UP3, `docs/install.md`): the app itself makes no
+//!   network call; `fn8-update.exe` does. The commands: `check_update(manual)`
+//!   (runs `fn8-update.exe --check` on the local update and download folders;
+//!   with `--online` also on the signed GitHub release, when the click is
+//!   `manual` or when `updates.check_online` is on and no game runs; only an
+//!   installed app, from `<root>\app\`, checks), `install_update(online)`
+//!   (downloads an online release with the event `UiEvent::UpdateProgress`,
+//!   then starts the updater of the package and exits), `cancel_update` (stops
+//!   the download) and `take_updated` (the version of `--updated <version>`,
+//!   once). [`AppInfo`] has the version and git commit of `version.json`;
+//!   [`UpdateInfo`] is one newer version.
 //!
 //! The frontend lives in `ui/`. `ui/src/lib/types.ts` mirrors the JSON of
 //! these types, and `tests/contract.rs` writes the fixtures that its tests read.
@@ -166,6 +171,7 @@ pub fn run_with_backend(
             commands::pick_program,
             commands::check_update,
             commands::install_update,
+            commands::cancel_update,
             commands::take_updated,
         ])
         .run(tauri::generate_context!())

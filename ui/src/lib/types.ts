@@ -124,6 +124,12 @@ export interface UiConfig {
   theme: Theme;
 }
 
+/** fn8_types::config::UpdatesConfig. Only fn8-ui reads it. */
+export interface UpdatesConfig {
+  /** Look for new releases on GitHub at the start and once an hour. Off: no network; `Check` still works. */
+  check_online: boolean;
+}
+
 /** fn8_types::config::Config */
 export interface Config {
   clip: ClipConfig;
@@ -134,6 +140,7 @@ export interface Config {
   storage: StorageConfig;
   games: GamesConfig;
   ui: UiConfig;
+  updates: UpdatesConfig;
   start_with_windows: boolean;
 }
 
@@ -308,7 +315,8 @@ export type UiEvent =
   | { type: "status"; status: Status | null }
   | { type: "clip_saved"; path: string; bytes: number }
   | { type: "recorder_error"; message: string }
-  | { type: "export_progress"; done_ms: number; total_ms: number };
+  | { type: "export_progress"; done_ms: number; total_ms: number }
+  | { type: "update_progress"; done_bytes: number; total_bytes: number };
 
 /** fn8_ui::AppInfo */
 export interface AppInfo {
@@ -319,7 +327,7 @@ export interface AppInfo {
   config_path: string | null;
 }
 
-/** fn8_ui::UpdateInfo: a complete newer package in the local update folder. */
+/** fn8_ui::UpdateInfo: a newer version, in a local folder or the release on GitHub. */
 export interface UpdateInfo {
   version: string;
   sha: string;
@@ -327,7 +335,8 @@ export interface UpdateInfo {
   built_at: string;
   /** The subjects of the merge commits since the previous package. */
   notes: string[];
-  package: string;
+  /** The package folder. `null`: the release on GitHub; Install downloads it first. */
+  package: string | null;
 }
 
 /** fn8_ui::RunningProgram */

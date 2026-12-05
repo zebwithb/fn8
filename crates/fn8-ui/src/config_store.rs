@@ -6,7 +6,7 @@ use std::path::Path;
 
 use fn8_types::config::{
     AudioConfig, CaptureConfig, ClipConfig, Config, ConfirmConfig, GamesConfig, HotkeyConfig,
-    StorageConfig, UiConfig,
+    StorageConfig, UiConfig, UpdatesConfig,
 };
 use serde::Serialize;
 use toml_edit::{DocumentMut, Item, Table, TableLike, Value};
@@ -38,6 +38,7 @@ pub fn update_config_toml(existing_toml: &str, config: &Config) -> Result<String
         storage,
         games,
         ui,
+        updates,
         start_with_windows,
     } = config;
     let root = doc.as_table_mut();
@@ -122,6 +123,10 @@ pub fn update_config_toml(existing_toml: &str, config: &Config) -> Result<String
     let UiConfig { theme } = ui;
     let t = section(root, "ui");
     set(t, "theme", Some(edit_value(theme)?));
+
+    let UpdatesConfig { check_online } = updates;
+    let t = section(root, "updates");
+    set(t, "check_online", Some(edit_value(check_online)?));
 
     Ok(doc.to_string())
 }
@@ -270,6 +275,9 @@ answer = 42
             },
             ui: UiConfig {
                 theme: Theme::Light,
+            },
+            updates: UpdatesConfig {
+                check_online: false,
             },
             start_with_windows: true,
         }

@@ -57,6 +57,10 @@ pub enum BackendError {
     /// The user stopped the export. The UI shows no error for it.
     #[error("cancelled")]
     Cancelled,
+    /// The update check, download or install failed. The text is the reason of
+    /// `fn8-update.exe`, for example `no internet connection (…)`.
+    #[error("{0}")]
+    Update(String),
     /// A Windows call failed.
     #[error("Windows error: {0}")]
     Windows(#[from] windows::core::Error),

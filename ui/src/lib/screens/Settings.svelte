@@ -587,6 +587,10 @@
             <button class="btn" type="button" disabled={!info || button.disabled} title={button.tip} onclick={() => void checkUpdateNow()}>{button.label}</button>
           {/snippet}
           {@render row("Version", info !== null && info.sha === null ? "Only the installed fn8 updates." : "The installed version and its git commit.", version)}
+          {#snippet onlineCheck()}
+            <Switch aria="Online check" checked={c.updates.check_online} onchange={(on) => update((next) => (next.updates.check_online = on))} />
+          {/snippet}
+          {@render row("Online check", "Looks for new fn8 releases on GitHub.", onlineCheck)}
           <UpdateBar />
         {/if}
       </section>

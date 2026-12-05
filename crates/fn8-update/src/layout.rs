@@ -239,7 +239,9 @@ mod tests {
             let p = make_package(&updates, "0.1.2", "2026-12-05T11:00:00Z", "BB");
             std::fs::write(p.dir.join("extra.dll"), "only in B").unwrap();
             let info = p.manifest.info();
-            let manifest = crate::package::write_manifest(&p.dir, &info, vec![]).unwrap();
+            let key = crate::sign::tests::test_key();
+            let manifest =
+                crate::package::write_manifest(&p.dir, &info, vec![], Some(&key)).unwrap();
             Package {
                 dir: p.dir,
                 manifest,

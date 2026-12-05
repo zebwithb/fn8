@@ -61,6 +61,7 @@ export const SCENARIOS = [
   "update-ready",
   "update-error",
   "update-dev",
+  "update-slow",
 ] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
@@ -70,6 +71,11 @@ const HOTKEY_TEST_MS = 10_000;
 const EXPORT_MS = 1_200;
 /** The update checks of the `update-*` scenarios take this long, so `Checking` shows. */
 const UPDATE_CHECK_DELAY_MS = 800;
+/** The mock download of an online update takes this long and has this size. */
+const DOWNLOAD_MS = 1_200;
+const DOWNLOAD_BYTES = 31_800_000;
+/** `update-slow` stops at this part of the download until Cancel. */
+const SLOW_DOWNLOAD_STOP = 0.39;
 /** `export-slow` stops at this part of the export until Cancel. */
 const SLOW_EXPORT_STOP = 0.62;
 const FORBIDDEN_NAME = /[<>:"/\\|?*\u0000-\u001f]/;
@@ -87,6 +93,8 @@ export interface MockAuditLog {
   updatesInstalled: number;
   /** Calls of `checkUpdate`. */
   updateChecks: number;
+  /** Calls of `checkUpdate` that went online. */
+  onlineChecks: number;
 }
 
 export class MockBackend implements Backend {
@@ -102,6 +110,7 @@ export class MockBackend implements Backend {
     saveNowCount: 0,
     updatesInstalled: 0,
     updateChecks: 0,
+    onlineChecks: 0,
   };
   private state: Status | null = structuredClone(statusFixture) as Status;
   private clips: ClipMeta[] = structuredClone(clipsFixture) as ClipMeta[];
@@ -111,6 +120,7 @@ export class MockBackend implements Backend {
   private handlers = new Set<(event: UiEvent) => void>();
   private scenarioSent = false;
   private cancelExportRun: (() => void) | null = null;
+  private cancelDownloadRun: (() => void) | null = null;
   /** `updated`: the version that `takeUpdated` returns once. */
   private updatedVersion: string | null = null;
   /** The stored edits of each clip. */
@@ -489,24 +499,59 @@ export class MockBackend implements Backend {
   }
 
   /**
-   * `update`: a newer complete package waits in the update folder. The `update-*`
-   * scenarios wait 800 ms. `update-none`: no package. `update-ready`: no package at
-   * the first check, then a package. `update-error`: the check fails.
+   * `update`: a newer release waits on GitHub (online). The `update-*` scenarios wait
+   * 800 ms. `update-none`: no update. `update-ready`: none at the first check, then one.
+   * `update-slow`: as `update`, and its download stops at 39 % until Cancel.
+   * `update-error`: the check fails. A check goes online on a click (`manual`) or with
+   * `updates.check_online`; without it the mock offers nothing (no local package).
    */
-  async checkUpdate(): Promise<UpdateInfo | null> {
+  async checkUpdate(manual: boolean): Promise<UpdateInfo | null> {
     this.audit.updateChecks += 1;
+    const online = manual || this.config.updates.check_online;
+    if (online) this.audit.onlineChecks += 1;
     if (this.scenario.startsWith("update-")) {
       const { promise, resolve } = Promise.withResolvers<void>();
       setTimeout(resolve, UPDATE_CHECK_DELAY_MS);
       await promise;
     }
-    if (this.scenario === "update-error") throw new Error("Cannot read the update folder");
-    const offer = this.scenario === "update" || (this.scenario === "update-ready" && this.audit.updateChecks > 1);
+    if (this.scenario === "update-error") throw new Error("no internet connection (mock)");
+    const offer =
+      online &&
+      (this.scenario === "update" || this.scenario === "update-slow" || (this.scenario === "update-ready" && this.audit.updateChecks > 1));
     return offer ? structuredClone(updateInfoFixture) : null;
   }
 
-  async installUpdate(): Promise<void> {
+  /** A release on GitHub (`package` null) downloads first: progress events over 1.2 s. */
+  async installUpdate(update: UpdateInfo): Promise<void> {
+    if (update.package === null) await this.download();
     this.audit.updatesInstalled += 1;
+  }
+
+  private download(): Promise<void> {
+    const { promise, resolve, reject } = Promise.withResolvers<void>();
+    const started = performance.now();
+    const stopAt = this.scenario === "update-slow" ? SLOW_DOWNLOAD_STOP : 1;
+    const tick = () => {
+      const part = Math.min((performance.now() - started) / DOWNLOAD_MS, stopAt);
+      this.emit({ type: "update_progress", done_bytes: Math.round(DOWNLOAD_BYTES * part), total_bytes: DOWNLOAD_BYTES });
+      if (part >= 1) {
+        clearInterval(timer);
+        this.cancelDownloadRun = null;
+        resolve();
+      }
+    };
+    const timer = setInterval(tick, 100);
+    this.cancelDownloadRun = () => {
+      clearInterval(timer);
+      this.cancelDownloadRun = null;
+      reject(new Error("cancelled"));
+    };
+    tick();
+    return promise;
+  }
+
+  async cancelUpdate(): Promise<void> {
+    this.cancelDownloadRun?.();
   }
 
   async takeUpdated(): Promise<string | null> {
