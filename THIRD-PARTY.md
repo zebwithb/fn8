@@ -7,4 +7,4 @@
 
 The FFmpeg DLLs are unmodified and loaded at run time. You can replace them with your own build of the same version.
 
-Rust and JavaScript dependencies are listed in `Cargo.lock` and `ui/bun.lock`, under their own licenses (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode).
+Rust and JavaScript dependencies are listed in `Cargo.lock` and `ui/bun.lock`, under their own licenses: permissive ones (MIT, Apache-2.0, BSD, ISC, Zlib, BSL-1.0, Unicode-3.0, CDLA-Permissive-2.0 and similar), and MPL-2.0 for `cssparser`, `cssparser-macros`, `dtoa-short`, `option-ext` and `selectors` (unmodified; source on crates.io).

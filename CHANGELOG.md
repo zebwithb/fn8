@@ -1,6 +1,12 @@
 # Changelog
 
-## 0.1 (first public release)
+## 0.1.162
+
+- Install with one file: `fn8-setup.exe`.
+- Updates come from GitHub Releases. Every update is signed, and only changed files download.
+- Settings > App: `Online check` switch.
+
+## 0.1.156 (first public release)
 
 - F8 saves the last 30 s as an MP4 under 20 MB or 50 MB.
 - Game detection and game-window capture.

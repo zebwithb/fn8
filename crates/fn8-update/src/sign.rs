@@ -36,7 +36,10 @@ pub const SIGNATURE_FILE: &str = "manifest.sig";
 /// The public keys (64 hex digits each) whose signature the updater accepts. A list, so a
 /// new key can be added before the old one is removed. `fn8-update --keygen` prints the line
 /// for a new key.
-pub const TRUSTED_KEYS: &[&str] = &[];
+pub const TRUSTED_KEYS: &[&str] = &[
+    // The fn8 release key of 2026-12-05.
+    "a99c308ff6e651fc89e6816083fd9194720b56dec836a0f7bc745cc81b6fb3e2",
+];
 
 /// Debug builds only (tests): one more trusted public key, 64 hex digits. Release builds
 /// ignore this variable.
