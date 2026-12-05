@@ -23,7 +23,8 @@ use fn8_capture::{SyntheticMode, qpc_now};
 use fn8_library::Library;
 use fn8_media::{AacEncoder, AacSink, TrackRing, decode_track, read_tracks, write_tracks};
 use fn8_types::Ticks;
-use fn8_types::media::{AudioSink, Packet, PacketSink, VideoCodec};
+use fn8_types::config::EncodeProfile;
+use fn8_types::media::{AudioSink, Packet, PacketSink};
 use fn8_types::tracks::{TrackId, TrackInfo, tracks_path};
 use rsmpeg::ffi;
 
@@ -38,7 +39,8 @@ fn start(sources: SyntheticSources, seconds: u32) -> Recorder {
         seconds,
         limit_bytes: LIMIT,
         max_fps: 60,
-        codec: VideoCodec::H264,
+        profile: EncodeProfile::Classic,
+        fault_no_av1: false,
         fault_hooks: false,
     })
     .unwrap()

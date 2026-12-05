@@ -211,7 +211,14 @@ fn record_profile_clip(
         limit_bytes: PROFILE_LIMIT,
         normalize: true,
     };
-    let clip = save_clip(recorder.ring(), &library, &target, qpc_now()).unwrap();
+    let clip = save_clip(
+        recorder.ring(),
+        recorder.tracks(),
+        &library,
+        &target,
+        qpc_now(),
+    )
+    .unwrap();
     recorder.stop().unwrap();
     (clip, encoder)
 }
