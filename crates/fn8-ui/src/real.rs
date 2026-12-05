@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use fn8_export::{ExportJob, ExportMode, kept_ms};
+use fn8_export::{ExportJob, ExportMode};
 use fn8_ipc::{Client, ClientReceiver, ClientSender, IpcError};
 use fn8_library::{Library, LibraryError};
 use fn8_types::clip::ClipMeta;
@@ -23,12 +23,12 @@ use fn8_types::ipc::{Event, Request, Status};
 use fn8_types::time::Ticks;
 use fn8_types::tracks::{TrackId, tracks_path};
 
-use crate::backend::{Backend, EventSink, Recycler, SAVE_COPY_NEEDS_CUTS_ONLY};
+use crate::backend::{Backend, EventSink, Recycler};
 use crate::config_store::{read_config_file, write_config_file};
 use crate::error::BackendError;
 use crate::types::{
     ClipFilter, DeletedClip, ExportRequest, HotkeyTestResult, InputDevice, StorageUsage,
-    TrackAudio, UiEvent, edit_segments, vk_to_label,
+    TrackAudio, UiEvent, vk_to_label,
 };
 
 /// The most waveform columns that [`Backend::track_levels`] gives: one for each 3 px of a lane
@@ -402,9 +402,8 @@ impl Backend for RealBackend {
             .validate(source.duration_ms)
             .map_err(|err| BackendError::InvalidInput(err.to_string()))?;
         if request.keyframe_copy && !request.edits.is_cuts_only() {
-            return Err(BackendError::InvalidInput(SAVE_COPY_NEEDS_CUTS_ONLY.into()));
+            return Err(BackendError::CopyNeedsReencode);
         }
-        let segments = edit_segments(&request.edits);
         let cancel = Arc::new(AtomicBool::new(false));
         {
             let mut running = lock(&self.export);
@@ -417,7 +416,7 @@ impl Backend for RealBackend {
         let job = ExportJob {
             source: source.path.clone(),
             out: export_path(&source.path, request),
-            segments,
+            edits: request.edits.clone(),
             target: request.target.to_export(),
             mode: if request.keyframe_copy {
                 ExportMode::KeyframeCopy
@@ -427,7 +426,8 @@ impl Backend for RealBackend {
             // The profile of the config at export time.
             profile: self.read_config()?.clip.profile,
         };
-        let total_ms = kept_ms(&job.segments);
+        // The progress is a part of the whole export; the window shows it as export time.
+        let total_ms = job.edits.output_ms();
         let sink = lock(&self.recorder.sink).clone();
         let sent = Cell::new(None::<u32>);
         // About 100 events per encode: one for each 1% of the selection.
@@ -474,6 +474,10 @@ impl Backend for RealBackend {
             cancel.store(true, Ordering::Relaxed);
         }
         Ok(())
+    }
+
+    fn smooth_available(&self) -> bool {
+        fn8_export::smooth_available()
     }
 
     fn clip_edits(&self, path: &Path) -> Result<Option<ClipEdits>, BackendError> {
@@ -1401,18 +1405,19 @@ mod tests {
         );
     }
 
-    /// A real export through the backend: the new clip is in the library next to the
-    /// source, with its size, and progress events reach the window.
-    #[test]
-    #[ignore = "GPU: NVDEC and NVENC, and FFmpeg of fn8-dev for the test clip"]
-    fn gpu_export_adds_a_new_clip_and_keeps_the_source() {
-        let fixture = Fixture::new();
+    /// The dev FFmpeg of `scripts/dev-setup.ps1`, for the test clips and frames.
+    fn dev_ffmpeg() -> PathBuf {
+        PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap())
+            .join(r"fn8-dev\ffmpeg-8.1.3-lgpl-shared-20261130\bin\ffmpeg.exe")
+    }
+
+    /// A synthetic 10 s clip of 1600 x 900 at 60 fps with a 440 Hz tone, in the folder of the
+    /// game `Synthetic` of the fixture library.
+    fn synthetic_clip(fixture: &Fixture) -> PathBuf {
         let folder = fixture.paths.default_clip_folder.join("Synthetic");
         fs::create_dir_all(&folder).unwrap();
         let source = folder.join("Synthetic 1.mp4");
-        let ffmpeg = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap())
-            .join(r"fn8-dev\ffmpeg-8.1.3-lgpl-shared-20261130\bin\ffmpeg.exe");
-        let status = std::process::Command::new(ffmpeg)
+        let status = std::process::Command::new(dev_ffmpeg())
             .args([
                 "-hide_banner",
                 "-loglevel",
@@ -1449,16 +1454,32 @@ mod tests {
             .status()
             .unwrap();
         assert!(status.success());
+        source
+    }
+
+    /// The library entry of `path`, after the scan.
+    fn scanned(backend: &RealBackend, path: &Path) -> ClipMeta {
+        backend
+            .list_clips(&ClipFilter::default())
+            .unwrap()
+            .into_iter()
+            .find(|c| c.path == path)
+            .expect("the scan finds the test clip")
+    }
+
+    /// A real export through the backend: the new clip is in the library next to the
+    /// source, with its size, and progress events reach the window.
+    #[test]
+    #[ignore = "GPU: NVDEC and NVENC, and FFmpeg of fn8-dev for the test clip"]
+    fn gpu_export_adds_a_new_clip_and_keeps_the_source() {
+        let fixture = Fixture::new();
+        let source = synthetic_clip(&fixture);
+        let folder = source.parent().unwrap().to_path_buf();
         let backend = fixture.backend();
         let events = Arc::new(Mutex::new(Vec::new()));
         let seen = Arc::clone(&events);
         backend.subscribe(Arc::new(move |event| seen.lock().unwrap().push(event)));
-        let original = backend
-            .list_clips(&ClipFilter::default())
-            .unwrap()
-            .into_iter()
-            .find(|c| c.path == source)
-            .expect("the scan finds the test clip");
+        let original = scanned(&backend, &source);
 
         let request = export_request(
             source.clone(),
@@ -1494,5 +1515,111 @@ mod tests {
                 total_ms: 10_000
             })
         );
+    }
+
+    /// The edits of the editor reach the file through `export_clip`: a 2x part, the 9:16 crop
+    /// and a text item give the planned length (within 1 frame), a 506 x 900 picture from the
+    /// 1600 x 900 source, and a file under the target. With `FN8_EXPORT_FRAME=<png>`, the
+    /// frame at 4.5 s (the text item) goes to that file for a side by side with the editor.
+    #[test]
+    #[ignore = "GPU: NVDEC and NVENC, and FFmpeg of fn8-dev for the test clip"]
+    fn gpu_export_applies_speed_crop_and_text() {
+        use fn8_types::edit::{Part, Speed, TextItem, TextSize};
+
+        use crate::types::ExportPredictionRequest;
+
+        let fixture = Fixture::new();
+        let source = synthetic_clip(&fixture);
+        let backend = fixture.backend();
+        let original = scanned(&backend, &source);
+        let mut edits = ClipEdits::new(original.duration_ms);
+        edits.parts = vec![
+            Part {
+                start_ms: 0,
+                end_ms: 4_000,
+                removed: false,
+                speed: Speed::Double,
+            },
+            Part {
+                start_ms: 4_000,
+                end_ms: original.duration_ms,
+                removed: false,
+                speed: Speed::Normal,
+            },
+        ];
+        edits.crop_9x16 = Some(0.5);
+        // Source 5 to 8 s: export 3 to 6 s, after the 2 s of the 2x part.
+        edits.texts.push(TextItem {
+            start_ms: 5_000,
+            end_ms: 8_000,
+            text: "FINALLY".into(),
+            x: 0.5,
+            y: 0.7,
+            size: TextSize::M,
+        });
+        let target = ExportTarget::Fit20Mb;
+        let planned = backend
+            .predict_export(&ExportPredictionRequest {
+                source_width: original.width,
+                source_height: original.height,
+                source_fps: original.fps,
+                source_bytes: original.bytes,
+                source_duration_ms: original.duration_ms,
+                edits: edits.clone(),
+                target,
+                audio_bitrate: 128_000,
+                keyframe_copy: false,
+            })
+            .unwrap();
+        assert_eq!(planned.output_ms, 8_000);
+        assert_eq!((planned.output.width, planned.output.height), (506, 900));
+
+        let made = backend
+            .export_clip(&ExportRequest {
+                clip_path: source.clone(),
+                edits,
+                target,
+                copy_to_clipboard: false,
+                keyframe_copy: false,
+            })
+            .unwrap();
+        let frame_ms = 1000.0 / f64::from(original.fps);
+        assert!(
+            f64::from(made.duration_ms.abs_diff(planned.output_ms)) <= frame_ms,
+            "{} ms against the planned {} ms",
+            made.duration_ms,
+            planned.output_ms
+        );
+        assert_eq!((made.width, made.height), (506, 900));
+        assert_eq!(made.bytes, fs::metadata(&made.path).unwrap().len());
+        assert!(made.bytes <= 20_000_000, "{} B", made.bytes);
+        eprintln!(
+            "export: {} ms (planned {} ms), {} x {}, {} B (predicted {} B)",
+            made.duration_ms,
+            planned.output_ms,
+            made.width,
+            made.height,
+            made.bytes,
+            planned.predicted_bytes
+        );
+
+        if let Some(png) = std::env::var_os("FN8_EXPORT_FRAME") {
+            let status = std::process::Command::new(dev_ffmpeg())
+                .args([
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-y",
+                    "-ss",
+                    "4.5",
+                    "-i",
+                ])
+                .arg(&made.path)
+                .args(["-frames:v", "1"])
+                .arg(png)
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
     }
 }

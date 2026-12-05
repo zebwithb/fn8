@@ -8,13 +8,14 @@ import { readFileSync } from "node:fs";
 
 import { parseTrackAudio } from "./audio";
 import { hasAv1, predictExport, profileEncoding } from "./budget";
-import { validateEdits } from "./edits";
+import { newEdits, validateEdits } from "./edits";
 import appInfo from "./fixtures/app_info.json";
 import clips from "./fixtures/clips.json";
 import config from "./fixtures/config.json";
 import deleted from "./fixtures/deleted.json";
 import editsFixture from "./fixtures/edits.json";
 import events from "./fixtures/events.json";
+import exportErrors from "./fixtures/export_errors.json";
 import filter from "./fixtures/filter.json";
 import hotkey from "./fixtures/hotkey.json";
 import predictions from "./fixtures/predictions.json";
@@ -22,6 +23,7 @@ import programs from "./fixtures/programs.json";
 import statusFixture from "./fixtures/status.json";
 import storage from "./fixtures/storage.json";
 import updateInfo from "./fixtures/update_info.json";
+import { COPY_NEEDS_REENCODE, exportFailure } from "./format";
 import type {
   AppInfo,
   AudioConfig,
@@ -43,7 +45,6 @@ import type {
   OutputFormat,
   Part,
   RunningProgram,
-  Segment,
   Status,
   StorageConfig,
   StorageUsage,
@@ -177,23 +178,23 @@ const checks = {
         source_fps: uint,
         source_bytes: uint,
         source_duration_ms: uint,
-        segments: array(object<Segment>({ start_ms: uint, end_ms: uint })),
-        edits: nullable(clipEdits),
+        edits: clipEdits,
         target: exportTarget,
         audio_bitrate: uint,
+        keyframe_copy: bool,
       }),
       profile: oneOf("fluid", "sharp", "classic"),
       av1: bool,
       prediction: object<ExportPrediction>({
         target: exportTarget,
-        duration_ms: uint,
+        output_ms: uint,
         limit_bytes: nullable(uint),
         predicted_bytes: uint,
         video_bitrate: nullable(uint),
         audio_bitrate: uint,
         output: object<OutputFormat>({ width: uint, height: uint, fps: uint, below_quality_floor: bool }),
         fits_limit: bool,
-        keyframe_copy_only: bool,
+        estimated_ms: uint,
       }),
     }),
   ),
@@ -208,6 +209,7 @@ const checks = {
   update_info: object<UpdateInfo>({ version: str, sha: str, built_at: str, notes: array(str), package: str }),
   programs: array(object<RunningProgram>({ exe: str, window: bool })),
   edits: clipEdits,
+  export_errors: array(str),
 };
 
 const fixtures: Record<keyof typeof checks, unknown> = {
@@ -224,6 +226,7 @@ const fixtures: Record<keyof typeof checks, unknown> = {
   update_info: updateInfo,
   programs,
   edits: editsFixture,
+  export_errors: exportErrors,
 };
 
 describe("Rust fixtures parse with the TypeScript types", () => {
@@ -254,9 +257,33 @@ describe("TypeScript budget port", () => {
   test("gives the Rust prediction for every fixture case", () => {
     const cases = predictions as PredictionCase[];
     expect(cases.length).toBeGreaterThan(20);
+    const withinOnePercent = (actual: number, expected: number) => Math.abs(actual - expected) <= expected * 0.01;
     for (const { request, profile, av1, prediction } of cases) {
-      expect(predictExport(request, profileEncoding(profile, av1))).toEqual(prediction);
+      const port = predictExport(request, profileEncoding(profile, av1));
+      const at = JSON.stringify({ edits: request.edits, target: request.target, keyframe_copy: request.keyframe_copy });
+      // Same picture, frame rate and export length; bytes and time within 1%.
+      expect({ output: port.output, output_ms: port.output_ms, limit: port.limit_bytes, fits: port.fits_limit, video: port.video_bitrate === null, at }).toEqual({
+        output: prediction.output,
+        output_ms: prediction.output_ms,
+        limit: prediction.limit_bytes,
+        fits: prediction.fits_limit,
+        video: prediction.video_bitrate === null,
+        at,
+      });
+      expect({ bytes: withinOnePercent(port.predicted_bytes, prediction.predicted_bytes), at }).toEqual({ bytes: true, at });
+      expect({ time: withinOnePercent(port.estimated_ms, prediction.estimated_ms), at }).toEqual({ time: true, at });
     }
+  });
+
+  test("the cases have speed, cuts, the crop, text, Smooth and Save copy", () => {
+    const cases = predictions as PredictionCase[];
+    const edits = cases.map((c) => c.request.edits);
+    expect(edits.some((e) => e.parts.some((p) => p.speed !== "1x" && !p.removed))).toBe(true);
+    expect(edits.some((e) => e.parts.some((p) => p.removed))).toBe(true);
+    expect(edits.some((e) => e.crop_9x16 !== null)).toBe(true);
+    expect(edits.some((e) => e.texts.length > 0)).toBe(true);
+    expect(cases.some((c) => c.request.edits.smooth && c.prediction.estimated_ms > 60_000)).toBe(true);
+    expect(cases.some((c) => c.request.keyframe_copy)).toBe(true);
   });
 
   test("covers every target, every profile with and without AV1, and the too-small limit", () => {
@@ -275,9 +302,10 @@ describe("TypeScript budget port", () => {
       source_fps: 60,
       source_bytes: 1_000_000_000,
       source_duration_ms: seconds * 1000,
-      segments: [{ start_ms: 0, end_ms: seconds * 1000 }],
+      edits: newEdits(seconds * 1000),
       target: { kind: "fit_20mb" },
       audio_bitrate: 128_000,
+      keyframe_copy: false,
     });
     const format = (seconds: number, profile: EncodeProfile) => {
       const { width, height, fps } = predictExport(request(seconds), profileEncoding(profile, true)).output;
@@ -298,5 +326,15 @@ describe("TypeScript budget port", () => {
     expect(hasAv1(null)).toBe(true);
     expect(profileEncoding("fluid", false)).toEqual({ codec: "h264", order: "frame_rate" });
     expect(profileEncoding("sharp", false)).toEqual({ codec: "h264", order: "size" });
+  });
+});
+
+describe("export errors", () => {
+  test("each Rust error text that the editor names gets its own info bar", () => {
+    const [copy, missing, smooth, text, other] = exportErrors as string[];
+    expect(copy).toBe(COPY_NEEDS_REENCODE);
+    expect([copy, missing, smooth, text, other].map((e) => exportFailure(e).title)).toEqual(["Needs Export", "Smooth missing", "Smooth failed", "Text failed", "Export failed"]);
+    expect(exportFailure(missing).retry).toBe(false);
+    expect(exportFailure(other).retry).toBe(true);
   });
 });

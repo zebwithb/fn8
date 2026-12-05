@@ -16,7 +16,7 @@ use crate::config_store::{parse_config, read_config_file, update_config_toml, wr
 use crate::error::BackendError;
 use crate::types::{
     ClipFilter, DeletedClip, ExportPrediction, ExportPredictionRequest, ExportRequest,
-    ExportTarget, HotkeyTestResult, InputDevice, StorageUsage, TrackAudio, UiEvent, edit_segments,
+    ExportTarget, HotkeyTestResult, InputDevice, StorageUsage, TrackAudio, UiEvent,
     predict_export_budget, profile_encoding, vk_to_label,
 };
 
@@ -143,8 +143,9 @@ pub trait Backend: Send + Sync {
     /// Write the user configuration with `toml_edit`, preserving comments and unknown keys.
     fn write_config(&self, config: &Config) -> Result<Config, BackendError>;
 
-    /// Calculate predicted file size and output format for a trim/export configuration,
-    /// with the profile of the config and the AV1 support that the recorder reported.
+    /// Calculate the predicted size, output format, length and export time of a clip with its
+    /// edits ([`predict_export_budget`]), with the profile of the config and the AV1 support
+    /// that the recorder reported.
     fn predict_export(
         &self,
         request: &ExportPredictionRequest,
@@ -154,11 +155,16 @@ pub trait Backend: Send + Sync {
         predict_export_budget(request, profile_encoding(profile, status.as_ref()))
     }
 
-    /// Export a trimmed clip (or instant keyframe copy) and return metadata for the output clip.
+    /// Export a clip with its edits (or an instant keyframe copy) and return metadata for
+    /// the output clip.
     fn export_clip(&self, request: &ExportRequest) -> Result<ClipMeta, BackendError>;
 
     /// Stop the export that runs now. Without a running export, nothing happens.
     fn cancel_export(&self) -> Result<(), BackendError>;
+
+    /// True when the Smooth export can run: its helper files are present
+    /// (`fn8_export::smooth_available`). False: the editor disables the Smooth switch.
+    fn smooth_available(&self) -> bool;
 
     /// The edits of the clip at `path` (`design/v2/spec.md` section 6.8 rule 1), or `None`
     /// when it has none.
@@ -524,18 +530,6 @@ impl Backend for MockBackend {
             .cloned()
             .ok_or_else(|| BackendError::NotFound(request.clip_path.display().to_string()))?;
 
-        request
-            .edits
-            .validate(source.duration_ms)
-            .map_err(|err| BackendError::InvalidInput(err.to_string()))?;
-        let segments = if request.keyframe_copy {
-            if !request.edits.is_cuts_only() {
-                return Err(BackendError::InvalidInput(SAVE_COPY_NEEDS_CUTS_ONLY.into()));
-            }
-            fn8_export::snap_segments(&edit_segments(&request.edits), &[], source.duration_ms)
-        } else {
-            edit_segments(&request.edits)
-        };
         let encoding = profile_encoding(config.clip.profile, Some(&state.status));
         let prediction = predict_export_budget(
             &ExportPredictionRequest {
@@ -544,10 +538,10 @@ impl Backend for MockBackend {
                 source_fps: source.fps,
                 source_bytes: source.bytes,
                 source_duration_ms: source.duration_ms,
-                segments,
-                edits: None,
+                edits: request.edits.clone(),
                 target: request.target,
                 audio_bitrate: config.audio.bitrate,
+                keyframe_copy: request.keyframe_copy,
             },
             encoding,
         )?;
@@ -579,7 +573,7 @@ impl Backend for MockBackend {
             path: candidate,
             game: source.game,
             created_unix_ms: source.created_unix_ms + 1_000,
-            duration_ms: prediction.duration_ms,
+            duration_ms: prediction.output_ms,
             bytes: prediction.predicted_bytes,
             limit_bytes: prediction.limit_bytes,
             width: prediction.output.width,
@@ -619,6 +613,11 @@ impl Backend for MockBackend {
     fn cancel_export(&self) -> Result<(), BackendError> {
         // The mock export completes inside `export_clip`, so no export runs here.
         Ok(())
+    }
+
+    fn smooth_available(&self) -> bool {
+        // The mock has no helper files, but it shows the switch as in the release build.
+        true
     }
 
     fn clip_edits(&self, path: &Path) -> Result<Option<ClipEdits>, BackendError> {
@@ -677,9 +676,6 @@ impl Backend for MockBackend {
         *self.sink.lock().expect("mock backend mutex poisoned") = Some(sink);
     }
 }
-
-/// The error of a keyframe copy with edits that need a re-encode (spec section 6.6).
-pub(crate) const SAVE_COPY_NEEDS_CUTS_ONLY: &str = "Save copy keeps the picture and the sound; speed, crop, text, track volume and Smooth need Export";
 
 /// The mock waveform of `track` in `columns` parts: the game is loud in waves, Discord and the
 /// microphone speak at times and are silent between.
@@ -1332,7 +1328,7 @@ mod tests {
         };
         assert!(matches!(
             backend.export_clip(&slow_copy),
-            Err(BackendError::InvalidInput(_))
+            Err(BackendError::CopyNeedsReencode)
         ));
     }
 

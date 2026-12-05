@@ -26,10 +26,10 @@
 //! - [`config_store`]: `config.toml` through `toml_edit`. Writes keep comments
 //!   and unknown keys.
 //! - [`types`]: request and response types of the commands, the recorder
-//!   events ([`UiEvent`]), and [`predict_export_budget`], which uses the rules of
-//!   `fn8_export::plan_source`. Export requests carry the edits of the editor
-//!   (`fn8_types::edit::ClipEdits`); until the export engine applies every edit (WP-X2),
-//!   the export keeps their kept parts at 1x ([`edit_segments`]).
+//!   events ([`UiEvent`]), and [`predict_export_budget`], which plans with
+//!   `fn8_export::plan_source`. Prediction and export requests carry the edits of the editor
+//!   (`fn8_types::edit::ClipEdits`), and the export applies each of them (WP-X2, WP-I2).
+//!   [`Backend::smooth_available`] tells the editor whether the Smooth export can run.
 //! - [`SingleInstanceGuard`]: one `fn8-ui.exe` per user session. It does not
 //!   touch `fn8.exe`. [`focus_running_window`]: a second start brings the open
 //!   window to the front.
@@ -70,14 +70,13 @@ use tauri::{Emitter, Manager};
 pub use backend::{Backend, EventSink, MockAuditLog, MockBackend, RecordingRecycler, Recycler};
 pub use commands::AppState;
 pub use error::BackendError;
-pub use fn8_export::Segment;
 pub use real::{RealBackend, RealPaths, RecycleBin};
 pub use single_instance::{SingleInstanceGuard, UI_INSTANCE_MUTEX, focus_running_window};
 pub use types::{
     AppInfo, ClipFilter, ClipSort, DeletedClip, ExportPrediction, ExportPredictionRequest,
     ExportRequest, ExportTarget, HotkeyTestResult, InputDevice, RunningProgram, StorageUsage,
-    TrackAudio, UI_EVENT, UiEvent, UpdateInfo, crop_9x16_width, edit_segments,
-    predict_export_budget, profile_encoding, vk_to_label,
+    TrackAudio, UI_EVENT, UiEvent, UpdateInfo, predict_export_budget, profile_encoding,
+    vk_to_label,
 };
 
 /// Start the window with the [`RealBackend`] of the current Windows user.
@@ -151,6 +150,7 @@ pub fn run_with_backend(
             commands::predict_export,
             commands::export_clip,
             commands::cancel_export,
+            commands::smooth_available,
             commands::get_clip_edits,
             commands::set_clip_edits,
             commands::track_levels,

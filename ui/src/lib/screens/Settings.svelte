@@ -16,6 +16,7 @@
   import StatusBar from "../components/StatusBar.svelte";
   import Switch from "../components/Switch.svelte";
   import UpdateBar from "../components/UpdateBar.svelte";
+  import { newEdits } from "../edits";
   import { codeToVk, format, gameName, isFunctionKey, mb, reservedKeyName, versionText, vkLabel } from "../format";
   import type { IconName } from "../icons";
   import type { AppInfo, AudioSource, CaptureMode, Config, EncodeProfile, ExportPrediction, InputDevice, Theme } from "../types";
@@ -104,7 +105,8 @@
         source_fps: config.capture.max_fps,
         source_bytes: 1_000_000_000_000,
         source_duration_ms: seconds * 1000,
-        segments: [{ start_ms: 0, end_ms: seconds * 1000 }],
+        edits: newEdits(seconds * 1000),
+        keyframe_copy: false,
         target: { kind: "custom", limit_bytes: config.clip.limit_bytes, max_height: null, max_fps: null },
         audio_bitrate: config.audio.bitrate,
       })

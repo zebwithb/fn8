@@ -245,15 +245,24 @@ export function setHandles(edits: ClipEdits, startMs: number, endMs: number): Cl
   return start < end && keptSegments(next).length > 0 ? next : edits;
 }
 
-/** The width of the 9:16 crop of a `width` x `height` picture (fn8_ui::crop_9x16_width). */
-export function cropWidth(width: number, height: number): number {
-  return Math.min(Math.max(Math.round((height * 9) / 16 / 2) * 2, 2), width);
+/** fn8_export::crop_area: the columns that the 9:16 crop at `position` keeps, in px (even). Full height, never wider than the picture. */
+export function cropArea(width: number, height: number, position: number): { x: number; width: number } {
+  const even = (value: number) => Math.max(Math.round(value / 2) * 2, 2);
+  const cropWidthPx = Math.max(Math.min(even((height * 9) / 16), width - (width % 2)), 2);
+  const free = Math.max(width - cropWidthPx, 0);
+  const x = position <= 0 ? 0 : Math.min(even(Math.min(Math.max(position, 0), 1) * free), free - (free % 2));
+  return { x, width: cropWidthPx };
 }
 
-/** The crop frame as parts of the picture width: the left edge and the width. */
+/** The width of the 9:16 crop of a `width` x `height` picture in px (the width of `cropArea`). */
+export function cropWidth(width: number, height: number): number {
+  return cropArea(width, height, 0).width;
+}
+
+/** The crop frame as parts of the picture width: the left edge and the width, the columns of the export. */
 export function cropFrame(crop: number, width: number, height: number): { left: number; width: number } {
-  const part = cropWidth(width, height) / width;
-  return { left: crop * (1 - part), width: part };
+  const area = cropArea(width, height, crop);
+  return { left: area.x / width, width: area.width / width };
 }
 
 /**
@@ -403,25 +412,6 @@ export function truncateOutput(edits: ClipEdits, ms: number): ClipEdits {
     }
   }
   return edits;
-}
-
-/**
- * Edits of a clip of `durationMs` that keep exactly `segments` at 1x (for the size of a
- * keyframe copy): the handles at the first start and the last end, a removed part for each gap.
- */
-export function editsOfSegments(segments: Segment[], durationMs: number): ClipEdits {
-  const parts: Part[] = [];
-  let at = 0;
-  for (const [index, s] of segments.entries()) {
-    if (index > 0) {
-      parts.push({ start_ms: at, end_ms: s.start_ms, removed: true, speed: "1x" });
-      at = s.start_ms;
-    }
-    const end = index === segments.length - 1 ? durationMs : s.end_ms;
-    parts.push({ start_ms: at, end_ms: end, removed: false, speed: "1x" });
-    at = end;
-  }
-  return { ...newEdits(durationMs), start_ms: segments[0]?.start_ms ?? 0, end_ms: segments.at(-1)?.end_ms ?? durationMs, parts };
 }
 
 /** The length of the removed parts inside the selection. */

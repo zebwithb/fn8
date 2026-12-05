@@ -363,7 +363,7 @@ Other notices of `design/spec.md` section 6.5 are info bars in the panel, betwee
 |---|---|
 | `Export` | The new name of `Export and copy`. Inverse, 36 px, hint `Ctrl+Enter`, and a help glyph. It still copies the new clip. It applies each edit. |
 | `Copy` | Replaces `Export` when the target is `Original`, the selection is the whole clip, and the clip has no edit. Hint `Ctrl+C`. |
-| `Save copy` | Hint `Ctrl+S` and a help glyph. The tooltip has the computed range and size. |
+| `Save copy` | Hint `Ctrl+S` and a help glyph. On only for edits of cuts (`ClipEdits::is_cuts_only`). The tooltip has the computed range and size. |
 
 `Save copy` does not encode the video. Thus:
 
@@ -372,8 +372,7 @@ Other notices of `design/spec.md` section 6.5 are info bars in the panel, betwee
 | None, and the selection is the whole clip | Disabled | `Move a handle first, because this is the whole clip.` |
 | A selection | On | `Save copy is instant and keeps the quality, but cuts on whole seconds (0:12 to 0:46, 26.7 MB).` |
 | Cuts | On. Each kept part starts on a whole second. | `Save copy is instant and keeps the quality, but each part starts on a whole second (29.8 MB).` |
-| Volume or mute of a track | On. fn8 copies the video and mixes the sound again. | The tooltip of the row above that applies |
-| Speed, crop or text | Disabled | `Speed, crop and text need Export, because Save copy does not encode the video.` |
+| Speed, crop, text, volume or mute of a track, or Smooth | Disabled | The edits of the clip that need a re-encode, for example `Speed, crop and text need Export, because Save copy does not encode the video.` The list uses the words `speed`, `crop`, `text`, `track volume` and `Smooth`. |
 
 ### 6.7 Export states
 
@@ -700,7 +699,11 @@ The numbers in a tooltip and in a `title` are computed (the limit, the range, th
 | Error | `Save failed` | The reason and the folder | `fn8 cannot write to the clip folder, but the buffer is still on.` | `Change folder` | Library |
 | Warning | `Over 20 MB` | Game, time, size of the new clip | `Discord rejects this clip, but Fit makes a smaller copy and keeps the original.` | `Fit` | Library, after a save over the limit |
 | Warning | `No frames` | | `Set the game to borderless mode, because exclusive full screen can stop the capture.` | | Library |
-| Error | `Export failed` | | `The encoder returned an error, and the original clip did not change.` | `Retry` | Editor panel |
+| Error | `Export failed` | | `The encoder returned an error, and the original clip did not change.` | `Retry` | Editor panel, after an export error that the next rows do not name |
+| Error | `Needs Export` | | `Speed, crop, text, volume and Smooth need Export, because Save copy does not encode the video.` | | Editor panel, after Save copy |
+| Error | `Smooth missing` | | `The Smooth helper files are missing, so turn Smooth off for this export.` | | Editor panel |
+| Error | `Smooth failed` | | `The Smooth helper stopped with an error, and the original clip did not change.` | `Retry` | Editor panel |
+| Error | `Text failed` | | `fn8 cannot draw the text, because the font Cascadia Mono is missing.` | `Retry` | Editor panel |
 | Warning | `Low quality` | | `120 s is long for 20 MB, so use a shorter selection or Fit 50 MB.` | | Editor panel, Settings (Clip) |
 | Warning | `30 fps` | | `A selection of 52 s or less keeps 60 fps.` | | Editor panel |
 | Warning | `Game running` | | `An export uses the graphics card and can lower the FPS of the game.` | | Editor panel |

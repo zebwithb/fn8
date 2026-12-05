@@ -26,7 +26,6 @@
     canToggleRemove,
     cropFrame,
     cropWidth,
-    editsOfSegments,
     forExport,
     hasEdits,
     isCutsOnly,
@@ -55,7 +54,7 @@
     truncateOutput,
     validateEdits,
   } from "../edits";
-  import { clock, dateText, duration, fileName, format, limitMb, mb, seconds, timeOfDay } from "../format";
+  import { approxTime, clock, dateText, duration, type ExportFailure, exportFailure, fileName, format, limitMb, mb, seconds, timeOfDay } from "../format";
   import { Player, type PlayerLanes } from "../player";
   import type { ClipEdits, ClipMeta, ExportPrediction, ExportPredictionRequest, ExportTarget, LevelColumn, Segment, Speed, TrackId } from "../types";
   import { keptPeakDb } from "../waveform";
@@ -126,7 +125,10 @@
   let keeps60Seconds = $state<number | null>(null);
   type Phase = { kind: "ready" } | { kind: "exporting"; part: number; doneMs: number; totalMs: number } | { kind: "done"; made: ClipMeta };
   let phase = $state<Phase>({ kind: "ready" });
-  let exportFailed = $state(false);
+  /** The info bar of the last failed export or Save copy, `null` when none failed. */
+  let failure = $state<ExportFailure | null>(null);
+  /** False when the Smooth helper files are missing: the Smooth switch is off and disabled. */
+  let smoothAvailable = $state(true);
   let menuOpen = $state(false);
   let renaming = $state(false);
   let selectedText = $state<number | null>(null);
@@ -270,7 +272,7 @@
     return `Save copy is instant and keeps the quality, but cuts on whole seconds (${duration(copySegments[0]?.start_ms ?? 0)} to ${duration(copySegments.at(-1)?.end_ms ?? 0)}, ${size} MB).`;
   });
 
-  function request(e: ClipEdits, t: ExportTarget): ExportPredictionRequest | null {
+  function request(e: ClipEdits, t: ExportTarget, keyframeCopy = false): ExportPredictionRequest | null {
     if (!clip) return null;
     return {
       source_width: clip.width,
@@ -278,10 +280,10 @@
       source_fps: clip.fps,
       source_bytes: clip.bytes,
       source_duration_ms: clip.duration_ms,
-      segments: [],
       edits: e,
       target: t,
       audio_bitrate: audioBitrate,
+      keyframe_copy: keyframeCopy,
     };
   }
 
@@ -305,7 +307,7 @@
     if (!clip) return;
     const id = ++run;
     const e = exportEdits;
-    const copyEdits = editsOfSegments(copySegments, clip.duration_ms);
+    const copyable = cutsOnly;
     const custom = target;
     const kinds = TARGETS.map((t) => t.kind);
     if (!valid) {
@@ -316,7 +318,7 @@
     void (async () => {
       try {
         const results = await Promise.all(kinds.map((k) => backend.predictExport(request(e, k === "custom" ? custom : ({ kind: k } as ExportTarget))!)));
-        const copy = await backend.predictExport(request(copyEdits, { kind: "original" })!);
+        const copy = copyable ? await backend.predictExport(request(e, { kind: "original" }, true)!) : null;
         if (id !== run) return;
         predictions = Object.fromEntries(kinds.map((k, index) => [k, results[index]]));
         copyPrediction = copy;
@@ -378,7 +380,7 @@
 
   /** An edit changed: a finished or failed export no longer applies. */
   function changed() {
-    exportFailed = false;
+    failure = null;
     if (phase.kind === "done") phase = { kind: "ready" };
   }
 
@@ -504,7 +506,7 @@
     if (!clip || exporting || !prediction || prediction.video_bitrate === null || !valid) return;
     if (kind === "original" && !edited) return copy([clip.path], clip.bytes, clipLimit);
     player?.pause();
-    exportFailed = false;
+    failure = null;
     phase = { kind: "exporting", part: 0, doneMs: 0, totalMs: output };
     try {
       const made = await backend.exportClip({
@@ -519,13 +521,14 @@
       copyAgain?.focus();
     } catch (err) {
       phase = { kind: "ready" };
-      exportFailed = errorText(err) !== "cancelled";
+      const text = errorText(err);
+      failure = text === "cancelled" ? null : exportFailure(text);
     }
   }
 
   async function saveCopy() {
     if (!clip || exporting || whole || !cutsOnly || !valid) return;
-    exportFailed = false;
+    failure = null;
     try {
       const made = await backend.exportClip({
         clip_path: clip.path,
@@ -541,8 +544,8 @@
         badge: { bytes: made.bytes, limit: madeLimit },
         action: { label: "Copy", run: () => copy([made.path], made.bytes, madeLimit) },
       });
-    } catch {
-      exportFailed = true;
+    } catch (err) {
+      failure = exportFailure(errorText(err));
     }
   }
 
@@ -684,6 +687,10 @@
           .catch((err) => console.warn(errorText(err)));
       }
     })();
+    void backend
+      .smoothAvailable()
+      .then((available) => (smoothAvailable = available))
+      .catch((err) => console.warn(errorText(err)));
     const stop = backend.onEvent((event) => {
       if (event.type === "export_progress" && phase.kind === "exporting" && event.total_ms > 0) {
         phase = { kind: "exporting", part: event.done_ms / event.total_ms, doneMs: event.done_ms, totalMs: event.total_ms };
@@ -1106,8 +1113,9 @@
         {/if}
         <div class="panel-row">
           <span class="label">Smooth</span>
-          <Help subject="Smooth" text="Smooth blends extra frames for fluid motion, and the export takes longer." />
-          <Switch aria="Smooth" checked={edits.smooth} disabled={exporting} onchange={(on) => commit({ ...edits, smooth: on })} />
+          <Help subject="Smooth" text={smoothAvailable ? "Smooth blends extra frames for fluid motion, and the export takes longer." : "Smooth needs the helper files."} />
+          <!-- Without the helper files, the switch can only turn Smooth off (stored edits can have it on). -->
+          <Switch aria="Smooth" checked={edits.smooth} disabled={exporting || (!smoothAvailable && !edits.smooth)} onchange={(on) => commit({ ...edits, smooth: on })} />
         </div>
 
         {#if phase.kind === "exporting"}
@@ -1144,14 +1152,19 @@
               </div>
               <div class="size-meter-format">
                 {#if over}<span class="size-meter-over-by" data-content>+{mb(prediction.predicted_bytes - limit)} MB</span>{/if}
-                <span data-content>{format(prediction.output.width, prediction.output.height, prediction.output.fps)} · {seconds(prediction.duration_ms)}</span>
+                <span data-content
+                  >{format(prediction.output.width, prediction.output.height, prediction.output.fps)} · {seconds(prediction.output_ms)}{edits.smooth
+                    ? ` · ${approxTime(prediction.estimated_ms)}`
+                    : ""}</span
+                >
                 {#if over}<Help subject="Over the limit" text={overTip} end />{/if}
               </div>
             </div>
           {/if}
-          {#if exportFailed}
-            <InfoBar kind="error" title="Export failed" tip="The encoder returned an error, and the original clip did not change.">
-              {#snippet actions()}<button class="btn" type="button" onclick={exportNow}>Retry</button>{/snippet}
+          {#if failure}
+            {@const failed = failure}
+            <InfoBar kind="error" title={failed.title} tip={failed.tip}>
+              {#snippet actions()}{#if failed.retry}<button class="btn" type="button" onclick={exportNow}>Retry</button>{/if}{/snippet}
             </InfoBar>
           {:else if notice}
             <InfoBar kind={notice.kind} title={notice.title} tip={notice.tip} />

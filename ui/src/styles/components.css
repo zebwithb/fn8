@@ -1512,21 +1512,27 @@ button.thumb-cell.is-hover {
 }
 
 /* A text item on the video: white, bold, with a black edge. The style has no options.
-   The UI sets left, top (the center of the text) and font-size (a part of the picture height). */
+   The UI sets left, top (the center of the text) and font-size (a part of the picture height).
+   It is the text of the export (fn8_export text.rs): Cascadia Mono Bold, em size = font-size,
+   the line box centered at left and top, and a black edge of 0.06 em around each letter. */
 .video-text {
   position: absolute;
   z-index: 1;
   padding: 2px 6px;
   border: var(--line) solid transparent;
   color: var(--video-text);
+  font-family: var(--font-mono);
   font-weight: 700;
   line-height: 1.2;
   text-shadow:
-    -1px -1px 0 var(--video-text-edge),
-    1px -1px 0 var(--video-text-edge),
-    -1px 1px 0 var(--video-text-edge),
-    1px 1px 0 var(--video-text-edge),
-    0 2px 0 var(--video-text-edge);
+    -0.06em 0 0 var(--video-text-edge),
+    0.06em 0 0 var(--video-text-edge),
+    0 -0.06em 0 var(--video-text-edge),
+    0 0.06em 0 var(--video-text-edge),
+    -0.042em -0.042em 0 var(--video-text-edge),
+    0.042em -0.042em 0 var(--video-text-edge),
+    -0.042em 0.042em 0 var(--video-text-edge),
+    0.042em 0.042em 0 var(--video-text-edge);
   white-space: nowrap;
   transform: translate(-50%, -50%);
   cursor: move;

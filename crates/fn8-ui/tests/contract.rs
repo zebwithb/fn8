@@ -18,9 +18,9 @@ use fn8_types::ipc::Status;
 use fn8_types::tracks::TrackId;
 use fn8_ui::backend::{default_mock_clip_folder, sample_clips, sample_status};
 use fn8_ui::{
-    AppInfo, Backend, ClipFilter, ClipSort, DeletedClip, ExportPrediction, ExportPredictionRequest,
-    ExportTarget, HotkeyTestResult, InputDevice, MockBackend, RunningProgram, Segment,
-    StorageUsage, TrackAudio, UiEvent, UpdateInfo, predict_export_budget,
+    AppInfo, Backend, BackendError, ClipFilter, ClipSort, DeletedClip, ExportPrediction,
+    ExportPredictionRequest, ExportTarget, HotkeyTestResult, InputDevice, MockBackend,
+    RunningProgram, StorageUsage, TrackAudio, UiEvent, UpdateInfo, predict_export_budget,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -39,14 +39,14 @@ fn fixture_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../ui/src/lib/fixtures")
 }
 
-/// Edits of a clip of `duration_ms` with parts that end at the given parts of its length.
+/// Edits of a clip of `duration_ms` with parts that end at the given thousandths of its length.
 fn edits_with(duration_ms: u32, parts: &[(u32, bool, Speed)]) -> ClipEdits {
     let mut edits = ClipEdits::new(duration_ms);
     let mut start_ms = 0;
     edits.parts = parts
         .iter()
-        .map(|&(tenths, removed, speed)| {
-            let end_ms = duration_ms * tenths / 10;
+        .map(|&(thousandths, removed, speed)| {
+            let end_ms = duration_ms * thousandths / 1000;
             let part = Part {
                 start_ms,
                 end_ms,
@@ -60,23 +60,82 @@ fn edits_with(duration_ms: u32, parts: &[(u32, bool, Speed)]) -> ClipEdits {
     edits
 }
 
-/// The edits of the prediction cases: cuts with 2x and 0.5x, the 9:16 crop with a trim, and
-/// 0.5x on the whole clip (an export longer than the clip).
-fn sample_edits(duration_ms: u32) -> Vec<ClipEdits> {
+/// The whole clip of `duration_ms` with the handles at `start_ms` and `end_ms`.
+fn trim(duration_ms: u32, start_ms: u32, end_ms: u32) -> ClipEdits {
+    let mut edits = ClipEdits::new(duration_ms);
+    edits.start_ms = start_ms;
+    edits.end_ms = end_ms;
+    edits
+}
+
+/// A text item of 3 s from `start_ms`.
+fn text_item(start_ms: u32, size: TextSize) -> TextItem {
+    TextItem {
+        start_ms,
+        end_ms: start_ms + 3_000,
+        text: "FINALLY".into(),
+        x: 0.5,
+        y: 0.7,
+        size,
+    }
+}
+
+/// The edits that a keyframe copy can make (`ClipEdits::is_cuts_only`): trims and cuts.
+fn cut_edits(duration_ms: u32) -> Vec<ClipEdits> {
+    vec![
+        ClipEdits::new(duration_ms),
+        trim(duration_ms, 1_400, duration_ms.min(9_250)),
+        trim(duration_ms, 2_000, duration_ms - 500),
+        // Cuts: 2 removed parts.
+        edits_with(
+            duration_ms,
+            &[
+                (200, false, Speed::Normal),
+                (300, true, Speed::Normal),
+                (600, false, Speed::Normal),
+                (750, true, Speed::Normal),
+                (1000, false, Speed::Normal),
+            ],
+        ),
+    ]
+}
+
+/// The edits that need a re-encode: cuts with 2x and 0.5x, the 9:16 crop with a trim, 0.5x on
+/// the whole clip (an export longer than the clip), 4x with the crop and a text item, and
+/// Smooth with cuts, the crop and text.
+fn reencode_edits(duration_ms: u32) -> Vec<ClipEdits> {
     let mixed = edits_with(
         duration_ms,
         &[
-            (2, false, Speed::Double),
-            (4, true, Speed::Normal),
-            (7, false, Speed::Normal),
-            (10, false, Speed::Half),
+            (200, false, Speed::Double),
+            (400, true, Speed::Normal),
+            (700, false, Speed::Normal),
+            (1000, false, Speed::Half),
         ],
     );
-    let mut cropped = ClipEdits::new(duration_ms);
+    let mut cropped = trim(duration_ms, 1_000, duration_ms);
     cropped.crop_9x16 = Some(0.25);
-    cropped.start_ms = 1_000;
-    let slow = edits_with(duration_ms, &[(10, false, Speed::Half)]);
-    vec![mixed, cropped, slow]
+    let slow = edits_with(duration_ms, &[(1000, false, Speed::Half)]);
+    let mut fast_crop_text = edits_with(
+        duration_ms,
+        &[(500, false, Speed::Normal), (1000, false, Speed::Quadruple)],
+    );
+    fast_crop_text.crop_9x16 = Some(0.8);
+    fast_crop_text
+        .texts
+        .push(text_item(duration_ms / 2, TextSize::L));
+    let mut smooth = edits_with(
+        duration_ms,
+        &[
+            (300, false, Speed::Double),
+            (500, true, Speed::Normal),
+            (1000, false, Speed::Normal),
+        ],
+    );
+    smooth.crop_9x16 = Some(0.5);
+    smooth.texts.push(text_item(1_000, TextSize::M));
+    smooth.smooth = true;
+    vec![mixed, cropped, slow, fast_crop_text, smooth]
 }
 
 fn prediction_cases(clips: &[ClipMeta]) -> Vec<PredictionCase> {
@@ -100,20 +159,6 @@ fn prediction_cases(clips: &[ClipMeta]) -> Vec<PredictionCase> {
             max_fps: Some(30),
         },
     ];
-    let seg = |start_ms, end_ms| Segment { start_ms, end_ms };
-    let trims = |duration_ms: u32| {
-        [
-            vec![seg(0, duration_ms)],
-            vec![seg(1_400, duration_ms.min(9_250))],
-            vec![seg(2_000, duration_ms - 500)],
-            // Cuts: 2 removed parts.
-            vec![
-                seg(0, duration_ms / 5),
-                seg(duration_ms * 3 / 10, duration_ms * 6 / 10),
-                seg(duration_ms * 3 / 4, duration_ms),
-            ],
-        ]
-    };
     // Each case gets the next profile, and every fourth case runs without AV1, so the
     // fixture covers every profile, both orders and both quality floors.
     let profiles = [
@@ -123,28 +168,29 @@ fn prediction_cases(clips: &[ClipMeta]) -> Vec<PredictionCase> {
     ];
     let mut requests = Vec::new();
     for clip in clips {
-        let request =
-            |segments: Vec<Segment>, edits: Option<ClipEdits>, target| ExportPredictionRequest {
-                source_width: clip.width,
-                source_height: clip.height,
-                source_fps: clip.fps,
-                source_bytes: clip.bytes,
-                source_duration_ms: clip.duration_ms,
-                segments,
-                edits,
-                target,
-                audio_bitrate: 128_000,
-            };
-        for segments in trims(clip.duration_ms) {
+        let request = |edits: ClipEdits, target, keyframe_copy| ExportPredictionRequest {
+            source_width: clip.width,
+            source_height: clip.height,
+            source_fps: clip.fps,
+            source_bytes: clip.bytes,
+            source_duration_ms: clip.duration_ms,
+            edits,
+            target,
+            audio_bitrate: 128_000,
+            keyframe_copy,
+        };
+        for edits in cut_edits(clip.duration_ms) {
             for target in targets {
-                requests.push(request(segments.clone(), None, target));
+                requests.push(request(edits.clone(), target, false));
             }
+            // Save copy: the source format, snapped to whole seconds.
+            requests.push(request(edits, ExportTarget::Original, true));
         }
-        // The clips with tracks also get edits.
+        // The clips with tracks also get the edits that need a re-encode.
         if !clip.tracks.is_empty() {
-            for edits in sample_edits(clip.duration_ms) {
+            for edits in reencode_edits(clip.duration_ms) {
                 for target in targets {
-                    requests.push(request(Vec::new(), Some(edits.clone()), target));
+                    requests.push(request(edits.clone(), target, false));
                 }
             }
         }
@@ -164,6 +210,21 @@ fn prediction_cases(clips: &[ClipMeta]) -> Vec<PredictionCase> {
         });
     }
     cases
+}
+
+/// The error texts of the export that the editor maps to its own info bar titles
+/// (`ui/src/lib/format.ts` `exportFailure`), and one other export error.
+fn export_errors() -> Vec<String> {
+    [
+        BackendError::CopyNeedsReencode,
+        BackendError::SmoothUnavailable("rife-ncnn-vulkan.exe not found".into()),
+        BackendError::Smooth("rife-ncnn-vulkan.exe ended with code 1".into()),
+        BackendError::Text("the font Cascadia Mono is missing".into()),
+        BackendError::Export("the export is 21000000 bytes after 2 retries".into()),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect()
 }
 
 /// Compare (or, with `FN8_UPDATE_FIXTURES=1`, write) one fixture, then read
@@ -269,22 +330,15 @@ fn fixtures_match_the_rust_types() {
     let mut edits = edits_with(
         30_000,
         &[
-            (3, false, Speed::Normal),
-            (5, true, Speed::Normal),
-            (10, false, Speed::Double),
+            (300, false, Speed::Normal),
+            (500, true, Speed::Normal),
+            (1000, false, Speed::Double),
         ],
     );
     edits.start_ms = 1_000;
     edits.end_ms = 29_000;
     edits.crop_9x16 = Some(0.5);
-    edits.texts.push(TextItem {
-        start_ms: 2_000,
-        end_ms: 5_000,
-        text: "FINALLY".into(),
-        x: 0.5,
-        y: 0.7,
-        size: TextSize::M,
-    });
+    edits.texts.push(text_item(2_000, TextSize::M));
     edits.tracks = vec![
         TrackMix {
             id: TrackId::Discord,
@@ -316,6 +370,7 @@ fn fixtures_match_the_rust_types() {
         check_fixture("update_info.json", &update),
         check_fixture("programs.json", &programs),
         check_fixture("input_devices.json", &input_devices),
+        check_fixture("export_errors.json", &export_errors()),
     ]
     .into_iter()
     .filter_map(Result::err)
