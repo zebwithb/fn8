@@ -12,13 +12,15 @@ use std::path::PathBuf;
 
 use fn8_types::clip::ClipMeta;
 use fn8_types::config::{Config, EncodeProfile};
+use fn8_types::edit::{ClipEdits, Part, Speed, TextItem, TextSize, TrackMix};
 use fn8_types::events::RecorderState;
 use fn8_types::ipc::Status;
+use fn8_types::tracks::TrackId;
 use fn8_ui::backend::{default_mock_clip_folder, sample_clips, sample_status};
 use fn8_ui::{
     AppInfo, Backend, ClipFilter, ClipSort, DeletedClip, ExportPrediction, ExportPredictionRequest,
     ExportTarget, HotkeyTestResult, InputDevice, MockBackend, RunningProgram, Segment,
-    StorageUsage, UiEvent, UpdateInfo, predict_export_budget,
+    StorageUsage, TrackAudio, UiEvent, UpdateInfo, predict_export_budget,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -35,6 +37,46 @@ struct PredictionCase {
 
 fn fixture_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../ui/src/lib/fixtures")
+}
+
+/// Edits of a clip of `duration_ms` with parts that end at the given parts of its length.
+fn edits_with(duration_ms: u32, parts: &[(u32, bool, Speed)]) -> ClipEdits {
+    let mut edits = ClipEdits::new(duration_ms);
+    let mut start_ms = 0;
+    edits.parts = parts
+        .iter()
+        .map(|&(tenths, removed, speed)| {
+            let end_ms = duration_ms * tenths / 10;
+            let part = Part {
+                start_ms,
+                end_ms,
+                removed,
+                speed,
+            };
+            start_ms = end_ms;
+            part
+        })
+        .collect();
+    edits
+}
+
+/// The edits of the prediction cases: cuts with 2x and 0.5x, the 9:16 crop with a trim, and
+/// 0.5x on the whole clip (an export longer than the clip).
+fn sample_edits(duration_ms: u32) -> Vec<ClipEdits> {
+    let mixed = edits_with(
+        duration_ms,
+        &[
+            (2, false, Speed::Double),
+            (4, true, Speed::Normal),
+            (7, false, Speed::Normal),
+            (10, false, Speed::Half),
+        ],
+    );
+    let mut cropped = ClipEdits::new(duration_ms);
+    cropped.crop_9x16 = Some(0.25);
+    cropped.start_ms = 1_000;
+    let slow = edits_with(duration_ms, &[(10, false, Speed::Half)]);
+    vec![mixed, cropped, slow]
 }
 
 fn prediction_cases(clips: &[ClipMeta]) -> Vec<PredictionCase> {
@@ -79,33 +121,47 @@ fn prediction_cases(clips: &[ClipMeta]) -> Vec<PredictionCase> {
         EncodeProfile::Sharp,
         EncodeProfile::Classic,
     ];
-    let mut cases = Vec::new();
+    let mut requests = Vec::new();
     for clip in clips {
+        let request =
+            |segments: Vec<Segment>, edits: Option<ClipEdits>, target| ExportPredictionRequest {
+                source_width: clip.width,
+                source_height: clip.height,
+                source_fps: clip.fps,
+                source_bytes: clip.bytes,
+                source_duration_ms: clip.duration_ms,
+                segments,
+                edits,
+                target,
+                audio_bitrate: 128_000,
+            };
         for segments in trims(clip.duration_ms) {
             for target in targets {
-                let request = ExportPredictionRequest {
-                    source_width: clip.width,
-                    source_height: clip.height,
-                    source_fps: clip.fps,
-                    source_bytes: clip.bytes,
-                    source_duration_ms: clip.duration_ms,
-                    segments: segments.clone(),
-                    target,
-                    audio_bitrate: 128_000,
-                };
-                let index = cases.len();
-                let profile = profiles[index % profiles.len()];
-                let av1 = index % 4 != 3;
-                let prediction = predict_export_budget(&request, profile.encoding(av1))
-                    .expect("valid sample request");
-                cases.push(PredictionCase {
-                    request,
-                    profile,
-                    av1,
-                    prediction,
-                });
+                requests.push(request(segments.clone(), None, target));
             }
         }
+        // The clips with tracks also get edits.
+        if !clip.tracks.is_empty() {
+            for edits in sample_edits(clip.duration_ms) {
+                for target in targets {
+                    requests.push(request(Vec::new(), Some(edits.clone()), target));
+                }
+            }
+        }
+    }
+    let mut cases = Vec::new();
+    for request in requests {
+        let index = cases.len();
+        let profile = profiles[index % profiles.len()];
+        let av1 = index % 4 != 3;
+        let prediction =
+            predict_export_budget(&request, profile.encoding(av1)).expect("valid sample request");
+        cases.push(PredictionCase {
+            request,
+            profile,
+            av1,
+            prediction,
+        });
     }
     cases
 }
@@ -208,7 +264,45 @@ fn fixtures_match_the_rust_types() {
     ];
     let input_devices: Vec<InputDevice> = backend.list_input_devices().unwrap();
 
+    // Edits with every field set: 3 parts (one removed, one at 2x), a crop, a text item,
+    // 2 track lanes and Smooth.
+    let mut edits = edits_with(
+        30_000,
+        &[
+            (3, false, Speed::Normal),
+            (5, true, Speed::Normal),
+            (10, false, Speed::Double),
+        ],
+    );
+    edits.start_ms = 1_000;
+    edits.end_ms = 29_000;
+    edits.crop_9x16 = Some(0.5);
+    edits.texts.push(TextItem {
+        start_ms: 2_000,
+        end_ms: 5_000,
+        text: "FINALLY".into(),
+        x: 0.5,
+        y: 0.7,
+        size: TextSize::M,
+    });
+    edits.tracks = vec![
+        TrackMix {
+            id: TrackId::Discord,
+            gain_db: -6,
+            muted: false,
+        },
+        TrackMix {
+            id: TrackId::Mic,
+            gain_db: 0,
+            muted: true,
+        },
+    ];
+    edits.smooth = true;
+    assert_eq!(edits.validate(30_000), Ok(()));
+
     let errors: Vec<String> = [
+        check_fixture("edits.json", &edits),
+        check_track_audio(),
         check_fixture("status.json", &status),
         check_fixture("clips.json", &clips),
         check_fixture("config.json", &config),
@@ -230,4 +324,26 @@ fn fixtures_match_the_rust_types() {
         errors.is_empty(),
         "{errors:?}. Run `FN8_UPDATE_FIXTURES=1 cargo test -p fn8-ui --test contract`, then `bun test` in ui/."
     );
+}
+
+/// The bytes of the command `decode_track` for a small [`TrackAudio`]: `bun test` reads them
+/// with `ui/src/lib/audio.ts`.
+fn check_track_audio() -> Result<(), String> {
+    let audio = TrackAudio {
+        sample_rate: 48_000,
+        channels: 2,
+        start_ms: 12.5,
+        gain_db: -3.25,
+        samples: vec![0.5, -0.25, 1.0, 0.0],
+    };
+    let path = fixture_dir().join("track_audio.bin");
+    let expected = audio.to_bytes();
+    if std::env::var_os("FN8_UPDATE_FIXTURES").is_some_and(|v| v == "1") {
+        fs::write(&path, &expected).unwrap();
+    }
+    match fs::read(&path) {
+        Ok(actual) if actual == expected => Ok(()),
+        Ok(_) => Err("track_audio.bin is out of date".into()),
+        Err(err) => Err(format!("track_audio.bin: {err}")),
+    }
 }

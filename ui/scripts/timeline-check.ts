@@ -1,10 +1,12 @@
-// The editor timeline in headless Edge (WP-U2F acceptance 2).
+// The editor timeline in headless Edge (WP-U2F acceptance 2, WP-U3).
 //
 // 1. Drag the playhead by its line (in the filmstrip, below the square) from
 //    0:05 to 0:10. The playhead must end within 1 frame of 0:10, and the start
 //    and end handles must not move.
 // 2. Remove a split with Delete on the focused split line, and with S when
 //    the playhead is on the split.
+// 3. A drag of a split moves it (design/v2/spec.md section 6.9 rule 7): from
+//    0:10 to 0:20 within 1 frame.
 //
 // The mock video is 8 s long, but the Malenia clip is 60 s. The page gets a
 // video element with the clip length and no real seeking, so that the
@@ -62,7 +64,7 @@ try {
   for (let i = 0; i < 5; i += 1) await page.keyboard.press("ArrowRight");
   expect(Math.abs((await playheadMs()) - 5_000) <= FRAME_MS, `playhead before the drag: ${await playheadMs()} ms, expected 5000`);
   const before = await handles();
-  const timeline = (await page.locator(".timeline").boundingBox())!;
+  const timeline = (await page.locator(".tl-over").boundingBox())!;
   const strip = (await page.locator(".filmstrip").boundingBox())!;
   const grab = (await page.locator(".playhead-grab").boundingBox())!;
   expect(grab.width >= 9, `playhead hit area is ${grab.width} px wide, expected 9 or more`);
@@ -91,10 +93,23 @@ try {
   expect((await page.locator(".split").count()) === 0, "Delete did not remove the focused split");
   expect(page.url().includes("editor"), "Delete on a split left the editor");
   await page.keyboard.press("s");
-  expect((await page.locator(".transport button", { hasText: "Join" }).count()) === 1, "the Split button does not read Join on a split");
+  expect((await page.locator(".tools button", { hasText: "Join" }).count()) === 1, "the Split button does not read Join on a split");
   await page.keyboard.press("s");
   expect((await page.locator(".split").count()) === 0, "S on a split did not remove it");
-  console.log(`drag 5000 -> ${after.toFixed(1)} ms (limit 10000 +/- ${FRAME_MS.toFixed(1)}), hit area ${grab.width} px, handles ${before.join("/")}`);
+
+  // 3. The drag of a split.
+  await page.keyboard.press("s");
+  // The playhead leaves the split, so the pointer takes the split and not the playhead.
+  for (let i = 0; i < 3; i += 1) await page.keyboard.press("ArrowRight");
+  const line = (await page.locator(".split").boundingBox())!;
+  const lineMid = line.x + line.width / 2;
+  await page.mouse.move(lineMid, strip.y + strip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(lineMid + (10_000 / DURATION_MS) * timeline.width, strip.y + strip.height / 2, { steps: 10 });
+  await page.mouse.up();
+  const moved = await page.locator(".split").getAttribute("aria-label");
+  expect(moved === "Remove split 0:20.0", `split after the drag from 0:10 by 10 s: ${moved}`);
+  console.log(`drag 5000 -> ${after.toFixed(1)} ms (limit 10000 +/- ${FRAME_MS.toFixed(1)}), hit area ${grab.width} px, handles ${before.join("/")}, split 0:10 -> ${moved}`);
 } finally {
   await browser.close();
   await server.close();

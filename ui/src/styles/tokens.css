@@ -61,6 +61,11 @@
   --handle: #ffffff; /* trim handle, selection frame, playhead */
   --on-handle: #000000; /* grip mark on a handle */
 
+  /* ---- Editor: sound lanes and text on the video ---- */
+  --lane-dim: rgba(0, 0, 0, 0.72); /* a part of a lane that the export drops: fades to the background */
+  --video-text: #ffffff; /* text that the user puts on the video, both themes */
+  --video-text-edge: #000000; /* the edge around that text */
+
   /* ---- Type ---- */
   --font-mono: "Cascadia Mono", Consolas, monospace;
 
@@ -104,6 +109,10 @@
   --ruler-height: 20px;
   --scrollbar-size: 10px;
   --hatch-step: 5px; /* distance between the lines of a hatch */
+  --lane-head-width: 176px; /* the column at the left of the timeline: lane name, mute, volume */
+  --lane-height: 44px; /* one sound lane */
+  --lane-text-height: 20px; /* the lane of the text items */
+  --handle-label-room: 24px; /* below the lanes: the times of the 2 trim handles */
 
   /* ---- Motion: a state changes at once. Only a progress fill moves. ---- */
   --dur-instant: 0ms; /* hover, press, focus, menu, screen change */
@@ -147,6 +156,8 @@
 
   --handle: #ffffff;
   --on-handle: #000000;
+
+  --lane-dim: rgba(255, 255, 255, 0.72);
 }
 
 @media (prefers-reduced-motion: reduce) {

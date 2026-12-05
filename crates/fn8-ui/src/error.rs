@@ -47,6 +47,9 @@ pub enum BackendError {
     /// Listing the audio devices failed.
     #[error("audio device error: {0}")]
     Audio(#[from] fn8_audio::AudioError),
+    /// Reading the tracks file of a clip failed.
+    #[error("tracks file error: {0}")]
+    Media(#[from] fn8_media::MediaError),
 }
 
 impl From<fn8_export::ExportError> for BackendError {

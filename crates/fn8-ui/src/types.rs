@@ -8,6 +8,7 @@ use fn8_types::budget::{
 };
 use fn8_types::clip::ClipMeta;
 use fn8_types::config::EncodeProfile;
+use fn8_types::edit::{ClipEdits, Speed};
 use fn8_types::ipc::Status;
 use serde::{Deserialize, Serialize};
 
@@ -271,7 +272,7 @@ impl ExportTarget {
 }
 
 /// Parameters required to predict output format and file size before exporting.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ExportPredictionRequest {
     /// Source clip width in pixels.
     pub source_width: u32,
@@ -283,8 +284,13 @@ pub struct ExportPredictionRequest {
     pub source_bytes: u64,
     /// Source clip total duration in milliseconds.
     pub source_duration_ms: u32,
-    /// Kept ranges of the source, in order. One segment is a plain trim; several are cuts.
+    /// Kept ranges of the source at 1x, in order. One segment is a plain trim; several are
+    /// cuts. Ignored when [`ExportPredictionRequest::edits`] is set.
     pub segments: Vec<Segment>,
+    /// The edits of the editor (cuts, speed, crop, Smooth). When set, they replace
+    /// [`ExportPredictionRequest::segments`].
+    #[serde(default)]
+    pub edits: Option<ClipEdits>,
     /// Desired export size target.
     pub target: ExportTarget,
     /// Audio track bitrate in bits per second.
@@ -314,13 +320,14 @@ pub struct ExportPrediction {
     pub keyframe_copy_only: bool,
 }
 
-/// Request to export a trimmed clip.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Request to export a clip with its edits.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ExportRequest {
     /// Path to the source clip.
     pub clip_path: PathBuf,
-    /// Kept ranges of the source, in order. One segment is a plain trim; several are cuts.
-    pub segments: Vec<Segment>,
+    /// The edits of the editor. Until the export engine applies every edit (WP-X2), the export
+    /// keeps [`ClipEdits::kept_segments`] at 1x ([`edit_segments`]).
+    pub edits: ClipEdits,
     /// Desired size target.
     pub target: ExportTarget,
     /// Whether to copy the exported file to the clipboard after export finishes.
@@ -349,9 +356,120 @@ pub struct HotkeyTestResult {
     pub key_name: String,
 }
 
+/// The decoded sound of one track of the tracks file, for the player of the editor
+/// ([`crate::Backend::decode_track`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrackAudio {
+    /// Samples per second.
+    pub sample_rate: u32,
+    /// The channels of the samples: 1 or 2.
+    pub channels: u16,
+    /// The clip time of the first sample in milliseconds (the time after the first video
+    /// frame).
+    pub start_ms: f64,
+    /// The loudness gain in dB that the saved mix has (`fn8_gain_db`): the player applies it
+    /// before the volume of the lane.
+    pub gain_db: f64,
+    /// Interleaved samples with [`TrackAudio::channels`] channels, full level 1.0.
+    pub samples: Vec<f32>,
+}
+
+impl TrackAudio {
+    /// The size of the header of [`TrackAudio::to_bytes`].
+    pub const HEADER_BYTES: usize = 24;
+
+    /// The binary answer of the command `decode_track`, little endian: the sample rate (u32),
+    /// the channels (u32), the start in ms (f64), the gain in dB (f64), then the samples
+    /// (f32). `ui/src/lib/audio.ts` reads it. JSON would be about 4 times larger.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(Self::HEADER_BYTES + self.samples.len() * 4);
+        bytes.extend_from_slice(&self.sample_rate.to_le_bytes());
+        bytes.extend_from_slice(&u32::from(self.channels).to_le_bytes());
+        bytes.extend_from_slice(&self.start_ms.to_le_bytes());
+        bytes.extend_from_slice(&self.gain_db.to_le_bytes());
+        for sample in &self.samples {
+            bytes.extend_from_slice(&sample.to_le_bytes());
+        }
+        bytes
+    }
+}
+
+/// The kept ranges of `edits` ([`ClipEdits::kept_segments`]) as export segments, at 1x.
+pub fn edit_segments(edits: &ClipEdits) -> Vec<Segment> {
+    edits
+        .kept_segments()
+        .iter()
+        .map(|s| Segment {
+            start_ms: s.start_ms,
+            end_ms: s.end_ms,
+        })
+        .collect()
+}
+
+/// The width of the 9:16 crop of a `width` x `height` picture (`design/v2/spec.md` section
+/// 6.11 rule 5): 9/16 of the height, an even number, never wider than the picture.
+pub fn crop_9x16_width(width: u32, height: u32) -> u32 {
+    let even = ((f64::from(height) * 9.0 / 16.0 / 2.0).round() * 2.0).max(2.0) as u32;
+    even.min(width)
+}
+
+/// The source and the kept ranges that the size rules get for `req`.
+///
+/// Without edits: the source and `req.segments`. With edits, until `fn8_export::plan_source`
+/// takes the edits (WP-X2): the kept parts at 1x stay ranges of the source; with a part at
+/// another speed, the ranges become one range of the export length
+/// ([`ClipEdits::output_ms`]) of a source with the same bitrate (longer when the export is
+/// longer than the clip); the 9:16 crop gives a source of the crop width with the same bits
+/// per pixel.
+fn planned_source(
+    req: &ExportPredictionRequest,
+) -> Result<(SourceInfo, Vec<Segment>), BackendError> {
+    let mut source = SourceInfo {
+        width: req.source_width,
+        height: req.source_height,
+        fps: req.source_fps,
+        duration_ms: req.source_duration_ms,
+        bytes: req.source_bytes,
+        audio_bitrate: req.audio_bitrate,
+        keyframes_ms: Vec::new(),
+    };
+    let Some(edits) = &req.edits else {
+        return Ok((source, req.segments.clone()));
+    };
+    edits
+        .validate(req.source_duration_ms)
+        .map_err(|err| BackendError::InvalidInput(err.to_string()))?;
+    let width = if edits.crop_9x16.is_some() {
+        crop_9x16_width(req.source_width, req.source_height)
+    } else {
+        req.source_width
+    };
+    let at_normal_speed = edits
+        .kept_segments()
+        .iter()
+        .all(|s| s.speed == Speed::Normal);
+    let (duration_ms, segments) = if at_normal_speed {
+        (req.source_duration_ms, edit_segments(edits))
+    } else {
+        let output_ms = edits.output_ms();
+        let segment = Segment {
+            start_ms: 0,
+            end_ms: output_ms,
+        };
+        (req.source_duration_ms.max(output_ms), vec![segment])
+    };
+    let scale = (f64::from(duration_ms) / f64::from(req.source_duration_ms))
+        * (f64::from(width) / f64::from(req.source_width));
+    source.bytes = (req.source_bytes as f64 * scale).round() as u64;
+    source.width = width;
+    source.duration_ms = duration_ms;
+    Ok((source, segments))
+}
+
 /// Compute the predicted export size and output format of a re-encode with `encoding` and
 /// the rules of the export engine ([`fn8_export::plan_source`]), so the prediction and the
-/// export agree.
+/// export agree. With edits, the planned source of the edits (see `planned_source`) is the
+/// input of the rules, so the predicted length is [`ClipEdits::output_ms`].
 ///
 /// A size target never raises the bitrate above the source bitrate, so
 /// "Fit 50 MB" on a 14 MB clip does not make a larger file. For the size of a keyframe
@@ -361,18 +479,10 @@ pub fn predict_export_budget(
     req: &ExportPredictionRequest,
     encoding: Encoding,
 ) -> Result<ExportPrediction, BackendError> {
-    let source = SourceInfo {
-        width: req.source_width,
-        height: req.source_height,
-        fps: req.source_fps,
-        duration_ms: req.source_duration_ms,
-        bytes: req.source_bytes,
-        audio_bitrate: req.audio_bitrate,
-        keyframes_ms: Vec::new(),
-    };
+    let (source, segments) = planned_source(req)?;
     let plan = plan_source(
         &source,
-        &req.segments,
+        &segments,
         req.target.to_export(),
         ExportMode::Reencode,
         encoding,
@@ -443,6 +553,7 @@ mod tests {
                 end_ms,
             }],
             target,
+            edits: None,
             audio_bitrate: DEFAULT_AUDIO_BITRATE,
         }
     }
@@ -614,6 +725,104 @@ mod tests {
         assert_eq!(cuts.duration_ms, 30_000);
         assert_eq!(cuts.predicted_bytes, trim.predicted_bytes);
         assert_eq!(cuts.output, trim.output);
+    }
+
+    /// Edits of a 60 s clip: `parts` as (end in s, removed, speed), from 0.
+    fn edited(parts: &[(u32, bool, Speed)]) -> ClipEdits {
+        let mut edits = ClipEdits::new(60_000);
+        let mut start_ms = 0;
+        edits.parts = parts
+            .iter()
+            .map(|&(end_s, removed, speed)| {
+                let part = fn8_types::edit::Part {
+                    start_ms,
+                    end_ms: end_s * 1000,
+                    removed,
+                    speed,
+                };
+                start_ms = part.end_ms;
+                part
+            })
+            .collect();
+        edits
+    }
+
+    #[test]
+    fn edits_at_1x_predict_like_their_kept_segments() {
+        let edits = edited(&[
+            (10, false, Speed::Normal),
+            (40, true, Speed::Normal),
+            (60, false, Speed::Normal),
+        ]);
+        for target in [ExportTarget::Original, ExportTarget::Fit20Mb] {
+            let mut by_segments = request(target, 400_000_000, 60_000);
+            by_segments.segments = edit_segments(&edits);
+            let by_edits = ExportPredictionRequest {
+                segments: Vec::new(),
+                edits: Some(edits.clone()),
+                ..by_segments.clone()
+            };
+            assert_eq!(predict(&by_edits).unwrap(), predict(&by_segments).unwrap());
+            assert_eq!(predict(&by_edits).unwrap().duration_ms, 30_000);
+        }
+    }
+
+    #[test]
+    fn speed_changes_the_predicted_length_and_size() {
+        let with = |edits: ClipEdits, target| {
+            predict(&ExportPredictionRequest {
+                edits: Some(edits),
+                ..request(target, 60_000_000, 60_000)
+            })
+            .unwrap()
+        };
+        // 20 s at 1x + 20 s at 0.5x + 20 s removed: 20 + 40 s.
+        let slow = edited(&[
+            (20, false, Speed::Normal),
+            (40, false, Speed::Half),
+            (60, true, Speed::Normal),
+        ]);
+        let p = with(slow.clone(), ExportTarget::Original);
+        assert_eq!(p.duration_ms, 60_000);
+        assert_eq!(p.predicted_bytes, 60_000_000);
+        let fast = edited(&[(40, false, Speed::Double), (60, true, Speed::Normal)]);
+        let p = with(fast, ExportTarget::Original);
+        assert_eq!(p.duration_ms, 20_000);
+        assert_eq!(p.predicted_bytes, 20_000_000);
+        // Longer than the clip: 30 s at 0.5x + 30 s at 1x = 90 s, at the same bitrate.
+        let longer = edited(&[(30, false, Speed::Half), (60, false, Speed::Normal)]);
+        let p = with(longer.clone(), ExportTarget::Original);
+        assert_eq!(p.duration_ms, 90_000);
+        assert_eq!(p.predicted_bytes, 90_000_000);
+        let fit = with(longer, ExportTarget::Fit20Mb);
+        assert_eq!(fit.duration_ms, 90_000);
+        assert!(fit.predicted_bytes <= 20_000_000 && fit.fits_limit);
+    }
+
+    #[test]
+    fn the_crop_predicts_the_crop_width_with_the_same_bits_per_pixel() {
+        assert_eq!(crop_9x16_width(1600, 900), 506);
+        assert_eq!(crop_9x16_width(1920, 1080), 608);
+        assert_eq!(crop_9x16_width(400, 900), 400);
+        let mut edits = ClipEdits::new(60_000);
+        edits.crop_9x16 = Some(0.5);
+        let p = predict(&ExportPredictionRequest {
+            edits: Some(edits),
+            ..request(ExportTarget::Original, 48_000_000, 60_000)
+        })
+        .unwrap();
+        assert_eq!((p.output.width, p.output.height), (608, 1080));
+        assert_eq!(p.predicted_bytes, 15_200_000);
+    }
+
+    #[test]
+    fn invalid_edits_are_invalid_input() {
+        let all_removed = edited(&[(60, true, Speed::Normal)]);
+        let req = ExportPredictionRequest {
+            edits: Some(all_removed),
+            ..request(ExportTarget::Fit20Mb, 1, 60_000)
+        };
+        assert!(matches!(predict(&req), Err(BackendError::InvalidInput(_))));
     }
 
     #[test]

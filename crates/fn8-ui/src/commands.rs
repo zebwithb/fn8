@@ -10,7 +10,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use fn8_types::clip::ClipMeta;
 use fn8_types::config::Config;
+use fn8_types::edit::ClipEdits;
 use fn8_types::ipc::Status;
+use fn8_types::tracks::TrackId;
+use tauri::ipc::Response;
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 
 use crate::backend::Backend;
@@ -232,6 +235,48 @@ pub fn app_info(window: WebviewWindow, state: State<'_, AppState>) -> AppInfo {
         sha,
         config_path: state.backend().config_path(),
     }
+}
+
+/// The stored edits of a clip, or `null`.
+#[tauri::command(async)]
+pub fn get_clip_edits(
+    state: State<'_, AppState>,
+    path: PathBuf,
+) -> CommandResult<Option<ClipEdits>> {
+    text(state.backend().clip_edits(&path))
+}
+
+/// Store the edits of a clip (`null`: no edits). The editor saves them while the user edits.
+#[tauri::command(async)]
+pub fn set_clip_edits(
+    state: State<'_, AppState>,
+    path: PathBuf,
+    edits: Option<ClipEdits>,
+) -> CommandResult<()> {
+    text(state.backend().set_clip_edits(&path, edits.as_ref()))
+}
+
+/// The waveform of one track: `columns` pairs `[peak_db, rms_db]`.
+#[tauri::command(async)]
+pub fn track_levels(
+    state: State<'_, AppState>,
+    path: PathBuf,
+    track: TrackId,
+    columns: usize,
+) -> CommandResult<Vec<(f32, f32)>> {
+    text(state.backend().track_levels(&path, track, columns))
+}
+
+/// The decoded sound of one track as raw bytes ([`crate::TrackAudio::to_bytes`]): the
+/// frontend receives an `ArrayBuffer`.
+#[tauri::command(async)]
+pub fn decode_track(
+    state: State<'_, AppState>,
+    path: PathBuf,
+    track: TrackId,
+) -> CommandResult<Response> {
+    let audio = text(state.backend().decode_track(&path, track))?;
+    Ok(Response::new(audio.to_bytes()))
 }
 
 /// The newest complete package in the local update folder that is newer than

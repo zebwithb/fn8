@@ -100,7 +100,23 @@
     "fps": 60,
     "favorite": true,
     "title": "Malenia, finally",
-    "tracks": []
+    "tracks": [
+      {
+        "id": "game",
+        "title": "Game",
+        "channels": 2
+      },
+      {
+        "id": "discord",
+        "title": "Discord",
+        "channels": 2
+      },
+      {
+        "id": "mic",
+        "title": "Mic",
+        "channels": 1
+      }
+    ]
   },
   {
     "path": "C:\\Users\\Sam\\Videos\\fn8\\Counter-Strike 2\\Counter-Strike 2 2026-12-03 22-41-33.mp4",

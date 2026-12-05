@@ -1,8 +1,10 @@
 // TypeScript port of fn8_types::budget and fn8_export::plan_source (the rules
-// of fn8_ui::predict_export_budget). Only the browser mock backend predicts
-// with it: the Tauri app asks Rust. The contract test checks it against
-// predictions that Rust wrote. The editor uses the segment helpers.
+// of fn8_ui::predict_export_budget, with the planned source of the edits).
+// Only the browser mock backend predicts with it: the Tauri app asks Rust. The
+// contract test checks it against predictions that Rust wrote. The editor uses
+// the segment helpers.
 
+import { cropWidth, keptSegments, outputMs, validateEdits } from "./edits";
 import type { EncodeProfile, ExportPrediction, ExportPredictionRequest, ExportTarget, OutputFormat, Segment, Status, VideoCodec } from "./types";
 
 /** Discord free upload limit. 1 MB = 1,000,000 bytes. */
@@ -115,23 +117,45 @@ export function keptMs(segments: Segment[]): number {
 }
 
 /**
+ * fn8_ui::planned_source: the source and the kept ranges that the size rules get. With edits,
+ * a part at another speed than 1x makes one range of the export length on a source with the
+ * same bitrate, and the crop a source of the crop width with the same bits per pixel.
+ */
+function plannedSource(req: ExportPredictionRequest): { width: number; height: number; fps: number; durationMs: number; bytes: number; segments: Segment[] } {
+  const source = { width: req.source_width, height: req.source_height, fps: req.source_fps, durationMs: req.source_duration_ms, bytes: req.source_bytes };
+  const edits = req.edits;
+  if (!edits) return { ...source, segments: req.segments };
+  const invalid = validateEdits(edits, req.source_duration_ms);
+  if (invalid !== null) throw new Error(`invalid input: ${invalid}`);
+  const width = edits.crop_9x16 === null ? req.source_width : cropWidth(req.source_width, req.source_height);
+  const kept = keptSegments(edits);
+  const atNormalSpeed = kept.every((s) => s.speed === "1x");
+  const output = outputMs(edits);
+  const durationMs = atNormalSpeed ? req.source_duration_ms : Math.max(req.source_duration_ms, output);
+  const segments = atNormalSpeed ? kept.map(({ start_ms, end_ms }) => ({ start_ms, end_ms })) : [{ start_ms: 0, end_ms: output }];
+  const scale = (durationMs / req.source_duration_ms) * (width / req.source_width);
+  return { ...source, width, durationMs, bytes: Math.round(req.source_bytes * scale), segments };
+}
+
+/**
  * Predicted size and output format of a re-encode with `encoding`. Throws on
  * invalid input. Default: `Fluid` with AV1, the default profile of the config.
  */
 export function predictExport(req: ExportPredictionRequest, encoding: Encoding = profileEncoding("fluid", true)): ExportPrediction {
-  if (req.source_width === 0 || req.source_height === 0 || req.source_fps === 0) {
+  const source = plannedSource(req);
+  if (source.width === 0 || source.height === 0 || source.fps === 0) {
     throw new Error("invalid input: source dimensions and fps must be greater than zero");
   }
-  if (req.source_duration_ms === 0) throw new Error("invalid input: source duration must be greater than zero");
-  const invalid = segmentError(req.segments, req.source_duration_ms);
+  if (source.durationMs === 0) throw new Error("invalid input: source duration must be greater than zero");
+  const invalid = segmentError(source.segments, source.durationMs);
   if (invalid !== null) throw new Error(`invalid input: ${invalid}`);
   const limit = targetLimit(req.target);
   if (limit === 0) throw new Error("invalid input: size limit must be greater than zero");
 
-  const durationMs = keptMs(req.segments);
+  const durationMs = keptMs(source.segments);
   const seconds = durationMs / 1000;
-  const [width, height, fps] = cappedSource(req.target, req.source_width, req.source_height, req.source_fps);
-  const sourceTotalBps = (req.source_bytes * 8 * 1000) / req.source_duration_ms;
+  const [width, height, fps] = cappedSource(req.target, source.width, source.height, source.fps);
+  const sourceTotalBps = (source.bytes * 8 * 1000) / source.durationMs;
   const sourceVideoBps = Math.trunc(Math.min(Math.max(sourceTotalBps - req.audio_bitrate, 0), U32_MAX));
   const sourceOutput: OutputFormat = { width, height, fps, below_quality_floor: false };
   const base = { target: req.target, duration_ms: durationMs, audio_bitrate: req.audio_bitrate };
@@ -140,7 +164,7 @@ export function predictExport(req: ExportPredictionRequest, encoding: Encoding =
     return {
       ...base,
       limit_bytes: null,
-      predicted_bytes: Math.max(Math.round(req.source_bytes * (durationMs / req.source_duration_ms)), 1),
+      predicted_bytes: Math.max(Math.round(source.bytes * (durationMs / source.durationMs)), 1),
       video_bitrate: sourceVideoBps,
       output: sourceOutput,
       fits_limit: true,

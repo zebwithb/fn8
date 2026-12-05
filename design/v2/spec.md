@@ -330,6 +330,8 @@ One row of 36 px for each target: the key (1 to 4), a square radio mark, the nam
 
 `Custom` selected: 3 fields show below the list: `Limit` (MB), `Height`, `FPS`.
 
+`Smooth` (WP-U3, owner: "the smooth demo is nice"): one row below the targets (and below the custom fields): the label `SMOOTH`, a help glyph, and an Off/On switch. Off by default. On sets `smooth` in the edits of the clip: the export adds blended frames for fluid motion (`docs/research/smooth-motion.md`) and takes longer. Smooth is an edit, so `Save copy` is disabled while it is on (section 6.6), and `Copy` does not replace `Export`. The mockups do not show this row.
+
 ### 6.5 Predicted size
 
 | Line | Fits | Over the limit |
@@ -635,6 +637,7 @@ This section replaces each UI text of `design/spec.md`. Data (titles, games, siz
 | Panel | `EXPORT`, `PREDICTED`, `EXPORTING` | |
 | Targets | `Original`, `Fit 20 MB`, `Fit 50 MB`, `Custom` | |
 | Custom fields | `Limit`, `Height`, `FPS` | |
+| Smooth row | `SMOOTH`, `Off`, `On` | `Smooth blends extra frames for fluid motion, and the export takes longer.` |
 | Over the limit | (data: `+1.3 MB`) | `Discord rejects this file, so use Fit 20 MB or a selection of 28 s or less.` |
 | Over the limit after an edit | (data: `+4.2 MB`) | `Slow motion makes the clip longer, so use Fit 50 MB or remove 5.3 s.` |
 | Main button | `Export` | `Export encodes the selection again for the target and copies the new clip.` |

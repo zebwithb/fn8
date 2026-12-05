@@ -172,6 +172,76 @@ export interface OutputFormat {
   below_quality_floor: boolean;
 }
 
+/** fn8_types::edit::Speed: the speed of one part. */
+export type Speed = "0.5x" | "1x" | "2x" | "4x";
+
+/** fn8_types::edit::Part: one part between two splits (or the clip ends). */
+export interface Part {
+  start_ms: number;
+  end_ms: number;
+  /** The export drops this part. */
+  removed: boolean;
+  speed: Speed;
+}
+
+/** fn8_types::edit::TextSize: 5%, 8% or 12% of the export picture height. */
+export type TextSize = "s" | "m" | "l";
+
+/** fn8_types::edit::TextItem: one line of text on the video. */
+export interface TextItem {
+  start_ms: number;
+  end_ms: number;
+  text: string;
+  /** The center of the text as a part of the export picture width (0 left, 1 right). */
+  x: number;
+  /** The center of the text as a part of the export picture height (0 top, 1 bottom). */
+  y: number;
+  size: TextSize;
+}
+
+/** fn8_types::edit::TrackMix: the volume and mute of one track lane. */
+export interface TrackMix {
+  id: TrackId;
+  /** -24 to +12 dB in steps of 1 dB. */
+  gain_db: number;
+  muted: boolean;
+}
+
+/** fn8_types::edit::ClipEdits: all edits of one clip. Times are clip times in ms. */
+export interface ClipEdits {
+  start_ms: number;
+  /** Exclusive. */
+  end_ms: number;
+  /** From 0 to the clip length without gaps. One part means no split. */
+  parts: Part[];
+  /** The left edge of the 9:16 frame as a part of the free width. `null`: the whole picture. */
+  crop_9x16: number | null;
+  /** Ordered by start, not overlapping in time. */
+  texts: TextItem[];
+  /** The lanes of a clip with separate tracks. Empty: the clip sound as recorded. */
+  tracks: TrackMix[];
+  /** The `Mix` lane of a clip without separate tracks. */
+  mix_gain_db: number;
+  mix_muted: boolean;
+  smooth: boolean;
+}
+
+/** fn8_ui::TrackAudio: the decoded sound of one track (the bytes of the command `decode_track`). */
+export interface TrackAudio {
+  sampleRate: number;
+  /** 1 or 2. */
+  channels: number;
+  /** The clip time of the first sample. */
+  startMs: number;
+  /** The loudness gain of the saved mix (`fn8_gain_db`). */
+  gainDb: number;
+  /** Interleaved samples, full level 1.0. */
+  samples: Float32Array;
+}
+
+/** A waveform column of `fn8_ui::Backend::track_levels`: [peak_db, rms_db]. */
+export type LevelColumn = [number, number];
+
 /** fn8_export::Segment: one kept range of the source clip. */
 export interface Segment {
   start_ms: number;
@@ -185,8 +255,10 @@ export interface ExportPredictionRequest {
   source_fps: number;
   source_bytes: number;
   source_duration_ms: number;
-  /** Kept ranges, in order. One segment is a trim; several are cuts. */
+  /** Kept ranges at 1x. Ignored when `edits` is set. */
   segments: Segment[];
+  /** The edits of the editor. When set, they replace `segments`. */
+  edits?: ClipEdits | null;
   target: ExportTarget;
   audio_bitrate: number;
 }
@@ -208,8 +280,8 @@ export interface ExportPrediction {
 /** fn8_ui::ExportRequest */
 export interface ExportRequest {
   clip_path: string;
-  /** Kept ranges, in order. One segment is a trim; several are cuts. */
-  segments: Segment[];
+  /** The edits of the editor. */
+  edits: ClipEdits;
   target: ExportTarget;
   copy_to_clipboard: boolean;
   keyframe_copy: boolean;

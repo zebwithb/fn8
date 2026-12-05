@@ -18,16 +18,25 @@ use fn8_ipc::{Client, ClientReceiver, ClientSender, IpcError};
 use fn8_library::{Library, LibraryError};
 use fn8_types::clip::ClipMeta;
 use fn8_types::config::Config;
+use fn8_types::edit::ClipEdits;
 use fn8_types::ipc::{Event, Request, Status};
-use fn8_types::tracks::tracks_path;
+use fn8_types::time::Ticks;
+use fn8_types::tracks::{TrackId, tracks_path};
 
-use crate::backend::{Backend, EventSink, Recycler};
+use crate::backend::{Backend, EventSink, Recycler, SAVE_COPY_NEEDS_CUTS_ONLY};
 use crate::config_store::{read_config_file, write_config_file};
 use crate::error::BackendError;
 use crate::types::{
-    ClipFilter, DeletedClip, ExportRequest, HotkeyTestResult, InputDevice, StorageUsage, UiEvent,
-    vk_to_label,
+    ClipFilter, DeletedClip, ExportRequest, HotkeyTestResult, InputDevice, StorageUsage,
+    TrackAudio, UiEvent, edit_segments, vk_to_label,
 };
+
+/// The most waveform columns that [`Backend::track_levels`] gives: one for each 3 px of a lane
+/// on a screen of about 12,000 px.
+const MAX_LEVEL_COLUMNS: usize = 4096;
+
+/// The waveforms that this session computed: (clip, track, columns).
+type LevelCache = HashMap<(PathBuf, TrackId, usize), Vec<(f32, f32)>>;
 
 /// How long a connect attempt waits for the pipe of the recorder.
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(150);
@@ -77,10 +86,12 @@ pub struct RealBackend {
     paths: RealPaths,
     library: Mutex<LibraryState>,
     recycler: Arc<dyn Recycler>,
-    deleted: Mutex<HashMap<PathBuf, ClipMeta>>,
+    /// The clips that this session deleted, with their edits, for Undo.
+    deleted: Mutex<HashMap<PathBuf, (ClipMeta, Option<ClipEdits>)>>,
     recorder: RecorderLink,
     /// The cancel flag of the export that runs now. One export at a time.
     export: Mutex<Option<Arc<AtomicBool>>>,
+    levels: Mutex<LevelCache>,
 }
 
 impl RealBackend {
@@ -101,6 +112,7 @@ impl RealBackend {
             deleted: Mutex::new(HashMap::new()),
             recorder,
             export: Mutex::new(None),
+            levels: Mutex::new(HashMap::new()),
         })
     }
 
@@ -142,6 +154,20 @@ impl RealBackend {
             self.clip(&library, path)?;
         }
         Ok(())
+    }
+
+    /// The tracks file of the clip at `path` when the clip has the track `track`.
+    fn tracks_file(&self, path: &Path, track: TrackId) -> Result<PathBuf, BackendError> {
+        let library = self.library()?;
+        let clip = self.clip(&library, path)?;
+        if !clip.tracks.iter().any(|t| t.id == track) {
+            return Err(BackendError::NotFound(format!(
+                "{} has no {} track",
+                path.display(),
+                track.title()
+            )));
+        }
+        Ok(tracks_path(path))
     }
 }
 
@@ -293,13 +319,17 @@ impl Backend for RealBackend {
     fn delete_clip(&self, path: &Path) -> Result<DeletedClip, BackendError> {
         let library = self.library()?;
         let clip = self.clip(&library, path)?;
+        let edits = library.edits(path).unwrap_or_else(|err| {
+            tracing::warn!("the edits of {} do not read: {err}", path.display());
+            None
+        });
         library
             .remove(path, &LibraryRecycler(self.recycler.as_ref()))
             .map_err(|err| match err {
                 LibraryError::Io(io) => BackendError::Recycle(io.to_string()),
                 other => other.into(),
             })?;
-        lock(&self.deleted).insert(path.to_path_buf(), clip.clone());
+        lock(&self.deleted).insert(path.to_path_buf(), (clip.clone(), edits));
         Ok(DeletedClip {
             clip,
             can_undo: true,
@@ -307,11 +337,11 @@ impl Backend for RealBackend {
     }
 
     fn undo_delete(&self, path: &Path) -> Result<ClipMeta, BackendError> {
-        let clip = lock(&self.deleted)
+        let (clip, edits) = lock(&self.deleted)
             .remove(path)
             .ok_or_else(|| BackendError::NotFound(path.display().to_string()))?;
         if let Err(err) = self.recycler.restore(path) {
-            lock(&self.deleted).insert(path.to_path_buf(), clip);
+            lock(&self.deleted).insert(path.to_path_buf(), (clip, edits));
             return Err(BackendError::Recycle(err.to_string()));
         }
         // The tracks file went to the bin with its clip. Without it, the clip keeps its mix.
@@ -325,6 +355,7 @@ impl Backend for RealBackend {
         }
         let library = self.library()?;
         library.add(&clip)?;
+        library.set_edits(path, edits.as_ref())?;
         self.clip(&library, path)
     }
 
@@ -366,6 +397,14 @@ impl Backend for RealBackend {
     fn export_clip(&self, request: &ExportRequest) -> Result<ClipMeta, BackendError> {
         let library = self.library()?;
         let source = self.clip(&library, &request.clip_path)?;
+        request
+            .edits
+            .validate(source.duration_ms)
+            .map_err(|err| BackendError::InvalidInput(err.to_string()))?;
+        if request.keyframe_copy && !request.edits.is_cuts_only() {
+            return Err(BackendError::InvalidInput(SAVE_COPY_NEEDS_CUTS_ONLY.into()));
+        }
+        let segments = edit_segments(&request.edits);
         let cancel = Arc::new(AtomicBool::new(false));
         {
             let mut running = lock(&self.export);
@@ -378,7 +417,7 @@ impl Backend for RealBackend {
         let job = ExportJob {
             source: source.path.clone(),
             out: export_path(&source.path, request),
-            segments: request.segments.clone(),
+            segments,
             target: request.target.to_export(),
             mode: if request.keyframe_copy {
                 ExportMode::KeyframeCopy
@@ -388,7 +427,7 @@ impl Backend for RealBackend {
             // The profile of the config at export time.
             profile: self.read_config()?.clip.profile,
         };
-        let total_ms = kept_ms(&request.segments);
+        let total_ms = kept_ms(&job.segments);
         let sink = lock(&self.recorder.sink).clone();
         let sent = Cell::new(None::<u32>);
         // About 100 events per encode: one for each 1% of the selection.
@@ -435,6 +474,60 @@ impl Backend for RealBackend {
             cancel.store(true, Ordering::Relaxed);
         }
         Ok(())
+    }
+
+    fn clip_edits(&self, path: &Path) -> Result<Option<ClipEdits>, BackendError> {
+        Ok(self.library()?.edits(path)?)
+    }
+
+    fn set_clip_edits(&self, path: &Path, edits: Option<&ClipEdits>) -> Result<(), BackendError> {
+        let library = self.library()?;
+        let clip = self.clip(&library, path)?;
+        if let Some(edits) = edits {
+            edits
+                .validate(clip.duration_ms)
+                .map_err(|err| BackendError::InvalidInput(err.to_string()))?;
+        }
+        library.set_edits(path, edits)?;
+        Ok(())
+    }
+
+    fn track_levels(
+        &self,
+        path: &Path,
+        track: TrackId,
+        columns: usize,
+    ) -> Result<Vec<(f32, f32)>, BackendError> {
+        if columns == 0 || columns > MAX_LEVEL_COLUMNS {
+            return Err(BackendError::InvalidInput(format!(
+                "{columns} waveform columns: use 1 to {MAX_LEVEL_COLUMNS}"
+            )));
+        }
+        let key = (path.to_path_buf(), track, columns);
+        if let Some(levels) = lock(&self.levels).get(&key) {
+            return Ok(levels.clone());
+        }
+        let file = self.tracks_file(path, track)?;
+        let gain_db = fn8_media::read_tracks(&file)?.gain_db as f32;
+        let levels: Vec<(f32, f32)> = fn8_media::track_levels(&file, track, columns)?
+            .into_iter()
+            .map(|(peak, rms)| (peak + gain_db, rms + gain_db))
+            .collect();
+        lock(&self.levels).insert(key, levels.clone());
+        Ok(levels)
+    }
+
+    fn decode_track(&self, path: &Path, track: TrackId) -> Result<TrackAudio, BackendError> {
+        let file = self.tracks_file(path, track)?;
+        let gain_db = fn8_media::read_tracks(&file)?.gain_db;
+        let decoded = fn8_media::decode_track(&file, track)?;
+        Ok(TrackAudio {
+            sample_rate: decoded.sample_rate,
+            channels: decoded.info.channels,
+            start_ms: decoded.start.0 as f64 * 1000.0 / Ticks::PER_SECOND as f64,
+            gain_db,
+            samples: decoded.samples,
+        })
     }
 
     fn config_path(&self) -> Option<PathBuf> {
@@ -1125,13 +1218,126 @@ mod tests {
         recorder.join().unwrap();
     }
 
-    fn export_request(path: PathBuf, end_ms: u32, target: ExportTarget) -> ExportRequest {
+    /// Writes a 2 s tracks file next to `clip` with fn8-media: Game is a 1 kHz tone at half
+    /// level in the first second and silent after it, Mic is silent and then a tone at a
+    /// quarter level. The saved mix had a loudness gain of +2 dB.
+    fn write_synthetic_tracks(clip: &Path) -> Vec<fn8_types::tracks::TrackInfo> {
+        use fn8_types::media::AudioChunk;
+
+        let ring = fn8_media::TrackRing::new(Ticks::from_secs(10));
+        for i in 0..200i64 {
+            let chunk = |channels: u16, level: f32| {
+                let mut samples = Vec::with_capacity(480 * usize::from(channels));
+                for frame in 0..480 {
+                    let t = (i * 480 + frame) as f32 / 48_000.0;
+                    let value = level * (std::f32::consts::TAU * 1_000.0 * t).sin();
+                    samples.extend(std::iter::repeat_n(value, usize::from(channels)));
+                }
+                AudioChunk {
+                    time: Ticks::from_millis(i * 10),
+                    sample_rate: 48_000,
+                    channels,
+                    samples,
+                }
+            };
+            let first = i < 100;
+            ring.push(TrackId::Game, &chunk(2, if first { 0.5 } else { 0.0 }));
+            ring.push(TrackId::Mic, &chunk(1, if first { 0.0 } else { 0.25 }));
+        }
+        let tracks = ring.clip(Ticks::ZERO, Ticks::from_secs(2));
+        fn8_media::write_tracks(&tracks, Ticks::ZERO, 2.0, &tracks_path(clip))
+            .unwrap()
+            .expect("both tracks have sound")
+            .tracks
+    }
+
+    #[test]
+    fn track_levels_and_sound_come_from_the_tracks_file() {
+        let fixture = Fixture::new();
+        let folder = &fixture.paths.default_clip_folder;
+        let clip = sample(folder)[0].path.clone();
+        let tracks = write_synthetic_tracks(&clip);
+        Library::open(&fixture.paths.library_db, folder)
+            .unwrap()
+            .set_tracks(&clip, &tracks)
+            .unwrap();
+        let backend = fixture.backend();
+
+        let game = backend.track_levels(&clip, TrackId::Game, 4).unwrap();
+        let mic = backend.track_levels(&clip, TrackId::Mic, 4).unwrap();
+        // A sine at half level: peak -6.0 dB and RMS -9.0 dB, plus the gain of +2 dB.
+        let near = |value: f32, want: f32| (value - want).abs() < 1.0;
+        assert!(near(game[0].0, -4.0) && near(game[0].1, -7.0), "{game:?}");
+        assert!(game[3].0 < -40.0, "{game:?}");
+        assert!(mic[0].0 < -40.0, "{mic:?}");
+        assert!(near(mic[3].0, -10.0) && near(mic[3].1, -13.0), "{mic:?}");
+        // Computed once: the cache gives the same columns after the file is gone.
+        fs::remove_file(tracks_path(&clip)).unwrap();
+        assert_eq!(backend.track_levels(&clip, TrackId::Game, 4).unwrap(), game);
+        assert!(matches!(
+            backend.track_levels(&clip, TrackId::Game, 0),
+            Err(BackendError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            backend.track_levels(&clip, TrackId::Discord, 4),
+            Err(BackendError::NotFound(_))
+        ));
+
+        write_synthetic_tracks(&clip);
+        let sound = backend.decode_track(&clip, TrackId::Game).unwrap();
+        assert_eq!((sound.sample_rate, sound.channels), (48_000, 2));
+        assert!((sound.gain_db - 2.0).abs() < 1e-9);
+        assert!(sound.start_ms.abs() < 50.0, "{} ms", sound.start_ms);
+        let frames = sound.samples.len() / 2;
+        assert!(frames.abs_diff(96_000) < 4_800, "{frames} frames");
+        let bytes = sound.to_bytes();
+        assert_eq!(
+            bytes.len(),
+            TrackAudio::HEADER_BYTES + sound.samples.len() * 4
+        );
+        assert_eq!(bytes[..4], 48_000u32.to_le_bytes());
+    }
+
+    #[test]
+    fn edits_round_trip_through_the_backend_and_survive_delete_and_undo() {
+        let fixture = Fixture::new();
+        let backend = fixture.backend();
+        let clip = sample(&fixture.paths.default_clip_folder)[1].path.clone();
+        assert_eq!(backend.clip_edits(&clip).unwrap(), None);
+        let mut edits = ClipEdits::new(30_000);
+        edits.start_ms = 2_000;
+        edits.mix_gain_db = -6;
+        backend.set_clip_edits(&clip, Some(&edits)).unwrap();
+        assert_eq!(
+            fixture.backend().clip_edits(&clip).unwrap(),
+            Some(edits.clone())
+        );
+
+        let mut too_long = edits.clone();
+        too_long.end_ms = 30_001;
+        assert!(matches!(
+            backend.set_clip_edits(&clip, Some(&too_long)),
+            Err(BackendError::InvalidInput(_))
+        ));
+
+        backend.delete_clip(&clip).unwrap();
+        backend.undo_delete(&clip).unwrap();
+        assert_eq!(backend.clip_edits(&clip).unwrap(), Some(edits));
+        backend.set_clip_edits(&clip, None).unwrap();
+        assert_eq!(backend.clip_edits(&clip).unwrap(), None);
+    }
+
+    fn export_request(
+        path: PathBuf,
+        duration_ms: u32,
+        end_ms: u32,
+        target: ExportTarget,
+    ) -> ExportRequest {
+        let mut edits = ClipEdits::new(duration_ms);
+        edits.end_ms = end_ms;
         ExportRequest {
             clip_path: path,
-            segments: vec![fn8_export::Segment {
-                start_ms: 0,
-                end_ms,
-            }],
+            edits,
             target,
             copy_to_clipboard: false,
             keyframe_copy: false,
@@ -1144,7 +1350,7 @@ mod tests {
         let backend = fixture.backend();
         let path = sample(&fixture.paths.default_clip_folder)[0].path.clone();
         let before = backend.list_clips(&ClipFilter::default()).unwrap();
-        let request = export_request(path.clone(), 10_000, ExportTarget::Fit20Mb);
+        let request = export_request(path.clone(), 30_000, 10_000, ExportTarget::Fit20Mb);
         assert!(matches!(
             backend.export_clip(&request),
             Err(BackendError::Export(_))
@@ -1164,7 +1370,7 @@ mod tests {
     fn export_names_never_replace_a_file() {
         let dir = tempfile::tempdir().unwrap();
         let source = dir.path().join("Valorant 1.mp4");
-        let request = export_request(source.clone(), 1_000, ExportTarget::Fit20Mb);
+        let request = export_request(source.clone(), 1_000, 1_000, ExportTarget::Fit20Mb);
         let first = export_path(&source, &request);
         assert_eq!(first, dir.path().join("Valorant 1 (20 MB).mp4"));
         fs::write(&first, b"x").unwrap();
@@ -1254,7 +1460,12 @@ mod tests {
             .find(|c| c.path == source)
             .expect("the scan finds the test clip");
 
-        let request = export_request(source.clone(), 10_000, ExportTarget::Fit20Mb);
+        let request = export_request(
+            source.clone(),
+            original.duration_ms,
+            original.duration_ms,
+            ExportTarget::Fit20Mb,
+        );
         let made = backend.export_clip(&request).unwrap();
         assert!(source.exists());
         assert_eq!(made.path, folder.join("Synthetic 1 (20 MB).mp4"));

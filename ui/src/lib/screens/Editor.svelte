@@ -2,27 +2,69 @@
   import { onMount, tick } from "svelte";
 
   import { app, errorText, showSnack } from "../app.svelte";
+  import { audioBuffer } from "../audio";
   import { backend } from "../backend";
-  import { keptMs, snapSegments, targetLimit } from "../budget";
-  import { keptSegments, partsOf, removeSplit, splitLineKey, splitNear, splitOrJoin as nextCuts, type Cuts } from "../cuts";
+  import { snapSegments, targetLimit } from "../budget";
   import Help from "../components/Help.svelte";
   import Icon from "../components/Icon.svelte";
   import InfoBar from "../components/InfoBar.svelte";
   import KeysList from "../components/KeysList.svelte";
   import Mark from "../components/Mark.svelte";
   import Menu, { type MenuItem } from "../components/Menu.svelte";
+  import Segmented from "../components/Segmented.svelte";
   import Select from "../components/Select.svelte";
   import SizeBadge from "../components/SizeBadge.svelte";
   import Slider from "../components/Slider.svelte";
   import StatusBar from "../components/StatusBar.svelte";
-  import Timeline from "../components/Timeline.svelte";
+  import Switch from "../components/Switch.svelte";
+  import Timeline, { type LaneView } from "../components/Timeline.svelte";
+  import {
+    EditHistory,
+    SPEEDS,
+    TEXT_HEIGHT,
+    addText,
+    canToggleRemove,
+    cropFrame,
+    cropWidth,
+    editsOfSegments,
+    forExport,
+    hasEdits,
+    isCutsOnly,
+    joinSplit,
+    keptSegments,
+    moveSplit,
+    moveTextTime,
+    newEdits,
+    outputMs,
+    partIndexAt,
+    removeText,
+    removedMs,
+    setCrop,
+    setHandles,
+    setMix,
+    setSpeed,
+    setText,
+    setTrack,
+    speedParts,
+    splitNear,
+    splitOrJoin,
+    stepSpeed,
+    textIndexAt,
+    toggleRemove,
+    trackMix,
+    truncateOutput,
+    validateEdits,
+  } from "../edits";
   import { clock, dateText, duration, fileName, format, limitMb, mb, seconds, timeOfDay } from "../format";
-  import type { ClipMeta, ExportPrediction, ExportPredictionRequest, ExportTarget, Segment } from "../types";
+  import { Player, type PlayerLanes } from "../player";
+  import type { ClipEdits, ClipMeta, ExportPrediction, ExportPredictionRequest, ExportTarget, LevelColumn, Segment, Speed, TrackId } from "../types";
+  import { keptPeakDb } from "../waveform";
 
-  // The editor (design/v2/spec.md section 6): the player, the transport, the
-  // timeline and the export panel with targets, the predicted size and the actions.
-  // Cuts (WP-X1): Split divides the timeline at the playhead, Cut removes the
-  // part under the playhead. The export gets the kept parts as segments.
+  // The editor (design/v2/spec.md section 6, version 2.1): the player with the
+  // crop frame and the text items, the transport, the edit tools, the timeline
+  // with a lane for each sound track, and the export panel. Each edit is one
+  // ClipEdits value (WP-U3): fn8 stores it with the clip while the user edits,
+  // Ctrl+Z and Ctrl+Y walk its history, and the export gets it.
 
   let { path }: { path: string } = $props();
 
@@ -31,10 +73,15 @@
     ["Left/Right", "1 s"],
     [",/.", "1 frame"],
     ["I/O", "Start/End"],
-    ["S", "Split/Join"],
-    ["Del", "Join split"],
-    ["X", "Cut/Keep"],
-    ["M", "Mute"],
+    ["S", "Split"],
+    ["X", "Remove"],
+    ["[/]", "Speed"],
+    ["C", "Crop"],
+    ["T", "Text"],
+    ["Shift+1-3", "Mute track"],
+    ["M", "Mute player"],
+    ["Ctrl+Z", "Undo"],
+    ["Ctrl+Y", "Redo"],
     ["1-4", "Target"],
     ["Ctrl+Enter", "Export"],
     ["Ctrl+S", "Save copy"],
@@ -48,11 +95,22 @@
     { kind: "fit_50mb", name: "Fit 50 MB" },
     { kind: "custom", name: "Custom" },
   ];
+  /** The lanes of a clip with tracks, in the order of the editor (spec section 6.13). */
+  const TRACK_ORDER: TrackId[] = ["game", "discord", "mic"];
+  /** The edits wait this long after the last change before fn8 stores them. */
+  const SAVE_DELAY_MS = 400;
+  /** A Cascadia Mono character is about this part of its font size wide. */
+  const CHAR_WIDTH = 0.6;
 
   let clip = $state<ClipMeta | null>(null);
   let missing = $state(false);
-  let startMs = $state(0);
-  let endMs = $state(0);
+  /** Each edit makes a new value (src/lib/edits.ts), so the value needs no deep state. */
+  let edits = $state.raw<ClipEdits>(newEdits(1));
+  /** False until the stored edits are loaded: nothing is stored before. */
+  let loaded = $state(false);
+  const history = new EditHistory();
+  /** Changes with each step of the history, so `canUndo` follows it. */
+  let historyTick = $state(0);
   let playheadMs = $state(0);
   let playing = $state(false);
   let muted = $state(false);
@@ -63,22 +121,53 @@
   let customFps = $state<number | null>(null);
   let predictions = $state<Partial<Record<Kind, ExportPrediction>>>({});
   let copyPrediction = $state<ExportPrediction | null>(null);
-  /** Longest whole-second selections for the tooltips, `null` when no length helps. */
+  /** Longest whole-second export lengths for the tooltips, `null` when no length helps. */
   let fitsSeconds = $state<number | null>(null);
   let keeps60Seconds = $state<number | null>(null);
-
-  /** The split points (ms, ascending) that divide the clip into parts, and the removed parts. */
-  let cuts = $state<Cuts>({ splits: [], removed: [] });
   type Phase = { kind: "ready" } | { kind: "exporting"; part: number; doneMs: number; totalMs: number } | { kind: "done"; made: ClipMeta };
   let phase = $state<Phase>({ kind: "ready" });
   let exportFailed = $state(false);
   let menuOpen = $state(false);
   let renaming = $state(false);
+  let selectedText = $state<number | null>(null);
+  let editingText = $state(false);
+  /** The waveform columns of the lane width. */
+  let columns = $state(0);
+  /** The waveforms that the editor has: `<lane>:<columns>`. */
+  let levels = $state.raw<Record<string, LevelColumn[]>>({});
+  /** The decoded tracks for the player. */
+  let tracksAudio = $state.raw<Partial<Record<TrackId, { buffer: AudioBuffer; startMs: number; gainDb: number }>>>({});
+  /** The size of the picture box in px. */
+  let pictureW = $state(0);
+  let pictureH = $state(0);
 
   let video = $state<HTMLVideoElement | null>(null);
+  let playerBox = $state<HTMLElement | null>(null);
   let moreButton = $state<HTMLButtonElement | null>(null);
   let titleInput = $state<HTMLInputElement | null>(null);
+  let textInput = $state<HTMLInputElement | null>(null);
   let copyAgain = $state<HTMLButtonElement | null>(null);
+  let player = $state.raw<Player | null>(null);
+
+  const durationMs = $derived(clip?.duration_ms ?? 1);
+  const frameMs = $derived(1000 / (clip?.fps || 60));
+  const oldClip = $derived((clip?.tracks.length ?? 0) === 0);
+  const trackIds = $derived(TRACK_ORDER.filter((id) => clip?.tracks.some((t) => t.id === id)));
+  const exportEdits = $derived(forExport(edits));
+  const valid = $derived(clip !== null && validateEdits(exportEdits, durationMs) === null);
+  const kept = $derived(keptSegments(edits));
+  const keptRanges = $derived<Segment[]>(kept.map(({ start_ms, end_ms }) => ({ start_ms, end_ms })));
+  const output = $derived(outputMs(edits));
+  const part = $derived(edits.parts[partIndexAt(edits, playheadMs)]);
+  const splitAtPlayhead = $derived(splitNear(edits, playheadMs, frameMs));
+  const whole = $derived(keptRanges.length === 1 && keptRanges[0].start_ms === 0 && keptRanges[0].end_ms === durationMs);
+  const cutsOnly = $derived(isCutsOnly(exportEdits));
+  const edited = $derived(hasEdits(exportEdits, durationMs));
+  const copySegments = $derived(snapSegments(keptRanges, durationMs));
+  const exporting = $derived(phase.kind === "exporting");
+  const canUndo = $derived(historyTick >= 0 && history.canUndo);
+  const shownText = $derived(selectedText ?? textIndexAt(edits, playheadMs));
+  const frame = $derived(clip && edits.crop_9x16 !== null ? cropFrame(edits.crop_9x16, clip.width, clip.height) : null);
 
   const audioBitrate = $derived(app.config?.audio.bitrate ?? 128_000);
   const clipLimit = $derived(clip?.limit_bytes ?? app.config?.clip.limit_bytes ?? 20_000_000);
@@ -90,23 +179,41 @@
   const prediction = $derived(predictions[kind] ?? null);
   const limit = $derived(limitFor(kind));
   const over = $derived(prediction !== null && prediction.predicted_bytes > limit);
-  /** The parts between the splits. */
-  const parts = $derived(clip ? partsOf(cuts, clip.duration_ms) : []);
-  /** The kept parts of the selection, joined where they touch: what the export gets. */
-  const segments = $derived(keptSegments(parts, startMs, endMs));
-  const cutParts = $derived(parts.filter((part) => part.removed));
-  const keptLength = $derived(keptMs(segments));
-  const partAtPlayhead = $derived(parts.find((part) => playheadMs >= part.start_ms && playheadMs < part.end_ms) ?? null);
-  const whole = $derived(clip !== null && segments.length === 1 && segments[0].start_ms === 0 && segments[0].end_ms === clip.duration_ms);
-  const copySegments = $derived(clip ? snapSegments(segments, clip.duration_ms) : []);
-  const keptText = $derived(segments.map((s) => `${clock(s.start_ms)} to ${clock(s.end_ms)}`).join(", "));
-  const exporting = $derived(phase.kind === "exporting");
+
+  /** The lanes of the timeline: one for each track, or one `Mix` lane for an old clip. */
+  const lanes = $derived.by((): LaneView[] => {
+    if (!clip) return [];
+    if (oldClip) {
+      const mix = levels[`mix:${columns}`] ?? null;
+      return [{ name: "Mix", number: 1, levels: mix, gainDb: edits.mix_gain_db, muted: edits.mix_muted, peakDb: mix && keptPeakDb(mix, durationMs, keptRanges, 0) }];
+    }
+    return trackIds.map((id, index) => {
+      const lane = levels[`${id}:${columns}`] ?? null;
+      const mixOf = trackMix(edits, id);
+      const name = clip!.tracks.find((t) => t.id === id)!.title;
+      return { name, number: index + 1, levels: lane, gainDb: mixOf.gain_db, muted: mixOf.muted, peakDb: lane && keptPeakDb(lane, durationMs, keptRanges, 0) };
+    });
+  });
+
+  /** The lanes for the player. */
+  const playerLanes = $derived.by((): PlayerLanes => {
+    if (oldClip) return { kind: "mix", gainDb: edits.mix_gain_db, muted: edits.mix_muted };
+    return {
+      kind: "tracks",
+      lanes: trackIds.flatMap((id) => {
+        const audio = tracksAudio[id];
+        if (!audio) return [];
+        const mixOf = trackMix(edits, id);
+        return [{ buffer: audio.buffer, startMs: audio.startMs, fileGainDb: audio.gainDb, gainDb: mixOf.gain_db, muted: mixOf.muted }];
+      }),
+    };
+  });
 
   /** The first notice that applies (design/spec.md section 6.5). */
   const notice = $derived.by((): { kind: "warning" | "info"; title: string; tip: string } | null => {
     if (!clip || !prediction || over) return null;
     const original = predictions.original;
-    const lengthS = Math.round(keptLength / 1000);
+    const lengthS = Math.round(output / 1000);
     if (prediction.output.below_quality_floor) {
       const fix = limit < 50_000_000 ? "a shorter selection or Fit 50 MB" : "a shorter selection";
       return { kind: "warning", title: "Low quality", tip: `${lengthS} s is long for ${limitMb(limit)} MB, so use ${fix}.` };
@@ -123,153 +230,259 @@
     return null;
   });
 
-  const overTip = $derived(
-    `Discord rejects this file, so use Fit ${limitMb(clipLimit)} MB${fitsSeconds !== null && fitsSeconds >= 1 ? ` or a selection of ${fitsSeconds} s or less` : ""}.`,
-  );
+  /** The tooltip of a size over the limit: the fix, and the edit that caused it (spec section 6.5). */
+  const overTip = $derived.by(() => {
+    const slow = edits.parts.some((p) => !p.removed && p.speed === "0.5x" && p.end_ms > edits.start_ms && p.start_ms < edits.end_ms);
+    if (slow && prediction) {
+      const removeS = Math.ceil(((prediction.predicted_bytes - limit) / prediction.predicted_bytes) * (output / 100)) / 10;
+      return `Slow motion makes the clip longer, so use Fit ${limitMb(clipLimit)} MB or remove ${removeS.toFixed(1)} s.`;
+    }
+    return `Discord rejects this file, so use Fit ${limitMb(clipLimit)} MB${fitsSeconds !== null && fitsSeconds >= 1 ? ` or a selection of ${fitsSeconds} s or less` : ""}.`;
+  });
 
-  function request(segs: Segment[], t: ExportTarget): ExportPredictionRequest | null {
-    if (!clip || segs.length === 0) return null;
+  /** The `title` of the export length: the details (spec section 6.2 rule 1). */
+  const lengthTitle = $derived.by(() => {
+    const lines = [`Export: ${seconds(output)}.`, `Selection: ${clock(edits.start_ms)} to ${clock(edits.end_ms)}.`];
+    const gone = removedMs(edits);
+    if (gone > 0) lines.push(`Removed: ${seconds(gone)}.`);
+    const fast = speedParts(edits).length;
+    if (fast > 0) lines.push(`Speed: ${fast} ${fast === 1 ? "part" : "parts"}.`);
+    return lines.join(" ");
+  });
+
+  /** The tooltip of Save copy (spec section 6.6). */
+  const saveCopyTip = $derived.by(() => {
+    if (!cutsOnly) {
+      const needs = [
+        speedParts(edits).length > 0 && "speed",
+        edits.crop_9x16 !== null && "crop",
+        exportEdits.texts.length > 0 && "text",
+        (edits.tracks.some((t) => t.gain_db !== 0 || t.muted) || edits.mix_gain_db !== 0 || edits.mix_muted) && "track volume",
+        edits.smooth && "Smooth",
+      ].filter((name): name is string => typeof name === "string");
+      const list = needs.length > 1 ? `${needs.slice(0, -1).join(", ")} and ${needs.at(-1)}` : (needs[0] ?? "");
+      const subject = list.charAt(0).toUpperCase() + list.slice(1);
+      return `${subject} ${needs.length > 1 ? "need" : "needs"} Export, because Save copy does not encode the video.`;
+    }
+    if (whole) return "Move a handle first, because this is the whole clip.";
+    const size = copyPrediction ? mb(copyPrediction.predicted_bytes) : "?";
+    if (edits.parts.some((p) => p.removed)) return `Save copy is instant and keeps the quality, but each part starts on a whole second (${size} MB).`;
+    return `Save copy is instant and keeps the quality, but cuts on whole seconds (${duration(copySegments[0]?.start_ms ?? 0)} to ${duration(copySegments.at(-1)?.end_ms ?? 0)}, ${size} MB).`;
+  });
+
+  function request(e: ClipEdits, t: ExportTarget): ExportPredictionRequest | null {
+    if (!clip) return null;
     return {
       source_width: clip.width,
       source_height: clip.height,
       source_fps: clip.fps,
       source_bytes: clip.bytes,
       source_duration_ms: clip.duration_ms,
-      segments: segs,
+      segments: [],
+      edits: e,
       target: t,
       audio_bitrate: audioBitrate,
     };
   }
 
-  /** The first `ms` milliseconds of the kept parts. */
-  function firstMs(segs: Segment[], ms: number): Segment[] {
-    const out: Segment[] = [];
-    let left = ms;
-    for (const s of segs) {
-      if (left <= 0) break;
-      const length = Math.min(s.end_ms - s.start_ms, left);
-      out.push({ start_ms: s.start_ms, end_ms: s.start_ms + length });
-      left -= length;
-    }
-    return out;
-  }
-
-  /** The longest whole-second kept length from the start for which `ok` is true. */
-  async function longest(segs: Segment[], t: ExportTarget, ok: (p: ExportPrediction) => boolean): Promise<number | null> {
-    if (!clip) return null;
+  /** The longest whole-second export length for which `ok` is true. */
+  async function longest(e: ClipEdits, t: ExportTarget, ok: (p: ExportPrediction) => boolean): Promise<number | null> {
     let low = 0;
-    let high = Math.floor(keptMs(segs) / 1000);
+    let high = Math.floor(outputMs(e) / 1000);
     while (low < high) {
       const middle = Math.ceil((low + high) / 2);
-      const req = request(firstMs(segs, middle * 1000), t);
+      const req = request(truncateOutput(e, middle * 1000), t);
       if (req && ok(await backend.predictExport(req))) low = middle;
       else high = middle - 1;
     }
     return low > 0 ? low : null;
   }
 
-  // New predictions when the kept parts or the target change. A late answer
-  // for old values must not replace a newer one.
+  // New predictions when the edits or the target change. A late answer for
+  // old values must not replace a newer one.
   let run = 0;
   $effect(() => {
     if (!clip) return;
     const id = ++run;
-    const segs = segments;
-    const copySegs = copySegments;
+    const e = exportEdits;
+    const copyEdits = editsOfSegments(copySegments, clip.duration_ms);
     const custom = target;
     const kinds = TARGETS.map((t) => t.kind);
-    if (segs.length === 0) {
+    if (!valid) {
       predictions = {};
       copyPrediction = null;
       return;
     }
     void (async () => {
       try {
-        const results = await Promise.all(
-          kinds.map((k) => backend.predictExport(request(segs, k === "custom" ? custom : ({ kind: k } as ExportTarget))!)),
-        );
-        const copy = await backend.predictExport(request(copySegs, { kind: "original" })!);
+        const results = await Promise.all(kinds.map((k) => backend.predictExport(request(e, k === "custom" ? custom : ({ kind: k } as ExportTarget))!)));
+        const copy = await backend.predictExport(request(copyEdits, { kind: "original" })!);
         if (id !== run) return;
         predictions = Object.fromEntries(kinds.map((k, index) => [k, results[index]]));
         copyPrediction = copy;
         const selected = results[kinds.indexOf(kind)];
         const selectedLimit = limitFor(kind);
-        fitsSeconds = selected.predicted_bytes > selectedLimit ? await longest(segs, selected.target, (p) => p.predicted_bytes <= selectedLimit) : null;
-        keeps60Seconds = selected.output.fps === 30 ? await longest(segs, selected.target, (p) => p.output.fps >= 60) : null;
+        fitsSeconds = selected.predicted_bytes > selectedLimit ? await longest(e, selected.target, (p) => p.predicted_bytes <= selectedLimit) : null;
+        keeps60Seconds = selected.output.fps === 30 ? await longest(e, selected.target, (p) => p.output.fps >= 60) : null;
       } catch (err) {
         console.warn(errorText(err));
       }
     })();
   });
 
-  function setRange(start: number, end: number) {
-    if (exporting) return;
-    startMs = start;
-    endMs = end;
+  // fn8 stores the edits a short time after the last change (spec section 6.8 rule 1).
+  let saveTimer: number | undefined;
+  let pendingSave: (() => Promise<void>) | null = null;
+  $effect(() => {
+    if (!clip || !loaded) return;
+    const clipPath = clip.path;
+    const stored = valid ? (edited ? exportEdits : null) : undefined;
+    if (stored === undefined) return;
+    clearTimeout(saveTimer);
+    pendingSave = () => backend.setClipEdits(clipPath, stored).catch((err) => console.warn(errorText(err)));
+    saveTimer = window.setTimeout(() => {
+      void pendingSave?.();
+      pendingSave = null;
+    }, SAVE_DELAY_MS);
+  });
+
+  /** Make `next` the edits, with an undo step. Changes with the same `key` in a short time make one step. */
+  function commit(next: ClipEdits, key: string | null = null) {
+    if (next === edits || exporting) return;
+    history.push(edits, key);
+    edits = next;
+    historyTick += 1;
     changed();
   }
 
-  /** The selection or the cuts changed: a finished or failed export no longer applies. */
+  function undo() {
+    if (exporting) return;
+    const before = history.undo(edits);
+    if (!before) return;
+    edits = before;
+    historyTick += 1;
+    editingText = false;
+    if (selectedText !== null && !edits.texts[selectedText]) selectedText = null;
+    changed();
+  }
+
+  function redo() {
+    if (exporting) return;
+    const after = history.redo(edits);
+    if (!after) return;
+    edits = after;
+    historyTick += 1;
+    if (selectedText !== null && !edits.texts[selectedText]) selectedText = null;
+    changed();
+  }
+
+  /** An edit changed: a finished or failed export no longer applies. */
   function changed() {
     exportFailed = false;
     if (phase.kind === "done") phase = { kind: "ready" };
   }
 
-  /** The split within 1 frame of the playhead, or `null`. */
-  const splitAtPlayhead = $derived(clip ? splitNear(cuts, playheadMs, 1000 / clip.fps) : null);
-
-  /** Join the split under the playhead, or split the part under the playhead. */
-  function splitOrJoin() {
-    if (!clip || exporting) return;
-    cuts = nextCuts(cuts, playheadMs, 1000 / clip.fps, clip.duration_ms);
-    changed();
+  function setRange(start: number, end: number) {
+    commit(setHandles(edits, start, end), "handles");
   }
 
-  /** Remove the split at `at`: its 2 parts join, removed only when both were removed. */
-  function joinSplit(at: number) {
-    if (exporting) return;
-    cuts = removeSplit(cuts, at);
-    changed();
+  function splitTool() {
+    commit(splitOrJoin(edits, playheadMs, frameMs));
   }
 
-  /** Remove the part under the playhead from the export, or keep it again. */
-  function toggleCut() {
-    const part = partAtPlayhead;
-    if (!part || exporting || cuts.splits.length === 0) return;
-    const removed = part.removed ? cuts.removed.filter((start) => start !== part.start_ms) : [...cuts.removed, part.start_ms];
-    cuts = { splits: cuts.splits, removed };
-    changed();
+  function removeTool() {
+    if (selectedText !== null) {
+      commit(removeText(edits, selectedText));
+      selectedText = null;
+      editingText = false;
+    } else commit(toggleRemove(edits, playheadMs));
   }
 
-  /** The end of the removed part at `ms`, or `ms` when it is kept. */
-  function skipCut(ms: number): number {
-    return cutParts.find((part) => ms >= part.start_ms && ms < part.end_ms)?.end_ms ?? ms;
+  /** Half the width of text item `index` as a part of the picture width, from the character width of the font. */
+  function textHalfWidth(index: number): number {
+    const text = edits.texts[index];
+    if (!text || !clip) return 0;
+    return (text.text.length * CHAR_WIDTH * TEXT_HEIGHT[text.size] * clip.height) / clip.width / 2;
+  }
+
+  function setCropOn(on: boolean) {
+    if (!clip) return;
+    commit(setCrop(edits, on ? (edits.crop_9x16 ?? 0.5) : null, clip.width, clip.height, textHalfWidth));
+  }
+
+  function moveCrop(value: number) {
+    if (!clip) return;
+    commit(setCrop(edits, value, clip.width, clip.height, textHalfWidth), "crop");
+  }
+
+  async function textTool() {
+    if (!clip) return;
+    const added = addText(edits, playheadMs, clip.width, clip.height, clip.duration_ms);
+    if (!added) return;
+    commit(added.edits);
+    selectedText = added.index;
+    editingText = true;
+    await tick();
+    textInput?.focus();
+  }
+
+  /** End the typing (spec section 6.12 rule 2). A text item with no text goes away. */
+  function endTyping() {
+    if (!editingText) return;
+    editingText = false;
+    if (selectedText !== null && edits.texts[selectedText]?.text.trim() === "") {
+      commit(removeText(edits, selectedText));
+      selectedText = null;
+    }
+  }
+
+  /** The text of the field, when it is not wider than the picture or the crop frame (spec section 6.12 rule 4). */
+  function typeText(input: HTMLInputElement) {
+    if (selectedText === null || !clip) return;
+    const text = edits.texts[selectedText];
+    const value = input.value.replace(/[\r\n]/g, "");
+    const widthPx = value.length * CHAR_WIDTH * TEXT_HEIGHT[text.size] * clip.height;
+    const roomPx = edits.crop_9x16 === null ? clip.width : cropWidth(clip.width, clip.height);
+    if (widthPx > roomPx) {
+      input.value = text.text;
+      return;
+    }
+    commit(setText(edits, selectedText, { text: value }), `text-${selectedText}`);
+  }
+
+  /** A drag of a text item on the picture or of the crop frame. */
+  let pictureDrag: { kind: "text"; index: number; x: number; y: number; startX: number; startY: number } | { kind: "crop"; x: number; start: number } | null = null;
+
+  function onPictureMove(event: PointerEvent) {
+    if (!pictureDrag || !clip || pictureW === 0) return;
+    if (pictureDrag.kind === "crop") {
+      const free = pictureW * (1 - cropWidth(clip.width, clip.height) / clip.width);
+      if (free > 0) moveCrop(pictureDrag.start + (event.clientX - pictureDrag.x) / free);
+      return;
+    }
+    const { index } = pictureDrag;
+    let x = pictureDrag.startX + (event.clientX - pictureDrag.x) / pictureW;
+    const y = pictureDrag.startY + (event.clientY - pictureDrag.y) / pictureH;
+    if (frame) {
+      const half = Math.min(textHalfWidth(index), frame.width / 2);
+      x = Math.min(Math.max(x, frame.left + half), frame.left + frame.width - half);
+    }
+    commit(setText(edits, index, { x, y }), `text-move-${index}`);
   }
 
   function seek(ms: number) {
     if (!video || !clip) return;
     const top = Number.isFinite(video.duration) ? video.duration * 1000 : clip.duration_ms;
     const at = Math.min(Math.max(ms, 0), Math.min(clip.duration_ms, top));
-    video.currentTime = at / 1000;
     playheadMs = at;
+    if (playing) void player?.play(at);
+    else video.currentTime = at / 1000;
   }
 
-  async function togglePlay() {
-    if (!video) return;
-    if (video.paused) {
-      if (playheadMs < startMs || playheadMs >= endMs - 50) seek(startMs);
-      seek(skipCut(playheadMs));
-      await video.play().catch(() => {});
-    } else video.pause();
-  }
-
-  /** Follow the video while it plays. Play skips removed parts. At the selection end, play goes back to the start. */
-  function follow() {
-    if (!video || video.paused) return;
-    playheadMs = video.currentTime * 1000;
-    if (playheadMs >= endMs) seek(skipCut(startMs));
-    else if (skipCut(playheadMs) !== playheadMs) seek(skipCut(playheadMs));
-    requestAnimationFrame(follow);
+  function togglePlay() {
+    if (!player) return;
+    if (player.playing) player.pause();
+    else void player.play(playheadMs);
   }
 
   async function copy(paths: string[], bytes: number, clipLimitBytes: number) {
@@ -288,14 +501,15 @@
   }
 
   async function exportNow() {
-    if (!clip || exporting || !prediction || prediction.video_bitrate === null || segments.length === 0) return;
-    if (kind === "original" && whole) return copy([clip.path], clip.bytes, clipLimit);
+    if (!clip || exporting || !prediction || prediction.video_bitrate === null || !valid) return;
+    if (kind === "original" && !edited) return copy([clip.path], clip.bytes, clipLimit);
+    player?.pause();
     exportFailed = false;
-    phase = { kind: "exporting", part: 0, doneMs: 0, totalMs: keptLength };
+    phase = { kind: "exporting", part: 0, doneMs: 0, totalMs: output };
     try {
       const made = await backend.exportClip({
         clip_path: clip.path,
-        segments,
+        edits: exportEdits,
         target,
         copy_to_clipboard: true,
         keyframe_copy: false,
@@ -310,12 +524,12 @@
   }
 
   async function saveCopy() {
-    if (!clip || exporting || whole || segments.length === 0) return;
+    if (!clip || exporting || whole || !cutsOnly || !valid) return;
     exportFailed = false;
     try {
       const made = await backend.exportClip({
         clip_path: clip.path,
-        segments,
+        edits: exportEdits,
         target: { kind: "original" },
         copy_to_clipboard: false,
         keyframe_copy: true,
@@ -376,6 +590,7 @@
     { label: clip?.favorite ? "Unfavorite" : "Favorite", hint: "F", run: setFavorite },
     { label: "Rename", hint: "F2", run: () => (renaming = true) },
     { label: "Folder", run: () => clip && void backend.openFolder(clip.path) },
+    { label: "Reset edits", run: () => clip && commit(newEdits(clip.duration_ms, trackIds)) },
     null,
     { label: "Delete", hint: "Del", run: remove },
   ]);
@@ -387,6 +602,13 @@
     }
   });
 
+  /** The volume or the mute of lane `index`. */
+  function setLane(index: number, patch: { gain_db?: number; muted?: boolean }) {
+    const key = patch.gain_db !== undefined ? `gain-${index}` : null;
+    if (oldClip) commit(setMix(edits, patch), key);
+    else if (trackIds[index]) commit(setTrack(edits, trackIds[index], patch), key);
+  }
+
   function onWindowKey(event: KeyboardEvent) {
     if (!clip || app.keysOpen || event.defaultPrevented || menuOpen || renaming) return;
     const target = event.target as HTMLElement;
@@ -394,22 +616,37 @@
     const ctrl = event.ctrlKey || event.metaKey;
     const control = target.closest("button, [role=radio], [role=switch], input, [role=slider]") !== null;
     const key = event.key;
+    const lower = key.toLowerCase();
     if (ctrl && key === "Enter") void exportNow();
-    else if (ctrl && key.toLowerCase() === "s") void saveCopy();
-    else if (ctrl && key.toLowerCase() === "c" && !typing) void copy([clip.path], clip.bytes, clipLimit);
-    else if (key === "Escape") location.hash = "#/library";
-    else if (typing || ctrl || event.altKey) return;
-    else if (key === " " && !control) void togglePlay();
+    else if (ctrl && lower === "s") void saveCopy();
+    else if (ctrl && lower === "c" && !typing) void copy([clip.path], clip.bytes, clipLimit);
+    else if (ctrl && lower === "z" && !typing) (event.shiftKey ? redo : undo)();
+    else if (ctrl && lower === "y" && !typing) redo();
+    else if (key === "Escape") {
+      // Esc has 3 steps: end the typing, clear the text selection, back to the library.
+      if (editingText) endTyping();
+      else if (selectedText !== null) selectedText = null;
+      else location.hash = "#/library";
+    } else if (typing || ctrl || event.altKey) return;
+    else if (event.shiftKey && /^Digit[1-3]$/.test(event.code)) {
+      const index = Number(event.code.slice(5)) - 1;
+      const lane = lanes[index];
+      if (lane && !exporting) setLane(index, { muted: !lane.muted });
+    } else if (key === " " && !control) togglePlay();
     else if (key === "ArrowLeft" || key === "ArrowRight") seek(playheadMs + (key === "ArrowRight" ? 1000 : -1000));
-    else if (key === "," || key === ".") seek(playheadMs + (key === "." ? 1 : -1) * (1000 / clip.fps));
-    else if (key.toLowerCase() === "i") setRange(Math.min(Math.round(playheadMs), endMs - 1000), endMs);
-    else if (key.toLowerCase() === "o") setRange(startMs, Math.max(Math.round(playheadMs), startMs + 1000));
-    else if (key.toLowerCase() === "s") splitOrJoin();
-    else if (key.toLowerCase() === "x") toggleCut();
-    else if (key.toLowerCase() === "m") muted = !muted;
+    else if (key === "," || key === ".") seek(playheadMs + (key === "." ? 1 : -1) * frameMs);
+    else if (lower === "i") setRange(Math.min(Math.round(playheadMs), edits.end_ms - 1000), edits.end_ms);
+    else if (lower === "o") setRange(edits.start_ms, Math.max(Math.round(playheadMs), edits.start_ms + 1000));
+    else if (lower === "s") splitTool();
+    else if (lower === "x") removeTool();
+    else if (key === "[" || key === "]") commit(stepSpeed(edits, playheadMs, key === "]" ? 1 : -1));
+    else if (lower === "c") setCropOn(edits.crop_9x16 === null);
+    else if (lower === "t") void textTool();
+    else if (lower === "m") muted = !muted;
     else if (["1", "2", "3", "4"].includes(key) && !exporting) kind = TARGETS[Number(key) - 1].kind;
-    else if (key.toLowerCase() === "f") void setFavorite();
+    else if (lower === "f") void setFavorite();
     else if (key === "F2") renaming = true;
+    else if (key === "Delete" && selectedText !== null) removeTool();
     else if (key === "Delete") void remove();
     else return;
     event.preventDefault();
@@ -423,11 +660,29 @@
         missing = true;
         return;
       }
+      const ids = TRACK_ORDER.filter((id) => found.tracks.some((t) => t.id === id));
+      let start = newEdits(found.duration_ms, ids);
+      try {
+        const stored = await backend.getClipEdits(found.path);
+        if (stored && validateEdits(stored, found.duration_ms) === null) {
+          // A lane that the stored edits do not name plays as recorded.
+          start = { ...stored, tracks: ids.map((id) => trackMix(stored, id)) };
+        }
+      } catch (err) {
+        console.warn(errorText(err));
+      }
+      edits = start;
       clip = found;
-      endMs = found.duration_ms;
+      loaded = true;
       const limitBytes = found.limit_bytes ?? app.config?.clip.limit_bytes ?? 20_000_000;
       kind = found.bytes <= limitBytes ? "original" : limitBytes === 50_000_000 ? "fit_50mb" : limitBytes === 20_000_000 ? "fit_20mb" : "custom";
       customMb = limitBytes / 1_000_000;
+      for (const id of ids) {
+        void backend
+          .decodeTrack(found.path, id)
+          .then((audio) => (tracksAudio = { ...tracksAudio, [id]: { buffer: audioBuffer(audio), startMs: audio.startMs, gainDb: audio.gainDb } }))
+          .catch((err) => console.warn(errorText(err)));
+      }
     })();
     const stop = backend.onEvent((event) => {
       if (event.type === "export_progress" && phase.kind === "exporting" && event.total_ms > 0) {
@@ -438,21 +693,77 @@
     return () => {
       stop();
       window.removeEventListener("keydown", onWindowKey);
+      clearTimeout(saveTimer);
+      void pendingSave?.();
+      player?.destroy();
+      player = null;
     };
   });
 
+  // The waveforms of the lane width. A new width asks again after the resize settles.
+  let levelsTimer: number | undefined;
   $effect(() => {
-    if (video) {
-      video.volume = volume / 100;
-      video.muted = muted;
-    }
+    if (!clip || columns === 0) return;
+    const c = clip;
+    const n = columns;
+    const wanted = oldClip ? ["mix"] : trackIds;
+    clearTimeout(levelsTimer);
+    levelsTimer = window.setTimeout(() => {
+      for (const lane of wanted) {
+        const key = `${lane}:${n}`;
+        if (levels[key]) continue;
+        const read = lane === "mix" ? backend.mixLevels(c.path, c.duration_ms, n) : backend.trackLevels(c.path, lane as TrackId, n);
+        void read.then((columnsRead) => (levels = { ...levels, [key]: columnsRead })).catch((err) => console.warn(errorText(err)));
+      }
+    }, 150);
+  });
+
+  // The player: created with the video, then it follows the edits, the lanes and the volume.
+  $effect(() => {
+    if (!video || !clip || player) return;
+    player = new Player(
+      video,
+      exportEdits,
+      playerLanes,
+      (ms) => (playheadMs = ms),
+      (on) => (playing = on),
+    );
+  });
+  $effect(() => {
+    const next = exportEdits;
+    player?.setEdits(next);
+  });
+  $effect(() => {
+    const lanesNow = playerLanes;
+    player?.setLanes(lanesNow);
+  });
+  $effect(() => {
+    const level = volume / 100;
+    const silent = muted;
+    player?.setVolume(level, silent);
+  });
+
+  // The picture box: the video picture without the letterbox (spec section 13.4 rule 11).
+  $effect(() => {
+    if (!playerBox || !clip) return;
+    const aspect = clip.width / clip.height;
+    const observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      pictureW = Math.min(width, height * aspect);
+      pictureH = pictureW / aspect;
+    });
+    observer.observe(playerBox);
+    return () => observer.disconnect();
   });
 
   const heightOptions = $derived(
     clip ? [{ value: 0, label: "Source" }, ...[1440, 1080, 900, 720].filter((h) => h < clip!.height).map((h) => ({ value: h, label: String(h) }))] : [],
   );
   const fpsOptions = $derived(clip ? [clip.fps, ...(clip.fps > 30 ? [30] : [])].map((f) => ({ value: f, label: String(f) })) : []);
+  const percent = (part: number) => `${part * 100}%`;
 </script>
+
+<svelte:window onpointermove={onPictureMove} onpointerup={() => (pictureDrag = null)} />
 
 {#if clip}
   {@const c = clip}
@@ -511,68 +822,227 @@
     </header>
 
     <section class="editor-main" aria-label="Player">
-      <div class="player">
-        <!-- svelte-ignore a11y_media_has_caption -->
-        <video
-          src={backend.mediaUrl(c.path)}
-          preload="auto"
-          bind:this={video}
-          onclick={togglePlay}
-          onplay={() => {
-            playing = true;
-            follow();
-          }}
-          onpause={() => (playing = false)}
-          onseeked={() => video && !playing && (playheadMs = video.currentTime * 1000)}
-        ></video>
+      <div class="player" bind:this={playerBox}>
+        <div class="picture" style:width="{pictureW}px" style:height="{pictureH}px">
+          <!-- svelte-ignore a11y_media_has_caption -->
+          <video
+            src={backend.mediaUrl(c.path)}
+            crossorigin="anonymous"
+            preload="auto"
+            bind:this={video}
+            onclick={togglePlay}
+            onseeked={() => video && !playing && (playheadMs = video.currentTime * 1000)}
+          ></video>
+          {#if frame}
+            <div class="crop-shade" style:left="0" style:width={percent(frame.left)}></div>
+            <div class="crop-shade" style:left={percent(frame.left + frame.width)} style:right="0"></div>
+            <div
+              class="crop-frame"
+              role="slider"
+              tabindex={exporting ? -1 : 0}
+              aria-label="Crop position"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              aria-valuenow={Math.round((edits.crop_9x16 ?? 0) * 100)}
+              style:left={percent(frame.left)}
+              style:width={percent(frame.width)}
+              onpointerdown={(event) => {
+                if (exporting || event.button !== 0 || (event.target as HTMLElement).closest(".video-text")) return;
+                event.preventDefault();
+                (event.currentTarget as HTMLElement).focus();
+                pictureDrag = { kind: "crop", x: event.clientX, start: edits.crop_9x16 ?? 0.5 };
+              }}
+              onkeydown={(event) => {
+                if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                event.preventDefault();
+                event.stopPropagation();
+                const step = (event.shiftKey ? 0.1 : 0.01) * (event.key === "ArrowRight" ? 1 : -1);
+                moveCrop((edits.crop_9x16 ?? 0.5) + step);
+              }}
+            >
+              <span class="crop-format" data-content>{cropWidth(c.width, c.height)} x {c.height}</span>
+            </div>
+          {/if}
+          {#if shownText >= 0 && edits.texts[shownText]}
+            {@const text = edits.texts[shownText]}
+            {@const index = shownText}
+            <div
+              class="video-text"
+              class:is-selected={selectedText === index && !editingText}
+              class:is-editing={selectedText === index && editingText}
+              role="button"
+              tabindex={exporting ? -1 : 0}
+              aria-label="Text {text.text}"
+              style:left={percent(text.x)}
+              style:top={percent(text.y)}
+              style:font-size="{TEXT_HEIGHT[text.size] * pictureH}px"
+              onpointerdown={(event) => {
+                if (exporting || event.button !== 0 || editingText) return;
+                event.stopPropagation();
+                if ((event.target as HTMLElement).closest(".video-text-tools")) return;
+                selectedText = index;
+                pictureDrag = { kind: "text", index, x: event.clientX, y: event.clientY, startX: text.x, startY: text.y };
+              }}
+              ondblclick={async () => {
+                if (exporting) return;
+                selectedText = index;
+                editingText = true;
+                await tick();
+                textInput?.focus();
+              }}
+              onkeydown={async (event) => {
+                if (editingText || exporting) return;
+                const moves: Record<string, [number, number]> = { ArrowLeft: [-0.01, 0], ArrowRight: [0.01, 0], ArrowUp: [0, -0.01], ArrowDown: [0, 0.01] };
+                if (event.key in moves) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  const [dx, dy] = moves[event.key];
+                  selectedText = index;
+                  commit(setText(edits, index, { x: text.x + dx, y: text.y + dy }), `text-move-${index}`);
+                } else if (event.key === "Enter") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  selectedText = index;
+                  editingText = true;
+                  await tick();
+                  textInput?.focus();
+                }
+              }}
+            >
+              {#if selectedText === index && editingText}
+                <input
+                  type="text"
+                  value={text.text}
+                  aria-label="Text"
+                  maxlength="200"
+                  bind:this={textInput}
+                  oninput={(event) => typeText(event.currentTarget)}
+                  onkeydown={(event) => {
+                    event.stopPropagation();
+                    if (event.key === "Enter" || event.key === "Escape") {
+                      event.preventDefault();
+                      endTyping();
+                    }
+                  }}
+                  onblur={endTyping}
+                />
+              {:else}
+                <span data-content>{text.text}</span>
+              {/if}
+              {#if selectedText === index && !editingText}
+                <div class="video-text-tools">
+                  <Segmented
+                    options={[
+                      { value: "s", label: "S" },
+                      { value: "m", label: "M" },
+                      { value: "l", label: "L" },
+                    ]}
+                    value={text.size}
+                    aria="Text size"
+                    disabled={exporting}
+                    onchange={(size) => commit(setText(edits, index, { size }))}
+                  />
+                  <button class="icon-btn" type="button" aria-label="Remove text" title="Remove text (X)" disabled={exporting} onclick={removeTool}
+                    ><Icon name="bin" /><span class="hint">X</span></button
+                  >
+                </div>
+              {/if}
+            </div>
+          {/if}
+        </div>
       </div>
       <div class="transport">
         <button class="icon-btn" type="button" aria-label={playing ? "Pause" : "Play"} title="{playing ? 'Pause' : 'Play'} (Space)" onclick={togglePlay}
           ><Icon name={playing ? "pause" : "play"} /><span class="hint">Space</span></button
         >
         <span class="transport-time" data-content><b>{clock(playheadMs)}</b> / {clock(c.duration_ms)}</span>
-        <button class="btn btn--quiet" type="button" title="{splitAtPlayhead !== null ? 'Join' : 'Split'} (S)" disabled={exporting} onclick={splitOrJoin}
-          >{splitAtPlayhead !== null ? "Join" : "Split"}<span class="hint">S</span></button
-        >
-        <button
-          class="btn btn--quiet"
-          type="button"
-          title="{partAtPlayhead?.removed ? 'Keep' : 'Cut'} (X)"
-          aria-pressed={partAtPlayhead?.removed ?? false}
-          disabled={exporting || cuts.splits.length === 0}
-          onclick={toggleCut}>{partAtPlayhead?.removed ? "Keep" : "Cut"}<span class="hint">X</span></button
-        >
-        <Help subject="Cuts" text="Split at the playhead, then Cut removes the part under the playhead from the export. Join or ✕ removes a split." />
         <div class="transport-end">
-          <span data-content title="Kept: {keptText} · {seconds(keptLength)}">{seconds(keptLength)}</span>
+          <span data-content title={lengthTitle}>{seconds(output)}</span>
           <button class="icon-btn icon-btn--quiet" type="button" aria-label={muted ? "Unmute" : "Mute"} title="{muted ? 'Unmute' : 'Mute'} (M)" onclick={() => (muted = !muted)}
             ><Icon name={muted ? "muted" : "volume"} /><span class="hint">M</span></button
           >
           <Slider value={volume} aria="Player volume" small onchange={(value) => (volume = value)} />
         </div>
       </div>
+      <div class="tools" class:is-locked={exporting} role="toolbar" aria-label="Edit">
+        <button class="btn" type="button" title="{splitAtPlayhead !== null ? 'Join' : 'Split'} at the playhead (S)" disabled={exporting} onclick={splitTool}
+          >{splitAtPlayhead !== null ? "Join" : "Split"}<span class="hint">S</span></button
+        >
+        <button
+          class="btn"
+          type="button"
+          title="{part.removed ? 'Restore' : 'Remove'} this part (X)"
+          disabled={exporting || !canToggleRemove(edits, playheadMs)}
+          onclick={() => commit(toggleRemove(edits, playheadMs))}>{part.removed ? "Restore" : "Remove"}<span class="hint">X</span></button
+        >
+        <div class="tool-group">
+          <span class="label">Speed</span>
+          <Help subject="Speed" text="The speed applies to the part at the playhead, and the sound keeps its pitch." />
+          <Segmented
+            options={SPEEDS.map((speed) => ({ value: speed, label: speed }))}
+            value={part.speed}
+            aria="Speed of this part"
+            disabled={exporting || part.removed}
+            onchange={(speed: Speed) => commit(setSpeed(edits, playheadMs, speed))}
+          />
+          <span class="hint">[ ]</span>
+        </div>
+        <div class="tool-group">
+          <span class="label">Crop</span>
+          <Help subject="Crop" text="9:16 is the vertical format for TikTok and Shorts, and a drag moves the frame." />
+          <Segmented
+            options={[
+              { value: "full", label: "Full" },
+              { value: "9:16", label: "9:16" },
+            ]}
+            value={edits.crop_9x16 === null ? "full" : "9:16"}
+            aria="Crop"
+            disabled={exporting}
+            onchange={(value) => setCropOn(value === "9:16")}
+          />
+          <span class="hint">C</span>
+        </div>
+        <div class="tool-group">
+          <button class="btn" type="button" title="Add text at the playhead (T)" disabled={exporting} onclick={textTool}>Text<span class="hint">T</span></button>
+        </div>
+        <div class="tools-end">
+          <button class="btn" type="button" title="Undo (Ctrl+Z)" disabled={exporting || !canUndo} onclick={undo}>Undo<span class="hint">Ctrl+Z</span></button>
+        </div>
+      </div>
       <Timeline
         durationMs={c.duration_ms}
         fps={c.fps}
-        {startMs}
-        {endMs}
+        {edits}
         {playheadMs}
-        splits={cuts.splits}
-        cuts={cutParts}
-        kept={segments}
-        ghosts={copySegments}
+        {lanes}
+        {oldClip}
+        {selectedText}
+        ghosts={cutsOnly ? copySegments : []}
         locked={exporting}
         mediaUrl={backend.mediaUrl(c.path)}
         onrange={setRange}
         onseek={(ms) => seek(ms)}
-        onjoin={joinSplit}
+        onjoin={(at) => commit(joinSplit(edits, at))}
+        onsplitmove={(at, to) => {
+          const next = moveSplit(edits, at, to, frameMs);
+          const index = edits.parts.findIndex((p, i) => i > 0 && p.start_ms === at);
+          if (next === edits || index < 0 || exporting) return at;
+          commit(next, "split-move");
+          return next.parts[index].start_ms;
+        }}
         onsplitkey={(at, key) => {
-          const next = exporting ? null : splitLineKey(cuts, at, key);
-          if (next === null) return false;
-          cuts = next;
-          changed();
+          if (exporting || (key !== "Delete" && key !== "Backspace")) return false;
+          commit(joinSplit(edits, at));
           return true;
         }}
+        onlane={setLane}
+        ontext={(index) => {
+          selectedText = index;
+          const text = edits.texts[index];
+          if (text && (playheadMs < text.start_ms || playheadMs >= text.end_ms)) seek(text.start_ms);
+        }}
+        ontexttime={(index, mode, ms) => commit(moveTextTime(edits, index, mode, ms, c.duration_ms), `text-time-${index}`)}
+        oncolumns={(n) => (columns = n)}
       />
     </section>
 
@@ -634,14 +1104,19 @@
             <div><Select options={fpsOptions} value={customFps ?? c.fps} aria="FPS" disabled={exporting} onchange={(value) => (customFps = value === c.fps ? null : value)} /></div>
           </div>
         {/if}
+        <div class="panel-row">
+          <span class="label">Smooth</span>
+          <Help subject="Smooth" text="Smooth blends extra frames for fluid motion, and the export takes longer." />
+          <Switch aria="Smooth" checked={edits.smooth} disabled={exporting} onchange={(on) => commit({ ...edits, smooth: on })} />
+        </div>
 
         {#if phase.kind === "exporting"}
-          {@const percent = Math.round(phase.part * 100)}
+          {@const progress = Math.round(phase.part * 100)}
           <div class="size-meter" role="status" aria-live="polite">
             <span class="label">Exporting</span>
-            <div class="size-meter-figure"><span data-content>{percent}%</span></div>
-            <div class="progress" role="progressbar" aria-valuenow={percent} aria-valuemin="0" aria-valuemax="100" aria-label="Export progress">
-              <div class="progress-fill" style:width="{percent}%"></div>
+            <div class="size-meter-figure"><span data-content>{progress}%</span></div>
+            <div class="progress" role="progressbar" aria-valuenow={progress} aria-valuemin="0" aria-valuemax="100" aria-label="Export progress">
+              <div class="progress-fill" style:width="{progress}%"></div>
             </div>
             <div class="size-meter-format">
               <span data-content
@@ -683,29 +1158,21 @@
           {/if}
           <div class="export-actions">
             <div class="action-row">
-              {#if kind === "original" && whole}
+              {#if kind === "original" && !edited}
                 <button class="btn btn--primary btn--large btn--block" type="button" onclick={exportNow}><span>Copy</span><span class="hint">Ctrl+C</span></button>
               {:else}
                 <button
                   class="btn btn--primary btn--large btn--block"
                   type="button"
-                  disabled={!prediction || prediction.video_bitrate === null || segments.length === 0}
-                  onclick={exportNow}
-                  ><span>Export</span><span class="hint">Ctrl+Enter</span></button
+                  disabled={!prediction || prediction.video_bitrate === null || !valid}
+                  onclick={exportNow}><span>Export</span><span class="hint">Ctrl+Enter</span></button
                 >
               {/if}
               <Help subject="Export" text="Export encodes the selection again for the target and copies the new clip." end up />
             </div>
             <div class="action-row">
-              <button class="btn btn--block" type="button" disabled={whole || segments.length === 0} onclick={saveCopy}><span>Save copy</span><span class="hint">Ctrl+S</span></button>
-              <Help
-                subject="Save copy"
-                text={whole
-                  ? "Move a handle or cut a part first, because this is the whole clip."
-                  : `Save copy is instant and keeps the quality, but cuts on whole seconds (${duration(copySegments[0]?.start_ms ?? 0)} to ${duration(copySegments[copySegments.length - 1]?.end_ms ?? 0)}, ${copyPrediction ? mb(copyPrediction.predicted_bytes) : "?"} MB).`}
-                end
-                up
-              />
+              <button class="btn btn--block" type="button" disabled={whole || !cutsOnly || !valid} onclick={saveCopy}><span>Save copy</span><span class="hint">Ctrl+S</span></button>
+              <Help subject="Save copy" text={saveCopyTip} end up />
             </div>
           </div>
         {/if}
