@@ -135,6 +135,7 @@ The main thread writes these briefs after it reviews the wave 1 results, because
 | [WP-Q2](workplan/WP-Q2.md) | Measurement: 1080p60 inside 20 MB (H.264, AV1, HEVC; live and export settings; VMAF) | omp Opus, low | none |
 | [WP-A5](workplan/WP-A5.md) | Choose the microphone (input device) in Settings; recorder opens it by ID | omp Opus, medium | REC, U2, X1 |
 | [WP-D5](workplan/WP-D5.md) | App icon: a clean "F8", black and white, square corners, 16 to 256 px | omp Fable, high | D3 |
+| [WP-UP2](workplan/WP-UP2.md) | Settings > App: `Check` button for updates; automatic check at start and hourly | omp Opus, low | UP1 |
 | [WP-E1](workplan/WP-E1.md) | Encoding profiles Fluid (AV1, 60 fps first), Sharp (AV1, resolution first), Classic (H.264); AV1 live and export | omp Opus, high | Q2, X1, REC, UP1 |
 | [WP-N1](workplan/WP-N1.md) | Spike: native fn8 app with CPUI (library, player, design v2 theme), measured against Tauri + WebView2; decides a move | omp Opus, high | none |
 | [WP-D6](workplan/WP-D6.md) | App icon: terminal-style spin-offs of variant B (not like 7-Zip) | omp Fable, high | D5 (branch) |
