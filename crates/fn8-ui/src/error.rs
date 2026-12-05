@@ -38,6 +38,22 @@ pub enum BackendError {
     /// The export engine failed. The source clip did not change.
     #[error("export error: {0}")]
     Export(String),
+    /// "Save copy" (a keyframe copy) got edits that need a re-encode
+    /// (`fn8_export::ExportError::CopyNeedsReencode`). The UI shows `Needs Export`.
+    #[error("Save copy keeps only cuts; speed, crop, text, volume, mute and Smooth need Export")]
+    CopyNeedsReencode,
+    /// The Smooth helper files are missing (`fn8_export::ExportError::SmoothUnavailable`).
+    /// The UI shows `Smooth missing`.
+    #[error("Smooth is not available: {0}")]
+    SmoothUnavailable(String),
+    /// The Smooth helper failed (`fn8_export::ExportError::Smooth`). The UI shows
+    /// `Smooth failed`.
+    #[error("Smooth failed: {0}")]
+    Smooth(String),
+    /// A text item cannot be drawn (`fn8_export::ExportError::Text`). The UI shows
+    /// `Text failed`.
+    #[error("text item cannot be drawn: {0}")]
+    Text(String),
     /// The user stopped the export. The UI shows no error for it.
     #[error("cancelled")]
     Cancelled,
@@ -57,6 +73,12 @@ impl From<fn8_export::ExportError> for BackendError {
         match err {
             fn8_export::ExportError::Cancelled => BackendError::Cancelled,
             fn8_export::ExportError::InvalidJob(text) => BackendError::InvalidInput(text),
+            fn8_export::ExportError::CopyNeedsReencode => BackendError::CopyNeedsReencode,
+            fn8_export::ExportError::SmoothUnavailable(text) => {
+                BackendError::SmoothUnavailable(text)
+            }
+            fn8_export::ExportError::Smooth(text) => BackendError::Smooth(text),
+            fn8_export::ExportError::Text(text) => BackendError::Text(text),
             other => BackendError::Export(other.to_string()),
         }
     }

@@ -173,3 +173,36 @@ export function noteLines(notes: string[]): string[] {
 export function versionText(version: string, sha: string | null): string {
   return sha ? `${version} · ${sha}` : version;
 }
+
+/** The text of fn8_ui::BackendError::CopyNeedsReencode (the contract fixture export_errors.json has it). */
+export const COPY_NEEDS_REENCODE = "Save copy keeps only cuts; speed, crop, text, volume, mute and Smooth need Export";
+
+/** The info bar of a failed export (design/v2/spec.md section 10.5): a title, a 1-sentence tooltip, and whether Retry can help. */
+export interface ExportFailure {
+  title: string;
+  tip: string;
+  retry: boolean;
+}
+
+/** The info bar for the error text of an export (the texts of fn8_ui::BackendError). */
+export function exportFailure(text: string): ExportFailure {
+  if (text === COPY_NEEDS_REENCODE) {
+    return { title: "Needs Export", tip: "Speed, crop, text, volume and Smooth need Export, because Save copy does not encode the video.", retry: false };
+  }
+  if (text.startsWith("Smooth is not available")) {
+    return { title: "Smooth missing", tip: "The Smooth helper files are missing, so turn Smooth off for this export.", retry: false };
+  }
+  if (text.startsWith("Smooth failed")) {
+    return { title: "Smooth failed", tip: "The Smooth helper stopped with an error, and the original clip did not change.", retry: true };
+  }
+  if (text.startsWith("text item cannot be drawn")) {
+    return { title: "Text failed", tip: "fn8 cannot draw the text, because the font Cascadia Mono is missing.", retry: true };
+  }
+  return { title: "Export failed", tip: "The encoder returned an error, and the original clip did not change.", retry: true };
+}
+
+/** An export time for the panel: "~40 s" below 1 minute, else "~3 min". */
+export function approxTime(ms: number): string {
+  const secondsLeft = Math.max(Math.ceil(ms / 1000), 1);
+  return secondsLeft < 60 ? `~${secondsLeft} s` : `~${Math.round(secondsLeft / 60)} min`;
+}

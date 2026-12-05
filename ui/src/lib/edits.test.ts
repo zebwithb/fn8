@@ -137,7 +137,8 @@ describe("crop and text", () => {
     expect(cropWidth(W, H)).toBe(506);
     const frame = cropFrame(0.5, W, H);
     expect(frame.width).toBeCloseTo(506 / 1600, 6);
-    expect(frame.left).toBeCloseTo(0.5 * (1 - 506 / 1600), 6);
+    // The export keeps the even columns 548 to 1054 (fn8_export::crop_area).
+    expect(frame.left).toBeCloseTo(548 / 1600, 6);
   });
 
   test("a new text item is 3 s long at 70% of the height, and stops at the next one and the end handle", () => {
@@ -228,13 +229,13 @@ describe("export request", () => {
       source_fps: source.fps,
       source_bytes: source.bytes,
       source_duration_ms: DURATION,
-      segments: [],
+      keyframe_copy: false,
       edits: e,
       target: { kind: "original" as const },
       audio_bitrate: 128_000,
     };
     const prediction = predictExport(request);
-    expect(prediction.duration_ms).toBe(outputMs(e));
+    expect(prediction.output_ms).toBe(outputMs(e));
     expect(prediction.output.width).toBe(cropWidth(source.width, source.height));
     const made = await mock.exportClip({ clip_path: source.path, edits: e, target: { kind: "fit_50mb" }, copy_to_clipboard: false, keyframe_copy: false });
     expect(made.duration_ms).toBe(90_000);

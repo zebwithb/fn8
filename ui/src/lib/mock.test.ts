@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { predictExport } from "./budget";
-import { editsOfSegments, newEdits } from "./edits";
+import { newEdits } from "./edits";
 import { clock, codeToVk, dayLabel, mb, sizeBadge, storageText, vkLabel } from "./format";
 import { MockBackend } from "./mock";
 import type { ClipFilter } from "./types";
@@ -66,18 +66,20 @@ describe("browser mock backend", () => {
   test("a save copy with cuts snaps each part and joins parts that then touch", async () => {
     const mock = new MockBackend();
     const source = (await mock.listClips(all))[1];
-    const segments = [
-      { start_ms: 1_400, end_ms: 4_200 },
-      { start_ms: 4_800, end_ms: 9_200 },
-      { start_ms: 15_000, end_ms: 20_500 },
-    ];
-    const copy = await mock.exportClip({
-      clip_path: source.path,
-      edits: editsOfSegments(segments, source.duration_ms),
-      target: { kind: "original" },
-      copy_to_clipboard: false,
-      keyframe_copy: true,
-    });
+    // Kept: 1.4 to 4.2 s, 4.8 to 9.2 s and 15.0 to 20.5 s.
+    const edits = {
+      ...newEdits(source.duration_ms),
+      start_ms: 1_400,
+      end_ms: 20_500,
+      parts: [
+        { start_ms: 0, end_ms: 4_200, removed: false, speed: "1x" as const },
+        { start_ms: 4_200, end_ms: 4_800, removed: true, speed: "1x" as const },
+        { start_ms: 4_800, end_ms: 9_200, removed: false, speed: "1x" as const },
+        { start_ms: 9_200, end_ms: 15_000, removed: true, speed: "1x" as const },
+        { start_ms: 15_000, end_ms: source.duration_ms, removed: false, speed: "1x" as const },
+      ],
+    };
+    const copy = await mock.exportClip({ clip_path: source.path, edits, target: { kind: "original" }, copy_to_clipboard: false, keyframe_copy: true });
     expect(copy.duration_ms).toBe(9_000 + 6_000);
   });
 
@@ -103,22 +105,23 @@ describe("browser mock backend", () => {
     expect(await mock.getClipEdits(source.path)).toBeNull();
   });
 
-  test("a prediction rejects overlapping segments", () => {
+  test("a prediction rejects invalid edits, and Save copy of a crop", () => {
+    const edits = newEdits(30_000);
     const request = {
       source_width: 1600,
       source_height: 900,
       source_fps: 60,
       source_bytes: 20_000_000,
       source_duration_ms: 30_000,
-      segments: [
-        { start_ms: 5_000, end_ms: 6_000 },
-        { start_ms: 5_500, end_ms: 7_000 },
-      ],
+      edits: { ...edits, start_ms: 7_000, end_ms: 7_000 },
       target: { kind: "fit_20mb" as const },
       audio_bitrate: 128_000,
+      keyframe_copy: false,
     };
-    expect(() => predictExport(request)).toThrow("overlap");
-    expect(predictExport({ ...request, segments: [request.segments[0], { start_ms: 6_500, end_ms: 7_000 }] }).duration_ms).toBe(1_500);
+    expect(() => predictExport(request)).toThrow("invalid input");
+    const crop = { ...request, edits: { ...edits, crop_9x16: 0.5 } };
+    expect(predictExport(crop).output.width).toBe(506);
+    expect(() => predictExport({ ...crop, target: { kind: "original" }, keyframe_copy: true })).toThrow("Save copy");
   });
 });
 

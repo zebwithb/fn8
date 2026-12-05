@@ -1,11 +1,11 @@
 // TypeScript port of fn8_types::budget and fn8_export::plan_source (the rules
-// of fn8_ui::predict_export_budget, with the planned source of the edits).
-// Only the browser mock backend predicts with it: the Tauri app asks Rust. The
-// contract test checks it against predictions that Rust wrote. The editor uses
-// the segment helpers.
+// of fn8_ui::predict_export_budget). Only the browser mock backend predicts
+// with it: the Tauri app asks Rust. The contract test checks it against
+// predictions that Rust wrote. The editor uses `snapSegments` and `targetLimit`.
 
-import { cropWidth, keptSegments, outputMs, validateEdits } from "./edits";
-import type { EncodeProfile, ExportPrediction, ExportPredictionRequest, ExportTarget, OutputFormat, Segment, Status, VideoCodec } from "./types";
+import { cropArea, isCutsOnly, type KeptSegment, keptSegments, outputMs, speedOutputMs, validateEdits } from "./edits";
+import { COPY_NEEDS_REENCODE } from "./format";
+import type { ClipEdits, EncodeProfile, ExportPrediction, ExportPredictionRequest, ExportTarget, OutputFormat, Segment, Status, VideoCodec } from "./types";
 
 /** Discord free upload limit. 1 MB = 1,000,000 bytes. */
 export const DISCORD_FREE_LIMIT_BYTES = 20_000_000;
@@ -18,6 +18,19 @@ const MIN_BITS_PER_PIXEL: Record<VideoCodec, number> = { h264: 0.05, av1: 0.035 
 export const NO_AV1_MARK = "(no AV1)";
 const HEIGHT_LADDER = [2160, 1440, 1080, 900, 720];
 const U32_MAX = 4_294_967_295;
+/** About 1 KB/s of MP4 overhead (fn8_export plan.rs). */
+const MP4_OVERHEAD_BYTES_PER_SECOND = 1000;
+
+// The export time model of fn8_export plan.rs (measured on an RTX 4070).
+const START_MS = 400;
+const DECODE_MS_PER_MPIXEL = 0.55;
+const ENCODE_MS_PER_MPIXEL = 1.1;
+const TEXT_MS_PER_MPIXEL = 2.5;
+const SMOOTH_MS_PER_MPIXEL = 78;
+const SMOOTH_START_MS = 1700;
+const COPY_MS_PER_SECOND = 10;
+/** Output frames of one RIFE run (fn8_export smooth.rs CHUNK_FRAMES). */
+const SMOOTH_CHUNK_FRAMES = 120;
 
 /** fn8_types::budget::Encoding: the codec and the order of the output formats. */
 export interface Encoding {
@@ -98,106 +111,97 @@ export function cappedSource(target: ExportTarget, width: number, height: number
   return [width, height, cappedFps];
 }
 
-/** The error of fn8_export::validate_segments, or `null`. */
-function segmentError(segments: Segment[], durationMs: number): string | null {
-  if (segments.length === 0) return "no segment to keep";
-  let previousEnd = 0;
-  for (const s of segments) {
-    if (s.end_ms <= s.start_ms) return "a segment ends before it starts";
-    if (s.start_ms < previousEnd) return "segments overlap or are out of order";
-    if (s.end_ms > durationMs) return "a segment ends after the clip";
-    previousEnd = s.end_ms;
-  }
-  return null;
-}
-
-/** Summed length of the segments in milliseconds. */
+/** Summed length of the segments in milliseconds (fn8_export::kept_ms). */
 export function keptMs(segments: Segment[]): number {
   return segments.reduce((sum, s) => sum + s.end_ms - s.start_ms, 0);
 }
 
-/**
- * fn8_ui::planned_source: the source and the kept ranges that the size rules get. With edits,
- * a part at another speed than 1x makes one range of the export length on a source with the
- * same bitrate, and the crop a source of the crop width with the same bits per pixel.
- */
-function plannedSource(req: ExportPredictionRequest): { width: number; height: number; fps: number; durationMs: number; bytes: number; segments: Segment[] } {
-  const source = { width: req.source_width, height: req.source_height, fps: req.source_fps, durationMs: req.source_duration_ms, bytes: req.source_bytes };
-  const edits = req.edits;
-  if (!edits) return { ...source, segments: req.segments };
-  const invalid = validateEdits(edits, req.source_duration_ms);
-  if (invalid !== null) throw new Error(`invalid input: ${invalid}`);
-  const width = edits.crop_9x16 === null ? req.source_width : cropWidth(req.source_width, req.source_height);
-  const kept = keptSegments(edits);
-  const atNormalSpeed = kept.every((s) => s.speed === "1x");
-  const output = outputMs(edits);
-  const durationMs = atNormalSpeed ? req.source_duration_ms : Math.max(req.source_duration_ms, output);
-  const segments = atNormalSpeed ? kept.map(({ start_ms, end_ms }) => ({ start_ms, end_ms })) : [{ start_ms: 0, end_ms: output }];
-  const scale = (durationMs / req.source_duration_ms) * (width / req.source_width);
-  return { ...source, width, durationMs, bytes: Math.round(req.source_bytes * scale), segments };
+/** fn8_export estimate_ms: the export time of a re-encode in ms. */
+function estimateMs(req: ExportPredictionRequest, edits: ClipEdits, kept: KeptSegment[], output: OutputFormat, exportMs: number): number {
+  const mpixel = (w: number, h: number) => (w * h) / 1e6;
+  const decodedFrames = (keptMs(kept) / 1000) * req.source_fps;
+  const outFrames = Math.ceil((exportMs * output.fps) / 1000);
+  const outMpixel = mpixel(output.width, output.height);
+  const textMs = edits.texts.reduce(
+    (sum, t) => sum + kept.reduce((inner, s) => inner + speedOutputMs(s.speed, Math.max(Math.min(t.end_ms, s.end_ms) - Math.max(t.start_ms, s.start_ms), 0)), 0),
+    0,
+  );
+  const textFrames = (textMs / 1000) * output.fps;
+  let total =
+    START_MS +
+    decodedFrames * mpixel(req.source_width, req.source_height) * DECODE_MS_PER_MPIXEL +
+    outFrames * outMpixel * ENCODE_MS_PER_MPIXEL +
+    textFrames * outMpixel * TEXT_MS_PER_MPIXEL;
+  if (edits.smooth) {
+    const chunks = kept.reduce((sum, s) => {
+      const frames = Math.floor((speedOutputMs(s.speed, s.end_ms - s.start_ms) * output.fps) / 1000);
+      return sum + Math.max(Math.ceil(frames / SMOOTH_CHUNK_FRAMES), 1);
+    }, 0);
+    total += outFrames * outMpixel * SMOOTH_MS_PER_MPIXEL + chunks * SMOOTH_START_MS;
+  }
+  return Math.min(Math.max(Math.round(total), 0), U32_MAX);
 }
 
 /**
- * Predicted size and output format of a re-encode with `encoding`. Throws on
- * invalid input. Default: `Fluid` with AV1, the default profile of the config.
+ * fn8_export::plan_source with `encoding`: the predicted size, output format, export length
+ * and export time of the edits of `req`. Throws on invalid input, and with
+ * `COPY_NEEDS_REENCODE` for a keyframe copy of edits that need a re-encode. Default
+ * encoding: `Fluid` with AV1, the default profile of the config.
  */
 export function predictExport(req: ExportPredictionRequest, encoding: Encoding = profileEncoding("fluid", true)): ExportPrediction {
-  const source = plannedSource(req);
-  if (source.width === 0 || source.height === 0 || source.fps === 0) {
+  if (req.source_width === 0 || req.source_height === 0 || req.source_fps === 0) {
     throw new Error("invalid input: source dimensions and fps must be greater than zero");
   }
-  if (source.durationMs === 0) throw new Error("invalid input: source duration must be greater than zero");
-  const invalid = segmentError(source.segments, source.durationMs);
+  if (req.source_duration_ms === 0) throw new Error("invalid input: source duration must be greater than zero");
+  const invalid = validateEdits(req.edits, req.source_duration_ms);
   if (invalid !== null) throw new Error(`invalid input: ${invalid}`);
   const limit = targetLimit(req.target);
   if (limit === 0) throw new Error("invalid input: size limit must be greater than zero");
+  if (req.keyframe_copy && !isCutsOnly(req.edits)) throw new Error(COPY_NEEDS_REENCODE);
 
-  const durationMs = keptMs(source.segments);
-  const seconds = durationMs / 1000;
-  const [width, height, fps] = cappedSource(req.target, source.width, source.height, source.fps);
-  const sourceTotalBps = (source.bytes * 8 * 1000) / source.durationMs;
-  const sourceVideoBps = Math.trunc(Math.min(Math.max(sourceTotalBps - req.audio_bitrate, 0), U32_MAX));
-  const sourceOutput: OutputFormat = { width, height, fps, below_quality_floor: false };
-  const base = { target: req.target, duration_ms: durationMs, audio_bitrate: req.audio_bitrate };
-
-  if (limit === null) {
-    return {
-      ...base,
-      limit_bytes: null,
-      predicted_bytes: Math.max(Math.round(source.bytes * (durationMs / source.durationMs)), 1),
-      video_bitrate: sourceVideoBps,
-      output: sourceOutput,
-      fits_limit: true,
-      keyframe_copy_only: true,
-    };
-  }
-
-  const budget = videoBitrate(limit, Math.ceil(durationMs / 1000), req.audio_bitrate);
-  if (budget === null) {
-    return {
-      ...base,
-      limit_bytes: limit,
-      predicted_bytes: Math.round((req.audio_bitrate * seconds) / 8),
-      video_bitrate: null,
-      output: pickOutput(width, height, 1, fps, encoding),
-      fits_limit: false,
-      keyframe_copy_only: false,
-    };
-  }
-  const videoBps = sourceVideoBps > 0 ? Math.min(budget, sourceVideoBps) : budget;
-  const output =
-    videoBps < budget ? sourceOutput : pickOutput(width, height, videoBps, fps, encoding);
-  const streamBytes = ((videoBps + req.audio_bitrate) * seconds) / 8;
-  const predicted = Math.round(streamBytes + seconds * 1000);
-  return {
-    ...base,
+  const kept = keptSegments(req.edits);
+  const keptTotal = keptMs(req.keyframe_copy ? snapSegments(kept, req.source_duration_ms) : kept);
+  const exportMs = req.keyframe_copy ? keptTotal : outputMs(req.edits);
+  const seconds = exportMs / 1000;
+  const sourceTotalBps = (req.source_bytes * 8 * 1000) / req.source_duration_ms;
+  const sourceVideoBps = Math.min(Math.max(sourceTotalBps - req.audio_bitrate, 0), U32_MAX);
+  const plan = (output: OutputFormat, video: number | null, predicted: number): ExportPrediction => ({
+    target: req.target,
+    output_ms: exportMs,
     limit_bytes: limit,
     predicted_bytes: predicted,
-    video_bitrate: videoBps,
+    video_bitrate: video,
+    audio_bitrate: req.audio_bitrate,
     output,
-    fits_limit: predicted <= limit,
-    keyframe_copy_only: false,
-  };
+    fits_limit: limit === null || predicted <= limit,
+    estimated_ms: req.keyframe_copy ? Math.round(START_MS + seconds * COPY_MS_PER_SECOND) : estimateMs(req, req.edits, kept, output, exportMs),
+  });
+
+  if (req.keyframe_copy) {
+    const predicted = Math.max(Math.round(req.source_bytes * (keptTotal / req.source_duration_ms)), 1);
+    const source: OutputFormat = { width: req.source_width, height: req.source_height, fps: req.source_fps, below_quality_floor: false };
+    return plan(source, Math.trunc(sourceVideoBps), predicted);
+  }
+
+  const cropWidthPx = req.edits.crop_9x16 === null ? req.source_width : cropArea(req.source_width, req.source_height, req.edits.crop_9x16).width;
+  const keptVideoBps = Math.min(Math.round((sourceVideoBps * cropWidthPx) / req.source_width), U32_MAX);
+  const [width, height, fps] = cappedSource(req.target, cropWidthPx, req.source_height, req.source_fps);
+  const sourceOutput: OutputFormat = { width, height, fps, below_quality_floor: false };
+
+  if (limit === null) {
+    const streamBytes = ((keptVideoBps + req.audio_bitrate) * seconds) / 8;
+    const predicted = Math.round(streamBytes + seconds * MP4_OVERHEAD_BYTES_PER_SECOND);
+    return plan(sourceOutput, keptVideoBps, Math.max(predicted, 1));
+  }
+
+  const budget = videoBitrate(limit, Math.ceil(exportMs / 1000), req.audio_bitrate);
+  if (budget === null) {
+    return plan(pickOutput(width, height, 1, fps, encoding), null, Math.round((req.audio_bitrate * seconds) / 8));
+  }
+  const videoBps = keptVideoBps > 0 ? Math.min(budget, keptVideoBps) : budget;
+  const output = videoBps < budget ? sourceOutput : pickOutput(width, height, videoBps, fps, encoding);
+  const streamBytes = ((videoBps + req.audio_bitrate) * seconds) / 8;
+  return plan(output, videoBps, Math.round(streamBytes + seconds * MP4_OVERHEAD_BYTES_PER_SECOND));
 }
 
 /**

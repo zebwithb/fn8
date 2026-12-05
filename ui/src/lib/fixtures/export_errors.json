@@ -1,0 +1,7 @@
+[
+  "Save copy keeps only cuts; speed, crop, text, volume, mute and Smooth need Export",
+  "Smooth is not available: rife-ncnn-vulkan.exe not found",
+  "Smooth failed: rife-ncnn-vulkan.exe ended with code 1",
+  "text item cannot be drawn: the font Cascadia Mono is missing",
+  "export error: the export is 21000000 bytes after 2 retries"
+]

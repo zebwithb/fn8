@@ -2,13 +2,13 @@
 
 use std::path::PathBuf;
 
-use fn8_export::{ExportMode, Segment, SourceInfo, plan_source};
+use fn8_export::{ExportMode, SourceInfo, plan_source};
 use fn8_types::budget::{
     DISCORD_FREE_LIMIT_BYTES, DISCORD_NITRO_BASIC_LIMIT_BYTES, Encoding, NO_AV1_MARK, OutputFormat,
 };
 use fn8_types::clip::ClipMeta;
 use fn8_types::config::EncodeProfile;
-use fn8_types::edit::{ClipEdits, Speed};
+use fn8_types::edit::ClipEdits;
 use fn8_types::ipc::Status;
 use serde::{Deserialize, Serialize};
 
@@ -284,26 +284,25 @@ pub struct ExportPredictionRequest {
     pub source_bytes: u64,
     /// Source clip total duration in milliseconds.
     pub source_duration_ms: u32,
-    /// Kept ranges of the source at 1x, in order. One segment is a plain trim; several are
-    /// cuts. Ignored when [`ExportPredictionRequest::edits`] is set.
-    pub segments: Vec<Segment>,
-    /// The edits of the editor (cuts, speed, crop, Smooth). When set, they replace
-    /// [`ExportPredictionRequest::segments`].
-    #[serde(default)]
-    pub edits: Option<ClipEdits>,
+    /// The edits of the editor, in clip times. The whole clip: `ClipEdits::new`.
+    pub edits: ClipEdits,
     /// Desired export size target.
     pub target: ExportTarget,
     /// Audio track bitrate in bits per second.
     pub audio_bitrate: u32,
+    /// True for "Save copy": a keyframe copy (`fn8_export::ExportMode::KeyframeCopy`), which
+    /// needs `ClipEdits::is_cuts_only` edits. False: a re-encode.
+    pub keyframe_copy: bool,
 }
 
-/// Predicted export size and output video format calculated from `fn8_types::budget`.
+/// Predicted export size, output video format, length and time: the plan of
+/// `fn8_export::plan_source`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExportPrediction {
     /// The export target that was evaluated.
     pub target: ExportTarget,
-    /// Trimmed clip duration in milliseconds.
-    pub duration_ms: u32,
+    /// Length of the export in milliseconds, after the cuts and the speed of each part.
+    pub output_ms: u32,
     /// Active size limit in bytes, or `None` for Original.
     pub limit_bytes: Option<u64>,
     /// Predicted output file size in bytes.
@@ -312,12 +311,13 @@ pub struct ExportPrediction {
     pub video_bitrate: Option<u32>,
     /// Audio bitrate in bits per second.
     pub audio_bitrate: u32,
-    /// Selected output resolution, frame rate, and quality floor flag.
+    /// Selected output resolution (after the crop), frame rate, and quality floor flag.
     pub output: OutputFormat,
     /// Whether `predicted_bytes` is at or below `limit_bytes` (always true for Original).
     pub fits_limit: bool,
-    /// True when the export can run as an instant keyframe copy without re-encoding.
-    pub keyframe_copy_only: bool,
+    /// Estimated time of the export in milliseconds on an RTX 4070 class GPU. Smooth adds
+    /// the RIFE time.
+    pub estimated_ms: u32,
 }
 
 /// Request to export a clip with its edits.
@@ -325,8 +325,7 @@ pub struct ExportPrediction {
 pub struct ExportRequest {
     /// Path to the source clip.
     pub clip_path: PathBuf,
-    /// The edits of the editor. Until the export engine applies every edit (WP-X2), the export
-    /// keeps [`ClipEdits::kept_segments`] at 1x ([`edit_segments`]).
+    /// The edits of the editor. The export applies each of them.
     pub edits: ClipEdits,
     /// Desired size target.
     pub target: ExportTarget,
@@ -394,37 +393,18 @@ impl TrackAudio {
     }
 }
 
-/// The kept ranges of `edits` ([`ClipEdits::kept_segments`]) as export segments, at 1x.
-pub fn edit_segments(edits: &ClipEdits) -> Vec<Segment> {
-    edits
-        .kept_segments()
-        .iter()
-        .map(|s| Segment {
-            start_ms: s.start_ms,
-            end_ms: s.end_ms,
-        })
-        .collect()
-}
-
-/// The width of the 9:16 crop of a `width` x `height` picture (`design/v2/spec.md` section
-/// 6.11 rule 5): 9/16 of the height, an even number, never wider than the picture.
-pub fn crop_9x16_width(width: u32, height: u32) -> u32 {
-    let even = ((f64::from(height) * 9.0 / 16.0 / 2.0).round() * 2.0).max(2.0) as u32;
-    even.min(width)
-}
-
-/// The source and the kept ranges that the size rules get for `req`.
+/// Compute the predicted export of `req` with `encoding` (the codec and the format order of
+/// the profile) by [`fn8_export::plan_source`], so the prediction and the export use the same
+/// rules: the export length after the speed, the picture after the crop, the profile floors
+/// and the export time. The source has one keyframe each whole second (fn8 clips).
 ///
-/// Without edits: the source and `req.segments`. With edits, until `fn8_export::plan_source`
-/// takes the edits (WP-X2): the kept parts at 1x stay ranges of the source; with a part at
-/// another speed, the ranges become one range of the export length
-/// ([`ClipEdits::output_ms`]) of a source with the same bitrate (longer when the export is
-/// longer than the clip); the 9:16 crop gives a source of the crop width with the same bits
-/// per pixel.
-fn planned_source(
+/// A size target never raises the bitrate above the source bitrate, so
+/// "Fit 50 MB" on a 14 MB clip does not make a larger file.
+pub fn predict_export_budget(
     req: &ExportPredictionRequest,
-) -> Result<(SourceInfo, Vec<Segment>), BackendError> {
-    let mut source = SourceInfo {
+    encoding: Encoding,
+) -> Result<ExportPrediction, BackendError> {
+    let source = SourceInfo {
         width: req.source_width,
         height: req.source_height,
         fps: req.source_fps,
@@ -433,64 +413,15 @@ fn planned_source(
         audio_bitrate: req.audio_bitrate,
         keyframes_ms: Vec::new(),
     };
-    let Some(edits) = &req.edits else {
-        return Ok((source, req.segments.clone()));
-    };
-    edits
-        .validate(req.source_duration_ms)
-        .map_err(|err| BackendError::InvalidInput(err.to_string()))?;
-    let width = if edits.crop_9x16.is_some() {
-        crop_9x16_width(req.source_width, req.source_height)
+    let mode = if req.keyframe_copy {
+        ExportMode::KeyframeCopy
     } else {
-        req.source_width
+        ExportMode::Reencode
     };
-    let at_normal_speed = edits
-        .kept_segments()
-        .iter()
-        .all(|s| s.speed == Speed::Normal);
-    let (duration_ms, segments) = if at_normal_speed {
-        (req.source_duration_ms, edit_segments(edits))
-    } else {
-        let output_ms = edits.output_ms();
-        let segment = Segment {
-            start_ms: 0,
-            end_ms: output_ms,
-        };
-        (req.source_duration_ms.max(output_ms), vec![segment])
-    };
-    let scale = (f64::from(duration_ms) / f64::from(req.source_duration_ms))
-        * (f64::from(width) / f64::from(req.source_width));
-    source.bytes = (req.source_bytes as f64 * scale).round() as u64;
-    source.width = width;
-    source.duration_ms = duration_ms;
-    Ok((source, segments))
-}
-
-/// Compute the predicted export size and output format of a re-encode with `encoding` and
-/// the rules of the export engine ([`fn8_export::plan_source`]), so the prediction and the
-/// export agree. With edits, the planned source of the edits (see `planned_source`) is the
-/// input of the rules, so the predicted length is [`ClipEdits::output_ms`].
-///
-/// A size target never raises the bitrate above the source bitrate, so
-/// "Fit 50 MB" on a 14 MB clip does not make a larger file. For the size of a keyframe
-/// copy, send the snapped segments ([`fn8_export::snap_segments`]) with
-/// [`ExportTarget::Original`].
-pub fn predict_export_budget(
-    req: &ExportPredictionRequest,
-    encoding: Encoding,
-) -> Result<ExportPrediction, BackendError> {
-    let (source, segments) = planned_source(req)?;
-    let plan = plan_source(
-        &source,
-        &segments,
-        req.target.to_export(),
-        ExportMode::Reencode,
-        encoding,
-    )
-    .map_err(|err| BackendError::InvalidInput(err.to_string()))?;
+    let plan = plan_source(&source, &req.edits, req.target.to_export(), mode, encoding)?;
     Ok(ExportPrediction {
         target: req.target,
-        duration_ms: plan.kept_ms,
+        output_ms: plan.output_ms,
         limit_bytes: plan.limit_bytes,
         predicted_bytes: plan.predicted_bytes,
         video_bitrate: plan.video_bitrate,
@@ -502,7 +433,7 @@ pub fn predict_export_budget(
             below_quality_floor: plan.below_quality_floor,
         },
         fits_limit: plan.fits_limit,
-        keyframe_copy_only: req.target == ExportTarget::Original,
+        estimated_ms: plan.estimated_ms,
     })
 }
 
@@ -532,6 +463,7 @@ pub fn vk_to_label(vk: u16) -> String {
 #[cfg(test)]
 mod tests {
     use fn8_types::budget::{DEFAULT_AUDIO_BITRATE, OutputOrder};
+    use fn8_types::edit::Speed;
     use fn8_types::media::VideoCodec;
 
     use super::*;
@@ -542,19 +474,18 @@ mod tests {
     }
 
     fn request(target: ExportTarget, source_bytes: u64, end_ms: u32) -> ExportPredictionRequest {
+        let mut edits = ClipEdits::new(60_000);
+        edits.end_ms = end_ms;
         ExportPredictionRequest {
             source_width: 1920,
             source_height: 1080,
             source_fps: 60,
             source_bytes,
             source_duration_ms: 60_000,
-            segments: vec![Segment {
-                start_ms: 0,
-                end_ms,
-            }],
+            edits,
             target,
-            edits: None,
             audio_bitrate: DEFAULT_AUDIO_BITRATE,
+            keyframe_copy: false,
         }
     }
 
@@ -663,10 +594,25 @@ mod tests {
     }
 
     #[test]
-    fn original_scales_with_the_trim() {
-        let p = predict(&request(ExportTarget::Original, 40_000_000, 15_000)).unwrap();
+    fn a_keyframe_copy_scales_with_the_snapped_trim() {
+        let mut r = request(ExportTarget::Original, 40_000_000, 14_600);
+        r.keyframe_copy = true;
+        let p = predict(&r).unwrap();
+        // 14.6 s moves up to the next whole second: 15 s of 60 s.
+        assert_eq!(p.output_ms, 15_000);
         assert_eq!(p.predicted_bytes, 10_000_000);
-        assert!(p.keyframe_copy_only && p.fits_limit);
+        assert_eq!((p.output.width, p.output.height), (1920, 1080));
+        assert!(p.fits_limit);
+    }
+
+    #[test]
+    fn a_keyframe_copy_of_edits_that_need_a_reencode_is_an_error() {
+        let mut r = request(ExportTarget::Original, 40_000_000, 60_000);
+        r.keyframe_copy = true;
+        r.edits.smooth = true;
+        assert!(matches!(predict(&r), Err(BackendError::CopyNeedsReencode)));
+        r.keyframe_copy = false;
+        assert!(predict(&r).is_ok());
     }
 
     #[test]
@@ -688,13 +634,11 @@ mod tests {
     #[test]
     fn invalid_trims_are_errors() {
         let mut r = request(ExportTarget::Original, 1, 10_000);
-        r.segments[0].start_ms = 10_000;
-        assert!(predict(&r).is_err());
-        r.segments[0].start_ms = 0;
-        r.segments[0].end_ms = 60_001;
-        assert!(predict(&r).is_err());
-        r.segments.clear();
-        assert!(predict(&r).is_err());
+        r.edits.start_ms = 10_000;
+        assert!(matches!(predict(&r), Err(BackendError::InvalidInput(_))));
+        r.edits.start_ms = 0;
+        r.edits.end_ms = 60_001;
+        assert!(matches!(predict(&r), Err(BackendError::InvalidInput(_))));
         let zero = request(
             ExportTarget::Custom {
                 limit_bytes: 0,
@@ -709,20 +653,17 @@ mod tests {
 
     #[test]
     fn cuts_predict_only_the_kept_parts() {
-        let mut r = request(ExportTarget::Fit20Mb, 400_000_000, 60_000);
-        r.segments = vec![
-            Segment {
-                start_ms: 0,
-                end_ms: 10_000,
-            },
-            Segment {
-                start_ms: 40_000,
-                end_ms: 60_000,
-            },
-        ];
+        let r = ExportPredictionRequest {
+            edits: edited(&[
+                (10, false, Speed::Normal),
+                (40, true, Speed::Normal),
+                (60, false, Speed::Normal),
+            ]),
+            ..request(ExportTarget::Fit20Mb, 400_000_000, 60_000)
+        };
         let cuts = predict(&r).unwrap();
         let trim = predict(&request(ExportTarget::Fit20Mb, 400_000_000, 30_000)).unwrap();
-        assert_eq!(cuts.duration_ms, 30_000);
+        assert_eq!(cuts.output_ms, 30_000);
         assert_eq!(cuts.predicted_bytes, trim.predicted_bytes);
         assert_eq!(cuts.output, trim.output);
     }
@@ -748,78 +689,79 @@ mod tests {
     }
 
     #[test]
-    fn edits_at_1x_predict_like_their_kept_segments() {
-        let edits = edited(&[
-            (10, false, Speed::Normal),
-            (40, true, Speed::Normal),
-            (60, false, Speed::Normal),
-        ]);
-        for target in [ExportTarget::Original, ExportTarget::Fit20Mb] {
-            let mut by_segments = request(target, 400_000_000, 60_000);
-            by_segments.segments = edit_segments(&edits);
-            let by_edits = ExportPredictionRequest {
-                segments: Vec::new(),
-                edits: Some(edits.clone()),
-                ..by_segments.clone()
-            };
-            assert_eq!(predict(&by_edits).unwrap(), predict(&by_segments).unwrap());
-            assert_eq!(predict(&by_edits).unwrap().duration_ms, 30_000);
-        }
-    }
-
-    #[test]
     fn speed_changes_the_predicted_length_and_size() {
         let with = |edits: ClipEdits, target| {
             predict(&ExportPredictionRequest {
-                edits: Some(edits),
+                edits,
                 ..request(target, 60_000_000, 60_000)
             })
             .unwrap()
         };
+        // 8 Mbit/s of streams plus 1 KB/s of MP4 overhead.
+        let original_bytes = |seconds: u64| seconds * 1_001_000;
         // 20 s at 1x + 20 s at 0.5x + 20 s removed: 20 + 40 s.
         let slow = edited(&[
             (20, false, Speed::Normal),
             (40, false, Speed::Half),
             (60, true, Speed::Normal),
         ]);
-        let p = with(slow.clone(), ExportTarget::Original);
-        assert_eq!(p.duration_ms, 60_000);
-        assert_eq!(p.predicted_bytes, 60_000_000);
+        let p = with(slow, ExportTarget::Original);
+        assert_eq!(p.output_ms, 60_000);
+        assert_eq!(p.predicted_bytes, original_bytes(60));
         let fast = edited(&[(40, false, Speed::Double), (60, true, Speed::Normal)]);
         let p = with(fast, ExportTarget::Original);
-        assert_eq!(p.duration_ms, 20_000);
-        assert_eq!(p.predicted_bytes, 20_000_000);
+        assert_eq!(p.output_ms, 20_000);
+        assert_eq!(p.predicted_bytes, original_bytes(20));
         // Longer than the clip: 30 s at 0.5x + 30 s at 1x = 90 s, at the same bitrate.
         let longer = edited(&[(30, false, Speed::Half), (60, false, Speed::Normal)]);
         let p = with(longer.clone(), ExportTarget::Original);
-        assert_eq!(p.duration_ms, 90_000);
-        assert_eq!(p.predicted_bytes, 90_000_000);
+        assert_eq!(p.output_ms, 90_000);
+        assert_eq!(p.predicted_bytes, original_bytes(90));
         let fit = with(longer, ExportTarget::Fit20Mb);
-        assert_eq!(fit.duration_ms, 90_000);
+        assert_eq!(fit.output_ms, 90_000);
         assert!(fit.predicted_bytes <= 20_000_000 && fit.fits_limit);
     }
 
     #[test]
     fn the_crop_predicts_the_crop_width_with_the_same_bits_per_pixel() {
-        assert_eq!(crop_9x16_width(1600, 900), 506);
-        assert_eq!(crop_9x16_width(1920, 1080), 608);
-        assert_eq!(crop_9x16_width(400, 900), 400);
         let mut edits = ClipEdits::new(60_000);
         edits.crop_9x16 = Some(0.5);
         let p = predict(&ExportPredictionRequest {
-            edits: Some(edits),
+            edits,
             ..request(ExportTarget::Original, 48_000_000, 60_000)
         })
         .unwrap();
         assert_eq!((p.output.width, p.output.height), (608, 1080));
-        assert_eq!(p.predicted_bytes, 15_200_000);
+        // The video keeps 608/1920 of its bitrate, the audio all of it.
+        let video = (6_400_000.0 - f64::from(DEFAULT_AUDIO_BITRATE)) * 608.0 / 1920.0;
+        let expected = (video + f64::from(DEFAULT_AUDIO_BITRATE)) * 60.0 / 8.0 + 60_000.0;
+        assert!(
+            (p.predicted_bytes as f64 - expected).abs() < 1_000.0,
+            "{} B, expected {expected}",
+            p.predicted_bytes
+        );
+    }
+
+    #[test]
+    fn smooth_adds_the_rife_time_to_the_estimate() {
+        let mut smooth = request(ExportTarget::Fit20Mb, 400_000_000, 30_000);
+        let plain = predict(&smooth).unwrap();
+        smooth.edits.smooth = true;
+        let with_smooth = predict(&smooth).unwrap();
+        assert_eq!(with_smooth.output, plain.output);
+        // About 3 min for 30 s of 1080p60 (fn8-export measurement), against seconds without.
+        assert!(plain.estimated_ms < 20_000, "{} ms", plain.estimated_ms);
+        assert!(
+            with_smooth.estimated_ms > 120_000,
+            "{} ms",
+            with_smooth.estimated_ms
+        );
     }
 
     #[test]
     fn invalid_edits_are_invalid_input() {
-        let all_removed = edited(&[(60, true, Speed::Normal)]);
         let req = ExportPredictionRequest {
-            edits: Some(all_removed),
+            edits: edited(&[(60, true, Speed::Normal)]),
             ..request(ExportTarget::Fit20Mb, 1, 60_000)
         };
         assert!(matches!(predict(&req), Err(BackendError::InvalidInput(_))));

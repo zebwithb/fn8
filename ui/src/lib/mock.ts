@@ -6,8 +6,8 @@
 // mockups that the sample data alone does not show. See `SCENARIOS`.
 
 import type { Backend } from "./backend";
-import { hasAv1, predictExport, profileEncoding, snapSegments } from "./budget";
-import { isCutsOnly, keptSegments, validateEdits } from "./edits";
+import { hasAv1, predictExport, profileEncoding } from "./budget";
+import { validateEdits } from "./edits";
 import clipsFixture from "./fixtures/clips.json";
 import configFixture from "./fixtures/config.json";
 import inputDevicesFixture from "./fixtures/input_devices.json";
@@ -52,6 +52,7 @@ export const SCENARIOS = [
   "first-run-failed",
   "export-slow",
   "export-failed",
+  "no-smooth",
   "mic-missing",
   "no-av1",
   "update",
@@ -362,12 +363,6 @@ export class MockBackend implements Backend {
       throw new Error("invalid input: a keyframe copy keeps the original quality; use the Original target");
     }
     const source = this.find(request.clip_path);
-    const invalid = validateEdits(request.edits, source.duration_ms);
-    if (invalid !== null) throw new Error(`invalid input: ${invalid}`);
-    if (request.keyframe_copy && !isCutsOnly(request.edits)) {
-      throw new Error("invalid input: Save copy keeps the picture and the sound; speed, crop, text, track volume and Smooth need Export");
-    }
-    const kept = keptSegments(request.edits).map(({ start_ms, end_ms }) => ({ start_ms, end_ms }));
     const prediction = predictExport(
       {
         source_width: source.width,
@@ -375,14 +370,17 @@ export class MockBackend implements Backend {
         source_fps: source.fps,
         source_bytes: source.bytes,
         source_duration_ms: source.duration_ms,
-        segments: request.keyframe_copy ? snapSegments(kept, source.duration_ms) : [],
-        edits: request.keyframe_copy ? null : request.edits,
+        edits: request.edits,
         target: request.target,
         audio_bitrate: this.config.audio.bitrate,
+        keyframe_copy: request.keyframe_copy,
       },
       profileEncoding(this.config.clip.profile, hasAv1(this.state)),
     );
-    if (!request.keyframe_copy) await this.encode(prediction.duration_ms);
+    if (request.edits.smooth && !(await this.smoothAvailable())) {
+      throw new Error("Smooth is not available: rife-ncnn-vulkan.exe not found");
+    }
+    if (!request.keyframe_copy) await this.encode(prediction.output_ms);
     const suffix = request.keyframe_copy
       ? "trim"
       : request.target.kind === "original"
@@ -398,7 +396,7 @@ export class MockBackend implements Backend {
       path,
       game: source.game,
       created_unix_ms: Date.now(),
-      duration_ms: prediction.duration_ms,
+      duration_ms: prediction.output_ms,
       bytes: prediction.predicted_bytes,
       limit_bytes: prediction.limit_bytes ?? source.limit_bytes,
       width: prediction.output.width,
@@ -440,6 +438,11 @@ export class MockBackend implements Backend {
 
   async cancelExport(): Promise<void> {
     this.cancelExportRun?.();
+  }
+
+  /** `no-smooth`: the Smooth helper files are missing. */
+  async smoothAvailable(): Promise<boolean> {
+    return this.scenario !== "no-smooth";
   }
 
   async getClipEdits(path: string): Promise<ClipEdits | null> {

@@ -242,7 +242,7 @@ export interface TrackAudio {
 /** A waveform column of `fn8_ui::Backend::track_levels`: [peak_db, rms_db]. */
 export type LevelColumn = [number, number];
 
-/** fn8_export::Segment: one kept range of the source clip. */
+/** A range of clip time in ms: a kept range, or a cut point range of Save copy. */
 export interface Segment {
   start_ms: number;
   end_ms: number;
@@ -255,26 +255,29 @@ export interface ExportPredictionRequest {
   source_fps: number;
   source_bytes: number;
   source_duration_ms: number;
-  /** Kept ranges at 1x. Ignored when `edits` is set. */
-  segments: Segment[];
-  /** The edits of the editor. When set, they replace `segments`. */
-  edits?: ClipEdits | null;
+  /** The edits of the editor. The whole clip: `newEdits`. */
+  edits: ClipEdits;
   target: ExportTarget;
   audio_bitrate: number;
+  /** True for Save copy (a keyframe copy): only cuts. */
+  keyframe_copy: boolean;
 }
 
 /** fn8_ui::ExportPrediction */
 export interface ExportPrediction {
   target: ExportTarget;
-  duration_ms: number;
+  /** The length of the export after the cuts and the speed. */
+  output_ms: number;
   limit_bytes: number | null;
   predicted_bytes: number;
   /** `null` when the limit leaves nothing for video. */
   video_bitrate: number | null;
   audio_bitrate: number;
+  /** The picture after the crop. */
   output: OutputFormat;
   fits_limit: boolean;
-  keyframe_copy_only: boolean;
+  /** The export time on an RTX 4070 class GPU. Smooth adds the RIFE time. */
+  estimated_ms: number;
 }
 
 /** fn8_ui::ExportRequest */

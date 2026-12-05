@@ -222,6 +222,12 @@ pub fn cancel_export(state: State<'_, AppState>) -> CommandResult<()> {
     text(state.backend().cancel_export())
 }
 
+/// True when the Smooth export can run (its helper files are present).
+#[tauri::command(async)]
+pub fn smooth_available(state: State<'_, AppState>) -> bool {
+    state.backend().smooth_available()
+}
+
 /// The version, the git commit and the config file, for the Settings screen.
 /// An installed app reads them from its `version.json`.
 #[tauri::command(async)]

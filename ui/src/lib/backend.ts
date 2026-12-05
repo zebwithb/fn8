@@ -56,6 +56,8 @@ export interface Backend {
   predictExport(request: ExportPredictionRequest): Promise<ExportPrediction>;
   exportClip(request: ExportRequest): Promise<ClipMeta>;
   cancelExport(): Promise<void>;
+  /** True when the Smooth export can run: its helper files are present. */
+  smoothAvailable(): Promise<boolean>;
   /** The stored edits of a clip, or `null` (design/v2/spec.md section 6.8 rule 1). */
   getClipEdits(path: string): Promise<ClipEdits | null>;
   /** Store the edits of a clip; `null` removes them. */
@@ -116,6 +118,7 @@ const tauriBackend: Backend = {
   predictExport: (request) => invoke("predict_export", { request }),
   exportClip: (request) => invoke("export_clip", { request }),
   cancelExport: () => invoke("cancel_export"),
+  smoothAvailable: () => invoke("smooth_available"),
   getClipEdits: (path) => invoke("get_clip_edits", { path }),
   setClipEdits: (path, edits) => invoke("set_clip_edits", { path, edits }),
   trackLevels: (path, track, columns) => invoke("track_levels", { path, track, columns }),
