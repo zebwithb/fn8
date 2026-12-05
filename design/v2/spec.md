@@ -316,8 +316,8 @@ The marks on the timeline:
 1. The selection has 2 white handles of 12 px with a black grip line, at the video row. Each handle continues as a thin line through the lanes, because a trim also cuts the sound. The time of each handle is inverse, below the last lane.
 2. A kept part has a white line above and below the video.
 3. A range that the export drops is dark on the video and faded on the lanes. These ranges are: before the start handle, after the end handle, and each removed part.
-4. The playhead crosses each row. It has a square at the top.
-5. A split is a thin line through each row, with a short bar at the top (section 6.9).
+4. The playhead crosses each row. It has a square at the top. The whole playhead (the square and the full line, a hit area of at least 9 px) can be grabbed and dragged (owner: "i want to be able to click on the whole pin", built in WP-U2F).
+5. A split is a thin line through each row, with a short bar at the top (section 6.9). A split can be removed (owner: "'split' should be able to be removed", built in WP-U2F): a `✕` handle at its top on hover and focus; `Delete` or `Backspace` on a focused split; `S` on a split (the button reads `Join S`). A join keeps the part unless both parts were removed.
 6. The range that `Save copy` uses is a hatched bar of 5 px below the last lane. With cuts, each kept part has its own bar.
 7. During an export the tools row and the timeline have 50% opacity, and their controls are disabled.
 
@@ -830,7 +830,7 @@ Run all checks: `python design/v2/check.py`. Add `--screenshots` to write the PN
 | mockups: words | The own text of an element on a screen has more than 6 words. A label has more than 3 words. A button has more than 2 words. `data-doc` is on a page that is not a sheet. |
 | mockups: help | A help glyph has no `aria-label`, does not take the keyboard focus, or has no tooltip with `role="tooltip"`. A tooltip is visible by default, does not show on focus, is cut off, has more than 1 sentence or more than 20 words. |
 | mockups: names | A button with no word has no `aria-label` |
-| self-test | One of the checks above does not report its bad input (59 cases) |
+| self-test | One of the checks above does not report its bad input (65 cases) |
 
 Not counted by the word check: data (`data-content`), tooltips (`role="tooltip"`), key hints, hidden text for a screen reader, and on the 3 sheets (components, tray icons, index) the text about the design (`data-doc`).
 
