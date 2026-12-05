@@ -15,7 +15,7 @@ Requirements from the owner:
 2. Clips fit Discord: 20 MB (free) or 50 MB (Nitro Basic). 1 MB = 1,000,000 bytes.
 3. F8 is the default save key. The game still receives F8.
 4. fn8 injects nothing into game processes, because anti-cheat software can flag injection.
-5. fn8 has no uploads, no accounts and no ads. It writes local files only.
+5. fn8 has no uploads, no accounts and no ads. Its only network use is the signed update from GitHub Releases (the app and the updater, never the recorder), and the user can turn the automatic check off.
 
 Not in v1:
 

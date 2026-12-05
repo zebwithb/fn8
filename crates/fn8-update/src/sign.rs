@@ -373,10 +373,37 @@ pub(crate) mod tests {
             LocalFree(Some(HLOCAL(text.0.cast())));
             LocalFree(Some(HLOCAL(descriptor.0)));
         }
-        // Protected (no inherited entries), one entry: full access for this user.
+        // Protected (no inherited entries), one entry: full access for this user. SDDL writes
+        // some accounts as an alias (the built-in Administrator is `LA`), so compare SIDs.
+        let trustee = sddl
+            .strip_prefix("D:P(A;;FA;;;")
+            .and_then(|rest| rest.strip_suffix(')'))
+            .unwrap_or_else(|| panic!("not one Allow Full-Access entry: {sddl}"));
         assert_eq!(
-            sddl,
-            format!("D:P(A;;FA;;;{})", current_user_sid().unwrap())
+            canonical_sid(trustee),
+            current_user_sid().unwrap(),
+            "{sddl}"
         );
+    }
+
+    /// The SID string of a trustee in SDDL text: an alias such as `LA`, or a SID string.
+    fn canonical_sid(trustee: &str) -> String {
+        use windows::Win32::Security::Authorization::ConvertStringSidToSidW;
+        use windows::Win32::Security::PSID;
+
+        let mut sid = PSID::default();
+        // SAFETY: the string is NUL-terminated and lives for the call; `sid` is freed below.
+        unsafe { ConvertStringSidToSidW(&HSTRING::from(trustee), &mut sid) }.unwrap();
+        let mut text = PWSTR::null();
+        // SAFETY: `sid` is a valid SID of the call above; `text` is freed below.
+        unsafe { ConvertSidToStringSidW(sid, &mut text) }.unwrap();
+        // SAFETY: `text` is a NUL-terminated string of the call above.
+        let canonical = unsafe { text.to_string() }.unwrap();
+        // SAFETY: frees both buffers once.
+        unsafe {
+            LocalFree(Some(HLOCAL(text.0.cast())));
+            LocalFree(Some(HLOCAL(sid.0)));
+        }
+        canonical
     }
 }

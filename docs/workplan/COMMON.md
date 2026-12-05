@@ -14,7 +14,7 @@ What follows from it:
 
 1. The FPS cost is the main goal. Target: the ShadowPlay level (independent tests: 2 to 3%). Medal costs an estimated 5 to 20%, mostly from app overhead (Electron, ads, social features). Keep the recorder lean.
 2. Clips fit Discord: 20 MB (free) and 50 MB (Nitro Basic). 1 MB = 1,000,000 bytes.
-3. No uploads, no accounts, no ads, no network calls in the product.
+3. No uploads, no accounts, no ads. One network use only: the signed update from GitHub Releases (check and download), in the app and the updater. The recorder never uses the network, and no update work runs while a game runs. The user can turn the automatic check off (Settings > App > `Online check`).
 4. No injection into game processes, because anti-cheat software can flag it.
 5. Documents that the owner reads use Simplified Technical English: short active sentences, numbered steps, one term for one thing, no idioms, no em dashes.
 
