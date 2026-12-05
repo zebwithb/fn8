@@ -39,6 +39,9 @@ trash = "5.4.0"
 tauri = "2.13.0"
 tauri-build = "2.8.0"
 embed-resource = "3.0.12"
+# Online updates from GitHub Releases (WP-UP3): HTTPS download and a signed manifest.
+ureq = "3.6.0"
+ed25519-dalek = { version = "3.0.0", features = ["rand_core"] }
 
 # Data and IPC
 serde = { version = "1.0.229", features = ["derive"] }

@@ -11,7 +11,9 @@ Uploads the newest local package as a GitHub release (needs `gh`, logged in).
 .EXAMPLE
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release.ps1
 #>
-param([string]$Repo = 'zebwithb/fn8')
+# -NotesFile: a Markdown file with the release notes (for example a CHANGELOG section) instead of
+# the merge-commit notes of the package.
+param([string]$Repo = 'zebwithb/fn8', [string]$NotesFile)
 $ErrorActionPreference = 'Stop'
 
 $updates = Join-Path $env:LOCALAPPDATA 'fn8\updates'
@@ -32,7 +34,11 @@ if (Test-Path $zip) { Remove-Item $zip }
 Compress-Archive -Path (Join-Path $package.FullName '*') -DestinationPath $zip
 
 $notes = Join-Path ([IO.Path]::GetTempPath()) "fn8-$version-notes.md"
-$lines = @($manifest.notes | ForEach-Object { '- ' + ($_ -replace '^Merge WP-[A-Z0-9]+:\s*', '') })
+$lines = if ($NotesFile) {
+    @(Get-Content $NotesFile)
+} else {
+    @($manifest.notes | ForEach-Object { '- ' + ($_ -replace '^Merge WP-[A-Z0-9]+:\s*', '') })
+}
 $lines += '', 'Install: unzip, run `install.cmd`. Not code-signed yet: SmartScreen > More info > Run anyway.'
 [IO.File]::WriteAllLines($notes, [string[]]$lines, (New-Object Text.UTF8Encoding $false))
 

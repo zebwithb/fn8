@@ -148,6 +148,7 @@ The main thread writes these briefs after it reviews the wave 1 results, because
 | [WP-I2](workplan/WP-I2.md) | Connect the editor (U3) to the new export (X2): one `edits` request shape, real `plan_source` prediction, Smooth availability, text preview rule | omp Opus, medium | U3, X2 |
 | WP-H1 (later) | AMD and Intel GPUs: recorder encoder per vendor (`h264_amf`/`av1_amf`, `h264_qsv`/`av1_qsv`; capture and D3D11 video processor stay), export on D3D11 frames (`d3d11va` decode, `scale_d3d11`) instead of CUDA; profiles fall back per vendor. Owner: "can we add support for amd cards? should be a sidegrade and good for a later update". Needs an AMD PC for the owner test. | omp Opus, high | E1, X2 |
 | WP-F1 (later) | Smaller FFmpeg: drop `avdevice` (unused, 5 MB) and build a minimal LGPL FFmpeg with only fn8's codecs and filters; ship the LGPL text and the source link | omp Opus, medium | X2 |
+| [WP-UP3](workplan/WP-UP3.md) | Install and update from GitHub Releases: signed manifest (Ed25519), delta download, `fn8-setup.exe`, `Online check` opt-out | omp Opus, high | UP1, UP2 |
 | WP-Q1 | End-to-end tests: synthetic source to saved clip under each limit | agy Gemini Neon, high | REC |
 | WP-D2 | Design review of the built UI against design v2 | omp Fable, high | U2, U3 |
 
