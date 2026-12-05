@@ -14,7 +14,8 @@
      built_at, notes, and the SHA-256 and size of each file) and manifest.sig
      (the Ed25519 signature of manifest.json with the release key).
      version = <major>.<minor> of the workspace, then the number of commits.
-     notes   = the subjects of the merge commits since the previous package.
+     notes   = the bullets of the CHANGELOG.md section of this version. Without that
+               section: the subjects of the merge commits since the previous package.
   3. It never touches the install folder, unless you give -Install.
 
   The installed app finds the package within an hour, or at once with Check
@@ -93,7 +94,7 @@ if (-not $DryRun -and -not (Test-Path $Key)) {
     throw "No release key at $Key. Make one with 'fn8-update --keygen $Key', add the printed public key to TRUSTED_KEYS in crates/fn8-update/src/sign.rs, commit, then publish."
 }
 
-# 2. The notes: the merge subjects since the previous package.
+# 2. The notes. Fallback: the merge subjects since the previous package.
 $previous = Get-ChildItem $updates -Directory -ErrorAction SilentlyContinue |
     ForEach-Object {
         $file = Join-Path $_.FullName 'manifest.json'
@@ -112,6 +113,14 @@ if ($previous) {
     if ($known) { $range = @("$($previous.sha)..HEAD") }
 }
 $notes = @(git log --merges --format=%s @range)
+$notesSource = 'merge commits'
+# Preferred: the bullets of the CHANGELOG.md section of this version (clean text for users).
+$inSection = $false
+$changelog = @(foreach ($line in Get-Content (Join-Path $repo 'CHANGELOG.md')) {
+    if ($line -match '^## ') { $inSection = $line -match "^## $([regex]::Escape($version))(\s|$)"; continue }
+    if ($inSection -and $line -match '^- (.+)$') { $Matches[1] -replace '`', '' }
+})
+if ($changelog.Count -gt 0) { $notes = $changelog; $notesSource = "CHANGELOG.md, section $version" }
 
 # 3. The release build.
 if (-not $DryRun) {
@@ -177,7 +186,7 @@ try {
 }
 if ($code -ne 0) { throw "fn8-update --pack failed with exit code $code." }
 Write-Host "Package: $package (signed)"
-Write-Host "Notes: $($notes.Count) merge commits."
+Write-Host "Notes: $($notes.Count) from $notesSource."
 
 # 5. Optional: the first install, or a direct install while fn8 does not run.
 if ($Install) {

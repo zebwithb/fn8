@@ -159,7 +159,13 @@ mod tests {
         let left =
             wait_until_none_in(dir.path(), Instant::now() + Duration::from_secs(10)).unwrap();
         assert_eq!(left, []);
-        assert!(child.try_wait().unwrap().is_some());
+        // A closing program can leave the list a moment before Windows reports its end (seen
+        // on a slow CI machine), so wait for that end, with a limit.
+        let limit = Instant::now() + Duration::from_secs(5);
+        while child.try_wait().unwrap().is_none() {
+            assert!(Instant::now() < limit, "the program did not end");
+            std::thread::sleep(POLL);
+        }
     }
 
     #[test]

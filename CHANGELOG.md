@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.163
+## 0.1.164
 
 - Install with one file: `fn8-setup.exe`.
 - Updates come from GitHub Releases. Every update is signed, and only changed files download.
