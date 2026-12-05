@@ -145,6 +145,7 @@ The main thread writes these briefs after it reviews the wave 1 results, because
 | [WP-A4](workplan/WP-A4.md) | Separate audio tracks: game, Discord, mic in a `.tracks.m4a` next to each clip (the Discord clip stays one track); library moves it with the clip; `track_levels` | omp Opus, high | REC, A5 |
 | [WP-U3](workplan/WP-U3.md) | Build editor v2.1 in `ui/`: lanes, cuts, speed, crop, text, Smooth switch; edits stored with the clip; Web Audio mix | omp Opus, high | D4, X1, U2F, A4, E1; N1 decided: stay on Tauri |
 | [WP-X2](workplan/WP-X2.md) | Export of every `ClipEdits` field (speed, crop, text, track mix) and the Smooth export (RIFE 4x + 4-frame blend; owner: "the smooth demo is nice") | omp Opus, high | X1, A4, E1, R2 |
+| [WP-I2](workplan/WP-I2.md) | Connect the editor (U3) to the new export (X2): one `edits` request shape, real `plan_source` prediction, Smooth availability, text preview rule | omp Opus, medium | U3, X2 |
 | WP-Q1 | End-to-end tests: synthetic source to saved clip under each limit | agy Gemini Neon, high | REC |
 | WP-D2 | Design review of the built UI against design v2 | omp Fable, high | U2, U3 |
 
