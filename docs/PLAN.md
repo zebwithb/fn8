@@ -309,7 +309,8 @@ Save:
 
 | Direction | Messages |
 |---|---|
-| UI to recorder | `GetStatus`, `SetBuffer { on }`, `SaveNow`, `ReloadConfig`, `TestHotkey` |
+| UI to recorder | `GetStatus`, `SetBuffer { on }`, `SaveNow`, `ReloadConfig`, `TestHotkey`, `CancelHotkeyTest` |
+| Updater to recorder | `Quit` (the recorder finishes a running save, then exits; `fn8-update.exe` sends it before it replaces the program files) |
 | Recorder to UI | `Status { state, game, clip_s, limit_mb, encoder, error }`, `ClipSaved { path, bytes }`, `HotkeyPressed` |
 
 If `fn8-ui.exe` starts and the recorder does not run, the UI starts `fn8.exe`.

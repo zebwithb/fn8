@@ -474,6 +474,7 @@ The numbers in a tooltip are computed (the limit, the range, the size, the secon
 | Save copy | Check | `Saved` | The size badge and the button `Copy` |
 | Fit from a card is complete | Check | `Copied` | The keys, the size badge and the button `Delete original` |
 | New folder | `i` | `Folder changed` | |
+| First start after an update (WP-UP1) | Check | `Updated · <version>` | The app opens on Settings (App) |
 
 ### 10.5 Info bars
 
@@ -495,6 +496,7 @@ The numbers in a tooltip are computed (the limit, the range, the size, the secon
 | OK | `F8 works` | | `fn8 received the key and played the save sound.` | | Settings (Save), after `Test` |
 | Warning | `No key` | The key | `If the game runs as administrator, fn8 cannot see the key.` | `Retry` | Settings (Save), 10 s after `Test` |
 | Error | `Key not permitted` | The key | `Esc, Enter, Space and Tab control the UI, so fn8 cannot use them.` | | Settings (Save) |
+| Info | `Update ready` | `<version> · <sha>` | The notes of the package, 5 lines or fewer | `Install` | Library, Settings (App) (WP-UP1) |
 
 `Details` shows `Status.encoder` and the error text as data that the user can select.
 
@@ -528,6 +530,7 @@ The numbers in a tooltip are computed (the limit, the range, the size, the secon
 | App | `Startup` | | `fn8 starts in the tray with Windows and opens no window.` |
 | App | `Theme` | `Dark`, `Light`, `System` | `Dark is black and light is white.` |
 | App | `Config` | `Open` | `A change applies at once, and fn8 keeps the comments in the file.` |
+| App | `Version` | `<version> · <sha>` | `The installed version and its git commit.` |
 
 Section names: `Clip`, `Capture`, `Audio`, `Save`, `Storage`, `Games`, `App`.
 
