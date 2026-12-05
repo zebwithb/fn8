@@ -2,6 +2,8 @@
 
 Status: WP-N1 result, 2026-12-05. Reader: the owner and the integrator.
 
+> **Decision (2026-12-05): stay on Tauri.** The owner opened the spike window and said: "the cpui native seemed worse, i couldn't click the settings button, and i dont seem to experience the same speed". The spike wired only the library and the player (Settings had no screen), but the owner's speed impression at 2560x1440 decides it: CPU drawing scales with the window area, and the offscreen measurements ran at 1280x800. The crate `crates/fn8-native` and the `cpui` workspace dependency were removed after this decision; this document and the git history (merge `98ae750`) keep the result. The library window closes when the owner plays, which frees the WebView2 memory.
+
 The owner said: "there's a github repo cpui we could use". The repo is https://github.com/DEEIX-AI/cpui (crate `cpui` 0.1.3, Apache-2.0).
 
 ## 1. Result

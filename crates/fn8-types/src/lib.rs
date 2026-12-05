@@ -10,6 +10,7 @@
 pub mod budget;
 pub mod clip;
 pub mod config;
+pub mod edit;
 pub mod events;
 pub mod ipc;
 pub mod media;
