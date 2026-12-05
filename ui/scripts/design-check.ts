@@ -658,6 +658,24 @@ const STATES: State[] = [
     setup: async (page) => void (await page.getByText("Check failed").waitFor()),
   },
   { name: "settings-app-dev", scenario: "update-dev", hash: "#/settings/app" },
+  // WP-UP3: the download of an online release, with Cancel, and the Online check switch off.
+  {
+    name: "library-update-downloading",
+    scenario: "update-slow",
+    hash: "#/library",
+    setup: async (page) => {
+      await page.getByRole("button", { name: "Install" }).click();
+      await page.getByText("12.5/31.8 MB").waitFor();
+    },
+  },
+  {
+    name: "settings-app-online-check-off",
+    hash: "#/settings/app",
+    setup: async (page) => {
+      await page.getByRole("switch", { name: "Online check" }).click({ force: true });
+      await page.getByRole("switch", { name: "Online check", checked: false }).waitFor();
+    },
+  },
   { name: "first-run-1", scenario: "first-run", hash: "#/setup/1", mockup: "first-run-1" },
   { name: "first-run-1-failed", scenario: "first-run-failed", hash: "#/setup/1", mockup: "first-run-1-failed" },
   { name: "first-run-2", scenario: "first-run", hash: "#/setup/2", mockup: "first-run-2" },

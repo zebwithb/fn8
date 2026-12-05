@@ -1,9 +1,11 @@
-// The update check of the window (WP-UP2): at the start, then once an hour,
+// The update check of the window (WP-UP2, WP-UP3): at the start, then once an hour,
 // and at each click on `Check` in Settings > App. A click restarts the hour.
+// The start and the hourly check go online only when Settings > App > `Online check`
+// is on (the backend decides with `manual` false); a click always goes online.
 
 import type { UpdateInfo } from "./types";
 
-/** How often the open window looks in the local update folder: once an hour. */
+/** How often the open window checks: once an hour. */
 export const UPDATE_CHECK_MS = 3_600_000;
 
 /** The state of the last check. `idle`: no check yet. */
@@ -14,9 +16,9 @@ export type CheckState =
   | { kind: "ready" }
   | { kind: "failed"; error: string };
 
-/** The timer functions of the checker, so that tests can drive the hour. */
+/** The timer functions of the checker, so that tests can drive the hour. `run` returns the check. */
 export interface Timers {
-  set(run: () => void, ms: number): number;
+  set(run: () => Promise<void>, ms: number): number;
   clear(id: number): void;
 }
 
@@ -24,14 +26,16 @@ export interface Timers {
 export class UpdateChecker {
   private timer: number | undefined;
   private running: Promise<void> | null = null;
+  private runningManual = false;
 
   /**
-   * `check`: the backend check. `report`: receives the package (or `null`) and the state.
-   * `timers`: `setInterval` and `clearInterval` of the window by default.
-   * During `checking` the package is `null` and means "not known yet": keep the old one.
+   * `check`: the backend check; `manual` is true only for a click. `report`: receives the
+   * update (or `null`) and the state. `timers`: `setInterval` and `clearInterval` of the
+   * window by default. During `checking` the update is `null` and means "not known yet":
+   * keep the old one.
    */
   constructor(
-    private readonly check: () => Promise<UpdateInfo | null>,
+    private readonly check: (manual: boolean) => Promise<UpdateInfo | null>,
     private readonly report: (update: UpdateInfo | null, state: CheckState) => void,
     private readonly timers: Timers = {
       set: (run, ms) => window.setInterval(run, ms),
@@ -41,7 +45,8 @@ export class UpdateChecker {
 
   /** Check now and then once an hour. */
   start(): Promise<void> {
-    return this.checkNow();
+    this.restartHour();
+    return this.run(false);
   }
 
   /** Stop the hourly check. */
@@ -50,23 +55,34 @@ export class UpdateChecker {
     this.timer = undefined;
   }
 
-  /** Check now and restart the hour. A check that runs already is not started twice. */
+  /**
+   * A click on `Check`: check now (online) and restart the hour. A click during a click check
+   * starts no second check; a click during an automatic check runs once after it.
+   */
   checkNow(): Promise<void> {
-    this.stop();
-    this.timer = this.timers.set(() => void this.run(), UPDATE_CHECK_MS);
-    return this.run();
+    this.restartHour();
+    return this.run(true);
   }
 
-  private run(): Promise<void> {
-    if (this.running) return this.running;
-    this.running = this.runOnce().finally(() => (this.running = null));
+  private restartHour() {
+    this.stop();
+    this.timer = this.timers.set(() => this.run(false), UPDATE_CHECK_MS);
+  }
+
+  private run(manual: boolean): Promise<void> {
+    if (this.running) {
+      if (!manual || this.runningManual) return this.running;
+      return this.running.then(() => this.run(true));
+    }
+    this.runningManual = manual;
+    this.running = this.runOnce(manual).finally(() => (this.running = null));
     return this.running;
   }
 
-  private async runOnce() {
+  private async runOnce(manual: boolean) {
     this.report(null, { kind: "checking" });
     try {
-      const update = await this.check();
+      const update = await this.check(manual);
       this.report(update, update ? { kind: "ready" } : { kind: "none" });
     } catch (err) {
       this.report(null, { kind: "failed", error: err instanceof Error ? err.message : String(err) });
@@ -87,6 +103,12 @@ export function checkButton(sha: string | null, state: CheckState): CheckButton 
   return {
     label: checking ? "Checking" : "Check",
     disabled: sha === null || checking,
-    tip: sha === null ? "Only the installed fn8 updates." : "Look in the update folder now.",
+    tip: sha === null ? "Only the installed fn8 updates." : "Look for a new version now.",
   };
+}
+
+/** The download of `Install`: `null` before it starts. */
+export interface DownloadState {
+  doneBytes: number;
+  totalBytes: number;
 }

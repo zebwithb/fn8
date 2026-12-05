@@ -52,6 +52,7 @@ import type {
   TrackInfo,
   TrackMix,
   UiConfig,
+  UpdatesConfig,
   UiEvent,
   UpdateInfo,
 } from "./types";
@@ -130,6 +131,7 @@ const uiEvent: Check = (v, at) => {
     clip_saved: object<Extract<UiEvent, { type: "clip_saved" }>>({ type: str, path: str, bytes: uint }),
     recorder_error: object<Extract<UiEvent, { type: "recorder_error" }>>({ type: str, message: str }),
     export_progress: object<Extract<UiEvent, { type: "export_progress" }>>({ type: str, done_ms: uint, total_ms: uint }),
+    update_progress: object<Extract<UiEvent, { type: "update_progress" }>>({ type: str, done_bytes: uint, total_bytes: uint }),
   };
   const check = shapes[type as UiEvent["type"]];
   if (!check) fail(`${at}.type`, Object.keys(shapes).join(" | "), type);
@@ -165,6 +167,7 @@ const checks = {
     storage: object<StorageConfig>({ folder: nullable(str), cap_bytes: nullable(uint) }),
     games: object<GamesConfig>({ auto_arm: bool, allow: array(str), deny: array(str) }),
     ui: object<UiConfig>({ theme: oneOf("dark", "light", "system") }),
+    updates: object<UpdatesConfig>({ check_online: bool }),
     start_with_windows: bool,
   }),
   storage: object<StorageUsage>({ used_bytes: uint, cap_bytes: nullable(uint), clip_count: uint, clip_folder: str }),
@@ -206,7 +209,7 @@ const checks = {
   }),
   events: array(uiEvent),
   app_info: object<AppInfo>({ version: str, sha: nullable(str), config_path: nullable(str) }),
-  update_info: object<UpdateInfo>({ version: str, sha: str, built_at: str, notes: array(str), package: str }),
+  update_info: object<UpdateInfo>({ version: str, sha: str, built_at: str, notes: array(str), package: nullable(str) }),
   programs: array(object<RunningProgram>({ exe: str, window: bool })),
   edits: clipEdits,
   export_errors: array(str),

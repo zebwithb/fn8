@@ -1,15 +1,18 @@
-//! The three jobs of `fn8-update.exe`: the first install, the update check of the app, and
-//! the update itself.
+//! The jobs of `fn8-update.exe` and `fn8-setup.exe`: the first install, the update check of
+//! the app (local folders and GitHub Releases), the download of a release, the update
+//! itself, and the setup from GitHub.
 
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Child;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
 use crate::layout::Layout;
 use crate::manifest::VersionInfo;
+use crate::online::{self, OnlineError, Progress, Release};
 use crate::package::{self, Package, PackageError};
 use crate::process::{self, Running};
 use crate::recorder;
@@ -46,6 +49,12 @@ pub enum UpdateError {
     /// Programs of the install folder run (first install only).
     #[error("fn8 runs ({}). Use Install in the app, or quit fn8 first", names(.0))]
     Running(Vec<Running>),
+    /// The online channel failed (network, signature, download).
+    #[error(transparent)]
+    Online(#[from] OnlineError),
+    /// GitHub has no release of fn8 yet.
+    #[error("there is no fn8 release yet")]
+    NoRelease,
     /// A file operation failed.
     #[error(transparent)]
     Io(#[from] io::Error),
@@ -105,7 +114,8 @@ pub fn install(
     })
 }
 
-/// A complete package that is newer than the installed version, for the app.
+/// A newer version for the app: a complete package in a local folder, or the newest
+/// release on GitHub.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateInfo {
     /// The version, for example `0.1.413`.
@@ -116,8 +126,20 @@ pub struct UpdateInfo {
     pub built_at: String,
     /// The subjects of the merge commits since the previous package.
     pub notes: Vec<String>,
-    /// The package folder.
-    pub package: PathBuf,
+    /// The package folder. `None`: the release on GitHub, which `--download` fetches first.
+    pub package: Option<PathBuf>,
+}
+
+impl UpdateInfo {
+    fn new(info: VersionInfo, notes: Vec<String>, package: Option<PathBuf>) -> UpdateInfo {
+        UpdateInfo {
+            version: info.version,
+            sha: info.sha,
+            built_at: info.built_at,
+            notes,
+            package,
+        }
+    }
 }
 
 /// The answer of `fn8-update --check`: one JSON line on stdout.
@@ -125,25 +147,163 @@ pub struct UpdateInfo {
 pub struct CheckResult {
     /// The installed version, or `None`.
     pub installed: Option<VersionInfo>,
-    /// The newest complete newer package, or `None`.
+    /// The newest newer version, or `None`.
     pub update: Option<UpdateInfo>,
+    /// Why the online check failed, or `None`.
+    pub error: Option<String>,
 }
 
-/// Looks in `updates` for a complete package that is newer than the version in `layout`.
-/// Reads only: the check runs while the app is open.
-pub fn check(layout: &Layout, updates: &Path) -> CheckResult {
+/// Looks in the folders `local` for a complete package that is newer than the version in
+/// `layout`, and with `online` (a release URL) also at the newest signed release. The newer
+/// one wins; at the same version, the local package (no download). Writes nothing: the
+/// check runs while the app is open. Without `online`, no network.
+pub fn check(layout: &Layout, local: &[&Path], online: Option<&str>) -> CheckResult {
     let installed = layout.installed();
-    let update = package::find_update(updates, installed.as_ref()).map(|package| {
-        let Package { dir, manifest } = package;
-        UpdateInfo {
-            version: manifest.version,
-            sha: manifest.sha,
-            built_at: manifest.built_at,
-            notes: manifest.notes,
-            package: dir,
+    let mut update: Option<(VersionInfo, UpdateInfo)> = local
+        .iter()
+        .filter_map(|dir| package::find_update(dir, installed.as_ref()))
+        .max_by(|a, b| a.manifest.info().order(&b.manifest.info()))
+        .map(|Package { dir, manifest }| {
+            let info = manifest.info();
+            (
+                info.clone(),
+                UpdateInfo::new(info, manifest.notes, Some(dir)),
+            )
+        });
+    let mut error = None;
+    match online.map(online::fetch_latest) {
+        None | Some(Ok(None)) => {}
+        Some(Ok(Some(release))) => {
+            let info = release.manifest.info();
+            let newer_than_local = update
+                .as_ref()
+                .is_none_or(|(local, _)| info.is_newer_than(Some(local)));
+            if info.is_newer_than(installed.as_ref()) && newer_than_local {
+                let notes = release.manifest.notes;
+                update = Some((info.clone(), UpdateInfo::new(info, notes, None)));
+            }
         }
-    });
-    CheckResult { installed, update }
+        Some(Err(e)) => {
+            tracing::warn!("online check failed: {e}");
+            error = Some(e.to_string());
+        }
+    }
+    CheckResult {
+        installed,
+        update: update.map(|(_, info)| info),
+        error,
+    }
+}
+
+/// The newest signed release below `base` when it is newer than the installed version.
+fn newer_release(layout: &Layout, base: &str) -> Result<Release, UpdateError> {
+    let release = online::fetch_latest(base)?.ok_or(UpdateError::NoRelease)?;
+    let installed = layout.installed();
+    let info = release.manifest.info();
+    if !info.is_newer_than(installed.as_ref()) {
+        return Err(UpdateError::NotNewer {
+            package: info.package_name(),
+            installed: installed.map_or_else(String::new, |i| i.package_name()),
+        });
+    }
+    Ok(release)
+}
+
+/// Downloads the newest signed release below `base` into `downloads` (see
+/// [`online::download`]): only the files that differ from the installed app. The result is
+/// a verified package for [`update`]. Fails when the release is not newer than the installed
+/// version.
+pub fn download(
+    layout: &Layout,
+    downloads: &Path,
+    base: &str,
+    progress: impl FnMut(Progress),
+    cancel: &AtomicBool,
+) -> Result<Package, UpdateError> {
+    let release = newer_release(layout, base)?;
+    tracing::info!(
+        "downloading {} from {base}",
+        release.manifest.info().package_name()
+    );
+    Ok(online::download(
+        &release, layout, downloads, progress, cancel,
+    )?)
+}
+
+/// One JSON line of `fn8-update --download` on stdout.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum DownloadLine {
+    /// Bytes downloaded so far, of all bytes to download.
+    Progress {
+        /// Bytes downloaded.
+        done_bytes: u64,
+        /// Bytes to download in all.
+        total_bytes: u64,
+    },
+    /// The verified package, ready for `--update`.
+    Done {
+        /// The package folder.
+        package: PathBuf,
+    },
+    /// The download failed: nothing changed.
+    Failed {
+        /// Why.
+        error: String,
+    },
+    /// The download was cancelled: nothing changed.
+    Cancelled,
+}
+
+/// What [`setup`] did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SetupOutcome {
+    /// The release was installed.
+    Installed(InstallReport),
+    /// The newest release is installed already; the shortcuts were written again.
+    Current {
+        /// The installed version.
+        version: VersionInfo,
+        /// The shortcuts.
+        shortcuts: ShortcutReport,
+    },
+}
+
+/// `fn8-setup.exe`: downloads the newest signed release below `base` into `downloads`,
+/// verifies it, installs it with [`install`] (the shortcuts too) and deletes the download.
+/// When that release is installed already, only the shortcuts are written again.
+pub fn setup(
+    layout: &Layout,
+    downloads: &Path,
+    base: &str,
+    shortcut_dirs: &[PathBuf],
+    progress: impl FnMut(Progress),
+    cancel: &AtomicBool,
+) -> Result<SetupOutcome, UpdateError> {
+    layout.recover()?;
+    let running = process::running_in(&layout.app())?;
+    if !running.is_empty() {
+        return Err(UpdateError::Running(running));
+    }
+    let release = match newer_release(layout, base) {
+        Ok(release) => release,
+        Err(UpdateError::NotNewer { .. }) => {
+            let version = layout.installed().ok_or(UpdateError::NoRelease)?;
+            let shortcuts = shortcut::make_shortcuts(
+                shortcut_dirs,
+                &layout.app().join(APP_EXE),
+                layout.root(),
+            )?;
+            return Ok(SetupOutcome::Current { version, shortcuts });
+        }
+        Err(e) => return Err(e),
+    };
+    let package = online::download(&release, layout, downloads, progress, cancel)?;
+    let report = install(layout, &package.dir, shortcut_dirs);
+    if let Err(e) = std::fs::remove_dir_all(&package.dir) {
+        tracing::warn!("the download {} stays: {e}", package.dir.display());
+    }
+    Ok(SetupOutcome::Installed(report?))
 }
 
 /// The settings of one update.

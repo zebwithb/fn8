@@ -6,6 +6,7 @@
 //! drag-out runs on the window thread, because Windows needs it there.
 
 use std::path::PathBuf;
+use std::process::ChildStdin;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use fn8_types::clip::ClipMeta;
@@ -14,20 +15,22 @@ use fn8_types::edit::ClipEdits;
 use fn8_types::ipc::Status;
 use fn8_types::tracks::TrackId;
 use tauri::ipc::Response;
-use tauri::{AppHandle, Manager, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
 use crate::backend::Backend;
 use crate::error::BackendError;
 use crate::types::{
     AppInfo, ClipFilter, DeletedClip, ExportPrediction, ExportPredictionRequest, ExportRequest,
-    HotkeyTestResult, InputDevice, RunningProgram, StorageUsage, UpdateInfo,
+    HotkeyTestResult, InputDevice, RunningProgram, StorageUsage, UI_EVENT, UiEvent, UpdateInfo,
 };
 
-/// Tauri state that holds the active [`Backend`] and the version of a
-/// finished update.
+/// Tauri state that holds the active [`Backend`], the version of a finished
+/// update, and the running update download.
 pub struct AppState {
     backend: Arc<dyn Backend>,
     updated: Mutex<Option<String>>,
+    /// The stdin of the running `fn8-update --download`, for its cancel.
+    download: Mutex<Option<ChildStdin>>,
 }
 
 impl AppState {
@@ -37,6 +40,7 @@ impl AppState {
         Self {
             backend,
             updated: Mutex::new(updated),
+            download: Mutex::new(None),
         }
     }
 
@@ -285,18 +289,51 @@ pub fn decode_track(
     Ok(Response::new(audio.to_bytes()))
 }
 
-/// The newest complete package in the local update folder that is newer than
-/// the installed version, or `null`. The window asks at the start and every
-/// 10 minutes while it is open.
+/// The newest version that is newer than the installed one, or `null`: a
+/// complete package in the local update or download folder, and when the
+/// check goes online ([`crate::system::online_check`]) the newest signed
+/// release on GitHub. The window asks at the start and once an hour
+/// (`manual` false) and on a click of `Check` (`manual` true).
 #[tauri::command(async)]
-pub fn check_update() -> CommandResult<Option<UpdateInfo>> {
-    text(crate::system::check_update())
+pub fn check_update(state: State<'_, AppState>, manual: bool) -> CommandResult<Option<UpdateInfo>> {
+    let updates = text(state.backend().read_config())?.updates;
+    let game_runs = !manual
+        && state
+            .backend()
+            .status()
+            .ok()
+            .flatten()
+            .is_some_and(|status| status.game.is_some());
+    let online = crate::system::online_check(manual, &updates, game_runs);
+    text(crate::system::check_update(online))
 }
 
-/// `Install` of the info bar `Update ready`: starts `fn8-update.exe` and
-/// exits, so the updater can replace the files.
+/// `Install` of the info bar `Update ready`. `online` (the release on GitHub):
+/// first downloads the changed files, with the event `update_progress`; a
+/// failed or cancelled download changes nothing. Then it starts
+/// `fn8-update.exe` for the newest verified package and exits, so the updater
+/// can replace the files.
 #[tauri::command(async)]
-pub fn install_update(app: AppHandle) -> CommandResult<()> {
+pub fn install_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    online: bool,
+) -> CommandResult<()> {
+    if online {
+        let package = text(crate::system::download_update(
+            &state.download,
+            |done_bytes, total_bytes| {
+                let event = UiEvent::UpdateProgress {
+                    done_bytes,
+                    total_bytes,
+                };
+                if let Err(err) = app.emit(UI_EVENT, event) {
+                    tracing::warn!("cannot send the download progress to the window: {err}");
+                }
+            },
+        ))?;
+        tracing::info!("downloaded and verified {}", package.display());
+    }
     let update = text(crate::system::install_update())?;
     tracing::info!(
         "fn8-update installs {} and starts fn8 again",
@@ -304,6 +341,12 @@ pub fn install_update(app: AppHandle) -> CommandResult<()> {
     );
     app.exit(0);
     Ok(())
+}
+
+/// `Cancel` of the download of `Install`: the download stops and changes nothing.
+#[tauri::command(async)]
+pub fn cancel_update(state: State<'_, AppState>) {
+    crate::system::cancel_download(&state.download);
 }
 
 /// The version that the update installed (`fn8-ui.exe --updated <version>`),

@@ -1,15 +1,19 @@
 //! Calls to Windows that the screens need and that are not clip data:
 //! File Explorer, the folder and program pickers, the list of running
 //! programs, the recorder start, the save sound preview, and the update
-//! check and install through `fn8-update.exe`.
+//! check, download and install through `fn8-update.exe`.
 //!
-//! Each call starts only on a user action in the window. Tests do not call
-//! the parts that open a window or play a sound.
+//! Each call starts only on a user action in the window, except the update
+//! check at the start and once an hour. Tests do not call the parts that open
+//! a window or play a sound.
 
+use std::io::{BufRead, BufReader, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{ChildStdin, Command, Stdio};
+use std::sync::{Mutex, PoisonError};
 
+use fn8_types::config::UpdatesConfig;
 use serde::Deserialize;
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
@@ -115,50 +119,158 @@ pub fn installed_version() -> Option<(String, String)> {
     Some((file.version, file.sha))
 }
 
-/// The JSON line of `fn8-update --check`. Only the update is needed here.
+/// True if an update check goes online: always on a click of `Check`
+/// (`manual`); at the start and each hour only with `check_online` and while
+/// no game runs, so the recorder never shares the PC with update work.
+pub fn online_check(manual: bool, updates: &UpdatesConfig, game_runs: bool) -> bool {
+    manual || (updates.check_online && !game_runs)
+}
+
+/// The JSON line of `fn8-update --check`.
 #[derive(Deserialize)]
 struct CheckOutput {
     update: Option<UpdateInfo>,
+    error: Option<String>,
+}
+
+/// The update of a `fn8-update --check` line. Without an update, a failed
+/// online check is an error.
+fn parse_check(stdout: &[u8]) -> Result<Option<UpdateInfo>, BackendError> {
+    let check: CheckOutput = serde_json::from_slice(stdout)
+        .map_err(|err| BackendError::Update(format!("{UPDATER_EXE} --check: {err}")))?;
+    match (check.update, check.error) {
+        (Some(update), _) => Ok(Some(update)),
+        (None, Some(error)) => Err(BackendError::Update(error)),
+        (None, None) => Ok(None),
+    }
+}
+
+/// `fn8-update.exe` next to `fn8-ui.exe`, with the install root of this app
+/// and no window.
+fn updater(root: &Path) -> Result<Command, BackendError> {
+    let mut command = Command::new(std::env::current_exe()?.with_file_name(UPDATER_EXE));
+    command
+        .env(INSTALL_ROOT_ENV, root)
+        .creation_flags(CREATE_NO_WINDOW.0);
+    Ok(command)
 }
 
 /// Runs `fn8-update.exe --check`: the newest complete package in the local
-/// update folder that is newer than the installed version. `None` for a
-/// development build or without a newer package. Reads files only, no network.
-pub fn check_update() -> Result<Option<UpdateInfo>, BackendError> {
+/// update and download folders that is newer than the installed version, and
+/// with `online` also the newest signed release on GitHub. `None` for a
+/// development build or without a newer version. Without `online`, no network.
+pub fn check_update(online: bool) -> Result<Option<UpdateInfo>, BackendError> {
     let Some(root) = install_root() else {
         return Ok(None);
     };
-    let updater = std::env::current_exe()?.with_file_name(UPDATER_EXE);
-    let output = Command::new(&updater)
-        .arg("--check")
-        .env(INSTALL_ROOT_ENV, &root)
-        .creation_flags(CREATE_NO_WINDOW.0)
+    let mut command = updater(&root)?;
+    command.arg("--check");
+    if online {
+        command.arg("--online");
+    }
+    let output = command
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()?;
     if !output.status.success() {
-        return Err(BackendError::InvalidInput(format!(
+        return Err(BackendError::Update(format!(
             "{UPDATER_EXE} --check ended with {}",
             output.status
         )));
     }
-    let check: CheckOutput = serde_json::from_slice(&output.stdout)
-        .map_err(|err| BackendError::InvalidInput(format!("{UPDATER_EXE} --check: {err}")))?;
-    Ok(check.update)
+    parse_check(&output.stdout)
 }
 
-/// Starts the updater of the newest complete package (`<package>\fn8-update.exe
-/// --update <package>`). The caller exits next: the updater waits for the app
-/// and the recorder to end, replaces the files and starts the new version.
+/// One JSON line of `fn8-update --download`.
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum DownloadLine {
+    Progress { done_bytes: u64, total_bytes: u64 },
+    Done { package: PathBuf },
+    Failed { error: String },
+    Cancelled,
+}
+
+/// Reads the lines of `fn8-update --download` until its result. `progress`
+/// gets each progress line.
+fn read_download(
+    stdout: impl std::io::Read,
+    mut progress: impl FnMut(u64, u64),
+) -> Result<PathBuf, BackendError> {
+    for line in BufReader::new(stdout).lines() {
+        let line = line?;
+        let parsed: DownloadLine = serde_json::from_str(&line)
+            .map_err(|err| BackendError::Update(format!("{UPDATER_EXE} --download: {err}")))?;
+        match parsed {
+            DownloadLine::Progress {
+                done_bytes,
+                total_bytes,
+            } => progress(done_bytes, total_bytes),
+            DownloadLine::Done { package } => return Ok(package),
+            DownloadLine::Failed { error } => return Err(BackendError::Update(error)),
+            DownloadLine::Cancelled => return Err(BackendError::Cancelled),
+        }
+    }
+    Err(BackendError::Update(format!(
+        "{UPDATER_EXE} --download ended without a result"
+    )))
+}
+
+/// Runs `fn8-update.exe --download`: the newest signed release from GitHub
+/// into the download folder, only the files that differ from the installed
+/// app. `progress` gets the bytes. While it runs, `cancel` holds its stdin:
+/// [`cancel_download`] stops it. A failed or cancelled download changes
+/// nothing.
+pub fn download_update(
+    cancel: &Mutex<Option<ChildStdin>>,
+    progress: impl FnMut(u64, u64),
+) -> Result<PathBuf, BackendError> {
+    let root = install_root().ok_or_else(|| {
+        BackendError::NotFound("an installed fn8 (this is a development build)".into())
+    })?;
+    let mut child = updater(&root)?
+        .arg("--download")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    *cancel.lock().unwrap_or_else(PoisonError::into_inner) = child.stdin.take();
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| BackendError::Update("no output of the download".into()))?;
+    let result = read_download(stdout, progress);
+    cancel.lock().unwrap_or_else(PoisonError::into_inner).take();
+    let _ = child.wait();
+    result
+}
+
+/// Asks the running download of [`download_update`] to stop. No download: nothing happens.
+pub fn cancel_download(cancel: &Mutex<Option<ChildStdin>>) {
+    if let Some(stdin) = cancel
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_mut()
+    {
+        let _ = writeln!(stdin, "cancel").and_then(|()| stdin.flush());
+    }
+}
+
+/// Starts the updater of the newest complete local package (`<package>\fn8-update.exe
+/// --update <package>`), after the installed updater verified it. The caller exits
+/// next: the updater waits for the app and the recorder to end, replaces the files
+/// and starts the new version.
 pub fn install_update() -> Result<UpdateInfo, BackendError> {
     let root = install_root().ok_or_else(|| {
         BackendError::NotFound("an installed fn8 (this is a development build)".into())
     })?;
-    let update =
-        check_update()?.ok_or_else(|| BackendError::NotFound("a newer complete package".into()))?;
-    Command::new(update.package.join(UPDATER_EXE))
+    let update = check_update(false)?;
+    let (update, package) = update
+        .and_then(|update| update.package.clone().map(|package| (update, package)))
+        .ok_or_else(|| BackendError::NotFound("a newer complete package".into()))?;
+    Command::new(package.join(UPDATER_EXE))
         .arg("--update")
-        .arg(&update.package)
+        .arg(&package)
         .env(INSTALL_ROOT_ENV, &root)
         .current_dir(&root)
         .creation_flags(CREATE_NO_WINDOW.0)
@@ -347,4 +459,62 @@ fn pick_on_this_thread(
     Ok(Some(PathBuf::from(
         path.map_err(|e| BackendError::InvalidInput(e.to_string()))?,
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_click_goes_online_when_the_online_check_is_off_or_a_game_runs() {
+        let on = UpdatesConfig { check_online: true };
+        let off = UpdatesConfig {
+            check_online: false,
+        };
+        // The start and the hourly check.
+        assert!(online_check(false, &on, false));
+        assert!(!online_check(false, &off, false));
+        assert!(!online_check(false, &on, true));
+        // A click on Check.
+        assert!(online_check(true, &off, false));
+        assert!(online_check(true, &on, true));
+    }
+
+    #[test]
+    fn a_check_line_gives_the_update_or_the_online_error() {
+        let online = br#"{"installed":null,"update":{"version":"0.1.2","sha":"abc1234",
+            "built_at":"2026-12-05T10:00:00Z","notes":["a"],"package":null},"error":null}"#;
+        let update = parse_check(online).unwrap().unwrap();
+        assert_eq!((update.version.as_str(), update.package), ("0.1.2", None));
+        let failed = br#"{"installed":null,"update":null,"error":"no internet connection (x)"}"#;
+        assert_eq!(
+            parse_check(failed).unwrap_err().to_string(),
+            "no internet connection (x)"
+        );
+        let none = br#"{"installed":null,"update":null,"error":null}"#;
+        assert_eq!(parse_check(none).unwrap(), None);
+    }
+
+    #[test]
+    fn download_lines_report_progress_then_the_package_or_the_reason() {
+        let mut seen = Vec::new();
+        let done = "{\"type\":\"progress\",\"done_bytes\":0,\"total_bytes\":9}\n\
+                    {\"type\":\"progress\",\"done_bytes\":9,\"total_bytes\":9}\n\
+                    {\"type\":\"done\",\"package\":\"C:\\\\d\\\\0.1.2+abc1234\"}\n";
+        let package = read_download(done.as_bytes(), |d, t| seen.push((d, t))).unwrap();
+        assert_eq!(package, PathBuf::from(r"C:\d\0.1.2+abc1234"));
+        assert_eq!(seen, [(0, 9), (9, 9)]);
+        let failed = "{\"type\":\"failed\",\"error\":\"no internet connection (x)\"}\n";
+        assert_eq!(
+            read_download(failed.as_bytes(), |_, _| {})
+                .unwrap_err()
+                .to_string(),
+            "no internet connection (x)"
+        );
+        assert!(matches!(
+            read_download("{\"type\":\"cancelled\"}\n".as_bytes(), |_, _| {}),
+            Err(BackendError::Cancelled)
+        ));
+        assert!(read_download("".as_bytes(), |_, _| {}).is_err());
+    }
 }

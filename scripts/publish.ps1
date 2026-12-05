@@ -5,19 +5,26 @@
 .DESCRIPTION
   The integrator runs this script on this PC after a merge (docs/install.md).
 
-  1. It builds the UI (bun run build), fn8.exe, fn8-update.exe and fn8-ui.exe
-     (with tauri/custom-protocol) in release mode.
+  1. It builds the UI (bun run build), fn8.exe, fn8-update.exe, fn8-setup.exe
+     and fn8-ui.exe (with tauri/custom-protocol) in release mode.
   2. It writes the package folder %LOCALAPPDATA%\fn8\updates\<version>+<sha>\
      with the 3 programs, the FFmpeg DLLs, the Smooth helper (rife-ncnn-vulkan.exe,
      vcomp140.dll, the rife-v4.6 model folder and LICENSE-rife-ncnn-vulkan.txt,
-     from .dev\rife-ncnn-vulkan-20221029) and manifest.json (version, sha,
-     built_at, notes, and the SHA-256 and size of each file).
+     from .dev\rife-ncnn-vulkan-20221029), manifest.json (version, sha,
+     built_at, notes, and the SHA-256 and size of each file) and manifest.sig
+     (the Ed25519 signature of manifest.json with the release key).
      version = <major>.<minor> of the workspace, then the number of commits.
      notes   = the subjects of the merge commits since the previous package.
   3. It never touches the install folder, unless you give -Install.
 
-  The app (fn8-ui.exe) finds the package within 10 minutes and shows
-  "Update ready". No network: the update folder is local.
+  The installed app finds the package within an hour, or at once with Check
+  in Settings > App, and shows "Update ready". scripts/release.ps1 puts the
+  package on GitHub Releases for other PCs.
+
+.PARAMETER Key
+  The private release key (fn8-update --keygen). Default: $env:FN8_RELEASE_KEY,
+  else %LOCALAPPDATA%\fn8-release\release.key. Its public key must be in
+  TRUSTED_KEYS (crates/fn8-update/src/sign.rs), else --pack stops.
 
 .PARAMETER Install
   Also install the package now: the first install, or a direct install while
@@ -38,6 +45,7 @@
   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/publish.ps1 -Install
 #>
 param(
+    [string]$Key,
     [switch]$Install,
     [switch]$AllowDirty,
     [switch]$DryRun
@@ -78,6 +86,12 @@ Write-Host "fn8 $version ($sha)"
 
 $updates = if ($env:FN8_UPDATES_DIR) { $env:FN8_UPDATES_DIR } else { Join-Path $env:LOCALAPPDATA 'fn8\updates' }
 $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $repo 'target' }
+if (-not $Key) {
+    $Key = if ($env:FN8_RELEASE_KEY) { $env:FN8_RELEASE_KEY } else { Join-Path $env:LOCALAPPDATA 'fn8-release\release.key' }
+}
+if (-not $DryRun -and -not (Test-Path $Key)) {
+    throw "No release key at $Key. Make one with 'fn8-update --keygen $Key', add the printed public key to TRUSTED_KEYS in crates/fn8-update/src/sign.rs, commit, then publish."
+}
 
 # 2. The notes: the merge subjects since the previous package.
 $previous = Get-ChildItem $updates -Directory -ErrorAction SilentlyContinue |
@@ -157,12 +171,12 @@ $notesFile = Join-Path ([IO.Path]::GetTempPath()) "fn8-notes-$version.txt"
 [IO.File]::WriteAllLines($notesFile, [string[]]$notes, (New-Object Text.UTF8Encoding $false))
 $updater = Join-Path $package 'fn8-update.exe'
 try {
-    $code = Invoke-Updater $updater @('--pack', $package, '--version', $version, '--sha', $sha, '--notes-file', $notesFile, '--console')
+    $code = Invoke-Updater $updater @('--pack', $package, '--version', $version, '--sha', $sha, '--notes-file', $notesFile, '--key', $Key, '--console')
 } finally {
     Remove-Item $notesFile -ErrorAction SilentlyContinue
 }
 if ($code -ne 0) { throw "fn8-update --pack failed with exit code $code." }
-Write-Host "Package: $package"
+Write-Host "Package: $package (signed)"
 Write-Host "Notes: $($notes.Count) merge commits."
 
 # 5. Optional: the first install, or a direct install while fn8 does not run.
@@ -171,5 +185,5 @@ if ($Install) {
     if ($code -ne 0) { throw "fn8-update --install failed with exit code $code." }
     Write-Host 'Installed. Start fn8 with the fn8 shortcut on the Desktop or in the Start menu.'
 } else {
-    Write-Host 'The open fn8 app shows "Update ready" within 10 minutes.'
+    Write-Host 'The open fn8 app shows "Update ready" within an hour, or at once after Check in Settings > App.'
 }

@@ -290,6 +290,10 @@ fn fixtures_match_the_rust_types() {
             done_ms: 21_100,
             total_ms: 34_000,
         },
+        UiEvent::UpdateProgress {
+            done_bytes: 12_400_000,
+            total_bytes: 31_800_000,
+        },
     ];
     let info = AppInfo {
         version: "0.1.412".into(),
@@ -298,7 +302,7 @@ fn fixtures_match_the_rust_types() {
             r"C:\Users\Sam\AppData\Roaming\fn8\config.toml",
         )),
     };
-    // Six notes: the info bar shows 5 lines or fewer.
+    // Six notes: the info bar shows 5 lines or fewer. An online release: no package folder yet.
     let update = UpdateInfo {
         version: "0.1.418".into(),
         sha: "9b1c2d3".into(),
@@ -311,7 +315,7 @@ fn fixtures_match_the_rust_types() {
             "Merge WP-X1: export engine and editor cuts".into(),
             "Merge WP-U2F: whole playhead drag, removable split".into(),
         ],
-        package: PathBuf::from(r"C:\Users\Sam\AppData\Local\fn8\updates\0.1.418+9b1c2d3"),
+        package: None,
     };
     let programs = vec![
         RunningProgram {

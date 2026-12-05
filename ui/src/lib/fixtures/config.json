@@ -42,5 +42,8 @@
   "ui": {
     "theme": "dark"
   },
+  "updates": {
+    "check_online": true
+  },
   "start_with_windows": false
 }

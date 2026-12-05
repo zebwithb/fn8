@@ -125,6 +125,13 @@ pub enum UiEvent {
         /// Length of the selection in milliseconds.
         total_ms: u32,
     },
+    /// Progress of the download of an online update (`Install` of `Update ready`).
+    UpdateProgress {
+        /// Bytes downloaded.
+        done_bytes: u64,
+        /// Bytes to download in all (files that the installed app has are copied).
+        total_bytes: u64,
+    },
 }
 
 /// Name of the Tauri event that carries a [`UiEvent`].
@@ -142,8 +149,8 @@ pub struct AppInfo {
     pub config_path: Option<PathBuf>,
 }
 
-/// A complete package in the local update folder that is newer than the installed
-/// version: the `update` of `fn8-update --check`.
+/// A newer version: the `update` of `fn8-update --check`. A complete package in the local
+/// update or download folder, or the newest signed release on GitHub.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateInfo {
     /// The version, for example `0.1.413`.
@@ -154,8 +161,8 @@ pub struct UpdateInfo {
     pub built_at: String,
     /// The subjects of the merge commits since the previous package.
     pub notes: Vec<String>,
-    /// The package folder.
-    pub package: PathBuf,
+    /// The package folder. `None`: the release on GitHub; `Install` downloads it first.
+    pub package: Option<PathBuf>,
 }
 
 /// A program that runs now, for the Always and Never lists.

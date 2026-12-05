@@ -4,7 +4,7 @@
 import { backend } from "./backend";
 import type { IconName } from "./icons";
 import type { Config, Status, UpdateInfo } from "./types";
-import { type CheckState, UpdateChecker } from "./update_check";
+import { type CheckState, type DownloadState, UpdateChecker } from "./update_check";
 
 /** How often the window asks for the status while the recorder does not run. */
 const STATUS_POLL_MS = 3_000;
@@ -35,10 +35,12 @@ export const app = $state({
   /** The id of the open snackbar: a new snackbar gets a new id. */
   snackId: 0,
   keysOpen: false,
-  /** A complete newer package in the local update folder, or `null`. */
+  /** A newer version (a local package or the release on GitHub), or `null`. */
   update: null as UpdateInfo | null,
   /** The state of the last update check, for the row `Version` of Settings > App. */
   updateCheck: { kind: "idle" } as CheckState,
+  /** The running download of `Install`, or `null`. */
+  download: null as DownloadState | null,
 });
 
 let snackTimer: number | undefined;
@@ -96,22 +98,61 @@ export function watchStatus(): () => void {
 }
 
 const updateChecker = new UpdateChecker(
-  () => backend.checkUpdate(),
+  (manual) => backend.checkUpdate(manual),
   (update, state) => {
-    if (state.kind !== "checking") app.update = update;
+    // A running download keeps its info bar.
+    if (state.kind !== "checking" && app.download === null) app.update = update;
     app.updateCheck = state;
   },
 );
 
-/** Look in the update folder now, and restart the hourly check. */
+/** A click on `Check`: look for a new version now (online), and restart the hourly check. */
 export function checkUpdateNow(): Promise<void> {
   return updateChecker.checkNow();
 }
 
-/** Keep `app.update` current while the window is open: at the start and once an hour. */
+/**
+ * Keep `app.update` current while the window is open: at the start and once an hour, and
+ * `app.download` during the download of `Install`.
+ */
 export function watchUpdates(): () => void {
   void updateChecker.start();
-  return () => updateChecker.stop();
+  const stop = backend.onEvent((event) => {
+    if (event.type === "update_progress" && app.download !== null) {
+      app.download = { doneBytes: event.done_bytes, totalBytes: event.total_bytes };
+    }
+  });
+  return () => {
+    stop();
+    updateChecker.stop();
+  };
+}
+
+/**
+ * `Install` of `Update ready`: a release on GitHub downloads first (`app.download` shows the
+ * progress), then the app exits and the updater starts the new version. Resolves `false`
+ * when the user cancelled the download; throws when it failed. Nothing changes then.
+ */
+export async function installUpdate(update: UpdateInfo): Promise<boolean> {
+  if (update.package === null) app.download = { doneBytes: 0, totalBytes: 0 };
+  try {
+    await backend.installUpdate(update);
+    return true;
+  } catch (err) {
+    if (cancelRequested) return false;
+    throw err;
+  } finally {
+    app.download = null;
+    cancelRequested = false;
+  }
+}
+
+let cancelRequested = false;
+
+/** `Cancel` of the download: `installUpdate` then resolves `false`. */
+export async function cancelUpdate(): Promise<void> {
+  cancelRequested = true;
+  await backend.cancelUpdate();
 }
 
 /** Read the config file into `app.config`. */

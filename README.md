@@ -24,9 +24,12 @@ A lean game clip recorder for Windows, written in Rust. It captures the game win
 
 ## Install
 
-1. Download `fn8-<version>-windows-x64.zip` from [Releases](https://github.com/zebwithb/fn8/releases).
-2. Unzip it and run `install.cmd`.
-3. Start fn8 from the `fn8` shortcut.
+1. Download `fn8-setup.exe` from the [latest release](https://github.com/zebwithb/fn8/releases/latest).
+2. Run it. It installs fn8, makes the `fn8` shortcut and starts fn8.
+
+Alternative: download `fn8-<version>-windows-x64.zip`, unzip it and run `install.cmd`.
+
+fn8 updates itself from GitHub Releases. Every update is signed; Settings > App > `Online check` turns the automatic check off. More: [docs/install.md](docs/install.md).
 
 fn8 is not code-signed yet, so Windows SmartScreen may warn: choose **More info**, then **Run anyway**.
 

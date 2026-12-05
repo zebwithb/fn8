@@ -69,10 +69,19 @@ export interface Backend {
   /** The decoded sound of one track, for the player. */
   decodeTrack(path: string, track: TrackId): Promise<TrackAudio>;
   appInfo(): Promise<AppInfo>;
-  /** A complete newer package in the local update folder, or `null`. No network. */
-  checkUpdate(): Promise<UpdateInfo | null>;
-  /** Starts fn8-update.exe for the newest package. The Tauri app exits after it. */
-  installUpdate(): Promise<void>;
+  /**
+   * A newer version, or `null`: a package in the local update or download folder, and the
+   * release on GitHub when the check goes online. `manual`: a click on Check (always online);
+   * else the start or the hourly check (online only with `updates.check_online` and no game).
+   */
+  checkUpdate(manual: boolean): Promise<UpdateInfo | null>;
+  /**
+   * Installs `update`: a release on GitHub (`package` null) downloads first, with the event
+   * `update_progress`. Then fn8-update.exe runs and the Tauri app exits.
+   */
+  installUpdate(update: UpdateInfo): Promise<void>;
+  /** Stops the download of `installUpdate`; it then rejects and nothing changes. */
+  cancelUpdate(): Promise<void>;
   /** The version that the update just installed, once. `null` after the first call. */
   takeUpdated(): Promise<string | null>;
   /** Square window corners and the title bar color of the theme. */
@@ -125,8 +134,9 @@ const tauriBackend: Backend = {
   mixLevels: (path, durationMs, columns) => mediaLevels(convertFileSrc(path), durationMs, columns),
   decodeTrack: async (path, track) => parseTrackAudio(await invoke<ArrayBuffer>("decode_track", { path, track })),
   appInfo: () => invoke("app_info"),
-  checkUpdate: () => invoke("check_update"),
-  installUpdate: () => invoke("install_update"),
+  checkUpdate: (manual) => invoke("check_update", { manual }),
+  installUpdate: (update) => invoke("install_update", { online: update.package === null }),
+  cancelUpdate: () => invoke("cancel_update"),
   takeUpdated: () => invoke("take_updated"),
   setFrameTheme: (dark) => invoke("set_frame_theme", { dark }),
   openConfig: () => invoke("open_config"),

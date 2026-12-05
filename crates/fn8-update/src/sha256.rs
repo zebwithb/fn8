@@ -13,11 +13,12 @@ use windows::Win32::Security::Cryptography::{
 /// Read size for each hash step.
 const CHUNK: usize = 1 << 20;
 
-/// One running SHA-256.
-struct Hasher(BCRYPT_HASH_HANDLE);
+/// One running SHA-256, for data that arrives in parts (a download).
+pub struct Hasher(BCRYPT_HASH_HANDLE);
 
 impl Hasher {
-    fn new() -> io::Result<Hasher> {
+    /// A new hash of no bytes.
+    pub fn new() -> io::Result<Hasher> {
         let mut handle = BCRYPT_HASH_HANDLE::default();
         // SAFETY: `handle` is a valid out pointer. The SHA-256 pseudo handle needs no
         // algorithm provider and no hash object buffer (Windows 10 and later).
@@ -25,16 +26,23 @@ impl Hasher {
         Ok(Hasher(handle))
     }
 
-    fn update(&mut self, data: &[u8]) -> io::Result<()> {
+    /// Adds `data` to the hash.
+    pub fn update(&mut self, data: &[u8]) -> io::Result<()> {
         // SAFETY: `self.0` is a live hash handle and `data` is a valid slice for the call.
         check(unsafe { BCryptHashData(self.0, data, 0) })
     }
 
-    fn finish(self) -> io::Result<[u8; 32]> {
+    /// The digest of all added bytes.
+    pub fn finish(self) -> io::Result<[u8; 32]> {
         let mut digest = [0u8; 32];
         // SAFETY: `self.0` is a live hash handle and `digest` has the SHA-256 length.
         check(unsafe { BCryptFinishHash(self.0, &mut digest, 0) })?;
         Ok(digest)
+    }
+
+    /// The digest of all added bytes as 64 lowercase hex digits.
+    pub fn finish_hex(self) -> io::Result<String> {
+        Ok(hex(&self.finish()?))
     }
 }
 
@@ -81,7 +89,7 @@ pub fn hex_of_file(path: &Path) -> io::Result<(String, u64)> {
 }
 
 fn hex(digest: &[u8]) -> String {
-    digest.iter().map(|b| format!("{b:02x}")).collect()
+    crate::sign::hex(digest)
 }
 
 #[cfg(test)]

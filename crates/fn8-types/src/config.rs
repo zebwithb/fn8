@@ -25,6 +25,7 @@ pub struct Config {
     pub storage: StorageConfig,
     pub games: GamesConfig,
     pub ui: UiConfig,
+    pub updates: UpdatesConfig,
     pub start_with_windows: bool,
 }
 
@@ -253,6 +254,22 @@ pub struct UiConfig {
     pub theme: Theme,
 }
 
+/// The update check of the app (WP-UP3). Only `fn8-ui.exe` reads it; the recorder never
+/// touches the network.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdatesConfig {
+    /// Look for new fn8 releases on GitHub at the start of the app and once an hour. Off: no
+    /// network at all; the `Check` button still looks online on a click.
+    pub check_online: bool,
+}
+
+impl Default for UpdatesConfig {
+    fn default() -> Self {
+        UpdatesConfig { check_online: true }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -268,6 +285,9 @@ mod tests {
         assert!(c.audio.normalize);
         assert_eq!(c.storage.cap_bytes, None);
         assert_eq!(c.clip.profile, EncodeProfile::Fluid);
+        assert!(c.updates.check_online);
+        let off: Config = toml::from_str("[updates]\ncheck_online = false\n").unwrap();
+        assert!(!off.updates.check_online);
     }
 
     #[test]

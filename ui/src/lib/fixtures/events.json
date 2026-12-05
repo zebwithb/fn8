@@ -27,5 +27,10 @@
     "type": "export_progress",
     "done_ms": 21100,
     "total_ms": 34000
+  },
+  {
+    "type": "update_progress",
+    "done_bytes": 12400000,
+    "total_bytes": 31800000
   }
 ]

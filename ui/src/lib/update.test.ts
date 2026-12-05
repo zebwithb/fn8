@@ -35,11 +35,11 @@ describe("version text", () => {
 });
 
 describe("mock update scenarios", () => {
-  test("update offers the fixture package; updated returns the version once", async () => {
-    expect(await new MockBackend("default").checkUpdate()).toBeNull();
+  test("update offers the fixture release; updated returns the version once", async () => {
+    expect(await new MockBackend("default").checkUpdate(false)).toBeNull();
     const offer = new MockBackend("update");
-    expect(await offer.checkUpdate()).toEqual(updateInfo);
-    await offer.installUpdate();
+    expect(await offer.checkUpdate(false)).toEqual(updateInfo);
+    await offer.installUpdate(updateInfo);
     expect(offer.audit.updatesInstalled).toBe(1);
 
     const done = new MockBackend("updated");
@@ -47,17 +47,41 @@ describe("mock update scenarios", () => {
     expect(await done.takeUpdated()).toBeNull();
     expect((await done.appInfo()).version).toBe(updateInfo.version);
   });
+
+  test("an online release downloads with progress; Cancel stops it and installs nothing", async () => {
+    expect(updateInfo.package).toBeNull();
+    const mock = new MockBackend("update");
+    const progress: Array<[number, number]> = [];
+    mock.onEvent((event) => {
+      if (event.type === "update_progress") progress.push([event.done_bytes, event.total_bytes]);
+    });
+    await mock.installUpdate(updateInfo);
+    expect(progress.length).toBeGreaterThan(2);
+    const total = progress[0][1];
+    expect(progress.at(-1)).toEqual([total, total]);
+    expect(progress.every(([done], i) => i === 0 || done >= progress[i - 1][0])).toBe(true);
+
+    const slow = new MockBackend("update-slow");
+    const started = Promise.withResolvers<void>();
+    slow.onEvent((event) => event.type === "update_progress" && started.resolve());
+    const install = slow.installUpdate(updateInfo);
+    await started.promise;
+    await slow.cancelUpdate();
+    expect(install).rejects.toThrow("cancelled");
+    await install.catch(() => {});
+    expect(slow.audit.updatesInstalled).toBe(0);
+  });
 });
 
 describe("update check by click (WP-UP2)", () => {
   /** A fake hour: `fire` runs the interval that is set now. */
   function fakeTimers() {
     let next = 1;
-    const live = new Map<number, { run: () => void; ms: number }>();
+    const live = new Map<number, { run: () => Promise<void>; ms: number }>();
     return {
       live,
       timers: {
-        set: (run: () => void, ms: number) => {
+        set: (run: () => Promise<void>, ms: number) => {
           live.set(next, { run, ms });
           return next++;
         },
@@ -86,7 +110,7 @@ describe("update check by click (WP-UP2)", () => {
       async () => null,
       async () => structuredClone(updateInfo) as UpdateInfo,
       async () => {
-        throw new Error("Cannot read the update folder");
+        throw new Error("no internet connection (refused)");
       },
     ];
     let call = 0;
@@ -103,7 +127,7 @@ describe("update check by click (WP-UP2)", () => {
       { kind: "checking" },
       { kind: "ready" },
       { kind: "checking" },
-      { kind: "failed", error: "Cannot read the update folder" },
+      { kind: "failed", error: "no internet connection (refused)" },
     ]);
     expect(seen.update).toBeNull();
   });
@@ -128,32 +152,70 @@ describe("update check by click (WP-UP2)", () => {
     expect(live.size).toBe(0);
   });
 
-  test("a click during a check starts no second check", async () => {
+  test("only a click is manual: the start and the hourly check are not", async () => {
+    const { live, timers } = fakeTimers();
+    const manual: boolean[] = [];
+    const checker = new UpdateChecker(async (m) => (manual.push(m), null), () => {}, timers);
+    await checker.start();
+    await [...live.values()][0].run();
+    await [...live.values()][0].run();
+    await checker.checkNow();
+    expect(manual).toEqual([false, false, false, true]);
+  });
+
+  test("a click during a click check starts no second check; during an automatic one it runs after it", async () => {
     const { timers } = fakeTimers();
-    let checks = 0;
-    const gate = Promise.withResolvers<null>();
-    const checker = new UpdateChecker(() => (checks++, gate.promise), () => {}, timers);
-    const a = checker.start();
+    const manual: boolean[] = [];
+    let gate = Promise.withResolvers<null>();
+    const checker = new UpdateChecker((m) => (manual.push(m), gate.promise), () => {}, timers);
+    const a = checker.checkNow();
     const b = checker.checkNow();
     gate.resolve(null);
     await Promise.all([a, b]);
-    expect(checks).toBe(1);
+    expect(manual).toEqual([true]);
+
+    gate = Promise.withResolvers<null>();
+    const c = checker.start();
+    const d = checker.checkNow();
+    gate.resolve(null);
+    await Promise.all([c, d]);
+    expect(manual).toEqual([true, false, true]);
+  });
+
+  test("Online check off: no online check at the start or each hour; a click still goes online", async () => {
+    const mock = new MockBackend("update");
+    const config = await mock.readConfig();
+    expect(config.updates.check_online).toBe(true);
+    config.updates.check_online = false;
+    await mock.writeConfig(config);
+    const { live, timers } = fakeTimers();
+    const seen = record();
+    const checker = new UpdateChecker((m) => mock.checkUpdate(m), seen.report, timers);
+    await checker.start();
+    for (let hour = 0; hour < 3; hour++) await [...live.values()][0].run();
+    expect(mock.audit.updateChecks).toBe(4);
+    expect(mock.audit.onlineChecks).toBe(0);
+    expect(seen.update).toBeNull();
+    await checker.checkNow();
+    expect(mock.audit.onlineChecks).toBe(1);
+    expect(seen.update?.version).toBe(updateInfo.version);
+    checker.stop();
   });
 
   test("mock scenarios: none, ready after a click, error, development build", async () => {
-    expect(await new MockBackend("update-none").checkUpdate()).toBeNull();
+    expect(await new MockBackend("update-none").checkUpdate(false)).toBeNull();
     const ready = new MockBackend("update-ready");
-    expect(await ready.checkUpdate()).toBeNull();
-    expect(await ready.checkUpdate()).toEqual(updateInfo);
-    expect(new MockBackend("update-error").checkUpdate()).rejects.toThrow("Cannot read the update folder");
+    expect(await ready.checkUpdate(false)).toBeNull();
+    expect(await ready.checkUpdate(true)).toEqual(updateInfo);
+    expect(new MockBackend("update-error").checkUpdate(true)).rejects.toThrow("no internet connection");
     expect((await new MockBackend("update-dev").appInfo()).sha).toBeNull();
   });
 });
 
 describe("Check button", () => {
   test("reads Checking and is disabled during a check; disabled in a development build", () => {
-    expect(checkButton("fc74e60", { kind: "idle" })).toEqual({ label: "Check", disabled: false, tip: "Look in the update folder now." });
-    expect(checkButton("fc74e60", { kind: "checking" })).toEqual({ label: "Checking", disabled: true, tip: "Look in the update folder now." });
+    expect(checkButton("fc74e60", { kind: "idle" })).toEqual({ label: "Check", disabled: false, tip: "Look for a new version now." });
+    expect(checkButton("fc74e60", { kind: "checking" })).toEqual({ label: "Checking", disabled: true, tip: "Look for a new version now." });
     expect(checkButton("fc74e60", { kind: "none" }).disabled).toBe(false);
     expect(checkButton(null, { kind: "idle" })).toEqual({ label: "Check", disabled: true, tip: "Only the installed fn8 updates." });
   });
