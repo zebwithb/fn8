@@ -10,7 +10,24 @@
     "height": 900,
     "fps": 60,
     "favorite": true,
-    "title": "Clutch 1v3 on Ascent"
+    "title": "Clutch 1v3 on Ascent",
+    "tracks": [
+      {
+        "id": "game",
+        "title": "Game",
+        "channels": 2
+      },
+      {
+        "id": "discord",
+        "title": "Discord",
+        "channels": 2
+      },
+      {
+        "id": "mic",
+        "title": "Mic",
+        "channels": 1
+      }
+    ]
   },
   {
     "path": "C:\\Users\\Sam\\Videos\\fn8\\Valorant\\Valorant 2026-12-04 21-12-33.mp4",
@@ -23,7 +40,19 @@
     "height": 900,
     "fps": 60,
     "favorite": false,
-    "title": null
+    "title": null,
+    "tracks": [
+      {
+        "id": "game",
+        "title": "Game",
+        "channels": 2
+      },
+      {
+        "id": "mic",
+        "title": "Mic",
+        "channels": 1
+      }
+    ]
   },
   {
     "path": "C:\\Users\\Sam\\Videos\\fn8\\Counter-Strike 2\\Counter-Strike 2 2026-12-04 20-47-33.mp4",
@@ -36,7 +65,14 @@
     "height": 900,
     "fps": 60,
     "favorite": false,
-    "title": "Ace on Mirage"
+    "title": "Ace on Mirage",
+    "tracks": [
+      {
+        "id": "game",
+        "title": "Game",
+        "channels": 2
+      }
+    ]
   },
   {
     "path": "C:\\Users\\Sam\\Videos\\fn8\\Rocket League\\Rocket League 2026-12-04 19-58-33.mp4",
@@ -49,7 +85,8 @@
     "height": 900,
     "fps": 60,
     "favorite": false,
-    "title": "Ceiling shot"
+    "title": "Ceiling shot",
+    "tracks": []
   },
   {
     "path": "C:\\Users\\Sam\\Videos\\fn8\\Elden Ring\\Elden Ring 2026-12-03 23-05-41.mp4",
@@ -62,7 +99,8 @@
     "height": 900,
     "fps": 60,
     "favorite": true,
-    "title": "Malenia, finally"
+    "title": "Malenia, finally",
+    "tracks": []
   },
   {
     "path": "C:\\Users\\Sam\\Videos\\fn8\\Counter-Strike 2\\Counter-Strike 2 2026-12-03 22-41-33.mp4",
@@ -75,7 +113,8 @@
     "height": 900,
     "fps": 60,
     "favorite": false,
-    "title": null
+    "title": null,
+    "tracks": []
   },
   {
     "path": "C:\\Users\\Sam\\Videos\\fn8\\Helldivers 2\\Helldivers 2 2026-12-03 21-15-33.mp4",
@@ -88,7 +127,8 @@
     "height": 900,
     "fps": 60,
     "favorite": false,
-    "title": null
+    "title": null,
+    "tracks": []
   },
   {
     "path": "C:\\Users\\Sam\\Videos\\fn8\\Rocket League\\Rocket League 2026-12-03 20-02-33.mp4",
@@ -101,7 +141,8 @@
     "height": 900,
     "fps": 60,
     "favorite": false,
-    "title": "Double save"
+    "title": "Double save",
+    "tracks": []
   },
   {
     "path": "C:\\Users\\Sam\\Videos\\fn8\\Rocket League\\Rocket League 2026-12-03 18-26-33.mp4",
@@ -114,7 +155,8 @@
     "height": 900,
     "fps": 60,
     "favorite": true,
-    "title": "Flip reset shot"
+    "title": "Flip reset shot",
+    "tracks": []
   },
   {
     "path": "C:\\Users\\Sam\\Videos\\fn8\\Overwatch 2\\Overwatch 2 2026-12-02 22-10-33.mp4",
@@ -127,7 +169,8 @@
     "height": 900,
     "fps": 60,
     "favorite": false,
-    "title": "Widow 4k"
+    "title": "Widow 4k",
+    "tracks": []
   },
   {
     "path": "C:\\Users\\Sam\\Videos\\fn8\\Apex Legends\\Apex Legends 2026-12-02 21-44-33.mp4",
@@ -140,7 +183,8 @@
     "height": 900,
     "fps": 60,
     "favorite": false,
-    "title": null
+    "title": null,
+    "tracks": []
   },
   {
     "path": "C:\\Users\\Sam\\Videos\\fn8\\Valorant\\Valorant 2026-12-02 20-31-33.mp4",
@@ -153,7 +197,8 @@
     "height": 900,
     "fps": 60,
     "favorite": false,
-    "title": "Flick"
+    "title": "Flick",
+    "tracks": []
   },
   {
     "path": "C:\\Users\\Sam\\Videos\\fn8\\Valorant\\Valorant 2026-12-02 20-05-33.mp4",
@@ -166,7 +211,8 @@
     "height": 900,
     "fps": 60,
     "favorite": false,
-    "title": null
+    "title": null,
+    "tracks": []
   },
   {
     "path": "C:\\Users\\Sam\\Videos\\fn8\\Rocket League\\Rocket League 2026-12-01 22-14-33.mp4",
@@ -179,7 +225,8 @@
     "height": 900,
     "fps": 60,
     "favorite": false,
-    "title": "Pinch shot from midfield"
+    "title": "Pinch shot from midfield",
+    "tracks": []
   },
   {
     "path": "C:\\Users\\Sam\\Videos\\fn8\\Counter-Strike 2\\Counter-Strike 2 2026-12-01 20-40-33.mp4",
@@ -192,6 +239,7 @@
     "height": 900,
     "fps": 60,
     "favorite": false,
-    "title": "No-scope shot"
+    "title": "No-scope shot",
+    "tracks": []
   }
 ]

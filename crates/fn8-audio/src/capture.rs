@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use fn8_types::Ticks;
 use fn8_types::media::{AudioChunk, AudioSink};
+use fn8_types::tracks::TrackId;
 use wasapi::{
     AudioCaptureClient, AudioClient, BufferInfo, DeviceEnumerator, Direction,
     Handle as WasapiHandle, SampleType, StreamMode, WaveFormat,
@@ -99,6 +100,14 @@ pub struct AudioPlan {
     /// active at the start records the default device instead
     /// ([`AudioCapture::missing_microphone`]).
     pub microphone_device: Option<String>,
+}
+
+/// Receives the sound of each source on its own, next to the mix (the separate tracks of
+/// WP-A4). The chunks of all tracks have the times of the mix chunks of the same frames.
+pub trait TrackSink: Send + Sync {
+    /// One chunk of `track`: 48 kHz float with [`TrackId::channels`] channels (the
+    /// microphone is the average of the mixer channels).
+    fn push(&self, track: TrackId, chunk: AudioChunk);
 }
 
 /// Role of one audio source managed by [`AudioCapture`].
@@ -700,6 +709,7 @@ fn reconcile_discord_sources(
     discord_streams: &mut Vec<ActiveDiscordStream>,
     failed_discord: &mut Vec<FailedDiscordRoot>,
     mixer: &mut MultiStreamMixer,
+    discord_group: Option<usize>,
     raw_buf: &mut Vec<u8>,
     decoded_buf: &mut Vec<f32>,
 ) {
@@ -748,7 +758,7 @@ fn reconcile_discord_sources(
         }
         match open_and_start_process_loopback(root.pid) {
             Ok(stream) => {
-                let stream_id = mixer.add_stream();
+                let stream_id = add_stream(mixer, discord_group);
                 tracing::info!(
                     pid = root.pid,
                     exe = %root.exe,
@@ -811,10 +821,58 @@ fn flush_chunks(pending: &mut Vec<AudioChunk>, sink: &dyn AudioSink) {
     }
 }
 
+/// Adds a stream to the mix and, if `group` is set, to that group output.
+fn add_stream(mixer: &mut MultiStreamMixer, group: Option<usize>) -> StreamId {
+    match group {
+        Some(group) => mixer.add_stream_to_group(group),
+        None => mixer.add_stream(),
+    }
+}
+
+/// The tracks of a capture in file order: the primary source (the game, or system audio),
+/// Discord voice when it is captured, the microphone when it opened. None without a
+/// [`TrackSink`].
+fn active_tracks(with_sink: bool, discord: bool, microphone: bool) -> Vec<TrackId> {
+    if !with_sink {
+        return Vec::new();
+    }
+    TrackId::ALL
+        .into_iter()
+        .filter(|id| match id {
+            TrackId::Game => true,
+            TrackId::Discord => discord,
+            TrackId::Mic => microphone,
+        })
+        .collect()
+}
+
+/// Emits the mix up to `target` into `sink`, and track `tracks[i]` (group `i`) into
+/// `track_sink`.
+fn emit_mix(
+    mixer: &mut MultiStreamMixer,
+    target: Ticks,
+    out: &mut Vec<AudioChunk>,
+    track_out: &mut [Vec<AudioChunk>],
+    tracks: &[TrackId],
+    sink: &dyn AudioSink,
+    track_sink: Option<&dyn TrackSink>,
+) {
+    mixer.emit_until_split(target, out, track_out);
+    flush_chunks(out, sink);
+    if let Some(track_sink) = track_sink {
+        for (&id, chunks) in tracks.iter().zip(track_out.iter_mut()) {
+            for chunk in chunks.drain(..) {
+                track_sink.push(id, chunk);
+            }
+        }
+    }
+}
+
 struct StartupOutcome {
     active_target: AudioTarget,
     fallback_reason: Option<String>,
     missing_microphone: Option<String>,
+    tracks: Vec<TrackId>,
 }
 
 /// Opens the microphone of `plan`: the chosen device, or the default device when none is
@@ -843,6 +901,7 @@ fn open_plan_microphone(plan: &AudioPlan) -> (Result<OpenWasapiStream, String>, 
 fn run_audio_worker(
     plan: AudioPlan,
     sink: Arc<dyn AudioSink>,
+    track_sink: Option<Arc<dyn TrackSink>>,
     stop_flag: Arc<AtomicBool>,
     stop_event: Arc<EventHandle>,
     sources_state: Arc<Mutex<Vec<SourceStatus>>>,
@@ -942,16 +1001,23 @@ fn run_audio_worker(
     // right before returning from `start_plan`, so startup latency does not skew the
     // captured duration.
     let start_time = qpc_now_ticks();
-    let mut mixer = MultiStreamMixer::new(SAMPLE_RATE, CHANNELS, start_time);
-    let primary_stream_id = mixer.add_stream();
-    let mic_stream_id = mic_stream.as_ref().map(|_| mixer.add_stream());
+    let tracks = active_tracks(track_sink.is_some(), discord_enabled, mic_stream.is_some());
+    let group_channels: Vec<u16> = tracks.iter().map(|t| t.channels()).collect();
+    let group_of = |id: TrackId| tracks.iter().position(|&t| t == id);
+    let discord_group = group_of(TrackId::Discord);
+    let mut mixer =
+        MultiStreamMixer::with_groups(SAMPLE_RATE, CHANNELS, start_time, &group_channels);
+    let primary_stream_id = add_stream(&mut mixer, group_of(TrackId::Game));
+    let mic_stream_id = mic_stream
+        .as_ref()
+        .map(|_| add_stream(&mut mixer, group_of(TrackId::Mic)));
     let mut discord_streams: Vec<ActiveDiscordStream> = initial_discord_open
         .into_iter()
         .map(|(pid, exe, stream)| ActiveDiscordStream {
             pid,
             exe,
             stream,
-            stream_id: mixer.add_stream(),
+            stream_id: add_stream(&mut mixer, discord_group),
             failed: false,
         })
         .collect();
@@ -981,6 +1047,7 @@ fn run_audio_worker(
             active_target,
             fallback_reason: fallback_reason.clone(),
             missing_microphone,
+            tracks: tracks.clone(),
         }))
         .is_err()
     {
@@ -995,6 +1062,7 @@ fn run_audio_worker(
     }
 
     let mut out_chunks = Vec::with_capacity(8);
+    let mut track_chunks: Vec<Vec<AudioChunk>> = vec![Vec::new(); tracks.len()];
     let mut wait_handles: Vec<HANDLE> = Vec::with_capacity(8);
 
     loop {
@@ -1101,8 +1169,15 @@ fn run_audio_worker(
                 }
             }
 
-            mixer.emit_until(stop_time, &mut out_chunks);
-            flush_chunks(&mut out_chunks, &*sink);
+            emit_mix(
+                &mut mixer,
+                stop_time,
+                &mut out_chunks,
+                &mut track_chunks,
+                &tracks,
+                &*sink,
+                track_sink.as_deref(),
+            );
             break;
         }
 
@@ -1115,6 +1190,7 @@ fn run_audio_worker(
                 &mut discord_streams,
                 &mut failed_discord,
                 &mut mixer,
+                discord_group,
                 &mut raw_buf,
                 &mut decoded_buf,
             );
@@ -1133,8 +1209,15 @@ fn run_audio_worker(
         let now = qpc_now_ticks();
         let safe_emit_target = now - REALTIME_MIX_LAG;
         if (safe_emit_target - mixer.next_emit_time()) >= REALTIME_EMIT_MIN_STEP {
-            mixer.emit_until(safe_emit_target, &mut out_chunks);
-            flush_chunks(&mut out_chunks, &*sink);
+            emit_mix(
+                &mut mixer,
+                safe_emit_target,
+                &mut out_chunks,
+                &mut track_chunks,
+                &tracks,
+                &*sink,
+                track_sink.as_deref(),
+            );
         }
     }
 }
@@ -1144,6 +1227,7 @@ pub struct AudioCapture {
     active_target: AudioTarget,
     fallback_reason: Option<String>,
     missing_microphone: Option<String>,
+    tracks: Vec<TrackId>,
     sources_state: Arc<Mutex<Vec<SourceStatus>>>,
     stop_flag: Arc<AtomicBool>,
     stop_event: Arc<EventHandle>,
@@ -1191,6 +1275,28 @@ impl AudioCapture {
         Self::start_plan_internal(
             plan.clone(),
             sink,
+            None,
+            default_discord_scanner(),
+            true,
+            DISCORD_RESCAN_INTERVAL,
+        )
+    }
+
+    /// Like [`AudioCapture::start_plan`], and pushes the sound of each source on its own into
+    /// `tracks` (WP-A4): [`TrackId::Game`] (the primary source, also when it is system
+    /// audio), [`TrackId::Discord`] (the sum of all Discord clients, while Discord voice is
+    /// captured) and [`TrackId::Mic`] (mono, when the microphone opened). A track has
+    /// chunks from the start of the capture to its stop, silence where its source gave no
+    /// sound. [`AudioCapture::tracks`] lists the tracks.
+    pub fn start_plan_with_tracks(
+        plan: &AudioPlan,
+        sink: Arc<dyn AudioSink>,
+        tracks: Arc<dyn TrackSink>,
+    ) -> Result<Self, AudioError> {
+        Self::start_plan_internal(
+            plan.clone(),
+            sink,
+            Some(tracks),
             default_discord_scanner(),
             true,
             DISCORD_RESCAN_INTERVAL,
@@ -1200,6 +1306,7 @@ impl AudioCapture {
     fn start_plan_internal(
         plan: AudioPlan,
         sink: Arc<dyn AudioSink>,
+        track_sink: Option<Arc<dyn TrackSink>>,
         discord_scanner: DiscordScanner,
         exclude_primary_from_discord: bool,
         discord_rescan_interval: Duration,
@@ -1220,6 +1327,7 @@ impl AudioCapture {
                 run_audio_worker(
                     plan,
                     sink,
+                    track_sink,
                     worker_stop_flag,
                     worker_stop_event,
                     worker_sources,
@@ -1237,6 +1345,7 @@ impl AudioCapture {
                 active_target: outcome.active_target,
                 fallback_reason: outcome.fallback_reason,
                 missing_microphone: outcome.missing_microphone,
+                tracks: outcome.tracks,
                 sources_state,
                 stop_flag,
                 stop_event,
@@ -1269,6 +1378,12 @@ impl AudioCapture {
     /// when no device was chosen or the chosen device records.
     pub fn missing_microphone(&self) -> Option<&str> {
         self.missing_microphone.as_deref()
+    }
+
+    /// The separate tracks that this capture pushes to its [`TrackSink`], in file order.
+    /// Empty for a capture without a track sink.
+    pub fn tracks(&self) -> &[TrackId] {
+        &self.tracks
     }
 
     /// Returns a snapshot of all audio sources currently tracked by this capture session.
@@ -1331,6 +1446,17 @@ mod tests {
     impl CollectingSink {
         fn take_chunks(&self) -> Vec<AudioChunk> {
             std::mem::take(&mut *self.chunks.lock().unwrap())
+        }
+    }
+
+    #[derive(Default)]
+    struct CollectingTracks {
+        chunks: Mutex<Vec<(TrackId, AudioChunk)>>,
+    }
+
+    impl TrackSink for CollectingTracks {
+        fn push(&self, track: TrackId, chunk: AudioChunk) {
+            self.chunks.lock().unwrap().push((track, chunk));
         }
     }
 
@@ -1667,14 +1793,17 @@ mod tests {
         });
 
         let start = qpc_now_ticks();
+        let tracks = Arc::new(CollectingTracks::default());
         let capture = AudioCapture::start_plan_internal(
             plan,
             sink_dyn,
+            Some(tracks.clone()),
             scanner,
             false,
             DISCORD_RESCAN_INTERVAL,
         )
         .expect("two-source plan must start");
+        assert_eq!(capture.tracks(), [TrackId::Game, TrackId::Discord]);
         thread::sleep(Duration::from_secs(2));
         let active_target = capture.active_target();
         let fallback_reason = capture.fallback_reason().map(str::to_owned);
@@ -1712,6 +1841,21 @@ mod tests {
             &run,
             2 * SAMPLE_RATE as usize,
         );
+        // Each track has a chunk with the same time and length as each mix chunk.
+        let track_chunks = std::mem::take(&mut *tracks.chunks.lock().unwrap());
+        for id in [TrackId::Game, TrackId::Discord] {
+            let mine: Vec<&AudioChunk> = track_chunks
+                .iter()
+                .filter(|(t, _)| *t == id)
+                .map(|(_, c)| c)
+                .collect();
+            assert_eq!(mine.len(), run.chunks.len(), "{id:?} chunk count");
+            for (track, mix) in mine.iter().zip(&run.chunks) {
+                assert_eq!(track.time, mix.time);
+                assert_eq!(track.frames(), mix.frames());
+                assert_eq!(track.channels, id.channels());
+            }
+        }
     }
 
     #[test]
@@ -1745,6 +1889,7 @@ mod tests {
         let capture = AudioCapture::start_plan_internal(
             plan,
             sink_dyn,
+            None,
             scanner,
             false,
             Duration::from_millis(150),

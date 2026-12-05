@@ -61,7 +61,14 @@ fn record_and_save(limit_bytes: u64) -> MemoryUse {
         limit_bytes,
         normalize: true,
     };
-    let clip = save_clip(recorder.ring(), &library, &target, qpc_now()).unwrap();
+    let clip = save_clip(
+        recorder.ring(),
+        recorder.tracks(),
+        &library,
+        &target,
+        qpc_now(),
+    )
+    .unwrap();
     let after_save = memory_use();
     let stats = recorder.stop().unwrap();
     let full_ring = before_save.working_set.max(after_save.working_set);

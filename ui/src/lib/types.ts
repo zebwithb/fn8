@@ -19,6 +19,18 @@ export interface Status {
   error: string | null;
 }
 
+/** fn8_types::tracks::TrackId: one source of the clip sound. */
+export type TrackId = "game" | "discord" | "mic";
+
+/** fn8_types::tracks::TrackInfo: one track of `<clip name>.tracks.m4a`. */
+export interface TrackInfo {
+  id: TrackId;
+  /** `Game`, `Discord` or `Mic`. */
+  title: string;
+  /** 1 (the microphone) or 2. */
+  channels: number;
+}
+
 /** fn8_types::clip::ClipMeta */
 export interface ClipMeta {
   path: string;
@@ -26,6 +38,7 @@ export interface ClipMeta {
   /** Unix milliseconds, UTC. */
   created_unix_ms: number;
   duration_ms: number;
+  /** Size of the MP4 file. The tracks file is not counted. */
   bytes: number;
   limit_bytes: number | null;
   width: number;
@@ -34,6 +47,8 @@ export interface ClipMeta {
   favorite: boolean;
   /** `null` shows the game name. */
   title: string | null;
+  /** The separate tracks in file order (Game, Discord, Mic). Empty: no tracks file (an older clip or an export). */
+  tracks: TrackInfo[];
 }
 
 /** fn8_types::media::VideoCodec */

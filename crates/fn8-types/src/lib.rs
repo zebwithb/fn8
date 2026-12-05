@@ -14,5 +14,6 @@ pub mod events;
 pub mod ipc;
 pub mod media;
 pub mod time;
+pub mod tracks;
 
 pub use time::Ticks;

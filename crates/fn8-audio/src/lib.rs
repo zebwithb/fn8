@@ -22,6 +22,12 @@
 //!   removed). The capture does not recover by itself; the recorder starts a new one.
 //!   `missing_microphone(&self) -> Option<&str>`: the name of a chosen microphone that was
 //!   not active at the start (the capture records the default microphone instead).
+//! - WP-A4 (`docs/workplan/WP-A4.md`): `AudioCapture::start_plan_with_tracks(plan, sink,
+//!   tracks: Arc<dyn TrackSink>)` also pushes each source on its own (`TrackSink::push(track:
+//!   fn8_types::tracks::TrackId, chunk)`): the game (or system audio), the sum of the Discord
+//!   clients, the microphone (mono). `AudioCapture::tracks(&self) -> &[TrackId]`.
+//!   `MultiStreamMixer::with_groups(.., group_channels)`, `add_stream_to_group(g)` and
+//!   `emit_until_split(target, out, group_out)` give the group sums next to the mix.
 //! - WP-A5 (`docs/workplan/WP-A5.md`): `list_input_devices() -> Result<Vec<InputDevice>, AudioError>`,
 //!   `InputDevice { id, name, is_default }`: the active capture endpoints, without an audio
 //!   client (listing never opens a microphone). `choose_input_device(configured, devices) ->
@@ -42,7 +48,7 @@ pub mod silence;
 
 pub use capture::{
     AudioCapture, AudioError, AudioPlan, AudioTarget, CHANNELS, MIN_PROCESS_LOOPBACK_BUILD,
-    SAMPLE_RATE, SourceKind, SourceStatus, qpc_now_ticks, should_capture_discord,
+    SAMPLE_RATE, SourceKind, SourceStatus, TrackSink, qpc_now_ticks, should_capture_discord,
 };
 pub use device::{
     InputDevice, MicChoice, MicEndpoint, choose_input_device, is_endpoint_active,

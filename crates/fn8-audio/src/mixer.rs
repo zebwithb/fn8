@@ -29,6 +29,37 @@ fn sanitize_input(sample: f32) -> f32 {
     }
 }
 
+/// Adds the frames of `src` (`in_ch` channels) to `accum` (`out_ch` channels) from frame
+/// `offset_frames` on, and makes `accum` at least `needed_frames` long. A missing input
+/// channel repeats channel 0. Extra input channels are dropped.
+fn add_samples(
+    accum: &mut VecDeque<f32>,
+    offset_frames: usize,
+    needed_frames: usize,
+    src: &[f32],
+    in_ch: usize,
+    out_ch: usize,
+) {
+    let needed_samples = needed_frames * out_ch;
+    if accum.len() < needed_samples {
+        accum.resize(needed_samples, 0.0);
+    }
+    let base_idx = offset_frames * out_ch;
+    if in_ch == out_ch {
+        for (i, &s) in src.iter().enumerate() {
+            accum[base_idx + i] += sanitize_input(s);
+        }
+    } else {
+        for (f_idx, frame) in src.chunks_exact(in_ch).enumerate() {
+            let dst_base = base_idx + f_idx * out_ch;
+            for ch in 0..out_ch {
+                let s = frame.get(ch).copied().unwrap_or(frame[0]);
+                accum[dst_base + ch] += sanitize_input(s);
+            }
+        }
+    }
+}
+
 /// Sums two 32-bit float samples and limits the result to `-1.0..=1.0` without wrap-around.
 ///
 /// `NaN` counts as silence (`0.0`). Infinities saturate to `-1.0` or `1.0`.
@@ -137,6 +168,17 @@ pub struct StreamId(u64);
 #[derive(Clone, Copy, Debug, Default)]
 struct StreamCursor {
     next_expected_frame: Option<i64>,
+    /// The group output that also receives this stream ([`MultiStreamMixer::with_groups`]).
+    group: Option<usize>,
+}
+
+/// One output next to the mix: the sum of the streams of one group, for example all
+/// Discord clients (the separate tracks of WP-A4).
+#[derive(Debug)]
+struct Group {
+    /// Channels of the emitted chunks: the mixer channels, or 1 (the mixer channels averaged).
+    channels: u16,
+    accum: VecDeque<f32>,
 }
 
 /// QPC-aligned N-stream mixer producing one continuous stereo float output timeline.
@@ -158,6 +200,7 @@ pub struct MultiStreamMixer {
     emitted_frames: u64,
     max_buffer_frames: usize,
     accum: VecDeque<f32>,
+    groups: Vec<Group>,
     streams: HashMap<StreamId, StreamCursor>,
     next_stream_id: u64,
 }
@@ -176,9 +219,32 @@ impl MultiStreamMixer {
             emitted_frames: 0,
             max_buffer_frames,
             accum: VecDeque::new(),
+            groups: Vec::new(),
             streams: HashMap::new(),
             next_stream_id: 1,
         }
+    }
+
+    /// Like [`MultiStreamMixer::new`], with one group output for each entry of
+    /// `group_channels`. Group `g` is the sum of the streams added with
+    /// [`MultiStreamMixer::add_stream_to_group`]`(g)`, limited to `-1.0..=1.0`, on the same
+    /// timeline as the mix. An entry of `1` gives mono chunks (the mixer channels averaged).
+    /// Any other entry gives chunks with the mixer channels.
+    pub fn with_groups(
+        sample_rate: u32,
+        channels: u16,
+        start_time: Ticks,
+        group_channels: &[u16],
+    ) -> Self {
+        let mut mixer = Self::new(sample_rate, channels, start_time);
+        mixer.groups = group_channels
+            .iter()
+            .map(|&ch| Group {
+                channels: if ch == 1 { 1 } else { mixer.channels },
+                accum: VecDeque::new(),
+            })
+            .collect();
+        mixer
     }
 
     /// Registers a new input stream and returns its [`StreamId`].
@@ -188,6 +254,18 @@ impl MultiStreamMixer {
         let id = StreamId(self.next_stream_id);
         self.next_stream_id += 1;
         self.streams.insert(id, StreamCursor::default());
+        id
+    }
+
+    /// Registers a new input stream that goes into the mix and into group `group`. A group
+    /// that does not exist gives a stream of the mix only.
+    pub fn add_stream_to_group(&mut self, group: usize) -> StreamId {
+        let id = self.add_stream();
+        if group < self.groups.len()
+            && let Some(cursor) = self.streams.get_mut(&id)
+        {
+            cursor.group = Some(group);
+        }
         id
     }
 
@@ -239,7 +317,10 @@ impl MultiStreamMixer {
             return;
         }
 
-        let Some(prev_expected) = self.streams.get(&stream_id).map(|c| c.next_expected_frame)
+        let Some((prev_expected, group)) = self
+            .streams
+            .get(&stream_id)
+            .map(|c| (c.next_expected_frame, c.group))
         else {
             return;
         };
@@ -297,25 +378,24 @@ impl MultiStreamMixer {
         let write_frames = (pkt_frames - skip_frames).min(self.max_buffer_frames - offset_frames);
         let needed_frames = offset_frames + write_frames;
         let out_ch = self.channels as usize;
-        let needed_samples = needed_frames * out_ch;
-        if self.accum.len() < needed_samples {
-            self.accum.resize(needed_samples, 0.0);
-        }
-
         let src = &samples[skip_frames * in_ch..(skip_frames + write_frames) * in_ch];
-        let base_idx = offset_frames * out_ch;
-        if in_ch == out_ch {
-            for (i, &s) in src.iter().enumerate() {
-                self.accum[base_idx + i] += sanitize_input(s);
-            }
-        } else {
-            for (f_idx, frame) in src.chunks_exact(in_ch).enumerate() {
-                let dst_base = base_idx + f_idx * out_ch;
-                for ch in 0..out_ch {
-                    let s = frame.get(ch).copied().unwrap_or(frame[0]);
-                    self.accum[dst_base + ch] += sanitize_input(s);
-                }
-            }
+        add_samples(
+            &mut self.accum,
+            offset_frames,
+            needed_frames,
+            src,
+            in_ch,
+            out_ch,
+        );
+        if let Some(group) = group.and_then(|g| self.groups.get_mut(g)) {
+            add_samples(
+                &mut group.accum,
+                offset_frames,
+                needed_frames,
+                src,
+                in_ch,
+                out_ch,
+            );
         }
 
         if let Some(cursor) = self.streams.get_mut(&stream_id) {
@@ -332,8 +412,21 @@ impl MultiStreamMixer {
     /// every sample to `-1.0..=1.0` and filling any unpopulated frames with silence.
     ///
     /// Uses integer frame counts measured from `anchor_time`, so repeated calls over long
-    /// sessions accumulate zero rounding drift.
+    /// sessions accumulate zero rounding drift. Group outputs of the same frames are dropped
+    /// (see [`MultiStreamMixer::emit_until_split`]).
     pub fn emit_until(&mut self, target_time: Ticks, out: &mut Vec<AudioChunk>) {
+        self.emit_until_split(target_time, out, &mut []);
+    }
+
+    /// Like [`MultiStreamMixer::emit_until`], and pushes the chunks of group `g` for the same
+    /// frames into `group_out[g]`, with the same times. A group without an entry in
+    /// `group_out` is dropped for these frames.
+    pub fn emit_until_split(
+        &mut self,
+        target_time: Ticks,
+        out: &mut Vec<AudioChunk>,
+        group_out: &mut [Vec<AudioChunk>],
+    ) {
         if self.sample_rate == 0 || self.channels == 0 || target_time <= self.anchor_time {
             return;
         }
@@ -365,6 +458,33 @@ impl MultiStreamMixer {
                 channels: self.channels,
                 samples,
             });
+
+            for (g, group) in self.groups.iter_mut().enumerate() {
+                let take = chunk_samples.min(group.accum.len());
+                let Some(dst) = group_out.get_mut(g) else {
+                    group.accum.drain(..take);
+                    continue;
+                };
+                let group_ch = usize::from(group.channels);
+                let mut samples = Vec::with_capacity(chunk_frames * group_ch);
+                let mut drained = group.accum.drain(..take).map(|s| s.clamp(-1.0, 1.0));
+                if group_ch == out_ch {
+                    samples.extend(drained);
+                } else {
+                    for _ in 0..take / out_ch {
+                        let sum: f32 = drained.by_ref().take(out_ch).sum();
+                        samples.push(sum / out_ch as f32);
+                    }
+                }
+                samples.resize(chunk_frames * group_ch, 0.0);
+                dst.push(AudioChunk {
+                    time,
+                    sample_rate: self.sample_rate,
+                    channels: group.channels,
+                    samples,
+                });
+            }
+
             self.emitted_frames += chunk_frames as u64;
             remaining -= chunk_frames;
         }
@@ -735,5 +855,56 @@ mod tests {
         for pair in out.windows(2) {
             assert!(pair[0].time < pair[1].time);
         }
+    }
+
+    #[test]
+    fn groups_give_each_source_on_its_own_next_to_the_mix() {
+        let t0 = Ticks::from_secs(10);
+        // Group 0: stereo (two streams, like two Discord clients). Group 1: mono (a microphone).
+        let mut mixer = MultiStreamMixer::with_groups(48_000, 2, t0, &[2, 1]);
+        let a = mixer.add_stream_to_group(0);
+        let b = mixer.add_stream_to_group(0);
+        let mic = mixer.add_stream_to_group(1);
+        let other = mixer.add_stream();
+        let frames = 480;
+        mixer.push_samples(a, t0, &vec![0.25; frames * 2], 2);
+        mixer.push_samples(b, t0, &vec![0.5; frames * 2], 2);
+        // A stereo microphone with different channels: the mono group averages them.
+        let mic_frames: Vec<f32> = (0..frames).flat_map(|_| [0.2, 0.4]).collect();
+        mixer.push_samples(mic, t0, &mic_frames, 2);
+        mixer.push_samples(other, t0, &vec![0.1; frames * 2], 2);
+
+        let mut out = Vec::new();
+        let mut groups = vec![Vec::new(), Vec::new()];
+        mixer.emit_until_split(t0 + Ticks::from_millis(20), &mut out, &mut groups);
+        let mix: Vec<f32> = out.iter().flat_map(|c| c.samples.clone()).collect();
+        assert_eq!(mix.len(), 960 * 2);
+        // The mix holds all four streams, limited to 1.0.
+        assert!(mix[..frames * 2].iter().all(|&v| v == 1.0));
+        assert!(mix[frames * 2..].iter().all(|&v| v == 0.0));
+
+        let g0 = &groups[0];
+        assert_eq!(g0.len(), out.len());
+        assert_eq!(g0[0].time, out[0].time);
+        assert_eq!(g0[0].channels, 2);
+        let g0: Vec<f32> = g0.iter().flat_map(|c| c.samples.clone()).collect();
+        assert_eq!(g0.len(), mix.len());
+        assert!(g0[..frames * 2].iter().all(|&v| (v - 0.75).abs() < 1e-6));
+        assert!(g0[frames * 2..].iter().all(|&v| v == 0.0));
+
+        let g1 = &groups[1];
+        assert_eq!(g1[0].channels, 1);
+        let g1: Vec<f32> = g1.iter().flat_map(|c| c.samples.clone()).collect();
+        assert_eq!(g1.len(), 960);
+        assert!(g1[..frames].iter().all(|&v| (v - 0.3).abs() < 1e-6));
+        assert!(g1[frames..].iter().all(|&v| v == 0.0));
+
+        // `emit_until` drops the groups: they stay aligned with the mix.
+        mixer.push_samples(mic, t0 + Ticks::from_millis(20), &mic_frames, 2);
+        mixer.emit_until(t0 + Ticks::from_millis(30), &mut out);
+        let mut later = vec![Vec::new(), Vec::new()];
+        mixer.emit_until_split(t0 + Ticks::from_millis(40), &mut out, &mut later);
+        assert_eq!(later[1][0].time, t0 + Ticks::from_millis(30));
+        assert!(later[1][0].samples.iter().all(|&v| v == 0.0));
     }
 }

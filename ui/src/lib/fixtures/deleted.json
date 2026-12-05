@@ -10,7 +10,24 @@
     "height": 900,
     "fps": 60,
     "favorite": true,
-    "title": "Clutch 1v3 on Ascent"
+    "title": "Clutch 1v3 on Ascent",
+    "tracks": [
+      {
+        "id": "game",
+        "title": "Game",
+        "channels": 2
+      },
+      {
+        "id": "discord",
+        "title": "Discord",
+        "channels": 2
+      },
+      {
+        "id": "mic",
+        "title": "Mic",
+        "channels": 1
+      }
+    ]
   },
   "can_undo": true
 }

@@ -9,6 +9,7 @@ use fn8_types::clip::ClipMeta;
 use fn8_types::config::Config;
 use fn8_types::events::RecorderState;
 use fn8_types::ipc::Status;
+use fn8_types::tracks::{TrackId, TrackInfo};
 
 use crate::config_store::{parse_config, read_config_file, update_config_toml, write_config_file};
 use crate::error::BackendError;
@@ -552,6 +553,8 @@ impl Backend for MockBackend {
                 .title
                 .map(|t| format!("{t} ({suffix})"))
                 .or_else(|| Some(format!("{stem} ({suffix})"))),
+            // An export has one mixed track and no tracks file (spec section 6.14).
+            tracks: Vec::new(),
         };
 
         if request.copy_to_clipboard {
@@ -677,7 +680,8 @@ pub fn sample_input_devices() -> Vec<InputDevice> {
 
 /// Canonical sample clips used by [`MockBackend`] and contract fixtures: the
 /// clips of the design v2 mockups. The times are Central European Time on
-/// 1 to 4 December 2026.
+/// 1 to 4 December 2026. The 3 newest clips have separate tracks (WP-A4): all 3,
+/// game and microphone, game only. The older clips have none.
 pub fn sample_clips(root: &Path) -> Vec<ClipMeta> {
     let limit = |mb: u64| Some(mb * 1_000_000);
     #[allow(clippy::too_many_arguments)]
@@ -700,8 +704,9 @@ pub fn sample_clips(root: &Path) -> Vec<ClipMeta> {
         fps: 60,
         favorite,
         title: title.map(str::to_string),
+        tracks: Vec::new(),
     };
-    vec![
+    let mut clips = vec![
         sample(
             "Valorant",
             "Valorant 2026-12-04 21-30-33.mp4",
@@ -852,7 +857,12 @@ pub fn sample_clips(root: &Path) -> Vec<ClipMeta> {
             false,
             Some("No-scope shot"),
         ),
-    ]
+    ];
+    let track = |id: TrackId| TrackInfo::new(id, id.channels());
+    clips[0].tracks = TrackId::ALL.into_iter().map(track).collect();
+    clips[1].tracks = vec![track(TrackId::Game), track(TrackId::Mic)];
+    clips[2].tracks = vec![track(TrackId::Game)];
+    clips
 }
 
 fn default_mock_config_toml(clip_folder: &Path) -> String {

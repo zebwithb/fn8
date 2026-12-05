@@ -7,10 +7,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use fn8_audio::{AudioCapture, AudioError, AudioPlan, AudioTarget, SilenceFiller, SourceKind};
+use fn8_audio::{
+    AudioCapture, AudioError, AudioPlan, AudioTarget, SilenceFiller, SourceKind, TrackSink,
+};
 use fn8_capture::{CaptureTarget, GpuDevice, SyntheticMode, qpc_now};
 use fn8_encode::{EncodeError, EncoderSettings, PipelineStats, VideoPipeline};
-use fn8_media::{AacEncoder, AacSink};
+use fn8_media::{AacEncoder, AacSink, TrackRing};
 use fn8_ring::PacketRing;
 use fn8_types::Ticks;
 use fn8_types::budget::{
@@ -25,7 +27,8 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
 use windows::Win32::UI::WindowsAndMessaging::IsWindow;
 
-use crate::synthetic_audio::SyntheticAudio;
+use crate::source_tracks::{RingTracks, TRACK_RING_MARGIN};
+use crate::synthetic_audio::{SyntheticAudio, SyntheticSources};
 
 /// Source size of the synthetic test pattern.
 pub const SYNTHETIC_SIZE: (u32, u32) = (1920, 1080);
@@ -71,8 +74,11 @@ pub enum AudioInput {
         /// The game process for `source = game_only`. `None` records system audio.
         game_pid: Option<u32>,
     },
-    /// A 440 Hz test tone. Nothing from the audio devices.
+    /// A 440 Hz test tone as the game sound. Nothing from the audio devices.
     Synthetic,
+    /// The game test tone and the chosen extra test sources (`synthetic_audio`), for tests of
+    /// the separate tracks. Nothing from the audio devices.
+    SyntheticSources(SyntheticSources),
 }
 
 impl AudioInput {
@@ -82,7 +88,7 @@ impl AudioInput {
         match self {
             AudioInput::Live { config, .. } if config.source == ConfigAudioSource::Off => 0,
             AudioInput::Live { config, .. } => config.bitrate,
-            AudioInput::Synthetic => DEFAULT_AUDIO_BITRATE,
+            AudioInput::Synthetic | AudioInput::SyntheticSources(_) => DEFAULT_AUDIO_BITRATE,
         }
     }
 }
@@ -98,10 +104,12 @@ impl AudioInput {
 /// - `microphone`: mixes the microphone in: `microphone_device` by its endpoint ID, or the
 ///   default input device. A chosen device that is missing records the default device
 ///   ([`Recorder::missing_microphone`]).
+/// - Each source also goes on its own into `tracks` (the separate tracks of WP-A4).
 pub fn start_audio_capture(
     audio: &AudioConfig,
     game_pid: Option<u32>,
     sink: Arc<dyn AudioSink>,
+    tracks: Arc<dyn TrackSink>,
 ) -> Result<Option<AudioCapture>, AudioError> {
     let primary = match (audio.source, game_pid) {
         (ConfigAudioSource::Off, _) => return Ok(None),
@@ -114,7 +122,7 @@ pub fn start_audio_capture(
         microphone: audio.microphone,
         microphone_device: audio.microphone_device.clone(),
     };
-    AudioCapture::start_plan(&plan, sink).map(Some)
+    AudioCapture::start_plan_with_tracks(&plan, sink, tracks).map(Some)
 }
 
 /// What the recorder records.
@@ -325,6 +333,8 @@ pub struct Recorder {
     config: RecorderConfig,
     settings: EncoderSettings,
     ring: Arc<PacketRing>,
+    /// The packets of the separate tracks, next to `ring`.
+    track_ring: Arc<TrackRing>,
     /// Where the video pipeline pushes its packets: the ring, or the gate in front of it.
     video_sink: Arc<dyn PacketSink>,
     gate: Option<Arc<VideoGate>>,
@@ -362,6 +372,9 @@ impl Recorder {
                 )
             })?;
         let ring = Arc::new(PacketRing::new(Ticks::from_secs(i64::from(config.seconds))));
+        let track_ring = Arc::new(TrackRing::new(
+            Ticks::from_secs(i64::from(config.seconds)) + TRACK_RING_MARGIN,
+        ));
         let gate = config.fault_hooks.then(|| {
             Arc::new(VideoGate {
                 ring: Arc::clone(&ring),
@@ -406,6 +419,7 @@ impl Recorder {
             config,
             settings,
             ring,
+            track_ring,
             video_sink,
             gate,
             video: Some(video),
@@ -429,6 +443,12 @@ impl Recorder {
     /// The ring that holds the last seconds of packets.
     pub fn ring(&self) -> &Arc<PacketRing> {
         &self.ring
+    }
+
+    /// The packets of the separate tracks (game, Discord, microphone) for the same time as
+    /// [`Recorder::ring`].
+    pub fn tracks(&self) -> &Arc<TrackRing> {
+        &self.track_ring
     }
 
     /// The settings that the recorder runs with. After a window fallback, `video` is the
@@ -728,6 +748,7 @@ impl Recorder {
     /// the default audio device changed. The video and the ring run on. The time between the
     /// two captures becomes silence in the clip, so audio and video stay in time.
     pub fn restart_audio(&mut self) {
+        let tracks = self.track_sink();
         let Some(track) = self.audio.as_mut() else {
             return;
         };
@@ -736,7 +757,7 @@ impl Recorder {
         }
         track.failed = false;
         let sink: Arc<dyn AudioSink> = track.input.clone();
-        match start_source(&self.config.audio, sink) {
+        match start_source(&self.config.audio, sink, tracks) {
             Ok(Some((source, label))) => {
                 track.source = Some(source);
                 self.audio_label = label;
@@ -828,7 +849,11 @@ impl Recorder {
             aac: AacSink::new(encoder, ring),
         });
         let sink: Arc<dyn AudioSink> = input.clone();
-        let Some((source, label)) = start_source(&self.config.audio, sink)? else {
+        // A new start (the recorder start or a restart after the ring was cleared) starts the
+        // separate tracks again.
+        self.track_ring.clear();
+        let Some((source, label)) = start_source(&self.config.audio, sink, self.track_sink())?
+        else {
             return Ok(None);
         };
         let track = AudioTrack {
@@ -837,6 +862,11 @@ impl Recorder {
             failed: false,
         };
         Ok(Some((track, info, label)))
+    }
+
+    /// The sink of the separate tracks: each source into the track ring.
+    fn track_sink(&self) -> Arc<dyn TrackSink> {
+        Arc::new(RingTracks::new(Arc::clone(&self.track_ring)))
     }
 }
 
@@ -848,23 +878,34 @@ impl Drop for Recorder {
     }
 }
 
-/// Starts the capture (or the test tone) that `input` names, into `sink`. `Ok(None)` for
-/// `source = off`.
+/// Starts the capture (or the test tones) that `input` names: the mix into `sink`, each
+/// source on its own into `tracks`. `Ok(None)` for `source = off`.
 fn start_source(
     input: &AudioInput,
     sink: Arc<dyn AudioSink>,
+    tracks: Arc<dyn TrackSink>,
 ) -> anyhow::Result<Option<(AudioSource, String)>> {
     Ok(match input {
         AudioInput::Live { config, game_pid } => {
-            start_audio_capture(config, *game_pid, sink)?.map(|capture| {
+            start_audio_capture(config, *game_pid, sink, tracks)?.map(|capture| {
                 let label = live_label(&capture, config);
                 (AudioSource::Live(capture), label)
             })
         }
         AudioInput::Synthetic => Some((
-            AudioSource::Synthetic(SyntheticAudio::start(sink)?),
+            AudioSource::Synthetic(SyntheticAudio::start(
+                SyntheticSources::default(),
+                sink,
+                Some(tracks),
+            )?),
             "test tone".to_string(),
         )),
+        AudioInput::SyntheticSources(sources) => {
+            let tone = SyntheticAudio::start(*sources, sink, Some(tracks))?;
+            let names: Vec<&str> = tone.tracks().iter().map(|t| t.title()).collect();
+            let label = format!("test tones ({})", names.join(", "));
+            Some((AudioSource::Synthetic(tone), label))
+        }
     })
 }
 

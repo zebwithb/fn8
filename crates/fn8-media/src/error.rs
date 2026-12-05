@@ -3,6 +3,7 @@
 use std::ffi::CStr;
 use std::path::PathBuf;
 
+use fn8_types::tracks::TrackId;
 use rsmpeg::ffi;
 
 /// Errors returned by the MP4 muxer, size-fit loop, and AAC encoder.
@@ -51,6 +52,15 @@ pub enum MediaError {
         /// Underlying OS error.
         #[source]
         source: std::io::Error,
+    },
+
+    /// A tracks file has no track with this id.
+    #[error("{} has no {track:?} track", path.display())]
+    TrackNotFound {
+        /// The tracks file.
+        path: PathBuf,
+        /// The track that was asked for.
+        track: TrackId,
     },
 }
 

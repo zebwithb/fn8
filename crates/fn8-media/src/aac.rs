@@ -81,13 +81,31 @@ impl AacEncoder {
     ///
     /// A `bitrate` of `0` selects [`DEFAULT_AAC_BITRATE`] (128 kbps).
     pub fn new(sample_rate: u32, channels: u16, bitrate: u32) -> Result<Self, MediaError> {
-        Self::open(sample_rate, channels, bitrate, c"twoloop")
+        Self::open(sample_rate, channels, bitrate, c"twoloop", &[])
     }
 
     /// Like [`AacEncoder::new`], but with the `fast` coder: about half the CPU time. The save
     /// path uses it to re-encode a whole clip within the save-time limit (PLAN section 7).
     pub fn new_fast(sample_rate: u32, channels: u16, bitrate: u32) -> Result<Self, MediaError> {
-        Self::open(sample_rate, channels, bitrate, c"fast")
+        Self::open(sample_rate, channels, bitrate, c"fast", &[])
+    }
+
+    /// The encoder of the separate tracks (WP-A4), which runs on the save thread after the
+    /// save line: the `fast` coder without PNS, TNS, intensity stereo and mid/side stereo, for
+    /// the shortest CPU burst (about 6 ms of CPU for each second of 96 kbps stereo sound).
+    pub fn new_track(sample_rate: u32, channels: u16, bitrate: u32) -> Result<Self, MediaError> {
+        Self::open(
+            sample_rate,
+            channels,
+            bitrate,
+            c"fast",
+            &[
+                (c"aac_pns", c"0"),
+                (c"aac_tns", c"0"),
+                (c"aac_is", c"0"),
+                (c"aac_ms", c"0"),
+            ],
+        )
     }
 
     fn open(
@@ -95,6 +113,7 @@ impl AacEncoder {
         channels: u16,
         bitrate: u32,
         coder: &std::ffi::CStr,
+        options: &[(&std::ffi::CStr, &std::ffi::CStr)],
     ) -> Result<Self, MediaError> {
         if sample_rate == 0 || sample_rate > i32::MAX as u32 {
             return Err(MediaError::InvalidConfig(format!(
@@ -156,8 +175,13 @@ impl AacEncoder {
                 den: sample_rate as i32,
             };
             (*ctx).flags |= ffi::AV_CODEC_FLAG_GLOBAL_HEADER as i32;
-            let opt_ret =
+            let mut opt_ret =
                 ffi::av_opt_set((*ctx).priv_data, c"aac_coder".as_ptr(), coder.as_ptr(), 0);
+            for (key, value) in options {
+                if opt_ret >= 0 {
+                    opt_ret = ffi::av_opt_set((*ctx).priv_data, key.as_ptr(), value.as_ptr(), 0);
+                }
+            }
             if opt_ret < 0 {
                 opt_ret
             } else {

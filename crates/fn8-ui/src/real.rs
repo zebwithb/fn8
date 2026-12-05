@@ -19,6 +19,7 @@ use fn8_library::{Library, LibraryError};
 use fn8_types::clip::ClipMeta;
 use fn8_types::config::Config;
 use fn8_types::ipc::{Event, Request, Status};
+use fn8_types::tracks::tracks_path;
 
 use crate::backend::{Backend, EventSink, Recycler};
 use crate::config_store::{read_config_file, write_config_file};
@@ -313,8 +314,18 @@ impl Backend for RealBackend {
             lock(&self.deleted).insert(path.to_path_buf(), clip);
             return Err(BackendError::Recycle(err.to_string()));
         }
-        self.library()?.add(&clip)?;
-        Ok(clip)
+        // The tracks file went to the bin with its clip. Without it, the clip keeps its mix.
+        if !clip.tracks.is_empty()
+            && let Err(err) = self.recycler.restore(&tracks_path(path))
+        {
+            tracing::warn!(
+                "the tracks file of {} did not come back: {err}",
+                path.display()
+            );
+        }
+        let library = self.library()?;
+        library.add(&clip)?;
+        self.clip(&library, path)
     }
 
     fn copy_to_clipboard(&self, paths: &[PathBuf]) -> Result<(), BackendError> {
@@ -409,6 +420,8 @@ impl Backend for RealBackend {
             fps: result.fps,
             favorite: false,
             title: source.title.clone(),
+            // An export has one mixed track and no tracks file (spec section 6.14).
+            tracks: Vec::new(),
         };
         library.add(&clip)?;
         if request.copy_to_clipboard {
@@ -769,6 +782,7 @@ mod tests {
                 fps: 60,
                 favorite: false,
                 title: title.map(str::to_string),
+                tracks: Vec::new(),
             };
         vec![
             clip(
@@ -936,6 +950,44 @@ mod tests {
             backend.delete_clip(&fixture.dir.path().join("unknown.mp4")),
             Err(BackendError::NotFound(_))
         ));
+    }
+
+    #[test]
+    fn the_tracks_file_follows_delete_undo_and_rename() {
+        use fn8_types::tracks::{TrackId, TrackInfo};
+
+        let fixture = Fixture::new();
+        let folder = &fixture.paths.default_clip_folder;
+        let clip = sample(folder)[0].path.clone();
+        let tracks_file = tracks_path(&clip);
+        fs::write(&tracks_file, b"three tracks").unwrap();
+        let tracks = vec![
+            TrackInfo::new(TrackId::Game, 2),
+            TrackInfo::new(TrackId::Mic, 1),
+        ];
+        Library::open(&fixture.paths.library_db, folder)
+            .unwrap()
+            .set_tracks(&clip, &tracks)
+            .unwrap();
+        let backend = fixture.backend();
+        let listed = backend.list_clips(&ClipFilter::default()).unwrap();
+        assert_eq!(listed.len(), 4, "the tracks file is not a clip");
+        assert_eq!(
+            listed.iter().find(|c| c.path == clip).unwrap().tracks,
+            tracks
+        );
+        assert_eq!(backend.storage_usage().unwrap().used_bytes, 98_800_000 + 12);
+
+        backend.delete_clip(&clip).unwrap();
+        assert!(!tracks_file.exists());
+        assert!(fixture.recycler.binned(&tracks_file).is_file());
+        let restored = backend.undo_delete(&clip).unwrap();
+        assert_eq!(restored.tracks, tracks);
+        assert!(clip.is_file() && tracks_file.is_file());
+
+        let renamed = backend.rename_clip(&clip, "Ace").unwrap();
+        assert_eq!(renamed.tracks, tracks);
+        assert!(tracks_path(&renamed.path).is_file() && !tracks_file.exists());
     }
 
     #[test]
