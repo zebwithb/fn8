@@ -15,12 +15,13 @@ The script needs no admin rights. It does not change environment variables, PATH
 
 ## What the script does
 
-1. It downloads the pinned FFmpeg and libclang archives into `%LOCALAPPDATA%\fn8-dev\`.
+1. It downloads the pinned FFmpeg, libclang and rife-ncnn-vulkan archives into `%LOCALAPPDATA%\fn8-dev\`.
 2. It checks the SHA-256 of each archive. A wrong hash stops the script.
 3. It extracts the tools into versioned folders:
    - `%LOCALAPPDATA%\fn8-dev\ffmpeg-8.1.3-lgpl-shared-20261130\` (`bin`, `include`, `lib`)
    - `%LOCALAPPDATA%\fn8-dev\libclang-18.1.1\libclang.dll`
-4. It makes the folder `<checkout>\.dev\` and fills it with hardlinks to the DLLs, the import libraries (`.lib`), the headers and `libclang.dll` (159 files). Hardlinks use no extra disk space. `ffmpeg.exe` and `ffprobe.exe` are not linked: run them from `%LOCALAPPDATA%\fn8-dev\ffmpeg-8.1.3-lgpl-shared-20261130\bin\`.
+   - `%LOCALAPPDATA%\fn8-dev\rife-ncnn-vulkan-20221029\`: the Smooth helper of `fn8-export`. The script keeps 4 items of the 431 MB archive: `rife-ncnn-vulkan.exe`, `vcomp140.dll`, the model folder `rife-v4.6` and the license, as `LICENSE-rife-ncnn-vulkan.txt`.
+4. It makes the folder `<checkout>\.dev\` and fills it with hardlinks to the DLLs, the import libraries (`.lib`), the headers, `libclang.dll` and the 5 files of the Smooth helper (164 files). Hardlinks use no extra disk space. `ffmpeg.exe` and `ffprobe.exe` are not linked: run them from `%LOCALAPPDATA%\fn8-dev\ffmpeg-8.1.3-lgpl-shared-20261130\bin\`. The tests of `fn8-export` find the Smooth helper in `.dev\rife-ncnn-vulkan-20221029\`. `scripts/publish.ps1` copies it next to `fn8-ui.exe`.
 5. It runs the checks of `-Check` (see below).
 
 When several worktrees run the script at the same time, one run installs and the other runs wait.
@@ -34,7 +35,7 @@ When several worktrees run the script at the same time, one run installs and the
 
 - `.dev` is missing, or `.dev` is a junction or a symbolic link.
 - A file in `.dev` is missing, or its size or time differs from the file in `%LOCALAPPDATA%\fn8-dev`.
-- A pinned file (7 DLLs, 7 import libraries, `ffmpeg.exe`, `libclang.dll`) has a wrong SHA-256.
+- A pinned file (7 DLLs, 7 import libraries, `ffmpeg.exe`, `libclang.dll`, the 5 files of the Smooth helper) has a wrong SHA-256.
 - `.cargo\config.toml` or `scripts\with-dev-path.cmd` names a different tool folder than the script.
 - `ffmpeg.exe` does not list the encoders `h264_nvenc`, `av1_nvenc` and `aac`, the muxer `mp4` or the hwaccel `d3d11va`.
 - The FFmpeg build has `--enable-gpl` or `--enable-nonfree`.
@@ -45,9 +46,10 @@ When several worktrees run the script at the same time, one run installs and the
 |---|---|---|---|
 | FFmpeg | n8.1.3-1018-g945159fc5b, win64, LGPL (v3), shared | [FFmpeg-Builds release autobuild-2026-11-30-12-45](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-11-30-12-45), asset `ffmpeg-n8.1.3-1018-g945159fc5b-win64-lgpl-shared-8.1.zip` | `ee25bbe9f737686b2184ff119cada3f3db3371e73d9a5839c63feaee84537d4e` |
 | libclang | 18.1.1 | [PyPI `libclang` wheel](https://pypi.org/project/libclang/18.1.1/) `libclang-18.1.1-py2.py3-none-win_amd64.whl` | `4dd2d3b82fab35e2bf9ca717d7b63ac990a3519c7e312f19fa8e86dcc712f7fb` |
+| rife-ncnn-vulkan (MIT) | 20221029, Windows, model `rife-v4.6` | [GitHub release 20221029](https://github.com/nihui/rife-ncnn-vulkan/releases/tag/20221029), asset `rife-ncnn-vulkan-20221029-windows.zip` | `d8e4d772d26cd8006ef0ad0bc82eb191b53c68677d1ae2f42506d74cbbbea606` |
 | Rust | 1.100.1 | `rust-toolchain.toml` (rustup installs it on the first build) | |
 
-`scripts/dev-setup.ps1` also pins the SHA-256 of each extracted DLL, import library, `ffmpeg.exe` and `libclang.dll`.
+`scripts/dev-setup.ps1` also pins the SHA-256 of each extracted DLL, import library, `ffmpeg.exe`, `libclang.dll` and each file of the Smooth helper.
 
 The FFmpeg libraries are libavcodec 62, libavformat 62 and libavutil 60. FFmpeg 8.0 has the same major versions, so `rsmpeg` 0.18.0+ffmpeg.8.0 works with this 8.1 build.
 

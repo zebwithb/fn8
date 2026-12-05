@@ -12,13 +12,21 @@ use fn8_types::media::{ClipPackets, Packet, StreamInfo, VideoCodec, VideoStreamI
 use crate::audio::{self, AudioOut, Coder};
 use crate::copy::copy_video;
 use crate::probe::{Source, probe};
-use crate::reencode::{EncodeSettings, encode_video};
+use crate::reencode::{EncodeSettings, VideoEdits, encode_video};
+use crate::smooth::rife_dir;
+use crate::timeline::spans;
 use crate::{
-    ExportError, ExportJob, ExportMode, ExportPlan, ExportResult, plan_source, retry_bitrate,
+    ExportError, ExportJob, ExportMode, ExportPlan, ExportResult, crop_area, plan_source,
+    retry_bitrate,
 };
 
 /// Encodes after the first one that a size limit may need.
 pub const MAX_SIZE_RETRIES: u32 = 2;
+
+/// The bitrates of one Smooth run with a size limit, as parts of the planned bitrate: the
+/// first encode and the encodes of the 2 size retries. A retry of 10% covers an overshoot of
+/// up to 7%, the second one of up to 17%.
+const SMOOTH_RETRY_FACTORS: [f64; MAX_SIZE_RETRIES as usize + 1] = [1.0, 0.9, 0.8];
 
 /// The video track of an export.
 pub(crate) struct VideoOut {
@@ -33,7 +41,7 @@ pub fn plan(job: &ExportJob) -> Result<ExportPlan, ExportError> {
     let source = probe(&job.source)?;
     plan_source(
         &source.info,
-        &job.segments,
+        &job.edits,
         job.target,
         job.mode,
         job.profile.encoding(true),
@@ -66,7 +74,7 @@ pub fn export(
     let part = part_path(&job.out)?;
     let source = probe(&job.source)?;
     let attempt = |encoding: Encoding| {
-        let plan = plan_source(&source.info, &job.segments, job.target, job.mode, encoding)?;
+        let plan = plan_source(&source.info, &job.edits, job.target, job.mode, encoding)?;
         run(&source, job, &plan, encoding.codec, &part, progress, cancel)
     };
     let outcome = match attempt(job.profile.encoding(true)) {
@@ -113,14 +121,6 @@ fn part_path(out: &Path) -> Result<PathBuf, ExportError> {
     let mut part = name.to_os_string();
     part.push(".part");
     Ok(out.with_file_name(part))
-}
-
-/// The source ranges of `plan.segments` in seconds from time zero.
-fn segment_seconds(plan: &ExportPlan) -> Vec<(f64, f64)> {
-    plan.segments
-        .iter()
-        .map(|s| (f64::from(s.start_ms) / 1000.0, f64::from(s.end_ms) / 1000.0))
-        .collect()
 }
 
 fn run(
@@ -170,47 +170,93 @@ fn run(
         }
         ExportMode::Reencode => {
             let mut bitrate = plan.video_bitrate.ok_or(ExportError::NoVideoBudget)?;
-            let audio = audio::build(source, &segment_seconds(plan), Coder::Quality, cancel)?;
+            let smooth = if job.edits.smooth {
+                Some(rife_dir().ok_or_else(|| {
+                    ExportError::SmoothUnavailable(
+                        "rife-ncnn-vulkan.exe, vcomp140.dll or the rife-v4.6 model is missing"
+                            .into(),
+                    )
+                })?)
+            } else {
+                None
+            };
+            let spans = spans(&plan.segments, plan.fps);
+            let audio = if audio::sound_unchanged(&job.edits) {
+                let ranges: Vec<(f64, f64)> = spans
+                    .iter()
+                    .map(|s| (f64::from(s.start_ms) / 1000.0, f64::from(s.end_ms) / 1000.0))
+                    .collect();
+                audio::build(source, &ranges, Coder::Quality, cancel)?
+            } else {
+                audio::build_edited(source, &spans, &job.edits, cancel)?
+            };
+            let edits = VideoEdits {
+                spans: &spans,
+                crop: job
+                    .edits
+                    .crop_9x16
+                    .map(|p| crop_area(source.info.width, source.info.height, p)),
+                texts: &job.edits.texts,
+                smooth: smooth.as_deref(),
+            };
             let mut retries = 0;
             loop {
-                let settings = EncodeSettings {
-                    codec,
-                    width: plan.width,
-                    height: plan.height,
-                    fps: plan.fps,
-                    bitrate,
-                    guard: plan.limit_bytes.is_some(),
+                // Smooth takes minutes: one Smooth run feeds the bitrate and the lower bitrates
+                // of the size retries at once, so a retry does not run RIFE again.
+                let bitrates: Vec<u32> = if smooth.is_some() && plan.limit_bytes.is_some() {
+                    SMOOTH_RETRY_FACTORS
+                        .iter()
+                        .take((MAX_SIZE_RETRIES - retries) as usize + 1)
+                        .map(|f| ((f64::from(bitrate) * f).round() as u32).max(1))
+                        .collect()
+                } else {
+                    vec![bitrate]
                 };
-                let video = encode_video(source, &plan.segments, &settings, progress, cancel)?;
-                let (bytes, duration_ms) = write(&video, audio.as_ref(), part, cancel)?;
-                match plan.limit_bytes {
-                    Some(limit_bytes) if bytes > limit_bytes => {
-                        if retries == MAX_SIZE_RETRIES {
-                            return Err(ExportError::OverLimit {
-                                bytes,
-                                limit_bytes,
+                let settings: Vec<EncodeSettings> = bitrates
+                    .iter()
+                    .map(|&bitrate| EncodeSettings {
+                        codec,
+                        width: plan.width,
+                        height: plan.height,
+                        fps: plan.fps,
+                        bitrate,
+                        guard: plan.limit_bytes.is_some(),
+                    })
+                    .collect();
+                let videos = encode_video(source, &edits, &settings, progress, cancel)?;
+                let mut over = None;
+                for (video, &tried) in videos.iter().zip(&bitrates) {
+                    let (bytes, duration_ms) = write(video, audio.as_ref(), part, cancel)?;
+                    match plan.limit_bytes {
+                        Some(limit_bytes) if bytes > limit_bytes => {
+                            if retries == MAX_SIZE_RETRIES {
+                                return Err(ExportError::OverLimit {
+                                    bytes,
+                                    limit_bytes,
+                                    retries,
+                                });
+                            }
+                            retries += 1;
+                            over = Some((tried, bytes, limit_bytes));
+                        }
+                        _ => {
+                            return Ok(ExportResult {
+                                video_bitrate: Some(tried),
                                 retries,
+                                ..result(bytes, duration_ms, video, audio.as_ref())
                             });
                         }
-                        let next = retry_bitrate(bitrate, bytes, limit_bytes);
-                        tracing::info!(
-                            bytes,
-                            limit_bytes,
-                            bitrate,
-                            next,
-                            "export over the limit, retry"
-                        );
-                        bitrate = next;
-                        retries += 1;
-                    }
-                    _ => {
-                        return Ok(ExportResult {
-                            video_bitrate: Some(bitrate),
-                            retries,
-                            ..result(bytes, duration_ms, &video, audio.as_ref())
-                        });
                     }
                 }
+                let (tried, bytes, limit_bytes) = over.expect("each video was over the limit");
+                bitrate = retry_bitrate(tried, bytes, limit_bytes);
+                tracing::info!(
+                    bytes,
+                    limit_bytes,
+                    tried,
+                    bitrate,
+                    "export over the limit, retry"
+                );
             }
         }
     }

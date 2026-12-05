@@ -1,22 +1,42 @@
-//! The audio track of an export: the first audio track of the source, cut to the kept ranges.
-//! Copied when every cut falls on an AAC frame border, else decoded and encoded again.
+//! The audio track of an export.
+//!
+//! Without level or speed edits: the first audio track of the source, cut to the kept ranges,
+//! copied when every cut falls on an AAC frame border, else decoded and encoded again.
+//!
+//! With edits: the sound of each kept range (the track mix of the tracks file, or the clip
+//! sound with its `Mix` lane), then `atempo` for a range with a speed (the pitch stays) and
+//! the exact length of the range in the export, then a limiter at -1 dBFS, then AAC.
 
 use std::ptr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use bytes::Bytes;
-use fn8_media::AacEncoder;
+use fn8_media::{AacEncoder, decode_track, read_tracks};
 use fn8_types::Ticks;
+use fn8_types::edit::{ClipEdits, Speed};
 use fn8_types::media::{AudioChunk, AudioCodec, AudioStreamInfo, Packet, Rational, StreamKind};
+use fn8_types::tracks::tracks_path;
 use rsmpeg::ffi;
 
 use crate::ExportError;
 use crate::av::{AvPacket, CodecContext, Frame, Input, check, ffmpeg_error, open_codec, q2d};
+use crate::graph::Graph;
 use crate::probe::{AudioTrack, Source};
+use crate::timeline::Span;
 
 /// Samples of input that the AAC encoder receives per call.
 const ENCODE_CHUNK_FRAMES: usize = 48_000;
+/// Samples per channel of each frame into `atempo`.
+const TEMPO_CHUNK_FRAMES: usize = 4096;
+/// The peak limit of an edited export: -1 dBFS (`design/v2/spec.md` section 13.4 rule 6).
+pub(crate) const LIMIT_CEILING: f32 = 0.891_250_9;
+/// The limiter looks this far ahead and behind a peak, in milliseconds.
+const LIMIT_LOOKAHEAD_MS: u32 = 5;
+/// The time constant of the limiter release, in seconds.
+const LIMIT_RELEASE_SECONDS: f64 = 0.08;
+/// Encodes after the first one when the decoded AAC peak is above the ceiling.
+const LIMIT_ATTEMPTS: u32 = 2;
 
 /// The audio of an export.
 pub(crate) struct AudioOut {
@@ -44,14 +64,39 @@ pub(crate) enum Coder {
     Fast,
 }
 
-/// The audio for the source ranges `ranges` (seconds from video time zero, in order).
-/// The ranges are joined without gaps. `None` if the source has no audio track.
-pub(crate) fn build(
-    source: &Source,
-    ranges: &[(f64, f64)],
-    coder: Coder,
+/// True if `edits` keep the sound as recorded: every kept range at 1x, no gain and no mute.
+/// Then the export can copy the AAC packets of the clip.
+pub(crate) fn sound_unchanged(edits: &ClipEdits) -> bool {
+    edits
+        .kept_segments()
+        .iter()
+        .all(|s| s.speed == Speed::Normal)
+        && levels_unchanged(edits)
+}
+
+fn levels_unchanged(edits: &ClipEdits) -> bool {
+    edits.mix_gain_db == 0
+        && !edits.mix_muted
+        && edits.tracks.iter().all(|t| t.gain_db == 0 && !t.muted)
+}
+
+/// The source ranges of `ranges` (seconds from video time zero) in samples at `sr`.
+fn sample_ranges(ranges: &[(f64, f64)], sr: u32) -> Vec<(i64, i64)> {
+    let sr = f64::from(sr);
+    ranges
+        .iter()
+        .map(|&(start, end)| ((start * sr).round() as i64, (end * sr).round() as i64))
+        .collect()
+}
+
+/// The first audio track of a source, its open input and its packets.
+type ClipAudio<'a> = (&'a AudioTrack, Input, Vec<RawPacket>);
+
+/// The source track, its open input and its packets, for the sample ranges.
+fn open_clip_audio<'a>(
+    source: &'a Source,
     cancel: &AtomicBool,
-) -> Result<Option<AudioOut>, ExportError> {
+) -> Result<Option<ClipAudio<'a>>, ExportError> {
     let Some(track) = source.audio.as_ref() else {
         return Ok(None);
     };
@@ -61,16 +106,404 @@ pub(crate) fn build(
     let input = Input::open(&source.path)?;
     input.keep_only(&[track.index]);
     let packets = read_packets(&input, track, zero_samples, cancel)?;
-    let sample_ranges: Vec<(i64, i64)> = ranges
-        .iter()
-        .map(|&(start, end)| ((start * sr).round() as i64, (end * sr).round() as i64))
-        .collect();
+    Ok(Some((track, input, packets)))
+}
 
+/// The audio for the source ranges `ranges` (seconds from video time zero, in order), as
+/// recorded. The ranges are joined without gaps. `None` if the source has no audio track.
+pub(crate) fn build(
+    source: &Source,
+    ranges: &[(f64, f64)],
+    coder: Coder,
+    cancel: &AtomicBool,
+) -> Result<Option<AudioOut>, ExportError> {
+    let Some((track, input, packets)) = open_clip_audio(source, cancel)? else {
+        return Ok(None);
+    };
+    let sample_ranges = sample_ranges(ranges, track.sample_rate);
     if track.aac_lc && on_frame_borders(&packets, &sample_ranges) {
         return Ok(Some(copy_packets(track, &packets, &sample_ranges)));
     }
     let samples = decode_ranges(&input, track, &packets, &sample_ranges, cancel)?;
-    encode(track, &samples, coder, cancel).map(Some)
+    encode(
+        track.sample_rate,
+        track.channels,
+        track.bitrate,
+        &samples,
+        coder,
+        cancel,
+    )
+    .map(Some)
+}
+
+/// The audio of a re-encode with `edits` over `spans`. `None` if the source has no audio
+/// track.
+///
+/// - A lane with a gain or a mute: the sum of the tracks of the tracks file, each with the
+///   stored loudness gain and its lane gain; a muted lane adds nothing. A mono track goes to
+///   each channel, as in the recorder mix. Without the tracks file: [`ExportError::InvalidJob`].
+/// - Else the clip sound with `mix_gain_db`, or silence with `mix_muted`.
+/// - Then each span with a speed goes through `atempo`, each span gets its exact length in
+///   the export, and the result is limited at -1 dBFS.
+pub(crate) fn build_edited(
+    source: &Source,
+    spans: &[Span],
+    edits: &ClipEdits,
+    cancel: &AtomicBool,
+) -> Result<Option<AudioOut>, ExportError> {
+    let Some((track, input, packets)) = open_clip_audio(source, cancel)? else {
+        return Ok(None);
+    };
+    let sr = track.sample_rate;
+    let channels = usize::from(track.channels);
+    let lengths: Vec<usize> = spans
+        .iter()
+        .map(|s| {
+            (ms_to_samples(s.end_ms.into(), sr) - ms_to_samples(s.start_ms.into(), sr)) as usize
+        })
+        .collect();
+    let lanes = !edits.tracks.is_empty() && !levels_unchanged(edits);
+    let mut parts: Vec<Vec<f32>> = if lanes {
+        mix_tracks(source, spans, edits, sr, channels, cancel)?
+    } else if edits.mix_muted {
+        lengths.iter().map(|&n| vec![0.0; n * channels]).collect()
+    } else {
+        let ranges: Vec<(i64, i64)> = spans
+            .iter()
+            .map(|s| {
+                (
+                    ms_to_samples(s.start_ms.into(), sr),
+                    ms_to_samples(s.end_ms.into(), sr),
+                )
+            })
+            .collect();
+        let joined = decode_ranges(&input, track, &packets, &ranges, cancel)?;
+        let gain = db_to_gain(f64::from(edits.mix_gain_db));
+        let mut at = 0;
+        lengths
+            .iter()
+            .map(|&n| {
+                let part: Vec<f32> = joined[at..at + n * channels]
+                    .iter()
+                    .map(|v| v * gain)
+                    .collect();
+                at += n * channels;
+                part
+            })
+            .collect()
+    };
+    drop(input);
+
+    let mut samples = Vec::new();
+    for (span, part) in spans.iter().zip(parts.iter_mut()) {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(ExportError::Cancelled);
+        }
+        let mut out = if span.speed == Speed::Normal {
+            std::mem::take(part)
+        } else {
+            atempo(part, sr, track.channels, span.speed.factor())?
+        };
+        let wanted = (ms_to_samples(span.out_end_ms, sr) - ms_to_samples(span.out_start_ms, sr))
+            as usize
+            * channels;
+        out.resize(wanted, 0.0);
+        samples.extend_from_slice(&out);
+    }
+    // AAC adds a little to the peaks. When the decoded export is above the ceiling, limit the
+    // sound again to a ceiling that is lower by the overshoot (and 0.05 dB), then encode
+    // again.
+    let mut ceiling = LIMIT_CEILING;
+    let mut attempt = 0;
+    loop {
+        let mut limited = samples.clone();
+        limit(&mut limited, channels, sr, ceiling);
+        let out = encode(
+            sr,
+            track.channels,
+            track.bitrate,
+            &limited,
+            Coder::Quality,
+            cancel,
+        )?;
+        let peak = decoded_peak(&out)?;
+        if peak <= LIMIT_CEILING || attempt == LIMIT_ATTEMPTS {
+            if peak > LIMIT_CEILING {
+                tracing::warn!(peak, "the export peak is over -1 dBFS after the last limit");
+            }
+            return Ok(Some(out));
+        }
+        ceiling *= LIMIT_CEILING / peak * 0.994;
+        attempt += 1;
+    }
+}
+
+/// The highest absolute sample of the decoded AAC track `out`.
+fn decoded_peak(out: &AudioOut) -> Result<f32, ExportError> {
+    // SAFETY: the lookup reads static codec tables.
+    let decoder = unsafe { ffi::avcodec_find_decoder(ffi::AV_CODEC_ID_AAC) };
+    if decoder.is_null() {
+        return Err(ExportError::ComponentNotFound("decoder 'aac'"));
+    }
+    let ctx = CodecContext::new(decoder)?;
+    let extradata = &out.info.extradata;
+    // SAFETY: `ctx.0` is a new context for `decoder`. The extradata buffer comes from
+    // `av_mallocz` with padding, holds a copy of the global header, and the context owns it.
+    unsafe {
+        let c = ctx.0;
+        (*c).sample_rate = out.info.sample_rate as i32;
+        ffi::av_channel_layout_default(&raw mut (*c).ch_layout, i32::from(out.info.channels));
+        if !extradata.is_empty() {
+            let size = extradata.len() + ffi::AV_INPUT_BUFFER_PADDING_SIZE as usize;
+            let buffer = ffi::av_mallocz(size).cast::<u8>();
+            if buffer.is_null() {
+                return Err(crate::av::no_memory("av_mallocz"));
+            }
+            ptr::copy_nonoverlapping(extradata.as_ptr(), buffer, extradata.len());
+            (*c).extradata = buffer;
+            (*c).extradata_size = extradata.len() as i32;
+        }
+        open_codec(c, decoder, &[])?;
+    }
+    let packet = AvPacket::new()?;
+    let frame = Frame::new()?;
+    let mut peak = 0f32;
+    let receive = |peak: &mut f32| -> Result<(), ExportError> {
+        loop {
+            // SAFETY: open decoder and valid frame.
+            let ret = unsafe { ffi::avcodec_receive_frame(ctx.0, frame.0) };
+            if ret == ffi::AVERROR(ffi::EAGAIN) || ret == ffi::AVERROR_EOF {
+                return Ok(());
+            }
+            check("avcodec_receive_frame(aac)", ret)?;
+            // SAFETY: the AAC decoder gives planar float frames: one plane of `nb_samples`
+            // samples for each channel. The frame is unreferenced after the read.
+            unsafe {
+                let f = frame.0;
+                let n = (*f).nb_samples.max(0) as usize;
+                let planes = (*f).ch_layout.nb_channels.max(0) as usize;
+                if (*f).format == ffi::AV_SAMPLE_FMT_FLTP {
+                    for c in 0..planes {
+                        let data =
+                            std::slice::from_raw_parts(*(*f).extended_data.add(c) as *const f32, n);
+                        *peak = data.iter().fold(*peak, |m, s| m.max(s.abs()));
+                    }
+                }
+                ffi::av_frame_unref(f);
+            }
+        }
+    };
+    for p in &out.packets {
+        // SAFETY: `av_new_packet` gives `size` bytes with padding, which the copy fills; the
+        // decoder takes its own reference, then the packet is unreferenced.
+        let ret = unsafe {
+            check(
+                "av_new_packet",
+                ffi::av_new_packet(packet.0, p.data.len() as i32),
+            )?;
+            ptr::copy_nonoverlapping(p.data.as_ptr(), (*packet.0).data, p.data.len());
+            (*packet.0).pts = p.pts;
+            let ret = ffi::avcodec_send_packet(ctx.0, packet.0);
+            ffi::av_packet_unref(packet.0);
+            ret
+        };
+        if ret < 0 && ret != ffi::AVERROR_INVALIDDATA {
+            return Err(ffmpeg_error("avcodec_send_packet(aac)", ret));
+        }
+        receive(&mut peak)?;
+    }
+    // SAFETY: a null packet starts the drain.
+    unsafe { ffi::avcodec_send_packet(ctx.0, ptr::null()) };
+    receive(&mut peak)?;
+    Ok(peak)
+}
+
+/// `ms` milliseconds in samples at `sr` (exact for rates that are whole kHz).
+fn ms_to_samples(ms: u64, sr: u32) -> i64 {
+    ((ms * u64::from(sr) + 500) / 1000) as i64
+}
+
+fn db_to_gain(db: f64) -> f32 {
+    10f64.powf(db / 20.0) as f32
+}
+
+/// The track mix of the tracks file of `source` for each span, at `sr` with `channels`.
+fn mix_tracks(
+    source: &Source,
+    spans: &[Span],
+    edits: &ClipEdits,
+    sr: u32,
+    channels: usize,
+    cancel: &AtomicBool,
+) -> Result<Vec<Vec<f32>>, ExportError> {
+    let path = tracks_path(&source.path);
+    if !path.is_file() {
+        return Err(ExportError::InvalidJob(format!(
+            "the edits set track volumes, but the tracks file {} is missing",
+            path.display()
+        )));
+    }
+    let file = read_tracks(&path)?;
+    let ranges: Vec<(i64, i64)> = spans
+        .iter()
+        .map(|s| {
+            (
+                ms_to_samples(s.start_ms.into(), sr),
+                ms_to_samples(s.end_ms.into(), sr),
+            )
+        })
+        .collect();
+    let mut parts: Vec<Vec<f32>> = ranges
+        .iter()
+        .map(|&(start, end)| vec![0.0; (end - start) as usize * channels])
+        .collect();
+    for info in &file.tracks {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(ExportError::Cancelled);
+        }
+        let lane = edits.tracks.iter().find(|t| t.id == info.id);
+        if lane.is_some_and(|l| l.muted) {
+            continue;
+        }
+        let lane_db = lane.map_or(0, |l| l.gain_db);
+        let track = decode_track(&path, info.id)?;
+        if track.sample_rate != sr {
+            return Err(ExportError::UnsupportedSource {
+                path: path.clone(),
+                reason: format!(
+                    "track {} has {} Hz, the clip sound has {sr} Hz",
+                    info.id.title(),
+                    track.sample_rate
+                ),
+            });
+        }
+        let gain = db_to_gain(file.gain_db + f64::from(lane_db));
+        let track_channels = usize::from(track.info.channels.max(1));
+        let frames = (track.samples.len() / track_channels) as i64;
+        let offset =
+            (i128::from(track.start.0) * i128::from(sr) / i128::from(Ticks::PER_SECOND)) as i64;
+        for (part, &(start, end)) in parts.iter_mut().zip(&ranges) {
+            let from = (start - offset).clamp(0, frames);
+            let to = (end - offset).clamp(0, frames);
+            for index in from..to {
+                let dst = (index + offset - start) as usize * channels;
+                let src = index as usize * track_channels;
+                for c in 0..channels {
+                    part[dst + c] += gain * track.samples[src + c.min(track_channels - 1)];
+                }
+            }
+        }
+    }
+    Ok(parts)
+}
+
+/// A new audio frame of interleaved float samples.
+fn audio_frame(samples: &[f32], sr: u32, channels: u16, pts: i64) -> Result<Frame, ExportError> {
+    let frame = Frame::new()?;
+    let count = samples.len() / usize::from(channels);
+    // SAFETY: a new frame gets its own buffer for `count` packed float samples of `channels`
+    // channels, which the copy fills.
+    unsafe {
+        let f = frame.0;
+        (*f).format = ffi::AV_SAMPLE_FMT_FLT;
+        (*f).nb_samples = count as i32;
+        (*f).sample_rate = sr as i32;
+        (*f).pts = pts;
+        ffi::av_channel_layout_default(&raw mut (*f).ch_layout, i32::from(channels));
+        check("av_frame_get_buffer", ffi::av_frame_get_buffer(f, 0))?;
+        ptr::copy_nonoverlapping(samples.as_ptr(), (*f).data[0].cast::<f32>(), samples.len());
+    }
+    Ok(frame)
+}
+
+/// `samples` played `factor` times as fast with the same pitch (FFmpeg `atempo`).
+fn atempo(samples: &[f32], sr: u32, channels: u16, factor: f64) -> Result<Vec<f32>, ExportError> {
+    let layout = match channels {
+        1 => "mono".to_string(),
+        2 => "stereo".to_string(),
+        n => format!("{n}c"),
+    };
+    let mut graph = Graph::new(
+        true,
+        &format!("time_base=1/{sr}:sample_rate={sr}:sample_fmt=flt:channel_layout={layout}"),
+        ptr::null_mut(),
+        &format!("atempo=tempo={factor},aformat=sample_fmts=flt"),
+    )?;
+    let mut out = Vec::with_capacity((samples.len() as f64 / factor) as usize + 8192);
+    let mut collect = |graph: &mut Graph| -> Result<(), ExportError> {
+        while let Some(frame) = graph.pull()? {
+            // SAFETY: the sink gives packed float frames (`aformat`) of `nb_samples` samples
+            // of `channels` channels.
+            unsafe {
+                let f = frame.0;
+                let n = (*f).nb_samples.max(0) as usize * usize::from(channels);
+                out.extend_from_slice(std::slice::from_raw_parts((*f).data[0].cast::<f32>(), n));
+            }
+        }
+        Ok(())
+    };
+    let step = TEMPO_CHUNK_FRAMES * usize::from(channels);
+    for (i, chunk) in samples.chunks(step).enumerate() {
+        let pts = (i * TEMPO_CHUNK_FRAMES) as i64;
+        graph.push(Some(audio_frame(chunk, sr, channels, pts)?))?;
+        collect(&mut graph)?;
+    }
+    graph.push(None)?;
+    collect(&mut graph)?;
+    Ok(out)
+}
+
+/// Limits the interleaved `samples` to `ceiling` with a look-ahead limiter: the gain falls
+/// smoothly over 5 ms before a peak, so each sample stays at or below `ceiling`, and rises
+/// again with a release of 80 ms. Samples that stay below `ceiling` do not change.
+pub(crate) fn limit(samples: &mut [f32], channels: usize, sr: u32, ceiling: f32) {
+    let frames = samples.len() / channels.max(1);
+    if samples.iter().all(|s| s.abs() <= ceiling) {
+        return;
+    }
+    let needed: Vec<f32> = samples
+        .chunks_exact(channels)
+        .map(|frame| {
+            let peak = frame.iter().fold(0f32, |m, s| m.max(s.abs()));
+            if peak > ceiling { ceiling / peak } else { 1.0 }
+        })
+        .collect();
+    let reach = (sr * LIMIT_LOOKAHEAD_MS / 1000).max(1) as usize;
+    // The lowest needed gain within `reach` frames on each side (a monotonic queue).
+    let mut low = vec![1f32; frames];
+    let mut queue: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
+    for i in 0..frames + reach {
+        if i < frames {
+            while queue.back().is_some_and(|&b| needed[b] >= needed[i]) {
+                queue.pop_back();
+            }
+            queue.push_back(i);
+        }
+        if i >= reach {
+            let center = i - reach;
+            while queue.front().is_some_and(|&f| f + 2 * reach < i) {
+                queue.pop_front();
+            }
+            low[center] = queue.front().map_or(1.0, |&f| needed[f]);
+        }
+    }
+    // The mean of `low` over the same window: smooth, and at a peak at or below its need,
+    // because each value in the window of a peak includes that peak.
+    let mut sums = vec![0f64; frames + 1];
+    for i in 0..frames {
+        sums[i + 1] = sums[i] + f64::from(low[i]);
+    }
+    let coef = (1.0 - (-1.0 / (f64::from(sr) * LIMIT_RELEASE_SECONDS)).exp()) as f32;
+    let mut gain = 1f32;
+    for i in 0..frames {
+        let from = i.saturating_sub(reach);
+        let to = (i + reach + 1).min(frames);
+        let smooth = ((sums[to] - sums[from]) / (to - from) as f64) as f32;
+        gain = smooth.min(gain + (1.0 - gain) * coef);
+        for s in &mut samples[i * channels..(i + 1) * channels] {
+            *s = (*s * gain).clamp(-ceiling, ceiling);
+        }
+    }
 }
 
 fn read_packets(
@@ -323,29 +756,33 @@ fn decode_ranges(
     Ok(out)
 }
 
+/// Encodes interleaved float `samples` to AAC-LC.
 fn encode(
-    track: &AudioTrack,
+    sample_rate: u32,
+    channels: u16,
+    bitrate: u32,
     samples: &[f32],
     coder: Coder,
     cancel: &AtomicBool,
 ) -> Result<AudioOut, ExportError> {
-    let bitrate = track.bitrate;
     let mut encoder = match coder {
-        Coder::Quality => AacEncoder::new(track.sample_rate, track.channels, bitrate)?,
-        Coder::Fast => AacEncoder::new_fast(track.sample_rate, track.channels, bitrate)?,
+        Coder::Quality => AacEncoder::new(sample_rate, channels, bitrate)?,
+        Coder::Fast => AacEncoder::new_fast(sample_rate, channels, bitrate)?,
     };
-    let channels = usize::from(track.channels);
-    let sr = i64::from(track.sample_rate);
+    let sr = i64::from(sample_rate);
     let mut packets = Vec::new();
-    for (i, chunk) in samples.chunks(ENCODE_CHUNK_FRAMES * channels).enumerate() {
+    for (i, chunk) in samples
+        .chunks(ENCODE_CHUNK_FRAMES * usize::from(channels))
+        .enumerate()
+    {
         if cancel.load(Ordering::Relaxed) {
             return Err(ExportError::Cancelled);
         }
         let first = (i * ENCODE_CHUNK_FRAMES) as i64;
         let chunk = AudioChunk {
             time: Ticks(first * Ticks::PER_SECOND / sr),
-            sample_rate: track.sample_rate,
-            channels: track.channels,
+            sample_rate,
+            channels,
             samples: chunk.to_vec(),
         };
         packets.extend(encoder.encode(&chunk)?.into_iter().map(Arc::new));
@@ -356,4 +793,38 @@ fn encode(
         packets,
         copied: false,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_limiter_holds_the_ceiling_and_leaves_quiet_sound_alone() {
+        let sr = 48_000u32;
+        // 1 kHz stereo at 0.3, with a burst at 2.0 from 0.5 s to 0.51 s.
+        let mut samples = Vec::new();
+        for i in 0..sr {
+            let t = f64::from(i) / f64::from(sr);
+            let level = if (0.5..0.51).contains(&t) { 2.0 } else { 0.3 };
+            let v = (level * (2.0 * std::f64::consts::PI * 1000.0 * t).sin()) as f32;
+            samples.extend([v, v]);
+        }
+        let original = samples.clone();
+        limit(&mut samples, 2, sr, LIMIT_CEILING);
+        let peak = samples.iter().fold(0f32, |m, s| m.max(s.abs()));
+        assert!(peak <= LIMIT_CEILING, "peak {peak}");
+        // More than the look-ahead before the burst: unchanged.
+        let before = (0.49 * f64::from(sr)) as usize * 2;
+        assert_eq!(&samples[..before], &original[..before]);
+        // 0.4 s after the burst the release is done.
+        let after = (0.91 * f64::from(sr)) as usize * 2;
+        for (a, b) in samples[after..].iter().zip(&original[after..]) {
+            assert!((a - b).abs() <= 0.003, "{a} vs {b}");
+        }
+        // Sound below the ceiling does not change at all.
+        let mut quiet = original[..before].to_vec();
+        limit(&mut quiet, 2, sr, LIMIT_CEILING);
+        assert_eq!(quiet, &original[..before]);
+    }
 }

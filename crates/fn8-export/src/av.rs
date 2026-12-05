@@ -196,6 +196,86 @@ impl Drop for BufferRef {
     }
 }
 
+/// A CUDA device context: the device of the decoder, the filters and the encoder.
+pub(crate) fn cuda_device() -> Result<BufferRef, ExportError> {
+    let mut device: *mut ffi::AVBufferRef = ptr::null_mut();
+    // SAFETY: creates a new CUDA device context; on success `device` owns one reference.
+    let ret = unsafe {
+        ffi::av_hwdevice_ctx_create(
+            &raw mut device,
+            ffi::AV_HWDEVICE_TYPE_CUDA,
+            ptr::null(),
+            ptr::null_mut(),
+            0,
+        )
+    };
+    check("av_hwdevice_ctx_create(cuda)", ret)?;
+    Ok(BufferRef(device))
+}
+
+/// Copies the CUDA frame `frame` into memory as NV12, with its properties.
+pub(crate) fn download(frame: &Frame) -> Result<Frame, ExportError> {
+    let sw = Frame::new()?;
+    // SAFETY: `frame.0` is a valid CUDA frame; the transfer allocates the buffers of the
+    // empty frame `sw.0` in the format set here.
+    unsafe {
+        (*sw.0).format = ffi::AV_PIX_FMT_NV12;
+        check(
+            "av_hwframe_transfer_data(download)",
+            ffi::av_hwframe_transfer_data(sw.0, frame.0, 0),
+        )?;
+        check(
+            "av_frame_copy_props",
+            ffi::av_frame_copy_props(sw.0, frame.0),
+        )?;
+    }
+    Ok(sw)
+}
+
+/// A pool of CUDA NV12 frames of one size, for frames that come back from memory.
+pub(crate) struct UploadPool(BufferRef);
+
+impl UploadPool {
+    /// A pool of `width` x `height` frames on `device`.
+    pub(crate) fn new(device: &BufferRef, width: u32, height: u32) -> Result<Self, ExportError> {
+        // SAFETY: `device.0` is a valid CUDA device context; the frames context takes its own
+        // reference. The fields are set before `av_hwframe_ctx_init`, as the API requires.
+        unsafe {
+            let ctx = ffi::av_hwframe_ctx_alloc(device.0);
+            if ctx.is_null() {
+                return Err(no_memory("av_hwframe_ctx_alloc"));
+            }
+            let pool = UploadPool(BufferRef(ctx));
+            let frames = (*ctx).data.cast::<ffi::AVHWFramesContext>();
+            (*frames).format = ffi::AV_PIX_FMT_CUDA;
+            (*frames).sw_format = ffi::AV_PIX_FMT_NV12;
+            (*frames).width = width as i32;
+            (*frames).height = height as i32;
+            check("av_hwframe_ctx_init", ffi::av_hwframe_ctx_init(ctx))?;
+            Ok(pool)
+        }
+    }
+
+    /// A CUDA copy of the NV12 frame `sw`, with its properties.
+    pub(crate) fn upload(&self, sw: &Frame) -> Result<Frame, ExportError> {
+        let hw = Frame::new()?;
+        // SAFETY: the pool is initialized; `hw.0` is empty and gets a pool frame, then the
+        // data of the valid frame `sw.0`.
+        unsafe {
+            check(
+                "av_hwframe_get_buffer",
+                ffi::av_hwframe_get_buffer((self.0).0, hw.0, 0),
+            )?;
+            check(
+                "av_hwframe_transfer_data(upload)",
+                ffi::av_hwframe_transfer_data(hw.0, sw.0, 0),
+            )?;
+            check("av_frame_copy_props", ffi::av_frame_copy_props(hw.0, sw.0))?;
+        }
+        Ok(hw)
+    }
+}
+
 /// Opens `codec` on `ctx` with `options`. Calls `avcodec_open2` directly, because the
 /// `rsmpeg` 0.18 wrapper frees the options twice when the open fails. Returns an error that
 /// names the options the codec did not use.

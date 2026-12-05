@@ -1,9 +1,11 @@
-//! The size rules: segment checks, keyframe snapping, output format and predicted size.
-//! No file access, so `fn8-ui` predicts with the same code.
+//! The size rules: edit checks, keyframe snapping, crop, output format, predicted size and
+//! export time. No file access, so `fn8-ui` predicts with the same code.
 
 use fn8_types::budget::{Encoding, OutputFormat, pick_output, video_bitrate};
+use fn8_types::edit::{ClipEdits, KeptSegment, Speed};
 
-use crate::{ExportError, ExportMode, ExportPlan, ExportTarget, Segment, SourceInfo};
+use crate::smooth::CHUNK_FRAMES;
+use crate::{ExportError, ExportMode, ExportPlan, ExportTarget, SourceInfo};
 
 /// About 1 KB/s of MP4 overhead (`docs/PLAN.md` section 5.6).
 const MP4_OVERHEAD_BYTES_PER_SECOND: f64 = 1000.0;
@@ -14,35 +16,30 @@ const RETRY_EXTRA: f64 = 0.03;
 /// A retry never lowers the bitrate below this part of the previous bitrate.
 const RETRY_MIN_FACTOR: f64 = 0.1;
 
+/// Export time model, measured on the owner's PC (RTX 4070, Ryzen 7 5800X3D) with the
+/// `gpu_` tests of this crate: a fixed start, then time per pixel of each decoded source frame,
+/// each encoded output frame, each output frame with text, and each Smooth output frame.
+const START_MS: f64 = 400.0;
+/// Milliseconds per million decoded source pixels.
+const DECODE_MS_PER_MPIXEL: f64 = 0.55;
+/// Milliseconds per million encoded output pixels.
+const ENCODE_MS_PER_MPIXEL: f64 = 1.1;
+/// Milliseconds per million output pixels of a frame with text (download, blend, upload).
+const TEXT_MS_PER_MPIXEL: f64 = 2.5;
+/// Milliseconds per million output pixels of a Smooth frame (frame files, RIFE, blend).
+const SMOOTH_MS_PER_MPIXEL: f64 = 78.0;
+/// Milliseconds to start the RIFE helper for one chunk of frames.
+const SMOOTH_START_MS: f64 = 1700.0;
+/// Milliseconds of a keyframe copy per second of kept clip.
+const COPY_MS_PER_SECOND: f64 = 10.0;
+
 fn invalid<T>(text: &str) -> Result<T, ExportError> {
     Err(ExportError::InvalidJob(text.into()))
 }
 
-/// Checks that `segments` are kept ranges of a clip of `duration_ms`: at least one, each
-/// longer than 0, in order, not overlapping, and inside the clip.
-pub fn validate_segments(segments: &[Segment], duration_ms: u32) -> Result<(), ExportError> {
-    if segments.is_empty() {
-        return invalid("no segment to keep");
-    }
-    let mut previous_end = 0;
-    for segment in segments {
-        if segment.end_ms <= segment.start_ms {
-            return invalid("a segment ends before it starts");
-        }
-        if segment.start_ms < previous_end {
-            return invalid("segments overlap or are out of order");
-        }
-        if segment.end_ms > duration_ms {
-            return invalid("a segment ends after the clip");
-        }
-        previous_end = segment.end_ms;
-    }
-    Ok(())
-}
-
-/// Summed length of `segments` in milliseconds.
-pub fn kept_ms(segments: &[Segment]) -> u32 {
-    segments.iter().map(|s| s.len_ms()).sum()
+/// Summed length of `segments` in source milliseconds.
+pub fn kept_ms(segments: &[KeptSegment]) -> u32 {
+    segments.iter().map(|s| s.end_ms - s.start_ms).sum()
 }
 
 /// One keyframe each whole second of a clip of `duration_ms`: the 1 s GOP of fn8 clips.
@@ -51,11 +48,15 @@ pub fn whole_second_keyframes(duration_ms: u32) -> Vec<u32> {
 }
 
 /// Cut points of a keyframe copy. Each start moves back to the keyframe at or before it.
-/// Each end moves up to the next keyframe at or after it, or to the clip end. Segments that
-/// then touch or overlap become one segment.
+/// Each end moves up to the next keyframe at or after it, or to the clip end. Ranges that
+/// then touch or overlap become one range. The result has the speed 1x.
 ///
 /// `keyframes_ms` is ascending. Empty: [`whole_second_keyframes`].
-pub fn snap_segments(segments: &[Segment], keyframes_ms: &[u32], duration_ms: u32) -> Vec<Segment> {
+pub fn snap_segments(
+    segments: &[KeptSegment],
+    keyframes_ms: &[u32],
+    duration_ms: u32,
+) -> Vec<KeptSegment> {
     let default_keyframes;
     let keyframes = if keyframes_ms.is_empty() {
         default_keyframes = whole_second_keyframes(duration_ms);
@@ -63,7 +64,7 @@ pub fn snap_segments(segments: &[Segment], keyframes_ms: &[u32], duration_ms: u3
     } else {
         keyframes_ms
     };
-    let mut snapped: Vec<Segment> = Vec::with_capacity(segments.len());
+    let mut snapped: Vec<KeptSegment> = Vec::with_capacity(segments.len());
     for segment in segments {
         let below = keyframes.partition_point(|&k| k <= segment.start_ms);
         let start = if below == 0 { 0 } else { keyframes[below - 1] };
@@ -75,13 +76,38 @@ pub fn snap_segments(segments: &[Segment], keyframes_ms: &[u32], duration_ms: u3
             .min(duration_ms);
         match snapped.last_mut() {
             Some(last) if start <= last.end_ms => last.end_ms = last.end_ms.max(end),
-            _ => snapped.push(Segment {
+            _ => snapped.push(KeptSegment {
                 start_ms: start,
                 end_ms: end,
+                speed: Speed::Normal,
             }),
         }
     }
     snapped
+}
+
+/// The columns of the source that a 9:16 crop keeps (`design/v2/spec.md` section 6.11).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CropArea {
+    /// The first kept column (even).
+    pub x: u32,
+    /// The kept width (even): 9/16 of the height, or the source width if that is smaller.
+    pub width: u32,
+}
+
+/// The 9:16 crop of a `width` x `height` picture at `position` (the left edge as a part of
+/// the free width: 0.0 left, 0.5 center, 1.0 right). Full height, width 9/16 of the height
+/// rounded to an even number, never wider than the source (no scale up).
+pub fn crop_area(width: u32, height: u32, position: f64) -> CropArea {
+    let even = |value: f64| ((value / 2.0).round() as u32 * 2).max(2);
+    let crop_width = even(f64::from(height) * 9.0 / 16.0).min(width & !1).max(2);
+    let free = width.saturating_sub(crop_width);
+    let x = even(position.clamp(0.0, 1.0) * f64::from(free)).min(free & !1);
+    let x = if position <= 0.0 { 0 } else { x };
+    CropArea {
+        x,
+        width: crop_width,
+    }
 }
 
 /// The source format that `target` permits: a [`ExportTarget::Fit`] can lower the height
@@ -106,20 +132,74 @@ fn capped_source(target: ExportTarget, width: u32, height: u32, fps: u32) -> (u3
     }
 }
 
-/// The plan of an export of `source` with `encoding` (the codec and the format order of the
-/// re-encode), without a file.
+/// Estimated export time in milliseconds (see [`START_MS`]).
+fn estimate_ms(
+    source: &SourceInfo,
+    edits: &ClipEdits,
+    output: &OutputFormat,
+    output_ms: u32,
+) -> u32 {
+    let mpixel = |w: u32, h: u32| f64::from(w) * f64::from(h) / 1e6;
+    let decoded_frames =
+        f64::from(kept_ms(&edits.kept_segments())) / 1000.0 * f64::from(source.fps);
+    let out_frames = (u64::from(output_ms) * u64::from(output.fps)).div_ceil(1000) as f64;
+    let out_mpixel = mpixel(output.width, output.height);
+    let text_ms: u32 = edits
+        .texts
+        .iter()
+        .map(|t| {
+            edits
+                .kept_segments()
+                .iter()
+                .map(|s| {
+                    let start = t.start_ms.max(s.start_ms);
+                    let end = t.end_ms.min(s.end_ms);
+                    s.speed.output_ms(end.saturating_sub(start))
+                })
+                .sum::<u32>()
+        })
+        .sum();
+    let text_frames = f64::from(text_ms) / 1000.0 * f64::from(output.fps);
+    let mut total = START_MS
+        + decoded_frames * mpixel(source.width, source.height) * DECODE_MS_PER_MPIXEL
+        + out_frames * out_mpixel * ENCODE_MS_PER_MPIXEL
+        + text_frames * out_mpixel * TEXT_MS_PER_MPIXEL;
+    if edits.smooth {
+        let chunks: f64 = edits
+            .kept_segments()
+            .iter()
+            .map(|s| {
+                let frames = u64::from(s.speed.output_ms(s.end_ms - s.start_ms))
+                    * u64::from(output.fps)
+                    / 1000;
+                frames.div_ceil(CHUNK_FRAMES as u64).max(1) as f64
+            })
+            .sum();
+        total += out_frames * out_mpixel * SMOOTH_MS_PER_MPIXEL + chunks * SMOOTH_START_MS;
+    }
+    total.round().clamp(0.0, f64::from(u32::MAX)) as u32
+}
+
+/// The plan of an export of `source` with `edits` and `encoding` (the codec and the format
+/// order of the re-encode), without a file.
 ///
 /// Rules:
-/// - A keyframe copy uses [`snap_segments`]. It keeps the source format, and its size is
-///   the part of the source size that its kept length is.
-/// - [`ExportTarget::Original`] keeps the source format and the source video bitrate.
-/// - A [`ExportTarget::Fit`] re-encode uses `fn8_types::budget::video_bitrate` for the kept
-///   length in whole seconds (rounded up), but never more than the source video bitrate.
+/// - The edits must pass `ClipEdits::validate` for the source length.
+/// - A keyframe copy needs `ClipEdits::is_cuts_only` ([`ExportError::CopyNeedsReencode`]).
+///   It uses [`snap_segments`], keeps the source format, and its size is the part of the
+///   source size that its kept length is.
+/// - A re-encode lasts `ClipEdits::output_ms` (the speed of each part applies). A 9:16 crop
+///   ([`crop_area`]) makes the picture narrower, and the source video bitrate that a target
+///   may use shrinks with the kept part of the picture.
+/// - [`ExportTarget::Original`] keeps the source format (after the crop) and the source video
+///   bitrate (for the kept part of the picture).
+/// - A [`ExportTarget::Fit`] re-encode uses `fn8_types::budget::video_bitrate` for the export
+///   length in whole seconds (rounded up), but never more than that source video bitrate.
 ///   The output format is `pick_output` with `encoding`, or the source format when the
 ///   source bitrate is lower than the budget.
 pub fn plan_source(
     source: &SourceInfo,
-    segments: &[Segment],
+    edits: &ClipEdits,
     target: ExportTarget,
     mode: ExportMode,
     encoding: Encoding,
@@ -130,26 +210,38 @@ pub fn plan_source(
     if source.duration_ms == 0 {
         return invalid("source duration must be greater than zero");
     }
-    validate_segments(segments, source.duration_ms)?;
+    edits
+        .validate(source.duration_ms)
+        .map_err(|err| ExportError::InvalidJob(err.to_string()))?;
     let limit = target.limit_bytes();
     if limit == Some(0) {
         return invalid("size limit must be greater than zero");
     }
+    if mode == ExportMode::KeyframeCopy && !edits.is_cuts_only() {
+        return Err(ExportError::CopyNeedsReencode);
+    }
 
     let segments = match mode {
-        ExportMode::KeyframeCopy => {
-            snap_segments(segments, &source.keyframes_ms, source.duration_ms)
-        }
-        ExportMode::Reencode => segments.to_vec(),
+        ExportMode::KeyframeCopy => snap_segments(
+            &edits.kept_segments(),
+            &source.keyframes_ms,
+            source.duration_ms,
+        ),
+        ExportMode::Reencode => edits.kept_segments(),
     };
     let kept = kept_ms(&segments);
-    let seconds = f64::from(kept) / 1000.0;
+    let output_ms = match mode {
+        ExportMode::KeyframeCopy => kept,
+        ExportMode::Reencode => edits.output_ms(),
+    };
+    let seconds = f64::from(output_ms) / 1000.0;
     let source_total_bps = source.bytes as f64 * 8.0 * 1000.0 / f64::from(source.duration_ms);
     let source_video_bps =
-        (source_total_bps - f64::from(source.audio_bitrate)).clamp(0.0, f64::from(u32::MAX)) as u32;
+        (source_total_bps - f64::from(source.audio_bitrate)).clamp(0.0, f64::from(u32::MAX));
     let plan = |output: OutputFormat, video: Option<u32>, predicted_bytes: u64| ExportPlan {
         segments: segments.clone(),
         kept_ms: kept,
+        output_ms,
         width: output.width,
         height: output.height,
         fps: output.fps,
@@ -159,12 +251,30 @@ pub fn plan_source(
         limit_bytes: limit,
         predicted_bytes,
         fits_limit: limit.is_none_or(|l| predicted_bytes <= l),
+        estimated_ms: match mode {
+            ExportMode::KeyframeCopy => (START_MS + seconds * COPY_MS_PER_SECOND).round() as u32,
+            ExportMode::Reencode => estimate_ms(source, edits, &output, output_ms),
+        },
     };
 
-    let (width, height, fps) = match mode {
-        ExportMode::KeyframeCopy => (source.width, source.height, source.fps),
-        ExportMode::Reencode => capped_source(target, source.width, source.height, source.fps),
-    };
+    if mode == ExportMode::KeyframeCopy {
+        let ratio = f64::from(kept) / f64::from(source.duration_ms);
+        let predicted = (source.bytes as f64 * ratio).round().max(1.0) as u64;
+        let output = OutputFormat {
+            width: source.width,
+            height: source.height,
+            fps: source.fps,
+            below_quality_floor: false,
+        };
+        return Ok(plan(output, Some(source_video_bps as u32), predicted));
+    }
+
+    let crop_width = edits.crop_9x16.map_or(source.width, |p| {
+        crop_area(source.width, source.height, p).width
+    });
+    let source_video_bps =
+        (source_video_bps * f64::from(crop_width) / f64::from(source.width)).round() as u32;
+    let (width, height, fps) = capped_source(target, crop_width, source.height, source.fps);
     let source_output = OutputFormat {
         width,
         height,
@@ -172,13 +282,19 @@ pub fn plan_source(
         below_quality_floor: false,
     };
 
-    let Some(limit_bytes) = limit.filter(|_| mode == ExportMode::Reencode) else {
-        let ratio = f64::from(kept) / f64::from(source.duration_ms);
-        let predicted = (source.bytes as f64 * ratio).round().max(1.0) as u64;
-        return Ok(plan(source_output, Some(source_video_bps), predicted));
+    let Some(limit_bytes) = limit else {
+        let stream_bytes =
+            (f64::from(source_video_bps) + f64::from(source.audio_bitrate)) * seconds / 8.0;
+        let predicted = (stream_bytes + seconds * MP4_OVERHEAD_BYTES_PER_SECOND).round() as u64;
+        return Ok(plan(
+            source_output,
+            Some(source_video_bps),
+            predicted.max(1),
+        ));
     };
 
-    let Some(budget) = video_bitrate(limit_bytes, kept.div_ceil(1000), source.audio_bitrate) else {
+    let Some(budget) = video_bitrate(limit_bytes, output_ms.div_ceil(1000), source.audio_bitrate)
+    else {
         let predicted = (f64::from(source.audio_bitrate) * seconds / 8.0).round() as u64;
         return Ok(plan(
             pick_output(width, height, 1, fps, encoding),
@@ -212,27 +328,70 @@ pub fn retry_bitrate(bitrate: u32, bytes: u64, limit_bytes: u64) -> u32 {
 #[cfg(test)]
 mod tests {
     use fn8_types::config::EncodeProfile;
+    use fn8_types::edit::{Part, TextItem, TextSize, TrackMix};
+    use fn8_types::tracks::TrackId;
 
     use super::*;
 
     /// [`plan_source`] with the `Classic` profile (H.264), the rules of `docs/PLAN.md` 5.6.
     fn classic(
         source: &SourceInfo,
-        segments: &[Segment],
+        edits: &ClipEdits,
         target: ExportTarget,
         mode: ExportMode,
     ) -> Result<ExportPlan, ExportError> {
         plan_source(
             source,
-            segments,
+            edits,
             target,
             mode,
             EncodeProfile::Classic.encoding(true),
         )
     }
 
-    fn seg(start_ms: u32, end_ms: u32) -> Segment {
-        Segment { start_ms, end_ms }
+    fn seg(start_ms: u32, end_ms: u32) -> KeptSegment {
+        KeptSegment {
+            start_ms,
+            end_ms,
+            speed: Speed::Normal,
+        }
+    }
+
+    /// Edits of a clip of `duration_ms` that keep `kept` (in order, with their speed) and
+    /// remove the rest.
+    fn keeping(duration_ms: u32, kept: &[(u32, u32, Speed)]) -> ClipEdits {
+        let removed = |start_ms, end_ms| Part {
+            start_ms,
+            end_ms,
+            removed: true,
+            speed: Speed::Normal,
+        };
+        let mut parts = Vec::new();
+        let mut at = 0;
+        for &(start_ms, end_ms, speed) in kept {
+            if start_ms > at {
+                parts.push(removed(at, start_ms));
+            }
+            parts.push(Part {
+                start_ms,
+                end_ms,
+                removed: false,
+                speed,
+            });
+            at = end_ms;
+        }
+        if at < duration_ms {
+            parts.push(removed(at, duration_ms));
+        }
+        ClipEdits {
+            parts,
+            ..ClipEdits::new(duration_ms)
+        }
+    }
+
+    fn cuts(duration_ms: u32, kept: &[(u32, u32)]) -> ClipEdits {
+        let kept: Vec<_> = kept.iter().map(|&(s, e)| (s, e, Speed::Normal)).collect();
+        keeping(duration_ms, &kept)
     }
 
     fn source_1600x900(bytes: u64, duration_ms: u32) -> SourceInfo {
@@ -256,14 +415,27 @@ mod tests {
     }
 
     #[test]
-    fn segments_must_be_ordered_non_empty_and_inside_the_clip() {
-        assert!(validate_segments(&[], 1000).is_err());
-        assert!(validate_segments(&[seg(5, 5)], 1000).is_err());
-        assert!(validate_segments(&[seg(0, 1001)], 1000).is_err());
-        assert!(validate_segments(&[seg(500, 900), seg(100, 200)], 1000).is_err());
-        assert!(validate_segments(&[seg(0, 500), seg(400, 900)], 1000).is_err());
-        assert!(validate_segments(&[seg(0, 500), seg(500, 900)], 1000).is_ok());
-        assert!(validate_segments(&[seg(0, 300), seg(600, 1000)], 1000).is_ok());
+    fn edits_must_pass_the_rules_of_the_contract() {
+        let source = source_1600x900(60_000_000, 30_000);
+        let gap = ClipEdits {
+            parts: vec![Part {
+                start_ms: 0,
+                end_ms: 20_000,
+                removed: false,
+                speed: Speed::Normal,
+            }],
+            ..ClipEdits::new(30_000)
+        };
+        assert!(matches!(
+            classic(&source, &gap, fit(20_000_000), ExportMode::Reencode),
+            Err(ExportError::InvalidJob(_))
+        ));
+        let mut crop = ClipEdits::new(30_000);
+        crop.crop_9x16 = Some(1.5);
+        assert!(matches!(
+            classic(&source, &crop, fit(20_000_000), ExportMode::Reencode),
+            Err(ExportError::InvalidJob(_))
+        ));
     }
 
     #[test]
@@ -295,12 +467,61 @@ mod tests {
     }
 
     #[test]
+    fn copy_refuses_every_edit_that_is_not_a_cut() {
+        let source = source_1600x900(30_000_000, 30_000);
+        let copy = |edits: &ClipEdits| {
+            classic(
+                &source,
+                edits,
+                ExportTarget::Original,
+                ExportMode::KeyframeCopy,
+            )
+        };
+        assert!(copy(&cuts(30_000, &[(0, 10_000), (16_000, 30_000)])).is_ok());
+        let mut variants = Vec::new();
+        variants.push(keeping(30_000, &[(0, 30_000, Speed::Double)]));
+        let mut e = ClipEdits::new(30_000);
+        e.crop_9x16 = Some(0.5);
+        variants.push(e);
+        let mut e = ClipEdits::new(30_000);
+        e.texts.push(TextItem {
+            start_ms: 1_000,
+            end_ms: 4_000,
+            text: "GG".into(),
+            x: 0.5,
+            y: 0.7,
+            size: TextSize::M,
+        });
+        variants.push(e);
+        let mut e = ClipEdits::new(30_000);
+        e.tracks.push(TrackMix {
+            id: TrackId::Mic,
+            gain_db: 0,
+            muted: true,
+        });
+        variants.push(e);
+        let mut e = ClipEdits::new(30_000);
+        e.mix_gain_db = -6;
+        variants.push(e);
+        let mut e = ClipEdits::new(30_000);
+        e.smooth = true;
+        variants.push(e);
+        for edits in &variants {
+            assert!(
+                matches!(copy(edits), Err(ExportError::CopyNeedsReencode)),
+                "{edits:?}"
+            );
+            assert!(classic(&source, edits, ExportTarget::Original, ExportMode::Reencode).is_ok());
+        }
+    }
+
+    #[test]
     fn fit_20mb_matches_the_plan_table() {
         // docs/PLAN.md section 5.6: 20 MB, 30 s from 1600 x 900 is 4.94 Mbps at 900p60.
         let source = source_1600x900(60_000_000, 30_000);
         let plan = classic(
             &source,
-            &[seg(0, 30_000)],
+            &ClipEdits::new(30_000),
             fit(20_000_000),
             ExportMode::Reencode,
         )
@@ -313,7 +534,7 @@ mod tests {
         let source = source_1600x900(120_000_000, 60_000);
         let plan = classic(
             &source,
-            &[seg(0, 60_000)],
+            &ClipEdits::new(60_000),
             fit(20_000_000),
             ExportMode::Reencode,
         )
@@ -330,7 +551,7 @@ mod tests {
         };
         let plan = classic(
             &source,
-            &[seg(0, 60_000)],
+            &ClipEdits::new(60_000),
             fit(50_000_000),
             ExportMode::Reencode,
         )
@@ -342,11 +563,70 @@ mod tests {
     #[test]
     fn cuts_count_only_the_kept_length() {
         let source = source_1600x900(60_000_000, 30_000);
-        let cuts = [seg(0, 8_000), seg(12_000, 20_000), seg(26_000, 30_000)];
-        let plan = classic(&source, &cuts, fit(20_000_000), ExportMode::Reencode).unwrap();
-        assert_eq!(plan.kept_ms, 20_000);
-        assert_eq!(plan.segments, cuts.to_vec());
+        let edits = cuts(30_000, &[(0, 8_000), (12_000, 20_000), (26_000, 30_000)]);
+        let plan = classic(&source, &edits, fit(20_000_000), ExportMode::Reencode).unwrap();
+        assert_eq!((plan.kept_ms, plan.output_ms), (20_000, 20_000));
+        assert_eq!(plan.segments, edits.kept_segments());
         assert_eq!(plan.video_bitrate, video_bitrate(20_000_000, 20, 128_000));
+    }
+
+    #[test]
+    fn speed_sets_the_export_length_and_the_budget() {
+        // 10 s at 1x + 10 s at 2x + 10 s at 0.5x = 10 + 5 + 20 s.
+        let source = source_1600x900(60_000_000, 30_000);
+        let edits = keeping(
+            30_000,
+            &[
+                (0, 10_000, Speed::Normal),
+                (10_000, 20_000, Speed::Double),
+                (20_000, 30_000, Speed::Half),
+            ],
+        );
+        let plan = classic(&source, &edits, fit(50_000_000), ExportMode::Reencode).unwrap();
+        assert_eq!((plan.kept_ms, plan.output_ms), (30_000, 35_000));
+        assert_eq!(plan.video_bitrate, video_bitrate(50_000_000, 35, 128_000));
+        assert!(plan.fits_limit);
+        let seconds = 35.0;
+        let expected = (f64::from(plan.video_bitrate.unwrap()) + 128_000.0) * seconds / 8.0
+            + seconds * MP4_OVERHEAD_BYTES_PER_SECOND;
+        assert_eq!(plan.predicted_bytes, expected.round() as u64);
+    }
+
+    #[test]
+    fn crop_9x16_is_full_height_even_and_never_scaled_up() {
+        assert_eq!(crop_area(1600, 900, 0.5), CropArea { x: 548, width: 506 });
+        assert_eq!(crop_area(1600, 900, 0.0), CropArea { x: 0, width: 506 });
+        assert_eq!(
+            crop_area(1600, 900, 1.0),
+            CropArea {
+                x: 1094,
+                width: 506
+            }
+        );
+        assert_eq!(crop_area(1920, 1080, 0.5).width, 608);
+        // A picture that is narrower than 9:16 keeps its width.
+        assert_eq!(crop_area(400, 900, 0.5), CropArea { x: 0, width: 400 });
+
+        let source = source_1600x900(60_000_000, 30_000);
+        let mut edits = ClipEdits::new(30_000);
+        edits.crop_9x16 = Some(0.5);
+        let plan = classic(
+            &source,
+            &edits,
+            ExportTarget::Original,
+            ExportMode::Reencode,
+        )
+        .unwrap();
+        assert_eq!((plan.width, plan.height, plan.fps), (506, 900, 60));
+        // Original keeps the source bitrate for the kept part of the picture.
+        let source_video: f64 = 60_000_000.0 * 8.0 / 30.0 - 128_000.0;
+        assert_eq!(
+            plan.video_bitrate,
+            Some((source_video * 506.0 / 1600.0).round() as u32)
+        );
+        let plan = classic(&source, &edits, fit(20_000_000), ExportMode::Reencode).unwrap();
+        assert_eq!((plan.width, plan.height), (506, 900));
+        assert!(plan.fits_limit);
     }
 
     #[test]
@@ -354,7 +634,7 @@ mod tests {
         let source = source_1600x900(14_000_000, 30_000);
         let plan = classic(
             &source,
-            &[seg(0, 30_000)],
+            &ClipEdits::new(30_000),
             fit(50_000_000),
             ExportMode::Reencode,
         )
@@ -367,16 +647,11 @@ mod tests {
     #[test]
     fn a_tiny_limit_leaves_no_video() {
         let source = source_1600x900(60_000_000, 30_000);
-        let plan = classic(
-            &source,
-            &[seg(0, 30_000)],
-            fit(100_000),
-            ExportMode::Reencode,
-        )
-        .unwrap();
+        let whole = ClipEdits::new(30_000);
+        let plan = classic(&source, &whole, fit(100_000), ExportMode::Reencode).unwrap();
         assert_eq!(plan.video_bitrate, None);
         assert!(!plan.fits_limit);
-        assert!(classic(&source, &[seg(0, 30_000)], fit(0), ExportMode::Reencode).is_err());
+        assert!(classic(&source, &whole, fit(0), ExportMode::Reencode).is_err());
     }
 
     #[test]
@@ -384,7 +659,7 @@ mod tests {
         let source = source_1600x900(30_000_000, 30_000);
         let plan = classic(
             &source,
-            &[seg(1_400, 9_250)],
+            &cuts(30_000, &[(1_400, 9_250)]),
             ExportTarget::Original,
             ExportMode::KeyframeCopy,
         )
@@ -395,7 +670,7 @@ mod tests {
         // A copy for a Fit target only fits when the copy is small enough.
         let plan = classic(
             &source,
-            &[seg(0, 30_000)],
+            &ClipEdits::new(30_000),
             fit(20_000_000),
             ExportMode::KeyframeCopy,
         )
@@ -411,7 +686,13 @@ mod tests {
             max_height: Some(720),
             max_fps: Some(30),
         };
-        let plan = classic(&source, &[seg(0, 30_000)], target, ExportMode::Reencode).unwrap();
+        let plan = classic(
+            &source,
+            &ClipEdits::new(30_000),
+            target,
+            ExportMode::Reencode,
+        )
+        .unwrap();
         assert_eq!((plan.width, plan.height, plan.fps), (1280, 720, 30));
     }
 
@@ -425,7 +706,7 @@ mod tests {
         let format = |profile: EncodeProfile, av1: bool| {
             let plan = plan_source(
                 &source,
-                &[seg(0, 30_000)],
+                &ClipEdits::new(30_000),
                 fit(20_000_000),
                 ExportMode::Reencode,
                 profile.encoding(av1),
@@ -440,6 +721,30 @@ mod tests {
         // Without an AV1 encoder: H.264 with the order of the profile.
         assert_eq!(format(EncodeProfile::Fluid, false), (1600, 900, 60));
         assert_eq!(format(EncodeProfile::Sharp, false), (1920, 1080, 30));
+    }
+
+    #[test]
+    fn smooth_and_text_add_export_time() {
+        let source = source_1600x900(60_000_000, 30_000);
+        let plain = ClipEdits::new(30_000);
+        let time = |edits: &ClipEdits| {
+            classic(&source, edits, fit(20_000_000), ExportMode::Reencode)
+                .unwrap()
+                .estimated_ms
+        };
+        let mut text = plain.clone();
+        text.texts.push(TextItem {
+            start_ms: 0,
+            end_ms: 10_000,
+            text: "ACE".into(),
+            x: 0.5,
+            y: 0.7,
+            size: TextSize::L,
+        });
+        let mut smooth = plain.clone();
+        smooth.smooth = true;
+        assert!(time(&plain) < time(&text));
+        assert!(time(&smooth) > 10 * time(&plain));
     }
 
     #[test]

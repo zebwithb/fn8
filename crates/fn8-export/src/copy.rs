@@ -5,13 +5,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use bytes::Bytes;
 use fn8_types::Ticks;
+use fn8_types::edit::KeptSegment;
 use fn8_types::media::{Packet, Rational, StreamKind, VideoStreamInfo};
 use rsmpeg::ffi;
 
+use crate::ExportError;
 use crate::av::{AvPacket, Input, check, q2d};
 use crate::probe::Source;
 use crate::run::VideoOut;
-use crate::{ExportError, Segment};
 
 /// One video packet of the source.
 struct RawPacket {
@@ -36,7 +37,7 @@ pub(crate) fn ticks(value: i64, time_base: Rational) -> Ticks {
 /// the audio.
 pub(crate) fn copy_video(
     source: &Source,
-    segments: &[Segment],
+    segments: &[KeptSegment],
     bitrate: u32,
     cancel: &AtomicBool,
 ) -> Result<(VideoOut, Vec<(f64, f64)>), ExportError> {

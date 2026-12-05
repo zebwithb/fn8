@@ -8,7 +8,9 @@
   1. It builds the UI (bun run build), fn8.exe, fn8-update.exe and fn8-ui.exe
      (with tauri/custom-protocol) in release mode.
   2. It writes the package folder %LOCALAPPDATA%\fn8\updates\<version>+<sha>\
-     with the 3 programs, the FFmpeg DLLs and manifest.json (version, sha,
+     with the 3 programs, the FFmpeg DLLs, the Smooth helper (rife-ncnn-vulkan.exe,
+     vcomp140.dll, the rife-v4.6 model folder and LICENSE-rife-ncnn-vulkan.txt,
+     from .dev\rife-ncnn-vulkan-20221029) and manifest.json (version, sha,
      built_at, notes, and the SHA-256 and size of each file).
      version = <major>.<minor> of the workspace, then the number of commits.
      notes   = the subjects of the merge commits since the previous package.
@@ -26,12 +28,19 @@
   Publish although the working tree has uncommitted changes (tests only: the
   sha then does not name the built code).
 
+.PARAMETER DryRun
+  Write the package folder only, to check its content: no build, no
+  manifest, no install. It copies the programs that target\release already
+  has, the FFmpeg DLLs and the Smooth helper, then lists the files. Set
+  FN8_UPDATES_DIR to a folder in scratch\ for a test.
+
 .EXAMPLE
   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/publish.ps1 -Install
 #>
 param(
     [switch]$Install,
-    [switch]$AllowDirty
+    [switch]$AllowDirty,
+    [switch]$DryRun
 )
 
 $ErrorActionPreference = 'Stop'
@@ -54,7 +63,7 @@ function Invoke-Updater([string]$Exe, [string[]]$Arguments) {
 }
 
 # 1. The commit to publish.
-if (-not $AllowDirty -and (git status --porcelain)) {
+if (-not $AllowDirty -and -not $DryRun -and (git status --porcelain)) {
     throw 'The working tree has uncommitted changes. Commit them first, or use -AllowDirty for a test.'
 }
 $cargoToml = Get-Content (Join-Path $repo 'Cargo.toml') -Raw
@@ -91,15 +100,17 @@ if ($previous) {
 $notes = @(git log --merges --format=%s @range)
 
 # 3. The release build.
-Push-Location (Join-Path $repo 'ui')
-try {
-    if (-not (Test-Path 'node_modules')) { Invoke-Checked 'bun install' { bun install --frozen-lockfile } }
-    Invoke-Checked 'bun run build' { bun run build }
-} finally {
-    Pop-Location
+if (-not $DryRun) {
+    Push-Location (Join-Path $repo 'ui')
+    try {
+        if (-not (Test-Path 'node_modules')) { Invoke-Checked 'bun install' { bun install --frozen-lockfile } }
+        Invoke-Checked 'bun run build' { bun run build }
+    } finally {
+        Pop-Location
+    }
+    Invoke-Checked 'cargo build (fn8, fn8-update)' { cargo build --release -p fn8 -p fn8-update }
+    Invoke-Checked 'cargo build (fn8-ui)' { cargo build --release -p fn8-ui --features tauri/custom-protocol }
 }
-Invoke-Checked 'cargo build (fn8, fn8-update)' { cargo build --release -p fn8 -p fn8-update }
-Invoke-Checked 'cargo build (fn8-ui)' { cargo build --release -p fn8-ui --features tauri/custom-protocol }
 
 # The FFmpeg DLLs: the bin folder next to the lib folder that .cargo/config.toml names.
 $config = Get-Content (Join-Path $repo '.cargo\config.toml') -Raw
@@ -108,14 +119,35 @@ $ffmpegBin = Join-Path (Split-Path -Parent (Join-Path $repo $Matches[1])) 'bin'
 $dlls = @(Get-ChildItem (Join-Path $ffmpegBin '*.dll'))
 if ($dlls.Count -eq 0) { throw "No FFmpeg DLLs in $ffmpegBin. Run scripts/dev-setup.ps1." }
 
+# The Smooth helper of fn8-export: fn8-ui.exe finds it next to itself.
+$rife = Join-Path $repo '.dev\rife-ncnn-vulkan-20221029'
+$rifeItems = @('rife-ncnn-vulkan.exe', 'vcomp140.dll', 'rife-v4.6', 'LICENSE-rife-ncnn-vulkan.txt')
+foreach ($item in $rifeItems) {
+    if (-not (Test-Path (Join-Path $rife $item))) { throw "No $item in $rife. Run scripts/dev-setup.ps1." }
+}
+
 # 4. The package folder. The manifest is written last, so the app never sees half a package.
 $package = Join-Path $updates "$version+$sha"
 if (Test-Path $package) { Remove-Item $package -Recurse -Force }
 New-Item -ItemType Directory -Path $package | Out-Null
 foreach ($exe in 'fn8.exe', 'fn8-ui.exe', 'fn8-update.exe') {
-    Copy-Item (Join-Path $target "release\$exe") $package
+    $built = Join-Path $target "release\$exe"
+    if ($DryRun -and -not (Test-Path $built)) {
+        Write-Host "Dry run: no $built, not copied."
+        continue
+    }
+    Copy-Item $built $package
 }
 $dlls | Copy-Item -Destination $package
+foreach ($item in $rifeItems) {
+    Copy-Item (Join-Path $rife $item) $package -Recurse
+}
+
+if ($DryRun) {
+    Write-Host "Dry run package: $package"
+    Get-ChildItem $package -Recurse -File | ForEach-Object { Write-Host "  $($_.FullName.Substring($package.Length + 1))" }
+    return
+}
 
 $notesFile = Join-Path ([IO.Path]::GetTempPath()) "fn8-notes-$version.txt"
 [IO.File]::WriteAllLines($notesFile, [string[]]$notes, (New-Object Text.UTF8Encoding $false))
