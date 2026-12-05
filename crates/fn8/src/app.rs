@@ -130,7 +130,11 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     let (ctrl_tx, ctrl_rx) = crossbeam_channel::bounded(1);
     route_ctrl_c(ctrl_tx)?;
 
-    say!("fn8 test build. Press Ctrl+C to stop.");
+    if args.console {
+        say!("fn8 runs. Press Ctrl+C to stop.");
+    } else {
+        say!("fn8 runs.");
+    }
 
     let (tray_tx, tray_rx) = crossbeam_channel::unbounded();
     let tray = if args.no_tray {
