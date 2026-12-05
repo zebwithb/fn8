@@ -130,9 +130,26 @@ pub(crate) fn current_user_only_sd() -> io::Result<SecurityDescriptor> {
 
 #[cfg(test)]
 mod tests {
-    use windows::Win32::Security::DACL_SECURITY_INFORMATION;
+    use windows::Win32::Security::Authorization::ConvertStringSidToSidW;
+    use windows::Win32::Security::{DACL_SECURITY_INFORMATION, PSID};
 
     use super::*;
+
+    /// The SID string of a trustee in SDDL text. SDDL writes some accounts as an alias (the
+    /// built-in Administrator is `LA`), so compare SIDs, not text.
+    fn canonical_sid(trustee: &str) -> String {
+        let wide: Vec<u16> = trustee.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut sid = PSID::default();
+        // SAFETY: `wide` is NUL-terminated and lives for the call; `sid` is a valid out pointer.
+        unsafe { ConvertStringSidToSidW(PCWSTR(wide.as_ptr()), &mut sid) }.unwrap();
+        let _sid_guard = LocalFreeGuard(sid.0);
+        let mut text = PWSTR::null();
+        // SAFETY: `sid` is a valid SID from `ConvertStringSidToSidW`; `text` is a valid out pointer.
+        unsafe { ConvertSidToStringSidW(sid, &mut text) }.unwrap();
+        let _text_guard = LocalFreeGuard(text.0.cast());
+        // SAFETY: `ConvertSidToStringSidW` produces a valid NUL-terminated UTF-16 string.
+        unsafe { text.to_string() }.unwrap()
+    }
 
     #[test]
     fn pipe_dacl_grants_only_current_user() {
@@ -142,6 +159,10 @@ mod tests {
         let dacl = sd
             .serialize(DACL_SECURITY_INFORMATION.0, |s| s.to_string_lossy())
             .unwrap();
-        assert_eq!(dacl, format!("D:P(A;;GA;;;{sid})"));
+        let trustee = dacl
+            .strip_prefix("D:P(A;;GA;;;")
+            .and_then(|rest| rest.strip_suffix(')'))
+            .unwrap_or_else(|| panic!("not one Allow Generic-All ACE: {dacl}"));
+        assert_eq!(canonical_sid(trustee), sid, "{dacl}");
     }
 }
