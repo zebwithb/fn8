@@ -1449,6 +1449,123 @@ button.thumb-cell.is-hover {
   aspect-ratio: 16 / 9;
 }
 
+/* ---------- Editor: crop and text on the picture ---------- */
+
+/* These parts lie on the picture box (the box of the video picture, without the letterbox).
+   Positions are percentages of that box. */
+
+/* The 9:16 crop: 2 shades hide what the export drops. */
+.crop-shade {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+  background: var(--scrim);
+}
+
+/* The crop frame has the full height. A drag moves it left and right. */
+.crop-frame {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+  border: var(--line-strong) solid var(--handle);
+  outline: var(--line) solid var(--on-handle);
+  cursor: ew-resize;
+}
+
+.crop-frame::before,
+.crop-frame::after {
+  position: absolute;
+  top: 50%;
+  width: 6px;
+  height: 32px;
+  margin-top: -16px;
+  outline: var(--line) solid var(--on-handle);
+  background: var(--handle);
+  content: "";
+}
+
+.crop-frame::before {
+  left: -4px;
+}
+
+.crop-frame::after {
+  right: -4px;
+}
+
+/* The size of the picture that the export makes. */
+.crop-format {
+  position: absolute;
+  top: var(--space-1);
+  left: var(--space-1);
+  padding: 0 var(--space-1);
+  background: var(--scrim);
+  color: var(--on-scrim);
+  font: var(--font-caption-strong);
+  white-space: nowrap;
+}
+
+/* A text item on the video: white, bold, with a black edge. The style has no options.
+   The UI sets left, top (the center of the text) and font-size (a part of the picture height). */
+.video-text {
+  position: absolute;
+  z-index: 1;
+  padding: 2px 6px;
+  border: var(--line) solid transparent;
+  color: var(--video-text);
+  font-weight: 700;
+  line-height: 1.2;
+  text-shadow:
+    -1px -1px 0 var(--video-text-edge),
+    1px -1px 0 var(--video-text-edge),
+    -1px 1px 0 var(--video-text-edge),
+    1px 1px 0 var(--video-text-edge),
+    0 2px 0 var(--video-text-edge);
+  white-space: nowrap;
+  transform: translate(-50%, -50%);
+  cursor: move;
+}
+
+.video-text.is-selected,
+.video-text.is-editing {
+  border-color: var(--handle);
+  outline: var(--line) solid var(--on-handle);
+}
+
+/* While the user types: a dashed frame and a caret. */
+.video-text.is-editing {
+  border-style: dashed;
+  cursor: text;
+}
+
+.video-text.is-editing::after {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 2px;
+  background: var(--video-text);
+  vertical-align: -0.12em;
+  content: "";
+}
+
+/* The controls of the selected text item: the size and Remove. */
+.video-text-tools {
+  position: absolute;
+  top: calc(100% + var(--space-2));
+  left: 50%;
+  display: flex;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border: var(--line) solid var(--stroke-control);
+  background: var(--surface-raised);
+  color: var(--text);
+  font: var(--font-body);
+  text-shadow: none;
+  transform: translateX(-50%);
+  cursor: default;
+}
+
 .transport {
   display: flex;
   flex: none;
@@ -1469,7 +1586,7 @@ button.thumb-cell.is-hover {
   font-weight: 700;
 }
 
-/* The length of the selection, then the sound controls. */
+/* The length of the export, then the sound controls of the player. */
 .transport-end {
   display: flex;
   align-items: center;
@@ -1479,15 +1596,99 @@ button.thumb-cell.is-hover {
   font: var(--font-caption);
 }
 
-.timeline {
-  position: relative;
+/* ---------- Editor: edit tools ---------- */
+
+/* One row above the timeline. Split, Remove and the speed apply to the part at the playhead. */
+.tools {
+  display: flex;
   flex: none;
-  height: calc(var(--ruler-height) + var(--filmstrip-height) + 28px);
-  margin: 0 var(--handle-width);
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--control-height);
+  white-space: nowrap;
+}
+
+.tools.is-locked {
+  opacity: 0.5;
+}
+
+/* A label, a help glyph, the segments and the key hint. */
+.tool-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: var(--space-2);
+}
+
+.tools-end {
+  margin-left: auto;
+}
+
+/* ---------- Editor: timeline ---------- */
+
+/* Rows from top to bottom: the ruler, the text lane (only if the clip has a text item), the
+   video, and one lane for each sound track. Each row has a head (the left column) and a body.
+   All bodies have the same time axis. The marks that cross the rows are in .tl-over. */
+.timeline {
+  --tl-top: var(--ruler-height); /* the top of the video row */
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  padding-bottom: var(--handle-label-room);
+}
+
+.timeline--text {
+  --tl-top: calc(var(--ruler-height) + var(--lane-text-height));
 }
 
 .timeline.is-locked {
   opacity: 0.5;
+}
+
+.tl-row {
+  display: flex;
+  flex: none;
+}
+
+.tl-row--ruler {
+  height: var(--ruler-height);
+}
+
+.tl-row--text {
+  height: var(--lane-text-height);
+}
+
+.tl-row--video {
+  height: var(--filmstrip-height);
+}
+
+.tl-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  width: var(--lane-head-width);
+  padding: 0 var(--space-2);
+  border: solid var(--stroke);
+  border-width: 0 var(--line) var(--line) 0;
+  background: var(--surface);
+}
+
+/* Data at the right of a head: the start and the length of the selected text item. */
+.tl-head-data {
+  margin-left: auto;
+  color: var(--text-secondary);
+  font: var(--font-caption);
+  white-space: nowrap;
+}
+
+/* The handles need room at the left of 0:00 and at the right of the end. */
+.tl-body {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  margin: 0 var(--handle-width);
 }
 
 /* The ruler: one tick for each second, and a label for each 10 s. */
@@ -1528,30 +1729,260 @@ button.thumb-cell.is-hover {
   border-right: var(--line) solid var(--video-bg);
 }
 
-.trim-dim {
+/* A text item in the text lane: its bar gives the time range. */
+.text-bar {
   position: absolute;
-  top: var(--ruler-height);
-  height: var(--filmstrip-height);
-  background: var(--scrim);
+  top: 2px;
+  bottom: 2px;
+  display: block;
+  min-width: 0;
+  padding: 0 var(--space-1);
+  overflow: hidden;
+  border: var(--line) solid var(--stroke-control);
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+  font: var(--font-caption);
+  line-height: 14px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.selection {
+.text-bar:hover {
+  border-color: var(--text);
+}
+
+/* The selected text item. The thick ends take a drag. */
+.text-bar.is-selected {
+  border-color: var(--text);
+  border-right-width: 3px;
+  border-left-width: 3px;
+  background: var(--selected);
+  color: var(--text);
+  font-weight: 700;
+}
+
+/* ---------- Editor: sound lanes ---------- */
+
+/* One lane for each sound track: Game, Discord, Mic. An old clip has one lane: Mix.
+   The lane is a group with a name (aria-label). The mute toggle has aria-pressed. */
+.lane-head {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 0;
+  height: var(--lane-height);
+}
+
+/* Row 1: the name, the peak level, the mute toggle. Row 2: the volume slider, the volume. */
+.lane-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 20px;
+}
+
+.lane-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font: var(--font-caption-strong);
+  letter-spacing: var(--label-spacing);
+  text-transform: uppercase;
+}
+
+.lane-peak,
+.lane-gain {
+  flex: none;
+  color: var(--text-secondary);
+  font: var(--font-caption);
+  white-space: nowrap;
+}
+
+.lane-gain {
+  min-width: 44px;
+  text-align: right;
+}
+
+/* A peak level over 0 dB: the export limits the sound, and that can be audible. */
+.lane-peak.is-over {
+  padding: 0 var(--space-1);
+  background: var(--inv);
+  color: var(--on-inv);
+  font-weight: 700;
+}
+
+.lane-mute {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 20px;
+  padding: 0;
+  border: var(--line) solid var(--stroke-control);
+  background: var(--control);
+  color: var(--text);
+}
+
+.lane-mute:hover {
+  border-color: var(--text);
+  background: var(--control-hover);
+}
+
+.lane-mute .ico {
+  width: 12px;
+  height: 12px;
+}
+
+/* A muted track: the toggle is inverse and has the crossed speaker. */
+.lane-mute[aria-pressed="true"] {
+  border-color: var(--inv);
+  background: var(--inv);
+  color: var(--on-inv);
+}
+
+.slider--lane {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  height: 20px;
+}
+
+.slider--lane .slider-thumb {
+  height: 12px;
+  margin-top: -6px;
+}
+
+/* The mark at 0 dB on a volume slider. */
+.slider-zero {
   position: absolute;
-  top: var(--ruler-height);
+  top: 50%;
+  width: var(--line);
+  height: 12px;
+  margin-top: -6px;
+  background: var(--stroke-control);
+}
+
+/* The body of a lane. The line in the center is silence. */
+.lane-wave {
+  height: var(--lane-height);
+  border-bottom: var(--line) solid var(--stroke);
+  background: linear-gradient(var(--stroke), var(--stroke)) left center / 100% 1px no-repeat var(--bg);
+}
+
+/* The waveform is an SVG with 2 shapes of steps (straight lines only): the peak level in
+   gray, and the average level (RMS) in the text color. The height is the level in dB:
+   the lane edge is 0 dB, the center is -48 dB or less. Loud parts are high and solid.
+   Quiet parts are low. */
+.wave {
+  display: block;
+  width: 100%;
+  height: 100%;
+  shape-rendering: crispEdges;
+}
+
+.wave-peak {
+  fill: var(--stroke-control);
+}
+
+.wave-rms {
+  fill: var(--text);
+}
+
+/* A muted lane: the waveform is an outline with no fill. */
+.lane:has(.lane-mute[aria-pressed="true"]) .wave-peak {
+  fill: none;
+  stroke: var(--stroke-control);
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+}
+
+.lane:has(.lane-mute[aria-pressed="true"]) .wave-rms {
+  display: none;
+}
+
+.lane:has(.lane-mute[aria-pressed="true"]) .lane-name {
+  color: var(--text-secondary);
+}
+
+/* ---------- Editor: marks on the timeline ---------- */
+
+/* The layer above the bodies of the rows. A position is a percentage of the clip length. */
+.tl-over {
+  position: absolute;
+  top: 0;
+  right: var(--handle-width);
+  bottom: var(--handle-label-room);
+  left: calc(var(--lane-head-width) + var(--handle-width));
+  pointer-events: none;
+}
+
+.tl-over > * {
+  pointer-events: auto;
+}
+
+/* A range that the export drops: before the start, after the end, and each removed part.
+   The video gets dark. The lanes fade to the background. */
+.tl-drop {
+  position: absolute;
+  top: var(--tl-top);
+  bottom: 0;
+  background: linear-gradient(var(--scrim) var(--filmstrip-height), var(--lane-dim) var(--filmstrip-height));
+  pointer-events: none;
+}
+
+/* A kept part: a line above and below the video. */
+.kept {
+  position: absolute;
+  top: var(--tl-top);
   height: var(--filmstrip-height);
   border-top: var(--line-strong) solid var(--handle);
   border-bottom: var(--line-strong) solid var(--handle);
+  pointer-events: none;
+}
+
+/* From the start to the end of the export. It holds the 2 handles and their times. */
+.selection {
+  position: absolute;
+  top: var(--tl-top);
+  bottom: 0;
+  pointer-events: none;
+}
+
+.selection > * {
+  pointer-events: auto;
+}
+
+/* The start and the end continue as lines through the lanes: the trim also cuts the sound. */
+.selection::before,
+.selection::after {
+  position: absolute;
+  top: var(--filmstrip-height);
+  bottom: 0;
+  width: var(--line);
+  background: var(--text);
+  content: "";
+}
+
+.selection::before {
+  left: calc(-1 * var(--line));
+}
+
+.selection::after {
+  right: calc(-1 * var(--line));
 }
 
 /* A handle is outside the selection: its inner edge is the cut point. */
 .handle {
   position: absolute;
-  top: calc(-1 * var(--line-strong));
-  bottom: calc(-1 * var(--line-strong));
+  top: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   width: var(--handle-width);
+  height: var(--filmstrip-height);
   border: var(--line) solid var(--on-handle);
   background: var(--handle);
   cursor: ew-resize;
@@ -1572,6 +2003,7 @@ button.thumb-cell.is-hover {
   right: calc(-1 * var(--handle-width));
 }
 
+/* The time of a handle, below the last lane. */
 .handle-label {
   position: absolute;
   top: calc(100% + 6px);
@@ -1582,18 +2014,77 @@ button.thumb-cell.is-hover {
   white-space: nowrap;
 }
 
-.handle--start .handle-label {
-  left: -1px;
+.handle-label--start {
+  left: calc(-1 * var(--handle-width));
 }
 
-.handle--end .handle-label {
-  right: -1px;
+.handle-label--end {
+  right: calc(-1 * var(--handle-width));
 }
 
-/* The whole-second range that Save copy uses, when a handle is between 2 seconds. */
+/* A split: the border between 2 parts. It crosses each row, because a cut applies to the
+   video and to each track. The short bar at the top makes it different from the playhead. */
+.split {
+  position: absolute;
+  top: calc(var(--ruler-height) - 6px);
+  bottom: 0;
+  width: var(--line);
+  outline: var(--line) solid var(--bg);
+  background: var(--text);
+}
+
+.split::before {
+  position: absolute;
+  top: 0;
+  left: -3px;
+  width: 7px;
+  height: 2px;
+  outline: var(--line) solid var(--bg);
+  background: var(--text);
+  content: "";
+}
+
+/* The tag of a removed part: a cross and the length. */
+.cut-tag {
+  position: absolute;
+  top: calc(var(--tl-top) + var(--space-1));
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 18px;
+  margin-left: 6px;
+  padding: 0 var(--space-1);
+  border: var(--line) solid var(--on-scrim);
+  background: var(--scrim);
+  color: var(--on-scrim);
+  font: var(--font-caption);
+  white-space: nowrap;
+}
+
+.cut-tag .ico {
+  width: 10px;
+  height: 10px;
+}
+
+/* A part with a speed other than 1x: a band along the top of the video, with the speed.
+   The band joins the line above the kept part. */
+.speed {
+  position: absolute;
+  top: var(--tl-top);
+  height: 16px;
+  padding: 0 var(--space-1);
+  overflow: hidden;
+  border-bottom: var(--line) solid var(--on-handle);
+  background: var(--handle);
+  color: var(--on-handle);
+  font: var(--font-caption-strong);
+  white-space: nowrap;
+}
+
+/* The whole-second range that Save copy uses, when a part does not start on a whole second. */
 .ghost {
   position: absolute;
-  top: calc(var(--ruler-height) + var(--filmstrip-height) + 2px);
+  top: calc(100% + 2px);
   height: 5px;
   border: solid var(--text);
   border-width: 0 var(--line);
@@ -1603,8 +2094,8 @@ button.thumb-cell.is-hover {
 .playhead {
   position: absolute;
   top: 4px;
+  bottom: 0;
   width: 2px;
-  height: calc(var(--ruler-height) + var(--filmstrip-height) - 4px);
   margin-left: -1px;
   border: 0;
   outline: var(--line) solid var(--on-handle);
