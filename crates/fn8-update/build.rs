@@ -38,7 +38,10 @@ fn main() {
     // A resource script string needs each backslash twice.
     let quoted = |path: &Path| {
         let absolute = std::path::absolute(path).expect("an absolute path");
-        format!("\"{}\"", absolute.display().to_string().replace('\\', "\\\\"))
+        format!(
+            "\"{}\"",
+            absolute.display().to_string().replace('\\', "\\\\")
+        )
     };
     let rc = out.join("fn8-update.rc");
     let script = format!("1 ICON {}\n1 24 {}\n", quoted(&icon), quoted(&manifest));
