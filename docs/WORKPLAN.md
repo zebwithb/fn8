@@ -138,7 +138,8 @@ The main thread writes these briefs after it reviews the wave 1 results, because
 | [WP-UP2](workplan/WP-UP2.md) | Settings > App: `Check` button for updates; automatic check at start and hourly | omp Opus, low | UP1 |
 | [WP-E1](workplan/WP-E1.md) | Encoding profiles Fluid (AV1, 60 fps first), Sharp (AV1, resolution first), Classic (H.264); AV1 live and export | omp Opus, high | Q2, X1, REC, UP1 |
 | [WP-N1](workplan/WP-N1.md) | Spike: native fn8 app with CPUI (library, player, design v2 theme), measured against Tauri + WebView2; decides a move | omp Opus, high | none Decided: stay on Tauri (owner: "the cpui native seemed worse"); crate removed |
-| [WP-D6](workplan/WP-D6.md) | App icon: terminal-style spin-offs of variant B (not like 7-Zip) | omp Fable, high | D5 (branch) |
+| [WP-D6](workplan/WP-D6.md) | App icon: terminal-style spin-offs of variant B (not like 7-Zip) | omp Fable, high | D5 (branch) Decided: not merged (owner: "B is nicest"); fn8 keeps variant B |
+| [WP-D7](workplan/WP-D7.md) | App icon experiment: 4 more modern versions of the key cap (variant B) on a preview sheet; nothing that ships changes | omp Fable, high | D5 |
 | [WP-UP1](workplan/WP-UP1.md) | Install folder, one `fn8` shortcut, no console window, in-app update from a local channel | omp Opus, high | REC, U2, A5 |
 | [WP-D4](workplan/WP-D4.md) | Editor design v2.1: cuts, track volume and mute, speed, 9:16 crop, text, waveform lanes | omp Fable, high | D3 |
 | [WP-R2](workplan/WP-R2.md) | Research: smooth motion (interpolation, frame blending) with demos on an owner clip | omp Opus, low | none |
