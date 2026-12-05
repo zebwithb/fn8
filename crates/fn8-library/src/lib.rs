@@ -1,12 +1,17 @@
 //! Clip library: the index of saved clips.
 //!
-//! Work package WP-L1 (`docs/workplan/WP-L1.md`). Platform-neutral.
-//! The MP4 files are the source of truth. The index is `%LOCALAPPDATA%\fn8\library.db`.
+//! Work packages WP-L1 (`docs/workplan/WP-L1.md`) and WP-A4 (the separate tracks file).
+//! Platform-neutral. The MP4 files are the source of truth. The index is
+//! `%LOCALAPPDATA%\fn8\library.db`.
 //!
 //! # Rules
 //!
 //! - fn8 never deletes a file permanently. Removal always goes through a [`Recycler`].
 //! - Favorites are never removed by [`Library::enforce_cap`].
+//! - The tracks file of a clip (`fn8_types::tracks::tracks_path`) follows its clip: remove,
+//!   rename and the storage cap move both files, the storage size counts both, and the scan
+//!   never lists a tracks file as a clip. `Library::set_tracks` records the tracks after the
+//!   recorder wrote the file; `read_track_list` reads them from the file.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -20,6 +25,8 @@ pub use db::{
     BUSY_TIMEOUT_MS, ClipFilter, LATEST_SCHEMA_VERSION, Library, LibraryError, ScanFailure,
     ScanReport,
 };
-pub use mp4::{Mp4Error, Mp4Info, parse_mp4_bytes, parse_mp4_reader, read_mp4_info};
+pub use mp4::{
+    Mp4Error, Mp4Info, parse_mp4_bytes, parse_mp4_reader, read_mp4_info, read_track_list,
+};
 pub use naming::{LocalStamp, clip_path, sanitize_name};
 pub use recycler::{Recycler, TrashRecycler};

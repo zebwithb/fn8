@@ -48,13 +48,13 @@ struct PreparedPacket<'a> {
     sort_ticks: i64,
 }
 
-struct FormatGuard {
-    fmt_ctx: *mut ffi::AVFormatContext,
-    pkt: *mut ffi::AVPacket,
+pub(crate) struct FormatGuard {
+    pub(crate) fmt_ctx: *mut ffi::AVFormatContext,
+    pub(crate) pkt: *mut ffi::AVPacket,
 }
 
 impl FormatGuard {
-    fn close_io(&mut self) -> Result<(), MediaError> {
+    pub(crate) fn close_io(&mut self) -> Result<(), MediaError> {
         if !self.fmt_ctx.is_null() {
             // SAFETY: `self.fmt_ctx` is valid and owned by `self`; `avio_closep` flushes,
             // closes `pb` if non-null, and sets `(*self.fmt_ctx).pb` to null.
@@ -143,7 +143,7 @@ pub fn save_within_limit(
 }
 
 /// Runs `work`. If it fails, removes `part` so that no partial file remains.
-fn with_part_cleanup<T>(
+pub(crate) fn with_part_cleanup<T>(
     part: &Path,
     work: impl FnOnce() -> Result<T, MediaError>,
 ) -> Result<T, MediaError> {
@@ -168,7 +168,7 @@ fn write_part(clip: &ClipPackets, part: &Path) -> Result<MuxStats, MediaError> {
     Ok(stats)
 }
 
-fn rename_part(part: &Path, out: &Path) -> Result<(), MediaError> {
+pub(crate) fn rename_part(part: &Path, out: &Path) -> Result<(), MediaError> {
     std::fs::rename(part, out).map_err(|source| MediaError::Io {
         path: out.to_path_buf(),
         source,
@@ -217,14 +217,14 @@ fn validate_rational(name: &str, r: Rational) -> Result<(), MediaError> {
     Ok(())
 }
 
-fn to_av_rational(r: Rational) -> ffi::AVRational {
+pub(crate) fn to_av_rational(r: Rational) -> ffi::AVRational {
     ffi::AVRational {
         num: r.num,
         den: r.den,
     }
 }
 
-fn part_path(out: &Path) -> Result<PathBuf, MediaError> {
+pub(crate) fn part_path(out: &Path) -> Result<PathBuf, MediaError> {
     let Some(file_name) = out.file_name() else {
         return Err(MediaError::InvalidOutputPath(out.to_path_buf()));
     };
@@ -557,7 +557,7 @@ fn mux_to_part(clip: &ClipPackets, part: &Path) -> Result<MuxStats, MediaError> 
 ///
 /// # Safety
 /// `par` must be a valid, uniquely owned `*mut AVCodecParameters`.
-unsafe fn set_codecpar_extradata(
+pub(crate) unsafe fn set_codecpar_extradata(
     par: *mut ffi::AVCodecParameters,
     data: &[u8],
 ) -> Result<(), MediaError> {

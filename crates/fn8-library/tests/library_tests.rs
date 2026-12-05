@@ -10,9 +10,10 @@ use std::time::{Duration, Instant};
 
 use fn8_library::{
     ClipFilter, LATEST_SCHEMA_VERSION, Library, LibraryError, LocalStamp, Mp4Error, Recycler,
-    clip_path, parse_mp4_bytes, read_mp4_info, sanitize_name,
+    clip_path, parse_mp4_bytes, read_mp4_info, read_track_list, sanitize_name,
 };
 use fn8_types::clip::ClipMeta;
+use fn8_types::tracks::{TrackId, TrackInfo, tracks_path};
 
 // ---------------------------------------------------------------------------
 // Test helpers: FakeRecycler & spec-compliant MP4 box builder
@@ -216,6 +217,42 @@ fn build_sample_mp4_v1(timescale: u32, duration: u64, width: u32, height: u32) -
     out
 }
 
+/// A tracks file (`<clip name>.tracks.m4a`): one sound track for each `(title, channels)`,
+/// with the title as the `hdlr` name and an `mp4a` sample entry, as FFmpeg writes it.
+fn build_tracks_file(tracks: &[(&str, u16)]) -> Vec<u8> {
+    let mut moov_payload = make_mvhd_v0(1_000, 30_000);
+    for (i, &(title, channels)) in tracks.iter().enumerate() {
+        let mut hdlr = vec![0u8; 24];
+        hdlr[8..12].copy_from_slice(b"soun");
+        hdlr.extend_from_slice(title.as_bytes());
+        hdlr.push(0);
+        // reserved (6), data_reference_index (2), version, revision, vendor (8),
+        // channelcount (2), samplesize (2), pre_defined, reserved (4), samplerate (4).
+        let mut entry = vec![0u8; 28];
+        entry[7] = 1;
+        entry[16..18].copy_from_slice(&channels.to_be_bytes());
+        entry[18..20].copy_from_slice(&16u16.to_be_bytes());
+        entry[24..28].copy_from_slice(&(48_000u32 << 16).to_be_bytes());
+        let mut stsd = vec![0u8; 4];
+        stsd.extend_from_slice(&1u32.to_be_bytes());
+        stsd.extend_from_slice(&make_box(b"mp4a", &entry));
+        let stbl = make_box(b"stbl", &make_box(b"stsd", &stsd));
+        let mut mdia = make_box(b"hdlr", &hdlr);
+        mdia.extend_from_slice(&make_box(b"minf", &stbl));
+        let mut trak = make_tkhd_v0(i as u32 + 1, 0, 0);
+        trak.extend_from_slice(&make_box(b"mdia", &mdia));
+        moov_payload.extend_from_slice(&make_box(b"trak", &trak));
+    }
+    let mut out = make_ftyp();
+    out.extend_from_slice(&make_box(b"moov", &moov_payload));
+    out.extend_from_slice(&make_box(b"mdat", &[0xCC; 300]));
+    out
+}
+
+fn file_len(path: &Path) -> u64 {
+    fs::metadata(path).unwrap().len()
+}
+
 fn sample_meta(path: PathBuf, game: &str, created_unix_ms: i64, bytes: u64) -> ClipMeta {
     ClipMeta {
         path,
@@ -229,6 +266,7 @@ fn sample_meta(path: PathBuf, game: &str, created_unix_ms: i64, bytes: u64) -> C
         fps: 60,
         favorite: false,
         title: None,
+        tracks: Vec::new(),
     }
 }
 
@@ -846,4 +884,170 @@ fn clip_path_sanitizes_avoids_reserved_names_and_handles_collisions() {
         third,
         root.join("CS2").join("CS2 2026-12-04 21-30-05 (3).mp4")
     );
+}
+
+// ---------------------------------------------------------------------------
+// WP-A4 acceptance 6: the tracks file follows its clip
+// ---------------------------------------------------------------------------
+
+fn three_tracks() -> Vec<TrackInfo> {
+    vec![
+        TrackInfo::new(TrackId::Game, 2),
+        TrackInfo::new(TrackId::Discord, 2),
+        TrackInfo::new(TrackId::Mic, 1),
+    ]
+}
+
+#[test]
+fn scan_pairs_tracks_files_and_never_lists_them_as_clips() {
+    let dir = tempfile::tempdir().unwrap();
+    let clip_root = dir.path().join("clips");
+    let game_dir = clip_root.join("Overwatch");
+    fs::create_dir_all(&game_dir).unwrap();
+    let lib = Library::open(&dir.path().join("library.db"), &clip_root).unwrap();
+
+    let a = game_dir.join("Overwatch 1.mp4");
+    let b = game_dir.join("Overwatch 2.mp4");
+    fs::write(&a, build_sample_mp4_v0(1_000, 30_000, 1600, 900, Some(60))).unwrap();
+    fs::write(&b, build_sample_mp4_v0(1_000, 30_000, 1600, 900, Some(60))).unwrap();
+    let a_tracks = tracks_path(&a);
+    fs::write(
+        &a_tracks,
+        build_tracks_file(&[("Game", 2), ("Discord", 2), ("Mic", 1)]),
+    )
+    .unwrap();
+    // A tracks file without its clip, and one with an unknown track title.
+    fs::write(
+        game_dir.join("Orphan.tracks.m4a"),
+        build_tracks_file(&[("Game", 2)]),
+    )
+    .unwrap();
+    assert_eq!(read_track_list(&a_tracks).unwrap(), three_tracks());
+    let odd = game_dir.join("odd.tracks.m4a");
+    fs::write(&odd, build_tracks_file(&[("Music", 2), ("Mic", 1)])).unwrap();
+    assert_eq!(
+        read_track_list(&odd).unwrap(),
+        vec![TrackInfo::new(TrackId::Mic, 1)]
+    );
+
+    let report = lib.scan().unwrap();
+    assert_eq!(report.added, vec![a.clone(), b.clone()]);
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    let listed = lib.list(&ClipFilter::default()).unwrap();
+    assert_eq!(listed.len(), 2);
+    assert!(listed.iter().all(|c| c.path.extension().unwrap() == "mp4"));
+    assert_eq!(lib.get(&a).unwrap().unwrap().tracks, three_tracks());
+    assert!(lib.get(&b).unwrap().unwrap().tracks.is_empty());
+    // The storage size counts the tracks file.
+    assert_eq!(
+        lib.total_bytes().unwrap(),
+        file_len(&a) + file_len(&a_tracks) + file_len(&b)
+    );
+
+    // A tracks file that appears later (the recorder writes it after the clip).
+    let b_tracks = tracks_path(&b);
+    fs::write(&b_tracks, build_tracks_file(&[("Game", 2)])).unwrap();
+    lib.scan().unwrap();
+    assert_eq!(
+        lib.get(&b).unwrap().unwrap().tracks,
+        vec![TrackInfo::new(TrackId::Game, 2)]
+    );
+    // One that goes away.
+    fs::remove_file(&b_tracks).unwrap();
+    lib.scan().unwrap();
+    assert!(lib.get(&b).unwrap().unwrap().tracks.is_empty());
+    // A broken one: the clip stays, without tracks, and the scan names the file.
+    fs::write(&b_tracks, b"not an mp4 file").unwrap();
+    let report = lib.scan().unwrap();
+    assert_eq!(report.failed.len(), 1);
+    assert_eq!(report.failed[0].path, b_tracks);
+    let b_meta = lib.get(&b).unwrap().unwrap();
+    assert!(b_meta.tracks.is_empty());
+    assert_eq!(
+        lib.total_bytes().unwrap(),
+        file_len(&a) + file_len(&a_tracks) + file_len(&b) + file_len(&b_tracks)
+    );
+}
+
+#[test]
+fn delete_undo_rename_and_cap_move_the_tracks_file_with_its_clip() {
+    let dir = tempfile::tempdir().unwrap();
+    let clip_root = dir.path().join("clips");
+    fs::create_dir_all(&clip_root).unwrap();
+    let lib = Library::open(&dir.path().join("library.db"), &clip_root).unwrap();
+    let tracks_bytes = build_tracks_file(&[("Game", 2), ("Discord", 2), ("Mic", 1)]);
+
+    let a = clip_root.join("clip_a.mp4");
+    fs::write(&a, b"aaaa").unwrap();
+    // The recorder adds the clip first: no tracks until the tracks file is on the disk.
+    let mut meta = sample_meta(a.clone(), "Valorant", 100, 4);
+    meta.tracks = three_tracks();
+    lib.add(&meta).unwrap();
+    assert!(lib.get(&a).unwrap().unwrap().tracks.is_empty());
+    fs::write(tracks_path(&a), &tracks_bytes).unwrap();
+    lib.set_tracks(&a, &three_tracks()).unwrap();
+    assert_eq!(lib.get(&a).unwrap().unwrap().tracks, three_tracks());
+    assert_eq!(lib.total_bytes().unwrap(), 4 + tracks_bytes.len() as u64);
+    assert!(matches!(
+        lib.set_tracks(&clip_root.join("unknown.mp4"), &three_tracks()),
+        Err(LibraryError::NotFound(_))
+    ));
+
+    // Rename: both files get the new name.
+    let renamed = lib.rename_file(&a, "Clutch").unwrap();
+    assert_eq!(renamed, clip_root.join("Clutch.mp4"));
+    assert!(renamed.is_file() && tracks_path(&renamed).is_file());
+    assert!(!a.exists() && !tracks_path(&a).exists());
+    assert_eq!(lib.get(&renamed).unwrap().unwrap().tracks, three_tracks());
+
+    // A rename onto a name whose tracks file exists changes nothing.
+    fs::write(clip_root.join("Taken.tracks.m4a"), b"x").unwrap();
+    let err = lib.rename_file(&renamed, "Taken").unwrap_err();
+    assert!(
+        matches!(&err, LibraryError::Io(e) if e.kind() == io::ErrorKind::AlreadyExists),
+        "{err:?}"
+    );
+    assert!(renamed.is_file() && tracks_path(&renamed).is_file());
+    assert!(!clip_root.join("Taken.mp4").exists());
+
+    // Delete: the tracks file goes to the recycler too, never a permanent delete.
+    let recycler = FakeRecycler::new();
+    let deleted = lib.get(&renamed).unwrap().unwrap();
+    lib.remove(&renamed, &recycler).unwrap();
+    assert_eq!(
+        recycler.recycled(),
+        vec![tracks_path(&renamed), renamed.clone()]
+    );
+    assert!(!renamed.exists() && !tracks_path(&renamed).exists());
+    assert_eq!(lib.total_bytes().unwrap(), 0);
+
+    // Undo (the app restores both files, then adds the row again): the tracks come back.
+    fs::write(&renamed, b"aaaa").unwrap();
+    fs::write(tracks_path(&renamed), &tracks_bytes).unwrap();
+    lib.add(&deleted).unwrap();
+    assert_eq!(lib.get(&renamed).unwrap().unwrap(), deleted);
+    assert_eq!(lib.total_bytes().unwrap(), 4 + tracks_bytes.len() as u64);
+
+    // A failure on the tracks file leaves the clip and its row in place.
+    let failing = FakeRecycler::failing_on(tracks_path(&renamed));
+    assert!(lib.remove(&renamed, &failing).is_err());
+    assert!(renamed.is_file() && lib.get(&renamed).unwrap().is_some());
+
+    // The storage cap counts and moves both files of the oldest clip.
+    let b = clip_root.join("clip_b.mp4");
+    fs::write(&b, b"bbbbbbbb").unwrap();
+    lib.add(&sample_meta(b.clone(), "Valorant", 200, 8))
+        .unwrap();
+    let total = 4 + tracks_bytes.len() as u64 + 8;
+    assert_eq!(lib.total_bytes().unwrap(), total);
+    // The clip alone (4 bytes) is not enough: the cap must count its tracks file.
+    let recycler = FakeRecycler::new();
+    let removed = lib.enforce_cap(total - 5, &recycler).unwrap();
+    assert_eq!(removed, vec![renamed.clone()]);
+    assert_eq!(
+        recycler.recycled(),
+        vec![tracks_path(&renamed), renamed.clone()]
+    );
+    assert_eq!(lib.total_bytes().unwrap(), 8);
+    assert!(b.is_file());
 }

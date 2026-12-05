@@ -40,6 +40,7 @@ import type {
   Status,
   StorageConfig,
   StorageUsage,
+  TrackInfo,
   UiConfig,
   UiEvent,
   UpdateInfo,
@@ -121,6 +122,9 @@ const clipMeta = object<ClipMeta>({
   fps: uint,
   favorite: bool,
   title: nullable(str),
+  tracks: array(
+    object<TrackInfo>({ id: oneOf("game", "discord", "mic"), title: oneOf("Game", "Discord", "Mic"), channels: uint }),
+  ),
 });
 
 const checks = {

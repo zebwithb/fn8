@@ -9,6 +9,8 @@ use std::fs::File;
 use std::io::{self, BufReader, Cursor, Read, Seek, SeekFrom};
 use std::path::Path;
 
+use fn8_types::tracks::{TrackId, TrackInfo as ClipTrack};
+
 /// Maximum nesting depth permitted when traversing container boxes.
 const MAX_BOX_DEPTH: u8 = 8;
 
@@ -100,6 +102,10 @@ struct MvhdInfo {
 #[derive(Clone, Copy, Debug, Default)]
 struct TrackInfo {
     handler_type: Option<[u8; 4]>,
+    /// The track whose title is the `hdlr` name (the tracks file of WP-A4).
+    track_id: Option<TrackId>,
+    /// The channel count of the first audio sample entry (`stsd`).
+    channels: Option<u16>,
     width: Option<u32>,
     height: Option<u32>,
     mdhd_timescale: Option<u32>,
@@ -159,6 +165,45 @@ pub fn parse_mp4_reader<R: Read + Seek>(
     }
 
     parsed_moov.ok_or(Mp4Error::MissingMoov)
+}
+
+/// Reads the tracks of a tracks file (`fn8_types::tracks`): each sound track whose `hdlr`
+/// name is a [`TrackId::title`], with the channel count of its sample entry, in file order.
+pub fn read_track_list(path: &Path) -> Result<Vec<ClipTrack>, Mp4Error> {
+    let file = File::open(path)?;
+    let total_len = file.metadata()?.len();
+    let mut reader = BufReader::new(file);
+    let mut offset: u64 = 0;
+    while offset < total_len {
+        let header = read_box_header(&mut reader, offset, total_len)?;
+        if header.box_type == *b"moov" {
+            return parse_moov_tracks(&mut reader, header.payload_start, header.box_end);
+        }
+        offset = header.box_end;
+    }
+    Err(Mp4Error::MissingMoov)
+}
+
+fn parse_moov_tracks<R: Read + Seek>(
+    reader: &mut R,
+    start: u64,
+    end: u64,
+) -> Result<Vec<ClipTrack>, Mp4Error> {
+    let mut tracks = Vec::new();
+    let mut offset = start;
+    while offset < end {
+        let header = read_box_header(reader, offset, end)?;
+        if header.box_type == *b"trak" {
+            let track = parse_trak(reader, header.payload_start, header.box_end, 2)?;
+            if let (Some(b"soun"), Some(id), Some(channels)) =
+                (track.handler_type.as_ref(), track.track_id, track.channels)
+            {
+                tracks.push(ClipTrack::new(id, channels));
+            }
+        }
+        offset = header.box_end;
+    }
+    Ok(tracks)
 }
 
 fn format_fourcc(fourcc: [u8; 4]) -> String {
@@ -529,7 +574,9 @@ fn parse_mdia<R: Read + Seek>(
         let header = read_box_header(reader, offset, end)?;
         match &header.box_type {
             b"hdlr" => {
-                info.handler_type = Some(parse_hdlr(reader, header.payload_start, header.box_end)?);
+                let (handler, track_id) = parse_hdlr(reader, header.payload_start, header.box_end)?;
+                info.handler_type = Some(handler);
+                info.track_id = track_id;
             }
             b"mdhd" => {
                 info.mdhd_timescale = Some(parse_mdhd_timescale(
@@ -555,7 +602,14 @@ fn parse_mdia<R: Read + Seek>(
     Ok(())
 }
 
-fn parse_hdlr<R: Read + Seek>(reader: &mut R, start: u64, end: u64) -> Result<[u8; 4], Mp4Error> {
+/// The handler type and the track whose title is the handler name, if any.
+fn parse_hdlr<R: Read + Seek>(
+    reader: &mut R,
+    start: u64,
+    end: u64,
+) -> Result<([u8; 4], Option<TrackId>), Mp4Error> {
+    /// Longer names are not a track title.
+    const MAX_NAME: u64 = 64;
     let payload_len = end.saturating_sub(start);
     if payload_len < 12 {
         return Err(Mp4Error::TruncatedBox {
@@ -567,7 +621,52 @@ fn parse_hdlr<R: Read + Seek>(reader: &mut R, start: u64, end: u64) -> Result<[u
 
     let mut handler = [0u8; 4];
     read_exact_at(reader, start + 8, &mut handler, *b"hdlr", end)?;
-    Ok(handler)
+    // version and flags (4), pre_defined (4), handler_type (4), reserved (12), then the name:
+    // a C string in MP4, a Pascal string in QuickTime files.
+    let name_len = payload_len.saturating_sub(24);
+    if name_len == 0 || name_len > MAX_NAME {
+        return Ok((handler, None));
+    }
+    let mut name = vec![0u8; name_len as usize];
+    read_exact_at(reader, start + 24, &mut name, *b"hdlr", end)?;
+    let mut text: &[u8] = &name;
+    while let [rest @ .., 0] = text {
+        text = rest;
+    }
+    if let [len, rest @ ..] = text
+        && usize::from(*len) == rest.len()
+    {
+        text = rest;
+    }
+    let id = std::str::from_utf8(text).ok().and_then(TrackId::from_title);
+    Ok((handler, id))
+}
+
+/// The channel count of the first sample entry of an `stsd` box, if it is an audio entry.
+fn parse_stsd_channels<R: Read + Seek>(
+    reader: &mut R,
+    start: u64,
+    end: u64,
+) -> Result<Option<u16>, Mp4Error> {
+    // version and flags (4), entry_count (4), then the first entry.
+    if end.saturating_sub(start) < 16 {
+        return Ok(None);
+    }
+    let entry = read_box_header(reader, start + 8, end)?;
+    // reserved (6), data_reference_index (2), version (2), revision (2), vendor (4), then
+    // channelcount (2) of an AudioSampleEntry.
+    if entry.box_end.saturating_sub(entry.payload_start) < 18 {
+        return Ok(None);
+    }
+    let mut channels = [0u8; 2];
+    read_exact_at(
+        reader,
+        entry.payload_start + 16,
+        &mut channels,
+        entry.box_type,
+        entry.box_end,
+    )?;
+    Ok(Some(u16::from_be_bytes(channels)).filter(|&c| c > 0))
 }
 
 fn parse_mdhd_timescale<R: Read + Seek>(
@@ -656,6 +755,8 @@ fn parse_stbl<R: Read + Seek>(
             let (samples, delta) = parse_stts(reader, header.payload_start, header.box_end)?;
             info.stts_samples = samples;
             info.stts_delta = delta;
+        } else if &header.box_type == b"stsd" {
+            info.channels = parse_stsd_channels(reader, header.payload_start, header.box_end)?;
         }
         offset = header.box_end;
     }

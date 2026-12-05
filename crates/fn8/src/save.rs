@@ -1,4 +1,5 @@
-//! One save: ring to MP4 under the size limit, then the library index.
+//! One save: ring to MP4 under the size limit, then the library index. After the save line,
+//! the separate tracks file next to the clip (WP-A4).
 
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -6,10 +7,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::Context;
 use fn8_capture::qpc_now;
 use fn8_library::{Library, clip_path};
-use fn8_media::{LoudnessReport, LoudnessTarget, normalize_audio, save_within_limit};
+use fn8_media::{
+    ClipTracks, LoudnessReport, LoudnessTarget, TrackRing, TracksWritten, normalize_audio,
+    save_within_limit, write_tracks,
+};
 use fn8_ring::PacketRing;
 use fn8_types::Ticks;
 use fn8_types::clip::ClipMeta;
+use fn8_types::tracks::tracks_path;
 
 use crate::win::local_stamp;
 
@@ -52,6 +57,20 @@ pub struct SavedClip {
     pub loudness: Option<LoudnessReport>,
     /// From the key press to the renamed file on disk.
     pub save_time: Duration,
+    /// The separate tracks for [`SavedClip::write_tracks`], or `None` when the clip has none.
+    pub tracks: Option<PendingTracks>,
+}
+
+/// The separate tracks of a saved clip, before they are on disk.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PendingTracks {
+    /// The sound of the tracks for the clip time (16-bit PCM, encoded by `write_tracks`).
+    pub audio: ClipTracks,
+    /// The QPC time of the first video frame of the MP4 (after the GOPs that the size check
+    /// dropped): the time zero of the tracks.
+    pub origin: Ticks,
+    /// The loudness gain in dB that the normalization applied to the mix, `0` for none.
+    pub gain_db: f64,
 }
 
 impl SavedClip {
@@ -82,6 +101,25 @@ impl SavedClip {
             self.save_time.as_millis()
         )
     }
+
+    /// Encodes `<clip name>.tracks.m4a` next to the clip and adds its tracks to the index row
+    /// of the clip. Call it after the save line, the sound and the clipboard: it does not
+    /// delay them. `Ok(None)` when the clip has no separate tracks.
+    pub fn write_tracks(&self, library: &Library) -> anyhow::Result<Option<TracksWritten>> {
+        let Some(pending) = &self.tracks else {
+            return Ok(None);
+        };
+        let out = tracks_path(&self.path);
+        let Some(written) = write_tracks(&pending.audio, pending.origin, pending.gain_db, &out)
+            .with_context(|| format!("cannot write {}", out.display()))?
+        else {
+            return Ok(None);
+        };
+        library
+            .set_tracks(&self.path, &written.tracks)
+            .context("the tracks file is saved, but the library index failed")?;
+        Ok(Some(written))
+    }
 }
 
 /// `20000000` gives `20`, `12500000` gives `12.5`.
@@ -93,10 +131,12 @@ fn format_mb(bytes: u64) -> String {
 /// Saves the `seconds` before `press` from `ring` as an MP4 and adds it to `library`.
 ///
 /// Steps (`docs/PLAN.md` section 5.7): wait at most 1 s for a video packet after the
-/// press, copy the packet references, normalize the audio when `target.normalize` is set
-/// and the clip has audio, mux with the size check, and add the index row.
+/// press, copy the packet references (also of the separate tracks in `tracks`), normalize
+/// the audio when `target.normalize` is set and the clip has audio, mux with the size check,
+/// and add the index row. The tracks file comes later: [`SavedClip::write_tracks`].
 pub fn save_clip(
     ring: &PacketRing,
+    tracks: &TrackRing,
     library: &Library,
     target: &SaveTarget,
     press: Ticks,
@@ -108,6 +148,14 @@ pub fn save_clip(
         .clip(press, Ticks::from_secs(i64::from(target.seconds)))
         .context("the buffer has no clip yet")?;
     let video = clip.info.video.clone();
+    let track_audio = tracks.clip(clip.video[0].time, press);
+    // The time zero of each possible MP4: the first video frame after 0, 1, 2 ... dropped GOPs.
+    let keyframes: Vec<Ticks> = clip
+        .video
+        .iter()
+        .filter(|p| p.keyframe)
+        .map(|p| p.time)
+        .collect();
     let loudness = if target.normalize && !clip.audio.is_empty() {
         Some(
             normalize_audio(&mut clip, LoudnessTarget::default())
@@ -146,6 +194,7 @@ pub fn save_clip(
             fps,
             favorite: false,
             title: None,
+            tracks: Vec::new(),
         })
         .context("the clip is saved, but the library index failed")?;
     Ok(SavedClip {
@@ -158,6 +207,11 @@ pub fn save_clip(
         audio_packets,
         loudness,
         save_time,
+        tracks: (!track_audio.tracks.is_empty()).then(|| PendingTracks {
+            audio: track_audio,
+            origin: keyframes[outcome.gops_dropped as usize],
+            gain_db: loudness.filter(|r| r.applied).map_or(0.0, |r| r.gain_db),
+        }),
     })
 }
 
@@ -189,6 +243,7 @@ mod tests {
                 applied: true,
             }),
             save_time: Duration::from_millis(180),
+            tracks: None,
         };
         assert_eq!(
             clip.summary(),
@@ -207,12 +262,14 @@ mod tests {
         assert!(!clip.summary().contains("audio"));
     }
 
-    fn make_quiet_ring_clip(seconds: u32) -> (PacketRing, Ticks) {
+    /// A ring with a clip of `seconds` and a track ring with the same audio as the `Game` track.
+    fn make_quiet_ring_clip(seconds: u32) -> (PacketRing, TrackRing, Ticks) {
         use fn8_media::{AacEncoder, DEFAULT_AAC_BITRATE};
         use fn8_types::media::{
             AudioChunk, Packet, PacketSink, Rational, StreamInfo, StreamKind, VideoCodec,
             VideoStreamInfo,
         };
+        use fn8_types::tracks::TrackId;
         use rsmpeg::ffi;
         use std::ffi::CStr;
         use std::ptr;
@@ -348,17 +405,18 @@ mod tests {
             let s = 0.004 * (0.6 * tone + 0.4 * noise);
             samples.extend([s, -s]);
         }
-        let mut audio_pkts = aac
-            .encode(&AudioChunk {
-                time: t0,
-                sample_rate: 48_000,
-                channels: 2,
-                samples,
-            })
-            .unwrap();
+        let chunk = AudioChunk {
+            time: t0,
+            sample_rate: 48_000,
+            channels: 2,
+            samples,
+        };
+        let mut audio_pkts = aac.encode(&chunk).unwrap();
         audio_pkts.extend(aac.flush().unwrap());
 
         let ring = PacketRing::new(Ticks::from_secs(i64::from(seconds)));
+        let tracks = TrackRing::new(Ticks::from_secs(i64::from(seconds) + 5));
+        tracks.push(TrackId::Game, &chunk);
         ring.set_stream_info(StreamInfo {
             video: video_info,
             audio: Some(audio_info),
@@ -370,14 +428,17 @@ mod tests {
         for ap in audio_pkts {
             ring.push(ap);
         }
-        (ring, press)
+        (ring, tracks, press)
     }
 
     #[test]
     fn save_clip_normalizes_when_enabled_and_preserves_size_limit_enforcement() {
+        use fn8_media::{decode_track, read_tracks};
+        use fn8_types::tracks::{TrackId, TrackInfo};
+
         let dir = tempfile::tempdir().unwrap();
         let library = Library::open(&dir.path().join("lib.db"), dir.path()).unwrap();
-        let (ring, press) = make_quiet_ring_clip(4);
+        let (ring, tracks, press) = make_quiet_ring_clip(4);
 
         let target_on = SaveTarget {
             out_dir: dir.path().join("on"),
@@ -386,11 +447,26 @@ mod tests {
             limit_bytes: 20_000_000,
             normalize: true,
         };
-        let saved_on = save_clip(&ring, &library, &target_on, press).unwrap();
+        let saved_on = save_clip(&ring, &tracks, &library, &target_on, press).unwrap();
         let rep = saved_on.loudness.expect("loudness report present");
         assert!(rep.applied);
         assert!((rep.gain_db - 30.0).abs() <= 1e-6);
         assert!(saved_on.summary().contains("+30.0 dB"));
+        // The index row has no tracks until the tracks file is on the disk.
+        assert!(
+            library
+                .get(&saved_on.path)
+                .unwrap()
+                .unwrap()
+                .tracks
+                .is_empty()
+        );
+        let written = saved_on.write_tracks(&library).unwrap().unwrap();
+        let game = vec![TrackInfo::new(TrackId::Game, 2)];
+        assert_eq!(written.tracks, game);
+        assert_eq!(library.get(&saved_on.path).unwrap().unwrap().tracks, game);
+        let file = read_tracks(&tracks_path(&saved_on.path)).unwrap();
+        assert!((file.gain_db - rep.gain_db).abs() < 0.01, "{file:?}");
 
         let target_off = SaveTarget {
             out_dir: dir.path().join("off"),
@@ -399,9 +475,12 @@ mod tests {
             limit_bytes: 20_000_000,
             normalize: false,
         };
-        let saved_off = save_clip(&ring, &library, &target_off, press).unwrap();
+        let saved_off = save_clip(&ring, &tracks, &library, &target_off, press).unwrap();
         assert!(saved_off.loudness.is_none());
         assert!(!saved_off.summary().contains("audio"));
+        saved_off.write_tracks(&library).unwrap().unwrap();
+        let file = read_tracks(&tracks_path(&saved_off.path)).unwrap();
+        assert_eq!(file.gain_db, 0.0);
 
         // Tight limit below full clip size still drops GOPs and stays within `limit_bytes`.
         let tight_limit = (saved_on.bytes * 80) / 100;
@@ -412,10 +491,39 @@ mod tests {
             limit_bytes: tight_limit,
             normalize: true,
         };
-        let saved_tight = save_clip(&ring, &library, &target_tight, press).unwrap();
+        let saved_tight = save_clip(&ring, &tracks, &library, &target_tight, press).unwrap();
         assert!(saved_tight.gops_dropped >= 1);
         assert!(!saved_tight.over_limit);
         assert!(saved_tight.bytes <= tight_limit);
+        // The tracks start at the new first video frame and last as long as the clip.
+        saved_tight.write_tracks(&library).unwrap().unwrap();
+        let out = tracks_path(&saved_tight.path);
+        let game_track = decode_track(&out, TrackId::Game).unwrap();
+        assert!(
+            game_track.start < Ticks::from_millis(22),
+            "{:?}",
+            game_track.start
+        );
+        let length = read_tracks(&out).unwrap().duration;
+        let diff = (length - saved_tight.duration).as_secs_f64().abs();
+        assert!(
+            diff < 0.1,
+            "tracks {length:?}, clip {:?}",
+            saved_tight.duration
+        );
+
+        // Without separate tracks the clip has no tracks file.
+        let none = save_clip(
+            &ring,
+            &TrackRing::new(Ticks::from_secs(9)),
+            &library,
+            &target_off,
+            press,
+        )
+        .unwrap();
+        assert!(none.tracks.is_none());
+        assert!(none.write_tracks(&library).unwrap().is_none());
+        assert!(!tracks_path(&none.path).exists());
     }
 
     /// Encodes a full 30 s clip of noisy 60 fps `h264_nvenc` video at the exact budget bitrate
@@ -632,7 +740,8 @@ mod tests {
             normalize: true,
         };
         let started = Instant::now();
-        let saved = save_clip(&ring, &library, &target, last_v_time).unwrap();
+        let saved =
+            save_clip(&ring, &TrackRing::new(span), &library, &target, last_v_time).unwrap();
         let elapsed = started.elapsed();
         (saved, elapsed)
     }

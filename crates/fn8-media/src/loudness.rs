@@ -588,9 +588,9 @@ fn validate_audio_info(info: &AudioStreamInfo) -> Result<(), MediaError> {
     Ok(())
 }
 
-struct DecodedAudio {
+pub(crate) struct DecodedAudio {
     /// Interleaved `f32` samples across all decoded frames.
-    samples: Vec<f32>,
+    pub(crate) samples: Vec<f32>,
     /// `(frame_qpc_time, nb_samples_per_channel)` for each decoded frame.
     frame_spans: Vec<(Ticks, usize)>,
 }
@@ -613,7 +613,7 @@ impl Drop for DecoderGuard {
 }
 
 /// Decodes raw AAC-LC packets into interleaved `f32` samples while tracking each packet's QPC `time`.
-fn decode_aac_packets(
+pub(crate) fn decode_aac_packets(
     info: &AudioStreamInfo,
     packets: &[Arc<Packet>],
 ) -> Result<DecodedAudio, MediaError> {

@@ -87,7 +87,7 @@ export class MockBackend implements Backend {
     updatesInstalled: 0,
   };
   private state: Status | null = structuredClone(statusFixture) as Status;
-  private clips: ClipMeta[] = structuredClone(clipsFixture);
+  private clips: ClipMeta[] = structuredClone(clipsFixture) as ClipMeta[];
   private deleted = new Map<string, ClipMeta>();
   private config: Config = structuredClone(configFixture) as Config;
   private firstRun = false;
@@ -375,6 +375,7 @@ export class MockBackend implements Backend {
       fps: prediction.output.fps,
       favorite: false,
       title: source.title,
+      tracks: [],
     };
     if (request.copy_to_clipboard) this.audit.copied.push([path]);
     this.clips.push(exported);

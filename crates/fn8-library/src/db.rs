@@ -9,9 +9,10 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use fn8_types::clip::ClipMeta;
+use fn8_types::tracks::{TrackId, TrackInfo, tracks_path};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, TransactionBehavior, params};
 
-use crate::mp4::read_mp4_info;
+use crate::mp4::{read_mp4_info, read_track_list};
 use crate::naming::sanitize_name;
 use crate::recycler::Recycler;
 
@@ -19,12 +20,16 @@ use crate::recycler::Recycler;
 pub const BUSY_TIMEOUT_MS: u64 = 2_000;
 
 /// Highest database schema version understood by this crate.
-pub const LATEST_SCHEMA_VERSION: u32 = 1;
+pub const LATEST_SCHEMA_VERSION: u32 = 2;
 
 /// Ordered, numbered SQL migrations applied inside an `IMMEDIATE` transaction.
-const MIGRATIONS: &[(u32, &str)] = &[(
-    1,
-    r#"
+///
+/// Version 2 (WP-A4): the tracks of the tracks file next to the clip (`Title:channels`,
+/// comma-separated, in file order) and its size.
+const MIGRATIONS: &[(u32, &str)] = &[
+    (
+        1,
+        r#"
     CREATE TABLE IF NOT EXISTS clips (
         path TEXT PRIMARY KEY NOT NULL,
         game TEXT NOT NULL,
@@ -45,7 +50,15 @@ const MIGRATIONS: &[(u32, &str)] = &[(
     CREATE INDEX IF NOT EXISTS idx_clips_favorite_created
         ON clips (favorite, created_unix_ms ASC);
     "#,
-)];
+    ),
+    (
+        2,
+        r#"
+    ALTER TABLE clips ADD COLUMN tracks TEXT NOT NULL DEFAULT '';
+    ALTER TABLE clips ADD COLUMN tracks_bytes INTEGER NOT NULL DEFAULT 0;
+    "#,
+    ),
+];
 
 /// Errors returned by [`Library`] operations.
 #[derive(Debug, thiserror::Error)]
@@ -164,16 +177,25 @@ impl Library {
     }
 
     /// Inserts or updates a clip metadata record in the index.
+    ///
+    /// The row keeps `meta.tracks` only while the tracks file of the clip
+    /// (`fn8_types::tracks::tracks_path`) is on the disk, and counts its size.
     pub fn add(&self, meta: &ClipMeta) -> Result<(), LibraryError> {
+        let tracks_bytes = tracks_file_bytes(&meta.path);
+        let tracks = if tracks_bytes > 0 {
+            encode_tracks(&meta.tracks)
+        } else {
+            String::new()
+        };
         let conn = self.lock_conn()?;
         let path_key = path_to_string(&meta.path);
         conn.execute(
             r#"
             INSERT INTO clips (
                 path, game, created_unix_ms, duration_ms, bytes,
-                limit_bytes, width, height, fps, favorite, title
+                limit_bytes, width, height, fps, favorite, title, tracks, tracks_bytes
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
             ON CONFLICT(path) DO UPDATE SET
                 game = excluded.game,
                 created_unix_ms = excluded.created_unix_ms,
@@ -184,7 +206,9 @@ impl Library {
                 height = excluded.height,
                 fps = excluded.fps,
                 favorite = excluded.favorite,
-                title = excluded.title
+                title = excluded.title,
+                tracks = excluded.tracks,
+                tracks_bytes = excluded.tracks_bytes
             "#,
             params![
                 path_key,
@@ -198,8 +222,30 @@ impl Library {
                 i64::from(meta.fps),
                 i64::from(meta.favorite),
                 meta.title.as_deref(),
+                tracks,
+                u64_to_i64(tracks_bytes),
             ],
         )?;
+        Ok(())
+    }
+
+    /// Sets the tracks of the clip at `path` after its tracks file was written, and counts the
+    /// size of that file. Without the file on the disk, the clip gets no tracks.
+    pub fn set_tracks(&self, path: &Path, tracks: &[TrackInfo]) -> Result<(), LibraryError> {
+        let tracks_bytes = tracks_file_bytes(path);
+        let tracks = if tracks_bytes > 0 {
+            encode_tracks(tracks)
+        } else {
+            String::new()
+        };
+        let conn = self.lock_conn()?;
+        let updated = conn.execute(
+            "UPDATE clips SET tracks = ?1, tracks_bytes = ?2 WHERE path = ?3",
+            params![tracks, u64_to_i64(tracks_bytes), path_to_string(path)],
+        )?;
+        if updated == 0 {
+            return Err(LibraryError::NotFound(path.to_path_buf()));
+        }
         Ok(())
     }
 
@@ -211,7 +257,7 @@ impl Library {
             .query_row(
                 r#"
                 SELECT path, game, created_unix_ms, duration_ms, bytes,
-                       limit_bytes, width, height, fps, favorite, title
+                       limit_bytes, width, height, fps, favorite, title, tracks
                 FROM clips
                 WHERE path = ?1
                 "#,
@@ -232,7 +278,7 @@ impl Library {
                 let mut stmt = conn.prepare(
                     r#"
                     SELECT path, game, created_unix_ms, duration_ms, bytes,
-                           limit_bytes, width, height, fps, favorite, title
+                           limit_bytes, width, height, fps, favorite, title, tracks
                     FROM clips
                     WHERE game = ?1 AND favorite = 1
                     ORDER BY created_unix_ms DESC, path DESC
@@ -247,7 +293,7 @@ impl Library {
                 let mut stmt = conn.prepare(
                     r#"
                     SELECT path, game, created_unix_ms, duration_ms, bytes,
-                           limit_bytes, width, height, fps, favorite, title
+                           limit_bytes, width, height, fps, favorite, title, tracks
                     FROM clips
                     WHERE game = ?1
                     ORDER BY created_unix_ms DESC, path DESC
@@ -262,7 +308,7 @@ impl Library {
                 let mut stmt = conn.prepare(
                     r#"
                     SELECT path, game, created_unix_ms, duration_ms, bytes,
-                           limit_bytes, width, height, fps, favorite, title
+                           limit_bytes, width, height, fps, favorite, title, tracks
                     FROM clips
                     WHERE favorite = 1
                     ORDER BY created_unix_ms DESC, path DESC
@@ -277,7 +323,7 @@ impl Library {
                 let mut stmt = conn.prepare(
                     r#"
                     SELECT path, game, created_unix_ms, duration_ms, bytes,
-                           limit_bytes, width, height, fps, favorite, title
+                           limit_bytes, width, height, fps, favorite, title, tracks
                     FROM clips
                     ORDER BY created_unix_ms DESC, path DESC
                     "#,
@@ -322,11 +368,12 @@ impl Library {
         Ok(())
     }
 
-    /// Renames a clip file on disk and updates its index row together.
+    /// Renames a clip file on disk and updates its index row together. The tracks file of
+    /// the clip, if any, gets the same new name (`<new stem>.tracks.m4a`).
     ///
     /// `new_stem` is sanitized for Windows file name rules and preserves the clip's
-    /// parent directory and extension. If updating the database fails after renaming
-    /// on disk, the file rename is rolled back.
+    /// parent directory and extension. If a later step fails, the renames on disk are
+    /// rolled back.
     pub fn rename_file(&self, path: &Path, new_stem: &str) -> Result<PathBuf, LibraryError> {
         let sanitized = sanitize_name(new_stem);
         if sanitized.is_empty() {
@@ -377,8 +424,21 @@ impl Library {
                 format!("target file already exists: {}", new_path.display()),
             )));
         }
+        let old_tracks = tracks_path(path);
+        let new_tracks = tracks_path(&new_path);
+        let move_tracks = old_tracks.is_file();
+        if move_tracks && new_tracks.exists() && !case_only_rename {
+            return Err(LibraryError::Io(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("target file already exists: {}", new_tracks.display()),
+            )));
+        }
 
         fs::rename(path, &new_path)?;
+        if move_tracks && let Err(err) = fs::rename(&old_tracks, &new_tracks) {
+            let _ = fs::rename(&new_path, path);
+            return Err(LibraryError::Io(err));
+        }
 
         let update_res = tx
             .execute(
@@ -389,6 +449,9 @@ impl Library {
 
         if let Err(err) = update_res {
             let _ = fs::rename(&new_path, path);
+            if move_tracks {
+                let _ = fs::rename(&new_tracks, &old_tracks);
+            }
             return Err(LibraryError::Db(err));
         }
 
@@ -398,36 +461,49 @@ impl Library {
     /// Scans `clip_root` to reconcile the index with MP4 files on disk.
     ///
     /// - Adds `.mp4` files under `clip_root` that are not yet indexed, extracting
-    ///   duration and video dimensions with the pure-Rust MP4 box reader.
+    ///   duration and video dimensions with the pure-Rust MP4 box reader, and the tracks of
+    ///   their tracks files (`<clip name>.tracks.m4a`, never listed as a clip).
+    /// - Reads the tracks again for an indexed clip whose tracks file appeared, went away
+    ///   or changed size.
     /// - Removes index rows whose files no longer exist on disk.
     /// - Skips unreadable or malformed MP4 files and reports them in [`ScanReport::failed`].
+    ///   A broken tracks file is reported there too; its clip stays, without tracks.
     pub fn scan(&self) -> Result<ScanReport, LibraryError> {
-        let indexed_paths: Vec<String> = {
+        let indexed: Vec<(String, u64)> = {
             let conn = self.lock_conn()?;
-            let mut stmt = conn.prepare("SELECT path FROM clips")?;
-            let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+            let mut stmt = conn.prepare("SELECT path, tracks_bytes FROM clips")?;
+            let rows = stmt.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })?;
             let mut paths = Vec::new();
             for row in rows {
-                paths.push(row?);
+                let (path, bytes) = row?;
+                paths.push((path, u64::try_from(bytes).unwrap_or(0)));
             }
             paths
         };
 
+        let mut report = ScanReport::default();
         let mut missing_paths: Vec<String> = Vec::new();
-        let mut existing_set: HashSet<String> = HashSet::with_capacity(indexed_paths.len());
-        for path_str in indexed_paths {
-            if Path::new(&path_str).is_file() {
+        let mut track_updates: Vec<(String, Vec<TrackInfo>, u64)> = Vec::new();
+        let mut existing_set: HashSet<String> = HashSet::with_capacity(indexed.len());
+        for (path_str, tracks_bytes) in indexed {
+            let path = Path::new(&path_str);
+            if path.is_file() {
+                if tracks_file_bytes(path) != tracks_bytes {
+                    let (tracks, bytes) = read_tracks_file(path, &mut report.failed);
+                    track_updates.push((path_str.clone(), tracks, bytes));
+                }
                 existing_set.insert(path_str);
             } else {
                 missing_paths.push(path_str);
             }
         }
 
-        let mut report = ScanReport::default();
         let mut discovered_mp4s: Vec<PathBuf> = Vec::new();
         collect_mp4_files(&self.clip_root, &mut discovered_mp4s, &mut report.failed);
 
-        let mut new_clips: Vec<ClipMeta> = Vec::new();
+        let mut new_clips: Vec<(ClipMeta, u64)> = Vec::new();
         for file_path in discovered_mp4s {
             let key = path_to_string(&file_path);
             if existing_set.contains(&key) {
@@ -464,19 +540,24 @@ impl Library {
                 .unwrap_or(0);
 
             let game = infer_game_name(&self.clip_root, &file_path);
-            new_clips.push(ClipMeta {
-                path: file_path,
-                game,
-                created_unix_ms,
-                duration_ms: mp4_info.duration_ms,
-                bytes: file_meta.len(),
-                limit_bytes: None,
-                width: mp4_info.width,
-                height: mp4_info.height,
-                fps: mp4_info.fps,
-                favorite: false,
-                title: None,
-            });
+            let (tracks, tracks_bytes) = read_tracks_file(&file_path, &mut report.failed);
+            new_clips.push((
+                ClipMeta {
+                    path: file_path,
+                    game,
+                    created_unix_ms,
+                    duration_ms: mp4_info.duration_ms,
+                    bytes: file_meta.len(),
+                    limit_bytes: None,
+                    width: mp4_info.width,
+                    height: mp4_info.height,
+                    fps: mp4_info.fps,
+                    favorite: false,
+                    title: None,
+                    tracks,
+                },
+                tracks_bytes,
+            ));
         }
 
         {
@@ -490,15 +571,22 @@ impl Library {
                 }
             }
 
-            for clip in new_clips {
+            for (path, tracks, bytes) in track_updates {
+                tx.execute(
+                    "UPDATE clips SET tracks = ?1, tracks_bytes = ?2 WHERE path = ?3",
+                    params![encode_tracks(&tracks), u64_to_i64(bytes), path],
+                )?;
+            }
+
+            for (clip, tracks_bytes) in new_clips {
                 let key = path_to_string(&clip.path);
                 let inserted = tx.execute(
                     r#"
                     INSERT OR IGNORE INTO clips (
                         path, game, created_unix_ms, duration_ms, bytes,
-                        limit_bytes, width, height, fps, favorite, title
+                        limit_bytes, width, height, fps, favorite, title, tracks, tracks_bytes
                     )
-                    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
                     "#,
                     params![
                         key,
@@ -512,6 +600,8 @@ impl Library {
                         i64::from(clip.fps),
                         i64::from(clip.favorite),
                         clip.title.as_deref(),
+                        encode_tracks(&clip.tracks),
+                        u64_to_i64(tracks_bytes),
                     ],
                 )?;
                 if inserted > 0 {
@@ -529,16 +619,20 @@ impl Library {
         Ok(report)
     }
 
-    /// Returns the total size in bytes of all clips currently in the index.
+    /// Returns the total size in bytes of all clips currently in the index, with their
+    /// tracks files.
     pub fn total_bytes(&self) -> Result<u64, LibraryError> {
         let conn = self.lock_conn()?;
-        let sum: i64 = conn.query_row("SELECT COALESCE(SUM(bytes), 0) FROM clips", [], |row| {
-            row.get(0)
-        })?;
+        let sum: i64 = conn.query_row(
+            "SELECT COALESCE(SUM(bytes + tracks_bytes), 0) FROM clips",
+            [],
+            |row| row.get(0),
+        )?;
         Ok(u64::try_from(sum).unwrap_or(0))
     }
 
-    /// Enforces a storage size cap by sending the oldest non-favorite clips to `recycler`.
+    /// Enforces a storage size cap by sending the oldest non-favorite clips (with their
+    /// tracks files) to `recycler`.
     ///
     /// Stops once the total indexed size is at or below `cap_bytes` or no non-favorite
     /// clips remain. Favorite clips are never passed to `recycler`.
@@ -549,10 +643,11 @@ impl Library {
     ) -> Result<Vec<PathBuf>, LibraryError> {
         let (mut total, candidates): (u64, Vec<(PathBuf, u64)>) = {
             let conn = self.lock_conn()?;
-            let sum: i64 =
-                conn.query_row("SELECT COALESCE(SUM(bytes), 0) FROM clips", [], |row| {
-                    row.get(0)
-                })?;
+            let sum: i64 = conn.query_row(
+                "SELECT COALESCE(SUM(bytes + tracks_bytes), 0) FROM clips",
+                [],
+                |row| row.get(0),
+            )?;
             let total = u64::try_from(sum).unwrap_or(0);
             if total <= cap_bytes {
                 return Ok(Vec::new());
@@ -560,7 +655,7 @@ impl Library {
 
             let mut stmt = conn.prepare(
                 r#"
-                SELECT path, bytes
+                SELECT path, bytes + tracks_bytes
                 FROM clips
                 WHERE favorite = 0
                 ORDER BY created_unix_ms ASC, path ASC
@@ -585,7 +680,7 @@ impl Library {
                 break;
             }
 
-            recycler.recycle(&path)?;
+            recycle_clip(&path, recycler)?;
 
             {
                 let conn = self.lock_conn()?;
@@ -603,8 +698,8 @@ impl Library {
         Ok(removed)
     }
 
-    /// Removes a single clip from the library by sending its file to `recycler` and
-    /// deleting its index row.
+    /// Removes a single clip from the library by sending its file (and its tracks file) to
+    /// `recycler` and deleting its index row.
     ///
     /// Never deletes the file permanently.
     pub fn remove(&self, path: &Path, recycler: &dyn Recycler) -> Result<(), LibraryError> {
@@ -622,7 +717,7 @@ impl Library {
             return Err(LibraryError::NotFound(path.to_path_buf()));
         }
 
-        recycler.recycle(path)?;
+        recycle_clip(path, recycler)?;
 
         let conn = self.lock_conn()?;
         conn.execute("DELETE FROM clips WHERE path = ?1", params![&key])?;
@@ -632,6 +727,64 @@ impl Library {
     fn lock_conn(&self) -> Result<std::sync::MutexGuard<'_, Connection>, LibraryError> {
         self.conn.lock().map_err(|_| LibraryError::LockPoisoned)
     }
+}
+
+/// Sends the tracks file of `path` (if any), then the clip, to `recycler`. A failure on the
+/// clip leaves the clip in place, and the next scan sees the missing tracks file.
+fn recycle_clip(path: &Path, recycler: &dyn Recycler) -> io::Result<()> {
+    let tracks = tracks_path(path);
+    if tracks.is_file() {
+        recycler.recycle(&tracks)?;
+    }
+    recycler.recycle(path)
+}
+
+/// The size of the tracks file of the clip at `clip`, or 0 when there is none.
+fn tracks_file_bytes(clip: &Path) -> u64 {
+    fs::metadata(tracks_path(clip))
+        .ok()
+        .filter(fs::Metadata::is_file)
+        .map_or(0, |m| m.len())
+}
+
+/// The tracks and the size of the tracks file of `clip`. A file that does not parse keeps
+/// its size (the storage counts it) with no tracks, and goes into `failed`.
+fn read_tracks_file(clip: &Path, failed: &mut Vec<ScanFailure>) -> (Vec<TrackInfo>, u64) {
+    let bytes = tracks_file_bytes(clip);
+    if bytes == 0 {
+        return (Vec::new(), 0);
+    }
+    let file = tracks_path(clip);
+    match read_track_list(&file) {
+        Ok(tracks) => (tracks, bytes),
+        Err(err) => {
+            failed.push(ScanFailure {
+                path: file,
+                reason: err.to_string(),
+            });
+            (Vec::new(), bytes)
+        }
+    }
+}
+
+/// `Game:2,Discord:2,Mic:1`: the `tracks` column.
+fn encode_tracks(tracks: &[TrackInfo]) -> String {
+    tracks
+        .iter()
+        .map(|t| format!("{}:{}", t.id.title(), t.channels))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// The tracks of a `tracks` column. Unknown entries are skipped.
+fn decode_tracks(text: &str) -> Vec<TrackInfo> {
+    text.split(',')
+        .filter_map(|item| {
+            let (title, channels) = item.split_once(':')?;
+            let id = TrackId::from_title(title)?;
+            Some(TrackInfo::new(id, channels.parse().ok()?))
+        })
+        .collect()
 }
 
 fn is_sqlite_busy(err: &rusqlite::Error) -> bool {
@@ -734,6 +887,7 @@ fn row_to_clip_meta(row: &Row<'_>) -> rusqlite::Result<ClipMeta> {
     let fps: i64 = row.get(8)?;
     let favorite: i64 = row.get(9)?;
     let title: Option<String> = row.get(10)?;
+    let tracks: String = row.get(11)?;
 
     Ok(ClipMeta {
         path: PathBuf::from(path),
@@ -747,6 +901,7 @@ fn row_to_clip_meta(row: &Row<'_>) -> rusqlite::Result<ClipMeta> {
         fps: u32::try_from(fps).unwrap_or(0),
         favorite: favorite != 0,
         title,
+        tracks: decode_tracks(&tracks),
     })
 }
 
@@ -864,7 +1019,7 @@ mod tests {
         let version_rows: i64 = conn
             .query_row("SELECT COUNT(*) FROM schema_version;", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version_rows, 1);
+        assert_eq!(version_rows, i64::from(LATEST_SCHEMA_VERSION));
     }
 
     #[test]
@@ -892,5 +1047,63 @@ mod tests {
                 supported: LATEST_SCHEMA_VERSION
             }
         ));
+    }
+
+    /// A library of an older fn8 (schema 1) keeps every value of its clips when this build
+    /// adds the tracks columns, and the first tracks write changes only the tracks.
+    #[test]
+    fn schema_1_rows_survive_the_tracks_migration_and_the_first_tracks_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("library.db");
+        let clip_root = dir.path().join("clips");
+        std::fs::create_dir_all(&clip_root).unwrap();
+        let clip = clip_root.join("Old.mp4");
+        std::fs::write(&clip, b"old clip").unwrap();
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE schema_version (version INTEGER PRIMARY KEY, \
+                 applied_unix_ms INTEGER NOT NULL);
+                 INSERT INTO schema_version VALUES (1, 0);",
+            )
+            .unwrap();
+            conn.execute_batch(MIGRATIONS[0].1).unwrap();
+            conn.execute(
+                "INSERT INTO clips VALUES (?1, 'Valorant', 1234, 29000, 8, 20000000, 1280, 720, \
+                 30, 1, 'Ace')",
+                params![path_to_string(&clip)],
+            )
+            .unwrap();
+        }
+
+        let lib = Library::open(&db_path, &clip_root).unwrap();
+        assert_eq!(lib.schema_version().unwrap(), LATEST_SCHEMA_VERSION);
+        let expected = ClipMeta {
+            path: clip.clone(),
+            game: "Valorant".into(),
+            created_unix_ms: 1234,
+            duration_ms: 29_000,
+            bytes: 8,
+            limit_bytes: Some(20_000_000),
+            width: 1280,
+            height: 720,
+            fps: 30,
+            favorite: true,
+            title: Some("Ace".into()),
+            tracks: Vec::new(),
+        };
+        assert_eq!(lib.get(&clip).unwrap().unwrap(), expected);
+        assert_eq!(lib.total_bytes().unwrap(), 8);
+
+        std::fs::write(tracks_path(&clip), b"tracks").unwrap();
+        let tracks = vec![TrackInfo::new(TrackId::Game, 2)];
+        lib.set_tracks(&clip, &tracks).unwrap();
+        drop(lib);
+        let lib = Library::open(&db_path, &clip_root).unwrap();
+        assert_eq!(
+            lib.get(&clip).unwrap().unwrap(),
+            ClipMeta { tracks, ..expected }
+        );
+        assert_eq!(lib.total_bytes().unwrap(), 8 + 6);
     }
 }

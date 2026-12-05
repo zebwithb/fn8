@@ -17,6 +17,7 @@ use fn8_capture::{CaptureTarget, SyntheticMode, qpc_now};
 use fn8_encode::PipelineStats;
 use fn8_input::{GameWatcher, HotkeyListener};
 use fn8_library::Library;
+use fn8_media::TrackRing;
 use fn8_ring::{PacketRing, RingStats};
 use fn8_shell::{Sounds, Tray, TrayCommand, copy_file_to_clipboard};
 use fn8_types::Ticks;
@@ -37,7 +38,7 @@ use crate::out::say;
 use crate::recorder::{
     AudioInput, Fault, Health, Recorder, RecorderConfig, VideoInput, monitor_of_window,
 };
-use crate::save::{SaveTarget, save_clip};
+use crate::save::{SaveTarget, SavedClip, save_clip};
 use crate::settings::{DESKTOP_NAME, ReloadPlan, RunSettings, config_path, load_config, resolve};
 use crate::win::{
     InstanceLock, MemoryUse, cpu_time, keep_mta_alive, memory_use, route_ctrl_c, trim_working_set,
@@ -625,6 +626,7 @@ impl LiveController {
         };
         self.saver.request(SaveJob {
             ring: Arc::clone(rec.ring()),
+            tracks: Arc::clone(rec.tracks()),
             press,
             library: Arc::clone(&self.library),
             target: SaveTarget {
@@ -1527,6 +1529,7 @@ fn missing_microphone_message(name: &str) -> String {
 /// One save request for the save thread, with the settings at the time of the request.
 struct SaveJob {
     ring: Arc<PacketRing>,
+    tracks: Arc<TrackRing>,
     press: Ticks,
     library: Arc<Library>,
     target: SaveTarget,
@@ -1536,10 +1539,18 @@ struct SaveJob {
 }
 
 impl SaveJob {
-    /// Saves one clip, then copies it to the clipboard and plays the sound. Returns the report
-    /// and whether the save counts as a failure for the process exit code.
+    /// Saves one clip, copies it to the clipboard and plays the sound, then writes its separate
+    /// tracks. Returns the report and whether the save counts as a failure for the process
+    /// exit code.
     fn run(self) -> (SaveReport, bool) {
-        let clip = match save_clip(&self.ring, &self.library, &self.target, self.press) {
+        let saved = save_clip(
+            &self.ring,
+            &self.tracks,
+            &self.library,
+            &self.target,
+            self.press,
+        );
+        let clip = match saved {
             Ok(clip) => clip,
             Err(e) => {
                 let reason = format!("{e:#}");
@@ -1552,6 +1563,16 @@ impl SaveJob {
                 return (report, true);
             }
         };
+        let result = self.confirm(&clip);
+        // After the save line, the sound and the clipboard: the tracks file does not delay them.
+        if let Err(e) = clip.write_tracks(&self.library) {
+            say!("The separate tracks were not saved: {e:#}");
+        }
+        result
+    }
+
+    /// The save line, the clipboard copy and the sound for `clip`.
+    fn confirm(&self, clip: &SavedClip) -> (SaveReport, bool) {
         let file = Some((clip.path.clone(), clip.bytes));
         if clip.over_limit {
             say!("{}", clip.summary());

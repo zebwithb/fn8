@@ -14,27 +14,34 @@
 //!   (`fn8_types::config::Config`, a missing file gives the defaults) with the flags on top,
 //!   as one `RunSettings`. `settings::ReloadPlan::between(old, new)`: what a config reload
 //!   changes (new recorder, audio restart, library, save key).
-//! - `recorder::start_audio_capture(audio: &AudioConfig, game_pid, sink) -> Result<Option<AudioCapture>, AudioError>`:
+//! - `recorder::start_audio_capture(audio: &AudioConfig, game_pid, sink, tracks) -> Result<Option<AudioCapture>, AudioError>`:
 //!   the one place that turns the audio settings into a live capture: a `fn8_audio::AudioPlan`
-//!   with the game (or system audio), `discord_voice` and `microphone`.
+//!   with the game (or system audio), `discord_voice` and `microphone`. Each source also goes
+//!   on its own into `tracks` (`fn8_audio::TrackSink`, WP-A4).
 //! - `game::GameController`: pure arming rules. `on_event(&GameEvent) -> Option<GameCommand>`
 //!   (`Arm`, `Switch`, `Disarm` of an `ArmedGame { pid, hwnd, exe }`), `set_enabled(bool)`
 //!   (tray "Buffer on"), `release()`, `armed_has_focus()`, `force_next_foreground()`.
 //! - `recorder::Recorder::start(RecorderConfig) -> anyhow::Result<Recorder>`: GPU device,
 //!   NVENC (opened at start), video pipeline (`VideoInput::Capture { target, cursor }` of a
-//!   window or a monitor, or synthetic) and audio (live through `start_audio_capture`, or a
-//!   test tone) into one `fn8_ring::PacketRing`. The output format and the bitrate come from
+//!   window or a monitor, or synthetic) and audio (live through `start_audio_capture`, or
+//!   test tones: `AudioInput::Synthetic`, `AudioInput::SyntheticSources`) into one
+//!   `fn8_ring::PacketRing`, and the separate tracks as 16-bit PCM (`source_tracks::RingTracks`)
+//!   into a `fn8_media::TrackRing`. The output format and the bitrate come from
 //!   `fn8_types::budget` for the size limit, the clip length and the source size.
-//!   `ring()`, `config()`, `output()`, `source_size()`, `stats()`, `encoder_line()`,
+//!   `ring()`, `tracks()`, `config()`, `output()`, `source_size()`, `stats()`, `encoder_line()`,
 //!   `audio_label()`, `capture_label()`, `fallback()`, `video_input()`,
 //!   `check_video(game_focused) -> Health` (stops audio when video stops; restarts both once;
 //!   a lost GPU device gets a new device and does not count as the restart; a window capture
 //!   without frames for 3 s of focus, or one that does not start, switches to the monitor of
 //!   the window), `set_audio_config(&AudioConfig)`, `audio_failed()`, `restart_audio()`
 //!   (keeps the video ring; the gap becomes silence), `inject(Fault)` (tests), `stop()`.
-//! - `save::save_clip(ring, library, target, press) -> anyhow::Result<SavedClip>`: wait for a
-//!   video packet after the press (at most 1 s), cut the clip, `fn8_media::save_within_limit`
-//!   to `fn8_library::clip_path`, add the index row. `SavedClip::summary()` is the console line.
+//! - `save::save_clip(ring, tracks, library, target, press) -> anyhow::Result<SavedClip>`: wait
+//!   for a video packet after the press (at most 1 s), cut the clip and its separate tracks,
+//!   `fn8_media::save_within_limit` to `fn8_library::clip_path`, add the index row.
+//!   `SavedClip::summary()` is the console line. After that line,
+//!   `SavedClip::write_tracks(library)` writes `<clip name>.tracks.m4a` and its index tracks.
+//! - `synthetic_audio`: the test tones (game 440 Hz, Discord 1000 Hz, mic 2500 Hz) through the
+//!   mixer of the live capture (`ToneMixer`, `SyntheticAudio`, `SyntheticSources`).
 //! - `app::run(Args) -> anyhow::Result<ExitCode>`: the program. One copy per user
 //!   (`win::InstanceLock`; a second copy exits with code 2). Waits for a game through
 //!   `fn8_input::GameWatcher` (event-driven, no polling), save key through
@@ -62,6 +69,8 @@ pub mod ipc;
 pub mod recorder;
 #[cfg(windows)]
 pub mod save;
+#[cfg(windows)]
+pub mod source_tracks;
 #[cfg(windows)]
 pub mod synthetic_audio;
 #[cfg(windows)]
