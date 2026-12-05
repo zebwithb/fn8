@@ -3,6 +3,7 @@
 
   import { app, errorText, saveConfig, showSnack } from "../app.svelte";
   import { backend } from "../backend";
+  import { hasAv1 } from "../budget";
   import Help from "../components/Help.svelte";
   import Icon from "../components/Icon.svelte";
   import InfoBar from "../components/InfoBar.svelte";
@@ -17,7 +18,7 @@
   import UpdateBar from "../components/UpdateBar.svelte";
   import { codeToVk, format, gameName, isFunctionKey, mb, reservedKeyName, versionText, vkLabel } from "../format";
   import type { IconName } from "../icons";
-  import type { AppInfo, AudioSource, CaptureMode, Config, ExportPrediction, InputDevice, Theme, VideoCodec } from "../types";
+  import type { AppInfo, AudioSource, CaptureMode, Config, EncodeProfile, ExportPrediction, InputDevice, Theme } from "../types";
 
   // The settings (design/v2/spec.md section 7): one section at a time, one
   // row for each setting, a help glyph for each explanation. A change
@@ -36,6 +37,12 @@
   const F8_PROGRAMS: Record<string, string> = { "medal.exe": "Medal" };
   const TIP_CAP = "Over the cap, fn8 moves the oldest clips to the Recycle Bin, but favorites stay.";
   const TIP_NO_CAP = "No storage cap is set, so fn8 never deletes clips.";
+  /** The encoding profiles (WP-E1): the label and the tooltip of each segment. */
+  const PROFILES: { value: EncodeProfile; label: string; tip: string }[] = [
+    { value: "fluid", label: "Fluid", tip: "AV1 at 60 fps, and long clips get a smaller picture." },
+    { value: "sharp", label: "Sharp", tip: "AV1 with the largest picture, and long clips drop to 30 fps." },
+    { value: "classic", label: "Classic", tip: "H.264 plays on every phone and PC." },
+  ];
   /** "Buffer restarts" shows this long. */
   const RESTART_NOTICE_MS = 4_000;
 
@@ -59,6 +66,7 @@
   let addMenu = $state<"allow" | "deny" | null>(null);
   let addItems = $state<(MenuItem | null)[]>([]);
   let sectionList = $state<HTMLElement | null>(null);
+  let profileGroup = $state<HTMLElement | null>(null);
   /** The active microphones. `null`: not read yet, or the list failed. */
   let devices = $state<InputDevice[] | null>(null);
 
@@ -80,11 +88,14 @@
     }
   }
 
-  // The output format of the recorder for this length and limit: the budget
-  // of the Rust side, with the screen as the source.
+  // The output format of the recorder for this length, limit and profile: the
+  // budget of the Rust side, with the screen as the source. The backend reads
+  // the profile from the config and the AV1 support from the status.
   $effect(() => {
     if (!config) return;
     const seconds = config.clip.seconds;
+    // Read here so that a new profile or a new AV1 report predicts again.
+    void [config.clip.profile, app.status?.encoder];
     void backend
       .predictExport({
         source_width: Math.round(screen.width * devicePixelRatio),
@@ -158,6 +169,18 @@
     void update((c) => (c.hotkey.save_vk = vk));
   }
 
+  /** Arrow keys move the profile, like the Segmented control. */
+  function onProfileKey(event: KeyboardEvent) {
+    if (!config) return;
+    const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
+    if (step === 0) return;
+    event.preventDefault();
+    const index = PROFILES.findIndex((option) => option.value === config.clip.profile);
+    const next = PROFILES[(index + step + PROFILES.length) % PROFILES.length].value;
+    void update((c) => (c.clip.profile = next), true);
+    requestAnimationFrame(() => profileGroup?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus());
+  }
+
   async function openAdd(list: "allow" | "deny") {
     let running: string[] = [];
     try {
@@ -210,6 +233,8 @@
     app.status?.state === "buffering" ? "state-buffering" : app.status?.state === "saving" ? "state-saving" : app.status?.state === "error" ? "state-error" : "state-off",
   );
   const lowQuality = $derived(output?.output.below_quality_floor ?? false);
+  /** The recorder runs H.264 because the graphics card has no AV1 encoder. */
+  const noAv1 = $derived((config?.clip.profile ?? "classic") !== "classic" && !hasAv1(app.status ?? null));
   const audioOff = $derived(config ? config.audio.source === "off" && !config.audio.microphone : false);
   const savedMic = $derived(config?.audio.microphone_device ?? null);
   /** The saved microphone is not active now: fn8 records the default device. */
@@ -323,15 +348,33 @@
             {/if}
           {/snippet}
           {@render row("Limit", "Discord free is 20 MB and Nitro Basic is 50 MB, and each new clip fits this limit.", limit)}
-          {#snippet outputData()}
+          {#snippet profile()}
+            {#if noAv1}
+              <Mark kind="warning" /><span data-content>No AV1</span><Help subject="No AV1" text="This graphics card has no AV1 encoder, so fn8 uses H.264." />
+            {/if}
+            <div class="segmented profile-options" role="radiogroup" aria-label="Profile" bind:this={profileGroup}>
+              {#each PROFILES as option (option.value)}
+                <span class="profile-option"
+                  ><button
+                    class="segment"
+                    type="button"
+                    role="radio"
+                    aria-checked={option.value === c.clip.profile}
+                    tabindex={option.value === c.clip.profile ? 0 : -1}
+                    onclick={() => update((next) => (next.clip.profile = option.value), true)}
+                    onkeydown={onProfileKey}>{option.label}</button
+                  ><Help subject={option.label} text={option.tip} /></span
+                >
+              {/each}
+            </div>
             <span data-content>{output ? format(output.output.width, output.output.height, output.output.fps) : ""}</span>
           {/snippet}
           {@render row(
-            "Output",
+            "Profile",
             output && output.video_bitrate !== null
               ? `The picture that fits this length and limit, at video ${(output.video_bitrate / 1_000_000).toFixed(2)} Mbps and ${mb(output.predicted_bytes).replace(/\.\d$/, "")} MB of memory.`
               : "The picture that fits this length and limit.",
-            outputData,
+            profile,
           )}
           {#if lowQuality}
             <InfoBar
@@ -340,10 +383,6 @@
               tip="{c.clip.seconds} s is long for {c.clip.limit_bytes / 1_000_000} MB, so use a shorter length or a higher limit."
             />
           {/if}
-          {#snippet codec()}
-            <span data-content>{({ h264: "H.264", av1: "AV1" } satisfies Record<VideoCodec, string>)[c.clip.codec]}</span>
-          {/snippet}
-          {@render row("Format", "H.264 plays in Discord on each device.", codec)}
           {#snippet autoCopy()}
             <Switch aria="Auto copy" checked={c.clip.copy_to_clipboard} onchange={(on) => update((next) => (next.clip.copy_to_clipboard = on))} />
           {/snippet}
@@ -545,3 +584,16 @@
 </div>
 {#if app.keysOpen}<KeysList items={KEYS} />{/if}
 <StatusBar mode="Settings"><span data-content>fn8 {info?.version ?? ""}</span></StatusBar>
+
+<style>
+  /* The profile segments each carry their own help glyph, so they stand apart. */
+  .profile-options {
+    gap: var(--space-2);
+  }
+
+  .profile-option {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+  }
+</style>

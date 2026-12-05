@@ -516,8 +516,7 @@ Section 10.6 gives the tooltip of each row.
 |---|---|---|---|
 | Clip | `Length` | Select: 15, 30, 45, 60, 90, 120 s | `clip.seconds` |
 | Clip | `Limit` | Segments: `20 MB`, `50 MB`, `Custom`. `Custom` shows a number field and `MB`. | `clip.limit_bytes` |
-| Clip | `Output` | Data, no control: `1600 x 900 · 60 fps` | From the size budget |
-| Clip | `Format` | Data: `H.264`. A select when AV1 is supported. | `clip.codec` |
+| Clip | `Profile` | Segments `Fluid`, `Sharp`, `Classic`, each with a help glyph, then the output format as data: `1920 x 1080 · 60 fps` (from the size budget of the profile). When the recorder reports no AV1 (`Status.encoder` has `(no AV1)`): a warning mark, `No AV1` and a help glyph before the segments. | `clip.profile` |
 | Clip | `Auto copy` | Switch | `clip.copy_to_clipboard` |
 | Capture | `Source` | Segments: `Window`, `Monitor` | `capture.mode` (new) |
 | Capture | `Max FPS` | Select: `60`, `30` | `capture.max_fps` |
@@ -549,7 +548,7 @@ More rules:
 4. A program in a list is a cell with its name and a cross (`aria-label="Remove cs2.exe"`). Add opens a menu with the programs that have a window now, and the item `Other`.
 5. `Key`, `Change`: the key has a dashed frame, and the buttons are replaced by `Cancel` with the hint `Esc`. The tooltip is: `Press the new key, or press Esc to cancel.`
 6. The warnings of the save key and the results of `Test` are info bars below the row (section 10.5).
-7. A change of `Length`, `Limit` or `Format` while the recorder is buffering shows the info bar `Buffer restarts` for 4 s.
+7. A change of `Length`, `Limit` or `Profile` while the recorder is buffering shows the info bar `Buffer restarts` for 4 s.
 
 ## 8. First run
 
@@ -719,8 +718,7 @@ The numbers in a tooltip and in a `title` are computed (the limit, the range, th
 |---|---|---|---|
 | Clip | `Length` | | `fn8 keeps this much of the game in memory.` |
 | Clip | `Limit` | `20 MB`, `50 MB`, `Custom`, `MB` | `Discord free is 20 MB and Nitro Basic is 50 MB, and each new clip fits this limit.` |
-| Clip | `Output` | | `The picture that fits this length and limit, at video 4.94 Mbps and 20 MB of memory.` |
-| Clip | `Format` | | `H.264 plays in Discord on each device.` |
+| Clip | `Profile` | `Fluid`, `Sharp`, `Classic`, `No AV1` | Row: `The picture that fits this length and limit, at video 4.94 Mbps and 20 MB of memory.` `Fluid`: `AV1 at 60 fps, and long clips get a smaller picture.` `Sharp`: `AV1 with the largest picture, and long clips drop to 30 fps.` `Classic`: `H.264 plays on every phone and PC.` `No AV1`: `This graphics card has no AV1 encoder, so fn8 uses H.264.` |
 | Clip | `Auto copy` | | `After each save, press Ctrl+V in Discord.` |
 | Capture | `Source` | `Window`, `Monitor` | `Window shows only the game, and fn8 uses the monitor if the window gives no frames for 3 s.` |
 | Capture | `Max FPS` | | `fn8 uses 30 fps when a long clip needs it to stay sharp.` |

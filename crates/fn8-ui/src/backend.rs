@@ -15,7 +15,7 @@ use crate::error::BackendError;
 use crate::types::{
     ClipFilter, DeletedClip, ExportPrediction, ExportPredictionRequest, ExportRequest,
     ExportTarget, HotkeyTestResult, InputDevice, StorageUsage, UiEvent, predict_export_budget,
-    vk_to_label,
+    profile_encoding, vk_to_label,
 };
 
 /// Abstraction for deleting a clip without permanent removal (Recycle Bin in production,
@@ -141,12 +141,15 @@ pub trait Backend: Send + Sync {
     /// Write the user configuration with `toml_edit`, preserving comments and unknown keys.
     fn write_config(&self, config: &Config) -> Result<Config, BackendError>;
 
-    /// Calculate predicted file size and output format for a trim/export configuration.
+    /// Calculate predicted file size and output format for a trim/export configuration,
+    /// with the profile of the config and the AV1 support that the recorder reported.
     fn predict_export(
         &self,
         request: &ExportPredictionRequest,
     ) -> Result<ExportPrediction, BackendError> {
-        predict_export_budget(request)
+        let profile = self.read_config()?.clip.profile;
+        let status = self.status()?;
+        predict_export_budget(request, profile_encoding(profile, status.as_ref()))
     }
 
     /// Export a trimmed clip (or instant keyframe copy) and return metadata for the output clip.
@@ -496,16 +499,20 @@ impl Backend for MockBackend {
         } else {
             request.segments.clone()
         };
-        let prediction = predict_export_budget(&ExportPredictionRequest {
-            source_width: source.width,
-            source_height: source.height,
-            source_fps: source.fps,
-            source_bytes: source.bytes,
-            source_duration_ms: source.duration_ms,
-            segments,
-            target: request.target,
-            audio_bitrate: config.audio.bitrate,
-        })?;
+        let encoding = profile_encoding(config.clip.profile, Some(&state.status));
+        let prediction = predict_export_budget(
+            &ExportPredictionRequest {
+                source_width: source.width,
+                source_height: source.height,
+                source_fps: source.fps,
+                source_bytes: source.bytes,
+                source_duration_ms: source.duration_ms,
+                segments,
+                target: request.target,
+                audio_bitrate: config.audio.bitrate,
+            },
+            encoding,
+        )?;
 
         let stem = source
             .path
@@ -857,7 +864,7 @@ fn default_mock_config_toml(clip_folder: &Path) -> String {
          [clip]\n\
          seconds = 30 # default replay length\n\
          limit_bytes = 20000000\n\
-         codec = \"h264\"\n\
+         profile = \"fluid\"\n\
          copy_to_clipboard = true\n\
          \n\
          [capture]\n\

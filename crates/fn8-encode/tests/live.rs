@@ -9,6 +9,7 @@ use std::time::Duration;
 use fn8_capture::{CaptureTarget, GpuDevice};
 use fn8_encode::{EncoderSettings, VideoPipeline};
 use fn8_types::budget::pick_output;
+use fn8_types::config::EncodeProfile;
 use fn8_types::media::{Packet, PacketSink};
 
 #[derive(Default)]
@@ -31,7 +32,16 @@ fn live_pipeline_primary_monitor() {
     let target = CaptureTarget::primary_monitor();
     let (width, height) = target.source_size().unwrap();
     let bitrate = 4_938_666;
-    let settings = EncoderSettings::new(pick_output(width, height, bitrate, 60), bitrate);
+    let settings = EncoderSettings::new(
+        pick_output(
+            width,
+            height,
+            bitrate,
+            60,
+            EncodeProfile::Classic.encoding(true),
+        ),
+        bitrate,
+    );
     let sink = Arc::new(VecSink::default());
     let pipeline = VideoPipeline::start(&device, target, true, &settings, sink.clone()).unwrap();
     std::thread::sleep(Duration::from_secs(3));

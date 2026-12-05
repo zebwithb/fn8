@@ -5,6 +5,9 @@ ISO-BMFF box inspection) and actually play in headless Microsoft Edge
 (Playwright ``channel="msedge"``) with muted video and in-memory
 ``OfflineAudioContext`` audio decoding (no visible window, no audio output).
 
+Video formats: H.264 (High profile or lower, level 5.1 or lower) or AV1 (Main
+profile). Both must be 8-bit 4:2:0 (``yuv420p``) with BT.709 color tags.
+
 Usage:
     python scripts/check_clip_playback.py <mp4>... [--limit-bytes 20000000] [--expect-tone-at 2.0]
 
@@ -44,6 +47,9 @@ ALLOWED_H264_PROFILES = {
     "High",
 }
 MAX_H264_LEVEL = 51  # Level 5.1
+ALLOWED_VIDEO_CODECS = ("h264", "av1")
+# AV1 Main profile: 8-bit and 10-bit 4:2:0. The pix_fmt check below keeps 8-bit only.
+ALLOWED_AV1_PROFILES = {"Main"}
 MAX_DURATION_DIFF_S = 0.1
 MIN_ADVANCE_S = 1.5
 MIN_VIDEO_FRAMES = 60
@@ -310,8 +316,8 @@ def check_ffprobe_and_container(
     results.append(
         CheckResult(
             "ffprobe_video_codec",
-            codec == "h264",
-            f"codec={codec} (expected h264)",
+            codec in ALLOWED_VIDEO_CODECS,
+            f"codec={codec} (expected h264 or av1)",
         )
     )
 
@@ -336,19 +342,20 @@ def check_ffprobe_and_container(
                 f"level={level_str} (max 5.1 / {MAX_H264_LEVEL})",
             )
         )
+    elif codec == "av1":
+        results.append(
+            CheckResult(
+                "ffprobe_video_profile",
+                profile in ALLOWED_AV1_PROFILES,
+                f"profile={profile!r} (allowed: Main)",
+            )
+        )
     else:
         results.append(
             CheckResult(
                 "ffprobe_video_profile",
                 False,
-                f"requires h264 (got codec={codec}, profile={profile!r})",
-            )
-        )
-        results.append(
-            CheckResult(
-                "ffprobe_video_level",
-                False,
-                f"requires h264 (got codec={codec}, raw level={raw_level})",
+                f"requires h264 or av1 (got codec={codec}, profile={profile!r})",
             )
         )
 

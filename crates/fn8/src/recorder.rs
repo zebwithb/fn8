@@ -9,12 +9,14 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use fn8_audio::{AudioCapture, AudioError, AudioPlan, AudioTarget, SilenceFiller, SourceKind};
 use fn8_capture::{CaptureTarget, GpuDevice, SyntheticMode, qpc_now};
-use fn8_encode::{EncoderSettings, PipelineStats, VideoPipeline};
+use fn8_encode::{EncodeError, EncoderSettings, PipelineStats, VideoPipeline};
 use fn8_media::{AacEncoder, AacSink};
 use fn8_ring::PacketRing;
 use fn8_types::Ticks;
-use fn8_types::budget::{DEFAULT_AUDIO_BITRATE, OutputFormat, pick_output, video_bitrate};
-use fn8_types::config::{AudioConfig, AudioSource as ConfigAudioSource};
+use fn8_types::budget::{
+    DEFAULT_AUDIO_BITRATE, NO_AV1_MARK, OutputFormat, pick_output, video_bitrate,
+};
+use fn8_types::config::{AudioConfig, AudioSource as ConfigAudioSource, EncodeProfile};
 use fn8_types::media::{
     AudioChunk, AudioSink, AudioStreamInfo, Packet, PacketSink, StreamInfo, VideoCodec,
     VideoStreamInfo,
@@ -128,11 +130,13 @@ pub struct RecorderConfig {
     pub limit_bytes: u64,
     /// Highest output frame rate.
     pub max_fps: u32,
-    /// Video codec.
-    pub codec: VideoCodec,
+    /// Encoding profile: the codec and the order of the output formats.
+    pub profile: EncodeProfile,
     /// Allow [`Recorder::inject`] (tests only). It routes the video packets through a gate
     /// that a fault can close.
     pub fault_hooks: bool,
+    /// Make the `av1_nvenc` open fail (tests only), so the H.264 fallback runs.
+    pub fault_no_av1: bool,
 }
 
 /// The monitor that shows most of window `hwnd`, as a capture target.
@@ -336,6 +340,8 @@ pub struct Recorder {
     gpu_lost: bool,
     nvenc_open: Duration,
     fallback: Option<WindowFallback>,
+    /// Why the profile wanted AV1 and the video runs H.264, or `None`.
+    no_av1: Option<String>,
     no_frame: NoFrameWatch,
 }
 
@@ -367,7 +373,7 @@ impl Recorder {
             None => ring.clone(),
         };
         let mut fallback = None;
-        let opened = match open_video(&device, &config, config.video, bitrate, &video_sink) {
+        let opened = match open_video(&device, &config, config.video, bitrate, true, &video_sink) {
             Ok(opened) => opened,
             Err(e) => match config.video {
                 VideoInput::Capture {
@@ -381,7 +387,7 @@ impl Recorder {
                         cursor,
                     };
                     fallback = Some(reason);
-                    open_video(&device, &config, config.video, bitrate, &video_sink)?
+                    open_video(&device, &config, config.video, bitrate, true, &video_sink)?
                 }
                 _ => return Err(e),
             },
@@ -390,6 +396,7 @@ impl Recorder {
             video,
             settings,
             source,
+            no_av1,
         } = opened;
         let video_info = video.stream_info().clone();
         let nvenc_open = video.encoder_open_time();
@@ -412,6 +419,7 @@ impl Recorder {
             gpu_lost: false,
             nvenc_open,
             fallback,
+            no_av1,
             no_frame: NoFrameWatch::new(now),
         };
         recorder.start_audio();
@@ -471,20 +479,32 @@ impl Recorder {
         self.settings.bitrate
     }
 
-    /// The encoder for the fn8 app, for example `h264_nvenc 1600x900 60 fps 4.94 Mbps`.
+    /// The encoder for the fn8 app, for example `h264_nvenc 1600x900 60 fps 4.94 Mbps`, or
+    /// `h264_nvenc (no AV1) 1600x900 60 fps 4.94 Mbps` after the AV1 fallback.
     pub fn encoder_line(&self) -> String {
         let output = self.settings.output;
         let name = match self.settings.codec {
             VideoCodec::H264 => "h264_nvenc",
             VideoCodec::Av1 => "av1_nvenc",
         };
+        let mark = if self.no_av1.is_some() {
+            format!(" {NO_AV1_MARK}")
+        } else {
+            String::new()
+        };
         format!(
-            "{name} {}x{} {} fps {:.2} Mbps",
+            "{name}{mark} {}x{} {} fps {:.2} Mbps",
             output.width,
             output.height,
             output.fps,
             f64::from(self.settings.bitrate) / 1e6
         )
+    }
+
+    /// Why the profile wanted AV1 and the video runs H.264 (the GPU has no AV1 encoder), or
+    /// `None`.
+    pub fn no_av1(&self) -> Option<&str> {
+        self.no_av1.as_deref()
     }
 
     /// How long the NVENC open took at the start.
@@ -636,13 +656,18 @@ impl Recorder {
             &self.config,
             self.config.video,
             self.settings.bitrate,
+            self.no_av1.is_none(),
             &self.video_sink,
         ) {
             Ok(OpenedVideo {
                 video,
                 settings,
                 source,
+                no_av1,
             }) => {
+                if no_av1.is_some() {
+                    self.no_av1 = no_av1;
+                }
                 self.settings = settings;
                 self.source = source;
                 self.video_info = video.stream_info().clone();
@@ -877,15 +902,22 @@ struct OpenedVideo {
     video: VideoPipeline,
     settings: EncoderSettings,
     source: (u32, u32),
+    /// Why the profile wanted AV1 and the video runs H.264, or `None`.
+    no_av1: Option<String>,
 }
 
 /// Reads the source size of `input`, picks the output format for `bitrate` and starts the
-/// video with the codec and frame rate limit of `config`.
+/// video with the profile and frame rate limit of `config`.
+///
+/// With `av1` and an AV1 profile, an encoder that does not open (no AV1 encoder in the GPU,
+/// or [`RecorderConfig::fault_no_av1`]) gives one warning and a start with H.264, the order
+/// of the profile and the H.264 quality floor. A capture failure is returned as it is.
 fn open_video(
     device: &GpuDevice,
     config: &RecorderConfig,
     input: VideoInput,
     bitrate: u32,
+    av1: bool,
     sink: &Arc<dyn PacketSink>,
 ) -> anyhow::Result<OpenedVideo> {
     let source = match input {
@@ -900,17 +932,58 @@ fn open_video(
         source.0,
         source.1
     );
-    let output = pick_output(source.0, source.1, bitrate, config.max_fps);
-    let settings = EncoderSettings {
-        codec: config.codec,
-        ..EncoderSettings::new(output, bitrate)
+    let settings_for = |av1: bool| {
+        let encoding = config.profile.encoding(av1);
+        let output = pick_output(source.0, source.1, bitrate, config.max_fps, encoding);
+        EncoderSettings {
+            codec: encoding.codec,
+            ..EncoderSettings::new(output, bitrate)
+        }
     };
+    let wanted = settings_for(av1);
+    let mut no_av1 = None;
+    if wanted.codec == VideoCodec::Av1 {
+        let started = if config.fault_no_av1 {
+            Err(anyhow::anyhow!("av1_nvenc does not open (test hook)"))
+        } else {
+            start_video(device, input, &wanted, sink)
+        };
+        match started {
+            Ok(video) => {
+                return Ok(OpenedVideo {
+                    video,
+                    settings: wanted,
+                    source,
+                    no_av1: None,
+                });
+            }
+            Err(e) if config.fault_no_av1 || encoder_failed(&e) => {
+                tracing::warn!("no AV1 encoder ({e:#}); fn8 records H.264");
+                no_av1 = Some(format!("{e:#}"));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    let settings = settings_for(false);
     let video = start_video(device, input, &settings, sink)?;
     Ok(OpenedVideo {
         video,
         settings,
         source,
+        no_av1,
     })
+}
+
+/// True if `error` comes from the encoder open, not from the capture.
+fn encoder_failed(error: &anyhow::Error) -> bool {
+    matches!(
+        error.downcast_ref::<EncodeError>(),
+        Some(
+            EncodeError::Ffmpeg { .. }
+                | EncodeError::EncoderNotFound(_)
+                | EncodeError::OptionsNotAccepted(_)
+        )
+    )
 }
 
 fn start_video(

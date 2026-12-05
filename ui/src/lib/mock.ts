@@ -6,7 +6,7 @@
 // mockups that the sample data alone does not show. See `SCENARIOS`.
 
 import type { Backend } from "./backend";
-import { predictExport, snapSegments } from "./budget";
+import { hasAv1, predictExport, profileEncoding, snapSegments } from "./budget";
 import clipsFixture from "./fixtures/clips.json";
 import configFixture from "./fixtures/config.json";
 import inputDevicesFixture from "./fixtures/input_devices.json";
@@ -47,6 +47,7 @@ export const SCENARIOS = [
   "export-slow",
   "export-failed",
   "mic-missing",
+  "no-av1",
   "update",
   "updated",
 ] as const;
@@ -126,6 +127,10 @@ export class MockBackend implements Backend {
       case "mic-missing":
         // A saved microphone that is not active now (unplugged).
         this.config.audio.microphone_device = "{0.0.1.00000000}.{fn8-unplugged-mic}";
+        break;
+      case "no-av1":
+        // A graphics card without an AV1 encoder: Fluid records H.264.
+        this.state = { ...(this.state as Status), encoder: "h264_nvenc (no AV1) 1600x900 60 fps 4.94 Mbps" };
         break;
       case "updated":
         this.updatedVersion = updateInfoFixture.version;
@@ -332,7 +337,7 @@ export class MockBackend implements Backend {
   }
 
   async predictExport(request: ExportPredictionRequest): Promise<ExportPrediction> {
-    return predictExport(request);
+    return predictExport(request, profileEncoding(this.config.clip.profile, hasAv1(this.state)));
   }
 
   async exportClip(request: ExportRequest): Promise<ClipMeta> {
@@ -341,16 +346,19 @@ export class MockBackend implements Backend {
     }
     const source = this.find(request.clip_path);
     const segments = request.keyframe_copy ? snapSegments(request.segments, source.duration_ms) : request.segments;
-    const prediction = predictExport({
-      source_width: source.width,
-      source_height: source.height,
-      source_fps: source.fps,
-      source_bytes: source.bytes,
-      source_duration_ms: source.duration_ms,
-      segments,
-      target: request.target,
-      audio_bitrate: this.config.audio.bitrate,
-    });
+    const prediction = predictExport(
+      {
+        source_width: source.width,
+        source_height: source.height,
+        source_fps: source.fps,
+        source_bytes: source.bytes,
+        source_duration_ms: source.duration_ms,
+        segments,
+        target: request.target,
+        audio_bitrate: this.config.audio.bitrate,
+      },
+      profileEncoding(this.config.clip.profile, hasAv1(this.state)),
+    );
     if (!request.keyframe_copy) await this.encode(prediction.duration_ms);
     const suffix = request.keyframe_copy
       ? "trim"

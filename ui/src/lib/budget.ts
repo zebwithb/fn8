@@ -3,16 +3,39 @@
 // with it: the Tauri app asks Rust. The contract test checks it against
 // predictions that Rust wrote. The editor uses the segment helpers.
 
-import type { ExportPrediction, ExportPredictionRequest, ExportTarget, OutputFormat, Segment } from "./types";
+import type { EncodeProfile, ExportPrediction, ExportPredictionRequest, ExportTarget, OutputFormat, Segment, Status, VideoCodec } from "./types";
 
 /** Discord free upload limit. 1 MB = 1,000,000 bytes. */
 export const DISCORD_FREE_LIMIT_BYTES = 20_000_000;
 /** Discord Nitro Basic upload limit. */
 export const DISCORD_NITRO_BASIC_LIMIT_BYTES = 50_000_000;
 const SIZE_MARGIN = 0.95;
-const MIN_BITS_PER_PIXEL = 0.05;
+/** Quality floors in bits per pixel (fn8_types::budget::min_bits_per_pixel). */
+const MIN_BITS_PER_PIXEL: Record<VideoCodec, number> = { h264: 0.05, av1: 0.035 };
+/** Part of `Status.encoder` when the GPU has no AV1 encoder (fn8_types::budget::NO_AV1_MARK). */
+export const NO_AV1_MARK = "(no AV1)";
 const HEIGHT_LADDER = [2160, 1440, 1080, 900, 720];
 const U32_MAX = 4_294_967_295;
+
+/** fn8_types::budget::Encoding: the codec and the order of the output formats. */
+export interface Encoding {
+  codec: VideoCodec;
+  /** `frame_rate`: every height at the highest frame rate first. `size`: the largest height first. */
+  order: "frame_rate" | "size";
+}
+
+/** fn8_types::config::EncodeProfile::encoding. Without AV1, H.264 with the order of the profile. */
+export function profileEncoding(profile: EncodeProfile, av1: boolean): Encoding {
+  return {
+    codec: profile === "classic" || !av1 ? "h264" : "av1",
+    order: profile === "sharp" ? "size" : "frame_rate",
+  };
+}
+
+/** False when the recorder reports that the GPU has no AV1 encoder. */
+export function hasAv1(status: Status | null): boolean {
+  return !(status?.encoder.includes(NO_AV1_MARK) ?? false);
+}
 
 /** Byte limit of a target. `null` for Original. */
 export function targetLimit(target: ExportTarget): number | null {
@@ -39,16 +62,19 @@ function scaledWidth(sourceWidth: number, sourceHeight: number, height: number):
   return Math.max(Math.round(exact / 2) * 2, 2);
 }
 
-function pickOutput(sourceWidth: number, sourceHeight: number, bitrate: number, maxFps: number): OutputFormat {
+function pickOutput(sourceWidth: number, sourceHeight: number, bitrate: number, maxFps: number, encoding: Encoding): OutputFormat {
   const heights = HEIGHT_LADDER.filter((h) => h <= sourceHeight);
   if (heights.length === 0 || sourceHeight > heights[0]) heights.unshift(sourceHeight);
   const rates = maxFps > 30 ? [maxFps, 30] : [maxFps];
-  for (const fps of rates) {
-    for (const height of heights) {
-      const width = scaledWidth(sourceWidth, sourceHeight, height);
-      if (bitrate / (width * height * fps) >= MIN_BITS_PER_PIXEL) {
-        return { width, height, fps, below_quality_floor: false };
-      }
+  const candidates: [number, number][] =
+    encoding.order === "frame_rate"
+      ? rates.flatMap((fps) => heights.map((height): [number, number] => [height, fps]))
+      : heights.flatMap((height) => rates.map((fps): [number, number] => [height, fps]));
+  const floor = MIN_BITS_PER_PIXEL[encoding.codec];
+  for (const [height, fps] of candidates) {
+    const width = scaledWidth(sourceWidth, sourceHeight, height);
+    if (bitrate / (width * height * fps) >= floor) {
+      return { width, height, fps, below_quality_floor: false };
     }
   }
   const height = heights[heights.length - 1];
@@ -88,8 +114,11 @@ export function keptMs(segments: Segment[]): number {
   return segments.reduce((sum, s) => sum + s.end_ms - s.start_ms, 0);
 }
 
-/** Predicted size and output format of a re-encode. Throws on invalid input. */
-export function predictExport(req: ExportPredictionRequest): ExportPrediction {
+/**
+ * Predicted size and output format of a re-encode with `encoding`. Throws on
+ * invalid input. Default: `Fluid` with AV1, the default profile of the config.
+ */
+export function predictExport(req: ExportPredictionRequest, encoding: Encoding = profileEncoding("fluid", true)): ExportPrediction {
   if (req.source_width === 0 || req.source_height === 0 || req.source_fps === 0) {
     throw new Error("invalid input: source dimensions and fps must be greater than zero");
   }
@@ -126,14 +155,14 @@ export function predictExport(req: ExportPredictionRequest): ExportPrediction {
       limit_bytes: limit,
       predicted_bytes: Math.round((req.audio_bitrate * seconds) / 8),
       video_bitrate: null,
-      output: pickOutput(width, height, 1, fps),
+      output: pickOutput(width, height, 1, fps, encoding),
       fits_limit: false,
       keyframe_copy_only: false,
     };
   }
   const videoBps = sourceVideoBps > 0 ? Math.min(budget, sourceVideoBps) : budget;
   const output =
-    videoBps < budget ? sourceOutput : pickOutput(width, height, videoBps, fps);
+    videoBps < budget ? sourceOutput : pickOutput(width, height, videoBps, fps, encoding);
   const streamBytes = ((videoBps + req.audio_bitrate) * seconds) / 8;
   const predicted = Math.round(streamBytes + seconds * 1000);
   return {

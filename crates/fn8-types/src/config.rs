@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::budget::{DEFAULT_AUDIO_BITRATE, DISCORD_FREE_LIMIT_BYTES};
+use crate::budget::{DEFAULT_AUDIO_BITRATE, DISCORD_FREE_LIMIT_BYTES, Encoding, OutputOrder};
 use crate::media::VideoCodec;
 
 /// Windows virtual-key code of F8, the default save key.
@@ -35,7 +35,8 @@ pub struct ClipConfig {
     pub seconds: u32,
     /// Size limit of a saved clip in bytes. Discord free: 20,000,000. Nitro Basic: 50,000,000.
     pub limit_bytes: u64,
-    pub codec: VideoCodec,
+    /// How fn8 encodes the clips: `Fluid`, `Sharp` or `Classic`.
+    pub profile: EncodeProfile,
     /// Put each saved clip on the clipboard as a file (`CF_HDROP`).
     pub copy_to_clipboard: bool,
 }
@@ -45,8 +46,54 @@ impl Default for ClipConfig {
         ClipConfig {
             seconds: 30,
             limit_bytes: DISCORD_FREE_LIMIT_BYTES,
-            codec: VideoCodec::H264,
+            profile: EncodeProfile::Fluid,
             copy_to_clipboard: true,
+        }
+    }
+}
+
+/// The encoding profile of the clips. The owner (2026-12-05): "av1 should be an option, seems
+/// like it is better. we should have different types of encoding profiles based on what the
+/// user wants". WP-Q2 measured AV1 1080p60 at VMAF 82.2 against 75.1 for H.264 900p60 in the
+/// same 20 MB.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EncodeProfile {
+    /// AV1 at 60 fps: long clips get a smaller picture. For fast games.
+    #[default]
+    Fluid,
+    /// AV1 with the largest picture: long clips drop to 30 fps. For slow games, text, detail.
+    Sharp,
+    /// H.264, 60 fps first. Plays on every phone and PC.
+    Classic,
+}
+
+impl EncodeProfile {
+    /// The codec of the profile on a GPU that has it.
+    pub const fn codec(self) -> VideoCodec {
+        match self {
+            EncodeProfile::Fluid | EncodeProfile::Sharp => VideoCodec::Av1,
+            EncodeProfile::Classic => VideoCodec::H264,
+        }
+    }
+
+    /// The order of the output formats (`budget::pick_output`).
+    pub const fn order(self) -> OutputOrder {
+        match self {
+            EncodeProfile::Fluid | EncodeProfile::Classic => OutputOrder::FrameRateFirst,
+            EncodeProfile::Sharp => OutputOrder::SizeFirst,
+        }
+    }
+
+    /// The codec and the order of an encode. `av1` false (the GPU has no AV1 encoder): H.264
+    /// with the order of the profile.
+    pub const fn encoding(self, av1: bool) -> Encoding {
+        Encoding {
+            codec: match self.codec() {
+                VideoCodec::Av1 if !av1 => VideoCodec::H264,
+                codec => codec,
+            },
+            order: self.order(),
         }
     }
 }
@@ -220,6 +267,42 @@ mod tests {
         assert!(c.audio.discord_voice);
         assert!(c.audio.normalize);
         assert_eq!(c.storage.cap_bytes, None);
+        assert_eq!(c.clip.profile, EncodeProfile::Fluid);
+    }
+
+    #[test]
+    fn profiles_pick_codec_and_order_and_fall_back_to_h264() {
+        use EncodeProfile::{Classic, Fluid, Sharp};
+        use OutputOrder::{FrameRateFirst, SizeFirst};
+        use VideoCodec::{Av1, H264};
+        let rows = [
+            (Fluid, Av1, FrameRateFirst),
+            (Sharp, Av1, SizeFirst),
+            (Classic, H264, FrameRateFirst),
+        ];
+        for (profile, codec, order) in rows {
+            assert_eq!(profile.encoding(true), Encoding { codec, order });
+            assert_eq!(
+                profile.encoding(false),
+                Encoding { codec: H264, order },
+                "{profile:?} without AV1"
+            );
+        }
+    }
+
+    #[test]
+    fn profile_names_and_old_codec_key() {
+        let c: Config = toml::from_str("[clip]\nprofile = \"sharp\"\n").unwrap();
+        assert_eq!(c.clip.profile, EncodeProfile::Sharp);
+        // The key of earlier builds is ignored: the profile keeps its default.
+        let old: Config = toml::from_str("[clip]\ncodec = \"h264\"\nseconds = 45\n").unwrap();
+        assert_eq!(old.clip.profile, EncodeProfile::Fluid);
+        assert_eq!(old.clip.seconds, 45);
+        assert!(
+            toml::to_string(&old)
+                .unwrap()
+                .contains("profile = \"fluid\"")
+        );
     }
 
     #[test]

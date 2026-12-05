@@ -48,6 +48,7 @@ mod spike {
     use fn8_types::budget::{
         DEFAULT_AUDIO_BITRATE, DISCORD_FREE_LIMIT_BYTES, pick_output, video_bitrate,
     };
+    use fn8_types::config::EncodeProfile;
     use fn8_types::media::{Packet, PacketSink, VideoCodec, VideoStreamInfo};
     use rsmpeg::ffi;
 
@@ -293,7 +294,13 @@ mod spike {
     }
 
     fn settings_for(args: &Args, source: (u32, u32)) -> EncoderSettings {
-        let output = pick_output(source.0, source.1, args.bitrate, MAX_FPS);
+        let output = pick_output(
+            source.0,
+            source.1,
+            args.bitrate,
+            MAX_FPS,
+            EncodeProfile::Classic.encoding(true),
+        );
         let mut settings = EncoderSettings::new(output, args.bitrate);
         settings.preset = args.preset;
         println!(

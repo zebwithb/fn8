@@ -8,6 +8,8 @@
 //! `FN8_ALLOW_LIVE_CAPTURE=1` is set (`docs/workplan/COMMON.md` section 2).
 #![cfg(windows)]
 
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 use fn8::recorder::{AudioInput, Health, Recorder, RecorderConfig, VideoInput, WindowFallback};
@@ -16,8 +18,8 @@ use fn8::win::{MemoryUse, keep_mta_alive, memory_use, trim_working_set};
 use fn8_capture::CaptureTarget;
 use fn8_capture::{SyntheticMode, qpc_now};
 use fn8_library::{ClipFilter, Library};
-use fn8_types::budget::{DEFAULT_AUDIO_BITRATE, video_bitrate};
-use fn8_types::media::VideoCodec;
+use fn8_types::budget::{DEFAULT_AUDIO_BITRATE, NO_AV1_MARK, video_bitrate};
+use fn8_types::config::EncodeProfile;
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, SW_SHOWNOACTIVATE, ShowWindow, WINDOW_EX_STYLE,
@@ -40,8 +42,9 @@ fn record_and_save(limit_bytes: u64) -> MemoryUse {
         seconds: SECONDS,
         limit_bytes,
         max_fps: 60,
-        codec: VideoCodec::H264,
+        profile: EncodeProfile::Classic,
         fault_hooks: false,
+        fault_no_av1: false,
     })
     .unwrap();
     // As `fn8.exe` does after the start.
@@ -115,6 +118,143 @@ fn gpu_noise_50mb_30s_clip_fits_and_working_set_stays_under_150mb() {
 #[ignore = "GPU: NVENC for about 33 s"]
 fn gpu_noise_20mb_30s_clip_fits() {
     record_and_save(20_000_000);
+}
+
+/// Length of the profile clips (WP-E1 acceptance 2 and 3).
+const PROFILE_SECONDS: u32 = 10;
+const PROFILE_LIMIT: u64 = 20_000_000;
+
+/// `ffprobe.exe` of the pinned dev build.
+fn ffprobe() -> PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA is set");
+    PathBuf::from(base)
+        .join("fn8-dev")
+        .join("ffmpeg-8.1.3-lgpl-shared-20261130")
+        .join("bin")
+        .join("ffprobe.exe")
+}
+
+/// The codec name of the first video stream, for example `av1`.
+fn video_codec(path: &Path) -> String {
+    let output = Command::new(ffprobe())
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=codec_name",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(path)
+        .output()
+        .expect("start ffprobe");
+    assert!(output.status.success(), "ffprobe failed on {path:?}");
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+/// Runs `scripts/check_clip_playback.py` (ffprobe format checks and headless, muted Edge) and
+/// fails when one check fails.
+fn check_playback(path: &Path, limit_bytes: u64) {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/check_clip_playback.py");
+    let output = Command::new("python")
+        .arg(script)
+        .arg(path)
+        .args(["--limit-bytes", &limit_bytes.to_string()])
+        .output()
+        .expect("start python");
+    let text = String::from_utf8_lossy(&output.stdout);
+    print!("{text}");
+    assert!(
+        output.status.success(),
+        "playback check failed:\n{text}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// Records a 10 s clip of full-frame noise with `profile` (synthetic video, test tone) and
+/// saves it. Returns the clip and the encoder line of the status.
+fn record_profile_clip(
+    profile: EncodeProfile,
+    fault_no_av1: bool,
+    dir: &Path,
+) -> (fn8::save::SavedClip, String) {
+    let library = Library::open(&dir.join("lib.db"), dir).unwrap();
+    let mut recorder = Recorder::start(RecorderConfig {
+        video: VideoInput::Synthetic(SyntheticMode::Noise),
+        audio: AudioInput::Synthetic,
+        seconds: PROFILE_SECONDS,
+        limit_bytes: PROFILE_LIMIT,
+        max_fps: 60,
+        profile,
+        fault_hooks: false,
+        fault_no_av1,
+    })
+    .unwrap();
+    std::thread::sleep(Duration::from_millis(
+        u64::from(PROFILE_SECONDS) * 1000 + 700,
+    ));
+    assert_eq!(recorder.check_video(false), Health::Running);
+    let encoder = recorder.encoder_line();
+    let target = SaveTarget {
+        out_dir: dir.to_path_buf(),
+        game_name: format!("{profile:?}"),
+        seconds: PROFILE_SECONDS,
+        limit_bytes: PROFILE_LIMIT,
+        normalize: true,
+    };
+    let clip = save_clip(recorder.ring(), &library, &target, qpc_now()).unwrap();
+    recorder.stop().unwrap();
+    (clip, encoder)
+}
+
+#[test]
+#[ignore = "GPU: NVENC for about 35 s, then headless Edge"]
+fn gpu_profiles_save_av1_and_h264_clips_under_the_limit_that_play() {
+    let dir = tempfile::tempdir().unwrap();
+    let rows = [
+        (EncodeProfile::Fluid, "av1", "av1_nvenc"),
+        (EncodeProfile::Sharp, "av1", "av1_nvenc"),
+        (EncodeProfile::Classic, "h264", "h264_nvenc"),
+    ];
+    let mut clips = Vec::new();
+    for (profile, codec, encoder_name) in rows {
+        let (clip, encoder) = record_profile_clip(profile, false, dir.path());
+        println!(
+            "{profile:?}: {} bytes of {PROFILE_LIMIT}, {:.2} s, {} GOPs dropped, encoder {encoder}",
+            clip.bytes,
+            clip.duration.as_secs_f64(),
+            clip.gops_dropped
+        );
+        assert!(
+            encoder.starts_with(&format!("{encoder_name} ")),
+            "{encoder}"
+        );
+        assert!(!encoder.contains(NO_AV1_MARK), "{encoder}");
+        assert!(!clip.over_limit && clip.bytes <= PROFILE_LIMIT, "{clip:?}");
+        let seconds = clip.duration.as_secs_f64();
+        assert!((9.0..=11.0).contains(&seconds), "clip is {seconds} s");
+        assert_eq!(video_codec(&clip.path), codec, "{profile:?}");
+        clips.push(clip);
+    }
+    for clip in &clips {
+        check_playback(&clip.path, PROFILE_LIMIT);
+    }
+}
+
+#[test]
+#[ignore = "GPU: NVENC for about 11 s"]
+fn gpu_av1_open_failure_records_h264_and_reports_no_av1() {
+    let dir = tempfile::tempdir().unwrap();
+    let (clip, encoder) = record_profile_clip(EncodeProfile::Fluid, true, dir.path());
+    println!("forced no AV1: {} bytes, encoder {encoder}", clip.bytes);
+    assert!(
+        encoder.starts_with(&format!("h264_nvenc {NO_AV1_MARK} ")),
+        "{encoder}"
+    );
+    assert!(!clip.over_limit && clip.bytes <= PROFILE_LIMIT, "{clip:?}");
+    assert_eq!(video_codec(&clip.path), "h264");
 }
 
 /// The longest time from the start of a window capture without frames to the monitor capture
@@ -205,8 +345,9 @@ fn window_without_frames_switches_to_the_monitor(shown: bool) {
         seconds: 10,
         limit_bytes: 20_000_000,
         max_fps: 60,
-        codec: VideoCodec::H264,
+        profile: EncodeProfile::Classic,
         fault_hooks: false,
+        fault_no_av1: false,
     })
     .unwrap();
     if recorder.fallback().is_none() {

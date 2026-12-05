@@ -337,7 +337,12 @@ fn gpu_the_app_reads_the_state_turns_the_buffer_off_and_on_saves_and_reloads() {
     assert!(slowest <= STATUS_ANSWER, "GetStatus took {slowest:?}");
     assert_eq!(status.state, RecorderState::Buffering);
     assert_eq!((status.clip_seconds, status.limit_bytes), (8, LIMIT_BYTES));
-    assert!(status.encoder.starts_with("h264_nvenc "), "{status:?}");
+    // The default profile is Fluid: AV1, or H.264 with the no-AV1 mark on a GPU without AV1.
+    assert!(
+        status.encoder.starts_with("av1_nvenc ")
+            || status.encoder.starts_with("h264_nvenc (no AV1) "),
+        "{status:?}"
+    );
     assert_eq!((status.game, status.error), (None, None));
 
     // SetBuffer off and on: the state changes and a Status event comes.

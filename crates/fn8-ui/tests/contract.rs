@@ -11,7 +11,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use fn8_types::clip::ClipMeta;
-use fn8_types::config::Config;
+use fn8_types::config::{Config, EncodeProfile};
 use fn8_types::events::RecorderState;
 use fn8_types::ipc::Status;
 use fn8_ui::backend::{default_mock_clip_folder, sample_clips, sample_status};
@@ -23,11 +23,13 @@ use fn8_ui::{
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-/// One prediction case: the request and the Rust answer. The TypeScript
-/// port of the budget (browser mock mode) must give the same answer.
+/// One prediction case: the request, the profile, whether the recorder has AV1, and the Rust
+/// answer. The TypeScript port of the budget (browser mock mode) must give the same answer.
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 struct PredictionCase {
     request: ExportPredictionRequest,
+    profile: EncodeProfile,
+    av1: bool,
     prediction: ExportPrediction,
 }
 
@@ -70,6 +72,13 @@ fn prediction_cases(clips: &[ClipMeta]) -> Vec<PredictionCase> {
             ],
         ]
     };
+    // Each case gets the next profile, and every fourth case runs without AV1, so the
+    // fixture covers every profile, both orders and both quality floors.
+    let profiles = [
+        EncodeProfile::Fluid,
+        EncodeProfile::Sharp,
+        EncodeProfile::Classic,
+    ];
     let mut cases = Vec::new();
     for clip in clips {
         for segments in trims(clip.duration_ms) {
@@ -84,9 +93,15 @@ fn prediction_cases(clips: &[ClipMeta]) -> Vec<PredictionCase> {
                     target,
                     audio_bitrate: 128_000,
                 };
-                let prediction = predict_export_budget(&request).expect("valid sample request");
+                let index = cases.len();
+                let profile = profiles[index % profiles.len()];
+                let av1 = index % 4 != 3;
+                let prediction = predict_export_budget(&request, profile.encoding(av1))
+                    .expect("valid sample request");
                 cases.push(PredictionCase {
                     request,
+                    profile,
+                    av1,
                     prediction,
                 });
             }

@@ -38,6 +38,8 @@ export interface ClipMeta {
 
 /** fn8_types::media::VideoCodec */
 export type VideoCodec = "h264" | "av1";
+/** fn8_types::config::EncodeProfile */
+export type EncodeProfile = "fluid" | "sharp" | "classic";
 /** fn8_types::config::CaptureMode */
 export type CaptureMode = "monitor" | "window";
 /** fn8_types::config::AudioSource */
@@ -49,7 +51,7 @@ export type Theme = "dark" | "light" | "system";
 export interface ClipConfig {
   seconds: number;
   limit_bytes: number;
-  codec: VideoCodec;
+  profile: EncodeProfile;
   copy_to_clipboard: boolean;
 }
 
