@@ -135,13 +135,14 @@ The main thread writes these briefs after it reviews the wave 1 results, because
 | [WP-Q2](workplan/WP-Q2.md) | Measurement: 1080p60 inside 20 MB (H.264, AV1, HEVC; live and export settings; VMAF) | omp Opus, low | none |
 | [WP-A5](workplan/WP-A5.md) | Choose the microphone (input device) in Settings; recorder opens it by ID | omp Opus, medium | REC, U2, X1 |
 | [WP-D5](workplan/WP-D5.md) | App icon: a clean "F8", black and white, square corners, 16 to 256 px | omp Fable, high | D3 |
+| [WP-E1](workplan/WP-E1.md) | Encoding profiles Fluid (AV1, 60 fps first), Sharp (AV1, resolution first), Classic (H.264); AV1 live and export | omp Opus, high | Q2, X1, REC, UP1 |
 | [WP-D6](workplan/WP-D6.md) | App icon: terminal-style spin-offs of variant B (not like 7-Zip) | omp Fable, high | D5 (branch) |
 | [WP-UP1](workplan/WP-UP1.md) | Install folder, one `fn8` shortcut, no console window, in-app update from a local channel | omp Opus, high | REC, U2, A5 |
 | [WP-D4](workplan/WP-D4.md) | Editor design v2.1: cuts, track volume and mute, speed, 9:16 crop, text, waveform lanes | omp Fable, high | D3 |
 | [WP-R2](workplan/WP-R2.md) | Research: smooth motion (interpolation, frame blending) with demos on an owner clip | omp Opus, low | none |
-| WP-A4 | Separate audio tracks: game, Discord, mic each kept in the ring and saved to a file next to the clip (the Discord clip stays one track) | omp Opus, high | REC (same files) |
+| [WP-A4](workplan/WP-A4.md) | Separate audio tracks: game, Discord, mic in a `.tracks.m4a` next to each clip (the Discord clip stays one track); library moves it with the clip; `track_levels` | omp Opus, high | REC, A5 |
 | WP-U3 | Build editor v2.1 in `ui/` | omp Opus, high | D4 approved by the owner, X1, A4 |
-| WP-X2 | Export of speed, crop, text and track volumes | omp Opus, high | D4 approved, X1, A4 |
+| WP-X2 | Export of speed, crop, text, track volumes, and the Smooth export (RIFE 4x + 4-frame blend; owner: "the smooth demo is nice") | omp Opus, high | D4 approved, X1, A4, E1 |
 | WP-Q1 | End-to-end tests: synthetic source to saved clip under each limit | agy Gemini Neon, high | REC |
 | WP-D2 | Design review of the built UI against design v2 | omp Fable, high | U2, U3 |
 
