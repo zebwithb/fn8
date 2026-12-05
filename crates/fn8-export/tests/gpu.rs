@@ -1,11 +1,14 @@
-//! Acceptance tests of WP-X1 on the GPU (NVDEC, NVENC). Each one is a short GPU run.
+//! Acceptance tests of WP-X1 and WP-X2 on the GPU (NVDEC, NVENC, RIFE on Vulkan). Each one is
+//! a short GPU run (under 60 s), except `gpu_smooth_5s_60fps_long_run_up_to_120s`, which may
+//! run up to 120 s.
 //!
 //! Run: `cargo test -p fn8-export -- --ignored --nocapture`.
 //!
 //! Test input: synthetic clips that FFmpeg makes from its test sources (full-frame noise,
-//! a white flash with a 1 kHz tone at the same time every 1.7 s), in `scratch/fn8-export/`.
-//! The tests need `ffmpeg.exe` and `ffprobe.exe` of the pinned dev build in
-//! `%LOCALAPPDATA%\fn8-dev`. Delete `scratch/fn8-export/` after the run.
+//! a white flash with a 1 kHz tone at the same time every 1.7 s, tones, stripes, a moving
+//! box), in `scratch/fn8-export/`. The tests need `ffmpeg.exe` and `ffprobe.exe` of the
+//! pinned dev build in `%LOCALAPPDATA%\fn8-dev`, and the RIFE files in `.dev` for Smooth.
+//! Delete `scratch/fn8-export/` after the run.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -14,10 +17,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use fn8_export::{
-    ExportError, ExportJob, ExportMode, ExportResult, ExportTarget, Segment, export, kept_ms, plan,
+    ExportError, ExportJob, ExportMode, ExportResult, ExportTarget, crop_area, export, kept_ms,
+    plan, smooth_available,
 };
 use fn8_types::config::EncodeProfile;
+use fn8_types::edit::{ClipEdits, Part, Speed, TextItem, TextSize, TrackMix};
 use fn8_types::media::VideoCodec;
+use fn8_types::tracks::{TrackId, tracks_path};
 
 /// One GPU test at a time, so that the timings are not shared.
 static GPU: Mutex<()> = Mutex::new(());
@@ -130,14 +136,14 @@ fn out_path(name: &str) -> PathBuf {
 fn job(
     source: &Path,
     out: &Path,
-    segments: &[Segment],
+    edits: &ClipEdits,
     target: ExportTarget,
     mode: ExportMode,
 ) -> ExportJob {
     ExportJob {
         source: source.to_path_buf(),
         out: out.to_path_buf(),
-        segments: segments.to_vec(),
+        edits: edits.clone(),
         target,
         mode,
         profile: EncodeProfile::Classic,
@@ -152,8 +158,42 @@ fn fit(limit_bytes: u64) -> ExportTarget {
     }
 }
 
-fn seg(start_ms: u32, end_ms: u32) -> Segment {
-    Segment { start_ms, end_ms }
+/// Edits of a clip of `duration_ms` that keep `kept` (in order, with their speed) and remove
+/// the rest.
+fn keeping(duration_ms: u32, kept: &[(u32, u32, Speed)]) -> ClipEdits {
+    let removed = |start_ms, end_ms| Part {
+        start_ms,
+        end_ms,
+        removed: true,
+        speed: Speed::Normal,
+    };
+    let mut parts = Vec::new();
+    let mut at = 0;
+    for &(start_ms, end_ms, speed) in kept {
+        if start_ms > at {
+            parts.push(removed(at, start_ms));
+        }
+        parts.push(Part {
+            start_ms,
+            end_ms,
+            removed: false,
+            speed,
+        });
+        at = end_ms;
+    }
+    if at < duration_ms {
+        parts.push(removed(at, duration_ms));
+    }
+    ClipEdits {
+        parts,
+        ..ClipEdits::new(duration_ms)
+    }
+}
+
+/// Edits that keep the ranges `kept` of a clip of `duration_ms` at 1x.
+fn cuts(duration_ms: u32, kept: &[(u32, u32)]) -> ClipEdits {
+    let kept: Vec<_> = kept.iter().map(|&(s, e)| (s, e, Speed::Normal)).collect();
+    keeping(duration_ms, &kept)
 }
 
 fn timed_export(job: &ExportJob) -> (ExportResult, Duration) {
@@ -303,7 +343,7 @@ fn check_fit(
         ..job(
             source,
             &out,
-            &[seg(0, source_ms)],
+            &ClipEdits::new(source_ms),
             fit(limit),
             ExportMode::Reencode,
         )
@@ -414,7 +454,7 @@ fn gpu_reencode_of_an_av1_clip_keeps_length_and_sync() {
             ..job(
                 &fixture,
                 &av1,
-                &[seg(0, 30_000)],
+                &ClipEdits::new(30_000),
                 fit(50_000_000),
                 ExportMode::Reencode,
             )
@@ -429,7 +469,7 @@ fn gpu_reencode_of_an_av1_clip_keeps_length_and_sync() {
     let job = job(
         &av1,
         &out,
-        &[seg(2_000, 12_000), seg(18_000, 28_000)],
+        &cuts(30_000, &[(2_000, 12_000), (18_000, 28_000)]),
         fit(20_000_000),
         ExportMode::Reencode,
     );
@@ -472,20 +512,7 @@ fn gpu_fit_20_and_50_mb_for_60_s_1080p60_noise() {
 }
 
 /// A 30 s clip with 2 removed parts (11.1 s kept out of 30 s is removed in 2 places).
-const CUTS: [Segment; 3] = [
-    Segment {
-        start_ms: 0,
-        end_ms: 7_300,
-    },
-    Segment {
-        start_ms: 11_150,
-        end_ms: 19_620,
-    },
-    Segment {
-        start_ms: 24_050,
-        end_ms: 30_000,
-    },
-];
+const CUTS: [(u32, u32); 3] = [(0, 7_300), (11_150, 19_620), (24_050, 30_000)];
 
 #[test]
 #[ignore = "GPU: NVDEC and NVENC"]
@@ -498,12 +525,12 @@ fn gpu_cuts_reencode_keep_length_within_1_frame_and_sync() {
     let job = job(
         &source,
         &out,
-        &CUTS,
+        &cuts(30_000, &CUTS),
         ExportTarget::Original,
         ExportMode::Reencode,
     );
     let (result, took) = timed_export(&job);
-    let kept = f64::from(kept_ms(&CUTS));
+    let kept = f64::from(kept_ms(&cuts(30_000, &CUTS).kept_segments()));
     let frame_ms = 1000.0 / f64::from(result.fps);
     let length = f64::from(probe_duration_ms(&out));
     let worst = assert_in_sync(&out, result.fps);
@@ -538,7 +565,7 @@ fn gpu_keyframe_copy_is_instant_keeps_gops_and_sync() {
     let job_whole = job(
         &source,
         &out,
-        &[seg(0, 30_000)],
+        &ClipEdits::new(30_000),
         ExportTarget::Original,
         ExportMode::KeyframeCopy,
     );
@@ -559,7 +586,7 @@ fn gpu_keyframe_copy_is_instant_keeps_gops_and_sync() {
     let job_cuts = job(
         &source,
         &out,
-        &CUTS,
+        &cuts(30_000, &CUTS),
         ExportTarget::Original,
         ExportMode::KeyframeCopy,
     );
@@ -578,7 +605,7 @@ fn gpu_keyframe_copy_is_instant_keeps_gops_and_sync() {
     );
     assert!(took < Duration::from_secs(1), "took {took:?}");
     let gop_ms = 1000.0;
-    let requested = f64::from(kept_ms(&CUTS));
+    let requested = f64::from(kept_ms(&cuts(30_000, &CUTS).kept_segments()));
     assert!(
         (length - requested).abs() <= gop_ms * CUTS.len() as f64,
         "{length} ms vs {requested} ms"
@@ -602,10 +629,26 @@ fn gpu_cancel_stops_within_500_ms_and_leaves_no_part() {
     let job = job(
         &source,
         &out,
-        &[seg(0, 60_000)],
+        &ClipEdits::new(60_000),
         fit(20_000_000),
         ExportMode::Reencode,
     );
+    // Cancel in the middle of the video encode.
+    let (result, stop, at) = cancel_at(job, 0.2);
+    println!(
+        "cancel at {:.0}%: stopped after {:.1} ms",
+        at * 100.0,
+        stop.as_secs_f64() * 1000.0
+    );
+    assert!(matches!(result, Err(ExportError::Cancelled)), "{result:?}");
+    assert!(stop <= Duration::from_millis(500), "{stop:?}");
+    assert!(!part.exists());
+    assert!(!out.exists());
+}
+
+/// Runs `job` on a thread and cancels it when the progress reaches `at`. Returns the result,
+/// the time from the cancel to the end of `export`, and the progress at the cancel.
+fn cancel_at(job: ExportJob, at: f32) -> (Result<ExportResult, ExportError>, Duration, f32) {
     let cancel = Arc::new(AtomicBool::new(false));
     let progressed = Arc::new(Mutex::new(0f32));
     let worker = {
@@ -616,22 +659,719 @@ fn gpu_cancel_stops_within_500_ms_and_leaves_no_part() {
             (result, Instant::now())
         })
     };
-    // Cancel in the middle of the video encode.
     let started = Instant::now();
-    while *progressed.lock().unwrap() < 0.2 && started.elapsed() < Duration::from_secs(30) {
+    while *progressed.lock().unwrap() < at && started.elapsed() < Duration::from_secs(50) {
         std::thread::sleep(Duration::from_millis(10));
     }
-    let at = Instant::now();
+    let progress = *progressed.lock().unwrap();
+    let cancelled = Instant::now();
     cancel.store(true, Ordering::Relaxed);
     let (result, ended) = worker.join().unwrap();
-    let stop = ended.duration_since(at);
+    (result, ended.duration_since(cancelled), progress)
+}
+
+// ---------------------------------------------------------------------------------------
+// WP-X2: the edits.
+// ---------------------------------------------------------------------------------------
+
+/// Makes `name` in `scratch/fn8-export/` once with FFmpeg: lavfi `video` (and `audio`), H.264
+/// High at 25 Mbps with a 1 s GOP and no B-frames, AAC 128 kb/s, like an fn8 clip.
+fn lavfi_fixture(name: &str, video: &str, audio: Option<&str>) -> PathBuf {
+    let path = scratch().join(name);
+    if path.exists() {
+        return path;
+    }
+    let tmp = path.with_extension("tmp.mp4");
+    let mut command = Command::new(tool("ffmpeg"));
+    command.args([
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        video,
+    ]);
+    if let Some(audio) = audio {
+        command.args(["-f", "lavfi", "-i", audio]);
+    }
+    command.args([
+        "-c:v",
+        "h264_nvenc",
+        "-preset",
+        "p4",
+        "-rc",
+        "vbr",
+        "-b:v",
+        "25M",
+        "-maxrate",
+        "25M",
+        "-bufsize",
+        "25M",
+        "-g",
+        "60",
+        "-bf",
+        "0",
+        "-forced-idr",
+        "1",
+        "-profile:v",
+        "high",
+        "-pix_fmt",
+        "yuv420p",
+        "-color_primaries",
+        "bt709",
+        "-color_trc",
+        "bt709",
+        "-colorspace",
+        "bt709",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "128k",
+        "-movflags",
+        "+faststart",
+    ]);
+    run(command.arg(&tmp));
+    std::fs::rename(&tmp, &path).unwrap();
+    path
+}
+
+/// Interleaved float samples of the audio of `path` (`channels` channels at 48 kHz).
+fn audio_samples(path: &Path, filter: &str, channels: u32) -> Vec<f32> {
+    let output = Command::new(tool("ffmpeg"))
+        .args(["-hide_banner", "-loglevel", "error", "-i"])
+        .arg(path)
+        .args([
+            "-vn",
+            "-af",
+            filter,
+            "-ac",
+            &channels.to_string(),
+            "-ar",
+            "48000",
+        ])
+        .args(["-f", "f32le", "-acodec", "pcm_f32le", "-"])
+        .output()
+        .expect("start ffmpeg");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output
+        .stdout
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
+        .collect()
+}
+
+/// The left channel of `path` as mono samples at 48 kHz.
+fn left_channel(path: &Path) -> Vec<f32> {
+    audio_samples(path, "pan=mono|c0=c0", 1)
+}
+
+/// The samples from `start` to `end` seconds at 48 kHz.
+fn window(samples: &[f32], start: f64, end: f64) -> &[f32] {
+    &samples[(start * 48_000.0) as usize..(end * 48_000.0) as usize]
+}
+
+/// The amplitude of the sine at `freq` Hz in `samples` at 48 kHz (Goertzel).
+fn tone_amplitude(samples: &[f32], freq: f64) -> f64 {
+    let w = 2.0 * std::f64::consts::PI * freq / 48_000.0;
+    let coeff = 2.0 * w.cos();
+    let (mut s1, mut s2) = (0.0f64, 0.0f64);
+    for &x in samples {
+        let s = f64::from(x) + coeff * s1 - s2;
+        s2 = s1;
+        s1 = s;
+    }
+    let power = s1 * s1 + s2 * s2 - coeff * s1 * s2;
+    2.0 * power.max(0.0).sqrt() / samples.len() as f64
+}
+
+/// The dominant frequency of a tone from its zero crossings (with a small dead band).
+fn zero_crossing_frequency(samples: &[f32]) -> f64 {
+    let mut crossings = 0;
+    let mut positive = samples[0] > 0.0;
+    for &x in samples {
+        if positive && x < -0.01 {
+            positive = false;
+            crossings += 1;
+        } else if !positive && x > 0.01 {
+            positive = true;
+            crossings += 1;
+        }
+    }
+    f64::from(crossings) / 2.0 / (samples.len() as f64 / 48_000.0)
+}
+
+fn db(ratio: f64) -> f64 {
+    20.0 * ratio.log10()
+}
+
+/// Gray frames `indexes` of the video of `path`, each `width * height` bytes.
+fn gray_frames(path: &Path, indexes: &[u64], width: usize, height: usize) -> Vec<Vec<u8>> {
+    let select = indexes
+        .iter()
+        .map(|n| format!("eq(n,{n})"))
+        .collect::<Vec<_>>()
+        .join("+");
+    let output = Command::new(tool("ffmpeg"))
+        .args(["-hide_banner", "-loglevel", "error", "-i"])
+        .arg(path)
+        .args([
+            "-an",
+            "-vf",
+            &format!("select='{select}',format=gray"),
+            "-fps_mode",
+            "passthrough",
+            "-f",
+            "rawvideo",
+            "-",
+        ])
+        .output()
+        .expect("start ffmpeg");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let frames: Vec<Vec<u8>> = output
+        .stdout
+        .chunks_exact(width * height)
+        .map(<[u8]>::to_vec)
+        .collect();
+    assert_eq!(frames.len(), indexes.len(), "frames {indexes:?}");
+    frames
+}
+
+/// Width, height, frame rate and frame count of the video of `path`.
+fn video_format(path: &Path) -> (u32, u32, String, u64) {
+    let stdout = run(Command::new(tool("ffprobe"))
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-count_packets",
+            "-show_entries",
+            "stream=width,height,r_frame_rate,nb_read_packets",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(path));
+    let fields: Vec<&str> = stdout.trim().split(',').collect();
+    (
+        fields[0].parse().unwrap(),
+        fields[1].parse().unwrap(),
+        fields[2].to_string(),
+        fields[3].parse().unwrap(),
+    )
+}
+
+/// Exports `job` and checks acceptance 1: the file is at or under its target, `plan()`
+/// predicts its size within 10% and its length within 1 frame, and the frame rate is
+/// constant. Returns the result and the plan.
+fn check_export(job: &ExportJob, name: &str) -> (ExportResult, fn8_export::ExportPlan) {
+    let planned = plan(job).unwrap();
+    let (result, took) = timed_export(job);
+    let bytes = file_size(&job.out);
+    let length = probe_duration_ms(&job.out);
+    let error = (planned.predicted_bytes as f64 - bytes as f64).abs() / bytes as f64;
+    let frame_ms = 1000.0 / f64::from(planned.fps);
     println!(
-        "cancel at {:.0}%: stopped after {:.1} ms",
-        *progressed.lock().unwrap() * 100.0,
+        "{name}: {bytes} bytes (limit {:?}), predicted {} ({:.1}%), length {length} ms \
+         (planned {} ms), {}x{}@{}, held {}, retries {}, took {:.2} s (estimated {:.2} s)",
+        planned.limit_bytes,
+        planned.predicted_bytes,
+        error * 100.0,
+        planned.output_ms,
+        result.width,
+        result.height,
+        result.fps,
+        result.frames_held,
+        result.retries,
+        took.as_secs_f64(),
+        f64::from(planned.estimated_ms) / 1000.0
+    );
+    if let Some(limit) = planned.limit_bytes {
+        assert!(bytes <= limit, "{name}: {bytes} > {limit}");
+    }
+    assert!(
+        error <= 0.10,
+        "{name}: prediction error {:.1}%",
+        error * 100.0
+    );
+    assert!(
+        (f64::from(length) - f64::from(planned.output_ms)).abs() <= frame_ms,
+        "{name}: {length} ms vs {} ms",
+        planned.output_ms
+    );
+    assert_eq!(
+        (result.width, result.height, result.fps),
+        (planned.width, planned.height, planned.fps)
+    );
+    assert_eq!(
+        video_packet_durations(&job.out).len(),
+        1,
+        "{name}: not a constant frame rate"
+    );
+    (result, planned)
+}
+
+/// Acceptance 2: 10 s at 1x + 10 s at 2x + 10 s at 0.5x lasts 10 + 5 + 20 s within 1 frame,
+/// and a 1 kHz tone keeps 1 kHz (within 2%) in each part.
+#[test]
+#[ignore = "GPU: NVDEC and NVENC"]
+fn gpu_speed_parts_last_10_5_20_s_and_keep_the_pitch() {
+    let _gpu = GPU.lock().unwrap_or_else(|p| p.into_inner());
+    let source = lavfi_fixture(
+        "tone1k_1600x900_60fps_30s.mp4",
+        "color=c=gray:s=1600x900:r=60:d=30,noise=alls=60:allf=t+u",
+        Some("aevalsrc=exprs='0.5*sin(2*PI*1000*t)|0.5*sin(2*PI*1000*t)':s=48000:d=30"),
+    );
+    let out = out_path("speed_1x_2x_half.mp4");
+    let edits = keeping(
+        30_000,
+        &[
+            (0, 10_000, Speed::Normal),
+            (10_000, 20_000, Speed::Double),
+            (20_000, 30_000, Speed::Half),
+        ],
+    );
+    let job = job(&source, &out, &edits, fit(50_000_000), ExportMode::Reencode);
+    let (_, planned) = check_export(&job, "speed");
+    assert_eq!(planned.output_ms, 35_000);
+    let length = probe_duration_ms(&out);
+    assert!(length.abs_diff(35_000) <= 17, "{length} ms");
+    let samples = left_channel(&out);
+    for (part, (start, end)) in [
+        ("1x", (4.5, 5.5)),
+        ("2x", (12.0, 13.0)),
+        ("0.5x", (24.5, 25.5)),
+    ] {
+        let freq = zero_crossing_frequency(window(&samples, start, end));
+        let amplitude = tone_amplitude(window(&samples, start, end), 1000.0);
+        println!("speed {part}: {freq:.1} Hz, 1 kHz amplitude {amplitude:.3}");
+        assert!((freq - 1000.0).abs() <= 20.0, "{part}: {freq} Hz");
+        assert!(
+            amplitude > 0.25,
+            "{part}: the tone is not dominant ({amplitude})"
+        );
+    }
+    finish(&out);
+}
+
+/// Acceptance 3: a 1600x900 clip with `crop_9x16 = Some(0.5)` gives 506x900 from the center
+/// columns. White stripes mark the crop edges (548 and 1050) and 2 columns outside it.
+#[test]
+#[ignore = "GPU: NVDEC and NVENC"]
+fn gpu_crop_9x16_takes_506x900_from_the_center() {
+    let _gpu = GPU.lock().unwrap_or_else(|p| p.into_inner());
+    let stripe = |x: u32| format!("drawbox=x={x}:y=0:w=4:h=900:color=white:t=fill");
+    let video = format!(
+        "color=c=gray:s=1600x900:r=60:d=10,noise=alls=40:allf=t+u,{},{},{},{}",
+        stripe(548),
+        stripe(1050),
+        stripe(200),
+        stripe(1400)
+    );
+    let source = lavfi_fixture("stripes_1600x900_60fps_10s.mp4", &video, None);
+    let area = crop_area(1600, 900, 0.5);
+    assert_eq!((area.x, area.width), (548, 506));
+    let out = out_path("crop_9x16.mp4");
+    let mut edits = ClipEdits::new(10_000);
+    edits.crop_9x16 = Some(0.5);
+    let job = job(&source, &out, &edits, fit(20_000_000), ExportMode::Reencode);
+    let (result, _) = check_export(&job, "crop");
+    assert_eq!((result.width, result.height), (506, 900));
+    let frame = &gray_frames(&out, &[300], 506, 900)[0];
+    let column = |x: usize| (0..900).map(|y| f64::from(frame[y * 506 + x])).sum::<f64>() / 900.0;
+    let means: Vec<f64> = (0..506).map(column).collect();
+    let bright: Vec<usize> = (0..506).filter(|&x| means[x] > 200.0).collect();
+    println!("crop: bright columns {bright:?}");
+    // The stripe at source 548..552 is at 0..4, the one at 1050..1054 at 502..506.
+    assert!((0..4).all(|x| means[x] > 200.0), "{:?}", &means[..6]);
+    assert!((502..506).all(|x| means[x] > 200.0), "{:?}", &means[500..]);
+    assert!(bright.iter().all(|&x| !(6..500).contains(&x)), "{bright:?}");
+    finish(&out);
+}
+
+/// Acceptance 4: a text item shows only between its mapped times and only inside its box.
+/// Clip: 0-2 s at 1x, 2-4 s at 2x, 4-5 s removed, 5-8 s at 0.5x. The text from clip 2.5 s
+/// to 6.0 s maps to export 2.25 s to 5.0 s (frames 135 to 299 at 60 fps), across the cut.
+#[test]
+#[ignore = "GPU: NVDEC and NVENC"]
+fn gpu_text_shows_only_between_its_mapped_times_inside_its_box() {
+    let _gpu = GPU.lock().unwrap_or_else(|p| p.into_inner());
+    let (width, height) = (1280usize, 720usize);
+    let source = lavfi_fixture(
+        "flat_1280x720_60fps_8s.mp4",
+        "color=c=0x7f7f7f:s=1280x720:r=60:d=8,noise=alls=8:allf=t+u",
+        None,
+    );
+    let out = out_path("text.mp4");
+    let mut edits = keeping(
+        8_000,
+        &[
+            (0, 2_000, Speed::Normal),
+            (2_000, 4_000, Speed::Double),
+            (5_000, 8_000, Speed::Half),
+        ],
+    );
+    edits.texts.push(TextItem {
+        start_ms: 2_500,
+        end_ms: 6_000,
+        text: "FINALLY".into(),
+        x: 0.5,
+        y: 0.7,
+        size: TextSize::M,
+    });
+    let job = job(&source, &out, &edits, fit(20_000_000), ExportMode::Reencode);
+    check_export(&job, "text");
+    // Box: 7 letters of at most 0.6 em, the edge, and half a line of 1.5 em.
+    let em = 0.08 * height as f64;
+    let (cx, cy) = (0.5 * width as f64, 0.7 * height as f64);
+    let half_w = 7.0 * 0.6 * em / 2.0 + 0.1 * em + 4.0;
+    let half_h = 0.75 * em;
+    let inside =
+        |x: usize, y: usize| (x as f64 - cx).abs() <= half_w && (y as f64 - cy).abs() <= half_h;
+    let cases: [(u64, bool); 7] = [
+        (60, false),
+        (134, false),
+        (135, true),
+        (200, true),
+        (240, true),
+        (299, true),
+        (300, false),
+    ];
+    let indexes: Vec<u64> = cases.iter().map(|c| c.0).collect();
+    let frames = gray_frames(&out, &indexes, width, height);
+    for ((index, shows), frame) in cases.iter().zip(&frames) {
+        let (mut white, mut black, mut outside) = (0, 0, 0);
+        for y in 0..height {
+            for x in 0..width {
+                let v = frame[y * width + x];
+                let marked = v >= 200 || v <= 50;
+                if marked && !inside(x, y) {
+                    outside += 1;
+                }
+                white += usize::from(v >= 200);
+                black += usize::from(v <= 50);
+            }
+        }
+        println!("text frame {index}: white {white}, black {black}, outside the box {outside}");
+        assert_eq!(outside, 0, "frame {index}: marks outside the box");
+        if *shows {
+            assert!(white > 1000 && black > 1000, "frame {index}: no text");
+        } else {
+            assert!(white + black == 0, "frame {index}: text where none must be");
+        }
+    }
+    finish(&out);
+}
+
+/// Makes a clip with a tracks file: Game 440 Hz (stereo), Discord 1 kHz (stereo) and Mic
+/// 2.5 kHz (mono), each at amplitude `amplitude`, with the stored loudness gain +2 dB. The
+/// clip sound is their sum with that gain.
+fn tracks_fixture(name: &str, amplitude: f64) -> PathBuf {
+    let clip = scratch().join(format!("{name}.mp4"));
+    let tracks = tracks_path(&clip);
+    let gain = 10f64.powf(2.0 / 20.0);
+    let sine = |f: u32| format!("{amplitude}*sin(2*PI*{f}*t)");
+    let mix = format!("{gain}*({}+{}+{})", sine(440), sine(1000), sine(2500));
+    let clip = lavfi_fixture(
+        &format!("{name}.mp4"),
+        "color=c=gray:s=1280x720:r=60:d=10,noise=alls=40:allf=t+u",
+        Some(&format!("aevalsrc=exprs='{mix}|{mix}':s=48000:d=10")),
+    );
+    if !tracks.exists() {
+        let tmp = scratch().join(format!("{name}.tmp.m4a"));
+        let stereo = |f| format!("aevalsrc=exprs='{}|{}':s=48000:d=10", sine(f), sine(f));
+        run(Command::new(tool("ffmpeg"))
+            .args(["-hide_banner", "-loglevel", "error", "-y"])
+            .args(["-f", "lavfi", "-i", &stereo(440)])
+            .args(["-f", "lavfi", "-i", &stereo(1000)])
+            .args([
+                "-f",
+                "lavfi",
+                "-i",
+                &format!("aevalsrc=exprs='{}':s=48000:d=10", sine(2500)),
+            ])
+            .args([
+                "-map", "0", "-map", "1", "-map", "2", "-c:a", "aac", "-b:a", "96k",
+            ])
+            .args(["-metadata:s:a:0", "handler_name=Game"])
+            .args(["-metadata:s:a:1", "handler_name=Discord"])
+            .args(["-metadata:s:a:2", "handler_name=Mic"])
+            .args(["-metadata", "fn8_gain_db=+2.00"])
+            .args(["-movflags", "+faststart+use_metadata_tags", "-f", "mp4"])
+            .arg(&tmp));
+        std::fs::rename(&tmp, &tracks).unwrap();
+    }
+    clip
+}
+
+fn lanes(game: (i8, bool), discord: (i8, bool), mic: (i8, bool)) -> ClipEdits {
+    let lane = |id, (gain_db, muted)| TrackMix { id, gain_db, muted };
+    ClipEdits {
+        tracks: vec![
+            lane(TrackId::Game, game),
+            lane(TrackId::Discord, discord),
+            lane(TrackId::Mic, mic),
+        ],
+        ..ClipEdits::new(10_000)
+    }
+}
+
+/// Acceptance 5: with 3 tone tracks, muting Mic removes its tone (more than 40 dB down), +6 dB
+/// on Game raises it 6 dB within 0.5 dB, and the peak stays at or below -1 dBFS. Also: the
+/// stored loudness gain applies first, all lanes muted give a silent track, and an old clip
+/// uses its own sound with `mix_gain_db`.
+#[test]
+#[ignore = "GPU: NVDEC and NVENC"]
+fn gpu_track_mix_mutes_raises_and_limits() {
+    let _gpu = GPU.lock().unwrap_or_else(|p| p.into_inner());
+    let clip = tracks_fixture("tracks_1280x720_10s", 0.1);
+    let export_with = |name: &str, edits: ClipEdits| {
+        let out = out_path(name);
+        let job = job(&clip, &out, &edits, fit(20_000_000), ExportMode::Reencode);
+        check_export(&job, name);
+        let samples = left_channel(&out);
+        let all = audio_samples(&out, "anull", 2);
+        let peak = all.iter().fold(0f32, |m, s| m.max(s.abs()));
+        finish(&out);
+        (samples, peak)
+    };
+    let level = |samples: &[f32], f| tone_amplitude(window(samples, 4.0, 5.0), f);
+    // Discord at -1 dB in each export, so that the lanes are in use.
+    let (base, base_peak) = export_with("mix_base.mp4", lanes((0, false), (-1, false), (0, false)));
+    let (no_mic, _) = export_with("mix_no_mic.mp4", lanes((0, false), (-1, false), (0, true)));
+    let (loud_game, game_peak) = export_with(
+        "mix_game_6db.mp4",
+        lanes((6, false), (-1, false), (0, false)),
+    );
+    let (_, loud_peak) = export_with("mix_loud.mp4", lanes((12, false), (12, false), (12, false)));
+    let (silent, _) = export_with("mix_silent.mp4", lanes((0, true), (0, true), (0, true)));
+    let mut old = ClipEdits::new(10_000);
+    old.mix_gain_db = -6;
+    let (old_mix, _) = export_with("mix_old_clip.mp4", old);
+
+    let stored = 0.1 * 10f64.powf(2.0 / 20.0);
+    let game = level(&base, 440.0);
+    let mic_drop = db(level(&no_mic, 2500.0) / level(&base, 2500.0));
+    let game_rise = db(level(&loud_game, 440.0) / game);
+    let silent_rms =
+        (silent.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / silent.len() as f64).sqrt();
+    let old_drop = db(level(&old_mix, 1000.0) / stored);
+    println!(
+        "track mix: Game {:+.2} dB re stored gain, Mic mute {mic_drop:.1} dB, Game +6 dB lane \
+         {game_rise:+.2} dB, peaks {:.2}/{:.2}/{:.2} dBFS, silent RMS {silent_rms:.2e}, old clip \
+         mix -6 dB lane {old_drop:+.2} dB",
+        db(game / stored),
+        db(f64::from(base_peak)),
+        db(f64::from(game_peak)),
+        db(f64::from(loud_peak)),
+    );
+    assert!(
+        db(game / stored).abs() <= 0.5,
+        "the stored gain did not apply"
+    );
+    assert!(mic_drop < -40.0, "Mic mute: {mic_drop} dB");
+    assert!((game_rise - 6.0).abs() <= 0.5, "Game +6 dB: {game_rise} dB");
+    let ceiling = 10f32.powf(-1.0 / 20.0);
+    for peak in [base_peak, game_peak, loud_peak] {
+        assert!(peak <= ceiling, "peak {} dBFS", db(f64::from(peak)));
+    }
+    assert!(
+        !silent.is_empty() && silent_rms < 1e-4,
+        "silent track: RMS {silent_rms}"
+    );
+    assert!(
+        (old_drop + 6.0).abs() <= 0.5,
+        "old clip -6 dB: {old_drop} dB"
+    );
+}
+
+/// A synthetic clip with motion: a white box that moves 16 pixels per frame over black in
+/// the top half, full noise in the bottom half (the noise makes the size predictable).
+fn motion_fixture(seconds: u32) -> PathBuf {
+    let video = format!(
+        "color=c=black:s=1280x360:r=60:d={seconds}[top];\
+         color=c=white:s=80x80:r=60:d={seconds}[box];\
+         [top][box]overlay=x='mod(n*16,1200)':y=140[moving];\
+         color=c=gray:s=1280x360:r=60:d={seconds},noise=alls=40:allf=t+u[noise];\
+         [moving][noise]vstack"
+    );
+    lavfi_fixture(
+        &format!("motion_1280x720_60fps_{seconds}s.mp4"),
+        &video,
+        None,
+    )
+}
+
+/// The box of the motion fixture in output frame 140 is at x 1056 to 1136, y 140 to 220; in
+/// frame 139 it was 16 pixels to the left. Returns, for the top half of a gray 1280x720 frame:
+/// the lit pixels (above 40) outside the reach of the box and its blur, the mean of the box
+/// core, and the pixels between black and white (the blur).
+fn box_at_frame_140(frame: &[u8]) -> (usize, f64, usize) {
+    let (mut outside, mut core_sum, mut core_count, mut blurred) = (0, 0.0, 0, 0);
+    for y in 0..360 {
+        for x in 0..1280 {
+            let v = frame[y * 1280 + x];
+            let reach = (1036..1140).contains(&x) && (136..224).contains(&y);
+            if v > 40 && !reach {
+                outside += 1;
+            }
+            if (1060..1132).contains(&x) && (144..216).contains(&y) {
+                core_sum += f64::from(v);
+                core_count += 1;
+            }
+            blurred += usize::from((60..=190).contains(&v));
+        }
+    }
+    (outside, core_sum / f64::from(core_count), blurred)
+}
+
+/// The temporary folders of Smooth that exist now.
+fn smooth_temp_folders() -> Vec<PathBuf> {
+    let prefix = format!("fn8-smooth-{}-", std::process::id());
+    std::fs::read_dir(std::env::temp_dir())
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with(&prefix))
+        })
+        .collect()
+}
+
+/// Acceptance 6: a 5 s 60 fps clip with motion exports at 60 fps with 300 frames, blurred
+/// along the motion. This one test may run up to 120 s (RIFE on the GPU).
+#[test]
+#[ignore = "GPU: NVDEC, NVENC and RIFE (Vulkan); may run up to 120 s"]
+fn gpu_smooth_5s_60fps_long_run_up_to_120s() {
+    let _gpu = GPU.lock().unwrap_or_else(|p| p.into_inner());
+    assert!(
+        smooth_available(),
+        "run scripts/dev-setup.ps1 for the RIFE files"
+    );
+    let source = motion_fixture(5);
+    let target = fit(10_000_000);
+    let plain_out = out_path("smooth_off.mp4");
+    let plain = job(
+        &source,
+        &plain_out,
+        &ClipEdits::new(5_000),
+        target,
+        ExportMode::Reencode,
+    );
+    timed_export(&plain);
+    let out = out_path("smooth_on.mp4");
+    let mut edits = ClipEdits::new(5_000);
+    edits.smooth = true;
+    let job = job(&source, &out, &edits, target, ExportMode::Reencode);
+    let started = Instant::now();
+    let (result, planned) = check_export(&job, "smooth");
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(120), "took {took:?}");
+    let (width, height, rate, frames) = video_format(&out);
+    println!(
+        "smooth: {width}x{height} at {rate}, {frames} frames, export {:.1} s (planned {:.1} s), \
+         30 s clip about {:.0} s",
+        took.as_secs_f64(),
+        f64::from(planned.estimated_ms) / 1000.0,
+        took.as_secs_f64() * 6.0
+    );
+    assert_eq!(result.fps, 60);
+    assert_eq!(rate, "60/1");
+    assert_eq!(frames, 300);
+    let plain_frame = &gray_frames(&plain_out, &[140], 1280, 720)[0];
+    let smooth_frame = &gray_frames(&out, &[140], 1280, 720)[0];
+    let (plain_outside, plain_core, sharp) = box_at_frame_140(plain_frame);
+    let (outside, core, blurred) = box_at_frame_140(smooth_frame);
+    println!(
+        "smooth: frame 140 without Smooth: {sharp} blurred pixels, core {plain_core:.0}, \
+         {plain_outside} lit outside; with Smooth: {blurred} blurred pixels, core {core:.0}, \
+         {outside} lit outside"
+    );
+    assert_eq!(plain_outside, 0);
+    // The box stays sharp in its core, the blur trails it by 0.75 frame (12 pixels) on each
+    // vertical edge, and nothing is lit elsewhere.
+    assert_eq!(outside, 0, "Smooth lit pixels away from the box");
+    assert!(core >= 200.0, "box core {core}");
+    assert!(
+        blurred >= 800 && blurred > 4 * sharp,
+        "{sharp} vs {blurred}"
+    );
+    assert!(
+        smooth_temp_folders().is_empty(),
+        "{:?}",
+        smooth_temp_folders()
+    );
+    finish(&out);
+    finish(&plain_out);
+}
+
+/// Acceptance 6: cancel during Smooth (while RIFE runs) stops within 1 s and leaves no
+/// temporary files and no `.part` file.
+#[test]
+#[ignore = "GPU: NVDEC, NVENC and RIFE (Vulkan)"]
+fn gpu_smooth_cancel_stops_within_1_s_and_leaves_no_files() {
+    let _gpu = GPU.lock().unwrap_or_else(|p| p.into_inner());
+    assert!(
+        smooth_available(),
+        "run scripts/dev-setup.ps1 for the RIFE files"
+    );
+    let source = motion_fixture(10);
+    let out = out_path("smooth_cancel.mp4");
+    let part = out.with_file_name("smooth_cancel.mp4.part");
+    let mut edits = ClipEdits::new(10_000);
+    edits.smooth = true;
+    let job = job(&source, &out, &edits, fit(20_000_000), ExportMode::Reencode);
+    let (result, stop, at) = cancel_at(job, 0.05);
+    println!(
+        "smooth cancel at {:.1}%: stopped after {:.1} ms",
+        at * 100.0,
         stop.as_secs_f64() * 1000.0
     );
     assert!(matches!(result, Err(ExportError::Cancelled)), "{result:?}");
-    assert!(stop <= Duration::from_millis(500), "{stop:?}");
-    assert!(!part.exists());
+    assert!(at < 0.5, "the cancel came too late to test RIFE: {at}");
+    assert!(stop <= Duration::from_secs(1), "{stop:?}");
+    assert!(!part.exists() && !out.exists());
+    assert!(
+        smooth_temp_folders().is_empty(),
+        "{:?}",
+        smooth_temp_folders()
+    );
+}
+
+/// Acceptance 7 of WP-X1 for the edits: `Save copy` refuses edits that need a re-encode with
+/// a typed error, and writes nothing.
+#[test]
+#[ignore = "GPU: NVENC (fixture)"]
+fn gpu_save_copy_refuses_edits_that_are_not_cuts() {
+    let _gpu = GPU.lock().unwrap_or_else(|p| p.into_inner());
+    let source = fixture(1600, 900, 30);
+    let out = out_path("copy_refused.mp4");
+    let mut edits = cuts(30_000, &CUTS);
+    edits.parts[0].speed = Speed::Double;
+    let job = job(
+        &source,
+        &out,
+        &edits,
+        ExportTarget::Original,
+        ExportMode::KeyframeCopy,
+    );
+    let result = export(&job, &|_| {}, &AtomicBool::new(false));
+    assert!(
+        matches!(result, Err(ExportError::CopyNeedsReencode)),
+        "{result:?}"
+    );
     assert!(!out.exists());
 }

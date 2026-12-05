@@ -7,10 +7,29 @@ use fn8_media::MediaError;
 /// Errors of [`crate::plan`], [`crate::plan_source`] and [`crate::export`].
 #[derive(Debug, thiserror::Error)]
 pub enum ExportError {
-    /// The job is not valid: no segments, segments out of order, an empty range, an output
-    /// path equal to the source, or a size limit of 0.
+    /// The job is not valid: edits that break the rules of `ClipEdits::validate`, an output
+    /// path equal to the source, a size limit of 0, or track lanes without a tracks file.
     #[error("{0}")]
     InvalidJob(String),
+
+    /// "Save copy" (a keyframe copy) keeps only cuts at 1x with the source picture and sound
+    /// (`ClipEdits::is_cuts_only`). These edits need a re-encode.
+    #[error("Save copy keeps only cuts; speed, crop, text, volume, mute and Smooth need Export")]
+    CopyNeedsReencode,
+
+    /// The Smooth helper (`rife-ncnn-vulkan.exe`, `vcomp140.dll` and the `rife-v4.6` model) is
+    /// not next to the program and not in the `.dev` folder of the checkout.
+    #[error("Smooth is not available: {0}")]
+    SmoothUnavailable(String),
+
+    /// The Smooth helper failed: it did not start, ended with an error, or gave too few frames.
+    #[error("Smooth failed: {0}")]
+    Smooth(String),
+
+    /// The text of a text item cannot be drawn: the font Cascadia Mono is missing, or
+    /// DirectWrite failed.
+    #[error("text item cannot be drawn: {0}")]
+    Text(String),
 
     /// The source cannot be exported: no video track, or a format that fn8 does not read.
     #[error("unsupported source {path}: {reason}")]

@@ -39,6 +39,13 @@ $ClangDir    = 'libclang-18.1.1'
 $ClangUrl    = 'https://files.pythonhosted.org/packages/0b/2d/3f480b1e1d31eb3d6de5e3ef641954e5c67430d5ac93b7fa7e07589576c7/libclang-18.1.1-py2.py3-none-win_amd64.whl'
 $ClangSha256 = '4dd2d3b82fab35e2bf9ca717d7b63ac990a3519c7e312f19fa8e86dcc712f7fb'
 
+# rife-ncnn-vulkan (MIT) for the Smooth export of fn8-export (WP-X2), Windows release 20221029.
+# The script keeps 4 items of the 431 MB archive: the exe, vcomp140.dll, the rife-v4.6 model and
+# the license (as LICENSE-rife-ncnn-vulkan.txt). scripts\publish.ps1 copies them next to fn8-ui.exe.
+$RifeDir    = 'rife-ncnn-vulkan-20221029'
+$RifeUrl    = 'https://github.com/nihui/rife-ncnn-vulkan/releases/download/20221029/rife-ncnn-vulkan-20221029-windows.zip'
+$RifeSha256 = 'd8e4d772d26cd8006ef0ad0bc82eb191b53c68677d1ae2f42506d74cbbbea606'
+
 # SHA-256 of the files that the build and the runtime use, relative to %LOCALAPPDATA%\fn8-dev.
 $FileHashes = [ordered]@{
     "$FfmpegDir\bin\avcodec-62.dll"    = '20c9273f71fd94bb9b55b6f57493101c1bf211a02a4b987e77e4707d9eef0da0'
@@ -57,6 +64,11 @@ $FileHashes = [ordered]@{
     "$FfmpegDir\lib\swresample.lib"    = '50a4f7b4163d3eea1518032837f65183bc86329ab63d34872b3cb36ec03d077c'
     "$FfmpegDir\lib\swscale.lib"       = '5e41d5749ad7c417b1298e279976ff8473708fc85aed5e3f69542c55efb6b6de'
     "$ClangDir\libclang.dll"           = 'b13ec96d9a036d6c6c36dd09e00415ead7acc7fcfd40e721bf33ea86b3490f9d'
+    "$RifeDir\rife-ncnn-vulkan.exe"    = '4b970319db2814c82b15fceed8193151560a676a9eb63f20d4877be77b98f44f'
+    "$RifeDir\vcomp140.dll"            = '54fe6b087528b33c2969143d811eb62f1bd49071d37de9db0745fc079764d698'
+    "$RifeDir\rife-v4.6\flownet.bin"   = 'f334ed2260149ce0188a6dcf049844e8b0cdd912e01cbcfb63553157d2508958'
+    "$RifeDir\rife-v4.6\flownet.param" = '28df14d57a225725ee5386f52eba422488450d37c9f40800ed4f62e8ba846692'
+    "$RifeDir\LICENSE-rife-ncnn-vulkan.txt" = 'de18cbedb0c3b0d1eeb9ccac3988cdf69c21fa89039cd97dd8846cb68f661f81'
 }
 
 # Capabilities that fn8 needs from ffmpeg.exe (checked with the same DLLs that fn8 loads).
@@ -135,6 +147,42 @@ function Install-Libclang {
     Remove-Item -LiteralPath $whl -Force
 }
 
+function Install-Rife {
+    $final = Join-Path $Base $RifeDir
+    if (Test-Path -LiteralPath $final) { return }
+    $zip = Join-Path $Base "$RifeDir.zip"
+    if (-not ((Test-Path -LiteralPath $zip) -and (Get-Sha256 $zip) -eq $RifeSha256)) {
+        Save-Download $RifeUrl $RifeSha256 $zip
+    }
+    $staging = Join-Path $Base "$RifeDir.$PID.tmp"
+    if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force }
+    New-Item -ItemType Directory -Path (Join-Path $staging 'rife-v4.6') | Out-Null
+    Write-Host "Extracting the Smooth helper from $zip"
+    # The zip holds one top folder (rife-ncnn-vulkan-20221029-windows). Keep 4 items of it.
+    $keep = @{
+        'rife-ncnn-vulkan.exe'   = 'rife-ncnn-vulkan.exe'
+        'vcomp140.dll'           = 'vcomp140.dll'
+        'LICENSE'                = 'LICENSE-rife-ncnn-vulkan.txt'
+        'rife-v4.6/flownet.bin'   = 'rife-v4.6\flownet.bin'
+        'rife-v4.6/flownet.param' = 'rife-v4.6\flownet.param'
+    }
+    $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+    try {
+        foreach ($entry in $archive.Entries) {
+            $inner = $entry.FullName -replace '^[^/]+/', ''
+            if ($keep.ContainsKey($inner)) {
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $staging $keep[$inner]), $true)
+            }
+        }
+    } finally {
+        $archive.Dispose()
+    }
+    $count = @(Get-ChildItem -LiteralPath $staging -Recurse -File).Count
+    if ($count -ne $keep.Count) { throw "Unexpected layout in $zip ($count of $($keep.Count) files)" }
+    Move-Item -LiteralPath $staging -Destination $final
+    Remove-Item -LiteralPath $zip -Force
+}
+
 function Get-LinkedFiles {
     # Paths relative to $Base of every file that .dev must hold.
     $ff = Join-Path $Base $FfmpegDir
@@ -143,6 +191,7 @@ function Get-LinkedFiles {
     $files += Get-ChildItem -LiteralPath (Join-Path $ff 'lib') -Filter '*.lib' -File
     $files += Get-ChildItem -LiteralPath (Join-Path $ff 'include') -Recurse -File
     $files += Get-Item -LiteralPath (Join-Path $Base "$ClangDir\libclang.dll")
+    $files += Get-ChildItem -LiteralPath (Join-Path $Base $RifeDir) -Recurse -File
     $prefix = $Base.TrimEnd('\').Length + 1
     return @($files | ForEach-Object { $_.FullName.Substring($prefix) })
 }
@@ -181,7 +230,7 @@ function Sync-DevLinks {
     }
     # Remove tool folders of older pins. They hold only links or copies.
     foreach ($entry in @(Get-ChildItem -LiteralPath $DevDir -Force)) {
-        if ($entry.Name -ne $FfmpegDir -and $entry.Name -ne $ClangDir) {
+        if ($entry.Name -ne $FfmpegDir -and $entry.Name -ne $ClangDir -and $entry.Name -ne $RifeDir) {
             if ($entry.PSIsContainer) { [IO.Directory]::Delete($entry.FullName, $true) } else { Remove-Item -LiteralPath $entry.FullName -Force }
         }
     }
@@ -280,6 +329,7 @@ if (-not $Check) {
         if (-not $owned) { throw 'Timed out waiting for another dev-setup run.' }
         Install-Ffmpeg
         Install-Libclang
+        Install-Rife
         Sync-DevLinks
     } finally {
         if ($owned) { $mutex.ReleaseMutex() }
