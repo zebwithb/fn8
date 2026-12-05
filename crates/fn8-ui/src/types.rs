@@ -487,6 +487,48 @@ mod tests {
     }
 
     #[test]
+    fn fit_follows_the_profile_and_the_reported_encoder() {
+        let req = request(ExportTarget::Fit20Mb, 400_000_000, 30_000);
+        let format = |encoding| {
+            let p = predict_export_budget(&req, encoding).unwrap();
+            (p.output.width, p.output.height, p.output.fps)
+        };
+        assert_eq!(
+            format(EncodeProfile::Fluid.encoding(true)),
+            (1920, 1080, 60)
+        );
+        assert_eq!(
+            format(EncodeProfile::Classic.encoding(true)),
+            (1600, 900, 60)
+        );
+
+        let status = |encoder: &str| Status {
+            encoder: encoder.into(),
+            ..Status::default()
+        };
+        let av1 = status("av1_nvenc 1920x1080 60 fps 4.94 Mbps");
+        let no_av1 = status("h264_nvenc (no AV1) 1600x900 60 fps 4.94 Mbps");
+        assert_eq!(
+            profile_encoding(EncodeProfile::Sharp, Some(&av1)),
+            Encoding {
+                codec: VideoCodec::Av1,
+                order: OutputOrder::SizeFirst
+            }
+        );
+        assert_eq!(
+            profile_encoding(EncodeProfile::Sharp, Some(&no_av1)),
+            Encoding {
+                codec: VideoCodec::H264,
+                order: OutputOrder::SizeFirst
+            }
+        );
+        assert_eq!(
+            profile_encoding(EncodeProfile::Fluid, None).codec,
+            VideoCodec::Av1
+        );
+    }
+
+    #[test]
     fn fit_never_makes_a_larger_file_than_the_source_part() {
         // 14 MB for 60 s: Fit 50 MB of 30 s must stay near 7 MB, at source size.
         let p = predict(&request(ExportTarget::Fit50Mb, 14_000_000, 30_000)).unwrap();

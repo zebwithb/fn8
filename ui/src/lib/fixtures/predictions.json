@@ -17,6 +17,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -54,6 +56,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -91,6 +95,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -131,6 +137,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -174,6 +182,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -217,6 +227,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -257,6 +269,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -294,6 +308,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -331,6 +347,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -371,6 +389,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -414,6 +434,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -457,6 +479,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -497,6 +521,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -534,6 +560,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -571,6 +599,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -611,6 +641,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -654,6 +686,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -697,6 +731,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -745,6 +781,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -790,6 +828,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -835,6 +875,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -883,6 +925,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -896,9 +940,9 @@
       "video_bitrate": 2515478,
       "audio_bitrate": 128000,
       "output": {
-        "width": 1600,
-        "height": 900,
-        "fps": 30,
+        "width": 1280,
+        "height": 720,
+        "fps": 60,
         "below_quality_floor": false
       },
       "fits_limit": true,
@@ -934,6 +978,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -985,6 +1031,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -1025,6 +1073,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -1062,6 +1112,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -1099,6 +1151,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -1139,6 +1193,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -1182,6 +1238,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -1225,6 +1283,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -1265,6 +1325,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -1302,6 +1364,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -1339,6 +1403,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -1379,6 +1445,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -1422,6 +1490,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -1465,6 +1535,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -1505,6 +1577,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -1542,6 +1616,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -1579,6 +1655,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -1619,6 +1697,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -1662,6 +1742,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -1705,6 +1787,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -1753,6 +1837,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -1798,6 +1884,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -1843,6 +1931,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -1891,6 +1981,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -1904,9 +1996,9 @@
       "video_bitrate": 2515478,
       "audio_bitrate": 128000,
       "output": {
-        "width": 1600,
-        "height": 900,
-        "fps": 30,
+        "width": 1280,
+        "height": 720,
+        "fps": 60,
         "below_quality_floor": false
       },
       "fits_limit": true,
@@ -1942,6 +2034,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -1993,6 +2087,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -2033,6 +2129,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -2070,6 +2168,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -2107,6 +2207,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -2147,6 +2249,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -2190,6 +2294,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -2233,6 +2339,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -2273,6 +2381,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -2310,6 +2420,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -2347,6 +2459,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -2387,6 +2501,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -2430,6 +2546,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -2473,6 +2591,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -2513,6 +2633,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -2550,6 +2672,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -2587,6 +2711,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -2627,6 +2753,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -2670,6 +2798,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -2713,6 +2843,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -2761,6 +2893,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -2806,6 +2940,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -2851,6 +2987,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -2899,6 +3037,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -2912,9 +3052,9 @@
       "video_bitrate": 2515478,
       "audio_bitrate": 128000,
       "output": {
-        "width": 1600,
-        "height": 900,
-        "fps": 30,
+        "width": 1280,
+        "height": 720,
+        "fps": 60,
         "below_quality_floor": false
       },
       "fits_limit": true,
@@ -2950,6 +3090,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -3001,6 +3143,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -3041,6 +3185,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -3078,6 +3224,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -3115,6 +3263,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -3155,6 +3305,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -3198,6 +3350,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -3241,6 +3395,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -3281,6 +3437,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -3318,6 +3476,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -3355,6 +3515,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -3395,6 +3557,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -3438,6 +3602,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -3481,6 +3647,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -3521,6 +3689,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -3558,6 +3728,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -3595,6 +3767,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -3635,6 +3809,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -3678,6 +3854,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -3721,6 +3899,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -3769,6 +3949,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -3814,6 +3996,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -3859,6 +4043,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -3907,6 +4093,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -3920,9 +4108,9 @@
       "video_bitrate": 2515478,
       "audio_bitrate": 128000,
       "output": {
-        "width": 1600,
-        "height": 900,
-        "fps": 30,
+        "width": 1280,
+        "height": 720,
+        "fps": 60,
         "below_quality_floor": false
       },
       "fits_limit": true,
@@ -3958,6 +4146,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -4009,6 +4199,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -4049,6 +4241,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -4086,6 +4280,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -4123,6 +4319,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -4163,6 +4361,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -4206,6 +4406,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -4249,6 +4451,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -4289,6 +4493,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -4326,6 +4532,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -4363,6 +4571,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -4403,6 +4613,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -4446,6 +4658,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -4489,6 +4703,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -4529,6 +4745,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -4566,6 +4784,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -4603,6 +4823,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -4643,6 +4865,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -4686,6 +4910,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -4729,6 +4955,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -4777,6 +5005,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -4822,6 +5052,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -4832,9 +5064,9 @@
       "video_bitrate": 3249777,
       "audio_bitrate": 128000,
       "output": {
-        "width": 1280,
-        "height": 720,
-        "fps": 60,
+        "width": 1600,
+        "height": 900,
+        "fps": 30,
         "below_quality_floor": false
       },
       "fits_limit": true,
@@ -4867,6 +5099,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -4915,6 +5149,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -4931,7 +5167,7 @@
         "width": 1280,
         "height": 720,
         "fps": 30,
-        "below_quality_floor": true
+        "below_quality_floor": false
       },
       "fits_limit": true,
       "keyframe_copy_only": false
@@ -4966,6 +5202,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -5017,6 +5255,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -5057,6 +5297,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -5094,6 +5336,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -5131,6 +5375,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -5171,6 +5417,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -5214,6 +5462,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -5257,6 +5507,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -5297,6 +5549,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -5334,6 +5588,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -5371,6 +5627,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -5411,6 +5669,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -5454,6 +5714,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -5497,6 +5759,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -5537,6 +5801,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -5574,6 +5840,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -5611,6 +5879,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -5651,6 +5921,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -5694,6 +5966,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -5737,6 +6011,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -5785,6 +6061,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -5830,6 +6108,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -5875,6 +6155,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -5923,6 +6205,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -5936,9 +6220,9 @@
       "video_bitrate": 2515478,
       "audio_bitrate": 128000,
       "output": {
-        "width": 1600,
-        "height": 900,
-        "fps": 30,
+        "width": 1280,
+        "height": 720,
+        "fps": 60,
         "below_quality_floor": false
       },
       "fits_limit": true,
@@ -5974,6 +6258,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -6025,6 +6311,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -6065,6 +6353,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -6102,6 +6392,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -6139,6 +6431,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -6179,6 +6473,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -6222,6 +6518,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -6265,6 +6563,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -6305,6 +6605,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -6342,6 +6644,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -6379,6 +6683,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -6419,6 +6725,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -6462,6 +6770,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -6505,6 +6815,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -6545,6 +6857,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -6582,6 +6896,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -6619,6 +6935,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -6659,6 +6977,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -6702,6 +7022,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -6745,6 +7067,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -6793,6 +7117,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -6838,6 +7164,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -6883,6 +7211,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -6931,6 +7261,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -6944,9 +7276,9 @@
       "video_bitrate": 2515478,
       "audio_bitrate": 128000,
       "output": {
-        "width": 1600,
-        "height": 900,
-        "fps": 30,
+        "width": 1280,
+        "height": 720,
+        "fps": 60,
         "below_quality_floor": false
       },
       "fits_limit": true,
@@ -6982,6 +7314,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -7033,6 +7367,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -7073,6 +7409,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -7110,6 +7448,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -7147,6 +7487,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -7187,6 +7529,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -7230,6 +7574,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -7273,6 +7619,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -7313,6 +7661,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -7350,6 +7700,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -7387,6 +7739,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -7427,6 +7781,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -7470,6 +7826,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -7513,6 +7871,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -7553,6 +7913,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -7590,6 +7952,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -7627,6 +7991,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -7667,6 +8033,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -7710,6 +8078,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -7753,6 +8123,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -7801,6 +8173,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -7846,6 +8220,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -7891,6 +8267,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -7939,6 +8317,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -7990,6 +8370,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -8041,6 +8423,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -8081,6 +8465,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -8118,6 +8504,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -8155,6 +8543,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -8195,6 +8585,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -8238,6 +8630,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -8281,6 +8675,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -8321,6 +8717,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -8358,6 +8756,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -8395,6 +8795,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -8435,6 +8837,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -8478,6 +8882,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -8521,6 +8927,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -8561,6 +8969,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -8598,6 +9008,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -8635,6 +9047,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -8675,6 +9089,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -8718,6 +9134,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -8761,6 +9179,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -8809,6 +9229,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -8854,6 +9276,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -8899,6 +9323,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -8947,6 +9373,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -8960,9 +9388,9 @@
       "video_bitrate": 2515478,
       "audio_bitrate": 128000,
       "output": {
-        "width": 1600,
-        "height": 900,
-        "fps": 30,
+        "width": 1280,
+        "height": 720,
+        "fps": 60,
         "below_quality_floor": false
       },
       "fits_limit": true,
@@ -8998,6 +9426,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -9049,6 +9479,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -9089,6 +9521,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -9126,6 +9560,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -9163,6 +9599,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -9203,6 +9641,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -9246,6 +9686,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -9289,6 +9731,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -9329,6 +9773,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -9366,6 +9812,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -9403,6 +9851,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -9443,6 +9893,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -9486,6 +9938,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -9529,6 +9983,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -9569,6 +10025,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -9606,6 +10064,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -9643,6 +10103,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -9683,6 +10145,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -9726,6 +10190,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -9769,6 +10235,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -9817,6 +10285,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -9862,6 +10332,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -9907,6 +10379,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -9955,6 +10429,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -9968,9 +10444,9 @@
       "video_bitrate": 2515478,
       "audio_bitrate": 128000,
       "output": {
-        "width": 1600,
-        "height": 900,
-        "fps": 30,
+        "width": 1280,
+        "height": 720,
+        "fps": 60,
         "below_quality_floor": false
       },
       "fits_limit": true,
@@ -10006,6 +10482,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -10057,6 +10535,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -10097,6 +10577,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -10134,6 +10616,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -10171,6 +10655,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -10211,6 +10697,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -10254,6 +10742,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -10297,6 +10787,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -10337,6 +10829,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -10374,6 +10868,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -10411,6 +10907,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -10451,6 +10949,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -10494,6 +10994,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -10537,6 +11039,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -10577,6 +11081,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -10614,6 +11120,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -10651,6 +11159,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -10691,6 +11201,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -10734,6 +11246,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -10777,6 +11291,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -10825,6 +11341,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -10870,6 +11388,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -10915,6 +11435,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -10963,6 +11485,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -10976,9 +11500,9 @@
       "video_bitrate": 2515478,
       "audio_bitrate": 128000,
       "output": {
-        "width": 1600,
-        "height": 900,
-        "fps": 30,
+        "width": 1280,
+        "height": 720,
+        "fps": 60,
         "below_quality_floor": false
       },
       "fits_limit": true,
@@ -11014,6 +11538,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -11065,6 +11591,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -11105,6 +11633,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -11142,6 +11672,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -11179,6 +11711,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -11219,6 +11753,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -11262,6 +11798,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -11305,6 +11843,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -11345,6 +11885,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -11382,6 +11924,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -11419,6 +11963,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -11459,6 +12005,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -11502,6 +12050,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -11545,6 +12095,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -11585,6 +12137,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -11622,6 +12176,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -11659,6 +12215,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -11699,6 +12257,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -11742,6 +12302,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -11785,6 +12347,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -11833,6 +12397,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -11878,6 +12444,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -11923,6 +12491,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -11971,6 +12541,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -11984,9 +12556,9 @@
       "video_bitrate": 2515478,
       "audio_bitrate": 128000,
       "output": {
-        "width": 1600,
-        "height": 900,
-        "fps": 30,
+        "width": 1280,
+        "height": 720,
+        "fps": 60,
         "below_quality_floor": false
       },
       "fits_limit": true,
@@ -12022,6 +12594,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -12073,6 +12647,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -12113,6 +12689,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -12150,6 +12728,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -12187,6 +12767,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -12227,6 +12809,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -12270,6 +12854,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -12313,6 +12899,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -12353,6 +12941,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -12390,6 +12980,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -12427,6 +13019,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -12467,6 +13061,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -12510,6 +13106,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -12553,6 +13151,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -12593,6 +13193,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -12630,6 +13232,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -12667,6 +13271,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -12707,6 +13313,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -12750,6 +13358,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -12793,6 +13403,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -12841,6 +13453,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -12886,6 +13500,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -12931,6 +13547,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -12979,6 +13597,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -12992,9 +13612,9 @@
       "video_bitrate": 2515478,
       "audio_bitrate": 128000,
       "output": {
-        "width": 1600,
-        "height": 900,
-        "fps": 30,
+        "width": 1280,
+        "height": 720,
+        "fps": 60,
         "below_quality_floor": false
       },
       "fits_limit": true,
@@ -13030,6 +13650,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -13081,6 +13703,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -13121,6 +13745,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -13158,6 +13784,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -13195,6 +13823,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -13235,6 +13865,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -13278,6 +13910,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -13321,6 +13955,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -13361,6 +13997,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -13398,6 +14036,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -13435,6 +14075,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -13475,6 +14117,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -13518,6 +14162,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -13561,6 +14207,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -13601,6 +14249,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -13638,6 +14288,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -13675,6 +14327,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -13715,6 +14369,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -13758,6 +14414,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -13801,6 +14459,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -13849,6 +14509,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -13894,6 +14556,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -13939,6 +14603,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -13987,6 +14653,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -14038,6 +14706,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -14089,6 +14759,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -14129,6 +14801,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -14166,6 +14840,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -14203,6 +14879,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -14243,6 +14921,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -14286,6 +14966,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -14329,6 +15011,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -14369,6 +15053,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -14406,6 +15092,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -14443,6 +15131,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -14483,6 +15173,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -14526,6 +15218,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -14569,6 +15263,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -14609,6 +15305,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -14646,6 +15344,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -14683,6 +15383,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -14723,6 +15425,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -14766,6 +15470,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -14809,6 +15515,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -14857,6 +15565,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "original"
@@ -14902,6 +15612,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "fit_20mb"
@@ -14947,6 +15659,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "fit_50mb"
@@ -14995,6 +15709,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "fluid",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -15008,9 +15724,9 @@
       "video_bitrate": 2515478,
       "audio_bitrate": 128000,
       "output": {
-        "width": 1600,
-        "height": 900,
-        "fps": 30,
+        "width": 1280,
+        "height": 720,
+        "fps": 60,
         "below_quality_floor": false
       },
       "fits_limit": true,
@@ -15046,6 +15762,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "sharp",
+    "av1": true,
     "prediction": {
       "target": {
         "kind": "custom",
@@ -15097,6 +15815,8 @@
       },
       "audio_bitrate": 128000
     },
+    "profile": "classic",
+    "av1": false,
     "prediction": {
       "target": {
         "kind": "custom",

@@ -32,7 +32,16 @@ fn live_pipeline_primary_monitor() {
     let target = CaptureTarget::primary_monitor();
     let (width, height) = target.source_size().unwrap();
     let bitrate = 4_938_666;
-    let settings = EncoderSettings::new(pick_output(width, height, bitrate, 60), bitrate);
+    let settings = EncoderSettings::new(
+        pick_output(
+            width,
+            height,
+            bitrate,
+            60,
+            EncodeProfile::Classic.encoding(true),
+        ),
+        bitrate,
+    );
     let sink = Arc::new(VecSink::default());
     let pipeline = VideoPipeline::start(&device, target, true, &settings, sink.clone()).unwrap();
     std::thread::sleep(Duration::from_secs(3));

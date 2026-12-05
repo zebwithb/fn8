@@ -2,7 +2,7 @@
   "clip": {
     "seconds": 30,
     "limit_bytes": 20000000,
-    "codec": "h264",
+    "profile": "fluid",
     "copy_to_clipboard": true
   },
   "capture": {

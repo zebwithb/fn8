@@ -4,8 +4,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::Context;
-use fn8_types::config::{AudioConfig, AudioSource, CaptureMode, Config, GamesConfig};
-use fn8_types::media::VideoCodec;
+use fn8_types::config::{
+    AudioConfig, AudioSource, CaptureMode, Config, EncodeProfile, GamesConfig,
+};
 
 use crate::cli::Args;
 

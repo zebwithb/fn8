@@ -271,6 +271,41 @@ mod tests {
     }
 
     #[test]
+    fn profiles_pick_codec_and_order_and_fall_back_to_h264() {
+        use EncodeProfile::{Classic, Fluid, Sharp};
+        use OutputOrder::{FrameRateFirst, SizeFirst};
+        use VideoCodec::{Av1, H264};
+        let rows = [
+            (Fluid, Av1, FrameRateFirst),
+            (Sharp, Av1, SizeFirst),
+            (Classic, H264, FrameRateFirst),
+        ];
+        for (profile, codec, order) in rows {
+            assert_eq!(profile.encoding(true), Encoding { codec, order });
+            assert_eq!(
+                profile.encoding(false),
+                Encoding { codec: H264, order },
+                "{profile:?} without AV1"
+            );
+        }
+    }
+
+    #[test]
+    fn profile_names_and_old_codec_key() {
+        let c: Config = toml::from_str("[clip]\nprofile = \"sharp\"\n").unwrap();
+        assert_eq!(c.clip.profile, EncodeProfile::Sharp);
+        // The key of earlier builds is ignored: the profile keeps its default.
+        let old: Config = toml::from_str("[clip]\ncodec = \"h264\"\nseconds = 45\n").unwrap();
+        assert_eq!(old.clip.profile, EncodeProfile::Fluid);
+        assert_eq!(old.clip.seconds, 45);
+        assert!(
+            toml::to_string(&old)
+                .unwrap()
+                .contains("profile = \"fluid\"")
+        );
+    }
+
+    #[test]
     fn partial_file_keeps_other_defaults() {
         let c: Config =
             toml::from_str("[clip]\nlimit_bytes = 50000000\n[audio]\nsource = \"system\"\n[ui]\ntheme = \"light\"\n").unwrap();
