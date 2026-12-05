@@ -28,6 +28,8 @@ git fetch --quiet origin main
 if ($LASTEXITCODE -ne 0) { throw 'git fetch failed.' }
 git merge-base --is-ancestor $sha origin/main
 if ($LASTEXITCODE -ne 0) { throw "Commit $sha is not on origin/main. Push first." }
+# The GitHub API accepts only a full commit hash as the release target.
+$fullSha = (git rev-parse "$sha^{commit}").Trim()
 
 $zip = Join-Path ([IO.Path]::GetTempPath()) "fn8-$version-windows-x64.zip"
 if (Test-Path $zip) { Remove-Item $zip }
@@ -43,7 +45,7 @@ $lines += '', 'Install: unzip, run `install.cmd`. Not code-signed yet: SmartScre
 [IO.File]::WriteAllLines($notes, [string[]]$lines, (New-Object Text.UTF8Encoding $false))
 
 try {
-    gh release create "v$version" $zip --repo $Repo --target $sha --title "fn8 $version" --notes-file $notes
+    gh release create "v$version" $zip --repo $Repo --target $fullSha --title "fn8 $version" --notes-file $notes
     if ($LASTEXITCODE -ne 0) { throw 'gh release create failed.' }
 } finally {
     Remove-Item $zip, $notes -ErrorAction SilentlyContinue
