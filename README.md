@@ -2,10 +2,38 @@
 
 # fn8
 
-Windows game clip recorder in Rust. Press F8 to save the last 30 s as an MP4 that fits Discord (20 MB or 50 MB).
+Press F8. Keep the last 30 seconds. Share it on Discord.
 
-- Implementation plan: [docs/PLAN.md](docs/PLAN.md)
-- Work plan for parallel agents: [docs/WORKPLAN.md](docs/WORKPLAN.md)
-- Build setup: [docs/dev-setup.md](docs/dev-setup.md)
+A lean game clip recorder for Windows, written in Rust. It captures the game window on the GPU, keeps the last 30 s in memory, and saves an MP4 that fits Discord's upload limit.
 
-Created in [T3 Code](https://t3.codes).
+## Features
+
+- **F8 to clip.** The game still receives the key.
+- **Game window only.** Detects the game; notifications and other windows stay out.
+- **Separate sound tracks.** Game, Discord voice and mic, each with its own volume.
+- **Fits Discord.** 20 MB (free) or 50 MB (Nitro).
+- **Profiles.** Fluid (AV1, 60 fps), Sharp (AV1, largest picture), Classic (H.264).
+- **Editor.** Cut, speed, 9:16 crop, text, Smooth motion.
+- **Private.** No account, no upload, no ads.
+
+## Requirements
+
+- Windows 10 (2004 or later) or Windows 11, x64
+- NVIDIA GPU with NVENC. AV1 needs an RTX 40 series card; older cards use H.264.
+- AMD and Intel GPUs: planned.
+
+## Install
+
+1. Download `fn8-<version>-windows-x64.zip` from [Releases](https://github.com/zebwithb/fn8/releases).
+2. Unzip it and run `install.cmd`.
+3. Start fn8 from the `fn8` shortcut.
+
+fn8 is not code-signed yet, so Windows SmartScreen may warn: choose **More info**, then **Run anyway**.
+
+## Build
+
+See [docs/dev-setup.md](docs/dev-setup.md). Design notes: [docs/PLAN.md](docs/PLAN.md).
+
+## License
+
+[MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. Bundled third-party software: [THIRD-PARTY.md](THIRD-PARTY.md).

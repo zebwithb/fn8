@@ -142,6 +142,10 @@ $dlls | Copy-Item -Destination $package
 foreach ($item in $rifeItems) {
     Copy-Item (Join-Path $rife $item) $package -Recurse
 }
+# License texts (MIT OR Apache-2.0 for fn8, LGPL for FFmpeg) and the installer for a release zip.
+foreach ($item in 'LICENSE-MIT', 'LICENSE-APACHE', 'THIRD-PARTY.md', 'licenses', 'scripts\install.cmd') {
+    Copy-Item (Join-Path $repo $item) $package -Recurse
+}
 
 if ($DryRun) {
     Write-Host "Dry run package: $package"

@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache@v4
+        with:
+          path: ~\AppData\Local\fn8-dev
+          key: fn8-dev-${{ hashFiles('scripts/dev-setup.ps1') }}
+      - name: FFmpeg, libclang, RIFE (pinned)
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev-setup.ps1
+      - uses: oven-sh/setup-bun@v2
+      - name: Rust checks
+        run: |
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+      - name: UI checks
+        working-directory: ui
+        run: |
+          bun install --frozen-lockfile
+          bun run check
+          bun test
