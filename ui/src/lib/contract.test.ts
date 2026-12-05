@@ -17,6 +17,7 @@ import predictions from "./fixtures/predictions.json";
 import programs from "./fixtures/programs.json";
 import statusFixture from "./fixtures/status.json";
 import storage from "./fixtures/storage.json";
+import updateInfo from "./fixtures/update_info.json";
 import type {
   AppInfo,
   AudioConfig,
@@ -41,6 +42,7 @@ import type {
   StorageUsage,
   UiConfig,
   UiEvent,
+  UpdateInfo,
 } from "./types";
 
 /** Throws with a JSON path when the value does not match. */
@@ -170,7 +172,8 @@ const checks = {
     sort: oneOf("newest", "oldest", "largest", "smallest"),
   }),
   events: array(uiEvent),
-  app_info: object<AppInfo>({ version: str, config_path: nullable(str) }),
+  app_info: object<AppInfo>({ version: str, sha: nullable(str), config_path: nullable(str) }),
+  update_info: object<UpdateInfo>({ version: str, sha: str, built_at: str, notes: array(str), package: str }),
   programs: array(object<RunningProgram>({ exe: str, window: bool })),
 };
 
@@ -185,6 +188,7 @@ const fixtures: Record<keyof typeof checks, unknown> = {
   filter,
   events,
   app_info: appInfo,
+  update_info: updateInfo,
   programs,
 };
 

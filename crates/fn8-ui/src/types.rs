@@ -129,10 +129,29 @@ pub const UI_EVENT: &str = "fn8://event";
 /// Facts about the app for the Settings screen.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppInfo {
-    /// Version of `fn8-ui`, for example `0.1.0`.
+    /// The installed version from `version.json` next to `fn8-ui.exe`, else the version of
+    /// `fn8-ui` (a development build), for example `0.1.412`.
     pub version: String,
+    /// The short git commit from `version.json`, or `None` for a development build.
+    pub sha: Option<String>,
     /// The config file, or `None` when the backend has no file.
     pub config_path: Option<PathBuf>,
+}
+
+/// A complete package in the local update folder that is newer than the installed
+/// version: the `update` of `fn8-update --check`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateInfo {
+    /// The version, for example `0.1.413`.
+    pub version: String,
+    /// The short git commit.
+    pub sha: String,
+    /// The build time in UTC, `YYYY-MM-DDTHH:MM:SSZ`.
+    pub built_at: String,
+    /// The subjects of the merge commits since the previous package.
+    pub notes: Vec<String>,
+    /// The package folder.
+    pub package: PathBuf,
 }
 
 /// A program that runs now, for the Always and Never lists.

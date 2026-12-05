@@ -1,14 +1,25 @@
 //! Calls to Windows that the screens need and that are not clip data:
 //! File Explorer, the folder and program pickers, the list of running
-//! programs, the recorder start and the save sound preview.
+//! programs, the recorder start, the save sound preview, and the update
+//! check and install through `fn8-update.exe`.
 //!
 //! Each call starts only on a user action in the window. Tests do not call
 //! the parts that open a window or play a sound.
 
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use serde::Deserialize;
+use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
 use crate::error::BackendError;
-use crate::types::RunningProgram;
+use crate::types::{RunningProgram, UpdateInfo};
+
+/// The program that installs updates, next to `fn8-ui.exe`.
+const UPDATER_EXE: &str = "fn8-update.exe";
+/// The install root for `fn8-update.exe` (it defaults to `%LOCALAPPDATA%\Programs\fn8`).
+const INSTALL_ROOT_ENV: &str = "FN8_INSTALL_ROOT";
 
 /// The save sound of the recorder, for the Play button of the volume setting.
 static SAVED_WAV: &[u8] = include_bytes!("../../../assets/sounds/saved.wav");
@@ -18,9 +29,7 @@ static ERROR_WAV: &[u8] = include_bytes!("../../../assets/sounds/error.wav");
 /// Show `path` in File Explorer: a folder opens, a file opens its folder
 /// with the file selected.
 pub fn show_in_explorer(path: &Path) -> Result<(), BackendError> {
-    use std::os::windows::process::CommandExt;
-
-    let mut command = std::process::Command::new("explorer.exe");
+    let mut command = Command::new("explorer.exe");
     if path.is_dir() {
         command.arg(path);
     } else {
@@ -42,14 +51,122 @@ pub fn open_with_default_program(path: &Path) -> Result<(), BackendError> {
     Ok(())
 }
 
-/// Start `fn8.exe` from the folder of `fn8-ui.exe`.
+/// Starts `fn8.exe` from the folder of `fn8-ui.exe`: no console window, and
+/// the install root as its folder, so the update can rename `app`. The
+/// recorder runs on when the window closes.
 pub fn start_recorder() -> Result<(), BackendError> {
     let exe = std::env::current_exe()?.with_file_name("fn8.exe");
     if !exe.is_file() {
         return Err(BackendError::NotFound(exe.display().to_string()));
     }
-    std::process::Command::new(&exe).spawn()?;
+    let cwd = exe
+        .parent()
+        .and_then(Path::parent)
+        .unwrap_or_else(|| Path::new("."));
+    Command::new(&exe)
+        .current_dir(cwd)
+        .creation_flags(CREATE_NO_WINDOW.0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
     Ok(())
+}
+
+/// True if the recorder pipe `name` exists, also while another app holds it.
+pub fn recorder_pipe_exists(name: &str) -> bool {
+    use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, GetLastError};
+    use windows::Win32::System::Pipes::WaitNamedPipeW;
+    use windows::core::HSTRING;
+
+    let path = HSTRING::from(format!(r"\\.\pipe\{name}"));
+    // SAFETY: `path` is a NUL-terminated string that lives for the call. The wait is 1 ms.
+    if unsafe { WaitNamedPipeW(&path, 1) }.as_bool() {
+        return true;
+    }
+    // SAFETY: reads the last error of this thread, set by `WaitNamedPipeW` just before.
+    let error = unsafe { GetLastError() };
+    error != ERROR_FILE_NOT_FOUND
+}
+
+/// The install root when `fn8-ui.exe` runs from `<root>\app\`, else `None`
+/// (a development build: it shows no update).
+pub fn install_root() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let app = exe.parent()?;
+    if !app.file_name()?.eq_ignore_ascii_case("app") {
+        return None;
+    }
+    app.parent().map(Path::to_path_buf)
+}
+
+/// `version.json` next to `fn8-ui.exe` (written by `fn8-update.exe`).
+#[derive(Deserialize)]
+struct VersionFile {
+    version: String,
+    sha: String,
+}
+
+/// The installed version and git commit from `version.json` next to
+/// `fn8-ui.exe`, or `None` for a development build.
+pub fn installed_version() -> Option<(String, String)> {
+    let path = std::env::current_exe().ok()?.with_file_name("version.json");
+    let file: VersionFile = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+    Some((file.version, file.sha))
+}
+
+/// The JSON line of `fn8-update --check`. Only the update is needed here.
+#[derive(Deserialize)]
+struct CheckOutput {
+    update: Option<UpdateInfo>,
+}
+
+/// Runs `fn8-update.exe --check`: the newest complete package in the local
+/// update folder that is newer than the installed version. `None` for a
+/// development build or without a newer package. Reads files only, no network.
+pub fn check_update() -> Result<Option<UpdateInfo>, BackendError> {
+    let Some(root) = install_root() else {
+        return Ok(None);
+    };
+    let updater = std::env::current_exe()?.with_file_name(UPDATER_EXE);
+    let output = Command::new(&updater)
+        .arg("--check")
+        .env(INSTALL_ROOT_ENV, &root)
+        .creation_flags(CREATE_NO_WINDOW.0)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()?;
+    if !output.status.success() {
+        return Err(BackendError::InvalidInput(format!(
+            "{UPDATER_EXE} --check ended with {}",
+            output.status
+        )));
+    }
+    let check: CheckOutput = serde_json::from_slice(&output.stdout)
+        .map_err(|err| BackendError::InvalidInput(format!("{UPDATER_EXE} --check: {err}")))?;
+    Ok(check.update)
+}
+
+/// Starts the updater of the newest complete package (`<package>\fn8-update.exe
+/// --update <package>`). The caller exits next: the updater waits for the app
+/// and the recorder to end, replaces the files and starts the new version.
+pub fn install_update() -> Result<UpdateInfo, BackendError> {
+    let root = install_root().ok_or_else(|| {
+        BackendError::NotFound("an installed fn8 (this is a development build)".into())
+    })?;
+    let update =
+        check_update()?.ok_or_else(|| BackendError::NotFound("a newer complete package".into()))?;
+    Command::new(update.package.join(UPDATER_EXE))
+        .arg("--update")
+        .arg(&update.package)
+        .env(INSTALL_ROOT_ENV, &root)
+        .current_dir(&root)
+        .creation_flags(CREATE_NO_WINDOW.0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    Ok(update)
 }
 
 /// Play the save sound at `volume` (0 to 100), as the recorder plays it.

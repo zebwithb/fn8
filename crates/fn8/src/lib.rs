@@ -1,11 +1,15 @@
-//! `fn8.exe`, the clip recorder. Console test build (work package WP-C1,
-//! `docs/workplan/WP-C1.md`), with the tray (WP-S2), game detection with game-window
-//! capture (WP-G1), and the IPC server, config reload and recovery (WP-REC).
+//! `fn8.exe`, the clip recorder (work package WP-C1, `docs/workplan/WP-C1.md`), with the
+//! tray (WP-S2), game detection with game-window capture (WP-G1), the IPC server, config
+//! reload and recovery (WP-REC), and the release build without a console window (WP-UP1).
 //!
 //! # API
 //!
 //! - `cli::parse_args(args) -> Result<Args, String>` and `cli::USAGE`: the flags of `fn8.exe`.
 //!   Test flags: `--pipe <name>`, `--no-ipc`, `--test-fault <kind>@<s>` (`cli::TestFault`).
+//!   `--console`: the lines go to stdout, not to the log file.
+//! - `out::{say!, line, init, log_dir, rotate_logs, attach_parent_console}`: the program
+//!   lines. With `--console` stdout and stderr, else `%LOCALAPPDATA%\fn8\logs\fn8.log`
+//!   (`tracing-appender`; each start keeps the last `out::KEEP_LOGS` = 5 files).
 //! - `settings::{load_config, config_path, resolve}`: `%APPDATA%\fn8\config.toml`
 //!   (`fn8_types::config::Config`, a missing file gives the defaults) with the flags on top,
 //!   as one `RunSettings`. `settings::ReloadPlan::between(old, new)`: what a config reload
@@ -31,17 +35,19 @@
 //! - `save::save_clip(ring, library, target, press) -> anyhow::Result<SavedClip>`: wait for a
 //!   video packet after the press (at most 1 s), cut the clip, `fn8_media::save_within_limit`
 //!   to `fn8_library::clip_path`, add the index row. `SavedClip::summary()` is the console line.
-//! - `app::run(Args) -> anyhow::Result<ExitCode>`: the console program. One copy per user
+//! - `app::run(Args) -> anyhow::Result<ExitCode>`: the program. One copy per user
 //!   (`win::InstanceLock`; a second copy exits with code 2). Waits for a game through
 //!   `fn8_input::GameWatcher` (event-driven, no polling), save key through
 //!   `fn8_input::HotkeyListener`, one save thread, sound and clipboard through `fn8-shell`,
-//!   the IPC server, a status line every 10 s, Ctrl+C stops cleanly.
+//!   the IPC server, a status line every 10 s. Ctrl+C, tray Quit and `Request::Quit` stop
+//!   cleanly: a running save finishes first.
 //! - `ipc::IpcHost`: the named-pipe server for `fn8-ui.exe` on its own threads. The main loop
 //!   answers every `fn8_types::ipc::Request` and pushes `Event::Status` on each state change.
 //! - `ffmpeg_log::route_to_tracing()`: FFmpeg log level "warning", messages to `tracing`.
 //! - `win`: one-copy lock, WinRT apartment lifetime, CPU time, working set, local time, Ctrl+C.
 
 pub mod cli;
+pub mod out;
 pub mod settings;
 
 #[cfg(windows)]

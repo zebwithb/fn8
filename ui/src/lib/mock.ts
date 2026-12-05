@@ -13,6 +13,7 @@ import inputDevicesFixture from "./fixtures/input_devices.json";
 import programsFixture from "./fixtures/programs.json";
 import statusFixture from "./fixtures/status.json";
 import storageFixture from "./fixtures/storage.json";
+import updateInfoFixture from "./fixtures/update_info.json";
 import { codeToVk, fileStem, folderOf, vkLabel } from "./format";
 import type {
   AppInfo,
@@ -29,6 +30,7 @@ import type {
   Status,
   StorageUsage,
   UiEvent,
+  UpdateInfo,
 } from "./types";
 
 /** The scenarios of `?mock=<name>`. */
@@ -45,6 +47,8 @@ export const SCENARIOS = [
   "export-slow",
   "export-failed",
   "mic-missing",
+  "update",
+  "updated",
 ] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
@@ -65,6 +69,8 @@ export interface MockAuditLog {
   restored: string[];
   sounds: number[];
   saveNowCount: number;
+  /** Install clicks of the info bar `Update ready`. */
+  updatesInstalled: number;
 }
 
 export class MockBackend implements Backend {
@@ -78,6 +84,7 @@ export class MockBackend implements Backend {
     restored: [],
     sounds: [],
     saveNowCount: 0,
+    updatesInstalled: 0,
   };
   private state: Status | null = structuredClone(statusFixture) as Status;
   private clips: ClipMeta[] = structuredClone(clipsFixture);
@@ -87,6 +94,8 @@ export class MockBackend implements Backend {
   private handlers = new Set<(event: UiEvent) => void>();
   private scenarioSent = false;
   private cancelExportRun: (() => void) | null = null;
+  /** `updated`: the version that `takeUpdated` returns once. */
+  private updatedVersion: string | null = null;
 
   /** `scenario`: a name of `SCENARIOS`. `theme`: the `ui.theme` of the mock config. */
   constructor(scenario: string | null = null, theme: string | null = null) {
@@ -117,6 +126,9 @@ export class MockBackend implements Backend {
       case "mic-missing":
         // A saved microphone that is not active now (unplugged).
         this.config.audio.microphone_device = "{0.0.1.00000000}.{fn8-unplugged-mic}";
+        break;
+      case "updated":
+        this.updatedVersion = updateInfoFixture.version;
         break;
       default:
         break;
@@ -398,8 +410,25 @@ export class MockBackend implements Backend {
     this.cancelExportRun?.();
   }
 
+  /** `updated`: the version of the package that the update installed. */
   async appInfo(): Promise<AppInfo> {
-    return { version: "0.1.0", config_path: "%APPDATA%\\fn8\\config.toml" };
+    const installed = this.scenario === "updated" ? updateInfoFixture : { version: "0.1.412", sha: "fc74e60" };
+    return { version: installed.version, sha: installed.sha, config_path: "%APPDATA%\\fn8\\config.toml" };
+  }
+
+  /** `update`: a newer complete package waits in the update folder. */
+  async checkUpdate(): Promise<UpdateInfo | null> {
+    return this.scenario === "update" ? structuredClone(updateInfoFixture) : null;
+  }
+
+  async installUpdate(): Promise<void> {
+    this.audit.updatesInstalled += 1;
+  }
+
+  async takeUpdated(): Promise<string | null> {
+    const version = this.updatedVersion;
+    this.updatedVersion = null;
+    return version;
   }
 
   async setFrameTheme(): Promise<void> {}

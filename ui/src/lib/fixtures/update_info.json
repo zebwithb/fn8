@@ -1,0 +1,14 @@
+{
+  "version": "0.1.418",
+  "sha": "9b1c2d3",
+  "built_at": "2026-12-05T14:03:22Z",
+  "notes": [
+    "Merge WP-UP1: install folder, one shortcut, in-app update",
+    "Merge WP-D5: F8 app icon",
+    "Merge WP-A5: choose the microphone (input device)",
+    "Merge WP-Q2: measurement, 1080p60 inside 20 MB",
+    "Merge WP-X1: export engine and editor cuts",
+    "Merge WP-U2F: whole playhead drag, removable split"
+  ],
+  "package": "C:\\Users\\Sam\\AppData\\Local\\fn8\\updates\\0.1.418+9b1c2d3"
+}

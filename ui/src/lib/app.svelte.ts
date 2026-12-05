@@ -3,7 +3,7 @@
 
 import { backend } from "./backend";
 import type { IconName } from "./icons";
-import type { Config, Status } from "./types";
+import type { Config, Status, UpdateInfo } from "./types";
 
 /** How often the window asks for the status while the recorder does not run. */
 const STATUS_POLL_MS = 3_000;
@@ -34,6 +34,8 @@ export const app = $state({
   /** The id of the open snackbar: a new snackbar gets a new id. */
   snackId: 0,
   keysOpen: false,
+  /** A complete newer package in the local update folder, or `null`. */
+  update: null as UpdateInfo | null,
 });
 
 let snackTimer: number | undefined;
@@ -88,6 +90,25 @@ export function watchStatus(): () => void {
     stop();
     clearInterval(pollTimer);
   };
+}
+
+/** How often the open window looks in the local update folder. */
+export const UPDATE_CHECK_MS = 600_000;
+
+/** Look in the update folder now. A failed check shows no update. */
+export async function refreshUpdate() {
+  try {
+    app.update = await backend.checkUpdate();
+  } catch {
+    app.update = null;
+  }
+}
+
+/** Keep `app.update` current while the window is open: at the start and every 10 minutes. */
+export function watchUpdates(): () => void {
+  void refreshUpdate();
+  const timer = window.setInterval(() => void refreshUpdate(), UPDATE_CHECK_MS);
+  return () => clearInterval(timer);
 }
 
 /** Read the config file into `app.config`. */

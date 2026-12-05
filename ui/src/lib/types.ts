@@ -220,8 +220,22 @@ export type UiEvent =
 
 /** fn8_ui::AppInfo */
 export interface AppInfo {
+  /** The installed version, for example "0.1.412". */
   version: string;
+  /** The short git commit. `null`: a development build. */
+  sha: string | null;
   config_path: string | null;
+}
+
+/** fn8_ui::UpdateInfo: a complete newer package in the local update folder. */
+export interface UpdateInfo {
+  version: string;
+  sha: string;
+  /** UTC, "YYYY-MM-DDTHH:MM:SSZ". */
+  built_at: string;
+  /** The subjects of the merge commits since the previous package. */
+  notes: string[];
+  package: string;
 }
 
 /** fn8_ui::RunningProgram */

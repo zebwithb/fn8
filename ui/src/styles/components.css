@@ -249,6 +249,11 @@ mark {
   display: block;
 }
 
+/* A tooltip of data lines, for example the notes of an update. */
+.tip-line {
+  display: block;
+}
+
 /* For a glyph near the right edge or the bottom edge. */
 .help--end .tip {
   right: 0;

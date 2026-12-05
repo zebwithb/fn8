@@ -18,7 +18,7 @@ Usage:
       [--normalize on|off] [--seconds N] [--limit-mb N] [--out-dir <path>]
       [--library-db <path>] [--no-sound] [--no-clipboard] [--no-tray]
       [--synthetic] [--capture-foreground] [--save-after <s>] [--run-for <s>]
-      [--pipe <name>] [--no-ipc] [--test-fault <kind>@<s>]
+      [--pipe <name>] [--no-ipc] [--test-fault <kind>@<s>] [--console]
 
 Flags:
   --game <exe>        Also record this game when it is not fullscreen (for example
@@ -51,9 +51,12 @@ Flags:
                       With --synthetic only: make a fault this many seconds after fn8
                       starts (tests). Kinds: video-stall, gpu-lost, audio-device-change,
                       audio-stream-fail. Use the flag again for more faults.
+  --console           Print each line on the console (stdout) instead of the log file
+                      %LOCALAPPDATA%\\fn8\\logs\\fn8.log (tests, and fn8 as a service).
   --help              Show this text.
 
-Stop fn8 with Ctrl+C. Only one fn8 runs for each user: a second copy exits with code 2.";
+Stop fn8 with Ctrl+C, the tray menu, or the Quit request on the pipe (fn8-update sends it).
+Only one fn8 runs for each user: a second copy exits with code 2.";
 
 /// A failure that `--test-fault` makes in a `--synthetic` run, so tests can check the
 /// recovery (`docs/PLAN.md` section 5.10) without a broken GPU or a removed device.
@@ -122,6 +125,8 @@ pub struct Args {
     pub no_ipc: bool,
     /// `--test-fault`: faults and their times after the start, in the order given.
     pub test_faults: Vec<(TestFault, Duration)>,
+    /// `--console`: lines to stdout, `tracing` messages to stderr, no log file.
+    pub console: bool,
     /// `--help`.
     pub help: bool,
 }
@@ -200,6 +205,7 @@ where
                 let spec = value("--test-fault")?;
                 parsed.test_faults.push(test_fault(&spec)?);
             }
+            "--console" => parsed.console = true,
             "--help" | "-h" | "/?" => parsed.help = true,
             other => return Err(format!("unknown flag {other}. Run fn8 --help")),
         }
@@ -263,7 +269,8 @@ mod tests {
     fn test_flags_of_the_acceptance_run() {
         let args = parse(
             "--synthetic --seconds 30 --limit-mb 20 --save-after 35 --run-for 40 --no-sound \
-             --no-clipboard --out-dir scratch/c1 --library-db scratch/c1/lib.db --mic off",
+             --no-clipboard --out-dir scratch/c1 --library-db scratch/c1/lib.db --mic off \
+             --console",
         )
         .unwrap();
         assert_eq!(
@@ -279,6 +286,7 @@ mod tests {
                 save_after: Some(Duration::from_secs(35)),
                 run_for: Some(Duration::from_secs(40)),
                 mic: Some(false),
+                console: true,
                 ..Args::default()
             }
         );

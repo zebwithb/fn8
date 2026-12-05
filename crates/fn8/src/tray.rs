@@ -9,6 +9,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::process::Command;
 
+use crate::out::say;
 use anyhow::Context;
 use fn8_shell::{Tray, TrayCommand, TrayIcons};
 use fn8_types::config::Config;
@@ -522,14 +523,14 @@ pub fn handle_tray_command(
         TrayCommand::OpenLibrary => {
             if let Err(err) = target.open_library() {
                 tracing::warn!(%err, "failed to open clip folder");
-                println!("Cannot open the clip folder: {err}");
+                say!("Cannot open the clip folder: {err}");
             }
             Vec::new()
         }
         TrayCommand::OpenSettings => {
             if let Err(err) = target.open_settings() {
                 tracing::warn!(%err, "failed to open settings file");
-                println!("Cannot open the settings file: {err}");
+                say!("Cannot open the settings file: {err}");
             }
             Vec::new()
         }

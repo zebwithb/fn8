@@ -33,6 +33,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::cli::{Args, TestFault, USAGE};
 use crate::game::{ArmedGame, GameCommand, GameController};
 use crate::ipc::{IpcHost, IpcInput};
+use crate::out::say;
 use crate::recorder::{
     AudioInput, Fault, Health, Recorder, RecorderConfig, VideoInput, monitor_of_window,
 };
@@ -98,11 +99,12 @@ pub fn status_line(
     )
 }
 
-/// Runs `fn8.exe` with the parsed flags until Ctrl+C, tray Quit, or `--run-for`. Exit code 1 if
-/// a save failed or the video stopped for good, [`EXIT_ALREADY_RUNNING`] if another fn8 runs.
+/// Runs `fn8.exe` with the parsed flags until Ctrl+C, tray Quit, `Request::Quit`, or
+/// `--run-for`. Exit code 1 if a save failed or the video stopped for good,
+/// [`EXIT_ALREADY_RUNNING`] if another fn8 runs.
 pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     if args.help {
-        println!("{USAGE}");
+        say!("{USAGE}");
         return Ok(ExitCode::SUCCESS);
     }
     let pipe = args.pipe.clone().unwrap_or_else(fn8_ipc::pipe_name);
@@ -110,6 +112,10 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         eprintln!("fn8 already runs for this user. This second copy stops now.");
         return Ok(ExitCode::from(EXIT_ALREADY_RUNNING));
     };
+    crate::out::init(
+        args.console,
+        crate::out::log_dir(|name| std::env::var_os(name).map(PathBuf::from)).as_deref(),
+    );
     crate::ffmpeg_log::route_to_tracing();
     keep_mta_alive();
     let config_file = config_path();
@@ -124,7 +130,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     let (ctrl_tx, ctrl_rx) = crossbeam_channel::bounded(1);
     route_ctrl_c(ctrl_tx)?;
 
-    println!("fn8 test build. Press Ctrl+C to stop.");
+    say!("fn8 test build. Press Ctrl+C to stop.");
 
     let (tray_tx, tray_rx) = crossbeam_channel::unbounded();
     let tray = if args.no_tray {
@@ -176,9 +182,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         }) {
             Ok(host) => Some(host),
             Err(e) => {
-                println!(
-                    "The pipe for the fn8 app does not start ({e:#}). The app cannot connect."
-                );
+                say!("The pipe for the fn8 app does not start ({e:#}). The app cannot connect.");
                 None
             }
         }
@@ -232,6 +236,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         last_stats: None,
         video_failed: false,
         mic_reported: None,
+        quit: false,
     };
 
     if ctrl.settings.synthetic {
@@ -239,7 +244,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         let fx = tray_model.on_event(TrayEvent::BufferStarted(status));
         apply_effects(tray.as_ref(), &fx);
     } else {
-        println!(
+        say!(
             "Waiting for a game. fn8 starts the buffer when a game gets focus ({} capture).",
             capture_mode_name(ctrl.settings.capture_mode)
         );
@@ -272,7 +277,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     let video_failed = ctrl.video_failed;
     let failed_saves = ctrl.finish_and_stop(memory)?;
     let total_cpu = cpu_time();
-    println!(
+    say!(
         "CPU time {:.3} s, of which {:.3} s after the setup.",
         total_cpu.as_secs_f64(),
         total_cpu.saturating_sub(setup_cpu).as_secs_f64()
@@ -305,9 +310,9 @@ fn print_start(settings: &RunSettings, label: &str, recorder: &Recorder) {
     let output = recorder.output();
     let source = recorder.source_size();
     if let Some(fallback) = recorder.fallback() {
-        println!("{fallback}. fn8 records the monitor of the game.");
+        say!("{fallback}. fn8 records the monitor of the game.");
     }
-    println!(
+    say!(
         "Buffer on: {label}, source {}x{}, output {}x{} at {} fps, video {:.2} Mbps, clip {} s, limit {} MB, audio: {}.",
         source.0,
         source.1,
@@ -320,15 +325,15 @@ fn print_start(settings: &RunSettings, label: &str, recorder: &Recorder) {
         recorder.audio_label()
     );
     if output.below_quality_floor {
-        println!("The size limit is small for this clip length: the picture quality is low.");
+        say!("The size limit is small for this clip length: the picture quality is low.");
     }
-    println!(
+    say!(
         "GPU: {}. NVENC open {} ms. Clip folder: {}",
         recorder.adapter_name(),
         recorder.encoder_open_time().as_millis(),
         settings.out_dir.display()
     );
-    println!(
+    say!(
         "Press {} to save the last {} s.",
         key_name(settings.save_vk),
         settings.seconds
@@ -423,6 +428,8 @@ struct LiveController {
     video_failed: bool,
     /// The missing chosen microphone that fn8 last reported, so it reports each one once.
     mic_reported: Option<String>,
+    /// `Request::Quit` arrived: the main loop ends, and a running save finishes first.
+    quit: bool,
 }
 
 impl LiveController {
@@ -519,7 +526,7 @@ impl LiveController {
         tray_model: &mut TrayStateMachine,
         tray: Option<&Tray>,
     ) -> bool {
-        println!("Cannot start the buffer: {reason}");
+        say!("Cannot start the buffer: {reason}");
         play_error(&self.sounds, self.settings.volume);
         if matches!(target, BufferTarget::Game(_)) {
             self.games.release();
@@ -543,11 +550,12 @@ impl LiveController {
             GameCommand::Arm(game) | GameCommand::Switch(game) => {
                 self.stop_recorder();
                 match client_size(game.hwnd) {
-                    Some((w, h)) => println!(
+                    Some((w, h)) => say!(
                         "Game: {} (process {}), window client {w}x{h}.",
-                        game.exe, game.pid
+                        game.exe,
+                        game.pid
                     ),
-                    None => println!("Game: {} (process {}).", game.exe, game.pid),
+                    None => say!("Game: {} (process {}).", game.exe, game.pid),
                 }
                 self.watch_exit(Some(game.pid));
                 let target = BufferTarget::Game(game);
@@ -564,7 +572,7 @@ impl LiveController {
             GameCommand::Disarm(game) => {
                 self.stop_recorder();
                 self.watch_exit(None);
-                println!("{} ended. fn8 waits for a game.", game.exe);
+                say!("{} ended. fn8 waits for a game.", game.exe);
                 let fx = tray_model.on_event(TrayEvent::WaitingForGame(WAITING_FOR.into()));
                 apply_effects(tray, &fx);
             }
@@ -580,7 +588,7 @@ impl LiveController {
                 Err(e) => tracing::warn!("recorder stop failed: {e:#}"),
             }
             ring.clear();
-            println!("Buffer off.");
+            say!("Buffer off.");
         }
         self.target = None;
         self.retry_at = None;
@@ -598,7 +606,7 @@ impl LiveController {
         let Some(target) = self.target.clone() else {
             return true;
         };
-        println!("New settings: fn8 starts the buffer again. Older clips are lost.");
+        say!("New settings: fn8 starts the buffer again. Older clips are lost.");
         self.stop_recorder();
         match self.start_recorder(target.clone()) {
             Ok(status) => {
@@ -612,7 +620,7 @@ impl LiveController {
 
     fn request_save(&self, press: Ticks) -> bool {
         let Some(rec) = &self.recorder else {
-            println!("Buffer is off: clip not saved.");
+            say!("Buffer is off: clip not saved.");
             return false;
         };
         self.saver.request(SaveJob {
@@ -670,7 +678,7 @@ impl LiveController {
         let missing = missing.map(str::to_owned);
         if let Some(name) = &missing {
             let message = missing_microphone_message(name);
-            println!("{message}");
+            say!("{message}");
             self.send_event(Event::Error { message });
         }
         self.mic_reported = missing;
@@ -754,7 +762,7 @@ impl LiveController {
             }
             Request::ReloadConfig => {
                 if let Err(message) = self.reload(tray_model, tray) {
-                    println!("The config did not change: {message}");
+                    say!("The config did not change: {message}");
                     self.send_event(Event::Error { message });
                 }
             }
@@ -762,6 +770,10 @@ impl LiveController {
                 self.hotkey_test_until = Some(Instant::now() + HOTKEY_TEST);
             }
             Request::CancelHotkeyTest => self.hotkey_test_until = None,
+            Request::Quit => {
+                say!("Quit request: fn8 stops after the running save.");
+                self.quit = true;
+            }
         }
     }
 
@@ -813,7 +825,7 @@ impl LiveController {
             self.device = AudioDevice::new(watch_audio_devices(&new));
         }
         self.settings = new;
-        println!(
+        say!(
             "Config reloaded: clip {} s, limit {} MB, save key {}.",
             self.settings.seconds,
             self.settings.limit_bytes as f64 / 1e6,
@@ -830,7 +842,7 @@ impl LiveController {
         }
         if plan.rebuild {
             if self.saver.is_busy() {
-                println!("A save runs: fn8 applies the new settings after it.");
+                say!("A save runs: fn8 applies the new settings after it.");
                 self.pending_rebuild = true;
             } else {
                 self.rebuild(tray_model, tray);
@@ -840,7 +852,7 @@ impl LiveController {
         {
             rec.set_audio_config(&self.settings.audio);
             rec.restart_audio();
-            println!("New audio settings. Audio: {}.", rec.audio_label());
+            say!("New audio settings. Audio: {}.", rec.audio_label());
             let fx = tray_model.on_event(TrayEvent::AudioUpdated {
                 audio_label: rec.audio_label().to_string(),
             });
@@ -851,9 +863,9 @@ impl LiveController {
 
     /// Makes a `--test-fault` failure in the running recorder.
     fn inject_fault(&mut self, fault: TestFault) {
-        println!("Test fault: {}.", fault.name());
+        say!("Test fault: {}.", fault.name());
         let Some(rec) = self.recorder.as_mut() else {
-            println!("No buffer runs: the test fault does nothing.");
+            say!("No buffer runs: the test fault does nothing.");
             return;
         };
         let result = match fault {
@@ -866,7 +878,7 @@ impl LiveController {
             TestFault::AudioStreamFail => rec.inject(Fault::AudioFailed),
         };
         if let Err(e) = result {
-            println!("The test fault did not work: {e:#}");
+            say!("The test fault did not work: {e:#}");
         }
     }
 
@@ -911,7 +923,7 @@ impl LiveController {
             None => self.last_stats,
         };
         if let Some(stats) = stats {
-            println!(
+            say!(
                 "Stopped. Captured {}, encoded {}, repeated {}, dropped {}, held {}, ticks missed {}, frame pool recreated {}. RAM at the stop {:.0} MB.",
                 stats.frames_captured,
                 stats.frames_encoded,
@@ -923,7 +935,7 @@ impl LiveController {
                 memory.working_set as f64 / 1e6
             );
         } else {
-            println!("Stopped.");
+            say!("Stopped.");
         }
         Ok(failed_saves)
     }
@@ -1042,7 +1054,13 @@ fn main_loop(
                         return;
                     }
                 }
-                MainEvent::Ipc(input) => ctrl.on_ipc(input, tray_model, tray),
+                MainEvent::Ipc(input) => {
+                    ctrl.on_ipc(input, tray_model, tray);
+                    if ctrl.quit {
+                        let _ = tray_model.on_event(TrayEvent::Quit);
+                        return;
+                    }
+                }
             }
         }
 
@@ -1067,12 +1085,12 @@ fn main_loop(
 
         if ctrl.save_at.is_some_and(|at| now >= at) && !ctrl.auto_saved && ctrl.recorder.is_some() {
             ctrl.auto_saved = true;
-            println!("--save-after: saving now.");
+            say!("--save-after: saving now.");
             ctrl.request_save(qpc_now());
         }
 
         if ctrl.stop_at.is_some_and(|at| now >= at) {
-            println!("--run-for: time is up.");
+            say!("--run-for: time is up.");
             return;
         }
 
@@ -1081,7 +1099,7 @@ fn main_loop(
         {
             match ctrl.start_recorder(target.clone()) {
                 Ok(status) => {
-                    println!("The GPU works again: the buffer runs.");
+                    say!("The GPU works again: the buffer runs.");
                     let fx = tray_model.on_event(TrayEvent::BufferStarted(status));
                     apply_effects(tray, &fx);
                 }
@@ -1103,7 +1121,7 @@ fn main_loop(
             match health {
                 Health::Running => {}
                 Health::SwitchedToMonitor(reason) => {
-                    println!(
+                    say!(
                         "{reason}. fn8 records the monitor of the game now. Older clips are lost."
                     );
                     if let Some(rec) = &ctrl.recorder {
@@ -1113,7 +1131,7 @@ fn main_loop(
                     }
                 }
                 Health::TargetClosed => {
-                    println!("The game window closed. fn8 waits for a game.");
+                    say!("The game window closed. fn8 waits for a game.");
                     ctrl.stop_recorder();
                     ctrl.games.release();
                     ctrl.watch_exit(None);
@@ -1121,7 +1139,7 @@ fn main_loop(
                     apply_effects(tray, &fx);
                 }
                 Health::Restarted(reason) => {
-                    println!(
+                    say!(
                         "Video stopped ({reason}). fn8 restarted the buffer. Older clips are lost."
                     );
                     play_error(&ctrl.sounds, ctrl.settings.volume);
@@ -1133,7 +1151,7 @@ fn main_loop(
                     }
                 }
                 Health::Failed(reason) => {
-                    println!(
+                    say!(
                         "Video stopped again ({reason}). fn8 stops the buffer. Paste this line to the developer."
                     );
                     play_error(&ctrl.sounds, ctrl.settings.volume);
@@ -1146,7 +1164,7 @@ fn main_loop(
                     }
                 }
                 Health::DeviceLost(reason) => {
-                    println!(
+                    say!(
                         "{reason}. fn8 tries to start the buffer again every {} s.",
                         DEVICE_RETRY_EVERY.as_secs()
                     );
@@ -1169,7 +1187,7 @@ fn main_loop(
             if let Some(rec) = &ctrl.recorder
                 && rec.stats().frames_captured == 0
             {
-                println!(
+                say!(
                     "No frames from the screen. If the game runs in exclusive fullscreen, use borderless mode."
                 );
             }
@@ -1192,7 +1210,7 @@ fn main_loop(
                 if let Some(why) = why {
                     let start = Instant::now();
                     rec.restart_audio();
-                    println!(
+                    say!(
                         "{why}. fn8 restarted the audio capture in {} ms. Audio: {}.",
                         start.elapsed().as_millis(),
                         rec.audio_label()
@@ -1211,7 +1229,7 @@ fn main_loop(
             && ctrl.next_status.is_some_and(|at| now >= at)
         {
             ctrl.next_status = Some(now + STATUS_EVERY);
-            println!(
+            say!(
                 "{}",
                 status_line(
                     &buffer_label(&ctrl.buffer_name, rec),
@@ -1525,7 +1543,7 @@ impl SaveJob {
             Ok(clip) => clip,
             Err(e) => {
                 let reason = format!("{e:#}");
-                println!("Save failed: {reason}");
+                say!("Save failed: {reason}");
                 play_error(&self.sounds, self.volume);
                 let report = SaveReport {
                     clip: None,
@@ -1536,8 +1554,8 @@ impl SaveJob {
         };
         let file = Some((clip.path.clone(), clip.bytes));
         if clip.over_limit {
-            println!("{}", clip.summary());
-            println!("The clip is larger than the limit, so it is not on the clipboard.");
+            say!("{}", clip.summary());
+            say!("The clip is larger than the limit, so it is not on the clipboard.");
             play_error(&self.sounds, self.volume);
             let report = SaveReport {
                 clip: file,
@@ -1550,8 +1568,8 @@ impl SaveJob {
             match copy_file_to_clipboard(&clip.path) {
                 Ok(()) => line.push_str(" | on the clipboard"),
                 Err(e) => {
-                    println!("{line}");
-                    println!("Clipboard failed: {e}");
+                    say!("{line}");
+                    say!("Clipboard failed: {e}");
                     play_error(&self.sounds, self.volume);
                     let report = SaveReport {
                         clip: file,
@@ -1561,7 +1579,7 @@ impl SaveJob {
                 }
             }
         }
-        println!("{line}");
+        say!("{line}");
         if let Some(sounds) = &self.sounds {
             sounds.play_saved(self.volume);
         }
@@ -1618,7 +1636,7 @@ impl Saver {
     /// Starts `job`, unless a save runs.
     fn request(&self, job: SaveJob) {
         if self.busy.swap(true, Ordering::AcqRel) {
-            println!("A save is still running: this key press is ignored.");
+            say!("A save is still running: this key press is ignored.");
             return;
         }
         if let Some(jobs) = &self.jobs
@@ -1633,7 +1651,7 @@ impl Saver {
     fn finish(mut self) -> u64 {
         let deadline = Instant::now() + SAVE_DRAIN;
         if self.is_busy() {
-            println!("Waiting for the running save.");
+            say!("Waiting for the running save.");
         }
         while self.is_busy() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(20));

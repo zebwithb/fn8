@@ -1,6 +1,6 @@
 [package]
 name = "fn8"
-description = "fn8.exe: the clip recorder. Console test build: ring buffer, F8 save, sound and clipboard."
+description = "fn8.exe: the clip recorder: ring buffer, F8 save, sound, clipboard, tray and the pipe for the app."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -20,6 +20,10 @@ anyhow.workspace = true
 toml.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+tracing-appender.workspace = true
+
+[build-dependencies]
+embed-resource.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 fn8-capture.workspace = true

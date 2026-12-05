@@ -22,6 +22,7 @@ import type {
   Status,
   StorageUsage,
   UiEvent,
+  UpdateInfo,
 } from "./types";
 
 /** Mirror of the Rust `Backend` trait and the Windows commands, plus the media URL of a clip. */
@@ -50,6 +51,12 @@ export interface Backend {
   exportClip(request: ExportRequest): Promise<ClipMeta>;
   cancelExport(): Promise<void>;
   appInfo(): Promise<AppInfo>;
+  /** A complete newer package in the local update folder, or `null`. No network. */
+  checkUpdate(): Promise<UpdateInfo | null>;
+  /** Starts fn8-update.exe for the newest package. The Tauri app exits after it. */
+  installUpdate(): Promise<void>;
+  /** The version that the update just installed, once. `null` after the first call. */
+  takeUpdated(): Promise<string | null>;
   /** Square window corners and the title bar color of the theme. */
   setFrameTheme(dark: boolean): Promise<void>;
   openConfig(): Promise<void>;
@@ -94,6 +101,9 @@ const tauriBackend: Backend = {
   exportClip: (request) => invoke("export_clip", { request }),
   cancelExport: () => invoke("cancel_export"),
   appInfo: () => invoke("app_info"),
+  checkUpdate: () => invoke("check_update"),
+  installUpdate: () => invoke("install_update"),
+  takeUpdated: () => invoke("take_updated"),
   setFrameTheme: (dark) => invoke("set_frame_theme", { dark }),
   openConfig: () => invoke("open_config"),
   startRecorder: () => invoke("start_recorder"),

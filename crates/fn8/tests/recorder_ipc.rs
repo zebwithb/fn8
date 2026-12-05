@@ -100,7 +100,14 @@ impl Run {
             command.arg("--synthetic");
         }
         let mut child = command
-            .args(["--no-tray", "--mic", "off", "--no-sound", "--no-clipboard"])
+            .args([
+                "--console",
+                "--no-tray",
+                "--mic",
+                "off",
+                "--no-sound",
+                "--no-clipboard",
+            ])
             .args(["--normalize", "off", "--run-for", "60", "--pipe", pipe])
             .arg("--out-dir")
             .arg(dir.path().join("clips"))
@@ -618,7 +625,14 @@ fn live_a_second_copy_exits_with_code_2_within_1_s_and_the_first_runs_on() {
     let dir = scratch();
     let started = Instant::now();
     let second = Command::new(env!("CARGO_BIN_EXE_fn8"))
-        .args(["--no-tray", "--mic", "off", "--no-sound", "--no-clipboard"])
+        .args([
+            "--console",
+            "--no-tray",
+            "--mic",
+            "off",
+            "--no-sound",
+            "--no-clipboard",
+        ])
         .args(["--run-for", "10", "--pipe", &pipe])
         .arg("--out-dir")
         .arg(dir.path().join("clips"))
@@ -642,4 +656,85 @@ fn live_a_second_copy_exits_with_code_2_within_1_s_and_the_first_runs_on() {
     );
     let mut app = App::connect(&first.pipe);
     assert_eq!(app.status().state, RecorderState::Off);
+}
+
+/// Waits until `child` exits (at most `timeout`). Returns the time of the exit and its code.
+fn wait_exit(child: &mut Child, timeout: Duration) -> (Instant, Option<i32>) {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            return (Instant::now(), status.code());
+        }
+        assert!(
+            Instant::now() < deadline,
+            "fn8 did not exit within {timeout:?}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+#[ignore = "GPU: NVENC for about 10 s"]
+fn gpu_quit_finishes_the_running_save_then_exits_within_2_s() {
+    /// Acceptance limit (WP-UP1 2): the exit after the end of the running save.
+    const EXIT_AFTER_SAVE: Duration = Duration::from_secs(2);
+
+    let mut run = Run::start("quit", "[clip]\nseconds = 4\n", &[]);
+    run.wait_line("Buffer on:", Duration::from_secs(20));
+    let mut app = App::connect(&run.pipe);
+    std::thread::sleep(Duration::from_secs(5));
+
+    app.drain();
+    app.send(&Request::SaveNow);
+    app.wait_status(Duration::from_secs(5), |s| s.state == RecorderState::Saving);
+    app.send(&Request::Quit);
+    let quit_sent = Instant::now();
+
+    let (exited, code) = wait_exit(&mut run.child, Duration::from_secs(20));
+    let saved = run.wait_line("Saved ", Duration::from_secs(2));
+    let took = exited.saturating_duration_since(saved);
+    println!(
+        "save ended {:?} after the Quit, exit {took:?} after the save, code {code:?}",
+        saved.saturating_duration_since(quit_sent)
+    );
+    assert!(saved <= exited, "the save line came after the exit");
+    assert!(
+        took <= EXIT_AFTER_SAVE,
+        "fn8 exited {took:?} after the save, limit {EXIT_AFTER_SAVE:?}"
+    );
+    assert_eq!(code, Some(0), "exit code after Quit");
+    assert_eq!(run.count_lines("Save failed"), 0);
+
+    let line = run
+        .lines
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(_, line)| line.starts_with("Saved "))
+        .map(|(_, line)| line.clone())
+        .unwrap();
+    let path = PathBuf::from(line["Saved ".len()..].split(" | ").next().unwrap());
+    assert!(
+        std::fs::metadata(&path).is_ok_and(|m| m.len() > 0),
+        "the clip {path:?} of the running save is missing"
+    );
+}
+
+#[test]
+#[ignore = "live: game watcher and save key hooks for about 3 s"]
+fn live_quit_without_a_save_exits_within_2_s() {
+    /// Acceptance limit: the exit after `Quit` when no save runs.
+    const EXIT_AFTER_QUIT: Duration = Duration::from_secs(2);
+
+    let pipe = unique_pipe("quit-idle");
+    let mut run = Run::start_in(scratch(), &pipe, "[games]\nauto_arm = false\n", &[], false);
+    run.wait_line("Waiting for a game", Duration::from_secs(20));
+    let mut app = App::connect(&run.pipe);
+    app.send(&Request::Quit);
+    let sent = Instant::now();
+    let (exited, code) = wait_exit(&mut run.child, Duration::from_secs(10));
+    let took = exited.saturating_duration_since(sent);
+    println!("exit {took:?} after the Quit, code {code:?}");
+    assert!(took <= EXIT_AFTER_QUIT, "fn8 took {took:?} to exit");
+    assert_eq!(code, Some(0));
 }
