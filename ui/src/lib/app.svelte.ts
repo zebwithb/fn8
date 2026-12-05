@@ -4,6 +4,7 @@
 import { backend } from "./backend";
 import type { IconName } from "./icons";
 import type { Config, Status, UpdateInfo } from "./types";
+import { type CheckState, UpdateChecker } from "./update_check";
 
 /** How often the window asks for the status while the recorder does not run. */
 const STATUS_POLL_MS = 3_000;
@@ -36,6 +37,8 @@ export const app = $state({
   keysOpen: false,
   /** A complete newer package in the local update folder, or `null`. */
   update: null as UpdateInfo | null,
+  /** The state of the last update check, for the row `Version` of Settings > App. */
+  updateCheck: { kind: "idle" } as CheckState,
 });
 
 let snackTimer: number | undefined;
@@ -92,23 +95,23 @@ export function watchStatus(): () => void {
   };
 }
 
-/** How often the open window looks in the local update folder. */
-export const UPDATE_CHECK_MS = 600_000;
+const updateChecker = new UpdateChecker(
+  () => backend.checkUpdate(),
+  (update, state) => {
+    if (state.kind !== "checking") app.update = update;
+    app.updateCheck = state;
+  },
+);
 
-/** Look in the update folder now. A failed check shows no update. */
-export async function refreshUpdate() {
-  try {
-    app.update = await backend.checkUpdate();
-  } catch {
-    app.update = null;
-  }
+/** Look in the update folder now, and restart the hourly check. */
+export function checkUpdateNow(): Promise<void> {
+  return updateChecker.checkNow();
 }
 
-/** Keep `app.update` current while the window is open: at the start and every 10 minutes. */
+/** Keep `app.update` current while the window is open: at the start and once an hour. */
 export function watchUpdates(): () => void {
-  void refreshUpdate();
-  const timer = window.setInterval(() => void refreshUpdate(), UPDATE_CHECK_MS);
-  return () => clearInterval(timer);
+  void updateChecker.start();
+  return () => updateChecker.stop();
 }
 
 /** Read the config file into `app.config`. */
