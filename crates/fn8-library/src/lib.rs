@@ -1,6 +1,7 @@
 //! Clip library: the index of saved clips.
 //!
-//! Work packages WP-L1 (`docs/workplan/WP-L1.md`) and WP-A4 (the separate tracks file).
+//! Work packages WP-L1 (`docs/workplan/WP-L1.md`), WP-A4 (the separate tracks file) and
+//! WP-U3 (the edits of the editor).
 //! Platform-neutral. The MP4 files are the source of truth. The index is
 //! `%LOCALAPPDATA%\fn8\library.db`.
 //!
@@ -12,6 +13,9 @@
 //!   rename and the storage cap move both files, the storage size counts both, and the scan
 //!   never lists a tracks file as a clip. `Library::set_tracks` records the tracks after the
 //!   recorder wrote the file; `read_track_list` reads them from the file.
+//! - The edits of a clip (`fn8_types::edit::ClipEdits`, schema 3) live in its index row:
+//!   `Library::edits` and `Library::set_edits`. They follow a rename; `Library::add` keeps
+//!   them; removing the clip removes them. The clip file never changes.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]

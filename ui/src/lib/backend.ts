@@ -6,9 +6,11 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
+import { parseTrackAudio } from "./audio";
 import { MockBackend } from "./mock";
 import type {
   AppInfo,
+  ClipEdits,
   ClipFilter,
   ClipMeta,
   Config,
@@ -18,12 +20,16 @@ import type {
   ExportRequest,
   HotkeyTestResult,
   InputDevice,
+  LevelColumn,
   RunningProgram,
   Status,
   StorageUsage,
+  TrackAudio,
+  TrackId,
   UiEvent,
   UpdateInfo,
 } from "./types";
+import { levelsOf } from "./waveform";
 
 /** Mirror of the Rust `Backend` trait and the Windows commands, plus the media URL of a clip. */
 export interface Backend {
@@ -50,6 +56,16 @@ export interface Backend {
   predictExport(request: ExportPredictionRequest): Promise<ExportPrediction>;
   exportClip(request: ExportRequest): Promise<ClipMeta>;
   cancelExport(): Promise<void>;
+  /** The stored edits of a clip, or `null` (design/v2/spec.md section 6.8 rule 1). */
+  getClipEdits(path: string): Promise<ClipEdits | null>;
+  /** Store the edits of a clip; `null` removes them. */
+  setClipEdits(path: string, edits: ClipEdits | null): Promise<void>;
+  /** The waveform of one track in `columns` columns, with the loudness gain of the saved mix. */
+  trackLevels(path: string, track: TrackId, columns: number): Promise<LevelColumn[]>;
+  /** The waveform of the sound of the clip file itself: the `Mix` lane of an old clip. */
+  mixLevels(path: string, durationMs: number, columns: number): Promise<LevelColumn[]>;
+  /** The decoded sound of one track, for the player. */
+  decodeTrack(path: string, track: TrackId): Promise<TrackAudio>;
   appInfo(): Promise<AppInfo>;
   /** A complete newer package in the local update folder, or `null`. No network. */
   checkUpdate(): Promise<UpdateInfo | null>;
@@ -100,6 +116,11 @@ const tauriBackend: Backend = {
   predictExport: (request) => invoke("predict_export", { request }),
   exportClip: (request) => invoke("export_clip", { request }),
   cancelExport: () => invoke("cancel_export"),
+  getClipEdits: (path) => invoke("get_clip_edits", { path }),
+  setClipEdits: (path, edits) => invoke("set_clip_edits", { path, edits }),
+  trackLevels: (path, track, columns) => invoke("track_levels", { path, track, columns }),
+  mixLevels: (path, durationMs, columns) => mediaLevels(convertFileSrc(path), durationMs, columns),
+  decodeTrack: async (path, track) => parseTrackAudio(await invoke<ArrayBuffer>("decode_track", { path, track })),
   appInfo: () => invoke("app_info"),
   checkUpdate: () => invoke("check_update"),
   installUpdate: () => invoke("install_update"),
@@ -128,4 +149,20 @@ export const backend: Backend =
 function mockFromAddress(): MockBackend {
   const params = new URLSearchParams(location.search);
   return new MockBackend(params.get("mock"), params.get("theme"));
+}
+
+/**
+ * The waveform of the sound of a media file: the browser decodes it (an OfflineAudioContext,
+ * so no sound stream opens). The asset protocol permits the fetch for the window origin.
+ */
+export async function mediaLevels(url: string, durationMs: number, columns: number): Promise<LevelColumn[]> {
+  const bytes = await (await fetch(url)).arrayBuffer();
+  const decoded = await new OfflineAudioContext(1, 1, 48_000).decodeAudioData(bytes);
+  const channels = decoded.numberOfChannels;
+  const samples = new Float32Array(decoded.length * channels);
+  for (let c = 0; c < channels; c += 1) {
+    const data = decoded.getChannelData(c);
+    for (let i = 0; i < data.length; i += 1) samples[i * channels + c] = data[i];
+  }
+  return levelsOf({ sampleRate: decoded.sampleRate, channels, startMs: 0, gainDb: 0, samples }, durationMs, columns);
 }

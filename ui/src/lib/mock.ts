@@ -7,6 +7,7 @@
 
 import type { Backend } from "./backend";
 import { hasAv1, predictExport, profileEncoding, snapSegments } from "./budget";
+import { isCutsOnly, keptSegments, validateEdits } from "./edits";
 import clipsFixture from "./fixtures/clips.json";
 import configFixture from "./fixtures/config.json";
 import inputDevicesFixture from "./fixtures/input_devices.json";
@@ -17,6 +18,7 @@ import updateInfoFixture from "./fixtures/update_info.json";
 import { codeToVk, fileStem, folderOf, vkLabel } from "./format";
 import type {
   AppInfo,
+  ClipEdits,
   ClipFilter,
   ClipMeta,
   Config,
@@ -26,12 +28,16 @@ import type {
   ExportRequest,
   HotkeyTestResult,
   InputDevice,
+  LevelColumn,
   RunningProgram,
   Status,
   StorageUsage,
+  TrackAudio,
+  TrackId,
   UiEvent,
   UpdateInfo,
 } from "./types";
+import { levelsOf } from "./waveform";
 
 /** The scenarios of `?mock=<name>`. */
 export const SCENARIOS = [
@@ -97,6 +103,8 @@ export class MockBackend implements Backend {
   private cancelExportRun: (() => void) | null = null;
   /** `updated`: the version that `takeUpdated` returns once. */
   private updatedVersion: string | null = null;
+  /** The stored edits of each clip. */
+  private edits = new Map<string, ClipEdits>();
 
   /** `scenario`: a name of `SCENARIOS`. `theme`: the `ui.theme` of the mock config. */
   constructor(scenario: string | null = null, theme: string | null = null) {
@@ -345,7 +353,12 @@ export class MockBackend implements Backend {
       throw new Error("invalid input: a keyframe copy keeps the original quality; use the Original target");
     }
     const source = this.find(request.clip_path);
-    const segments = request.keyframe_copy ? snapSegments(request.segments, source.duration_ms) : request.segments;
+    const invalid = validateEdits(request.edits, source.duration_ms);
+    if (invalid !== null) throw new Error(`invalid input: ${invalid}`);
+    if (request.keyframe_copy && !isCutsOnly(request.edits)) {
+      throw new Error("invalid input: Save copy keeps the picture and the sound; speed, crop, text, track volume and Smooth need Export");
+    }
+    const kept = keptSegments(request.edits).map(({ start_ms, end_ms }) => ({ start_ms, end_ms }));
     const prediction = predictExport(
       {
         source_width: source.width,
@@ -353,7 +366,8 @@ export class MockBackend implements Backend {
         source_fps: source.fps,
         source_bytes: source.bytes,
         source_duration_ms: source.duration_ms,
-        segments,
+        segments: request.keyframe_copy ? snapSegments(kept, source.duration_ms) : [],
+        edits: request.keyframe_copy ? null : request.edits,
         target: request.target,
         audio_bitrate: this.config.audio.bitrate,
       },
@@ -417,6 +431,43 @@ export class MockBackend implements Backend {
 
   async cancelExport(): Promise<void> {
     this.cancelExportRun?.();
+  }
+
+  async getClipEdits(path: string): Promise<ClipEdits | null> {
+    this.find(path);
+    return structuredClone(this.edits.get(path) ?? null);
+  }
+
+  async setClipEdits(path: string, edits: ClipEdits | null): Promise<void> {
+    const clip = this.find(path);
+    if (edits === null) {
+      this.edits.delete(path);
+      return;
+    }
+    const invalid = validateEdits(edits, clip.duration_ms);
+    if (invalid !== null) throw new Error(`invalid input: ${invalid}`);
+    this.edits.set(path, structuredClone(edits));
+  }
+
+  async trackLevels(path: string, track: TrackId, columns: number): Promise<LevelColumn[]> {
+    const audio = await this.decodeTrack(path, track);
+    return levelsOf(audio, this.find(path).duration_ms, columns);
+  }
+
+  /** The `Mix` lane of an old clip: the 3 sample tracks together. */
+  async mixLevels(path: string, durationMs: number, columns: number): Promise<LevelColumn[]> {
+    this.find(path);
+    const parts = (["game", "discord", "mic"] as const).map((id) => mockTrackAudio(id, durationMs));
+    const frames = Math.min(...parts.map((p) => p.samples.length / p.channels));
+    const samples = new Float32Array(frames);
+    for (const part of parts) for (let i = 0; i < frames; i += 1) samples[i] += part.samples[i * part.channels];
+    return levelsOf({ sampleRate: MOCK_RATE, channels: 1, startMs: 0, gainDb: 0, samples }, durationMs, columns);
+  }
+
+  async decodeTrack(path: string, track: TrackId): Promise<TrackAudio> {
+    const clip = this.find(path);
+    if (!clip.tracks.some((t) => t.id === track)) throw new Error(`clip not found: ${path} has no ${track} track`);
+    return mockTrackAudio(track, clip.duration_ms);
   }
 
   /** `updated`: the version of the package that the update installed. */
@@ -486,4 +537,69 @@ export class MockBackend implements Backend {
   mediaUrl(): string {
     return `${import.meta.env.BASE_URL}sample.webm`;
   }
+}
+
+/** The sample rate of the mock tracks. */
+const MOCK_RATE = 8_000;
+/** The moments of the mock clip as parts of its length (design/v2/build.py): (center, width, strength) of each fight. */
+const GAME_FIGHTS = [
+  [0.27, 0.06, 0.8],
+  [0.5, 0.065, 0.9],
+  [0.635, 0.04, 1.15],
+  [0.87, 0.05, 0.45],
+] as const;
+/** (start, end, average level in dB) of each time that a person speaks. */
+const SPEECH: Record<"discord" | "mic", [number, number, number][]> = {
+  discord: [
+    [0.05, 0.09, -20],
+    [0.15, 0.17, -24],
+    [0.3, 0.36, -17],
+    [0.41, 0.435, -22],
+    [0.65, 0.725, -13],
+    [0.78, 0.82, -19],
+    [0.92, 0.95, -22],
+  ],
+  mic: [
+    [0.275, 0.29, -22],
+    [0.625, 0.675, -11],
+    [0.69, 0.71, -16],
+    [0.83, 0.85, -24],
+  ],
+};
+/** The tone of each mock track, so a test can hear which track plays. */
+export const MOCK_TONE_HZ: Record<TrackId, number> = { game: 220, discord: 440, mic: 880 };
+
+/**
+ * The sound of a mock track: the moments of the design mockups (fights in the game, speech
+ * on Discord and the microphone) as a tone with noise, the same on each run.
+ */
+export function mockTrackAudio(id: TrackId, durationMs: number): TrackAudio {
+  const channels = id === "mic" ? 1 : 2;
+  const frames = Math.floor((durationMs * MOCK_RATE) / 1000);
+  const samples = new Float32Array(frames * channels);
+  let seed = { game: 11, discord: 23, mic: 37 }[id];
+  const random = () => {
+    seed = (Math.imul(seed, 1_103_515_245) + 12_345) >>> 0;
+    return seed / 4_294_967_296;
+  };
+  const blockFrames = MOCK_RATE / 8;
+  let level = 0;
+  for (let frame = 0; frame < frames; frame += 1) {
+    if (frame % blockFrames === 0) {
+      const at = frame / frames;
+      let db: number | null;
+      if (id === "game") {
+        const fight = Math.max(...GAME_FIGHTS.map(([center, width, strength]) => strength * Math.exp(-(((at - center) / width) ** 2))));
+        db = -40 + 23 * fight + 2 * Math.sin(frame * 0.0005) + (random() - 0.5) * 4;
+      } else {
+        const speech = SPEECH[id].find(([start, end]) => at >= start && at < end);
+        db = speech && random() >= 0.16 ? speech[2] - random() * 9 : null;
+      }
+      level = db === null ? 0 : 10 ** (db / 20);
+    }
+    const tone = Math.sin((2 * Math.PI * MOCK_TONE_HZ[id] * frame) / MOCK_RATE);
+    const value = level * (0.8 * tone + 0.6 * (random() * 2 - 1));
+    for (let c = 0; c < channels; c += 1) samples[frame * channels + c] = value;
+  }
+  return { sampleRate: MOCK_RATE, channels, startMs: 0, gainDb: 0, samples };
 }

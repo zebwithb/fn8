@@ -7,16 +7,17 @@ use std::sync::{Arc, Mutex};
 use fn8_types::budget::DISCORD_FREE_LIMIT_BYTES;
 use fn8_types::clip::ClipMeta;
 use fn8_types::config::Config;
+use fn8_types::edit::ClipEdits;
 use fn8_types::events::RecorderState;
 use fn8_types::ipc::Status;
-use fn8_types::tracks::{TrackId, TrackInfo};
+use fn8_types::tracks::{LEVEL_FLOOR_DB, TrackId, TrackInfo};
 
 use crate::config_store::{parse_config, read_config_file, update_config_toml, write_config_file};
 use crate::error::BackendError;
 use crate::types::{
     ClipFilter, DeletedClip, ExportPrediction, ExportPredictionRequest, ExportRequest,
-    ExportTarget, HotkeyTestResult, InputDevice, StorageUsage, UiEvent, predict_export_budget,
-    profile_encoding, vk_to_label,
+    ExportTarget, HotkeyTestResult, InputDevice, StorageUsage, TrackAudio, UiEvent, edit_segments,
+    predict_export_budget, profile_encoding, vk_to_label,
 };
 
 /// Abstraction for deleting a clip without permanent removal (Recycle Bin in production,
@@ -159,6 +160,28 @@ pub trait Backend: Send + Sync {
     /// Stop the export that runs now. Without a running export, nothing happens.
     fn cancel_export(&self) -> Result<(), BackendError>;
 
+    /// The edits of the clip at `path` (`design/v2/spec.md` section 6.8 rule 1), or `None`
+    /// when it has none.
+    fn clip_edits(&self, path: &Path) -> Result<Option<ClipEdits>, BackendError>;
+
+    /// Store the edits of the clip at `path`; `None` removes them. Edits that break a rule of
+    /// [`ClipEdits::validate`] for the clip length are [`BackendError::InvalidInput`].
+    fn set_clip_edits(&self, path: &Path, edits: Option<&ClipEdits>) -> Result<(), BackendError>;
+
+    /// The waveform of track `track` of the clip at `path` (spec section 6.13): `columns`
+    /// equal parts of the clip, each `(peak_db, rms_db)` with the loudness gain of the saved
+    /// mix (`fn8_gain_db`) applied. Computed once for each clip, track and column count.
+    fn track_levels(
+        &self,
+        path: &Path,
+        track: TrackId,
+        columns: usize,
+    ) -> Result<Vec<(f32, f32)>, BackendError>;
+
+    /// The decoded sound of track `track` of the clip at `path`, for the player (spec section
+    /// 13.4 rule 10).
+    fn decode_track(&self, path: &Path, track: TrackId) -> Result<TrackAudio, BackendError>;
+
     /// The config file, if the backend has one.
     fn config_path(&self) -> Option<PathBuf>;
 
@@ -190,6 +213,7 @@ struct MockState {
     status: Status,
     clips: Vec<ClipMeta>,
     deleted: HashMap<PathBuf, ClipMeta>,
+    edits: HashMap<PathBuf, ClipEdits>,
     config_toml: String,
     config_path: Option<PathBuf>,
     clip_folder: PathBuf,
@@ -218,6 +242,7 @@ impl MockBackend {
             status: sample_status(),
             clips: sample_clips(&clip_folder),
             deleted: HashMap::new(),
+            edits: HashMap::new(),
             config_toml: initial_toml,
             config_path: None,
             clip_folder,
@@ -401,6 +426,10 @@ impl Backend for MockBackend {
             )));
         }
 
+        let old_path = state.clips[index].path.clone();
+        if let Some(edits) = state.edits.remove(&old_path) {
+            state.edits.insert(new_path.clone(), edits);
+        }
         state.clips[index].path = new_path;
         Ok(state.clips[index].clone())
     }
@@ -495,10 +524,17 @@ impl Backend for MockBackend {
             .cloned()
             .ok_or_else(|| BackendError::NotFound(request.clip_path.display().to_string()))?;
 
+        request
+            .edits
+            .validate(source.duration_ms)
+            .map_err(|err| BackendError::InvalidInput(err.to_string()))?;
         let segments = if request.keyframe_copy {
-            fn8_export::snap_segments(&request.segments, &[], source.duration_ms)
+            if !request.edits.is_cuts_only() {
+                return Err(BackendError::InvalidInput(SAVE_COPY_NEEDS_CUTS_ONLY.into()));
+            }
+            fn8_export::snap_segments(&edit_segments(&request.edits), &[], source.duration_ms)
         } else {
-            request.segments.clone()
+            edit_segments(&request.edits)
         };
         let encoding = profile_encoding(config.clip.profile, Some(&state.status));
         let prediction = predict_export_budget(
@@ -509,6 +545,7 @@ impl Backend for MockBackend {
                 source_bytes: source.bytes,
                 source_duration_ms: source.duration_ms,
                 segments,
+                edits: None,
                 target: request.target,
                 audio_bitrate: config.audio.bitrate,
             },
@@ -584,6 +621,46 @@ impl Backend for MockBackend {
         Ok(())
     }
 
+    fn clip_edits(&self, path: &Path) -> Result<Option<ClipEdits>, BackendError> {
+        let state = self.state.lock().expect("mock backend mutex poisoned");
+        state.clip(path)?;
+        Ok(state.edits.get(path).cloned())
+    }
+
+    fn set_clip_edits(&self, path: &Path, edits: Option<&ClipEdits>) -> Result<(), BackendError> {
+        let mut state = self.state.lock().expect("mock backend mutex poisoned");
+        let duration_ms = state.clip(path)?.duration_ms;
+        match edits {
+            Some(edits) => {
+                edits
+                    .validate(duration_ms)
+                    .map_err(|err| BackendError::InvalidInput(err.to_string()))?;
+                state.edits.insert(path.to_path_buf(), edits.clone());
+            }
+            None => {
+                state.edits.remove(path);
+            }
+        }
+        Ok(())
+    }
+
+    fn track_levels(
+        &self,
+        path: &Path,
+        track: TrackId,
+        columns: usize,
+    ) -> Result<Vec<(f32, f32)>, BackendError> {
+        let state = self.state.lock().expect("mock backend mutex poisoned");
+        state.track(path, track)?;
+        Ok(sample_levels(track, columns))
+    }
+
+    fn decode_track(&self, path: &Path, track: TrackId) -> Result<TrackAudio, BackendError> {
+        let state = self.state.lock().expect("mock backend mutex poisoned");
+        let clip = state.track(path, track)?;
+        Ok(sample_track_audio(track, clip.duration_ms))
+    }
+
     fn config_path(&self) -> Option<PathBuf> {
         self.state
             .lock()
@@ -601,7 +678,71 @@ impl Backend for MockBackend {
     }
 }
 
+/// The error of a keyframe copy with edits that need a re-encode (spec section 6.6).
+pub(crate) const SAVE_COPY_NEEDS_CUTS_ONLY: &str = "Save copy keeps the picture and the sound; speed, crop, text, track volume and Smooth need Export";
+
+/// The mock waveform of `track` in `columns` parts: the game is loud in waves, Discord and the
+/// microphone speak at times and are silent between.
+fn sample_levels(track: TrackId, columns: usize) -> Vec<(f32, f32)> {
+    (0..columns)
+        .map(|column| {
+            let at = (column as f32 + 0.5) / columns.max(1) as f32;
+            let rms = match track {
+                TrackId::Game => -28.0 + 10.0 * (at * 19.0).sin(),
+                TrackId::Discord if (at * 7.0).fract() < 0.4 => -22.0,
+                TrackId::Mic if (at * 5.0).fract() < 0.2 => -18.0,
+                TrackId::Discord | TrackId::Mic => LEVEL_FLOOR_DB,
+            };
+            let peak = if rms > LEVEL_FLOOR_DB { rms + 6.0 } else { rms };
+            (peak, rms)
+        })
+        .collect()
+}
+
+/// The mock sound of `track` for `duration_ms`: a tone (Game 220 Hz, Discord 440 Hz, Mic
+/// 880 Hz) at a quarter of full level, 8,000 samples per second.
+fn sample_track_audio(track: TrackId, duration_ms: u32) -> TrackAudio {
+    const RATE: u32 = 8_000;
+    let hz = 220.0 * f64::from(1u32 << track.index());
+    let channels = track.channels();
+    let frames = (u64::from(duration_ms) * u64::from(RATE) / 1000) as usize;
+    let mut samples = Vec::with_capacity(frames * usize::from(channels));
+    for frame in 0..frames {
+        let phase = std::f64::consts::TAU * hz * frame as f64 / f64::from(RATE);
+        let value = (0.25 * phase.sin()) as f32;
+        samples.extend(std::iter::repeat_n(value, usize::from(channels)));
+    }
+    TrackAudio {
+        sample_rate: RATE,
+        channels,
+        start_ms: 0.0,
+        gain_db: 0.0,
+        samples,
+    }
+}
+
 impl MockState {
+    /// The sample clip at `path`.
+    fn clip(&self, path: &Path) -> Result<&ClipMeta, BackendError> {
+        self.clips
+            .iter()
+            .find(|c| c.path == path)
+            .ok_or_else(|| BackendError::NotFound(path.display().to_string()))
+    }
+
+    /// The sample clip at `path` if it has the track `track`.
+    fn track(&self, path: &Path, track: TrackId) -> Result<&ClipMeta, BackendError> {
+        let clip = self.clip(path)?;
+        if !clip.tracks.iter().any(|t| t.id == track) {
+            return Err(BackendError::NotFound(format!(
+                "{} has no {} track",
+                path.display(),
+                track.title()
+            )));
+        }
+        Ok(clip)
+    }
+
     /// `NotFound` for the first path that is not a sample clip.
     fn check_known(&self, paths: &[PathBuf]) -> Result<(), BackendError> {
         match paths
@@ -681,7 +822,8 @@ pub fn sample_input_devices() -> Vec<InputDevice> {
 /// Canonical sample clips used by [`MockBackend`] and contract fixtures: the
 /// clips of the design v2 mockups. The times are Central European Time on
 /// 1 to 4 December 2026. The 3 newest clips have separate tracks (WP-A4): all 3,
-/// game and microphone, game only. The older clips have none.
+/// game and microphone, game only. The Elden Ring clip of the editor mockups has all 3.
+/// The other clips have none.
 pub fn sample_clips(root: &Path) -> Vec<ClipMeta> {
     let limit = |mb: u64| Some(mb * 1_000_000);
     #[allow(clippy::too_many_arguments)]
@@ -862,6 +1004,7 @@ pub fn sample_clips(root: &Path) -> Vec<ClipMeta> {
     clips[0].tracks = TrackId::ALL.into_iter().map(track).collect();
     clips[1].tracks = vec![track(TrackId::Game), track(TrackId::Mic)];
     clips[2].tracks = vec![track(TrackId::Game)];
+    clips[4].tracks = TrackId::ALL.into_iter().map(track).collect();
     clips
 }
 
@@ -1136,12 +1279,12 @@ mod tests {
         let seen = Arc::clone(&progress);
         backend.subscribe(Arc::new(move |event| seen.lock().unwrap().push(event)));
         let source = backend.list_clips(&ClipFilter::default()).unwrap()[1].clone();
+        let mut edits = ClipEdits::new(source.duration_ms);
+        edits.start_ms = 1_400;
+        edits.end_ms = 9_200;
         let request = |target, keyframe_copy| ExportRequest {
             clip_path: source.path.clone(),
-            segments: vec![fn8_export::Segment {
-                start_ms: 1_400,
-                end_ms: 9_200,
-            }],
+            edits: edits.clone(),
             target,
             copy_to_clipboard: true,
             keyframe_copy,
@@ -1180,6 +1323,41 @@ mod tests {
                 .export_clip(&request(ExportTarget::Fit20Mb, true))
                 .is_err()
         );
+        // Save copy does not encode: speed needs Export.
+        let mut slow = edits.clone();
+        slow.parts[0].speed = fn8_types::edit::Speed::Half;
+        let slow_copy = ExportRequest {
+            edits: slow,
+            ..request(ExportTarget::Original, true)
+        };
+        assert!(matches!(
+            backend.export_clip(&slow_copy),
+            Err(BackendError::InvalidInput(_))
+        ));
+    }
+
+    #[test]
+    fn edits_are_stored_checked_and_follow_a_rename() {
+        let backend = MockBackend::new();
+        let clip = backend.list_clips(&ClipFilter::default()).unwrap()[0].clone();
+        assert_eq!(backend.clip_edits(&clip.path).unwrap(), None);
+        let mut edits = ClipEdits::new(clip.duration_ms);
+        edits.crop_9x16 = Some(0.5);
+        backend.set_clip_edits(&clip.path, Some(&edits)).unwrap();
+        let renamed = backend.rename_clip(&clip.path, "Ace").unwrap();
+        assert_eq!(
+            backend.clip_edits(&renamed.path).unwrap(),
+            Some(edits.clone())
+        );
+        let mut bad = edits;
+        bad.end_ms = clip.duration_ms + 1;
+        assert!(matches!(
+            backend.set_clip_edits(&renamed.path, Some(&bad)),
+            Err(BackendError::InvalidInput(_))
+        ));
+        backend.set_clip_edits(&renamed.path, None).unwrap();
+        assert_eq!(backend.clip_edits(&renamed.path).unwrap(), None);
+        assert!(backend.clip_edits(Path::new(r"C:\nowhere.mp4")).is_err());
     }
 
     fn fs_write(path: &Path, text: &str) {

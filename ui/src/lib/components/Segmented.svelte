@@ -4,8 +4,9 @@
     options,
     value,
     aria,
+    disabled = false,
     onchange,
-  }: { options: { value: T; label: string }[]; value: T; aria: string; onchange: (value: T) => void } = $props();
+  }: { options: { value: T; label: string }[]; value: T; aria: string; disabled?: boolean; onchange: (value: T) => void } = $props();
 
   let group = $state<HTMLElement | null>(null);
 
@@ -28,6 +29,7 @@
       role="radio"
       aria-checked={option.value === value}
       tabindex={option.value === value ? 0 : -1}
+      {disabled}
       onclick={() => onchange(option.value)}
       {onkeydown}>{option.label}</button
     >

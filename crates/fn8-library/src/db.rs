@@ -9,6 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use fn8_types::clip::ClipMeta;
+use fn8_types::edit::ClipEdits;
 use fn8_types::tracks::{TrackId, TrackInfo, tracks_path};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, TransactionBehavior, params};
 
@@ -20,12 +21,15 @@ use crate::recycler::Recycler;
 pub const BUSY_TIMEOUT_MS: u64 = 2_000;
 
 /// Highest database schema version understood by this crate.
-pub const LATEST_SCHEMA_VERSION: u32 = 2;
+pub const LATEST_SCHEMA_VERSION: u32 = 3;
 
 /// Ordered, numbered SQL migrations applied inside an `IMMEDIATE` transaction.
 ///
 /// Version 2 (WP-A4): the tracks of the tracks file next to the clip (`Title:channels`,
 /// comma-separated, in file order) and its size.
+///
+/// Version 3 (WP-U3): the edits of the editor (`fn8_types::edit::ClipEdits` as JSON).
+/// `NULL`: no edits.
 const MIGRATIONS: &[(u32, &str)] = &[
     (
         1,
@@ -58,6 +62,12 @@ const MIGRATIONS: &[(u32, &str)] = &[
     ALTER TABLE clips ADD COLUMN tracks_bytes INTEGER NOT NULL DEFAULT 0;
     "#,
     ),
+    (
+        3,
+        r#"
+    ALTER TABLE clips ADD COLUMN edits TEXT;
+    "#,
+    ),
 ];
 
 /// Errors returned by [`Library`] operations.
@@ -86,6 +96,9 @@ pub enum LibraryError {
     /// The internal connection mutex was poisoned by a panic on another thread.
     #[error("library database lock poisoned")]
     LockPoisoned,
+    /// The stored edits of a clip are not valid JSON for this build.
+    #[error("the stored edits do not read: {0}")]
+    Edits(#[from] serde_json::Error),
 }
 
 /// Filter options for [`Library::list`].
@@ -242,6 +255,36 @@ impl Library {
         let updated = conn.execute(
             "UPDATE clips SET tracks = ?1, tracks_bytes = ?2 WHERE path = ?3",
             params![tracks, u64_to_i64(tracks_bytes), path_to_string(path)],
+        )?;
+        if updated == 0 {
+            return Err(LibraryError::NotFound(path.to_path_buf()));
+        }
+        Ok(())
+    }
+
+    /// The edits of the clip at `path` (`design/v2/spec.md` section 6.8 rule 1), or `None`
+    /// when the clip has no edits.
+    pub fn edits(&self, path: &Path) -> Result<Option<ClipEdits>, LibraryError> {
+        let conn = self.lock_conn()?;
+        let text: Option<String> = conn
+            .query_row(
+                "SELECT edits FROM clips WHERE path = ?1",
+                params![path_to_string(path)],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| LibraryError::NotFound(path.to_path_buf()))?;
+        Ok(text.map(|t| serde_json::from_str(&t)).transpose()?)
+    }
+
+    /// Stores the edits of the clip at `path`. `None` removes them. The other values of the
+    /// clip do not change.
+    pub fn set_edits(&self, path: &Path, edits: Option<&ClipEdits>) -> Result<(), LibraryError> {
+        let text = edits.map(serde_json::to_string).transpose()?;
+        let conn = self.lock_conn()?;
+        let updated = conn.execute(
+            "UPDATE clips SET edits = ?1 WHERE path = ?2",
+            params![text, path_to_string(path)],
         )?;
         if updated == 0 {
             return Err(LibraryError::NotFound(path.to_path_buf()));
@@ -1105,5 +1148,109 @@ mod tests {
             ClipMeta { tracks, ..expected }
         );
         assert_eq!(lib.total_bytes().unwrap(), 8 + 6);
+    }
+
+    /// A library of schema 2 (WP-A4) keeps every value of its clips when this build adds the
+    /// edits column, and the first edits write changes only the edits.
+    #[test]
+    fn schema_2_rows_survive_the_edits_migration_and_the_first_edits_write() {
+        use fn8_types::edit::{Speed, TextItem, TextSize, TrackMix};
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("library.db");
+        let clip_root = dir.path().join("clips");
+        std::fs::create_dir_all(&clip_root).unwrap();
+        let clip = clip_root.join("Valorant").join("Old.mp4");
+        std::fs::create_dir_all(clip.parent().unwrap()).unwrap();
+        std::fs::write(&clip, b"old clip").unwrap();
+        std::fs::write(tracks_path(&clip), b"three tracks").unwrap();
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE schema_version (version INTEGER PRIMARY KEY, \
+                 applied_unix_ms INTEGER NOT NULL);
+                 INSERT INTO schema_version VALUES (1, 0);
+                 INSERT INTO schema_version VALUES (2, 0);",
+            )
+            .unwrap();
+            conn.execute_batch(MIGRATIONS[0].1).unwrap();
+            conn.execute_batch(MIGRATIONS[1].1).unwrap();
+            conn.execute(
+                "INSERT INTO clips VALUES (?1, 'Valorant', 1234, 30000, 8, 50000000, 1600, 900, \
+                 60, 1, 'Clutch 1v3', 'Game:2,Discord:2,Mic:1', 12)",
+                params![path_to_string(&clip)],
+            )
+            .unwrap();
+        }
+
+        let lib = Library::open(&db_path, &clip_root).unwrap();
+        assert_eq!(lib.schema_version().unwrap(), 3);
+        let expected = ClipMeta {
+            path: clip.clone(),
+            game: "Valorant".into(),
+            created_unix_ms: 1234,
+            duration_ms: 30_000,
+            bytes: 8,
+            limit_bytes: Some(50_000_000),
+            width: 1600,
+            height: 900,
+            fps: 60,
+            favorite: true,
+            title: Some("Clutch 1v3".into()),
+            tracks: TrackId::ALL
+                .into_iter()
+                .map(|id| TrackInfo::new(id, id.channels()))
+                .collect(),
+        };
+        assert_eq!(lib.get(&clip).unwrap().unwrap(), expected);
+        assert_eq!(lib.edits(&clip).unwrap(), None);
+        assert_eq!(lib.total_bytes().unwrap(), 8 + 12);
+
+        let mut edits = ClipEdits::new(30_000);
+        edits.start_ms = 2_000;
+        edits.parts[0].end_ms = 10_000;
+        edits.parts.push(fn8_types::edit::Part {
+            start_ms: 10_000,
+            end_ms: 30_000,
+            removed: false,
+            speed: Speed::Half,
+        });
+        edits.crop_9x16 = Some(0.25);
+        edits.texts.push(TextItem {
+            start_ms: 3_000,
+            end_ms: 6_000,
+            text: "FINALLY".into(),
+            x: 0.5,
+            y: 0.7,
+            size: TextSize::L,
+        });
+        edits.tracks.push(TrackMix {
+            id: TrackId::Mic,
+            gain_db: -6,
+            muted: true,
+        });
+        edits.smooth = true;
+        assert_eq!(edits.validate(30_000), Ok(()));
+        lib.set_edits(&clip, Some(&edits)).unwrap();
+        // A later index update of the clip (the recorder, a scan) keeps the edits.
+        lib.add(&expected).unwrap();
+        drop(lib);
+
+        let lib = Library::open(&db_path, &clip_root).unwrap();
+        assert_eq!(lib.get(&clip).unwrap().unwrap(), expected);
+        assert_eq!(lib.edits(&clip).unwrap(), Some(edits));
+        assert_eq!(lib.total_bytes().unwrap(), 8 + 12);
+        let renamed = lib.rename_file(&clip, "Ace").unwrap();
+        assert!(
+            lib.edits(&renamed).unwrap().is_some(),
+            "the edits follow a rename"
+        );
+        lib.set_edits(&renamed, None).unwrap();
+        assert_eq!(lib.edits(&renamed).unwrap(), None);
+        assert!(matches!(lib.edits(&clip), Err(LibraryError::NotFound(_))));
+        assert!(matches!(
+            lib.set_edits(&clip, None),
+            Err(LibraryError::NotFound(_))
+        ));
     }
 }

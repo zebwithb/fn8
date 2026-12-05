@@ -4,12 +4,16 @@
 // extra key a type error), and the test rejects JSON with other keys.
 
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 
+import { parseTrackAudio } from "./audio";
 import { hasAv1, predictExport, profileEncoding } from "./budget";
+import { validateEdits } from "./edits";
 import appInfo from "./fixtures/app_info.json";
 import clips from "./fixtures/clips.json";
 import config from "./fixtures/config.json";
 import deleted from "./fixtures/deleted.json";
+import editsFixture from "./fixtures/edits.json";
 import events from "./fixtures/events.json";
 import filter from "./fixtures/filter.json";
 import hotkey from "./fixtures/hotkey.json";
@@ -23,6 +27,7 @@ import type {
   AudioConfig,
   CaptureConfig,
   ClipConfig,
+  ClipEdits,
   ClipFilter,
   ClipMeta,
   Config,
@@ -36,12 +41,15 @@ import type {
   HotkeyConfig,
   HotkeyTestResult,
   OutputFormat,
+  Part,
   RunningProgram,
   Segment,
   Status,
   StorageConfig,
   StorageUsage,
+  TextItem,
   TrackInfo,
+  TrackMix,
   UiConfig,
   UiEvent,
   UpdateInfo,
@@ -60,6 +68,8 @@ const str: Check = (v, at) => void (typeof v === "string" || fail(at, "string", 
 const bool: Check = (v, at) => void (typeof v === "boolean" || fail(at, "boolean", v));
 const uint: Check = (v, at) =>
   void ((Number.isSafeInteger(v) && (v as number) >= 0) || fail(at, "unsigned safe integer", v));
+const int: Check = (v, at) => void (Number.isSafeInteger(v) || fail(at, "safe integer", v));
+const num: Check = (v, at) => void ((typeof v === "number" && Number.isFinite(v)) || fail(at, "finite number", v));
 const nullable =
   (check: Check): Check =>
   (v, at) =>
@@ -83,6 +93,18 @@ const object =
     if (Object.keys(record).sort().join(", ") !== want) fail(`${at} keys`, want, Object.keys(record).sort());
     for (const [key, check] of Object.entries(shape) as [string, Check][]) check(record[key], `${at}.${key}`);
   };
+
+const clipEdits = object<ClipEdits>({
+  start_ms: uint,
+  end_ms: uint,
+  parts: array(object<Part>({ start_ms: uint, end_ms: uint, removed: bool, speed: oneOf("0.5x", "1x", "2x", "4x") })),
+  crop_9x16: nullable(num),
+  texts: array(object<TextItem>({ start_ms: uint, end_ms: uint, text: str, x: num, y: num, size: oneOf("s", "m", "l") })),
+  tracks: array(object<TrackMix>({ id: oneOf("game", "discord", "mic"), gain_db: int, muted: bool })),
+  mix_gain_db: int,
+  mix_muted: bool,
+  smooth: bool,
+});
 
 const exportTarget: Check = (v, at) => {
   const kind = (v as { kind?: unknown } | null)?.kind;
@@ -156,6 +178,7 @@ const checks = {
         source_bytes: uint,
         source_duration_ms: uint,
         segments: array(object<Segment>({ start_ms: uint, end_ms: uint })),
+        edits: nullable(clipEdits),
         target: exportTarget,
         audio_bitrate: uint,
       }),
@@ -184,6 +207,7 @@ const checks = {
   app_info: object<AppInfo>({ version: str, sha: nullable(str), config_path: nullable(str) }),
   update_info: object<UpdateInfo>({ version: str, sha: str, built_at: str, notes: array(str), package: str }),
   programs: array(object<RunningProgram>({ exe: str, window: bool })),
+  edits: clipEdits,
 };
 
 const fixtures: Record<keyof typeof checks, unknown> = {
@@ -199,6 +223,7 @@ const fixtures: Record<keyof typeof checks, unknown> = {
   app_info: appInfo,
   update_info: updateInfo,
   programs,
+  edits: editsFixture,
 };
 
 describe("Rust fixtures parse with the TypeScript types", () => {
@@ -211,6 +236,17 @@ describe("Rust fixtures parse with the TypeScript types", () => {
     expect(() => checks.status({ ...statusFixture, extra: 1 }, "status")).toThrow();
     expect(() => checks.events([{ type: "status", status: null, extra: 1 }], "events")).toThrow();
     expect(() => checks.events([{ type: "new_thing" }], "events")).toThrow("events[0].type");
+  });
+
+  test("the edits follow the rules of ClipEdits::validate in TypeScript too", () => {
+    expect(validateEdits(editsFixture as ClipEdits, 30_000)).toBeNull();
+    expect(validateEdits({ ...(editsFixture as ClipEdits), crop_9x16: 1.5 }, 30_000)).toBe("the crop position is outside 0.0 to 1.0");
+  });
+
+  test("the bytes of decode_track read back to the track", () => {
+    const bytes = readFileSync(new URL("./fixtures/track_audio.bin", import.meta.url));
+    const audio = parseTrackAudio(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+    expect(audio).toEqual({ sampleRate: 48_000, channels: 2, startMs: 12.5, gainDb: -3.25, samples: new Float32Array([0.5, -0.25, 1, 0]) });
   });
 });
 

@@ -89,7 +89,8 @@ input.visually-hidden {
 }
 
 .ruler,
-.filmstrip {
+.filmstrip,
+.lane-wave {
   cursor: pointer;
 }
 
@@ -174,38 +175,94 @@ input.visually-hidden {
   width: 160px;
 }
 
-/* Cuts in the editor timeline (WP-X1): a removed part is dark with a hatch, a split is a dashed line. */
-.cut-part {
-  position: absolute;
-  top: var(--ruler-height);
-  height: var(--filmstrip-height);
-  background: repeating-linear-gradient(135deg, var(--handle) 0, var(--handle) 1px, var(--scrim) 1px, var(--scrim) var(--hatch-step));
-  pointer-events: none;
+/* The editor (design/v2/spec.md section 6, version 2.1). */
+
+/* The box of the video picture without the letterbox: the crop frame and the text items lie on it. */
+.picture {
+  position: relative;
+  flex: none;
 }
 
-/* A split (WP-U2F) is a button: a dashed line in a 9 px hit area, with a ✕ at its top on hover and on focus. */
-.split {
+.picture video {
   position: absolute;
-  top: var(--ruler-height);
-  z-index: 1;
-  width: 9px;
-  height: var(--filmstrip-height);
-  margin-left: -4px;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.crop-frame:focus-visible,
+.video-text:focus-visible,
+.text-bar:focus-visible,
+.lane-mute:focus-visible {
+  outline: var(--line-strong) solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* The field of a text item while the user types: the text item keeps its look, the field has no box. */
+.video-text input {
+  width: auto;
+  min-width: 1ch;
   padding: 0;
   border: 0;
-  background: repeating-linear-gradient(var(--handle) 0, var(--handle) 4px, transparent 4px, transparent 8px) no-repeat center / var(--line-strong) 100%;
-  cursor: pointer;
+  outline: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-shadow: inherit;
+  field-sizing: content;
+}
+
+/* A real caret shows in the field, so the drawn caret of the mockup is not needed. */
+.video-text.is-editing:has(input)::after {
+  display: none;
+}
+
+.text-bar {
+  cursor: grab;
+}
+
+/* The ends of a text bar take a drag that changes the start or the end. */
+.text-bar-end {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: ew-resize;
+}
+
+.text-bar-end--start {
+  left: -3px;
+}
+
+.text-bar-end--end {
+  right: -3px;
+}
+
+/* A split (WP-U2F) is a button: the line of the design, a 9 px hit area, a ✕ at its top on hover and on focus. */
+.split {
+  z-index: 1;
+  padding: 0;
+  border: 0;
+  cursor: ew-resize;
+}
+
+.split-hit {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  width: 9px;
 }
 
 .split:focus-visible {
   outline: var(--line-strong) solid var(--focus);
-  outline-offset: 0;
+  outline-offset: 2px;
 }
 
 .split-remove {
   position: absolute;
-  top: 0;
-  left: -3px;
+  top: -9px;
+  left: -7px;
   display: none;
   width: 15px;
   height: 15px;
@@ -215,6 +272,7 @@ input.visually-hidden {
   font: var(--font-caption-strong);
   line-height: 15px;
   text-align: center;
+  cursor: pointer;
 }
 
 .split:hover .split-remove,
@@ -230,13 +288,13 @@ input.visually-hidden {
   display: none;
 }
 
-/* The whole playhead is a drag target: the square and the line, 11 px wide over the ruler and the filmstrip. */
+/* The whole playhead is a drag target: the square and the line, 11 px wide, through each row. */
 .playhead-grab {
   position: absolute;
   top: 0;
+  bottom: 0;
   z-index: 2;
   width: 11px;
-  height: calc(var(--ruler-height) + var(--filmstrip-height));
   margin-left: -5px;
   cursor: ew-resize;
   touch-action: none;
@@ -246,11 +304,14 @@ input.visually-hidden {
   left: 5px;
 }
 
-/* The selection frame lets clicks through to the filmstrip, so a click inside the selection seeks. */
-.selection {
-  pointer-events: none;
+/* The Smooth row of the export panel: the label, the help glyph and the switch. */
+.panel-row {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
 }
 
-.selection .handle {
-  pointer-events: auto;
+.panel-row .switch {
+  margin-left: auto;
 }

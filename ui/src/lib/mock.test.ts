@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { predictExport } from "./budget";
+import { editsOfSegments, newEdits } from "./edits";
 import { clock, codeToVk, dayLabel, mb, sizeBadge, storageText, vkLabel } from "./format";
 import { MockBackend } from "./mock";
 import type { ClipFilter } from "./types";
@@ -54,7 +55,8 @@ describe("browser mock backend", () => {
   test("save copy snaps to whole seconds and needs the Original target", async () => {
     const mock = new MockBackend();
     const source = (await mock.listClips(all))[1];
-    const request = { clip_path: source.path, segments: [{ start_ms: 1_400, end_ms: 9_200 }], copy_to_clipboard: true };
+    const edits = { ...newEdits(source.duration_ms), start_ms: 1_400, end_ms: 9_200 };
+    const request = { clip_path: source.path, edits, copy_to_clipboard: true };
     const copy = await mock.exportClip({ ...request, target: { kind: "original" }, keyframe_copy: true });
     expect(copy.duration_ms).toBe(9_000);
     expect(mock.audit.copied).toEqual([[copy.path]]);
@@ -64,18 +66,41 @@ describe("browser mock backend", () => {
   test("a save copy with cuts snaps each part and joins parts that then touch", async () => {
     const mock = new MockBackend();
     const source = (await mock.listClips(all))[1];
+    const segments = [
+      { start_ms: 1_400, end_ms: 4_200 },
+      { start_ms: 4_800, end_ms: 9_200 },
+      { start_ms: 15_000, end_ms: 20_500 },
+    ];
     const copy = await mock.exportClip({
       clip_path: source.path,
-      segments: [
-        { start_ms: 1_400, end_ms: 4_200 },
-        { start_ms: 4_800, end_ms: 9_200 },
-        { start_ms: 15_000, end_ms: 20_500 },
-      ],
+      edits: editsOfSegments(segments, source.duration_ms),
       target: { kind: "original" },
       copy_to_clipboard: false,
       keyframe_copy: true,
     });
     expect(copy.duration_ms).toBe(9_000 + 6_000);
+  });
+
+  test("save copy refuses speed, and an export applies the speed to the length", async () => {
+    const mock = new MockBackend();
+    const source = (await mock.listClips(all))[1];
+    const edits = newEdits(source.duration_ms);
+    edits.parts[0].speed = "2x";
+    const request = { clip_path: source.path, edits, copy_to_clipboard: false };
+    await expect(mock.exportClip({ ...request, target: { kind: "original" }, keyframe_copy: true })).rejects.toThrow("Save copy");
+    expect((await mock.exportClip({ ...request, target: { kind: "original" }, keyframe_copy: false })).duration_ms).toBe(source.duration_ms / 2);
+  });
+
+  test("edits are stored with the clip and checked", async () => {
+    const mock = new MockBackend();
+    const source = (await mock.listClips(all))[0];
+    expect(await mock.getClipEdits(source.path)).toBeNull();
+    const edits = { ...newEdits(source.duration_ms, ["game"]), crop_9x16: 0.5 };
+    await mock.setClipEdits(source.path, edits);
+    expect(await mock.getClipEdits(source.path)).toEqual(edits);
+    await expect(mock.setClipEdits(source.path, { ...edits, end_ms: source.duration_ms + 1 })).rejects.toThrow("handles");
+    await mock.setClipEdits(source.path, null);
+    expect(await mock.getClipEdits(source.path)).toBeNull();
   });
 
   test("a prediction rejects overlapping segments", () => {

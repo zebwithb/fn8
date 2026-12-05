@@ -14,6 +14,7 @@
   import Select from "../components/Select.svelte";
   import StatusBar from "../components/StatusBar.svelte";
   import UpdateBar from "../components/UpdateBar.svelte";
+  import { newEdits } from "../edits";
   import { dayKey, dayLabel, limitMb, mb, storageText, timeOfDay, vkLabel } from "../format";
   import type { ClipFilter, ClipMeta, ClipSort, ExportTarget, StorageUsage } from "../types";
 
@@ -244,7 +245,7 @@
       try {
         const made = await backend.exportClip({
           clip_path: clip.path,
-          segments: [{ start_ms: 0, end_ms: clip.duration_ms }],
+          edits: newEdits(clip.duration_ms),
           target: targetFor(clip),
           copy_to_clipboard: true,
           keyframe_copy: false,
