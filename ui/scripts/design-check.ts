@@ -458,6 +458,22 @@ const STATES: State[] = [
     hash: "#/settings/storage",
     setup: async (page) => page.getByRole("switch", { name: "Cap" }).click({ force: true }),
   },
+  // WP-UP1: a newer package in the local update folder, and the first start after the update.
+  {
+    name: "library-update",
+    scenario: "update",
+    hash: "#/library",
+    setup: async (page) => page.getByRole("button", { name: "Help: Update ready" }).focus(),
+  },
+  { name: "settings-app-update", scenario: "update", hash: "#/settings/app" },
+  {
+    name: "settings-app-updated",
+    scenario: "updated",
+    hash: "#/library",
+    setup: async (page) => {
+      await page.locator(".snackbar", { hasText: "Updated" }).hover();
+    },
+  },
   { name: "first-run-1", scenario: "first-run", hash: "#/setup/1", mockup: "first-run-1" },
   { name: "first-run-1-failed", scenario: "first-run-failed", hash: "#/setup/1", mockup: "first-run-1-failed" },
   { name: "first-run-2", scenario: "first-run", hash: "#/setup/2", mockup: "first-run-2" },

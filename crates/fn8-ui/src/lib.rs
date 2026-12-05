@@ -26,9 +26,18 @@
 //!   `fn8_export::plan_source`. Export requests carry the kept parts as
 //!   segments ([`Segment`]): one segment is a trim, several are cuts.
 //! - [`SingleInstanceGuard`]: one `fn8-ui.exe` per user session. It does not
-//!   touch `fn8.exe`.
+//!   touch `fn8.exe`. [`focus_running_window`]: a second start brings the open
+//!   window to the front.
 //! - [`run`] and [`run_with_backend`]: start the window. The window has
 //!   square corners (`DWMWCP_DONOTROUND`) and a title bar in the theme color.
+//!   [`run`] first starts `fn8.exe` from its own folder, hidden, when the
+//!   recorder pipe is absent. Closing the window leaves the recorder running.
+//! - Updates (WP-UP1, `docs/install.md`): the commands `check_update` (runs
+//!   `fn8-update.exe --check` on the local update folder, no network; only an
+//!   installed app, from `<root>\app\`, checks), `install_update` (starts the
+//!   updater of the package and exits) and `take_updated` (the version of
+//!   `--updated <version>`, once). [`AppInfo`] has the version and git commit
+//!   of `version.json`; [`UpdateInfo`] is one newer package.
 //!
 //! The frontend lives in `ui/`. `ui/src/lib/types.ts` mirrors the JSON of
 //! these types, and `tests/contract.rs` writes the fixtures that its tests read.
@@ -58,17 +67,24 @@ pub use commands::AppState;
 pub use error::BackendError;
 pub use fn8_export::Segment;
 pub use real::{RealBackend, RealPaths, RecycleBin};
-pub use single_instance::{SingleInstanceGuard, UI_INSTANCE_MUTEX};
+pub use single_instance::{SingleInstanceGuard, UI_INSTANCE_MUTEX, focus_running_window};
 pub use types::{
     AppInfo, ClipFilter, ClipSort, DeletedClip, ExportPrediction, ExportPredictionRequest,
     ExportRequest, ExportTarget, HotkeyTestResult, InputDevice, RunningProgram, StorageUsage,
-    UI_EVENT, UiEvent, predict_export_budget, vk_to_label,
+    UI_EVENT, UiEvent, UpdateInfo, predict_export_budget, vk_to_label,
 };
 
 /// Start the window with the [`RealBackend`] of the current Windows user.
-pub fn run() -> Result<(), Box<dyn std::error::Error>> {
+/// Starts `fn8.exe` first when its pipe is absent. `updated`: the version that
+/// `fn8-update.exe` just installed (`--updated <version>`).
+pub fn run(updated: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
     let backend = RealBackend::open_default()?;
-    run_with_backend(Arc::new(backend))?;
+    if !system::recorder_pipe_exists(&fn8_ipc::pipe_name())
+        && let Err(err) = system::start_recorder()
+    {
+        tracing::warn!("cannot start the recorder: {err}");
+    }
+    run_with_backend(Arc::new(backend), updated)?;
     Ok(())
 }
 
@@ -77,8 +93,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 /// The asset protocol serves only the clip folder (`$VIDEO/fn8` from
 /// `tauri.conf.json`, plus the configured folder added here). The recorder
 /// events of the backend go to the window as the event [`UI_EVENT`].
-pub fn run_with_backend(backend: Arc<dyn Backend>) -> Result<(), tauri::Error> {
-    let app_state = AppState::new(Arc::clone(&backend));
+/// `updated` is the version of a finished update (the command `take_updated`).
+pub fn run_with_backend(
+    backend: Arc<dyn Backend>,
+    updated: Option<String>,
+) -> Result<(), tauri::Error> {
+    let app_state = AppState::new(Arc::clone(&backend), updated);
 
     tauri::Builder::default()
         .manage(app_state)
@@ -134,6 +154,9 @@ pub fn run_with_backend(backend: Arc<dyn Backend>) -> Result<(), tauri::Error> {
             commands::list_input_devices,
             commands::pick_folder,
             commands::pick_program,
+            commands::check_update,
+            commands::install_update,
+            commands::take_updated,
         ])
         .run(tauri::generate_context!())
 }

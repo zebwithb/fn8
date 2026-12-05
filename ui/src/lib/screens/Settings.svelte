@@ -14,7 +14,8 @@
   import Slider from "../components/Slider.svelte";
   import StatusBar from "../components/StatusBar.svelte";
   import Switch from "../components/Switch.svelte";
-  import { codeToVk, format, gameName, isFunctionKey, mb, reservedKeyName, vkLabel } from "../format";
+  import UpdateBar from "../components/UpdateBar.svelte";
+  import { codeToVk, format, gameName, isFunctionKey, mb, reservedKeyName, versionText, vkLabel } from "../format";
   import type { IconName } from "../icons";
   import type { AppInfo, AudioSource, CaptureMode, Config, ExportPrediction, InputDevice, Theme, VideoCodec } from "../types";
 
@@ -532,6 +533,11 @@
             <button class="btn" type="button" disabled={!info?.config_path} onclick={() => backend.openConfig()}>Open</button>
           {/snippet}
           {@render row("Config", "A change applies at once, and fn8 keeps the comments in the file.", configFile)}
+          {#snippet version()}
+            <span data-content>{info ? versionText(info.version, info.sha) : ""}</span>
+          {/snippet}
+          {@render row("Version", "The installed version and its git commit.", version)}
+          <UpdateBar />
         {/if}
       </section>
     {/if}

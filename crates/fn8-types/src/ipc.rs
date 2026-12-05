@@ -27,6 +27,9 @@ pub enum Request {
     TestHotkey,
     /// Ends a running `TestHotkey` at once.
     CancelHotkeyTest,
+    /// The recorder finishes a running save, then exits. `fn8-update.exe` sends it
+    /// before it replaces the program files.
+    Quit,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,6 +70,10 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&Request::CancelHotkeyTest).unwrap(),
             r#"{"type":"cancel_hotkey_test"}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&Request::Quit).unwrap(),
+            r#"{"type":"quit"}"#
         );
         let saved = Event::ClipSaved {
             path: "C:/clips/a.mp4".into(),

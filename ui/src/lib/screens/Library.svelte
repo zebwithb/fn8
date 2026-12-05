@@ -13,6 +13,7 @@
   import type { MenuItem } from "../components/Menu.svelte";
   import Select from "../components/Select.svelte";
   import StatusBar from "../components/StatusBar.svelte";
+  import UpdateBar from "../components/UpdateBar.svelte";
   import { dayKey, dayLabel, limitMb, mb, storageText, timeOfDay, vkLabel } from "../format";
   import type { ClipFilter, ClipMeta, ClipSort, ExportTarget, StorageUsage } from "../types";
 
@@ -586,6 +587,7 @@
           {/snippet}
         </InfoBar>
       {/if}
+      <UpdateBar />
 
       <div class="clip-scroll" bind:this={scroller}>
         {#if loaded && clips.length === 0}

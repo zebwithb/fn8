@@ -158,3 +158,18 @@ export function reservedKeyName(code: string): string | null {
   const names: Record<string, string> = { Escape: "Esc", Enter: "Enter", NumpadEnter: "Enter", Space: "Space", Tab: "Tab" };
   return names[code] ?? null;
 }
+
+/** The most lines of update notes in the tooltip of `Update ready`. */
+export const NOTE_LINES = 5;
+
+/** The notes of an update as 5 lines or fewer: 4 notes and "+N more" when there are more. */
+export function noteLines(notes: string[]): string[] {
+  if (notes.length === 0) return ["No notes"];
+  if (notes.length <= NOTE_LINES) return notes;
+  return [...notes.slice(0, NOTE_LINES - 1), `+${notes.length - (NOTE_LINES - 1)} more`];
+}
+
+/** "0.1.412 · fc74e60", or only the version for a development build. */
+export function versionText(version: string, sha: string | null): string {
+  return sha ? `${version} · ${sha}` : version;
+}

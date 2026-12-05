@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
 
-  import { app, loadConfig, watchStatus } from "./lib/app.svelte";
+  import { app, loadConfig, showSnack, watchStatus, watchUpdates } from "./lib/app.svelte";
   import { backend } from "./lib/backend";
   import Snackbar from "./lib/components/Snackbar.svelte";
   import TopBar from "./lib/components/TopBar.svelte";
@@ -64,8 +64,14 @@
     scheme.addEventListener("change", onScheme);
     window.addEventListener("keydown", onkeydown, true);
     const stopStatus = watchStatus();
-    void Promise.all([loadConfig(), backend.isFirstRun()]).then(([, first]) => {
+    const stopUpdates = watchUpdates();
+    void Promise.all([loadConfig(), backend.isFirstRun(), backend.takeUpdated().catch(() => null)]).then(([, first, updated]) => {
       if (first && route.screen !== "setup") location.hash = "#/setup/1";
+      else if (updated) {
+        // fn8-update.exe started this window after an update.
+        location.hash = "#/settings/app";
+        showSnack({ icon: "check", text: `Updated · ${updated}` });
+      }
       ready = true;
     });
     return () => {
@@ -73,6 +79,7 @@
       scheme.removeEventListener("change", onScheme);
       window.removeEventListener("keydown", onkeydown, true);
       stopStatus();
+      stopUpdates();
     };
   });
 </script>

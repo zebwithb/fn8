@@ -18,7 +18,7 @@ use fn8_ui::backend::{default_mock_clip_folder, sample_clips, sample_status};
 use fn8_ui::{
     AppInfo, Backend, ClipFilter, ClipSort, DeletedClip, ExportPrediction, ExportPredictionRequest,
     ExportTarget, HotkeyTestResult, InputDevice, MockBackend, RunningProgram, Segment,
-    StorageUsage, UiEvent, predict_export_budget,
+    StorageUsage, UiEvent, UpdateInfo, predict_export_budget,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -160,10 +160,26 @@ fn fixtures_match_the_rust_types() {
         },
     ];
     let info = AppInfo {
-        version: "0.1.0".into(),
+        version: "0.1.412".into(),
+        sha: Some("fc74e60".into()),
         config_path: Some(PathBuf::from(
             r"C:\Users\Sam\AppData\Roaming\fn8\config.toml",
         )),
+    };
+    // Six notes: the info bar shows 5 lines or fewer.
+    let update = UpdateInfo {
+        version: "0.1.418".into(),
+        sha: "9b1c2d3".into(),
+        built_at: "2026-12-05T14:03:22Z".into(),
+        notes: vec![
+            "Merge WP-UP1: install folder, one shortcut, in-app update".into(),
+            "Merge WP-D5: F8 app icon".into(),
+            "Merge WP-A5: choose the microphone (input device)".into(),
+            "Merge WP-Q2: measurement, 1080p60 inside 20 MB".into(),
+            "Merge WP-X1: export engine and editor cuts".into(),
+            "Merge WP-U2F: whole playhead drag, removable split".into(),
+        ],
+        package: PathBuf::from(r"C:\Users\Sam\AppData\Local\fn8\updates\0.1.418+9b1c2d3"),
     };
     let programs = vec![
         RunningProgram {
@@ -188,6 +204,7 @@ fn fixtures_match_the_rust_types() {
         check_fixture("filter.json", &filter),
         check_fixture("events.json", &events),
         check_fixture("app_info.json", &info),
+        check_fixture("update_info.json", &update),
         check_fixture("programs.json", &programs),
         check_fixture("input_devices.json", &input_devices),
     ]

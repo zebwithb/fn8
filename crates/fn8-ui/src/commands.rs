@@ -6,34 +6,48 @@
 //! drag-out runs on the window thread, because Windows needs it there.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use fn8_types::clip::ClipMeta;
 use fn8_types::config::Config;
 use fn8_types::ipc::Status;
-use tauri::{Manager, State, WebviewWindow};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
 
 use crate::backend::Backend;
 use crate::error::BackendError;
 use crate::types::{
     AppInfo, ClipFilter, DeletedClip, ExportPrediction, ExportPredictionRequest, ExportRequest,
-    HotkeyTestResult, InputDevice, RunningProgram, StorageUsage,
+    HotkeyTestResult, InputDevice, RunningProgram, StorageUsage, UpdateInfo,
 };
 
-/// Tauri state that holds the active [`Backend`].
+/// Tauri state that holds the active [`Backend`] and the version of a
+/// finished update.
 pub struct AppState {
     backend: Arc<dyn Backend>,
+    updated: Mutex<Option<String>>,
 }
 
 impl AppState {
-    /// Wrap a [`Backend`] for Tauri state management.
-    pub fn new(backend: Arc<dyn Backend>) -> Self {
-        Self { backend }
+    /// Wrap a [`Backend`] for Tauri state management. `updated`: the version
+    /// that `fn8-update.exe` just installed (`--updated <version>`).
+    pub fn new(backend: Arc<dyn Backend>, updated: Option<String>) -> Self {
+        Self {
+            backend,
+            updated: Mutex::new(updated),
+        }
     }
 
     /// The active [`Backend`].
     pub fn backend(&self) -> &dyn Backend {
         self.backend.as_ref()
+    }
+
+    /// The installed version of a finished update, once; then `None`.
+    pub fn take_updated(&self) -> Option<String> {
+        self.updated
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
     }
 }
 
@@ -205,13 +219,47 @@ pub fn cancel_export(state: State<'_, AppState>) -> CommandResult<()> {
     text(state.backend().cancel_export())
 }
 
-/// The version and the config file, for the Settings screen.
+/// The version, the git commit and the config file, for the Settings screen.
+/// An installed app reads them from its `version.json`.
 #[tauri::command(async)]
 pub fn app_info(window: WebviewWindow, state: State<'_, AppState>) -> AppInfo {
+    let (version, sha) = match crate::system::installed_version() {
+        Some((version, sha)) => (version, Some(sha)),
+        None => (window.package_info().version.to_string(), None),
+    };
     AppInfo {
-        version: window.package_info().version.to_string(),
+        version,
+        sha,
         config_path: state.backend().config_path(),
     }
+}
+
+/// The newest complete package in the local update folder that is newer than
+/// the installed version, or `null`. The window asks at the start and every
+/// 10 minutes while it is open.
+#[tauri::command(async)]
+pub fn check_update() -> CommandResult<Option<UpdateInfo>> {
+    text(crate::system::check_update())
+}
+
+/// `Install` of the info bar `Update ready`: starts `fn8-update.exe` and
+/// exits, so the updater can replace the files.
+#[tauri::command(async)]
+pub fn install_update(app: AppHandle) -> CommandResult<()> {
+    let update = text(crate::system::install_update())?;
+    tracing::info!(
+        "fn8-update installs {} and starts fn8 again",
+        update.version
+    );
+    app.exit(0);
+    Ok(())
+}
+
+/// The version that the update installed (`fn8-ui.exe --updated <version>`),
+/// once: the window opens Settings > App with the snackbar `Updated`.
+#[tauri::command(async)]
+pub fn take_updated(state: State<'_, AppState>) -> Option<String> {
+    state.take_updated()
 }
 
 /// Square corners and the title bar colors for the dark or the light theme.

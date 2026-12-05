@@ -29,7 +29,14 @@ fn idle_cpu(tag: &str, extra: &[&str]) -> Duration {
 
     let pipe = format!("fn8-idle-test-{tag}-{}", std::process::id());
     let output = Command::new(env!("CARGO_BIN_EXE_fn8"))
-        .args(["--no-tray", "--mic", "off", "--no-sound", "--no-clipboard"])
+        .args([
+            "--console",
+            "--no-tray",
+            "--mic",
+            "off",
+            "--no-sound",
+            "--no-clipboard",
+        ])
         .args(["--run-for", "30", "--pipe", &pipe])
         .args(extra)
         .arg("--out-dir")
