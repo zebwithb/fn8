@@ -3032,6 +3032,7 @@ def components() -> str:
 
 TRAY_STATES = [
     ("off", "Off", "An empty square frame", "fn8: off"),
+    ("auto", "Auto", "The 4 corners of the frame of Off: the sides are open", "fn8: auto, waits for a game"),
     ("buffering", "Buffering", "A square frame with a solid square in the center", "fn8: buffering Valorant, 30 s, 20 MB"),
     ("saving", "Saving", "A solid square with a down arrow, for 1 s", "fn8: saving clip"),
     ("error", "Error", "A solid triangle with an exclamation mark", "fn8: Encoder stopped"),
@@ -3039,8 +3040,8 @@ TRAY_STATES = [
 
 
 def tray_image(state: str, size: int) -> str:
-    """The picture of a tray icon. Auto is a proposal (section 17.7): its pictures are in icons/tray/, and fn8 has no ICO file for it."""
-    return f"../icons/tray/auto-{size}.png" if state == "auto" else f"../icons/preview/{state}-{size}.png"
+    """The picture of a tray icon: the pixels of assets/tray/<state>.ico (make_icons.py)."""
+    return f"../icons/preview/{state}-{size}.png"
 
 
 def tray_taskbar(theme: str, states: list[str]) -> str:
@@ -3061,7 +3062,7 @@ def tray_table(states: list[tuple[str, str, str, str]]) -> str:
             f'<span class="swatch swatch--zoom swatch--{theme}"><img src="{tray_image(state, 16)}" alt="{name}, 16 px, 8 times larger, {theme} taskbar"></span>'
             for theme in ("dark", "light")
         )
-        file = "A proposal, no file" if state == "auto" else f"assets/tray/{state}.ico"
+        file = f"assets/tray/{state}.ico"
         rows += (
             f'<tr><td data-doc><b>{name}</b><br><span class="dim">{file}</span></td><td data-doc>{shape}</td>'
             f'<td><div class="inline-control">{sizes}</div></td><td><div class="inline-control">{zoom}</div></td><td class="dim" data-doc>{tooltip}</td></tr>'
@@ -3080,7 +3081,7 @@ def tray_icons() -> str:
             "No icon has a hue or a curve. Each size has its own drawing in whole pixels.",
             "sheet-lead",
         )
-        + doc("h2", "The 4 states at 16, 20, 24 and 32 px")
+        + doc("h2", "The 5 states at 16, 20, 24 and 32 px")
         + tray_table(TRAY_STATES)
         + doc("h2", "In the taskbar at 100% scale")
         + row(specimen("Dark taskbar", tray_taskbar("dark", states)), specimen("Light taskbar", tray_taskbar("light", states)))
@@ -3287,17 +3288,16 @@ def components_buffer() -> str:
 
 
 def tray_auto() -> str:
-    """The proposed tray icon of Auto, with the 4 icons that fn8 ships."""
-    auto = ("auto", "Auto", "The 4 corners of the frame of Off: the sides are open", "fn8: auto, waits for a game")
-    buffering = ("buffering", "Buffering", TRAY_STATES[1][2], "fn8: buffering Valorant, 30 s, 20 MB<br>fn8: buffering the desktop, 30 s, 20 MB")
-    states = [TRAY_STATES[0], auto, buffering, TRAY_STATES[2], TRAY_STATES[3]]
+    """The tray icon of Auto (the owner chose proposal A, 2026-12-06), with the 4 other icons that fn8 ships."""
+    buffering = ("buffering", "Buffering", TRAY_STATES[2][2], "fn8: buffering Valorant, 30 s, 20 MB<br>fn8: buffering the desktop, 30 s, 20 MB")
+    states = [TRAY_STATES[0], TRAY_STATES[1], buffering, TRAY_STATES[3], TRAY_STATES[4]]
     names = [state for state, _, _, _ in states]
     body = (
-        doc("h1", "fn8 v2 tray icons: a proposal for Auto")
+        doc("h1", "fn8 v2 tray icons: Auto")
         + doc(
             "p",
-            "With the default settings, fn8 is in Auto each time that no game runs. Proposal A gives Auto its own icon, so that the icon of Off means only: "
-            "no game starts the buffer. Proposal B keeps the 4 icons: Auto shows the icon of Off, as now, and only the tooltip says Auto. The owner decides.",
+            "With the default settings, fn8 is in Auto each time that no game runs. The owner chose proposal A: Auto has its own icon, so that the icon of Off means only: "
+            "no game starts the buffer. Proposal B (Auto shows the icon of Off) is below for comparison.",
             "sheet-lead",
         )
         + doc("h2", "A: the 5 states at 16, 20, 24 and 32 px")

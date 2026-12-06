@@ -27,6 +27,11 @@
 //      with the count of the jobs that run or wait (spec section 15.12);
 //    - games-list: an index that has no name, does not scroll, ends below the
 //      window or makes a container or the page higher than its box;
+//    - buffer: a top bar whose recorder status and Buffer switch disagree: a
+//      state, a rest state (Auto or Off) and the word of the first cell, the
+//      switch on only while the buffer records, a source and the tag Desktop
+//      only for the desktop, a name, a symbol, aria-describedby and a title
+//      (design/v2/spec.md section 17.12);
 //    - console: a console error, a page error or a failed request.
 //    The words rule also fails on a source of a game (.game-source) of more
 //    than 3 words, and the overflow rule also covers the head of the index,
@@ -325,6 +330,62 @@ function pageRules([noOverflowX, wordLimit, width, height, labelLimit]: [string,
       const shown = count === null ? 0 : Number(count.textContent);
       if (shown !== todo) problems.add(`queue: ${where}: the Queue button shows ${shown} jobs, and ${todo} jobs run or wait`);
     }
+  }
+  // The buffer follows the games (design/v2/spec.md section 17.12): the recorder status and the Buffer switch of a top bar agree.
+  const BUFFER_STATES = ["off", "auto", "buffering", "saving", "error"];
+  for (const bar of document.querySelectorAll(".topbar")) {
+    const status = bar.querySelector(".status");
+    const toggle = bar.querySelector(".switch");
+    if (status === null || toggle === null) continue; // the top bar of the first run
+    const state = status.getAttribute("data-state");
+    const rest = toggle.getAttribute("data-rest");
+    if (state === null && rest === null) continue; // no recorder runs: Not running, the switch is off and disabled
+    const full = nameOf(status);
+    const where = `${describe(status)} '${full}'`;
+    if (state === null || !BUFFER_STATES.includes(state)) {
+      problems.add(`buffer: ${where}: the status has no state (data-state: off, auto, buffering, saving or error)`);
+      continue;
+    }
+    if (rest !== "auto" && rest !== "off") {
+      problems.add(`buffer: ${where}: the Buffer switch has no rest state (data-rest: auto or off)`);
+      continue;
+    }
+    const input = toggle.querySelector<HTMLInputElement>('input[role="switch"]');
+    const first = toggle.querySelector(".switch-cell--off");
+    const second = toggle.querySelector(".switch-cell--on");
+    if (input === null || first === null || second === null) {
+      problems.add(`buffer: ${where}: the Buffer switch does not have a switch input and 2 cells`);
+      continue;
+    }
+    const word = (first.textContent ?? "").trim();
+    if (word !== (rest === "auto" ? "Auto" : "Off") || (second.textContent ?? "").trim() !== "On") {
+      problems.add(`buffer: ${where}: the first cell reads '${word}', and its rest state is ${rest}`);
+    }
+    const records = state === "buffering" || state === "saving";
+    if (input.checked !== records) problems.add(`buffer: ${where}: the switch is ${input.checked ? "on" : "off"}, and the state is ${state}`);
+    // The bold cell of the switch is its state for the eye.
+    const bold = (cell: Element) => Number(getComputedStyle(cell).fontWeight) >= 700;
+    if (bold(second) !== input.checked || bold(first) === input.checked) {
+      problems.add(`buffer: ${where}: the look of the switch does not show its state (${input.checked ? "on" : "off"})`);
+    }
+    if (state === "auto" && rest !== "auto") problems.add(`buffer: ${where}: the status says Auto, and the first cell of the switch reads Off`);
+    if (state === "off" && rest !== "off") problems.add(`buffer: ${where}: the status says Off, and the first cell of the switch reads Auto`);
+    if (state === "auto" && !/^Auto\b/.test(full)) problems.add(`buffer: ${where}: the name of the status does not say Auto`);
+    if (state === "off" && !/^Off\b/.test(full)) problems.add(`buffer: ${where}: the name of the status does not say Off`);
+    const source = status.getAttribute("data-source");
+    if (records !== (source === "game" || source === "desktop")) {
+      problems.add(`buffer: ${where}: a status that records has a source (data-source: game or desktop), and each other status has none (${state}, ${source})`);
+    }
+    const tag = status.querySelector(".kind-tag") !== null;
+    if (tag !== (state === "buffering" && source === "desktop")) {
+      problems.add(`buffer: ${where}: only a buffer that records the desktop has the tag Desktop (${source}, ${tag ? "a tag" : "no tag"})`);
+    }
+    if (source === "desktop" && !/desktop/i.test(full)) problems.add(`buffer: ${where}: the name of the status does not say that the desktop records`);
+    if (status.querySelector("svg") === null) problems.add(`buffer: ${where}: the status has no symbol`);
+    if (status.id === "" || input.getAttribute("aria-describedby") !== status.id) {
+      problems.add(`buffer: ${where}: the Buffer switch does not point to the status (aria-describedby)`);
+    }
+    if ((toggle.getAttribute("title") ?? "").trim() === "") problems.add(`buffer: ${where}: the Buffer switch does not say what a click does (title)`);
   }
   // Horizontal overflow of the page and of the containers that must not cut off their content.
   if (document.documentElement.scrollWidth > width) problems.add(`overflow: the page is ${document.documentElement.scrollWidth} px wide`);
@@ -717,6 +778,34 @@ const STATES: State[] = [
     setup: async (page) => page.getByRole("button", { name: "Help: Limit" }).hover(),
   },
   { name: "settings-capture", hash: "#/settings/capture", mockup: "settings-capture" },
+  // The buffer follows the games (design/v2/spec.md section 17.2).
+  { name: "buffer-auto", scenario: "auto", hash: "#/library", mockup: "buffer-auto" },
+  { name: "buffer-game", hash: "#/library", mockup: "buffer-game" },
+  { name: "buffer-desktop", scenario: "desktop", hash: "#/library", mockup: "buffer-desktop" },
+  { name: "buffer-off", scenario: "buffer-off", hash: "#/library", mockup: "buffer-off" },
+  {
+    name: "settings-capture-follow",
+    scenario: "auto",
+    hash: "#/settings/capture",
+    mockup: "settings-capture-follow",
+    setup: async (page) => page.getByRole("button", { name: "Help: Follow games" }).hover(),
+  },
+  {
+    name: "settings-capture-desktop",
+    scenario: "desktop",
+    hash: "#/settings/capture",
+    mockup: "settings-capture-desktop",
+    setup: async (page) => page.getByRole("button", { name: "Help: Desktop" }).hover(),
+  },
+  {
+    name: "settings-capture-follow-off",
+    scenario: "follow-off",
+    hash: "#/settings/capture",
+    mockup: "settings-capture-follow-off",
+    setup: async (page) => page.getByRole("button", { name: "Help: Follow games" }).hover(),
+  },
+  { name: "settings-games-now-desktop", scenario: "desktop", hash: "#/settings/games" },
+  { name: "settings-games-now-auto", scenario: "auto", hash: "#/settings/games" },
   { name: "settings-audio", hash: "#/settings/audio", mockup: "settings-audio" },
   { name: "settings-save", hash: "#/settings/save", mockup: "settings-save" },
   { name: "settings-storage", hash: "#/settings/storage", mockup: "settings-storage" },
@@ -1136,6 +1225,19 @@ async function selfTest(browser: Browser, base: string): Promise<string[]> {
       `document.querySelector(".queue-btn .queue-count").textContent = "7"`,
       `document.querySelector(".queue").style.bottom = "900px"`,
     ].map((inject) => ({ rule: "queue", hash: "#/library", scenario: "queue", queue: true, inject })),
+    // The 10 bad top bars of design/v2/spec.md section 17.12.
+    ...[
+      ["auto", `{ const s = document.querySelector(".topbar .switch"); s.setAttribute("data-rest", "off"); s.querySelector(".switch-cell--off").textContent = "Off"; }`],
+      ["buffer-off", `{ const s = document.querySelector(".topbar .switch"); s.setAttribute("data-rest", "auto"); s.querySelector(".switch-cell--off").textContent = "Auto"; }`],
+      ["auto", `document.querySelector(".topbar .switch input").checked = true`],
+      ["auto", `document.querySelector(".topbar .switch-cell--off").textContent = "Off"`],
+      ["auto", `document.querySelector(".topbar .status").removeAttribute("data-state")`],
+      ["default", `document.querySelector(".topbar .status").removeAttribute("data-source")`],
+      ["default", `document.querySelector(".topbar .status svg").after(Object.assign(document.createElement("span"), { className: "kind-tag", textContent: "Desktop" }))`],
+      ["desktop", `document.querySelector(".topbar .status .kind-tag").remove()`],
+      ["auto", `document.querySelector(".topbar .status").setAttribute("aria-label", "Off. Starts when a game has focus.")`],
+      ["auto", `document.querySelector(".topbar .switch input").removeAttribute("aria-describedby")`],
+    ].map(([scenario, inject]) => ({ rule: "buffer", hash: "#/library", scenario, inject })),
   ];
   for (const { rule, inject, hash, scenario, queue } of cases) {
     const errors: string[] = [];
@@ -1225,4 +1327,4 @@ if (errors.length > 0) {
   console.error(`${errors.length} problem(s):\n${errors.join("\n")}`);
   process.exit(1);
 }
-console.log(`${checked} screens (${STATES.length} states, dark and light), 11 rules, 0 problems. Sheets in ${OUT} and ${OUT_EDITOR}`);
+console.log(`${checked} screens (${STATES.length} states, dark and light), 12 rules, 0 problems. Sheets in ${OUT} and ${OUT_EDITOR}`);

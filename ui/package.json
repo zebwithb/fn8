@@ -15,7 +15,8 @@
     "games-check": "bun run scripts/games-check.ts",
     "player-check": "bun run scripts/player-check.ts",
     "queue-check": "bun run scripts/queue-check.ts",
-    "settings-check": "bun run scripts/settings-check.ts"
+    "settings-check": "bun run scripts/settings-check.ts",
+    "buffer-check": "bun run scripts/buffer-check.ts"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0"

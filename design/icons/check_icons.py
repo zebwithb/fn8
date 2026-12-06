@@ -22,7 +22,7 @@ from itertools import combinations
 from pathlib import Path
 
 ICO_DIR = Path(__file__).resolve().parents[2] / "assets" / "tray"
-STATES = ("off", "buffering", "saving", "error")
+STATES = ("off", "auto", "buffering", "saving", "error")
 REQUIRED_SIZES = (16, 20, 24, 32)
 
 # Windows 11 taskbar colors without wallpaper tint.
@@ -130,7 +130,7 @@ def main() -> int:
     if failures:
         print(f"FAIL: {failures} problem(s)")
         return 1
-    print("PASS: 4 icons, 4 sizes each, each state visible and different without color at 16 px")
+    print(f"PASS: {len(STATES)} icons, 4 sizes each, each state visible and different without color at 16 px")
     return 0
 
 

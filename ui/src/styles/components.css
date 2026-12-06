@@ -3114,3 +3114,32 @@ button.job-name:hover {
   height: 96px;
   color: var(--text-secondary);
 }
+
+/* ---------- The buffer follows the games: the state Auto and the desktop (design/v2/spec.md section 17) ---------- */
+
+/* The tag of a source that is not a game name: uppercase, in a frame (design/v2/components.css `.kind-tag`). */
+.kind-tag {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 16px;
+  padding: 0 var(--space-1);
+  border: var(--line) solid var(--stroke-control);
+  color: var(--text-secondary);
+  font: var(--font-caption-strong);
+  letter-spacing: var(--label-spacing);
+  text-transform: uppercase;
+  vertical-align: top;
+}
+
+/* The Buffer switch of the top bar. Its first cell names the state with no recording: Auto or Off.
+   Both words get the same width, so that the status does not move when the word changes. */
+.switch[data-rest] .switch-cell--off {
+  min-width: 48px;
+}
+
+/* The tag Desktop in the recorder status and in the row Now: the buffer records the desktop and no game. */
+.status .kind-tag,
+.setting-control .kind-tag {
+  color: var(--text);
+}

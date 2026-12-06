@@ -18,6 +18,7 @@
 
   import { app, CONFIRM_MS, showSnack } from "../app.svelte";
   import { backend } from "../backend";
+  import { nowView } from "../buffer";
   import Help from "../components/Help.svelte";
   import Icon from "../components/Icon.svelte";
   import Mark from "../components/Mark.svelte";
@@ -42,7 +43,6 @@
     setEntry,
     setGame,
   } from "../games";
-  import type { IconName } from "../icons";
   import type { GameScan, GamesConfig } from "../types";
 
   // Settings > Games (design/v2/spec.md section 14): Auto start, Now, Folders and the index.
@@ -51,8 +51,6 @@
   let { games, save }: { games: GamesConfig; save: (games: GamesConfig) => Promise<boolean> } = $props();
 
   const TIP_AUTO_START = "The buffer starts when a game window has focus and stays on until the game closes.";
-  const TIP_NOW = "fn8 records this game now.";
-  const TIP_NOW_NONE = "fn8 records no game now, so use Add game if your game runs.";
   const TIP_FOLDERS = "Folders with games that have no launcher: each folder inside is one game.";
   const TIP_INDEX = "Games from your launchers, folders and programs: a game that is on starts the buffer in each window size.";
   const TIP_INDEX_AUTO_OFF = "Auto start is off, so only an added program that is on starts the buffer.";
@@ -92,10 +90,7 @@
     if (gone.length > 1) return `fn8 cannot open ${gone.length} folders, so their games are not in the index until the drives are back.`;
     return TIP_FOLDERS;
   });
-  const recording = $derived(app.status?.game ?? null);
-  const statusIcon = $derived<IconName>(
-    app.status?.state === "buffering" ? "state-buffering" : app.status?.state === "saving" ? "state-saving" : app.status?.state === "error" ? "state-error" : "state-off",
-  );
+  const now = $derived(nowView(app.status));
 
   async function rescan(): Promise<GameScan | null> {
     try {
@@ -300,20 +295,22 @@
   </div>
 </div>
 <div class="setting">
-  <div class="setting-name"><span>Now</span><Help subject="Now" text={recording ? TIP_NOW : TIP_NOW_NONE} /></div>
+  <div class="setting-name"><span>Now</span><Help subject="Now" text={now.tip} /></div>
   <div class="setting-control">
-    {#if recording}
-      <Icon name={statusIcon} /><span data-content>{recording}</span>
+    {#if now.game}
+      <Icon name={now.icon} /><span data-content>{now.game}</span>
       <button
         class="btn"
         type="button"
-        aria-label="Ignore {recording}"
-        title="Ignore {recording}: fn8 never records it"
+        aria-label="Ignore {now.game}"
+        title="Ignore {now.game}: fn8 never records it"
         disabled={!app.status?.game_path || scan === null}
         onclick={ignoreNow}>Ignore</button
       >
+    {:else if now.kind === "desktop"}
+      <Icon name={now.icon} /><span class="kind-tag">Desktop</span>
     {:else}
-      <Icon name="state-off" /><span>None</span>
+      <Icon name={now.icon} /><span>None</span>
     {/if}
   </div>
 </div>

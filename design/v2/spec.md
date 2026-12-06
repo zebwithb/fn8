@@ -2046,7 +2046,7 @@ More decisions:
 
 ## 17. The buffer follows the games: `Auto`, `Desktop` and 2 rows in Settings (WP-D12)
 
-Status: design, 2026-12-06. The owner did not see these screens yet. WP-U8 builds them after the owner says yes. WP-G3 builds the engine at the same time.
+Status: built, 2026-12-06. The owner said yes to the 5 words, the switch with 2 cells, the own tray icon of `Auto` (proposal A) and the 2 rows in Settings > Capture. WP-G3 built the engine, WP-U8 the screens and the tray icon.
 
 The owner said: "upon game detection it would be nice if the buffer turns on or off automatically (this being an option in the settings too, by default should be on)". Then: "the switch always follows game, manual on/off allow for desktop -> could be another option to turn on/off to allow for desktop capture. should switch seamlessly between games and desktop though."
 
@@ -2087,7 +2087,7 @@ Words that change: the full text of `Off` (section 17.4), and `Buffering: screen
 | `settings-capture-desktop.html` | `Desktop` is on: the top bar shows that the desktop records. The tooltip of `Desktop` is open. |
 | `settings-capture-follow-off.html` | `Follow games` is off, and the buffer is off: the tooltip says that it stays off |
 | `components-buffer.html` | A sheet: each state of the top bar with `Follow games` on and off, the table of the clicks, the 2 rows, the row `Now` in 3 states (a game, the desktop, `Auto`), the 5 symbols, and the variant with 3 cells that this design does not propose |
-| `tray-auto.html` | A sheet: the proposed tray icon of `Auto` with the 4 icons that fn8 ships, on both taskbars |
+| `tray-auto.html` | A sheet: the tray icon of `Auto` (the owner chose proposal A) with the 4 other icons that fn8 ships, on both taskbars |
 
 The older mockups keep the top bar of version 2. `build.py` did not change their content. With this section, a page that shows `Off` and `Starts when a game has focus` shows `Auto`, and a page that shows a game has the first cell `Auto`.
 
@@ -2228,7 +2228,7 @@ The owner: "should switch seamlessly". The change is quiet.
 4. The tray icon stays the icon of Buffering during the change. It does not show `Off` or `Auto` between the 2 sources. Only the tooltip changes.
 5. The status has `role="status"`, so a screen reader reads the new source one time.
 6. A change from `Auto` to `On` (a game starts) and from `On` to `Auto` (the game closes) is the same: the symbol, the text and the inverse cell change at once, with no other sign.
-7. The top bar must not show `Auto` or `Off` for a moment during a change between 2 sources. If the recorder reports such a state for less than 1 s and no click caused it, the app keeps the look of `On` (need 4 of section 17.13).
+7. The top bar must not show `Auto` or `Off` for a moment during a change between 2 sources. WP-G3 meets need 4 of section 17.13 (the new recorder starts before the old one stops, and `Status.state` stays `buffering`), so the app shows each `Status` at once and holds no state. `bun run buffer-check` fails if the top bar shows another state during a change.
 
 ### 17.7 Tray
 
@@ -2244,16 +2244,16 @@ The tray belongs to `fn8.exe` (WP-G3). The menu and the clicks of `design/spec.m
 | Menu, `Buffer on` | `On` | Check mark. A click sends `on: false`. |
 | F8 | `Auto`, `Off` | As now (`design/spec.md` section 4.1, rule 4): the error sound, the Error icon for 1 s, the tooltip `fn8: buffer is off` |
 
-The icon of `Auto` is a decision of the owner. `tray-auto.html` shows both proposals.
+The owner chose proposal A (2026-12-06): `Auto` has its own icon. `tray-auto.html` shows both proposals.
 
 | Proposal | Icon while fn8 waits for a game | For | Against |
 |---|---|---|---|
 | A (this design proposes it) | A new icon: the 4 corners of the frame of `Off` | The icon of `Off` then means only: no game starts the buffer. The tray shows the same symbol as the top bar. | A 5th shape to learn. On a light taskbar at 16 px the shape has many edges. |
 | B | The icon of `Off`, as now | No new file, no new shape | `Off` and `Auto` look the same. With the default settings the tray shows the icon of `Off` each time that no game runs. |
 
-1. The proposed icon uses the 2 colors and the pixel sizes of the 4 other icons. `python design/v2/icons/tray/make_auto.py` makes `auto.svg` and 4 PNG files in `design/v2/icons/tray/`. It makes no ICO file: fn8 does not ship the icon.
+1. The icon uses the 2 colors and the pixel sizes of the 4 other icons. `python design/v2/icons/make_icons.py` makes `assets/tray/auto.ico`, `design/v2/icons/auto.svg` and 4 PNG files in `design/v2/icons/preview/`.
 2. Measured at 16 px with the limits of `design/icons/check_icons.py`: 64 visible pixels on the dark taskbar and 96 on the light taskbar (minimum 24). 32 pixels differ from `Off` on each taskbar (minimum 16), 60 or more from each other icon. The script fails below a limit.
-3. If the owner selects A: a package for `assets/tray/` adds the state `auto` to `design/v2/icons/make_icons.py` (the drawing is `layers_for` of `make_auto.py`) and to the 2 icon checks, and WP-G3 or its follow-up adds the tray state.
+3. `design/icons/check_icons.py` and `design/v2/check.py` check the 5 icons. `crates/fn8/src/tray.rs` embeds `auto.ico` (`TrayIcon::Auto`) and picks it while the buffer is off and fn8 waits for a game. The tray of `fn8_shell` has one icon for each `RecorderState`: until it takes the icon of `Auto`, it shows the icon of `Off` with the tooltip of `Auto`.
 4. The icon does not change between a game and the desktop.
 
 ### 17.8 Settings > Games: the row `Now`
@@ -2344,7 +2344,7 @@ More decisions:
 5. The tooltip of `Desktop` says that the microphone stays on. This comes from the tooltip of `Microphone` ("fn8 opens it only while the buffer is on"). It was not measured with a recorder.
 6. Section 3.3 of `design/spec.md` has `Buffering: screen`. The word is now `the desktop`, in the app and in the tray.
 7. The older mockups show the top bar of version 2 (section 17.2).
-8. The tray icon of `Auto` is a proposal. No file in `assets/` changed.
+8. The tray icon of `Auto` is `assets/tray/auto.ico`.
 9. Nobody used this design with a real recorder, a real game or a real tray. The mockups are static. The owner must accept the look.
 
 ### 17.14 Questions for the owner
