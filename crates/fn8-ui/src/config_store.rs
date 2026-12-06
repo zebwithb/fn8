@@ -69,11 +69,15 @@ pub fn update_config_toml(existing_toml: &str, config: &Config) -> Result<String
         mode,
         max_fps,
         cursor,
+        auto_buffer,
+        desktop,
     } = capture;
     let t = section(root, "capture");
     set(t, "mode", Some(edit_value(mode)?));
     set(t, "max_fps", Some(edit_value(max_fps)?));
     set(t, "cursor", Some(edit_value(cursor)?));
+    set(t, "auto_buffer", Some(edit_value(auto_buffer)?));
+    set(t, "desktop", Some(edit_value(desktop)?));
 
     let AudioConfig {
         source,
@@ -287,6 +291,8 @@ answer = 42
                 mode: CaptureMode::Window,
                 max_fps: 30,
                 cursor: false,
+                auto_buffer: false,
+                desktop: true,
             },
             audio: AudioConfig {
                 source: AudioSource::Off,

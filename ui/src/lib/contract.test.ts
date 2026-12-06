@@ -226,7 +226,7 @@ const checks = {
   clips: array(clipMeta),
   config: object<Config>({
     clip: object<ClipConfig>({ seconds: uint, limit_bytes: uint, profile: oneOf("fluid", "sharp", "classic"), copy_to_clipboard: bool, resolution: oneOf("auto", "720p", "1080p", "1440p", "2160p") }),
-    capture: object<CaptureConfig>({ mode: oneOf("monitor", "window"), max_fps: uint, cursor: bool }),
+    capture: object<CaptureConfig>({ mode: oneOf("monitor", "window"), max_fps: uint, cursor: bool, auto_buffer: bool, desktop: bool }),
     audio: object<AudioConfig>({ source: oneOf("game_only", "system", "off"), microphone: bool, microphone_device: nullable(str), discord_voice: bool, music: bool, bitrate: uint, normalize: bool }),
     hotkey: object<HotkeyConfig>({ save_vk: uint }),
     confirm: object<ConfirmConfig>({ sound: bool, volume: uint }),

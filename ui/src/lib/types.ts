@@ -85,6 +85,10 @@ export interface CaptureConfig {
   mode: CaptureMode;
   max_fps: number;
   cursor: boolean;
+  /** The buffer follows the games: a manual Off ends with the current game. */
+  auto_buffer: boolean;
+  /** Record the desktop while no game runs; switch between desktop and games on its own. */
+  desktop: boolean;
 }
 
 /** fn8_types::config::AudioConfig */

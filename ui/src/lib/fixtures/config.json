@@ -9,7 +9,9 @@
   "capture": {
     "mode": "window",
     "max_fps": 60,
-    "cursor": true
+    "cursor": true,
+    "auto_buffer": true,
+    "desktop": false
   },
   "audio": {
     "source": "game_only",

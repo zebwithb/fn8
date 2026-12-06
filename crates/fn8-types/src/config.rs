@@ -200,6 +200,16 @@ pub struct CaptureConfig {
     /// Highest output frame rate. The size budget can lower it to 30.
     pub max_fps: u32,
     pub cursor: bool,
+    /// The buffer follows the games (owner, 2026-12-06: "upon game detection it would be
+    /// nice if the buffer turns on or off automatically", default on): a game starts it, its
+    /// exit stops it (or goes back to the desktop with `desktop`), and a manual Off ends with
+    /// the game that runs then; the next game starts the buffer again. Off: the behavior of
+    /// earlier builds (a manual Off stops game detection until a manual On).
+    pub auto_buffer: bool,
+    /// Record the desktop while no game runs, and switch between the desktop and each game
+    /// without a manual step (owner: "should switch seamlessly between games and desktop").
+    /// Off by default.
+    pub desktop: bool,
 }
 
 impl Default for CaptureConfig {
@@ -208,6 +218,8 @@ impl Default for CaptureConfig {
             mode: CaptureMode::Window,
             max_fps: 60,
             cursor: true,
+            auto_buffer: true,
+            desktop: false,
         }
     }
 }
