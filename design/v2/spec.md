@@ -63,7 +63,7 @@ Height 40 px. From left to right:
 1. `fn8` in an inverse cell.
 2. Two tabs: `Library` and `Settings`. The selected tab has bold text and a 2 px line below it. The key (Ctrl+1, Ctrl+,) is in the `title` and in the Keys list, not on the tab.
 3. The recorder status: a symbol and data (section 3.3).
-4. `Buffer` with a switch of 2 cells: `Off` and `On`. The cell of the current state is inverse.
+4. `Buffer` with a switch of 2 cells: `Off` and `On`. The cell of the current state is inverse. Section 17 adds the state `Auto`: the first cell reads `Auto` or `Off`.
 
 The first run has `fn8` and `Setup` only.
 
@@ -78,6 +78,8 @@ The symbol has the same shape as the tray icon. The text on the screen is data o
 | Saving | Solid square with a down arrow | `Saving` | `Saving clip` |
 | Error | Solid triangle with an exclamation mark | `Status.error`, bold, for example `Encoder stopped` | `Error: Encoder stopped` |
 | No pipe | Empty square frame | `Not running` and the button `Start` | `The recorder is not running` |
+
+Section 17.4 adds the state `Auto` and the tag `Desktop`, and it changes the row `Off`.
 
 ### 3.4 Status bar
 
@@ -161,6 +163,7 @@ The menu, the clicks and the tooltips of `design/spec.md` section 4 stay. The 4 
 2. Each ICO has 16, 20, 24 and 32 px images. Each size has its own drawing in whole pixels.
 3. To make the icons again: `python design/v2/icons/make_icons.py` (tray) and `python design/v2/icons/app/make_app_icon.py [--variant A|B|C]` (app icon). Both give the same bytes on each run.
 4. `design/icons/` (WP-D1) still has the old drawings. They are history.
+5. Section 17.7 proposes a 5th icon, for the state `Auto`. It is a proposal: fn8 has no file for it.
 
 ## 5. Library
 
@@ -500,7 +503,7 @@ A clip that fn8 saved before the separate tracks has only the mixed sound. A cli
 
 ## 7. Settings
 
-Mockups: `settings.html` (Clip), `settings-capture.html`, `settings-audio.html`, `settings-save.html`, `settings-storage.html`, `settings-games.html` and 11 more pages for Games (section 14.1), `settings-app.html`, and 10 pages for `Resolution` and `Advanced` in the section Clip (section 15.2). `settings.html` shows the section Clip of version 2: the 10 new pages show it as it is now.
+Mockups: `settings.html` (Clip), `settings-capture.html`, `settings-audio.html`, `settings-save.html`, `settings-storage.html`, `settings-games.html` and 11 more pages for Games (section 14.1), `settings-app.html`, 10 pages for `Resolution` and `Advanced` in the section Clip (section 15.2), and 3 pages for the section Capture with its 2 new rows (section 17.2). `settings.html` shows the section Clip of version 2: the 10 new pages show it as it is now. `settings-capture.html` shows the section Capture of version 2.
 
 ### 7.1 Layout
 
@@ -523,6 +526,8 @@ Section 10.6 gives the tooltip of each row.
 | Clip | `Profile` | Segments `Fluid`, `Sharp`, `Classic`, each with a help glyph. When the recorder reports no AV1 (`Status.encoder` has `(no AV1)`): a warning mark, `No AV1` and a help glyph before the segments. The output format moved to the row `Resolution`. | `clip.profile` |
 | Clip | `Auto copy` | Switch | `clip.copy_to_clipboard` |
 | Clip | `Advanced` | The head of a group, with a switch at the right. On: 7 rows show below it (section 15.4). | `advanced.enabled` (new) |
+| Capture | `Follow games` | Switch (section 17.5) | `capture.auto_buffer` (new) |
+| Capture | `Desktop` | Switch (section 17.5) | `capture.desktop` (new) |
 | Capture | `Source` | Segments: `Window`, `Monitor` | `capture.mode` (new) |
 | Capture | `Max FPS` | Select: `60`, `30`. Only while `Advanced` is off; it shows 60 for a stored value above 60. With `Advanced` on, the row `Max FPS` of the group `Advanced` sets the same field (section 15.4). | `capture.max_fps` |
 | Capture | `Pointer` | Switch | `capture.cursor` |
@@ -738,6 +743,8 @@ Section 16.9 adds the snackbars of `Save`, `Save as new`, `Copy` and `Original`.
 | Clip | `Profile` | `Fluid`, `Sharp`, `Classic`, `No AV1` | Row: `How fn8 encodes each clip, now at video 4.94 Mbps and 20 MB of memory.` `Fluid`: `AV1 at 60 fps, and long clips get a smaller picture.` `Sharp`: `AV1 with the largest picture, and long clips drop to 30 fps.` `Classic`: `H.264 plays on every phone and PC.` `No AV1`: `This graphics card has no AV1 encoder, so fn8 uses H.264.` |
 | Clip | `Auto copy` | | `After each save, press Ctrl+V in Discord.` |
 | Clip | `Advanced` | `Off`, `On` | `Advanced adds larger limits, bitrate and quality modes, the encoder speed and the GPU choice.` The rows of `Advanced`: section 15.9. |
+| Capture | `Follow games` | | On: `When you turn the buffer off, the next game starts it again.` Off: `When you turn the buffer off, it stays off until you turn it on.` |
+| Capture | `Desktop` | | `fn8 records the desktop while no game runs, so the buffer and the microphone stay on.` |
 | Capture | `Source` | `Window`, `Monitor` | `Window shows only the game, and fn8 uses the monitor if the window gives no frames for 3 s.` |
 | Capture | `Max FPS` | | `fn8 uses 30 fps when a long clip needs it to stay sharp.` Only while `Advanced` is off. |
 | Capture | `Pointer` | | `Shows the mouse pointer in the clip.` |
@@ -2036,3 +2043,328 @@ More decisions:
 | A switch in the editor that plays the original, to compare | The player shows the edits. `Undo` and `Reset edits` show the original. |
 | A mark in the queue for a job with a copy | The `Copy` button and the snackbar `Copy queued` show it. |
 | `Original` or `Save as new` for a card with no edited version | There is no edited version to delete or to keep. |
+
+## 17. The buffer follows the games: `Auto`, `Desktop` and 2 rows in Settings (WP-D12)
+
+Status: design, 2026-12-06. The owner did not see these screens yet. WP-U8 builds them after the owner says yes. WP-G3 builds the engine at the same time.
+
+The owner said: "upon game detection it would be nice if the buffer turns on or off automatically (this being an option in the settings too, by default should be on)". Then: "the switch always follows game, manual on/off allow for desktop -> could be another option to turn on/off to allow for desktop capture. should switch seamlessly between games and desktop though."
+
+If this section and sections 3 to 16 disagree, this section is correct.
+
+The design in 6 lines:
+
+1. The `Buffer` switch keeps 2 cells. The second cell is `On`. The first cell names the state with no recording: `Auto` (fn8 waits for a game) or `Off`.
+2. The switch follows the games with no click: `Auto`, then `On` when a game has focus, then `Auto` again when the game closes.
+3. The status at the left of the switch shows what records. A game shows its name. The desktop shows the tag `Desktop` in a frame.
+4. `Auto` has its own symbol: the 4 corners of the frame of `Off`. An open frame means that fn8 waits, as in the other screens.
+5. Settings > Capture gets 2 switches: `Follow games` (default on) and `Desktop` (default off).
+6. A change between the desktop and a game shows no sign other than the status text: no snackbar, no sound, no flash.
+
+### 17.1 New words (the owner must say yes)
+
+| # | Word | Where | Meaning |
+|---|---|---|---|
+| 1 | `Auto` | First cell of the `Buffer` switch. Text of the status. | fn8 waits for a game. Nothing records. The next game starts the buffer. |
+| 2 | `Desktop` (a tag: uppercase, in a frame) | The status of the top bar, in the place of the name of the game. The row `Now` of Settings > Games. | The buffer records the desktop and no game |
+| 3 | `Follow games` | Row of Settings > Capture, a switch | On: an `Off` ends with the game that runs then. Off: an `Off` stays until the next click. |
+| 4 | `Desktop` | Row of Settings > Capture, a switch | fn8 records the desktop while no game runs |
+| 5 | The symbol with 4 corners (no word on the screen, `Auto` for a screen reader) | The status of the top bar. The row `Now`. The proposed tray icon. | fn8 waits for a game |
+
+Words that change: the full text of `Off` (section 17.4), and `Buffering: screen` of `design/spec.md` section 3.3, which is now `Buffering: the desktop`.
+
+### 17.2 Mockups
+
+9 pages, each in dark and light (18 screenshots in `design/v2/screenshots/`). Each game and each number is invented.
+
+| Mockup | Content |
+|---|---|
+| `buffer-auto.html` | The library while fn8 waits for a game: the symbol with 4 corners, `Auto`, and the first cell `Auto` is inverse |
+| `buffer-game.html` | A game records: its name, and the cell `On` is inverse |
+| `buffer-desktop.html` | The desktop records: the tag `Desktop` in the place of the name |
+| `buffer-off.html` | The user turned the buffer off while a game runs: `Off` |
+| `settings-capture-follow.html` | Settings > Capture with the 2 new rows and their default values. The tooltip of `Follow games` is open. |
+| `settings-capture-desktop.html` | `Desktop` is on: the top bar shows that the desktop records. The tooltip of `Desktop` is open. |
+| `settings-capture-follow-off.html` | `Follow games` is off, and the buffer is off: the tooltip says that it stays off |
+| `components-buffer.html` | A sheet: each state of the top bar with `Follow games` on and off, the table of the clicks, the 2 rows, the row `Now` in 3 states (a game, the desktop, `Auto`), the 5 symbols, and the variant with 3 cells that this design does not propose |
+| `tray-auto.html` | A sheet: the proposed tray icon of `Auto` with the 4 icons that fn8 ships, on both taskbars |
+
+The older mockups keep the top bar of version 2. `build.py` did not change their content. With this section, a page that shows `Off` and `Starts when a game has focus` shows `Auto`, and a page that shows a game has the first cell `Auto`.
+
+### 17.3 Terms and states
+
+| Term | Meaning |
+|---|---|
+| Records | The buffer runs: `Status.state` is `buffering` or `saving` |
+| Waits | fn8 looks for a game and no buffer runs: `Status.watching` (the field of WP-G3) |
+| Rest state | The state with no recording: `Auto` or `Off` |
+| Source | What the buffer records: a game (`Status.game` has a value) or the desktop (`Status.game` is empty) |
+
+The app computes the state from the `Status` of the recorder. It keeps no state of its own.
+
+| `Status.state` | Other condition | State | Symbol (`build.py`) | Text on the screen |
+|---|---|---|---|---|
+| `off` | `watching` is true | `Auto` | 4 corners (`state-auto`) | `Auto` |
+| `off` | `watching` is false | `Off` | Empty frame (`state-off`) | `Off` |
+| `buffering` | `game` has a value | `On`, a game | Frame with a square (`state-buffering`) | `Valorant · 30 s · 20 MB` |
+| `buffering` | `game` is empty | `On`, the desktop | Frame with a square | The tag `Desktop`, then `30 s · 20 MB` |
+| `saving` | | `On` | Square with an arrow | `Saving` (no change) |
+| `error` | | Error (no change) | Triangle | `Status.error` (no change) |
+| No pipe | | Not running (no change) | Empty frame | `Not running` and `Start` |
+
+The data after the name (`30 s · 20 MB`, `20 Mbps`, `Quality 80`, `No limit`) is that of section 15.5, rule 4.
+
+### 17.4 The top bar: the status and the `Buffer` switch
+
+The order of the top bar stays (section 3.2). The status and the switch change.
+
+**The first cell of the switch.** The cell reads `Auto` or `Off`. 2 rules, in this order:
+
+1. While the buffer records: `Auto` if `capture.auto_buffer` is on, `Off` if it is off.
+2. While the buffer does not record: `Auto` if `Status.watching` is true, `Off` if it is false.
+
+Reason for rule 1: with the default settings the 2 words are `Auto` and `On` at each change that fn8 makes. Only the inverse cell moves. The word `Off` shows only after a click of the user.
+
+The 2 words have the same width (48 px), so the status does not move when the word changes.
+
+**The status.** The symbol and the text of section 17.3. The full text is the `aria-label` and the `title`:
+
+| State | `aria-label` and `title` |
+|---|---|
+| `Auto` | `Auto. The buffer starts when a game has focus.` |
+| `Off`, with `capture.auto_buffer` on and `games.auto_arm` on | `Off. The next game starts the buffer.` |
+| `Off`, each other case | `Off. The buffer stays off until you turn it on.` |
+| `On`, a game | `Buffering: Valorant, 30 s, 20 MB` (no change) |
+| `On`, the desktop | `Buffering: the desktop, 30 s, 20 MB` |
+
+The tag `Desktop` is the component `.kind-tag` of section 16.10: uppercase, 16 px high, in a frame. A name of a game never has a frame, so the user sees the difference with no hue and with no knowledge of the names of the games.
+
+**A click.** Each click sends `Request::SetBuffer { on }`. `on` is true when the switch is off. The app shows the `Status` that the request returns. There is no new request.
+
+| `Follow games` | State | Switch | A click sends | Then (rules of WP-G3) | `title` of the switch |
+|---|---|---|---|---|---|
+| On | `Auto` | `[Auto] On` | `on: true` | `On`. fn8 records the desktop. The next game takes its place, and after that game the desktop records again. | `Start now: fn8 records the desktop` |
+| On | `On`, a game | `Auto [On]` | `on: false` | `Off` until this game closes. Then `Auto`, or the desktop if `Desktop` is on. | `Stop for this game` |
+| On | `On`, the desktop | `Auto [On]` | `on: false` | `Auto`. Each game still starts the buffer. | `Stop: back to Auto` |
+| On | `Off` | `[Off] On` | `on: true` | `On`. fn8 records again. | `Start now` |
+| Off | `Auto` | `[Auto] On` | `on: true` | `On`. fn8 records the desktop until a game has focus. | `Start now: fn8 records the desktop` |
+| Off | `On` | `Off [On]` | `on: false` | `Off`. No game starts the buffer. | `Stop: the buffer stays off` |
+| Off | `Off` | `[Off] On` | `on: true` | `On`. Games start the buffer again. | `Start now` |
+
+The brackets show the inverse cell.
+
+Rules:
+
+1. The switch is one control with one action: a click on each of its 2 cells and on its label does the same. It is not a group of 3 values (section 17.15).
+2. The first cell can say `Auto` when the result is `Off`: a click while a game records, and a click while no program can start the buffer. The result is never a recording that the user did not ask for.
+3. `Saving`: the switch is on, and the first cell follows rule 1.
+4. Error: the switch is off, and the first cell follows rule 2.
+5. No pipe: the switch is disabled, and the first cell reads `Off` (section 3.3, no change).
+6. The app does not guess the next state. After a click it waits for the `Status` of the reply.
+
+**Markup.**
+
+```html
+<div class="status" id="buffer-status" data-state="auto" role="status"
+     aria-label="Auto. The buffer starts when a game has focus." title="Auto. The buffer starts when a game has focus.">
+  <svg class="ico">…</svg><span>Auto</span>
+</div>
+<label class="switch" data-rest="auto" title="Start now: fn8 records the desktop">
+  <span>Buffer</span>
+  <input class="visually-hidden" type="checkbox" role="switch" aria-label="Buffer" aria-describedby="buffer-status">
+  <span class="switch-cells" aria-hidden="true">
+    <span class="switch-cell switch-cell--off">Auto</span><span class="switch-cell switch-cell--on">On</span>
+  </span>
+</label>
+```
+
+| Attribute | Values | Meaning |
+|---|---|---|
+| `data-state` on `.status` | `off`, `auto`, `buffering`, `saving`, `error` | The state of section 17.3 |
+| `data-source` on `.status` | `game`, `desktop`. Only while the buffer records. | The source |
+| `data-rest` on `.switch` | `auto`, `off` | The word of the first cell |
+| `aria-describedby` on the input | The `id` of the status | A screen reader reads `Buffer, switch, off` and then the full text of the status |
+
+### 17.5 Settings > Capture: `Follow games` and `Desktop`
+
+The section Capture has 5 rows, in this order: `Follow games`, `Desktop`, `Source`, `Max FPS`, `Pointer`. The 2 new rows are first, because they decide when fn8 records. The 3 older rows decide how.
+
+| Row | Control | `aria-label` | Config field | Default |
+|---|---|---|---|---|
+| `Follow games` | Switch | `Follow games` | `capture.auto_buffer` | On |
+| `Desktop` | Switch | `Desktop` | `capture.desktop` | Off |
+
+| Row | State | Tooltip of the help glyph |
+|---|---|---|
+| `Follow games` | On | `When you turn the buffer off, the next game starts it again.` |
+| `Follow games` | Off | `When you turn the buffer off, it stays off until you turn it on.` |
+| `Desktop` | On and off | `fn8 records the desktop while no game runs, so the buffer and the microphone stay on.` |
+
+Rules:
+
+1. A change applies at once (WP-G3, acceptance 5). The app writes the field and sends `Request::ReloadConfig`, as for each other row. No info bar shows.
+2. The top bar shows the result. `Desktop` on while fn8 waits: the state is `On` with the tag `Desktop` at once. `Follow games` on or off while the buffer records: only the first cell of the switch changes its word.
+3. The 2 rows have no disabled state. Each of the 4 pairs of values is permitted.
+4. Reason for the section Capture, and not Games: the fields are `capture.*`, `Desktop` is not about a game, the 2 rows stay together, and the section Games gives each free line to the index.
+5. `Auto start` of the section Games (`games.auto_arm`) stays. It decides which programs start the buffer: each game of the index, or only an added program. `Follow games` decides how long an `Off` lasts.
+6. The tooltip of `Desktop` names the microphone, because fn8 opens the microphone while the buffer is on (tooltip of `Microphone`, section 10.6). With `Desktop` on, that is at all times.
+
+The 4 pairs of values:
+
+| `Follow games` | `Desktop` | With no game | After a click on the switch while fn8 records |
+|---|---|---|---|
+| On | Off | `Auto` | A game: `Off` until the game closes. The desktop: `Auto`. |
+| On | On | `On`, the desktop | A game: `Off` until the game closes. The desktop: `Auto` until the next game closes, then the desktop again. |
+| Off | Off | `Auto` | `Off` until the next click |
+| Off | On | `On`, the desktop | `Off` until the next click |
+
+### 17.6 The moment of a change between the desktop and a game
+
+The owner: "should switch seamlessly". The change is quiet.
+
+1. The status text changes in its place, at once (0 ms, section 3.11): the tag `Desktop` becomes the name of the game, or the reverse.
+2. The switch does not move: the cell `On` stays inverse, and the first cell keeps its word.
+3. No snackbar, no info bar, no sound, no notification, and no animation shows the change.
+4. The tray icon stays the icon of Buffering during the change. It does not show `Off` or `Auto` between the 2 sources. Only the tooltip changes.
+5. The status has `role="status"`, so a screen reader reads the new source one time.
+6. A change from `Auto` to `On` (a game starts) and from `On` to `Auto` (the game closes) is the same: the symbol, the text and the inverse cell change at once, with no other sign.
+7. The top bar must not show `Auto` or `Off` for a moment during a change between 2 sources. If the recorder reports such a state for less than 1 s and no click caused it, the app keeps the look of `On` (need 4 of section 17.13).
+
+### 17.7 Tray
+
+The tray belongs to `fn8.exe` (WP-G3). The menu and the clicks of `design/spec.md` section 4 stay.
+
+| Part | State | Text or behavior |
+|---|---|---|
+| Tooltip | `Auto` | `fn8: auto, waits for a game` |
+| Tooltip | `On`, the desktop | `fn8: buffering the desktop, 30 s, 20 MB` |
+| Tooltip | `Off`, `On` with a game, Saving, Error | No change |
+| Menu, status line | Each state | The full text of section 17.4 |
+| Menu, `Buffer on` | `Auto`, `Off` | No check mark. A click sends `on: true`. |
+| Menu, `Buffer on` | `On` | Check mark. A click sends `on: false`. |
+| F8 | `Auto`, `Off` | As now (`design/spec.md` section 4.1, rule 4): the error sound, the Error icon for 1 s, the tooltip `fn8: buffer is off` |
+
+The icon of `Auto` is a decision of the owner. `tray-auto.html` shows both proposals.
+
+| Proposal | Icon while fn8 waits for a game | For | Against |
+|---|---|---|---|
+| A (this design proposes it) | A new icon: the 4 corners of the frame of `Off` | The icon of `Off` then means only: no game starts the buffer. The tray shows the same symbol as the top bar. | A 5th shape to learn. On a light taskbar at 16 px the shape has many edges. |
+| B | The icon of `Off`, as now | No new file, no new shape | `Off` and `Auto` look the same. With the default settings the tray shows the icon of `Off` each time that no game runs. |
+
+1. The proposed icon uses the 2 colors and the pixel sizes of the 4 other icons. `python design/v2/icons/tray/make_auto.py` makes `auto.svg` and 4 PNG files in `design/v2/icons/tray/`. It makes no ICO file: fn8 does not ship the icon.
+2. Measured at 16 px with the limits of `design/icons/check_icons.py`: 64 visible pixels on the dark taskbar and 96 on the light taskbar (minimum 24). 32 pixels differ from `Off` on each taskbar (minimum 16), 60 or more from each other icon. The script fails below a limit.
+3. If the owner selects A: a package for `assets/tray/` adds the state `auto` to `design/v2/icons/make_icons.py` (the drawing is `layers_for` of `make_auto.py`) and to the 2 icon checks, and WP-G3 or its follow-up adds the tray state.
+4. The icon does not change between a game and the desktop.
+
+### 17.8 Settings > Games: the row `Now`
+
+The row has 4 states (section 14.6 has 2):
+
+| State | Content | Tooltip |
+|---|---|---|
+| A game records | The symbol of Buffering, the name, `Ignore` (no change) | `fn8 records this game now.` |
+| The desktop records | The symbol of Buffering and the tag `Desktop`. No `Ignore`. | `fn8 records the desktop now, because no game runs.` |
+| fn8 waits for a game | The symbol of `Auto` and `None` | `fn8 waits for a game, so use Add game if your game runs.` |
+| `Off` | The empty frame and `None` (no change) | `fn8 records no game now, so use Add game if your game runs.` |
+
+`Wait for game` of the queue (section 15.8) does not change: the queue waits only while `Status.game` has a value. Thus the queue runs while the desktop records.
+
+### 17.9 Text and names for a screen reader
+
+| Place | Text |
+|---|---|
+| Switch | `Buffer`, `Auto`, `Off`, `On` |
+| Status | `Auto`, `Off`, the tag `Desktop` |
+| Settings > Capture | `Follow games`, `Desktop` |
+| Row `Now` | `None`, the tag `Desktop` |
+
+| Element | Name |
+|---|---|
+| Switch | `Buffer`, with `aria-checked` true only while the buffer records, and the status as its description |
+| Status | The full text of section 17.4 |
+| Tag `Desktop` | The text `Desktop`. The full text of the status has `the desktop`. |
+| Symbol of `Auto` | `aria-hidden`: the status has the word |
+| Help glyphs | `Help: Follow games`, `Help: Desktop` |
+| The 2 switches of Settings | `Follow games`, `Desktop` |
+
+Each tooltip is 1 sentence of 20 words or fewer. Each label has 1 or 2 words.
+
+### 17.10 Keys
+
+1. No key is new. The `Buffer` switch has no key of its own, as before: a key that stops the recording by accident costs clips.
+2. The switch is one Tab stop after the tabs. Space changes it, as for each switch.
+3. In Settings > Capture the Tab order is: `Follow games` (help glyph, switch), `Desktop` (help glyph, switch), then the 3 older rows.
+
+### 17.11 States with no color (additions to section 9)
+
+| State | Signal |
+|---|---|
+| fn8 waits for a game | The symbol with 4 corners, and the first cell of the switch is inverse and reads `Auto` |
+| The buffer is off | The empty frame, and the first cell is inverse and reads `Off` |
+| A game records | The frame with a square, the name of the game, and the cell `On` is inverse |
+| The desktop records | The frame with a square, the tag `DESKTOP` in a frame, and the cell `On` is inverse |
+
+### 17.12 Styles, symbol and checks
+
+1. The styles are at the end of `design/v2/components.css` (section "The buffer follows the games"): 2 rules, tokens only, no radius, no color literal. WP-U8 copies them to `ui/src/styles/components.css`.
+2. No class and no token is new. `.switch[data-rest]` gives the first cell a width of 48 px. The tag `Desktop` is `.kind-tag` with the text color.
+3. One symbol is new: `state-auto` in `build.py`, 4 shapes with straight lines only.
+4. `build.py`: `topbar()` has the parameter `switch_html`, and `library()` and `settings()` have the parameter `top`. The sheet of the tray icons uses `tray_table()` and `tray_taskbar()`. The output of each older page is the same as before.
+
+Checks (additions to section 12):
+
+| Check | Fails when |
+|---|---|
+| css | The rules of this section in `components.css` have a radius other than 0, a radius token or a color literal |
+| mockups: buffer | In a top bar with a state (`data-state`) or a rest state (`data-rest`): one of the 2 is missing or has a different value. The first cell does not read the word of its rest state. The switch is on while the buffer does not record, or off while it records. The look of the switch does not show its state. The status says `Auto` and the first cell reads `Off`, or the reverse. The name of the status does not say `Auto`, `Off` or `desktop`. A status that records has no source, or a status that does not record has one. The tag `Desktop` shows for a game, or does not show for the desktop. The status has no symbol. The switch does not point to the status (`aria-describedby`) or has no `title`. |
+
+The self-test has 119 cases (section 16.14 says 107). The 12 new cases: a color literal in the rules of this section, 2 good top bars on one page (must pass), and 10 bad inputs: `Auto` next to a switch that reads `Off`, `Off` next to a switch that reads `Auto`, a switch that is on while fn8 waits, a first cell with the wrong word, a status with no state, a status that records with no source, a game with the tag `Desktop`, the desktop with no tag, an `Auto` status whose name says `Off`, and a switch that does not point to the status. `ui/scripts/design-check.ts` needs the same rule when WP-U8 builds the screens.
+
+### 17.13 Decisions that the integrator must know
+
+The names in this section are those of the contract on master (`capture.auto_buffer`, `capture.desktop`) and of the brief of WP-G3 (`Status.watching`). If WP-G3 uses a different name, the name of WP-G3 is correct.
+
+What the screens need from the engine. The design works without each of them, with the limit that the row gives.
+
+| # | Need | Package | Without it |
+|---|---|---|---|
+| 1 | `Status.watching` is true while no buffer runs and a game can start the buffer | WP-G3 | The top bar shows `Off` where this design shows `Auto` |
+| 2 | `watching` is false while the game that the user turned off still runs (rule 1 of WP-G3: that game does not start the buffer again) | WP-G3 | The top bar shows `Auto` while that game has the focus and nothing records |
+| 3 | `watching` is false while no program can start the buffer: `Auto start` is off and no added program is on | WP-G3 | The top bar shows `Auto`, and no game starts the buffer |
+| 4 | During a change between the desktop and a game, `Status.state` stays `buffering`. Only `Status.game` changes. | WP-G3 | WP-U8 keeps the look of `On` for 1 s after a change that no click caused. A real stop then shows 1 s late. |
+| 5 | `Status.game` is empty while the desktop records, or a field of WP-G3 says so | WP-G3 | No tag `Desktop`. If the recorder sends a name such as `Desktop` in `game`, the queue of `Wait for game` never runs while `Desktop` is on. |
+| 6 | The tray: the tooltips and the menu texts of section 17.7, and no icon change during a change of the source | WP-G3 | The tray says `fn8: off` while fn8 waits |
+
+More decisions:
+
+1. The app sends only `Request::SetBuffer`. This design needs no new request and no new config field.
+2. The first cell of the switch can differ from the result in the 2 cases of section 17.4, rule 2. A design with no difference needs the name of the game in `Status` while the buffer is off.
+3. The full text of `Off` uses 2 config values (`capture.auto_buffer`, `games.auto_arm`). It is wrong in 1 rare case: `Auto start` is off, an added program is on, and the user turned its buffer off. The text then says that the buffer stays off, and the next added program starts it.
+4. `Follow games` (Capture) and `Auto start` (Games) are 2 switches with a close meaning. The sentence of the owner ("the buffer turns on or off automatically ... an option in the settings") also describes `Auto start`. If the owner expects that `Follow games` off means "no game starts the buffer", that is `Auto start` off. Question 4 of section 17.14 asks.
+5. The tooltip of `Desktop` says that the microphone stays on. This comes from the tooltip of `Microphone` ("fn8 opens it only while the buffer is on"). It was not measured with a recorder.
+6. Section 3.3 of `design/spec.md` has `Buffering: screen`. The word is now `the desktop`, in the app and in the tray.
+7. The older mockups show the top bar of version 2 (section 17.2).
+8. The tray icon of `Auto` is a proposal. No file in `assets/` changed.
+9. Nobody used this design with a real recorder, a real game or a real tray. The mockups are static. The owner must accept the look.
+
+### 17.14 Questions for the owner
+
+| # | Question | In the mockups | The other answer |
+|---|---|---|---|
+| 1 | Are the 5 words of section 17.1 good? | `Auto`, the tag `Desktop`, `Follow games`, `Desktop`, the symbol with 4 corners | A different word for one of them |
+| 2 | Is the switch right with 2 cells, where the first cell reads `Auto` or `Off`? | Yes | `3 cells`: `Off`, `Auto` and `On` that you select (the last picture of `components-buffer.html`). The engine then needs a request for `Auto` and an `Off` that stays. |
+| 3 | Tray: does `Auto` get its own icon? | A: yes, the 4 corners | `b`: `Auto` keeps the icon of `Off` |
+| 4 | Are the 2 rows right in the section Capture, with `Auto start` in the section Games? | Yes | `games`: both rows go below `Auto start`. Or `one switch`: say which of the 2 you do not need. |
+
+### 17.15 Not in this version
+
+| Left out | Reason |
+|---|---|
+| A switch with the 3 cells `Off`, `Auto`, `On` | `Auto` is a state that fn8 goes to, not a value that the user selects. The engine has one request (`SetBuffer`), and with `Follow games` on it has no `Off` that stays. |
+| A snackbar, a sound or a flash at a change of the source | The owner: "seamlessly". The status text is the only sign. |
+| A mark on a clip that holds the desktop and a game | WP-G3 decides what a clip holds right after a change. The card has no place for a 2nd source. |
+| The name of the game in the state `Off` (`Off · Valorant`) | `Status` has no game while the buffer is off |
+| A key for the `Buffer` switch | A wrong key stops the recording |
+| A question before `Desktop` turns on | The switch is easy to turn off, and its tooltip names the microphone |
+| A tray icon for the desktop | The tray shows the state. The tooltip and the top bar show the source. |
+| A change of the row `Auto start` | WP-D8, approved. Question 4 asks the owner. |

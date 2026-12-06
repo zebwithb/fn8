@@ -3175,3 +3175,17 @@ button.job-name:hover {
 .job-target .kind-tag {
   margin-left: 6px;
 }
+
+/* ---------- The buffer follows the games: the state Auto and the desktop ---------- */
+
+/* The Buffer switch of the top bar. Its first cell names the state with no recording: Auto or Off.
+   Both words get the same width, so that the status does not move when the word changes. */
+.switch[data-rest] .switch-cell--off {
+  min-width: 48px;
+}
+
+/* The tag Desktop in the recorder status and in the row Now: the buffer records the desktop and no game. */
+.status .kind-tag,
+.setting-control .kind-tag {
+  color: var(--text);
+}

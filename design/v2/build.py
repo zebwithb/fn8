@@ -63,6 +63,8 @@ ICONS = {
     "state-error": "M8 1 L15.5 14.5 H0.5 Z M7 6 V10 H9 V6 Z M7 11.5 V13.5 H9 V11.5 Z",
     # A job of the export queue that the user cancelled.
     "minus": "M3 7 H13 V9 H3 Z",
+    # The recorder waits for a game (section 17): the 4 corners of the frame of Off. The proposed tray icon has the same shape.
+    "state-auto": "M1 1 H6 V3 H3 V6 H1 Z M10 1 H15 V6 H13 V3 H10 Z M13 10 H15 V15 H10 V13 H13 Z M1 10 H3 V13 H6 V15 H1 Z",
     # The edited version of a clip (section 16): a pencil, on a size badge and in the Copy button of the editor.
     "edit": "M11.5 1.5 L14.5 4.5 L13 6 L10 3 Z M9 4 L12 7 L5.5 13.5 L1.5 14.5 L2.5 10.5 Z",
 }
@@ -232,7 +234,8 @@ def status(kind: str) -> str:
     return f'<div class="status{cls}" role="status" aria-label="{full}" title="{full}">{ico(icon)}{data(text)}</div>'
 
 
-def topbar(active: str, state: str = "buffering", status_html: str = "") -> str:
+def topbar(active: str, state: str = "buffering", status_html: str = "", switch_html: str = "") -> str:
+    """`status_html` and `switch_html`: a recorder status and a Buffer switch other than those of version 2 (section 17)."""
     def tab(name: str, label: str, key: str, href: str) -> str:
         current = ' aria-current="page"' if name == active else ""
         return f'<a class="tab" href="{href}" title="{label} ({key})"{current}>{label}</a>'
@@ -246,7 +249,7 @@ def topbar(active: str, state: str = "buffering", status_html: str = "") -> str:
         + tab("settings", "Settings", "Ctrl+,", "settings.html")
         + "</nav>"
         + (status_html or status(state))
-        + switch("Buffer", buffer_on, "Buffer")
+        + (switch_html or switch("Buffer", buffer_on, "Buffer"))
         + "</header>"
     )
 
@@ -477,12 +480,16 @@ def library(
     selecting: bool = False,
     overlay: str = "",
     queue: str = "",
+    top: str = "",
 ) -> str:
-    """`overlay`: a part that lies on the screen, above the status bar (the queue). `queue`: the Queue button."""
+    """`overlay`: a part that lies on the screen, above the status bar (the queue). `queue`: the Queue button.
+
+    `top`: a top bar other than that of version 2 (section 17).
+    """
     if not grid:
         grid = grid_with({}, selecting=selecting)
     body = (
-        topbar("library", state)
+        (top or topbar("library", state))
         + '<main class="screen"><div class="library-body">'
         + sidebar_library()
         + f'<section class="library-main" aria-label="Clips">{tool or toolbar()}{bar}<div class="clip-scroll">{grid}</div>{extra}</section>'
@@ -1220,10 +1227,12 @@ def settings(
     title: str = "",
     queue: str = "",
     status_html: str = "",
+    top: str = "",
 ) -> str:
     """One settings section. `fill`: the section takes the height of the pane, so that a list in it scrolls and the page does not.
 
     `queue`: the Queue button of the status bar. `status_html`: a recorder status other than the default.
+    `top`: a top bar other than that of version 2 (section 17).
     """
     items = "".join(
         f'<li><a class="nav-item" href="{href}"{CURRENT if name == current else ""}><span>{name}</span></a></li>' for name, href in SECTIONS.items()
@@ -1234,7 +1243,7 @@ def settings(
         f'<h2 class="day-header"><span class="label">{current}</span></h2>{rows}</section></div>'
     )
     body = (
-        topbar("settings", state, status_html)
+        (top or topbar("settings", state, status_html))
         + f'<main class="screen"><div class="settings-body">{side}{pane}</div>{extra}'
         + statusbar("Settings", data("fn8 0.1.0"), queue=queue)
         + "</main>"
@@ -3021,34 +3030,48 @@ def components() -> str:
     return page("Components", body, sheet=True)
 
 
-def tray_icons() -> str:
-    states = [
-        ("off", "Off", "An empty square frame", "fn8: off"),
-        ("buffering", "Buffering", "A square frame with a solid square in the center", "fn8: buffering Valorant, 30 s, 20 MB"),
-        ("saving", "Saving", "A solid square with a down arrow, for 1 s", "fn8: saving clip"),
-        ("error", "Error", "A solid triangle with an exclamation mark", "fn8: Encoder stopped"),
-    ]
+TRAY_STATES = [
+    ("off", "Off", "An empty square frame", "fn8: off"),
+    ("buffering", "Buffering", "A square frame with a solid square in the center", "fn8: buffering Valorant, 30 s, 20 MB"),
+    ("saving", "Saving", "A solid square with a down arrow, for 1 s", "fn8: saving clip"),
+    ("error", "Error", "A solid triangle with an exclamation mark", "fn8: Encoder stopped"),
+]
+
+
+def tray_image(state: str, size: int) -> str:
+    """The picture of a tray icon. Auto is a proposal (section 17.7): its pictures are in icons/tray/, and fn8 has no ICO file for it."""
+    return f"../icons/tray/auto-{size}.png" if state == "auto" else f"../icons/preview/{state}-{size}.png"
+
+
+def tray_taskbar(theme: str, states: list[str]) -> str:
+    icons = "".join(f'<img src="{tray_image(state, 16)}" alt="{state}">' for state in states)
+    return f'<div class="taskbar taskbar--{theme}">{icons}<span data-doc>21:30<br>04/12/2026</span></div>'
+
+
+def tray_table(states: list[tuple[str, str, str, str]]) -> str:
+    """One row for each state: the 4 sizes on both taskbars, the 16 px image 8 times larger, and the tooltip."""
     rows = ""
     for state, name, shape, tooltip in states:
         sizes = "".join(
-            f'<span class="swatch swatch--{theme}"><img src="../icons/preview/{state}-{size}.png" width="{size}" height="{size}" alt="{name}, {size} px, {theme} taskbar"></span>'
+            f'<span class="swatch swatch--{theme}"><img src="{tray_image(state, size)}" width="{size}" height="{size}" alt="{name}, {size} px, {theme} taskbar"></span>'
             for theme in ("dark", "light")
             for size in (16, 20, 24, 32)
         )
         zoom = "".join(
-            f'<span class="swatch swatch--zoom swatch--{theme}"><img src="../icons/preview/{state}-16.png" alt="{name}, 16 px, 8 times larger, {theme} taskbar"></span>'
+            f'<span class="swatch swatch--zoom swatch--{theme}"><img src="{tray_image(state, 16)}" alt="{name}, 16 px, 8 times larger, {theme} taskbar"></span>'
             for theme in ("dark", "light")
         )
+        file = "A proposal, no file" if state == "auto" else f"assets/tray/{state}.ico"
         rows += (
-            f'<tr><td data-doc><b>{name}</b><br><span class="dim">assets/tray/{state}.ico</span></td><td data-doc>{shape}</td>'
+            f'<tr><td data-doc><b>{name}</b><br><span class="dim">{file}</span></td><td data-doc>{shape}</td>'
             f'<td><div class="inline-control">{sizes}</div></td><td><div class="inline-control">{zoom}</div></td><td class="dim" data-doc>{tooltip}</td></tr>'
         )
-
-    def taskbar(theme: str) -> str:
-        icons = "".join(f'<img src="../icons/preview/{state}-16.png" alt="{state}">' for state, _, _, _ in states)
-        return f'<div class="taskbar taskbar--{theme}">{icons}<span data-doc>21:30<br>04/12/2026</span></div>'
-
     head = "".join(doc("th", text) for text in ("State", "Shape", "Dark and light taskbar", "16 px, 8 times larger", "Tooltip"))
+    return f'<table class="sheet-table"><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table>'
+
+
+def tray_icons() -> str:
+    states = [state for state, _, _, _ in TRAY_STATES]
     body = (
         doc("h1", "fn8 v2 tray icons")
         + doc(
@@ -3058,11 +3081,240 @@ def tray_icons() -> str:
             "sheet-lead",
         )
         + doc("h2", "The 4 states at 16, 20, 24 and 32 px")
-        + f'<table class="sheet-table"><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table>'
+        + tray_table(TRAY_STATES)
         + doc("h2", "In the taskbar at 100% scale")
-        + row(specimen("Dark taskbar", taskbar("dark")), specimen("Light taskbar", taskbar("light")))
+        + row(specimen("Dark taskbar", tray_taskbar("dark", states)), specimen("Light taskbar", tray_taskbar("light", states)))
     )
     return page("Tray icons", body, sheet=True)
+
+
+# ---------------------------------------------------------------- the buffer follows the games (WP-D12)
+
+# The Buffer switch of the top bar has 3 states: Off, Auto (fn8 waits for a game) and On. The buffer records a
+# game or the desktop. The styles of this section are at the end of components.css.
+# The older pages keep the top bar of version 2. Each game and each number is invented.
+
+TIP_FOLLOW = "When you turn the buffer off, the next game starts it again."
+TIP_FOLLOW_OFF = "When you turn the buffer off, it stays off until you turn it on."
+TIP_DESKTOP = "fn8 records the desktop while no game runs, so the buffer and the microphone stay on."
+TIP_CAPTURE_SOURCE = "Window shows only the game, and fn8 uses the monitor if the window gives no frames for 3 s."
+TIP_NOW_DESKTOP = "fn8 records the desktop now, because no game runs."
+TIP_NOW_AUTO = "fn8 waits for a game, so use Add game if your game runs."
+
+DESKTOP_TAG = '<span class="kind-tag">Desktop</span>'
+
+# view: (data-state, data-source, symbol, text on the screen, full text for the tooltip and the screen reader)
+BUFFER_VIEWS = {
+    "auto": ("auto", "", "state-auto", "<span>Auto</span>", "Auto. The buffer starts when a game has focus."),
+    "game": ("buffering", "game", "state-buffering", data("Valorant · 30 s · 20 MB"), "Buffering: Valorant, 30 s, 20 MB"),
+    "desktop": ("buffering", "desktop", "state-buffering", DESKTOP_TAG + data("30 s · 20 MB"), "Buffering: the desktop, 30 s, 20 MB"),
+    "off": ("off", "", "state-off", "<span>Off</span>", "Off. The next game starts the buffer."),
+    "off-stays": ("off", "", "state-off", "<span>Off</span>", "Off. The buffer stays off until you turn it on."),
+}
+
+_status_numbers = itertools.count(1)
+
+
+def buffer_rest(view: str, follow: bool) -> str:
+    """The first cell of the Buffer switch: the state with no recording. While the buffer records, the setting gives the word."""
+    if view in ("game", "desktop"):
+        return "auto" if follow else "off"
+    return "auto" if view == "auto" else "off"
+
+
+def buffer_title(view: str, follow: bool) -> str:
+    """What a click on the Buffer switch does."""
+    if view == "auto":
+        return "Start now: fn8 records the desktop"
+    if view == "off":
+        return "Start now"
+    if not follow:
+        return "Stop: the buffer stays off"
+    return "Stop for this game" if view == "game" else "Stop: back to Auto"
+
+
+def buffer_switch(view: str, follow: bool = True, status_id: str = "") -> str:
+    """The Buffer switch of section 17: 2 cells. The first cell reads Auto or Off, the second cell reads On."""
+    rest = buffer_rest(view, follow)
+    described = f' aria-describedby="{status_id}"' if status_id else ""
+    checked = " checked" if view in ("game", "desktop") else ""
+    return (
+        f'<label class="switch" data-rest="{rest}" title="{buffer_title(view, follow)}"><span>Buffer</span>'
+        f'<input class="visually-hidden" type="checkbox" role="switch" aria-label="Buffer"{described}{checked}>'
+        f'<span class="switch-cells" aria-hidden="true"><span class="switch-cell switch-cell--off">{rest.capitalize()}</span>'
+        '<span class="switch-cell switch-cell--on">On</span></span></label>'
+    )
+
+
+def buffer_topbar(active: str, view: str, follow: bool = True) -> str:
+    """The top bar of section 17. `view`: auto, game, desktop or off. `follow`: capture.auto_buffer."""
+    number = next(_status_numbers)
+    status_id = "buffer-status" if number == 1 else f"buffer-status-{number}"
+    state, source, icon, text, full = BUFFER_VIEWS["off-stays" if view == "off" and not follow else view]
+    source_html = f' data-source="{source}"' if source else ""
+    status_html = f'<div class="status" id="{status_id}" data-state="{state}"{source_html} role="status" aria-label="{full}" title="{full}">{ico(icon)}{text}</div>'
+    return topbar(active, status_html=status_html, switch_html=buffer_switch(view, follow, status_id))
+
+
+def buffer_auto() -> str:
+    """fn8 waits for a game: nothing records."""
+    return library("Buffer: Auto", top=buffer_topbar("library", "auto"))
+
+
+def buffer_game() -> str:
+    """A game records. The first cell of the switch reads Auto: after the game, fn8 waits again."""
+    return library("Buffer: a game records", top=buffer_topbar("library", "game"))
+
+
+def buffer_desktop() -> str:
+    """The desktop records: the tag Desktop is where the name of the game is."""
+    return library("Buffer: the desktop records", top=buffer_topbar("library", "desktop"))
+
+
+def buffer_off() -> str:
+    """The user turned the buffer off while a game runs. The next game starts the buffer again."""
+    return library("Buffer: Off", top=buffer_topbar("library", "off"))
+
+
+def capture_rows(follow: bool = True, desktop: bool = False, tip: str = "") -> str:
+    """The section Capture with its 2 new rows. `tip`: the row whose tooltip is open, "follow" or "desktop"."""
+    return (
+        setting("Follow games", TIP_FOLLOW if follow else TIP_FOLLOW_OFF, switch("Follow games", follow), tip_open=tip == "follow")
+        + setting("Desktop", TIP_DESKTOP, switch("Desktop", desktop), tip_open=tip == "desktop")
+        + setting("Source", TIP_CAPTURE_SOURCE, segmented(["Window", "Monitor"], "Window", "Source"))
+        + setting("Max FPS", "fn8 uses 30 fps when a long clip needs it to stay sharp.", select("60", "Max FPS"))
+        + setting("Pointer", "Shows the mouse pointer in the clip.", switch("Pointer", True))
+    )
+
+
+def capture_view(title: str, view: str, follow: bool = True, desktop: bool = False, tip: str = "") -> str:
+    return settings("Capture", capture_rows(follow, desktop, tip), title=title, top=buffer_topbar("settings", view, follow))
+
+
+def settings_capture_follow() -> str:
+    """The default: Follow games is on, Desktop is off, and fn8 waits for a game."""
+    return capture_view("Settings, Capture, Follow games", "auto", tip="follow")
+
+
+def settings_capture_desktop() -> str:
+    """Desktop is on: the buffer records the desktop at once, with no click on the top bar."""
+    return capture_view("Settings, Capture, Desktop on", "desktop", desktop=True, tip="desktop")
+
+
+def settings_capture_follow_off() -> str:
+    """Follow games is off, and the user turned the buffer off: it stays off."""
+    return capture_view("Settings, Capture, Follow games off", "off", follow=False, tip="follow")
+
+
+def components_buffer() -> str:
+    """Each state of section 17 on one sheet."""
+
+    def bar(label: str, view: str, follow: bool = True) -> str:
+        return row(specimen(label, f'<div style="width: 720px">{buffer_topbar("library", view, follow)}</div>'))
+
+    def rows(label: str, content: str, room: int = 0) -> str:
+        return specimen(label, f'<div style="width: 440px; padding-bottom: {room}px">{content}</div>')
+
+    def click(follow: bool, state: str, view: str, then: str) -> str:
+        sends = "on: false" if view in ("game", "desktop") else "on: true"
+        return (
+            f'<tr><td data-doc>{"On" if follow else "Off"}</td><td data-doc><b>{state}</b></td><td>{buffer_switch(view, follow)}</td>'
+            f'<td class="dim" data-doc>{sends}</td><td data-doc>{then}</td><td class="dim" data-doc>{buffer_title(view, follow)}</td></tr>'
+        )
+
+    head = "".join(doc("th", text) for text in ("Follow games", "State", "Switch", "A click sends", "Then", "Title of the switch"))
+    clicks = (
+        click(True, "Auto", "auto", "On. fn8 records the desktop. The next game takes its place, and after that game the desktop records again.")
+        + click(True, "On, a game", "game", "Off until this game closes. Then Auto, or the desktop if Desktop is on.")
+        + click(True, "On, the desktop", "desktop", "Auto. Each game still starts the buffer.")
+        + click(True, "Off", "off", "On. fn8 records again.")
+        + click(False, "Auto", "auto", "On. fn8 records the desktop until a game has focus.")
+        + click(False, "On", "game", "Off. No game starts the buffer.")
+        + click(False, "Off", "off", "On. Games start the buffer again.")
+    )
+    body = (
+        doc("h1", "fn8 v2 components: the buffer follows the games")
+        + doc(
+            "p",
+            "The Buffer switch keeps 2 cells. The first cell names the state with no recording: Auto (fn8 waits for a game) or Off. "
+            'The status at its left shows what records: a game by its name, the desktop by the tag Desktop. Add "#light" to the address for the light theme.',
+            "sheet-lead",
+        )
+        + doc("h2", "Top bar with Follow games on (the default)")
+        + bar("Auto: fn8 waits for a game, nothing records", "auto")
+        + bar("On: a game records", "game")
+        + bar("On: the desktop records", "desktop")
+        + bar("Off: the user turned the buffer off while a game runs. The next game starts it again.", "off")
+        + doc("h2", "Top bar with Follow games off")
+        + bar("Auto: fn8 waits for a game, as with Follow games on", "auto", False)
+        + bar("On: the first cell reads Off, because a click turns the buffer off until the next click", "game", False)
+        + bar("Off: it stays off, and no game starts the buffer", "off", False)
+        + doc("h2", "A click on the switch: each click sends Request::SetBuffer")
+        + f'<table class="sheet-table"><thead><tr>{head}</tr></thead><tbody>{clicks}</tbody></table>'
+        + doc("h2", "Settings > Capture: the 2 new rows")
+        + row(
+            rows("The default", setting("Follow games", TIP_FOLLOW, switch("Follow games", True)) + setting("Desktop", TIP_DESKTOP, switch("Desktop", False))),
+            rows("Desktop on", setting("Follow games", TIP_FOLLOW, switch("Follow games", True)) + setting("Desktop", TIP_DESKTOP, switch("Desktop", True))),
+        )
+        + row(
+            rows("Tooltip of Follow games, on", setting("Follow games", TIP_FOLLOW, switch("Follow games", True), tip_open=True), 48),
+            rows("Tooltip of Follow games, off", setting("Follow games", TIP_FOLLOW_OFF, switch("Follow games", False), tip_open=True), 48),
+            rows("Tooltip of Desktop", setting("Desktop", TIP_DESKTOP, switch("Desktop", False), tip_open=True), 48),
+        )
+        + doc("h2", "Settings > Games: the row Now")
+        + row(
+            rows("A game records", now_row("Valorant")),
+            rows("The desktop records", setting("Now", TIP_NOW_DESKTOP, ico("state-buffering") + DESKTOP_TAG)),
+            rows("fn8 waits for a game", setting("Now", TIP_NOW_AUTO, ico("state-auto") + "<span>None</span>")),
+        )
+        + doc("h2", "The symbols of the recorder state")
+        + row(
+            specimen("Off", ico("state-off")),
+            specimen("Auto (new)", ico("state-auto")),
+            specimen("Buffering", ico("state-buffering")),
+            specimen("Saving", ico("state-saving")),
+            specimen("Error", ico("state-error")),
+        )
+        + doc("h2", "Not proposed: 3 cells that the user selects")
+        + row(
+            specimen(
+                "Auto is a state that fn8 goes to. It is not a value that the user selects: the engine has no request for it.",
+                f'<div class="inline-control"><span>Buffer</span>{segmented(["Off", "Auto", "On"], "Auto", "Buffer")}</div>',
+            )
+        )
+    )
+    return page("Components: the buffer follows the games", body, sheet=True)
+
+
+def tray_auto() -> str:
+    """The proposed tray icon of Auto, with the 4 icons that fn8 ships."""
+    auto = ("auto", "Auto", "The 4 corners of the frame of Off: the sides are open", "fn8: auto, waits for a game")
+    buffering = ("buffering", "Buffering", TRAY_STATES[1][2], "fn8: buffering Valorant, 30 s, 20 MB<br>fn8: buffering the desktop, 30 s, 20 MB")
+    states = [TRAY_STATES[0], auto, buffering, TRAY_STATES[2], TRAY_STATES[3]]
+    names = [state for state, _, _, _ in states]
+    body = (
+        doc("h1", "fn8 v2 tray icons: a proposal for Auto")
+        + doc(
+            "p",
+            "With the default settings, fn8 is in Auto each time that no game runs. Proposal A gives Auto its own icon, so that the icon of Off means only: "
+            "no game starts the buffer. Proposal B keeps the 4 icons: Auto shows the icon of Off, as now, and only the tooltip says Auto. The owner decides.",
+            "sheet-lead",
+        )
+        + doc("h2", "A: the 5 states at 16, 20, 24 and 32 px")
+        + tray_table(states)
+        + doc("h2", "While fn8 waits for a game, at 100% scale")
+        + row(
+            specimen("A, dark taskbar: the icon of Auto", tray_taskbar("dark", ["auto"])),
+            specimen("A, light taskbar", tray_taskbar("light", ["auto"])),
+        )
+        + row(
+            specimen("B, dark taskbar: the icon of Off", tray_taskbar("dark", ["off"])),
+            specimen("B, light taskbar", tray_taskbar("light", ["off"])),
+        )
+        + doc("h2", "A: the 5 icons in one taskbar")
+        + row(specimen("Dark taskbar", tray_taskbar("dark", names)), specimen("Light taskbar", tray_taskbar("light", names)))
+    )
+    return page("Tray icons: Auto", body, sheet=True)
 
 
 PAGES = {
@@ -3144,6 +3396,15 @@ PAGES = {
     "first-run-3-done": ("First run 3: key received", "The key and the sound work", first_run_3_done),
     "components": ("Components", "Each state of each component", components),
     "tray-icons": ("Tray icons", "The 4 monochrome icons on both taskbars", tray_icons),
+    "buffer-auto": ("Buffer: Auto", "fn8 waits for a game, and nothing records", buffer_auto),
+    "buffer-game": ("Buffer: a game records", "The name of the game, and the switch is On", buffer_game),
+    "buffer-desktop": ("Buffer: the desktop records", "The tag Desktop in the place of the game", buffer_desktop),
+    "buffer-off": ("Buffer: Off", "Off for the game that runs now", buffer_off),
+    "settings-capture-follow": ("Settings: Capture, Follow games", "The 2 new rows with their default values", settings_capture_follow),
+    "settings-capture-desktop": ("Settings: Capture, Desktop on", "The buffer records the desktop at once", settings_capture_desktop),
+    "settings-capture-follow-off": ("Settings: Capture, Follow games off", "Off stays until the next click", settings_capture_follow_off),
+    "components-buffer": ("Components: the buffer follows the games", "Each state of the top bar, each click, the 2 rows", components_buffer),
+    "tray-auto": ("Tray icons: Auto", "A proposal: a 5th icon for the state Auto", tray_auto),
 }
 
 
@@ -3168,10 +3429,11 @@ def index() -> str:
 
 def build() -> dict[str, str]:
     """Returns each file name with its content."""
-    global _tip_numbers
+    global _tip_numbers, _status_numbers
     files = {}
     for name, (_, _, make) in PAGES.items():
         _tip_numbers = itertools.count(1)  # the ids of the tooltips start again on each page
+        _status_numbers = itertools.count(1)  # and so do the ids of the recorder status
         files[f"{name}.html"] = make()
     files["index.html"] = index()
     return files
