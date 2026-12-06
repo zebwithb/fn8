@@ -152,7 +152,7 @@ The main thread writes these briefs after it reviews the wave 1 results, because
 | [WP-UP3](workplan/WP-UP3.md) | Install and update from GitHub Releases: signed manifest (Ed25519), delta download, `fn8-setup.exe`, `Online check` opt-out | omp Opus, high | UP1, UP2 |
 | [WP-G2](workplan/WP-G2.md) | Game index: a data file of games and non-games, the games of the PC from launcher data (Steam, Epic, Riot, Battle.net, Ubisoft, EA, GOG, Xbox), game folders (`games.folders`), game names, and the row `Folders`. Owner: "need to work on game detection index, directory and adding executables" | omp Opus, high | G1, REC, U2 |
 | [WP-D8](workplan/WP-D8.md) | Design: Settings > Games with the game list (sources, a switch for each game, folders, add a program) | omp Fable, high | D3 |
-| WP-U4 (next) | Build the game list of WP-D8 in `ui/` and `fn8-ui` on the engine of WP-G2, after the owner approves the screens | omp Opus, medium | G2, D8 |
+| [WP-U4](workplan/WP-U4.md) | Build the game list of WP-D8 in `ui/` and `fn8-ui` on the engine of WP-G2: the index with a switch for each game, `Add game`, `Ignore`, `Add folder`, search; folders that are not game folders are refused. The owner approved the screens (2026-12-06). | omp Opus, high | G2, D8 |
 | WP-Q1 | End-to-end tests: synthetic source to saved clip under each limit | agy Gemini Neon, high | REC |
 | WP-D2 | Design review of the built UI against design v2 | omp Fable, high | U2, U3 |
 
