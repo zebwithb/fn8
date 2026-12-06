@@ -433,7 +433,7 @@ mod tests {
         // Advanced values that Advanced mode hides change nothing.
         let mut config = old_config.clone();
         config.advanced.size_mode = SizeMode::Quality;
-        config.advanced.encoder_speed = EncoderSpeed::Quality;
+        config.advanced.encoder_speed = EncoderSpeed::Slow;
         config.capture.max_fps = 144;
         config.audio.bitrate = 256_000;
         assert_eq!(

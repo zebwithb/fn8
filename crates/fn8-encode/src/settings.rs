@@ -222,7 +222,7 @@ impl EncoderSettings {
 
     /// The bitrate fields and the private options for the encoder open.
     ///
-    /// NVENC speed presets: `Fast` p3, `Balanced` p5 (the setting of earlier builds), `Quality`
+    /// NVENC speed presets: `Fast` p3, `Balanced` p5 (the setting of earlier builds), `Slow`
     /// p7. AMF: the `quality` option `speed`, `balanced`, `quality`.
     pub fn options(&self) -> EncoderOptions {
         let max_rate = self.max_bitrate();
@@ -240,7 +240,7 @@ impl EncoderSettings {
                     match self.speed {
                         EncoderSpeed::Fast => "p3",
                         EncoderSpeed::Balanced => "p5",
-                        EncoderSpeed::Quality => "p7",
+                        EncoderSpeed::Slow => "p7",
                     },
                 );
                 set("tune", "hq");
@@ -264,7 +264,7 @@ impl EncoderSettings {
                     match self.speed {
                         EncoderSpeed::Fast => "speed",
                         EncoderSpeed::Balanced => "balanced",
-                        EncoderSpeed::Quality => "quality",
+                        EncoderSpeed::Slow => "quality",
                     },
                 );
                 match self.rate {
@@ -431,7 +431,7 @@ mod tests {
                 for (speed, value) in [
                     EncoderSpeed::Fast,
                     EncoderSpeed::Balanced,
-                    EncoderSpeed::Quality,
+                    EncoderSpeed::Slow,
                 ]
                 .into_iter()
                 .zip(values)

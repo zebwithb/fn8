@@ -344,6 +344,10 @@ pub enum Theme {
 #[serde(default)]
 pub struct UiConfig {
     pub theme: Theme,
+    /// The export queue starts no job while fn8 records a game, so an export never lowers
+    /// the FPS (`Wait for game`, design v2 section 15.14; owner yes 2026-12-06). Off by
+    /// default.
+    pub wait_for_game: bool,
 }
 
 /// The update check of the app (WP-UP3). Only `fn8-ui.exe` reads it; the recorder never
@@ -376,7 +380,9 @@ pub enum SizeMode {
     Quality,
 }
 
-/// Encoder speed against quality. `Balanced` is the setting of earlier builds.
+/// Encoder speed against quality. `Balanced` is the setting of earlier builds. The owner
+/// (2026-12-06) chose the value names `Fast`, `Balanced`, `Slow`, so `Quality` means only the
+/// size mode `SizeMode::Quality`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EncoderSpeed {
@@ -386,7 +392,7 @@ pub enum EncoderSpeed {
     #[default]
     Balanced,
     /// Slowest preset: best quality per bit, more GPU time.
-    Quality,
+    Slow,
 }
 
 /// Advanced settings, used only while `enabled` is true ([`Config::clip_encode`]). The owner

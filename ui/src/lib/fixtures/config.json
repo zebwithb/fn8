@@ -41,7 +41,8 @@
     ]
   },
   "ui": {
-    "theme": "dark"
+    "theme": "dark",
+    "wait_for_game": false
   },
   "updates": {
     "check_online": true

@@ -68,7 +68,7 @@ export type Resolution = "auto" | "720p" | "1080p" | "1440p" | "2160p";
 /** fn8_types::config::SizeMode */
 export type SizeMode = "limit" | "bitrate" | "quality";
 /** fn8_types::config::EncoderSpeed */
-export type EncoderSpeed = "fast" | "balanced" | "quality";
+export type EncoderSpeed = "fast" | "balanced" | "slow";
 
 /** fn8_types::config::ClipConfig */
 export interface ClipConfig {
@@ -134,6 +134,8 @@ export interface GamesConfig {
 /** fn8_types::config::UiConfig. Only fn8-ui reads it. */
 export interface UiConfig {
   theme: Theme;
+  /** The export queue starts no job while fn8 records a game. */
+  wait_for_game: boolean;
 }
 
 /** fn8_types::config::UpdatesConfig. Only fn8-ui reads it. */

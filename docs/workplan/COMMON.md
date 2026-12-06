@@ -33,6 +33,7 @@ The owner uses this PC while you work.
 7. Short GPU runs (NVENC, video processor) are allowed, because they are invisible. Keep each run under 60 s. Mark GPU tests `#[ignore]` and start their names with `gpu_`. Mark tests that touch live Windows audio or input the same way, with the prefix `live_`.
 8. No system installs, no admin rights, no changes to environment variables or PATH. FFmpeg and libclang come from `scripts/dev-setup.ps1` (the `.dev` folder). If `.dev` is missing in your checkout, run `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev-setup.ps1`. Read `docs/dev-setup.md` if a build cannot find FFmpeg or libclang.
 9. The owner may play a game while you work. Start each build and each test run through `scripts/low.cmd`: below-normal priority and 4 build jobs. Example: `scripts/low.cmd cargo test -p fn8-types`. Use it also for `bun` and `python` runs that take more than a few seconds.
+10. Never run the D3D11 export path on the GPU of this PC (`FN8_EXPORT_FORCE_D3D11`, or any new D3D11 video-processor code). On 2026-12-06 one such test reset the NVIDIA driver (System log `nvlddmkm` 153), which can black out the owner's screens. The owner then decided that this path is never tested on this PC. A new GPU code path of any kind needs the owner's yes before its first GPU run, and no texture may have an odd width or height in its chroma plane.
 
 ## 3. Git and files
 

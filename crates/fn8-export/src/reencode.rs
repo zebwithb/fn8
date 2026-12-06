@@ -131,7 +131,7 @@ const fn nvenc_preset(codec: VideoCodec, speed: EncoderSpeed, height: u32) -> &'
         (EncoderSpeed::Balanced, VideoCodec::H264) => "p3",
         (EncoderSpeed::Balanced, VideoCodec::Av1) if height <= 1080 => "p3",
         (EncoderSpeed::Balanced, VideoCodec::Av1) => "p4",
-        (EncoderSpeed::Quality, _) => "p7",
+        (EncoderSpeed::Slow, _) => "p7",
     }
 }
 
@@ -140,7 +140,7 @@ const fn amf_quality(speed: EncoderSpeed) -> &'static str {
     match speed {
         EncoderSpeed::Fast => "speed",
         EncoderSpeed::Balanced => "balanced",
-        EncoderSpeed::Quality => "quality",
+        EncoderSpeed::Slow => "quality",
     }
 }
 
@@ -1171,7 +1171,7 @@ mod tests {
     /// rules map to the rate control of each vendor.
     #[test]
     fn encoder_options_follow_the_speed_and_the_size_rule() {
-        use EncoderSpeed::{Balanced, Fast, Quality};
+        use EncoderSpeed::{Balanced, Fast, Slow};
         let nv = |codec, height, speed| {
             let o = encoder_options(
                 Vendor::Nvidia,
@@ -1183,7 +1183,7 @@ mod tests {
         assert_eq!(nv(VideoCodec::Av1, 1080, Balanced), "p3");
         assert_eq!(nv(VideoCodec::Av1, 1440, Balanced), "p4");
         assert_eq!(nv(VideoCodec::Av1, 1080, Fast), "p1");
-        assert_eq!(nv(VideoCodec::H264, 720, Quality), "p7");
+        assert_eq!(nv(VideoCodec::H264, 720, Slow), "p7");
 
         let cq = encoder_options(
             Vendor::Nvidia,
@@ -1199,7 +1199,7 @@ mod tests {
         assert_eq!(option(&amd, "preset"), None);
         let amd_cq = encoder_options(
             Vendor::Amd,
-            &settings(VideoCodec::Av1, 1080, Rate::Quality(80), Quality),
+            &settings(VideoCodec::Av1, 1080, Rate::Quality(80), Slow),
         );
         assert_eq!(option(&amd_cq, "rc"), Some("cqp"));
         assert_eq!(option(&amd_cq, "qp_p"), Some("116"));

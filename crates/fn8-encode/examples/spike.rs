@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! cargo run -p fn8-encode --example spike -- --seconds 10 --out scratch/spike.mp4 [--synthetic] [--noise]
-//!     [--speed fast|balanced|quality] [--bitrate <bits per second>] [--stats-json <file.json>]
+//!     [--speed fast|balanced|slow] [--bitrate <bits per second>] [--stats-json <file.json>]
 //! ```
 //!
 //! Without `--synthetic`, the spike captures the primary monitor. That needs the environment
@@ -107,7 +107,7 @@ mod spike {
                     args.speed = match value("--speed")?.to_ascii_lowercase().as_str() {
                         "fast" => EncoderSpeed::Fast,
                         "balanced" => EncoderSpeed::Balanced,
-                        "quality" => EncoderSpeed::Quality,
+                        "slow" => EncoderSpeed::Slow,
                         other => return Err(Failure::Usage(format!("unknown speed {other}"))),
                     };
                 }

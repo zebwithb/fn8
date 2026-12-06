@@ -57,10 +57,10 @@ const fn encode_ms_per_mpixel(codec: VideoCodec, speed: EncoderSpeed) -> f64 {
     match (codec, speed) {
         (VideoCodec::H264, EncoderSpeed::Fast) => 0.5,
         (VideoCodec::H264, EncoderSpeed::Balanced) => 0.7,
-        (VideoCodec::H264, EncoderSpeed::Quality) => 1.5,
+        (VideoCodec::H264, EncoderSpeed::Slow) => 1.5,
         (VideoCodec::Av1, EncoderSpeed::Fast) => 0.45,
         (VideoCodec::Av1, EncoderSpeed::Balanced) => 0.62,
-        (VideoCodec::Av1, EncoderSpeed::Quality) => 1.35,
+        (VideoCodec::Av1, EncoderSpeed::Slow) => 1.35,
     }
 }
 

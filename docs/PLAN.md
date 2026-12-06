@@ -270,14 +270,14 @@ Constant quality 1 to 100 (100 = best) maps linearly, rounded, to the quantizer 
 
 AMF QVBR: "1 to be the worst quality, and 51 to be the best quality" (AMF wiki, Rate Control Methods). So all rows span the H.264 quantizers 45 to 15.
 
-**Encoder speed** (`advanced.encoder_speed`). `Balanced` is the setting of earlier builds. NVENC: `Fast` p3, `Balanced` p5, `Quality` p7. AMF: the `quality` option `speed`, `balanced`, `quality`. Measured on the owner PC (RTX 4070, `gpu_encoder_speeds_measure_the_encode_time`, 2 runs on 2026-12-06): 600 frames of the synthetic test pattern, 1080p60 at 12.5 Mbps, mean time of the `avcodec_send_frame` and `avcodec_receive_packet` calls per frame (p95 in brackets):
+**Encoder speed** (`advanced.encoder_speed`). `Balanced` is the setting of earlier builds. NVENC: `Fast` p3, `Balanced` p5, `Slow` p7. AMF: the `quality` option `speed`, `balanced`, `quality`. Measured on the owner PC (RTX 4070, `gpu_encoder_speeds_measure_the_encode_time`, 2 runs on 2026-12-06): 600 frames of the synthetic test pattern, 1080p60 at 12.5 Mbps, mean time of the `avcodec_send_frame` and `avcodec_receive_packet` calls per frame (p95 in brackets):
 
-| Encoder | `Fast` | `Balanced` | `Quality` |
+| Encoder | `Fast` | `Balanced` | `Slow` |
 |---|---|---|---|
 | `h264_nvenc` | 1.63 to 1.80 ms (3.6 to 5.0) | 3.55 to 5.70 ms (4.9 to 11.5) | 5.44 to 7.14 ms (9.2 to 13.4) |
 | `av1_nvenc` | 1.54 to 2.21 ms (3.8 to 7.1) | 2.23 to 3.95 ms (3.8 to 11.4) | 2.69 to 4.18 ms (3.7 to 9.6) |
 
-The test pattern is easy content; a game takes more encoder time. The encoder is a fixed-function block, so the time per frame is not FPS cost of the game; `Quality` can still raise it at 120 fps and more.
+The test pattern is easy content; a game takes more encoder time. The encoder is a fixed-function block, so the time per frame is not FPS cost of the game; `Slow` can still raise it at 120 fps and more.
 
 **GPU** (`advanced.gpu`). An adapter description that names a present adapter gives the D3D11 device, the capture frame pool and the encoder on that adapter. An absent or missing name gives the high-performance adapter (the default of earlier builds); a missing name gives one log line and the line `the GPU "<name>" is not present: fn8 uses <adapter>`. Windows.Graphics.Capture also delivers frames of a window or monitor that another adapter shows: Windows copies them between the GPUs through system memory, which is slower (Microsoft, Windows.UI.Composition-Win32-Samples issue 61). So a chosen adapter records, but it can cost more than the adapter that shows the game. `fn8_capture::adapters()` lists the hardware adapters for the GPU list of the app.
 

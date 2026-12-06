@@ -109,7 +109,7 @@ CUDA work from 2 threads on one context is slower when the GPU filters and the e
    |---|---|---|---|---|
    | Fast | p1 | p1 | p1 | speed |
    | Balanced | p3 | p3 | p4 | balanced |
-   | Quality | p7 | p7 | p7 | quality |
+   | Slow | p7 | p7 | p7 | quality |
 
    H.264 `p3` has the VMAF of `p5` at half the time. AV1 `p3` loses 0.14 VMAF at 1080p60 (limit 0.5), but 0.81 at 1440p60, so larger AV1 pictures take `p4` (0.27 lower).
 4. **Copy instead of a re-encode.** A re-encode job without edits, whose source has the codec of the profile, fits the limit, the resolution rule and the frame rate, and keeps its audio bitrate, copies the source packets (the keyframe copy). Example: (c) from the H.264 source (47.5 MB fits 50 MB) and (d) from the AV1 source. If the copied file is over the limit after the mux, the export re-encodes.

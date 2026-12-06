@@ -125,9 +125,13 @@ pub fn update_config_toml(existing_toml: &str, config: &Config) -> Result<String
     set(t, "deny", Some(edit_value(deny)?));
     set(t, "folders", Some(edit_value(folders)?));
 
-    let UiConfig { theme } = ui;
+    let UiConfig {
+        theme,
+        wait_for_game,
+    } = ui;
     let t = section(root, "ui");
     set(t, "theme", Some(edit_value(theme)?));
+    set(t, "wait_for_game", Some(edit_value(wait_for_game)?));
 
     let UpdatesConfig { check_online } = updates;
     let t = section(root, "updates");
@@ -307,6 +311,7 @@ answer = 42
             },
             ui: UiConfig {
                 theme: Theme::Light,
+                wait_for_game: true,
             },
             updates: UpdatesConfig {
                 check_online: false,
@@ -317,7 +322,7 @@ answer = 42
                 video_bitrate: 40_000_000,
                 quality: 90,
                 min_bits_per_pixel: Some(0.02),
-                encoder_speed: EncoderSpeed::Quality,
+                encoder_speed: EncoderSpeed::Slow,
                 gpu: Some("Example GPU".into()),
             },
             start_with_windows: true,

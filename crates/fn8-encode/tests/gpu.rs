@@ -261,7 +261,7 @@ fn gpu_encoder_speeds_measure_the_encode_time() {
         for speed in [
             EncoderSpeed::Fast,
             EncoderSpeed::Balanced,
-            EncoderSpeed::Quality,
+            EncoderSpeed::Slow,
         ] {
             let settings = EncoderSettings {
                 codec,

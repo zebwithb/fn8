@@ -199,7 +199,7 @@ const checks = {
     confirm: object<ConfirmConfig>({ sound: bool, volume: uint }),
     storage: object<StorageConfig>({ folder: nullable(str), cap_bytes: nullable(uint) }),
     games: object<GamesConfig>({ auto_arm: bool, allow: array(str), deny: array(str), folders: array(str) }),
-    ui: object<UiConfig>({ theme: oneOf("dark", "light", "system") }),
+    ui: object<UiConfig>({ theme: oneOf("dark", "light", "system"), wait_for_game: bool }),
     updates: object<UpdatesConfig>({ check_online: bool }),
     advanced: object<AdvancedConfig>({
       enabled: bool,
@@ -207,7 +207,7 @@ const checks = {
       video_bitrate: uint,
       quality: uint,
       min_bits_per_pixel: nullable(num),
-      encoder_speed: oneOf("fast", "balanced", "quality"),
+      encoder_speed: oneOf("fast", "balanced", "slow"),
       gpu: nullable(str),
     }),
     start_with_windows: bool,
