@@ -1,7 +1,14 @@
 # Changelog
 
-## 0.1.189
+## 0.1.217
 
+- Settings > Clip: `Resolution` (Auto, 720p, 1080p, 1440p, 4K) at 60 fps. fn8 never scales a picture up.
+- `Advanced`: limits up to 1 GB, a fixed bitrate or a fixed quality, quality floor, up to 240 fps, audio bitrate, encoder speed, GPU choice.
+- AMD graphics cards record with their own encoder (AV1 on RX 7000 and newer).
+- Export queue: export several clips, keep working. `Wait for game` holds exports while you play.
+- Faster export: up to 2 times faster with edits.
+- Music apps (Spotify, browsers) get their own `Music` track. Desktop clips split the sound per app.
+- `fn8.exe --self-test` checks the video encoder of a PC.
 - New app icon: the F8 key with a gray front side.
 - The title bar shows a sharp icon.
 - Settings > Games: `Index` lists your games. Each game has an `Off`/`On` switch.
