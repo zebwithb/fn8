@@ -14,6 +14,7 @@
 //!   job and waits for the running one to stop.
 
 use std::cell::Cell;
+use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
@@ -298,7 +299,16 @@ impl Shared {
                 self.set_state(id, ExportState::Running { done_ms, total_ms });
                 self.emit();
             };
-            let result = (self.runner)(&task, &progress, &cancel);
+            // A panic in one export (FFmpeg glue, a bad clip) must not end the worker: the job
+            // would stay `Running` and no later job would run.
+            let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                (self.runner)(&task, &progress, &cancel)
+            }))
+            .unwrap_or_else(|_| {
+                Err(BackendError::Export(
+                    "the export stopped unexpectedly".into(),
+                ))
+            });
             let end = match result {
                 Ok(clip) => ExportState::Done { clip },
                 Err(_) if cancel.load(Ordering::Relaxed) => ExportState::Cancelled,
@@ -336,6 +346,8 @@ mod tests {
         Gated,
         /// Fail with an export error.
         Fail,
+        /// Panic inside the export.
+        Panic,
         /// Send 10,001 progress calls, then return a clip.
         Chatty,
     }
@@ -392,6 +404,7 @@ mod tests {
                         let result = match plan[&path] {
                             Fake::Quick => Ok(made(&path)),
                             Fake::Fail => Err(BackendError::Export("encoder stopped".into())),
+                            Fake::Panic => panic!("a bug in the export"),
                             Fake::Gated => loop {
                                 if cancel.load(Ordering::Relaxed) {
                                     break Err(BackendError::Cancelled);
@@ -571,6 +584,15 @@ mod tests {
         );
         assert!(matches!(bench.state(ids[2]), ExportState::Done { .. }));
         assert_eq!(bench.ran(), bench.clips);
+    }
+
+    #[test]
+    fn a_panicking_export_fails_its_job_and_the_queue_goes_on() {
+        let bench = Bench::new(&[Fake::Panic, Fake::Quick]);
+        let ids = [bench.add(0), bench.add(1)];
+        bench.wait_all_finished();
+        assert!(matches!(bench.state(ids[0]), ExportState::Failed { .. }));
+        assert!(matches!(bench.state(ids[1]), ExportState::Done { .. }));
     }
 
     #[test]

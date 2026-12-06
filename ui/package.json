@@ -13,7 +13,8 @@
     "design-check": "bun run scripts/design-check.ts",
     "timeline-check": "bun run scripts/timeline-check.ts",
     "games-check": "bun run scripts/games-check.ts",
-    "player-check": "bun run scripts/player-check.ts"
+    "player-check": "bun run scripts/player-check.ts",
+    "queue-check": "bun run scripts/queue-check.ts"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0"
