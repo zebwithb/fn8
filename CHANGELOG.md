@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.238
+
+- Clip versions: `Save` puts your edits into the clip itself (one card, a pencil mark). `Save as new` makes a separate clip. `Original` goes back.
+- After `Save`, the clipboard gets the edited clip if it held the original. Ctrl+C on unsaved edits saves, then copies.
+- `Fit` on a card keeps one card. `Quick cut` is the instant cut of before.
+- The buffer follows your games: a game starts it, its exit stops it. `Off` lasts until that game closes. Setting: `Follow games`.
+- `Desktop` (Settings > Capture): records the desktop between games and switches by itself.
+- The top bar and the tray show `Auto` while fn8 waits for a game.
+- Faster switch between sources, and no handle leak at each buffer start.
+
 ## 0.1.219
 
 - Settings > Clip: `Resolution` (Auto, 720p, 1080p, 1440p, 4K) at 60 fps. fn8 never scales a picture up.
