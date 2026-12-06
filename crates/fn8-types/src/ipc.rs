@@ -52,6 +52,8 @@ pub struct Status {
     #[serde(default)]
     pub game_path: Option<PathBuf>,
     pub clip_seconds: u32,
+    /// The size limit of a clip in bytes. 0 = no size limit (`SizeMode::Bitrate` or
+    /// `SizeMode::Quality` in Advanced mode): the app shows `No limit`, never "0 MB".
     pub limit_bytes: u64,
     /// For example "h264_nvenc 1600x900 60 fps 4.94 Mbps".
     pub encoder: String,
