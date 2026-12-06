@@ -61,6 +61,8 @@ ICONS = {
     "state-buffering": "M1 1 H15 V15 H1 Z M3 3 V13 H13 V3 Z M5 5 H11 V11 H5 Z",
     "state-saving": "M1 1 H15 V15 H1 Z M7 4 V8 H4 L8 12 L12 8 H9 V4 Z",
     "state-error": "M8 1 L15.5 14.5 H0.5 Z M7 6 V10 H9 V6 Z M7 11.5 V13.5 H9 V11.5 Z",
+    # A job of the export queue that the user cancelled.
+    "minus": "M3 7 H13 V9 H3 Z",
 }
 
 
@@ -218,7 +220,7 @@ def status(kind: str) -> str:
     return f'<div class="status{cls}" role="status" aria-label="{full}" title="{full}">{ico(icon)}{data(text)}</div>'
 
 
-def topbar(active: str, state: str = "buffering") -> str:
+def topbar(active: str, state: str = "buffering", status_html: str = "") -> str:
     def tab(name: str, label: str, key: str, href: str) -> str:
         current = ' aria-current="page"' if name == active else ""
         return f'<a class="tab" href="{href}" title="{label} ({key})"{current}>{label}</a>'
@@ -231,18 +233,20 @@ def topbar(active: str, state: str = "buffering") -> str:
         + tab("library", "Library", "Ctrl+1", "library.html")
         + tab("settings", "Settings", "Ctrl+,", "settings.html")
         + "</nav>"
-        + status(state)
+        + (status_html or status(state))
         + switch("Buffer", buffer_on, "Buffer")
         + "</header>"
     )
 
 
-def statusbar(mode: str, left: str = "", keys: bool = True) -> str:
-    end = f'<span class="statusbar-end">{button("Keys", "?", attrs=EXPANDS)}</span>' if keys else ""
+def statusbar(mode: str, left: str = "", keys: bool = True, queue: str = "") -> str:
+    """`queue`: the Queue button of the export queue (queue_button), at the left of Keys."""
+    end = f'<span class="statusbar-end">{queue}{button("Keys", "?", attrs=EXPANDS)}</span>' if keys else ""
     return f'<footer class="statusbar"><span class="statusbar-mode">{mode}</span>{left}{end}</footer>'
 
 
-def page(title: str, body: str, sheet: bool = False) -> str:
+def page(title: str, body: str, sheet: bool = False, css: str = "") -> str:
+    """`css`: one more style sheet in screens/, for the pages that need it."""
     body_attrs = 'class="sheet" data-sheet' if sheet else 'class="app"'
     return (
         "<!doctype html>\n"
@@ -253,7 +257,8 @@ def page(title: str, body: str, sheet: bool = False) -> str:
         '<meta name="viewport" content="width=1280">\n'
         '<link rel="stylesheet" href="../tokens.css">\n'
         '<link rel="stylesheet" href="../components.css">\n'
-        '<link rel="stylesheet" href="mock.css">\n'
+        + (f'<link rel="stylesheet" href="{css}">\n' if css else "")
+        + '<link rel="stylesheet" href="mock.css">\n'
         '<script src="mock.js"></script>\n'
         "</head>\n"
         f"<body {body_attrs}>\n{body}\n</body>\n"
@@ -452,7 +457,11 @@ def library(
     extra: str = "",
     mode: str = "Library",
     selecting: bool = False,
+    overlay: str = "",
+    queue: str = "",
+    css: str = "",
 ) -> str:
+    """`overlay`: a part that lies on the screen, above the status bar (the queue). `queue`: the Queue button."""
     if not grid:
         grid = grid_with({}, selecting=selecting)
     body = (
@@ -460,11 +469,11 @@ def library(
         + '<main class="screen"><div class="library-body">'
         + sidebar_library()
         + f'<section class="library-main" aria-label="Clips">{tool or toolbar()}{bar}<div class="clip-scroll">{grid}</div>{extra}</section>'
-        + "</div>"
-        + statusbar(mode, FOLDER_LINK)
+        + f"</div>{overlay}"
+        + statusbar(mode, FOLDER_LINK, queue=queue)
         + "</main>"
     )
-    return page(title, body)
+    return page(title, body, css=css)
 
 
 def grid_with(states: dict[str, str], overrides: dict[str, dict] | None = None, selecting: bool = False, days: list | None = None, query: str = "") -> str:
@@ -899,8 +908,14 @@ def editor(
     tool_row: str = "",
     stage: str = "",
     extra: str = "",
+    queue: str = "",
+    css: str = "",
+    status_html: str = "",
 ) -> str:
-    """One editor screen. `length` is the length of the export. `stage` is what lies on the picture (crop, text)."""
+    """One editor screen. `length` is the length of the export. `stage` is what lies on the picture (crop, text).
+
+    `queue`: the Queue button of the status bar. `status_html`: a recorder status other than the default.
+    """
     header = (
         '<header class="editor-header">'
         f'<a class="icon-btn" href="library.html" aria-label="Library" title="Library (Esc)">{ico("back")}{hint("Esc")}</a>'
@@ -920,12 +935,12 @@ def editor(
         + f"</div></div>{tool_row or tools(undo=False)}{line}</section>"
     )
     body = (
-        topbar("library")
+        topbar("library", status_html=status_html)
         + f'<main class="screen"><div class="editor">{header}{main}<aside class="panel" aria-label="Export">{panel}</aside></div>{extra}'
-        + statusbar("Editor", data(file, "path"))
+        + statusbar("Editor", data(file, "path"), queue=queue)
         + "</main>"
     )
-    return page(title, body)
+    return page(title, body, css=css)
 
 
 MALENIA = dict(
@@ -1177,8 +1192,21 @@ def setting(name: str, tip: str, control: str, tip_open: bool = False) -> str:
     )
 
 
-def settings(current: str, rows: str, state: str = "buffering", fill: bool = False, extra: str = "", title: str = "") -> str:
-    """One settings section. `fill`: the section takes the height of the pane, so that a list in it scrolls and the page does not."""
+def settings(
+    current: str,
+    rows: str,
+    state: str = "buffering",
+    fill: bool = False,
+    extra: str = "",
+    title: str = "",
+    queue: str = "",
+    css: str = "",
+    status_html: str = "",
+) -> str:
+    """One settings section. `fill`: the section takes the height of the pane, so that a list in it scrolls and the page does not.
+
+    `queue`: the Queue button of the status bar. `status_html`: a recorder status other than the default.
+    """
     items = "".join(
         f'<li><a class="nav-item" href="{href}"{CURRENT if name == current else ""}><span>{name}</span></a></li>' for name, href in SECTIONS.items()
     )
@@ -1188,12 +1216,12 @@ def settings(current: str, rows: str, state: str = "buffering", fill: bool = Fal
         f'<h2 class="day-header"><span class="label">{current}</span></h2>{rows}</section></div>'
     )
     body = (
-        topbar("settings", state)
+        topbar("settings", state, status_html)
         + f'<main class="screen"><div class="settings-body">{side}{pane}</div>{extra}'
-        + statusbar("Settings", data("fn8 0.1.0"))
+        + statusbar("Settings", data("fn8 0.1.0"), queue=queue)
         + "</main>"
     )
-    return page(title or f"Settings, {current}", body)
+    return page(title or f"Settings, {current}", body, css=css)
 
 
 def settings_clip() -> str:
@@ -1576,6 +1604,630 @@ def settings_app() -> str:
         setting("Startup", "fn8 starts in the tray with Windows and opens no window.", switch("Startup", False))
         + setting("Theme", "Dark is black and light is white.", select("Dark", "Theme"))
         + setting("Config", "A change applies at once, and fn8 keeps the comments in the file.", data(CONFIG_PATH, "path") + button("Open")),
+    )
+
+
+# ---------------------------------------------------------------- resolution, Advanced, GPU, export queue (WP-D10)
+
+# Each graphics card, clip and number below is invented: build.py reads no hardware and no file.
+# The PC of these mockups has a screen of 2560 x 1440.
+
+# The styles of this section. The file follows the rules of components.css (tokens only, no radius).
+ADVANCED_CSS = "components-advanced.css"
+
+RESOLUTIONS = ["Auto", "720p", "1080p", "1440p", "4K"]
+LIMITS = ["20 MB", "50 MB", "Custom"]
+LIMITS_ADVANCED = ["20 MB", "50 MB", "100 MB", "500 MB", "1 GB", "Custom"]
+SIZE_MODES = ["Limit", "Bitrate", "Quality"]
+ENCODER_SPEEDS = ["Fast", "Balanced", "Quality"]
+FRAME_RATES = ["30", "60", "120", "144", "240"]
+PROFILES = [
+    ("Fluid", "AV1 at 60 fps, and long clips get a smaller picture."),
+    ("Sharp", "AV1 with the largest picture, and long clips drop to 30 fps."),
+    ("Classic", "H.264 plays on every phone and PC."),
+]
+
+TIP_LENGTH = "fn8 keeps this much of the game in memory."
+TIP_LIMIT = "Discord free is 20 MB and Nitro Basic is 50 MB, and each new clip fits this limit."
+TIP_LIMIT_ADVANCED = "Each new clip fits this limit, but fn8 uses no more than 0.2 bits per pixel."
+TIP_NO_LIMIT = "Size is {mode}, so a clip has no size limit and can be too large for Discord."
+TIP_RESOLUTION = "Auto picks the largest picture that stays sharp, and a fixed size always has {fps} fps."
+TIP_OUTPUT_SMALLER = "The game picture is 1920 x 1080, and fn8 never makes a picture larger."
+TIP_LOW_FIXED = "1440p needs 31 MB for 30 s, so use Auto or a higher limit."
+TIP_PROFILE = "How fn8 encodes each clip, now at video {mbps} Mbps and {memory} MB of memory."
+TIP_NO_AV1 = "This graphics card has no AV1 encoder, so fn8 uses H.264."
+TIP_AUTO_COPY = "After each save, press Ctrl+V in Discord."
+TIP_ADVANCED = "Advanced adds larger limits, bitrate and quality modes, the encoder speed and the GPU choice."
+TIP_SIZE = "Limit fits each clip to a size, Bitrate sets the video bitrate, and Quality keeps one picture quality."
+TIP_SIZE_BITRATE = "Each clip of 30 s is 75.5 MB at this bitrate, and fn8 keeps that much in memory."
+TIP_SIZE_QUALITY = "100 is the best picture, and the size of a clip depends on the game."
+TIP_FLOOR = "The lowest quality in bits per pixel before fn8 uses a smaller picture or 30 fps."
+TIP_FLOOR_OFF = "Quality has no bitrate, so the floor does not apply."
+TIP_MAX_FPS = "The highest frame rate of a clip, and a higher rate needs more bits for the same picture."
+TIP_AUDIO_BITRATE = "A higher value leaves less of the size limit for the picture."
+TIP_ENCODER_SPEED = "Fast uses the least of the graphics card, and Quality gives the best picture for each bit."
+TIP_GPU = "Auto uses the graphics card that shows the game, so no frame moves between cards."
+TIP_ENCODER = "The encoder that the recorder uses now."
+TIP_NO_ENCODER = "This graphics card has no video encoder, so select a different GPU."
+TIP_SMOOTH = "Smooth blends extra frames for fluid motion, and the export takes longer."
+TIP_EXPORT_QUEUE = "Export adds the clip to the queue, and the last export copies the new clip."
+TIP_OPEN_BITRATE = "A bitrate sets no size limit, so compare the size with the limit of Discord."
+TIP_OPEN_QUALITY = "Quality sets no size limit, and the size depends on the picture."
+TIP_WAIT = "The queue waits while a game records, so an export never lowers the FPS."
+TIP_WAITING = "The queue starts again when the game closes."
+
+# The graphics cards of the GPU menu: (the DXGI description, the encoders that the card has).
+ADAPTERS = [
+    ("NVIDIA GeForce RTX 4070", "AV1 · H.264"),
+    ("AMD Radeon RX 7800 XT", "AV1 · H.264"),
+    ("AMD Radeon RX 6600", "H.264"),
+    ("Intel UHD Graphics 770", "None"),
+]
+
+
+def recorder_status(text: str, error: bool = False) -> str:
+    """The recorder status of the top bar, with data that STATUS does not have."""
+    if error:
+        return f'<div class="status status--error" role="status" aria-label="Error: {text}" title="Error: {text}">{ico("state-error")}{data(text)}</div>'
+    full = "Buffering: " + text.replace(" · ", ", ")
+    return f'<div class="status" role="status" aria-label="{full}" title="{full}">{ico("state-buffering")}{data(text)}</div>'
+
+
+def clip_row(name: str, tip: str, control: str, tip_cls: str = "", tip_open: bool = False) -> str:
+    """A settings row as setting(), with a class for the tooltip (help--up near the bottom of the pane)."""
+    return (
+        f'<div class="setting"><div class="setting-name"><span>{name}</span>{help_tip(name, tip, tip_cls, tip_open)}</div>'
+        f'<div class="setting-control">{control}</div></div>'
+    )
+
+
+def number_field(value: str, unit: str, aria: str, wide: bool = False) -> str:
+    return f'<input class="input input--number{" input--wide" if wide else ""}" type="text" value="{value}" aria-label="{aria}"><span class="field-unit">{unit}</span>'
+
+
+def segmented_off(options: list[str], selected: str, aria: str) -> str:
+    """Segments that do not apply now: disabled. The bold cell still gives the value."""
+    cells = "".join(
+        f'<button class="segment" type="button" role="radio" aria-checked="{"true" if option == selected else "false"}" disabled>{option}</button>'
+        for option in options
+    )
+    return f'<div class="segmented" role="radiogroup" aria-label="{aria}" aria-disabled="true">{cells}</div>'
+
+
+def profile_control(selected: str, no_av1: bool) -> str:
+    """The 3 profiles, each with its help glyph. With no AV1 encoder: a warning mark before them."""
+    cells = "".join(
+        f'<span class="profile-option"><button class="segment" type="button" role="radio" aria-checked="{"true" if name == selected else "false"}">{name}</button>'
+        f"{help_tip(name, tip)}</span>"
+        for name, tip in PROFILES
+    )
+    warning = mark("warning") + data("No AV1") + help_tip("No AV1", TIP_NO_AV1) if no_av1 else ""
+    return f'{warning}<div class="segmented profile-options" role="radiogroup" aria-label="Profile">{cells}</div>'
+
+
+def clip_rows(
+    limit: str = "20 MB",
+    advanced: bool = False,
+    custom: str = "",
+    no_limit: str = "",
+    no_limit_open: bool = False,
+    resolution: str = "Auto",
+    output: str = "1920 x 1080 · 60 fps",
+    output_tip: str = "",
+    output_open: bool = False,
+    low_tip: str = "",
+    no_av1: bool = False,
+    mbps: str = "4.94",
+    memory: str = "20",
+    fps: str = "60",
+    profile_tip: str = "",
+) -> str:
+    """The 5 rows of Settings > Clip.
+
+    `advanced`: Limit has the large limits. `no_limit`: the size mode (Bitrate or Quality) that turns the limit off.
+    `output_tip`: the game picture is smaller than the resolution. `low_tip`: the fixed size is under the quality floor.
+    """
+    if no_limit:
+        limit_row = clip_row("Limit", TIP_NO_LIMIT.format(mode=no_limit), mark("info") + "<span>No limit</span>", tip_open=no_limit_open)
+    else:
+        field = number_field(custom, "MB", "Limit in MB") if limit == "Custom" else ""
+        limit_row = clip_row("Limit", TIP_LIMIT_ADVANCED if advanced else TIP_LIMIT, segmented(LIMITS_ADVANCED if advanced else LIMITS, limit, "Limit") + field)
+    shown = mark("info") + data(output) + help_tip("Output", output_tip, "help--end", output_open) if output_tip else data(output)
+    shown = f'<span class="clip-output">{shown}</span>'
+    low = infobar("warning", "Low quality", tip=low_tip, role="status").replace('class="help"', 'class="help is-open"') if low_tip else ""
+    return (
+        clip_row("Length", TIP_LENGTH, select("30 s", "Length"))
+        + limit_row
+        + clip_row("Resolution", TIP_RESOLUTION.format(fps=fps), segmented(RESOLUTIONS, resolution, "Resolution") + shown)
+        + low
+        + clip_row("Profile", profile_tip or TIP_PROFILE.format(mbps=mbps, memory=memory), profile_control("Fluid", no_av1))
+        + clip_row("Auto copy", TIP_AUTO_COPY, switch("Auto copy", True))
+    )
+
+
+def advanced_head(on: bool, tip_open: bool = False) -> str:
+    """The head of the group Advanced: the name, the help glyph, the line, and the switch at the right."""
+    return (
+        f'<h2 class="day-header day-header--switch"><span class="label">Advanced</span>{help_tip("Advanced", TIP_ADVANCED, is_open=tip_open)}'
+        f'{switch("Advanced", on)}</h2>'
+    )
+
+
+def gpu_menu(selected: str, active: str) -> str:
+    """The list of the GPU select: Auto, then each graphics card with its encoders. A card with no encoder is disabled."""
+
+    def item(name: str, encoders: str) -> str:
+        off = encoders == "None"
+        state = ' aria-disabled="true"' if off else ""
+        classes = "menu-item" + (" is-active" if name == active else "")
+        end = f'<span class="hint"{" data-content" if not off else ""}>{encoders}</span>' if encoders else ""
+        label = data(name) if name != "Auto" else "<span>Auto</span>"
+        return f'<div class="{classes}" role="menuitemradio" tabindex="-1" aria-checked="{"true" if name == selected else "false"}"{state}>{label}{end}</div>'
+
+    return f'<div class="menu" role="menu" aria-label="GPU">{item("Auto", "")}{"".join(item(name, encoders) for name, encoders in ADAPTERS)}</div>'
+
+
+def gpu_control(value: str = "Auto", menu_active: str = "") -> str:
+    """The GPU select. `menu_active`: the list is open, and this item has the keyboard focus."""
+    label = "<span>Auto</span>" if value == "Auto" else data(value)
+    opened = ' aria-expanded="true"' if menu_active else ""
+    button_html = f'<button class="select" type="button" aria-haspopup="menu" aria-label="GPU"{opened}>{label}{ico("down")}</button>'
+    return f'<span class="menu-anchor">{button_html}{gpu_menu(value, menu_active) if menu_active else ""}</span>'
+
+
+def encoder_control(text: str, kind: str = "") -> str:
+    """Status.encoder as data. `kind`: "" (works), "warning" (no AV1) or "fail" (no encoder)."""
+    return (mark(kind) if kind else "") + data(text, "encoder-line" + (" is-error" if kind == "fail" else ""))
+
+
+def advanced_rows(
+    size: str = "Limit",
+    bitrate: str = "20",
+    quality: int = 80,
+    size_open: bool = False,
+    floor: str = "Auto",
+    floor_value: str = "0.035",
+    fps: str = "60",
+    audio: str = "128 kbps",
+    speed: str = "Balanced",
+    gpu: str = "Auto",
+    gpu_menu_active: str = "",
+    encoder: str = "av1_nvenc 1920x1080 60 fps 4.94 Mbps",
+    encoder_kind: str = "",
+    encoder_open: bool = False,
+) -> str:
+    """The 7 rows of the group Advanced."""
+    if size == "Bitrate":
+        value, size_tip = number_field(bitrate, "Mbps", "Bitrate in Mbps"), TIP_SIZE_BITRATE
+    elif size == "Quality":
+        value, size_tip = slider(quality, "Quality") + data(str(quality)), TIP_SIZE_QUALITY
+    else:
+        value, size_tip = "", TIP_SIZE
+    if size == "Quality":
+        floor_row = clip_row("Floor", TIP_FLOOR_OFF, segmented_off(["Auto", "Custom"], floor, "Floor"))
+    elif floor == "Custom":
+        floor_row = clip_row("Floor", TIP_FLOOR, segmented(["Auto", "Custom"], floor, "Floor") + number_field(floor_value, "bpp", "Floor in bits per pixel", wide=True))
+    else:
+        floor_row = clip_row("Floor", TIP_FLOOR, segmented(["Auto", "Custom"], floor, "Floor") + data(f"{floor_value} bpp", "dim"))
+    encoder_tip = {"": TIP_ENCODER, "warning": TIP_NO_AV1, "fail": TIP_NO_ENCODER}[encoder_kind]
+    return (
+        clip_row("Size", size_tip, segmented(SIZE_MODES, size, "Size") + value, tip_open=size_open)
+        + floor_row
+        + clip_row("Max FPS", TIP_MAX_FPS, segmented(FRAME_RATES, fps, "Max FPS"))
+        + clip_row("Audio bitrate", TIP_AUDIO_BITRATE, select(audio, "Audio bitrate"))
+        + clip_row("Speed", TIP_ENCODER_SPEED, segmented(ENCODER_SPEEDS, speed, "Speed"), "help--up")
+        + clip_row("GPU", TIP_GPU, gpu_control(gpu, gpu_menu_active), "help--up")
+        + clip_row("Encoder", encoder_tip, encoder_control(encoder, encoder_kind), "help--up", encoder_open)
+    )
+
+
+def queue_button(running: int = 0, queued: int = 0, percent: int = 0, done: int = 0, failed: int = 0, is_open: bool = False, waiting: bool = False) -> str:
+    """The Queue button of the status bar: the count of the jobs that run or wait, and the progress of the job that runs.
+
+    With no such job: the count of the failed jobs (inverse), or else of the done jobs.
+    """
+    todo = running + queued
+    cls = ""
+    if waiting:
+        name, inner = f"{queued} queued, waiting for the game", data(str(queued), "queue-count") + ico("more")
+    elif todo:
+        name = f"{running} running, {queued} queued, {percent}%"
+        inner = (
+            data(str(todo), "queue-count")
+            + f'<span class="queue-meter" aria-hidden="true"><span class="queue-meter-fill" style="width: {percent}%"></span></span>'
+            + data(f"{percent}%")
+        )
+    elif failed:
+        name, inner, cls = f"{failed} failed", ico("cross") + data(str(failed)), " btn--primary"
+    elif done:
+        name, inner = f"{done} done", ico("check") + data(str(done))
+    else:
+        name, inner = "no exports", ""
+    return (
+        f'<button class="btn queue-btn{cls}" type="button" aria-haspopup="dialog" aria-expanded="{"true" if is_open else "false"}" '
+        f'aria-label="Queue: {name}" title="Queue (Q)">Queue{inner}{hint("Q")}</button>'
+    )
+
+
+# state: (icon, class of the mark, name of the mark, the state in the accessible name of the row)
+JOB_STATES = {
+    "running": ("play", "", "Running", "running"),
+    "queued": ("more", " mark--wait", "Waiting", "queued"),
+    "done": ("check", "", "OK", "done"),
+    "failed": ("cross", " mark--inv", "Failed", "failed"),
+    "cancelled": ("minus", "", "Cancelled", "cancelled"),
+}
+
+
+def badge_plain(size: str) -> str:
+    """The size badge of a clip with no limit (Size is Bitrate or Quality): a frame and the size, no mark."""
+    return f'<span class="badge-size"><span class="badge-text" data-content><span class="visually-hidden">Size: </span>{size}</span></span>'
+
+
+def job(name: str, target_name: str, state: str, percent: int = 0, size: str = "", limit: str = "", error: str = "", error_tip: str = "", cls: str = "") -> str:
+    """One job of the export queue. `error`: the title of the error (1 to 3 words). `cls`: "is-focus" or "job--last"."""
+    icon, mark_cls, word, spoken = JOB_STATES[state]
+    mark_html = f'<span class="mark{mark_cls}" role="img" aria-label="{word}">{ico(icon)}</span>'
+    label = f"{name}, {target_name}, {spoken}"
+    name_html = data(name, "job-name")
+    cancel = (
+        f'<button class="icon-btn icon-btn--quiet job-cancel" type="button" aria-label="Cancel {escape(name)}" title="Cancel (Del)">{ico("cross")}</button>'
+    )
+    retry = button("Retry", attrs='title="Retry (R)"')
+    if state == "running":
+        label += f", {percent}%"
+        end = (
+            f'<div class="progress" role="progressbar" aria-label="Export progress" aria-valuenow="{percent}" aria-valuemin="0" aria-valuemax="100">'
+            f'<div class="progress-fill" style="width: {percent}%"></div></div>{data(f"{percent}%", "job-percent")}{cancel}'
+        )
+    elif state == "queued":
+        end = f'<span class="job-state">Queued</span>{cancel}'
+    elif state == "done":
+        name_html = f'<button class="job-name" type="button" title="Edit (Enter)" data-content>{escape(name)}</button>'
+        size_badge = badge(size, limit) if limit else badge_plain(size)
+        end = size_badge + button("Copy", attrs='title="Copy (Ctrl+C)"') + button("Folder", attrs='title="Folder (O)"')
+    elif state == "failed":
+        end = f'<span class="job-error" title="{error_tip}">{error}</span>{retry}'
+    else:
+        end = f'<span class="job-state">Cancelled</span>{retry}'
+    return (
+        f'<li class="job{" " + cls if cls else ""}" data-state="{state}" aria-label="{escape(label)}">{mark_html}{name_html}'
+        f'{data(target_name, "job-target")}<div class="job-end">{end}</div></li>'
+    )
+
+
+def queue_panel(jobs: list[str], finished: bool = True, head: str = "", bar: str = "") -> str:
+    """The export queue: it opens above the status bar. `finished`: a job is done, failed or cancelled, so Clear is on."""
+    listing = f'<ul class="job-list" aria-label="Exports">{"".join(jobs)}</ul>' if jobs else f'<div class="queue-empty">{mark("info")}<span>No exports</span></div>'
+    clear = button("Clear", attrs='title="Remove the finished exports (Shift+Del)"' if finished else "disabled")
+    return (
+        '<section class="queue" role="dialog" aria-label="Queue">'
+        f'<header class="queue-head"><h2 class="label">Queue</h2>{data(str(len(jobs)), "queue-total")}<div class="queue-head-end">{head}{clear}</div></header>'
+        f"{bar}{listing}</section>"
+    )
+
+
+QUEUE_IDLE = queue_button()
+STATUS_100 = "Valorant · 30 s · 100 MB"
+
+
+def clip_view(title: str, rows: str, **more) -> str:
+    """Settings > Clip with the styles and the Queue button of this section."""
+    more.setdefault("queue", QUEUE_IDLE)
+    return settings("Clip", rows, css=ADVANCED_CSS, title=title, **more)
+
+
+def settings_advanced_off() -> str:
+    """Advanced is off: one new row (Resolution) and one switch. 1080p at 60 fps in 20 MB."""
+    return clip_view("Settings, Clip, Advanced off", clip_rows(resolution="1080p") + advanced_head(False, tip_open=True))
+
+
+def settings_resolution_smaller() -> str:
+    """1440p on a game picture of 1920 x 1080: the output is 1920 x 1080, with a mark and a tooltip."""
+    rows = clip_rows(resolution="1440p", output_tip=TIP_OUTPUT_SMALLER, output_open=True) + advanced_head(False)
+    return clip_view("Settings, Clip, resolution above the game picture", rows)
+
+
+def settings_resolution_low() -> str:
+    """A fixed size under the quality floor: the warning info bar, with a symbol and no hue."""
+    rows = clip_rows(resolution="1440p", output="2560 x 1440 · 60 fps", low_tip=TIP_LOW_FIXED) + advanced_head(False)
+    return clip_view("Settings, Clip, fixed size under the quality floor", rows)
+
+
+def settings_advanced() -> str:
+    """Advanced is on: Limit has the large limits, and 7 rows show below the switch."""
+    rows = (
+        clip_rows(limit="100 MB", advanced=True, resolution="1440p", output="2560 x 1440 · 60 fps", mbps="25.21", memory="95")
+        + advanced_head(True)
+        + advanced_rows(encoder="av1_nvenc 2560x1440 60 fps 25.21 Mbps")
+    )
+    return clip_view("Settings, Clip, Advanced on", rows, status_html=recorder_status(STATUS_100))
+
+
+def settings_advanced_bitrate() -> str:
+    """Size is Bitrate: a bitrate field, and Limit shows No limit."""
+    rows = (
+        clip_rows(advanced=True, no_limit="Bitrate", output="2560 x 1440 · 60 fps", mbps="20.00", memory="76")
+        + advanced_head(True)
+        + advanced_rows(size="Bitrate", size_open=True, encoder="av1_nvenc 2560x1440 60 fps 20.00 Mbps")
+    )
+    return clip_view("Settings, Clip, Advanced, bitrate", rows, status_html=recorder_status("Valorant · 30 s · 20 Mbps"))
+
+
+def settings_advanced_quality() -> str:
+    """Size is Quality: a value of 1 to 100, Limit shows No limit with its tooltip, and Floor does not apply."""
+    rows = (
+        clip_rows(advanced=True, no_limit="Quality", no_limit_open=True, output="2560 x 1440 · 60 fps", profile_tip="How fn8 encodes each clip, now with 332 MB of memory at most.")
+        + advanced_head(True)
+        + advanced_rows(size="Quality", encoder="av1_nvenc 2560x1440 60 fps quality 80")
+    )
+    return clip_view("Settings, Clip, Advanced, quality", rows, status_html=recorder_status("Valorant · 30 s · Quality 80"))
+
+
+def settings_advanced_gpu() -> str:
+    """The GPU list is open: Auto, 3 graphics cards with their encoders, and 1 card with no encoder."""
+    rows = (
+        clip_rows(limit="Custom", custom="250", advanced=True, output="2560 x 1440 · 144 fps", mbps="63.14", memory="238", fps="144")
+        + advanced_head(True)
+        + advanced_rows(floor="Custom", floor_value="0.020", fps="144", audio="192 kbps", speed="Fast", gpu_menu_active="AMD Radeon RX 7800 XT", encoder="av1_nvenc 2560x1440 144 fps 63.14 Mbps")
+    )
+    return clip_view("Settings, Clip, Advanced, GPU list", rows, status_html=recorder_status("Valorant · 30 s · 250 MB"))
+
+
+def settings_advanced_amd() -> str:
+    """An AMD graphics card with AV1: the encoder status shows av1_amf."""
+    rows = clip_rows(advanced=True) + advanced_head(True) + advanced_rows(gpu="AMD Radeon RX 7800 XT", encoder="av1_amf 1920x1080 60 fps 4.94 Mbps")
+    return clip_view("Settings, Clip, Advanced, AMD graphics card", rows)
+
+
+def settings_advanced_no_av1() -> str:
+    """A graphics card with no AV1 encoder: a warning mark at Profile and at Encoder, and fn8 uses H.264."""
+    rows = (
+        clip_rows(advanced=True, output="1600 x 900 · 60 fps", no_av1=True)
+        + advanced_head(True)
+        + advanced_rows(floor_value="0.050", gpu="AMD Radeon RX 6600", encoder="h264_amf (no AV1) 1600x900 60 fps 4.94 Mbps", encoder_kind="warning", encoder_open=True)
+    )
+    return clip_view("Settings, Clip, Advanced, no AV1 encoder", rows)
+
+
+def settings_advanced_no_encoder() -> str:
+    """A graphics card with no video encoder: the recorder status is an error, and Encoder shows the error text."""
+    error = "No video encoder on this GPU"
+    rows = (
+        clip_rows(advanced=True)
+        + advanced_head(True)
+        + advanced_rows(gpu="Intel UHD Graphics 770", encoder=error, encoder_kind="fail", encoder_open=True)
+    )
+    return clip_view("Settings, Clip, Advanced, no encoder", rows, state="error", status_html=recorder_status(error, error=True))
+
+
+# ---- The export dialog with Advanced on. The clip has 2560 x 1440 and was saved with a limit of 100 MB.
+
+CLUTCH = dict(
+    clip_title="Clutch 1v3 on Ascent",
+    meta="Valorant · Sun 6 Dec, 21:30 · 0:30 · 2560 x 1440 · 60 fps",
+    clip_badge=badge("95.0", "100 MB"),
+    scene="valorant footage--hud",
+    file="Valorant 2026-12-06 21-30-33.mp4",
+    time="<b>0:11.3</b> / 0:30.0",
+    length="20.0 s",
+    length_title="Selection: 0:04.0 to 0:24.0",
+)
+
+
+def custom_fields(mode: str, value: str, resolution: str, extra: str = "") -> str:
+    """The fields of the Custom target with Advanced on: the size mode, its value, the resolution, the frame rate."""
+    if mode == "Limit":
+        field = number_field(value, "MB", "Limit in MB")
+    elif mode == "Bitrate":
+        field = number_field(value, "Mbps", "Bitrate in Mbps")
+    else:
+        field = slider(int(value), "Quality", small=True) + data(value)
+    return (
+        '<div class="custom-fields">'
+        f'{segmented(SIZE_MODES, mode, "Size")}'
+        f"<span>{mode}</span><div>{field}</div>"
+        f'<span>Resolution</span><div>{select(resolution, "Resolution")}</div>'
+        f'<span>FPS</span><div>{select("60", "FPS")}</div>{extra}</div>'
+    )
+
+
+def size_meter_open(size: str, format_line: str, tip: str) -> str:
+    """The predicted size of a target with no limit: the size, No limit with a help glyph, the format."""
+    return (
+        '<div class="size-meter" role="status"><span class="label">Predicted</span>'
+        f'<div class="size-meter-figure">{data(size)}<small data-content>MB</small></div>'
+        f'<div class="size-meter-none">{mark("info")}<span>No limit</span>{help_tip("No limit", tip, "help--end")}</div>'
+        f'<div class="size-meter-format">{data(format_line)}</div></div>'
+    )
+
+
+def smooth_row() -> str:
+    return f'<div class="panel-row"><span class="label">Smooth</span>{help_tip("Smooth", TIP_SMOOTH, "help--end")}{switch("Smooth", False)}</div>'
+
+
+def export_actions_queue(main: str) -> str:
+    """The 2 buttons of the panel. Export adds a job to the queue. The clip has a selection, so Save copy is on."""
+    return (
+        '<div class="export-actions">'
+        f'<div class="action-row">{main}{help_tip("Export", TIP_EXPORT_QUEUE, "help--end help--up")}</div>'
+        f'<div class="action-row">{button("Save copy", "Ctrl+S", "btn--block")}{help_tip("Save copy", TIP_SAVE_COPY, "help--end help--up")}</div></div>'
+    )
+
+
+def advanced_export(title: str, custom_badge: str, fields: str, meter: str) -> str:
+    """The export panel with Advanced on. Custom is selected, and its fields show."""
+    custom = (
+        '<label class="target is-selected"><span class="hint">4</span><input class="visually-hidden" type="radio" name="target" checked>'
+        f'<span class="radio-mark"></span><span class="target-name">Custom</span>{custom_badge}</label>'
+    )
+    panel = (
+        '<h2 class="label">Export</h2>'
+        '<div class="targets" role="radiogroup" aria-label="Export target">'
+        + target(1, "Original", "63.3", "100 MB")
+        + target(2, "Fit 20 MB", "19.0", "20 MB")
+        + target(3, "Fit 50 MB", "47.5", "50 MB")
+        + custom
+        + "</div>"
+        + fields
+        + smooth_row()
+        + meter
+        + export_actions_queue(EXPORT_BUTTON)
+    )
+    return editor(
+        title,
+        line=timeline(30, "valorant", 4, 24, 11.3),
+        panel=panel,
+        tool_row=tools(),
+        queue=QUEUE_IDLE,
+        css=ADVANCED_CSS,
+        status_html=recorder_status(STATUS_100),
+        **CLUTCH,
+    )
+
+
+def editor_export_advanced() -> str:
+    """Custom with a limit of 100 MB at 1080p: fn8 uses 0.2 bits per pixel at most, so the file is 62.5 MB."""
+    return advanced_export(
+        "Editor, export with Advanced on",
+        badge("62.5", "100 MB"),
+        custom_fields("Limit", "100", "1080p"),
+        size_meter("62.5", "100 MB", 62.5, "1920 x 1080 · 60 fps · 20.0 s"),
+    )
+
+
+def editor_export_bitrate() -> str:
+    """Custom with a bitrate: the size has no limit, so the badge has no mark and the meter has no bar."""
+    return advanced_export(
+        "Editor, export with a bitrate",
+        badge_plain("50.3 MB"),
+        custom_fields("Bitrate", "20", "1080p"),
+        size_meter_open("50.3", "1920 x 1080 · 60 fps · 20.0 s", TIP_OPEN_BITRATE),
+    )
+
+
+def editor_export_quality() -> str:
+    """Custom with a quality value: the predicted size is an estimate."""
+    return advanced_export(
+        "Editor, export with a quality value",
+        badge_plain("~88 MB"),
+        custom_fields("Quality", "80", "Auto"),
+        size_meter_open("~88", "2560 x 1440 · 60 fps · 20.0 s", TIP_OPEN_QUALITY),
+    )
+
+
+def editor_export_format() -> str:
+    """Proposal 1: Format selects the codec of one export."""
+    extra = f'<span>Format</span><div>{segmented(["AV1", "H.264"], "H.264", "Format")}</div>'
+    return advanced_export(
+        "Editor, export, proposal: Format",
+        badge("62.5", "100 MB"),
+        custom_fields("Limit", "100", "1080p", extra),
+        size_meter("62.5", "100 MB", 62.5, "1920 x 1080 · 60 fps · 20.0 s"),
+    )
+
+
+def queued_panel(main: str) -> str:
+    """The export panel of the Malenia clip, with Export as a job of the queue."""
+    return '<h2 class="label">Export</h2>' + malenia_targets() + size_meter("19.0", "20 MB", 95, "1600 x 900 · 60 fps · 34.0 s") + export_actions_queue(main)
+
+
+def editor_export_queued() -> str:
+    """A moment after Export: the button shows Queued for 2 s, the editor is not locked, and the Queue button shows the progress."""
+    main = f'<button class="btn btn--primary btn--large btn--block" type="button" aria-live="polite"><span class="btn-state">{ico("check")}Queued</span></button>'
+    return editor(
+        "Editor, export queued",
+        line=timeline(60, "eldenring", 12, 46, 23.4),
+        panel=queued_panel(main),
+        tool_row=tools(),
+        queue=queue_button(running=1, percent=12),
+        css=ADVANCED_CSS,
+        **MALENIA_TRIM,
+    )
+
+
+def editor_export_done() -> str:
+    """The job is done: the snackbar Copied, and the Queue button shows 1 done job."""
+    done = snackbar("check", "Copied", kbd("Ctrl", "V"), badge("18.7", "20 MB") + button("Folder"))
+    return editor(
+        "Editor, export done",
+        line=timeline(60, "eldenring", 12, 46, 23.4),
+        panel=queued_panel(EXPORT_BUTTON),
+        tool_row=tools(),
+        extra=done,
+        queue=queue_button(done=1),
+        css=ADVANCED_CSS,
+        **MALENIA_TRIM,
+    )
+
+
+# ---- The export queue.
+
+JOB_RUNNING = job("Malenia, finally", "Fit 20 MB", "running", percent=62)
+JOBS_QUEUED = [job("Ace on Mirage", "Fit 20 MB", "queued"), job("Clutch 1v3 on Ascent", "Quality 80", "queued", cls="job--last")]
+JOBS_DONE = [job("Ceiling shot", "Fit 20 MB", "done", size="16.9", limit="20 MB"), job("Widow 4k", "100 MB", "done", size="62.5", limit="100 MB")]
+
+
+def export_queue() -> str:
+    """1 job runs, 2 jobs wait, 2 jobs are done."""
+    return library(
+        "Export queue, running, queued and done",
+        overlay=queue_panel([JOB_RUNNING] + JOBS_QUEUED + JOBS_DONE),
+        queue=queue_button(running=1, queued=2, percent=62, is_open=True),
+        css=ADVANCED_CSS,
+    )
+
+
+def export_queue_running() -> str:
+    """1 job runs. The queue is open in the editor: the tools and the timeline are not locked."""
+    return editor(
+        "Export queue, 1 running",
+        line=timeline(60, "eldenring", 12, 46, 23.4),
+        panel=queued_panel(EXPORT_BUTTON),
+        tool_row=tools(),
+        extra=queue_panel([job("Malenia, finally", "Fit 20 MB", "running", percent=12)], finished=False),
+        queue=queue_button(running=1, percent=12, is_open=True),
+        css=ADVANCED_CSS,
+        **MALENIA_TRIM,
+    )
+
+
+def export_queue_done() -> str:
+    """Each job is done. The keyboard focus is on a job: Enter opens it in the editor."""
+    jobs = [
+        job("Clutch 1v3 on Ascent", "Quality 80", "done", size="212 MB", cls="is-focus"),
+        job("Ace on Mirage", "Fit 20 MB", "done", size="19.0", limit="20 MB"),
+        job("Malenia, finally", "Fit 20 MB", "done", size="18.7", limit="20 MB"),
+    ] + JOBS_DONE
+    return library("Export queue, done", overlay=queue_panel(jobs), queue=queue_button(done=5, is_open=True), css=ADVANCED_CSS)
+
+
+def export_queue_failed() -> str:
+    """A job failed, and the user cancelled a job. Both have Retry. The Queue button is inverse."""
+    jobs = [
+        job("Ace on Mirage", "Fit 20 MB", "failed", error="Export failed", error_tip=TIP_EXPORT_FAILED),
+        job("Clutch 1v3 on Ascent", "Quality 80", "cancelled"),
+        job("Malenia, finally", "Fit 20 MB", "done", size="18.7", limit="20 MB"),
+    ]
+    return library("Export queue, failed and cancelled", overlay=queue_panel(jobs), queue=queue_button(failed=1, is_open=True), css=ADVANCED_CSS)
+
+
+def export_queue_empty() -> str:
+    """No job. The queue is open in the settings."""
+    rows = clip_rows(resolution="1080p") + advanced_head(False)
+    return clip_view("Export queue, empty", rows, extra=queue_panel([], finished=False), queue=queue_button(is_open=True))
+
+
+def export_queue_waiting() -> str:
+    """Proposal 2: Wait for game is on and a game records, so the 3 jobs wait."""
+    head = f'<span class="label">Wait for game</span>{help_tip("Wait for game", TIP_WAIT, "help--end")}{switch("Wait for game", True)}'
+    bar = infobar("info", "Waiting", "Valorant", TIP_WAITING, button("Run now"), role="status", tip_cls="help--end")
+    jobs = [job("Malenia, finally", "Fit 20 MB", "queued")] + JOBS_QUEUED
+    return library(
+        "Export queue, proposal: Wait for game",
+        overlay=queue_panel(jobs, finished=False, head=head, bar=bar),
+        queue=queue_button(queued=3, is_open=True, waiting=True),
+        css=ADVANCED_CSS,
     )
 
 
@@ -2013,6 +2665,28 @@ PAGES = {
     "settings-games-auto-off": ("Settings: Games, Auto start off", "Only an added program starts the buffer", settings_games_auto_off),
     "settings-games-keys": ("Settings: Games, keys", "The Keys list of the section", settings_games_keys),
     "settings-app": ("Settings: App", "Startup, theme, config file", settings_app),
+    "settings-advanced-off": ("Settings: Clip, Advanced off", "The new row Resolution and the switch Advanced", settings_advanced_off),
+    "settings-resolution-smaller": ("Settings: Clip, resolution above the game", "1440p on a game picture of 1920 x 1080", settings_resolution_smaller),
+    "settings-resolution-low": ("Settings: Clip, low quality", "A fixed size under the quality floor", settings_resolution_low),
+    "settings-advanced": ("Settings: Clip, Advanced on", "The large limits and the 7 rows of Advanced", settings_advanced),
+    "settings-advanced-bitrate": ("Settings: Advanced, bitrate", "Size is Bitrate, and Limit shows No limit", settings_advanced_bitrate),
+    "settings-advanced-quality": ("Settings: Advanced, quality", "Size is Quality, and Floor does not apply", settings_advanced_quality),
+    "settings-advanced-gpu": ("Settings: Advanced, GPU list", "Each graphics card with its encoders", settings_advanced_gpu),
+    "settings-advanced-amd": ("Settings: Advanced, AMD", "The encoder status with av1_amf", settings_advanced_amd),
+    "settings-advanced-no-av1": ("Settings: Advanced, no AV1", "A graphics card with H.264 only", settings_advanced_no_av1),
+    "settings-advanced-no-encoder": ("Settings: Advanced, no encoder", "The error state of the encoder status", settings_advanced_no_encoder),
+    "editor-export-advanced": ("Editor: export, Advanced on", "Custom with a size mode, a limit of 100 MB and a resolution", editor_export_advanced),
+    "editor-export-bitrate": ("Editor: export with a bitrate", "No limit: a badge with no mark, a meter with no bar", editor_export_bitrate),
+    "editor-export-quality": ("Editor: export with a quality value", "The predicted size is an estimate", editor_export_quality),
+    "editor-export-queued": ("Editor: export queued", "The button shows Queued, the editor is not locked", editor_export_queued),
+    "editor-export-done": ("Editor: export done", "The snackbar Copied and the Queue button", editor_export_done),
+    "export-queue": ("Export queue", "1 job runs, 2 wait, 2 are done", export_queue),
+    "export-queue-running": ("Export queue, 1 running", "The queue in the editor", export_queue_running),
+    "export-queue-done": ("Export queue, done", "Edit, Copy and Folder for each new clip", export_queue_done),
+    "export-queue-failed": ("Export queue, failed and cancelled", "The error text and Retry", export_queue_failed),
+    "export-queue-empty": ("Export queue, empty", "The queue in the settings", export_queue_empty),
+    "editor-export-format": ("Proposal 1: Format", "The codec of one export", editor_export_format),
+    "export-queue-waiting": ("Proposal 2: Wait for game", "The queue waits while a game records", export_queue_waiting),
     "first-run-1": ("First run 1: encoder", "The check passed", first_run_1),
     "first-run-1-failed": ("First run 1: encoder error", "The check failed", first_run_1_failed),
     "first-run-2": ("First run 2: limit", "20 MB or 50 MB", first_run_2),

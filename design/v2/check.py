@@ -38,6 +38,12 @@ Checks:
                 or aria-pressed). The look of the switch must give the same state. The
                 list scrolls, the page does not: a list of 40 games must not make the
                 page or a container higher. One mockup must show 40 games or more.
+              - each job of the export queue has a state, an accessible name with its
+                clip and its state, and the mark of that state. Only a job that runs has
+                a progress bar, and the bar must show its value. A job that runs or waits
+                has 1 Cancel button that names the clip. The queue is inside the window,
+                and the Queue button of the status bar agrees with it (open or closed,
+                and the count of the jobs that run or wait).
 6. self-test  Each check above gets a bad input (for example a 2 px radius, a blue text
               color, a sentence of 9 words, a tooltip that is always visible, a symbol
               button with no aria-label) and must report it. A check that cannot fail is
@@ -215,8 +221,12 @@ def hue_literals(text: str) -> list[str]:
     return found
 
 
+# Files with product styles: no color literal, each color comes from a token.
+COMPONENT_FILES = ("components.css", "components-advanced.css")
+
+
 def css_problems(files: dict[str, str]) -> list[str]:
-    """`files` gives the text of tokens.css, components.css and mock.css by name."""
+    """`files` gives the text of tokens.css, mock.css and the files of COMPONENT_FILES by name."""
     problems = []
     for name, raw in files.items():
         text = strip_comments(raw)
@@ -225,10 +235,10 @@ def css_problems(files: dict[str, str]) -> list[str]:
                 problems.append(f"css: {name}: '{prop}: {value.strip()}' is a radius other than 0")
         if re.search(r"--[a-z0-9-]*radius[a-z0-9-]*\s*:", text):
             problems.append(f"css: {name}: a radius token exists. The design has no radius.")
-        if name == "components.css":
+        if name in COMPONENT_FILES:
             for number, line in enumerate(text.splitlines(), 1):
                 if COLOR_LITERAL.search(line):
-                    problems.append(f"css: components.css line {number}: color literal '{line.strip()}'. Use a token.")
+                    problems.append(f"css: {name} line {number}: color literal '{line.strip()}'. Use a token.")
             continue
         for selector, body in RULE.findall(text):
             if name == "mock.css" and "footage" in selector:
@@ -307,10 +317,11 @@ NO_OVERFLOW_X = (
     ".tl-head, .lane-row, .speed, .cut-tag, .video-text-tools, "
     ".setting, .setting-control, .firstrun-body, .firstrun-foot, .choices, .choice, .stepper, .check, .infobar, .snackbar, "
     ".menu-item, .custom-fields, .keys-list, .badge-size, .btn, .icon-btn, .segmented, .switch, .tip, "
-    ".game-head, .game-head-end, .game, .exe"
+    ".game-head, .game-head-end, .game, .exe, "
+    ".clip-output, .panel-row, .size-meter-none, .statusbar-end, .queue, .queue-head, .queue-head-end, .job, .job-end"
 )
 # Containers whose content must not be higher than the container.
-NO_OVERFLOW_Y = ".topbar, .statusbar, .toolbar, .panel, .sidebar, .settings-pane, .firstrun-body, .editor-header, .transport, .tools, .tl-head, .game"
+NO_OVERFLOW_Y = ".topbar, .statusbar, .toolbar, .panel, .sidebar, .settings-pane, .firstrun-body, .editor-header, .transport, .tools, .tl-head, .game, .queue-head, .job"
 
 # The word limits of the design. A word is a group of characters with a letter or a digit.
 WORD_LIMITS = {
@@ -657,6 +668,69 @@ PAGE_TEST = r"""([allowedCharacters, noOverflowX, noOverflowY, isSheet, width, h
     }
   }
 
+  // ---- The export queue: a state, a name and a mark for each job, the controls of its state, and a Queue button that agrees.
+  const JOB_MARKS = { running: "Running", queued: "Waiting", done: "OK", failed: "Failed", cancelled: "Cancelled" };
+  for (const job of document.body.querySelectorAll(".job")) {
+    const nameElement = job.querySelector(".job-name");
+    const name = nameElement === null ? "" : nameElement.textContent.trim();
+    const where = `${describe(job)} '${name}'`;
+    const state = job.getAttribute("data-state") || "";
+    if (name === "") add(`queue: ${where}: the job shows no name (.job-name)`);
+    if (!(state in JOB_MARKS)) {
+      add(`queue: ${where}: the job has no state (data-state: running, queued, done, failed or cancelled)`);
+      continue;
+    }
+    const label = nameOf(job);
+    if (name === "" || !label.includes(name) || !label.includes(state)) {
+      add(`queue: ${where}: the accessible name '${label}' does not contain the name and the state of the job (${state})`);
+    }
+    const marks = [...job.querySelectorAll(".mark")];
+    if (marks.length !== 1 || marks[0].getAttribute("aria-label") !== JOB_MARKS[state]) add(`queue: ${where}: the mark does not show the state (${state})`);
+    const bars = [...job.querySelectorAll("[role=progressbar]")];
+    if ((state === "running") !== (bars.length === 1)) add(`queue: ${where}: only a job that runs has a progress bar, and it has 1 (${state}, ${bars.length})`);
+    for (const bar of bars) {
+      const value = bar.getAttribute("aria-valuenow");
+      const fill = bar.querySelector(".progress-fill");
+      const shown = fill === null || bar.clientWidth === 0 ? NaN : (fill.getBoundingClientRect().width / bar.clientWidth) * 100;
+      if (value === null || !(Number(value) >= 0 && Number(value) <= 100) || !(Math.abs(shown - Number(value)) <= 2)) {
+        add(`queue: ${where}: the progress bar shows ${Math.round(shown)}% and its value is ${value}`);
+      }
+    }
+    const cancels = [...job.querySelectorAll(".job-cancel")];
+    const open = state === "running" || state === "queued";
+    if (open !== (cancels.length === 1)) add(`queue: ${where}: a job that runs or waits has 1 Cancel button, a finished job has none (${state}, ${cancels.length})`);
+    for (const cancel of cancels) {
+      if (cancel.tagName !== "BUTTON" || name === "" || !nameOf(cancel).includes(name)) {
+        add(`queue: ${where}: the Cancel button '${nameOf(cancel)}' is not a button that names the clip`);
+      }
+    }
+  }
+  const queues = [...document.body.querySelectorAll(".queue")];
+  for (const queue of queues) {
+    const where = describe(queue);
+    if (queue.getAttribute("role") !== "dialog" || nameOf(queue) === "") add(`queue: ${where}: the queue has no accessible name (role="dialog" with an aria-label)`);
+    const list = queue.querySelector(".job-list");
+    if (list !== null && nameOf(list) === "") add(`queue: ${where}: the list of the jobs has no accessible name (aria-label)`);
+    if (isSheet) continue;
+    const box = queue.getBoundingClientRect();
+    if (box.left < 0 || box.top < 0 || box.right > width || box.bottom > height) add(`queue: ${where}: the queue is not inside the window`);
+  }
+  for (const button of document.body.querySelectorAll(".queue-btn")) {
+    const where = describe(button);
+    const expanded = button.getAttribute("aria-expanded");
+    if (button.tagName !== "BUTTON" || nameOf(button) === "") add(`queue: ${where}: the Queue button is not a button with an accessible name`);
+    if (isSheet) continue;
+    if (expanded !== (queues.length > 0 ? "true" : "false")) {
+      add(`queue: ${where}: aria-expanded is ${expanded}, and the queue is ${queues.length > 0 ? "open" : "closed"}`);
+    }
+    const count = button.querySelector(".queue-count");
+    if (queues.length > 0) {
+      const todo = document.body.querySelectorAll('.job[data-state="running"], .job[data-state="queued"]').length;
+      const shown = count === null ? 0 : Number(count.textContent);
+      if (shown !== todo) add(`queue: ${where}: the Queue button shows ${shown} jobs, and ${todo} jobs run or wait`);
+    }
+  }
+
   // ---- The boxes of the game pictures, for the pixel check.
   const boxes = [...document.querySelectorAll(".footage")].map((footage) => {
     const box = footage.getBoundingClientRect();
@@ -764,6 +838,7 @@ FIXTURE = """<!doctype html>
 <title>fn8 check fixture</title>
 <link rel="stylesheet" href="{v2}/tokens.css">
 <link rel="stylesheet" href="{v2}/components.css">
+<link rel="stylesheet" href="{v2}/screens/components-advanced.css">
 <link rel="stylesheet" href="{v2}/screens/mock.css">
 <script src="{v2}/screens/mock.js"></script>
 </head>
@@ -806,6 +881,31 @@ def game_list(first: str = GOOD_GAME, style: str = "", rows: int = 0) -> str:
     """An index with `first` as its first game. `rows`: this many games more. `style`: a style of the list."""
     more = "".join(GOOD_GAME.replace("Hades II", f"Game {number}") for number in range(rows))
     return f'<ul class="game-list" aria-label="Index"{style}>{first}{OFF_GAME}{more}</ul>'
+
+
+# The export queue with a job that runs and a job that is done, and the Queue button of the status bar.
+JOB_RUNNING = (
+    '<li class="job" data-state="running" aria-label="Clip A, Fit 20 MB, running, 62%">'
+    f'<span class="mark" role="img" aria-label="Running">{SYMBOL}</span><span class="job-name" data-content>Clip A</span>'
+    '<span class="job-target" data-content>Fit 20 MB</span><div class="job-end">'
+    '<div class="progress" role="progressbar" aria-label="Export progress" aria-valuenow="62" aria-valuemin="0" aria-valuemax="100">'
+    '<div class="progress-fill" style="width: 62%"></div></div>'
+    f'<button class="icon-btn job-cancel" type="button" aria-label="Cancel Clip A">{SYMBOL}</button></div></li>'
+)
+JOB_DONE = (
+    '<li class="job" data-state="done" aria-label="Clip B, Fit 20 MB, done">'
+    f'<span class="mark" role="img" aria-label="OK">{SYMBOL}</span><span class="job-name" data-content>Clip B</span>'
+    '<span class="job-target" data-content>Fit 20 MB</span><div class="job-end"><button class="btn" type="button">Copy</button></div></li>'
+)
+
+
+def queue(first: str = JOB_RUNNING, second: str = JOB_DONE, expanded: str = "true", count: str = "1", style: str = "") -> str:
+    """The open queue with 2 jobs, and the Queue button. `count`: the jobs that run or wait, as the button shows them."""
+    return (
+        f'<section class="queue" role="dialog" aria-label="Queue"{style}><ul class="job-list" aria-label="Exports">{first}{second}</ul></section>'
+        f'<footer class="statusbar"><span class="statusbar-end"><button class="btn queue-btn" type="button" aria-expanded="{expanded}" '
+        f'aria-label="Queue: 1 running, 0 queued, 62%">Queue<span class="queue-count" data-content>{count}</span></button></span></footer>'
+    )
 
 
 # (name, body of the page, text that the report must contain). The first page is good: it must have no problem.
@@ -896,6 +996,25 @@ PAGE_CASES: list[tuple[str, str, str | None]] = [
     ),
     ("an index of 40 games that does not scroll", game_list(style=' style="overflow: visible"', rows=38), "the game list does not scroll"),
     ("an index of 40 games that makes the page higher", game_list(style=' style="flex: none"', rows=38), "the list must scroll, not the page"),
+    ("an export queue with a job that runs and a job that is done", queue(), None),
+    ("a job with no state", queue(JOB_RUNNING.replace(' data-state="running"', "")), "the job has no state"),
+    (
+        "a job with an accessible name that is not its clip",
+        queue(JOB_RUNNING.replace('aria-label="Clip A, Fit 20 MB, running, 62%"', 'aria-label="Job 1, running"')),
+        "does not contain the name and the state of the job",
+    ),
+    ("a job that runs and has the mark of a done job", queue(JOB_RUNNING.replace('aria-label="Running"', 'aria-label="OK"')), "the mark does not show the state (running)"),
+    ("a job that runs and has no progress bar", queue(JOB_RUNNING.replace(' role="progressbar"', "")), "only a job that runs has a progress bar"),
+    ("a progress bar that shows 20% for a value of 62", queue(JOB_RUNNING.replace("width: 62%", "width: 20%")), "the progress bar shows 20% and its value is 62"),
+    ("a Cancel button that does not name the clip", queue(JOB_RUNNING.replace('aria-label="Cancel Clip A"', 'aria-label="Cancel"')), "is not a button that names the clip"),
+    (
+        "a done job with a Cancel button",
+        queue(second=JOB_DONE.replace("</div></li>", f'<button class="icon-btn job-cancel" type="button" aria-label="Cancel Clip B">{SYMBOL}</button></div></li>')),
+        "a finished job has none",
+    ),
+    ("a Queue button that says closed while the queue is open", queue(expanded="false"), "aria-expanded is false, and the queue is open"),
+    ("a Queue button with a count of 3 for 1 job that runs", queue(count="3"), "the Queue button shows 3 jobs, and 1 jobs run or wait"),
+    ("a queue that is not inside the window", queue(style=' style="right: -300px"'), "the queue is not inside the window"),
     ("a 2 px radius on an element", '<div style="width: 40px; height: 40px; border-radius: 2px"></div>', "radius:"),
     ("a 2 px radius in a hover rule", "<style>.bad:hover { border-top-left-radius: 2px; }</style><p class=\"bad\">text</p>", "radius: rule"),
     ("a 2 px radius on a scroll bar thumb", "<style>.bad::-webkit-scrollbar-thumb { border-radius: 2px; }</style><p class=\"bad\">text</p>", "radius: rule"),
@@ -955,6 +1074,7 @@ def self_test(browser, folder: Path) -> list[str]:
 
     tokens = (V2 / "tokens.css").read_text(encoding="utf-8")
     components = (V2 / "components.css").read_text(encoding="utf-8")
+    advanced = (SCREENS / "components-advanced.css").read_text(encoding="utf-8")
     mock = (SCREENS / "mock.css").read_text(encoding="utf-8")
 
     # 1. contrast
@@ -965,11 +1085,16 @@ def self_test(browser, folder: Path) -> list[str]:
     expect("a text token in no pair", contrast_problems(tokens.replace("--focus: #ffffff;", "--focus: #ffffff;\n  --text-new: #ffffff;")), "is in no pair")
 
     # 2. css
-    real = {"tokens.css": tokens, "components.css": components, "mock.css": mock}
+    real = {"tokens.css": tokens, "components.css": components, "components-advanced.css": advanced, "mock.css": mock}
     expect("the real CSS files", css_problems(real), None)
     expect("a 2 px radius in components.css", css_problems({**real, "components.css": components + "\n.bad { border-radius: 2px; }\n"}), "is a radius other than 0")
     expect("a radius token", css_problems({**real, "tokens.css": tokens + "\n:root { --radius-card: 8px; }\n"}), "a radius token exists")
     expect("a color literal in components.css", css_problems({**real, "components.css": components + "\n.bad { color: #3b82f6; }\n"}), "color literal")
+    expect(
+        "a color literal in components-advanced.css",
+        css_problems({**real, "components-advanced.css": advanced + "\n.bad { color: #3b82f6; }\n"}),
+        "components-advanced.css line",
+    )
     expect("a token with a hue", css_problems({**real, "tokens.css": tokens.replace("--stroke: #333333;", "--stroke: #333344;")}), "#333344, which has a hue")
     expect("a mock style with a hue outside a game picture", css_problems({**real, "mock.css": mock + "\n.sheet h1 { color: rgb(0, 95, 184); }\n"}), "has a hue")
 
@@ -1058,9 +1183,14 @@ def main() -> int:
     report: list[str] = []
     section("contrast", contrast_problems(tokens, report), report)
 
-    files = {"tokens.css": tokens, "components.css": (V2 / "components.css").read_text(encoding="utf-8"), "mock.css": (SCREENS / "mock.css").read_text(encoding="utf-8")}
-    uses = len(re.findall(r"var\(--", files["components.css"]))
-    section("css", css_problems(files), [f"components.css: {uses} token uses, no color literal, no radius"])
+    files = {
+        "tokens.css": tokens,
+        "components.css": (V2 / "components.css").read_text(encoding="utf-8"),
+        "components-advanced.css": (SCREENS / "components-advanced.css").read_text(encoding="utf-8"),
+        "mock.css": (SCREENS / "mock.css").read_text(encoding="utf-8"),
+    }
+    uses = sum(len(re.findall(r"var\(--", files[name])) for name in COMPONENT_FILES)
+    section("css", css_problems(files), [f"{' and '.join(COMPONENT_FILES)}: {uses} token uses, no color literal, no radius"])
 
     section("build", build_problems(SCREENS), [])
 
