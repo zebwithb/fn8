@@ -66,8 +66,9 @@ pub struct ScanDone {
 /// - While detection is off (tray "Buffer on" turned off), nothing arms.
 /// - Scans: one at a time, and one more when a request comes while one runs. A program that
 ///   the index does not know, and that is fullscreen or below a library folder, gets a scan
-///   when the last one started more than [`RESCAN_AFTER`] ago: its decision waits for that
-///   scan, at most [`SCAN_WAIT`].
+///   when the last one started more than [`RESCAN_AFTER`] ago. Its decision waits for that
+///   scan, or for a scan that runs already (the first scan at the start, the scan after a
+///   config reload), at most [`SCAN_WAIT`].
 pub struct GameController {
     index: GameIndex,
     starter: Box<dyn ScanStarter>,
@@ -141,11 +142,16 @@ impl GameController {
                         .armed
                         .as_ref()
                         .is_none_or(|game| game.pid != window.pid)
-                    && self
-                        .last_scan
-                        .is_none_or(|at| now.saturating_duration_since(at) > RESCAN_AFTER)
                 {
-                    self.request_scan(now);
+                    if !self.scan_running
+                        && self
+                            .last_scan
+                            .is_none_or(|at| now.saturating_duration_since(at) > RESCAN_AFTER)
+                    {
+                        self.request_scan(now);
+                    }
+                    // A scan that runs already (the first scan at the start) can name the
+                    // program too.
                     if self.scan_running {
                         self.waiting_until = Some(now + SCAN_WAIT);
                         return None;
@@ -613,6 +619,33 @@ mod tests {
         );
         let done = c.on_scan_done(scan, t);
         assert_eq!(armed_name(done.command).as_deref(), Some("Quiet Game"));
+    }
+
+    /// fn8 starts, or reloads its settings, while a launcher game has focus in fullscreen:
+    /// the index does not know the game yet, and the scan that runs is new.
+    #[test]
+    fn a_decision_waits_for_a_scan_that_runs_also_when_that_scan_is_new() {
+        let t = Instant::now();
+        let starter = FakeStarter::default();
+        let mut c = GameController::new(GamesConfig::default(), Box::new(starter.clone()));
+        c.request_scan(t);
+        let hades = window(
+            60,
+            r"D:\SteamLibrary\steamapps\common\Hades II\Ship\Hades2.exe",
+            true,
+        );
+        assert_eq!(focus(&mut c, hades, t), None);
+        assert_eq!(c.deadline(), Some(t + SCAN_WAIT));
+        let mut scan = scan_with_valorant();
+        scan.games.push(Game {
+            id: "steam:1145350".into(),
+            name: "Hades II".into(),
+            source: Source::Steam,
+            folder: PathBuf::from(r"D:\SteamLibrary\steamapps\common\Hades II"),
+        });
+        let done = c.on_scan_done(scan, t);
+        assert_eq!(armed_name(done.command).as_deref(), Some("Hades II"));
+        assert_eq!(starter.count(), 1, "no second scan");
     }
 
     #[test]

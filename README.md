@@ -9,7 +9,7 @@ A lean game clip recorder for Windows, written in Rust. It captures the game win
 ## Features
 
 - **F8 to clip.** The game still receives the key.
-- **Game window only.** Detects the game; notifications and other windows stay out.
+- **Game window only.** Finds your installed games (Steam, Epic, Riot, Battle.net and more); notifications and other windows stay out.
 - **Separate sound tracks.** Game, Discord voice and mic, each with its own volume.
 - **Fits Discord.** 20 MB (free) or 50 MB (Nitro).
 - **Profiles.** Fluid (AV1, 60 fps), Sharp (AV1, largest picture), Classic (H.264).
@@ -35,7 +35,7 @@ fn8 is not code-signed yet, so Windows SmartScreen may warn: choose **More info*
 
 ## Build
 
-See [docs/dev-setup.md](docs/dev-setup.md). Design notes: [docs/PLAN.md](docs/PLAN.md).
+See [docs/dev-setup.md](docs/dev-setup.md). Design notes: [docs/PLAN.md](docs/PLAN.md). Game detection: [docs/games.md](docs/games.md).
 
 ## License
 

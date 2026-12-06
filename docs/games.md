@@ -76,7 +76,7 @@ fn8 ignores a folder in `folders` that is a drive root (`D:\`) or that holds the
 
 ## Sources of the scan
 
-fn8 scans the installed games when it starts, after each change of the settings, and when an unknown program gets focus that is fullscreen or in a library folder (at most once in 60 s). The decision for that program waits for the scan, at most 1 s. The log gets one line with counts only, for example `Games: 41 found (Steam 30, Epic 6, Riot 2, Folder 3).`
+fn8 scans the installed games when it starts, after each change of the settings, and when an unknown program gets focus that is fullscreen or in a library folder (at most once in 60 s). The decision for such a program waits for a scan that runs at that moment, at most 1 s. The log gets one line with counts only, for example `Games: 41 found (Steam 30, Epic 6, Riot 2, Folder 3).`
 
 A game folder is the install folder of one game. A library folder holds game folders. When 2 sources name one folder, the first source of this table wins.
 

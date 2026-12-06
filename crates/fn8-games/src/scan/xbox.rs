@@ -28,7 +28,10 @@ pub(crate) fn display_name(config: &str) -> Option<String> {
         if after.starts_with(|ch: char| ch.is_whitespace() || ch == '/' || ch == '>') {
             let name = attribute(after, "DefaultDisplayName")?;
             let name = name.trim();
-            let is_resource = name.len() >= 11 && name[..11].eq_ignore_ascii_case("ms-resource");
+            // `get`: a name can have a character that is not ASCII at this byte.
+            let is_resource = name
+                .get(..11)
+                .is_some_and(|start| start.eq_ignore_ascii_case("ms-resource"));
             return (!name.is_empty() && !is_resource).then(|| name.to_owned());
         }
         rest = after;
@@ -281,6 +284,12 @@ mod tests {
         assert_eq!(
             display_name("<Game><ShellVisuals Other=\"x\"/></Game>"),
             None
+        );
+        // A character of 2 bytes at byte 10 and 11: no cut inside it.
+        assert_eq!(
+            display_name("<Game><ShellVisuals DefaultDisplayName=\"Dishonored® 2\"/></Game>")
+                .as_deref(),
+            Some("Dishonored® 2")
         );
         assert_eq!(decode_entities("a&#38;b&#x26;c&bad;"), "a&b&c&bad;");
     }

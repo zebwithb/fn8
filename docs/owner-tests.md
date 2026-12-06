@@ -200,3 +200,22 @@ When to run: at M2 (once the tray app exists).
 2. Did the save sound play on save and was the volume clear over game audio? (Yes or No.)
 3. Did the error sound play once on `F8` while Off, and did the tooltip show `Buffer is off`? (Yes or No.)
 4. Any state that looked wrong or changed too slowly.
+
+---
+
+## Test 5: Game detection and game names
+
+When to run: after the update with the game index (0.1.172 or later). The rules are in [games.md](games.md).
+
+1. Start a game from each launcher that you use (for example Steam, Riot, Battle.net) in windowed or "windowed fullscreen" mode.
+2. Click the game window. Check that the tray icon shows the Buffering state, and that the fn8 app shows the name of the game and not the name of its program file.
+3. Press `F8`. Check that the clip is in the folder with the name of the game.
+4. Open Settings > Games. Add your folder of games without a launcher to `Folders`. Start a game from that folder. Check that fn8 records it with the name of its folder.
+5. While fn8 records a game, add its program to `Never`. Check that the buffer stops at once. Then remove it from `Never`.
+6. Open a capture tool or a browser in fullscreen. Check that the buffer does not start.
+
+### What to paste back
+
+1. For each game: the launcher, the window mode, and whether the buffer started. (Yes or No.)
+2. Each game with a wrong name, and the name of its clip folder.
+3. Each program that started the buffer and is not a game.

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.172
+
+- Finds installed games: Steam, Epic, Riot, Battle.net, Ubisoft, EA, GOG, Xbox. A known game records in any window size.
+- Clips get the real name of the game.
+- Settings > Games: `Folders` for games without a launcher.
+- Capture tools, overlays and launchers no longer start the buffer.
+
 ## 0.1.164
 
 - Install with one file: `fn8-setup.exe`.

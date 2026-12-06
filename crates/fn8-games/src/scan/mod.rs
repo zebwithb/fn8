@@ -141,7 +141,7 @@ pub fn scan(config: &GamesConfig) -> Scan {
     let uninstall = uninstall_entries();
     let system_root = std::env::var("SystemRoot").ok();
     let parts = Source::ALL.map(|source| {
-        let result = match source {
+        guarded(source, || match source {
             Source::Steam => steam::read(file, &exists),
             Source::Epic => epic::read(&exists),
             Source::Riot => Ok(uninstall::riot(&uninstall, &exists)),
@@ -151,20 +151,28 @@ pub fn scan(config: &GamesConfig) -> Scan {
             Source::Gog => gog::read(&exists),
             Source::Xbox => Ok(xbox::read()),
             Source::Folder => Ok(folder::read(&config.folders, system_root.as_deref())),
-        };
-        match result {
-            Ok(found) => found,
-            Err(SourceError::Missing(why)) => {
-                tracing::debug!("games: no {} ({why})", source.label());
-                Found::default()
-            }
-            Err(SourceError::Broken(why)) => {
-                tracing::warn!("Games: the scan of {} failed: {why}", source.label());
-                Found::default()
-            }
-        }
+        })
     });
     merge(parts)
+}
+
+/// What `read` found for `source`. A source that fails gives no games and one log line, also
+/// when its reader panics on launcher data that it does not expect: the scan thread must end
+/// with the games of the other sources.
+fn guarded(source: Source, read: impl FnOnce() -> Result<Found, SourceError>) -> Found {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(read))
+        .unwrap_or_else(|_| Err(SourceError::Broken("its reader stopped".into())));
+    match result {
+        Ok(found) => found,
+        Err(SourceError::Missing(why)) => {
+            tracing::debug!("games: no {} ({why})", source.label());
+            Found::default()
+        }
+        Err(SourceError::Broken(why)) => {
+            tracing::warn!("Games: the scan of {} failed: {why}", source.label());
+            Found::default()
+        }
+    }
 }
 
 /// What one source found.
@@ -367,6 +375,22 @@ pub(crate) mod tests {
         assert_eq!(scan.libraries.len(), 1);
         assert_eq!(scan.summary(), "Games: 2 found (Steam 1, Folder 1).");
         assert_eq!(Scan::default().summary(), "Games: 0 found.");
+    }
+
+    #[test]
+    fn a_source_whose_reader_panics_gives_no_games_and_leaves_the_other_sources() {
+        let steam = || {
+            Ok(Found {
+                games: vec![game("steam:1", "Zeta", Source::Steam, r"D:\Games\Zeta")],
+                ..Found::default()
+            })
+        };
+        let scan = merge([
+            guarded(Source::Steam, steam),
+            guarded(Source::Xbox, || panic!("a reader bug")),
+            guarded(Source::Gog, || Err(SourceError::Broken("a bad key".into()))),
+        ]);
+        assert_eq!(scan.summary(), "Games: 1 found (Steam 1).");
     }
 
     #[test]
