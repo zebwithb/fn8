@@ -139,7 +139,7 @@ The main thread writes these briefs after it reviews the wave 1 results, because
 | [WP-E1](workplan/WP-E1.md) | Encoding profiles Fluid (AV1, 60 fps first), Sharp (AV1, resolution first), Classic (H.264); AV1 live and export | omp Opus, high | Q2, X1, REC, UP1 |
 | [WP-N1](workplan/WP-N1.md) | Spike: native fn8 app with CPUI (library, player, design v2 theme), measured against Tauri + WebView2; decides a move | omp Opus, high | none Decided: stay on Tauri (owner: "the cpui native seemed worse"); crate removed |
 | [WP-D6](workplan/WP-D6.md) | App icon: terminal-style spin-offs of variant B (not like 7-Zip) | omp Fable, high | D5 (branch) Decided: not merged (owner: "B is nicest"); fn8 keeps variant B |
-| [WP-D7](workplan/WP-D7.md) | App icon experiment: 4 more modern versions of the key cap (variant B) on a preview sheet; nothing that ships changes | omp Fable, high | D5 |
+| [WP-D7](workplan/WP-D7.md) | App icon experiment: 4 more modern versions of the key cap (variant B) on a preview sheet; nothing that ships changes | omp Fable, high | D5 Decided: the owner chose B2 ("this one"); WP-D9 makes it the icon that ships |
 | [WP-UP1](workplan/WP-UP1.md) | Install folder, one `fn8` shortcut, no console window, in-app update from a local channel | omp Opus, high | REC, U2, A5 |
 | [WP-D4](workplan/WP-D4.md) | Editor design v2.1: cuts, track volume and mute, speed, 9:16 crop, text, waveform lanes | omp Fable, high | D3 |
 | [WP-R2](workplan/WP-R2.md) | Research: smooth motion (interpolation, frame blending) with demos on an owner clip | omp Opus, low | none |
@@ -153,6 +153,8 @@ The main thread writes these briefs after it reviews the wave 1 results, because
 | [WP-G2](workplan/WP-G2.md) | Game index: a data file of games and non-games, the games of the PC from launcher data (Steam, Epic, Riot, Battle.net, Ubisoft, EA, GOG, Xbox), game folders (`games.folders`), game names, and the row `Folders`. Owner: "need to work on game detection index, directory and adding executables" | omp Opus, high | G1, REC, U2 |
 | [WP-D8](workplan/WP-D8.md) | Design: Settings > Games with the game list (sources, a switch for each game, folders, add a program) | omp Fable, high | D3 |
 | [WP-U4](workplan/WP-U4.md) | Build the game list of WP-D8 in `ui/` and `fn8-ui` on the engine of WP-G2: the index with a switch for each game, `Add game`, `Ignore`, `Add folder`, search; folders that are not game folders are refused. The owner approved the screens (2026-12-06). | omp Opus, high | G2, D8 |
+| [WP-D9](workplan/WP-D9.md) | App icon B2 (the key cap with a gray front side, the owner's choice from WP-D7) as the icon that ships: a variant of the generator, the chosen pixels at 16, 24 and 32 px, a new 20 px drawing, letters without the font, checks | omp Fable, high | D5, D7 |
+| [WP-U5](workplan/WP-U5.md) | The window gives Windows the icon pictures of the icon file: a small and a large icon from the icon resource at the sizes that Windows asks for (today: one 32 px picture that Windows shrinks) | omp Opus, low | UP1 |
 | WP-Q1 | End-to-end tests: synthetic source to saved clip under each limit | agy Gemini Neon, high | REC |
 | WP-D2 | Design review of the built UI against design v2 | omp Fable, high | U2, U3 |
 
