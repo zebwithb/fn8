@@ -280,13 +280,15 @@ Version 2.1 (WP-D4, 2026-12-04) adds 5 edits and the sound lanes. The owner aske
 
 `components.html` shows the other states: the tools during an export, `Restore`, a lane at -12 dB and at +6 dB, a muted lane, a text item while the user types, and the crop frame at the left.
 
+Section 18 adds the subtitles: the subtitle lane, the 2 tabs of the right panel (`Export` and `Subtitles`), and 16 editor mockups (section 18.2).
+
 ### 6.1 Layout
 
 1. Header, 44 px: Back (arrow with the hint `Esc`), the title, one line of data (`Elden Ring · Thu 3 Dec, 23:05 · 1:00 · 1600 x 900 · 60 fps`), the size badge, `Copy` with the hint `Ctrl+C`, and `More`. The size badge and `Copy` show the version of the clip (section 16.5).
 2. `More` opens: `Favorite` (or `Unfavorite`), `Rename`, `Folder`, `Quick cut` (section 16.7), `Reset edits`, separator, `Delete`. These actions are not buttons in the header.
 3. Left, from top to bottom: the player, the transport row (28 px), the tools row (28 px), the timeline.
-4. Right, 320 px: the export panel.
-5. The timeline has a fixed height: 20 px for the ruler, 20 px for the text lane (only if the clip has a text item), 56 px for the video, 44 px for each sound lane, and 24 px for the times of the handles. The player gets the rest.
+4. Right, 320 px: the export panel. Section 18.4 gives this panel 2 tabs: `Export` and `Subtitles`.
+5. The timeline has a fixed height: 20 px for the ruler, 20 px for the text lane (only if the clip has a text item), 20 px for the subtitle lane (only if the clip has subtitles, section 18.6), 56 px for the video, 44 px for each sound lane, and 24 px for the times of the handles. The player gets the rest.
 
 The height of the player in a window of 1280 x 800 (measured in the mockups):
 
@@ -295,6 +297,8 @@ The height of the player in a window of 1280 x 800 (measured in the mockups):
 | 3 lanes | 232 px | 352 px |
 | 3 lanes and a text lane | 252 px | 332 px |
 | 1 lane (`Mix`) | 144 px | 440 px |
+| 3 lanes and the subtitle lane | 252 px | 332 px |
+| 1 lane (`Mix`) and the subtitle lane | 164 px | 420 px |
 
 ### 6.2 Transport
 
@@ -312,6 +316,7 @@ The timeline is a stack of rows. Each row has a head at the left (176 px) and a 
 |---|---|---|
 | Ruler | `TRACKS` and a help glyph | A tick for each second and a label for each 10 s |
 | Text lane | `TEXT`, and the start and the length of the selected text item | One bar for each text item (section 6.12). The row shows only if the clip has a text item. |
+| Subtitle lane | `SUBTITLES`, the tag `MIX` for an old clip, and the count of the lines | One bar for each line (section 18.6). The row shows only if the clip has subtitles. |
 | Video | `VIDEO` | The filmstrip |
 | Sound lane | The name, the peak level, the mute toggle, the volume | The waveform (section 6.13) |
 
@@ -377,7 +382,7 @@ Section 16.4 replaces the first table: the buttons of the panel are `Save`, `Sav
 | None, and the selection is the whole clip | Disabled | `Move a handle first, because this is the whole clip.` |
 | A selection | On | `Save copy is instant and keeps the quality, but cuts on whole seconds (0:12 to 0:46, 26.7 MB).` |
 | Cuts | On. Each kept part starts on a whole second. | `Save copy is instant and keeps the quality, but each part starts on a whole second (29.8 MB).` |
-| Speed, crop, text, volume or mute of a track, or Smooth | Disabled | The edits of the clip that need a re-encode, for example `Speed, crop and text need Export, because Save copy does not encode the video.` The list uses the words `speed`, `crop`, `text`, `track volume` and `Smooth`. |
+| Speed, crop, text, subtitles, volume or mute of a track, or Smooth | Disabled | The edits of the clip that need a re-encode, for example `Speed, crop and text need Export, because Save copy does not encode the video.` The list uses the words `speed`, `crop`, `text`, `subtitles`, `track volume` and `Smooth`. |
 
 ### 6.7 Export states
 
@@ -395,7 +400,7 @@ Terms:
 
 | Term | Meaning |
 |---|---|
-| Edit | A change that the export applies: the selection, a split, a removed part, a speed, the crop, a text item, the volume or mute of a track |
+| Edit | A change that the export applies: the selection, a split, a removed part, a speed, the crop, a text item, the volume or mute of a track, the subtitles (section 18) |
 | Split | A border between 2 parts |
 | Part | The range between 2 splits, or between a split and a handle. With no split, the selection is 1 part. |
 | Part at the playhead | The part that contains the playhead. If the playhead is on a split, it is the part at the right. |
@@ -500,14 +505,15 @@ A clip that fn8 saved before the separate tracks has only the mixed sound. A cli
 1. The editor shows one lane with the name `Mix`. It has the same head: peak level, mute toggle (Shift+1), volume.
 2. There are no controls for Game, Discord and Mic. The tooltip of `TRACKS` says why (section 10.3).
 3. Each other edit works the same: cuts, speed, crop, text.
+4. `Subtitles` uses the `Mix` track, with the game sound in it. The tag `MIX` marks these lines in the timeline and in the panel (section 18.5).
 
 ## 7. Settings
 
-Mockups: `settings.html` (Clip), `settings-capture.html`, `settings-audio.html`, `settings-save.html`, `settings-storage.html`, `settings-games.html` and 11 more pages for Games (section 14.1), `settings-app.html`, 10 pages for `Resolution` and `Advanced` in the section Clip (section 15.2), and 3 pages for the section Capture with its 2 new rows (section 17.2). `settings.html` shows the section Clip of version 2: the 10 new pages show it as it is now. `settings-capture.html` shows the section Capture of version 2.
+Mockups: `settings.html` (Clip), `settings-capture.html`, `settings-audio.html`, `settings-save.html`, `settings-storage.html`, `settings-games.html` and 11 more pages for Games (section 14.1), `settings-app.html`, 10 pages for `Resolution` and `Advanced` in the section Clip (section 15.2), 3 pages for the section Capture with its 2 new rows (section 17.2), and 4 pages for the new section Subtitles (section 18.2). `settings.html` shows the section Clip of version 2: the 10 new pages show it as it is now. `settings-capture.html` shows the section Capture of version 2.
 
 ### 7.1 Layout
 
-1. Left: the list of 7 sections, 208 px. A click shows that section. The pane shows one section at a time (it was one long page).
+1. Left: the list of 8 sections, 208 px (section 18.11 adds `Subtitles` between `Games` and `App`). A click shows that section. The pane shows one section at a time (it was one long page).
 2. Right: the section name and its rows, 640 px wide at most.
 3. One row of 44 px for each setting: the name (1 to 3 words), a help glyph, and the control at the right. There is no description line.
 4. A switch has 2 cells, `Off` and `On`. The word next to the switch is gone.
@@ -545,6 +551,9 @@ Section 10.6 gives the tooltip of each row.
 | Games | `Now` | Data: the status symbol and the game that fn8 records, then `Ignore`. With no game: `None`. (Section 14.6) | `Status.game`, `games.deny` |
 | Games | `Folders` | One cell for each folder, with a cross. Then `Add folder`. (Section 14.7) | `games.folders` |
 | Games | `Index` | The count, `Off` (only if a game is off), Search, `Add game`. Below it: the list of the games, one row for each game, with a switch. (Sections 14.3 to 14.5) | `games.allow`, `games.deny` |
+| Subtitles | `Auto subtitles` | Switch. Disabled until the speech model is on the disk (section 18.11). | `subtitles.auto` (new) |
+| Subtitles | `Model` | Data: the size. Then `Download`, or a progress bar and `Cancel`, or a check mark and `Remove` (section 18.10). | The model file. No config field. |
+| Subtitles | `Language` | Select: `Auto`, then each language of the model by name | `subtitles.language` (new) |
 | App | `Startup` | Switch | `start_with_windows` |
 | App | `Theme` | Select: `Dark`, `Light`, `System` | `ui.theme` |
 | App | `Config` | The path of `config.toml`, and `Open` | |
@@ -661,7 +670,7 @@ The key hints in the tools row: `S`, `X`, `[ ]`, `C`, `T`, `Ctrl+Z`.
 
 `aria-label` of the symbol buttons: `Library` (Back), `More`, `Play`, `Pause`, `Mute`, `Unmute`, `Mute Game`, `Mute Discord`, `Mute Mic`, `Mute Mix`, `Remove text`. A lane mute toggle keeps its label and changes `aria-pressed`.
 
-Section 16.11 gives the new text of the header, the targets, the buttons of the panel and the `More` menu.
+Section 16.11 gives the new text of the header, the targets, the buttons of the panel and the `More` menu. Section 18.14 gives the text of the subtitles.
 
 Other names for a screen reader:
 
@@ -702,7 +711,7 @@ The numbers in a tooltip and in a `title` are computed (the limit, the range, th
 | New folder | `i` | `Folder changed` | |
 | First start after an update (WP-UP1) | Check | `Updated · <version>` | The app opens on Settings (App) |
 
-Section 16.9 adds the snackbars of `Save`, `Save as new`, `Copy` and `Original`.
+Section 16.9 adds the snackbars of `Save`, `Save as new`, `Copy` and `Original`. Section 18.14 adds `Subtitles ready` and `Model removed`.
 
 ### 10.5 Info bars
 
@@ -732,6 +741,8 @@ Section 16.9 adds the snackbars of `Save`, `Save as new`, `Copy` and `Original`.
 | Waiting | `Downloading` | `<done>/<total> MB` | `fn8 downloads only the changed files, then checks the signature.` | `Cancel` | After `Install` of a release on GitHub. Cancel or a failed download changes nothing; a failed download shows the snackbar `Update failed` (WP-UP3) |
 
 `Details` shows `Status.encoder` and the error text as data that the user can select.
+
+Section 18.14 adds the info bars of the subtitles: `Download failed`, `Subtitles failed`, `No speech`, `No subtitles`, `No voice track`, and a second tooltip for `Game running`.
 
 ### 10.6 Settings
 
@@ -778,7 +789,7 @@ Section 16.9 adds the snackbars of `Save`, `Save as new`, `Copy` and `Original`.
 | App | `Version` | `Check failed` | The error of the check. |
 | App | `Online check` | | `Looks for new fn8 releases on GitHub.` |
 
-Section names: `Clip`, `Capture`, `Audio`, `Save`, `Storage`, `Games`, `App`.
+Section names: `Clip`, `Capture`, `Audio`, `Save`, `Storage`, `Games`, `Subtitles`, `App`. Section 18.14 gives the text of the section `Subtitles`.
 
 `aria-label` of the symbol buttons: `Play sound`, `Remove ` and the folder or the program name. Section 14.10 gives each other name of the section Games for a screen reader.
 
@@ -833,6 +844,8 @@ Keys list of the editor (version 2.1). The 8 rows from `S` to Ctrl+Y are new. Th
 No new key is a key of version 2. The keys of the `More` menu also stay free: F (`Favorite`), F2 (`Rename`), Del (`Delete`, which deletes the clip). Thus `Remove` uses X and not Del. S, C and X have no Ctrl, so they are different from Ctrl+S, Ctrl+C and the cut command of Windows (Ctrl+X, not used). Shift+1-3 are different from 1-4. The UI reads the position of a key (`KeyboardEvent.code`), so `[`, `]` and Shift+1 work on each keyboard layout.
 
 The Keys list of the settings: Tab `Next`, Up/Down `Section`, Ctrl+1 `Library`.
+
+Section 18.15 adds 5 rows to the Keys list of the editor: U `Subtitles`, Up/Down `Line`, Enter `Edit line`, Shift+Enter `Split line`, J `Join lines`.
 
 ## 11. Decisions that the integrator must know
 
@@ -2368,3 +2381,536 @@ More decisions:
 | A question before `Desktop` turns on | The switch is easy to turn off, and its tooltip names the microphone |
 | A tray icon for the desktop | The tray shows the state. The tooltip and the top bar show the source. |
 | A change of the row `Auto start` | WP-D8, approved. Question 4 asks the owner. |
+
+## 18. Subtitles: speech to text on this PC, burned into the export (WP-D13)
+
+Status: design, 2026-12-06. The owner did not see these screens yet. A UI package builds them after the owner says yes. WP-SB1 measures 2 speech models at the same time. WP-SB2 builds the engine after the owner picks a model.
+
+The owner said: "asr speech transcription locally hosted customisable subtitles". The owner then chose in a form (2026-12-06):
+
+1. Voices: the `Mic` and `Discord` tracks. No game voice lines. No speaker labels.
+2. When: a `Subtitles` action in the editor, and a setting for automatic subtitles after each save (default off, only when idle, never while a game records).
+3. Look: 2 styles, chosen for each clip. `Line`: 1 to 2 lines at the bottom. `Word pop`: 1 to 3 big words, the current word highlighted.
+4. Controls: the words and the times, the size S/M/L, the position (drag), the text color and the highlight color, the font.
+5. No `.srt` file.
+6. The model comes with a download on the first use (about 0.6 GB, SHA-256 checked).
+
+If this section and sections 1 to 17 disagree, this section is correct.
+
+The design in 8 lines:
+
+1. The right panel of the editor has 2 tabs: `Export` and `Subtitles`. The key U changes the tab, and it starts the subtitles of a clip that has none.
+2. The tab `Subtitles` shows one state at a time: the model (download), the job (progress), or the style and the lines.
+3. The subtitles are a lane of the timeline, with one bar for each line. The list in the panel has the words of each line.
+4. The user changes the words in the list. Enter ends the typing. Shift+Enter splits the line at the caret, as a new line in Discord.
+5. The style is for the whole clip: `Line` or `Word pop`, the size, the font, 2 colors, and a position that a drag on the picture sets.
+6. The colors of the subtitles are content of the video. They show on the picture and in 12 small swatches. Each other part of fn8 stays gray.
+7. A subtitles job is a job of the queue (section 15.8). Thus `Wait for game`, Cancel, `Retry` and the `Queue` button work for it with no new rule.
+8. The subtitles are an edit of the clip. `Save` burns them into the picture. They do not change the predicted size.
+
+### 18.1 New words (the owner must say yes)
+
+| # | Word | Where | Meaning |
+|---|---|---|---|
+| 1 | `Subtitles` | Second tab of the right panel of the editor (key U). Name of the lane. Section of the settings. Target text of a job in the queue. | The words that people say, as text on the picture |
+| 2 | `Start` | Main button of the tab `Subtitles` (hint `U`) | fn8 makes the subtitles of this clip now |
+| 3 | `Line` | Segment of `STYLE` | The style that shows a whole line: 1 or 2 rows of text at the bottom |
+| 4 | `Word pop` | Segment of `STYLE` | The style that shows 1 to 3 large words, with the current word in the highlight color |
+| 5 | `Highlight` | Row of the style | The color of the current word in `Word pop` |
+| 6 | `Lines`, `Line` | Label of the list, label of the actions of the selected line | A line is one subtitle: the words that show together |
+| 7 | `Split`, `Join`, `Remove` | Buttons below the list | The words of section 6 for a part of the clip, now also for a line |
+| 8 | `Model`, `Download`, `Not downloaded`, `Downloading`, `Download failed` | Tab `Subtitles`, and the row `Model` of the settings | The speech model: a file of about 0.6 GB that fn8 downloads 1 time |
+| 9 | `Transcribing` | Label while the job of the clip runs | fn8 makes the lines from the voices |
+| 10 | `No subtitles`, `No speech`, `No voice track`, `Subtitles failed` | Info bars of the tab `Subtitles` | The 4 results with no lines (section 18.5) |
+| 11 | `Auto subtitles` | Row of Settings > Subtitles. Target text of an automatic job in the queue. | After each save, fn8 makes the subtitles when it is idle |
+| 12 | The tag `Mix` | Head of the subtitle lane, and after the count of the list | The lines come from the mixed sound of an old clip, with the game sound in it |
+| 13 | `Reset style`, `Remove subtitles` | `More` menu of the tab `Subtitles` | The default style again. No subtitles for this clip. |
+| 14 | `Language`, `Auto · EN` | Select in the head of the list, and row of the settings | The language of the speech. `Auto · EN`: fn8 found English. |
+| 15 | `Subtitles ready`, `Model removed` | Snackbars | Section 18.14 |
+| 16 | `Style`, `Size`, `Font`, `Color`, `Position`, `Missing` | Rows of the style | Section 18.8 |
+
+No word of sections 1 to 17 goes away.
+
+### 18.2 Mockups
+
+22 pages, each in dark and light (44 screenshots in `design/v2/screenshots/`). Each word, each time and each number is invented: `build.py` reads no sound and runs no model. The clip `Flick` (Valorant, 30 s, 18.2 MB of 20 MB) has 10 lines from its `Discord` and `Mic` tracks. The playhead is at 0:10.1, in line 4 (`he is low, he is one shot`), and the current word is `one`.
+
+| Mockup | Content |
+|---|---|
+| `editor-subtitles.html` | The style `Line`: the subtitle lane, the tab `Subtitles` with the style and the 10 lines, line 4 selected |
+| `editor-subtitles-pop.html` | The style `Word pop`: 3 large words, `one` in yellow, the font Impact, the frame of the block that takes a drag |
+| `editor-subtitles-crop.html` | `Word pop` with the 9:16 crop: 1 word fits the narrow picture |
+| `editor-subtitles-edit.html` | The user types in line 4: a dashed frame, the caret between 2 words, and `Split` is on |
+| `editor-subtitles-font.html` | The open font list. The pointer is on `Impact`, and the picture shows that font. |
+| `editor-subtitles-menu.html` | The `More` menu of the tab: `Reset style`, `Remove subtitles` |
+| `editor-subtitles-keys.html` | The Keys list with the 5 new rows |
+| `editor-subtitles-export.html` | The tab `Export` of a clip with subtitles: `Save` is inverse, and the predicted size is the size of the target |
+| `editor-subtitles-advanced.html` | The highest export panel of section 16.4 with the 2 tabs: it still fits |
+| `editor-subtitles-empty.html` | The tab `Subtitles` of a clip with no subtitles: `No subtitles` and `Start` |
+| `editor-subtitles-model.html` | The first use: `MODEL`, `0.6 GB`, `Not downloaded`, and `Download` |
+| `editor-subtitles-download.html` | The download runs: `35%`, a progress bar, `212/602 MB`, `Cancel` |
+| `editor-subtitles-failed.html` | The download failed: the info bar `Download failed` with `Retry` |
+| `editor-subtitles-running.html` | The job of the clip runs: `TRANSCRIBING`, `62%`, `Cancel`, and the `Queue` button shows the same job |
+| `editor-subtitles-none.html` | The model found no speech: the info bar `No speech` and the row `LANGUAGE` |
+| `editor-subtitles-mix.html` | An old clip with one `Mix` lane: the tag `MIX`, and a long line in 2 rows |
+| `settings-subtitles.html` | Settings > Subtitles with no model: `Auto subtitles` is disabled, and its tooltip says why |
+| `settings-subtitles-download.html` | The row `Model` while the download runs |
+| `settings-subtitles-failed.html` | The info bar `Download failed` below the row `Model` |
+| `settings-subtitles-ready.html` | The model is on the disk (`602 MB`, `Remove`), and `Auto subtitles` is on |
+| `export-queue-subtitles.html` | The queue: a job from the editor runs, 2 automatic jobs wait behind an export, 2 automatic jobs are done (`7 lines`, `No speech`) |
+| `components-subtitles.html` | A sheet with each state: the picture in both styles and 3 sizes, the lane, the tabs, the style, the list, the model and the job, the 7 info bars, the 4 states of the settings, the 8 rows of the queue, the 2 snackbars, the Keys list |
+
+The older mockups have no tabs in the right panel. `build.py` did not change their content: only `index.html` changed.
+
+### 18.3 Terms and the data
+
+| Term | Meaning |
+|---|---|
+| Line | One subtitle: a group of words that show together. One bar of the lane and one row of the list. |
+| Row | One row of text on the picture. A line shows as 1 or 2 rows. |
+| Word | One word of a line, with its start and its end |
+| Current word | The last word that started before the playhead. `Word pop` gives it the highlight color. |
+| Voice tracks | `Mic` and `Discord`. An old clip has only `Mix`. |
+| Transcript | What the model found for a clip: the lines, the words, the times, the language. fn8 keeps it with the clip. |
+| Model | The speech model. WP-SB1 measures 2 models, and the owner picks 1. |
+| Subtitles job | One run of the model for one clip. It is a job of the queue. |
+
+The data that the controls change. The names are a proposal: the names of WP-SB2 are correct.
+
+```text
+ClipEdits.subtitles: Option<Subtitles>      None: the clip has no subtitles
+Subtitles      { style, lines, language }   language: "auto" or a code, for example "en"
+SubtitleStyle  { kind: line | pop, size: s | m | l, font, color: "#RRGGBB", highlight: "#RRGGBB", position: Option<(x, y)> }
+SubtitleLine   { start_ms, end_ms, words, track: mic | discord | mix }
+SubtitleWord   { text, start_ms, end_ms }
+
+config.toml    subtitles.auto = false, subtitles.language = "auto", ui.subtitle_style = the last style that the user set
+```
+
+Rules:
+
+1. The lines are in the order of time, and they do not overlap. The picture shows 1 line at a time. When 2 people speak at the same time, the line that starts later waits for the end of the first line.
+2. The times are clip times, as for a text item (section 6.12, rule 12). A line in a removed part or outside the selection does not show. A line in a part at 0.5x shows for twice the time.
+3. fn8 transcribes the whole clip, also outside the selection. A later change of a handle needs no new job.
+4. fn8 keeps the transcript with the clip. `Reset edits` and `Remove subtitles` remove the subtitles from the edits, and the transcript stays. `Start` then brings the lines back at once, with no model run and with no edit of the words.
+5. How fn8 makes lines from the words (default values, WP-SB2 can tune them): a new line starts after a pause of 0.6 s or more, after `.`, `?` or `!`, and after 12 words. A line ends 0.3 s after its last word, or at the start of the next line. The shortest line is 0.5 s.
+6. A line knows its track. A line from a muted track does not show (section 18.6).
+7. A new set of subtitles gets the style in `ui.subtitle_style`. With no stored style, it gets the default values of section 18.8.
+8. Each change of a line or of the style is 1 step of `Undo` (section 6.8, rule 4).
+
+### 18.4 Where `Subtitles` starts: the 2 tabs of the right panel
+
+The tools row has no room for a button `Subtitles`: with it, the row needs 981 px and has 928 px (measured in a mockup). Thus the action is a tab of the right panel, and that tab is the one place for each subtitle control.
+
+| Control | Key | Text | `aria` name | What it does |
+|---|---|---|---|---|
+| Tab 1 (`.panel-tab`) | U | `Export` | `Export` (`role="tab"`, `aria-selected`), `title` `Export (U)` | Shows the export panel of sections 15.7 and 16.4 |
+| Tab 2 | U | `Subtitles` | `Subtitles`, `title` `Subtitles (U)` | Shows the tab `Subtitles` in its state (section 18.5) |
+
+1. The tabs (`.panel-tabs`, `role="tablist"`) are at the top edge of the panel: 2 tabs of the same width, 28 px high. The selected tab is bold and has a 2 px line below it, as a tab of the top bar.
+2. The tabs replace the label `EXPORT`. They take the room of that label and of the top padding, so the content of the panel has the same room as before. The highest panel of section 16.4 has 680 px in the panel of 688 px, with and with no tabs (measured in `editor-save-advanced.html` and `editor-subtitles-advanced.html`). `check.py` fails if the content is higher than the panel.
+3. The key U changes the tab. From `Export` to `Subtitles`, U also does `Start`, if the clip has no subtitles, the model is on the disk, and no job of this clip waits or runs. Thus 1 key gives subtitles.
+4. A click on the tab `Subtitles` starts no job. The tab then shows `No subtitles` and `Start`.
+5. The panel (`aside.panel`) has the name of the selected tab as its `aria-label`.
+6. A clip opens with the tab `Export`. The tab stays as it is while the editor shows the clip.
+7. Ctrl+S, Ctrl+Shift+S and Ctrl+C work in both tabs. The subtitle lane and the picture show the subtitles in both tabs.
+
+### 18.5 The states of the tab `Subtitles`
+
+| State | When | Content | Main button (36 px, at the bottom) | Mockup |
+|---|---|---|---|---|
+| No model | The model is not on the disk | `MODEL` with a help glyph, `0.6` at 40 px and `GB`, the mark `i` and `Not downloaded` | `Download` (inverse), with a help glyph | `editor-subtitles-model.html` |
+| Download runs | After `Download` | `DOWNLOADING`, the percent at 40 px, a progress bar, `212/602 MB` | `Cancel` | `editor-subtitles-download.html` |
+| Download failed | The download stopped with an error | The content of `No model`, then the info bar `Download failed` with `Retry` | `Download` | `editor-subtitles-failed.html` |
+| No subtitles | The model is on the disk, the clip has no subtitles and no job | The info bar `No subtitles` | `Start` (inverse, hint `U`), with a help glyph | `editor-subtitles-empty.html` |
+| Queued | The job of this clip waits in the queue | `SUBTITLES`, the waiting mark and `Queued` | `Cancel` | `components-subtitles.html` |
+| Transcribing | The job of this clip runs | `TRANSCRIBING`, the percent at 40 px, a progress bar, `18.6/30.0 s · Mic · Discord` | `Cancel` | `editor-subtitles-running.html` |
+| Failed | The model stopped with an error | The info bar `Subtitles failed` with `Retry` | `Start` | `components-subtitles.html` |
+| No speech | The model found no word | The info bar `No speech`, and the row `LANGUAGE` with a select | `Start` | `editor-subtitles-none.html` |
+| Done | The clip has subtitles | The style (section 18.8), the lines, and the actions of the selected line (section 18.9) | None | `editor-subtitles.html` |
+| Old clip | The clip has only the `Mix` track | As each other state. The job line reads `18.6/30.0 s · Mix`. In the state Done, the tag `MIX` is in the head of the lane and after the count of the list, and the tooltip of `LINES` says why. | | `editor-subtitles-mix.html` |
+| No voice track | The clip has separate tracks, and no track is `Mic` or `Discord` | The info bar `No voice track` | `Start`, disabled | `components-subtitles.html` |
+
+Rules:
+
+1. The states `No model`, `Download runs` and `Download failed` are the states that the brief asks for: not downloaded, downloading with progress, failed. Ready is each state below them.
+2. After a download that the user started in this tab, the job of the clip starts with no second click, if the editor still shows that clip.
+3. Nothing locks: the tools row, the timeline and the tab `Export` work while a download or a job runs (section 15.7, rule 3).
+4. The job is a job of the queue. It goes to the end of the queue, as an export. The `Queue` button of the status bar shows it, and `Cancel` of the tab is the Cancel of its row.
+5. When the job is done and the editor shows the clip, the tab shows the state Done, and no line is selected. There is no snackbar. If the editor shows a different clip, or a different screen shows, the snackbar `Subtitles ready` gives the title of the clip and `Edit`.
+6. `Cancel` stops the job in 1 s. The clip does not change.
+7. While a game records and `Wait for game` is off, a job from the editor runs, and the info bar `Game running` shows in the tab. With `Wait for game` on, the job waits (the state Queued), and the queue has `Run now` (section 15.8).
+8. The model is necessary only for a job. A clip with subtitles shows the state Done with no model on the disk. The select `Language` of the list is then disabled.
+9. `No speech`: the clip gets no subtitles. A change of `LANGUAGE` runs the job again.
+
+### 18.6 The subtitle lane
+
+1. The lane is a row of the timeline, between the text lane and the video. It is 20 px high. It shows only if the clip has subtitles.
+2. Head: `SUBTITLES`, the tag `MIX` for an old clip, and the count of the lines at the right.
+3. Body: one bar for each line, from its start to its end. A bar has the look of the bar of a text item (section 6.12, rule 9).
+4. A bar has no text. A line of 2 s is 24 px wide in a clip of 60 s: that is room for 2 characters. The list of the panel has the words. The `title` of a bar has the time and the words: `0:09.0 to 0:10.8 · he is low, he is one shot`.
+5. What the lane is for: it shows when each line shows, in line with the speech in the `Discord` and `Mic` waveforms below it. It takes the selection and the 2 drags.
+6. A click on a bar selects the line. The selected bar has a frame in the text color, a lighter fill and thick ends of 3 px. The playhead moves to the start of the line, if it is outside the line.
+7. The 2 ends of the selected bar are sliders (`Line start`, `Line end`). A drag of an end changes that time. With the focus on an end, Left and Right change it by 0.1 s, and Shift makes that 1.0 s. An end stops at the next line, and at a length of 0.5 s.
+8. A drag of the bar moves the line in time. It stops at the lines before and after it.
+9. When the start or the end of a line moves, fn8 scales the times of its words to the new length.
+10. A line of a muted track does not show on the picture and in the export. Its bar is dashed and has no fill. Its row in the list is gray with a line through the words. Its `title` ends with `Its track is muted.` When the user turns the mute off, the line shows again. For an old clip, the mute of `Mix` does this for each line.
+11. The ranges that the export drops are not dark in this lane, as in the text lane. The picture shows no line there (section 18.3, rule 2).
+12. A split of the clip crosses the lane as a thin line, as it crosses each row.
+
+### 18.7 The subtitles on the picture: `Line` and `Word pop`
+
+| | `Line` | `Word pop` |
+|---|---|---|
+| Shows | The whole line, in 1 or 2 rows | 1 to 3 words of the line: a group |
+| Current word | No mark | The highlight color |
+| Size `S`, `M`, `L`: the height of the text as a part of the height of the export picture | 4%, 5.5%, 7% | 8%, 11%, 14% |
+| Default position: the center of the bottom edge of the block | `50% · 92%` | `50% · 72%` |
+| Width limit | 90% of the width of the export picture (with the 9:16 crop: of the crop frame) | The same |
+| More text than fits | 2 rows at a time: the next 2 rows show when their first word starts | Fewer words in the group |
+
+1. Groups of `Word pop`: fn8 goes through the words of a line and takes 3 words for each group, or fewer if 3 words are wider than the limit. A group shows from the start of its first word to the start of the next group. The last group shows until the end of the line.
+2. Between 2 words, the word before stays the current word. Thus 1 word of a group always has the highlight color.
+3. The look: bold text with an edge of 6% of the text height, as a text item (section 6.12, rule 3). The edge is black. It is white when the text color is dark (a luma below 50%). There is no box, no shadow and no animation: a word changes its color at once (section 3.11).
+4. The default values give the look of a text item: Cascadia Mono Bold, white, a black edge.
+5. The player shows the subtitles as the export draws them. With the 9:16 crop, the subtitles are inside the crop frame: in `editor-subtitles-crop.html`, 1 word fits at the size `M`.
+6. The block on the picture takes 3 actions. A click selects the line that shows. A double-click starts the typing in the list. A drag moves the position (section 18.8, rule 6).
+7. A text item and the subtitles can be at the same place. fn8 does not move one of them.
+
+### 18.8 The style
+
+The style is for each line of the clip. There is no style for one line. The 6 rows are at the top of the tab, each 28 px high: a label at the left (88 px), its control at the right.
+
+| Row | Control | Values and default | Key | `aria` name | Data |
+|---|---|---|---|---|---|
+| `STYLE`, with a help glyph | 2 segments | `Line` (default), `Word pop` | Left and Right in the group | Group `Style` | `style.kind` |
+| `SIZE` | 3 segments | `S`, `M` (default), `L` | Left and Right in the group | Group `Size` | `style.size` |
+| `FONT` | Select with a list | `Cascadia Mono` (default), then each font family of Windows by name, A to Z | Up and Down in the list, a letter to go to a name, Enter to select, Esc to keep the font | `Font` | `style.font` |
+| `COLOR` | 6 swatches and a hex field | White `#FFFFFF` (default) | Left and Right in the group, or a typed value | Group `Color`. Each swatch has its name, for example `Yellow`. The field: `Color as a hex value`. | `style.color` |
+| `HIGHLIGHT` | 6 swatches and a hex field | Yellow `#FFE600` (default). Off in the style `Line`. | The same | Group `Highlight`, with `aria-disabled` in the style `Line`. The field: `Highlight as a hex value`. | `style.highlight` |
+| `POSITION`, with a help glyph | Data, and a drag on the picture | `50% · 92%` for `Line`, `50% · 72%` for `Word pop` | With the focus on the block: the arrow keys move it by 1%, and Shift makes that 10% | The block: `Subtitles on the picture` | `style.position` |
+
+1. The palette has 6 colors: White `#FFFFFF`, Yellow `#FFE600`, Green `#5CFF5C`, Cyan `#33E0FF`, Pink `#FF5CCD`, Red `#FF4D4D`. A swatch is a radio button of 16 x 20 px. Its `title` is `Yellow · #FFE600`. The swatch of the color now has a 2 px frame in the text color. If the color is not 1 of the 6, no swatch has the frame.
+2. The hex field takes each other color: 7 characters, `#RRGGBB`. A valid value applies at once. A value that is not a color does not apply, and the field shows the last color again when it loses the focus.
+3. The fill of a swatch and the picture are the only places with a hue. The frame of a swatch, the hex text and each state are gray.
+4. In the style `Line`, the row `HIGHLIGHT` is disabled and has 35% opacity. Its `title` is `The color of the current word in Word pop`. The `title` of `COLOR` is `The color of the text`.
+5. The font list shows each name in the UI font (section 1, rule 3). While the pointer or the keyboard focus is on a name, the picture shows that font at once. The list is 264 px high at most, and it scrolls. fn8 uses the bold face of a family, if the family has one.
+6. The position is the center of the bottom edge of the block, as 2 parts of the export picture. A second row grows up. A drag moves the block. A thin white frame shows on hover, with the keyboard focus and during the drag. The block goes to the center line (50%) when it is within 2% of it. It stays inside the picture, or inside the crop frame. The row `POSITION` shows the 2 values while the block moves.
+7. A change of `STYLE` keeps a position that the user set. With no such position (`position` is `None`), the default position of the new style applies.
+8. Each change shows on the picture at once. It also writes `ui.subtitle_style`, so the next clip starts with this style.
+9. `Reset style` in the `More` menu sets the 6 default values for this clip.
+10. A font that is not on this PC (the clip came from a different PC, or the user removed the font): a warning mark with the name `Missing` is before the select, and its `title` is `This font is not on this PC, so fn8 uses Cascadia Mono`. The picture and the export use Cascadia Mono.
+11. Widths (measured in `editor-subtitles.html`): the label column is 88 px, the palette and the hex field use 188 px, and the row uses 284 px of the 287 px of the panel.
+
+### 18.9 The lines: the list and the actions of a line
+
+Below the style, from top to bottom:
+
+1. The head of the list, 28 px: `LINES`, the count, the tag `MIX` for an old clip, a help glyph, then at the right the select `Language` and `More`.
+2. The list (`.sub-list`, `role="listbox"`, name `Lines`): one row for each line, with its start (`0:09.0`) and its words. A row is 24 px high. A long line uses 2 or 3 rows of text. The list scrolls, and the panel does not. With 10 lines the list has room for 13 rows (measured: 314 px).
+3. The selected row has a 2 px bar at the left, a lighter fill and bold text (section 9).
+4. The actions of the selected line (`.sub-tools`, a toolbar with the name `Line`), only while a line is selected. Row 1: `LINE`, the start and the length (`0:09.0 · 1.8 s`), and `Remove` with the hint `X`. Row 2: `Split` with the hint `Shift+Enter`, and `Join` with the hint `J`.
+
+| Action | Pointer | Key | Result |
+|---|---|---|---|
+| Select a line | A click on its row, on its bar, or on the block on the picture | Up and Down: the line before and the line after (while a line is selected, or the list has the focus) | The row, the bar and the actions show the line. The playhead moves to its start, if it is outside the line. The list scrolls to the row. |
+| Change the words | A double-click on the row, on the bar, or on the block on the picture | Enter starts the typing. Enter or Esc ends it. A click outside also ends it. | The row has a dashed frame and a caret, as a text item (section 6.12, rule 6). The picture shows each change at once. Data: `words` of the line. |
+| Split the line | `Split` | Shift+Enter | While the user types: the words after the caret go to a new line, which starts when its first word starts. With no caret: the same at the playhead, if the playhead is between 2 words of the selected line. In each other case `Split` is disabled. |
+| Join 2 lines | `Join` | J. While the user types: Backspace at the start of the words joins the line with the line before, and Delete at the end joins it with the line after. | 1 line, from the start of the first line to the end of the second line. `Join` is disabled for the last line. |
+| Move the start or the end | A drag of an end of the bar (section 18.6, rule 7) | Tab to the end, then Left and Right (0.1 s), with Shift 1.0 s | `start_ms` or `end_ms` of the line. The row `LINE` shows the new values. |
+| Move the line in time | A drag of the bar | None | Both times |
+| Remove the line | `Remove` | X. While the user types: a line with no words goes away. | The line is gone. `Undo` brings it back. |
+
+Rules:
+
+1. While the user types, a letter key types a letter, and the edit keys are off (section 6.8, rule 7). Up and Down go to the line before and the line after, and the typing continues there.
+2. Enter ends the typing, as for a text item and for `Rename`. Shift+Enter is the split, because it makes a new line in Discord. `Split` and `Join` do not end the typing.
+3. A word that did not change keeps its times. A new word or a changed word gets a part of the time between the words around it, by its number of characters.
+4. Only 1 thing is selected at a time: a line or a text item. Thus X removes the selected line, the selected text item, or else the part at the playhead (section 6.12, rule 7).
+5. Esc has 3 steps, as for a text item: it ends the typing, then it clears the selection, then it goes back to the library.
+6. The select `Language` shows the language of this clip: `Auto · EN` (fn8 found English) or a language that the user selected. A change runs the job again with that language. The new lines replace the lines, and `Undo` brings the older lines back. The style does not change.
+7. The `More` menu has 2 items: `Reset style`, a separator, `Remove subtitles`. `Remove subtitles` removes the lines and the lane. The tab then shows `No subtitles`. `Undo` brings the subtitles back, and so does `Start` (section 18.3, rule 4).
+8. There is no action to add a line by hand. `Text` (key T) adds a text item for words that the model did not find.
+
+### 18.10 The speech model: download, check, remove
+
+1. fn8 uses 1 model. The owner picks it after WP-SB1. Its files have about 0.6 GB and are in `%LOCALAPPDATA%\fn8\models`. They are not in the installer and not in an update.
+2. The download starts only after a click on `Download`, in the tab `Subtitles` or in Settings > Subtitles. fn8 never starts this download on its own. This is the 2nd use of the network in fn8: the 1st is the update.
+3. Both places show the same state. Only 1 download runs. It continues when the user leaves the editor or the settings, and it stops when the app closes.
+4. fn8 writes a `.part` file and checks the SHA-256 value of the complete file. fn8 uses the model only after the check passes.
+5. `Cancel` stops the download and deletes the `.part` file.
+6. A failed download shows the info bar `Download failed` with `Retry`. The tooltip gives 1 of 3 reasons (section 18.14): no network, a failed check, a full disk. After a failed check, fn8 deletes the file. After a network error, `Retry` continues from the part that is on the disk.
+7. `Remove` (Settings > Subtitles) deletes the model and gives the disk space back. The snackbar `Model removed` has `Undo` for 8 s, and fn8 deletes the files after that time. `Auto subtitles` goes off. Each clip keeps its subtitles and its transcript.
+8. The model runs in the app, not in the recorder: the recorder never loads it. It uses the processor only, with 4 threads at a low priority. A GPU path needs the yes of the owner first (`docs/workplan/COMMON.md`, rule 2.10).
+9. The size: `0.6 GB` before the download (from the list of files that fn8 has), and the size on the disk after it (`602 MB`). The `title` of the size has the name and the license of the model.
+
+### 18.11 Settings > Subtitles
+
+The section `Subtitles` is new. It is between `Games` and `App` in the list of the sections. It has 3 rows.
+
+| Row | Control | States | `aria` name | Data |
+|---|---|---|---|---|
+| `Auto subtitles` | Switch `Off`, `On` | Off by default. Disabled while the model is not on the disk: the tooltip then says `Download the model first, because automatic subtitles need it.` | `Auto subtitles` | `subtitles.auto` |
+| `Model` | By state (`data-model`): `none`: `0.6 GB` and `Download`. `downloading`: a progress bar of 160 px, `212/602 MB`, `Cancel`. `failed`: as `none`, with the info bar `Download failed` and `Retry` below the row. `ready`: a check mark, `602 MB`, `Remove`. | 4 states | The progress bar: `Download progress` | The model files |
+| `Language` | Select: `Auto`, then each language of the model by name, A to Z | `Auto` by default | `Language` | `subtitles.language` |
+
+1. `Language` is the language of each new job. The select in the list of a clip (section 18.9, rule 6) changes only that clip.
+2. A change of a row applies at once. No row restarts the buffer.
+3. The Tab order: `Auto subtitles` (help glyph, switch), `Model` (help glyph, button), `Language` (help glyph, select).
+
+### 18.12 Automatic subtitles and the queue
+
+With `Auto subtitles` on:
+
+1. After each save with F8, fn8 adds a subtitles job for the new clip, at the end of the queue. Its target text is `Auto subtitles`.
+2. An automatic job starts only while fn8 is idle: no game records (`Status.state` is not buffering or saving with a value in `Status.game`, the rule of `Wait for game`), and no export job runs or waits. This rule does not depend on the switch `Wait for game`.
+3. `Run now` of the info bar `Waiting` starts the exports and the subtitles jobs from the editor. It does not start an automatic job.
+4. The result goes into the stored edits of the clip, only if the clip has no subtitles then. The job writes `subtitles` and changes no other edit. The style is that of rule 7 in section 18.3.
+5. The clip file, the card in the library and the clipboard do not change. The editor then opens with the subtitles on: `Save` is inverse, and `Save` or Ctrl+C burns them into the picture (section 18.13). Question 2 of section 18.19 asks about a `Save` by fn8.
+6. With no speech, fn8 writes no subtitles. It keeps the result, so it does not run the job again.
+7. An automatic job shows no snackbar.
+8. Only a clip that F8 saved gets an automatic job. A clip from `Save as new` or `Quick cut` gets none: its picture can have subtitles already.
+9. An automatic job does not keep the app open. When the window closes, the exports finish (section 15.8, rule 9), and the automatic jobs that wait are gone. At its next start, fn8 adds a job for each clip that F8 saved while the switch was on and that has no transcript.
+
+A subtitles job in the queue (`li.job` with `data-kind="subtitles"`):
+
+| State | Mark | Name | Target (text) | End of the row |
+|---|---|---|---|---|
+| Runs | Play triangle | Text | `Subtitles` or `Auto subtitles` | A progress bar, the percent, Cancel (cross) |
+| Waits | 3 squares, dashed frame | Text | The same | `Queued`, Cancel (cross) |
+| Done | Check mark | A button: a click opens the clip in the editor | The same | The count of the lines (`7 lines`), or `No speech` |
+| Failed | Inverse cross | Text | The same | `Subtitles failed` in bold, `Retry` |
+| Cancelled | Minus | Gray text | The same | `Cancelled`, `Retry` |
+
+1. A subtitles job makes no clip. Thus its row has no size badge, no `Copy`, no `Folder` and no tag `New`.
+2. The accessible name has the target: `Flick, Subtitles, running, 62%` and `Ceiling shot, Auto subtitles, queued`.
+3. The order of the queue: the job that runs, the exports and the subtitles jobs from the editor in their order, then the automatic jobs, then the finished jobs.
+4. `Clear` removes the finished rows. The subtitles of the clips stay.
+5. The `Queue` button counts each job that runs or waits, also a subtitles job. The list keeps its name `Exports` for a screen reader, and the empty queue still reads `No exports`.
+
+### 18.13 Export: `Save`, the predicted size and `Quick cut`
+
+1. The subtitles are an edit (section 6.8). A clip with subtitles that the edited version does not have is in the state `save`: the main button is inverse and reads `Save`, and `Copy` has the pencil (sections 16.4 and 16.5). `editor-subtitles-export.html` shows this.
+2. `Save` and `Save as new` burn the subtitles into the picture. The export draws them last, after the crop, the scale and Smooth, at the size of the export picture. Thus the text is sharp in each target.
+3. The predicted size does not change: the figure, the bar and the data line are the same with and with no subtitles. Reason: a `Fit` target sets the size, and the subtitles change no length and no picture size. The panel gets no new row.
+4. The queue shows an export of a clip with subtitles as each other export. The row gets no mark.
+5. `Quick cut` is disabled for a clip with subtitles, because it does not encode the video. Its `title` uses the word `subtitles`: `Subtitles need Save, because Quick cut does not encode the video.`
+6. `Original` deletes the edited version. The subtitles stay in the edits (section 16.3, rule 6).
+7. A clip that `Save as new` made has the subtitles in its picture and no lines. fn8 does not know that the picture has text.
+8. No `.srt` file: fn8 writes the subtitles only into the picture.
+
+### 18.14 Text, tooltips and names for a screen reader
+
+Each tooltip is 1 sentence of 20 words or fewer. The numbers are computed.
+
+| Place | Text | Tooltip of the help glyph |
+|---|---|---|
+| Tabs | `Export`, `Subtitles` | |
+| Main button, no subtitles | `Start` | `Start makes subtitles from the Mic and Discord tracks on this PC, and no sound leaves it.` |
+| Main button, old clip | `Start` | `Start makes subtitles from the mixed sound of this clip on this PC, and no sound leaves it.` |
+| No model | `MODEL`, `GB`, `Not downloaded` | `The speech model is a file of 0.6 GB that fn8 downloads once and then uses with no network.` |
+| Main button, no model | `Download` | `Download gets the speech model, and then fn8 makes the subtitles of this clip.` |
+| Download and job | `DOWNLOADING`, `TRANSCRIBING`, `SUBTITLES`, `Queued`, `Cancel` | |
+| Style | `STYLE`, `Line`, `Word pop` | `Line shows 1 or 2 rows of text, and Word pop shows 1 to 3 large words.` |
+| Style | `SIZE`, `S`, `M`, `L`, `FONT`, `COLOR`, `HIGHLIGHT` | |
+| Style | `POSITION` | `Drag the subtitles on the picture, or use the arrow keys for steps of 1%.` |
+| List | `LINES` | `Each line shows while its words sound, and a click on a line moves the playhead to it.` |
+| List, old clip | `LINES`, `MIX` | `These lines come from the mixed sound, so game sound can give wrong words.` |
+| Actions of a line | `LINE`, `Split`, `Join`, `Remove` | |
+| `More` menu | `Reset style`, `Remove subtitles` | |
+| Row of the state `No speech` | `LANGUAGE` | `Auto finds the language of each clip, so select a language if fn8 finds a wrong one.` |
+| Lane | `SUBTITLES`, `MIX` | |
+| Queue | `Subtitles`, `Auto subtitles`, `No speech`, `Subtitles failed` | |
+| Snackbars | `Subtitles ready`, `Edit`, `Model removed`, `Undo` | |
+
+Info bars (additions to section 10.5):
+
+| Mark | Title | Tooltip | Buttons | Where |
+|---|---|---|---|---|
+| Error | `Download failed` | `fn8 cannot get the speech model, so check the network and try again.` | `Retry` | Tab `Subtitles`, Settings > Subtitles |
+| Error | `Download failed` | `The file did not pass its check, so fn8 deleted it.` | `Retry` | The same |
+| Error | `Download failed` | `The disk has less than 0.6 GB free, so make room and try again.` | `Retry` | The same |
+| Error | `Subtitles failed` | `The speech model stopped with an error, and the clip did not change.` | `Retry` | Tab `Subtitles`. The same sentence is the `title` of the error in the queue. |
+| Info | `No speech` | `fn8 found no speech in the Mic and Discord tracks, so select the language if people speak.` | | Tab `Subtitles` |
+| Info | `No subtitles` | None | | Tab `Subtitles` |
+| Info | `No voice track` | `This clip has no Mic track and no Discord track, so fn8 has no voice for subtitles.` | | Tab `Subtitles` |
+| Warning | `Game running` | `A subtitles job uses the processor and can lower the FPS of the game.` | | Tab `Subtitles`, while a job from the editor runs and a game records |
+
+Settings > Subtitles (additions to section 10.6):
+
+| Row | Other text | Tooltip |
+|---|---|---|
+| `Auto subtitles` | `Off`, `On` | With the model: `After each save, fn8 makes the subtitles when no game records and no export runs.` With no model: `Download the model first, because automatic subtitles need it.` |
+| `Model` | `Download`, `Cancel`, `Remove` | With no model: `The speech model is a file of 0.6 GB, and fn8 downloads it only after a click.` With the model: `The speech model runs on this PC, and Remove gives the disk space back.` |
+| `Language` | `Auto`, then the names of the languages | `Auto finds the language of each clip, so select a language if fn8 finds a wrong one.` |
+
+Snackbars (additions to section 10.4):
+
+| Event | Symbol | Text | Then |
+|---|---|---|---|
+| A subtitles job from the editor is done, and the editor does not show that clip | Check | `Subtitles ready` | The title of the clip and the button `Edit` |
+| `Remove` of the model | | `Model removed` | The button `Undo` with the hint `Ctrl+Z`, for 8 s |
+
+The `title` of a control with no help glyph:
+
+| Control | `title` |
+|---|---|
+| Tabs | `Export (U)`, `Subtitles (U)` |
+| `Split` | `Split this line at the caret (Shift+Enter)` |
+| `Join` | `Join with the next line (J)` |
+| `Remove` | `Remove this line (X)` |
+| Bar of a line | `0:09.0 to 0:10.8 · he is low, he is one shot`, and for a muted track `Its track is muted.` at the end |
+| Row of the list | `0:09.0 to 0:10.8` |
+| Tag `MIX` | `From the mixed sound` |
+| Swatch | `Yellow · #FFE600` |
+| Labels `COLOR`, `HIGHLIGHT` | `The color of the text`, `The color of the current word in Word pop` |
+| Block on the picture | `Drag to move` |
+
+Names for a screen reader:
+
+| Element | Name |
+|---|---|
+| Tabs (`role="tablist"`) | `Panel`. Each tab has its word and `aria-selected`. The panel has the name of the selected tab. |
+| Help glyphs | `Help: Style`, `Help: Position`, `Help: Lines`, `Help: Model`, `Help: Start`, `Help: Download`, `Help: Language`, `Help: Auto subtitles`, and `Help: ` with the title of an info bar |
+| Style (`role="group"`) | `Style`. Its groups: `Style`, `Size`, `Color`, `Highlight`. Its select: `Font`. |
+| Swatch (`role="radio"`) | The name of its color: `White`, `Yellow`, `Green`, `Cyan`, `Pink`, `Red` |
+| Hex fields | `Color as a hex value`, `Highlight as a hex value` |
+| Mark of a font that is not on the PC | `Missing` |
+| List (`role="listbox"`) | `Lines`. A row is an option with `aria-selected`. |
+| Words of a line while the user types (`role="textbox"`) | `Words of line 4` |
+| Select of the list, `More` | `Language`, `More` |
+| Actions of the line (`role="toolbar"`) | `Line` |
+| Lane (`role="group"`) | `Subtitles` |
+| Bar of a line | `Line 4: he is low, he is one shot` |
+| Ends of the selected bar (`role="slider"`) | `Line start`, `Line end`, with the time as the value text |
+| Block on the picture (`role="group"`) | `Subtitles on the picture` |
+| Progress bars | `Download progress`, `Subtitles progress` |
+| Job of the queue | The clip, `Subtitles` or `Auto subtitles`, the state, the percent |
+
+### 18.15 Keys
+
+The Keys list of the editor gets 5 rows, after the row of T (`editor-subtitles-keys.html`):
+
+| Key | Text | What it does |
+|---|---|---|
+| U | `Subtitles` | Changes the tab of the right panel. On a clip with no subtitles it also does `Start` (section 18.4, rule 3). |
+| Up/Down | `Line` | Selects the line before or after |
+| Enter | `Edit line` | Starts the typing in the selected line, and ends it |
+| Shift+Enter | `Split line` | Splits the line at the caret, or at the playhead |
+| J | `Join lines` | Joins the selected line with the next line |
+
+More keys, not in the list:
+
+| Key | Where | What it does |
+|---|---|---|
+| X | A selected line | Removes the line (the row `X` `Remove` of the list) |
+| Backspace, Delete | While the user types, at the start or at the end of the words | Joins with the line before, or with the line after |
+| Left/Right, Shift+Left/Right | The focus is on an end of the selected bar | Moves that end by 0.1 s, or by 1.0 s |
+| Arrow keys, Shift+arrow keys | The focus is on the block on the picture | Moves the position by 1%, or by 10% |
+| Esc | | Ends the typing, then clears the selection, then goes back |
+
+1. No conflict: U, J, Up and Down were free in the editor. Enter with no selected line still does nothing. Shift+Enter is different from Ctrl+Enter (`Save`).
+2. The keys S, I and O keep 1 meaning: the split and the handles of the clip. A line uses Shift+Enter and the ends of its bar.
+3. While a field or a line has the caret, U, J and X type a letter.
+4. The Tab order of the tab `Subtitles`: the 2 tabs, `STYLE` (help glyph, segments), `SIZE`, `FONT`, `COLOR` (swatches, field), `HIGHLIGHT`, the help glyph of `POSITION`, the help glyph of `LINES`, `Language`, `More`, the list (1 Tab stop, then Up and Down), `Remove`, `Split`, `Join`. A control that is off is no Tab stop.
+
+### 18.16 States with no color (additions to section 9)
+
+| State | Signal |
+|---|---|
+| The tab that shows | Bold, 2 px line below |
+| The selected line | Bar: a frame in the text color and thick ends. Row: a 2 px bar at the left, a lighter fill, bold. |
+| The user types in a line | A dashed frame and a caret |
+| A line of a muted track | Bar: dashed, no fill. Row: gray, with a line through the words. |
+| The color now | A 2 px frame in the text color around its swatch |
+| `HIGHLIGHT` does not apply | 35% opacity, disabled |
+| The font is not on this PC | A mid gray warning mark before the select |
+| The lines come from the mixed sound | The tag `MIX` in a frame |
+| No model, download, job | The label of the block (`MODEL`, `DOWNLOADING`, `TRANSCRIBING`), a mark or a progress bar |
+| An automatic job | The target text `Auto subtitles` |
+
+The exception to rule 1 of section 1: the colors of the subtitles are content of the video, as a game picture is. A hue shows in 2 places only: on the picture, and in the fill of a color swatch. On the picture, the current word of `Word pop` differs by its color only: that is the style that the owner chose.
+
+### 18.17 Styles, symbol and checks
+
+1. The styles are at the end of `design/v2/components.css` (section "Subtitles"), with the rules of that file: tokens only, no radius, no color literal. The UI package copies them to `ui/src/styles/components.css`.
+2. The new classes: `.panel-tabs`, `.panel-tab`, `.timeline--subs`, `.tl-row--subs`, `.sub-bar`, `.sub-end`, `.video-subs`, `.sub-style`, `.sub-name`, `.sub-control`, `.sub-colors`, `.sub-swatch`, `.sub-hex`, `.sub-head`, `.sub-count`, `.sub-head-end`, `.sub-list`, `.sub-row`, `.sub-time`, `.sub-text`, `.sub-edit`, `.caret`, `.sub-tools`, `.sub-range`, `.sub-remove`, `.sub-job`, `.model-progress`, `.menu--list`. A bar of the lane also has the class `.text-bar`.
+3. No token and no symbol is new. `tokens.css` did not change.
+4. The UI sets the colors of a clip as 2 custom properties on `.video-subs`: `--sub-color` and `--sub-highlight`. It sets `left`, `top`, `font-size` and `font-family` as inline styles. The fill of a swatch is the inline `background` of its `i` element. Thus `components.css` has no color literal for them.
+5. `data-state` on `.sub-job`, `data-model` on the row `Model`, `data-style` and `data-size` on `.video-subs`, and `data-kind="subtitles"` on `.job` are the only places for these states.
+6. `build.py`: `timeline()` has the parameters `subs` and `subs_tag`, `editor()` has `panel_label` and `top`, `settings()` has `sections`, and `save_advanced_panel()` gives the panel of `editor-save-advanced.html` to 2 pages. The output of each older page is the same as before.
+
+Checks (additions to section 12):
+
+| Check | Fails when |
+|---|---|
+| css | The rules of this section in `components.css` have a radius other than 0, a radius token or a color literal |
+| mockups: color | The one exemption: the `background-color` of `.sub-colors > .sub-swatch > i` can have a hue, and the pixels of that box are not in the pixel check. Each other color of a swatch (frame, outline, text) still fails with a hue. A swatch outside a palette is not exempt. |
+| mockups: overflow | Also for `.panel-tabs`, `.sub-style`, `.sub-control`, `.sub-head`, `.sub-row` and `.sub-tools`. The panel was in the check before. |
+| mockups: subtitles | A palette has no name, has 2 checked swatches, or is off with a swatch that is not disabled. A swatch is not a radio button with a name and a state, is larger than 24 x 24 px, or is outside a palette. The subtitle lane has no name, its count is not the count of its bars, a bar has no name, 2 bars overlap in time, 2 bars are selected, or the ends do not belong to exactly 1 selected bar. The tabs have no selected tab or 2 of them, or the panel does not have the name of the selected tab. The list and the lane have a different count of lines or a different selected line. The style of the panel is not `Line` or `Word pop`, `Highlight` is on for `Line` (or off for `Word pop`), or the picture shows a different style or size. Subtitles are outside a picture, have no style, are not inside the picture (with a crop: the crop frame), `Word pop` does not show 1 to 3 words with exactly 1 current word, or `Line` shows more than 2 rows. A state of the model or of the job has no state, has a progress bar while it does not move (or none while it moves), or the bar, its value and the figure differ by more than 2%. The row `Model` does not have the 1 button of its state, has a progress bar in a wrong state, or `Auto subtitles` is on or not disabled while the model is not ready. A subtitles job has a target other than `Subtitles` or `Auto subtitles`, a name with no target, a size badge or a tag. |
+
+The self-test has 149 cases (section 17.12 says 119). The 30 new cases: a color literal in the rules of this section, 1 good page (an editor with subtitles, a job state, the 2 rows of the settings and a subtitles job: it must pass with a yellow swatch), and 28 bad inputs: a swatch of 40 px, a swatch with a hue outside a palette, a swatch with a yellow frame, a swatch with no name, 2 checked swatches, a palette that is off with a swatch that takes a click, 2 lines that overlap, a wrong count in the head of the lane, a selected line with no ends, a lane with no name, `Word pop` with 4 words, `Word pop` with no current word, `Line` with more than 2 rows, subtitles below the picture, subtitles with no style, a Subtitles panel while the tab `Export` is selected, a different selected line in the list and in the lane, a list with 1 line for a lane with 2, a picture in the style `Line` while the panel says `Word pop`, `Highlight` on for `Line`, a bar that shows 20% for 62%, a figure that says 50% for 62%, a job that waits with a progress bar, `Auto subtitles` on with no model, `Remove` with no model, a subtitles job with a size badge, a subtitles job whose name does not say its target, and a job of an unknown kind. `ui/scripts/design-check.ts` needs the same rules when a package builds the screens.
+
+`check.py` reports 110 pages, 220 renders, and 52 token pairs for each theme. `tokens.css` did not change.
+
+### 18.18 Decisions that the integrator must know
+
+The names in this section are a proposal, because the engine does not exist yet. If WP-SB2 uses a different name, the name of WP-SB2 is correct.
+
+What the screens need from the engine. The design works without each of them, with the limit that the row gives.
+
+| # | Need | Without it |
+|---|---|---|
+| 1 | A start and an end for each word (WP-SB1 measures if each model gives them) | `Word pop` has no current word. Split at the caret puts the border at a part of the line by the number of characters. |
+| 2 | The track of each line (`mic`, `discord`, `mix`) | A line of a muted track still shows |
+| 3 | Lines that do not overlap, from the 2 voice tracks together | The picture needs a rule for 2 lines at the same time. This design has none. |
+| 4 | The transcript stays with the clip, outside the edits | `Start` after `Remove subtitles` or `Reset edits` runs the model again |
+| 5 | A subtitles job is a job of the export queue, with the percent, Cancel and `Retry` | The tab `Subtitles` needs its own job list, and `Wait for game` does not apply |
+| 6 | The state of the model as 1 value for the app (none, downloading with the bytes, failed with a reason, ready with the size), and the download in the app process | The tab and the settings can show different states |
+| 7 | The export draws text in 2 colors of the user, in each font family of Windows, in 1 or 2 rows. `crates/fn8-export/src/text.rs` draws white text with a gray chroma and 1 row of Cascadia Mono now. | White subtitles in Cascadia Mono only |
+| 8 | The list of the font families of Windows (DirectWrite), with the bold face of each | The select shows `Cascadia Mono` only |
+| 9 | The language that the model found, as a code (`en`) | The select reads `Auto` with no code |
+| 10 | `subtitles.auto`, `subtitles.language` and `ui.subtitle_style` in the config (`crates/fn8-types`) | No automatic jobs, and each clip starts with the default style |
+| 11 | A download that continues from a `.part` file after a network error | `Retry` starts at 0 MB |
+
+More decisions:
+
+1. The entry is a tab, not a button of the tools row (section 18.4). The tools row of each older mockup did not change.
+2. An automatic job writes into the stored edits of a clip. The package that builds it must prove that this write keeps each other edit: load a clip with stored cuts, a speed, a crop, a text item and track volumes, let the automatic job write, load the clip again, and compare each value. This check does not exist yet.
+3. With `Auto subtitles` on, each new clip has an edit that is not saved. `Copy` on a card still copies the original at once, with no subtitles (section 16.5, rule 8). Question 2 asks the owner.
+4. The download of the model does not wait for a game: it starts only after a click. Nobody measured if a download of 0.6 GB lowers the FPS or adds lag in a game. If it does, the download can use the rule of the update (no work while a game runs).
+5. The numbers `0.6 GB`, `602 MB`, the percent values and the times of the mockups are invented. WP-SB1 gives the real size, the time for each 30 s of sound, and the languages.
+6. The list of the languages depends on the model (25 or 99 languages). The mockups show 7 names.
+7. The sizes (4% to 14%), the default positions, the 90% width, the 6 colors, and the rules that make lines (0.6 s, 12 words, 0.3 s) are choices of this design. Nobody saw them on a real clip.
+8. The mockups draw the fonts with the fonts of the PC that made the screenshots (Impact, Segoe UI). The screenshots are not a check of the export.
+9. Nobody used this design with a real model, a real voice, a real pointer or a real keyboard. The mockups are static. The owner must accept the look.
+
+### 18.19 Questions for the owner
+
+| # | Question | In the mockups | The other answer |
+|---|---|---|---|
+| 1 | Are the 16 words of section 18.1 good? | `Subtitles`, `Start`, `Line`, `Word pop`, `Highlight`, `Transcribing`, `Auto subtitles`, and the others | A different word for one of them |
+| 2 | `Auto subtitles`: is it enough that the lines are ready when you open the editor, and that `Save` or Ctrl+C burns them in? | Yes. The clip file, the card and the clipboard do not change. | `auto save`: fn8 also does `Save` for each new clip when it is idle. The card and `Copy` then give the clip with subtitles, `Original` goes back, and each clip costs 1 encode. |
+| 3 | Is the entry right as the tab `Subtitles` of the right panel, with the key U? | Yes | `tools button`: a button in the tools row. The row then needs 53 px, for example from shorter key hints. |
+| 4 | Is Enter right to end the typing, with Shift+Enter for the split? | Yes | `enter splits`: Enter splits the line at the caret, and only Esc ends the typing |
+| 5 | Does a line go away when you mute its track? | Yes | `always show`: the lines show for each voice, also for a muted track |
+
+### 18.20 Not in this version
+
+| Left out | Reason |
+|---|---|
+| Speaker labels, a color for each speaker | The owner: no speaker labels |
+| A `.srt` file, soft subtitles | The owner: no `.srt` file. Discord shows no soft subtitles. |
+| Subtitles from the `Game` track | The owner: no game voice lines |
+| A style, a color or a position for one line | 1 style for the clip keeps the panel small. `Text` (T) makes one caption with its own place. |
+| A box behind the text, a shadow, an edge color, an animation, an uppercase switch, emoji | The 6 controls of the owner are in. Each of these is 1 more row. |
+| An action to add a line by hand | The edit list of the owner has none. `Text` (T) does it. |
+| A zoom of the timeline, words in the bars | The timeline always shows the whole clip (section 6.3). The list has the words. |
+| 2 lines at the same time | The picture shows 1 line (section 18.3, rule 1) |
+| A time for each word that the user sets | The times of a line are enough for both styles. fn8 keeps the word times of the model. |
+| A translation | The request is a transcription |
+| A search in the library for words that people said | It needs the transcript of each clip. It is possible later with `Auto subtitles`. |
+| A mark on the card for a clip with subtitles that are not saved | The card shows what `Copy` gives (section 16.17) |
+| The model on the graphics card | A new GPU path needs the yes of the owner first (`docs/workplan/COMMON.md`, rule 2.10) |
+| A pause of the download while a game records | The download starts only after a click (section 18.18, decision 4) |
+| A second model, or a choice of models in the settings | WP-SB1: the owner picks 1 model |

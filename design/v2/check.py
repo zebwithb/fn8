@@ -59,6 +59,19 @@ Checks:
                 or Off. A status that records has a source, and only a buffer that
                 records the desktop has the tag Desktop. The switch points to the status
                 (aria-describedby) and says what a click does (title).
+              - subtitles (spec section 18): the colors of the subtitles are content of the
+                video. One element outside a game picture can have a hue: the fill of a
+                color swatch (`.sub-colors > .sub-swatch > i`, 24 x 24 px at most, in a
+                button with a name and a state). Each other part of a swatch is gray.
+                The subtitle lane has a name and a count, its lines do not overlap in time,
+                and only the selected line has 2 ends. The list, the lane and the tabs of
+                the panel agree. On a picture, Word pop shows 1 to 3 words with 1 current
+                word, Line shows 2 rows at most, and the block is inside the picture (or
+                the crop frame) and agrees with the style of the panel. A model or job
+                state has a progress bar only while it moves, and the bar, its value and
+                the figure agree. In the settings, the row Model has the button of its
+                state, and Auto subtitles is off and disabled until the model is ready. A
+                subtitles job of the queue names its target and has no size badge.
 6. self-test  Each check above gets a bad input (for example a 2 px radius, a blue text
               color, a sentence of 9 words, a tooltip that is always visible, a symbol
               button with no aria-label) and must report it. A check that cannot fail is
@@ -333,7 +346,8 @@ NO_OVERFLOW_X = (
     ".setting, .setting-control, .firstrun-body, .firstrun-foot, .choices, .choice, .stepper, .check, .infobar, .snackbar, "
     ".menu-item, .custom-fields, .keys-list, .badge-size, .btn, .icon-btn, .segmented, .switch, .tip, "
     ".game-head, .game-head-end, .game, .exe, "
-    ".clip-output, .panel-row, .size-meter-none, .statusbar-end, .queue, .queue-head, .queue-head-end, .job, .job-end, .job-target"
+    ".clip-output, .panel-row, .size-meter-none, .statusbar-end, .queue, .queue-head, .queue-head-end, .job, .job-end, .job-target, "
+    ".panel-tabs, .sub-style, .sub-control, .sub-head, .sub-row, .sub-tools"
 )
 # Containers whose content must not be higher than the container.
 NO_OVERFLOW_Y = ".topbar, .statusbar, .toolbar, .panel, .sidebar, .settings-pane, .firstrun-body, .editor-header, .transport, .tools, .tl-head, .game, .queue-head, .job"
@@ -357,6 +371,9 @@ PAGE_TEST = r"""([allowedCharacters, noOverflowX, noOverflowY, isSheet, width, h
     const name = typeof element.className === "string" ? element.className : (element.getAttribute("class") || "");
     return `<${element.tagName.toLowerCase()}${name ? ` class="${name}"` : ""}>${pseudo || ""}`;
   };
+  // Subtitles (spec section 18): the one element outside a game picture that can have a hue, and its size limit in px.
+  const SWATCH_FILL = ".sub-colors > .sub-swatch > i";
+  const SWATCH_LIMIT = 24;
 
   const COLOR_PROPERTIES = ["color", "background-color", "border-top-color", "border-right-color", "border-bottom-color",
     "border-left-color", "outline-color", "text-decoration-color", "caret-color", "column-rule-color", "fill", "stroke",
@@ -390,7 +407,11 @@ PAGE_TEST = r"""([allowedCharacters, noOverflowX, noOverflowY, isSheet, width, h
         if (!isZero(value)) add(`radius: ${where}: ${property} is ${value}`);
       }
       if (inFootage(element)) continue;
-      for (const property of COLOR_PROPERTIES) checkColor(style.getPropertyValue(property), where, property);
+      for (const property of COLOR_PROPERTIES) {
+        // The fill of a color swatch shows a color of the video (spec section 18): the one exemption.
+        if (property === "background-color" && !pseudo && element.matches(SWATCH_FILL)) continue;
+        checkColor(style.getPropertyValue(property), where, property);
+      }
       if (!pseudo && element.closest("svg") === null && style.fontFamily !== fontStack) {
         add(`font: ${where}: font-family is ${style.fontFamily}, not the monospace stack`);
       }
@@ -812,8 +833,16 @@ PAGE_TEST = r"""([allowedCharacters, noOverflowX, noOverflowY, isSheet, width, h
     const kind = job.getAttribute("data-kind");
     const label = nameOf(job);
     const where = `${describe(job)} '${label}'`;
+    if (kind === "subtitles") {
+      // A subtitles job (spec section 18) makes no clip: it has its target in its name, no tag New and no size badge.
+      const target = job.querySelector(".job-target");
+      const text = target === null ? "" : target.textContent.trim();
+      if (!/subtitles$/i.test(text) || !label.includes(text)) add(`subtitles: ${where}: the target '${text}' of a subtitles job is not 'Subtitles' or 'Auto subtitles', or it is not in the accessible name`);
+      if (job.querySelector(".kind-tag, .badge-size") !== null) add(`subtitles: ${where}: a subtitles job makes no clip, so it has no tag New and no size badge`);
+      continue;
+    }
     if (kind !== "save" && kind !== "new") {
-      add(`versions: ${where}: the kind of the job is '${kind}' (data-kind: save or new)`);
+      add(`versions: ${where}: the kind of the job is '${kind}' (data-kind: save, new or subtitles)`);
       continue;
     }
     if ((kind === "new") !== (job.querySelector(".kind-tag") !== null)) add(`versions: ${where}: only a Save as new job has the tag New (${kind})`);
@@ -883,11 +912,192 @@ PAGE_TEST = r"""([allowedCharacters, noOverflowX, noOverflowY, isSheet, width, h
     if ((toggle.getAttribute("title") || "").trim() === "") add(`buffer: ${where}: the Buffer switch does not say what a click does (title)`);
   }
 
-  // ---- The boxes of the game pictures, for the pixel check.
+  // ---- Subtitles (spec section 18).
+  // A palette: each swatch is a small radio button with a name. Only the fill of a swatch can have a hue.
+  for (const palette of document.body.querySelectorAll(".sub-colors")) {
+    const where = `${describe(palette)} '${nameOf(palette)}'`;
+    if (palette.getAttribute("role") !== "radiogroup" || nameOf(palette) === "") {
+      add(`subtitles: ${where}: a palette has no accessible name (role="radiogroup" with an aria-label)`);
+    }
+    const swatches = [...palette.querySelectorAll(".sub-swatch")];
+    const checked = swatches.filter((swatch) => swatch.getAttribute("aria-checked") === "true").length;
+    if (checked > 1) add(`subtitles: ${where}: ${checked} swatches are checked, the limit is 1`);
+    const off = palette.getAttribute("aria-disabled") === "true";
+    for (const swatch of swatches) {
+      const name = nameOf(swatch);
+      const state = swatch.getAttribute("aria-checked");
+      const box = swatch.getBoundingClientRect();
+      if (swatch.tagName !== "BUTTON" || swatch.getAttribute("role") !== "radio" || name === "" || (state !== "true" && state !== "false")) {
+        add(`subtitles: ${where}: the swatch '${name}' is not a button with role="radio", a name and a state (aria-checked)`);
+      }
+      if (box.width > SWATCH_LIMIT || box.height > SWATCH_LIMIT) {
+        add(`subtitles: ${where}: the swatch '${name}' is ${Math.round(box.width)} x ${Math.round(box.height)} px, the limit is ${SWATCH_LIMIT} x ${SWATCH_LIMIT} px`);
+      }
+      if (off !== swatch.disabled) add(`subtitles: ${where}: the palette is ${off ? "off" : "on"}, and the swatch '${name}' is ${swatch.disabled ? "disabled" : "not disabled"}`);
+    }
+  }
+  for (const swatch of document.body.querySelectorAll(".sub-swatch")) {
+    if (swatch.parentElement === null || !swatch.parentElement.matches(".sub-colors")) add(`subtitles: ${describe(swatch)}: a swatch is outside a palette (.sub-colors)`);
+  }
+
+  // The subtitle lane: a name, a count, lines that do not overlap in time, and 2 ends for the selected line only.
+  for (const lane of document.body.querySelectorAll(".tl-row--subs")) {
+    const where = describe(lane);
+    if (lane.getAttribute("role") !== "group" || !named(lane)) add(`subtitles: ${where}: the subtitle lane has no accessible name (role="group" with an aria-label)`);
+    const bars = [...lane.querySelectorAll(".sub-bar")];
+    const count = lane.querySelector(".tl-head [data-content]");
+    if (count === null || Number(count.textContent) !== bars.length) {
+      add(`subtitles: ${where}: the head shows ${count === null ? "no count" : count.textContent.trim()}, and the lane has ${bars.length} lines`);
+    }
+    let end = -Infinity;
+    for (const bar of bars) {
+      const box = bar.getBoundingClientRect();
+      if (bar.tagName !== "BUTTON" || nameOf(bar) === "") add(`subtitles: ${where}: a line is not a button with an accessible name (aria-label)`);
+      if (box.left < end - 1) add(`subtitles: ${where}: 2 lines overlap in time ('${nameOf(bar)}')`);
+      end = Math.max(end, box.right);
+    }
+    const chosen = bars.filter((bar) => bar.classList.contains("is-selected")).length;
+    if (chosen > 1) add(`subtitles: ${where}: ${chosen} lines are selected, the limit is 1`);
+    const ends = [...lane.querySelectorAll(".sub-end")];
+    if (ends.length !== (chosen === 1 ? 2 : 0) || ends.some((part) => part.getAttribute("role") !== "slider" || !named(part))) {
+      add(`subtitles: ${where}: the selected line must have 2 ends (role="slider" with an aria-label), and no other line has ends (${ends.length})`);
+    }
+  }
+
+  // The right panel of an editor: its tabs, and the list, the lane, the style and the picture agree.
+  for (const editor of document.body.querySelectorAll(".editor")) {
+    const tabs = editor.querySelector(".panel-tabs");
+    const panel = editor.querySelector(".panel");
+    if (tabs !== null) {
+      const selected = [...tabs.querySelectorAll('[role="tab"][aria-selected="true"]')];
+      const shows = selected.length === 1 ? selected[0].textContent.trim() : "";
+      if (tabs.getAttribute("role") !== "tablist" || selected.length !== 1) {
+        add(`subtitles: ${describe(tabs)}: the tabs of the panel must be a tablist with 1 selected tab (${selected.length})`);
+      } else if (panel === null || panel.getAttribute("aria-label") !== shows) {
+        add(`subtitles: ${describe(tabs)}: the panel has the name '${panel === null ? "" : panel.getAttribute("aria-label")}', and the selected tab is '${shows}'`);
+      }
+    }
+    const lane = editor.querySelector(".tl-row--subs");
+    const list = editor.querySelector(".sub-list");
+    if (list !== null) {
+      const rows = [...list.querySelectorAll(".sub-row")];
+      const bars = lane === null ? [] : [...lane.querySelectorAll(".sub-bar")];
+      if (nameOf(list) === "") add(`subtitles: ${describe(list)}: the list of the lines has no accessible name (aria-label)`);
+      if (rows.length !== bars.length) add(`subtitles: ${describe(list)}: the list has ${rows.length} lines, and the lane has ${bars.length}`);
+      const row = rows.findIndex((item) => item.getAttribute("aria-selected") === "true");
+      const bar = bars.findIndex((item) => item.classList.contains("is-selected"));
+      if (row !== bar) add(`subtitles: ${describe(list)}: line ${row + 1} is selected in the list, and line ${bar + 1} in the lane`);
+    }
+    const style = editor.querySelector(".sub-style");
+    const shown = editor.querySelector(".video-subs");
+    if (style !== null) {
+      const value = (name) => {
+        const cell = style.querySelector(`[role="radiogroup"][aria-label="${name}"] [aria-checked="true"]`);
+        return cell === null ? "" : cell.textContent.trim();
+      };
+      const pop = value("Style") === "Word pop";
+      if (value("Style") !== "Line" && !pop) add(`subtitles: ${describe(style)}: the style is not Line or Word pop ('${value("Style")}')`);
+      const highlight = style.querySelector('.sub-colors[aria-label="Highlight"]');
+      if (highlight === null || (highlight.getAttribute("aria-disabled") === "true") === pop) {
+        add(`subtitles: ${describe(style)}: the palette Highlight is on only for Word pop (${pop ? "Word pop" : "Line"})`);
+      }
+      if (shown !== null && (shown.getAttribute("data-style") !== (pop ? "pop" : "line") || shown.getAttribute("data-size") !== value("Size"))) {
+        add(`subtitles: ${describe(style)}: the panel says ${value("Style")} ${value("Size")}, and the picture shows ${shown.getAttribute("data-style")} ${shown.getAttribute("data-size")}`);
+      }
+    }
+  }
+
+  // The subtitles on a picture: Word pop shows 1 to 3 words with 1 current word, Line shows 2 rows at most.
+  for (const subs of document.body.querySelectorAll(".video-subs")) {
+    const where = `${describe(subs)} '${subs.textContent.trim().slice(0, 30)}'`;
+    const footage = subs.closest(".footage");
+    if (footage === null) {
+      add(`subtitles: ${where}: the subtitles are outside a picture (.footage)`);
+      continue;
+    }
+    const style = subs.getAttribute("data-style");
+    const words = subs.querySelectorAll("span").length;
+    const now = subs.querySelectorAll(".is-now").length;
+    if (style === "pop") {
+      if (words < 1 || words > 3 || now !== 1) add(`subtitles: ${where}: Word pop shows 1 to 3 words with 1 current word (${words} words, ${now} current)`);
+    } else if (style === "line") {
+      const computed = getComputedStyle(subs);
+      const rows = Math.round((subs.clientHeight - parseFloat(computed.paddingTop) - parseFloat(computed.paddingBottom)) / parseFloat(computed.lineHeight));
+      if (rows > 2) add(`subtitles: ${where}: the style Line shows ${rows} rows, the limit is 2`);
+      if (now !== 0) add(`subtitles: ${where}: the style Line has no current word`);
+    } else {
+      add(`subtitles: ${where}: the subtitles have no style (data-style: line or pop)`);
+    }
+    const crop = footage.querySelector(".crop-frame");
+    const limit = (crop || footage).getBoundingClientRect();
+    const box = subs.getBoundingClientRect();
+    if (box.left < limit.left - 1 || box.right > limit.right + 1 || box.top < limit.top - 1 || box.bottom > limit.bottom + 1) {
+      add(`subtitles: ${where}: the subtitles are not inside ${crop === null ? "the picture" : "the crop frame"}`);
+    }
+  }
+
+  // The model or the job in the panel: a progress bar only while it moves, and the bar, its value and the figure agree.
+  for (const block of document.body.querySelectorAll(".sub-job")) {
+    const state = block.getAttribute("data-state") || "";
+    const where = `${describe(block)} '${state}'`;
+    if (!["none", "downloading", "queued", "running"].includes(state)) {
+      add(`subtitles: ${where}: no state (data-state: none, downloading, queued or running)`);
+      continue;
+    }
+    const bars = [...block.querySelectorAll("[role=progressbar]")];
+    if ((state === "downloading" || state === "running") !== (bars.length === 1)) {
+      add(`subtitles: ${where}: only a download or a job that runs has a progress bar, and it has 1 (${bars.length})`);
+    }
+    for (const bar of bars) {
+      const value = Number(bar.getAttribute("aria-valuenow"));
+      const fill = bar.querySelector(".progress-fill");
+      const shown = fill === null || bar.clientWidth === 0 ? NaN : (fill.getBoundingClientRect().width / bar.clientWidth) * 100;
+      const figure = Number((block.textContent.match(/(\d+)%/) || [])[1]);
+      if (!(Math.abs(shown - value) <= 2) || figure !== value) {
+        add(`subtitles: ${where}: the progress bar shows ${Math.round(shown)}%, its value is ${value}, and the figure says ${figure}%`);
+      }
+    }
+  }
+
+  // Settings > Subtitles: the row Model has the button of its state, and Auto subtitles needs the model.
+  const MODEL_BUTTONS = { none: "Download", failed: "Download", downloading: "Cancel", ready: "Remove" };
+  for (const row of document.body.querySelectorAll("[data-model]")) {
+    const state = row.getAttribute("data-model");
+    const where = `${describe(row)} '${state}'`;
+    if (!(state in MODEL_BUTTONS)) {
+      add(`subtitles: ${where}: the row Model has no state (data-model: none, downloading, failed or ready)`);
+      continue;
+    }
+    const buttons = [...row.querySelectorAll("button.btn")].map((button) => button.textContent.trim());
+    if (buttons.length !== 1 || buttons[0] !== MODEL_BUTTONS[state]) {
+      add(`subtitles: ${where}: the row Model must have the 1 button ${MODEL_BUTTONS[state]} ('${buttons.join("', '")}')`);
+    }
+    const bars = [...row.querySelectorAll("[role=progressbar]")];
+    if ((state === "downloading") !== (bars.length === 1)) add(`subtitles: ${where}: only a download that runs has a progress bar (${bars.length})`);
+    for (const bar of bars) {
+      const fill = bar.querySelector(".progress-fill");
+      const shown = fill === null || bar.clientWidth === 0 ? NaN : (fill.getBoundingClientRect().width / bar.clientWidth) * 100;
+      if (!(Math.abs(shown - Number(bar.getAttribute("aria-valuenow"))) <= 2)) add(`subtitles: ${where}: the progress bar shows ${Math.round(shown)}% and its value is ${bar.getAttribute("aria-valuenow")}`);
+    }
+    const auto = row.parentElement === null ? null : row.parentElement.querySelector('[data-auto-subtitles] input[role="switch"]');
+    if (auto === null) {
+      add(`subtitles: ${where}: the row Model has no row Auto subtitles next to it`);
+    } else if (state !== "ready" && (!auto.disabled || auto.checked)) {
+      add(`subtitles: ${where}: Auto subtitles must be off and disabled until the model is ready`);
+    } else if (state === "ready" && auto.disabled) {
+      add(`subtitles: ${where}: Auto subtitles is disabled, and the model is ready`);
+    }
+  }
+
+  // ---- The boxes of the game pictures and of the swatch fills, for the pixel check.
   const boxes = [...document.querySelectorAll(".footage")].map((footage) => {
     const box = footage.getBoundingClientRect();
     return [Math.floor(box.left + scrollX) - 1, Math.floor(box.top + scrollY) - 1, Math.ceil(box.right + scrollX) + 1, Math.ceil(box.bottom + scrollY) + 1];
   });
+  for (const fill of document.querySelectorAll(SWATCH_FILL)) {
+    const box = fill.getBoundingClientRect();
+    boxes.push([Math.floor(box.left + scrollX), Math.floor(box.top + scrollY), Math.ceil(box.right + scrollX), Math.ceil(box.bottom + scrollY)]);
+  }
   return [problems, boxes];
 }"""
 
@@ -1124,6 +1334,94 @@ def buffer_bar(
 RECORDS_GAME = ' data-state="buffering" data-source="game"'
 RECORDS_DESKTOP = ' data-state="buffering" data-source="desktop"'
 
+# Subtitles (spec section 18): the parts that pass the subtitles check. A case below changes one thing in them.
+SWATCH_YELLOW = '<button class="sub-swatch" type="button" role="radio" aria-checked="true" aria-label="Yellow"><i style="background: #ffe600"></i></button>'
+SWATCH_WHITE = '<button class="sub-swatch" type="button" role="radio" aria-checked="false" aria-label="White"><i style="background: #ffffff"></i></button>'
+
+
+def palette(name: str = "Color", first: str = SWATCH_YELLOW, second: str = SWATCH_WHITE, attrs: str = "") -> str:
+    """A palette with 2 swatches. The fill of the first swatch has a hue: the one exemption of the color check."""
+    return f'<div class="sub-colors" role="radiogroup" aria-label="{name}"{attrs}>{first}{second}</div>'
+
+
+SUB_BARS = (
+    '<button class="text-bar sub-bar" type="button" aria-label="Line 1: nice shot" style="left: 10%; width: 10%"></button>'
+    '<button class="text-bar sub-bar is-selected" type="button" aria-label="Line 2: clip that" style="left: 30%; width: 10%"></button>'
+)
+SUB_ENDS = (
+    '<div class="sub-end" role="slider" tabindex="0" aria-label="Line start" style="left: 30%"></div>'
+    '<div class="sub-end" role="slider" tabindex="0" aria-label="Line end" style="left: 40%"></div>'
+)
+
+
+def sub_lane(bars: str = SUB_BARS, ends: str = SUB_ENDS, count: str = "2") -> str:
+    """The subtitle lane with 2 lines. The second line is selected and has its 2 ends."""
+    return (
+        '<div class="timeline timeline--subs" style="--seconds: 30"><div class="tl-row tl-row--subs" role="group" aria-label="Subtitles">'
+        f'<div class="tl-head"><span class="label">Subtitles</span><span class="tl-head-data" data-content>{count}</span></div>'
+        f'<div class="tl-body">{bars}{ends}</div></div></div>'
+    )
+
+
+POP_WORDS = '<span>he</span> <span>is</span> <span class="is-now">one</span>'
+
+
+def picture(words: str = POP_WORDS, style: str = "pop", top: str = "72%") -> str:
+    """A small player with subtitles on its picture: Word pop with 3 words, size M."""
+    return (
+        '<div class="player" style="flex: none; width: 320px; height: 180px"><div class="footage footage--valorant">'
+        f'<div class="video-subs" data-style="{style}" data-size="M" data-content style="left: 50%; top: {top}; font-size: 20px; '
+        f'--sub-color: #ffffff; --sub-highlight: #ffe600">{words}</div></div></div>'
+    )
+
+
+SUB_ROWS = (
+    '<li class="sub-row" role="option" aria-selected="false"><span data-content>0:03.0</span><span data-content>nice shot</span></li>'
+    '<li class="sub-row" role="option" aria-selected="true"><span data-content>0:09.0</span><span data-content>clip that</span></li>'
+)
+
+
+def sub_editor(tab: str = "Subtitles", rows: str = SUB_ROWS, style: str = "Word pop", shown: str = "") -> str:
+    """An editor with subtitles: the picture, the lane, and the Subtitles panel with its tabs, the style and the list."""
+
+    def cells(names: tuple[str, ...], selected: str, cls: str, role: str, state: str) -> str:
+        return "".join(f'<button class="{cls}" type="button" role="{role}" {state}="{"true" if name == selected else "false"}">{name}</button>' for name in names)
+
+    return (
+        f'<div class="editor"><section class="editor-main">{shown or picture()}{sub_lane()}</section><aside class="panel" aria-label="Subtitles">'
+        f'<div class="panel-tabs" role="tablist" aria-label="Panel">{cells(("Export", "Subtitles"), tab, "panel-tab", "tab", "aria-selected")}</div>'
+        f'<div class="sub-style"><div class="segmented" role="radiogroup" aria-label="Style">{cells(("Line", "Word pop"), style, "segment", "radio", "aria-checked")}</div>'
+        f'<div class="segmented" role="radiogroup" aria-label="Size">{cells(("S", "M", "L"), "M", "segment", "radio", "aria-checked")}</div>'
+        f'{palette()}{palette("Highlight")}</div><ul class="sub-list" role="listbox" aria-label="Lines">{rows}</ul></aside></div>'
+    )
+
+
+# The state of a subtitles job in the panel: it runs at 62%.
+SUB_JOB = (
+    '<div class="size-meter sub-job" data-state="running" role="status"><span class="label">Transcribing</span>'
+    '<div class="size-meter-figure"><span data-content>62%</span></div>'
+    '<div class="progress" role="progressbar" aria-label="Subtitles progress" aria-valuenow="62" aria-valuemin="0" aria-valuemax="100">'
+    '<div class="progress-fill" style="width: 62%"></div></div></div>'
+)
+
+
+def model_rows(state: str = "ready", action: str = "Remove", auto: str = " checked") -> str:
+    """The rows Auto subtitles and Model of the settings. The model is on the disk, and Auto subtitles is on."""
+    return (
+        '<div><div class="setting" data-auto-subtitles><div class="setting-name"><span>Auto subtitles</span></div><div class="setting-control">'
+        f'<label class="switch"><input class="visually-hidden" type="checkbox" role="switch" aria-label="Auto subtitles"{auto}>{SWITCH_CELLS}</label></div></div>'
+        f'<div class="setting" data-model="{state}"><div class="setting-name"><span>Model</span></div><div class="setting-control">'
+        f'<span data-content>602 MB</span><button class="btn" type="button">{action}</button></div></div></div>'
+    )
+
+
+# A subtitles job of the queue that fn8 added after a save.
+JOB_SUBTITLES = (
+    JOB_RUNNING.replace('data-state="running"', 'data-state="running" data-kind="subtitles"')
+    .replace("Clip A, Fit 20 MB", "Clip A, Auto subtitles")
+    .replace('<span class="job-target" data-content>Fit 20 MB</span>', '<span class="job-target" data-content>Auto subtitles</span>')
+)
+
 
 # (name, body of the page, text that the report must contain). The first page is good: it must have no problem.
 PAGE_CASES: list[tuple[str, str, str | None]] = [
@@ -1296,6 +1594,55 @@ PAGE_CASES: list[tuple[str, str, str | None]] = [
     ("a Save as new job with no tag", queue(JOB_NEW_RUNNING.replace('<span class="kind-tag">New</span>', ""), JOB_SAVE_DONE), "only a Save as new job has the tag New (new)"),
     ("a done Save job with no pencil on its size badge", queue(JOB_NEW_RUNNING, JOB_SAVE_DONE.replace(BADGE_EDITED, BADGE_PLAIN)), "the size badge of a done Save has the pencil"),
     ("a Save job with a name that says Save as new", queue(JOB_NEW_RUNNING, JOB_SAVE_DONE.replace("Clip B, Save,", "Clip B, Save as new,")), "the accessible name does not say Save"),
+    ("an editor with subtitles, a job state, the 2 rows of the settings and a subtitles job", sub_editor() + SUB_JOB + model_rows() + queue(JOB_SUBTITLES), None),
+    ("a color swatch of 40 px", palette(first=SWATCH_YELLOW.replace('class="sub-swatch"', 'class="sub-swatch" style="width: 40px"')), "the limit is 24 x 24 px"),
+    ("a color swatch with a hue outside a palette", f"<div>{SWATCH_YELLOW}</div>", "background-color rgb(255, 230, 0) has a hue"),
+    (
+        "a color swatch with a yellow frame",
+        palette(first=SWATCH_YELLOW.replace('class="sub-swatch"', 'class="sub-swatch" style="border-color: #ffe600"')),
+        "border-top-color rgb(255, 230, 0) has a hue",
+    ),
+    ("a color swatch with no name", palette(first=SWATCH_YELLOW.replace(' aria-label="Yellow"', "")), "is not a button with role"),
+    ("a palette with 2 checked swatches", palette(second=SWATCH_WHITE.replace('aria-checked="false"', 'aria-checked="true"')), "2 swatches are checked"),
+    ("a palette that is off with a swatch that takes a click", palette(attrs=' aria-disabled="true"'), "the palette is off"),
+    ("2 subtitle lines that overlap in time", sub_lane(SUB_BARS.replace("left: 30%", "left: 15%")), "2 lines overlap in time"),
+    ("a subtitle lane with a wrong count", sub_lane(count="3"), "the head shows 3, and the lane has 2 lines"),
+    ("a selected subtitle line with no ends", sub_lane(ends=""), "the selected line must have 2 ends"),
+    ("a subtitle lane with no accessible name", sub_lane().replace(' aria-label="Subtitles"', ""), "the subtitle lane has no accessible name"),
+    ("Word pop with 4 words", picture(POP_WORDS + " <span>shot</span>"), "(4 words, 1 current)"),
+    ("Word pop with no current word", picture(POP_WORDS.replace(' class="is-now"', "")), "(3 words, 0 current)"),
+    ("the style Line with more than 2 rows", picture("he is low, he is one shot, " * 4, "line", "92%"), "rows, the limit is 2"),
+    ("subtitles below the picture", picture(top="130%"), "the subtitles are not inside the picture"),
+    ("subtitles with no style", picture(style=""), "the subtitles have no style"),
+    ("a Subtitles panel while the tab Export is selected", sub_editor(tab="Export"), "and the selected tab is 'Export'"),
+    (
+        "a list with a selected line that the lane does not select",
+        sub_editor(rows=SUB_ROWS.replace('aria-selected="true"', 'aria-selected="false"').replace('aria-selected="false"', 'aria-selected="true"', 1)),
+        "line 1 is selected in the list, and line 2 in the lane",
+    ),
+    ("a list with 1 line for a lane with 2 lines", sub_editor(rows=SUB_ROWS.split("</li>")[0] + "</li>"), "the list has 1 lines, and the lane has 2"),
+    (
+        "a picture in the style Line while the panel says Word pop",
+        sub_editor(shown=picture("he is low", "line", "92%")),
+        "the panel says Word pop M, and the picture shows line M",
+    ),
+    (
+        "the palette Highlight on for the style Line",
+        sub_editor(style="Line", shown=picture("he is low", "line", "92%")),
+        "the palette Highlight is on only for Word pop (Line)",
+    ),
+    ("a job state whose bar shows 20% for 62%", SUB_JOB.replace("width: 62%", "width: 20%"), "the progress bar shows 20%, its value is 62"),
+    ("a job state whose figure says 50% for 62%", SUB_JOB.replace(">62%<", ">50%<"), "the figure says 50%"),
+    ("a job state that waits and has a progress bar", SUB_JOB.replace('data-state="running"', 'data-state="queued"'), "only a download or a job that runs has a progress bar"),
+    ("Auto subtitles on with no model", model_rows("none", "Download"), "Auto subtitles must be off and disabled until the model is ready"),
+    ("a row Model with Remove and no model", model_rows("none", "Remove", " disabled"), "the row Model must have the 1 button Download"),
+    (
+        "a subtitles job with a size badge",
+        queue(JOB_SUBTITLES.replace('<div class="job-end">', f'<div class="job-end">{BADGE_PLAIN}')),
+        "a subtitles job makes no clip",
+    ),
+    ("a subtitles job whose name does not say its target", queue(JOB_SUBTITLES.replace("Clip A, Auto subtitles", "Clip A, Fit 20 MB")), "is not in the accessible name"),
+    ("a job of an unknown kind", queue(JOB_SUBTITLES.replace('data-kind="subtitles"', 'data-kind="text"')), "the kind of the job is 'text'"),
     ("a 2 px radius on an element", '<div style="width: 40px; height: 40px; border-radius: 2px"></div>', "radius:"),
     ("a 2 px radius in a hover rule", "<style>.bad:hover { border-top-left-radius: 2px; }</style><p class=\"bad\">text</p>", "radius: rule"),
     ("a 2 px radius on a scroll bar thumb", "<style>.bad::-webkit-scrollbar-thumb { border-radius: 2px; }</style><p class=\"bad\">text</p>", "radius: rule"),
@@ -1389,6 +1736,13 @@ def self_test(browser, folder: Path) -> list[str]:
     expect(
         "a color literal in the rules of the buffer that follows the games in components.css",
         css_problems({**real, "components.css": components.replace(buffer_rule, ".switch[data-rest] .switch-cell--off {\n  color: #3b82f6;\n  min-width:")}),
+        "color literal",
+    )
+    subtitles_rule = ".panel-tabs {\n  display: flex;"
+    assert subtitles_rule in components, "the self-test did not find .panel-tabs in components.css"
+    expect(
+        "a color literal in the rules of the subtitles in components.css",
+        css_problems({**real, "components.css": components.replace(subtitles_rule, ".panel-tabs {\n  color: #ffe600;\n  display: flex;")}),
         "color literal",
     )
     expect("a token with a hue", css_problems({**real, "tokens.css": tokens.replace("--stroke: #333333;", "--stroke: #333344;")}), "#333344, which has a hue")
