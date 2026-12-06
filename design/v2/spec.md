@@ -498,7 +498,7 @@ A clip that fn8 saved before the separate tracks has only the mixed sound. A cli
 
 ## 7. Settings
 
-Mockups: `settings.html` (Clip), `settings-capture.html`, `settings-audio.html`, `settings-save.html`, `settings-storage.html`, `settings-games.html` and 11 more pages for Games (section 14.1), `settings-app.html`.
+Mockups: `settings.html` (Clip), `settings-capture.html`, `settings-audio.html`, `settings-save.html`, `settings-storage.html`, `settings-games.html` and 11 more pages for Games (section 14.1), `settings-app.html`, and 10 pages for `Resolution` and `Advanced` in the section Clip (section 15.2). `settings.html` shows the section Clip of version 2: the 10 new pages show it as it is now.
 
 ### 7.1 Layout
 
@@ -516,9 +516,11 @@ Section 10.6 gives the tooltip of each row.
 | Section | Row | Control | Config field |
 |---|---|---|---|
 | Clip | `Length` | Select: 15, 30, 45, 60, 90, 120 s | `clip.seconds` |
-| Clip | `Limit` | Segments: `20 MB`, `50 MB`, `Custom`. `Custom` shows a number field and `MB`. | `clip.limit_bytes` |
-| Clip | `Profile` | Segments `Fluid`, `Sharp`, `Classic`, each with a help glyph, then the output format as data: `1920 x 1080 · 60 fps` (from the size budget of the profile). When the recorder reports no AV1 (`Status.encoder` has `(no AV1)`): a warning mark, `No AV1` and a help glyph before the segments. | `clip.profile` |
+| Clip | `Limit` | Segments: `20 MB`, `50 MB`, `Custom`. `Custom` shows a number field and `MB`. With `Advanced` on: also `100 MB`, `500 MB` and `1 GB`, or `No limit` (section 15.4). | `clip.limit_bytes` |
+| Clip | `Resolution` | Segments: `Auto`, `720p`, `1080p`, `1440p`, `4K`. Then the output format as data: `1920 x 1080 · 60 fps` (section 15.3). | `clip.resolution` (new) |
+| Clip | `Profile` | Segments `Fluid`, `Sharp`, `Classic`, each with a help glyph. When the recorder reports no AV1 (`Status.encoder` has `(no AV1)`): a warning mark, `No AV1` and a help glyph before the segments. The output format moved to the row `Resolution`. | `clip.profile` |
 | Clip | `Auto copy` | Switch | `clip.copy_to_clipboard` |
+| Clip | `Advanced` | The head of a group, with a switch at the right. On: 7 rows show below it (section 15.4). | `advanced.enabled` (new) |
 | Capture | `Source` | Segments: `Window`, `Monitor` | `capture.mode` (new) |
 | Capture | `Max FPS` | Select: `60`, `30` | `capture.max_fps` |
 | Capture | `Pointer` | Switch | `capture.cursor` |
@@ -551,7 +553,7 @@ More rules:
 4. The rows `Always` and `Never` are gone (WP-D8). The index replaces them: a program that the user adds is a row with the source `Added`, a switch and a cross. Section 14 gives each control and the config change that it makes.
 5. `Key`, `Change`: the key has a dashed frame, and the buttons are replaced by `Cancel` with the hint `Esc`. The tooltip is: `Press the new key, or press Esc to cancel.`
 6. The warnings of the save key and the results of `Test` are info bars below the row (section 10.5).
-7. A change of `Length`, `Limit` or `Profile` while the recorder is buffering shows the info bar `Buffer restarts` for 4 s.
+7. A change of `Length`, `Limit`, `Resolution`, `Profile`, `Advanced` or a row of `Advanced` while the recorder is buffering shows the info bar `Buffer restarts` for 4 s, if the settings in effect change.
 
 ## 8. First run
 
@@ -726,9 +728,11 @@ The numbers in a tooltip and in a `title` are computed (the limit, the range, th
 | Section | Row | Other text | Tooltip |
 |---|---|---|---|
 | Clip | `Length` | | `fn8 keeps this much of the game in memory.` |
-| Clip | `Limit` | `20 MB`, `50 MB`, `Custom`, `MB` | `Discord free is 20 MB and Nitro Basic is 50 MB, and each new clip fits this limit.` |
-| Clip | `Profile` | `Fluid`, `Sharp`, `Classic`, `No AV1` | Row: `The picture that fits this length and limit, at video 4.94 Mbps and 20 MB of memory.` `Fluid`: `AV1 at 60 fps, and long clips get a smaller picture.` `Sharp`: `AV1 with the largest picture, and long clips drop to 30 fps.` `Classic`: `H.264 plays on every phone and PC.` `No AV1`: `This graphics card has no AV1 encoder, so fn8 uses H.264.` |
+| Clip | `Limit` | `20 MB`, `50 MB`, `Custom`, `MB` | `Discord free is 20 MB and Nitro Basic is 50 MB, and each new clip fits this limit.` With `Advanced` on: section 15.9. |
+| Clip | `Resolution` | `Auto`, `720p`, `1080p`, `1440p`, `4K` | `Auto picks the largest picture that stays sharp, and a fixed size always has 60 fps.` More text: section 15.9. |
+| Clip | `Profile` | `Fluid`, `Sharp`, `Classic`, `No AV1` | Row: `How fn8 encodes each clip, now at video 4.94 Mbps and 20 MB of memory.` `Fluid`: `AV1 at 60 fps, and long clips get a smaller picture.` `Sharp`: `AV1 with the largest picture, and long clips drop to 30 fps.` `Classic`: `H.264 plays on every phone and PC.` `No AV1`: `This graphics card has no AV1 encoder, so fn8 uses H.264.` |
 | Clip | `Auto copy` | | `After each save, press Ctrl+V in Discord.` |
+| Clip | `Advanced` | `Off`, `On` | `Advanced adds larger limits, bitrate and quality modes, the encoder speed and the GPU choice.` The rows of `Advanced`: section 15.9. |
 | Capture | `Source` | `Window`, `Monitor` | `Window shows only the game, and fn8 uses the monitor if the window gives no frames for 3 s.` |
 | Capture | `Max FPS` | | `fn8 uses 30 fps when a long clip needs it to stay sharp.` |
 | Capture | `Pointer` | | `Shows the mouse pointer in the clip.` |
@@ -1212,3 +1216,460 @@ More decisions:
 | Settings for one game (its own key, limit or profile) | Not in the owner's 3 words. Each game uses the settings of the other sections. |
 | A drop of a program file on the window | `Add game` and `Browse…` do the same in 2 clicks. |
 | A button to scan again | The scan runs when the section opens and takes less than 1 s. |
+
+## 15. Resolution, Advanced, GPU and the export queue (WP-D10)
+
+Status: design, 2026-12-06. The owner must say yes to the screens and to each new word (section 15.1) before WP-U6 builds them. The contract is `crates/fn8-types/src/config.rs` and `budget.rs` (commit "Contract: resolution, advanced mode"). WP-H1 (recorder), WP-X3 (export) and WP-X4 (queue engine) build the parts behind the screens.
+
+The owner said: "First implement 1080p60 option resize option for higher resolution, also higher quality limits -> which should be flagged advanced mode, an export queue, optimize export speeds and add support to amd using the most cost optimized option there is."
+
+If this section and sections 3 to 14 disagree, this section is correct.
+
+The design in 5 lines:
+
+1. Settings > Clip gets one row, `Resolution`, and one switch, `Advanced`. With `Advanced` off, nothing else is new.
+2. `Advanced` is the head of a group. On: 7 rows show below it, and `Limit` gets the large limits.
+3. The export panel keeps its 4 targets. With `Advanced` on, `Custom` has a size mode: `Limit`, `Bitrate` or `Quality`.
+4. `Export` adds a job to the queue. The editor does not lock.
+5. The queue is a `Queue` button in the status bar of each screen. A click opens the list above it.
+
+### 15.1 New words: the owner must approve each word
+
+| # | Word | Where | Meaning |
+|---|---|---|---|
+| 1 | `Resolution` | Row of Settings > Clip. Field of the `Custom` target (it replaces `Height`). | The height of the picture of a clip |
+| 2 | `Auto`, `720p`, `1080p`, `1440p`, `4K` | Values of `Resolution`. `Auto` is also a value of `Floor` and of `GPU`. | `Auto`: fn8 picks |
+| 3 | `Advanced` | Group head and switch in Settings > Clip | The mode that shows the advanced rows |
+| 4 | `100 MB`, `500 MB`, `1 GB` | Values of `Limit` with `Advanced` on | |
+| 5 | `Size` | Row of `Advanced` | How fn8 sets the size of a clip |
+| 6 | `Quality` | Value of `Size`, and value of `Speed` | `Size`: one picture quality, no size limit. `Speed`: the slowest encoder setting. |
+| 7 | `No limit` | The row `Limit` and the predicted size, while the size mode is `Bitrate` or `Quality` | |
+| 8 | `Mbps` | Unit of the bitrate field (before: only in tooltips) | |
+| 9 | `Floor`, `bpp` | Row of `Advanced` and its unit | The quality floor in bits per pixel |
+| 10 | `Speed`, `Fast`, `Balanced` | Row of `Advanced` and 2 of its values | The encoder speed against the quality |
+| 11 | `Audio bitrate` | Row of `Advanced` (it replaces `Bitrate` of the section Audio) | |
+| 12 | `GPU` | Row of `Advanced` | The graphics card that records and exports |
+| 13 | `Queue` | Button of the status bar, name of the list | The export queue |
+| 14 | `Queued` | A job that waits. The `Export` button for 2 s. | |
+| 15 | `Cancelled` | A job that the user stopped | |
+| 16 | `No exports` | The empty queue | |
+
+Words of version 2 with a new place: `Limit` and `Bitrate` (values of `Size`), `Max FPS` (row of `Advanced`), `Encoder` (row of `Advanced`), `Custom`, `None`, `Missing`, `Off`, `Low quality`, `Clear`, `Retry`, `Copy`, `Folder`, `Cancel`, `Copied`, `Saved`, `Export failed`.
+
+Words of the 2 proposals (section 15.14): `Format`, `Wait for game`, `Waiting`, `Run now`.
+
+2 words have 2 meanings. The brief gave these words, and the mockups use them. The owner decides:
+
+| Word | Meaning 1 | Meaning 2 | Other choice |
+|---|---|---|---|
+| `Quality` | Value of `Size`: one picture quality, no size limit | Value of `Speed`: the slowest encoder setting | `Speed` with `Fast`, `Balanced`, `Slow` |
+| `Speed` | Row of `Advanced`: the encoder speed | `SPEED` in the editor: the play speed of a part | `Preset` as the name of the row |
+
+### 15.2 Mockups
+
+22 pages, each in dark and light (44 screenshots in `design/v2/screenshots/`). All graphics cards, clips and numbers are invented. The PC of the mockups has a screen of 2560 x 1440.
+
+| Mockup | Content |
+|---|---|
+| `settings-advanced-off.html` | `Advanced` is off: the new row `Resolution` with `1080p`, and the switch. The tooltip of `Advanced` is open. |
+| `settings-resolution-smaller.html` | `1440p` on a game picture of 1920 x 1080: fn8 records 1920 x 1080 |
+| `settings-resolution-low.html` | `1440p` in 20 MB: the info bar `Low quality` |
+| `settings-advanced.html` | `Advanced` is on: `Limit` with 6 values, and the 7 rows |
+| `settings-advanced-bitrate.html` | `Size` is `Bitrate`. `Limit` shows `No limit`. |
+| `settings-advanced-quality.html` | `Size` is `Quality`. `Floor` is disabled. |
+| `settings-advanced-gpu.html` | The GPU list is open: `Auto`, 3 graphics cards with their encoders, 1 with none. `Limit` and `Floor` have a custom value. |
+| `settings-advanced-amd.html` | AMD graphics card: `Encoder` shows `av1_amf 1920x1080 60 fps 4.94 Mbps` |
+| `settings-advanced-no-av1.html` | A graphics card with no AV1 encoder: a warning mark at `Profile` and at `Encoder` |
+| `settings-advanced-no-encoder.html` | A graphics card with no encoder: the error state |
+| `editor-export-advanced.html` | The export panel with `Advanced` on: `Custom`, `Limit` 100 MB, `1080p` |
+| `editor-export-bitrate.html` | `Custom` with a bitrate: `No limit` |
+| `editor-export-quality.html` | `Custom` with a quality value: the predicted size is an estimate |
+| `editor-export-queued.html` | A moment after `Export`: the button shows `Queued`, the editor is not locked |
+| `editor-export-done.html` | The job is done: the snackbar `Copied` |
+| `export-queue.html` | The queue in the library: 1 job runs, 2 wait, 2 are done |
+| `export-queue-running.html` | The queue in the editor: 1 job runs |
+| `export-queue-done.html` | 5 done jobs. The keyboard focus is on a job. |
+| `export-queue-failed.html` | A failed job, a cancelled job, a done job |
+| `export-queue-empty.html` | The queue in the settings: `No exports` |
+| `editor-export-format.html` | Proposal 1: `Format` |
+| `export-queue-waiting.html` | Proposal 2: `Wait for game` |
+
+The older mockups do not show the `Queue` button. In the product, each screen with a status bar has it. `settings.html` shows the section Clip of version 2 (the rows `Output` and `Format`). `settings-advanced-off.html` shows the section as it is now.
+
+### 15.3 Settings > Clip: `Resolution`
+
+The rows of the section, in this order: `Length`, `Limit`, `Resolution`, `Profile`, `Auto copy`, then the group `Advanced`.
+
+1. `Resolution` has 5 segments: `Auto`, `720p`, `1080p`, `1440p`, `4K`. It writes `clip.resolution`: `"auto"`, `"720p"`, `"1080p"`, `"1440p"`, `"2160p"`.
+2. `Auto` is the behavior of version 2: the size budget picks the picture.
+3. A fixed size always has the highest frame rate: the value of `Max FPS` (60 with `Advanced` off).
+4. At the right of the segments: the output format as data, `1920 x 1080 · 60 fps`. This is the prediction that the row `Profile` had. It follows the length, the limit, the resolution, the profile and the source. The source is the picture that fn8 records now. With no game: the main screen.
+5. All 5 segments are on at all times. The game or the screen can change, and the setting stays valid.
+6. A fixed size above the source: fn8 records the size of the source, because fn8 never makes a picture larger. The output format shows that size, with the mark `i` before it and a help glyph after it (`settings-resolution-smaller.html`).
+7. A fixed size under the quality floor (`OutputFormat.below_quality_floor`): the info bar `Low quality` shows below the row (`settings-resolution-low.html`). It has the warning mark, so the state needs no hue. Its tooltip gives the limit that the size needs: (floor x width x height x frame rate + audio bitrate) x length / 8 / 0.95, as whole MB, rounded up.
+8. With `Auto`, the info bar `Low quality` and its tooltip are as in version 2.
+9. A change while the recorder is buffering shows the info bar `Buffer restarts` (section 7.2 rule 7).
+10. The row `Profile` has no output format now. Its tooltip gives the bitrate and the memory, as before.
+
+Measured in the mockups at 1280 x 800: the longest state of the row (`1440p` above the source: 5 segments, mark, data, help glyph) is one line of the 640 px.
+
+### 15.4 `Advanced`: the switch and its rows
+
+The head of the group is one line: `ADVANCED`, a help glyph, the line of each group head, and the switch at the right. It writes `advanced.enabled`.
+
+With `Advanced` off:
+
+1. No row shows below the head.
+2. The values of the advanced fields stay in the config file. They have no effect (`Config::clip_encode`).
+3. `Limit` shows the limit in effect: a stored limit above 50 MB shows as `50 MB`. `Max FPS` (section Capture) shows 60 for a stored value above 60. The stored value stays until the user selects a value.
+4. The custom field of `Limit` accepts 1 to 50 MB.
+
+With `Advanced` on:
+
+1. `Limit` has 6 segments: `20 MB`, `50 MB`, `100 MB`, `500 MB`, `1 GB`, `Custom`. The custom field accepts 1 to 10000 MB.
+2. While `Size` is `Bitrate` or `Quality`, the control of `Limit` is the mark `i` and `No limit`. The row stays in its place, and its tooltip gives the reason.
+3. 7 rows show below the head, in this order: `Size`, `Floor`, `Max FPS`, `Audio bitrate`, `Speed`, `GPU`, `Encoder`. The first 4 rows set the picture and the size. The last 3 rows are about the encoder.
+4. The row `Max FPS` of the section Capture does not show. The row of `Advanced` is the control of the same field, with the same name and 5 values.
+
+One more change, for `Advanced` on and off: the row `Bitrate` of the section Audio is gone. The contract uses 128 kbps while `Advanced` is off, so the row had no effect. With `Advanced` on, `Audio bitrate` is the control.
+
+The section fits the pane: with `Advanced` on it is 624 px high in a pane of 732 px (window 1280 x 800), so the pane does not scroll.
+
+### 15.5 Each control and the config field that it writes
+
+Each change writes `config.toml` at once. "Remove the key" gives the default of the contract (`None`).
+
+| Control | Kind | Values | Config field | Default |
+|---|---|---|---|---|
+| `Resolution` | Segments | `Auto`, `720p`, `1080p`, `1440p`, `4K` | `clip.resolution` = `"auto"`, `"720p"`, `"1080p"`, `"1440p"`, `"2160p"` | `Auto` |
+| `Advanced` | Switch | `Off`, `On` | `advanced.enabled` | `Off` |
+| `Limit` | Segments, and a field for `Custom` | `Advanced` off: `20 MB`, `50 MB`, 1 to 50 MB. On: also `100 MB`, `500 MB`, `1 GB`, 1 to 10000 MB. | `clip.limit_bytes` = MB x 1,000,000. `1 GB` = 1,000,000,000. | `20 MB` |
+| `Size` | Segments | `Limit`, `Bitrate`, `Quality` | `advanced.size_mode` = `"limit"`, `"bitrate"`, `"quality"` | `Limit` |
+| `Size`, with `Bitrate` | Number field and `Mbps` | 1 to 200 | `advanced.video_bitrate` = Mbps x 1,000,000 | 20 |
+| `Size`, with `Quality` | Slider and the number | 1 to 100 | `advanced.quality` | 80 |
+| `Floor` | Segments | `Auto`, `Custom` | `Auto` removes the key `advanced.min_bits_per_pixel` | `Auto` |
+| `Floor`, with `Custom` | Number field and `bpp` | 0.005 to 0.200, step 0.005 | `advanced.min_bits_per_pixel` | The floor of the codec |
+| `Max FPS` | Segments | 30, 60, 120, 144, 240 | `capture.max_fps` | 60 |
+| `Audio bitrate` | Select | 96, 128, 160, 192, 256, 320 kbps | `audio.bitrate` = kbps x 1,000 | 128 kbps |
+| `Speed` | Segments | `Fast`, `Balanced`, `Quality` | `advanced.encoder_speed` = `"fast"`, `"balanced"`, `"quality"` | `Balanced` |
+| `GPU` | Select | `Auto`, then each graphics card | `Auto` removes the key `advanced.gpu`. A graphics card writes its name (the DXGI description). | `Auto` |
+| `Encoder` | Data | `Status.encoder` | None | |
+
+More rules:
+
+1. `Floor` with `Auto` shows the floor of the codec as gray data at the right: `0.035 bpp` for AV1, `0.050 bpp` for H.264.
+2. `Floor` is disabled while `Size` is `Quality`, because that mode has no bitrate. The bold cell still gives the value. The tooltip gives the reason.
+3. The values 30 to 240 of `Max FPS` are on at all times. A value above the frame rate of the game adds no picture.
+4. The recorder status of the top bar follows the size mode: `Valorant · 30 s · 100 MB`, `Valorant · 30 s · 20 Mbps`, `Valorant · 30 s · Quality 80`. The `aria-label` follows: `Buffering: Valorant, 30 s, Quality 80`.
+5. A clip that fn8 saved with `Bitrate` or `Quality` has no limit. Its size badge is a frame with the size and no mark: `212 MB`. Hidden text for a screen reader: `Size: `. Such a clip is never over its limit, so its main button is `Copy`.
+6. A large limit does not give a large file. In the mode `Limit`, fn8 uses 0.2 bits per pixel at most (`budget::MAX_BITS_PER_PIXEL`). The tooltip of `Limit` says this. The tooltip of `Profile` gives the bitrate in effect.
+
+### 15.6 `GPU` and `Encoder`
+
+The list of `GPU` (`settings-advanced-gpu.html`):
+
+1. The first item is `Auto`. Then one item for each graphics card of the PC: its name at the left, its encoders at the right as data: `AV1 · H.264`, `H.264`, or `None`.
+2. A graphics card with `None` is disabled: gray, `aria-disabled="true"`. The user cannot select it.
+3. The selected item is bold (`aria-checked="true"`). The item with the keyboard focus is inverse, as in each menu.
+4. The list opens below the select. With no room below, it opens above.
+5. A saved graphics card that is not in the PC: a warning mark and `Missing` show before the select, as for `Mic device`. The select shows the saved name. fn8 uses `Auto` (the contract), and the config keeps the name.
+6. A PC with one graphics card has 2 items: `Auto` and that card.
+
+`Encoder` shows the text of `Status.encoder` as the recorder gives it. The user can select the text.
+
+| State | Mark | Data | Tooltip |
+|---|---|---|---|
+| The encoder works | None | `av1_nvenc 2560x1440 60 fps 25.21 Mbps`. AMD: `av1_amf 1920x1080 60 fps 4.94 Mbps`. | `The encoder that the recorder uses now.` |
+| No AV1 (the text has `(no AV1)`) | Warning (mid gray, exclamation mark) | `h264_amf (no AV1) 1600x900 60 fps 4.94 Mbps` | `This graphics card has no AV1 encoder, so fn8 uses H.264.` |
+| No encoder (`Status.state` is the error state) | Failed (inverse cross) | `Status.error`, bold: `No video encoder on this GPU` | `This graphics card has no video encoder, so select a different GPU.` |
+| The buffer is off, and the recorder gives no text | None | `Off`, gray | `The encoder that the recorder uses now.` |
+
+The encoder status in the other places does not change its form. Only the data is new:
+
+| Place | AMD with AV1 | No AV1 | No encoder |
+|---|---|---|---|
+| First run, step 1, line `Encoder` | Check mark, `av1_amf 1920x1080 60 fps 4.94 Mbps` | Check mark, `h264_amf (no AV1) 1600x900 60 fps 4.94 Mbps` | Inverse cross, `No video encoder on this GPU`, `Retry`. `Next` is disabled. |
+| Row `Profile` | | Warning mark, `No AV1`, help glyph (as in version 2) | |
+| Recorder status of the top bar | | | Error state: triangle, `No video encoder on this GPU`, bold |
+| Library | | | The error info bar with `Retry` and `Details` (section 10.5) |
+
+The tooltip of the failed line in the first run (section 10.7) changes to: `fn8 needs an NVIDIA or AMD graphics card with a video encoder and a current driver.`
+
+### 15.7 The export panel of the editor
+
+With `Advanced` off, the panel is as in section 6, with 3 changes:
+
+1. `Export` adds a job to the queue (rules below).
+2. The field `Height` of the `Custom` target has the name `Resolution`. Its values are `Auto` and each of `720p`, `1080p`, `1440p`, `4K` that is not above the clip. `Auto` replaces `Source`. The meaning is the meaning of the setting (section 15.3).
+3. The field `Limit` of the `Custom` target accepts 1 to 50 MB.
+
+With `Advanced` on (`editor-export-advanced.html`), the `Custom` target has these fields:
+
+| Line | Control | Values |
+|---|---|---|
+| 1 | 3 segments as wide as the fields, with no label (`aria-label="Size"`) | `Limit`, `Bitrate`, `Quality` |
+| 2 | The value of the mode. The label is the name of the mode. | `Limit`: 1 to 10000 `MB`. `Bitrate`: 1 to 200 `Mbps`. `Quality`: a slider and the number, 1 to 100. |
+| 3 | `Resolution`, a select | As with `Advanced` off |
+| 4 | `FPS`, a select | 30, 60, 120, 144, 240, and none above the frame rate of the clip |
+
+1. The 4 targets and their keys (1 to 4) stay. There is no target for each large limit: `Custom` with `Limit` is that target.
+2. A new `Custom` target starts with `Limit`. The values of `Bitrate` and `Quality` start with the values of Settings.
+3. The targets `Original`, `Fit 20 MB` and `Fit 50 MB` use the settings in effect: the resolution, the floor, the speed, the GPU. The panel shows what `plan()` returns.
+4. A large limit does not give a large file (section 15.5 rule 6). Example of the mockup: 100 MB for 20 s at 1920 x 1080 and 60 fps gives 62.5 MB. The predicted size shows `62.5/100 MB`.
+
+The predicted size of a target with no limit (`Bitrate`, `Quality`):
+
+| Part | With a limit | No limit |
+|---|---|---|
+| Figure | `62.5`, `/100 MB`, a check mark or an inverse cross | `50.3`, `MB`, no mark |
+| Below the figure | The bar with the tick at the limit | One line: the mark `i`, `No limit`, a help glyph |
+| Data | `1920 x 1080 · 60 fps · 20.0 s` | The same |
+| Badge in the row of the target | `62.5/100 MB` with a mark | `50.3 MB`, a frame with no mark |
+
+With `Quality`, the size depends on the picture, so the figure is an estimate: `~88`. The badge shows `~88 MB`.
+
+`Export`:
+
+1. A click (or Ctrl+Enter) adds one job to the queue. The job keeps the edits, the target and the settings of that moment. A later edit does not change it.
+2. For 2 s the button shows a check mark and `Queued`, and it does nothing. Thus a double click makes one job. Then the button is `Export` again.
+3. The panel, the tools row and the timeline do not lock. The user can edit, export again with a different target, or go back to the library.
+4. The states `Exporting` and `Done` of section 6.7 are gone. The `Queue` button shows the progress. A snackbar shows the result (section 15.8).
+5. The error info bars of the panel (`Export failed`, `Smooth missing`, `Smooth failed`, `Text failed`) are gone. The title of the error is in the row of the failed job. The info bars before an export stay: `Low quality`, `30 fps`, `Game running`, `Already fits`, `Needs Export`.
+6. `Save copy` and `Copy` do not change. They are instant and make no job.
+7. The tooltip of `Export` is: `Export adds the clip to the queue, and the last export copies the new clip.`
+
+The copy rule: when a job is done, fn8 copies the new clip only if no later job with a copy runs or waits. Thus one export copies as before, and 3 exports change the clipboard one time, at the end. `Fit` of several selected clips does not copy (section 5.6).
+
+The panel fits the window: with `Advanced` on, `Custom` selected and the `Smooth` row, the content is 596 px high in a panel of 688 px (measured in `editor-export-advanced.html`). An info bar of 36 px still fits.
+
+### 15.8 The export queue
+
+Where it lives: a `Queue` button in the status bar, and a list that opens above it. Reason: the status bar is on each screen, so the queue is 1 click or 1 key away in the library, the editor and the settings, and it takes no room while it is closed. A section of the library sidebar is not visible in the editor, where an export starts.
+
+The `Queue` button is at the right of the status bar, at the left of `Keys`. It is the indicator on each screen:
+
+| Jobs | Button | `aria-label` |
+|---|---|---|
+| None | `Queue` and the hint `Q` | `Queue: no exports` |
+| A job runs | `Queue`, the count of the jobs that run or wait, a meter of 56 px for the job that runs, the percent | `Queue: 1 running, 2 queued, 62%` |
+| No job runs, 1 or more failed | Inverse button: `Queue`, a cross, the count of the failed jobs | `Queue: 1 failed` |
+| No job runs, none failed, 1 or more done | `Queue`, a check mark, the count of the done jobs | `Queue: 5 done` |
+
+The button has `aria-haspopup="dialog"`, `aria-expanded` and `title="Queue (Q)"`. While the list is open, the button has the pressed look.
+
+The list (`export-queue.html`):
+
+1. It is 600 px wide. It is at the right, 8 px above the status bar, as the Keys list. It is 60% of the screen height at most, and then the list scrolls.
+2. The head, 36 px: `QUEUE`, the count of the jobs in the list, and `Clear` at the right.
+3. One row of 32 px for each job: the mark of its state, the title of the clip (or the game and the time), the target, then the progress or the actions.
+4. The target as data: `Original`, `Fit 20 MB`, `Fit 50 MB`. For `Custom`: its value, `100 MB`, `20 Mbps` or `Quality 80`.
+5. Order: the job that runs, then the jobs that wait in the order of the queue, then the finished jobs, newest first. A stronger line is between the jobs that wait and the finished jobs.
+6. A click on the `Queue` button or the key Q opens and closes the list. Esc and a click outside close it. The Keys list closes when the queue opens, and the queue closes when the Keys list opens.
+7. An export does not open the list.
+
+The states of a job:
+
+| State | Mark | Name | End of the row |
+|---|---|---|---|
+| Runs | Play triangle | Text | A progress bar, the percent, Cancel (cross) |
+| Waits | 3 squares, dashed frame | Text | `Queued`, Cancel (cross) |
+| Done | Check mark | A button: a click opens the new clip in the editor | The size badge of the new clip, `Copy`, `Folder` |
+| Failed | Inverse cross | Text | The title of the error in bold (`Export failed`, `Smooth missing`, `Smooth failed`, `Text failed`), `Retry`. The `title` of the error has the sentence of section 10.5. |
+| Cancelled | Minus | Gray text | `Cancelled`, `Retry` |
+
+The actions:
+
+| Action | Where | Result |
+|---|---|---|
+| Cancel | A job that runs or waits | A job that runs stops in 1 s and leaves no file, and the next job starts. The row shows `Cancelled`. There is no question: `Retry` takes it back. |
+| `Retry` | A failed or cancelled job | The same export is a new job at the end of the queue, with the edits and the settings of the first click. The old row goes away. |
+| Open | A done job (the name, or Enter) | The new clip opens in the editor. The queue closes. |
+| `Copy` | A done job | The new clip goes to the clipboard. The button shows `Copied` for 2 s. |
+| `Folder` | A done job | Explorer shows the file |
+| `Clear` | The head | Each done, failed and cancelled row goes away. The clips stay in the library. Disabled if no job is finished. |
+
+The empty queue (`export-queue-empty.html`): the head with the count `0` and a disabled `Clear`, then the mark `i` and `No exports`.
+
+Snackbars (additions to section 10.4). No snackbar shows for the queue while the list is open: the row shows the result.
+
+| Event | Symbol | Text | Then |
+|---|---|---|---|
+| A job is done, and fn8 copied the clip | Check | `Copied` | The keys `Ctrl` + `V`, the size badge, the button `Folder` |
+| A job is done, and fn8 did not copy | Check | `Saved` | The size badge and the button `Copy` |
+| A job failed | Cross | The title of the error, for example `Export failed` | The title of the clip and the button `Retry` |
+
+`Fit` on a card of the library:
+
+1. `Fit` adds a job. The snackbar of version 2 with `Delete original` shows when it is done.
+2. While the job runs, the foot of the card is as in version 2: the percent, a progress bar, `Cancel`.
+3. While the job waits, the foot shows the waiting mark, `Queued` and `Cancel`.
+4. `Fit` of several selected clips adds one job for each clip.
+
+A job from the editor does not change a card.
+
+### 15.9 Text, tooltips and names for a screen reader
+
+Settings > Clip. Each tooltip is 1 sentence of 20 words or fewer. The numbers are computed.
+
+| Row | Other text | Tooltip |
+|---|---|---|
+| `Limit`, `Advanced` on | `20 MB`, `50 MB`, `100 MB`, `500 MB`, `1 GB`, `Custom`, `MB` | `Each new clip fits this limit, but fn8 uses no more than 0.2 bits per pixel.` |
+| `Limit`, no limit | `No limit` | `Size is Quality, so a clip has no size limit and can be too large for Discord.` (or `Size is Bitrate, …`) |
+| `Resolution` | `Auto`, `720p`, `1080p`, `1440p`, `4K` | `Auto picks the largest picture that stays sharp, and a fixed size always has 60 fps.` |
+| `Resolution`, above the source | (data: `1920 x 1080 · 60 fps`) | `The game picture is 1920 x 1080, and fn8 never makes a picture larger.` |
+| Info bar `Low quality`, fixed size | | `1440p needs 31 MB for 30 s, so use Auto or a higher limit.` |
+| `Profile` | | `How fn8 encodes each clip, now at video 4.94 Mbps and 20 MB of memory.` With `Quality`: `How fn8 encodes each clip, now with 332 MB of memory at most.` |
+| `Advanced` | `Off`, `On` | `Advanced adds larger limits, bitrate and quality modes, the encoder speed and the GPU choice.` |
+| `Size`, with `Limit` | `Limit`, `Bitrate`, `Quality` | `Limit fits each clip to a size, Bitrate sets the video bitrate, and Quality keeps one picture quality.` |
+| `Size`, with `Bitrate` | `Mbps` | `Each clip of 30 s is 75.5 MB at this bitrate, and fn8 keeps that much in memory.` |
+| `Size`, with `Quality` | | `100 is the best picture, and the size of a clip depends on the game.` |
+| `Floor` | `Auto`, `Custom`, `bpp` | `The lowest quality in bits per pixel before fn8 uses a smaller picture or 30 fps.` |
+| `Floor`, disabled | | `Quality has no bitrate, so the floor does not apply.` |
+| `Max FPS` | `30`, `60`, `120`, `144`, `240` | `The highest frame rate of a clip, and a higher rate needs more bits for the same picture.` |
+| `Audio bitrate` | `128 kbps` | `A higher value leaves less of the size limit for the picture.` |
+| `Speed` | `Fast`, `Balanced`, `Quality` | `Fast uses the least of the graphics card, and Quality gives the best picture for each bit.` |
+| `GPU` | `Auto`, the names (data), `AV1 · H.264`, `H.264`, `None` | `Auto uses the graphics card that shows the game, so no frame moves between cards.` |
+| `GPU`, missing | `Missing` | `This graphics card is not connected, so fn8 uses Auto.` |
+| `Encoder` | `Off` | Section 15.6 |
+
+The export panel:
+
+| Place | Text | Tooltip |
+|---|---|---|
+| Fields of `Custom` | `Limit`, `Bitrate`, `Quality`, `Resolution`, `FPS`, `MB`, `Mbps`, `Auto` | |
+| Predicted size, `Bitrate` | `No limit` | `A bitrate sets no size limit, so compare the size with the limit of Discord.` |
+| Predicted size, `Quality` | `No limit` | `Quality sets no size limit, and the size depends on the picture.` |
+| Main button | `Export`, `Queued` | `Export adds the clip to the queue, and the last export copies the new clip.` |
+
+The queue: `Queue`, `Clear`, `Queued`, `Cancelled`, `Copy`, `Copied`, `Folder`, `Retry`, `No exports`, and the titles of the errors.
+
+Names for a screen reader:
+
+| Element | Name |
+|---|---|
+| Segments of a row (`role="radiogroup"`) | The name of the row: `Resolution`, `Limit`, `Size`, `Floor`, `Max FPS`, `Speed`. In the export panel: `Size`. |
+| Mark and help glyph of the output format | `Info`, `Help: Output` |
+| Switch of the group | `aria-label="Advanced"`, `role="switch"` |
+| Fields | `Limit in MB`, `Bitrate in Mbps`, `Floor in bits per pixel` |
+| Slider | `Quality`, with `aria-valuemin="1"` and `aria-valuemax="100"` |
+| `Floor` while it is disabled | `aria-disabled="true"` on the group, and each segment is disabled |
+| Selects | `Audio bitrate`, `GPU`, `Resolution`, `FPS` |
+| `GPU` select and its list | `aria-haspopup="menu"`, `aria-expanded`. The list: `aria-label="GPU"`. An item: `role="menuitemradio"` with `aria-checked`. A card with no encoder: `aria-disabled="true"`. |
+| Marks of `Encoder` | `Warning`, `Failed` |
+| The queue | `role="dialog"`, `aria-label="Queue"`. The list of the jobs: `aria-label="Exports"`. |
+| A job (`li.job`) | The clip, the target, the state: `Malenia, finally, Fit 20 MB, running, 62%`. The states: `running`, `queued`, `done`, `failed`, `cancelled`. `data-state` has the same word. |
+| Mark of a job | `Running`, `Waiting`, `OK`, `Failed`, `Cancelled` |
+| Progress bar of a job | `aria-label="Export progress"`, `aria-valuenow` |
+| Cancel | `aria-label="Cancel Malenia, finally"`, `title="Cancel (Del)"` |
+| Name of a done job, `Copy`, `Folder`, `Retry`, `Clear` | `title`: `Edit (Enter)`, `Copy (Ctrl+C)`, `Folder (O)`, `Retry (R)`, `Remove the finished exports (Shift+Del)` |
+
+A queue row has no help glyph, as a clip card and a menu (section 3.6).
+
+### 15.10 Keys
+
+One new key on each screen: Q opens and closes the queue. Add the row `Q` `Queue` to the Keys list of the library, of the editor and of the settings. A letter key types a letter while a field or a text item has the focus, so Q is off there.
+
+When the queue opens, the keyboard focus goes to the first job (or to `Clear`, or to the list if it is empty). The list of the jobs is one Tab stop, as the index (section 14.11). Esc gives the focus back to the `Queue` button.
+
+The Keys list while the queue is open:
+
+| Key | Text | What it does |
+|---|---|---|
+| Up/Down | `Move` | One job |
+| Enter | `Edit` | A done job: opens the new clip in the editor |
+| Ctrl+C | `Copy` | A done job |
+| O | `Folder` | A done job |
+| R | `Retry` | A failed or cancelled job |
+| Del | `Cancel` | A job that runs or waits |
+| Shift+Del | `Clear` | Removes the finished jobs |
+| Q, Esc | `Close` | |
+
+No conflict: Q is free in the library (F, F2, Del, `/`), in the editor (S, X, C, T, I, O, M, `[`, `]`, `,`, `.`, 1 to 4) and in the settings (A, `/`). The keys of the list apply only while the queue has the focus. There, Del cancels a job and does not delete a clip, and O is not the end handle of the editor.
+
+The settings need no new key: each new control is a Tab stop. Left and Right change a group of segments, as in version 2. In the GPU list, Up, Down and Enter select, and Esc closes.
+
+### 15.11 States with no color (additions to section 9)
+
+| State | Signal |
+|---|---|
+| Fixed size under the quality floor | Info bar `Low quality` with the warning mark (mid gray, exclamation mark) |
+| Fixed size above the source | Mark `i` before the output format, help glyph after it |
+| No size limit | Mark `i` and `No limit` in the place of the control or of the bar. A size badge with no mark. |
+| `Advanced` is on | The cell `On` of the switch is inverse, and the 7 rows show |
+| A row that does not apply (`Floor` with `Quality`) | Disabled segments: gray, no fill. The bold cell gives the value. |
+| Graphics card with no encoder, in the list | Gray text and `None` |
+| Encoder with no AV1 | Warning mark before the text |
+| No encoder | Inverse cross and bold text in `Encoder`. Triangle and bold text in the top bar. |
+| Job runs | Play triangle, progress bar |
+| Job waits | 3 squares in a dashed frame, `Queued` |
+| Job is done | Check mark, size badge |
+| Job failed | Inverse cross, bold title. The `Queue` button is inverse. |
+| Job is cancelled | Minus, gray name, `Cancelled` |
+| Queue is open | The `Queue` button has the pressed look and `aria-expanded="true"` |
+| `Export` took the click | Check mark and `Queued` in the button for 2 s |
+
+### 15.12 Styles, symbol and checks
+
+1. The styles are in `design/v2/screens/components-advanced.css`. They are product styles with the rules of `components.css` (tokens only, no radius, no color literal). Copy them into the UI. The file is in `screens/` because WP-D10 could add files only there. The rules can move to the end of `components.css` with no change.
+2. The classes: `.clip-output`, `.day-header--switch`, `.input--wide`, `.segment:disabled`, `.encoder-line`, `.btn-state`, `.menu-item[aria-disabled="true"]`, `.size-meter-none`, `.custom-fields > .segmented`, `.queue-btn`, `.queue-meter`, `.queue`, `.queue-head`, `.job-list`, `.job`, `.job-name`, `.job-target`, `.job-end`, `.job-state`, `.job-error`, `.queue-empty`. The file also has 2 groups of rules that the built UI has in other files: `.profile-options` and `.panel-row`.
+3. `data-state` on a job is the only place for its state. The gray name of a cancelled job reads it.
+4. No token is new. One symbol is new: the minus (`minus` in `build.py`), for a cancelled job. It has straight lines only.
+
+Checks (additions to section 12):
+
+| Check | Fails when |
+|---|---|
+| css | `components-advanced.css` has a radius other than 0, a radius token or a color literal |
+| mockups: overflow | Also for the output format, the `Smooth` row, the `No limit` line, the end of the status bar, the queue, its head and each job |
+| mockups: queue | A job (`.job`) has no state (`data-state`), or its accessible name does not have its clip and its state. The mark is not the mark of the state. A job that runs does not have exactly 1 progress bar, or a different job has one. The fill of the bar is more than 2% away from `aria-valuenow`. A job that runs or waits does not have exactly 1 Cancel button that names the clip, or a finished job has one. The queue has no name or is not inside the window. The `Queue` button has no name, says closed while the queue is open (or the reverse), or shows a count that is not the count of the jobs that run or wait. |
+
+The self-test has 89 cases now (section 14.12 says 77). The 12 new cases: a color literal in `components-advanced.css`, a good queue (must pass), and 10 bad queues: no state, a name that is not the clip, the mark of a different state, no progress bar, a bar that shows 20% for a value of 62, a Cancel button that does not name the clip, a done job with a Cancel button, a `Queue` button that says closed, a count of 3 for 1 job, and a queue outside the window.
+
+### 15.13 Decisions that the integrator must know
+
+What the screens need from the other packages. The design works without each of them, with the limit that the row gives.
+
+| # | Need | Package | Without it |
+|---|---|---|---|
+| 1 | For each graphics card: its encoders (`AV1`, `H.264`, or none). `fn8_capture::adapters()` gives the name, the vendor, the LUID and the memory only. | WP-H1, WP-U6 | The GPU list shows the names only. `Encoder` shows the result after the choice. |
+| 2 | `Retry` needs the request of a job: a command `retry(id)`, or the request in the list of the jobs. | WP-X4 | `Retry` shows only for a job that this window added. |
+| 3 | The copy rule (section 15.7): at the end of a job, copy only if no later job with a copy runs or waits. | WP-X4 | Each job with a copy changes the clipboard when it is done. |
+| 4 | A clip with no limit: the library must know it (for example `limit_bytes: null` in `ClipMeta`). | WP-H1, WP-U6 | The badge compares the size with the limit of the settings, and shows a cross for a large clip. |
+| 5 | The predicted size of a `Quality` target: `plan()` must give an estimate. | WP-X3 | The panel shows `No limit` and no figure. |
+| 6 | The text of `Status.encoder` in the mode `Quality`. The mockup shows `av1_nvenc 2560x1440 60 fps quality 80`. | WP-H1 | The row shows what the recorder gives. |
+| 7 | The source size for the output format with no game: the main screen. | WP-U6 | As the prediction of today. |
+
+More decisions:
+
+1. The rows `Bitrate` (Audio) and `Max FPS` (Capture) change as section 15.4 says. Sections 7.2 and 10.6 still list them: this section is correct.
+2. With `Advanced` off, the custom limit is 1 to 50 MB in Settings and in the `Custom` target. The built UI accepts 1 to 1000 MB today. The owner chose: larger limits are a part of `Advanced`.
+3. With a fixed size, `Fluid` and `Sharp` give the same clip, because the contract uses the order of a profile only for `Auto`. The design shows no notice for this.
+4. The recorder status of the top bar reads the size mode from the config (`advanced.size_mode`), because `Status` has only `limit_bytes`.
+5. The settings of `Advanced` apply to each game. A job of the queue keeps the settings of the moment of the click (WP-X4).
+6. The queue lives in memory (WP-X4). The design has no notice when the user exits with jobs in the queue.
+7. A headless browser hides scroll bars. A queue with many jobs shows the square scroll bar of section 3.1 in the product.
+8. Nobody used this design with a real pointer, a real keyboard, an AMD graphics card or a real export. The mockups are static, and each number in them is computed by hand from the contract. The owner must accept the look.
+
+### 15.14 Proposals: not a part of the design until the owner says yes
+
+The brief permits 2 more options in the style of Premiere Pro. Both are on their own mockups, and no other page shows them.
+
+| # | Option | Where | What it does | Why it fits fn8 | Needs |
+|---|---|---|---|---|---|
+| 1 | `Format`: `AV1`, `H.264` (proposal) | The fields of the `Custom` target, with `Advanced` on (`editor-export-format.html`) | The codec of one export. It starts with the codec of the profile. With no AV1 encoder, `AV1` is disabled. | A copy for a phone or a program that cannot play AV1 needs no change of the profile and no new recording. Premiere Pro has `Format` in each export. | A codec in the export job (WP-X3) |
+| 2 | `Wait for game` (proposal) | A switch in the head of the queue (`export-queue-waiting.html`) | On: no job starts while fn8 records a game. The queue shows the info bar `Waiting` with the game and the button `Run now`. The `Queue` button shows the count and the waiting symbol. The queue starts when the game closes. Off is the default. | The FPS cost is the main goal of fn8, and an export uses the graphics card. Today the info bar `Game running` only warns. Media Encoder can start its queue when the PC is idle. | A config field and a pause in the queue worker (WP-X4) |
+
+Text of the proposals: `Format`, `AV1`, `H.264`. `Wait for game` with the tooltip `The queue waits while a game records, so an export never lowers the FPS.` `Waiting` with the tooltip `The queue starts again when the game closes.` `Run now`.
+
+### 15.15 Not in this version
+
+| Left out | Reason |
+|---|---|
+| A new order of the jobs, a pause for one job, 2 jobs at the same time | One worker and one order keep the cost of an export known (WP-X4). |
+| A queue that stays after an exit | WP-X4: the queue lives in memory. |
+| A resolution that the user types, or a size above the source | 5 values cover the screens of today. fn8 never makes a picture larger. |
+| Settings for one game (its own limit or resolution) | Not in the owner's words. Each game uses the same settings. |
+| HEVC, 10 bit, HDR | Discord plays AV1 and H.264. A third codec is a new profile, not a row. |
+| Presets with a name, a key frame interval, 2 pass, a scaling filter | Premiere Pro has them. They do not fit a screen of 13 rows. |
+| A target for each large limit in the export panel | `Custom` with `Limit` is 1 field. 3 more rows make the list long. |
+| A help glyph in a queue row | The title of the error is 1 to 3 words, and its `title` has the sentence. |
