@@ -55,6 +55,19 @@ The version is `<major>.<minor>.<number of commits>`, for example `0.1.412`. The
 2. Read `fn8-update.log` for the setup, the download, the install and the update.
 3. Read `fn8.log` for the recorder.
 
+## Test the video encoder (`--self-test`)
+
+Use this test on a PC with an AMD or another GPU before you use fn8 there, or when fn8 shows `No video encoder on this GPU`.
+
+1. Open PowerShell.
+2. Run `& "$env:LOCALAPPDATA\Programs\fn8\app\fn8.exe" --self-test | Out-Host; "exit code $LASTEXITCODE"`. The `| Out-Host` makes PowerShell wait for the end of the test and show its lines.
+3. Wait for the line `exit code`.
+4. Copy all lines and send them to the developer.
+
+The test lists the GPUs. Then it records 3 seconds of a test pattern (1920 x 1080 at 60 fps) with each codec of the GPU (H.264, and AV1 when the GPU has it), at the speeds `Fast` and `Balanced`. It checks each file (codec, frames, duration, constant frame rate) and deletes it. Each row shows the encoder, the speed, the time per frame, the file size and `pass` or `FAIL`. The exit code is 0 only when all rows pass.
+
+The test opens no window, records nothing from the screen, plays no sound, uses no microphone and no network. It also runs while fn8 runs.
+
 ## Release (integrator)
 
 ### The release key (one time)

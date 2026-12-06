@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use fn8_capture::GpuDevice;
 use fn8_types::Ticks;
-use fn8_types::media::{Packet, PacketSink, Rational, StreamKind, VideoCodec, VideoStreamInfo};
+use fn8_types::media::{Packet, PacketSink, Rational, StreamKind, VideoStreamInfo};
 use rsmpeg::ffi;
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_BIND_RENDER_TARGET, ID3D11Multithread, ID3D11Texture2D,
@@ -150,8 +150,14 @@ impl Drop for HwFrame {
     }
 }
 
-/// `h264_nvenc` or `av1_nvenc` through FFmpeg, fed with D3D11 frames on the GPU.
-pub struct NvencEncoder {
+/// A hardware video encoder through FFmpeg, fed with D3D11 frames on the GPU: `h264_nvenc` or
+/// `av1_nvenc` on NVIDIA, `h264_amf` or `av1_amf` on AMD ([`EncoderSettings::family`]).
+///
+/// Both families take `AV_PIX_FMT_D3D11` frames of the same NV12 pool. FFmpeg 8.1 `amfenc`
+/// derives an AMF device from the `d3d11va` device of the pool and wraps each texture with
+/// `CreateSurfaceFromDX11Native` (no copy); it keeps a reference to the frame until its
+/// packet comes out, so the pool does not give the texture out again before that.
+pub struct VideoEncoder {
     device: GpuDevice,
     // Field order is drop order: the packets, the last frame and the context go before the
     // frame pool.
@@ -168,19 +174,20 @@ pub struct NvencEncoder {
 
 // SAFETY: the FFmpeg objects are owned by this value alone and have no thread affinity. D3D11
 // calls go through the multithread-protected device and its lock.
-unsafe impl Send for NvencEncoder {}
+unsafe impl Send for VideoEncoder {}
 
-impl NvencEncoder {
+impl VideoEncoder {
     /// Opens the encoder on `device`. This is slow the first time in a process (hundreds of
     /// milliseconds), so do it once at start, not when the user saves a clip.
     pub fn open(
         device: &GpuDevice,
         settings: &EncoderSettings,
-    ) -> Result<NvencEncoder, EncodeError> {
+    ) -> Result<VideoEncoder, EncodeError> {
         settings.validate()?;
         let started = Instant::now();
         let out = settings.output;
         let fps = out.fps as i32;
+        let options = settings.options();
 
         // SAFETY: every pointer below comes from the FFmpeg allocator and is checked for null
         // before use. The D3D11 references handed to FFmpeg are AddRef'ed copies.
@@ -223,10 +230,7 @@ impl NvencEncoder {
             (*frames_hw).bind_flags = D3D11_BIND_RENDER_TARGET.0 as u32;
             check("av_hwframe_ctx_init", ffi::av_hwframe_ctx_init(frames.0))?;
 
-            let encoder_name = match settings.codec {
-                VideoCodec::H264 => "h264_nvenc",
-                VideoCodec::Av1 => "av1_nvenc",
-            };
+            let encoder_name = options.encoder;
             let c_name = CString::new(encoder_name).expect("no NUL in encoder name");
             let codec = ffi::avcodec_find_encoder_by_name(c_name.as_ptr());
             if codec.is_null() {
@@ -246,9 +250,9 @@ impl NvencEncoder {
             (*c).sw_pix_fmt = ffi::AV_PIX_FMT_NV12;
             (*c).time_base = ffi::AVRational { num: 1, den: fps };
             (*c).framerate = ffi::AVRational { num: fps, den: 1 };
-            (*c).bit_rate = i64::from(settings.bitrate);
-            (*c).rc_max_rate = i64::from(settings.bitrate);
-            (*c).rc_buffer_size = settings.bitrate as i32;
+            (*c).bit_rate = options.bit_rate;
+            (*c).rc_max_rate = options.max_rate;
+            (*c).rc_buffer_size = options.buffer_size;
             (*c).gop_size = settings.gop_frames as i32;
             (*c).max_b_frames = settings.b_frames as i32;
             (*c).color_range = ffi::AVCOL_RANGE_MPEG;
@@ -261,23 +265,10 @@ impl NvencEncoder {
                 return Err(ffmpeg_error("av_buffer_ref", ffi::AVERROR(ffi::ENOMEM)));
             }
 
-            let mut options: Vec<(&str, &str)> = vec![
-                ("preset", settings.preset.as_str()),
-                ("tune", "hq"),
-                ("rc", "vbr"),
-                ("forced-idr", "1"),
-                ("spatial-aq", "0"),
-                ("temporal-aq", "0"),
-                ("rc-lookahead", "0"),
-                ("multipass", "disabled"),
-            ];
-            if settings.codec == VideoCodec::H264 {
-                options.push(("profile", "high"));
-            }
             let mut dict: *mut ffi::AVDictionary = ptr::null_mut();
-            for (key, value) in &options {
+            for (key, value) in &options.private {
                 let k = CString::new(*key).expect("no NUL in option key");
-                let v = CString::new(*value).expect("no NUL in option value");
+                let v = CString::new(value.as_str()).expect("no NUL in option value");
                 check(
                     "av_dict_set",
                     ffi::av_dict_set(&mut dict, k.as_ptr(), v.as_ptr(), 0),
@@ -310,7 +301,7 @@ impl NvencEncoder {
                 packet: ffi::av_packet_alloc(),
                 frame_times: VecDeque::new(),
                 ready: Vec::new(),
-                guard: BudgetGuard::new(settings.bitrate, out.fps),
+                guard: BudgetGuard::new(settings.guard_bitrate(), out.fps),
             };
             if output.packet.is_null() {
                 return Err(ffmpeg_error("av_packet_alloc", ffi::AVERROR(ffi::ENOMEM)));
@@ -328,7 +319,7 @@ impl NvencEncoder {
                 fps: Rational::new(fps, 1),
                 time_base: Rational::new(1, fps),
                 extradata,
-                bitrate: settings.bitrate,
+                bitrate: options.bit_rate as u32,
             };
             let open_time = started.elapsed();
             tracing::info!(
@@ -339,7 +330,7 @@ impl NvencEncoder {
                 fps,
                 "encoder open"
             );
-            Ok(NvencEncoder {
+            Ok(VideoEncoder {
                 device: device.clone(),
                 output,
                 last_sent,
@@ -358,7 +349,7 @@ impl NvencEncoder {
         self.info.clone()
     }
 
-    /// How long [`NvencEncoder::open`] took.
+    /// How long [`VideoEncoder::open`] took.
     pub fn open_time(&self) -> Duration {
         self.open_time
     }
@@ -387,9 +378,9 @@ impl NvencEncoder {
     /// `time` is the QPC time of the frame; the packet of this frame carries it.
     /// The same frame may be encoded again with a later `pts` to repeat it.
     ///
-    /// If the output is above the bitrate budget (content that NVENC cannot compress
-    /// enough), the encoder repeats the last frame instead of `frame`. See
-    /// [`NvencEncoder::frames_held`].
+    /// If the output is above the bitrate budget (content that the encoder cannot compress
+    /// enough; for constant quality the ceiling), the encoder repeats the last frame instead
+    /// of `frame`. See [`VideoEncoder::frames_held`].
     pub fn encode(
         &mut self,
         frame: &mut HwFrame,
@@ -423,9 +414,15 @@ impl NvencEncoder {
             let _lock = self.device.lock();
             // SAFETY: valid open context and frame. FFmpeg 8.1 nvenc does not take the D3D11
             // lock itself, so the device lock is held around the call.
-            check("avcodec_send_frame", unsafe {
-                ffi::avcodec_send_frame(self.context.0, send)
-            })?;
+            let mut ret = unsafe { ffi::avcodec_send_frame(self.context.0, send) };
+            if ret == ffi::AVERROR(ffi::EAGAIN) {
+                // The encoder holds a frame that it did not take yet (an encoder with its own
+                // receive loop, such as amfenc): take its packets, then send again.
+                self.output.receive(self.context.0)?;
+                // SAFETY: as above.
+                ret = unsafe { ffi::avcodec_send_frame(self.context.0, send) };
+            }
+            check("avcodec_send_frame", ret)?;
             self.output.guard.frame_sent();
             self.output.receive(self.context.0)?;
         }
@@ -524,11 +521,11 @@ impl Drop for Output {
     }
 }
 
-impl Drop for NvencEncoder {
+impl Drop for VideoEncoder {
     fn drop(&mut self) {
         let _lock = self.device.lock();
-        // SAFETY: the context is owned by this value. nvenc releases D3D11 resources when it
-        // closes, so this runs under the device lock. The frame pool drops after this.
+        // SAFETY: the context is owned by this value. The encoder releases D3D11 resources when
+        // it closes, so this runs under the device lock. The frame pool drops after this.
         unsafe { ffi::avcodec_free_context(&mut self.context.0) };
     }
 }

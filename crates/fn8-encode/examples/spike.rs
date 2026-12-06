@@ -1,8 +1,9 @@
-//! Milestone M0 spike: capture (or a synthetic source), NV12 conversion and NVENC into an MP4 file.
+//! Milestone M0 spike: capture (or a synthetic source), NV12 conversion and the hardware
+//! encoder (NVENC or AMF, by the GPU vendor) into an MP4 file.
 //!
 //! ```text
 //! cargo run -p fn8-encode --example spike -- --seconds 10 --out scratch/spike.mp4 [--synthetic] [--noise]
-//!     [--preset p1..p7] [--bitrate <bits per second>] [--stats-json <file.json>]
+//!     [--speed fast|balanced|quality] [--bitrate <bits per second>] [--stats-json <file.json>]
 //! ```
 //!
 //! Without `--synthetic`, the spike captures the primary monitor. That needs the environment
@@ -43,12 +44,12 @@ mod spike {
     use std::time::{Duration, Instant};
 
     use fn8_capture::{CaptureTarget, GpuDevice, Nv12Converter, SyntheticMode, SyntheticSource};
-    use fn8_encode::{EncoderSettings, NvencEncoder, NvencPreset, VideoPipeline};
+    use fn8_encode::{EncoderFamily, EncoderSettings, RateControl, VideoEncoder, VideoPipeline};
     use fn8_types::Ticks;
     use fn8_types::budget::{
         DEFAULT_AUDIO_BITRATE, DISCORD_FREE_LIMIT_BYTES, OutputRule, pick_output, video_bitrate,
     };
-    use fn8_types::config::EncodeProfile;
+    use fn8_types::config::{EncodeProfile, EncoderSpeed};
     use fn8_types::media::{Packet, PacketSink, VideoCodec, VideoStreamInfo};
     use rsmpeg::ffi;
 
@@ -70,7 +71,7 @@ mod spike {
         out: PathBuf,
         synthetic: bool,
         noise: bool,
-        preset: NvencPreset,
+        speed: EncoderSpeed,
         bitrate: u32,
         stats_json: Option<PathBuf>,
     }
@@ -83,7 +84,7 @@ mod spike {
             out: PathBuf::new(),
             synthetic: false,
             noise: false,
-            preset: NvencPreset::P5,
+            speed: EncoderSpeed::Balanced,
             bitrate: default_bitrate,
             stats_json: None,
         };
@@ -102,10 +103,13 @@ mod spike {
                 "--out" => args.out = PathBuf::from(value("--out")?),
                 "--synthetic" => args.synthetic = true,
                 "--noise" => args.noise = true,
-                "--preset" => {
-                    let v = value("--preset")?;
-                    args.preset = NvencPreset::parse(&v)
-                        .ok_or_else(|| Failure::Usage(format!("unknown preset {v}")))?;
+                "--speed" => {
+                    args.speed = match value("--speed")?.to_ascii_lowercase().as_str() {
+                        "fast" => EncoderSpeed::Fast,
+                        "balanced" => EncoderSpeed::Balanced,
+                        "quality" => EncoderSpeed::Quality,
+                        other => return Err(Failure::Usage(format!("unknown speed {other}"))),
+                    };
                 }
                 "--bitrate" => {
                     args.bitrate = value("--bitrate")?
@@ -249,12 +253,18 @@ mod spike {
             ));
         }
         let device = GpuDevice::new_high_performance().map_err(run_error)?;
-        println!("adapter: {}", device.adapter_name());
+        let family = EncoderFamily::for_vendor(device.vendor_id()).ok_or_else(|| {
+            Failure::Run(format!(
+                "no video encoder on this GPU ({})",
+                device.adapter_name()
+            ))
+        })?;
+        println!("adapter: {} ({})", device.adapter_name(), family.label());
         let sink = Arc::new(VecSink::default());
         let (info, mut stats) = if args.synthetic {
-            run_synthetic(&device, &args, &sink)?
+            run_synthetic(&device, family, &args, &sink)?
         } else {
-            run_live(&device, &args, &sink)?
+            run_live(&device, family, &args, &sink)?
         };
         let packets = std::mem::take(&mut *sink.0.lock().unwrap_or_else(|p| p.into_inner()));
         if packets.is_empty() {
@@ -293,7 +303,7 @@ mod spike {
         Ok(())
     }
 
-    fn settings_for(args: &Args, source: (u32, u32)) -> EncoderSettings {
+    fn settings_for(family: EncoderFamily, args: &Args, source: (u32, u32)) -> EncoderSettings {
         let output = pick_output(
             source.0,
             source.1,
@@ -301,17 +311,20 @@ mod spike {
             OutputRule::auto(MAX_FPS),
             EncodeProfile::Classic.encoding(true),
         );
-        let mut settings = EncoderSettings::new(output, args.bitrate);
-        settings.preset = args.preset;
+        let settings = EncoderSettings {
+            speed: args.speed,
+            ..EncoderSettings::new(family, output, RateControl::Bitrate(args.bitrate))
+        };
         println!(
-            "source {}x{}, output {}x{} at {} fps, {} bps, preset {}",
+            "source {}x{}, output {}x{} at {} fps, {} bps, {} {:?}",
             source.0,
             source.1,
             output.width,
             output.height,
             output.fps,
             args.bitrate,
-            args.preset.as_str()
+            settings.encoder_name(),
+            args.speed
         );
         settings
     }
@@ -319,10 +332,11 @@ mod spike {
     /// The synthetic pattern (or noise) through converter and encoder, paced in real time.
     fn run_synthetic(
         device: &GpuDevice,
+        family: EncoderFamily,
         args: &Args,
         sink: &Arc<VecSink>,
     ) -> Result<(VideoStreamInfo, Stats), Failure> {
-        let settings = settings_for(args, SYNTHETIC_SIZE);
+        let settings = settings_for(family, args, SYNTHETIC_SIZE);
         let out = settings.output;
         let mode = if args.noise {
             SyntheticMode::Noise
@@ -332,9 +346,9 @@ mod spike {
         let mut source = SyntheticSource::new(device, SYNTHETIC_SIZE.0, SYNTHETIC_SIZE.1, mode)
             .map_err(run_error)?;
         let mut converter = Nv12Converter::new(device, out.width, out.height).map_err(run_error)?;
-        let mut encoder = NvencEncoder::open(device, &settings).map_err(run_error)?;
+        let mut encoder = VideoEncoder::open(device, &settings).map_err(run_error)?;
         let nvenc_open_ms = encoder.open_time().as_secs_f64() * 1000.0;
-        println!("NVENC open: {nvenc_open_ms:.0} ms");
+        println!("encoder open: {nvenc_open_ms:.0} ms");
 
         let frames = u64::from(args.seconds) * u64::from(out.fps);
         let interval = Duration::from_secs(1) / out.fps;
@@ -389,6 +403,7 @@ mod spike {
     /// The primary monitor through the full video pipeline.
     fn run_live(
         device: &GpuDevice,
+        family: EncoderFamily,
         args: &Args,
         sink: &Arc<VecSink>,
     ) -> Result<(VideoStreamInfo, Stats), Failure> {
@@ -396,12 +411,12 @@ mod spike {
         tracing::subscriber::set_global_default(RecreateCounter(Arc::clone(&recreations)))
             .map_err(run_error)?;
         let target = CaptureTarget::primary_monitor();
-        let settings = settings_for(args, target.source_size().map_err(run_error)?);
+        let settings = settings_for(family, args, target.source_size().map_err(run_error)?);
         let pipeline_sink: Arc<dyn PacketSink> = sink.clone();
         let pipeline = VideoPipeline::start(device, target, true, &settings, pipeline_sink)
             .map_err(run_error)?;
         let nvenc_open_ms = pipeline.encoder_open_time().as_secs_f64() * 1000.0;
-        println!("NVENC open: {nvenc_open_ms:.0} ms");
+        println!("encoder open: {nvenc_open_ms:.0} ms");
         let info = pipeline.stream_info().clone();
         let end = Instant::now() + Duration::from_secs(u64::from(args.seconds));
         while Instant::now() < end && pipeline.is_running() {

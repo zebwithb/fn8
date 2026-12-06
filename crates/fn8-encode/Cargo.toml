@@ -1,6 +1,6 @@
 [package]
 name = "fn8-encode"
-description = "NVENC video encoder through FFmpeg with D3D11 hardware frames, and the video pipeline thread."
+description = "Hardware video encoder (NVENC on NVIDIA, AMF on AMD) through FFmpeg with D3D11 hardware frames, and the video pipeline thread."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

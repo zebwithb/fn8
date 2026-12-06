@@ -2,6 +2,7 @@
 
 use std::ffi::c_void;
 use std::fmt;
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -11,14 +12,16 @@ use fn8_audio::{
     AudioCapture, AudioError, AudioPlan, AudioTarget, SilenceFiller, SourceKind, TrackSink,
 };
 use fn8_capture::{CaptureTarget, GpuDevice, SyntheticMode, qpc_now};
-use fn8_encode::{EncodeError, EncoderSettings, PipelineStats, VideoPipeline};
+use fn8_encode::{
+    EncodeError, EncoderFamily, EncoderSettings, PipelineStats, RateControl, VideoPipeline,
+};
 use fn8_media::{AacEncoder, AacSink, TrackRing};
 use fn8_ring::PacketRing;
 use fn8_types::Ticks;
-use fn8_types::budget::{
-    DEFAULT_AUDIO_BITRATE, NO_AV1_MARK, OutputFormat, OutputRule, pick_output, video_bitrate,
+use fn8_types::budget::{NO_AV1_MARK, OutputFormat, capped_bitrate, pick_output, video_bitrate};
+use fn8_types::config::{
+    AudioConfig, AudioSource as ConfigAudioSource, ClipEncode, EncodeProfile, SizeRule,
 };
-use fn8_types::config::{AudioConfig, AudioSource as ConfigAudioSource, EncodeProfile};
 use fn8_types::media::{
     AudioChunk, AudioSink, AudioStreamInfo, Packet, PacketSink, StreamInfo, VideoCodec,
     VideoStreamInfo,
@@ -30,12 +33,8 @@ use windows::Win32::UI::WindowsAndMessaging::IsWindow;
 use crate::source_tracks::{RingTracks, TRACK_RING_MARGIN};
 use crate::synthetic_audio::{SyntheticAudio, SyntheticSources};
 
-/// Source size of the synthetic test pattern.
+/// Source size of the synthetic test pattern of `fn8.exe --synthetic`.
 pub const SYNTHETIC_SIZE: (u32, u32) = (1920, 1080);
-/// Noise is drawn at this size and scaled up to the output by the video processor. The
-/// encoder still cannot compress it, but the CPU noise buffer and its upload copies stay
-/// small (2 MB instead of 8 MB each), so a memory test measures the recorder, not the source.
-pub const SYNTHETIC_NOISE_DRAW_SIZE: (u32, u32) = (960, 540);
 
 /// After a start, the video watchdog waits this long before it expects packets.
 const STARTUP_GRACE: Duration = Duration::from_secs(3);
@@ -59,9 +58,27 @@ pub enum VideoInput {
         /// Draw the mouse cursor.
         cursor: bool,
     },
-    /// A synthetic source. Its size for the budget is [`SYNTHETIC_SIZE`]. Nothing from the
-    /// screen.
-    Synthetic(SyntheticMode),
+    /// A synthetic source of `size` (the source size for the budget). Nothing from the
+    /// screen. Noise is drawn at half the size and scaled up to the output by the video
+    /// processor: the encoder still cannot compress it, but the CPU noise buffer and its
+    /// upload copies stay small (2 MB instead of 8 MB each at 1080p), so a memory test
+    /// measures the recorder, not the source.
+    Synthetic {
+        /// Test pattern or noise.
+        mode: SyntheticMode,
+        /// The source size in pixels.
+        size: (u32, u32),
+    },
+}
+
+impl VideoInput {
+    /// A synthetic source of [`SYNTHETIC_SIZE`].
+    pub const fn synthetic(mode: SyntheticMode) -> VideoInput {
+        VideoInput::Synthetic {
+            mode,
+            size: SYNTHETIC_SIZE,
+        }
+    }
 }
 
 /// Where the audio comes from.
@@ -69,7 +86,8 @@ pub enum VideoInput {
 pub enum AudioInput {
     /// Live capture as the audio settings say (see [`start_audio_capture`]).
     Live {
-        /// The audio settings: source, microphone, bitrate.
+        /// The audio settings: source, microphone. The AAC bitrate comes from
+        /// [`ClipEncode::audio_bitrate`].
         config: AudioConfig,
         /// The game process for `source = game_only`. `None` records system audio.
         game_pid: Option<u32>,
@@ -82,14 +100,9 @@ pub enum AudioInput {
 }
 
 impl AudioInput {
-    /// The AAC bitrate in bits per second, or 0 if the clips get no audio track
-    /// (`source = off`).
-    fn bitrate(&self) -> u32 {
-        match self {
-            AudioInput::Live { config, .. } if config.source == ConfigAudioSource::Off => 0,
-            AudioInput::Live { config, .. } => config.bitrate,
-            AudioInput::Synthetic | AudioInput::SyntheticSources(_) => DEFAULT_AUDIO_BITRATE,
-        }
+    /// False if the clips get no audio track (`source = off`).
+    fn has_track(&self) -> bool {
+        !matches!(self, AudioInput::Live { config, .. } if config.source == ConfigAudioSource::Off)
     }
 }
 
@@ -134,17 +147,128 @@ pub struct RecorderConfig {
     pub audio: AudioInput,
     /// Clip length in seconds. The ring keeps this plus one GOP.
     pub seconds: u32,
-    /// Size limit of a clip in bytes. It sets the video bitrate and the output format.
-    pub limit_bytes: u64,
-    /// Highest output frame rate.
-    pub max_fps: u32,
+    /// The encode settings (`Config::clip_encode`): the size rule, the frame rate, the
+    /// resolution, the quality floor, the audio bitrate, the encoder speed and the GPU.
+    pub encode: ClipEncode,
     /// Encoding profile: the codec and the order of the output formats.
     pub profile: EncodeProfile,
     /// Allow [`Recorder::inject`] (tests only). It routes the video packets through a gate
     /// that a fault can close.
     pub fault_hooks: bool,
-    /// Make the `av1_nvenc` open fail (tests only), so the H.264 fallback runs.
+    /// Make the AV1 encoder open fail (tests only), so the H.264 fallback runs.
     pub fault_no_av1: bool,
+    /// See the GPU as one of this PCI vendor ID (tests only), for example 0x8086 for a GPU
+    /// without a video encoder in fn8.
+    pub fault_vendor: Option<u32>,
+}
+
+impl RecorderConfig {
+    /// The AAC bitrate of the clips, or 0 if they get no audio track.
+    fn audio_bitrate(&self) -> u32 {
+        if self.audio.has_track() {
+            self.encode.audio_bitrate
+        } else {
+            0
+        }
+    }
+}
+
+/// The GPU has no video encoder that fn8 can use: a vendor without an encoder family (for
+/// example Intel), or an H.264 encoder that does not open (for example AMD Navi 24, which
+/// only decodes). The buffer does not start; `fn8.exe` shows this text as its error and
+/// runs on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoVideoEncoder {
+    /// The adapter description.
+    pub adapter: String,
+}
+
+impl fmt::Display for NoVideoEncoder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "No video encoder on this GPU ({})", self.adapter)
+    }
+}
+
+impl std::error::Error for NoVideoEncoder {}
+
+fn no_video_encoder(device: &GpuDevice) -> anyhow::Error {
+    anyhow::Error::new(NoVideoEncoder {
+        adapter: device.adapter_name().to_owned(),
+    })
+}
+
+/// The video rate of a run before the output format is known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VideoRate {
+    /// `SizeRule::Limit`: the budget bitrate for the limit and the clip length, capped at
+    /// `MAX_BITS_PER_PIXEL` of the output.
+    Budget(u32),
+    /// `SizeRule::Bitrate`: this bitrate.
+    Fixed(u32),
+    /// `SizeRule::Quality`: constant quality.
+    Quality(u8),
+}
+
+impl VideoRate {
+    fn new(size: SizeRule, seconds: u32, audio_bitrate: u32) -> anyhow::Result<VideoRate> {
+        Ok(match size {
+            SizeRule::Limit(limit_bytes) => VideoRate::Budget(
+                video_bitrate(limit_bytes, seconds, audio_bitrate).with_context(|| {
+                    format!("{limit_bytes} bytes for {seconds} s leave no room for video")
+                })?,
+            ),
+            SizeRule::Bitrate(bitrate) => VideoRate::Fixed(bitrate),
+            SizeRule::Quality(q) => VideoRate::Quality(q),
+        })
+    }
+
+    /// The bitrate for `pick_output`: `u32::MAX` for constant quality.
+    fn pick_bitrate(self) -> u32 {
+        match self {
+            VideoRate::Budget(bitrate) | VideoRate::Fixed(bitrate) => bitrate,
+            VideoRate::Quality(_) => u32::MAX,
+        }
+    }
+
+    /// The rate control of the encoder at `output`.
+    fn rate_control(self, output: &OutputFormat) -> RateControl {
+        match self {
+            VideoRate::Budget(bitrate) => RateControl::Bitrate(capped_bitrate(bitrate, output)),
+            VideoRate::Fixed(bitrate) => RateControl::Bitrate(bitrate),
+            VideoRate::Quality(q) => RateControl::Quality(q),
+        }
+    }
+}
+
+/// The last GPU name of `advanced.gpu` that was not present, so the warning comes once.
+static MISSING_GPU: LazyLock<Mutex<Option<String>>> = LazyLock::new(|| Mutex::new(None));
+
+/// The GPU device of a run: the adapter that `gpu` names (`advanced.gpu`), else the
+/// high-performance adapter, the default of earlier builds. The second value says why a named
+/// adapter is not used; the warning goes to the log once for each name.
+///
+/// Windows.Graphics.Capture also delivers frames of a monitor or window that another adapter
+/// shows: Windows copies them between the GPUs through system memory, which is slower than
+/// a capture on the adapter that shows the game (Microsoft, Windows.UI.Composition-Win32
+/// Samples issue 61). So a chosen adapter records; it can cost more than the default.
+fn open_device(gpu: Option<&str>) -> anyhow::Result<(GpuDevice, Option<String>)> {
+    let mut note = None;
+    if let Some(name) = gpu {
+        match GpuDevice::new_on(name) {
+            Ok(Some(device)) => return Ok((device, None)),
+            Ok(None) => note = Some(format!("the GPU \"{name}\" is not present")),
+            Err(e) => note = Some(format!("the GPU \"{name}\" does not start ({e})")),
+        }
+    }
+    let device = GpuDevice::new_high_performance().context("no D3D11 GPU device")?;
+    if let Some(note) = &note {
+        let mut last = MISSING_GPU.lock().unwrap_or_else(PoisonError::into_inner);
+        if last.as_deref() != gpu {
+            tracing::warn!("{note}: fn8 uses {}", device.adapter_name());
+            *last = gpu.map(str::to_owned);
+        }
+    }
+    Ok((device, note))
 }
 
 /// The monitor that shows most of window `hwnd`, as a capture target.
@@ -348,7 +472,13 @@ pub struct Recorder {
     restarted: bool,
     /// [`Fault::GpuLost`] was injected and not yet seen by [`Recorder::check_video`].
     gpu_lost: bool,
-    nvenc_open: Duration,
+    encoder_open: Duration,
+    /// NVENC or AMF: the vendor of the GPU.
+    family: EncoderFamily,
+    /// The video rate of the run (size rule, clip length, audio bitrate).
+    rate: VideoRate,
+    /// Why the GPU of `advanced.gpu` is not used, or `None`.
+    gpu_note: Option<String>,
     fallback: Option<WindowFallback>,
     /// Why the profile wanted AV1 and the video runs H.264, or `None`.
     no_av1: Option<String>,
@@ -359,18 +489,17 @@ impl Recorder {
     /// Opens the GPU device and the encoder, and starts video and audio. Audio that fails
     /// to start is logged and the clips have no audio track.
     ///
+    /// The GPU is the adapter of `encode.gpu` when it is present, else the high-performance
+    /// adapter ([`Recorder::gpu_note`] tells why). Its vendor picks NVENC or AMF; a GPU
+    /// without an encoder gives a [`NoVideoEncoder`] error.
+    ///
     /// A window capture that does not start falls back to the monitor of the window
     /// ([`Recorder::fallback`] tells why).
     pub fn start(mut config: RecorderConfig) -> anyhow::Result<Recorder> {
-        let device = GpuDevice::new_high_performance().context("no D3D11 GPU device")?;
-        let audio_bitrate = config.audio.bitrate();
-        let bitrate = video_bitrate(config.limit_bytes, config.seconds, audio_bitrate)
-            .with_context(|| {
-                format!(
-                    "{} bytes for {} s leave no room for video",
-                    config.limit_bytes, config.seconds
-                )
-            })?;
+        let (device, gpu_note) = open_device(config.encode.gpu.as_deref())?;
+        let vendor = config.fault_vendor.unwrap_or_else(|| device.vendor_id());
+        let family = EncoderFamily::for_vendor(vendor).ok_or_else(|| no_video_encoder(&device))?;
+        let rate = VideoRate::new(config.encode.size, config.seconds, config.audio_bitrate())?;
         let ring = Arc::new(PacketRing::new(Ticks::from_secs(i64::from(config.seconds))));
         let track_ring = Arc::new(TrackRing::new(
             Ticks::from_secs(i64::from(config.seconds)) + TRACK_RING_MARGIN,
@@ -386,8 +515,15 @@ impl Recorder {
             None => ring.clone(),
         };
         let mut fallback = None;
-        let opened = match open_video(&device, &config, config.video, bitrate, true, &video_sink) {
+        let plan = VideoPlan {
+            device: &device,
+            config: &config,
+            family,
+            rate,
+        };
+        let opened = match plan.open(config.video, true, &video_sink) {
             Ok(opened) => opened,
+            Err(e) if e.is::<NoVideoEncoder>() => return Err(e),
             Err(e) => match config.video {
                 VideoInput::Capture {
                     target: CaptureTarget::Window(hwnd),
@@ -395,12 +531,14 @@ impl Recorder {
                 } => {
                     let reason = WindowFallback::StartFailed(format!("{e:#}"));
                     tracing::warn!("{reason}; fn8 captures the monitor of the window");
-                    config.video = VideoInput::Capture {
+                    let monitor = VideoInput::Capture {
                         target: monitor_of_window(hwnd),
                         cursor,
                     };
                     fallback = Some(reason);
-                    open_video(&device, &config, config.video, bitrate, true, &video_sink)?
+                    let opened = plan.open(monitor, true, &video_sink)?;
+                    config.video = monitor;
+                    opened
                 }
                 _ => return Err(e),
             },
@@ -412,7 +550,7 @@ impl Recorder {
             no_av1,
         } = opened;
         let video_info = video.stream_info().clone();
-        let nvenc_open = video.encoder_open_time();
+        let encoder_open = video.encoder_open_time();
         let now = Instant::now();
         let mut recorder = Recorder {
             device,
@@ -431,7 +569,10 @@ impl Recorder {
             started: now,
             restarted: false,
             gpu_lost: false,
-            nvenc_open,
+            encoder_open,
+            family,
+            rate,
+            gpu_note,
             fallback,
             no_av1,
             no_frame: NoFrameWatch::new(now),
@@ -471,7 +612,7 @@ impl Recorder {
     /// `monitor: <short fallback reason>` or `test pattern`.
     pub fn capture_label(&self) -> String {
         match (self.config.video, &self.fallback) {
-            (VideoInput::Synthetic(_), _) => "test pattern".into(),
+            (VideoInput::Synthetic { .. }, _) => "test pattern".into(),
             (_, Some(fallback)) => format!("monitor: {}", fallback.short()),
             (
                 VideoInput::Capture {
@@ -494,31 +635,48 @@ impl Recorder {
         self.settings.output
     }
 
-    /// The target video bitrate in bits per second.
-    pub fn video_bitrate(&self) -> u32 {
-        self.settings.bitrate
+    /// The video rate: a bitrate (the budget, capped, or a fixed bitrate) or a constant
+    /// quality.
+    pub fn rate(&self) -> RateControl {
+        self.settings.rate
     }
 
-    /// The encoder for the fn8 app, for example `h264_nvenc 1600x900 60 fps 4.94 Mbps`, or
-    /// `h264_nvenc (no AV1) 1600x900 60 fps 4.94 Mbps` after the AV1 fallback.
+    /// The rate for the console and the status: for example `4.94 Mbps` or `quality 80`.
+    pub fn rate_text(&self) -> String {
+        match self.settings.rate {
+            RateControl::Bitrate(bitrate) => format!("{:.2} Mbps", f64::from(bitrate) / 1e6),
+            RateControl::Quality(q) => format!("quality {q}"),
+        }
+    }
+
+    /// The encoder for the fn8 app, for example `h264_nvenc 1600x900 60 fps 4.94 Mbps`,
+    /// `h264_nvenc (no AV1) 1600x900 60 fps 4.94 Mbps` after the AV1 fallback, or
+    /// `av1_amf 2560x1440 60 fps quality 80`.
     pub fn encoder_line(&self) -> String {
         let output = self.settings.output;
-        let name = match self.settings.codec {
-            VideoCodec::H264 => "h264_nvenc",
-            VideoCodec::Av1 => "av1_nvenc",
-        };
         let mark = if self.no_av1.is_some() {
             format!(" {NO_AV1_MARK}")
         } else {
             String::new()
         };
         format!(
-            "{name}{mark} {}x{} {} fps {:.2} Mbps",
+            "{}{mark} {}x{} {} fps {}",
+            self.settings.encoder_name(),
             output.width,
             output.height,
             output.fps,
-            f64::from(self.settings.bitrate) / 1e6
+            self.rate_text()
         )
+    }
+
+    /// NVENC or AMF.
+    pub fn encoder_family(&self) -> EncoderFamily {
+        self.family
+    }
+
+    /// Why the GPU of `advanced.gpu` is not used (it is not present), or `None`.
+    pub fn gpu_note(&self) -> Option<&str> {
+        self.gpu_note.as_deref()
     }
 
     /// Why the profile wanted AV1 and the video runs H.264 (the GPU has no AV1 encoder), or
@@ -527,9 +685,9 @@ impl Recorder {
         self.no_av1.as_deref()
     }
 
-    /// How long the NVENC open took at the start.
+    /// How long the encoder open took at the start.
     pub fn encoder_open_time(&self) -> Duration {
-        self.nvenc_open
+        self.encoder_open
     }
 
     /// The GPU adapter name.
@@ -626,9 +784,9 @@ impl Recorder {
     fn recover_device(&mut self, why: &str) -> Health {
         let reason = format!("GPU device lost ({why})");
         self.ring.clear();
-        match GpuDevice::new_high_performance() {
-            Ok(device) => self.device = device,
-            Err(e) => return Health::DeviceLost(format!("{reason}; no new GPU device: {e}")),
+        match open_device(self.config.encode.gpu.as_deref()) {
+            Ok((device, _)) => self.device = device,
+            Err(e) => return Health::DeviceLost(format!("{reason}; no new GPU device: {e:#}")),
         }
         match self.start_video_again() {
             Ok(()) => {
@@ -671,14 +829,13 @@ impl Recorder {
             cursor,
         };
         self.ring.clear();
-        match open_video(
-            &self.device,
-            &self.config,
-            self.config.video,
-            self.settings.bitrate,
-            self.no_av1.is_none(),
-            &self.video_sink,
-        ) {
+        let plan = VideoPlan {
+            device: &self.device,
+            config: &self.config,
+            family: self.family,
+            rate: self.rate,
+        };
+        match plan.open(self.config.video, self.no_av1.is_none(), &self.video_sink) {
             Ok(OpenedVideo {
                 video,
                 settings,
@@ -717,13 +874,11 @@ impl Recorder {
     }
 
     /// Uses new live audio settings (sources, Discord voice, microphone) at the next audio
-    /// start. Call [`Recorder::restart_audio`] to start the audio with them now. The bitrate
-    /// stays: a new bitrate needs a new recorder.
+    /// start. Call [`Recorder::restart_audio`] to start the audio with them now. The AAC
+    /// bitrate stays ([`ClipEncode::audio_bitrate`]): a new bitrate needs a new recorder.
     pub fn set_audio_config(&mut self, audio: &AudioConfig) {
         if let AudioInput::Live { config, .. } = &mut self.config.audio {
-            let bitrate = config.bitrate;
             *config = audio.clone();
-            config.bitrate = bitrate;
         }
     }
 
@@ -834,7 +989,7 @@ impl Recorder {
     }
 
     fn try_start_audio(&self) -> anyhow::Result<Option<(AudioTrack, AudioStreamInfo, String)>> {
-        let bitrate = self.config.audio.bitrate();
+        let bitrate = self.config.audio_bitrate();
         if bitrate == 0 {
             return Ok(None);
         }
@@ -947,78 +1102,101 @@ struct OpenedVideo {
     no_av1: Option<String>,
 }
 
-/// Reads the source size of `input`, picks the output format for `bitrate` and starts the
-/// video with the profile and frame rate limit of `config`.
-///
-/// With `av1` and an AV1 profile, an encoder that does not open (no AV1 encoder in the GPU,
-/// or [`RecorderConfig::fault_no_av1`]) gives one warning and a start with H.264, the order
-/// of the profile and the H.264 quality floor. A capture failure is returned as it is.
-fn open_video(
-    device: &GpuDevice,
-    config: &RecorderConfig,
-    input: VideoInput,
-    bitrate: u32,
-    av1: bool,
-    sink: &Arc<dyn PacketSink>,
-) -> anyhow::Result<OpenedVideo> {
-    let source = match input {
-        VideoInput::Capture { target, .. } => target
-            .source_size()
-            .with_context(|| format!("cannot read the size of {target:?}"))?,
-        VideoInput::Synthetic(_) => SYNTHETIC_SIZE,
-    };
-    anyhow::ensure!(
-        source.0 > 0 && source.1 > 0,
-        "the capture target has no size ({}x{})",
-        source.0,
-        source.1
-    );
-    let settings_for = |av1: bool| {
-        let encoding = config.profile.encoding(av1);
-        let output = pick_output(
-            source.0,
-            source.1,
-            bitrate,
-            OutputRule::auto(config.max_fps),
-            encoding,
-        );
-        EncoderSettings {
-            codec: encoding.codec,
-            ..EncoderSettings::new(output, bitrate)
-        }
-    };
-    let wanted = settings_for(av1);
-    let mut no_av1 = None;
-    if wanted.codec == VideoCodec::Av1 {
-        let started = if config.fault_no_av1 {
-            Err(anyhow::anyhow!("av1_nvenc does not open (test hook)"))
-        } else {
-            start_video(device, input, &wanted, sink)
+/// What [`VideoPlan::open`] needs besides the input: the device, the settings, the encoder
+/// family and the video rate.
+struct VideoPlan<'a> {
+    device: &'a GpuDevice,
+    config: &'a RecorderConfig,
+    family: EncoderFamily,
+    rate: VideoRate,
+}
+
+impl VideoPlan<'_> {
+    /// Reads the source size of `input`, picks the output format (`budget::pick_output` with
+    /// the rule of `encode` and the bitrate of the rate, `u32::MAX` for constant quality) and
+    /// starts the video with the profile, the speed and the rate at that output.
+    ///
+    /// With `av1` and an AV1 profile, an encoder that does not open (no AV1 encoder in the
+    /// GPU, or [`RecorderConfig::fault_no_av1`]) gives one warning and a start with H.264, the
+    /// order of the profile and the H.264 quality floor. An H.264 encoder that does not open
+    /// gives [`NoVideoEncoder`]. A capture failure is returned as it is.
+    fn open(
+        &self,
+        input: VideoInput,
+        av1: bool,
+        sink: &Arc<dyn PacketSink>,
+    ) -> anyhow::Result<OpenedVideo> {
+        let config = self.config;
+        let source = match input {
+            VideoInput::Capture { target, .. } => target
+                .source_size()
+                .with_context(|| format!("cannot read the size of {target:?}"))?,
+            VideoInput::Synthetic { size, .. } => size,
         };
-        match started {
-            Ok(video) => {
-                return Ok(OpenedVideo {
-                    video,
-                    settings: wanted,
-                    source,
-                    no_av1: None,
-                });
+        anyhow::ensure!(
+            source.0 > 0 && source.1 > 0,
+            "the capture target has no size ({}x{})",
+            source.0,
+            source.1
+        );
+        let settings_for = |av1: bool| {
+            let encoding = config.profile.encoding(av1);
+            let output = pick_output(
+                source.0,
+                source.1,
+                self.rate.pick_bitrate(),
+                config.encode.rule,
+                encoding,
+            );
+            EncoderSettings {
+                codec: encoding.codec,
+                speed: config.encode.speed,
+                ..EncoderSettings::new(self.family, output, self.rate.rate_control(&output))
             }
-            Err(e) if config.fault_no_av1 || encoder_failed(&e) => {
-                tracing::warn!("no AV1 encoder ({e:#}); fn8 records H.264");
-                no_av1 = Some(format!("{e:#}"));
+        };
+        let wanted = settings_for(av1);
+        let mut no_av1 = None;
+        if wanted.codec == VideoCodec::Av1 {
+            let started = if config.fault_no_av1 {
+                Err(anyhow::anyhow!(
+                    "{} does not open (test hook)",
+                    wanted.encoder_name()
+                ))
+            } else {
+                start_video(self.device, input, &wanted, sink)
+            };
+            match started {
+                Ok(video) => {
+                    return Ok(OpenedVideo {
+                        video,
+                        settings: wanted,
+                        source,
+                        no_av1: None,
+                    });
+                }
+                Err(e) if config.fault_no_av1 || encoder_failed(&e) => {
+                    tracing::warn!("no AV1 encoder ({e:#}); fn8 records H.264");
+                    no_av1 = Some(format!("{e:#}"));
+                }
+                Err(e) => return Err(e),
             }
-            Err(e) => return Err(e),
         }
+        let settings = settings_for(false);
+        let video = start_video(self.device, input, &settings, sink).map_err(|e| {
+            if encoder_failed(&e) {
+                tracing::warn!("{} does not open: {e:#}", settings.encoder_name());
+                no_video_encoder(self.device)
+            } else {
+                e
+            }
+        })?;
+        Ok(OpenedVideo {
+            video,
+            settings,
+            source,
+            no_av1,
+        })
     }
-    let settings = settings_for(false);
-    let video = start_video(device, input, &settings, sink)?;
-    Ok(OpenedVideo {
-        video,
-        settings,
-        source,
-        no_av1,
-    })
 }
 
 /// True if `error` comes from the encoder open, not from the capture.
@@ -1044,15 +1222,15 @@ fn start_video(
         VideoInput::Capture { target, cursor } => {
             VideoPipeline::start(device, target, cursor, settings, sink)
         }
-        VideoInput::Synthetic(mode) => {
+        VideoInput::Synthetic { mode, size } => {
             let (width, height) = match mode {
-                SyntheticMode::Pattern => SYNTHETIC_SIZE,
-                SyntheticMode::Noise => SYNTHETIC_NOISE_DRAW_SIZE,
+                SyntheticMode::Pattern | SyntheticMode::Detail => size,
+                SyntheticMode::Noise => (size.0 / 2, size.1 / 2),
             };
             VideoPipeline::start_synthetic(device, width, height, mode, settings, sink)
         }
     };
-    pipeline.context("the video pipeline does not start (capture or NVENC)")
+    pipeline.context("the video pipeline does not start (capture or encoder)")
 }
 
 #[cfg(test)]

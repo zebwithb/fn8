@@ -1,19 +1,22 @@
 //! `fn8.exe`, the clip recorder (work package WP-C1, `docs/workplan/WP-C1.md`), with the
 //! tray (WP-S2), game detection with game-window capture (WP-G1), the IPC server, config
-//! reload and recovery (WP-REC), and the release build without a console window (WP-UP1).
+//! reload and recovery (WP-REC), the release build without a console window (WP-UP1), and
+//! AMD and the advanced settings in the recorder (WP-H1).
 //!
 //! # API
 //!
 //! - `cli::parse_args(args) -> Result<Args, String>` and `cli::USAGE`: the flags of `fn8.exe`.
-//!   Test flags: `--pipe <name>`, `--no-ipc`, `--test-fault <kind>@<s>` (`cli::TestFault`).
-//!   `--console`: the lines go to stdout, not to the log file.
+//!   Test flags: `--pipe <name>`, `--no-ipc`, `--test-fault <kind>@<s>` (`cli::TestFault`),
+//!   `--test-vendor <id>`. `--console`: the lines go to stdout, not to the log file.
+//!   `--self-test`: [`self_test::run`].
 //! - `out::{say!, line, init, log_dir, rotate_logs, attach_parent_console}`: the program
 //!   lines. With `--console` stdout and stderr, else `%LOCALAPPDATA%\fn8\logs\fn8.log`
 //!   (`tracing-appender`; each start keeps the last `out::KEEP_LOGS` = 5 files).
 //! - `settings::{load_config, config_path, resolve}`: `%APPDATA%\fn8\config.toml`
 //!   (`fn8_types::config::Config`, a missing file gives the defaults) with the flags on top,
-//!   as one `RunSettings`. `settings::ReloadPlan::between(old, new)`: what a config reload
-//!   changes (new recorder, audio restart, library, save key).
+//!   as one `RunSettings` (`encode`: `Config::clip_encode` after `--limit-mb`).
+//!   `settings::ReloadPlan::between(old, new)`: what a config reload changes (new recorder,
+//!   audio restart, library, save key).
 //! - `recorder::start_audio_capture(audio: &AudioConfig, game_pid, sink, tracks) -> Result<Option<AudioCapture>, AudioError>`:
 //!   the one place that turns the audio settings into a live capture: a `fn8_audio::AudioPlan`
 //!   with the game (or system audio), `discord_voice` and `microphone`. Each source also goes
@@ -21,15 +24,21 @@
 //! - `game::GameController`: pure arming rules. `on_event(&GameEvent) -> Option<GameCommand>`
 //!   (`Arm`, `Switch`, `Disarm` of an `ArmedGame { pid, hwnd, exe }`), `set_enabled(bool)`
 //!   (tray "Buffer on"), `release()`, `armed_has_focus()`, `force_next_foreground()`.
-//! - `recorder::Recorder::start(RecorderConfig) -> anyhow::Result<Recorder>`: GPU device,
-//!   NVENC (opened at start), video pipeline (`VideoInput::Capture { target, cursor }` of a
-//!   window or a monitor, or synthetic) and audio (live through `start_audio_capture`, or
+//! - `recorder::Recorder::start(RecorderConfig) -> anyhow::Result<Recorder>`: GPU device (the
+//!   adapter of `encode.gpu`, else the high-performance adapter), the encoder of its vendor
+//!   (`fn8_encode::EncoderFamily`: NVENC or AMF, opened at start; another vendor or an
+//!   encoder that does not open gives `recorder::NoVideoEncoder`), video pipeline
+//!   (`VideoInput::Capture { target, cursor }` of a window or a monitor, or
+//!   `VideoInput::Synthetic { mode, size }`) and audio (live through `start_audio_capture`, or
 //!   test tones: `AudioInput::Synthetic`, `AudioInput::SyntheticSources`) into one
 //!   `fn8_ring::PacketRing`, and the separate tracks as 16-bit PCM (`source_tracks::RingTracks`)
-//!   into a `fn8_media::TrackRing`. The output format and the bitrate come from
-//!   `fn8_types::budget` for the size limit, the clip length and the source size.
-//!   `ring()`, `tracks()`, `config()`, `output()`, `source_size()`, `stats()`, `encoder_line()`,
-//!   `audio_label()`, `capture_label()`, `fallback()`, `video_input()`,
+//!   into a `fn8_media::TrackRing`. The output format and the rate come from
+//!   `fn8_types::budget` for the size rule of `ClipEncode` (the budget capped at
+//!   `MAX_BITS_PER_PIXEL`, a fixed bitrate, or constant quality), the clip length, the
+//!   resolution, the frame rate and the source size.
+//!   `ring()`, `tracks()`, `config()`, `output()`, `rate()`, `source_size()`, `stats()`,
+//!   `encoder_line()`, `gpu_note()`, `audio_label()`, `capture_label()`, `fallback()`,
+//!   `video_input()`,
 //!   `check_video(game_focused) -> Health` (stops audio when video stops; restarts both once;
 //!   a lost GPU device gets a new device and does not count as the restart; a window capture
 //!   without frames for 3 s of focus, or one that does not start, switches to the monitor of
@@ -37,7 +46,8 @@
 //!   (keeps the video ring; the gap becomes silence), `inject(Fault)` (tests), `stop()`.
 //! - `save::save_clip(ring, tracks, library, target, press) -> anyhow::Result<SavedClip>`: wait
 //!   for a video packet after the press (at most 1 s), cut the clip and its separate tracks,
-//!   `fn8_media::save_within_limit` to `fn8_library::clip_path`, add the index row.
+//!   `fn8_media::save_within_limit` to `fn8_library::clip_path` (no size check for a size
+//!   rule without a limit), add the index row.
 //!   `SavedClip::summary()` is the console line. After that line,
 //!   `SavedClip::write_tracks(library)` writes `<clip name>.tracks.m4a` and its index tracks.
 //! - `synthetic_audio`: the test tones (game 440 Hz, Discord 1000 Hz, mic 2500 Hz) through the
@@ -52,6 +62,10 @@
 //!   answers every `fn8_types::ipc::Request` and pushes `Event::Status` on each state change.
 //! - `ffmpeg_log::route_to_tracing()`: FFmpeg log level "warning", messages to `tracing`.
 //! - `win`: one-copy lock, WinRT apartment lifetime, CPU time, working set, local time, Ctrl+C.
+//! - `self_test::run() -> ExitCode`: `fn8.exe --self-test` for a PC without a developer: lists
+//!   the GPUs, encodes 3 s of 1080p60 test pattern with each codec of the GPU at `Fast` and
+//!   `Balanced`, checks each file (duration, frames, codec, constant frame rate), deletes it,
+//!   and prints a report. Console only; no window, no screen capture, no sound, no microphone.
 
 pub mod cli;
 pub mod out;
@@ -69,6 +83,8 @@ pub mod ipc;
 pub mod recorder;
 #[cfg(windows)]
 pub mod save;
+#[cfg(windows)]
+pub mod self_test;
 #[cfg(windows)]
 pub mod source_tracks;
 #[cfg(windows)]

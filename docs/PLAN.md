@@ -36,7 +36,7 @@ Assumptions (the owner did not decide these yet):
 | Process model | Two programs. `fn8.exe` is the recorder and tray icon, with no webview. `fn8-ui.exe` is the Tauri UI. It starts on request and exits when the window closes. | A hidden WebView2 window keeps about 73 MB and keeps running scripts (tauri#16618). A closed UI costs nothing during play. Hindsight and Rewind use the same split. |
 | Capture | Windows.Graphics.Capture (WGC) through the `windows` crate. Monitor capture by default. | ShadowPlay uses the same API since NVIDIA removed NVFBC. The `windows-capture` crate does not let fn8 select the GPU or read encoded packets. |
 | Color conversion | `ID3D11VideoProcessor`: one blit scales and converts BGRA to NV12. | The frame stays on the GPU. Backsight, Hindsight and Rewind all use it. |
-| Video encoder | FFmpeg 8 LGPL shared DLLs, `h264_nvenc` with D3D11 hardware frames, through the raw FFI of `rsmpeg`. | No copy from the GPU texture. Full control of bitrate and keyframes. AMD and Intel encoders use the same API later. NVENC is legal in an LGPL build. |
+| Video encoder | FFmpeg 8 LGPL shared DLLs with D3D11 hardware frames, through the raw FFI of `rsmpeg`: `h264_nvenc` and `av1_nvenc` on NVIDIA, `h264_amf` and `av1_amf` on AMD (section 5.4). | No copy from the GPU texture. Full control of bitrate and keyframes. NVENC and AMF are legal in an LGPL build and need no extra download. Intel uses the same API later. |
 | MP4 mux | libavformat from the same FFmpeg, with `movflags=+faststart`. | FFmpeg is already loaded for the encoder, so one dependency does both jobs. The pure-Rust `muxide` crate is the fallback if fn8 stops using FFmpeg. |
 | Audio | `wasapi` process loopback for the game process. Optional microphone. One mixed AAC-LC track at 128 kbps (FFmpeg `aac` encoder). | Players praise game-only audio in Steam Game Recording. Discord plays only the first audio track. |
 | Ring buffer | Encoded packets in RAM. Eviction removes whole GOPs and keeps at least 2 keyframes (the OBS design). GOP = 1 s. | A save is a copy of packet references plus a remux. There is no re-encode. |
@@ -118,7 +118,7 @@ fn8/
     fn8-library/          clip index, folder scan, storage cap (platform-neutral)
     fn8-media/            MP4 mux with size check, AAC encoder (FFmpeg, no GPU API)
     fn8-capture/          D3D11 device, WGC capture, pacer, NV12 conversion (Windows)
-    fn8-encode/           NVENC through FFmpeg D3D11 frames, video pipeline (Windows)
+    fn8-encode/           NVENC and AMF through FFmpeg D3D11 frames, video pipeline (Windows)
     fn8-audio/            WASAPI process loopback, microphone mix (Windows)
     fn8-input/            Raw Input hotkey, game detection (Windows)
     fn8-shell/            tray, sounds, clipboard, autostart (Windows)
@@ -236,9 +236,52 @@ A game can render 300 FPS, but the clip needs 60 fps.
 | `g` | Output fps (1 s GOP) | The ring cuts on keyframes, so this sets the cut precision. |
 | `forced-idr` | `1` | Without it, a forced keyframe is not marked as a keyframe. |
 | `bf` | `0` in M0 | Simple timestamps. M2 tests `2` for quality. |
-| `preset`, `tune` | `p5`, `hq` | M0 compares `p1`, `p4` and `p7` for FPS cost. |
+| `preset`, `tune` | `p5`, `hq` (`Balanced`; see the speed table below) | M0 compares `p1`, `p4` and `p7` for FPS cost. |
 | `spatial-aq`, `temporal-aq`, `rc-lookahead`, `multipass` | Off | These run on the GPU cores that the game uses. Backsight measured 0.8 to 1.6 FPS points for them. |
 | `profile`, color | `high`, BT.709 limited range, tagged | Plays in every Discord client. |
+
+The table is for NVIDIA with the default settings (Advanced off). WP-H1 checks it in a test: the options of the default config are byte-equal to the options of the builds before WP-H1.
+
+**Encoders by GPU vendor (WP-H1).** The PCI vendor ID of the D3D11 adapter picks the encoder (`fn8_encode::EncoderFamily::for_vendor`):
+
+| Vendor | Encoders | Options besides the bitrate |
+|---|---|---|
+| NVIDIA (0x10DE) | `h264_nvenc`, `av1_nvenc` | The table above. |
+| AMD (0x1002) | `h264_amf`, `av1_amf` | `usage=transcoding`, `quality` (speed), `rc=vbr_peak` (or `qvbr`), `bf=0`, `preanalysis=0`, `preencode=0`, `filler_data=0`, `async_depth=4`. H.264: `profile=high`, `vbaq=0`, `frame_skipping=0`. AV1: `profile=main`, `aq_mode=none`, `skip_frame=0`. |
+| Other (Intel, no GPU encoder) | None | The buffer does not start. The status shows `No video encoder on this GPU (<adapter>)` and fn8 runs on. Intel QSV is one more row of the vendor table later. |
+
+AMD is the cheapest route on AMD cards: AMF drives the VCN encoder, the same fixed-function block that AMD ReLive uses. VCN 2.0 and 3.0 (RX 5000, RX 6600 and up) encode H.264, VCN 4.0 and 5.0 (RX 7000, RX 9000) also AV1. RX 6300 to 6500 (Navi 24) have no encoder: their H.264 open fails and gives the same error. AV1 that does not open falls back to H.264 with the `(no AV1)` mark, as on NVIDIA. Both families take frames of the same NV12 pool: FFmpeg 8.1 `amfenc` derives an AMF device from the `d3d11va` device and wraps each texture with `CreateSurfaceFromDX11Native` (no copy), and keeps a reference to the frame until its packet comes out. Pre-analysis and pre-encode are off for the same reason as AQ and lookahead on NVENC. `async_depth=4` keeps at most 4 frames in the encoder, as the budget guard assumes. No AMD PC was available: `fn8.exe --self-test` ([install.md](install.md)) checks an AMD card.
+
+**Size rules** (`ClipEncode::size`, Advanced mode):
+
+| Rule | Bitrate | Budget guard |
+|---|---|---|
+| `Limit` | The budget of section 5.6, then `budget::capped_bitrate`: at most 0.2 bits per pixel of the output (24.9 Mbps at 1080p60). A 1 GB limit gives a smaller file instead of bits nobody can see. | On |
+| `Bitrate` | That bitrate, VBR with `maxrate` = bitrate. | On, so the ring memory stays bounded |
+| `Quality` | No target. `maxrate` = 2 x 0.2 bits per pixel of the output (49.8 Mbps at 1080p60), so a noise frame cannot fill the memory. | On at that ceiling. NVENC in CQ mode drops the VBV buffer and then does not keep `maxrate`: WP-H1 measured 101 Mbps of noise for the 49.8 Mbps ceiling without the guard. Content inside the ceiling never meets it. |
+
+Constant quality 1 to 100 (100 = best) maps linearly, rounded, to the quantizer of each encoder (`fn8_encode::QualityScale`):
+
+| Encoder | Option | Scale | Quality 1 | Quality 80 | Quality 100 |
+|---|---|---|---|---|---|
+| `h264_nvenc` | `cq` with `rc=vbr` | 1 to 51, lower is better | 45 | 21 | 15 |
+| `av1_nvenc` | `cq` with `rc=vbr` | 1 to 63, lower is better | 56 | 27 | 20 |
+| `h264_amf`, `av1_amf` | `qvbr_quality_level` with `rc=qvbr` | 1 to 51, higher is better | 7 | 31 | 37 |
+
+AMF QVBR: "1 to be the worst quality, and 51 to be the best quality" (AMF wiki, Rate Control Methods). So all rows span the H.264 quantizers 45 to 15.
+
+**Encoder speed** (`advanced.encoder_speed`). `Balanced` is the setting of earlier builds. NVENC: `Fast` p3, `Balanced` p5, `Quality` p7. AMF: the `quality` option `speed`, `balanced`, `quality`. Measured on the owner PC (RTX 4070, `gpu_encoder_speeds_measure_the_encode_time`, 2 runs on 2026-12-06): 600 frames of the synthetic test pattern, 1080p60 at 12.5 Mbps, mean time of the `avcodec_send_frame` and `avcodec_receive_packet` calls per frame (p95 in brackets):
+
+| Encoder | `Fast` | `Balanced` | `Quality` |
+|---|---|---|---|
+| `h264_nvenc` | 1.63 to 1.80 ms (3.6 to 5.0) | 3.55 to 5.70 ms (4.9 to 11.5) | 5.44 to 7.14 ms (9.2 to 13.4) |
+| `av1_nvenc` | 1.54 to 2.21 ms (3.8 to 7.1) | 2.23 to 3.95 ms (3.8 to 11.4) | 2.69 to 4.18 ms (3.7 to 9.6) |
+
+The test pattern is easy content; a game takes more encoder time. The encoder is a fixed-function block, so the time per frame is not FPS cost of the game; `Quality` can still raise it at 120 fps and more.
+
+**GPU** (`advanced.gpu`). An adapter description that names a present adapter gives the D3D11 device, the capture frame pool and the encoder on that adapter. An absent or missing name gives the high-performance adapter (the default of earlier builds); a missing name gives one log line and the line `the GPU "<name>" is not present: fn8 uses <adapter>`. Windows.Graphics.Capture also delivers frames of a window or monitor that another adapter shows: Windows copies them between the GPUs through system memory, which is slower (Microsoft, Windows.UI.Composition-Win32-Samples issue 61). So a chosen adapter records, but it can cost more than the adapter that shows the game. `fn8_capture::adapters()` lists the hardware adapters for the GPU list of the app.
+
+**Frame rate.** Advanced mode allows `capture.max_fps` up to 240. The pacer, the GOP (1 s) and the ring work at any rate; tests record 120 and 144 fps clips with a constant frame rate.
 
 Implementation traps found by Backsight:
 

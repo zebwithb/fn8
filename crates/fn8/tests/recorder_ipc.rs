@@ -435,6 +435,37 @@ fn gpu_no_video_restarts_the_pipeline_once_then_shows_the_error_state() {
     assert_eq!(run.count_lines("fn8 restarted the buffer"), 1);
 }
 
+/// WP-H1: a GPU of a vendor without a video encoder in fn8 (simulated with
+/// `--test-vendor 0x8086`, Intel). The buffer does not start, the status shows one short
+/// error, and fn8 runs on: it answers the app and stops on `Quit`.
+#[test]
+#[ignore = "GPU: a D3D11 device for about 3 s, no encoder"]
+fn gpu_a_gpu_without_a_video_encoder_shows_the_error_and_fn8_runs_on() {
+    const ERROR: &str = "No video encoder on this GPU";
+    let mut run = Run::start("novendor", "", &["--test-vendor", "0x8086"]);
+    run.wait_line(
+        &format!("Cannot start the buffer: {ERROR}"),
+        Duration::from_secs(20),
+    );
+    let mut app = App::connect(&run.pipe);
+    let status = app.status();
+    println!("{status:?}");
+    assert_eq!(status.state, RecorderState::Error);
+    let error = status.error.expect("an error text");
+    assert!(error.starts_with(ERROR), "{error}");
+    assert!(!error.contains('\n') && error.len() <= 120, "{error}");
+    assert!(status.encoder.is_empty(), "{}", status.encoder);
+
+    // fn8 runs on: it still answers after 2 s and stops on Quit.
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(matches!(run.child.try_wait(), Ok(None)), "fn8 stopped");
+    assert_eq!(app.status().state, RecorderState::Error);
+    app.send(&Request::Quit);
+    let (_, code) = wait_exit(&mut run.child, Duration::from_secs(10));
+    println!("exit code {code:?}");
+    assert!(code.is_some(), "fn8 did not stop on Quit");
+}
+
 #[test]
 #[ignore = "GPU: NVENC for about 25 s, and headless Edge"]
 fn gpu_a_lost_gpu_device_gets_a_new_device_and_keeps_the_one_restart() {

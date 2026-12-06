@@ -1,14 +1,16 @@
-//! GPU tests for the NVENC encoder. They use the real GPU (NVENC and the video processor) but
-//! no window and no screen capture. Run them with `cargo test -p fn8-encode -- --ignored`.
+//! GPU tests for the hardware encoder. They use the real GPU (NVENC or AMF and the video
+//! processor) but no window and no screen capture. Run them with
+//! `cargo test -p fn8-encode -- --ignored --test-threads=1`.
 #![cfg(windows)]
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use fn8_capture::{GpuDevice, Nv12Converter, SyntheticMode, SyntheticSource};
-use fn8_encode::{EncoderSettings, NvencEncoder};
+use fn8_encode::{EncoderFamily, EncoderSettings, RateControl, VideoEncoder};
 use fn8_types::Ticks;
 use fn8_types::budget::OutputFormat;
+use fn8_types::config::EncoderSpeed;
 use fn8_types::media::{Packet, PacketSink, VideoCodec, VideoStreamInfo};
 
 #[derive(Default)]
@@ -43,7 +45,7 @@ fn encode_synthetic(
     let out = settings.output;
     let mut synthetic = SyntheticSource::new(&device, source.0, source.1, mode).unwrap();
     let mut converter = Nv12Converter::new(&device, out.width, out.height).unwrap();
-    let mut encoder = NvencEncoder::open(&device, &settings).unwrap();
+    let mut encoder = VideoEncoder::open(&device, &settings).unwrap();
     let sink = VecSink::default();
     let mut encode_times = Vec::with_capacity(frames as usize);
     for i in 0..frames {
@@ -75,6 +77,17 @@ fn output(width: u32, height: u32, fps: u32) -> OutputFormat {
         fps,
         below_quality_floor: false,
     }
+}
+
+/// The encoder family of the GPU that the tests use.
+fn family() -> EncoderFamily {
+    let device = GpuDevice::new_high_performance().unwrap();
+    EncoderFamily::for_vendor(device.vendor_id()).expect("an NVIDIA or AMD GPU")
+}
+
+/// Settings with a bitrate on the GPU of the tests.
+fn bitrate_settings(output: OutputFormat, bitrate: u32) -> EncoderSettings {
+    EncoderSettings::new(family(), output, RateControl::Bitrate(bitrate))
 }
 
 fn print_timing(name: &str, run: &Run) {
@@ -114,7 +127,7 @@ fn assert_stream(packets: &[Packet], frames: u64, gop: u64, fps: u32) {
 #[test]
 #[ignore = "GPU"]
 fn gpu_synthetic_encode() {
-    let settings = EncoderSettings::new(output(1600, 900, 60), 4_938_666);
+    let settings = bitrate_settings(output(1600, 900, 60), 4_938_666);
     let run = encode_synthetic(SyntheticMode::Pattern, (1920, 1080), settings, 600);
     print_timing("pattern 1080p -> 900p60", &run);
     assert_stream(&run.packets, 600, 60, 60);
@@ -146,7 +159,7 @@ fn gpu_synthetic_encode() {
 fn gpu_noise_budget() {
     let mut over = Vec::new();
     for bitrate in [4_938_666u32, 12_538_666] {
-        let settings = EncoderSettings::new(output(1600, 900, 60), bitrate);
+        let settings = bitrate_settings(output(1600, 900, 60), bitrate);
         let run = encode_synthetic(SyntheticMode::Noise, (1600, 900), settings, 1800);
         print_timing(&format!("noise 900p60 at {bitrate} bps"), &run);
         assert_stream(&run.packets, 1800, 60, 60);
@@ -175,10 +188,10 @@ fn gpu_noise_budget() {
 #[ignore = "GPU"]
 fn gpu_repeated_frames_encode() {
     let device = GpuDevice::new_high_performance().unwrap();
-    let settings = EncoderSettings::new(output(1280, 720, 60), 12_538_666);
+    let settings = bitrate_settings(output(1280, 720, 60), 12_538_666);
     let mut synthetic = SyntheticSource::new(&device, 1280, 720, SyntheticMode::Noise).unwrap();
     let mut converter = Nv12Converter::new(&device, 1280, 720).unwrap();
-    let mut encoder = NvencEncoder::open(&device, &settings).unwrap();
+    let mut encoder = VideoEncoder::open(&device, &settings).unwrap();
     let sink = VecSink::default();
     let mut last = None;
     for i in 0..180u64 {
@@ -224,7 +237,7 @@ fn gpu_repeated_frames_encode() {
 #[test]
 #[ignore = "GPU"]
 fn gpu_av1_encode() {
-    let mut settings = EncoderSettings::new(output(1600, 900, 60), 4_938_666);
+    let mut settings = bitrate_settings(output(1600, 900, 60), 4_938_666);
     settings.codec = VideoCodec::Av1;
     let run = encode_synthetic(SyntheticMode::Pattern, (1920, 1080), settings, 120);
     print_timing("AV1 pattern 1080p -> 900p60", &run);
@@ -234,4 +247,53 @@ fn gpu_av1_encode() {
         !run.info.extradata.is_empty(),
         "AV1 stream_info().extradata"
     );
+}
+
+/// The encode call time per frame of each speed, for the table in `docs/PLAN.md` section 5.4:
+/// 600 frames of the test pattern, 1080p60 at 12.5 Mbps (the 50 MB / 30 s budget), as fast as
+/// the encoder takes them. Each speed must give a valid stream.
+#[test]
+#[ignore = "GPU"]
+fn gpu_encoder_speeds_measure_the_encode_time() {
+    let family = family();
+    let mut rows = Vec::new();
+    for codec in [VideoCodec::H264, VideoCodec::Av1] {
+        for speed in [
+            EncoderSpeed::Fast,
+            EncoderSpeed::Balanced,
+            EncoderSpeed::Quality,
+        ] {
+            let settings = EncoderSettings {
+                codec,
+                speed,
+                ..EncoderSettings::new(
+                    family,
+                    output(1920, 1080, 60),
+                    RateControl::Bitrate(12_538_666),
+                )
+            };
+            let run = encode_synthetic(SyntheticMode::Pattern, (1920, 1080), settings, 600);
+            assert_stream(&run.packets, 600, 60, 60);
+            print_timing(&format!("{} {speed:?}", settings.encoder_name()), &run);
+            let bytes: usize = run.packets.iter().map(|p| p.data.len()).sum();
+            let mut ms: Vec<f64> = run
+                .encode_times
+                .iter()
+                .map(|d| d.as_secs_f64() * 1000.0)
+                .collect();
+            ms.sort_by(f64::total_cmp);
+            rows.push(format!(
+                "| `{}` | {speed:?} | {:.3} | {:.3} | {:.2} |",
+                settings.encoder_name(),
+                ms.iter().sum::<f64>() / ms.len() as f64,
+                ms[ms.len() * 95 / 100],
+                bytes as f64 * 8.0 / 10.0 / 1e6
+            ));
+        }
+    }
+    println!("| Encoder | Speed | Mean ms per frame | p95 ms | Mbps |");
+    println!("|---|---|---|---|---|");
+    for row in rows {
+        println!("{row}");
+    }
 }

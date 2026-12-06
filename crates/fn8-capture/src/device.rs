@@ -8,13 +8,102 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Multithread,
 };
 use windows::Win32::Graphics::Dxgi::{
-    CreateDXGIFactory2, DXGI_CREATE_FACTORY_FLAGS, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
-    IDXGIAdapter1, IDXGIDevice, IDXGIFactory6,
+    CreateDXGIFactory2, DXGI_ADAPTER_DESC1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_CREATE_FACTORY_FLAGS,
+    DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IDXGIAdapter1, IDXGIDevice, IDXGIFactory6,
 };
 use windows::Win32::System::WinRT::Direct3D11::CreateDirect3D11DeviceFromDXGIDevice;
 use windows_core::Interface;
 
 use crate::CaptureError;
+
+/// One GPU of the PC, for the GPU list of the app (`advanced.gpu`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AdapterInfo {
+    /// The DXGI adapter description, for example "NVIDIA GeForce RTX 4070". `advanced.gpu`
+    /// stores this text.
+    pub description: String,
+    /// The PCI vendor ID: 0x10DE NVIDIA, 0x1002 AMD, 0x8086 Intel.
+    pub vendor_id: u32,
+    /// The locally unique ID of the adapter: `HighPart` in the upper 32 bits, `LowPart` in
+    /// the lower 32 bits. It changes after a restart of Windows.
+    pub luid: u64,
+    /// Dedicated video memory in bytes. 0 or small for an integrated GPU.
+    pub dedicated_video_memory: u64,
+}
+
+impl AdapterInfo {
+    fn from_desc(desc: &DXGI_ADAPTER_DESC1) -> AdapterInfo {
+        AdapterInfo {
+            description: description(desc),
+            vendor_id: desc.VendorId,
+            luid: (u64::from(desc.AdapterLuid.HighPart as u32) << 32)
+                | u64::from(desc.AdapterLuid.LowPart),
+            dedicated_video_memory: desc.DedicatedVideoMemory as u64,
+        }
+    }
+}
+
+/// The hardware GPUs of the PC in high-performance order: the first one is the GPU that
+/// [`GpuDevice::new_high_performance`] uses. Software adapters (Microsoft Basic Render
+/// Driver) are not in the list. An adapter description comes once: `advanced.gpu` names an
+/// adapter by its description, and virtual display drivers can enumerate the GPU that renders
+/// for them again (measured: 3 entries for 1 GPU on the owner PC). An error of DXGI gives an
+/// empty list and one warning.
+pub fn adapters() -> Vec<AdapterInfo> {
+    match hardware_adapters() {
+        Ok(list) => list.into_iter().map(|(_, info)| info).collect(),
+        Err(e) => {
+            tracing::warn!("cannot list the GPUs: {e}");
+            Vec::new()
+        }
+    }
+}
+
+/// The hardware adapters with their descriptions, in high-performance order, each
+/// description once (the first, which has the highest preference).
+fn hardware_adapters() -> Result<Vec<(IDXGIAdapter1, AdapterInfo)>, CaptureError> {
+    // SAFETY: plain factory creation without flags.
+    let factory: IDXGIFactory6 = unsafe { CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)) }?;
+    let mut list = Vec::new();
+    for index in 0.. {
+        // SAFETY: plain enumeration; DXGI_ERROR_NOT_FOUND ends the list.
+        let Ok(adapter) = (unsafe {
+            factory.EnumAdapterByGpuPreference::<IDXGIAdapter1>(
+                index,
+                DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
+            )
+        }) else {
+            break;
+        };
+        // SAFETY: `adapter` is a valid adapter.
+        let desc = unsafe { adapter.GetDesc1() }?;
+        if desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 {
+            continue;
+        }
+        let info = AdapterInfo::from_desc(&desc);
+        let seen = list
+            .iter()
+            .any(|(_, known): &(IDXGIAdapter1, AdapterInfo)| {
+                known
+                    .description
+                    .trim()
+                    .eq_ignore_ascii_case(info.description.trim())
+            });
+        if !seen {
+            list.push((adapter, info));
+        }
+    }
+    Ok(list)
+}
+
+fn description(desc: &DXGI_ADAPTER_DESC1) -> String {
+    let len = desc
+        .Description
+        .iter()
+        .position(|&c| c == 0)
+        .unwrap_or(desc.Description.len());
+    String::from_utf16_lossy(&desc.Description[..len])
+}
 
 /// The D3D11 device that capture, conversion and NVENC share.
 ///
@@ -28,6 +117,7 @@ pub struct GpuDevice {
     multithread: ID3D11Multithread,
     adapter_name: String,
     adapter_luid: LUID,
+    vendor_id: u32,
 }
 
 impl GpuDevice {
@@ -38,21 +128,33 @@ impl GpuDevice {
         // SAFETY: index 0 is the first adapter in high-performance order.
         let adapter: IDXGIAdapter1 =
             unsafe { factory.EnumAdapterByGpuPreference(0, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE) }?;
+        Self::on_adapter(&adapter)
+    }
+
+    /// Creates the device on the hardware adapter whose description is `description`
+    /// (ASCII case and outer spaces do not count), or `None` when no such adapter is present.
+    pub fn new_on(description: &str) -> Result<Option<GpuDevice>, CaptureError> {
+        let wanted = description.trim();
+        let found = hardware_adapters()?
+            .into_iter()
+            .find(|(_, info)| info.description.trim().eq_ignore_ascii_case(wanted));
+        match found {
+            Some((adapter, _)) => Self::on_adapter(&adapter).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    fn on_adapter(adapter: &IDXGIAdapter1) -> Result<GpuDevice, CaptureError> {
         // SAFETY: `adapter` is a valid adapter.
         let desc = unsafe { adapter.GetDesc1() }?;
-        let name_len = desc
-            .Description
-            .iter()
-            .position(|&c| c == 0)
-            .unwrap_or(desc.Description.len());
-        let adapter_name = String::from_utf16_lossy(&desc.Description[..name_len]);
+        let adapter_name = description(&desc);
 
         let mut device = None;
         let mut context = None;
         // SAFETY: the out pointers are valid. The driver type must be UNKNOWN when an adapter is given.
         unsafe {
             D3D11CreateDevice(
-                &adapter,
+                adapter,
                 D3D_DRIVER_TYPE_UNKNOWN,
                 HMODULE::default(),
                 D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
@@ -74,13 +176,14 @@ impl GpuDevice {
         unsafe {
             let _ = multithread.SetMultithreadProtected(true);
         }
-        tracing::info!(adapter = %adapter_name, "D3D11 device created");
+        tracing::info!(adapter = %adapter_name, vendor = desc.VendorId, "D3D11 device created");
         Ok(GpuDevice {
             device,
             context,
             multithread,
             adapter_name,
             adapter_luid: desc.AdapterLuid,
+            vendor_id: desc.VendorId,
         })
     }
 
@@ -107,6 +210,11 @@ impl GpuDevice {
     /// The locally unique id of the adapter.
     pub fn adapter_luid(&self) -> LUID {
         self.adapter_luid
+    }
+
+    /// The PCI vendor ID of the adapter: 0x10DE NVIDIA, 0x1002 AMD, 0x8086 Intel.
+    pub fn vendor_id(&self) -> u32 {
+        self.vendor_id
     }
 
     /// Takes the device lock (`ID3D11Multithread::Enter`) until the guard drops (`Leave`).

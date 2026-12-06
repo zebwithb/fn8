@@ -1,7 +1,8 @@
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_TEXTURE2D_DESC,
-    D3D11_USAGE_DEFAULT, ID3D11DeviceContext1, ID3D11RenderTargetView, ID3D11Texture2D,
+    D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_SUBRESOURCE_DATA,
+    D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, ID3D11DeviceContext1, ID3D11RenderTargetView,
+    ID3D11Texture2D,
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 use windows_core::Interface;
@@ -18,6 +19,10 @@ pub enum SyntheticMode {
     Pattern,
     /// New random noise in every frame. The worst case for the encoder bitrate.
     Noise,
+    /// One still noise picture (drawn once) under the moving square and the frame counter of
+    /// `Pattern`. Each keyframe carries the full detail and the other frames little, so the
+    /// file size follows the encoder quality without reaching a bitrate cap.
+    Detail,
 }
 
 /// Draws test frames into BGRA textures on a [`GpuDevice`]. It needs no window and no screen.
@@ -30,6 +35,8 @@ pub struct SyntheticSource {
     frame: u64,
     rng: u64,
     noise: Vec<u64>,
+    /// The still noise picture of [`SyntheticMode::Detail`].
+    still: Option<ID3D11Texture2D>,
 }
 
 impl SyntheticSource {
@@ -84,11 +91,7 @@ impl SyntheticSource {
             ))?;
             textures.push((texture, rtv));
         }
-        let noise = match mode {
-            SyntheticMode::Noise => vec![0u64; width as usize * height as usize / 2],
-            SyntheticMode::Pattern => Vec::new(),
-        };
-        Ok(SyntheticSource {
+        let mut source = SyntheticSource {
             context: device.context().cast()?,
             width,
             height,
@@ -96,8 +99,39 @@ impl SyntheticSource {
             textures,
             frame: 0,
             rng: 0x9E37_79B9_7F4A_7C15,
-            noise,
-        })
+            noise: Vec::new(),
+            still: None,
+        };
+        match mode {
+            SyntheticMode::Noise => source.noise = vec![0u64; width as usize * height as usize / 2],
+            SyntheticMode::Detail => {
+                source.noise = vec![0u64; width as usize * height as usize / 2];
+                source.fill_noise();
+                let data = D3D11_SUBRESOURCE_DATA {
+                    pSysMem: source.noise.as_ptr().cast(),
+                    SysMemPitch: width * 4,
+                    SysMemSlicePitch: 0,
+                };
+                let still_desc = D3D11_TEXTURE2D_DESC {
+                    BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+                    ..desc
+                };
+                let mut still = None;
+                // SAFETY: `noise` holds width * height * 4 bytes with rows of width * 4 bytes,
+                // the size of the texture; the out pointer is valid.
+                unsafe {
+                    device
+                        .device()
+                        .CreateTexture2D(&still_desc, Some(&data), Some(&mut still))?;
+                }
+                source.still = Some(still.ok_or(CaptureError::Unsupported(
+                    "CreateTexture2D returned no texture",
+                ))?);
+                source.noise = Vec::new();
+            }
+            SyntheticMode::Pattern => {}
+        }
+        Ok(source)
     }
 
     /// The frame size in pixels.
@@ -117,6 +151,7 @@ impl SyntheticSource {
         match self.mode {
             SyntheticMode::Pattern => self.draw_pattern(slot),
             SyntheticMode::Noise => self.draw_noise(slot),
+            SyntheticMode::Detail => self.draw_detail(slot),
         }
         self.frame += 1;
         &self.textures[slot].0
@@ -125,12 +160,6 @@ impl SyntheticSource {
     fn draw_pattern(&self, slot: usize) {
         let (w, h) = (self.width as i32, self.height as i32);
         let rtv = &self.textures[slot].1;
-        let rect = |left: i32, top: i32, right: i32, bottom: i32| RECT {
-            left,
-            top,
-            right,
-            bottom,
-        };
         const BARS: [[f32; 4]; 8] = [
             [0.75, 0.75, 0.75, 1.0],
             [0.75, 0.75, 0.0, 1.0],
@@ -141,15 +170,6 @@ impl SyntheticSource {
             [0.0, 0.0, 0.75, 1.0],
             [0.0, 0.0, 0.0, 1.0],
         ];
-        let square = h / 6;
-        let travel = (w - square).max(1) as u64;
-        let x = ((self.frame * 8) % travel) as i32;
-        let y = h * 7 / 10 - square / 2;
-        let block = w / 32;
-        let counter: Vec<RECT> = (0..16)
-            .filter(|bit| self.frame >> bit & 1 == 1)
-            .map(|bit| rect(bit * block * 2, h - h / 20, bit * block * 2 + block, h))
-            .collect();
         // SAFETY: `rtv` is a render target view of this device; all rects are inside the texture.
         unsafe {
             self.context.ClearView(rtv, &[0.1, 0.1, 0.1, 1.0], None);
@@ -161,6 +181,33 @@ impl SyntheticSource {
                     Some(&[rect(w * i / 8, 0, w * (i + 1) / 8, h * 6 / 10)]),
                 );
             }
+        }
+        self.draw_marks(rtv);
+    }
+
+    fn draw_detail(&self, slot: usize) {
+        let (texture, rtv) = &self.textures[slot];
+        if let Some(still) = &self.still {
+            // SAFETY: both textures belong to this device and have the same size and format.
+            unsafe { self.context.CopyResource(texture, still) };
+        }
+        self.draw_marks(rtv);
+    }
+
+    /// The moving white square and the frame number as 16 blocks.
+    fn draw_marks(&self, rtv: &ID3D11RenderTargetView) {
+        let (w, h) = (self.width as i32, self.height as i32);
+        let square = h / 6;
+        let travel = (w - square).max(1) as u64;
+        let x = ((self.frame * 8) % travel) as i32;
+        let y = h * 7 / 10 - square / 2;
+        let block = w / 32;
+        let counter: Vec<RECT> = (0..16)
+            .filter(|bit| self.frame >> bit & 1 == 1)
+            .map(|bit| rect(bit * block * 2, h - h / 20, bit * block * 2 + block, h))
+            .collect();
+        // SAFETY: `rtv` is a render target view of this device; all rects are inside the texture.
+        unsafe {
             self.context.ClearView(
                 rtv,
                 &[1.0, 1.0, 1.0, 1.0],
@@ -173,8 +220,9 @@ impl SyntheticSource {
         }
     }
 
-    fn draw_noise(&mut self, slot: usize) {
-        // xorshift64*: fast and good enough that the encoder cannot predict it.
+    /// New random values in `noise`. xorshift64*: fast and good enough that the encoder
+    /// cannot predict it.
+    fn fill_noise(&mut self) {
         let mut state = self.rng;
         for value in &mut self.noise {
             state ^= state >> 12;
@@ -183,6 +231,10 @@ impl SyntheticSource {
             *value = state.wrapping_mul(0x2545_F491_4F6C_DD1D);
         }
         self.rng = state;
+    }
+
+    fn draw_noise(&mut self, slot: usize) {
+        self.fill_noise();
         // SAFETY: `noise` holds width * height * 4 bytes with rows of width * 4 bytes, which
         // matches the whole BGRA texture.
         unsafe {
@@ -195,5 +247,14 @@ impl SyntheticSource {
                 0,
             );
         }
+    }
+}
+
+fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
+    RECT {
+        left,
+        top,
+        right,
+        bottom,
     }
 }
