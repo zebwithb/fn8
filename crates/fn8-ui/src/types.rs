@@ -290,9 +290,9 @@ impl ExportTarget {
     /// ([`ExportTarget::Original`], [`ExportTarget::Bitrate`], [`ExportTarget::Quality`]).
     pub const fn limit_bytes(self) -> Option<u64> {
         match self {
-            ExportTarget::Original | ExportTarget::Bitrate { .. } | ExportTarget::Quality { .. } => {
-                None
-            }
+            ExportTarget::Original
+            | ExportTarget::Bitrate { .. }
+            | ExportTarget::Quality { .. } => None,
             ExportTarget::Fit20Mb => Some(DISCORD_FREE_LIMIT_BYTES),
             ExportTarget::Fit50Mb => Some(DISCORD_NITRO_BASIC_LIMIT_BYTES),
             ExportTarget::Custom { limit_bytes, .. } => Some(limit_bytes),
@@ -315,7 +315,10 @@ impl ExportTarget {
     /// targets set its resolution (`max_height`, `None` is `Auto`) and, with `max_fps`, its
     /// frame rate, so the field `Resolution` has the meaning of the setting: a fixed size at
     /// the highest frame rate, never larger than the source.
-    pub fn to_export(self, settings: &ExportSettings) -> (fn8_export::ExportTarget, ExportSettings) {
+    pub fn to_export(
+        self,
+        settings: &ExportSettings,
+    ) -> (fn8_export::ExportTarget, ExportSettings) {
         let fit = |limit_bytes, max_height, max_fps| fn8_export::ExportTarget::Fit {
             limit_bytes,
             max_height,

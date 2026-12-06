@@ -893,4 +893,171 @@ mod tests {
         ));
         assert!(bench.queue.list().is_empty());
     }
+
+    /// The mock status records `Valorant` (buffering, a game): with `Wait for game` on, no
+    /// job starts. `Run now` starts the jobs that wait at that moment; the end of the game
+    /// starts the rest.
+    #[test]
+    fn wait_for_game_holds_new_jobs_until_run_now_or_the_end_of_the_game() {
+        let bench = Bench::new(&[Fake::Quick, Fake::Quick, Fake::Quick]);
+        let status = bench.backend.status().unwrap().unwrap();
+        assert_eq!(status.state, RecorderState::Buffering);
+        assert!(status.game.is_some());
+        bench.wait_for_game(true);
+        let first = bench.add(0);
+        let second = bench.add(1);
+        // More than 2 looks of the worker (each second): the jobs still wait.
+        std::thread::sleep(GAME_CHECK * 2 + Duration::from_millis(300));
+        assert_eq!(bench.state(first), ExportState::Queued);
+        assert_eq!(bench.state(second), ExportState::Queued);
+        assert!(bench.ran().is_empty());
+
+        bench.queue.run_now();
+        bench.wait(|jobs| jobs.iter().take(2).all(|j| j.state.is_finished()));
+        assert_eq!(bench.ran(), bench.clips[..2]);
+        // A job after `Run now` waits for the game again.
+        let third = bench.add(2);
+        std::thread::sleep(GAME_CHECK + Duration::from_millis(300));
+        assert_eq!(bench.state(third), ExportState::Queued);
+
+        // The game ends: the buffer is off, and the queue goes on within one look.
+        bench.backend.set_buffer(false).unwrap();
+        let ended = Instant::now();
+        bench.wait_all_finished();
+        assert!(ended.elapsed() <= GAME_CHECK + Duration::from_millis(500));
+        assert!(matches!(bench.state(third), ExportState::Done { .. }));
+    }
+
+    #[test]
+    fn a_running_job_finishes_when_wait_for_game_turns_on() {
+        let bench = Bench::new(&[Fake::Gated, Fake::Quick]);
+        let first = bench.add(0);
+        bench.wait(|jobs| running(&jobs[0].state));
+        bench.wait_for_game(true);
+        let second = bench.add(1);
+        bench.gate.store(true, Ordering::Relaxed);
+        bench.wait(|jobs| jobs[0].state.is_finished());
+        assert!(matches!(bench.state(first), ExportState::Done { .. }));
+        std::thread::sleep(GAME_CHECK + Duration::from_millis(300));
+        assert_eq!(bench.state(second), ExportState::Queued);
+        // Off again: the job starts at the next wake.
+        bench.wait_for_game(false);
+        bench.wait_all_finished();
+        assert!(matches!(bench.state(second), ExportState::Done { .. }));
+    }
+
+    #[test]
+    fn retry_adds_the_same_request_and_config_at_the_end() {
+        let bench = Bench::new(&[Fake::Fail, Fake::Gated, Fake::Quick]);
+        let failed = bench.add(0);
+        bench.wait_all_finished();
+        let config = bench.backend.read_config().unwrap();
+        let running_id = bench.add(1);
+        bench.wait(|jobs| jobs.iter().any(|j| j.id == running_id && running(&j.state)));
+        let cancelled = bench.add(2);
+        bench.queue.cancel(cancelled);
+        // A later change of the settings does not change the retry.
+        let mut changed = config.clone();
+        changed.clip.profile = EncodeProfile::Classic;
+        bench.backend.write_config(&changed).unwrap();
+
+        // Only a failed or cancelled job can retry.
+        assert!(bench.queue.retry(running_id).is_err());
+        assert!(bench.queue.retry(99).is_err());
+        let retried = bench.queue.retry(failed).unwrap();
+        let again = bench.queue.retry(cancelled).unwrap();
+        assert!(retried > cancelled && again > retried);
+        let ids: Vec<u64> = bench.queue.list().iter().map(|j| j.id).collect();
+        assert_eq!(
+            ids,
+            vec![running_id, retried, again],
+            "the old rows go away"
+        );
+        bench.gate.store(true, Ordering::Relaxed);
+        bench.wait_all_finished();
+        let tasks = lock(&bench.tasks).clone();
+        let retry_task = tasks.last().unwrap();
+        assert_eq!(retry_task.request.clip_path, bench.clips[2]);
+        assert_eq!(retry_task.settings, config, "the config of the first add");
+        assert!(matches!(bench.state(retried), ExportState::Failed { .. }));
+        assert!(matches!(bench.state(again), ExportState::Done { .. }));
+        // A done job cannot retry.
+        assert!(bench.queue.retry(again).is_err());
+    }
+
+    #[test]
+    fn only_the_last_job_with_a_copy_copies() {
+        let bench = Bench::new(&[Fake::Mock, Fake::Mock, Fake::Mock]);
+        let first = bench.add_with(0, true);
+        let second = bench.add_with(1, true);
+        let third = bench.add_with(2, false);
+        bench.gate.store(true, Ordering::Relaxed);
+        bench.wait_all_finished();
+        let done = |id| match bench.state(id) {
+            ExportState::Done { clip, copied } => (clip.path, copied),
+            other => panic!("job {id}: {other:?}"),
+        };
+        let (_, first_copied) = done(first);
+        let (second_path, second_copied) = done(second);
+        let (_, third_copied) = done(third);
+        assert!(!first_copied, "a later job with a copy waited");
+        assert!(second_copied, "no later job with a copy");
+        assert!(!third_copied, "the request asked for no copy");
+        assert_eq!(bench.backend.audit_log().copied_paths, vec![second_path]);
+    }
+
+    #[test]
+    fn a_single_export_with_a_copy_copies() {
+        let bench = Bench::new(&[Fake::Mock]);
+        let id = bench.add_with(0, true);
+        bench.gate.store(true, Ordering::Relaxed);
+        bench.wait_all_finished();
+        assert!(matches!(
+            bench.state(id),
+            ExportState::Done { copied: true, .. }
+        ));
+        assert_eq!(bench.backend.audit_log().copied_paths.len(), 1);
+    }
+
+    /// The close rule on the events of a queue: a close with jobs hides, the app exits after
+    /// the last job, and a close with no jobs exits at once.
+    #[test]
+    fn a_close_with_jobs_exits_after_the_last_job() {
+        let bench = Bench::new(&[Fake::Gated, Fake::Quick]);
+        let rule = Arc::new(crate::close_rule::CloseRule::default());
+        let exits = Arc::new(AtomicUsize::new(0));
+        {
+            let (rule, exits) = (Arc::clone(&rule), Arc::clone(&exits));
+            bench.queue.subscribe(Arc::new(move |event| {
+                if let UiEvent::Exports { jobs } = event
+                    && rule.on_queue_change(jobs.iter().any(|j| !j.state.is_finished()))
+                {
+                    exits.fetch_add(1, Ordering::SeqCst);
+                }
+            }));
+        }
+        bench.add(0);
+        bench.add(1);
+        bench.wait(|jobs| running(&jobs[0].state));
+        assert_eq!(
+            rule.on_close(bench.queue.has_unfinished()),
+            crate::close_rule::CloseAction::Hide
+        );
+        assert_eq!(exits.load(Ordering::SeqCst), 0, "the jobs go on");
+        bench.gate.store(true, Ordering::Relaxed);
+        bench.wait_all_finished();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while exits.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(
+            exits.load(Ordering::SeqCst),
+            1,
+            "one exit after the last job"
+        );
+        assert_eq!(
+            rule.on_close(bench.queue.has_unfinished()),
+            crate::close_rule::CloseAction::Exit
+        );
+    }
 }

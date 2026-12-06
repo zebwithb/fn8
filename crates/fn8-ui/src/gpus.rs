@@ -49,7 +49,11 @@ pub fn encoders(vendor_id: u32, name: &str) -> (bool, bool) {
 /// of `adapters` (high-performance order). `chosen` is `advanced.gpu` while Advanced mode is
 /// on. The card that records is `chosen` when it is in the list, else the first card with an
 /// encoder; the encoder line of `status` sets its encoders.
-pub fn gpu_list(adapters: &[(String, u32)], chosen: Option<&str>, status: Option<&Status>) -> Vec<GpuInfo> {
+pub fn gpu_list(
+    adapters: &[(String, u32)],
+    chosen: Option<&str>,
+    status: Option<&Status>,
+) -> Vec<GpuInfo> {
     let mut list: Vec<GpuInfo> = adapters
         .iter()
         .map(|(name, vendor)| {
@@ -62,7 +66,10 @@ pub fn gpu_list(adapters: &[(String, u32)], chosen: Option<&str>, status: Option
         })
         .collect();
     let recording = chosen
-        .and_then(|name| list.iter().position(|gpu| gpu.name.trim().eq_ignore_ascii_case(name.trim())))
+        .and_then(|name| {
+            list.iter()
+                .position(|gpu| gpu.name.trim().eq_ignore_ascii_case(name.trim()))
+        })
         .or_else(|| list.iter().position(|gpu| gpu.h264));
     let line = status.map(|s| s.encoder.as_str()).unwrap_or("");
     if let Some(gpu) = recording.and_then(|index| list.get_mut(index)) {
@@ -138,7 +145,11 @@ mod tests {
         assert_eq!((list[1].h264, list[1].av1), (true, false));
         // An older NVIDIA name with an AV1 line: the line wins.
         let old = [("NVIDIA GeForce RTX 3080".to_owned(), NVIDIA)];
-        let list = gpu_list(&old, None, Some(&status("av1_nvenc 1920x1080 60 fps 4.94 Mbps")));
+        let list = gpu_list(
+            &old,
+            None,
+            Some(&status("av1_nvenc 1920x1080 60 fps 4.94 Mbps")),
+        );
         assert!(list[0].av1);
         // No status: the name rule only.
         assert!(!gpu_list(&old, None, None)[0].av1);
@@ -147,6 +158,9 @@ mod tests {
     #[test]
     fn the_samples_have_each_encoder_state() {
         let encoders: Vec<(bool, bool)> = sample_gpus().iter().map(|g| (g.h264, g.av1)).collect();
-        assert_eq!(encoders, [(true, true), (true, true), (true, false), (false, false)]);
+        assert_eq!(
+            encoders,
+            [(true, true), (true, true), (true, false), (false, false)]
+        );
     }
 }

@@ -13,7 +13,9 @@ use std::path::{Path, PathBuf};
 use fn8_games::{Game, GameIndex, IndexFile, PcFolders, Source, can_be_library, paths};
 use fn8_types::budget::Resolution;
 use fn8_types::clip::ClipMeta;
-use fn8_types::config::{Config, EncodeProfile, GamesConfig};
+use fn8_types::config::{
+    AdvancedConfig, Config, EncodeProfile, EncoderSpeed, GamesConfig, SizeMode,
+};
 use fn8_types::edit::{ClipEdits, Part, Speed, TextItem, TextSize, TrackMix};
 use fn8_types::events::RecorderState;
 use fn8_types::ipc::Status;
@@ -292,12 +294,57 @@ fn prediction_cases(clips: &[ClipMeta]) -> Vec<PredictionCase> {
                 }
             }
         }
+        // The first 6 clips: the trim and the crop with text, with each target, in the
+        // default settings and in each set of `case_settings`.
+        if index < 6 {
+            let trimmed = cut_edits(clip.duration_ms).swap_remove(1);
+            let edited = reencode_edits(clip.duration_ms).swap_remove(3);
+            let all = targets.iter().skip(1).chain(&advanced_targets);
+            for settings in [None]
+                .into_iter()
+                .chain(case_settings().into_iter().map(Some))
+            {
+                for edits in [&trimmed, &edited] {
+                    for &target in all.clone() {
+                        let skip = settings.is_none() && targets.contains(&target);
+                        if !skip {
+                            requests
+                                .push((request(edits.clone(), target, false), settings.clone()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // A 1440p60 source of 30 s at 400 Mbps (a recording with no size limit): a large limit
+    // stops at 0.2 bits per pixel.
+    for settings in [None]
+        .into_iter()
+        .chain(case_settings().into_iter().map(Some))
+    {
+        for &target in &advanced_targets {
+            let request = ExportPredictionRequest {
+                source_width: 2560,
+                source_height: 1440,
+                source_fps: 60,
+                source_bytes: 1_500_000_000,
+                source_duration_ms: 30_000,
+                edits: trim(30_000, 0, 30_000),
+                target,
+                audio_bitrate: 128_000,
+                keyframe_copy: false,
+            };
+            requests.push((request, settings.clone()));
+        }
     }
     let mut cases = Vec::new();
     for (request, settings) in requests {
         let index = cases.len();
         let profile = profiles[index % profiles.len()];
         let av1 = index % 4 != 3;
+        let config = settings
+            .as_ref()
+            .map_or_else(Config::default, CaseSettings::config);
         let prediction = predict_export_budget(
             &request,
             profile.encoding(av1),

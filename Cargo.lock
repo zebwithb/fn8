@@ -1225,6 +1225,7 @@ version = "0.1.0"
 dependencies = [
  "clipboard-win",
  "fn8-audio",
+ "fn8-capture",
  "fn8-export",
  "fn8-games",
  "fn8-ipc",
