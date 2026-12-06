@@ -1,6 +1,8 @@
 // Text formats of the screens (design/spec.md section 3.6, design/v2/spec.md
 // section 3.7). 1 MB = 1,000,000 bytes, as Discord counts.
 
+import type { ExportTarget } from "./types";
+
 /**
  * Megabytes with one decimal, rounded up, so a number that is not larger
  * than the limit always means "fits". 1,000 MB or more: GB with 2 decimals.
@@ -25,6 +27,35 @@ export function gb(bytes: number): string {
 /** Size and limit of a size badge, for example "18.4/20 MB" or "1.24 GB/20 MB". */
 export function sizeBadge(bytes: number, limit: number): { text: string; over: boolean } {
   return { text: `${mb(bytes)}/${limitMb(limit)} MB`, over: bytes > limit };
+}
+
+/** The size badge of a clip with no limit (`limit_bytes` null): "212.0 MB", or "~88.0 MB" for an estimate. */
+export function plainSize(bytes: number, estimate = false): string {
+  return `${estimate ? "~" : ""}${mb(bytes)} MB`;
+}
+
+/** Megabits per second with 2 decimals: 4940000 gives "4.94". */
+export function mbps(bps: number): string {
+  return (bps / 1_000_000).toFixed(2);
+}
+
+/** The target of a job in the queue (design/v2/spec.md section 15.8): `Fit 20 MB`, `100 MB`, `20 Mbps`, `Quality 80`. */
+export function targetText(target: ExportTarget, keyframeCopy = false): string {
+  if (keyframeCopy) return "Save copy";
+  switch (target.kind) {
+    case "original":
+      return "Original";
+    case "fit_20mb":
+      return "Fit 20 MB";
+    case "fit_50mb":
+      return "Fit 50 MB";
+    case "custom":
+      return `${limitMb(target.limit_bytes)} MB`;
+    case "bitrate":
+      return `${limitMb(target.video_bitrate)} Mbps`;
+    case "quality":
+      return `Quality ${target.quality}`;
+  }
 }
 
 /** The download of an update, for example "12.4/31.8 MB". */

@@ -2766,3 +2766,351 @@ button.game-remove:hover {
   align-items: center;
   gap: var(--space-2);
 }
+
+/* ==========================================================================
+   Resolution, Advanced, the GPU list and the export queue (design/v2/spec.md
+   section 15). The same rules as the end of design/v2/components.css.
+   ========================================================================== */
+
+/* ---------- Settings: Clip ---------- */
+
+/* The profiles: each segment has its own help glyph, so the segments stand apart. */
+.profile-options {
+  gap: var(--space-2);
+}
+
+.profile-option {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+/* The output format at the right of Resolution: data, or a mark, data and a help glyph. */
+.clip-output {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: var(--space-2);
+  white-space: nowrap;
+}
+
+/* The head of the group Advanced: the name, the help glyph, the line, then the switch.
+   The line of .day-header is its ::after part, so the order puts it before the switch. */
+.day-header--switch::after {
+  order: 1;
+}
+
+.day-header--switch .switch {
+  order: 2;
+}
+
+/* A number field for a value with 3 decimals: the quality floor. */
+.input--wide {
+  width: 72px;
+}
+
+/* Segments that do not apply now. The bold cell still gives the value, with no fill. */
+.segment:disabled {
+  border-color: var(--stroke);
+  background: var(--control);
+  color: var(--text-disabled);
+  cursor: default;
+}
+
+.segment[aria-checked="true"]:disabled {
+  font-weight: 700;
+}
+
+/* Status.encoder as the recorder gives it. */
+.encoder-line {
+  color: var(--text-secondary);
+  font: var(--font-caption);
+  white-space: nowrap;
+  user-select: text;
+}
+
+.encoder-line.is-error {
+  color: var(--text);
+  font-weight: 700;
+}
+
+/* An info bar between 2 rows of a section: Low quality below Resolution. */
+.settings-group > .infobar {
+  margin: var(--space-2) 0;
+}
+
+/* An item that the user cannot select: a graphics card with no encoder. */
+.menu-item[aria-disabled="true"],
+.menu-item[aria-disabled="true"]:hover {
+  background: transparent;
+  color: var(--text-disabled);
+  cursor: default;
+}
+
+.menu-item[aria-disabled="true"] .hint {
+  color: var(--text-disabled);
+}
+
+/* ---------- Editor: export panel ---------- */
+
+/* One row of the panel: a label, a help glyph, a switch at the right (Smooth). */
+.panel-row {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.panel-row .switch {
+  margin-left: auto;
+}
+
+/* The size mode of the Custom target: one line of 3 segments, as wide as the fields. */
+.custom-fields > .segmented {
+  grid-column: 1 / -1;
+  gap: 0;
+  justify-self: stretch;
+}
+
+.custom-fields > .segmented .segment {
+  flex: 1;
+  justify-content: center;
+}
+
+/* A symbol and a word at the left of a full-width button: "Queued" for 2 s after Export. */
+.btn-state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* The place of the size bar for a target with no limit: a mark, "No limit", a help glyph. */
+.size-meter-none {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 20px;
+  color: var(--text-secondary);
+}
+
+.size-meter-none .help {
+  margin-left: auto;
+}
+
+/* ---------- Export queue: the Queue button of the status bar ---------- */
+
+.statusbar-end {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.queue-btn .ico {
+  width: 12px;
+  height: 12px;
+}
+
+.statusbar .btn[aria-expanded="true"] {
+  border-color: var(--text);
+  background: var(--selected);
+}
+
+.statusbar .btn--primary[aria-expanded="true"] {
+  border-color: var(--inv);
+  background: var(--inv);
+}
+
+/* The progress of the job that runs. */
+.queue-meter {
+  width: 56px;
+  height: 8px;
+  border: var(--line) solid var(--stroke-control);
+  background: var(--sunken);
+}
+
+.queue-meter-fill {
+  display: block;
+  height: 100%;
+  background: var(--text);
+  transition: width var(--dur-progress) linear;
+}
+
+/* ---------- Export queue: the list ---------- */
+
+/* The queue opens above the status bar, at the right, as the Keys list does. */
+.queue {
+  position: absolute;
+  right: var(--space-2);
+  bottom: calc(var(--statusbar-height) + var(--space-2));
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  width: 600px;
+  max-height: 60%;
+  border: var(--line) solid var(--text);
+  background: var(--surface-raised);
+}
+
+.queue-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  height: 36px;
+  padding: 0 var(--space-2) 0 var(--space-3);
+  border-bottom: var(--line) solid var(--stroke-control);
+}
+
+.queue-head > .label {
+  color: var(--text);
+}
+
+.queue-total {
+  color: var(--text-tertiary);
+  font: var(--font-caption);
+}
+
+.queue-head-end {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+.queue .btn {
+  height: 24px;
+  padding: 0 var(--space-2);
+  font: var(--font-caption);
+}
+
+.queue > .infobar {
+  flex: none;
+  margin: var(--space-2);
+}
+
+/* The list scrolls. The window and the screen below it do not. */
+.job-list {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* One job: the mark of its state, the clip, the target, then the progress or the actions. */
+.job {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) 88px 248px;
+  align-items: center;
+  gap: var(--space-2);
+  height: 32px;
+  padding: 0 var(--space-2) 0 var(--space-3);
+  border-bottom: var(--line) solid var(--stroke);
+}
+
+.job:last-child {
+  border-bottom: 0;
+}
+
+/* The last job that runs or waits: a stronger line above the finished jobs. */
+.job--last:not(:last-child) {
+  border-bottom-color: var(--stroke-control);
+}
+
+.job:hover,
+.job:focus-within {
+  background: var(--surface-hover);
+}
+
+.job.is-focus,
+.job:focus-visible {
+  outline-offset: calc(-1 * var(--line-strong));
+}
+
+.job-name {
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The name of a done job opens the new clip in the editor. */
+button.job-name {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+button.job-name:hover {
+  text-decoration: underline;
+}
+
+.job-target {
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font: var(--font-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.job-end {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+}
+
+.job-end .progress {
+  flex: 1;
+}
+
+.job-percent {
+  width: 32px;
+  color: var(--text-secondary);
+  font: var(--font-caption);
+  text-align: right;
+}
+
+/* "Queued" and "Cancelled". */
+.job-state {
+  color: var(--text-tertiary);
+  font: var(--font-caption);
+}
+
+/* The title of an error: 1 to 3 words. The title attribute has the sentence. */
+.job-error {
+  overflow: hidden;
+  font: var(--font-caption-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.job .icon-btn {
+  min-width: 24px;
+  height: 24px;
+  padding: 0;
+}
+
+.job .icon-btn:hover {
+  background: var(--inv);
+  color: var(--on-inv);
+}
+
+.job .icon-btn .ico {
+  width: 10px;
+  height: 10px;
+}
+
+/* A job that made no clip because the user cancelled it. */
+.job[data-state="cancelled"] .job-name,
+.job[data-state="cancelled"] .mark {
+  color: var(--text-tertiary);
+}
+
+.queue-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  height: 96px;
+  color: var(--text-secondary);
+}

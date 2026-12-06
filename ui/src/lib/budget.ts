@@ -229,7 +229,8 @@ function toEngine(target: ExportTarget, settings: ExportSettings): [EngineTarget
   }
 }
 
-function videoBitrate(limitBytes: number, clipSeconds: number, audioBitrate: number): number | null {
+/** fn8_types::budget::video_bitrate: the video bitrate that fits `limitBytes` for `clipSeconds`, or `null`. */
+export function videoBitrate(limitBytes: number, clipSeconds: number, audioBitrate: number): number | null {
   if (clipSeconds === 0) return null;
   const video = (limitBytes * 8 * SIZE_MARGIN) / clipSeconds - audioBitrate;
   return video < 1 ? null : Math.floor(Math.min(video, U32_MAX));
@@ -273,7 +274,7 @@ export function pickOutput(sourceWidth: number, sourceHeight: number, bitrate: n
 }
 
 /** fn8_types::budget::capped_bitrate: at most 0.2 bits per pixel of `output`. */
-function cappedBitrate(bitrate: number, output: OutputFormat): number {
+export function cappedBitrate(bitrate: number, output: OutputFormat): number {
   return Math.min(bitrate, Math.floor(Math.min(MAX_BITS_PER_PIXEL * output.width * output.height * output.fps, U32_MAX)));
 }
 

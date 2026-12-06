@@ -8,6 +8,8 @@
     checked?: boolean;
     /** Data: the label is data (data-content), `detail` follows it in the hint color, and `title` is the tooltip. */
     data?: { detail: string; title: string };
+    /** The user cannot select the item: gray, `aria-disabled`, skipped by the keys. */
+    disabled?: boolean;
     run: () => void;
   }
 </script>
@@ -29,7 +31,7 @@
   }: { items: (MenuItem | null)[]; aria: string; end?: boolean; up?: boolean; onclose: (chosen: boolean) => void } =
     $props();
 
-  const indexes = $derived(items.flatMap((item, index) => (item === null ? [] : [index])));
+  const indexes = $derived(items.flatMap((item, index) => (item === null || item.disabled ? [] : [index])));
   let active = $state(0);
   let menu = $state<HTMLElement | null>(null);
 
@@ -40,7 +42,7 @@
 
   function choose(index: number) {
     const item = items[index];
-    if (!item) return;
+    if (!item || item.disabled) return;
     onclose(true);
     item.run();
   }
@@ -84,10 +86,11 @@
         class:is-active={index === active}
         role={item.checked === undefined ? "menuitem" : "menuitemradio"}
         aria-checked={item.checked === undefined ? undefined : item.checked}
+        aria-disabled={item.disabled || undefined}
         tabindex="-1"
         title={item.data?.title}
         data-index={index}
-        onmouseenter={() => focusItem(index)}
+        onmouseenter={() => !item.disabled && focusItem(index)}
         onclick={() => choose(index)}
         onkeydown={() => {}}
       >

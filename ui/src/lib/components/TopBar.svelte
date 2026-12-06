@@ -1,6 +1,7 @@
 <script lang="ts">
   import { app, errorText, refreshStatus, showSnack } from "../app.svelte";
   import { backend } from "../backend";
+  import { clipEncode } from "../budget";
   import { limitMb } from "../format";
   import type { IconName } from "../icons";
   import Icon from "./Icon.svelte";
@@ -26,7 +27,17 @@
       case "off":
         return { icon: "state-off", text: "Off", full: "Off. Starts when a game has focus." };
       case "buffering": {
-        const parts = [...(status.game ? [status.game] : []), `${status.clip_seconds} s`, `${limitMb(status.limit_bytes)} MB`];
+        // The size rule of the config (design/v2/spec.md section 15.5 rule 4): `100 MB`, `20 Mbps`, `Quality 80`.
+        const size = app.config ? clipEncode(app.config).size : null;
+        const rule =
+          size?.kind === "bitrate"
+            ? `${limitMb(size.bps)} Mbps`
+            : size?.kind === "quality"
+              ? `Quality ${size.quality}`
+              : status.limit_bytes === 0
+                ? "No limit"
+                : `${limitMb(status.limit_bytes)} MB`;
+        const parts = [...(status.game ? [status.game] : []), `${status.clip_seconds} s`, rule];
         return { icon: "state-buffering", text: parts.join(" · "), full: `Buffering: ${parts.join(", ")}` };
       }
       case "saving":

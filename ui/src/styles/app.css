@@ -298,15 +298,3 @@ input.visually-hidden {
 .playhead-grab .playhead {
   left: 5px;
 }
-
-/* The Smooth row of the export panel: the label, the help glyph and the switch. */
-.panel-row {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.panel-row .switch {
-  margin-left: auto;
-}

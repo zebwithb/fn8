@@ -245,8 +245,8 @@ def statusbar(mode: str, left: str = "", keys: bool = True, queue: str = "") -> 
     return f'<footer class="statusbar"><span class="statusbar-mode">{mode}</span>{left}{end}</footer>'
 
 
-def page(title: str, body: str, sheet: bool = False, css: str = "") -> str:
-    """`css`: one more style sheet in screens/, for the pages that need it."""
+def page(title: str, body: str, sheet: bool = False) -> str:
+    """One page with the style sheets of the design."""
     body_attrs = 'class="sheet" data-sheet' if sheet else 'class="app"'
     return (
         "<!doctype html>\n"
@@ -257,8 +257,7 @@ def page(title: str, body: str, sheet: bool = False, css: str = "") -> str:
         '<meta name="viewport" content="width=1280">\n'
         '<link rel="stylesheet" href="../tokens.css">\n'
         '<link rel="stylesheet" href="../components.css">\n'
-        + (f'<link rel="stylesheet" href="{css}">\n' if css else "")
-        + '<link rel="stylesheet" href="mock.css">\n'
+        '<link rel="stylesheet" href="mock.css">\n'
         '<script src="mock.js"></script>\n'
         "</head>\n"
         f"<body {body_attrs}>\n{body}\n</body>\n"
@@ -459,7 +458,6 @@ def library(
     selecting: bool = False,
     overlay: str = "",
     queue: str = "",
-    css: str = "",
 ) -> str:
     """`overlay`: a part that lies on the screen, above the status bar (the queue). `queue`: the Queue button."""
     if not grid:
@@ -473,7 +471,7 @@ def library(
         + statusbar(mode, FOLDER_LINK, queue=queue)
         + "</main>"
     )
-    return page(title, body, css=css)
+    return page(title, body)
 
 
 def grid_with(states: dict[str, str], overrides: dict[str, dict] | None = None, selecting: bool = False, days: list | None = None, query: str = "") -> str:
@@ -909,7 +907,6 @@ def editor(
     stage: str = "",
     extra: str = "",
     queue: str = "",
-    css: str = "",
     status_html: str = "",
 ) -> str:
     """One editor screen. `length` is the length of the export. `stage` is what lies on the picture (crop, text).
@@ -940,7 +937,7 @@ def editor(
         + statusbar("Editor", data(file, "path"), queue=queue)
         + "</main>"
     )
-    return page(title, body, css=css)
+    return page(title, body)
 
 
 MALENIA = dict(
@@ -1200,7 +1197,6 @@ def settings(
     extra: str = "",
     title: str = "",
     queue: str = "",
-    css: str = "",
     status_html: str = "",
 ) -> str:
     """One settings section. `fill`: the section takes the height of the pane, so that a list in it scrolls and the page does not.
@@ -1221,7 +1217,7 @@ def settings(
         + statusbar("Settings", data("fn8 0.1.0"), queue=queue)
         + "</main>"
     )
-    return page(title or f"Settings, {current}", body, css=css)
+    return page(title or f"Settings, {current}", body)
 
 
 def settings_clip() -> str:
@@ -1612,14 +1608,13 @@ def settings_app() -> str:
 # Each graphics card, clip and number below is invented: build.py reads no hardware and no file.
 # The PC of these mockups has a screen of 2560 x 1440.
 
-# The styles of this section. The file follows the rules of components.css (tokens only, no radius).
-ADVANCED_CSS = "components-advanced.css"
+# The styles of this section are at the end of components.css (tokens only, no radius).
 
 RESOLUTIONS = ["Auto", "720p", "1080p", "1440p", "4K"]
 LIMITS = ["20 MB", "50 MB", "Custom"]
 LIMITS_ADVANCED = ["20 MB", "50 MB", "100 MB", "500 MB", "1 GB", "Custom"]
 SIZE_MODES = ["Limit", "Bitrate", "Quality"]
-ENCODER_SPEEDS = ["Fast", "Balanced", "Quality"]
+ENCODER_SPEEDS = ["Fast", "Balanced", "Slow"]
 FRAME_RATES = ["30", "60", "120", "144", "240"]
 PROFILES = [
     ("Fluid", "AV1 at 60 fps, and long clips get a smaller picture."),
@@ -1645,7 +1640,7 @@ TIP_FLOOR = "The lowest quality in bits per pixel before fn8 uses a smaller pict
 TIP_FLOOR_OFF = "Quality has no bitrate, so the floor does not apply."
 TIP_MAX_FPS = "The highest frame rate of a clip, and a higher rate needs more bits for the same picture."
 TIP_AUDIO_BITRATE = "A higher value leaves less of the size limit for the picture."
-TIP_ENCODER_SPEED = "Fast uses the least of the graphics card, and Quality gives the best picture for each bit."
+TIP_ENCODER_SPEED = "Fast uses the least of the graphics card, and Slow gives the best picture for each bit."
 TIP_GPU = "Auto uses the graphics card that shows the game, so no frame moves between cards."
 TIP_ENCODER = "The encoder that the recorder uses now."
 TIP_NO_ENCODER = "This graphics card has no video encoder, so select a different GPU."
@@ -1896,10 +1891,12 @@ def job(name: str, target_name: str, state: str, percent: int = 0, size: str = "
     )
 
 
-def queue_panel(jobs: list[str], finished: bool = True, head: str = "", bar: str = "") -> str:
-    """The export queue: it opens above the status bar. `finished`: a job is done, failed or cancelled, so Clear is on."""
+def queue_panel(jobs: list[str], finished: bool = True, wait: bool = False, bar: str = "") -> str:
+    """The export queue: it opens above the status bar. `finished`: a job is done, failed or cancelled, so Clear is on.
+    `wait`: the switch `Wait for game` is on."""
     listing = f'<ul class="job-list" aria-label="Exports">{"".join(jobs)}</ul>' if jobs else f'<div class="queue-empty">{mark("info")}<span>No exports</span></div>'
     clear = button("Clear", attrs='title="Remove the finished exports (Shift+Del)"' if finished else "disabled")
+    head = f'<span class="label">Wait for game</span>{help_tip("Wait for game", TIP_WAIT, "help--end")}{switch("Wait for game", wait)}'
     return (
         '<section class="queue" role="dialog" aria-label="Queue">'
         f'<header class="queue-head"><h2 class="label">Queue</h2>{data(str(len(jobs)), "queue-total")}<div class="queue-head-end">{head}{clear}</div></header>'
@@ -1914,7 +1911,7 @@ STATUS_100 = "Valorant · 30 s · 100 MB"
 def clip_view(title: str, rows: str, **more) -> str:
     """Settings > Clip with the styles and the Queue button of this section."""
     more.setdefault("queue", QUEUE_IDLE)
-    return settings("Clip", rows, css=ADVANCED_CSS, title=title, **more)
+    return settings("Clip", rows, title=title, **more)
 
 
 def settings_advanced_off() -> str:
@@ -2080,7 +2077,6 @@ def advanced_export(title: str, custom_badge: str, fields: str, meter: str) -> s
         panel=panel,
         tool_row=tools(),
         queue=QUEUE_IDLE,
-        css=ADVANCED_CSS,
         status_html=recorder_status(STATUS_100),
         **CLUTCH,
     )
@@ -2116,17 +2112,6 @@ def editor_export_quality() -> str:
     )
 
 
-def editor_export_format() -> str:
-    """Proposal 1: Format selects the codec of one export."""
-    extra = f'<span>Format</span><div>{segmented(["AV1", "H.264"], "H.264", "Format")}</div>'
-    return advanced_export(
-        "Editor, export, proposal: Format",
-        badge("62.5", "100 MB"),
-        custom_fields("Limit", "100", "1080p", extra),
-        size_meter("62.5", "100 MB", 62.5, "1920 x 1080 · 60 fps · 20.0 s"),
-    )
-
-
 def queued_panel(main: str) -> str:
     """The export panel of the Malenia clip, with Export as a job of the queue."""
     return '<h2 class="label">Export</h2>' + malenia_targets() + size_meter("19.0", "20 MB", 95, "1600 x 900 · 60 fps · 34.0 s") + export_actions_queue(main)
@@ -2141,7 +2126,6 @@ def editor_export_queued() -> str:
         panel=queued_panel(main),
         tool_row=tools(),
         queue=queue_button(running=1, percent=12),
-        css=ADVANCED_CSS,
         **MALENIA_TRIM,
     )
 
@@ -2156,7 +2140,6 @@ def editor_export_done() -> str:
         tool_row=tools(),
         extra=done,
         queue=queue_button(done=1),
-        css=ADVANCED_CSS,
         **MALENIA_TRIM,
     )
 
@@ -2174,7 +2157,6 @@ def export_queue() -> str:
         "Export queue, running, queued and done",
         overlay=queue_panel([JOB_RUNNING] + JOBS_QUEUED + JOBS_DONE),
         queue=queue_button(running=1, queued=2, percent=62, is_open=True),
-        css=ADVANCED_CSS,
     )
 
 
@@ -2187,7 +2169,6 @@ def export_queue_running() -> str:
         tool_row=tools(),
         extra=queue_panel([job("Malenia, finally", "Fit 20 MB", "running", percent=12)], finished=False),
         queue=queue_button(running=1, percent=12, is_open=True),
-        css=ADVANCED_CSS,
         **MALENIA_TRIM,
     )
 
@@ -2199,7 +2180,7 @@ def export_queue_done() -> str:
         job("Ace on Mirage", "Fit 20 MB", "done", size="19.0", limit="20 MB"),
         job("Malenia, finally", "Fit 20 MB", "done", size="18.7", limit="20 MB"),
     ] + JOBS_DONE
-    return library("Export queue, done", overlay=queue_panel(jobs), queue=queue_button(done=5, is_open=True), css=ADVANCED_CSS)
+    return library("Export queue, done", overlay=queue_panel(jobs), queue=queue_button(done=5, is_open=True))
 
 
 def export_queue_failed() -> str:
@@ -2209,7 +2190,7 @@ def export_queue_failed() -> str:
         job("Clutch 1v3 on Ascent", "Quality 80", "cancelled"),
         job("Malenia, finally", "Fit 20 MB", "done", size="18.7", limit="20 MB"),
     ]
-    return library("Export queue, failed and cancelled", overlay=queue_panel(jobs), queue=queue_button(failed=1, is_open=True), css=ADVANCED_CSS)
+    return library("Export queue, failed and cancelled", overlay=queue_panel(jobs), queue=queue_button(failed=1, is_open=True))
 
 
 def export_queue_empty() -> str:
@@ -2219,15 +2200,13 @@ def export_queue_empty() -> str:
 
 
 def export_queue_waiting() -> str:
-    """Proposal 2: Wait for game is on and a game records, so the 3 jobs wait."""
-    head = f'<span class="label">Wait for game</span>{help_tip("Wait for game", TIP_WAIT, "help--end")}{switch("Wait for game", True)}'
+    """Wait for game is on and a game records, so the 3 jobs wait. Run now starts them."""
     bar = infobar("info", "Waiting", "Valorant", TIP_WAITING, button("Run now"), role="status", tip_cls="help--end")
     jobs = [job("Malenia, finally", "Fit 20 MB", "queued")] + JOBS_QUEUED
     return library(
-        "Export queue, proposal: Wait for game",
-        overlay=queue_panel(jobs, finished=False, head=head, bar=bar),
+        "Export queue, waiting for the game",
+        overlay=queue_panel(jobs, finished=False, wait=True, bar=bar),
         queue=queue_button(queued=3, is_open=True, waiting=True),
-        css=ADVANCED_CSS,
     )
 
 
@@ -2685,8 +2664,7 @@ PAGES = {
     "export-queue-done": ("Export queue, done", "Edit, Copy and Folder for each new clip", export_queue_done),
     "export-queue-failed": ("Export queue, failed and cancelled", "The error text and Retry", export_queue_failed),
     "export-queue-empty": ("Export queue, empty", "The queue in the settings", export_queue_empty),
-    "editor-export-format": ("Proposal 1: Format", "The codec of one export", editor_export_format),
-    "export-queue-waiting": ("Proposal 2: Wait for game", "The queue waits while a game records", export_queue_waiting),
+    "export-queue-waiting": ("Export queue, waiting", "Wait for game: the queue waits while a game records", export_queue_waiting),
     "first-run-1": ("First run 1: encoder", "The check passed", first_run_1),
     "first-run-1-failed": ("First run 1: encoder error", "The check failed", first_run_1_failed),
     "first-run-2": ("First run 2: limit", "20 MB or 50 MB", first_run_2),

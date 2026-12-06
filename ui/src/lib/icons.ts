@@ -18,6 +18,8 @@ export const ICONS = {
   bang: "M7 2 H9 V10 H7 Z M7 12 H9 V14 H7 Z",
   info: "M7 2 H9 V4 H7 Z M7 6 H9 V14 H7 Z",
   more: "M2 6.5 H5 V9.5 H2 Z M6.5 6.5 H9.5 V9.5 H6.5 Z M11 6.5 H14 V9.5 H11 Z",
+  /** A cancelled job of the export queue (design/v2/build.py `minus`). */
+  minus: "M3 7 H13 V9 H3 Z",
   star: star(),
   "star-off": `${star()} ${star(0.58)}`,
   play: "M4 2 L13 8 L4 14 Z",

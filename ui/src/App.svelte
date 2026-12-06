@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
 
-  import { app, loadConfig, showSnack, watchStatus, watchUpdates } from "./lib/app.svelte";
+  import { app, loadConfig, showSnack, toggleQueue, watchExports, watchStatus, watchUpdates } from "./lib/app.svelte";
   import { backend } from "./lib/backend";
   import Snackbar from "./lib/components/Snackbar.svelte";
   import TopBar from "./lib/components/TopBar.svelte";
@@ -41,13 +41,19 @@
     void backend.setFrameTheme(dark).catch(() => {});
   });
 
-  /** Global keys: Ctrl+1 Library, Ctrl+, Settings, ? the Keys list, Esc closes it. */
+  /** Global keys: Ctrl+1 Library, Ctrl+, Settings, ? the Keys list, Q the queue, Esc closes the Keys list. */
   function onkeydown(event: KeyboardEvent) {
     const typing = event.target instanceof HTMLInputElement && (event.target.type === "text" || event.target.type === "number");
+    const plain = !typing && !event.ctrlKey && !event.altKey && !event.metaKey && route.screen !== "setup";
     if (event.ctrlKey && event.key === "1" && route.screen !== "setup") location.hash = "#/library";
     else if (event.ctrlKey && event.key === "," && route.screen !== "setup") location.hash = "#/settings";
-    else if (event.key === "?" && !typing && route.screen !== "setup") app.keysOpen = !app.keysOpen;
-    else if (event.key === "Escape" && app.keysOpen) app.keysOpen = false;
+    else if (event.key === "?" && plain) {
+      app.keysOpen = !app.keysOpen;
+      if (app.keysOpen) toggleQueue(false);
+    } else if (event.key.toLowerCase() === "q" && plain) {
+      toggleQueue();
+      if (!app.queueOpen) document.querySelector<HTMLElement>(".queue-btn")?.focus();
+    } else if (event.key === "Escape" && app.keysOpen) app.keysOpen = false;
     else return;
     event.preventDefault();
     event.stopImmediatePropagation();
@@ -57,6 +63,7 @@
     const onHash = () => {
       route = parse(location.hash);
       app.keysOpen = false;
+      app.queueOpen = false;
     };
     const scheme = matchMedia("(prefers-color-scheme: dark)");
     const onScheme = () => (systemDark = scheme.matches);
@@ -65,6 +72,7 @@
     window.addEventListener("keydown", onkeydown, true);
     const stopStatus = watchStatus();
     const stopUpdates = watchUpdates();
+    const stopExports = watchExports();
     void Promise.all([loadConfig(), backend.isFirstRun(), backend.takeUpdated().catch(() => null)]).then(([, first, updated]) => {
       if (first && route.screen !== "setup") location.hash = "#/setup/1";
       else if (updated) {
@@ -80,6 +88,7 @@
       window.removeEventListener("keydown", onkeydown, true);
       stopStatus();
       stopUpdates();
+      stopExports();
     };
   });
 </script>

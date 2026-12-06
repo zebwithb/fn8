@@ -1,9 +1,10 @@
 // State that more than one screen reads: the recorder status, the config,
-// the snackbar, the open Keys list and the theme.
+// the snackbar, the open Keys list, the export queue and the theme.
 
 import { backend } from "./backend";
+import { exportFailure, fileStem, timeOfDay } from "./format";
 import type { IconName } from "./icons";
-import type { Config, Status, UpdateInfo } from "./types";
+import type { ClipMeta, Config, QueuedExport, Status, UpdateInfo } from "./types";
 import { type CheckState, type DownloadState, UpdateChecker } from "./update_check";
 
 /** How often the window asks for the status while the recorder does not run. */
@@ -23,7 +24,7 @@ export interface Snack {
   /** Keys after the text, for example ["Ctrl", "V"]. */
   keys?: string[];
   /** A size badge after the text. */
-  badge?: { bytes: number; limit: number };
+  badge?: { bytes: number; limit: number | null; estimate?: boolean };
   action?: { label: string; hint?: string; primary?: boolean; run: () => void };
   /** 8 s instead of 4 s. */
   undo?: boolean;
@@ -37,6 +38,12 @@ export const app = $state({
   /** The id of the open snackbar: a new snackbar gets a new id. */
   snackId: 0,
   keysOpen: false,
+  /** The jobs of the export queue, oldest first (the event `exports`). */
+  jobs: [] as QueuedExport[],
+  /** The list of the export queue is open (design/v2/spec.md section 15.8). */
+  queueOpen: false,
+  /** The name of each clip of the queue by its path: the title, or the game and the time. */
+  clipNames: {} as Record<string, string>,
   /** A newer version (a local package or the release on GitHub), or `null`. */
   update: null as UpdateInfo | null,
   /** The state of the last update check, for the row `Version` of Settings > App. */
@@ -44,6 +51,90 @@ export const app = $state({
   /** The running download of `Install`, or `null`. */
   download: null as DownloadState | null,
 });
+
+/** The name of a clip in the queue and in a snackbar: its title, or the game and the time. */
+export function clipName(clip: ClipMeta): string {
+  return clip.title ?? `${clip.game} ${timeOfDay(clip.created_unix_ms)}`;
+}
+
+/** The name of the clip of a job: from the library, else the file name. */
+export function jobName(job: QueuedExport): string {
+  return app.clipNames[job.clip_path] ?? fileStem(job.clip_path);
+}
+
+/** Jobs whose end a screen shows itself (the Fit of the library, Save copy): no snackbar of the queue. */
+const claimed = new Set<number>();
+
+/** The screen that added job `id` shows its end; the queue shows no snackbar for it. */
+export function claimJob(id: number) {
+  claimed.add(id);
+}
+
+/** Read the names of the clips of the queue again from the library. */
+async function readClipNames(): Promise<void> {
+  try {
+    const clips = await backend.listClips({ game: null, favorites_only: false, query: null, sort: "newest" });
+    app.clipNames = Object.fromEntries(clips.map((clip) => [clip.path, clipName(clip)]));
+  } catch {
+    // The names stay as they are; the queue shows the file name of an unknown clip.
+  }
+}
+
+/**
+ * The snackbar of a job that ended while the queue list is closed (spec section 15.8):
+ * `Copied` when fn8 copied the new clip, else `Saved`; the title of the error for a failure.
+ */
+function snackForEnd(job: QueuedExport) {
+  if (app.queueOpen || claimed.has(job.id)) return;
+  const state = job.state;
+  if (state.kind === "done") {
+    const made = state.clip;
+    const badge = { bytes: made.bytes, limit: made.limit_bytes };
+    if (state.copied) {
+      showSnack({ icon: "check", text: "Copied", keys: ["Ctrl", "V"], badge, action: { label: "Folder", run: () => void backend.openFolder(made.path) } });
+    } else {
+      const copy = () =>
+        void backend.copyToClipboard([made.path]).then(
+          () => showSnack({ icon: "check", text: "Copied", keys: ["Ctrl", "V"] }),
+          () => showSnack({ icon: "cross", text: "Failed" }),
+        );
+      showSnack({ icon: "check", text: "Saved", badge, action: { label: "Copy", run: copy } });
+    }
+  } else if (state.kind === "failed") {
+    const id = job.id;
+    showSnack({ icon: "cross", text: exportFailure(state.error).title, detail: jobName(job), action: { label: "Retry", run: () => void backend.retryExportJob(id) } });
+  }
+}
+
+/** Take a new list of the queue: names of new clips, and a snackbar for each job that just ended. */
+function takeJobs(jobs: QueuedExport[]) {
+  const before = new Map(app.jobs.map((job) => [job.id, job.state.kind]));
+  app.jobs = jobs;
+  if (jobs.some((job) => !(job.clip_path in app.clipNames))) void readClipNames();
+  for (const job of jobs) {
+    const was = before.get(job.id);
+    if (was !== undefined && (was === "queued" || was === "running") && (job.state.kind === "done" || job.state.kind === "failed")) snackForEnd(job);
+  }
+}
+
+/** Keep `app.jobs` current while the window is open. */
+export function watchExports(): () => void {
+  const stop = backend.onEvent((event) => {
+    if (event.type === "exports") takeJobs(event.jobs);
+  });
+  void backend.exportJobs().then(
+    (jobs) => takeJobs(jobs),
+    () => undefined,
+  );
+  void readClipNames();
+  return stop;
+}
+
+/** Open or close the list of the queue. The Keys list closes when the queue opens. */
+export function toggleQueue(open = !app.queueOpen) {
+  app.queueOpen = open;
+  if (open) app.keysOpen = false;
+}
 
 let snackTimer: number | undefined;
 let snackLeft = 0;
