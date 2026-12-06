@@ -7,7 +7,7 @@
 
 import type { Backend } from "./backend";
 import { cappedBitrate, clipEncode, exportSettings, hasAv1, NORMAL_MAX_LIMIT_BYTES, pickOutput, predictExport, profileEncoding, videoBitrate } from "./budget";
-import { hasEdits, newEdits, outputMs, validateEdits } from "./edits";
+import { hasEdits, newEdits, outputMs, setHandles, validateEdits } from "./edits";
 import clipsFixture from "./fixtures/clips.json";
 import configFixture from "./fixtures/config.json";
 import gameFoldersFixture from "./fixtures/game_folders.json";
@@ -22,6 +22,7 @@ import updateInfoFixture from "./fixtures/update_info.json";
 import { codeToVk, fileStem, folderOf, mbps, vkLabel } from "./format";
 import { entryFits, normalize, scanGameOf } from "./games";
 import type { GameProgram, GameScan, GameSource, ScanGame } from "./types";
+import { fitTarget, stableJson } from "./versions";
 import type {
   AppInfo,
   ClipCopy,
@@ -34,6 +35,7 @@ import type {
   ExportPredictionRequest,
   ExportRequest,
   ExportState,
+  ExportOutput,
   ExportTarget,
   FileFacts,
   GpuInfo,
@@ -95,6 +97,9 @@ export const SCENARIOS = [
   "queue-done",
   "queue-failed",
   "queue-waiting",
+  // The clip versions (design/v2/screens/library-edited*.html, export-queue-save.html).
+  "versions",
+  "queue-save",
 ] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
@@ -190,24 +195,10 @@ function factsOf(clip: ClipMeta): FileFacts {
   return { bytes, duration_ms, width, height, fps, limit_bytes };
 }
 
-/** JSON with sorted keys: two values with the same content give the same text. */
-function stableJson(value: unknown): string {
-  return JSON.stringify(value, (_, v: unknown) =>
-    v !== null && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v,
-  );
-}
-
 /** fn8_ui::edits_match: a render of `rendered` shows the stored edits (the same edits, or no edits on both sides). */
 function editsMatch(stored: ClipEdits | null, rendered: ClipEdits, durationMs: number): boolean {
   const kept = stored !== null && hasEdits(stored, durationMs) ? stored : null;
   return kept === null ? !hasEdits(rendered, durationMs) : stableJson(kept) === stableJson(rendered);
-}
-
-/** fn8_ui::ExportTarget::for_limit: the target of a Save of a clip with no export yet. */
-function targetForLimit(limit: number | null): ExportTarget {
-  if (limit === null || limit === 20_000_000) return { kind: "fit_20mb" };
-  if (limit === 50_000_000) return { kind: "fit_50mb" };
-  return { kind: "custom", limit_bytes: limit, max_height: null, max_fps: null };
 }
 
 export class MockBackend implements Backend {
@@ -336,6 +327,11 @@ export class MockBackend implements Backend {
       this.updateRecorder();
     }
     if (this.scenario.startsWith("queue")) this.seedQueue();
+    if (this.scenario === "versions") {
+      // library-edited.html: 2 clips with an edited version for Fit 20 MB.
+      this.seedVersion("Malenia, finally", 12_000, 46_000, { kind: "fit_20mb" });
+      this.seedVersion("Clutch 1v3 on Ascent", 4_000, 24_000, { kind: "fit_20mb" });
+    }
   }
 
   /**
@@ -372,6 +368,19 @@ export class MockBackend implements Backend {
     this.state = { ...this.state, encoder: `${encoding.codec}_${vendor}${mark} ${output.width}x${output.height} ${output.fps} fps ${tail}` };
   }
 
+  /**
+   * Give the clip `title` an edited version: the selection `startMs` to `endMs` as its stored
+   * edits, rendered for `target`, as after a done Save (the clip-versions scenarios).
+   */
+  private seedVersion(title: string, startMs: number, endMs: number, target: ExportTarget) {
+    const source = this.clips.find((c) => c.title === title) as ClipMeta;
+    const edits = setHandles(newEdits(source.duration_ms, source.tracks.map((t) => t.id)), startMs, endMs);
+    const request: ExportRequest = { clip_path: source.path, edits, target, copy_to_clipboard: false, keyframe_copy: false, output: "save" };
+    this.edits.set(source.path, structuredClone(edits));
+    this.versions.set(source.path, { path: editedPath(source.path), facts: this.renderFacts(request, this.config), edits, target });
+    this.targets.set(source.path, structuredClone(target));
+  }
+
   /** The jobs of the `queue-*` scenarios: the states of the mockups of the export queue. */
   private seedQueue() {
     const clip = (title: string) => this.clips.find((c) => c.title === title) as ClipMeta;
@@ -382,11 +391,14 @@ export class MockBackend implements Backend {
     });
     const fit20: ExportTarget = { kind: "fit_20mb" };
     const quality: ExportTarget = { kind: "quality", quality: 80, max_height: null, max_fps: null };
+    const mb100: ExportTarget = { kind: "custom", limit_bytes: 100_000_000, max_height: null, max_fps: null };
     const running = (part: number): ExportState => ({ kind: "running", done_ms: Math.round(34_000 * part), total_ms: 34_000 });
-    const seeds: Record<string, [string, ExportTarget, ExportState][]> = {
+    if (this.scenario === "queue-save") this.seedVersion("Ceiling shot", 0, 24_000, fit20);
+    const saved = (title: string): ExportState => ({ kind: "done", clip: this.card(clip(title)), copied: false });
+    const seeds: Record<string, [string, ExportTarget, ExportState, ExportOutput?][]> = {
       queue: [
         ["Ceiling shot", fit20, done("Ceiling shot", 16_852_000, 20_000_000)],
-        ["Widow 4k", { kind: "custom", limit_bytes: 100_000_000, max_height: null, max_fps: null }, done("Widow 4k", 62_452_000, 100_000_000)],
+        ["Widow 4k", mb100, done("Widow 4k", 62_452_000, 100_000_000)],
         ["Malenia, finally", fit20, running(0.62)],
         ["Ace on Mirage", fit20, { kind: "queued" }],
         ["Clutch 1v3 on Ascent", quality, { kind: "queued" }],
@@ -394,7 +406,7 @@ export class MockBackend implements Backend {
       "queue-running": [["Malenia, finally", fit20, running(0.12)]],
       "queue-done": [
         ["Ceiling shot", fit20, done("Ceiling shot", 16_852_000, 20_000_000)],
-        ["Widow 4k", { kind: "custom", limit_bytes: 100_000_000, max_height: null, max_fps: null }, done("Widow 4k", 62_452_000, 100_000_000)],
+        ["Widow 4k", mb100, done("Widow 4k", 62_452_000, 100_000_000)],
         ["Malenia, finally", fit20, done("Malenia, finally", 18_652_000, 20_000_000)],
         ["Ace on Mirage", fit20, done("Ace on Mirage", 18_952_000, 20_000_000)],
         ["Clutch 1v3 on Ascent", quality, done("Clutch 1v3 on Ascent", 211_952_000, null)],
@@ -409,13 +421,21 @@ export class MockBackend implements Backend {
         ["Ace on Mirage", fit20, { kind: "queued" }],
         ["Clutch 1v3 on Ascent", quality, { kind: "queued" }],
       ],
+      // export-queue-save.html: Save jobs and Save as new jobs, and the edited version of a done Save.
+      "queue-save": [
+        ["Widow 4k", mb100, done("Widow 4k", 62_452_000, 100_000_000), "save_as_new"],
+        ["Ceiling shot", fit20, saved("Ceiling shot"), "save"],
+        ["Malenia, finally", fit20, running(0.62), "save"],
+        ["Ace on Mirage", fit20, { kind: "queued" }, "save"],
+        ["Clutch 1v3 on Ascent", quality, { kind: "queued" }, "save_as_new"],
+      ],
     };
     if (this.scenario === "queue-waiting") this.config.ui.wait_for_game = true;
-    for (const [title, target, state] of seeds[this.scenario] ?? []) {
+    for (const [title, target, state, output = "save_as_new"] of seeds[this.scenario] ?? []) {
       const source = clip(title);
-      const request: ExportRequest = { clip_path: source.path, edits: newEdits(source.duration_ms), target, copy_to_clipboard: true, keyframe_copy: false, output: "save_as_new" };
+      const request: ExportRequest = { clip_path: source.path, edits: newEdits(source.duration_ms), target, copy_to_clipboard: output === "save_as_new", keyframe_copy: false, output };
       this.jobs.push({
-        info: { id: this.nextJobId, clip_path: source.path, target, keyframe_copy: false, output: "save_as_new", state, added_unix_ms: Date.now(), run_now: false },
+        info: { id: this.nextJobId, clip_path: source.path, target, keyframe_copy: false, output, state, added_unix_ms: Date.now(), run_now: false },
         request,
         config: structuredClone(this.config),
         stop: null,
@@ -675,7 +695,7 @@ export class MockBackend implements Backend {
       await this.copyToClipboard([path]);
       return { kind: "copied", path: card.edited?.path ?? path };
     }
-    const chosen = target ?? card.last_target ?? targetForLimit(original.limit_bytes);
+    const chosen = target ?? card.last_target ?? fitTarget(original.limit_bytes);
     const pending = [...this.jobs]
       .reverse()
       .find(
@@ -883,25 +903,29 @@ export class MockBackend implements Backend {
     this.jobRunning = false;
   }
 
+  /** The facts of the file that `request` makes with `config`: the prediction, and the limit of its target (Source: the limit of the clip). */
+  private renderFacts(request: ExportRequest, config: Config): FileFacts {
+    const prediction = this.exportPrediction(request, config);
+    return {
+      bytes: prediction.predicted_bytes,
+      duration_ms: prediction.output_ms,
+      width: prediction.output.width,
+      height: prediction.output.height,
+      fps: prediction.output.fps,
+      limit_bytes: request.target.kind === "original" ? this.find(request.clip_path).limit_bytes : prediction.limit_bytes,
+    };
+  }
+
   /** One export with the config of the moment the job joined the queue: the card of the result. */
   private async runExport(job: MockJob, totalMs: number): Promise<ClipMeta> {
     const { request } = job;
-    const prediction = this.exportPrediction(request, job.config);
+    const facts = this.renderFacts(request, job.config);
     const source = this.find(request.clip_path);
     if (request.edits.smooth && !(await this.smoothAvailable())) {
       throw new Error("Smooth is not available: rife-ncnn-vulkan.exe not found");
     }
     if (!request.keyframe_copy) await this.encode(job, totalMs);
     const target = request.target;
-    const limitBytes = target.kind === "original" ? source.limit_bytes : prediction.limit_bytes;
-    const facts: FileFacts = {
-      bytes: prediction.predicted_bytes,
-      duration_ms: prediction.output_ms,
-      width: prediction.output.width,
-      height: prediction.output.height,
-      fps: prediction.output.fps,
-      limit_bytes: limitBytes,
-    };
     this.targets.set(source.path, structuredClone(target));
     if (request.output === "save") {
       this.versions.set(source.path, { path: editedPath(source.path), facts, edits: structuredClone(request.edits), target: structuredClone(target) });
@@ -915,7 +939,7 @@ export class MockBackend implements Backend {
           ? `${target.video_bitrate / 1_000_000} Mbps`
           : target.kind === "quality"
             ? `quality ${target.quality}`
-            : `${(prediction.limit_bytes ?? 0) / 1_000_000} MB`;
+            : `${(facts.limit_bytes ?? 0) / 1_000_000} MB`;
     const stem = fileStem(source.path);
     const folder = folderOf(source.path);
     let path = `${folder}\\${stem} (${suffix}).mp4`;

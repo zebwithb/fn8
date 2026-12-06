@@ -32,6 +32,8 @@ export const ICONS = {
   muted: "M1.5 6 H4.5 L8.5 2 V14 L4.5 10 H1.5 Z M10 5.4 L11.1 4.3 L12.8 6 L14.5 4.3 L15.6 5.4 L13.9 7.1 L15.6 8.8 L14.5 9.9 L12.8 8.2 L11.1 9.9 L10 8.8 L11.7 7.1 Z",
   /** The crossed speaker of a muted lane (design/v2/build.py `mute`). */
   mute: "M1.5 6 H4.5 L8.5 2 V14 L4.5 10 H1.5 Z M10.25 6.5 L11.25 5.5 L12.75 7 L14.25 5.5 L15.25 6.5 L13.75 8 L15.25 9.5 L14.25 10.5 L12.75 9 L11.25 10.5 L10.25 9.5 L11.75 8 Z",
+  /** The edited version of a clip (design/v2/build.py `edit`): a pencil on a size badge and in the Copy button of the editor. */
+  edit: "M11.5 1.5 L14.5 4.5 L13 6 L10 3 Z M9 4 L12 7 L5.5 13.5 L1.5 14.5 L2.5 10.5 Z",
   "state-off": "M1 1 H15 V15 H1 Z M3 3 V13 H13 V3 Z",
   "state-buffering": "M1 1 H15 V15 H1 Z M3 3 V13 H13 V3 Z M5 5 H11 V11 H5 Z",
   "state-saving": "M1 1 H15 V15 H1 Z M7 4 V8 H4 L8 12 L12 8 H9 V4 Z",

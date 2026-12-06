@@ -66,7 +66,12 @@
   const over = $derived(limit !== null && clip.bytes > limit);
   const label = $derived(
     `${clip.title ? `${clip.title}, ` : ""}${clip.game}, ${Math.round(clip.duration_ms / 1000)} seconds, ` +
-      (limit === null ? `${mb(clip.bytes)} megabytes` : `${mb(clip.bytes)} of ${limitMb(limit)} megabytes${over ? ", over the limit" : ""}`),
+      (limit === null ? `${mb(clip.bytes)} megabytes` : `${mb(clip.bytes)} of ${limitMb(limit)} megabytes${over ? ", over the limit" : ""}`) +
+      (clip.edited ? ", edited" : ""),
+  );
+  /** The tooltip of the card: the file, its format and, for an edited version, the size of the original (spec section 16.8). */
+  const cardTitle = $derived(
+    `${fileName(clip.path)} · ${format(clip.width, clip.height, clip.fps)}${clip.edited ? ` · Edited, original ${mb(clip.edited.original.bytes)} MB` : ""}`,
   );
   const favoriteLabel = $derived(clip.favorite ? "Unfavorite" : "Favorite");
   /** Tab order of the controls in the card: only in the card that is the Tab stop. */
@@ -100,7 +105,7 @@
   tabindex={focusable ? 0 : -1}
   aria-label={label}
   aria-selected={selected}
-  title="{fileName(clip.path)} · {format(clip.width, clip.height, clip.fps)}"
+  title={cardTitle}
   draggable={!renaming}
   data-path={clip.path}
   onclick={(event) => (event.target as HTMLElement).closest(".thumb-select") === null && onactivate(event)}
@@ -109,7 +114,7 @@
   onfocus={(event) => event.target === event.currentTarget && onfocus()}
 >
   <div class="thumb">
-    <Thumb path={clip.path} />
+    <Thumb path={clip.edited?.path ?? clip.path} />
     <label class="thumb-cell thumb-select">
       <input
         class="visually-hidden"
@@ -201,7 +206,7 @@
         }}>Cancel</button
       >
     {:else}
-      <SizeBadge bytes={clip.bytes} {limit} />
+      <SizeBadge bytes={clip.bytes} {limit} edited={clip.edited !== null} />
       {#if over}
         <button
           class="btn btn--primary"

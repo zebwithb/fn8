@@ -265,6 +265,12 @@ mark {
   bottom: calc(100% + 6px);
 }
 
+/* For a glyph in the middle of a row (Original in the export panel, spec section 16.4): the tooltip is centered on it. */
+.help--center .tip {
+  left: 50%;
+  transform: translateX(-50%);
+}
+
 /* ---------- Mark: a state as a symbol ---------- */
 
 .mark {
@@ -2945,7 +2951,7 @@ button.game-remove:hover {
   z-index: 6;
   display: flex;
   flex-direction: column;
-  width: 600px;
+  width: 640px;
   max-height: 60%;
   border: var(--line) solid var(--text);
   background: var(--surface-raised);
@@ -2997,7 +3003,7 @@ button.game-remove:hover {
 /* One job: the mark of its state, the clip, the target, then the progress or the actions. */
 .job {
   display: grid;
-  grid-template-columns: 20px minmax(0, 1fr) 88px 248px;
+  grid-template-columns: 20px minmax(0, 1fr) 120px 272px;
   align-items: center;
   gap: var(--space-2);
   height: 32px;
@@ -3113,4 +3119,65 @@ button.job-name:hover {
   gap: var(--space-2);
   height: 96px;
   color: var(--text-secondary);
+}
+
+/* ---------- Clip versions: the edited mark, Save, Copy and the tag of a new clip ---------- */
+
+/* The first cell of a size badge whose file is the edited version of a clip: a pencil. */
+.badge-edit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  border-right: var(--line) solid var(--stroke-control);
+}
+
+.badge-edit .ico {
+  width: 12px;
+  height: 12px;
+}
+
+.badge-size--over .badge-edit {
+  border-right-color: var(--on-inv);
+}
+
+/* The main button of the export panel with no work to do: Saved, Queued, or the percent of its Save job. */
+.save-btn[aria-disabled="true"],
+.save-btn[aria-disabled="true"]:hover {
+  border-color: var(--stroke-control);
+  background: var(--control);
+  cursor: default;
+}
+
+.save-btn .btn-state .ico,
+.copy-btn .ico {
+  width: 12px;
+  height: 12px;
+}
+
+/* The Copy button of the editor header while its Save job waits or runs. */
+.copy-btn[aria-busy="true"],
+.copy-btn[aria-busy="true"]:hover {
+  border-color: var(--text);
+  background: var(--selected);
+  cursor: default;
+}
+
+/* The tag of a job or of a result of Save as new: a separate clip. */
+.kind-tag {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 16px;
+  padding: 0 var(--space-1);
+  border: var(--line) solid var(--stroke-control);
+  color: var(--text-secondary);
+  font: var(--font-caption-strong);
+  letter-spacing: var(--label-spacing);
+  text-transform: uppercase;
+  vertical-align: top;
+}
+
+.job-target .kind-tag {
+  margin-left: 6px;
 }

@@ -27,10 +27,18 @@
 //      with the count of the jobs that run or wait (spec section 15.12);
 //    - games-list: an index that has no name, does not scroll, ends below the
 //      window or makes a container or the page higher than its box;
-//    - console: a console error, a page error or a failed request.
+//    - console: a console error, a page error or a failed request;
+//    - versions (design/v2/spec.md section 16.14): a pencil on a size badge
+//      without the hidden word Edited (or the reverse), a card that says edited
+//      without the pencil, a Save button with no state or that is the primary
+//      button in a state other than `save`, a Save meter that disagrees with its
+//      percent, Original on or off against the edited version, a Copy button
+//      that does not say what the state of Save needs, a job of the wrong kind.
 //    The words rule also fails on a source of a game (.game-source) of more
-//    than 3 words, and the overflow rule also covers the head of the index,
-//    each row and each folder cell.
+//    than 3 words and on a button of more than 2 words (the one exception is the
+//    owner's `Save as new`). The overflow rule also covers the head of the
+//    index, each row, each folder cell, the target of a job, and the height of
+//    the export panel.
 // 3. Side-by-side sheets in scratch/u2/: the app next to each mockup of
 //    design/v2/screens/, dark and light. The editor sheets (WP-U3) also go to
 //    scratch/u3/sheets/.
@@ -65,10 +73,12 @@ const NO_OVERFLOW_X =
   ".setting, .setting-control, .firstrun-body, .firstrun-foot, .choices, .choice, .stepper, .check, .infobar, .snackbar, " +
   ".menu-item, .custom-fields, .keys-list, .badge-size, .btn, .icon-btn, .segmented, .switch, .tip, " +
   ".tools, .tool-group, .tl-head, .lane-row, .speed, .cut-tag, .video-text-tools, .panel-row, " +
-  ".game-head, .game-head-end, .game, .exe, .clip-output, .size-meter-none, .statusbar-end, .queue, .queue-head, .queue-head-end, .job, .job-end";
+  ".game-head, .game-head-end, .game, .exe, .clip-output, .size-meter-none, .statusbar-end, .queue, .queue-head, .queue-head-end, .job, .job-end, .job-target";
 /** A label (the source of a game) has 3 words or fewer (design/v2/spec.md section 14.12). */
 const LABEL_LIMIT = 3;
 const WORD_LIMIT = 6;
+/** The button names of 3 words that the owner used (design/v2/check.py `buttonNames`). Each other button has 2 words or fewer. */
+const BUTTON_NAMES = ["Save as new"];
 
 const deadline = setTimeout(() => {
   console.error(`Time limit of ${TIME_LIMIT_MS / 1000} s reached.`);
@@ -76,7 +86,7 @@ const deadline = setTimeout(() => {
 }, TIME_LIMIT_MS);
 
 /** The rules, run in the page. Returns one line for each problem, with the rule name first. */
-function pageRules([noOverflowX, wordLimit, width, height, labelLimit]: [string, number, number, number, number]): string[] {
+function pageRules([noOverflowX, wordLimit, width, height, labelLimit, buttonNames]: [string, number, number, number, number, string[]]): string[] {
   const problems = new Set<string>();
   const describe = (element: Element) => {
     const name = typeof element.className === "string" ? element.className : (element.getAttribute("class") ?? "");
@@ -197,6 +207,15 @@ function pageRules([noOverflowX, wordLimit, width, height, labelLimit]: [string,
     for (const part of copy.querySelectorAll(".hint, svg")) part.remove();
     if (countWords(copy.textContent ?? "") > 0) continue;
     if ((control.getAttribute("aria-label") ?? "").trim() === "") problems.add(`name: ${describe(control)} has no word and no aria-label`);
+  }
+  // A button has 2 words or fewer. The one name of 3 words is the name that the owner used
+  // (design/v2/check.py `buttonNames`: `Save as new`). Data, key hints and hidden text do not count.
+  for (const control of document.body.querySelectorAll("button, .btn, .icon-btn, [role=button], [role=menuitem]")) {
+    if (control.closest("[data-content], [role=tooltip]") !== null || !visible(control)) continue;
+    const copy = control.cloneNode(true) as Element;
+    for (const part of copy.querySelectorAll("[data-content], [role=tooltip], .hint, .kbd, .visually-hidden, svg")) part.remove();
+    const text = (copy.textContent ?? "").trim().replace(/\s+/g, " ");
+    if (countWords(text) > 2 && !buttonNames.includes(text)) problems.add(`words: ${describe(control)} the button '${text.slice(0, 60)}' has ${countWords(text)} words, the limit is 2`);
   }
 
   // Sound lanes (design/v2/spec.md section 13.3): a named group, a named waveform, exactly one mute
@@ -326,6 +345,71 @@ function pageRules([noOverflowX, wordLimit, width, height, labelLimit]: [string,
       if (shown !== todo) problems.add(`queue: ${where}: the Queue button shows ${shown} jobs, and ${todo} jobs run or wait`);
     }
   }
+  // Clip versions (design/v2/spec.md section 16.14, the rule of design/v2/check.py): the pencil of
+  // an edited version, the states of Save and Copy, the kind of a job.
+  for (const badge of document.querySelectorAll(".badge-size")) {
+    const pencil = badge.querySelector(".badge-edit") !== null;
+    const says = /\bEdited\b/.test(badge.querySelector(".visually-hidden")?.textContent ?? "");
+    if (pencil !== says) problems.add(`versions: ${describe(badge)} '${(badge.textContent ?? "").trim()}': the pencil cell and the hidden word 'Edited' do not agree (${pencil ? "a pencil" : "no pencil"})`);
+  }
+  for (const card of document.querySelectorAll(".clip-card")) {
+    const badge = card.querySelector(".badge-size");
+    if (badge === null) continue;
+    const pencil = badge.querySelector(".badge-edit") !== null;
+    if (pencil !== /, edited\b/.test(nameOf(card))) problems.add(`versions: ${describe(card)}: the accessible name '${nameOf(card)}' and the pencil of the size badge do not agree (${pencil ? "a pencil" : "no pencil"})`);
+  }
+  const SAVE_STATES = ["save", "none", "saved", "queued", "running"];
+  for (const save of document.querySelectorAll<HTMLButtonElement>(".save-btn")) {
+    const state = save.getAttribute("data-state") ?? "";
+    const where = `${describe(save)} '${nameOf(save)}'`;
+    if (!SAVE_STATES.includes(state)) {
+      problems.add(`versions: ${where}: the Save button has no state (data-state: save, none, saved, queued or running)`);
+      continue;
+    }
+    const primary = save.classList.contains("btn--primary") && !save.disabled && save.getAttribute("aria-disabled") !== "true";
+    if ((state === "save") !== primary) problems.add(`versions: ${where}: only Save with edits that are not saved is the primary button and takes a click (${state})`);
+    if (state === "running") {
+      const meter = save.querySelector(".queue-meter");
+      const fill = save.querySelector(".queue-meter-fill");
+      const percent = Number((nameOf(save).match(/(\d+)%/) ?? [])[1]);
+      const shown = meter === null || fill === null || meter.clientWidth === 0 ? Number.NaN : (fill.getBoundingClientRect().width / meter.clientWidth) * 100;
+      if (!(Math.abs(shown - percent) <= 2)) problems.add(`versions: ${where}: the meter of Save shows ${Math.round(shown)}% and its name says ${percent}%`);
+    }
+    const editor = save.closest(".editor");
+    if (editor === null) continue;
+    const edited = editor.querySelector(".editor-header .badge-edit") !== null;
+    const original = editor.querySelector<HTMLButtonElement>("button.original-btn");
+    if (original === null) problems.add(`versions: ${where}: the panel has no Original button (button.original-btn)`);
+    else if (original.disabled === edited) problems.add(`versions: ${where}: Original is ${original.disabled ? "off" : "on"}, and the clip has ${edited ? "an" : "no"} edited version`);
+    if (state === "saved" && !edited) problems.add(`versions: ${where}: the button says Saved, and the size badge of the header has no pencil`);
+    if (state === "none" && edited) problems.add(`versions: ${where}: the button has nothing to save, and the clip has an edited version`);
+    const copy = editor.querySelector(".editor-header button.copy-btn");
+    if (copy === null) {
+      problems.add(`versions: ${where}: the header has no Copy button (button.copy-btn)`);
+      continue;
+    }
+    const copies = copy.getAttribute("data-copies");
+    const want = state === "saved" ? "edited" : state === "none" ? "original" : "save";
+    if (copies !== want) problems.add(`versions: ${where}: Copy says '${copies}', and the state of Save (${state}) needs '${want}' (data-copies)`);
+    const busy = copy.getAttribute("aria-busy") === "true";
+    if (busy && state !== "queued" && state !== "running") problems.add(`versions: ${where}: Copy waits for a Save job, and Save is not queued or running (${state})`);
+    if (!busy && (copy.querySelector("svg") !== null) !== (copies !== "original")) problems.add(`versions: ${where}: the pencil of Copy shows only when Copy gives the edited clip ('${copies}')`);
+  }
+  for (const job of document.querySelectorAll(".job[data-kind]")) {
+    const kind = job.getAttribute("data-kind");
+    const label = nameOf(job);
+    const where = `${describe(job)} '${label}'`;
+    if (kind !== "save" && kind !== "new") {
+      problems.add(`versions: ${where}: the kind of the job is '${kind}' (data-kind: save or new)`);
+      continue;
+    }
+    if ((kind === "new") !== (job.querySelector(".kind-tag") !== null)) problems.add(`versions: ${where}: only a Save as new job has the tag New (${kind})`);
+    if (!label.includes("Save") || label.includes("Save as new") !== (kind === "new")) problems.add(`versions: ${where}: the accessible name does not say ${kind === "new" ? "Save as new" : "Save"}`);
+    const badge = job.querySelector(".badge-size");
+    if (badge !== null && (badge.querySelector(".badge-edit") !== null) !== (kind === "save")) {
+      problems.add(`versions: ${where}: the size badge of a done Save has the pencil, and the badge of a new clip has none (${kind})`);
+    }
+  }
   // Horizontal overflow of the page and of the containers that must not cut off their content.
   if (document.documentElement.scrollWidth > width) problems.add(`overflow: the page is ${document.documentElement.scrollWidth} px wide`);
   for (const element of document.querySelectorAll(noOverflowX)) {
@@ -333,6 +417,10 @@ function pageRules([noOverflowX, wordLimit, width, height, labelLimit]: [string,
     if (element.scrollWidth > element.clientWidth + 1) {
       problems.add(`overflow: ${describe(element)} content ${element.scrollWidth} px, box ${element.clientWidth} px`);
     }
+  }
+  // The export panel fits the window: its content (the highest panel has 4 buttons in 3 rows) is not higher than the panel.
+  for (const panel of document.querySelectorAll(".panel")) {
+    if (visible(panel) && panel.scrollHeight > panel.clientHeight + 1) problems.add(`overflow: ${describe(panel)} content ${panel.scrollHeight} px high, box ${panel.clientHeight} px`);
   }
   return [...problems];
 }
@@ -349,7 +437,9 @@ interface State {
   setup?: (page: Page) => Promise<void>;
 }
 
-const MALENIA = "#/editor/" + encodeURIComponent("C:\\Users\\Sam\\Videos\\fn8\\Elden Ring\\Elden Ring 2026-12-03 23-05-41.mp4");
+const MALENIA_PATH = "C:\\Users\\Sam\\Videos\\fn8\\Elden Ring\\Elden Ring 2026-12-03 23-05-41.mp4";
+const MALENIA = "#/editor/" + encodeURIComponent(MALENIA_PATH);
+const CEILING = "#/editor/" + encodeURIComponent("C:\\Users\\Sam\\Videos\\fn8\\Rocket League\\Rocket League 2026-12-04 19-58-33.mp4");
 const MIRAGE = "#/editor/" + encodeURIComponent("C:\\Users\\Sam\\Videos\\fn8\\Counter-Strike 2\\Counter-Strike 2 2026-12-04 20-47-33.mp4");
 const WIDOW = "#/editor/" + encodeURIComponent("C:\\Users\\Sam\\Videos\\fn8\\Overwatch 2\\Overwatch 2 2026-12-02 22-10-33.mp4");
 
@@ -357,7 +447,8 @@ const card = (page: Page, title: string) => page.locator(".clip-card", { hasText
 
 const blur = (page: Page) => page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 
-const CLUTCH = "#/editor/" + encodeURIComponent("C:\\Users\\Sam\\Videos\\fn8\\Valorant\\Valorant 2026-12-04 21-30-33.mp4");
+const CLUTCH_PATH = "C:\\Users\\Sam\\Videos\\fn8\\Valorant\\Valorant 2026-12-04 21-30-33.mp4";
+const CLUTCH = "#/editor/" + encodeURIComponent(CLUTCH_PATH);
 
 /** Open the export queue with its key and wait for its list. */
 async function openQueue(page: Page) {
@@ -626,31 +717,86 @@ const STATES: State[] = [
       await page.locator(".size-meter-over-by").waitFor();
     },
   },
+  // Clip versions (WP-U7): the states of the mockups of design/v2/spec.md section 16.
   {
-    name: "editor-export-queued",
+    name: "editor-save",
+    hash: MALENIA,
+    mockup: "editor-save",
+    setup: malenia,
+  },
+  {
+    name: "editor-save-running",
     scenario: "export-slow",
     hash: MALENIA,
-    mockup: "editor-export-queued",
+    mockup: "editor-save-running",
     setup: async (page) => {
       await malenia(page);
-      await page.keyboard.press("Control+Enter");
-      await page.locator(".btn-state", { hasText: "Queued" }).waitFor();
+      await page.keyboard.press("Control+s");
+      // `export-slow` stops at 62 %; the meter then ends its transition.
+      await page.locator('.save-btn[aria-label="Save: running, 62%"]').waitFor();
+      await page.waitForTimeout(400);
     },
   },
   {
-    name: "editor-export-done",
+    name: "editor-saved",
     hash: MALENIA,
-    mockup: "editor-export-done",
+    mockup: "editor-saved",
+    setup: async (page) => {
+      // F8 put the original on the clipboard: the clipboard follows the clip.
+      await page.evaluate((path) => window.fn8Mock!.setClipboard([path]), MALENIA_PATH);
+      await malenia(page);
+      await page.keyboard.press("Control+s");
+      await page.locator('.save-btn[data-state="saved"]').waitFor();
+      await page.locator(".snackbar", { hasText: "Copied" }).waitFor();
+    },
+  },
+  {
+    name: "editor-copy-waiting",
+    scenario: "export-slow",
+    hash: MALENIA,
+    mockup: "editor-copy-waiting",
+    setup: async (page) => {
+      // A job of a different clip runs, so the Save of the copy waits.
+      await page.evaluate(async (path) => {
+        const edits = { start_ms: 0, end_ms: 30_000, parts: [{ start_ms: 0, end_ms: 30_000, removed: false, speed: "1x" as const }], crop_9x16: null, texts: [], tracks: [], mix_gain_db: 0, mix_muted: false, smooth: false };
+        await window.fn8Mock!.queueExport({ clip_path: path, edits, target: { kind: "fit_20mb" }, copy_to_clipboard: false, keyframe_copy: false, output: "save" });
+      }, CLUTCH_PATH);
+      await malenia(page);
+      await page.keyboard.press("Control+c");
+      await page.locator(".snackbar", { hasText: "Copy queued" }).waitFor();
+    },
+  },
+  {
+    name: "editor-original",
+    hash: MALENIA,
+    mockup: "editor-original",
     setup: async (page) => {
       await malenia(page);
-      await page.keyboard.press("Control+Enter");
-      await page.locator(".snackbar", { hasText: "Copied" }).waitFor();
+      await page.keyboard.press("Control+s");
+      await page.locator('.save-btn[data-state="saved"]').waitFor();
+      await page.locator(".original-btn").click();
+      await page.locator(".snackbar", { hasText: "Original" }).waitFor();
+    },
+  },
+  {
+    name: "editor-save-none",
+    hash: CEILING,
+    mockup: "editor-save-none",
+    setup: async (page) => void (await page.locator('.save-btn[data-state="none"]').waitFor()),
+  },
+  {
+    name: "editor-quick-cut",
+    hash: MALENIA,
+    mockup: "editor-quick-cut",
+    setup: async (page) => {
+      await malenia(page);
+      await page.getByRole("button", { name: "Quick cut", exact: true }).hover();
     },
   },
   {
     name: "editor-keys",
     hash: MALENIA,
-    mockup: "editor-keys",
+    mockup: "editor-save-keys",
     setup: async (page) => {
       await malenia(page);
       await page.keyboard.press("?");
@@ -1026,6 +1172,66 @@ const STATES: State[] = [
   { name: "export-queue-failed", scenario: "queue-failed", hash: "#/library", mockup: "export-queue-failed", setup: openQueue },
   { name: "export-queue-empty", hash: "#/settings/clip", mockup: "export-queue-empty", setup: openQueue },
   { name: "export-queue-waiting", scenario: "queue-waiting", hash: "#/library", mockup: "export-queue-waiting", setup: openQueue },
+  // Clip versions (WP-U7): the library, the card menu, Original, the queue and the highest panel.
+  {
+    name: "library-edited",
+    scenario: "versions",
+    hash: "#/library",
+    mockup: "library-edited",
+    setup: async (page) => {
+      // A Save of the Malenia clip is done while the library shows.
+      await page.evaluate(async (path) => {
+        const mock = window.fn8Mock!;
+        mock.exportMs = 100;
+        const edits = (await mock.getClipEdits(path))!;
+        await mock.queueExport({ clip_path: path, edits, target: { kind: "fit_20mb" }, copy_to_clipboard: false, keyframe_copy: false, output: "save" });
+      }, MALENIA_PATH);
+      await page.locator(".snackbar", { hasText: "Saved" }).waitFor();
+      await page.mouse.move(0, HEIGHT - 1);
+    },
+  },
+  {
+    name: "library-edited-menu",
+    scenario: "versions",
+    hash: "#/library",
+    mockup: "library-edited-menu",
+    setup: async (page) => {
+      await card(page, "Malenia, finally").hover();
+      await card(page, "Malenia, finally").getByRole("button", { name: "More" }).click();
+      await page.getByRole("menuitem", { name: "Original" }).waitFor();
+    },
+  },
+  {
+    name: "library-original",
+    scenario: "versions",
+    hash: "#/library",
+    mockup: "library-original",
+    setup: async (page) => {
+      await card(page, "Malenia, finally").hover();
+      await card(page, "Malenia, finally").getByRole("button", { name: "More" }).click();
+      await page.getByRole("menuitem", { name: "Original" }).click();
+      await page.locator(".snackbar", { hasText: "Original" }).waitFor();
+      await page.mouse.move(0, HEIGHT - 1);
+    },
+  },
+  { name: "export-queue-save", scenario: "queue-save", hash: "#/library", mockup: "export-queue-save", setup: openQueue },
+  {
+    name: "editor-save-advanced",
+    scenario: "advanced",
+    hash: CLUTCH,
+    mockup: "editor-save-advanced",
+    setup: async (page) => {
+      // An older edited version of Fit 50 MB, then the new target Custom: the edits are not saved.
+      await page.locator(".size-meter").waitFor();
+      await page.evaluate(() => (window.fn8Mock!.exportMs = 100));
+      await select(page, 4, 24, 30);
+      await page.keyboard.press("3");
+      await page.keyboard.press("Control+s");
+      await page.locator('.save-btn[data-state="saved"]').waitFor();
+      await customAdvanced(page, "Limit");
+      await page.locator('.save-btn[data-state="save"]').waitFor();
+    },
+  },
 ];
 
 async function openState(browser: Browser, base: string, state: State, theme: Theme, errors: string[]): Promise<Page> {
@@ -1073,7 +1279,7 @@ async function openState(browser: Browser, base: string, state: State, theme: Th
 }
 
 async function checkState(page: Page): Promise<string[]> {
-  return page.evaluate(pageRules, [NO_OVERFLOW_X, WORD_LIMIT, WIDTH, HEIGHT, LABEL_LIMIT] as [string, number, number, number, number]);
+  return page.evaluate(pageRules, [NO_OVERFLOW_X, WORD_LIMIT, WIDTH, HEIGHT, LABEL_LIMIT, BUTTON_NAMES] as [string, number, number, number, number, string[]]);
 }
 
 /** Each rule must find its bad input exactly where the script put it. */
@@ -1086,6 +1292,8 @@ async function selfTest(browser: Browser, base: string): Promise<string[]> {
       rule: "words",
       inject: `document.querySelector(".statusbar").append(Object.assign(document.createElement("span"), { textContent: "this label has far more than six words in it" }))`,
     },
+    // A button of 3 words that is not the owner's `Save as new`.
+    { rule: "words", inject: `document.querySelector(".statusbar").append(Object.assign(document.createElement("button"), { className: "btn", textContent: "Export and copy" }))` },
     // The mockups show an open tooltip with the class is-open (components.css).
     { rule: "help", inject: `document.querySelector(".help").classList.add("is-open")` },
     {
@@ -1126,7 +1334,7 @@ async function selfTest(browser: Browser, base: string): Promise<string[]> {
     // The 10 bad queues of design/v2/spec.md section 15.12, on the open queue of the scenario `queue`.
     ...[
       `document.querySelector('.job[data-state="running"]').removeAttribute("data-state")`,
-      `document.querySelector('.job[data-state="running"]').setAttribute("aria-label", "Job 1, running")`,
+      `document.querySelector('.job[data-state="running"]').setAttribute("aria-label", "Job 1, Save as new, Fit 20 MB, running")`,
       `document.querySelector('.job[data-state="running"] .mark').setAttribute("aria-label", "OK")`,
       `document.querySelector('.job[data-state="running"] [role=progressbar]').removeAttribute("role")`,
       `document.querySelector('.job[data-state="running"] .progress-fill').style.width = "20%"`,
@@ -1136,11 +1344,26 @@ async function selfTest(browser: Browser, base: string): Promise<string[]> {
       `document.querySelector(".queue-btn .queue-count").textContent = "7"`,
       `document.querySelector(".queue").style.bottom = "900px"`,
     ].map((inject) => ({ rule: "queue", hash: "#/library", scenario: "queue", queue: true, inject })),
+    // The bad versions of design/v2/spec.md section 16.14: the editor of a clip with edits that are not saved, and the queue.
+    ...[
+      `document.querySelector(".save-btn").removeAttribute("data-state")`,
+      `document.querySelector(".save-btn").setAttribute("data-state", "saved")`,
+      `document.querySelector(".copy-btn").setAttribute("data-copies", "edited")`,
+      `document.querySelector(".original-btn").disabled = false`,
+      `document.querySelector(".editor-header .badge-size").prepend(Object.assign(document.createElement("span"), { className: "badge-edit" }))`,
+      `document.querySelector(".copy-btn").setAttribute("aria-busy", "true")`,
+    ].map((inject) => ({ rule: "versions", hash: MALENIA, inject })),
+    ...[
+      `document.querySelector('.job[data-kind="new"] .kind-tag').remove()`,
+      `document.querySelector('.job[data-kind="save"]').setAttribute("aria-label", "Malenia, finally, Save as new, Fit 20 MB, running, 62%")`,
+      `document.querySelector('.job[data-kind="save"][data-state="done"] .badge-edit').remove()`,
+    ].map((inject) => ({ rule: "versions", hash: "#/library", scenario: "queue-save", queue: true, inject })),
   ];
   for (const { rule, inject, hash, scenario, queue } of cases) {
     const errors: string[] = [];
     const page = await openState(browser, base, { name: `self-test ${rule}`, hash: hash ?? "#/settings/clip", scenario }, "dark", errors);
     if (hash === MALENIA) await page.locator(".wave-peak").first().waitFor();
+    if (hash === MALENIA) await page.locator(".save-btn").waitFor();
     if (hash === "#/settings/games") await page.locator(".game").first().waitFor();
     if (queue) await openQueue(page);
     const clean = [...(await checkState(page)), ...errors];
@@ -1225,4 +1448,4 @@ if (errors.length > 0) {
   console.error(`${errors.length} problem(s):\n${errors.join("\n")}`);
   process.exit(1);
 }
-console.log(`${checked} screens (${STATES.length} states, dark and light), 11 rules, 0 problems. Sheets in ${OUT} and ${OUT_EDITOR}`);
+console.log(`${checked} screens (${STATES.length} states, dark and light), 12 rules, 0 problems. Sheets in ${OUT} and ${OUT_EDITOR}`);

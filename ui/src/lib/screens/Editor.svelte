@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
+  import { SvelteMap } from "svelte/reactivity";
 
-  import { app, claimJob, CONFIRM_MS, errorText, showSnack } from "../app.svelte";
+  import { app, claimJob, CONFIRM_MS, doneSnack, errorText, jobName, markReverted, showSnack } from "../app.svelte";
   import { audioBuffer } from "../audio";
   import { backend } from "../backend";
   import { clipEncode, resolutionHeight, snapSegments, targetLimit } from "../budget";
@@ -57,14 +58,30 @@
   import { followExport, originalOf } from "../exports";
   import { approxTime, clock, dateText, duration, exportFailure, fileName, format, limitMb, mb, seconds, timeOfDay } from "../format";
   import { Player, type PlayerLanes } from "../player";
-  import type { ClipEdits, ClipMeta, ExportPrediction, ExportPredictionRequest, ExportTarget, LevelColumn, Segment, Speed, TrackId } from "../types";
+  import type {
+    ClipEdits,
+    ClipMeta,
+    ExportPrediction,
+    ExportPredictionRequest,
+    ExportRequest,
+    ExportTarget,
+    LevelColumn,
+    QueuedExport,
+    Segment,
+    Speed,
+    TrackId,
+  } from "../types";
+  import { copiesFor, fitTarget, renderKey, saveState } from "../versions";
   import { keptPeakDb } from "../waveform";
 
   // The editor (design/v2/spec.md section 6, version 2.1): the player with the
   // crop frame and the text items, the transport, the edit tools, the timeline
   // with a lane for each sound track, and the export panel. Each edit is one
   // ClipEdits value (WP-U3): fn8 stores it with the clip while the user edits,
-  // Ctrl+Z and Ctrl+Y walk its history, and the export gets it.
+  // Ctrl+Z and Ctrl+Y walk its history. The export panel makes the versions of
+  // the clip (section 16, WP-U7): Save renders the edits into the edited
+  // version, Save as new makes a separate clip, Original deletes the edited
+  // version, and Quick cut is the instant copy with no encode.
 
   let { path }: { path: string } = $props();
 
@@ -83,19 +100,29 @@
     ["Ctrl+Z", "Undo"],
     ["Ctrl+Y", "Redo"],
     ["1-4", "Target"],
-    ["Ctrl+Enter", "Export"],
-    ["Q", "Queue"],
-    ["Ctrl+S", "Save copy"],
+    ["Ctrl+S", "Save"],
+    ["Ctrl+Shift+S", "Save as new"],
     ["Ctrl+C", "Copy"],
+    ["Q", "Queue"],
     ["Esc", "Back"],
   ];
   type Kind = ExportTarget["kind"];
   const TARGETS: { kind: Kind; name: string }[] = [
-    { kind: "original", name: "Original" },
+    { kind: "original", name: "Source" },
     { kind: "fit_20mb", name: "Fit 20 MB" },
     { kind: "fit_50mb", name: "Fit 50 MB" },
     { kind: "custom", name: "Custom" },
   ];
+  /** The tooltips of the main button in each state (spec section 16.11). */
+  const SAVE_TIPS = {
+    save: "Save adds a job that makes the edited version of this clip, and the original stays.",
+    none: "This clip has no edit and fits the target, so there is nothing to save.",
+    queued: "This Save is in the queue, and a later edit needs a new Save.",
+    running: "This Save is in the queue, and a later edit needs a new Save.",
+    saved: "The edited version has each edit, so change an edit or the target to save again.",
+  };
+  /** The `title` of the Copy button for what it gives (spec section 16.5). */
+  const COPY_TITLES = { original: "Copy the original (Ctrl+C)", edited: "Copy the edited version (Ctrl+C)", save: "Save, then copy (Ctrl+C)" };
   /** The lanes of a clip with tracks, in the order of the editor (spec section 6.13). */
   const TRACK_ORDER: TrackId[] = ["game", "discord", "music", "mic"];
   /** The edits wait this long after the last change before fn8 stores them. */
@@ -103,6 +130,8 @@
   /** A Cascadia Mono character is about this part of its font size wide. */
   const CHAR_WIDTH = 0.6;
 
+  /** The card of the clip (WP-L2): the facts of its current version and its edited version. The editor edits the original (`clip`). */
+  let card = $state<ClipMeta | null>(null);
   let clip = $state<ClipMeta | null>(null);
   let missing = $state(false);
   /** Each edit makes a new value (src/lib/edits.ts), so the value needs no deep state. */
@@ -131,9 +160,19 @@
   /** Longest whole-second export lengths for the tooltips, `null` when no length helps. */
   let fitsSeconds = $state<number | null>(null);
   let keeps60Seconds = $state<number | null>(null);
-  /** True for 2 s after a click on Export: the button shows `Queued` and does nothing (spec section 15.7). */
-  let queuedShown = $state(false);
-  let queuedTimer: number | undefined;
+  /** True for 2 s after a click on Save as new: the button shows `Queued` and does nothing (spec section 16.4 rule 4). */
+  let newShown = $state(false);
+  let newTimer: number | undefined;
+  /** The stored edits when the editor opened, for exports: the edits of a Save job that this editor did not add. */
+  let loadedEdits: ClipEdits | null = null;
+  /** The render key (`renderKey`) of each Save job that this editor added: the edits and the target of its click. */
+  const jobKeys = new SvelteMap<number, string>();
+  /** The render key of the edited version, or `null` when the clip has none or its render is not known. */
+  let rendered = $state<string | null>(null);
+  /** The Save job that Copy waits for. `window`: the job has no copy of its own, so this window copies at its end (spec section 16.5 rule 3). */
+  let copyWait = $state<{ id: number; window: boolean } | null>(null);
+  /** The pointer or the keyboard focus is on Quick cut: the hatched bar shows its range (spec section 16.7 rule 6). */
+  let quickCutShown = $state(false);
   /** False when the Smooth helper files are missing: the Smooth switch is off and disabled. */
   let smoothAvailable = $state(true);
   let menuOpen = $state(false);
@@ -196,6 +235,33 @@
   const over = $derived(prediction !== null && limit !== null && prediction.predicted_bytes > limit);
   /** The predicted size of a Quality target is an estimate. */
   const estimate = $derived(target.kind === "quality");
+  /** A Fit target that the clip already fits with its own bitrate: the export would be the clip as it is. */
+  const alreadyFits = $derived.by(() => {
+    const original = predictions.original;
+    return kind !== "original" && prediction !== null && limit !== null && original !== undefined && original.predicted_bytes <= limit && prediction.video_bitrate === original.video_bitrate;
+  });
+  /** The last Save job of this clip that runs or waits (WP-L2: a newer Save replaces an older one). */
+  const saveJob = $derived(clip ? app.jobs.findLast((job) => job.output === "save" && job.clip_path === clip!.path && (job.state.kind === "queued" || job.state.kind === "running")) : undefined);
+  /** The state of the main button (spec section 16.4). */
+  const mainState = $derived(
+    saveState({
+      current: renderKey(exportEdits, durationMs, target),
+      pending: saveJob && (saveJob.state.kind === "queued" || saveJob.state.kind === "running") ? { state: saveJob.state.kind, key: jobKey(saveJob) } : null,
+      rendered,
+      hasVersion: (card?.edited ?? null) !== null,
+      edited,
+      asIs: !edited && (kind === "original" || alreadyFits),
+    }),
+  );
+  const copies = $derived(copiesFor(mainState));
+  /** The Save job that Copy waits for, while it waits or runs. */
+  const copyJob = $derived(copyWait ? app.jobs.find((job) => job.id === copyWait!.id && (job.state.kind === "queued" || job.state.kind === "running")) : undefined);
+  const percentOf = (job: QueuedExport | undefined) => (job?.state.kind === "running" && job.state.total_ms > 0 ? Math.round((job.state.done_ms / job.state.total_ms) * 100) : 0);
+
+  /** The render key of a Save job of this clip: the edits and the target of its click, or the stored edits for a job of another screen. */
+  function jobKey(job: QueuedExport): string {
+    return jobKeys.get(job.id) ?? renderKey(loadedEdits, durationMs, job.target);
+  }
 
   /** The lanes of the timeline: one for each track, or one `Mix` lane for an old clip. */
   const lanes = $derived.by((): LaneView[] => {
@@ -229,7 +295,6 @@
   /** The first notice that applies (design/spec.md section 6.5). */
   const notice = $derived.by((): { kind: "warning" | "info"; title: string; tip: string } | null => {
     if (!clip || !prediction || over) return null;
-    const original = predictions.original;
     const lengthS = Math.round(output / 1000);
     if (prediction.output.below_quality_floor) {
       if (limit === null) return { kind: "warning", title: "Low quality", tip: "This bitrate is low for the picture, so use a smaller resolution or a higher bitrate." };
@@ -239,8 +304,8 @@
     if (kind !== "original" && prediction.output.fps === 30 && clip.fps >= 60 && keeps60Seconds !== null) {
       return { kind: "warning", title: "30 fps", tip: `A selection of ${keeps60Seconds} s or less keeps 60 fps.` };
     }
-    if (kind !== "original" && limit !== null && original && original.predicted_bytes <= limit && prediction.video_bitrate === original.video_bitrate) {
-      return { kind: "info", title: "Already fits", tip: `This clip already fits ${limitMb(limit)} MB, so Save copy or Copy is enough.` };
+    if (alreadyFits && limit !== null) {
+      return { kind: "info", title: "Already fits", tip: `This clip already fits ${limitMb(limit)} MB, so Copy is enough.` };
     }
     if (app.status?.state === "buffering" && app.status.game) {
       return { kind: "warning", title: "Game running", tip: "An export uses the graphics card and can lower the FPS of the game." };
@@ -269,8 +334,8 @@
     return lines.join(" ");
   });
 
-  /** The tooltip of Save copy (spec section 6.6). */
-  const saveCopyTip = $derived.by(() => {
+  /** The tooltip of Quick cut (spec sections 6.6 and 16.7). */
+  const quickCutTip = $derived.by(() => {
     if (!cutsOnly) {
       const needs = [
         speedParts(edits).length > 0 && "speed",
@@ -281,12 +346,12 @@
       ].filter((name): name is string => typeof name === "string");
       const list = needs.length > 1 ? `${needs.slice(0, -1).join(", ")} and ${needs.at(-1)}` : (needs[0] ?? "");
       const subject = list.charAt(0).toUpperCase() + list.slice(1);
-      return `${subject} ${needs.length > 1 ? "need" : "needs"} Export, because Save copy does not encode the video.`;
+      return `${subject} ${needs.length > 1 ? "need" : "needs"} Save, because Quick cut does not encode the video.`;
     }
     if (whole) return "Move a handle first, because this is the whole clip.";
     const size = copyPrediction ? mb(copyPrediction.predicted_bytes) : "?";
-    if (edits.parts.some((p) => p.removed)) return `Save copy is instant and keeps the quality, but each part starts on a whole second (${size} MB).`;
-    return `Save copy is instant and keeps the quality, but cuts on whole seconds (${duration(copySegments[0]?.start_ms ?? 0)} to ${duration(copySegments.at(-1)?.end_ms ?? 0)}, ${size} MB).`;
+    if (edits.parts.some((p) => p.removed)) return `Save as new with no encode: instant, same quality, each part starts on a whole second (${size} MB).`;
+    return `Save as new with no encode: instant, same quality, cuts on whole seconds (${duration(copySegments[0]?.start_ms ?? 0)} to ${duration(copySegments.at(-1)?.end_ms ?? 0)}, ${size} MB).`;
   });
 
   function request(e: ClipEdits, t: ExportTarget, keyframeCopy = false): ExportPredictionRequest | null {
@@ -522,44 +587,138 @@
     await save?.();
   }
 
-  /**
-   * The header `Copy` (Ctrl+C): the clip as the editor shows it (WP-L2). Without edits, or with
-   * saved edits, the clip goes to the clipboard at once; new edits add a Save with a copy to the
-   * queue, and the queue shows its end.
-   */
-  async function copyNow() {
-    if (!clip) return;
-    const source = clip;
-    try {
-      await flushEdits();
-      const done = await backend.copyClip(source.path, target);
-      if (done.kind === "queued") {
-        claimJob(done.id);
-        showSnack({ icon: "check", text: "Queued" });
-      } else if (done.path === source.path) copiedSnack(source.bytes, clipLimit);
-      else showSnack({ icon: "check", text: "Copied", keys: ["Ctrl", "V"] });
-    } catch {
-      showSnack({ icon: "cross", text: "Failed" });
-    }
+  /** The request of a Save or a Save as new of the edits and the target that the editor shows now. */
+  function exportRequest(output: "save" | "save_as_new", copy: boolean): ExportRequest | null {
+    if (!clip || !prediction || prediction.video_bitrate === null || !valid) return null;
+    return { clip_path: clip.path, edits: exportEdits, target, copy_to_clipboard: copy, keyframe_copy: false, output };
   }
 
-  /** `Export` is Save (WP-L2): it renders the edits into the edited version of the clip, adds the job to the queue and keeps the editor open (spec section 15.7). The queue shows the end. */
-  async function exportNow() {
-    if (!clip || queuedShown || !prediction || prediction.video_bitrate === null || !valid) return;
-    if (kind === "original" && !edited) return copy([clip.path], clip.bytes, clipLimit);
+  /** Add a Save job of the edits and the target of the editor (`copy`: the job copies its result). Its ID, or `null` when the export cannot run. */
+  async function queueSave(copy: boolean): Promise<number | null> {
+    const request = exportRequest("save", copy);
+    if (!request) return null;
+    const key = renderKey(request.edits, durationMs, request.target);
+    await flushEdits();
+    const id = await backend.queueExport(request);
+    jobKeys.set(id, key);
+    return id;
+  }
+
+  /**
+   * `Save` (Ctrl+S, design/v2/spec.md section 16.4): a job that renders the edits for the
+   * selected target into the edited version of the clip. It copies nothing (the owner's
+   * answer 2). With no edit and a target that gives the clip as it is, it does what Original
+   * does (rule 6).
+   */
+  async function save() {
+    if (mainState !== "save") return;
+    if (!edited && (kind === "original" || alreadyFits)) return revert();
     try {
-      await flushEdits();
-      await backend.queueExport({ clip_path: clip.path, edits: exportEdits, target, copy_to_clipboard: true, keyframe_copy: false, output: "save" });
-      queuedShown = true;
-      clearTimeout(queuedTimer);
-      queuedTimer = window.setTimeout(() => (queuedShown = false), CONFIRM_MS);
+      await queueSave(false);
     } catch (err) {
       showSnack({ icon: "cross", text: exportFailure(errorText(err)).title });
     }
   }
 
-  /** `Save copy`: an instant keyframe copy. The editor shows its end, not the queue. */
-  async function saveCopy() {
+  /** `Save as new` (Ctrl+Shift+S): a job that makes a separate clip. The button shows `Queued` for 2 s (rule 4). */
+  async function saveAsNew() {
+    const request = exportRequest("save_as_new", false);
+    if (!request || newShown || mainState === "none") return;
+    try {
+      await flushEdits();
+      await backend.queueExport(request);
+      newShown = true;
+      clearTimeout(newTimer);
+      newTimer = window.setTimeout(() => (newShown = false), CONFIRM_MS);
+    } catch (err) {
+      showSnack({ icon: "cross", text: exportFailure(errorText(err)).title });
+    }
+  }
+
+  /** `Original` (rule 5): the Save jobs of the clip stop, the edited version goes, and the edits stay. */
+  async function revert() {
+    if (!clip || !card?.edited) return;
+    const source = clip.path;
+    try {
+      const back = await backend.revertToOriginal(source);
+      card = back;
+      rendered = null;
+      markReverted(source);
+      showSnack({ icon: "check", text: "Original", badge: { bytes: back.bytes, limit: back.limit_bytes } });
+    } catch {
+      showSnack({ icon: "cross", text: "Failed" });
+    }
+  }
+
+  /** Copy waits for Save job `id` (spec section 16.5 rules 2 and 3): the button shows the wait, and the snackbar `Copy queued` has `Cancel`. */
+  function waitForCopy(id: number, byWindow: boolean) {
+    copyWait = { id, window: byWindow };
+    claimJob(id);
+    showSnack({ icon: "more", text: "Copy queued", action: { label: "Cancel", run: () => void backend.cancelExportJob(id) } });
+  }
+
+  /**
+   * The header `Copy` (Ctrl+C, spec section 16.5): the clip as the editor shows it. Saved, or
+   * nothing to save: the current version goes to the clipboard at once (`copyClip`). Edits that
+   * are not saved: one Save job with a copy. A Save of these edits that waits or runs already
+   * gets no second job: this window copies the clip at its end.
+   */
+  async function copyNow() {
+    if (!clip || copyJob) return;
+    const source = clip;
+    try {
+      if (mainState === "saved" || mainState === "none") {
+        await flushEdits();
+        const done = await backend.copyClip(source.path, target);
+        if (done.kind === "queued") waitForCopy(done.id, false);
+        else if (done.path === source.path) copiedSnack(source.bytes, clipLimit);
+        else showSnack({ icon: "check", text: "Copied", keys: ["Ctrl", "V"] });
+      } else if (saveJob && (mainState === "queued" || mainState === "running")) {
+        waitForCopy(saveJob.id, true);
+      } else {
+        const id = await queueSave(true);
+        if (id !== null) waitForCopy(id, false);
+      }
+    } catch (err) {
+      showSnack({ icon: "cross", text: exportFailure(errorText(err)).title });
+    }
+  }
+
+  // The end of the Save job that Copy waits for (rule 5): the snackbar of its result. A job
+  // with no copy of its own gets its copy from this window. A failure or a cancel changes no
+  // clipboard.
+  $effect(() => {
+    const wait = copyWait;
+    if (wait === null) return;
+    const job = app.jobs.find((j) => j.id === wait.id);
+    const state = job?.state;
+    if (state?.kind === "queued" || state?.kind === "running") return;
+    copyWait = null;
+    if (!job || !state) return;
+    if (state.kind === "done" && wait.window && !state.copied) {
+      void backend.copyToClipboard([job.clip_path]).then(
+        () => doneSnack({ ...job, state: { ...state, copied: true } }),
+        () => showSnack({ icon: "cross", text: "Failed" }),
+      );
+    } else if (state.kind === "done") doneSnack(job);
+    else if (state.kind === "failed") showSnack({ icon: "cross", text: exportFailure(state.error).title, detail: jobName(job), action: { label: "Retry", run: () => void backend.retryExportJob(job.id) } });
+  });
+
+  /** The done Save jobs of this clip that the editor took. */
+  const seenDone = new Set<number>();
+  // A done Save of this clip is its new edited version: the header badge and the state of Save follow it.
+  $effect(() => {
+    if (!clip) return;
+    for (const job of app.jobs) {
+      if (job.output !== "save" || job.clip_path !== clip.path || job.state.kind !== "done" || seenDone.has(job.id)) continue;
+      seenDone.add(job.id);
+      card = job.state.clip;
+      rendered = jobKey(job);
+    }
+  });
+
+  /** `Quick cut`: the instant copy with no encode makes a new clip (spec section 16.7). The editor shows its end, not the queue. */
+  async function quickCut() {
     if (!clip || whole || !cutsOnly || !valid) return;
     try {
       const job = await followExport(backend, {
@@ -575,6 +734,7 @@
       showSnack({
         icon: "check",
         text: "Saved",
+        tag: "New",
         badge: { bytes: made.bytes, limit: made.limit_bytes },
         action: { label: "Copy", run: () => copy([made.path], made.bytes, made.limit_bytes) },
       });
@@ -586,7 +746,8 @@
   async function setFavorite() {
     if (!clip) return;
     try {
-      clip = originalOf(await backend.setFavorite(clip.path, !clip.favorite));
+      card = await backend.setFavorite(clip.path, !clip.favorite);
+      clip = originalOf(card);
     } catch {
       showSnack({ icon: "cross", text: "Failed" });
     }
@@ -598,7 +759,8 @@
     const title = titleInput?.value.trim() || null;
     if (save && title !== clip.title) {
       try {
-        clip = originalOf(await backend.setTitle(clip.path, title));
+        card = await backend.setTitle(clip.path, title);
+        clip = originalOf(card);
       } catch {
         showSnack({ icon: "cross", text: "Failed" });
       }
@@ -654,8 +816,8 @@
     const control = target.closest("button, [role=radio], [role=switch], input, [role=slider]") !== null;
     const key = event.key;
     const lower = key.toLowerCase();
-    if (ctrl && key === "Enter") void exportNow();
-    else if (ctrl && lower === "s") void saveCopy();
+    if (ctrl && key === "Enter") void save();
+    else if (ctrl && lower === "s") void (event.shiftKey ? saveAsNew() : save());
     else if (ctrl && lower === "c" && !typing) void copyNow();
     else if (ctrl && lower === "z" && !typing) (event.shiftKey ? redo : undo)();
     else if (ctrl && lower === "y" && !typing) redo();
@@ -711,11 +873,13 @@
         console.warn(errorText(err));
       }
       edits = start;
+      loadedEdits = forExport(start);
+      // The done jobs of the queue are older than this editor: they do not change the card.
+      for (const job of app.jobs) if (job.state.kind === "done") seenDone.add(job.id);
+      card = listed;
       clip = found;
       loaded = true;
       const limitBytes = found.limit_bytes;
-      kind =
-        limitBytes === null || found.bytes <= limitBytes ? "original" : limitBytes === 50_000_000 ? "fit_50mb" : limitBytes === 20_000_000 ? "fit_20mb" : "custom";
       customMb = Math.min((limitBytes ?? 25_000_000) / 1_000_000, maxCustomMb);
       // A new Custom target starts with Limit; Bitrate, Quality and Resolution start with the settings.
       if (app.config) {
@@ -724,6 +888,19 @@
         const height = resolutionHeight(app.config.clip.resolution);
         customHeight = height !== null && height <= found.height ? height : null;
       }
+      // The first target (spec section 16.4): the target of the edited version, of the last export, or the Fit target of the limit of the clip.
+      const first = listed.edited?.target ?? listed.last_target ?? fitTarget(limitBytes);
+      if (first.kind === "custom" || first.kind === "bitrate" || first.kind === "quality") {
+        kind = "custom";
+        customHeight = first.max_height;
+        customFps = first.max_fps;
+        if (first.kind === "custom") customMb = Math.min(first.limit_bytes / 1_000_000, maxCustomMb);
+        else if (first.kind === "bitrate") customMbps = first.video_bitrate / 1_000_000;
+        else customQuality = first.quality;
+        customMode = first.kind === "custom" ? "limit" : first.kind;
+      } else kind = first.kind;
+      // The edited version is the render of the stored edits: its key, for the state `saved`.
+      if (listed.edited?.up_to_date && listed.edited.target) rendered = renderKey(loadedEdits, found.duration_ms, listed.edited.target);
       for (const id of ids) {
         void backend
           .decodeTrack(found.path, id)
@@ -739,6 +916,7 @@
     return () => {
       window.removeEventListener("keydown", onWindowKey);
       clearTimeout(saveTimer);
+      clearTimeout(newTimer);
       void pendingSave?.();
       player?.destroy();
       player = null;
@@ -846,8 +1024,22 @@
           {c.game} · {dateText(c.created_unix_ms)}, {timeOfDay(c.created_unix_ms)} · {duration(c.duration_ms)} · {format(c.width, c.height, c.fps)}
         </p>
       </div>
-      <SizeBadge bytes={c.bytes} limit={clipLimit} />
-      <button class="btn" type="button" onclick={copyNow}>Copy<span class="hint">Ctrl+C</span></button>
+      {#if card?.edited}
+        <SizeBadge bytes={card.bytes} limit={card.limit_bytes} edited title="Edited version. Original: {mb(c.bytes)} MB." />
+      {:else}
+        <SizeBadge bytes={c.bytes} limit={clipLimit} />
+      {/if}
+      {#if copyJob}
+        {@const waitText = copyJob.state.kind === "running" ? `${percentOf(copyJob)}%` : "queued"}
+        <button class="btn copy-btn" type="button" data-copies="save" aria-busy="true" aria-label="Copy: waits for the Save, {waitText}" title="Copy waits for the Save"
+          ><Icon name={copyJob.state.kind === "running" ? "play" : "more"} />Copy{#if copyJob.state.kind === "running"}<span class="hint" data-content>{waitText}</span
+            >{:else}<span class="hint">Queued</span>{/if}</button
+        >
+      {:else}
+        <button class="btn copy-btn" type="button" data-copies={copies} title={COPY_TITLES[copies]} onclick={copyNow}
+          >{#if copies !== "original"}<Icon name="edit" />{/if}Copy<span class="hint">Ctrl+C</span></button
+        >
+      {/if}
       <span class="menu-anchor">
         <button
           class="icon-btn"
@@ -1066,7 +1258,7 @@
         {lanes}
         {oldClip}
         {selectedText}
-        ghosts={cutsOnly ? copySegments : []}
+        ghosts={cutsOnly && quickCutShown ? copySegments : []}
         mediaUrl={backend.mediaUrl(c.path)}
         onrange={setRange}
         onseek={(ms) => seek(ms)}
@@ -1214,27 +1406,73 @@
       {#if notice}
         <InfoBar kind={notice.kind} title={notice.title} tip={notice.tip} />
       {/if}
+      <!-- The versions of the clip (spec section 16.4): Save, Save as new, Original, and Quick cut (the owner kept it as a button). -->
       <div class="export-actions">
         <div class="action-row">
-          {#if kind === "original" && !edited}
-            <button class="btn btn--primary btn--large btn--block" type="button" onclick={exportNow}><span>Copy</span><span class="hint">Ctrl+C</span></button>
-          {:else if queuedShown}
-            <button class="btn btn--primary btn--large btn--block" type="button" aria-live="polite" onclick={() => {}}
-              ><span class="btn-state"><Icon name="check" />Queued</span></button
+          {#if mainState === "save" || mainState === "none"}
+            <button
+              class="btn btn--primary btn--large btn--block save-btn"
+              type="button"
+              data-state={mainState}
+              aria-live="polite"
+              disabled={mainState === "none" || !prediction || prediction.video_bitrate === null || !valid}
+              onclick={save}><span>Save</span><span class="hint">Ctrl+S</span></button
+            >
+          {:else if mainState === "saved"}
+            <button class="btn btn--large btn--block save-btn" type="button" data-state="saved" aria-disabled="true" aria-live="polite" aria-label="Saved"
+              ><span class="btn-state"><Icon name="check" />Saved</span></button
+            >
+          {:else if mainState === "queued"}
+            <button class="btn btn--large btn--block save-btn" type="button" data-state="queued" aria-disabled="true" aria-live="polite" aria-label="Save: queued"
+              ><span class="btn-state"><Icon name="more" />Queued</span></button
             >
           {:else}
+            {@const percent = percentOf(saveJob)}
             <button
-              class="btn btn--primary btn--large btn--block"
+              class="btn btn--large btn--block save-btn"
               type="button"
-              disabled={!prediction || prediction.video_bitrate === null || !valid}
-              onclick={exportNow}><span>Export</span><span class="hint">Ctrl+Enter</span></button
+              data-state="running"
+              aria-disabled="true"
+              aria-live="polite"
+              aria-label="Save: running, {percent}%"
+              ><span class="btn-state"><Icon name="play" /><span data-content>{percent}%</span></span><span class="queue-meter" aria-hidden="true"
+                ><span class="queue-meter-fill" style:width="{percent}%"></span></span
+              ></button
             >
           {/if}
-          <Help subject="Export" text="Export adds the clip to the queue, and the last export copies the new clip." end up />
+          <Help subject="Save" text={SAVE_TIPS[mainState]} end up />
         </div>
         <div class="action-row">
-          <button class="btn btn--block" type="button" disabled={whole || !cutsOnly || !valid} onclick={saveCopy}><span>Save copy</span><span class="hint">Ctrl+S</span></button>
-          <Help subject="Save copy" text={saveCopyTip} end up />
+          {#if newShown}
+            <button class="btn btn--block" type="button" aria-live="polite"><span class="btn-state"><Icon name="check" />Queued</span></button>
+          {:else}
+            <button class="btn btn--block" type="button" disabled={mainState === "none" || !prediction || prediction.video_bitrate === null || !valid} onclick={saveAsNew}
+              ><span>Save as new</span><span class="hint">Ctrl+Shift+S</span></button
+            >
+          {/if}
+          <Help subject="Save as new" text="Save as new adds a job that makes a separate clip, and this clip does not change." end up />
+        </div>
+        <div class="action-row">
+          <button class="btn btn--block original-btn" type="button" disabled={!card?.edited} onclick={revert}>Original</button>
+          <Help
+            subject="Original"
+            text={card?.edited
+              ? `Original deletes the edited version, so the clip is the original of ${mb(c.bytes)} MB again, and the edits stay.`
+              : "This clip is the original, because it has no edited version."}
+            center
+            up
+          />
+          <button
+            class="btn btn--block"
+            type="button"
+            disabled={whole || !cutsOnly || !valid}
+            onclick={quickCut}
+            onpointerenter={() => (quickCutShown = true)}
+            onpointerleave={() => (quickCutShown = false)}
+            onfocus={() => (quickCutShown = true)}
+            onblur={() => (quickCutShown = false)}>Quick cut</button
+          >
+          <Help subject="Quick cut" text={quickCutTip} end up />
         </div>
       </div>
     </aside>

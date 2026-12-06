@@ -26,10 +26,19 @@
   let copiedId = $state<number | null>(null);
   let copiedTimer: number | undefined;
 
+  /**
+   * A done Save row whose file is gone: a later done Save of the same clip replaced it, or an
+   * `Original` after it removed it (spec section 16.10 rule 8). The list has 1 done Save row for a clip at most.
+   */
+  const gone = (job: QueuedExport) =>
+    job.output === "save" &&
+    job.state.kind === "done" &&
+    (job.id <= (app.revertedThrough[job.clip_path] ?? 0) ||
+      app.jobs.some((later) => later.id > job.id && later.output === "save" && later.clip_path === job.clip_path && later.state.kind === "done"));
   const jobs = $derived.by(() => {
     const running = app.jobs.filter((job) => job.state.kind === "running");
     const queued = app.jobs.filter((job) => job.state.kind === "queued");
-    const finished = app.jobs.filter((job) => job.state.kind !== "running" && job.state.kind !== "queued").reverse();
+    const finished = app.jobs.filter((job) => job.state.kind !== "running" && job.state.kind !== "queued" && !gone(job)).reverse();
     return { open: [...running, ...queued], finished };
   });
   const ordered = $derived([...jobs.open, ...jobs.finished]);
@@ -40,8 +49,9 @@
 
   const percentOf = (job: QueuedExport) => (job.state.kind === "running" && job.state.total_ms > 0 ? Math.round((job.state.done_ms / job.state.total_ms) * 100) : 0);
 
+  /** The accessible name: the clip, the action, the target and the state (spec section 16.10 rule 7). */
   function label(job: QueuedExport): string {
-    const base = `${jobName(job)}, ${targetText(job.target, job.keyframe_copy)}, ${job.state.kind}`;
+    const base = `${jobName(job)}, ${job.output === "save" ? "Save" : "Save as new"}, ${targetText(job.target, job.keyframe_copy)}, ${job.state.kind}`;
     return job.state.kind === "running" ? `${base}, ${percentOf(job)}%` : base;
   }
 
@@ -164,7 +174,7 @@
 <div class="queue" role="dialog" aria-label="Queue" tabindex="-1" bind:this={root} {onkeydown}>
   <header class="queue-head">
     <h2 class="label">Queue</h2>
-    <span class="queue-total" data-content>{app.jobs.length}</span>
+    <span class="queue-total" data-content>{ordered.length}</span>
     <div class="queue-head-end">
       <span class="label">Wait for game</span>
       <Help subject="Wait for game" text="The queue waits while a game records, so an export never lowers the FPS." end />
@@ -191,6 +201,7 @@
           class="job"
           class:job--last={index === jobs.open.length - 1}
           data-state={state.kind}
+          data-kind={job.output === "save" ? "save" : "new"}
           data-id={job.id}
           aria-label={label(job)}
           tabindex={job.id === active ? 0 : -1}
@@ -212,7 +223,11 @@
           {:else}
             <span class="job-name" data-content>{name}</span>
           {/if}
-          <span class="job-target" data-content>{targetText(job.target, job.keyframe_copy)}</span>
+          {#if job.output === "save"}
+            <span class="job-target" data-content>{targetText(job.target, job.keyframe_copy)}</span>
+          {:else}
+            <span class="job-target"><span data-content>{targetText(job.target, job.keyframe_copy)}</span><span class="kind-tag">New</span></span>
+          {/if}
           <div class="job-end">
             {#if state.kind === "running"}
               {@const percent = percentOf(job)}
@@ -223,7 +238,7 @@
             {:else if state.kind === "queued"}
               <span class="job-state">Queued</span>
             {:else if state.kind === "done"}
-              <SizeBadge bytes={state.clip.bytes} limit={state.clip.limit_bytes} />
+              <SizeBadge bytes={state.clip.bytes} limit={state.clip.limit_bytes} edited={job.output === "save" && state.clip.edited !== null} />
               <button class="btn" type="button" title="Copy (Ctrl+C)" tabindex="-1" onclick={() => copy(job)}
                 >{#if copiedId === job.id}<Icon name="check" />Copied{:else}Copy{/if}</button
               >

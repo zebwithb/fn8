@@ -2,7 +2,7 @@
   import { onMount, tick } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
 
-  import { app, claimJob, CONFIRM_MS, errorText, showSnack } from "../app.svelte";
+  import { app, claimJob, CONFIRM_MS, doneSnack, errorText, markReverted, showSnack } from "../app.svelte";
   import { backend } from "../backend";
   import ClipCard from "../components/ClipCard.svelte";
   import Help from "../components/Help.svelte";
@@ -14,10 +14,11 @@
   import Select from "../components/Select.svelte";
   import StatusBar from "../components/StatusBar.svelte";
   import UpdateBar from "../components/UpdateBar.svelte";
-  import { newEdits } from "../edits";
+  import { newEdits, validateEdits } from "../edits";
   import { followExport, originalOf } from "../exports";
   import { dayKey, dayLabel, limitMb, mb, storageText, timeOfDay, vkLabel } from "../format";
-  import type { ClipFilter, ClipMeta, ClipSort, ExportTarget, StorageUsage } from "../types";
+  import type { ClipEdits, ClipFilter, ClipMeta, ClipSort, StorageUsage } from "../types";
+  import { fitTarget } from "../versions";
 
   // The library (design/v2/spec.md section 5): the game list, the storage,
   // the toolbar or the selection toolbar, info bars and the clip grid.
@@ -139,12 +140,11 @@
     setTimeout(() => set.delete(path), CONFIRM_MS);
   }
 
-  /** The Fit target of a clip that is over its limit. */
-  function targetFor(clip: ClipMeta): ExportTarget {
-    const limit = clip.limit_bytes ?? 20_000_000;
-    if (limit === 20_000_000) return { kind: "fit_20mb" };
-    if (limit === 50_000_000) return { kind: "fit_50mb" };
-    return { kind: "custom", limit_bytes: limit, max_height: null, max_fps: null };
+  /** The stored edits of `clip` that fit its original, else no edits: the edits of a Save or a Save as new from a card. */
+  async function storedEdits(clip: ClipMeta): Promise<ClipEdits> {
+    const durationMs = originalOf(clip).duration_ms;
+    const stored = await backend.getClipEdits(clip.path);
+    return stored !== null && validateEdits(stored, durationMs) === null ? stored : newEdits(durationMs);
   }
 
   /** The foot of a card with a Fit: `queued`, or the part of the export that is done. */
@@ -241,24 +241,23 @@
   }
 
   /**
-   * Add a Fit export of each clip (the Fit target of its limit) to the export queue, in order.
-   * One clip goes to the clipboard when it is done; a Fit of several clips copies nothing
-   * (spec section 5.6). The card shows the job; the queue shows no snackbar for it. A Fit is a
-   * Save as new of the whole original (WP-L2: the controls of the versions come with WP-U7).
+   * Add a Fit of each clip to the export queue, in order: a Save of its stored edits with the
+   * Fit target of the limit of its card (design/v2/spec.md section 16.16, question 4: the
+   * owner said yes). The result stays 1 card. A Fit copies nothing: the clipboard follows its
+   * clip (section 16.6). The card shows the job; the queue shows no snackbar for it.
    */
   async function fit(targets: ClipMeta[]) {
-    const copy = targets.length === 1;
     for (const clip of targets) if (!fitJobs.has(clip.path)) {
       fitJobs.set(clip.path, -1);
       fitError = null;
       try {
         const job = await followExport(backend, {
           clip_path: clip.path,
-          edits: newEdits(originalOf(clip).duration_ms),
-          target: targetFor(clip),
-          copy_to_clipboard: copy,
+          edits: await storedEdits(clip),
+          target: fitTarget(clip.limit_bytes),
+          copy_to_clipboard: false,
           keyframe_copy: false,
-          output: "save_as_new",
+          output: "save",
         });
         claimJob(job.id);
         // Cancel during the add: the card has no job any more.
@@ -274,23 +273,45 @@
 
   async function finishFit(clip: ClipMeta, id: number, done: Promise<ClipMeta>) {
     try {
-      const made = await done;
-      const state = app.jobs.find((job) => job.id === id)?.state;
-      const copied = state?.kind === "done" && state.copied;
-      showSnack({
-        icon: "check",
-        text: copied ? "Copied" : "Saved",
-        keys: copied ? ["Ctrl", "V"] : undefined,
-        badge: { bytes: made.bytes, limit: made.limit_bytes },
-        action: { label: "Delete original", run: () => remove([clip]) },
-      });
+      await done;
+      const job = app.jobs.find((j) => j.id === id);
+      if (job) doneSnack(job);
       if (overNotice?.path === clip.path) overNotice = null;
-      flash(newPaths, made.path);
     } catch (err) {
       if (errorText(err) !== "cancelled") fitError = clip;
     }
     fitJobs.delete(clip.path);
-    if (fitJobs.size === 0) await refresh();
+  }
+
+  /** `Save as new` of a card with an edited version: its stored edits and the target of its edited version make a new clip (spec section 16.8 rule 5). */
+  async function saveAsNew(clip: ClipMeta) {
+    try {
+      await backend.queueExport({
+        clip_path: clip.path,
+        edits: await storedEdits(clip),
+        target: clip.edited?.target ?? clip.last_target ?? fitTarget(clip.limit_bytes),
+        copy_to_clipboard: false,
+        keyframe_copy: false,
+        output: "save_as_new",
+      });
+    } catch (err) {
+      showSnack({ icon: "cross", text: "Failed" });
+      console.warn(errorText(err));
+    }
+  }
+
+  /** `Original` of a card: the edited version goes, the edits stay, and the card shows the original (spec section 16.8 rule 4). */
+  async function revert(clip: ClipMeta) {
+    try {
+      const back = await backend.revertToOriginal(clip.path);
+      markReverted(clip.path);
+      await refresh();
+      flash(newPaths, clip.path);
+      showSnack({ icon: "check", text: "Original", badge: { bytes: back.bytes, limit: back.limit_bytes } });
+    } catch (err) {
+      showSnack({ icon: "cross", text: "Failed" });
+      console.warn(errorText(err));
+    }
   }
 
   async function cancelFit(clip: ClipMeta) {
@@ -308,11 +329,26 @@
       { label: "Rename", hint: "F2", run: () => (renamingPath = clip.path) },
       { label: "Folder", run: () => void backend.openFolder(clip.path) },
       null,
+      ...(clip.edited ? [{ label: "Save as new", run: () => saveAsNew(clip) }, { label: "Original", run: () => revert(clip) }, null] : []),
       { label: "Delete", hint: "Del", run: () => remove([clip]) },
     ];
     if (isOver(clip)) items.unshift({ label: "Fit", run: () => fit([clip]) });
     return items;
   }
+
+  /** The done jobs that the library knows: a job that is done now changes a card (Save) or adds one (Save as new). */
+  let doneJobs: Set<number> | null = null;
+  $effect(() => {
+    const done = app.jobs.filter((job) => job.state.kind === "done");
+    const known = doneJobs;
+    doneJobs = new Set(done.map((job) => job.id));
+    const fresh = known === null ? [] : done.filter((job) => !known.has(job.id));
+    if (fresh.length === 0) return;
+    // The card of the result shows the frame of a new clip for 2 s (spec section 16.8 rule 6).
+    void refresh().then(() => {
+      for (const job of fresh) if (job.state.kind === "done") flash(newPaths, job.state.clip.path);
+    });
+  });
 
   function toggle(clip: ClipMeta) {
     if (selected.has(clip.path)) selected.delete(clip.path);

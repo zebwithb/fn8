@@ -2282,7 +2282,8 @@ TIP_SAVE_AS_NEW = "Save as new adds a job that makes a separate clip, and this c
 TIP_ORIGINAL = "Original deletes the edited version, so the clip is the original of {size} MB again, and the edits stay."
 TIP_ORIGINAL_OFF = "This clip is the original, because it has no edited version."
 TIP_FITS = "This clip already fits 20 MB, so Copy is enough."
-TITLE_QUICK_CUT = "Save as new with no encode: instant, same quality, cuts on whole seconds (0:12 to 0:46, 26.7 MB)"
+TITLE_QUICK_CUT = "Save as new with no encode: instant, same quality, cuts on whole seconds (0:12 to 0:46, 26.7 MB)."
+TIP_QUICK_CUT_WHOLE = "Move a handle first, because this is the whole clip."
 
 # What the Copy button of the editor header copies: (title, the pencil shows).
 COPIES = {
@@ -2299,12 +2300,11 @@ VERSION_KEYS = [row for row in EDITOR_KEYS if row[1] not in ("Export", "Save cop
     ("Esc", "Back"),
 ]
 
-# The More menu of the editor: Quick cut is the new name and the new place of Save copy.
+# The More menu of the editor. Quick cut is a button of the export panel (the owner kept it: "keep").
 VERSION_MENU = [
     ("Unfavorite", "F", ""),
     ("Rename", "F2", ""),
     ("Folder", "", ""),
-    ("Quick cut", "", "active", TITLE_QUICK_CUT),
     ("Reset edits", "", ""),
     None,
     ("Delete", "Del", ""),
@@ -2367,20 +2367,24 @@ def save_button(state: str, percent: int = 0) -> str:
     )
 
 
-def version_actions(state: str, percent: int = 0, original: str = "") -> str:
-    """The 3 buttons of the export panel: Save, Save as new, Original.
+def version_actions(state: str, percent: int = 0, original: str = "", quick: bool = True, quick_open: bool = False) -> str:
+    """The buttons of the export panel: Save, Save as new, then Original and Quick cut in one row.
 
     `original`: the size of the original in MB if the clip has an edited version. With no edited version, Original is off.
+    `quick`: Quick cut can run (the edits are cuts only, and the selection is not the whole clip). `quick_open`: its tooltip shows.
     """
     tips = {"save": TIP_SAVE, "none": TIP_SAVE_NONE, "saved": TIP_SAVED, "queued": TIP_SAVE_JOB, "running": TIP_SAVE_JOB}
     new = button("Save as new", "Ctrl+Shift+S", "btn--block", "disabled" if state == "none" else "")
     back = button("Original", cls="btn--block original-btn", attrs="" if original else "disabled")
     back_tip = TIP_ORIGINAL.format(size=original) if original else TIP_ORIGINAL_OFF
+    quick_cut = button("Quick cut", cls="btn--block", attrs="" if quick else "disabled")
+    quick_tip = TITLE_QUICK_CUT if quick else TIP_QUICK_CUT_WHOLE
     return (
         '<div class="export-actions">'
         f'<div class="action-row">{save_button(state, percent)}{help_tip("Save", tips[state], "help--end help--up")}</div>'
         f'<div class="action-row">{new}{help_tip("Save as new", TIP_SAVE_AS_NEW, "help--end help--up")}</div>'
-        f'<div class="action-row">{back}{help_tip("Original", back_tip, "help--end help--up")}</div></div>'
+        f'<div class="action-row">{back}{help_tip("Original", back_tip, "help--center help--up")}'
+        f'{quick_cut}{help_tip("Quick cut", quick_tip, "help--end help--up", is_open=quick_open)}</div></div>'
     )
 
 
@@ -2416,9 +2420,6 @@ def version_targets(sizes: tuple[str, str, str] = ("26.7", "19.0", "26.7"), limi
     )
 
 
-OPEN_MORE = icon_button("more", "More", attrs=OPENS_MENU + ' aria-expanded="true"')
-
-
 def version_editor(
     title: str,
     state: str,
@@ -2429,15 +2430,15 @@ def version_editor(
     wait: str = "",
     extra: str = "",
     queue: str = "",
-    more: str = "",
     ghosts: tuple[tuple[float, float], ...] = (),
+    quick_open: bool = False,
 ) -> str:
     """The editor of the Malenia clip (selection 0:12.0 to 0:46.0, target Fit 20 MB) in one state of section 16."""
     panel = (
         '<h2 class="label">Export</h2>'
         + version_targets()
         + size_meter("19.0", "20 MB", 95, "1600 x 900 · 60 fps · 34.0 s")
-        + version_actions(state, percent, original)
+        + version_actions(state, percent, original, quick_open=quick_open)
     )
     return editor(
         title,
@@ -2447,7 +2448,6 @@ def version_editor(
         extra=extra,
         queue=queue or QUEUE_IDLE,
         copy=copy_button(copies, wait, percent),
-        more=more,
         **{**MALENIA_TRIM, "clip_badge": clip_badge},
     )
 
@@ -2494,7 +2494,7 @@ def editor_save_none() -> str:
         + version_targets(("17.6", "17.6", "17.6"), "20 MB")
         + size_meter("17.6", "20 MB", 88, "1600 x 900 · 60 fps · 30.0 s")
         + infobar("info", "Already fits", tip=TIP_FITS, role="status", tip_cls="help--end")
-        + version_actions("none")
+        + version_actions("none", quick=False)
     )
     return editor(
         "Editor, no edits",
@@ -2513,10 +2513,9 @@ def editor_save_none() -> str:
     )
 
 
-def editor_save_menu() -> str:
-    """The More menu: Quick cut is the instant copy with no encode. The hatched bar shows the range that it uses."""
-    more_menu = f'<div class="mock-menu" style="top: 40px; right: 16px">{menu(VERSION_MENU, aria="Clip")}</div>'
-    return version_editor("Editor, More menu with Quick cut", "save", "save", extra=more_menu, more=OPEN_MORE, ghosts=((12, 46),))
+def editor_quick_cut() -> str:
+    """Quick cut has the pointer: its tooltip, and the hatched bar of the range that it uses (the instant copy with no encode)."""
+    return version_editor("Editor, Quick cut and its range", "save", "save", ghosts=((12, 46),), quick_open=True)
 
 
 def editor_save_keys() -> str:
@@ -2629,9 +2628,9 @@ def components_versions() -> str:
             specimen("The Save job runs", save_button("running", 62), "specimen--panel"),
             specimen("Saved and not changed", save_button("saved"), "specimen--panel"),
         )
-        + doc("h2", "The 3 buttons of the panel")
+        + doc("h2", "The buttons of the panel: Save, Save as new, Original and Quick cut")
         + row(
-            specimen("No edit: only Copy has work", version_actions("none"), "specimen--panel"),
+            specimen("No edit: only Copy has work", version_actions("none", quick=False), "specimen--panel"),
             specimen("Edits not saved, no edited version", version_actions("save"), "specimen--panel"),
             specimen("Saved: Original is on", version_actions("saved", original="47.1"), "specimen--panel"),
         )
@@ -2665,10 +2664,6 @@ def components_versions() -> str:
         + row(
             specimen("Card with an edited version", menu(CARD_MENU_EDITED, aria="Clip with an edited version")),
             specimen("Editor: More", menu(VERSION_MENU, aria="Clip in the editor")),
-            specimen(
-                "Editor: More, edits that need an encode",
-                menu([item if item is None or item[0] != "Quick cut" else ("Quick cut", "", "disabled") for item in VERSION_MENU], aria="Clip with speed"),
-            ),
             specimen("Keys: editor", keys_list(VERSION_KEYS)),
         )
         + doc("h2", "Queue: a Save as new job has the tag New, and a done Save has the pencil")
@@ -3381,7 +3376,7 @@ PAGES = {
     "editor-copy-waiting": ("Editor: Copy waits for its Save", "Ctrl+C with edits that are not saved", editor_copy_waiting),
     "editor-original": ("Editor: the original again", "After Original: the edits stay", editor_original),
     "editor-save-none": ("Editor: no edits", "Nothing to save, Copy copies the original", editor_save_none),
-    "editor-save-menu": ("Editor: More menu", "Quick cut, the new place of Save copy", editor_save_menu),
+    "editor-quick-cut": ("Editor: Quick cut", "The button of the instant copy and the range that it uses", editor_quick_cut),
     "editor-save-keys": ("Editor: keys of Save", "Ctrl+S, Ctrl+Shift+S and Ctrl+C", editor_save_keys),
     "editor-save-advanced": ("Editor: Save, Advanced on", "The highest panel still fits", editor_save_advanced),
     "library-edited": ("Library: edited versions", "The pencil on the size badge of 2 cards", library_edited),

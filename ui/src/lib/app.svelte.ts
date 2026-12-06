@@ -23,8 +23,10 @@ export interface Snack {
   detail?: string;
   /** Keys after the text, for example ["Ctrl", "V"]. */
   keys?: string[];
-  /** A size badge after the text. */
-  badge?: { bytes: number; limit: number | null; estimate?: boolean };
+  /** The tag `New` after the text: the result of Save as new (design/v2/spec.md section 16.9). */
+  tag?: string;
+  /** A size badge after the text. `edited`: the file is the edited version of a clip (the pencil). */
+  badge?: { bytes: number; limit: number | null; estimate?: boolean; edited?: boolean };
   action?: { label: string; hint?: string; primary?: boolean; run: () => void };
   /** 8 s instead of 4 s. */
   undo?: boolean;
@@ -44,6 +46,11 @@ export const app = $state({
   queueOpen: false,
   /** The name of each clip of the queue by its path: the title, or the game and the time. */
   clipNames: {} as Record<string, string>,
+  /**
+   * The highest job ID of each clip at its last `Original`: a done Save row of that clip with
+   * this ID or a lower one has no file any more, so the queue does not show it (spec section 16.10 rule 8).
+   */
+  revertedThrough: {} as Record<string, number>,
   /** A newer version (a local package or the release on GitHub), or `null`. */
   update: null as UpdateInfo | null,
   /** The state of the last update check, for the row `Version` of Settings > App. */
@@ -62,12 +69,35 @@ export function jobName(job: QueuedExport): string {
   return app.clipNames[job.clip_path] ?? fileStem(job.clip_path);
 }
 
-/** Jobs whose end a screen shows itself (the Fit of the library, Save copy): no snackbar of the queue. */
+/** Jobs whose end a screen shows itself (the Fit of the library, Quick cut): no snackbar of the queue. */
 const claimed = new Set<number>();
 
 /** The screen that added job `id` shows its end; the queue shows no snackbar for it. */
 export function claimJob(id: number) {
   claimed.add(id);
+}
+
+/** `Original` of the clip at `path` is done: the done Save rows of the clip leave the queue. */
+export function markReverted(path: string) {
+  app.revertedThrough[path] = Math.max(0, ...app.jobs.filter((job) => job.clip_path === path).map((job) => job.id));
+}
+
+/** The snackbar of a done job (spec section 16.9): `Copied` when the clipboard has the result, else `Saved` with `Copy`. */
+export function doneSnack(job: QueuedExport) {
+  const state = job.state;
+  if (state.kind !== "done") return;
+  const made = state.clip;
+  const badge = { bytes: made.bytes, limit: made.limit_bytes, edited: made.edited !== null };
+  if (state.copied) {
+    showSnack({ icon: "check", text: "Copied", keys: ["Ctrl", "V"], badge, action: { label: "Folder", run: () => void backend.openFolder(made.edited?.path ?? made.path) } });
+    return;
+  }
+  const copy = () =>
+    void backend.copyToClipboard([made.path]).then(
+      () => showSnack({ icon: "check", text: "Copied", keys: ["Ctrl", "V"] }),
+      () => showSnack({ icon: "cross", text: "Failed" }),
+    );
+  showSnack({ icon: "check", text: "Saved", tag: job.output === "save" ? undefined : "New", badge, action: { label: "Copy", run: copy } });
 }
 
 /** Read the names of the clips of the queue again from the library. */
@@ -81,26 +111,14 @@ async function readClipNames(): Promise<void> {
 }
 
 /**
- * The snackbar of a job that ended while the queue list is closed (spec section 15.8):
- * `Copied` when fn8 copied the new clip, else `Saved`; the title of the error for a failure.
+ * The snackbar of a job that ended while the queue list is closed (spec sections 15.8 and
+ * 16.9): the result of a done job, the title of the error for a failure.
  */
 function snackForEnd(job: QueuedExport) {
   if (app.queueOpen || claimed.has(job.id)) return;
   const state = job.state;
-  if (state.kind === "done") {
-    const made = state.clip;
-    const badge = { bytes: made.bytes, limit: made.limit_bytes };
-    if (state.copied) {
-      showSnack({ icon: "check", text: "Copied", keys: ["Ctrl", "V"], badge, action: { label: "Folder", run: () => void backend.openFolder(made.path) } });
-    } else {
-      const copy = () =>
-        void backend.copyToClipboard([made.path]).then(
-          () => showSnack({ icon: "check", text: "Copied", keys: ["Ctrl", "V"] }),
-          () => showSnack({ icon: "cross", text: "Failed" }),
-        );
-      showSnack({ icon: "check", text: "Saved", badge, action: { label: "Copy", run: copy } });
-    }
-  } else if (state.kind === "failed") {
+  if (state.kind === "done") doneSnack(job);
+  else if (state.kind === "failed") {
     const id = job.id;
     showSnack({ icon: "cross", text: exportFailure(state.error).title, detail: jobName(job), action: { label: "Retry", run: () => void backend.retryExportJob(id) } });
   }

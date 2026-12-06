@@ -1,10 +1,12 @@
 // The export queue in headless Edge (WP-X4 acceptance 5, WP-U6 acceptance 2).
 //
-// 1. Fit and the copy rule: the scenario `over` has 2 clips over 20 MB. The check clicks
-//    `Fit 20 MB` on both cards. One job runs and one waits; the waiting card shows `Queued`.
-//    Both finish, and only the last job puts its clip on the clipboard (the copy rule).
+// 1. Fit: the scenario `over` has 2 clips over 20 MB. The check clicks `Fit 20 MB` on both
+//    cards. A Fit is a Save (design/v2/spec.md section 16): one job runs and one waits; the
+//    waiting card shows `Queued`. Both finish, the library keeps its cards, each card gets the
+//    pencil of its edited version, and nothing goes to the clipboard.
 // 2. The list: 3 jobs from the editor's queue command, a Cancel of the job that waits, a Retry
-//    of the cancelled job (a new job at the end, the old row goes away), and Clear at the end.
+//    of the cancelled job (a new job at the end, the old row goes away), the copy rule (only the
+//    last job with a copy puts its clip on the clipboard), and Clear at the end.
 // 3. Retry of a failed job (scenario `export-failed`).
 // 4. Wait for game: the mock recorder records Valorant. With the switch on, a new job waits;
 //    the info bar `Waiting` shows; `Run now` starts it; a later job waits again; the end of the
@@ -65,7 +67,7 @@ async function add(page: Page, index: number): Promise<number> {
 const row = (page: Page, id: number) => page.locator(`.queue .job[data-id="${id}"]`);
 
 try {
-  // 1. Fit from the library and the copy rule.
+  // 1. Fit from the library: a Save of each card.
   {
     const page = await open("over");
     const fitButtons = page.locator(".clip-card").getByRole("button", { name: "Fit 20 MB" });
@@ -78,19 +80,18 @@ try {
     await page.locator(".card-progress").nth(1).waitFor();
     const first = await jobs(page);
     expect(first.map((job) => job.state.kind).join(",") === "running,queued", `job states after the clicks: ${await states(page)}, expected running,queued`);
+    expect(first.every((job) => job.output === "save"), "a Fit is not a Save");
     expect((await page.locator(".card-foot", { hasText: "Queued" }).count()) === 1, "the card of the job that waits does not show Queued");
 
     await page.locator(".card-progress").first().waitFor({ state: "detached", timeout: 20_000 });
     const last = await jobs(page);
     expect(last.map((job) => job.state.kind).join(",") === "done,done", `job states at the end: ${await states(page)}, expected done,done`);
-    const made = last.flatMap((job) => (job.state.kind === "done" ? [job.state.clip.path] : []));
-    expect(made.every((path) => path.endsWith("(20 MB).mp4")), `new clips: ${made.join(" | ")}`);
-    await page.waitForFunction((count) => document.querySelectorAll(".clip-card").length === count, before + 2, { timeout: 5_000 }).catch(() => undefined);
-    expect((await page.locator(".clip-card").count()) === before + 2, `the library does not have ${before + 2} cards at the end`);
+    const made = last.flatMap((job) => (job.state.kind === "done" ? [job.state.clip] : []));
+    expect(made.every((clip) => clip.edited !== null && clip.edited.path.endsWith(".edit.mp4")), `results: ${made.map((clip) => clip.edited?.path).join(" | ")}`);
+    await page.locator(".clip-card .badge-edit").nth(1).waitFor({ timeout: 5_000 });
+    expect((await page.locator(".clip-card").count()) === before, `the library has ${await page.locator(".clip-card").count()} cards at the end, expected ${before}`);
     const copied = (await page.evaluate(() => window.fn8Mock!.audit.copied)) as string[][];
-    expect(JSON.stringify(copied) === JSON.stringify([[made[1]]]), `the copy rule: the clipboard got ${JSON.stringify(copied)}, expected only the last clip`);
-    const flags = last.map((job) => job.state.kind === "done" && job.state.copied).join(",");
-    expect(flags === "false,true", `copied flags ${flags}, expected false,true`);
+    expect(copied.length === 0, `a Fit wrote the clipboard: ${JSON.stringify(copied)}`);
     await page.close();
   }
 
@@ -116,6 +117,13 @@ try {
       timeout: 20_000,
     });
     expect((await page.locator('.queue .job[data-state="done"]').count()) === 3, `${await page.locator('.queue .job[data-state="done"]').count()} done jobs, expected 3`);
+    // The copy rule: only the last job with a copy puts its clip on the clipboard.
+    const finished = await jobs(page);
+    const flags = finished.map((job) => job.state.kind === "done" && job.state.copied).join(",");
+    expect(flags === "false,false,true", `copied flags ${flags}, expected false,false,true`);
+    const lastMade = finished.at(-1)?.state;
+    const copied = (await page.evaluate(() => window.fn8Mock!.audit.copied)) as string[][];
+    expect(lastMade?.kind === "done" && JSON.stringify(copied) === JSON.stringify([[lastMade.clip.path]]), `the copy rule: the clipboard got ${JSON.stringify(copied)}, expected only the last clip`);
     await page.locator(".queue-head").getByRole("button", { name: "Clear" }).click();
     await page.locator(".queue-empty").waitFor();
     expect((await jobs(page)).length === 0, "Clear left jobs in the queue");
