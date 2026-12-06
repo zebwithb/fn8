@@ -63,6 +63,8 @@ ICONS = {
     "state-error": "M8 1 L15.5 14.5 H0.5 Z M7 6 V10 H9 V6 Z M7 11.5 V13.5 H9 V11.5 Z",
     # A job of the export queue that the user cancelled.
     "minus": "M3 7 H13 V9 H3 Z",
+    # The edited version of a clip (section 16): a pencil, on a size badge and in the Copy button of the editor.
+    "edit": "M11.5 1.5 L14.5 4.5 L13 6 L10 3 Z M9 4 L12 7 L5.5 13.5 L1.5 14.5 L2.5 10.5 Z",
 }
 
 
@@ -99,12 +101,17 @@ def kbd(*keys: str) -> str:
     return "+".join(f'<span class="kbd">{key}</span>' for key in keys)
 
 
-def badge(size: str, limit: str, over: bool = False) -> str:
-    """The size badge: a symbol and "18.4/20 MB". A screen reader gets a word for the symbol."""
+def badge(size: str, limit: str, over: bool = False, edited: bool = False) -> str:
+    """The size badge: a symbol and "18.4/20 MB". A screen reader gets a word for the symbol.
+
+    `edited`: the file is the edited version of a clip (section 16), so the badge starts with the pencil cell.
+    """
     kind, icon, word = ("over", "cross", "Over the limit") if over else ("ok", "check", "Fits")
+    edit = f'<span class="badge-edit">{ico("edit")}</span>' if edited else ""
+    spoken = f"Edited, {word.lower()}" if edited else word
     return (
-        f'<span class="badge-size badge-size--{kind}"><span class="badge-mark">{ico(icon)}</span>'
-        f'<span class="badge-text" data-content><span class="visually-hidden">{word}: </span>{size}/{limit}</span></span>'
+        f'<span class="badge-size badge-size--{kind}">{edit}<span class="badge-mark">{ico(icon)}</span>'
+        f'<span class="badge-text" data-content><span class="visually-hidden">{spoken}: </span>{size}/{limit}</span></span>'
     )
 
 
@@ -183,17 +190,22 @@ def slider(percent: int, aria: str, small: bool = False) -> str:
 
 
 def menu(items: list, cls: str = "", aria: str = "Menu") -> str:
-    """Each item: (label, key hint, state). State: "", "active" or "checked". None is a separator."""
+    """Each item: (label, key hint, state) or (label, key hint, state, title). None is a separator.
+
+    State: "", "active", "checked" or "disabled".
+    """
     rows = []
     for item in items:
         if item is None:
             rows.append('<div class="menu-separator" role="separator"></div>')
             continue
-        label, key, state = item
+        label, key, state, *more = item
         extra = " is-active" if state == "active" else ""
         checked = ' aria-checked="true"' if state == "checked" else ""
+        disabled = ' aria-disabled="true"' if state == "disabled" else ""
+        title = f' title="{more[0]}"' if more else ""
         end = ico("check") if state == "checked" else hint(key) if key else ""
-        rows.append(f'<div class="menu-item{extra}" role="menuitem" tabindex="-1"{checked}><span>{label}</span>{end}</div>')
+        rows.append(f'<div class="menu-item{extra}" role="menuitem" tabindex="-1"{checked}{disabled}{title}><span>{label}</span>{end}</div>')
     return f'<div class="menu{" " + cls if cls else ""}" role="menu" aria-label="{aria}">{"".join(rows)}</div>'
 
 
@@ -367,9 +379,13 @@ def marked(text: str, query: str) -> str:
 
 
 def card(item: dict, day: str = "Today", state: str = "", query: str = "", foot: str = "") -> str:
-    """One clip card. `state` is a list of state classes for the mockup, for example "is-hover"."""
+    """One clip card. `state` is a list of state classes for the mockup, for example "is-hover".
+
+    The flag `edited` of the item: the card shows the edited version of the clip (section 16).
+    """
     title, game, over = item["title"], item["game"], item.get("over", False)
     favorite = item.get("favorite", False)
+    edited = item.get("edited", False)
     line1 = marked(title or game, query)
     line2 = f"{marked(game, query)} · {item['time']}" if title else item["time"]
     seconds = int(item["length"].split(":")[0]) * 60 + int(item["length"].split(":")[1])
@@ -385,7 +401,10 @@ def card(item: dict, day: str = "Today", state: str = "", query: str = "", foot:
             main = button("Copied", icon="check", attrs='aria-live="polite"')
         else:
             main = button("Copy")
-        foot = f'{badge(item["size"], item["limit"], over)}{main}'
+        foot = f'{badge(item["size"], item["limit"], over, edited)}{main}'
+    if edited:
+        label += ", edited"
+        tooltip += f' · Edited, original {item["original"]}'
     if "is-rename" in state:
         line1 = f'<input class="input input--title is-focus" type="text" value="{escape(title or "")}" maxlength="80" aria-label="Clip title">'
     selected = "is-selected" in state
@@ -908,16 +927,19 @@ def editor(
     extra: str = "",
     queue: str = "",
     status_html: str = "",
+    copy: str = "",
+    more: str = "",
 ) -> str:
     """One editor screen. `length` is the length of the export. `stage` is what lies on the picture (crop, text).
 
     `queue`: the Queue button of the status bar. `status_html`: a recorder status other than the default.
+    `copy`: the Copy button of the header in a state of section 16. `more`: the More button with its open menu.
     """
     header = (
         '<header class="editor-header">'
         f'<a class="icon-btn" href="library.html" aria-label="Library" title="Library (Esc)">{ico("back")}{hint("Esc")}</a>'
         f'<div class="editor-heading"><h1 class="editor-title" data-content>{clip_title}</h1><p class="editor-meta" data-content>{meta}</p></div>'
-        f"{clip_badge}{button('Copy', 'Ctrl+C')}{icon_button('more', 'More', attrs=OPENS_MENU)}"
+        f"{clip_badge}{copy or button('Copy', 'Ctrl+C')}{more or icon_button('more', 'More', attrs=OPENS_MENU)}"
         "</header>"
     )
     main = (
@@ -1854,17 +1876,41 @@ JOB_STATES = {
 }
 
 
-def badge_plain(size: str) -> str:
-    """The size badge of a clip with no limit (Size is Bitrate or Quality): a frame and the size, no mark."""
-    return f'<span class="badge-size"><span class="badge-text" data-content><span class="visually-hidden">Size: </span>{size}</span></span>'
+def badge_plain(size: str, edited: bool = False) -> str:
+    """The size badge of a clip with no limit (Size is Bitrate or Quality): a frame and the size, no mark.
+
+    `edited`: the file is the edited version of a clip (section 16).
+    """
+    edit = f'<span class="badge-edit">{ico("edit")}</span>' if edited else ""
+    spoken = "Edited, size" if edited else "Size"
+    return f'<span class="badge-size">{edit}<span class="badge-text" data-content><span class="visually-hidden">{spoken}: </span>{size}</span></span>'
 
 
-def job(name: str, target_name: str, state: str, percent: int = 0, size: str = "", limit: str = "", error: str = "", error_tip: str = "", cls: str = "") -> str:
-    """One job of the export queue. `error`: the title of the error (1 to 3 words). `cls`: "is-focus" or "job--last"."""
+def job(
+    name: str,
+    target_name: str,
+    state: str,
+    percent: int = 0,
+    size: str = "",
+    limit: str = "",
+    error: str = "",
+    error_tip: str = "",
+    cls: str = "",
+    kind: str = "",
+) -> str:
+    """One job of the export queue. `error`: the title of the error (1 to 3 words). `cls`: "is-focus" or "job--last".
+
+    `kind` (section 16): "save" for a Save job (it makes the edited version of the clip), "new" for a Save as new job
+    (it makes a separate clip, and its target has the tag New).
+    """
     icon, mark_cls, word, spoken = JOB_STATES[state]
     mark_html = f'<span class="mark{mark_cls}" role="img" aria-label="{word}">{ico(icon)}</span>'
-    label = f"{name}, {target_name}, {spoken}"
+    action = {"": "", "save": "Save, ", "new": "Save as new, "}[kind]
+    label = f"{name}, {action}{target_name}, {spoken}"
     name_html = data(name, "job-name")
+    target_html = data(target_name, "job-target")
+    if kind == "new":
+        target_html = f'<span class="job-target">{data(target_name)}{kind_tag()}</span>'
     cancel = (
         f'<button class="icon-btn icon-btn--quiet job-cancel" type="button" aria-label="Cancel {escape(name)}" title="Cancel (Del)">{ico("cross")}</button>'
     )
@@ -1879,15 +1925,16 @@ def job(name: str, target_name: str, state: str, percent: int = 0, size: str = "
         end = f'<span class="job-state">Queued</span>{cancel}'
     elif state == "done":
         name_html = f'<button class="job-name" type="button" title="Edit (Enter)" data-content>{escape(name)}</button>'
-        size_badge = badge(size, limit) if limit else badge_plain(size)
+        size_badge = badge(size, limit, edited=kind == "save") if limit else badge_plain(size, kind == "save")
         end = size_badge + button("Copy", attrs='title="Copy (Ctrl+C)"') + button("Folder", attrs='title="Folder (O)"')
     elif state == "failed":
         end = f'<span class="job-error" title="{error_tip}">{error}</span>{retry}'
     else:
         end = f'<span class="job-state">Cancelled</span>{retry}'
+    kind_attr = f' data-kind="{kind}"' if kind else ""
     return (
-        f'<li class="job{" " + cls if cls else ""}" data-state="{state}" aria-label="{escape(label)}">{mark_html}{name_html}'
-        f'{data(target_name, "job-target")}<div class="job-end">{end}</div></li>'
+        f'<li class="job{" " + cls if cls else ""}" data-state="{state}"{kind_attr} aria-label="{escape(label)}">{mark_html}{name_html}'
+        f'{target_html}<div class="job-end">{end}</div></li>'
     )
 
 
@@ -2208,6 +2255,417 @@ def export_queue_waiting() -> str:
         overlay=queue_panel(jobs, finished=False, wait=True, bar=bar),
         queue=queue_button(queued=3, is_open=True, waiting=True),
     )
+
+
+# ---------------------------------------------------------------- clip versions (section 16)
+
+# One clip has its original and at most one edited version. Save makes the edited version, Save as new
+# makes a separate clip, and Original deletes the edited version. The edits stay with the clip.
+
+# The new name of the target `Original`, because the word Original is now an action.
+TARGET_SOURCE = "Source"
+
+TIP_SAVE = "Save adds a job that makes the edited version of this clip, and the original stays."
+TIP_SAVE_NONE = "This clip has no edit and fits the target, so there is nothing to save."
+TIP_SAVED = "The edited version has each edit, so change an edit or the target to save again."
+TIP_SAVE_JOB = "This Save is in the queue, and a later edit needs a new Save."
+TIP_SAVE_AS_NEW = "Save as new adds a job that makes a separate clip, and this clip does not change."
+TIP_ORIGINAL = "Original deletes the edited version, so the clip is the original of {size} MB again, and the edits stay."
+TIP_ORIGINAL_OFF = "This clip is the original, because it has no edited version."
+TIP_FITS = "This clip already fits 20 MB, so Copy is enough."
+TITLE_QUICK_CUT = "Save as new with no encode: instant, same quality, cuts on whole seconds (0:12 to 0:46, 26.7 MB)"
+
+# What the Copy button of the editor header copies: (title, the pencil shows).
+COPIES = {
+    "original": ("Copy the original (Ctrl+C)", False),
+    "edited": ("Copy the edited version (Ctrl+C)", True),
+    "save": ("Save, then copy (Ctrl+C)", True),
+}
+
+VERSION_KEYS = [row for row in EDITOR_KEYS if row[1] not in ("Export", "Save copy", "Copy", "Back")] + [
+    ("Ctrl+S", "Save"),
+    ("Ctrl+Shift+S", "Save as new"),
+    ("Ctrl+C", "Copy"),
+    ("Q", "Queue"),
+    ("Esc", "Back"),
+]
+
+# The More menu of the editor: Quick cut is the new name and the new place of Save copy.
+VERSION_MENU = [
+    ("Unfavorite", "F", ""),
+    ("Rename", "F2", ""),
+    ("Folder", "", ""),
+    ("Quick cut", "", "active", TITLE_QUICK_CUT),
+    ("Reset edits", "", ""),
+    None,
+    ("Delete", "Del", ""),
+]
+
+# The menu of a card with an edited version: Save as new and Original show only on such a card.
+CARD_MENU_EDITED = [
+    ("Copy", "Ctrl+C", ""),
+    ("Edit", "Enter", ""),
+    ("Select", "Space", ""),
+    ("Unfavorite", "F", ""),
+    ("Rename", "F2", ""),
+    ("Folder", "", ""),
+    None,
+    ("Save as new", "", ""),
+    ("Original", "", "active"),
+    None,
+    ("Delete", "Del", ""),
+]
+
+# The cards of the library that show an edited version: the length and the size are those of the edited version.
+EDITED_MALENIA = {"edited": True, "size": "18.7", "limit": "20 MB", "length": "0:34", "original": "47.1 MB"}
+EDITED_CLUTCH = {"edited": True, "size": "12.4", "limit": "20 MB", "length": "0:20", "original": "18.4 MB"}
+EDITED_CEILING = {"edited": True, "size": "16.9", "limit": "20 MB", "length": "0:24", "original": "17.6 MB"}
+
+BADGE_ORIGINAL = badge("47.1", "50 MB")
+BADGE_EDITED = badge("18.7", "20 MB", edited=True)
+
+
+def kind_tag() -> str:
+    """The tag of a job or a result of Save as new: a separate clip."""
+    return '<span class="kind-tag">New</span>'
+
+
+def save_button(state: str, percent: int = 0) -> str:
+    """The main button of the export panel.
+
+    `state`: "save" (edits that are not saved), "none" (nothing to save), "saved" (the edited version has each edit),
+    "queued" or "running" (a Save job of these edits waits or runs, with `percent`).
+    """
+    if state in ("save", "none"):
+        off = "" if state == "save" else " disabled"
+        return (
+            f'<button class="btn btn--primary btn--large btn--block save-btn" type="button" data-state="{state}"{off}>'
+            f'<span>Save</span>{hint("Ctrl+S")}</button>'
+        )
+    if state == "saved":
+        name, inner = "Saved", f'<span class="btn-state">{ico("check")}Saved</span>'
+    elif state == "queued":
+        name, inner = "Save: queued", f'<span class="btn-state">{ico("more")}Queued</span>'
+    else:
+        name = f"Save: running, {percent}%"
+        inner = (
+            f'<span class="btn-state">{ico("play")}{data(f"{percent}%")}</span>'
+            f'<span class="queue-meter" aria-hidden="true"><span class="queue-meter-fill" style="width: {percent}%"></span></span>'
+        )
+    return (
+        f'<button class="btn btn--large btn--block save-btn" type="button" data-state="{state}" aria-disabled="true" aria-live="polite" '
+        f'aria-label="{name}">{inner}</button>'
+    )
+
+
+def version_actions(state: str, percent: int = 0, original: str = "") -> str:
+    """The 3 buttons of the export panel: Save, Save as new, Original.
+
+    `original`: the size of the original in MB if the clip has an edited version. With no edited version, Original is off.
+    """
+    tips = {"save": TIP_SAVE, "none": TIP_SAVE_NONE, "saved": TIP_SAVED, "queued": TIP_SAVE_JOB, "running": TIP_SAVE_JOB}
+    new = button("Save as new", "Ctrl+Shift+S", "btn--block", "disabled" if state == "none" else "")
+    back = button("Original", cls="btn--block original-btn", attrs="" if original else "disabled")
+    back_tip = TIP_ORIGINAL.format(size=original) if original else TIP_ORIGINAL_OFF
+    return (
+        '<div class="export-actions">'
+        f'<div class="action-row">{save_button(state, percent)}{help_tip("Save", tips[state], "help--end help--up")}</div>'
+        f'<div class="action-row">{new}{help_tip("Save as new", TIP_SAVE_AS_NEW, "help--end help--up")}</div>'
+        f'<div class="action-row">{back}{help_tip("Original", back_tip, "help--end help--up")}</div></div>'
+    )
+
+
+def copy_button(copies: str, wait: str = "", percent: int = 0) -> str:
+    """The Copy button of the editor header.
+
+    `copies`: "original", "edited" (the edited version, at once) or "save" (a Save job first, then the copy).
+    `wait`: "queued" or "running" while the copy waits for its Save job.
+    """
+    title, pencil = COPIES[copies]
+    if wait:
+        end = '<span class="hint">Queued</span>' if wait == "queued" else data(f"{percent}%", "hint")
+        spoken = "queued" if wait == "queued" else f"{percent}%"
+        return (
+            f'<button class="btn copy-btn" type="button" data-copies="{copies}" aria-busy="true" aria-label="Copy: waits for the Save, {spoken}" '
+            f'title="Copy waits for the Save">{ico("more" if wait == "queued" else "play")}Copy{end}</button>'
+        )
+    return (
+        f'<button class="btn copy-btn" type="button" data-copies="{copies}" title="{title}">{ico("edit") if pencil else ""}Copy'
+        f'{hint("Ctrl+C")}</button>'
+    )
+
+
+def version_targets(sizes: tuple[str, str, str] = ("26.7", "19.0", "26.7"), limit: str = "50 MB", selected: int = 2) -> str:
+    """The 4 targets with the new name of target 1. `sizes`: Source, Fit 20 MB, Fit 50 MB. `limit`: the limit of the clip."""
+    return (
+        '<div class="targets" role="radiogroup" aria-label="Export target">'
+        + target(1, TARGET_SOURCE, sizes[0], limit, selected=selected == 1)
+        + target(2, "Fit 20 MB", sizes[1], "20 MB", selected=selected == 2)
+        + target(3, "Fit 50 MB", sizes[2], "50 MB", selected=selected == 3)
+        + target(4, "Custom")
+        + "</div>"
+    )
+
+
+OPEN_MORE = icon_button("more", "More", attrs=OPENS_MENU + ' aria-expanded="true"')
+
+
+def version_editor(
+    title: str,
+    state: str,
+    copies: str,
+    clip_badge: str = BADGE_ORIGINAL,
+    percent: int = 0,
+    original: str = "",
+    wait: str = "",
+    extra: str = "",
+    queue: str = "",
+    more: str = "",
+    ghosts: tuple[tuple[float, float], ...] = (),
+) -> str:
+    """The editor of the Malenia clip (selection 0:12.0 to 0:46.0, target Fit 20 MB) in one state of section 16."""
+    panel = (
+        '<h2 class="label">Export</h2>'
+        + version_targets()
+        + size_meter("19.0", "20 MB", 95, "1600 x 900 · 60 fps · 34.0 s")
+        + version_actions(state, percent, original)
+    )
+    return editor(
+        title,
+        line=timeline(60, "eldenring", 12, 46, 23.4, ghosts=ghosts),
+        panel=panel,
+        tool_row=tools(),
+        extra=extra,
+        queue=queue or QUEUE_IDLE,
+        copy=copy_button(copies, wait, percent),
+        more=more,
+        **{**MALENIA_TRIM, "clip_badge": clip_badge},
+    )
+
+
+def editor_save() -> str:
+    """Edits that are not saved: Save is the primary action, and Copy gives the edited clip after a Save."""
+    return version_editor("Editor, edits not saved", "save", "save")
+
+
+def editor_save_running() -> str:
+    """A Save job of these edits runs: the main button shows its progress, and the editor is not locked."""
+    return version_editor("Editor, Save in progress", "running", "save", percent=12, queue=queue_button(running=1, percent=12))
+
+
+def editor_saved() -> str:
+    """Saved and not changed. The clipboard had the original of this clip, so it has the edited version now."""
+    done = snackbar("check", "Copied", kbd("Ctrl", "V"), BADGE_EDITED + button("Folder"))
+    return version_editor("Editor, saved", "saved", "edited", BADGE_EDITED, original="47.1", extra=done, queue=queue_button(done=1))
+
+
+def editor_copy_waiting() -> str:
+    """Ctrl+C with edits that are not saved: a Save job with a copy waits behind the job of a different clip."""
+    waiting = snackbar("more", "Copy queued", actions=button("Cancel"))
+    return version_editor(
+        "Editor, Copy waits for its Save",
+        "queued",
+        "save",
+        wait="queued",
+        extra=waiting,
+        queue=queue_button(running=1, queued=1, percent=62),
+    )
+
+
+def editor_original() -> str:
+    """After Original: the clip is the original again, the edits stay, and Save makes the edited version again."""
+    back = snackbar("check", "Original", kbd("Ctrl", "V"), BADGE_ORIGINAL)
+    return version_editor("Editor, the original again", "save", "save", extra=back)
+
+
+def editor_save_none() -> str:
+    """A clip with no edit that fits the target: nothing to save, and Copy copies the original."""
+    panel = (
+        '<h2 class="label">Export</h2>'
+        + version_targets(("17.6", "17.6", "17.6"), "20 MB")
+        + size_meter("17.6", "20 MB", 88, "1600 x 900 · 60 fps · 30.0 s")
+        + infobar("info", "Already fits", tip=TIP_FITS, role="status", tip_cls="help--end")
+        + version_actions("none")
+    )
+    return editor(
+        "Editor, no edits",
+        clip_title="Ceiling shot",
+        meta="Rocket League · Fri 4 Dec, 19:58 · 0:30 · 1600 x 900 · 60 fps",
+        clip_badge=badge("17.6", "20 MB"),
+        scene="rocketleague",
+        time="<b>0:11.3</b> / 0:30.0",
+        length="30.0 s",
+        length_title="Selection: 0:00.0 to 0:30.0",
+        file="Rocket League 2026-12-04 19-58-33.mp4",
+        line=timeline(30, "rocketleague", 0, 30, 11.3),
+        panel=panel,
+        queue=QUEUE_IDLE,
+        copy=copy_button("original"),
+    )
+
+
+def editor_save_menu() -> str:
+    """The More menu: Quick cut is the instant copy with no encode. The hatched bar shows the range that it uses."""
+    more_menu = f'<div class="mock-menu" style="top: 40px; right: 16px">{menu(VERSION_MENU, aria="Clip")}</div>'
+    return version_editor("Editor, More menu with Quick cut", "save", "save", extra=more_menu, more=OPEN_MORE, ghosts=((12, 46),))
+
+
+def editor_save_keys() -> str:
+    """The Keys list of the editor with the keys of Save, Save as new and Copy."""
+    return version_editor("Editor, keys of Save", "save", "save", extra=keys_list(VERSION_KEYS))
+
+
+def editor_save_advanced() -> str:
+    """The highest panel: Advanced on, Custom, Smooth, an info bar and the 3 buttons.
+
+    The clip has an edited version of Fit 50 MB. The target is new, so the edits are not saved.
+    """
+    custom = (
+        '<label class="target is-selected"><span class="hint">4</span><input class="visually-hidden" type="radio" name="target" checked>'
+        f'<span class="radio-mark"></span><span class="target-name">Custom</span>{badge("62.5", "100 MB")}</label>'
+    )
+    panel = (
+        '<h2 class="label">Export</h2>'
+        '<div class="targets" role="radiogroup" aria-label="Export target">'
+        + target(1, TARGET_SOURCE, "63.3", "100 MB")
+        + target(2, "Fit 20 MB", "19.0", "20 MB")
+        + target(3, "Fit 50 MB", "47.5", "50 MB")
+        + custom
+        + "</div>"
+        + custom_fields("Limit", "100", "1080p")
+        + smooth_row()
+        + size_meter("62.5", "100 MB", 62.5, "1920 x 1080 · 60 fps · 20.0 s")
+        + infobar("warning", "Game running", tip="An export uses the graphics card and can lower the FPS of the game.", role="status", tip_cls="help--end")
+        + version_actions("save", original="95.0")
+    )
+    return editor(
+        "Editor, Save with Advanced on",
+        line=timeline(30, "valorant", 4, 24, 11.3),
+        panel=panel,
+        tool_row=tools(),
+        queue=QUEUE_IDLE,
+        status_html=recorder_status(STATUS_100),
+        copy=copy_button("save"),
+        **{**CLUTCH, "clip_badge": badge("47.5", "50 MB", edited=True)},
+    )
+
+
+def library_edited() -> str:
+    """2 clips with an edited version. A Save job of the Malenia clip is done, and the clipboard did not change."""
+    grid = grid_with({"Malenia, finally": "is-new"}, {"Malenia, finally": EDITED_MALENIA, "Clutch 1v3 on Ascent": EDITED_CLUTCH})
+    saved = snackbar("check", "Saved", actions=BADGE_EDITED + button("Copy"))
+    return library("Library, clips with an edited version", grid=grid, extra=saved, queue=queue_button(done=1))
+
+
+def library_edited_menu() -> str:
+    """The menu of a card with an edited version: Save as new and Original. It opens above, because there is no room below."""
+    grid = grid_with({"Malenia, finally": "is-hover"}, {"Malenia, finally": EDITED_MALENIA, "Clutch 1v3 on Ascent": EDITED_CLUTCH})
+    card_menu = f'<div class="mock-menu" style="top: 185px; left: 17px">{menu(CARD_MENU_EDITED, aria="Clip")}</div>'
+    return library("Library, menu of a clip with an edited version", grid=grid, extra=card_menu, queue=QUEUE_IDLE)
+
+
+def library_original() -> str:
+    """After Original from the card menu: the card shows the original again, with its length and its size."""
+    grid = grid_with({"Malenia, finally": "is-new"}, {"Clutch 1v3 on Ascent": EDITED_CLUTCH})
+    back = snackbar("check", "Original", actions=BADGE_ORIGINAL)
+    return library("Library, a clip is the original again", grid=grid, extra=back, queue=QUEUE_IDLE)
+
+
+VERSION_JOBS = [
+    job("Malenia, finally", "Fit 20 MB", "running", percent=62, kind="save"),
+    job("Ace on Mirage", "Fit 20 MB", "queued", kind="save"),
+    job("Clutch 1v3 on Ascent", "Quality 80", "queued", kind="new", cls="job--last"),
+    job("Ceiling shot", "Fit 20 MB", "done", size="16.9", limit="20 MB", kind="save"),
+    job("Widow 4k", "100 MB", "done", size="62.5", limit="100 MB", kind="new"),
+]
+
+
+def export_queue_save() -> str:
+    """Save jobs and Save as new jobs in the queue: the tag New, and the pencil on the size badge of a done Save."""
+    return library(
+        "Export queue, Save and Save as new",
+        grid=grid_with({}, {"Ceiling shot": EDITED_CEILING}),
+        overlay=queue_panel(VERSION_JOBS),
+        queue=queue_button(running=1, queued=2, percent=62, is_open=True),
+    )
+
+
+def components_versions() -> str:
+    """Each state of section 16 on one sheet."""
+    malenia = DAYS[1][1][0]
+    edited_over = {**malenia, "edited": True, "size": "21.3", "limit": "20 MB", "length": "0:38", "original": "47.1 MB", "over": True}
+    jobs = f'<section class="queue" role="dialog" aria-label="Queue" style="position: static"><ul class="job-list" aria-label="Exports">{"".join(VERSION_JOBS)}</ul></section>'
+    body = (
+        doc("h1", "fn8 v2 components: clip versions")
+        + doc(
+            "p",
+            "One clip has its original and at most one edited version. Save makes the edited version, Save as new makes a separate clip, "
+            'and Original deletes the edited version. Add "#light" to the address for the light theme.',
+            "sheet-lead",
+        )
+        + doc("h2", "Size badge: the pencil cell says that the file is the edited version")
+        + row(
+            specimen("Original", BADGE_ORIGINAL),
+            specimen("Edited version", BADGE_EDITED),
+            specimen("Edited version, over the limit", badge("21.3", "20 MB", over=True, edited=True)),
+            specimen("Tag of a new clip", kind_tag()),
+        )
+        + doc("h2", "Save: the main button of the export panel has 5 states")
+        + row(
+            specimen("Edits not saved", save_button("save"), "specimen--panel"),
+            specimen("Nothing to save", save_button("none"), "specimen--panel"),
+            specimen("The Save job waits", save_button("queued"), "specimen--panel"),
+        )
+        + row(
+            specimen("The Save job runs", save_button("running", 62), "specimen--panel"),
+            specimen("Saved and not changed", save_button("saved"), "specimen--panel"),
+        )
+        + doc("h2", "The 3 buttons of the panel")
+        + row(
+            specimen("No edit: only Copy has work", version_actions("none"), "specimen--panel"),
+            specimen("Edits not saved, no edited version", version_actions("save"), "specimen--panel"),
+            specimen("Saved: Original is on", version_actions("saved", original="47.1"), "specimen--panel"),
+        )
+        + doc("h2", "Copy: the button of the editor header shows what it copies")
+        + row(
+            specimen("The original", copy_button("original")),
+            specimen("The edited version, at once", copy_button("edited")),
+            specimen("Edits not saved: Save, then copy", copy_button("save")),
+            specimen("Its Save job waits", copy_button("save", "queued")),
+            specimen("Its Save job runs", copy_button("save", "running", 62)),
+        )
+        + doc("h2", "Snackbars")
+        + row(
+            specimen("Save is done, the clipboard has the edited version", snackbar("check", "Copied", kbd("Ctrl", "V"), BADGE_EDITED + button("Folder"))),
+            specimen("Save is done, the clipboard did not change", snackbar("check", "Saved", actions=BADGE_EDITED + button("Copy"))),
+            specimen("Save as new or Quick cut is done", snackbar("check", "Saved", actions=kind_tag() + badge("26.7", "50 MB") + button("Copy"))),
+        )
+        + row(
+            specimen("Ctrl+C with edits that are not saved", snackbar("more", "Copy queued", actions=button("Cancel"))),
+            specimen("Original", snackbar("check", "Original", actions=BADGE_ORIGINAL)),
+            specimen("Original, and the clipboard had the edited version", snackbar("check", "Original", kbd("Ctrl", "V"), BADGE_ORIGINAL)),
+        )
+        + doc("h2", "Clip card: the card shows the current version")
+        + row(
+            specimen("Original", card(malenia, "Yesterday"), "specimen--card"),
+            specimen("Edited version", card({**malenia, **EDITED_MALENIA}, "Yesterday"), "specimen--card"),
+            specimen("Edited version, hover", card({**malenia, **EDITED_MALENIA}, "Yesterday", "is-hover"), "specimen--card"),
+            specimen("Edited version over its limit", card(edited_over, "Yesterday"), "specimen--card"),
+        )
+        + doc("h2", "Menus and keys")
+        + row(
+            specimen("Card with an edited version", menu(CARD_MENU_EDITED, aria="Clip with an edited version")),
+            specimen("Editor: More", menu(VERSION_MENU, aria="Clip in the editor")),
+            specimen(
+                "Editor: More, edits that need an encode",
+                menu([item if item is None or item[0] != "Quick cut" else ("Quick cut", "", "disabled") for item in VERSION_MENU], aria="Clip with speed"),
+            ),
+            specimen("Keys: editor", keys_list(VERSION_KEYS)),
+        )
+        + doc("h2", "Queue: a Save as new job has the tag New, and a done Save has the pencil")
+        + row(jobs)
+    )
+    return page("Components: clip versions", body, sheet=True)
 
 
 # ---------------------------------------------------------------- first run
@@ -2665,6 +3123,20 @@ PAGES = {
     "export-queue-failed": ("Export queue, failed and cancelled", "The error text and Retry", export_queue_failed),
     "export-queue-empty": ("Export queue, empty", "The queue in the settings", export_queue_empty),
     "export-queue-waiting": ("Export queue, waiting", "Wait for game: the queue waits while a game records", export_queue_waiting),
+    "editor-save": ("Editor: edits not saved", "Save, Save as new and Original in the export panel", editor_save),
+    "editor-save-running": ("Editor: Save in progress", "The main button shows the progress of its job", editor_save_running),
+    "editor-saved": ("Editor: saved", "The pencil on the size badge, Saved, and Original is on", editor_saved),
+    "editor-copy-waiting": ("Editor: Copy waits for its Save", "Ctrl+C with edits that are not saved", editor_copy_waiting),
+    "editor-original": ("Editor: the original again", "After Original: the edits stay", editor_original),
+    "editor-save-none": ("Editor: no edits", "Nothing to save, Copy copies the original", editor_save_none),
+    "editor-save-menu": ("Editor: More menu", "Quick cut, the new place of Save copy", editor_save_menu),
+    "editor-save-keys": ("Editor: keys of Save", "Ctrl+S, Ctrl+Shift+S and Ctrl+C", editor_save_keys),
+    "editor-save-advanced": ("Editor: Save, Advanced on", "The highest panel still fits", editor_save_advanced),
+    "library-edited": ("Library: edited versions", "The pencil on the size badge of 2 cards", library_edited),
+    "library-edited-menu": ("Library: menu of an edited clip", "Save as new and Original", library_edited_menu),
+    "library-original": ("Library: the original again", "After Original from the card menu", library_original),
+    "export-queue-save": ("Export queue, Save and Save as new", "The tag New and the pencil of a done Save", export_queue_save),
+    "components-versions": ("Components: clip versions", "Each state of Save, Copy and the edited mark", components_versions),
     "first-run-1": ("First run 1: encoder", "The check passed", first_run_1),
     "first-run-1-failed": ("First run 1: encoder error", "The check failed", first_run_1_failed),
     "first-run-2": ("First run 2: limit", "20 MB or 50 MB", first_run_2),

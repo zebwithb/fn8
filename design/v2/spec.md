@@ -211,7 +211,7 @@ With the sort `Largest` or `Smallest`, the grid has no day headers.
 2. `Fit` on a card has `aria-label="Fit 20 MB"` with the limit of the clip. It does the same as before (`design/spec.md` section 5.3).
 3. Fit in progress: the card foot shows `62%`, a progress bar and `Cancel`.
 4. A new clip has a 2 px frame in the text color for 2 s.
-5. The card menu: `Copy`, `Edit`, `Select`, `Favorite` (or `Unfavorite`), `Rename`, `Folder`, separator, `Delete`. A clip over its limit has `Fit` as the first item. The item with the focus is inverse.
+5. The card menu: `Copy`, `Edit`, `Select`, `Favorite` (or `Unfavorite`), `Rename`, `Folder`, separator, `Delete`. A clip over its limit has `Fit` as the first item. A clip with an edited version has also `Save as new` and `Original` (section 16.8). The item with the focus is inverse.
 
 ### 5.6 Multi-select (new)
 
@@ -279,8 +279,8 @@ Version 2.1 (WP-D4, 2026-12-04) adds 5 edits and the sound lanes. The owner aske
 
 ### 6.1 Layout
 
-1. Header, 44 px: Back (arrow with the hint `Esc`), the title, one line of data (`Elden Ring · Thu 3 Dec, 23:05 · 1:00 · 1600 x 900 · 60 fps`), the size badge, `Copy` with the hint `Ctrl+C`, and `More`.
-2. `More` opens: `Favorite` (or `Unfavorite`), `Rename`, `Folder`, `Reset edits`, separator, `Delete`. These actions are not buttons in the header.
+1. Header, 44 px: Back (arrow with the hint `Esc`), the title, one line of data (`Elden Ring · Thu 3 Dec, 23:05 · 1:00 · 1600 x 900 · 60 fps`), the size badge, `Copy` with the hint `Ctrl+C`, and `More`. The size badge and `Copy` show the version of the clip (section 16.5).
+2. `More` opens: `Favorite` (or `Unfavorite`), `Rename`, `Folder`, `Quick cut` (section 16.7), `Reset edits`, separator, `Delete`. These actions are not buttons in the header.
 3. Left, from top to bottom: the player, the transport row (28 px), the tools row (28 px), the timeline.
 4. Right, 320 px: the export panel.
 5. The timeline has a fixed height: 20 px for the ruler, 20 px for the text lane (only if the clip has a text item), 56 px for the video, 44 px for each sound lane, and 24 px for the times of the handles. The player gets the rest.
@@ -319,14 +319,14 @@ The marks on the timeline:
 3. A range that the export drops is dark on the video and faded on the lanes. These ranges are: before the start handle, after the end handle, and each removed part.
 4. The playhead crosses each row. It has a square at the top. The whole playhead (the square and the full line, a hit area of at least 9 px) can be grabbed and dragged (owner: "i want to be able to click on the whole pin", built in WP-U2F).
 5. A split is a thin line through each row, with a short bar at the top (section 6.9). A split can be removed (owner: "'split' should be able to be removed", built in WP-U2F): a `✕` handle at its top on hover and focus; `Delete` or `Backspace` on a focused split; `S` on a split (the button reads `Join S`). A join keeps the part unless both parts were removed.
-6. The range that `Save copy` uses is a hatched bar of 5 px below the last lane. With cuts, each kept part has its own bar.
+6. The range that `Quick cut` uses (section 16.7; before: `Save copy`) is a hatched bar of 5 px below the last lane. With cuts, each kept part has its own bar. The bar shows only while the item `Quick cut` has the pointer or the keyboard focus.
 7. During an export the tools row and the timeline have 50% opacity, and their controls are disabled.
 
 A click in a body moves the playhead. A drag of a handle changes the selection, as before.
 
 ### 6.4 Targets
 
-One row of 36 px for each target: the key (1 to 4), a square radio mark, the name, the size badge of the prediction. The detail lines (`Same quality`, the format) are gone: the format of the selected target is below the predicted size. The selected row has a frame and bold text.
+One row of 36 px for each target: the key (1 to 4), a square radio mark, the name, the size badge of the prediction. The detail lines (`Same quality`, the format) are gone: the format of the selected target is below the predicted size. The selected row has a frame and bold text. Target 1 has the name `Source` now (section 16.4), because `Original` is a button of the panel.
 
 `Custom` selected: 3 fields show below the list: `Limit` (MB), `Height`, `FPS`.
 
@@ -358,6 +358,8 @@ Over the limit after an edit looks the same as before: an inverse cross, the hat
 Other notices of `design/spec.md` section 6.5 are info bars in the panel, between the predicted size and the buttons (section 10.5): `Low quality`, `30 fps`, `Already fits`, `Game running`, `Export failed`.
 
 ### 6.6 Actions
+
+Section 16.4 replaces the first table: the buttons of the panel are `Save`, `Save as new` and `Original`. `Save copy` is the item `Quick cut` of the `More` menu, with the rules of the second table (section 16.7).
 
 | Button | Rule |
 |---|---|
@@ -398,8 +400,8 @@ Terms:
 
 Rules:
 
-1. An edit never changes the clip file. fn8 stores the edits with the clip. When the user opens the clip again, the edits are there. There is no "save" step and no question when the user leaves the editor.
-2. `Export` and `Save copy` make a new clip. The new clip has no edits. It has one sound track, so its editor shows one `Mix` lane.
+1. An edit never changes the clip file. fn8 stores the edits with the clip. When the user opens the clip again, the edits are there. The user loses no edit when the user leaves the editor, and there is no question. `Save` (section 16) is not necessary to keep the edits: it makes the edited version of the clip.
+2. `Save as new` and `Quick cut` (before: `Export` and `Save copy`) make a new clip. The new clip has no edits. It has one sound track, so its editor shows one `Mix` lane.
 3. `Reset edits` in the `More` menu removes all edits of the clip. `Undo` brings them back.
 4. `Undo` (Ctrl+Z) takes back the last edit. Ctrl+Y does it again. The steps live until the user leaves the editor. `Undo` is disabled if there is no step.
 5. The tools row, from left to right: `Split`, `Remove`, `SPEED` with 4 segments, `CROP` with 2 segments, `Text`, and `Undo` at the right. `Split`, `Remove` and `SPEED` apply to the part at the playhead. `SPEED` and `Remove` show the state of that part.
@@ -654,6 +656,8 @@ The key hints in the tools row: `S`, `X`, `[ ]`, `C`, `T`, `Ctrl+Z`.
 
 `aria-label` of the symbol buttons: `Library` (Back), `More`, `Play`, `Pause`, `Mute`, `Unmute`, `Mute Game`, `Mute Discord`, `Mute Mic`, `Mute Mix`, `Remove text`. A lane mute toggle keeps its label and changes `aria-pressed`.
 
+Section 16.11 gives the new text of the header, the targets, the buttons of the panel and the `More` menu.
+
 Other names for a screen reader:
 
 | Element | Name |
@@ -688,10 +692,12 @@ The numbers in a tooltip and in a `title` are computed (the limit, the range, th
 | Copy of 1 clip or of a selection | Check | `Copied` | The keys `Ctrl` + `V` |
 | Copy of a clip over its limit | Cross | `Over 20 MB` | Button `Fit` |
 | Delete of 1 clip or of a selection | | `Deleted` | Button `Undo` with the hint `Ctrl+Z` |
-| Save copy | Check | `Saved` | The size badge and the button `Copy` |
+| Save copy (now `Quick cut`: section 16.9) | Check | `Saved` | The size badge and the button `Copy` |
 | Fit from a card is complete | Check | `Copied` | The keys, the size badge and the button `Delete original` |
 | New folder | `i` | `Folder changed` | |
 | First start after an update (WP-UP1) | Check | `Updated · <version>` | The app opens on Settings (App) |
+
+Section 16.9 adds the snackbars of `Save`, `Save as new`, `Copy` and `Original`.
 
 ### 10.5 Info bars
 
@@ -1420,7 +1426,7 @@ The predicted size of a target with no limit (`Bitrate`, `Quality`):
 
 With `Quality`, the size depends on the picture, so the figure is an estimate: `~88`. The badge shows `~88 MB`.
 
-`Export`:
+`Export` (section 16.4 replaces the button by `Save` and `Save as new`; rules 1, 3, 4 and 5 apply to both, rule 2 applies to `Save as new`, and sections 16.4 to 16.7 replace rules 6 and 7 and the copy of a new clip):
 
 1. A click (or Ctrl+Enter) adds one job to the queue. The job keeps the edits, the target and the settings of that moment. A later edit does not change it.
 2. For 2 s the button shows a check mark and `Queued`, and it does nothing. Thus a double click makes one job. Then the button is `Export` again.
@@ -1452,7 +1458,7 @@ The button has `aria-haspopup="dialog"`, `aria-expanded` and `title="Queue (Q)"`
 
 The list (`export-queue.html`):
 
-1. It is 600 px wide. It is at the right, 8 px above the status bar, as the Keys list. It is 60% of the screen height at most, and then the list scrolls.
+1. It is 640 px wide (before section 16.10: 600 px). It is at the right, 8 px above the status bar, as the Keys list. It is 60% of the screen height at most, and then the list scrolls.
 2. The head, 36 px: `QUEUE`, the count of the jobs in the list, then at the right `Wait for game` with a help glyph and a switch, and `Clear`.
 3. One row of 32 px for each job: the mark of its state, the title of the clip (or the game and the time), the target, then the progress or the actions.
 4. The target as data: `Original`, `Fit 20 MB`, `Fit 50 MB`. For `Custom`: its value, `100 MB`, `20 Mbps` or `Quality 80`.
@@ -1562,7 +1568,7 @@ A queue row has no help glyph, as a clip card and a menu (section 3.6).
 
 ### 15.10 Keys
 
-One new key on each screen: Q opens and closes the queue. Add the row `Q` `Queue` to the Keys list of the library, of the editor and of the settings. A letter key types a letter while a field or a text item has the focus, so Q is off there.
+One new key on each screen: Q opens and closes the queue. Add the row `Q` `Queue` to the Keys list of the library, of the editor and of the settings. A letter key types a letter while a field or a text item has the focus, so Q is off there. Section 16.12 gives the keys of `Save`, `Save as new` and `Copy`.
 
 When the queue opens, the keyboard focus goes to the first job (or to `Clear`, or to the list if it is empty). The list of the jobs is one Tab stop, as the index (section 14.11). Esc gives the focus back to the `Queue` button.
 
@@ -1666,3 +1672,367 @@ WP-U6 built each need of the table: the GPU list from `fn8_capture::adapters()` 
 | Presets with a name, a key frame interval, 2 pass, a scaling filter | Premiere Pro has them. They do not fit a screen of 13 rows. |
 | A target for each large limit in the export panel | `Custom` with `Limit` is 1 field. 3 more rows make the list long. |
 | A help glyph in a queue row | The title of the error is 1 to 3 words, and its `title` has the sentence. |
+
+## 16. Clip versions: Save, Save as new, Original, and Copy of the edited clip (WP-D11)
+
+Status: design, 2026-12-06. The owner did not see these screens yet. WP-U7 builds them after the owner says yes. WP-L2 builds the engine at the same time.
+
+The owner said: "also another thing is when an exported clip is made it should overwrite the clipboard original clip with the exported clip. doing ctrl c on an in flight editing clip could be possible exporting it and putting it into your clipboard. would need some kind of 'original version' and save as new functions."
+
+If this section and sections 3 to 15 disagree, this section is correct.
+
+The design in 6 lines:
+
+1. One clip is one card. The clip has its original and, after a `Save`, one edited version. The card, `Copy` and a drag use the edited version when it exists.
+2. The export panel has 3 buttons with words: `Save` (Ctrl+S), `Save as new` (Ctrl+Shift+S) and `Original`. Reason for 3 buttons and no menu: the owner asked for these 3 functions by name, the panel has the room, and the owner did not find a control with no words.
+3. A pencil is the mark of an edited version. It is the first cell of the size badge, on the card and in the editor.
+4. `Copy` (Ctrl+C) in the editor always gives the clip as the editor shows it. If the edits are not saved, it adds a Save job and copies when the job is done.
+5. `Save` does not take the clipboard, but the clipboard follows its clip: if the clipboard holds this clip, it holds the new version after a `Save`.
+6. Each key has one meaning: Ctrl+S is `Save`, Ctrl+Shift+S is `Save as new`, Ctrl+C is `Copy`. `Save copy` becomes `Quick cut` in the `More` menu.
+
+### 16.1 New words (the owner must say yes)
+
+| # | Word | Where | Meaning |
+|---|---|---|---|
+| 1 | `Save` | Main button of the export panel, Ctrl+S. It replaces `Export`. | fn8 puts the edits into the clip: it makes the edited version. The original stays. |
+| 2 | `Save as new` | Second button of the export panel, Ctrl+Shift+S. Menu of a card with an edited version. | fn8 makes a separate clip with its own card (what `Export` did). This clip does not change. |
+| 3 | `Original` | Third button of the export panel. Menu of a card with an edited version. Text of its snackbar. | The clip is the original again: fn8 deletes the edited version, and the edits stay. |
+| 4 | `Saved` | The main button while the edited version has each edit | Before: only the text of a snackbar |
+| 5 | `Source` | Target 1 of the export panel and of the queue. It replaces the target name `Original`. | The picture size, the frame rate and the quality of the clip. Reason: `Original` is now a button in the same panel. |
+| 6 | `Quick cut` | `More` menu of the editor. It replaces `Save copy`. | The instant copy with no encode: a new clip, with cuts on whole seconds |
+| 7 | `New` | A tag in the queue and in a snackbar | The job or the result of `Save as new`: a separate clip |
+| 8 | `Copy queued` | Snackbar after Ctrl+C with edits that are not saved | The copy waits for its Save job |
+| 9 | The pencil (no word on the screen, `Edited` for a screen reader) | First cell of a size badge. Symbol in the `Copy` button of the editor. | The file is the edited version of a clip |
+
+Words that go away: the button `Export` (the word stays for a job: `Export failed`, `No exports`), `Save copy`, and the info bar `Needs Export`.
+
+`Save as new` has 3 words, and rule 4 of section 1 permits 2 words for a button. These are the words of the owner, so this name is the only exception. `check.py` has the name in a list (`buttonNames`): each other button with 3 words still fails.
+
+### 16.2 Mockups
+
+14 pages, each in dark and light (28 screenshots in `design/v2/screenshots/`). The clips and the numbers are the mock data of section 15. The clip `Malenia, finally` has an original of 47.1 MB and 1:00, a selection of 0:12.0 to 0:46.0, the target `Fit 20 MB`, and an edited version of 18.7 MB and 0:34.
+
+| Mockup | Content |
+|---|---|
+| `editor-save.html` | Edits that are not saved: `Save` is inverse, `Original` is off, `Copy` has the pencil |
+| `editor-save-running.html` | A Save job runs: the main button shows `12%` and a meter. The editor is not locked. |
+| `editor-saved.html` | Saved: the pencil on the size badge, `Saved`, `Original` is on. The snackbar `Copied`, because the clipboard had the original of this clip. |
+| `editor-copy-waiting.html` | Ctrl+C with edits that are not saved: `Copy` and the main button show `Queued`, the snackbar `Copy queued` with `Cancel` |
+| `editor-original.html` | After `Original`: the size badge of the original, the snackbar `Original`, and `Save` is on again |
+| `editor-save-none.html` | A clip with no edit: `Save` and `Save as new` are disabled, `Copy` has no pencil |
+| `editor-save-menu.html` | The `More` menu with `Quick cut`, and the hatched bar of its range |
+| `editor-save-keys.html` | The Keys list with Ctrl+S, Ctrl+Shift+S and Ctrl+C |
+| `editor-save-advanced.html` | The highest panel: `Advanced` on, `Custom`, `Smooth`, an info bar and the 3 buttons. The clip has an older edited version, and the target is new. |
+| `library-edited.html` | 2 cards with an edited version. A Save job is done: the snackbar `Saved`. |
+| `library-edited-menu.html` | The menu of a card with an edited version: `Save as new` and `Original` |
+| `library-original.html` | After `Original` from the card menu: the card shows the original, and the snackbar gives its size |
+| `export-queue-save.html` | The queue with Save jobs and Save as new jobs: the tag `New`, and the pencil of a done Save |
+| `components-versions.html` | A sheet with each state: the badge, the 5 states of `Save`, the 5 states of `Copy`, the 6 snackbars, the card, the menus, the jobs |
+
+The older mockups keep the buttons `Export` and `Save copy` and the target name `Original`. `build.py` did not change their content.
+
+### 16.3 Terms and the model
+
+| Term | Meaning |
+|---|---|
+| Original | The file that F8 saved. fn8 never changes it. |
+| Edited version | A render of the edits of the clip. It is a part of the clip. A clip has 1 at most. |
+| Current version | The edited version if the clip has one. If not, the original. |
+| Saved | The edited version has each edit of the clip, and its target is the selected target |
+
+Rules:
+
+1. The library shows 1 card for a clip. The card shows the current version: the thumbnail, the length and the size badge. `Copy`, Ctrl+C and a drag take the file of the current version.
+2. The editor always shows the original with the edits of the clip. The timeline has the length of the original. The header data (`1:00 · 1600 x 900 · 60 fps`) and the file name in the status bar are those of the original.
+3. fn8 stores each edit at once, as before (section 6.8, rule 1). `Save` is not a step to keep the edits.
+4. `Save` renders the edits for the selected target. The result is the edited version. An older edited version goes away when the new one is complete.
+5. `Save as new` renders the same edits into a separate clip. The new clip has no edits and its own card. The source clip does not change.
+6. `Original` moves the edited version to the Recycle Bin. The edits stay, so `Save` makes the edited version again.
+7. `Delete`, `Rename`, a new folder and the storage cap apply to both files of the clip (WP-L2).
+
+### 16.4 The export panel: `Save`, `Save as new`, `Original`
+
+The panel keeps its label `EXPORT`, the 4 targets, the fields of `Custom`, the row `Smooth` and the predicted size. Two things change: the name of target 1, and the buttons.
+
+Target 1 has the name `Source`. It does what the target `Original` did. The queue shows `Source` as its target text. When the editor opens, the selected target is the first of these that exists: the target of the edited version, the target of the last export of the clip (`last_target`), the Fit target of the limit of the clip, `Fit 20 MB`.
+
+The 3 buttons are at the bottom of the panel, each with a help glyph at its right. Together they are 108 px high (36, 28 and 28 px, with 2 gaps of 8 px). Before: 72 px.
+
+| Control | Key | Text | `aria` name | Command (names of WP-L2) |
+|---|---|---|---|---|
+| Main button (`.save-btn`), 36 px | Ctrl+S | `Save` (and the states below) | By state, see below | `queue_export` with `output: "save"`, the edits, the selected target, `copy_to_clipboard: false` |
+| Second button, 28 px | Ctrl+Shift+S | `Save as new` | `Save as new` | `queue_export` with `output: "save_as_new"`, the edits, the selected target, `copy_to_clipboard: false` |
+| Third button (`.original-btn`), 28 px | None | `Original` | `Original` | `revert_to_original(path)` |
+
+Ctrl+Enter also does `Save`, because it was the key of `Export`. The screen and the Keys list show only Ctrl+S.
+
+The 5 states of the main button (`data-state`):
+
+| State | When | Look | Text | `aria-label` | A click |
+|---|---|---|---|---|---|
+| `save` | The clip has an edit or a target that its current version does not have | Inverse fill (the primary action) | `Save`, hint `Ctrl+S` | `Save` | Adds the Save job |
+| `none` | No edit, no edited version, and the target gives the clip as it is (`copies_source` of the prediction) | Disabled: gray | `Save`, hint `Ctrl+S` | `Save` | Nothing |
+| `queued` | A Save job with these edits and this target waits | Standard frame, the waiting symbol (3 squares) | `Queued` | `Save: queued` | Nothing |
+| `running` | That job runs | Standard frame, a play triangle, the percent, a meter of 56 px at the right | `62%` | `Save: running, 62%` | Nothing |
+| `saved` | Saved (section 16.3) | Standard frame, a check mark | `Saved` | `Saved` | Nothing |
+
+Rules:
+
+1. The main button has `aria-live="polite"`. In the states `queued`, `running` and `saved` it has `aria-disabled="true"` and keeps its text color, so the state is easy to read. In the state `none` it is `disabled`.
+2. An edit or a new target during `queued`, `running` or `saved` gives the state `save` again. The older job keeps the edits of its click (section 15.7, rule 1).
+3. The panel, the tools row and the timeline never lock (section 15.7, rule 3).
+4. `Save as new` is disabled in the state `none`, because the new clip would be a copy of this clip. After a click it shows a check mark and `Queued` for 2 s (section 15.7, rule 2). A second click with a different target makes a second new clip.
+5. `Original` is on only for a clip with an edited version. It asks no question, because the user loses no edit. A Save job of this clip that runs or waits stops.
+6. If the render would be the original itself (no edit, and the target gives the clip as it is) and the clip has an edited version, `Save` does what `Original` does and adds no job.
+7. A Save job that fails: the state is `save` again. The row of the job and a snackbar give the error (section 15.8). The older edited version stays.
+8. The info bars between the predicted size and the buttons stay: `Low quality`, `30 fps`, `Game running`, `Already fits`. The tooltip of `Already fits` is now `This clip already fits 20 MB, so Copy is enough.` The info bar `Needs Export` is gone, because `Quick cut` is disabled when it cannot run.
+9. The panel fits the window. The highest panel (`Advanced` on, `Custom`, `Smooth`, 1 info bar, the 3 buttons) has a content of 680 px in the panel of 688 px (measured in `editor-save-advanced.html`). Thus 1 info bar fits, as before. `check.py` fails if the content of the panel is higher than the panel.
+
+### 16.5 The editor header: the size badge and `Copy`
+
+The order of the header stays (section 6.1). Two parts show the version of the clip:
+
+1. The size badge shows the current version. With an edited version, its first cell is the pencil, and its `title` is `Edited version. Original: 47.1 MB.`
+2. `Copy` (`.copy-btn`) shows what it copies. The pencil in the button means: Ctrl+V gives the clip with its edits. No pencil means: Ctrl+V gives the original.
+
+| State of the editor | Size badge | `Copy` | `data-copies` | `title` | Ctrl+C or a click | Command |
+|---|---|---|---|---|---|---|
+| No edits: main button `none` | Original | `Copy`, hint `Ctrl+C` | `original` | `Copy the original (Ctrl+C)` | Copies the original at once | `copy_to_clipboard([path])` |
+| Saved: main button `saved` | Edited version (pencil) | Pencil, `Copy`, hint | `edited` | `Copy the edited version (Ctrl+C)` | Copies the edited version at once | `copy_to_clipboard([path])` |
+| Edits not saved: main button `save`. Also after `Original`. | Current version | Pencil, `Copy`, hint | `save` | `Save, then copy (Ctrl+C)` | Adds a Save job with a copy | `queue_export` with `output: "save"` and `copy_to_clipboard: true` |
+| The Save job of the copy waits | Current version | Waiting symbol, `Copy`, `Queued`. Pressed look. | `save` | `Copy waits for the Save` | Nothing | |
+| The Save job of the copy runs | Current version | Play triangle, `Copy`, the percent. Pressed look. | `save` | `Copy waits for the Save` | Nothing | |
+
+Rules:
+
+1. `path` is the path of the original: it is the ID of the clip in each command. `copy_to_clipboard` takes the current version of the clip.
+2. Ctrl+C with edits that are not saved makes one job that does both. The main button shows `Queued` or the percent. The snackbar `Copy queued` has `Cancel`: it cancels the job (`cancel_export_job`), so a Ctrl+C by accident changes no file.
+3. Ctrl+C while a Save job with these edits and this target waits or runs adds no second job. `Copy` shows the wait state, and the window copies the clip when that job is done.
+4. While `Copy` waits, the button has `aria-busy="true"` and the name `Copy: waits for the Save, queued` (or the percent). The wait state stays until that job ends, also if the user makes a new edit.
+5. The job is done: the snackbar `Copied` (section 16.9), and `Copy` is as in the row `Saved`. The job fails or the user cancels it: `Copy` is as before Ctrl+C, and the clipboard does not change.
+6. The copy rule of section 15.7 applies: if a later job with a copy runs or waits, only the last one copies.
+7. While a text item or a field has the focus, Ctrl+C copies text, as before.
+8. `Copy` on a card of the library copies the current version at once. It never adds a job: the card copies what the card shows.
+
+### 16.6 The clipboard
+
+1. Only `Copy` asks for the clipboard: the `Copy` buttons, Ctrl+C, and `Copy` in a snackbar or in a row of the queue.
+2. The clipboard follows its clip. When `Save` or `Original` changes the current version of a clip, and the clipboard holds exactly a file of that clip, fn8 puts the new current version on the clipboard.
+3. `Save as new` and `Quick cut` do not change the clipboard. The clip on the clipboard is still current, and the snackbar of the new clip has `Copy`.
+
+| The clipboard holds | Event | The clipboard after it |
+|---|---|---|
+| The original of the clip (F8 put it there) | `Save` is done | The edited version |
+| The edited version of the clip | A second `Save` is done | The new edited version |
+| The edited version of the clip | `Original` | The original |
+| Text, a picture, a different clip, 2 files or more | `Save`, `Original` | No change |
+
+The 2 paths of the owner:
+
+1. A new clip: F8, an edit, Ctrl+S, then Ctrl+V in Discord gives the edited clip. 1 key in fn8.
+2. An older clip: an edit, Ctrl+C, then Ctrl+V gives the edited clip. 1 key in fn8, and the clip is saved too.
+
+One difference from version 2: `Export` always copied the new clip. `Save` does not, because the word `Save` promises no change of the clipboard, and Ctrl+C is the key for it. If the owner wants the old rule, `Save` and `Save as new` send `copy_to_clipboard: true`: 1 value in the UI (question 2 of section 16.16).
+
+### 16.7 The `More` menu and `Quick cut` (before: `Save copy`)
+
+`Save copy` had a button and Ctrl+S. Ctrl+S is `Save` now. The name `Save copy` is also not clear now: it reads as "save, then copy". The function stays, because it is instant and uses no encoder.
+
+1. The name is `Quick cut`: it is quick, and it works only for cuts.
+2. It is an item of the `More` menu of the editor: `Favorite` (or `Unfavorite`), `Rename`, `Folder`, `Quick cut`, `Reset edits`, separator, `Delete`. It has no key.
+3. It does what `Save copy` did: a new clip at once, no encode, the same quality, each kept part starts on a whole second. Command: `queue_export` with `keyframe_copy: true`, `output: "save_as_new"` and the target `Source`. The editor shows its end, as before.
+4. The rules of section 6.6 (second table) say when it is on. A disabled item has `aria-disabled="true"` and gray text. Its `title` has the reason of that table, with `Quick cut` for `Save copy` and `Save` for `Export`: `Speed, crop and text need Save, because Quick cut does not encode the video.`
+5. Its `title` when it is on: `Save as new with no encode: instant, same quality, cuts on whole seconds (0:12 to 0:46, 26.7 MB)`. The numbers are computed.
+6. The hatched bar below the last lane shows only while the item has the pointer or the keyboard focus. Its `title` is `Quick cut uses this range`.
+7. The result is a snackbar: `Saved`, the tag `New`, the size badge, `Copy`.
+
+`Reset edits` removes the edits and no file. On a clip with an edited version, the main button is then `Save`, and `Save` or `Original` gives the original (section 16.4, rule 6).
+
+### 16.8 The library card
+
+| Part | A clip with an edited version |
+|---|---|
+| Thumbnail, length | Those of the edited version: `0:34` |
+| Size badge | The size and the limit of the edited version, with the pencil as its first cell: pencil, check mark, `18.7/20 MB`. Hidden text for a screen reader: `Edited, fits: ` or `Edited, over the limit: `. |
+| Main button | `Copy` copies the edited version. `Fit` if the edited version is over its limit. |
+| `title` of the card | `Elden Ring 2026-12-03 23-05-41.mp4 · 1600 x 900 · 60 fps · Edited, original 47.1 MB` |
+| Accessible name | `Malenia, finally, Elden Ring, 34 seconds, 18.7 of 20 megabytes, edited` |
+| Menu | `Copy`, `Edit`, `Select`, `Favorite` (or `Unfavorite`), `Rename`, `Folder`, separator, `Save as new`, `Original`, separator, `Delete` |
+
+1. The pencil cell is 22 px wide, as the cell of the check mark. A badge over its limit is inverse, and so is its pencil cell. A badge with no limit (`212 MB`) has the pencil and no check mark.
+2. The mark is a symbol with no hue and no word. The foot of the card still fits: the badge `18.7/20 MB` with the pencil and `Copy` use 185 px of the 229 px (measured in `library-edited.html`).
+3. `Save as new` and `Original` show only in the menu of a card with an edited version. A card with no edited version has no version to go back to.
+4. `Original` from the menu: `revert_to_original(path)`. The card shows the original at once, with the frame of a new clip for 2 s, and the snackbar `Original` gives the size.
+5. `Save as new` from the menu: `queue_export` with `output: "save_as_new"`, the stored edits and the target of the edited version. The new card shows when the job is done, with the snackbar `Saved`. Use: keep this version as its own clip, then edit the clip again.
+6. A Save job that is done while the library shows: the card changes to the edited version and gets the frame of a new clip for 2 s.
+7. `Edit`, Enter and a double click open the editor with the original and the edits, as before.
+8. Multi-select: `Copy` and a drag take the current version of each clip. The selection toolbar gets no new button.
+9. A clip that an older fn8 made with `Export` (a file with `(20 MB)` in its name) is a separate clip with no pencil (WP-L2, decision 9).
+
+### 16.9 Snackbars
+
+Additions to section 10.4. They replace the 2 rows `A job is done` of section 15.8 for a job from the editor. No snackbar shows for the queue while its list is open.
+
+| Event | Symbol | Text | Then |
+|---|---|---|---|
+| A Save job is done, and the clipboard has the edited version (the job had a copy, or the clipboard followed) | Check | `Copied` | The keys `Ctrl` + `V`, the size badge with the pencil, the button `Folder` |
+| A Save job is done, and the clipboard did not change | Check | `Saved` | The size badge with the pencil, the button `Copy` |
+| A Save as new job is done, or `Quick cut` | Check | `Saved` | The tag `New`, the size badge, the button `Copy` |
+| Ctrl+C with edits that are not saved | The waiting symbol (3 squares) | `Copy queued` | The button `Cancel` |
+| `Original` | Check | `Original` | The size badge of the original: the size that the clip has again. If the clipboard followed: first the keys `Ctrl` + `V`. |
+| A Save job or a Save as new job failed | Cross | The title of the error | The title of the clip and the button `Retry` (section 15.8) |
+
+1. `Copy` in a snackbar copies that clip. The button shows `Copied` for 2 s.
+2. `Cancel` cancels the Save job of the copy. The snackbar goes away.
+3. The size badge of `Original` shows if the original fits its limit: `47.1/50 MB` with a check mark, or inverse with a cross.
+4. `Original` has no `Undo`: `Save` makes the edited version again, and Ctrl+Z in the editor stays the undo of an edit.
+
+### 16.10 The queue
+
+1. The queue is 640 px wide (before: 600 px). The columns of a job are: the mark (20 px), the name, the target (120 px, before 88 px), the end (272 px, before 248 px). Reason: the pencil cell of a done Save needs 22 px, and the tag `New` needs 40 px. Measured in `export-queue-save.html`: a done Save uses 251 px of the 272 px, and the name has 182 px, which is 21 characters.
+2. A job has a kind: `data-kind="save"` or `data-kind="new"` on `li.job`.
+3. A Save job shows its target only (`Fit 20 MB`), because `Save` is the usual job.
+4. A Save as new job has the tag `New` after its target: `Quality 80` and `NEW` in a frame. The targets stay in one column.
+5. A done Save job: the size badge has the pencil. The name opens the clip in the editor. `Copy` copies the current version of the clip.
+6. A done Save as new job: the size badge has no pencil. The name opens the new clip.
+7. The accessible name has the action: `Malenia, finally, Save, Fit 20 MB, running, 62%` and `Clutch 1v3 on Ascent, Save as new, Quality 80, queued`.
+8. The list has 1 done Save row for a clip at most. A newer `Save` or `Original` removes the older done row of that clip, because its file is gone.
+9. `Retry` of a Save job adds the same job again, with its copy if it had one (`retry_export_job`).
+10. A job with a copy has no mark of its own in the list. The `Copy` button of the editor and the snackbar `Copy queued` show it.
+11. `Fit` on a card does not change (section 15.8). Question 4 of section 16.16 proposes a change.
+
+### 16.11 Text, tooltips and names for a screen reader
+
+Each tooltip is 1 sentence of 20 words or fewer. The numbers are computed.
+
+| Place | Text | Tooltip of the help glyph |
+|---|---|---|
+| Targets | `Source`, `Fit 20 MB`, `Fit 50 MB`, `Custom` | |
+| Main button, state `save` | `Save` | `Save adds a job that makes the edited version of this clip, and the original stays.` |
+| Main button, state `none` | `Save` | `This clip has no edit and fits the target, so there is nothing to save.` |
+| Main button, states `queued` and `running` | `Queued`, or the percent | `This Save is in the queue, and a later edit needs a new Save.` |
+| Main button, state `saved` | `Saved` | `The edited version has each edit, so change an edit or the target to save again.` |
+| Second button | `Save as new`, `Queued` | `Save as new adds a job that makes a separate clip, and this clip does not change.` |
+| Third button, on | `Original` | `Original deletes the edited version, so the clip is the original of 47.1 MB again, and the edits stay.` |
+| Third button, off | `Original` | `This clip is the original, because it has no edited version.` |
+| Info bar | `Already fits` | `This clip already fits 20 MB, so Copy is enough.` |
+| Header | `Copy`, `Queued` | None: the `title` of section 16.5 |
+| `More` menu of the editor | `Favorite`, `Unfavorite`, `Rename`, `Folder`, `Quick cut`, `Reset edits`, `Delete` | None: the `title` of section 16.7 |
+| Card menu | `Save as new`, `Original` | |
+| Snackbars | `Copied`, `Saved`, `Copy queued`, `Original`, `Copy`, `Folder`, `Cancel` | |
+| Queue | `New` | |
+
+Names for a screen reader:
+
+| Element | Name |
+|---|---|
+| Help glyphs of the 3 buttons | `Help: Save`, `Help: Save as new`, `Help: Original` |
+| Main button | `Save`, `Save: queued`, `Save: running, 62%`, `Saved` |
+| `Copy` of the header | `Copy`, and while it waits `Copy: waits for the Save, queued` or `Copy: waits for the Save, 62%` |
+| Size badge of an edited version | The hidden text `Edited, fits: `, `Edited, over the limit: ` or `Edited, size: ` before the numbers |
+| Card with an edited version | The name of section 5.5 and `, edited` |
+| `More` button while its menu is open | `aria-expanded="true"` |
+| Disabled `Quick cut` | `aria-disabled="true"` |
+| Job | The clip, `Save` or `Save as new`, the target, the state (section 16.10) |
+| Tag `New` | The text `New`. The name of the job has `Save as new`. |
+
+### 16.12 Keys
+
+The Keys list of the editor:
+
+| Key | Text | Change |
+|---|---|---|
+| Ctrl+S | `Save` | Before: `Save copy` |
+| Ctrl+Shift+S | `Save as new` | New |
+| Ctrl+C | `Copy` | The clip as the editor shows it (section 16.5) |
+| Q | `Queue` | Section 15.10 |
+
+1. The rows `Ctrl+Enter` `Export` and `Ctrl+S` `Save copy` go away. Ctrl+Enter still does `Save` (section 16.4).
+2. `Original` and `Quick cut` have no key. `Original` deletes a file, and both are not frequent.
+3. No conflict: Ctrl+Shift+S was free in the editor. While a text item or a field has the focus, Ctrl+S and Ctrl+Shift+S still work, because they are not text keys. Ctrl+C copies text there.
+4. The library has no new key. Ctrl+C on a card copies the current version. In an open card menu, the arrow keys and Enter select `Save as new` and `Original`.
+5. Tab order of the panel: the targets, the fields, `Smooth`, `Save`, its help glyph, `Save as new`, its help glyph, `Original`, its help glyph. A button that is off is no Tab stop.
+
+### 16.13 States with no color (additions to section 9)
+
+| State | Signal |
+|---|---|
+| The file is an edited version | The pencil cell before the size badge |
+| Edits that are not saved | The main button is inverse and reads `Save` |
+| Nothing to save | The main button is gray |
+| The Save job waits | 3 squares and `Queued` in the main button |
+| The Save job runs | A play triangle, the percent and a meter in the main button |
+| Saved | A check mark and `Saved` in the main button, and the pencil on the size badge of the header |
+| `Copy` gives the edited clip | The pencil in the `Copy` button |
+| `Copy` waits for its Save | The pressed look, 3 squares or a play triangle, `Queued` or the percent |
+| The clip has an edited version | `Original` is on. With no edited version it is gray. |
+| The job makes a separate clip | The tag `NEW` in a frame after the target |
+| `Quick cut` cannot run | A gray menu item |
+
+### 16.14 Styles, symbol and checks
+
+1. The styles are at the end of `design/v2/components.css` (section "Clip versions"), with the rules of that file: tokens only, no radius, no color literal. WP-U7 copies them to `ui/src/styles/components.css`.
+2. The new classes: `.badge-edit`, `.save-btn`, `.original-btn`, `.copy-btn`, `.kind-tag`. Two rules of section 15 changed: `.queue` is 640 px wide, and `.job` has the columns `20px minmax(0, 1fr) 120px 272px`.
+3. `data-state` on `.save-btn`, `data-copies` and `aria-busy` on `.copy-btn`, and `data-kind` on `.job` are the only places for these states.
+4. No token is new. One symbol is new: the pencil (`edit` in `build.py`), 2 shapes with straight lines only.
+5. `build.py`: `badge()` and `badge_plain()` have the parameter `edited`, `card()` reads the flag `edited` of a clip, `job()` has the parameter `kind`, `editor()` has the parameters `copy` and `more`, and `menu()` has the state `disabled` and a `title`. The output of each older page is the same as before.
+
+Checks (additions to section 12):
+
+| Check | Fails when |
+|---|---|
+| css | The rules of this section in `components.css` have a radius other than 0, a radius token or a color literal |
+| mockups: words | A button has 3 words and is not `Save as new` |
+| mockups: overflow | Also for the target of a job (`.job-target`). The panel, the header, each button, each badge, each snackbar and each job were in the check before. |
+| mockups: versions | A size badge has the pencil cell and no hidden word `Edited`, or the reverse. A card says `edited` and its badge has no pencil, or the reverse. A Save button has no state. A Save button is the primary button in a state other than `save`, or is not in the state `save`. The meter of a Save job is more than 2% away from the percent of its name. `Original` is on for a clip with no edited version, or off for a clip with one. The button says `Saved` or has nothing to save, and the header badge does not agree. `Copy` does not say what the state of `Save` needs (`data-copies`), has the pencil for the original, or waits with no Save job. A job has a kind other than `save` or `new`, a Save as new job has no tag `New` (or a Save job has one), the name of a job does not say its action, or the size badge of a done job has the pencil for the wrong kind. |
+
+The self-test has 107 cases (section 15.12 says 89). The 18 new cases: a color literal in the rules of this section, 2 good editors (must pass; the first has the button `Save as new`, an edited card, a Save as new job and a done Save job), and 15 bad inputs: a pencil with no word, a card that says `edited` with no pencil, a Save button with no state, a `Saved` button that is still primary, `Original` on with no edited version, `Original` off with one, `Saved` with no pencil in the header, nothing to save with an edited version, `Copy` that says `original` while edits are not saved, `Copy` with a pencil for the original, `Copy` that waits with no Save job, a meter that shows 20% for 62%, a Save as new job with no tag, a done Save with no pencil, and a Save job whose name says `Save as new`. `ui/scripts/design-check.ts` needs the same rule and the list `buttonNames` when WP-U7 builds the screens.
+
+### 16.15 Decisions that the integrator must know
+
+The commands in this section are the names in the branch of WP-L2 on 2026-12-06 (`queue_export` with `output`, `copy_clip`, `revert_to_original`, `LibraryClip` with `edited` and `last_target`). If WP-L2 changes a name, the name of WP-L2 is correct.
+
+What the screens need from the engine. The design works without each of them, with the limit that the row gives.
+
+| # | Need | Package | Without it |
+|---|---|---|---|
+| 1 | The target of the edited version (for example `edited.target`). `last_target` also changes with `Save as new`. | WP-L2 | After a `Save as new` with a different target, the main button shows `Save` and not `Saved`. One more Save gives the same file. |
+| 2 | The clipboard follows its clip also for `Original` (the clipboard holds the edited version: put the original there). The swap of WP-L2 covers the original only. | WP-L2 | After `Original`, Ctrl+V of the deleted file fails in Discord. |
+| 3 | `Original` stops the Save jobs of the clip that run or wait. | WP-L2 or WP-U7 | WP-U7 calls `cancel_export_job` for each of them before `revert_to_original`. |
+| 4 | A new `Save` replaces an older Save job of the same clip that waits or runs. | WP-L2 | Both jobs run, and the last one wins. The result is correct, but one render is wasted. |
+| 5 | `ExportState::Done.copied` is true also when the clipboard followed (the swap wrote). | WP-L2 | The snackbar reads `Saved` with `Copy`, and the clipboard has the edited version already. |
+| 6 | `copy_clip` with the selected target as a parameter. It uses the last target now. | WP-L2 | The editor does not call `copy_clip`. It uses its own state and the 2 commands of the table in section 16.5. |
+
+More decisions:
+
+1. `Save` and `Save as new` ask for no copy (section 16.6). This is 1 value in the UI, and the owner decides (question 2).
+2. The target name `Source` is UI text only. `ExportTarget::Original` keeps its name in the code and in stored targets.
+3. The state `saved` compares the edits and the target. `edited.up_to_date` of WP-L2 gives the edits part.
+4. The editor reads the size of the original from `edited.original` for the tooltip of `Original` and for the snackbar.
+5. A card never adds a job on `Copy`. `copy_clip` (it can add a Save job for stored edits) is for the editor only.
+6. `Fit` on a card and `Fit` of a selection do not change in this design.
+7. The queue is 40 px wider, so the 12 older screenshots of the queue changed. Their pages did not.
+8. The older editor mockups show version 2 and section 15. This section is correct for the header, the targets and the buttons.
+9. Nobody used this design with a real pointer, a real keyboard, a real clipboard or a real export. The mockups are static, and each number in them is invented or computed by hand. The owner must accept the look.
+
+### 16.16 Questions for the owner
+
+| # | Question | In the mockups | The other answer |
+|---|---|---|---|
+| 1 | Are the 9 words of section 16.1 good? | `Save`, `Save as new`, `Original`, `Saved`, `Source`, `Quick cut`, `New`, `Copy queued`, the pencil | A different word for one of them |
+| 2 | Does `Save` leave the clipboard alone (the clipboard only follows its clip), with Ctrl+C as the key to copy? | Yes | `save copies`: each `Save` and `Save as new` copies its result, as `Export` did |
+| 3 | Is `Save copy` right as `Quick cut` in the `More` menu, with no key? | Yes | `quick cut button` (a 4th button in the panel) or `drop quick cut` (remove the function) |
+| 4 | Proposal, not in the mockups: `Fit` on a card does a `Save` with the Fit target. The result is 1 card that fits, `Original` goes back, and the button `Delete original` is not necessary. | Not designed: `Fit` makes a second clip, as now | `fit yes` |
+
+### 16.17 Not in this version
+
+| Left out | Reason |
+|---|---|
+| More than 1 edited version for a clip, a list of older versions | The model is 1 original and 1 edited version (WP-L2). `Save as new` keeps a version as its own clip. |
+| A mark on the card for edits that are not saved | The card shows what `Copy` gives. A second mark is a second symbol to learn. `edited.up_to_date` makes it possible later. |
+| `Undo` for `Original`, or a question before it | `Original` loses no edit, and `Save` makes the edited version again. |
+| An instant `Save` with no encode (a `Quick cut` into the clip) | The engine has the copy with no encode only for a new clip. |
+| `Save` for several selected clips | A clip gets its edits in the editor, one clip at a time. |
+| A switch in the editor that plays the original, to compare | The player shows the edits. `Undo` and `Reset edits` show the original. |
+| A mark in the queue for a job with a copy | The `Copy` button and the snackbar `Copy queued` show it. |
+| `Original` or `Save as new` for a card with no edited version | There is no edited version to delete or to keep. |
