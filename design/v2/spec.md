@@ -2396,7 +2396,7 @@ More decisions:
 
 ## 18. Subtitles: speech to text on this PC, burned into the export (WP-D13)
 
-Status: design, 2026-12-06. The owner did not see these screens yet. A UI package builds them after the owner says yes. WP-SB1 measures 2 speech models at the same time. WP-SB2 builds the engine after the owner picks a model.
+Status: approved by the owner, 2026-12-06 (form: look and the 16 words yes, the answers of section 18.19). WP-SB1 measures 2 speech models. WP-SB2 builds the engine after the owner picks a model. A UI package builds these screens on WP-SB2.
 
 The owner said: "asr speech transcription locally hosted customisable subtitles". The owner then chose in a form (2026-12-06):
 
@@ -2898,6 +2898,8 @@ More decisions:
 9. Nobody used this design with a real model, a real voice, a real pointer or a real keyboard. The mockups are static. The owner must accept the look.
 
 ### 18.19 Questions for the owner
+
+The owner answered all 5 in a form (2026-12-06), each as in the mockups. 1: yes. 2: lines only (the owner chose "A: words wait, I press Save when I want them"). 3: the tab with U. 4: Enter ends the typing. 5: the lines of a muted track go away.
 
 | # | Question | In the mockups | The other answer |
 |---|---|---|---|
