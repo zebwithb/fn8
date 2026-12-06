@@ -50,7 +50,7 @@ use crate::win::{
 };
 
 use self::tray::{
-    BufferStatus, MenuTarget, TooltipContext, TrayEvent, TrayStateMachine, apply_effects,
+    BufferStatus, MenuTarget, TooltipContext, TrayEvent, TrayIcon, TrayStateMachine, apply_effects,
     embedded_icons, ensure_config_file, handle_tray_command, open_file_in_default_editor,
     open_folder_in_explorer,
 };
@@ -713,13 +713,29 @@ impl LiveController {
             Wanted::Nothing => None,
         };
         if wanted == self.target {
+            // Nothing records before and after: only the tray can change. A manual Off held
+            // the game that ran (`Off`); its exit makes fn8 wait for a game again (`Auto`).
+            if wanted.is_none()
+                && self.is_watching()
+                && tray_model.icon() == TrayIcon::Off
+                && tray_model.state() == RecorderState::Off
+            {
+                let fx = tray_model.on_event(TrayEvent::WaitingForGame(WAITING_FOR.into()));
+                apply_effects(tray, &fx);
+            }
             return true;
         }
         let Some(target) = wanted else {
             self.stop_recorder();
-            say!("fn8 waits for a game.");
-            let fx = tray_model.on_event(TrayEvent::WaitingForGame(WAITING_FOR.into()));
-            apply_effects(tray, &fx);
+            if self.is_watching() {
+                say!("fn8 waits for a game.");
+                let fx = tray_model.on_event(TrayEvent::WaitingForGame(WAITING_FOR.into()));
+                apply_effects(tray, &fx);
+            } else {
+                say!("Buffer off.");
+                let fx = tray_model.on_event(TrayEvent::BufferStopped);
+                apply_effects(tray, &fx);
+            }
             return true;
         };
         if let BufferTarget::Game(game) = &target {
@@ -870,9 +886,7 @@ impl LiveController {
             state,
             game,
             game_path,
-            watching: state == RecorderState::Off
-                && self.recorder.is_none()
-                && self.games.is_enabled(),
+            watching: state == RecorderState::Off && self.is_watching(),
             clip_seconds: self.settings.seconds,
             // 0 for no size limit (Advanced: a fixed bitrate or constant quality).
             limit_bytes: self.settings.limit_bytes().unwrap_or(0),
@@ -960,7 +974,12 @@ impl LiveController {
             handle_tray_command(TrayCommand::ToggleBuffer, tray_model, self)
         } else {
             self.stop_buffer();
-            tray_model.on_event(TrayEvent::BufferStopped)
+            // With `capture.auto_buffer` fn8 still waits for a game: the tray shows `Auto`.
+            if self.is_watching() {
+                tray_model.on_event(TrayEvent::WaitingForGame(WAITING_FOR.into()))
+            } else {
+                tray_model.on_event(TrayEvent::BufferStopped)
+            }
         };
         apply_effects(tray, &fx);
     }
@@ -1173,6 +1192,10 @@ impl MenuTarget for LiveController {
 
     fn play_error_sound(&mut self) {
         play_error(&self.sounds, self.settings.volume);
+    }
+
+    fn is_watching(&self) -> bool {
+        self.recorder.is_none() && self.games.is_enabled() && !self.games.holds_a_running_game_off()
     }
 }
 

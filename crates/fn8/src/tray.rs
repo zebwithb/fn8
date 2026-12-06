@@ -33,10 +33,12 @@ static ICON_ERROR: &[u8] = include_bytes!("../../../assets/tray/error.ico");
 /// 127 UTF-16 code units fit.
 pub const MAX_TOOLTIP_UTF16: usize = 127;
 
-/// Returns the embedded ICO bytes for all four [`RecorderState`] variants.
+/// Returns the embedded ICO bytes of the tray icons; `auto` is the icon of `Off` while fn8 waits
+/// for a game.
 pub const fn embedded_icons() -> TrayIcons {
     TrayIcons {
         off: TrayIcon::Off.ico(),
+        auto: TrayIcon::Auto.ico(),
         buffering: TrayIcon::Buffering.ico(),
         saving: TrayIcon::Saving.ico(),
         error: TrayIcon::Error.ico(),
@@ -497,16 +499,17 @@ impl TrayStateMachine {
 }
 
 /// Applies a slice of [`TrayEffect`]s to the live [`Tray`] (no-op when `--no-tray` is active).
-///
-/// [`fn8_shell::Tray`] holds one icon for each [`RecorderState`], so there the icon of `Off`
-/// stands for [`TrayIcon::Auto`]; the tooltip and the status line say `auto`.
 pub fn apply_effects(tray: Option<&Tray>, effects: &[TrayEffect]) {
     let Some(tray) = tray else {
         return;
     };
     for effect in effects {
         match effect {
-            TrayEffect::SetState { state, tooltip, .. } => tray.set_state(*state, tooltip),
+            TrayEffect::SetState {
+                state,
+                icon,
+                tooltip,
+            } => tray.set_state(*state, *icon == TrayIcon::Auto, tooltip),
             TrayEffect::Flash => tray.flash(),
         }
     }
@@ -529,6 +532,9 @@ pub trait MenuTarget {
     fn open_settings(&mut self) -> Result<(), String>;
     /// Plays the error confirmation sound when sounds are enabled.
     fn play_error_sound(&mut self);
+    /// True while no buffer runs and a game can start it (`Status.watching`): a manual Off
+    /// then shows `Auto`.
+    fn is_watching(&self) -> bool;
 }
 
 /// Dispatches one [`TrayCommand`] against `model` and `target`, returning the tray effects to apply.
@@ -549,7 +555,11 @@ pub fn handle_tray_command(
         TrayCommand::ToggleBuffer => {
             if model.is_buffer_checked() {
                 target.stop_buffer();
-                model.on_event(TrayEvent::BufferStopped)
+                if target.is_watching() {
+                    model.on_event(TrayEvent::WaitingForGame("a game".into()))
+                } else {
+                    model.on_event(TrayEvent::BufferStopped)
+                }
             } else if model.is_buffer_running() {
                 // Buffer is still running (e.g. after a save error); restore the Buffering state.
                 let status = model.buffer_status();
@@ -1110,6 +1120,8 @@ mod tests {
     #[derive(Default)]
     struct FakeRecorder {
         running: bool,
+        /// Game detection stays on after a manual Off (`capture.auto_buffer`).
+        watching: bool,
         ring_cleared_count: usize,
         saves_requested: usize,
         start_calls: usize,
@@ -1157,6 +1169,10 @@ mod tests {
 
         fn play_error_sound(&mut self) {
             self.error_sounds += 1;
+        }
+
+        fn is_watching(&self) -> bool {
+            self.watching && !self.running
         }
     }
 
@@ -1222,6 +1238,20 @@ mod tests {
                 tooltip: "fn8: off".into(),
             }]
         );
+
+        // With Follow games on, a manual Off shows Auto: fn8 still waits for a game.
+        fake.watching = true;
+        handle_tray_command(TrayCommand::ToggleBuffer, &mut sm, &mut fake);
+        let fx = handle_tray_command(TrayCommand::ToggleBuffer, &mut sm, &mut fake);
+        assert_eq!(
+            fx,
+            vec![TrayEffect::SetState {
+                state: RecorderState::Off,
+                icon: TrayIcon::Auto,
+                tooltip: "fn8: auto, waits for a game".into(),
+            }]
+        );
+        fake.watching = false;
 
         // ToggleBuffer when start fails -> error state and error sound.
         fake.fail_next_start = Some("NVENC busy".into());

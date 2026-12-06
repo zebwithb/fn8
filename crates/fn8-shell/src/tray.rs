@@ -38,8 +38,10 @@ const TIMER_WINDOW_CLASS: PCWSTR = w!("fn8_shell_tray_timer");
 /// Embedded ICO file bytes for each [`RecorderState`].
 #[derive(Clone, Copy, Debug)]
 pub struct TrayIcons {
-    /// Icon shown when the buffer is off (gray).
+    /// Icon shown when the buffer is off and no game starts it (an empty frame).
     pub off: &'static [u8],
+    /// Icon shown while the buffer is off and fn8 waits for a game (the 4 corners of `off`).
+    pub auto: &'static [u8],
     /// Icon shown while the buffer is active (green dot).
     pub buffering: &'static [u8],
     /// Icon shown briefly during a clip save flash (white).
@@ -244,6 +246,7 @@ fn load_icon_from_ico(ico: &[u8]) -> Result<Icon, ShellError> {
 
 struct DecodedIcons {
     off: Icon,
+    auto: Icon,
     buffering: Icon,
     saving: Icon,
     error: Icon,
@@ -253,14 +256,17 @@ impl DecodedIcons {
     fn from_bytes(icons: TrayIcons) -> Result<Self, ShellError> {
         Ok(Self {
             off: load_icon_from_ico(icons.off)?,
+            auto: load_icon_from_ico(icons.auto)?,
             buffering: load_icon_from_ico(icons.buffering)?,
             saving: load_icon_from_ico(icons.saving)?,
             error: load_icon_from_ico(icons.error)?,
         })
     }
 
-    fn for_state(&self, state: RecorderState) -> Icon {
+    /// The icon of `state`; `auto` selects the icon of `Auto` for an `Off`.
+    fn for_state(&self, state: RecorderState, auto: bool) -> Icon {
         match state {
+            RecorderState::Off if auto => self.auto.clone(),
             RecorderState::Off => self.off.clone(),
             RecorderState::Buffering => self.buffering.clone(),
             RecorderState::Saving => self.saving.clone(),
@@ -275,11 +281,16 @@ struct TrayState {
     status_item: MenuItem,
     buffer_item: CheckMenuItem,
     current_state: RecorderState,
+    /// The steady `Off` is the state `Auto`: fn8 waits for a game.
+    auto: bool,
 }
 
 impl TrayState {
     fn apply_icon(&self, state: RecorderState) {
-        if let Err(err) = self.tray_icon.set_icon(Some(self.icons.for_state(state))) {
+        if let Err(err) = self
+            .tray_icon
+            .set_icon(Some(self.icons.for_state(state, self.auto)))
+        {
             tracing::warn!(%err, ?state, "failed to update tray icon");
         }
     }
@@ -409,7 +420,7 @@ impl Tray {
         menu.append(&quit_item)?;
 
         let tray_icon = TrayIconBuilder::new()
-            .with_icon(decoded.for_state(RecorderState::Off))
+            .with_icon(decoded.for_state(RecorderState::Off, false))
             .with_tooltip(default_status_text(RecorderState::Off))
             .with_menu(Box::new(menu))
             .build()?;
@@ -420,6 +431,7 @@ impl Tray {
             status_item,
             buffer_item,
             current_state: RecorderState::Off,
+            auto: false,
         }));
 
         let (timer_hwnd, timer_ctx_ptr) = create_timer_window(&state)?;
@@ -439,15 +451,17 @@ impl Tray {
         })
     }
 
-    /// Updates the tray icon, tooltip, status line, and "Buffer on" check state.
+    /// Updates the tray icon, tooltip, status line, and "Buffer on" check state. `auto`: an
+    /// `Off` shows the icon of `Auto` (fn8 waits for a game).
     ///
     /// Cancels any active save flash so the new state is shown immediately.
-    pub fn set_state(&self, state: RecorderState, tooltip: &str) {
+    pub fn set_state(&self, state: RecorderState, auto: bool, tooltip: &str) {
         // SAFETY: `self.timer_hwnd` is a valid window owned by `self` on this thread.
         let _ = unsafe { KillTimer(Some(self.timer_hwnd), FLASH_TIMER_ID) };
 
         let mut inner = self.state.borrow_mut();
         inner.current_state = state;
+        inner.auto = auto;
         inner.apply_icon(state);
 
         let label = if tooltip.is_empty() {
@@ -623,6 +637,7 @@ mod tests {
         static ERR: [u8; 1] = [4];
         let icons = TrayIcons {
             off: &OFF,
+            auto: &OFF,
             buffering: &BUF,
             saving: &SAV,
             error: &ERR,

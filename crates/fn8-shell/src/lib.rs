@@ -6,8 +6,9 @@
 //!
 //! - `Tray::new(icons: TrayIcons, tx: Sender<TrayCommand>) -> Result<Tray, ShellError>`. Runs on the
 //!   recorder main thread, which has a message loop. `TrayIcons` holds ICO bytes for each
-//!   `RecorderState` (the files come from `assets/tray/` of WP-D1; the caller passes the bytes).
-//!   `set_state(&self, RecorderState, tooltip: &str)`, `flash(&self)` (about 1 s).
+//!   `RecorderState` and `auto`, the `Off` while fn8 waits for a game (the files come from
+//!   `assets/tray/`; the caller passes the bytes).
+//!   `set_state(&self, RecorderState, auto: bool, tooltip: &str)`, `flash(&self)` (about 1 s).
 //!   `TrayCommand::{SaveNow, ToggleBuffer, OpenLibrary, OpenSettings, Quit}`.
 //! - `Sounds::new(saved_wav: &'static [u8], error_wav: &'static [u8])`, `play_saved(volume)`,
 //!   `play_error(volume)`: asynchronous, never blocks the caller. Volume 0 to 100 scales the samples.

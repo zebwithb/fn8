@@ -180,6 +180,13 @@ impl GameController {
         self.armed.as_ref().map(|game| game.pid).or(self.paused_pid)
     }
 
+    /// True while a manual Off holds the game that still runs (`auto_buffer`): nothing
+    /// records, and that game does not start the buffer again. The app shows `Off` for this,
+    /// not `Auto` (design v2 section 17.13, need 2).
+    pub fn holds_a_running_game_off(&self) -> bool {
+        self.armed.is_none() && self.paused_pid.is_some()
+    }
+
     /// True if the last foreground window belongs to the armed game.
     pub fn armed_has_focus(&self) -> bool {
         matches!(
@@ -842,6 +849,10 @@ mod tests {
         assert!(matches!(c.manual_off(), Some(GameCommand::Disarm(g)) if g.pid == 10));
         assert_eq!(c.wanted(), Wanted::Nothing);
         assert!(c.is_enabled(), "fn8 still watches for games");
+        assert!(
+            c.holds_a_running_game_off(),
+            "the top bar shows Off, not Auto"
+        );
         assert_eq!(
             c.exit_watch(),
             Some(10),
@@ -864,6 +875,7 @@ mod tests {
         c.manual_off();
         assert_eq!(exited(&mut c, 10, t), None);
         assert_eq!(c.exit_watch(), None);
+        assert!(!c.holds_a_running_game_off(), "after the exit: Auto again");
         let cmd = focus(&mut c, window(11, VALORANT, true), t);
         assert_eq!(armed_name(cmd).as_deref(), Some("VALORANT"));
     }
