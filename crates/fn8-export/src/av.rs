@@ -52,8 +52,21 @@ pub(crate) struct Input {
 }
 
 impl Input {
-    /// Opens `path` and reads the stream parameters.
+    /// Opens `path` and reads the stream parameters, with an analysis of the first packets
+    /// (`avformat_find_stream_info`).
     pub(crate) fn open(path: &Path) -> Result<Input, ExportError> {
+        let input = Input::open_header(path)?;
+        // SAFETY: `input.ctx` is an open input context.
+        check("avformat_find_stream_info", unsafe {
+            ffi::avformat_find_stream_info(input.ctx, ptr::null_mut())
+        })?;
+        Ok(input)
+    }
+
+    /// Opens `path` with the stream parameters of the MP4 header only, without the analysis
+    /// of [`Input::open`] (about 25 ms for an H.264 clip). For the video decoder, which gets
+    /// everything it needs from the header (size, codec, global header).
+    pub(crate) fn open_header(path: &Path) -> Result<Input, ExportError> {
         let text = path.to_str().ok_or_else(|| {
             ExportError::InvalidJob(format!("path is not valid Unicode: {}", path.display()))
         })?;
@@ -66,15 +79,10 @@ impl Input {
             ffi::avformat_open_input(&raw mut ctx, c_path.as_ptr(), ptr::null(), ptr::null_mut())
         };
         check("avformat_open_input", ret)?;
-        let input = Input {
+        Ok(Input {
             ctx,
             path: path.to_path_buf(),
-        };
-        // SAFETY: `input.ctx` is an open input context.
-        check("avformat_find_stream_info", unsafe {
-            ffi::avformat_find_stream_info(input.ctx, ptr::null_mut())
-        })?;
-        Ok(input)
+        })
     }
 
     /// The stream at `index`.
@@ -135,6 +143,11 @@ impl Drop for AvPacket {
 /// An `AVFrame`, freed on drop.
 pub(crate) struct Frame(pub(crate) *mut ffi::AVFrame);
 
+// SAFETY: a `Frame` owns its `AVFrame`. The buffers of a frame are reference counted with
+// atomic counts, so the owner can move to another thread (the decode thread sends frames to
+// the encode thread).
+unsafe impl Send for Frame {}
+
 impl Frame {
     pub(crate) fn new() -> Result<Frame, ExportError> {
         // SAFETY: returns an owned frame or null.
@@ -187,6 +200,32 @@ impl Drop for CodecContext {
 /// An `AVBufferRef`, unreferenced on drop.
 pub(crate) struct BufferRef(pub(crate) *mut ffi::AVBufferRef);
 
+// SAFETY: the export keeps only hardware device and frames contexts in a `BufferRef`. Their
+// reference counts are atomic, and FFmpeg serializes each use of the device (the CUDA context
+// push and pop, the D3D11 device lock), so a reference can move to and be read from the
+// decode thread.
+unsafe impl Send for BufferRef {}
+// SAFETY: see `Send`: shared use only reads the pointer or takes a new reference.
+unsafe impl Sync for BufferRef {}
+
+impl BufferRef {
+    /// A new reference to the same buffer.
+    pub(crate) fn clone_ref(&self) -> Result<BufferRef, ExportError> {
+        // SAFETY: `self.0` is a valid reference; `av_buffer_ref` gives a new one or null.
+        let new = unsafe { ffi::av_buffer_ref(self.0) };
+        if new.is_null() {
+            return Err(no_memory("av_buffer_ref"));
+        }
+        Ok(BufferRef(new))
+    }
+
+    /// The type of the hardware device context in this buffer.
+    pub(crate) fn device_type(&self) -> ffi::AVHWDeviceType {
+        // SAFETY: the buffer holds an `AVHWDeviceContext` (callers pass device references).
+        unsafe { (*(*self.0).data.cast::<ffi::AVHWDeviceContext>()).type_ }
+    }
+}
+
 impl Drop for BufferRef {
     fn drop(&mut self) {
         if !self.0.is_null() {
@@ -196,15 +235,18 @@ impl Drop for BufferRef {
     }
 }
 
-/// A CUDA device context: the device of the decoder, the filters and the encoder.
-pub(crate) fn cuda_device() -> Result<BufferRef, ExportError> {
+/// A CUDA device context on the CUDA device `index` (`None`: device 0): the device of the
+/// decoder, the filters and the encoder.
+pub(crate) fn cuda_device(index: Option<u32>) -> Result<BufferRef, ExportError> {
+    let name = index.map(|i| CString::new(i.to_string()).expect("digits have no NUL"));
     let mut device: *mut ffi::AVBufferRef = ptr::null_mut();
-    // SAFETY: creates a new CUDA device context; on success `device` owns one reference.
+    // SAFETY: creates a new CUDA device context; on success `device` owns one reference. The
+    // device name is a valid C string or null.
     let ret = unsafe {
         ffi::av_hwdevice_ctx_create(
             &raw mut device,
             ffi::AV_HWDEVICE_TYPE_CUDA,
-            ptr::null(),
+            name.as_ref().map_or(ptr::null(), |n| n.as_ptr()),
             ptr::null_mut(),
             0,
         )
@@ -213,10 +255,10 @@ pub(crate) fn cuda_device() -> Result<BufferRef, ExportError> {
     Ok(BufferRef(device))
 }
 
-/// Copies the CUDA frame `frame` into memory as NV12, with its properties.
+/// Copies the GPU frame `frame` (CUDA or D3D11) into memory as NV12, with its properties.
 pub(crate) fn download(frame: &Frame) -> Result<Frame, ExportError> {
     let sw = Frame::new()?;
-    // SAFETY: `frame.0` is a valid CUDA frame; the transfer allocates the buffers of the
+    // SAFETY: `frame.0` is a valid GPU frame; the transfer allocates the buffers of the
     // empty frame `sw.0` in the format set here.
     unsafe {
         (*sw.0).format = ffi::AV_PIX_FMT_NV12;
@@ -232,13 +274,14 @@ pub(crate) fn download(frame: &Frame) -> Result<Frame, ExportError> {
     Ok(sw)
 }
 
-/// A pool of CUDA NV12 frames of one size, for frames that come back from memory.
+/// A pool of GPU NV12 frames of one size, for frames that come back from memory.
 pub(crate) struct UploadPool(BufferRef);
 
 impl UploadPool {
-    /// A pool of `width` x `height` frames on `device`.
+    /// A pool of `width` x `height` frames on `device` (CUDA or D3D11).
     pub(crate) fn new(device: &BufferRef, width: u32, height: u32) -> Result<Self, ExportError> {
-        // SAFETY: `device.0` is a valid CUDA device context; the frames context takes its own
+        let d3d11 = device.device_type() == ffi::AV_HWDEVICE_TYPE_D3D11VA;
+        // SAFETY: `device.0` is a valid device context; the frames context takes its own
         // reference. The fields are set before `av_hwframe_ctx_init`, as the API requires.
         unsafe {
             let ctx = ffi::av_hwframe_ctx_alloc(device.0);
@@ -247,16 +290,23 @@ impl UploadPool {
             }
             let pool = UploadPool(BufferRef(ctx));
             let frames = (*ctx).data.cast::<ffi::AVHWFramesContext>();
-            (*frames).format = ffi::AV_PIX_FMT_CUDA;
+            (*frames).format = if d3d11 {
+                ffi::AV_PIX_FMT_D3D11
+            } else {
+                ffi::AV_PIX_FMT_CUDA
+            };
             (*frames).sw_format = ffi::AV_PIX_FMT_NV12;
             (*frames).width = width as i32;
             (*frames).height = height as i32;
+            if d3d11 {
+                crate::d3d11::set_frame_layout(frames);
+            }
             check("av_hwframe_ctx_init", ffi::av_hwframe_ctx_init(ctx))?;
             Ok(pool)
         }
     }
 
-    /// A CUDA copy of the NV12 frame `sw`, with its properties.
+    /// A GPU copy of the NV12 frame `sw`, with its properties.
     pub(crate) fn upload(&self, sw: &Frame) -> Result<Frame, ExportError> {
         let hw = Frame::new()?;
         // SAFETY: the pool is initialized; `hw.0` is empty and gets a pool frame, then the
@@ -271,6 +321,9 @@ impl UploadPool {
                 ffi::av_hwframe_transfer_data(hw.0, sw.0, 0),
             )?;
             check("av_frame_copy_props", ffi::av_frame_copy_props(hw.0, sw.0))?;
+            // A D3D11 pool frame has the padded texture size: keep the picture size.
+            (*hw.0).width = (*sw.0).width;
+            (*hw.0).height = (*sw.0).height;
         }
         Ok(hw)
     }

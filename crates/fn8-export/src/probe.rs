@@ -38,8 +38,6 @@ pub(crate) struct Source {
     pub(crate) video_rate: ffi::AVRational,
     /// Timestamp of the first video frame in `video_time_base`: time zero of the segments.
     pub(crate) video_zero: i64,
-    /// The codec of the video track, if the MP4 mux of a copy can keep it.
-    pub(crate) video_codec: Option<VideoCodec>,
     pub(crate) video_extradata: Bytes,
     pub(crate) audio: Option<AudioTrack>,
 }
@@ -193,16 +191,16 @@ pub(crate) fn probe(path: &Path) -> Result<Source, ExportError> {
                 bytes,
                 audio_bitrate: audio.as_ref().map_or(0, |a| a.bitrate),
                 keyframes_ms,
+                codec: match (*par).codec_id {
+                    ffi::AV_CODEC_ID_H264 => Some(VideoCodec::H264),
+                    ffi::AV_CODEC_ID_AV1 => Some(VideoCodec::Av1),
+                    _ => None,
+                },
             },
             video_index,
             video_time_base: time_base,
             video_rate: rate,
             video_zero: zero,
-            video_codec: match (*par).codec_id {
-                ffi::AV_CODEC_ID_H264 => Some(VideoCodec::H264),
-                ffi::AV_CODEC_ID_AV1 => Some(VideoCodec::Av1),
-                _ => None,
-            },
             video_extradata: extradata(par),
             audio,
         }

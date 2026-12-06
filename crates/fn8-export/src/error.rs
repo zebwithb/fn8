@@ -81,10 +81,14 @@ pub enum ExportError {
         message: String,
     },
 
-    /// `av1_nvenc` does not open: the GPU has no AV1 encoder. [`crate::export`] then encodes
-    /// with H.264.
+    /// The AV1 encoder of the GPU (`av1_nvenc`, `av1_amf`) does not open: the GPU has no AV1
+    /// encoder. [`crate::export`] then encodes with the H.264 encoder of the same GPU.
     #[error("no AV1 encoder: {0}")]
     NoAv1Encoder(String),
+
+    /// The GPU of the export has no video encoder that fn8 uses (NVENC on NVIDIA, AMF on AMD).
+    #[error("no video encoder: {0}")]
+    NoEncoder(String),
 
     /// The FFmpeg build has no component that the export needs.
     #[error("FFmpeg component not found: {0}")]

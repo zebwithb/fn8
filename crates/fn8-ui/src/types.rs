@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use fn8_export::{ExportMode, SourceInfo, plan_source};
+use fn8_export::{ExportMode, ExportSettings, SourceInfo, plan_source};
 use fn8_types::budget::{
     DISCORD_FREE_LIMIT_BYTES, DISCORD_NITRO_BASIC_LIMIT_BYTES, Encoding, NO_AV1_MARK, OutputFormat,
 };
@@ -491,13 +491,22 @@ pub fn predict_export_budget(
         bytes: req.source_bytes,
         audio_bitrate: req.audio_bitrate,
         keyframes_ms: Vec::new(),
+        // Unknown here: the prediction never assumes a copy of the source.
+        codec: None,
     };
     let mode = if req.keyframe_copy {
         ExportMode::KeyframeCopy
     } else {
         ExportMode::Reencode
     };
-    let plan = plan_source(&source, &req.edits, req.target.to_export(), mode, encoding)?;
+    let plan = plan_source(
+        &source,
+        &req.edits,
+        req.target.to_export(),
+        mode,
+        encoding,
+        &ExportSettings::default(),
+    )?;
     Ok(ExportPrediction {
         target: req.target,
         output_ms: plan.output_ms,

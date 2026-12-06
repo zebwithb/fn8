@@ -1,25 +1,33 @@
 //! Export of saved clips with their edits.
 //!
-//! Work packages WP-X1 (trim, cuts, size targets) and WP-X2 (every edit of
-//! `fn8_types::edit::ClipEdits`, and the Smooth export). Used by `fn8-ui`
-//! (`RealBackend::export_clip`). Runs only when the owner exports a clip in the editor, never
-//! during play.
+//! Work packages WP-X1 (trim, cuts, size targets), WP-X2 (every edit of
+//! `fn8_types::edit::ClipEdits`, and the Smooth export) and WP-X3 (speed, AMD, the resolution
+//! and the advanced settings). Used by the export queue of fn8-ui
+//! (crates/fn8-ui/src/export_queue.rs). Runs only when the owner exports a clip in the
+//! editor, never during play.
 //!
 //! # API
 //!
-//! - `ExportJob { source: PathBuf, out: PathBuf, edits: ClipEdits, target: ExportTarget, mode: ExportMode, profile: EncodeProfile }`.
+//! - `ExportJob { source: PathBuf, out: PathBuf, edits: ClipEdits, target: ExportTarget, mode: ExportMode, profile: EncodeProfile, settings: ExportSettings }`.
 //!   The edits are clip times (`fn8_types::edit`): the kept parts with their speed, the 9:16
-//!   crop, the text items, the track lanes and Smooth.
+//!   crop, the text items, the track lanes and Smooth. `settings` comes from
+//!   `Config::clip_encode` ([`ExportSettings::from`]): the output rule (frame rate, `Auto` or
+//!   a fixed height, quality floor), the audio bitrate, the encoder speed and the GPU.
+//! - [`ExportTarget`]: `Original`, `Fit { limit_bytes, max_height, max_fps }`, `Bitrate` and
+//!   `Quality` (the size rules `SizeRule::Bitrate` and `SizeRule::Quality` of Advanced mode;
+//!   `From<SizeRule>`). A `Fit` above 50 MB stops at `fn8_types::budget::capped_bitrate`.
 //! - `ExportMode::KeyframeCopy` ("Save copy"): no re-encode. Only for edits that
 //!   `ClipEdits::is_cuts_only` accepts, else [`ExportError::CopyNeedsReencode`]. Each kept range
 //!   snaps to whole GOPs (1 s). Instant. Only for a target that the copy already fits.
-//! - `ExportMode::Reencode`: exact cut points. Decode on the GPU (NVDEC), encode with the
-//!   codec of the profile (`av1_nvenc` for `Fluid` and `Sharp`, `h264_nvenc` for `Classic`).
-//!   Output format and bitrate from `fn8_types::budget` for the export length (after speed)
-//!   and the picture after the crop.
+//! - `ExportMode::Reencode`: exact cut points. Decode and encode on the GPU of the settings:
+//!   NVIDIA (NVDEC, NVENC) or AMD (D3D11 decode, AMF), with the codec of the profile (AV1 for
+//!   `Fluid` and `Sharp`, H.264 for `Classic`). Output format and bitrate from
+//!   `fn8_types::budget` for the export length (after speed) and the picture after the crop.
+//!   A job that the source already fits unchanged copies the source instead
+//!   ([`ExportPlan::copies_source`]).
 //! - `plan(job: &ExportJob) -> Result<ExportPlan, ExportError>`: output width, height, fps,
 //!   video bitrate, export length, predicted bytes and export time. No file is written.
-//!   [`plan_source`] gives the same plan from [`SourceInfo`] without a file.
+//!   [`plan_source`] gives the same plan from [`SourceInfo`] and the settings without a file.
 //! - `export(job: &ExportJob, progress: &dyn Fn(f32), cancel: &AtomicBool) -> Result<ExportResult, ExportError>`:
 //!   writes `<out>.part`, then renames it to `out`. `progress` gets 0.0 to 1.0. On `cancel`,
 //!   it stops within 1 s, deletes the `.part` file and every temporary file, and returns
@@ -27,9 +35,10 @@
 //! - Size retry: when the file is over the target limit, encode again with a bitrate lowered by
 //!   the measured overshoot plus 3%, at most 2 times. The result never exceeds the limit.
 //!   A Smooth export with a size limit encodes the planned bitrate and 90% and 80% of it in
-//!   the same run (3 NVENC sessions), so a size retry does not run RIFE again.
+//!   the same run (3 encoder sessions), so a size retry does not run RIFE again.
 //! - Audio without speed, volume or mute edits: the first audio track, copied when the cuts
-//!   fall on AAC frame borders, else re-encoded with `fn8_media::AacEncoder`.
+//!   fall on AAC frame borders and the audio bitrate stays, else re-encoded with
+//!   `fn8_media::AacEncoder`. The audio bitrate of the settings only lowers the source bitrate.
 //! - [`smooth_available`]: true when the Smooth helper files are present.
 //!
 //! # The edits in the re-encode
@@ -39,7 +48,7 @@
 //!   frame (constant frame rate out). The sound of a part goes through `atempo` (the pitch
 //!   stays), then gets the exact length of the part in the export.
 //! - Crop 9:16: [`crop_area`] (full height, width 9/16 of the height, even, never scaled up),
-//!   with `crop` on the CUDA frames before `scale_cuda`.
+//!   in the NVDEC decoder (NVIDIA) or on the D3D11 video processor (AMD).
 //! - Text: Cascadia Mono Bold from the system fonts (DirectWrite), white with a black edge, em
 //!   size `TextSize::height_fraction` of the export picture height, centered at `x`, `y`.
 //!   FFmpeg `drawtext` is in the LGPL build, but it cannot select the Bold instance of the
@@ -63,20 +72,29 @@
 //! - A keyframe copy also moves each range end up to the next keyframe (whole GOPs), and
 //!   joins ranges that then touch or overlap. [`snap_segments`] gives these cut points.
 //!   It keeps the codec of the source.
-//! - When `av1_nvenc` does not open (a GPU without an AV1 encoder), an AV1 profile encodes
-//!   with `h264_nvenc`, the format order of the profile and the H.264 quality floor.
-//!   [`ExportResult::codec`] tells which codec the file has.
-//! - The re-encode decodes with NVDEC into CUDA frames, crops and scales with `crop` and
-//!   `scale_cuda`, and encodes with the settings of `docs/PLAN.md` section 5.4. With a size
-//!   limit, a budget guard (token bucket of 0.75 s) repeats the last frame while the encoder
-//!   output is above the bitrate, as the recorder does.
+//! - The GPU: `ExportSettings::gpu` names a DXGI adapter; without it, or when it is not
+//!   present, the first adapter with an NVIDIA or AMD encoder. NVIDIA always takes the CUDA
+//!   path (the CUDA device with the LUID of the adapter): `*_cuvid` decode with the crop and
+//!   the scale in the decoder, NVENC. AMD takes the D3D11 path: `d3d11va` decode on the
+//!   adapter, crop and scale on the D3D11 video processor, AMF. Another GPU gives
+//!   [`ExportError::NoEncoder`].
+//! - When the AV1 encoder does not open (a GPU without an AV1 encoder), an AV1 profile encodes
+//!   with the H.264 encoder of the same GPU, the format order of the profile and the H.264
+//!   quality floor. [`ExportResult::codec`] tells which codec the file has.
+//! - Decode (with the crop and scale) runs on its own thread, the text, Smooth and the encode
+//!   on the calling thread, the audio on a third thread during the first encode
+//!   (`docs/research/export-speed.md`). The encoder preset follows `ExportSettings::speed`.
+//!   With a size limit, a budget guard (token bucket of 0.75 s) repeats the last frame while
+//!   the encoder output is above the bitrate, as the recorder does.
 
 #![warn(missing_docs)]
 
 mod audio;
 mod av;
 mod copy;
+mod d3d11;
 mod error;
+mod gpu;
 mod graph;
 mod plan;
 mod probe;
@@ -88,7 +106,8 @@ mod timeline;
 
 use std::path::PathBuf;
 
-use fn8_types::config::EncodeProfile;
+use fn8_types::budget::OutputRule;
+use fn8_types::config::{ClipEncode, Config, EncodeProfile, EncoderSpeed, SizeRule};
 use fn8_types::edit::{ClipEdits, KeptSegment};
 use fn8_types::media::VideoCodec;
 
@@ -106,7 +125,8 @@ pub enum ExportTarget {
     /// the picture that a crop keeps). No size limit.
     Original,
     /// At or below `limit_bytes` (1 MB = 1,000,000 bytes), with an optional highest
-    /// output height and frame rate.
+    /// output height and frame rate. Above 50 MB (Advanced mode) the bitrate stops at
+    /// `fn8_types::budget::capped_bitrate`, so a 1 GB target gives a smaller file.
     Fit {
         /// Size limit of the file in bytes.
         limit_bytes: u64,
@@ -115,15 +135,79 @@ pub enum ExportTarget {
         /// Highest output frame rate. `None`: the source frame rate.
         max_fps: Option<u32>,
     },
+    /// A fixed video bitrate in bits per second, no size check (`SizeRule::Bitrate`).
+    Bitrate {
+        /// Video bitrate in bits per second.
+        video_bitrate: u32,
+    },
+    /// Constant quality 1 to 100 (100 = best), no size limit: the file grows with the content
+    /// (`SizeRule::Quality`).
+    Quality {
+        /// Quality 1 to 100.
+        quality: u8,
+    },
 }
 
 impl ExportTarget {
-    /// The size limit, or `None` for [`ExportTarget::Original`].
+    /// The size limit, or `None` for a target without one.
     pub const fn limit_bytes(self) -> Option<u64> {
         match self {
-            ExportTarget::Original => None,
             ExportTarget::Fit { limit_bytes, .. } => Some(limit_bytes),
+            ExportTarget::Original
+            | ExportTarget::Bitrate { .. }
+            | ExportTarget::Quality { .. } => None,
         }
+    }
+}
+
+impl From<SizeRule> for ExportTarget {
+    /// The target of a size rule of the settings: `Limit` is a [`ExportTarget::Fit`] without
+    /// a height or frame rate cap.
+    fn from(rule: SizeRule) -> Self {
+        match rule {
+            SizeRule::Limit(limit_bytes) => ExportTarget::Fit {
+                limit_bytes,
+                max_height: None,
+                max_fps: None,
+            },
+            SizeRule::Bitrate(video_bitrate) => ExportTarget::Bitrate { video_bitrate },
+            SizeRule::Quality(quality) => ExportTarget::Quality { quality },
+        }
+    }
+}
+
+/// The encode settings of an export: the part of `Config::clip_encode` besides the size,
+/// which [`ExportTarget`] sets.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExportSettings {
+    /// Highest frame rate, `Auto` or a fixed height (never scaled up), and the quality floor.
+    /// [`ExportTarget::Original`] keeps the source format and ignores it.
+    pub rule: OutputRule,
+    /// Audio bitrate in bits per second of a re-encoded audio track. The export never goes
+    /// above the bitrate of the source track.
+    pub audio_bitrate: u32,
+    /// Encoder speed against quality: the preset of the encoder.
+    pub speed: EncoderSpeed,
+    /// The DXGI adapter description of the GPU of the export, or `None` for the first GPU with
+    /// an NVIDIA or AMD encoder. An adapter that is not present gives the same default.
+    pub gpu: Option<String>,
+}
+
+impl From<&ClipEncode> for ExportSettings {
+    fn from(encode: &ClipEncode) -> Self {
+        ExportSettings {
+            rule: encode.rule,
+            audio_bitrate: encode.audio_bitrate,
+            speed: encode.speed,
+            gpu: encode.gpu.clone(),
+        }
+    }
+}
+
+impl Default for ExportSettings {
+    /// The settings of the default config.
+    fn default() -> Self {
+        ExportSettings::from(&Config::default().clip_encode())
     }
 }
 
@@ -132,7 +216,7 @@ impl ExportTarget {
 pub enum ExportMode {
     /// Remux only: cut on keyframes, no re-encode ("Save copy"). Cuts only.
     KeyframeCopy,
-    /// NVDEC decode and NVENC encode: exact cut points, every edit, any target.
+    /// GPU decode and encode: exact cut points, every edit, any target.
     Reencode,
 }
 
@@ -153,6 +237,8 @@ pub struct ExportJob {
     /// The encoding profile of a re-encode: the codec and the order of the output formats.
     /// A keyframe copy ignores it.
     pub profile: EncodeProfile,
+    /// The encode settings: the output rule, the audio bitrate, the encoder speed and the GPU.
+    pub settings: ExportSettings,
 }
 
 /// The facts about a source clip that the size rules need.
@@ -173,6 +259,9 @@ pub struct SourceInfo {
     /// Keyframe times in milliseconds, ascending. Empty: one keyframe each whole second
     /// (the 1 s GOP of fn8 clips).
     pub keyframes_ms: Vec<u32>,
+    /// The codec of the video track, if fn8 can copy it (H.264 or AV1). `None`: unknown; the
+    /// export then never copies the source in place of a re-encode.
+    pub codec: Option<VideoCodec>,
 }
 
 /// What an export will make. [`plan`] and [`plan_source`] give it without writing a file.
@@ -181,6 +270,10 @@ pub struct ExportPlan {
     /// The ranges of the source that the export uses, with their speed: for a keyframe copy,
     /// the snapped and joined ranges; for a re-encode, `ClipEdits::kept_segments`.
     pub segments: Vec<KeptSegment>,
+    /// True if the export copies the packets of the source: a keyframe copy, or a re-encode
+    /// job that the source already fits without a change (no edits, the codec of the profile,
+    /// the format and the size that the target allows). The copy is instant and loses nothing.
+    pub copies_source: bool,
     /// Summed length of [`ExportPlan::segments`] in source milliseconds.
     pub kept_ms: u32,
     /// Length of the export in milliseconds, after the speed of each range.
@@ -194,11 +287,13 @@ pub struct ExportPlan {
     /// True if even the smallest output format is below the quality floor of
     /// `fn8_types::budget`.
     pub below_quality_floor: bool,
-    /// Video bitrate in bits per second. `None`: the limit leaves nothing for video.
+    /// Video bitrate in bits per second. `None`: the limit leaves nothing for video. For
+    /// [`ExportTarget::Quality`], the estimate behind `predicted_bytes`: the encoder keeps a
+    /// constant quality, not this bitrate.
     pub video_bitrate: Option<u32>,
     /// Audio bitrate in bits per second (`0` without audio).
     pub audio_bitrate: u32,
-    /// The size limit of the target, `None` for [`ExportTarget::Original`].
+    /// The size limit of the target, `None` for a target without one.
     pub limit_bytes: Option<u64>,
     /// Predicted size of the file in bytes.
     pub predicted_bytes: u64,
