@@ -10,9 +10,11 @@ use std::time::{Duration, Instant};
 
 use fn8_library::{
     ClipFilter, LATEST_SCHEMA_VERSION, Library, LibraryError, LocalStamp, Mp4Error, Recycler,
-    clip_path, parse_mp4_bytes, read_mp4_info, read_track_list, sanitize_name,
+    Render, clip_path, edited_path, parse_mp4_bytes, read_mp4_info, read_track_list, sanitize_name,
+    staged_edited_path,
 };
 use fn8_types::clip::ClipMeta;
+use fn8_types::edit::ClipEdits;
 use fn8_types::tracks::{TrackId, TrackInfo, tracks_path};
 
 // ---------------------------------------------------------------------------
@@ -1061,6 +1063,268 @@ fn delete_undo_rename_and_cap_move_the_tracks_file_with_its_clip() {
     assert_eq!(
         recycler.recycled(),
         vec![tracks_path(&renamed), renamed.clone()]
+    );
+    assert_eq!(lib.total_bytes().unwrap(), 8);
+    assert!(b.is_file());
+}
+
+// ---------------------------------------------------------------------------
+// WP-L2: clip versions (Save, Original, Save as new)
+// ---------------------------------------------------------------------------
+
+/// A recycler that also notes, at each recycle, the bytes of `watch` on the disk.
+struct WatchingRecycler {
+    inner: FakeRecycler,
+    watch: PathBuf,
+    seen: RefCell<Vec<Option<Vec<u8>>>>,
+}
+
+impl Recycler for WatchingRecycler {
+    fn recycle(&self, path: &Path) -> io::Result<()> {
+        self.seen.borrow_mut().push(fs::read(&self.watch).ok());
+        self.inner.recycle(path)
+    }
+}
+
+/// The render facts of a Save with `edits` on a clip of 30 s.
+fn render(edits: &ClipEdits, limit_bytes: Option<u64>) -> Render {
+    Render {
+        duration_ms: edits.output_ms(),
+        width: 1280,
+        height: 720,
+        fps: 60,
+        limit_bytes,
+        edits: edits.clone(),
+        target: limit_bytes.map(|limit| format!("limit {limit}")),
+    }
+}
+
+fn trimmed(end_ms: u32) -> ClipEdits {
+    let mut edits = ClipEdits::new(30_000);
+    edits.end_ms = end_ms;
+    edits
+}
+
+#[test]
+fn save_replace_original_and_save_as_new_keep_one_card_per_clip() {
+    let dir = tempfile::tempdir().unwrap();
+    let clip_root = dir.path().join("clips");
+    let folder = clip_root.join("Valorant");
+    fs::create_dir_all(&folder).unwrap();
+    let lib = Library::open(&dir.path().join("library.db"), &clip_root).unwrap();
+    let clip = folder.join("Valorant 2026-12-04 21-30-33.mp4");
+    fs::write(
+        &clip,
+        build_sample_mp4_v0(1000, 30_000, 1600, 900, Some(60)),
+    )
+    .unwrap();
+    let original_bytes = file_len(&clip);
+    lib.add(&sample_meta(clip.clone(), "Valorant", 100, original_bytes))
+        .unwrap();
+    let edits = trimmed(20_000);
+    lib.set_edits(&clip, Some(&edits)).unwrap();
+
+    // Save: one card, with an edited version next to the original.
+    let staged = staged_edited_path(&clip);
+    fs::write(&staged, b"first render").unwrap();
+    let first = render(&edits, Some(20_000_000));
+    let recycler = FakeRecycler::new();
+    let version = lib.save_edited(&clip, &staged, &first, &recycler).unwrap();
+    assert_eq!(version.path, edited_path(&clip));
+    assert_eq!(fs::read(&version.path).unwrap(), b"first render");
+    assert!(!staged.exists());
+    assert!(recycler.recycled().is_empty(), "no old version yet");
+    let records = lib.records().unwrap();
+    assert_eq!(records.len(), 1, "one card for the clip");
+    assert_eq!(records[0].edited.as_ref(), Some(&version));
+    assert_eq!(records[0].edits.as_ref(), Some(&edits));
+    assert_eq!(
+        file_len(&clip),
+        original_bytes,
+        "the original never changes"
+    );
+    assert_eq!(lib.total_bytes().unwrap(), original_bytes + 12);
+    // A scan shows no edited version as a clip.
+    let report = lib.scan().unwrap();
+    assert!(report.added.is_empty(), "{:?}", report.added);
+    assert_eq!(lib.list(&ClipFilter::default()).unwrap().len(), 1);
+
+    // A second Save replaces it: the old file goes only when the new one is complete.
+    let edits = trimmed(15_000);
+    lib.set_edits(&clip, Some(&edits)).unwrap();
+    fs::write(&staged, b"second render, longer").unwrap();
+    let watching = WatchingRecycler {
+        inner: FakeRecycler::new(),
+        watch: staged.clone(),
+        seen: RefCell::new(Vec::new()),
+    };
+    let second = render(&edits, Some(50_000_000));
+    let version = lib.save_edited(&clip, &staged, &second, &watching).unwrap();
+    assert_eq!(watching.inner.recycled(), vec![edited_path(&clip)]);
+    assert_eq!(
+        watching.seen.borrow().clone(),
+        vec![Some(b"second render, longer".to_vec())],
+        "the new render was complete when the old version went to the recycler"
+    );
+    assert_eq!(fs::read(&version.path).unwrap(), b"second render, longer");
+    assert_eq!(
+        lib.record(&clip).unwrap().unwrap().edited.unwrap().render,
+        second
+    );
+    assert_eq!(lib.total_bytes().unwrap(), original_bytes + 21);
+
+    // A Save whose old version cannot go to the recycler keeps the old version and deletes the
+    // render.
+    fs::write(&staged, b"third").unwrap();
+    let failing = FakeRecycler::failing_on(edited_path(&clip));
+    assert!(lib.save_edited(&clip, &staged, &first, &failing).is_err());
+    assert!(!staged.exists());
+    assert_eq!(
+        fs::read(edited_path(&clip)).unwrap(),
+        b"second render, longer"
+    );
+    assert_eq!(
+        lib.record(&clip).unwrap().unwrap().edited.unwrap().render,
+        second
+    );
+
+    // Original: the edited version goes to the recycler, the edits stay.
+    let recycler = FakeRecycler::new();
+    assert!(lib.remove_edited(&clip, &recycler).unwrap());
+    assert_eq!(recycler.recycled(), vec![edited_path(&clip)]);
+    assert!(!edited_path(&clip).exists() && clip.is_file());
+    let record = lib.record(&clip).unwrap().unwrap();
+    assert_eq!(record.edited, None);
+    assert_eq!(record.edits, Some(edits));
+    assert_eq!(lib.total_bytes().unwrap(), original_bytes);
+    assert!(
+        !lib.remove_edited(&clip, &recycler).unwrap(),
+        "nothing left to remove"
+    );
+
+    // Save as new: a second card with its own original and no edited version.
+    let new_clip = folder.join("Valorant 2026-12-04 21-30-33 (20 MB).mp4");
+    fs::write(&new_clip, b"new clip").unwrap();
+    lib.add(&sample_meta(new_clip.clone(), "Valorant", 200, 8))
+        .unwrap();
+    let records = lib.records().unwrap();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0].meta.path, new_clip);
+    assert!(records.iter().all(|r| r.edited.is_none()));
+
+    // An unknown clip: no file moves.
+    fs::write(&staged, b"render").unwrap();
+    assert!(matches!(
+        lib.save_edited(&folder.join("unknown.mp4"), &staged, &first, &recycler),
+        Err(LibraryError::NotFound(_))
+    ));
+    assert!(matches!(
+        lib.remove_edited(&folder.join("unknown.mp4"), &recycler),
+        Err(LibraryError::NotFound(_))
+    ));
+}
+
+#[test]
+fn delete_rename_scan_and_cap_handle_the_edited_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let clip_root = dir.path().join("clips");
+    fs::create_dir_all(&clip_root).unwrap();
+    let lib = Library::open(&dir.path().join("library.db"), &clip_root).unwrap();
+    let save = |clip: &Path, body: &[u8]| {
+        let staged = staged_edited_path(clip);
+        fs::write(&staged, body).unwrap();
+        let render = render(&trimmed(20_000), None);
+        lib.save_edited(clip, &staged, &render, &FakeRecycler::new())
+            .unwrap();
+    };
+
+    let a = clip_root.join("clip_a.mp4");
+    fs::write(&a, b"aaaa").unwrap();
+    lib.add(&sample_meta(a.clone(), "Valorant", 100, 4))
+        .unwrap();
+    save(&a, b"edit");
+
+    // Rename: the edited version gets the new name too.
+    let renamed = lib.rename_file(&a, "Clutch").unwrap();
+    assert!(renamed.is_file() && edited_path(&renamed).is_file());
+    assert!(!a.exists() && !edited_path(&a).exists());
+    assert_eq!(
+        lib.record(&renamed).unwrap().unwrap().edited.unwrap().path,
+        edited_path(&renamed)
+    );
+    // A clip name cannot be the name of an edited version.
+    assert!(matches!(
+        lib.rename_file(&renamed, "Clutch.edit"),
+        Err(LibraryError::InvalidName(_))
+    ));
+    // A rename onto a name whose edited version exists changes nothing.
+    fs::write(clip_root.join("Taken.edit.mp4"), b"x").unwrap();
+    let err = lib.rename_file(&renamed, "Taken").unwrap_err();
+    assert!(
+        matches!(&err, LibraryError::Io(e) if e.kind() == io::ErrorKind::AlreadyExists),
+        "{err:?}"
+    );
+    assert!(renamed.is_file() && edited_path(&renamed).is_file());
+    fs::remove_file(clip_root.join("Taken.edit.mp4")).unwrap();
+
+    // Delete: the edited version goes to the recycler with its clip.
+    let recycler = FakeRecycler::new();
+    lib.remove(&renamed, &recycler).unwrap();
+    assert_eq!(
+        recycler.recycled(),
+        vec![edited_path(&renamed), renamed.clone()]
+    );
+    assert_eq!(lib.total_bytes().unwrap(), 0);
+
+    // Undo: the app restores both files, adds the row and records the render again.
+    fs::write(&renamed, b"aaaa").unwrap();
+    fs::write(edited_path(&renamed), b"edit").unwrap();
+    lib.add(&sample_meta(renamed.clone(), "Valorant", 100, 4))
+        .unwrap();
+    lib.set_edited(&renamed, Some(&render(&trimmed(20_000), None)))
+        .unwrap();
+    assert_eq!(lib.total_bytes().unwrap(), 4 + 4);
+
+    // A scan counts a changed edited version again and forgets one that went away.
+    fs::write(edited_path(&renamed), b"edited again").unwrap();
+    lib.scan().unwrap();
+    assert_eq!(lib.total_bytes().unwrap(), 4 + 12);
+    fs::remove_file(edited_path(&renamed)).unwrap();
+    let report = lib.scan().unwrap();
+    assert!(
+        report.removed.is_empty(),
+        "the clip stays: {:?}",
+        report.removed
+    );
+    assert_eq!(lib.record(&renamed).unwrap().unwrap().edited, None);
+    assert_eq!(lib.total_bytes().unwrap(), 4);
+    // An edited version file without its clip in the index is never listed as a clip.
+    fs::write(
+        clip_root.join("Lost.edit.mp4"),
+        build_sample_mp4_v0(1000, 10_000, 1280, 720, Some(60)),
+    )
+    .unwrap();
+    let report = lib.scan().unwrap();
+    assert!(
+        report.added.is_empty() && report.failed.is_empty(),
+        "{report:?}"
+    );
+
+    // The storage cap counts and moves both files of the oldest clip.
+    save(&renamed, b"edited version");
+    let b = clip_root.join("clip_b.mp4");
+    fs::write(&b, b"bbbbbbbb").unwrap();
+    lib.add(&sample_meta(b.clone(), "Valorant", 200, 8))
+        .unwrap();
+    let total = 4 + 14 + 8;
+    assert_eq!(lib.total_bytes().unwrap(), total);
+    // The clip alone (4 bytes) is not enough: the cap must count its edited version.
+    let recycler = FakeRecycler::new();
+    let removed = lib.enforce_cap(total - 5, &recycler).unwrap();
+    assert_eq!(removed, vec![renamed.clone()]);
+    assert_eq!(
+        recycler.recycled(),
+        vec![edited_path(&renamed), renamed.clone()]
     );
     assert_eq!(lib.total_bytes().unwrap(), 8);
     assert!(b.is_file());

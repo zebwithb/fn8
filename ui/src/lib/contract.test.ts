@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { parseTrackAudio } from "./audio";
 import { DEFAULT_SETTINGS, exportSettings, hasAv1, predictExport, profileEncoding } from "./budget";
 import { newEdits, validateEdits } from "./edits";
+import { followExport, originalOf } from "./exports";
 import appInfo from "./fixtures/app_info.json";
 import clips from "./fixtures/clips.json";
 import config from "./fixtures/config.json";
@@ -27,16 +28,21 @@ import programs from "./fixtures/programs.json";
 import statusFixture from "./fixtures/status.json";
 import storage from "./fixtures/storage.json";
 import updateInfo from "./fixtures/update_info.json";
+import versions from "./fixtures/versions.json";
 import { COPY_NEEDS_REENCODE, exportFailure } from "./format";
+import { editedPath, MockBackend } from "./mock";
 import type {
   AppInfo,
   AdvancedConfig,
   AudioConfig,
   CaptureConfig,
   ClipConfig,
+  ClipCopy,
   ClipEdits,
   ClipFilter,
   ClipMeta,
+  EditedVersion,
+  FileFacts,
   Config,
   ConfirmConfig,
   DeletedClip,
@@ -180,6 +186,8 @@ const uiEvent: Check = (v, at) => {
   check(v, at);
 };
 
+const fileFacts = object<FileFacts>({ bytes: uint, duration_ms: uint, width: uint, height: uint, fps: uint, limit_bytes: nullable(uint) });
+
 const clipMeta = object<ClipMeta>({
   path: str,
   game: str,
@@ -195,7 +203,15 @@ const clipMeta = object<ClipMeta>({
   tracks: array(
     object<TrackInfo>({ id: oneOf("game", "discord", "music", "mic"), title: oneOf("Game", "Discord", "Music", "Mic"), channels: uint }),
   ),
+  edited: nullable(object<EditedVersion>({ path: str, up_to_date: bool, original: fileFacts, target: nullable(exportTarget) })),
+  last_target: nullable(exportTarget),
 });
+
+const clipCopy: Check = (v, at) => {
+  const kind = (v as { kind?: unknown } | null)?.kind;
+  if (kind === "copied") object<Extract<ClipCopy, { kind: "copied" }>>({ kind: str, path: str })(v, at);
+  else object<Extract<ClipCopy, { kind: "queued" }>>({ kind: oneOf("queued"), id: uint })(v, at);
+};
 
 const exportState: Check = (v, at) => {
   const kind = (v as { kind?: unknown } | null)?.kind;
@@ -216,6 +232,7 @@ const queuedExport = object<QueuedExport>({
   clip_path: str,
   target: exportTarget,
   keyframe_copy: bool,
+  output: oneOf("save", "save_as_new"),
   state: exportState,
   added_unix_ms: uint,
   run_now: bool,
@@ -288,6 +305,7 @@ const checks = {
   export_errors: array(str),
   export_jobs: array(queuedExport),
   gpus: array(object<GpuInfo>({ name: str, h264: bool, av1: bool })),
+  versions: object<{ clip: ClipMeta; copies: ClipCopy[] }>({ clip: clipMeta, copies: array(clipCopy) }),
 };
 
 const fixtures: Record<keyof typeof checks, unknown> = {
@@ -309,6 +327,7 @@ const fixtures: Record<keyof typeof checks, unknown> = {
   export_errors: exportErrors,
   export_jobs: exportJobs,
   gpus,
+  versions,
 };
 
 describe("Rust fixtures parse with the TypeScript types", () => {
@@ -335,6 +354,155 @@ describe("Rust fixtures parse with the TypeScript types", () => {
     const bytes = readFileSync(new URL("./fixtures/track_audio.bin", import.meta.url));
     const audio = parseTrackAudio(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
     expect(audio).toEqual({ sampleRate: 48_000, channels: 2, startMs: 12.5, gainDb: -3.25, samples: new Float32Array([0.5, -0.25, 1, 0]) });
+  });
+});
+
+/** A Save (or a Save as new) through the mock export queue: the card of the result. */
+async function save(mock: MockBackend, clip: ClipMeta, edits: ClipEdits, output: "save" | "save_as_new" = "save", target: ExportTarget = { kind: "fit_20mb" }) {
+  mock.exportMs = 20;
+  const job = await followExport(mock, { clip_path: clip.path, edits, target, copy_to_clipboard: false, keyframe_copy: false, output });
+  return job.done;
+}
+
+/** Resolves when every job of the mock queue ended. */
+async function untilFinished(mock: MockBackend) {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  const finished = (list: QueuedExport[]) => list.every((job) => job.state.kind !== "queued" && job.state.kind !== "running");
+  const stop = mock.onEvent((event) => {
+    if (event.type === "exports" && finished(event.jobs)) resolve();
+  });
+  if (finished(await mock.exportJobs())) resolve();
+  await promise;
+  stop();
+}
+
+const ALL: ClipFilter = { game: null, favorites_only: false, query: null, sort: "newest" };
+const stateOf = async (mock: MockBackend, id: number) => (await mock.exportJobs()).find((job) => job.id === id)?.state.kind;
+
+describe("clip versions in the browser mock (the rules of the Rust backend)", () => {
+  test("the fixture card shows its edited version and keeps the facts of the original", () => {
+    const card = versions.clip as ClipMeta;
+    expect(card.edited?.path).toBe(editedPath(card.path));
+    expect(card.edited?.up_to_date).toBe(true);
+    expect(card.edited?.target).toEqual({ kind: "fit_20mb" });
+    expect(originalOf(card).duration_ms).toBe(60_000);
+    expect(card.duration_ms).toBe(40_000);
+  });
+
+  test("Save keeps one card, Original keeps the edits, Save as new adds a card and keeps the edited target", async () => {
+    const mock = new MockBackend();
+    const before = await mock.listClips(ALL);
+    const source = before[4];
+    const edits = { ...newEdits(source.duration_ms), end_ms: 40_000 };
+    await mock.setClipEdits(source.path, edits);
+    const card = await save(mock, source, edits);
+    expect(card.path).toBe(source.path);
+    const original = { bytes: source.bytes, duration_ms: source.duration_ms, width: source.width, height: source.height, fps: source.fps, limit_bytes: source.limit_bytes };
+    expect(card.edited).toEqual({ path: editedPath(source.path), up_to_date: true, original, target: { kind: "fit_20mb" } });
+    expect(card.duration_ms).toBe(40_000);
+    expect(card.last_target).toEqual({ kind: "fit_20mb" });
+    expect((await mock.listClips(ALL)).length).toBe(before.length);
+    // A Save as new with another target changes the last target, never the edited target.
+    const made = await save(mock, source, edits, "save_as_new", { kind: "fit_50mb" });
+    expect(made.path).not.toBe(source.path);
+    expect((await mock.listClips(ALL)).length).toBe(before.length + 1);
+    const after = (await mock.listClips(ALL)).find((c) => c.path === source.path);
+    expect(after?.last_target).toEqual({ kind: "fit_50mb" });
+    expect(after?.edited?.target).toEqual({ kind: "fit_20mb" });
+    // A second Save replaces the edited version: still one card for the clip.
+    const shorter = { ...edits, end_ms: 30_000 };
+    await mock.setClipEdits(source.path, shorter);
+    expect((await mock.listClips(ALL)).find((c) => c.path === source.path)?.edited?.up_to_date).toBe(false);
+    expect((await save(mock, source, shorter)).duration_ms).toBe(30_000);
+    expect((await mock.listClips(ALL)).length).toBe(before.length + 1);
+    // Original: the edited version goes to the recycler, the edits stay, the clipboard follows the clip.
+    mock.setClipboard([editedPath(source.path)]);
+    const reverted = await mock.revertToOriginal(source.path);
+    expect(reverted.edited).toBeNull();
+    expect(reverted.bytes).toBe(source.bytes);
+    expect(mock.audit.recycled).toEqual([editedPath(source.path)]);
+    expect(await mock.getClipEdits(source.path)).toEqual(shorter);
+    expect(mock.clipboardFiles()).toEqual([source.path]);
+  });
+
+  test("the clipboard swap replaces only the original of the same clip, and reports the copy", async () => {
+    const mock = new MockBackend();
+    const [first, second] = await mock.listClips(ALL);
+    const edits = { ...newEdits(first.duration_ms), end_ms: 20_000 };
+    mock.setClipboard([first.path]);
+    await save(mock, first, edits);
+    expect(mock.clipboardFiles()).toEqual([editedPath(first.path)]);
+    const swapped = (await mock.exportJobs()).at(-1)?.state;
+    expect(swapped?.kind === "done" && swapped.copied).toBe(true);
+    for (const content of [[second.path], [first.path, second.path], null]) {
+      mock.setClipboard(content);
+      await save(mock, first, { ...edits, end_ms: 15_000 });
+      expect(mock.clipboardFiles()).toEqual(content);
+      const state = (await mock.exportJobs()).at(-1)?.state;
+      expect(state?.kind === "done" && state.copied).toBe(false);
+    }
+    expect(mock.audit.copied).toEqual([[editedPath(first.path)]]);
+  });
+
+  test("Original cancels the Save jobs of its clip, not its Save as new jobs", async () => {
+    const mock = new MockBackend();
+    mock.exportMs = 10_000;
+    const [clip] = await mock.listClips(ALL);
+    const request = { clip_path: clip.path, edits: { ...newEdits(clip.duration_ms), end_ms: 20_000 }, target: { kind: "fit_20mb" } as ExportTarget, copy_to_clipboard: false, keyframe_copy: false };
+    const running = await mock.queueExport({ ...request, output: "save" });
+    const copy = await mock.queueExport({ ...request, output: "save_as_new" });
+    expect(await stateOf(mock, running)).toBe("running");
+    await mock.revertToOriginal(clip.path);
+    expect(await stateOf(mock, running)).toBe("cancelled");
+    expect(await stateOf(mock, copy)).toBe("running");
+    const queued = await mock.queueExport({ ...request, output: "save" });
+    await mock.revertToOriginal(clip.path);
+    expect(await stateOf(mock, queued)).toBe("cancelled");
+    await mock.cancelExportJob(copy);
+    await untilFinished(mock);
+  });
+
+  test("a new Save replaces the older Save of its clip", async () => {
+    const mock = new MockBackend();
+    mock.exportMs = 10_000;
+    const [first, second] = await mock.listClips(ALL);
+    const request = (clip: ClipMeta, end: number) => ({ clip_path: clip.path, edits: { ...newEdits(clip.duration_ms), end_ms: end }, target: { kind: "fit_20mb" } as ExportTarget, copy_to_clipboard: false, keyframe_copy: false, output: "save" as const });
+    const running = await mock.queueExport(request(first, 20_000));
+    const queued = await mock.queueExport(request(second, 20_000));
+    const replacesQueued = await mock.queueExport(request(second, 10_000));
+    expect((await mock.exportJobs()).map((job) => job.id)).toEqual([running, replacesQueued]);
+    expect(queued).not.toBe(replacesQueued);
+    mock.exportMs = 20;
+    await mock.queueExport(request(first, 5_000));
+    await untilFinished(mock);
+    expect(await stateOf(mock, running)).toBe("cancelled");
+    const cards = await mock.listClips(ALL);
+    expect(cards.find((c) => c.path === first.path)?.duration_ms).toBe(5_000);
+    expect(cards.find((c) => c.path === second.path)?.duration_ms).toBe(10_000);
+  });
+
+  test("copyClip with the shown target: at once without edits, one Save for new edits, at once when rendered", async () => {
+    const mock = new MockBackend();
+    mock.exportMs = 20;
+    const [clip] = await mock.listClips(ALL);
+    const shown: ExportTarget = { kind: "fit_50mb" };
+    expect(await mock.copyClip(clip.path, shown)).toEqual({ kind: "copied", path: clip.path });
+    const edits = { ...newEdits(clip.duration_ms), end_ms: 20_000 };
+    await mock.setClipEdits(clip.path, edits);
+    const queued = await mock.copyClip(clip.path, shown);
+    if (queued.kind !== "queued") throw new Error("the edits are not rendered");
+    expect(await mock.copyClip(clip.path, shown)).toEqual(queued);
+    const jobs = await mock.exportJobs();
+    expect(jobs.map((job) => [job.output, job.target.kind])).toEqual([["save", "fit_50mb"]]);
+    await untilFinished(mock);
+    expect(mock.clipboardFiles()).toEqual([editedPath(clip.path)]);
+    expect(await mock.copyClip(clip.path, shown)).toEqual({ kind: "copied", path: editedPath(clip.path) });
+    expect((await mock.exportJobs()).length).toBe(1);
+    // Without a shown target: the target of the last export.
+    await mock.setClipEdits(clip.path, { ...edits, end_ms: 10_000 });
+    await mock.copyClip(clip.path);
+    expect((await mock.exportJobs()).at(-1)?.target).toEqual(shown);
+    await untilFinished(mock);
   });
 });
 

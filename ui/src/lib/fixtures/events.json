@@ -34,6 +34,7 @@
           "kind": "fit_20mb"
         },
         "keyframe_copy": false,
+        "output": "save",
         "state": {
           "kind": "running",
           "done_ms": 21100,
@@ -49,6 +50,7 @@
           "kind": "fit_50mb"
         },
         "keyframe_copy": false,
+        "output": "save_as_new",
         "state": {
           "kind": "queued"
         },

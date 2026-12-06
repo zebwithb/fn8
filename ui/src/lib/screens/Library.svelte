@@ -15,7 +15,7 @@
   import StatusBar from "../components/StatusBar.svelte";
   import UpdateBar from "../components/UpdateBar.svelte";
   import { newEdits } from "../edits";
-  import { followExport } from "../exports";
+  import { followExport, originalOf } from "../exports";
   import { dayKey, dayLabel, limitMb, mb, storageText, timeOfDay, vkLabel } from "../format";
   import type { ClipFilter, ClipMeta, ClipSort, ExportTarget, StorageUsage } from "../types";
 
@@ -243,7 +243,8 @@
   /**
    * Add a Fit export of each clip (the Fit target of its limit) to the export queue, in order.
    * One clip goes to the clipboard when it is done; a Fit of several clips copies nothing
-   * (spec section 5.6). The card shows the job; the queue shows no snackbar for it.
+   * (spec section 5.6). The card shows the job; the queue shows no snackbar for it. A Fit is a
+   * Save as new of the whole original (WP-L2: the controls of the versions come with WP-U7).
    */
   async function fit(targets: ClipMeta[]) {
     const copy = targets.length === 1;
@@ -253,10 +254,11 @@
       try {
         const job = await followExport(backend, {
           clip_path: clip.path,
-          edits: newEdits(clip.duration_ms),
+          edits: newEdits(originalOf(clip).duration_ms),
           target: targetFor(clip),
           copy_to_clipboard: copy,
           keyframe_copy: false,
+          output: "save_as_new",
         });
         claimJob(job.id);
         // Cancel during the add: the card has no job any more.

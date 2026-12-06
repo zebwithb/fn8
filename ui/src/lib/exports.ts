@@ -4,11 +4,19 @@
 import type { Backend } from "./backend";
 import type { ClipMeta, ExportRequest, QueuedExport } from "./types";
 
+/**
+ * The clip with the facts of its original (WP-L2): a card shows its current version, and the
+ * editor and the exports work on the original.
+ */
+export function originalOf(clip: ClipMeta): ClipMeta {
+  return clip.edited === null ? clip : { ...clip, ...clip.edited.original };
+}
+
 /** A job of the export queue that a screen follows until it ends. */
 export interface FollowedExport {
   /** The job ID, for `cancelExportJob`. */
   id: number;
-  /** The new clip. Rejects with the error text of the job, or with `cancelled`. */
+  /** The card of the result. Rejects with the error text of the job, or with `cancelled`. */
   done: Promise<ClipMeta>;
 }
 
@@ -35,8 +43,17 @@ export async function followExport(
       early = jobs;
       return;
     }
+    if (ended) return;
     const job = jobs.find((j) => j.id === id);
-    if (!job || ended) return;
+    if (!job) {
+      // A newer Save of the same clip replaced the waiting job (WP-L2): it never runs.
+      if (seen) {
+        ended = true;
+        stop();
+        reject(new Error("cancelled"));
+      }
+      return;
+    }
     seen = true;
     const state = job.state;
     if (state.kind === "running") onProgress?.(state.done_ms, state.total_ms);

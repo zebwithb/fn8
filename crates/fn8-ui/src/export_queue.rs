@@ -17,7 +17,14 @@
 //!   start, also while the game records.
 //! - The copy rule (`design/v2/spec.md` section 15.7): at the end of a job, fn8 copies the new
 //!   clip only if the request asks for it and no later job with a copy runs or waits. Thus
-//!   3 exports change the clipboard once, at the end.
+//!   3 exports change the clipboard once, at the end. A copy takes the current version of the
+//!   clip: for a `Save`, its new edited version.
+//! - The clipboard swap (WP-L2): at the end of a `Save` that did not copy, the new edited
+//!   version replaces the original of the same clip on the clipboard, and only that
+//!   ([`Backend::swap_clipboard`]).
+//! - [`ExportQueue::copy_clip`] (Ctrl+C in the editor): the clip in its current state goes to
+//!   the clipboard at once, or, when its edits are not rendered yet, a `Save` with a copy
+//!   joins the queue.
 //! - Each change sends [`UiEvent::Exports`] with the full list: a new job, a start, each
 //!   whole percent of a running job (at most 101 events for one job), the end, a removal.
 //! - The queue lives in memory only. [`ExportQueue::shutdown`] (the app exits) cancels every
@@ -29,19 +36,26 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use fn8_types::clip::ClipMeta;
 use fn8_types::config::Config;
+use fn8_types::edit::ClipEdits;
 use fn8_types::events::RecorderState;
 
 use crate::backend::{Backend, EventSink};
 use crate::error::BackendError;
-use crate::types::{ExportRequest, ExportState, QueuedExport, UiEvent};
+use crate::types::{
+    ClipCopy, ExportOutput, ExportRequest, ExportState, ExportTarget, LibraryClip, QueuedExport,
+    UiEvent, has_edits,
+};
 
 /// While each queued job waits for the game, the worker looks at the recorder again after
 /// this time.
 const GAME_CHECK: Duration = Duration::from_secs(1);
+
+/// The longest time that [`ExportQueue::revert_to_original`] waits for a running `Save` of the
+/// clip to stop. A cancelled export stops within 1 s.
+pub const SAVE_STOP: Duration = Duration::from_secs(5);
 
 /// The fixed inputs of one job: the request, and the config when the job joined the queue.
 #[derive(Clone, Debug, PartialEq)]
@@ -56,7 +70,9 @@ pub struct ExportTask {
 /// Runs one export on the worker thread: `progress` gets 0.0 to 1.0, and the export stops
 /// soon after `cancel` becomes true.
 type ExportRunner = Arc<
-    dyn Fn(&ExportTask, &dyn Fn(f32), &AtomicBool) -> Result<ClipMeta, BackendError> + Send + Sync,
+    dyn Fn(&ExportTask, &dyn Fn(f32), &AtomicBool) -> Result<LibraryClip, BackendError>
+        + Send
+        + Sync,
 >;
 
 /// One job and what the worker needs for it.
@@ -74,8 +90,13 @@ struct QueueState {
 }
 
 impl QueueState {
-    /// Add a queued job for `task` at the end and return its ID.
+    /// Add a queued job for `task` at the end and return its ID. A `Save` replaces the older
+    /// `Save` jobs of its clip: a queued one leaves the list, a running one gets the cancel
+    /// flag (it stops within 1 s, then this job runs).
     fn push(&mut self, request: &ExportRequest, task: Arc<ExportTask>) -> u64 {
+        if request.output == ExportOutput::Save {
+            self.stop_saves(&request.clip_path, false);
+        }
         let id = self.next_id;
         self.next_id += 1;
         self.jobs.push(Entry {
@@ -84,6 +105,7 @@ impl QueueState {
                 clip_path: request.clip_path.clone(),
                 target: request.target,
                 keyframe_copy: request.keyframe_copy,
+                output: request.output,
                 state: ExportState::Queued,
                 added_unix_ms: now_unix_ms(),
                 run_now: false,
@@ -93,13 +115,47 @@ impl QueueState {
         });
         id
     }
+
+    /// Stop the unfinished `Save` jobs of the clip at `clip`: a running one gets the cancel
+    /// flag; a queued one becomes cancelled (`keep_queued`) or leaves the list. Its `Save as
+    /// new` jobs go on.
+    fn stop_saves(&mut self, clip: &Path, keep_queued: bool) {
+        self.jobs.retain_mut(|entry| {
+            if !entry.is_save_of(clip) {
+                return true;
+            }
+            match entry.info.state {
+                ExportState::Queued if keep_queued => {
+                    entry.info.state = ExportState::Cancelled;
+                    true
+                }
+                ExportState::Queued => false,
+                ExportState::Running { .. } => {
+                    entry.cancel.store(true, Ordering::Relaxed);
+                    true
+                }
+                _ => true,
+            }
+        });
+    }
+}
+
+impl Entry {
+    /// True for an unfinished `Save` of the clip at `clip`.
+    fn is_save_of(&self, clip: &Path) -> bool {
+        let request = &self.task.request;
+        request.output == ExportOutput::Save
+            && request.clip_path == clip
+            && !self.info.state.is_finished()
+    }
 }
 
 struct Shared {
     backend: Arc<dyn Backend>,
     runner: ExportRunner,
     state: Mutex<QueueState>,
-    /// Wakes the worker for a new job, a new recorder status or the shutdown.
+    /// Wakes the worker for a new job, a new recorder status or the shutdown, and
+    /// [`ExportQueue::revert_to_original`] at the end of each job.
     wake: Condvar,
     sink: Mutex<Option<EventSink>>,
     /// Held while a list is taken and sent, so the window gets the lists in the order of
@@ -178,6 +234,67 @@ impl ExportQueue {
         };
         self.started()?;
         Ok(id)
+    }
+
+    /// `Copy` of the editor (Ctrl+C): put the clip at `path` on the clipboard in its current
+    /// state.
+    ///
+    /// - No stored edits, or an edited version that is the render of the stored edits: the
+    ///   current version goes to the clipboard at once ([`ClipCopy::Copied`]). `target` does
+    ///   not count here: the edits are rendered.
+    /// - Edits that are not rendered yet: a `Save` of them with a copy joins the queue
+    ///   ([`ClipCopy::Queued`]), with `target` (the target that the editor shows), else the
+    ///   target of the last export of the clip, else the Fit target of its own limit, else
+    ///   `Fit 20 MB`. A `Save` of the same edits and target with a copy that runs or waits
+    ///   already: its ID, and no second job.
+    pub fn copy_clip(
+        &self,
+        path: &Path,
+        target: Option<ExportTarget>,
+    ) -> Result<ClipCopy, BackendError> {
+        let backend = &self.shared.backend;
+        let clip = backend.clip(path)?;
+        let original = clip.original();
+        let edits = backend
+            .clip_edits(path)?
+            .filter(|edits| has_edits(edits, original.duration_ms));
+        let rendered = clip.edited.as_ref().is_some_and(|v| v.up_to_date);
+        let edits = match edits {
+            Some(edits) if !rendered => edits,
+            _ => {
+                backend.copy_to_clipboard(&[path.to_path_buf()])?;
+                return Ok(ClipCopy::Copied {
+                    path: clip.current_file().to_path_buf(),
+                });
+            }
+        };
+        let target = target
+            .or(clip.last_target)
+            .unwrap_or_else(|| ExportTarget::for_limit(original.limit_bytes));
+        if let Some(id) = self.shared.pending_save(path, &edits, target) {
+            return Ok(ClipCopy::Queued { id });
+        }
+        let id = self.add(ExportRequest {
+            clip_path: path.to_path_buf(),
+            edits,
+            target,
+            copy_to_clipboard: true,
+            keyframe_copy: false,
+            output: ExportOutput::Save,
+        })?;
+        Ok(ClipCopy::Queued { id })
+    }
+
+    /// `Original` of the clip at `path`: its queued `Save` jobs become cancelled and a running
+    /// one stops (its `Save as new` jobs go on); after the running one ended,
+    /// [`Backend::revert_to_original`] sends the edited version to the recycler, so no `Save`
+    /// writes it again. A running `Save` that does not end within [`SAVE_STOP`] is
+    /// [`BackendError::Export`]: the edited version stays.
+    pub fn revert_to_original(&self, path: &Path) -> Result<LibraryClip, BackendError> {
+        lock(&self.shared.state).stop_saves(path, true);
+        self.shared.emit();
+        self.shared.wait_saves_ended(path)?;
+        self.shared.backend.revert_to_original(path)
     }
 
     /// `Retry` of a failed or cancelled job: the same request with the same config joins the
@@ -422,7 +539,46 @@ impl Shared {
         })
     }
 
-    /// Put `path` on the clipboard. A failure keeps the clip and writes a warning.
+    /// The newest `Save` of `edits` with `target` for the clip at `clip` with a copy that runs
+    /// or waits.
+    fn pending_save(&self, clip: &Path, edits: &ClipEdits, target: ExportTarget) -> Option<u64> {
+        lock(&self.state)
+            .jobs
+            .iter()
+            .rev()
+            .find(|e| {
+                let request = &e.task.request;
+                e.is_save_of(clip)
+                    && request.copy_to_clipboard
+                    && request.edits == *edits
+                    && request.target == target
+            })
+            .map(|e| e.info.id)
+    }
+
+    /// Wait up to [`SAVE_STOP`] until no `Save` of the clip at `clip` runs.
+    fn wait_saves_ended(&self, clip: &Path) -> Result<(), BackendError> {
+        let deadline = Instant::now() + SAVE_STOP;
+        let mut state = lock(&self.state);
+        while state
+            .jobs
+            .iter()
+            .any(|e| e.is_save_of(clip) && matches!(e.info.state, ExportState::Running { .. }))
+        {
+            let left = deadline
+                .checked_duration_since(Instant::now())
+                .ok_or_else(|| BackendError::Export("the save of the clip did not stop".into()))?;
+            state = self
+                .wake
+                .wait_timeout(state, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+        Ok(())
+    }
+
+    /// Put the clip at `path` (its current version) on the clipboard. A failure keeps the
+    /// clip and writes a warning.
     fn copy(&self, path: &Path) -> bool {
         match self.backend.copy_to_clipboard(&[path.to_path_buf()]) {
             Ok(()) => true,
@@ -431,6 +587,15 @@ impl Shared {
                 false
             }
         }
+    }
+
+    /// The clipboard swap after a `Save` of the clip at `clip`: true when it wrote. A failure
+    /// writes a warning.
+    fn swap(&self, clip: &Path) -> bool {
+        self.backend.swap_clipboard(clip).unwrap_or_else(|err| {
+            tracing::warn!("cannot look at the clipboard after the save: {err}");
+            false
+        })
     }
 
     /// The loop of the worker thread: take the next job, run it, store the result.
@@ -463,10 +628,16 @@ impl Shared {
             });
             let end = match result {
                 Ok(clip) => {
-                    let copied = task.request.copy_to_clipboard
+                    // The copy rule, else the clipboard swap of a Save: both put the clip on
+                    // the clipboard.
+                    let copied = (task.request.copy_to_clipboard
                         && self.last_copy(id)
-                        && self.copy(&clip.path);
-                    ExportState::Done { clip, copied }
+                        && self.copy(&clip.path))
+                        || (task.request.output == ExportOutput::Save && self.swap(&clip.path));
+                    ExportState::Done {
+                        clip: Box::new(clip),
+                        copied,
+                    }
                 }
                 Err(_) if cancel.load(Ordering::Relaxed) => ExportState::Cancelled,
                 Err(BackendError::Cancelled) => ExportState::Cancelled,
@@ -475,6 +646,8 @@ impl Shared {
                 },
             };
             self.set_state(id, end);
+            // `revert_to_original` waits for the end of a running Save.
+            self.wake.notify_all();
             self.emit();
         }
     }
@@ -507,8 +680,9 @@ mod tests {
         Panic,
         /// Send 10,001 progress calls, then return a clip.
         Chatty,
-        /// Wait for the gate, then run the export of the mock backend: the new clip is in
-        /// its library, so the copy of the queue can put it on the clipboard.
+        /// Wait for the gate (or stop at the cancel flag), then run the export of the mock
+        /// backend: the result is in its library, so the copy of the queue can put it on the
+        /// clipboard.
         Mock,
     }
 
@@ -533,7 +707,7 @@ mod tests {
         /// `fakes[i]`.
         fn new(fakes: &[Fake]) -> Self {
             let backend = Arc::new(MockBackend::new());
-            let sample: Vec<ClipMeta> = backend
+            let sample: Vec<LibraryClip> = backend
                 .list_clips(&ClipFilter::default())
                 .unwrap()
                 .into_iter()
@@ -581,12 +755,15 @@ mod tests {
                                 }
                                 Ok(made(&path))
                             }
-                            Fake::Mock => {
-                                while !gate.load(Ordering::Relaxed) {
-                                    std::thread::sleep(Duration::from_millis(2));
+                            Fake::Mock => loop {
+                                if gate.load(Ordering::Relaxed) {
+                                    break mock.run_export(task, progress, cancel);
                                 }
-                                mock.run_export(task, progress, cancel)
-                            }
+                                if cancel.load(Ordering::Relaxed) {
+                                    break Err(BackendError::Cancelled);
+                                }
+                                std::thread::sleep(Duration::from_millis(2));
+                            },
                         };
                         running.fetch_sub(1, Ordering::SeqCst);
                         result
@@ -627,6 +804,7 @@ mod tests {
                     target: ExportTarget::Fit20Mb,
                     copy_to_clipboard: copy,
                     keyframe_copy: false,
+                    output: ExportOutput::SaveAsNew,
                 })
                 .unwrap()
         }
@@ -671,14 +849,14 @@ mod tests {
     }
 
     /// The clip that the fake export makes.
-    fn made(source: &std::path::Path) -> ClipMeta {
+    fn made(source: &std::path::Path) -> LibraryClip {
         let mut clip = MockBackend::new()
             .list_clips(&ClipFilter::default())
             .unwrap()
             .into_iter()
             .find(|c| c.path == source)
             .unwrap();
-        clip.path = source.with_extension("export.mp4");
+        clip.meta.path = source.with_extension("export.mp4");
         clip
     }
 
@@ -702,7 +880,7 @@ mod tests {
             assert_eq!(
                 bench.state(*id),
                 ExportState::Done {
-                    clip: made(clip),
+                    clip: Box::new(made(clip)),
                     copied: false
                 }
             );
@@ -883,6 +1061,7 @@ mod tests {
             target: ExportTarget::Fit20Mb,
             copy_to_clipboard: false,
             keyframe_copy: true,
+            output: ExportOutput::SaveAsNew,
         };
         assert!(bench.queue.add(request.clone()).is_err());
         request.keyframe_copy = false;
@@ -994,7 +1173,7 @@ mod tests {
         bench.gate.store(true, Ordering::Relaxed);
         bench.wait_all_finished();
         let done = |id| match bench.state(id) {
-            ExportState::Done { clip, copied } => (clip.path, copied),
+            ExportState::Done { clip, copied } => (clip.meta.path, copied),
             other => panic!("job {id}: {other:?}"),
         };
         let (_, first_copied) = done(first);
@@ -1059,5 +1238,285 @@ mod tests {
             rule.on_close(bench.queue.has_unfinished()),
             crate::close_rule::CloseAction::Exit
         );
+    }
+
+    /// Edits that cut the end of a clip of `duration_ms` at `end_ms`.
+    fn trimmed(duration_ms: u32, end_ms: u32) -> ClipEdits {
+        let mut edits = ClipEdits::new(duration_ms);
+        edits.end_ms = end_ms;
+        edits
+    }
+
+    impl Bench {
+        /// Add a `Save` of clip `clip` with `edits` and no copy.
+        fn save(&self, clip: usize, edits: ClipEdits) -> u64 {
+            self.queue
+                .add(ExportRequest {
+                    clip_path: self.clips[clip].clone(),
+                    edits,
+                    target: ExportTarget::Fit20Mb,
+                    copy_to_clipboard: false,
+                    keyframe_copy: false,
+                    output: ExportOutput::Save,
+                })
+                .unwrap()
+        }
+    }
+
+    /// The clipboard swap with the fake clipboard of the mock backend: a `Save` replaces the
+    /// original of the same clip on the clipboard (the F8 copy) with its new edited version,
+    /// also without a copy in the request. Any other content stays, and nothing is written.
+    #[test]
+    fn a_save_swaps_only_the_original_of_its_clip_on_the_clipboard() {
+        let bench = Bench::new(&[Fake::Mock, Fake::Mock]);
+        bench.gate.store(true, Ordering::Relaxed);
+        let clip = bench.clips[0].clone();
+        let edited = fn8_library::edited_path(&clip);
+        let duration = bench.durations[0];
+
+        bench.backend.set_clipboard(Some(vec![clip.clone()]));
+        let id = bench.save(0, trimmed(duration, 20_000));
+        bench.wait_all_finished();
+        // The swap wrote: the job reports the copy.
+        assert!(matches!(
+            bench.state(id),
+            ExportState::Done { copied: true, .. }
+        ));
+        assert_eq!(bench.backend.clipboard(), Some(vec![edited.clone()]));
+        assert_eq!(bench.backend.audit_log().copied_paths, vec![edited.clone()]);
+
+        // Anything else on the clipboard stays: another clip, two files, no file list.
+        let other = bench.clips[1].clone();
+        for content in [
+            Some(vec![other.clone()]),
+            Some(vec![clip.clone(), other.clone()]),
+            None,
+        ] {
+            bench.backend.set_clipboard(content.clone());
+            let id = bench.save(0, trimmed(duration, 15_000));
+            bench.wait_all_finished();
+            assert_eq!(bench.backend.clipboard(), content);
+            assert!(matches!(
+                bench.state(id),
+                ExportState::Done { copied: false, .. }
+            ));
+        }
+        // A Save as new of the clip makes a new clip: no swap.
+        bench.backend.set_clipboard(Some(vec![other.clone()]));
+        bench.add(1);
+        bench.wait_all_finished();
+        assert_eq!(bench.backend.clipboard(), Some(vec![other]));
+        assert_eq!(
+            bench.backend.audit_log().copied_paths,
+            vec![edited],
+            "one write in the whole test"
+        );
+    }
+
+    /// Copy in flight (Ctrl+C in the editor), the 3 cases: no edits (at once), edits not
+    /// rendered yet (one Save with a copy, also for a second Ctrl+C), edits rendered and
+    /// unchanged (at once, the edited version).
+    #[test]
+    fn copy_clip_copies_at_once_or_adds_one_save_with_a_copy() {
+        let bench = Bench::new(&[Fake::Mock, Fake::Mock, Fake::Mock, Fake::Mock, Fake::Mock]);
+        let clip = bench.clips[0].clone();
+        let duration = bench.durations[0];
+
+        // With the target that the editor shows: Fit 50 MB.
+        let shown = Some(ExportTarget::Fit50Mb);
+
+        // 1. No edits: the original at once.
+        assert_eq!(
+            bench.queue.copy_clip(&clip, shown).unwrap(),
+            ClipCopy::Copied { path: clip.clone() }
+        );
+        assert_eq!(bench.backend.clipboard(), Some(vec![clip.clone()]));
+        assert!(bench.queue.list().is_empty());
+
+        // 2. Edits that are not rendered: one Save with a copy and the shown target. A second
+        // Ctrl+C follows it.
+        let edits = trimmed(duration, 20_000);
+        bench.backend.set_clip_edits(&clip, Some(&edits)).unwrap();
+        let ClipCopy::Queued { id } = bench.queue.copy_clip(&clip, shown).unwrap() else {
+            panic!("the edits are not rendered");
+        };
+        assert_eq!(
+            bench.queue.copy_clip(&clip, shown).unwrap(),
+            ClipCopy::Queued { id }
+        );
+        let jobs = bench.queue.list();
+        assert_eq!(jobs.len(), 1, "one job for 2 presses");
+        assert_eq!(jobs[0].output, ExportOutput::Save);
+        assert_eq!(jobs[0].target, ExportTarget::Fit50Mb);
+        bench.gate.store(true, Ordering::Relaxed);
+        bench.wait_all_finished();
+        let edited = fn8_library::edited_path(&clip);
+        assert!(matches!(
+            bench.state(id),
+            ExportState::Done { copied: true, .. }
+        ));
+        assert_eq!(bench.backend.clipboard(), Some(vec![edited.clone()]));
+        let tasks = lock(&bench.tasks).clone();
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].request.edits, edits);
+        assert!(tasks[0].request.copy_to_clipboard);
+
+        // 3. Rendered and unchanged: the edited version at once, no new job.
+        bench.backend.set_clipboard(None);
+        assert_eq!(
+            bench.queue.copy_clip(&clip, shown).unwrap(),
+            ClipCopy::Copied {
+                path: edited.clone()
+            }
+        );
+        assert_eq!(bench.backend.clipboard(), Some(vec![edited]));
+        assert_eq!(bench.queue.list().len(), 1);
+
+        // Without a shown target, the default of decision 7: the last export of the clip,
+        // else the Fit target of its own limit.
+        let elden = bench.clips[4].clone();
+        let elden_ms = bench.durations[4];
+        bench
+            .backend
+            .set_clip_edits(&elden, Some(&trimmed(elden_ms, 40_000)))
+            .unwrap();
+        let target = |copy: ClipCopy| match copy {
+            ClipCopy::Queued { id } => {
+                bench.wait_all_finished();
+                bench
+                    .queue
+                    .list()
+                    .into_iter()
+                    .find(|j| j.id == id)
+                    .unwrap()
+                    .target
+            }
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            target(bench.queue.copy_clip(&elden, None).unwrap()),
+            ExportTarget::Fit50Mb,
+            "the limit of the clip is 50 MB"
+        );
+        let custom = ExportTarget::Custom {
+            limit_bytes: 8_000_000,
+            max_height: None,
+            max_fps: None,
+        };
+        bench
+            .queue
+            .add(ExportRequest {
+                clip_path: elden.clone(),
+                edits: ClipEdits::new(elden_ms),
+                target: custom,
+                copy_to_clipboard: false,
+                keyframe_copy: false,
+                output: ExportOutput::SaveAsNew,
+            })
+            .unwrap();
+        bench.wait_all_finished();
+        bench
+            .backend
+            .set_clip_edits(&elden, Some(&trimmed(elden_ms, 30_000)))
+            .unwrap();
+        assert_eq!(target(bench.queue.copy_clip(&elden, None).unwrap()), custom);
+    }
+
+    /// `Original` cancels the queued and the running `Save` jobs of its clip, never its
+    /// `Save as new` jobs, and reverts only after the running `Save` ended; the clipboard
+    /// follows the clip.
+    #[test]
+    fn original_cancels_the_saves_of_its_clip_only() {
+        let bench = Bench::new(&[Fake::Mock, Fake::Mock]);
+        let clip = bench.clips[0].clone();
+        let duration = bench.durations[0];
+        let edited = fn8_library::edited_path(&clip);
+        let save_as_new = |clip: usize| {
+            bench
+                .queue
+                .add(ExportRequest {
+                    clip_path: bench.clips[clip].clone(),
+                    edits: ClipEdits::new(bench.durations[clip]),
+                    target: ExportTarget::Fit20Mb,
+                    copy_to_clipboard: false,
+                    keyframe_copy: false,
+                    output: ExportOutput::SaveAsNew,
+                })
+                .unwrap()
+        };
+
+        // An edited version on the clipboard, then a running Save and a waiting Save as new.
+        bench.gate.store(true, Ordering::Relaxed);
+        let edits = trimmed(duration, 20_000);
+        bench.backend.set_clip_edits(&clip, Some(&edits)).unwrap();
+        bench.save(0, edits.clone());
+        bench.wait_all_finished();
+        bench.backend.set_clipboard(Some(vec![edited.clone()]));
+        bench.gate.store(false, Ordering::Relaxed);
+        let saving = bench.save(0, trimmed(duration, 10_000));
+        let new_clip = save_as_new(0);
+        bench.wait(|jobs| jobs.iter().any(|j| j.id == saving && running(&j.state)));
+
+        let card = bench.queue.revert_to_original(&clip).unwrap();
+        assert_eq!(bench.state(saving), ExportState::Cancelled);
+        // The Save as new of the clip goes on (it starts once the Save stopped).
+        assert!(!bench.state(new_clip).is_finished());
+        assert_eq!(card.edited, None, "no Save wrote it again");
+        assert_eq!(bench.backend.clip_edits(&clip).unwrap(), Some(edits));
+        assert_eq!(
+            bench.backend.clipboard(),
+            Some(vec![clip.clone()]),
+            "the clipboard follows its clip"
+        );
+
+        // A queued Save becomes cancelled; the running Save as new of the clip runs on.
+        bench.wait(|jobs| jobs.iter().any(|j| j.id == new_clip && running(&j.state)));
+        let queued = bench.save(0, trimmed(duration, 12_000));
+        bench.queue.revert_to_original(&clip).unwrap();
+        assert_eq!(bench.state(queued), ExportState::Cancelled);
+        assert!(running(&bench.state(new_clip)));
+        bench.gate.store(true, Ordering::Relaxed);
+        bench.wait_all_finished();
+        assert!(matches!(bench.state(new_clip), ExportState::Done { .. }));
+        assert_eq!(bench.backend.clip(&clip).unwrap().edited, None);
+    }
+
+    /// A new `Save` of a clip replaces its older `Save` job: a queued one leaves the queue, a
+    /// running one is cancelled; then the new one runs. Other clips keep their jobs.
+    #[test]
+    fn a_new_save_replaces_the_older_save_of_its_clip() {
+        let bench = Bench::new(&[Fake::Mock, Fake::Mock]);
+        let (first, second) = (bench.durations[0], bench.durations[1]);
+        let saving = bench.save(0, trimmed(first, 20_000));
+        bench.wait(|jobs| running(&jobs[0].state));
+        let queued = bench.save(1, trimmed(second, 20_000));
+        let other_clip = bench.add(1);
+
+        let replaces_queued = bench.save(1, trimmed(second, 10_000));
+        let ids: Vec<u64> = bench.queue.list().iter().map(|j| j.id).collect();
+        assert_eq!(
+            ids,
+            vec![saving, other_clip, replaces_queued],
+            "the queued Save left the queue; the Save as new stays"
+        );
+        assert!(!ids.contains(&queued));
+
+        let replaces_running = bench.save(0, trimmed(first, 5_000));
+        bench.wait(|jobs| {
+            jobs.iter()
+                .any(|j| j.id == saving && j.state == ExportState::Cancelled)
+        });
+        bench.gate.store(true, Ordering::Relaxed);
+        bench.wait_all_finished();
+        for id in [other_clip, replaces_queued, replaces_running] {
+            assert!(matches!(bench.state(id), ExportState::Done { .. }), "{id}");
+        }
+        let duration = |clip: usize| bench.backend.clip(&bench.clips[clip]).unwrap().duration_ms;
+        assert_eq!(
+            duration(0),
+            5_000,
+            "the newest Save of each clip is its edited version"
+        );
+        assert_eq!(duration(1), 10_000);
     }
 }

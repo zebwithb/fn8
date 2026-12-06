@@ -13,6 +13,7 @@ use fn8_types::edit::ClipEdits;
 use fn8_types::tracks::{TrackId, TrackInfo, tracks_path};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, TransactionBehavior, params};
 
+use crate::edited::{ClipRecord, EditedVersion, Render, edited_path, is_edited_path};
 use crate::mp4::{read_mp4_info, read_track_list};
 use crate::naming::sanitize_name;
 use crate::recycler::Recycler;
@@ -21,7 +22,7 @@ use crate::recycler::Recycler;
 pub const BUSY_TIMEOUT_MS: u64 = 2_000;
 
 /// Highest database schema version understood by this crate.
-pub const LATEST_SCHEMA_VERSION: u32 = 3;
+pub const LATEST_SCHEMA_VERSION: u32 = 4;
 
 /// Ordered, numbered SQL migrations applied inside an `IMMEDIATE` transaction.
 ///
@@ -30,6 +31,11 @@ pub const LATEST_SCHEMA_VERSION: u32 = 3;
 ///
 /// Version 3 (WP-U3): the edits of the editor (`fn8_types::edit::ClipEdits` as JSON).
 /// `NULL`: no edits.
+///
+/// Version 4 (WP-L2): the edited version of the clip (`crate::edited`): its size, length,
+/// picture, frame rate, limit and target (`edited_target`, opaque text), and the edits it
+/// applied (`edited_edits`, JSON; `NULL`: no edited version). `export_target`: the target of
+/// the last export of the clip (opaque text), a `Save` or a `Save as new`.
 const MIGRATIONS: &[(u32, &str)] = &[
     (
         1,
@@ -66,6 +72,20 @@ const MIGRATIONS: &[(u32, &str)] = &[
         3,
         r#"
     ALTER TABLE clips ADD COLUMN edits TEXT;
+    "#,
+    ),
+    (
+        4,
+        r#"
+    ALTER TABLE clips ADD COLUMN edited_edits TEXT;
+    ALTER TABLE clips ADD COLUMN edited_bytes INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE clips ADD COLUMN edited_duration_ms INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE clips ADD COLUMN edited_width INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE clips ADD COLUMN edited_height INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE clips ADD COLUMN edited_fps INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE clips ADD COLUMN edited_limit_bytes INTEGER;
+    ALTER TABLE clips ADD COLUMN edited_target TEXT;
+    ALTER TABLE clips ADD COLUMN export_target TEXT;
     "#,
     ),
 ];
@@ -292,6 +312,192 @@ impl Library {
         Ok(())
     }
 
+    /// The clip at `path` with its stored edits, its edited version and the target of its
+    /// last export, or `None` when it is not in the index.
+    pub fn record(&self, path: &Path) -> Result<Option<ClipRecord>, LibraryError> {
+        let raw = {
+            let conn = self.lock_conn()?;
+            conn.query_row(
+                &format!("SELECT {RECORD_COLUMNS} FROM clips WHERE path = ?1"),
+                params![path_to_string(path)],
+                row_to_raw_record,
+            )
+            .optional()?
+        };
+        raw.map(RawRecord::parse).transpose()
+    }
+
+    /// Every clip of the index as a [`ClipRecord`], newest first (`created_unix_ms DESC`).
+    pub fn records(&self) -> Result<Vec<ClipRecord>, LibraryError> {
+        let raws = {
+            let conn = self.lock_conn()?;
+            let mut stmt = conn.prepare(&format!(
+                "SELECT {RECORD_COLUMNS} FROM clips ORDER BY created_unix_ms DESC, path DESC"
+            ))?;
+            let rows = stmt.query_map([], row_to_raw_record)?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        raws.into_iter().map(RawRecord::parse).collect()
+    }
+
+    /// `Save`: the complete render at `staged` (`crate::staged_edited_path`) becomes the edited
+    /// version of the clip at `clip` (`crate::edited_path`), with the facts of `render`.
+    ///
+    /// The old edited version goes to `recycler` only now, after the new file is complete,
+    /// never before. On an error the staged render is deleted (it was never shown), and the
+    /// index never names a file that is gone. The stored edits do not change.
+    pub fn save_edited(
+        &self,
+        clip: &Path,
+        staged: &Path,
+        render: &Render,
+        recycler: &dyn Recycler,
+    ) -> Result<EditedVersion, LibraryError> {
+        let result = self.replace_edited(clip, staged, render, recycler);
+        if result.is_err()
+            && let Err(err) = fs::remove_file(staged)
+            && err.kind() != io::ErrorKind::NotFound
+        {
+            return Err(err.into());
+        }
+        result
+    }
+
+    fn replace_edited(
+        &self,
+        clip: &Path,
+        staged: &Path,
+        render: &Render,
+        recycler: &dyn Recycler,
+    ) -> Result<EditedVersion, LibraryError> {
+        self.require(clip)?;
+        let bytes = fs::metadata(staged)?.len();
+        let target = edited_path(clip);
+        if target.is_file() {
+            recycler.recycle(&target)?;
+        }
+        if let Err(err) = fs::rename(staged, &target) {
+            // The old edited version is in the recycler: the row must not name it any more.
+            self.write_edited(clip, None)?;
+            return Err(err.into());
+        }
+        self.write_edited(clip, Some((render, bytes)))?;
+        Ok(EditedVersion {
+            path: target,
+            bytes,
+            render: render.clone(),
+        })
+    }
+
+    /// Records `render` for the edited version file that is on the disk at
+    /// `crate::edited_path(clip)` (for example after an undo brought it back), with its size.
+    /// `None` forgets the edited version and leaves the files alone.
+    pub fn set_edited(&self, clip: &Path, render: Option<&Render>) -> Result<(), LibraryError> {
+        self.require(clip)?;
+        match render {
+            Some(render) => {
+                let bytes = fs::metadata(edited_path(clip))?.len();
+                self.write_edited(clip, Some((render, bytes)))
+            }
+            None => self.write_edited(clip, None),
+        }
+    }
+
+    /// `Original`: the edited version of the clip at `clip` goes to `recycler`, and the clip
+    /// shows its original again. The stored edits and the last export target stay, so the
+    /// user can save again. Returns true when an edited version file went to the recycler.
+    pub fn remove_edited(
+        &self,
+        clip: &Path,
+        recycler: &dyn Recycler,
+    ) -> Result<bool, LibraryError> {
+        self.require(clip)?;
+        let file = edited_path(clip);
+        let had_file = file.is_file();
+        if had_file {
+            recycler.recycle(&file)?;
+        }
+        self.write_edited(clip, None)?;
+        Ok(had_file)
+    }
+
+    /// Stores the target of the last export of the clip at `path` (opaque text). `None`
+    /// removes it.
+    pub fn set_export_target(&self, path: &Path, target: Option<&str>) -> Result<(), LibraryError> {
+        let conn = self.lock_conn()?;
+        let updated = conn.execute(
+            "UPDATE clips SET export_target = ?1 WHERE path = ?2",
+            params![target, path_to_string(path)],
+        )?;
+        if updated == 0 {
+            return Err(LibraryError::NotFound(path.to_path_buf()));
+        }
+        Ok(())
+    }
+
+    /// [`LibraryError::NotFound`] when the clip at `path` is not in the index.
+    fn require(&self, path: &Path) -> Result<(), LibraryError> {
+        let conn = self.lock_conn()?;
+        let exists: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM clips WHERE path = ?1)",
+            params![path_to_string(path)],
+            |row| row.get(0),
+        )?;
+        if exists {
+            Ok(())
+        } else {
+            Err(LibraryError::NotFound(path.to_path_buf()))
+        }
+    }
+
+    /// Writes the edited version columns of the clip at `clip`: a render and its size, or
+    /// none.
+    fn write_edited(
+        &self,
+        clip: &Path,
+        edited: Option<(&Render, u64)>,
+    ) -> Result<(), LibraryError> {
+        let edits = edited
+            .map(|(render, _)| serde_json::to_string(&render.edits))
+            .transpose()?;
+        let (bytes, duration_ms, width, height, fps, limit, target) = match edited {
+            Some((render, bytes)) => (
+                u64_to_i64(bytes),
+                i64::from(render.duration_ms),
+                i64::from(render.width),
+                i64::from(render.height),
+                i64::from(render.fps),
+                render.limit_bytes.map(u64_to_i64),
+                render.target.as_deref(),
+            ),
+            None => (0, 0, 0, 0, 0, None, None),
+        };
+        let conn = self.lock_conn()?;
+        let updated = conn.execute(
+            r#"
+            UPDATE clips SET edited_edits = ?1, edited_bytes = ?2, edited_duration_ms = ?3,
+                edited_width = ?4, edited_height = ?5, edited_fps = ?6, edited_limit_bytes = ?7,
+                edited_target = ?8
+            WHERE path = ?9
+            "#,
+            params![
+                edits,
+                bytes,
+                duration_ms,
+                width,
+                height,
+                fps,
+                limit,
+                target,
+                path_to_string(clip)
+            ],
+        )?;
+        if updated == 0 {
+            return Err(LibraryError::NotFound(clip.to_path_buf()));
+        }
+        Ok(())
+    }
+
     /// Looks up a single clip record by its file path.
     pub fn get(&self, path: &Path) -> Result<Option<ClipMeta>, LibraryError> {
         let conn = self.lock_conn()?;
@@ -412,11 +618,13 @@ impl Library {
     }
 
     /// Renames a clip file on disk and updates its index row together. The tracks file of
-    /// the clip, if any, gets the same new name (`<new stem>.tracks.m4a`).
+    /// the clip (`<new stem>.tracks.m4a`) and its edited version (`<new stem>.edit.mp4`), if
+    /// any, get the same new name.
     ///
     /// `new_stem` is sanitized for Windows file name rules and preserves the clip's
-    /// parent directory and extension. If a later step fails, the renames on disk are
-    /// rolled back.
+    /// parent directory and extension. A name that ends with `.edit` is
+    /// [`LibraryError::InvalidName`]: that file name belongs to an edited version. If a later
+    /// step fails, the renames on disk are rolled back.
     pub fn rename_file(&self, path: &Path, new_stem: &str) -> Result<PathBuf, LibraryError> {
         let sanitized = sanitize_name(new_stem);
         if sanitized.is_empty() {
@@ -428,6 +636,11 @@ impl Library {
         let parent = path.parent().unwrap_or_else(|| Path::new(""));
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("mp4");
         let new_path = parent.join(format!("{sanitized}.{ext}"));
+        if is_edited_path(&new_path) {
+            return Err(LibraryError::InvalidName(format!(
+                "clip name {new_stem:?} ends with .edit, the name of an edited version"
+            )));
+        }
 
         let old_key = path_to_string(path);
         let new_key = path_to_string(&new_path);
@@ -467,20 +680,33 @@ impl Library {
                 format!("target file already exists: {}", new_path.display()),
             )));
         }
-        let old_tracks = tracks_path(path);
-        let new_tracks = tracks_path(&new_path);
-        let move_tracks = old_tracks.is_file();
-        if move_tracks && new_tracks.exists() && !case_only_rename {
+        // The files that follow the clip: (old, new) for each one on the disk.
+        let companions: Vec<(PathBuf, PathBuf)> = [
+            (tracks_path(path), tracks_path(&new_path)),
+            (edited_path(path), edited_path(&new_path)),
+        ]
+        .into_iter()
+        .filter(|(old, _)| old.is_file())
+        .collect();
+        if let Some((_, taken)) = companions
+            .iter()
+            .find(|(_, new)| new.exists() && !case_only_rename)
+        {
             return Err(LibraryError::Io(io::Error::new(
                 io::ErrorKind::AlreadyExists,
-                format!("target file already exists: {}", new_tracks.display()),
+                format!("target file already exists: {}", taken.display()),
             )));
         }
 
         fs::rename(path, &new_path)?;
-        if move_tracks && let Err(err) = fs::rename(&old_tracks, &new_tracks) {
-            let _ = fs::rename(&new_path, path);
-            return Err(LibraryError::Io(err));
+        for (moved, (old, new)) in companions.iter().enumerate() {
+            if let Err(err) = fs::rename(old, new) {
+                for (old, new) in &companions[..moved] {
+                    let _ = fs::rename(new, old);
+                }
+                let _ = fs::rename(&new_path, path);
+                return Err(LibraryError::Io(err));
+            }
         }
 
         let update_res = tx
@@ -492,8 +718,8 @@ impl Library {
 
         if let Err(err) = update_res {
             let _ = fs::rename(&new_path, path);
-            if move_tracks {
-                let _ = fs::rename(&new_tracks, &old_tracks);
+            for (old, new) in &companions {
+                let _ = fs::rename(new, old);
             }
             return Err(LibraryError::Db(err));
         }
@@ -508,34 +734,52 @@ impl Library {
     ///   their tracks files (`<clip name>.tracks.m4a`, never listed as a clip).
     /// - Reads the tracks again for an indexed clip whose tracks file appeared, went away
     ///   or changed size.
+    /// - Forgets the edited version of an indexed clip when its file
+    ///   (`<clip name>.edit.mp4`) went away, and counts its size again when it changed. A file
+    ///   whose name ends with `.edit.mp4` is never added as a clip.
     /// - Removes index rows whose files no longer exist on disk.
     /// - Skips unreadable or malformed MP4 files and reports them in [`ScanReport::failed`].
     ///   A broken tracks file is reported there too; its clip stays, without tracks.
     pub fn scan(&self) -> Result<ScanReport, LibraryError> {
-        let indexed: Vec<(String, u64)> = {
+        let indexed: Vec<(String, u64, Option<u64>)> = {
             let conn = self.lock_conn()?;
-            let mut stmt = conn.prepare("SELECT path, tracks_bytes FROM clips")?;
+            let mut stmt = conn.prepare(
+                "SELECT path, tracks_bytes, edited_edits IS NOT NULL, edited_bytes FROM clips",
+            )?;
             let rows = stmt.query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+                let tracks: i64 = row.get(1)?;
+                let edited: bool = row.get(2)?;
+                let edited_bytes: i64 = row.get(3)?;
+                Ok((
+                    row.get::<_, String>(0)?,
+                    u64::try_from(tracks).unwrap_or(0),
+                    edited.then(|| u64::try_from(edited_bytes).unwrap_or(0)),
+                ))
             })?;
-            let mut paths = Vec::new();
-            for row in rows {
-                let (path, bytes) = row?;
-                paths.push((path, u64::try_from(bytes).unwrap_or(0)));
-            }
-            paths
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
         };
 
         let mut report = ScanReport::default();
         let mut missing_paths: Vec<String> = Vec::new();
         let mut track_updates: Vec<(String, Vec<TrackInfo>, u64)> = Vec::new();
+        // (clip, new size of its edited version; `None`: the file went away).
+        let mut edited_updates: Vec<(String, Option<u64>)> = Vec::new();
         let mut existing_set: HashSet<String> = HashSet::with_capacity(indexed.len());
-        for (path_str, tracks_bytes) in indexed {
+        for (path_str, tracks_bytes, edited_bytes) in indexed {
             let path = Path::new(&path_str);
             if path.is_file() {
                 if tracks_file_bytes(path) != tracks_bytes {
                     let (tracks, bytes) = read_tracks_file(path, &mut report.failed);
                     track_updates.push((path_str.clone(), tracks, bytes));
+                }
+                if let Some(recorded) = edited_bytes {
+                    let on_disk = fs::metadata(edited_path(path))
+                        .ok()
+                        .filter(fs::Metadata::is_file)
+                        .map(|m| m.len());
+                    if on_disk != Some(recorded) {
+                        edited_updates.push((path_str.clone(), on_disk));
+                    }
                 }
                 existing_set.insert(path_str);
             } else {
@@ -621,6 +865,24 @@ impl Library {
                 )?;
             }
 
+            for (path, bytes) in edited_updates {
+                match bytes {
+                    Some(bytes) => tx.execute(
+                        "UPDATE clips SET edited_bytes = ?1 WHERE path = ?2",
+                        params![u64_to_i64(bytes), path],
+                    )?,
+                    None => tx.execute(
+                        r#"
+                        UPDATE clips SET edited_edits = NULL, edited_bytes = 0,
+                            edited_duration_ms = 0, edited_width = 0, edited_height = 0,
+                            edited_fps = 0, edited_limit_bytes = NULL, edited_target = NULL
+                        WHERE path = ?1
+                        "#,
+                        params![path],
+                    )?,
+                };
+            }
+
             for (clip, tracks_bytes) in new_clips {
                 let key = path_to_string(&clip.path);
                 let inserted = tx.execute(
@@ -663,11 +925,11 @@ impl Library {
     }
 
     /// Returns the total size in bytes of all clips currently in the index, with their
-    /// tracks files.
+    /// tracks files and edited versions.
     pub fn total_bytes(&self) -> Result<u64, LibraryError> {
         let conn = self.lock_conn()?;
         let sum: i64 = conn.query_row(
-            "SELECT COALESCE(SUM(bytes + tracks_bytes), 0) FROM clips",
+            "SELECT COALESCE(SUM(bytes + tracks_bytes + edited_bytes), 0) FROM clips",
             [],
             |row| row.get(0),
         )?;
@@ -675,7 +937,7 @@ impl Library {
     }
 
     /// Enforces a storage size cap by sending the oldest non-favorite clips (with their
-    /// tracks files) to `recycler`.
+    /// tracks files and edited versions) to `recycler`.
     ///
     /// Stops once the total indexed size is at or below `cap_bytes` or no non-favorite
     /// clips remain. Favorite clips are never passed to `recycler`.
@@ -687,7 +949,7 @@ impl Library {
         let (mut total, candidates): (u64, Vec<(PathBuf, u64)>) = {
             let conn = self.lock_conn()?;
             let sum: i64 = conn.query_row(
-                "SELECT COALESCE(SUM(bytes + tracks_bytes), 0) FROM clips",
+                "SELECT COALESCE(SUM(bytes + tracks_bytes + edited_bytes), 0) FROM clips",
                 [],
                 |row| row.get(0),
             )?;
@@ -698,7 +960,7 @@ impl Library {
 
             let mut stmt = conn.prepare(
                 r#"
-                SELECT path, bytes + tracks_bytes
+                SELECT path, bytes + tracks_bytes + edited_bytes
                 FROM clips
                 WHERE favorite = 0
                 ORDER BY created_unix_ms ASC, path ASC
@@ -741,8 +1003,8 @@ impl Library {
         Ok(removed)
     }
 
-    /// Removes a single clip from the library by sending its file (and its tracks file) to
-    /// `recycler` and deleting its index row.
+    /// Removes a single clip from the library by sending its file (with its tracks file and
+    /// its edited version) to `recycler` and deleting its index row.
     ///
     /// Never deletes the file permanently.
     pub fn remove(&self, path: &Path, recycler: &dyn Recycler) -> Result<(), LibraryError> {
@@ -772,12 +1034,14 @@ impl Library {
     }
 }
 
-/// Sends the tracks file of `path` (if any), then the clip, to `recycler`. A failure on the
-/// clip leaves the clip in place, and the next scan sees the missing tracks file.
+/// Sends the tracks file and the edited version of `path` (if any), then the clip, to
+/// `recycler`. A failure on the clip leaves the clip in place, and the next scan sees the
+/// missing tracks file and edited version.
 fn recycle_clip(path: &Path, recycler: &dyn Recycler) -> io::Result<()> {
-    let tracks = tracks_path(path);
-    if tracks.is_file() {
-        recycler.recycle(&tracks)?;
+    for companion in [tracks_path(path), edited_path(path)] {
+        if companion.is_file() {
+            recycler.recycle(&companion)?;
+        }
     }
     recycler.recycle(path)
 }
@@ -948,6 +1212,76 @@ fn row_to_clip_meta(row: &Row<'_>) -> rusqlite::Result<ClipMeta> {
     })
 }
 
+/// The columns of a [`ClipRecord`]: the columns of [`row_to_clip_meta`], then the edits, the
+/// edited version and the last export target.
+const RECORD_COLUMNS: &str = "path, game, created_unix_ms, duration_ms, bytes, limit_bytes, \
+    width, height, fps, favorite, title, tracks, edits, edited_edits, edited_bytes, \
+    edited_duration_ms, edited_width, edited_height, edited_fps, edited_limit_bytes, \
+    export_target, edited_target";
+
+/// A row of [`RECORD_COLUMNS`] before its JSON is read.
+struct RawRecord {
+    meta: ClipMeta,
+    edits: Option<String>,
+    edited_edits: Option<String>,
+    edited: [i64; 5],
+    edited_limit_bytes: Option<i64>,
+    export_target: Option<String>,
+    edited_target: Option<String>,
+}
+
+impl RawRecord {
+    fn parse(self) -> Result<ClipRecord, LibraryError> {
+        let edits = self
+            .edits
+            .map(|text| serde_json::from_str(&text))
+            .transpose()?;
+        let [bytes, duration_ms, width, height, fps] = self.edited;
+        let edited = match self.edited_edits {
+            Some(text) => Some(EditedVersion {
+                path: edited_path(&self.meta.path),
+                bytes: u64::try_from(bytes).unwrap_or(0),
+                render: Render {
+                    duration_ms: u32::try_from(duration_ms).unwrap_or(0),
+                    width: u32::try_from(width).unwrap_or(0),
+                    height: u32::try_from(height).unwrap_or(0),
+                    fps: u32::try_from(fps).unwrap_or(0),
+                    limit_bytes: self
+                        .edited_limit_bytes
+                        .map(|v| u64::try_from(v).unwrap_or(0)),
+                    edits: serde_json::from_str(&text)?,
+                    target: self.edited_target,
+                },
+            }),
+            None => None,
+        };
+        Ok(ClipRecord {
+            meta: self.meta,
+            edits,
+            edited,
+            export_target: self.export_target,
+        })
+    }
+}
+
+fn row_to_raw_record(row: &Row<'_>) -> rusqlite::Result<RawRecord> {
+    Ok(RawRecord {
+        meta: row_to_clip_meta(row)?,
+        edits: row.get(12)?,
+        edited_edits: row.get(13)?,
+        edited: [
+            row.get(14)?,
+            row.get(15)?,
+            row.get(16)?,
+            row.get(17)?,
+            row.get(18)?,
+        ],
+        edited_limit_bytes: row.get(19)?,
+        export_target: row.get(20)?,
+        edited_target: row.get(21)?,
+    })
+}
+
 fn collect_mp4_files(root: &Path, out: &mut Vec<PathBuf>, failed: &mut Vec<ScanFailure>) {
     if !root.exists() {
         return;
@@ -992,7 +1326,7 @@ fn collect_mp4_files(root: &Path, out: &mut Vec<PathBuf>, failed: &mut Vec<ScanF
 
             if file_type.is_dir() {
                 stack.push(path);
-            } else if file_type.is_file() && is_mp4_path(&path) {
+            } else if file_type.is_file() && is_mp4_path(&path) && !is_edited_path(&path) {
                 out.push(path);
             }
         }
@@ -1184,7 +1518,7 @@ mod tests {
         }
 
         let lib = Library::open(&db_path, &clip_root).unwrap();
-        assert_eq!(lib.schema_version().unwrap(), 3);
+        assert_eq!(lib.schema_version().unwrap(), LATEST_SCHEMA_VERSION);
         let expected = ClipMeta {
             path: clip.clone(),
             game: "Valorant".into(),
@@ -1253,5 +1587,159 @@ mod tests {
             lib.set_edits(&clip, None),
             Err(LibraryError::NotFound(_))
         ));
+    }
+
+    /// Moves recycled files into a `bin` folder, so a test can see them.
+    struct BinRecycler(PathBuf);
+
+    impl Recycler for BinRecycler {
+        fn recycle(&self, path: &Path) -> io::Result<()> {
+            fs::create_dir_all(&self.0)?;
+            let name = format!(
+                "{}-{}",
+                fs::read_dir(&self.0)?.count(),
+                path.file_name().unwrap().to_string_lossy()
+            );
+            fs::rename(path, self.0.join(name))
+        }
+    }
+
+    /// A library of schema 3 (WP-U3) with a value that is not the default in every column
+    /// opens as schema 4 with every value kept, and the first write of an edited version and a
+    /// later index update of the recorder change only the new columns.
+    #[test]
+    fn schema_3_rows_survive_the_versions_migration_and_the_first_save() {
+        use fn8_types::edit::{Speed, TextItem, TextSize, TrackMix};
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("library.db");
+        let clip_root = dir.path().join("clips");
+        let clip = clip_root
+            .join("Valorant")
+            .join("Valorant 2026-12-04 21-30-33.mp4");
+        fs::create_dir_all(clip.parent().unwrap()).unwrap();
+        fs::write(&clip, b"old clip").unwrap();
+        fs::write(tracks_path(&clip), b"four tracks").unwrap();
+
+        let mut edits = ClipEdits::new(30_000);
+        edits.start_ms = 1_500;
+        edits.end_ms = 28_000;
+        edits.parts[0].end_ms = 12_000;
+        edits.parts.push(fn8_types::edit::Part {
+            start_ms: 12_000,
+            end_ms: 30_000,
+            removed: false,
+            speed: Speed::Double,
+        });
+        edits.crop_9x16 = Some(0.4);
+        edits.texts.push(TextItem {
+            start_ms: 2_000,
+            end_ms: 5_000,
+            text: "ACE".into(),
+            x: 0.5,
+            y: 0.8,
+            size: TextSize::M,
+        });
+        edits.tracks.push(TrackMix {
+            id: TrackId::Discord,
+            gain_db: -4,
+            muted: false,
+        });
+        edits.mix_gain_db = 3;
+        edits.mix_muted = true;
+        edits.smooth = true;
+        assert_eq!(edits.validate(30_000), Ok(()));
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE schema_version (version INTEGER PRIMARY KEY, \
+                 applied_unix_ms INTEGER NOT NULL);
+                 INSERT INTO schema_version VALUES (1, 0);
+                 INSERT INTO schema_version VALUES (2, 0);
+                 INSERT INTO schema_version VALUES (3, 0);",
+            )
+            .unwrap();
+            for (_, sql) in &MIGRATIONS[..3] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.execute(
+                "INSERT INTO clips VALUES (?1, 'Valorant', 1796416233000, 30000, 8, 20000000, \
+                 1600, 900, 60, 1, 'Clutch 1v3 on Ascent', 'Game:2,Discord:2,Music:2,Mic:1', \
+                 11, ?2)",
+                params![
+                    path_to_string(&clip),
+                    serde_json::to_string(&edits).unwrap()
+                ],
+            )
+            .unwrap();
+        }
+
+        let lib = Library::open(&db_path, &clip_root).unwrap();
+        assert_eq!(lib.schema_version().unwrap(), 4);
+        let expected = ClipMeta {
+            path: clip.clone(),
+            game: "Valorant".into(),
+            created_unix_ms: 1_796_416_233_000,
+            duration_ms: 30_000,
+            bytes: 8,
+            limit_bytes: Some(20_000_000),
+            width: 1600,
+            height: 900,
+            fps: 60,
+            favorite: true,
+            title: Some("Clutch 1v3 on Ascent".into()),
+            tracks: TrackId::ALL
+                .into_iter()
+                .map(|id| TrackInfo::new(id, id.channels()))
+                .collect(),
+        };
+        let before = ClipRecord {
+            meta: expected.clone(),
+            edits: Some(edits.clone()),
+            edited: None,
+            export_target: None,
+        };
+        assert_eq!(lib.record(&clip).unwrap(), Some(before));
+        assert_eq!(lib.total_bytes().unwrap(), 8 + 11);
+
+        // The first write of the new columns: a Save, and the target of the export.
+        let staged = crate::edited::staged_edited_path(&clip);
+        fs::write(&staged, b"edited render").unwrap();
+        let render = Render {
+            duration_ms: 20_250,
+            width: 1280,
+            height: 720,
+            fps: 60,
+            limit_bytes: Some(20_000_000),
+            edits: edits.clone(),
+            target: Some(r#"{"kind":"fit_20mb"}"#.into()),
+        };
+        let recycler = BinRecycler(dir.path().join("bin"));
+        lib.save_edited(&clip, &staged, &render, &recycler).unwrap();
+        // A later Save as new with another target changes only the last export target.
+        lib.set_export_target(&clip, Some(r#"{"kind":"fit_50mb"}"#))
+            .unwrap();
+        // The recorder updates the row of the clip (`add` on the same path).
+        lib.add(&expected).unwrap();
+        drop(lib);
+
+        let lib = Library::open(&db_path, &clip_root).unwrap();
+        let after = lib.record(&clip).unwrap().unwrap();
+        assert_eq!(after.meta, expected);
+        assert_eq!(after.edits, Some(edits));
+        assert_eq!(
+            after.edited,
+            Some(EditedVersion {
+                path: edited_path(&clip),
+                bytes: 13,
+                render,
+            }),
+            "the target of the edited version is still Fit 20 MB"
+        );
+        assert_eq!(
+            after.export_target.as_deref(),
+            Some(r#"{"kind":"fit_50mb"}"#)
+        );
+        assert_eq!(lib.total_bytes().unwrap(), 8 + 11 + 13);
     }
 }

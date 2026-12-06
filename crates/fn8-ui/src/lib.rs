@@ -17,6 +17,24 @@
 //!   [`Backend::set_clip_edits`]), the waveform of a track ([`Backend::track_levels`],
 //!   `fn8_media::track_levels`) and its decoded sound ([`Backend::decode_track`],
 //!   [`TrackAudio`], sent as raw bytes by the command `decode_track`).
+//! - Clip versions (WP-L2): a clip has its original and at most one edited version, a render
+//!   of its edits (`fn8_library::edited_path`). The library shows one card for it
+//!   ([`LibraryClip`]: the JSON of `ClipMeta` with `edited` and `last_target`; `path` is the
+//!   original and the ID of the clip; the size, length, picture and limit are those of the
+//!   current version; [`EditedVersion::original`] has the facts of the original and
+//!   [`EditedVersion::target`] the target of the render, which a `Save as new` never changes).
+//!   Copy and drag-out take the current version. An [`ExportRequest`] has an
+//!   [`ExportOutput`]: `save` replaces the edited version (the old file goes to the recycler
+//!   after the new one is complete; a new `Save` of a clip replaces its older `Save` job),
+//!   `save_as_new` (the default of a request without the field) makes a new clip. The
+//!   commands: `revert_to_original(path)` ([`ExportQueue::revert_to_original`], `Original`:
+//!   the `Save` jobs of the clip stop, the edited version goes to the recycler, the edits
+//!   stay) and `copy_clip(path, target)` ([`ExportQueue::copy_clip`], Ctrl+C of the editor:
+//!   [`ClipCopy`], the clip at once or the ID of a `Save` job with a copy). The clipboard
+//!   follows its clip: after a `Save` that did not copy, the edited version replaces the
+//!   original of the same clip on the clipboard ([`Backend::swap_clipboard`]; the job then
+//!   reports `copied`), and `Original` puts the original back in place of the edited
+//!   version; any other content stays. Delete, rename and the storage cap take both files.
 //! - [`ExportQueue`] (WP-X4, WP-U6): the exports of the editor and the library. One worker
 //!   thread runs one job at a time, in the order of the queue; each job keeps the request and
 //!   the config of its add ([`ExportTask`]). The commands: `queue_export(request)` (checks the
@@ -110,10 +128,11 @@ pub use export_queue::{ExportQueue, ExportTask};
 pub use real::{RealBackend, RealPaths, RecycleBin};
 pub use single_instance::{SingleInstanceGuard, UI_INSTANCE_MUTEX, focus_running_window};
 pub use types::{
-    AppInfo, ClipFilter, ClipSort, DeletedClip, ExportPrediction, ExportPredictionRequest,
-    ExportRequest, ExportState, ExportTarget, GameProgram, GameScan, GpuInfo, HotkeyTestResult,
-    InputDevice, QueuedExport, RunningProgram, StorageUsage, TrackAudio, UI_EVENT, UiEvent,
-    UpdateInfo, predict_export_budget, profile_encoding, vk_to_label,
+    AppInfo, ClipCopy, ClipFilter, ClipSort, DeletedClip, EditedVersion, ExportOutput,
+    ExportPrediction, ExportPredictionRequest, ExportRequest, ExportState, ExportTarget, FileFacts,
+    GameProgram, GameScan, GpuInfo, HotkeyTestResult, InputDevice, LibraryClip, QueuedExport,
+    RunningProgram, StorageUsage, TrackAudio, UI_EVENT, UiEvent, UpdateInfo, edits_match,
+    has_edits, predict_export_budget, profile_encoding, vk_to_label,
 };
 
 /// Start the window with the [`RealBackend`] of the current Windows user.
@@ -233,6 +252,8 @@ pub fn run_with_backend(
             commands::delete_clip,
             commands::undo_delete,
             commands::copy_to_clipboard,
+            commands::copy_clip,
+            commands::revert_to_original,
             commands::start_drag,
             commands::open_folder,
             commands::read_config,

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use fn8_library::{EditedVersion, Render, edited_path, is_edited_path};
 use fn8_types::budget::DISCORD_FREE_LIMIT_BYTES;
 use fn8_types::clip::ClipMeta;
 use fn8_types::config::{Config, SizeRule};
@@ -13,13 +14,14 @@ use fn8_types::events::RecorderState;
 use fn8_types::ipc::Status;
 use fn8_types::tracks::{LEVEL_FLOOR_DB, TrackId, TrackInfo};
 
+use crate::clipboard::{FileClipboard, swap_original};
 use crate::config_store::{parse_config, read_config_file, update_config_toml, write_config_file};
 use crate::error::BackendError;
 use crate::export_queue::ExportTask;
 use crate::types::{
-    ClipFilter, DeletedClip, ExportPrediction, ExportPredictionRequest, ExportRequest,
-    ExportTarget, GpuInfo, HotkeyTestResult, InputDevice, StorageUsage, TrackAudio, UiEvent,
-    predict_export_budget, profile_encoding, vk_to_label,
+    ClipFilter, DeletedClip, ExportOutput, ExportPrediction, ExportPredictionRequest,
+    ExportRequest, ExportTarget, GpuInfo, HotkeyTestResult, InputDevice, LibraryClip, StorageUsage,
+    TrackAudio, UiEvent, predict_export_budget, profile_encoding, vk_to_label,
 };
 
 /// Abstraction for deleting a clip without permanent removal (Recycle Bin in production,
@@ -106,33 +108,43 @@ pub trait Backend: Send + Sync {
     /// Finish the first-run wizard by persisting the chosen Discord upload size limit.
     fn complete_first_run(&self, limit_bytes: u64) -> Result<Config, BackendError>;
 
-    /// List clips matching `filter`, in the order of `filter.sort`.
-    fn list_clips(&self, filter: &ClipFilter) -> Result<Vec<ClipMeta>, BackendError>;
+    /// List clips matching `filter`, in the order of `filter.sort`: one card for each clip
+    /// ([`LibraryClip`]).
+    fn list_clips(&self, filter: &ClipFilter) -> Result<Vec<LibraryClip>, BackendError>;
+
+    /// The card of the clip at `path`: its original with its edited version and the target
+    /// of its last export.
+    fn clip(&self, path: &Path) -> Result<LibraryClip, BackendError>;
 
     /// Return clip folder usage and configured storage cap.
     fn storage_usage(&self) -> Result<StorageUsage, BackendError>;
 
     /// Toggle or set the favorite flag on the clip at `path`.
-    fn set_favorite(&self, path: &Path, favorite: bool) -> Result<ClipMeta, BackendError>;
+    fn set_favorite(&self, path: &Path, favorite: bool) -> Result<LibraryClip, BackendError>;
 
     /// Set or clear the user-facing display title on the clip at `path`.
-    fn set_title(&self, path: &Path, title: Option<String>) -> Result<ClipMeta, BackendError>;
+    fn set_title(&self, path: &Path, title: Option<String>) -> Result<LibraryClip, BackendError>;
 
-    /// Rename the clip file stem (without extension) and return the updated metadata.
-    fn rename_clip(&self, path: &Path, new_stem: &str) -> Result<ClipMeta, BackendError>;
+    /// Rename the clip file stem (without extension) and return the updated card. Its tracks
+    /// file and its edited version get the same name.
+    fn rename_clip(&self, path: &Path, new_stem: &str) -> Result<LibraryClip, BackendError>;
 
-    /// Remove a clip by sending it through the configured [`Recycler`].
+    /// Remove a clip (its original, its tracks file and its edited version) by sending it
+    /// through the configured [`Recycler`].
     fn delete_clip(&self, path: &Path) -> Result<DeletedClip, BackendError>;
 
-    /// Bring back a clip that [`Backend::delete_clip`] removed in this session.
-    fn undo_delete(&self, path: &Path) -> Result<ClipMeta, BackendError>;
+    /// Bring back a clip that [`Backend::delete_clip`] removed in this session, with its
+    /// edited version.
+    fn undo_delete(&self, path: &Path) -> Result<LibraryClip, BackendError>;
 
-    /// Put the clip files onto the clipboard in one `CF_HDROP`, so one
-    /// Ctrl+V in Discord attaches all of them.
+    /// Put the clips at `paths` onto the clipboard in one `CF_HDROP`, so one Ctrl+V in Discord
+    /// attaches all of them. Each clip goes as its current version
+    /// ([`LibraryClip::current_file`]).
     fn copy_to_clipboard(&self, paths: &[PathBuf]) -> Result<(), BackendError>;
 
-    /// Check that each path is a library clip and return the files to drag out.
-    /// The Tauri command runs the OS drag (copy effect only) with these files.
+    /// Check that each path is a library clip and return the files to drag out: the current
+    /// version of each clip. The Tauri command runs the OS drag (copy effect only) with these
+    /// files.
     fn start_drag(&self, paths: &[PathBuf]) -> Result<Vec<PathBuf>, BackendError>;
 
     /// Show `path` in File Explorer: a folder opens, a file opens its folder
@@ -167,16 +179,31 @@ pub trait Backend: Send + Sync {
     fn check_export(&self, request: &ExportRequest) -> Result<(), BackendError>;
 
     /// Run one job of the export queue ([`crate::ExportQueue`]) on its worker thread: export
-    /// the clip with its edits (or an instant keyframe copy) with the config of the task, add
-    /// the new clip to the library and return it. The queue puts it on the clipboard (the
-    /// copy rule). `progress` gets 0.0 to 1.0. When `cancel` becomes true, the export stops
-    /// within 1 s, leaves no file and returns [`BackendError::Cancelled`].
+    /// the clip with its edits (or an instant keyframe copy) with the config of the task, and
+    /// store the result: `Save` replaces the edited version of the clip
+    /// (`fn8_library::Library::save_edited`), `Save as new` adds a new clip. Both store the
+    /// target as the last export target of the source clip. Returns the card of the result
+    /// ([`crate::ExportState::Done`]). The queue puts it on the clipboard (the copy rule).
+    /// `progress` gets 0.0 to 1.0. When `cancel` becomes true, the export stops within 1 s,
+    /// leaves no file and returns [`BackendError::Cancelled`].
     fn run_export(
         &self,
         task: &ExportTask,
         progress: &dyn Fn(f32),
         cancel: &AtomicBool,
-    ) -> Result<ClipMeta, BackendError>;
+    ) -> Result<LibraryClip, BackendError>;
+
+    /// `Original`: the edited version of the clip at `path` goes to the [`Recycler`] and the
+    /// card shows the original again. The stored edits stay, so the user can save again. When
+    /// the clipboard holds exactly that edited version, the original takes its place; any
+    /// other content stays. The queue cancels the `Save` jobs of the clip first
+    /// ([`crate::ExportQueue::revert_to_original`]).
+    fn revert_to_original(&self, path: &Path) -> Result<LibraryClip, BackendError>;
+
+    /// The clipboard swap (WP-L2): when the clipboard holds exactly the original file of the
+    /// clip at `clip` (the copy of F8), put the current version of the clip there. Any other
+    /// content stays. True when it wrote.
+    fn swap_clipboard(&self, clip: &Path) -> Result<bool, BackendError>;
 
     /// True when the Smooth export can run: its helper files are present
     /// (`fn8_export::smooth_available`). False: the editor disables the Smooth switch.
@@ -224,7 +251,7 @@ pub trait Backend: Send + Sync {
 /// Snapshot of side-effect calls recorded by [`MockBackend`] for automated tests.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MockAuditLog {
-    /// Paths copied to clipboard.
+    /// Files written to the clipboard (by a copy or the clipboard swap), in order.
     pub copied_paths: Vec<PathBuf>,
     /// Paths passed to drag-out.
     pub dragged_paths: Vec<PathBuf>,
@@ -237,9 +264,16 @@ pub struct MockAuditLog {
 #[derive(Debug)]
 struct MockState {
     status: Status,
+    /// The originals of the clips.
     clips: Vec<ClipMeta>,
     deleted: HashMap<PathBuf, ClipMeta>,
     edits: HashMap<PathBuf, ClipEdits>,
+    /// The edited version of each clip that has one.
+    edited: HashMap<PathBuf, EditedVersion>,
+    /// The target of the last export of each clip.
+    targets: HashMap<PathBuf, ExportTarget>,
+    /// The file list of the fake clipboard; `None`: no file list (text, an image, nothing).
+    clipboard: Option<Vec<PathBuf>>,
     config_toml: String,
     config_path: Option<PathBuf>,
     clip_folder: PathBuf,
@@ -268,6 +302,9 @@ impl MockBackend {
             clips: sample_clips(&clip_folder),
             deleted: HashMap::new(),
             edits: HashMap::new(),
+            edited: HashMap::new(),
+            targets: HashMap::new(),
+            clipboard: None,
             config_toml: initial_toml,
             config_path: None,
             clip_folder,
@@ -307,6 +344,24 @@ impl MockBackend {
             .expect("mock backend mutex poisoned")
             .audit
             .clone()
+    }
+
+    /// The file list of the fake clipboard; `None`: no file list.
+    pub fn clipboard(&self) -> Option<Vec<PathBuf>> {
+        self.state
+            .lock()
+            .expect("mock backend mutex poisoned")
+            .clipboard
+            .clone()
+    }
+
+    /// Put `files` on the fake clipboard as another program (or the F8 copy of the recorder)
+    /// does. Not a write of fn8: [`MockAuditLog::copied_paths`] does not change.
+    pub fn set_clipboard(&self, files: Option<Vec<PathBuf>>) {
+        self.state
+            .lock()
+            .expect("mock backend mutex poisoned")
+            .clipboard = files;
     }
 }
 
@@ -371,15 +426,25 @@ impl Backend for MockBackend {
         Ok(updated)
     }
 
-    fn list_clips(&self, filter: &ClipFilter) -> Result<Vec<ClipMeta>, BackendError> {
+    fn list_clips(&self, filter: &ClipFilter) -> Result<Vec<LibraryClip>, BackendError> {
         let state = self.state.lock().expect("mock backend mutex poisoned");
-        Ok(filter.apply(state.clips.clone()))
+        Ok(filter.apply(state.clips.iter().map(|c| state.card(c)).collect()))
+    }
+
+    fn clip(&self, path: &Path) -> Result<LibraryClip, BackendError> {
+        let state = self.state.lock().expect("mock backend mutex poisoned");
+        state.card_at(path)
     }
 
     fn storage_usage(&self) -> Result<StorageUsage, BackendError> {
         let config = self.read_config()?;
         let state = self.state.lock().expect("mock backend mutex poisoned");
-        let used_bytes = state.clips.iter().map(|c| c.bytes).sum();
+        // Both files of each clip: the original and its edited version.
+        let used_bytes = state
+            .clips
+            .iter()
+            .map(|c| c.bytes + state.edited.get(&c.path).map_or(0, |v| v.bytes))
+            .sum();
         let clip_folder = config
             .storage
             .folder
@@ -392,18 +457,13 @@ impl Backend for MockBackend {
         })
     }
 
-    fn set_favorite(&self, path: &Path, favorite: bool) -> Result<ClipMeta, BackendError> {
+    fn set_favorite(&self, path: &Path, favorite: bool) -> Result<LibraryClip, BackendError> {
         let mut state = self.state.lock().expect("mock backend mutex poisoned");
-        let clip = state
-            .clips
-            .iter_mut()
-            .find(|c| c.path == path)
-            .ok_or_else(|| BackendError::NotFound(path.display().to_string()))?;
-        clip.favorite = favorite;
-        Ok(clip.clone())
+        state.clip_mut(path)?.favorite = favorite;
+        state.card_at(path)
     }
 
-    fn set_title(&self, path: &Path, title: Option<String>) -> Result<ClipMeta, BackendError> {
+    fn set_title(&self, path: &Path, title: Option<String>) -> Result<LibraryClip, BackendError> {
         let normalized = title.and_then(|t| {
             let trimmed = t.trim().to_string();
             if trimmed.is_empty() {
@@ -413,16 +473,11 @@ impl Backend for MockBackend {
             }
         });
         let mut state = self.state.lock().expect("mock backend mutex poisoned");
-        let clip = state
-            .clips
-            .iter_mut()
-            .find(|c| c.path == path)
-            .ok_or_else(|| BackendError::NotFound(path.display().to_string()))?;
-        clip.title = normalized;
-        Ok(clip.clone())
+        state.clip_mut(path)?.title = normalized;
+        state.card_at(path)
     }
 
-    fn rename_clip(&self, path: &Path, new_stem: &str) -> Result<ClipMeta, BackendError> {
+    fn rename_clip(&self, path: &Path, new_stem: &str) -> Result<LibraryClip, BackendError> {
         let stem = sanitize_stem(new_stem)?;
         let mut state = self.state.lock().expect("mock backend mutex poisoned");
         let index = state
@@ -454,8 +509,15 @@ impl Backend for MockBackend {
         if let Some(edits) = state.edits.remove(&old_path) {
             state.edits.insert(new_path.clone(), edits);
         }
-        state.clips[index].path = new_path;
-        Ok(state.clips[index].clone())
+        if let Some(mut version) = state.edited.remove(&old_path) {
+            version.path = edited_path(&new_path);
+            state.edited.insert(new_path.clone(), version);
+        }
+        if let Some(target) = state.targets.remove(&old_path) {
+            state.targets.insert(new_path.clone(), target);
+        }
+        state.clips[index].path = new_path.clone();
+        state.card_at(&new_path)
     }
 
     fn delete_clip(&self, path: &Path) -> Result<DeletedClip, BackendError> {
@@ -466,19 +528,26 @@ impl Backend for MockBackend {
             .position(|c| c.path == path)
             .ok_or_else(|| BackendError::NotFound(path.display().to_string()))?;
 
+        let card = state.card(&state.clips[index]);
+        if let Some(version) = &card.edited {
+            self.recycler
+                .recycle(&version.path)
+                .map_err(|err| BackendError::Recycle(err.to_string()))?;
+        }
         self.recycler
             .recycle(path)
             .map_err(|err| BackendError::Recycle(err.to_string()))?;
 
+        // The edits, the edited version and the target stay for Undo.
         let clip = state.clips.remove(index);
-        state.deleted.insert(clip.path.clone(), clip.clone());
+        state.deleted.insert(clip.path.clone(), clip);
         Ok(DeletedClip {
-            clip,
+            clip: card,
             can_undo: true,
         })
     }
 
-    fn undo_delete(&self, path: &Path) -> Result<ClipMeta, BackendError> {
+    fn undo_delete(&self, path: &Path) -> Result<LibraryClip, BackendError> {
         let mut state = self.state.lock().expect("mock backend mutex poisoned");
         let clip = state
             .deleted
@@ -488,22 +557,31 @@ impl Backend for MockBackend {
             state.deleted.insert(clip.path.clone(), clip);
             return Err(BackendError::Recycle(err.to_string()));
         }
-        state.clips.push(clip.clone());
-        Ok(clip)
+        if let Some(version) = state.edited.get(path)
+            && let Err(err) = self.recycler.restore(&version.path)
+        {
+            tracing::warn!(
+                "the edited version of {} did not come back: {err}",
+                path.display()
+            );
+            state.edited.remove(path);
+        }
+        state.clips.push(clip);
+        state.card_at(path)
     }
 
     fn copy_to_clipboard(&self, paths: &[PathBuf]) -> Result<(), BackendError> {
         let mut state = self.state.lock().expect("mock backend mutex poisoned");
-        state.check_known(paths)?;
-        state.audit.copied_paths.extend_from_slice(paths);
+        let files = state.current_files(paths)?;
+        state.write_clipboard(&files);
         Ok(())
     }
 
     fn start_drag(&self, paths: &[PathBuf]) -> Result<Vec<PathBuf>, BackendError> {
         let mut state = self.state.lock().expect("mock backend mutex poisoned");
-        state.check_known(paths)?;
-        state.audit.dragged_paths.extend_from_slice(paths);
-        Ok(paths.to_vec())
+        let files = state.current_files(paths)?;
+        state.audit.dragged_paths.extend_from_slice(&files);
+        Ok(files)
     }
 
     fn open_folder(&self, path: &Path) -> Result<(), BackendError> {
@@ -548,7 +626,7 @@ impl Backend for MockBackend {
         task: &ExportTask,
         progress: &dyn Fn(f32),
         cancel: &AtomicBool,
-    ) -> Result<ClipMeta, BackendError> {
+    ) -> Result<LibraryClip, BackendError> {
         if cancel.load(Ordering::Relaxed) {
             return Err(BackendError::Cancelled);
         }
@@ -558,51 +636,59 @@ impl Backend for MockBackend {
         let (source, prediction) = state.export_plan(request, &task.settings)?;
         // The mock "encodes" at once: the start and the end.
         progress(0.0);
-        let stem = source
-            .path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("clip");
-        let suffix = if request.keyframe_copy {
-            "copy"
-        } else {
-            "export"
+        let made = match request.output {
+            ExportOutput::Save => {
+                let render = Render {
+                    duration_ms: prediction.output_ms,
+                    width: prediction.output.width,
+                    height: prediction.output.height,
+                    fps: prediction.output.fps,
+                    limit_bytes: request.target.clip_limit(source.limit_bytes),
+                    edits: request.edits.clone(),
+                    target: serde_json::to_string(&request.target).ok(),
+                };
+                let version = EditedVersion {
+                    path: edited_path(&source.path),
+                    bytes: prediction.predicted_bytes,
+                    render,
+                };
+                state.edited.insert(source.path.clone(), version);
+                source.path.clone()
+            }
+            ExportOutput::SaveAsNew => {
+                let exported = state.new_clip(&source, request, &prediction);
+                let path = exported.path.clone();
+                state.clips.push(exported);
+                path
+            }
         };
-        let parent = source
-            .path
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| state.clip_folder.clone());
-
-        let mut candidate = parent.join(format!("{stem} ({suffix}).mp4"));
-        let mut counter = 2u32;
-        while state.clips.iter().any(|c| c.path == candidate) {
-            candidate = parent.join(format!("{stem} ({suffix} {counter}).mp4"));
-            counter += 1;
-        }
-
-        let exported = ClipMeta {
-            path: candidate,
-            game: source.game,
-            created_unix_ms: source.created_unix_ms + 1_000,
-            duration_ms: prediction.output_ms,
-            bytes: prediction.predicted_bytes,
-            limit_bytes: request.target.clip_limit(source.limit_bytes),
-            width: prediction.output.width,
-            height: prediction.output.height,
-            fps: prediction.output.fps,
-            favorite: false,
-            title: source
-                .title
-                .map(|t| format!("{t} ({suffix})"))
-                .or_else(|| Some(format!("{stem} ({suffix})"))),
-            // An export has one mixed track and no tracks file (spec section 6.14).
-            tracks: Vec::new(),
-        };
-
-        state.clips.push(exported.clone());
+        state.targets.insert(source.path.clone(), request.target);
         progress(1.0);
-        Ok(exported)
+        state.card_at(&made)
+    }
+
+    fn revert_to_original(&self, path: &Path) -> Result<LibraryClip, BackendError> {
+        let mut state = self.state.lock().expect("mock backend mutex poisoned");
+        state.clip(path)?;
+        if let Some(version) = state.edited.get(path) {
+            let file = version.path.clone();
+            self.recycler
+                .recycle(&file)
+                .map_err(|err| BackendError::Recycle(err.to_string()))?;
+            state.edited.remove(path);
+            // The clipboard follows its clip: the edited version becomes the original.
+            swap_original(&mut MockClipboard(&mut state), &file, path)?;
+        }
+        state.card_at(path)
+    }
+
+    fn swap_clipboard(&self, clip: &Path) -> Result<bool, BackendError> {
+        let mut state = self.state.lock().expect("mock backend mutex poisoned");
+        let card = state.card_at(clip)?;
+        let Some(version) = card.edited else {
+            return Ok(false);
+        };
+        swap_original(&mut MockClipboard(&mut state), clip, &version.path)
     }
 
     fn smooth_available(&self) -> bool {
@@ -717,6 +803,87 @@ impl MockState {
             .ok_or_else(|| BackendError::NotFound(path.display().to_string()))
     }
 
+    /// The sample clip at `path`, to change.
+    fn clip_mut(&mut self, path: &Path) -> Result<&mut ClipMeta, BackendError> {
+        self.clips
+            .iter_mut()
+            .find(|c| c.path == path)
+            .ok_or_else(|| BackendError::NotFound(path.display().to_string()))
+    }
+
+    /// The card of the original `meta`.
+    fn card(&self, meta: &ClipMeta) -> LibraryClip {
+        LibraryClip::new(
+            meta.clone(),
+            self.edits.get(&meta.path),
+            self.edited.get(&meta.path),
+            self.targets.get(&meta.path).copied(),
+        )
+    }
+
+    /// The card of the clip at `path`.
+    fn card_at(&self, path: &Path) -> Result<LibraryClip, BackendError> {
+        self.clip(path).map(|meta| self.card(meta))
+    }
+
+    /// Write `files` to the fake clipboard.
+    fn write_clipboard(&mut self, files: &[PathBuf]) {
+        self.clipboard = Some(files.to_vec());
+        self.audit.copied_paths.extend_from_slice(files);
+    }
+
+    /// The Save as new of `source`: a new clip next to it, `<stem> (export).mp4`, or
+    /// `<stem> (copy).mp4` for a keyframe copy, with a number when the name is taken.
+    fn new_clip(
+        &self,
+        source: &ClipMeta,
+        request: &ExportRequest,
+        prediction: &ExportPrediction,
+    ) -> ClipMeta {
+        let stem = source
+            .path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("clip");
+        let suffix = if request.keyframe_copy {
+            "copy"
+        } else {
+            "export"
+        };
+        let parent = source
+            .path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| self.clip_folder.clone());
+
+        let mut candidate = parent.join(format!("{stem} ({suffix}).mp4"));
+        let mut counter = 2u32;
+        while self.clips.iter().any(|c| c.path == candidate) {
+            candidate = parent.join(format!("{stem} ({suffix} {counter}).mp4"));
+            counter += 1;
+        }
+
+        ClipMeta {
+            path: candidate,
+            game: source.game.clone(),
+            created_unix_ms: source.created_unix_ms + 1_000,
+            duration_ms: prediction.output_ms,
+            bytes: prediction.predicted_bytes,
+            limit_bytes: request.target.clip_limit(source.limit_bytes),
+            width: prediction.output.width,
+            height: prediction.output.height,
+            fps: prediction.output.fps,
+            favorite: false,
+            title: source
+                .title
+                .as_ref()
+                .map(|t| format!("{t} ({suffix})"))
+                .or_else(|| Some(format!("{stem} ({suffix})"))),
+            // An export has one mixed track and no tracks file (spec section 6.14).
+            tracks: Vec::new(),
+        }
+    }
+
     /// The sample clip at `path` if it has the track `track`.
     fn track(&self, path: &Path, track: TrackId) -> Result<&ClipMeta, BackendError> {
         let clip = self.clip(path)?;
@@ -730,16 +897,16 @@ impl MockState {
         Ok(clip)
     }
 
-    /// `NotFound` for the first path that is not a sample clip.
-    fn check_known(&self, paths: &[PathBuf]) -> Result<(), BackendError> {
-        match paths
-            .iter()
-            .find(|path| !self.clips.iter().any(|c| &c.path == *path))
-        {
-            Some(unknown) => Err(BackendError::NotFound(unknown.display().to_string())),
-            None if paths.is_empty() => Err(BackendError::InvalidInput("no clip given".into())),
-            None => Ok(()),
+    /// The current version file of each clip of `paths`: `NotFound` for the first path that is
+    /// not a sample clip, `InvalidInput` for no path.
+    fn current_files(&self, paths: &[PathBuf]) -> Result<Vec<PathBuf>, BackendError> {
+        if paths.is_empty() {
+            return Err(BackendError::InvalidInput("no clip given".into()));
         }
+        paths
+            .iter()
+            .map(|path| Ok(self.card_at(path)?.current_file().to_path_buf()))
+            .collect()
     }
 
     /// The source clip of `request` and the prediction of its export with `config`: the mock
@@ -775,6 +942,20 @@ impl MockState {
     }
 }
 
+/// The fake clipboard of [`MockBackend`] for the clipboard swap.
+struct MockClipboard<'a>(&'a mut MockState);
+
+impl FileClipboard for MockClipboard<'_> {
+    fn files(&mut self) -> Option<Vec<PathBuf>> {
+        self.0.clipboard.clone()
+    }
+
+    fn set_files(&mut self, paths: &[PathBuf]) -> Result<(), BackendError> {
+        self.0.write_clipboard(paths);
+        Ok(())
+    }
+}
+
 fn sanitize_stem(raw: &str) -> Result<String, BackendError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -789,6 +970,11 @@ fn sanitize_stem(raw: &str) -> Result<String, BackendError> {
     {
         return Err(BackendError::InvalidInput(
             "clip name contains characters forbidden in Windows file names".into(),
+        ));
+    }
+    if is_edited_path(Path::new(&format!("{trimmed}.mp4"))) {
+        return Err(BackendError::InvalidInput(
+            "clip name ends with .edit, the name of an edited version".into(),
         ));
     }
     Ok(trimmed.to_string())
@@ -1322,6 +1508,7 @@ mod tests {
             target,
             copy_to_clipboard: true,
             keyframe_copy,
+            output: ExportOutput::SaveAsNew,
         };
 
         let fit = export(request(
@@ -1369,6 +1556,181 @@ mod tests {
             backend.run_export(&task, &|_| {}, &AtomicBool::new(true)),
             Err(BackendError::Cancelled)
         ));
+    }
+
+    /// The clip versions of the mock: Save keeps one card with the facts of the render,
+    /// Original brings the original back and keeps the edits, copy and drag-out take the
+    /// current version, and delete, undo and rename take both files.
+    #[test]
+    fn mock_save_original_delete_and_rename_keep_one_card() {
+        let recycler = Arc::new(RecordingRecycler::new());
+        let backend = MockBackend::with_recycler(recycler.clone());
+        let save = |path: &Path, edits: &ClipEdits| {
+            let task = ExportTask {
+                request: ExportRequest {
+                    clip_path: path.to_path_buf(),
+                    edits: edits.clone(),
+                    target: ExportTarget::Fit20Mb,
+                    copy_to_clipboard: false,
+                    keyframe_copy: false,
+                    output: ExportOutput::Save,
+                },
+                settings: backend.read_config().unwrap(),
+            };
+            backend.run_export(&task, &|_| {}, &AtomicBool::new(false))
+        };
+        let before = backend.list_clips(&ClipFilter::default()).unwrap();
+        let source = before[4].clone();
+        assert_eq!(source.title.as_deref(), Some("Malenia, finally"));
+        let mut edits = ClipEdits::new(source.duration_ms);
+        edits.end_ms = 40_000;
+        backend.set_clip_edits(&source.path, Some(&edits)).unwrap();
+
+        let card = save(&source.path, &edits).unwrap();
+        let edited = edited_path(&source.path);
+        assert_eq!(card.path, source.path, "the card keeps the clip");
+        assert_eq!(card.duration_ms, 40_000);
+        assert!(card.bytes <= 20_000_000 && card.limit_bytes == Some(20_000_000));
+        let version = card.edited.clone().unwrap();
+        assert_eq!(version.path, edited);
+        assert!(version.up_to_date);
+        assert_eq!(version.original, crate::types::FileFacts::of(&source));
+        assert_eq!(card.original().duration_ms, source.duration_ms);
+        assert_eq!(card.last_target, Some(ExportTarget::Fit20Mb));
+        assert_eq!(version.target, Some(ExportTarget::Fit20Mb));
+        let after = backend.list_clips(&ClipFilter::default()).unwrap();
+        assert_eq!(after.len(), before.len(), "one card for the clip");
+        let usage = backend.storage_usage().unwrap();
+        assert_eq!(
+            usage.used_bytes,
+            before.iter().map(|c| c.bytes).sum::<u64>() + card.bytes,
+            "the storage counts both files"
+        );
+
+        // A Save as new with another target changes the last target, never the target of
+        // the edited version.
+        let task = ExportTask {
+            request: ExportRequest {
+                clip_path: source.path.clone(),
+                edits: edits.clone(),
+                target: ExportTarget::Fit50Mb,
+                copy_to_clipboard: false,
+                keyframe_copy: false,
+                output: ExportOutput::SaveAsNew,
+            },
+            settings: backend.read_config().unwrap(),
+        };
+        backend
+            .run_export(&task, &|_| {}, &AtomicBool::new(false))
+            .unwrap();
+        let card = backend.clip(&source.path).unwrap();
+        assert_eq!(card.last_target, Some(ExportTarget::Fit50Mb));
+        assert_eq!(card.edited.unwrap().target, Some(ExportTarget::Fit20Mb));
+
+        // New edits: the render is out of date.
+        edits.end_ms = 30_000;
+        backend.set_clip_edits(&source.path, Some(&edits)).unwrap();
+        assert!(
+            !backend
+                .clip(&source.path)
+                .unwrap()
+                .edited
+                .unwrap()
+                .up_to_date
+        );
+
+        // Copy and drag-out take the current version.
+        backend
+            .copy_to_clipboard(std::slice::from_ref(&source.path))
+            .unwrap();
+        assert_eq!(backend.clipboard(), Some(vec![edited.clone()]));
+        assert_eq!(
+            backend
+                .start_drag(std::slice::from_ref(&source.path))
+                .unwrap(),
+            vec![edited.clone()]
+        );
+
+        // Rename: the edited version follows.
+        let renamed = backend.rename_clip(&source.path, "Malenia").unwrap();
+        let renamed_edited = edited_path(&renamed.path);
+        assert_eq!(renamed.edited.as_ref().unwrap().path, renamed_edited);
+        assert!(matches!(
+            backend.rename_clip(&renamed.path, "Malenia.edit"),
+            Err(BackendError::InvalidInput(_))
+        ));
+
+        // Original: the edited version goes to the recycler, the edits stay, and the
+        // clipboard follows the clip.
+        backend.set_clipboard(Some(vec![renamed_edited.clone()]));
+        let original = backend.revert_to_original(&renamed.path).unwrap();
+        assert_eq!(backend.clipboard(), Some(vec![renamed.path.clone()]));
+        assert_eq!(original.edited, None);
+        assert_eq!(original.bytes, source.bytes);
+        assert_eq!(
+            backend.clip_edits(&renamed.path).unwrap(),
+            Some(edits.clone())
+        );
+        assert_eq!(recycler.recycled_paths(), vec![renamed_edited.clone()]);
+
+        // Delete takes both files; undo brings both back.
+        save(&renamed.path, &edits).unwrap();
+        backend.delete_clip(&renamed.path).unwrap();
+        assert_eq!(
+            recycler.recycled_paths()[1..],
+            [renamed_edited.clone(), renamed.path.clone()]
+        );
+        let back = backend.undo_delete(&renamed.path).unwrap();
+        assert!(back.edited.is_some());
+        assert_eq!(
+            recycler.restored_paths(),
+            vec![renamed.path.clone(), renamed_edited]
+        );
+    }
+
+    /// `Original` with the fake clipboard: only the edited version of the same clip alone on
+    /// the clipboard becomes the original. Anything else stays, and nothing is written.
+    #[test]
+    fn original_swaps_only_the_edited_version_of_its_clip() {
+        let backend = MockBackend::new();
+        let clips = backend.list_clips(&ClipFilter::default()).unwrap();
+        let (clip, other) = (clips[0].path.clone(), clips[1].path.clone());
+        let edited = edited_path(&clip);
+        let save = || {
+            let mut edits = ClipEdits::new(clips[0].duration_ms);
+            edits.end_ms = 20_000;
+            let task = ExportTask {
+                request: ExportRequest {
+                    clip_path: clip.clone(),
+                    edits,
+                    target: ExportTarget::Fit20Mb,
+                    copy_to_clipboard: false,
+                    keyframe_copy: false,
+                    output: ExportOutput::Save,
+                },
+                settings: backend.read_config().unwrap(),
+            };
+            backend
+                .run_export(&task, &|_| {}, &AtomicBool::new(false))
+                .unwrap();
+        };
+        for content in [
+            Some(vec![edited.clone(), other.clone()]),
+            Some(vec![other.clone()]),
+            Some(vec![clip.clone()]),
+            None,
+        ] {
+            save();
+            backend.set_clipboard(content.clone());
+            backend.revert_to_original(&clip).unwrap();
+            assert_eq!(backend.clipboard(), content);
+        }
+        assert!(backend.audit_log().copied_paths.is_empty(), "no write");
+        save();
+        backend.set_clipboard(Some(vec![edited]));
+        backend.revert_to_original(&clip).unwrap();
+        assert_eq!(backend.clipboard(), Some(vec![clip.clone()]));
+        assert_eq!(backend.audit_log().copied_paths, vec![clip]);
     }
 
     #[test]
