@@ -876,6 +876,7 @@ fn old_settings_survive_the_advanced_settings() {
             "advanced.quality",
             "advanced.size_mode",
             "advanced.video_bitrate",
+            "audio.music",
             "clip.resolution",
             "ui.wait_for_game",
         ],
