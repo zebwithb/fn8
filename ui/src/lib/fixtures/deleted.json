@@ -32,7 +32,9 @@
         "title": "Mic",
         "channels": 1
       }
-    ]
+    ],
+    "edited": null,
+    "last_target": null
   },
   "can_undo": true
 }

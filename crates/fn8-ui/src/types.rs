@@ -1,6 +1,7 @@
 //! Request and response data types shared between the Rust backend and Svelte UI.
 
-use std::path::PathBuf;
+use std::ops::Deref;
+use std::path::{Path, PathBuf};
 
 use fn8_export::{ExportMode, ExportSettings, SourceInfo, plan_source};
 use fn8_types::budget::{
@@ -9,7 +10,7 @@ use fn8_types::budget::{
 };
 use fn8_types::clip::ClipMeta;
 use fn8_types::config::{EncodeProfile, MAX_FPS};
-use fn8_types::edit::ClipEdits;
+use fn8_types::edit::{ClipEdits, Speed};
 use fn8_types::ipc::Status;
 use serde::{Deserialize, Serialize};
 
@@ -46,10 +47,11 @@ pub struct ClipFilter {
 }
 
 impl ClipFilter {
-    /// Keep the clips that match this filter, in the order of [`ClipFilter::sort`].
+    /// Keep the clips that match this filter, in the order of [`ClipFilter::sort`]. The size
+    /// sorts use the current version of each clip (what its card shows).
     ///
     /// Ties keep a stable order: the newer clip first, then the path.
-    pub fn apply(&self, clips: Vec<ClipMeta>) -> Vec<ClipMeta> {
+    pub fn apply(&self, clips: Vec<LibraryClip>) -> Vec<LibraryClip> {
         let normalize = |value: &Option<String>| {
             value
                 .as_deref()
@@ -59,7 +61,7 @@ impl ClipFilter {
         };
         let game = normalize(&self.game);
         let query = normalize(&self.query);
-        let mut clips: Vec<ClipMeta> = clips
+        let mut clips: Vec<LibraryClip> = clips
             .into_iter()
             .filter(|clip| !self.favorites_only || clip.favorite)
             .filter(|clip| game.as_ref().is_none_or(|g| clip.game.to_lowercase() == *g))
@@ -78,7 +80,7 @@ impl ClipFilter {
                         .is_some_and(|t| t.to_lowercase().contains(query))
             })
             .collect();
-        let newest_first = |a: &ClipMeta, b: &ClipMeta| {
+        let newest_first = |a: &LibraryClip, b: &LibraryClip| {
             b.created_unix_ms
                 .cmp(&a.created_unix_ms)
                 .then_with(|| b.path.cmp(&a.path))
@@ -95,6 +97,213 @@ impl ClipFilter {
         }
         clips
     }
+}
+
+/// The facts of one file of a clip: the size, length, picture and limit of a version.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileFacts {
+    /// The size of the file.
+    pub bytes: u64,
+    /// The length in milliseconds.
+    pub duration_ms: u32,
+    /// The picture width in pixels.
+    pub width: u32,
+    /// The picture height in pixels.
+    pub height: u32,
+    /// The frame rate.
+    pub fps: u32,
+    /// The limit the file was made for, if any.
+    pub limit_bytes: Option<u64>,
+}
+
+impl FileFacts {
+    /// The file facts of `meta`.
+    pub const fn of(meta: &ClipMeta) -> Self {
+        Self {
+            bytes: meta.bytes,
+            duration_ms: meta.duration_ms,
+            width: meta.width,
+            height: meta.height,
+            fps: meta.fps,
+            limit_bytes: meta.limit_bytes,
+        }
+    }
+}
+
+/// The edited version of a clip (WP-L2, `fn8_library::edited_path`): a render of its edits.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EditedVersion {
+    /// The file `<clip name>.edit.mp4`.
+    pub path: PathBuf,
+    /// True when the stored edits are the edits of this render ([`edits_match`]): the
+    /// version shows the clip as the editor shows it.
+    pub up_to_date: bool,
+    /// The facts of the original. The facts of the card are the facts of the edited version.
+    pub original: FileFacts,
+    /// The target of this render (its `Save`). A `Save as new` changes
+    /// [`LibraryClip::last_target`], never this one. `None`: a target that does not read.
+    pub target: Option<ExportTarget>,
+}
+
+/// One clip of the library as its card shows it (WP-L2): one card for the original and its
+/// edited version. The JSON is the JSON of [`ClipMeta`] with the fields `edited` and
+/// `last_target`.
+///
+/// `path` is the original, the ID of the clip in every command. The size, length, picture,
+/// frame rate and limit are the facts of the current version: the edited version when it
+/// exists, else the original. The editor edits the original: it takes
+/// [`EditedVersion::original`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryClip {
+    /// The clip with the facts of its current version.
+    #[serde(flatten)]
+    pub meta: ClipMeta,
+    /// The edited version, if the clip has one.
+    pub edited: Option<EditedVersion>,
+    /// The target of the last export of the clip (Save or Save as new), if any. The target of
+    /// the edited version is [`EditedVersion::target`].
+    pub last_target: Option<ExportTarget>,
+}
+
+impl Deref for LibraryClip {
+    type Target = ClipMeta;
+
+    fn deref(&self) -> &ClipMeta {
+        &self.meta
+    }
+}
+
+impl From<ClipMeta> for LibraryClip {
+    /// A clip with no edited version and no export yet.
+    fn from(meta: ClipMeta) -> Self {
+        Self {
+            meta,
+            edited: None,
+            last_target: None,
+        }
+    }
+}
+
+impl LibraryClip {
+    /// The card of the original `meta` with its stored `edits`, its edited version and the
+    /// target of its last export.
+    pub fn new(
+        meta: ClipMeta,
+        edits: Option<&ClipEdits>,
+        edited: Option<&fn8_library::EditedVersion>,
+        last_target: Option<ExportTarget>,
+    ) -> Self {
+        let Some(version) = edited else {
+            return Self {
+                meta,
+                edited: None,
+                last_target,
+            };
+        };
+        let original = FileFacts::of(&meta);
+        let render = &version.render;
+        let up_to_date = edits_match(edits, &render.edits, meta.duration_ms);
+        Self {
+            meta: ClipMeta {
+                bytes: version.bytes,
+                duration_ms: render.duration_ms,
+                width: render.width,
+                height: render.height,
+                fps: render.fps,
+                limit_bytes: render.limit_bytes,
+                ..meta
+            },
+            edited: Some(EditedVersion {
+                path: version.path.clone(),
+                up_to_date,
+                original,
+                target: render
+                    .target
+                    .as_deref()
+                    .and_then(|text| serde_json::from_str(text).ok()),
+            }),
+            last_target,
+        }
+    }
+
+    /// The card of a clip of the library index. A stored target that does not read (a newer
+    /// build wrote it) counts as no target.
+    pub fn from_record(record: &fn8_library::ClipRecord) -> Self {
+        let last_target = record
+            .export_target
+            .as_deref()
+            .and_then(|text| serde_json::from_str(text).ok());
+        Self::new(
+            record.meta.clone(),
+            record.edits.as_ref(),
+            record.edited.as_ref(),
+            last_target,
+        )
+    }
+
+    /// The facts of the original file.
+    pub fn original(&self) -> FileFacts {
+        self.edited
+            .as_ref()
+            .map_or_else(|| FileFacts::of(&self.meta), |v| v.original)
+    }
+
+    /// The file of the current version: the edited version when it exists, else the original.
+    /// Copy and drag-out take this file.
+    pub fn current_file(&self) -> &Path {
+        self.edited.as_ref().map_or(&self.meta.path, |v| &v.path)
+    }
+}
+
+/// True when `edits` change a clip of `duration_ms`: the rule of `hasEdits` in
+/// `ui/src/lib/edits.ts` (the editor stores no edits when it is false).
+pub fn has_edits(edits: &ClipEdits, duration_ms: u32) -> bool {
+    let whole = match edits.parts.as_slice() {
+        [part] => !part.removed && part.speed == Speed::Normal,
+        _ => false,
+    };
+    !(whole && edits.start_ms == 0 && edits.end_ms == duration_ms && edits.is_cuts_only())
+}
+
+/// True when a render of `rendered` shows a clip of `duration_ms` with the stored edits
+/// `stored`: the same edits, or no edits on both sides ([`has_edits`]).
+pub fn edits_match(stored: Option<&ClipEdits>, rendered: &ClipEdits, duration_ms: u32) -> bool {
+    let stored = stored.filter(|e| has_edits(e, duration_ms));
+    match stored {
+        Some(stored) => stored == rendered,
+        None => !has_edits(rendered, duration_ms),
+    }
+}
+
+/// The answer of `copy_clip` (Ctrl+C in the editor): the clip in its current state.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ClipCopy {
+    /// The clip went to the clipboard at once: no edits, or the edited version is the render
+    /// of the stored edits. `path`: the file on the clipboard.
+    Copied {
+        /// The file on the clipboard.
+        path: PathBuf,
+    },
+    /// The stored edits are not rendered yet: a `Save` job with a copy is in the export queue.
+    /// The window follows it like any job.
+    Queued {
+        /// The job ID.
+        id: u64,
+    },
+}
+
+/// What an export makes (WP-L2).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportOutput {
+    /// `Save`: render the edits into the edited version of the clip; the clip keeps one card.
+    /// The editor's `Export` asks for it.
+    Save,
+    /// `Save as new`: a new, separate clip with its own original (the render) and no edits.
+    /// The behavior before WP-L2, and the output of a request without the field.
+    #[default]
+    SaveAsNew,
 }
 
 /// Something that happened in the recorder. The UI receives it as the
@@ -309,6 +518,20 @@ impl ExportTarget {
         }
     }
 
+    /// The target of a `Save` for a clip with no export yet (`copy_clip`): the Fit target of
+    /// the limit of the clip (`Custom` for another limit), else `Fit 20 MB`.
+    pub const fn for_limit(limit_bytes: Option<u64>) -> Self {
+        match limit_bytes {
+            None | Some(DISCORD_FREE_LIMIT_BYTES) => ExportTarget::Fit20Mb,
+            Some(DISCORD_NITRO_BASIC_LIMIT_BYTES) => ExportTarget::Fit50Mb,
+            Some(limit_bytes) => ExportTarget::Custom {
+                limit_bytes,
+                max_height: None,
+                max_fps: None,
+            },
+        }
+    }
+
     /// The target of the export engine and the encode settings of the job. `settings` comes
     /// from the config (`ExportSettings::from(&config.clip_encode())`). The targets `Original`,
     /// `Fit 20 MB` and `Fit 50 MB` use it as it is. The `Custom`, `Bitrate` and `Quality`
@@ -439,6 +662,10 @@ pub struct ExportRequest {
     pub copy_to_clipboard: bool,
     /// Whether to perform an instant keyframe copy (no re-encode).
     pub keyframe_copy: bool,
+    /// `Save` (the edited version of the clip) or `Save as new` (a new clip). A request
+    /// without the field is `Save as new`.
+    #[serde(default)]
+    pub output: ExportOutput,
 }
 
 /// The state of a job of the export queue.
@@ -456,10 +683,13 @@ pub enum ExportState {
     },
     /// The export is in the library.
     Done {
-        /// The new clip.
-        clip: ClipMeta,
-        /// True when fn8 put the new clip on the clipboard: the request asked for it, and no
-        /// later job with a copy ran or waited at the end of this job (the copy rule).
+        /// The card that shows the result: for `Save` the source clip with its new edited
+        /// version (the facts of the card are the facts of the render), for `Save as new` the
+        /// new clip. Boxed: the card is much larger than the other states.
+        clip: Box<LibraryClip>,
+        /// True when fn8 put the new clip on the clipboard: the request asked for it and no
+        /// later job with a copy ran or waited at the end of this job (the copy rule), or the
+        /// clipboard swap of a `Save` replaced the original of the clip there.
         copied: bool,
     },
     /// The export failed. The source clip did not change.
@@ -492,6 +722,8 @@ pub struct QueuedExport {
     pub target: ExportTarget,
     /// True for "Save copy" (a keyframe copy).
     pub keyframe_copy: bool,
+    /// `Save` or `Save as new`.
+    pub output: ExportOutput,
     /// Where the job is now.
     pub state: ExportState,
     /// When the job joined the queue, in Unix milliseconds.
@@ -517,8 +749,8 @@ pub struct GpuInfo {
 /// Result of deleting a clip through the recycler.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeletedClip {
-    /// Metadata of the deleted clip.
-    pub clip: ClipMeta,
+    /// The deleted clip (its card).
+    pub clip: LibraryClip,
     /// True when the backend supports undoing the deletion.
     pub can_undo: bool,
 }

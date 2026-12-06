@@ -23,10 +23,11 @@ use fn8_types::tracks::TrackId;
 use fn8_ui::backend::{default_mock_clip_folder, sample_clips, sample_status};
 use fn8_ui::config_store::{parse_config, read_config_file, write_config_file};
 use fn8_ui::{
-    AppInfo, Backend, BackendError, ClipFilter, ClipSort, DeletedClip, ExportPrediction,
-    ExportPredictionRequest, ExportState, ExportTarget, GameProgram, GameScan, GpuInfo,
-    HotkeyTestResult, InputDevice, MockBackend, QueuedExport, RunningProgram, StorageUsage,
-    TrackAudio, UiEvent, UpdateInfo, predict_export_budget,
+    AppInfo, Backend, BackendError, ClipCopy, ClipFilter, ClipSort, DeletedClip, ExportOutput,
+    ExportPrediction, ExportPredictionRequest, ExportRequest, ExportState, ExportTarget,
+    ExportTask, GameProgram, GameScan, GpuInfo, HotkeyTestResult, InputDevice, LibraryClip,
+    MockBackend, QueuedExport, RunningProgram, StorageUsage, TrackAudio, UiEvent, UpdateInfo,
+    predict_export_budget,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -55,6 +56,46 @@ struct CaseSettings {
     audio_bitrate: u32,
     /// `[advanced]`.
     advanced: AdvancedConfig,
+}
+
+/// The shapes of the clip versions (WP-L2): a card with an edited version, made by a `Save`
+/// of the mock backend, and the 2 answers of `copy_clip`.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct VersionsFixture {
+    clip: LibraryClip,
+    copies: Vec<ClipCopy>,
+}
+
+/// A `Save` of the Malenia clip of the samples (60 s, 47 MB) cut to 40 s with Fit 20 MB, on
+/// the mock backend.
+fn versions() -> VersionsFixture {
+    let backend = MockBackend::new();
+    let source = backend.list_clips(&ClipFilter::default()).unwrap()[4].clone();
+    let mut edits = ClipEdits::new(source.duration_ms);
+    edits.end_ms = 40_000;
+    backend.set_clip_edits(&source.path, Some(&edits)).unwrap();
+    let task = ExportTask {
+        request: ExportRequest {
+            clip_path: source.path.clone(),
+            edits,
+            target: ExportTarget::Fit20Mb,
+            copy_to_clipboard: true,
+            keyframe_copy: false,
+            output: ExportOutput::Save,
+        },
+        settings: backend.read_config().unwrap(),
+    };
+    let clip = backend
+        .run_export(&task, &|_| {}, &std::sync::atomic::AtomicBool::new(false))
+        .unwrap();
+    let edited = clip.edited.clone().expect("a Save makes an edited version");
+    VersionsFixture {
+        clip,
+        copies: vec![
+            ClipCopy::Copied { path: edited.path },
+            ClipCopy::Queued { id: 7 },
+        ],
+    }
 }
 
 impl CaseSettings {
@@ -385,6 +426,12 @@ fn export_jobs(clips: &[ClipMeta]) -> Vec<QueuedExport> {
         clip_path: clip.path.clone(),
         target,
         keyframe_copy,
+        // The editor export at 62% is a Save; the others are Save as new.
+        output: if id == 2 {
+            ExportOutput::Save
+        } else {
+            ExportOutput::SaveAsNew
+        },
         state,
         added_unix_ms: 1_764_799_000_000 + id as i64 * 4_000,
         run_now: false,
@@ -404,7 +451,7 @@ fn export_jobs(clips: &[ClipMeta]) -> Vec<QueuedExport> {
             ExportTarget::Fit20Mb,
             false,
             ExportState::Done {
-                clip: made,
+                clip: Box::new(LibraryClip::from(made)),
                 copied: true,
             },
         ),
@@ -1051,7 +1098,14 @@ fn fixtures_match_the_rust_types() {
         check_fixture("edits.json", &edits),
         check_track_audio(),
         check_fixture("status.json", &status),
-        check_fixture("clips.json", &clips),
+        check_fixture(
+            "clips.json",
+            &clips
+                .iter()
+                .cloned()
+                .map(LibraryClip::from)
+                .collect::<Vec<_>>(),
+        ),
         check_fixture("config.json", &config),
         check_fixture("storage.json", &storage),
         check_fixture("hotkey.json", &hotkey),
@@ -1071,6 +1125,7 @@ fn fixtures_match_the_rust_types() {
         check_fixture("game_folders.json", &folder_cases()),
         check_fixture("game_steps.json", &game_steps()),
         check_fixture("gpus.json", &gpus),
+        check_fixture("versions.json", &versions()),
     ]
     .into_iter()
     .filter_map(Result::err)

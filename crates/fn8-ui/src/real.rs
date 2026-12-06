@@ -14,7 +14,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use fn8_export::{ExportJob, ExportMode, ExportSettings};
 use fn8_ipc::{Client, ClientReceiver, ClientSender, IpcError};
-use fn8_library::{Library, LibraryError};
+use fn8_library::{ClipRecord, Library, LibraryError, Render, staged_edited_path};
 use fn8_types::clip::ClipMeta;
 use fn8_types::config::Config;
 use fn8_types::edit::ClipEdits;
@@ -27,8 +27,8 @@ use crate::config_store::{read_config_file, write_config_file};
 use crate::error::BackendError;
 use crate::export_queue::ExportTask;
 use crate::types::{
-    ClipFilter, DeletedClip, ExportRequest, ExportTarget, GpuInfo, HotkeyTestResult, InputDevice,
-    StorageUsage, TrackAudio, UiEvent, vk_to_label,
+    ClipFilter, DeletedClip, ExportOutput, ExportRequest, ExportTarget, GpuInfo, HotkeyTestResult,
+    InputDevice, LibraryClip, StorageUsage, TrackAudio, UiEvent, vk_to_label,
 };
 
 /// The most waveform columns that [`Backend::track_levels`] gives: one for each 3 px of a lane
@@ -86,8 +86,8 @@ pub struct RealBackend {
     paths: RealPaths,
     library: Mutex<LibraryState>,
     recycler: Arc<dyn Recycler>,
-    /// The clips that this session deleted, with their edits, for Undo.
-    deleted: Mutex<HashMap<PathBuf, (ClipMeta, Option<ClipEdits>)>>,
+    /// The clips that this session deleted, with their edits and edited versions, for Undo.
+    deleted: Mutex<HashMap<PathBuf, ClipRecord>>,
     recorder: RecorderLink,
     levels: Mutex<LevelCache>,
 }
@@ -142,15 +142,27 @@ impl RealBackend {
             .ok_or_else(|| BackendError::NotFound(path.display().to_string()))
     }
 
-    fn check_clips(&self, paths: &[PathBuf]) -> Result<(), BackendError> {
+    fn record(&self, library: &Library, path: &Path) -> Result<ClipRecord, BackendError> {
+        library
+            .record(path)?
+            .ok_or_else(|| BackendError::NotFound(path.display().to_string()))
+    }
+
+    /// The card of the clip at `path`.
+    fn card(&self, library: &Library, path: &Path) -> Result<LibraryClip, BackendError> {
+        Ok(LibraryClip::from_record(&self.record(library, path)?))
+    }
+
+    /// The current version file of each clip of `paths` (copy, drag-out).
+    fn current_files(&self, paths: &[PathBuf]) -> Result<Vec<PathBuf>, BackendError> {
         if paths.is_empty() {
             return Err(BackendError::InvalidInput("no clip given".into()));
         }
         let library = self.library()?;
-        for path in paths {
-            self.clip(&library, path)?;
-        }
-        Ok(())
+        paths
+            .iter()
+            .map(|path| Ok(self.card(&library, path)?.current_file().to_path_buf()))
+            .collect()
     }
 
     /// The tracks file of the clip at `path` when the clip has the track `track`.
@@ -295,9 +307,27 @@ impl Backend for RealBackend {
         self.write_config(&config)
     }
 
-    fn list_clips(&self, filter: &ClipFilter) -> Result<Vec<ClipMeta>, BackendError> {
-        let all = self.library()?.list(&fn8_library::ClipFilter::default())?;
+    fn list_clips(&self, filter: &ClipFilter) -> Result<Vec<LibraryClip>, BackendError> {
+        let library = self.library()?;
+        let all = match library.records() {
+            Ok(records) => records.iter().map(LibraryClip::from_record).collect(),
+            // Stored edits that this build cannot read must not hide the library.
+            Err(LibraryError::Edits(err)) => {
+                tracing::warn!("stored edits do not read, the list shows no versions: {err}");
+                library
+                    .list(&fn8_library::ClipFilter::default())?
+                    .into_iter()
+                    .map(LibraryClip::from)
+                    .collect()
+            }
+            Err(err) => return Err(err.into()),
+        };
         Ok(filter.apply(all))
+    }
+
+    fn clip(&self, path: &Path) -> Result<LibraryClip, BackendError> {
+        let library = self.library()?;
+        self.card(&library, path)
     }
 
     fn storage_usage(&self) -> Result<StorageUsage, BackendError> {
@@ -311,22 +341,22 @@ impl Backend for RealBackend {
         })
     }
 
-    fn set_favorite(&self, path: &Path, favorite: bool) -> Result<ClipMeta, BackendError> {
+    fn set_favorite(&self, path: &Path, favorite: bool) -> Result<LibraryClip, BackendError> {
         let library = self.library()?;
         library.set_favorite(path, favorite)?;
-        self.clip(&library, path)
+        self.card(&library, path)
     }
 
-    fn set_title(&self, path: &Path, title: Option<String>) -> Result<ClipMeta, BackendError> {
+    fn set_title(&self, path: &Path, title: Option<String>) -> Result<LibraryClip, BackendError> {
         let title = title
             .map(|t| t.trim().to_string())
             .filter(|t| !t.is_empty());
         let library = self.library()?;
         library.set_title(path, title.as_deref())?;
-        self.clip(&library, path)
+        self.card(&library, path)
     }
 
-    fn rename_clip(&self, path: &Path, new_stem: &str) -> Result<ClipMeta, BackendError> {
+    fn rename_clip(&self, path: &Path, new_stem: &str) -> Result<LibraryClip, BackendError> {
         let library = self.library()?;
         let new_path = library
             .rename_file(path, new_stem)
@@ -334,39 +364,49 @@ impl Backend for RealBackend {
                 LibraryError::InvalidName(text) => BackendError::InvalidInput(text),
                 other => other.into(),
             })?;
-        self.clip(&library, &new_path)
+        self.card(&library, &new_path)
     }
 
     fn delete_clip(&self, path: &Path) -> Result<DeletedClip, BackendError> {
         let library = self.library()?;
-        let clip = self.clip(&library, path)?;
-        let edits = library.edits(path).unwrap_or_else(|err| {
-            tracing::warn!("the edits of {} do not read: {err}", path.display());
-            None
-        });
+        let record = match library.record(path) {
+            Ok(Some(record)) => record,
+            Ok(None) => return Err(BackendError::NotFound(path.display().to_string())),
+            Err(LibraryError::Edits(err)) => {
+                tracing::warn!("the edits of {} do not read: {err}", path.display());
+                ClipRecord {
+                    meta: self.clip(&library, path)?,
+                    edits: None,
+                    edited: None,
+                    export_target: None,
+                }
+            }
+            Err(err) => return Err(err.into()),
+        };
         library
             .remove(path, &LibraryRecycler(self.recycler.as_ref()))
             .map_err(|err| match err {
                 LibraryError::Io(io) => BackendError::Recycle(io.to_string()),
                 other => other.into(),
             })?;
-        lock(&self.deleted).insert(path.to_path_buf(), (clip.clone(), edits));
+        let clip = LibraryClip::from_record(&record);
+        lock(&self.deleted).insert(path.to_path_buf(), record);
         Ok(DeletedClip {
             clip,
             can_undo: true,
         })
     }
 
-    fn undo_delete(&self, path: &Path) -> Result<ClipMeta, BackendError> {
-        let (clip, edits) = lock(&self.deleted)
+    fn undo_delete(&self, path: &Path) -> Result<LibraryClip, BackendError> {
+        let record = lock(&self.deleted)
             .remove(path)
             .ok_or_else(|| BackendError::NotFound(path.display().to_string()))?;
         if let Err(err) = self.recycler.restore(path) {
-            lock(&self.deleted).insert(path.to_path_buf(), (clip, edits));
+            lock(&self.deleted).insert(path.to_path_buf(), record);
             return Err(BackendError::Recycle(err.to_string()));
         }
         // The tracks file went to the bin with its clip. Without it, the clip keeps its mix.
-        if !clip.tracks.is_empty()
+        if !record.meta.tracks.is_empty()
             && let Err(err) = self.recycler.restore(&tracks_path(path))
         {
             tracing::warn!(
@@ -374,20 +414,32 @@ impl Backend for RealBackend {
                 path.display()
             );
         }
+        // The edited version went to the bin too. Without it, the clip shows its original.
+        let edited = record.edited.as_ref().filter(|version| {
+            self.recycler
+                .restore(&version.path)
+                .inspect_err(|err| {
+                    tracing::warn!(
+                        "the edited version of {} did not come back: {err}",
+                        path.display()
+                    );
+                })
+                .is_ok()
+        });
         let library = self.library()?;
-        library.add(&clip)?;
-        library.set_edits(path, edits.as_ref())?;
-        self.clip(&library, path)
+        library.add(&record.meta)?;
+        library.set_edits(path, record.edits.as_ref())?;
+        library.set_edited(path, edited.map(|version| &version.render))?;
+        library.set_export_target(path, record.export_target.as_deref())?;
+        self.card(&library, path)
     }
 
     fn copy_to_clipboard(&self, paths: &[PathBuf]) -> Result<(), BackendError> {
-        self.check_clips(paths)?;
-        crate::clipboard::copy_files(paths)
+        crate::clipboard::copy_files(&self.current_files(paths)?)
     }
 
     fn start_drag(&self, paths: &[PathBuf]) -> Result<Vec<PathBuf>, BackendError> {
-        self.check_clips(paths)?;
-        Ok(paths.to_vec())
+        self.current_files(paths)
     }
 
     fn open_folder(&self, path: &Path) -> Result<(), BackendError> {
@@ -424,7 +476,7 @@ impl Backend for RealBackend {
         task: &ExportTask,
         progress: &dyn Fn(f32),
         cancel: &AtomicBool,
-    ) -> Result<ClipMeta, BackendError> {
+    ) -> Result<LibraryClip, BackendError> {
         let request = &task.request;
         // The clip can be gone since the add: check again.
         let (library, source) = self.export_source(request)?;
@@ -433,7 +485,11 @@ impl Backend for RealBackend {
             .to_export(&ExportSettings::from(&task.settings.clip_encode()));
         let job = ExportJob {
             source: source.path.clone(),
-            out: export_path(&source.path, request),
+            out: match request.output {
+                // The render replaces the edited version only when it is complete.
+                ExportOutput::Save => staged_edited_path(&source.path),
+                ExportOutput::SaveAsNew => export_path(&source.path, request),
+            },
             edits: request.edits.clone(),
             target,
             mode: if request.keyframe_copy {
@@ -447,23 +503,78 @@ impl Backend for RealBackend {
             settings,
         };
         let result = fn8_export::export(&job, progress, cancel)?;
-        let clip = ClipMeta {
-            path: result.path,
-            game: source.game.clone(),
-            created_unix_ms: now_unix_ms(),
-            duration_ms: result.duration_ms,
-            bytes: result.bytes,
-            limit_bytes: request.target.clip_limit(source.limit_bytes),
-            width: result.width,
-            height: result.height,
-            fps: result.fps,
-            favorite: false,
-            title: source.title.clone(),
-            // An export has one mixed track and no tracks file (spec section 6.14).
-            tracks: Vec::new(),
+        let limit_bytes = request.target.clip_limit(source.limit_bytes);
+        let target = serde_json::to_string(&request.target)
+            .map_err(|err| BackendError::Export(err.to_string()))?;
+        let made = match request.output {
+            ExportOutput::Save => {
+                let render = Render {
+                    duration_ms: result.duration_ms,
+                    width: result.width,
+                    height: result.height,
+                    fps: result.fps,
+                    limit_bytes,
+                    edits: request.edits.clone(),
+                    target: Some(target.clone()),
+                };
+                library.save_edited(
+                    &source.path,
+                    &result.path,
+                    &render,
+                    &LibraryRecycler(self.recycler.as_ref()),
+                )?;
+                source.path.clone()
+            }
+            ExportOutput::SaveAsNew => {
+                let clip = ClipMeta {
+                    path: result.path,
+                    game: source.game.clone(),
+                    created_unix_ms: now_unix_ms(),
+                    duration_ms: result.duration_ms,
+                    bytes: result.bytes,
+                    limit_bytes,
+                    width: result.width,
+                    height: result.height,
+                    fps: result.fps,
+                    favorite: false,
+                    title: source.title.clone(),
+                    // An export has one mixed track and no tracks file (spec section 6.14).
+                    tracks: Vec::new(),
+                };
+                library.add(&clip)?;
+                clip.path
+            }
         };
-        library.add(&clip)?;
-        Ok(clip)
+        // The last export target; a Save as new never changes the target of the edited version.
+        library.set_export_target(&source.path, Some(&target))?;
+        self.card(&library, &made)
+    }
+
+    fn revert_to_original(&self, path: &Path) -> Result<LibraryClip, BackendError> {
+        let library = self.library()?;
+        let removed = library
+            .remove_edited(path, &LibraryRecycler(self.recycler.as_ref()))
+            .map_err(|err| match err {
+                LibraryError::Io(io) => BackendError::Recycle(io.to_string()),
+                other => other.into(),
+            })?;
+        // The clipboard follows its clip: its edited version there becomes the original.
+        if removed
+            && let Err(err) =
+                crate::clipboard::swap_on_clipboard(&fn8_library::edited_path(path), path)
+        {
+            tracing::warn!("cannot look at the clipboard after Original: {err}");
+        }
+        self.card(&library, path)
+    }
+
+    fn swap_clipboard(&self, clip: &Path) -> Result<bool, BackendError> {
+        let library = self.library()?;
+        let card = self.card(&library, clip)?;
+        match &card.edited {
+            Some(version) => crate::clipboard::swap_on_clipboard(clip, &version.path),
+            None => Ok(false),
+        }
     }
 
     fn smooth_available(&self) -> bool {
@@ -906,7 +1017,7 @@ mod tests {
         ]
     }
 
-    fn names(clips: &[ClipMeta]) -> Vec<String> {
+    fn names(clips: &[LibraryClip]) -> Vec<String> {
         clips
             .iter()
             .map(|c| c.path.file_stem().unwrap().to_string_lossy().into_owned())
@@ -1351,6 +1462,7 @@ mod tests {
             target,
             copy_to_clipboard: false,
             keyframe_copy: false,
+            output: ExportOutput::SaveAsNew,
         }
     }
 
@@ -1383,9 +1495,9 @@ mod tests {
     }
 
     /// The new clip of a finished job.
-    fn made(job: &QueuedExport) -> ClipMeta {
+    fn made(job: &QueuedExport) -> LibraryClip {
         match &job.state {
-            ExportState::Done { clip, .. } => clip.clone(),
+            ExportState::Done { clip, .. } => LibraryClip::clone(clip),
             other => panic!("job {} ended {other:?}", job.id),
         }
     }
@@ -1499,7 +1611,7 @@ mod tests {
     }
 
     /// The library entry of `path`, after the scan.
-    fn scanned(backend: &RealBackend, path: &Path) -> ClipMeta {
+    fn scanned(backend: &RealBackend, path: &Path) -> LibraryClip {
         backend
             .list_clips(&ClipFilter::default())
             .unwrap()
@@ -1526,7 +1638,7 @@ mod tests {
             ExportTarget::Fit20Mb,
         );
         let (jobs, events) = run_queue(&backend, vec![request.clone(), request]);
-        let made: Vec<ClipMeta> = jobs.iter().map(made).collect();
+        let made: Vec<LibraryClip> = jobs.iter().map(made).collect();
         assert!(source.exists());
         assert_eq!(
             made.iter().map(|c| c.path.clone()).collect::<Vec<_>>(),
@@ -1536,7 +1648,11 @@ mod tests {
             ]
         );
         let listed = backend.list_clips(&ClipFilter::default()).unwrap();
-        assert!(listed.contains(&original));
+        // The source card is unchanged, with the target of its last export.
+        assert!(listed.contains(&LibraryClip {
+            last_target: Some(ExportTarget::Fit20Mb),
+            ..original.clone()
+        }));
         for clip in &made {
             assert_eq!(clip.bytes, fs::metadata(&clip.path).unwrap().len());
             assert!(clip.bytes <= 20_000_000);
@@ -1565,6 +1681,78 @@ mod tests {
             );
             assert_eq!(progress.last(), Some(&(10_000, 10_000)));
         }
+    }
+
+    /// A real `Save` through the export queue (WP-L2): the render becomes the edited version
+    /// of the clip (one card, no staged file left); a second Save replaces it and sends the
+    /// old file to the recycler; `Original` sends it to the recycler and keeps the edits;
+    /// delete and undo take both files.
+    #[test]
+    #[ignore = "GPU: NVDEC and NVENC, and FFmpeg of fn8-dev for the test clip"]
+    fn gpu_save_replaces_the_edited_version_and_original_reverts() {
+        let fixture = Fixture::new();
+        let source = synthetic_clip(&fixture);
+        let backend = Arc::new(fixture.backend());
+        let original = scanned(&backend, &source);
+        let cards = backend.list_clips(&ClipFilter::default()).unwrap().len();
+        let save = |end_ms| ExportRequest {
+            output: ExportOutput::Save,
+            ..export_request(
+                source.clone(),
+                original.duration_ms,
+                end_ms,
+                ExportTarget::Fit20Mb,
+            )
+        };
+        let edited = fn8_library::edited_path(&source);
+        let near = |ms: u32, want: u32| ms.abs_diff(want) <= 100;
+
+        let first = save(6_000);
+        backend.set_clip_edits(&source, Some(&first.edits)).unwrap();
+        let (jobs, _) = run_queue(&backend, vec![first]);
+        let card = made(&jobs[0]);
+        assert_eq!(card.path, source, "a Save keeps the card of the clip");
+        let version = card.edited.clone().expect("an edited version");
+        assert_eq!(version.path, edited);
+        assert!(version.up_to_date);
+        assert_eq!(version.original, crate::types::FileFacts::of(&original));
+        let first_bytes = fs::metadata(&edited).unwrap().len();
+        assert_eq!(card.bytes, first_bytes);
+        assert!(card.bytes <= 20_000_000, "{} B", card.bytes);
+        assert!(near(card.duration_ms, 6_000), "{} ms", card.duration_ms);
+        assert_eq!(
+            backend.list_clips(&ClipFilter::default()).unwrap().len(),
+            cards
+        );
+        assert!(!fn8_library::staged_edited_path(&source).exists());
+        assert_eq!(card.last_target, Some(ExportTarget::Fit20Mb));
+
+        // A second Save replaces the edited version; the old file is in the recycler.
+        let (jobs, _) = run_queue(&backend, vec![save(4_000)]);
+        let card = made(&jobs[0]);
+        assert!(near(card.duration_ms, 4_000), "{} ms", card.duration_ms);
+        assert!(
+            !card.edited.as_ref().unwrap().up_to_date,
+            "the stored edits are those of the first Save"
+        );
+        let binned = fixture.recycler.binned(&edited);
+        assert_eq!(fs::metadata(&binned).unwrap().len(), first_bytes);
+        assert!(edited.is_file() && source.is_file());
+
+        // Original: the edited version goes to the recycler, the edits stay.
+        let reverted = backend.revert_to_original(&source).unwrap();
+        assert_eq!(reverted.edited, None);
+        assert_eq!(reverted.bytes, original.bytes);
+        assert!(!edited.exists());
+        assert!(backend.clip_edits(&source).unwrap().is_some());
+
+        // Delete and undo take both files.
+        run_queue(&backend, vec![save(5_000)]);
+        backend.delete_clip(&source).unwrap();
+        assert!(!source.exists() && !edited.exists());
+        let back = backend.undo_delete(&source).unwrap();
+        assert!(source.is_file() && edited.is_file());
+        assert!(near(back.duration_ms, 5_000), "{} ms", back.duration_ms);
     }
 
     /// The edits of the editor reach the file through the export queue: a 2x part, the 9:16 crop
@@ -1632,6 +1820,7 @@ mod tests {
                 target,
                 copy_to_clipboard: false,
                 keyframe_copy: false,
+                output: ExportOutput::SaveAsNew,
             }],
         );
         let made = made(&jobs[0]);

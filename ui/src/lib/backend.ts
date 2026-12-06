@@ -10,6 +10,7 @@ import { parseTrackAudio } from "./audio";
 import { MockBackend } from "./mock";
 import type {
   AppInfo,
+  ClipCopy,
   ClipEdits,
   ClipFilter,
   ClipMeta,
@@ -18,6 +19,7 @@ import type {
   ExportPrediction,
   ExportPredictionRequest,
   ExportRequest,
+  ExportTarget,
   GameProgram,
   GameScan,
   GpuInfo,
@@ -51,7 +53,16 @@ export interface Backend {
   renameClip(path: string, newStem: string): Promise<ClipMeta>;
   deleteClip(path: string): Promise<DeletedClip>;
   undoDelete(path: string): Promise<ClipMeta>;
+  /** Each clip goes as its current version: the edited version when it exists. */
   copyToClipboard(paths: string[]): Promise<void>;
+  /**
+   * `Copy` of the editor (Ctrl+C): the clip as the editor shows it, at once, or a Save of its new
+   * edits with a copy (the job ID). `target`: the target that the editor shows, for that Save;
+   * without it, the target of the last export.
+   */
+  copyClip(path: string, target?: ExportTarget): Promise<ClipCopy>;
+  /** `Original`: the Save jobs of the clip stop, the edited version goes to the Recycle Bin, the clipboard follows the clip; the edits stay. */
+  revertToOriginal(path: string): Promise<ClipMeta>;
   /** Starts the OS drag-out. Call it from `dragstart`. */
   startDrag(paths: string[]): Promise<void>;
   openFolder(path: string): Promise<void>;
@@ -143,6 +154,8 @@ const tauriBackend: Backend = {
   deleteClip: (path) => invoke("delete_clip", { path }),
   undoDelete: (path) => invoke("undo_delete", { path }),
   copyToClipboard: (paths) => invoke("copy_to_clipboard", { paths }),
+  copyClip: (path, target) => invoke("copy_clip", { path, target: target ?? null }),
+  revertToOriginal: (path) => invoke("revert_to_original", { path }),
   startDrag: (paths) => invoke("start_drag", { paths }),
   openFolder: (path) => invoke("open_folder", { path }),
   readConfig: () => invoke("read_config"),

@@ -9,7 +9,6 @@ use std::path::PathBuf;
 use std::process::ChildStdin;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use fn8_types::clip::ClipMeta;
 use fn8_types::config::Config;
 use fn8_types::edit::ClipEdits;
 use fn8_types::ipc::Status;
@@ -21,9 +20,9 @@ use crate::backend::Backend;
 use crate::error::BackendError;
 use crate::export_queue::ExportQueue;
 use crate::types::{
-    AppInfo, ClipFilter, DeletedClip, ExportPrediction, ExportPredictionRequest, ExportRequest,
-    GameProgram, GameScan, GpuInfo, HotkeyTestResult, InputDevice, QueuedExport, RunningProgram,
-    StorageUsage, UI_EVENT, UiEvent, UpdateInfo,
+    AppInfo, ClipCopy, ClipFilter, DeletedClip, ExportPrediction, ExportPredictionRequest,
+    ExportRequest, ExportTarget, GameProgram, GameScan, GpuInfo, HotkeyTestResult, InputDevice,
+    LibraryClip, QueuedExport, RunningProgram, StorageUsage, UI_EVENT, UiEvent, UpdateInfo,
 };
 
 /// Tauri state that holds the active [`Backend`], its export queue, the version of a finished
@@ -113,12 +112,12 @@ pub fn complete_first_run(state: State<'_, AppState>, limit_bytes: u64) -> Comma
     text(state.backend().complete_first_run(limit_bytes))
 }
 
-/// Clips that match `filter`, in its sort order.
+/// Clips that match `filter`, in its sort order: one card for each clip.
 #[tauri::command(async)]
 pub fn list_clips(
     state: State<'_, AppState>,
     filter: Option<ClipFilter>,
-) -> CommandResult<Vec<ClipMeta>> {
+) -> CommandResult<Vec<LibraryClip>> {
     text(state.backend().list_clips(&filter.unwrap_or_default()))
 }
 
@@ -134,7 +133,7 @@ pub fn set_favorite(
     state: State<'_, AppState>,
     path: PathBuf,
     favorite: bool,
-) -> CommandResult<ClipMeta> {
+) -> CommandResult<LibraryClip> {
     text(state.backend().set_favorite(&path, favorite))
 }
 
@@ -144,7 +143,7 @@ pub fn set_title(
     state: State<'_, AppState>,
     path: PathBuf,
     title: Option<String>,
-) -> CommandResult<ClipMeta> {
+) -> CommandResult<LibraryClip> {
     text(state.backend().set_title(&path, title))
 }
 
@@ -154,7 +153,7 @@ pub fn rename_clip(
     state: State<'_, AppState>,
     path: PathBuf,
     new_stem: String,
-) -> CommandResult<ClipMeta> {
+) -> CommandResult<LibraryClip> {
     text(state.backend().rename_clip(&path, &new_stem))
 }
 
@@ -166,14 +165,33 @@ pub fn delete_clip(state: State<'_, AppState>, path: PathBuf) -> CommandResult<D
 
 /// Restore the clip that `delete_clip` removed.
 #[tauri::command(async)]
-pub fn undo_delete(state: State<'_, AppState>, path: PathBuf) -> CommandResult<ClipMeta> {
+pub fn undo_delete(state: State<'_, AppState>, path: PathBuf) -> CommandResult<LibraryClip> {
     text(state.backend().undo_delete(&path))
 }
 
-/// Put clip files on the clipboard.
+/// Put clip files on the clipboard: each clip as its current version.
 #[tauri::command(async)]
 pub fn copy_to_clipboard(state: State<'_, AppState>, paths: Vec<PathBuf>) -> CommandResult<()> {
     text(state.backend().copy_to_clipboard(&paths))
+}
+
+/// `Copy` of the editor (Ctrl+C): the clip in its current state goes to the clipboard at once,
+/// or a `Save` of its edits with a copy joins the export queue (the job ID). `target`: the
+/// target that the editor shows, for that `Save`; `null`: the target of the last export.
+#[tauri::command(async)]
+pub fn copy_clip(
+    state: State<'_, AppState>,
+    path: PathBuf,
+    target: Option<ExportTarget>,
+) -> CommandResult<ClipCopy> {
+    text(state.exports().copy_clip(&path, target))
+}
+
+/// `Original`: the `Save` jobs of the clip stop, its edited version goes to the recycler, and
+/// the clipboard follows the clip; the edits stay.
+#[tauri::command(async)]
+pub fn revert_to_original(state: State<'_, AppState>, path: PathBuf) -> CommandResult<LibraryClip> {
+    text(state.exports().revert_to_original(&path))
 }
 
 /// Start an OS drag-out of clip files. The frontend calls this from

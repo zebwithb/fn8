@@ -7,7 +7,7 @@
 
 import type { Backend } from "./backend";
 import { cappedBitrate, clipEncode, exportSettings, hasAv1, NORMAL_MAX_LIMIT_BYTES, pickOutput, predictExport, profileEncoding, videoBitrate } from "./budget";
-import { newEdits, outputMs, validateEdits } from "./edits";
+import { hasEdits, newEdits, outputMs, validateEdits } from "./edits";
 import clipsFixture from "./fixtures/clips.json";
 import configFixture from "./fixtures/config.json";
 import gameFoldersFixture from "./fixtures/game_folders.json";
@@ -24,6 +24,7 @@ import { entryFits, normalize, scanGameOf } from "./games";
 import type { GameProgram, GameScan, GameSource, ScanGame } from "./types";
 import type {
   AppInfo,
+  ClipCopy,
   ClipEdits,
   ClipFilter,
   ClipMeta,
@@ -34,6 +35,7 @@ import type {
   ExportRequest,
   ExportState,
   ExportTarget,
+  FileFacts,
   GpuInfo,
   HotkeyTestResult,
   InputDevice,
@@ -138,6 +140,7 @@ const NO_ENCODER = "No video encoder on this GPU";
 
 /** Side effects that the mock records instead of doing them. */
 export interface MockAuditLog {
+  /** Each write of the clipboard: the files, as the current version of each clip. */
   copied: string[][];
   dragged: string[][];
   opened: string[];
@@ -162,6 +165,51 @@ interface MockJob {
   stop: (() => void) | null;
 }
 
+/** The edited version of a mock clip (WP-L2): its file, its facts and the edits it applied. */
+interface MockVersion {
+  path: string;
+  facts: FileFacts;
+  edits: ClipEdits;
+  /** The target of its Save. */
+  target: ExportTarget;
+}
+
+/** True for an unfinished Save of the clip at `path` (fn8_ui export_queue `Entry::is_save_of`). */
+function isSaveOf(job: MockJob, path: string): boolean {
+  return job.request.output === "save" && job.request.clip_path === path && (job.info.state.kind === "queued" || job.info.state.kind === "running");
+}
+
+/** The edited version file of the clip at `path`: `<clip name>.edit.mp4` (fn8_library::edited_path). */
+export function editedPath(path: string): string {
+  return `${folderOf(path)}\\${fileStem(path)}.edit.mp4`;
+}
+
+/** The facts of the file of `clip`. */
+function factsOf(clip: ClipMeta): FileFacts {
+  const { bytes, duration_ms, width, height, fps, limit_bytes } = clip;
+  return { bytes, duration_ms, width, height, fps, limit_bytes };
+}
+
+/** JSON with sorted keys: two values with the same content give the same text. */
+function stableJson(value: unknown): string {
+  return JSON.stringify(value, (_, v: unknown) =>
+    v !== null && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v,
+  );
+}
+
+/** fn8_ui::edits_match: a render of `rendered` shows the stored edits (the same edits, or no edits on both sides). */
+function editsMatch(stored: ClipEdits | null, rendered: ClipEdits, durationMs: number): boolean {
+  const kept = stored !== null && hasEdits(stored, durationMs) ? stored : null;
+  return kept === null ? !hasEdits(rendered, durationMs) : stableJson(kept) === stableJson(rendered);
+}
+
+/** fn8_ui::ExportTarget::for_limit: the target of a Save of a clip with no export yet. */
+function targetForLimit(limit: number | null): ExportTarget {
+  if (limit === null || limit === 20_000_000) return { kind: "fit_20mb" };
+  if (limit === 50_000_000) return { kind: "fit_50mb" };
+  return { kind: "custom", limit_bytes: limit, max_height: null, max_fps: null };
+}
+
 export class MockBackend implements Backend {
   readonly isMock = true;
   readonly scenario: Scenario;
@@ -178,6 +226,7 @@ export class MockBackend implements Backend {
     onlineChecks: 0,
   };
   private state: Status | null = structuredClone(statusFixture) as Status;
+  /** The originals of the clips (`edited` and `last_target` stay `null` here: `card` adds them). */
   private clips: ClipMeta[] = structuredClone(clipsFixture) as ClipMeta[];
   private deleted = new Map<string, ClipMeta>();
   private config: Config = structuredClone(configFixture) as Config;
@@ -198,6 +247,12 @@ export class MockBackend implements Backend {
   private updatedVersion: string | null = null;
   /** The stored edits of each clip. */
   private edits = new Map<string, ClipEdits>();
+  /** The edited version of each clip that has one (WP-L2). */
+  private versions = new Map<string, MockVersion>();
+  /** The target of the last export of each clip. */
+  private targets = new Map<string, ExportTarget>();
+  /** The file list of the fake clipboard; `null`: no file list. */
+  private clipboard: string[] | null = null;
   /** The games of the launchers (not of `games.folders`) that the mock scan finds. */
   private launcherGames: ScanGame[] = (gameScanFixture as GameScan).games.filter((game) => game.source !== "folder");
   /** The game folders in each library folder, by the normalized path of the library. */
@@ -358,9 +413,9 @@ export class MockBackend implements Backend {
     if (this.scenario === "queue-waiting") this.config.ui.wait_for_game = true;
     for (const [title, target, state] of seeds[this.scenario] ?? []) {
       const source = clip(title);
-      const request: ExportRequest = { clip_path: source.path, edits: newEdits(source.duration_ms), target, copy_to_clipboard: true, keyframe_copy: false };
+      const request: ExportRequest = { clip_path: source.path, edits: newEdits(source.duration_ms), target, copy_to_clipboard: true, keyframe_copy: false, output: "save_as_new" };
       this.jobs.push({
-        info: { id: this.nextJobId, clip_path: source.path, target, keyframe_copy: false, state, added_unix_ms: Date.now(), run_now: false },
+        info: { id: this.nextJobId, clip_path: source.path, target, keyframe_copy: false, output: "save_as_new", state, added_unix_ms: Date.now(), run_now: false },
         request,
         config: structuredClone(this.config),
         stop: null,
@@ -375,6 +430,54 @@ export class MockBackend implements Backend {
     const clip = this.clips.find((c) => c.path === path);
     if (!clip) throw new Error(`clip not found: ${path}`);
     return clip;
+  }
+
+  /** The card of the original `clip`: the facts of its current version, its edited version and its last target (fn8_ui::LibraryClip::new). */
+  private card(clip: ClipMeta): ClipMeta {
+    const version = this.versions.get(clip.path);
+    const last_target = structuredClone(this.targets.get(clip.path) ?? null);
+    if (!version) return structuredClone({ ...clip, edited: null, last_target });
+    const up_to_date = editsMatch(this.edits.get(clip.path) ?? null, version.edits, clip.duration_ms);
+    return structuredClone({ ...clip, ...version.facts, edited: { path: version.path, up_to_date, original: factsOf(clip), target: version.target }, last_target });
+  }
+
+  /** The current version file of each clip of `paths`. */
+  private currentFiles(paths: string[]): string[] {
+    if (paths.length === 0) throw new Error("invalid input: no clip given");
+    return paths.map((path) => this.versions.get(this.find(path).path)?.path ?? path);
+  }
+
+  /** Write `files` to the fake clipboard. */
+  private writeClipboard(files: string[]) {
+    this.clipboard = [...files];
+    this.audit.copied.push([...files]);
+  }
+
+  /** The file list of the fake clipboard; `null`: no file list. */
+  clipboardFiles(): string[] | null {
+    return this.clipboard === null ? null : [...this.clipboard];
+  }
+
+  /** Put `files` on the fake clipboard as another program (or the F8 copy of the recorder) does. Not a write of fn8: `audit.copied` does not change. */
+  setClipboard(files: string[] | null) {
+    this.clipboard = files === null ? null : [...files];
+  }
+
+  /** The clipboard swap (fn8_ui::clipboard::swap_original): `from` alone on the clipboard becomes `to`. True when it wrote. */
+  private swapClipboard(from: string, to: string): boolean {
+    const files = this.clipboard;
+    if (files?.length !== 1 || files[0].toLowerCase() !== from.toLowerCase()) return false;
+    this.writeClipboard([to]);
+    return true;
+  }
+
+  /** Stop the unfinished Save jobs of the clip at `path`: a running one stops; a queued one becomes cancelled (`keepQueued`) or leaves the list. */
+  private stopSaves(path: string, keepQueued: boolean) {
+    for (const job of this.jobs.filter((j) => isSaveOf(j, path))) {
+      if (job.info.state.kind === "running") job.stop?.();
+      else if (keepQueued) job.info.state = { kind: "cancelled" };
+    }
+    if (!keepQueued) this.jobs = this.jobs.filter((j) => !(isSaveOf(j, path) && j.info.state.kind === "queued"));
   }
 
   private emit(event: UiEvent) {
@@ -475,22 +578,22 @@ export class MockBackend implements Backend {
       largest: (a, b) => b.bytes - a.bytes || newest(a, b),
       smallest: (a, b) => a.bytes - b.bytes || newest(a, b),
     };
-    return structuredClone(
-      this.clips
-        .filter((c) => !filter.favorites_only || c.favorite)
-        .filter((c) => game === null || c.game.toLowerCase() === game)
-        .filter(
-          (c) =>
-            query === null ||
-            [c.game, c.title ?? "", c.path.split(/[\\/]/).pop() ?? ""].some((s) => s.toLowerCase().includes(query)),
-        )
-        .sort(order[filter.sort]),
-    );
+    return this.clips
+      .map((c) => this.card(c))
+      .filter((c) => !filter.favorites_only || c.favorite)
+      .filter((c) => game === null || c.game.toLowerCase() === game)
+      .filter(
+        (c) =>
+          query === null ||
+          [c.game, c.title ?? "", c.path.split(/[\\/]/).pop() ?? ""].some((s) => s.toLowerCase().includes(query)),
+      )
+      .sort(order[filter.sort]);
   }
 
   async storageUsage(): Promise<StorageUsage> {
     return {
-      used_bytes: this.clips.reduce((sum, c) => sum + c.bytes, 0),
+      // Both files of each clip: the original and its edited version.
+      used_bytes: this.clips.reduce((sum, c) => sum + c.bytes + (this.versions.get(c.path)?.facts.bytes ?? 0), 0),
       cap_bytes: this.config.storage.cap_bytes,
       clip_count: this.clips.length,
       clip_folder: this.clipFolder(),
@@ -500,13 +603,13 @@ export class MockBackend implements Backend {
   async setFavorite(path: string, favorite: boolean): Promise<ClipMeta> {
     const clip = this.find(path);
     clip.favorite = favorite;
-    return structuredClone(clip);
+    return this.card(clip);
   }
 
   async setTitle(path: string, title: string | null): Promise<ClipMeta> {
     const clip = this.find(path);
     clip.title = title?.trim() || null;
-    return structuredClone(clip);
+    return this.card(clip);
   }
 
   async renameClip(path: string, newStem: string): Promise<ClipMeta> {
@@ -515,22 +618,36 @@ export class MockBackend implements Backend {
     if (FORBIDDEN_NAME.test(stem)) {
       throw new Error("invalid input: clip name contains characters forbidden in Windows file names");
     }
+    if (stem.toLowerCase().endsWith(".edit")) throw new Error("invalid input: clip name ends with .edit, the name of an edited version");
     const clip = this.find(path);
     const ext = path.slice(path.lastIndexOf(".") + 1) || "mp4";
     const newPath = `${folderOf(path)}\\${stem}.${ext}`;
     if (newPath !== path && this.clips.some((c) => c.path === newPath)) {
       throw new Error(`invalid input: a clip already exists at ${newPath}`);
     }
+    // The edits, the edited version and the target follow the clip.
+    const move = <T>(map: Map<string, T>, change: (value: T) => T = (value) => value) => {
+      const value = map.get(path);
+      if (value === undefined) return;
+      map.delete(path);
+      map.set(newPath, change(value));
+    };
+    move(this.edits);
+    move(this.versions, (version) => ({ ...version, path: editedPath(newPath) }));
+    move(this.targets);
     clip.path = newPath;
-    return structuredClone(clip);
+    return this.card(clip);
   }
 
+  /** The original and its edited version go to the recycler. The edits, the edited version and the target stay for Undo. */
   async deleteClip(path: string): Promise<DeletedClip> {
     const clip = this.find(path);
+    const card = this.card(clip);
+    if (card.edited) this.audit.recycled.push(card.edited.path);
     this.audit.recycled.push(path);
     this.clips = this.clips.filter((c) => c !== clip);
     this.deleted.set(path, clip);
-    return { clip: structuredClone(clip), can_undo: true };
+    return { clip: card, can_undo: true };
   }
 
   async undoDelete(path: string): Promise<ClipMeta> {
@@ -538,19 +655,64 @@ export class MockBackend implements Backend {
     if (!clip) throw new Error(`clip not found: ${path}`);
     this.deleted.delete(path);
     this.audit.restored.push(path);
+    const version = this.versions.get(path);
+    if (version) this.audit.restored.push(version.path);
     this.clips.push(clip);
-    return structuredClone(clip);
+    return this.card(clip);
   }
 
   async copyToClipboard(paths: string[]): Promise<void> {
-    if (paths.length === 0) throw new Error("invalid input: no clip given");
-    paths.forEach((path) => this.find(path));
-    this.audit.copied.push([...paths]);
+    this.writeClipboard(this.currentFiles(paths));
+  }
+
+  /** The Rust rule of `copy_clip`: the clip as the editor shows it at once, or a Save of new edits with a copy and `target` (else the target of the last export). */
+  async copyClip(path: string, target?: ExportTarget): Promise<ClipCopy> {
+    const card = this.card(this.find(path));
+    const original = card.edited?.original ?? factsOf(card);
+    const stored = this.edits.get(path);
+    const edits = stored && hasEdits(stored, original.duration_ms) ? structuredClone(stored) : null;
+    if (edits === null || card.edited?.up_to_date) {
+      await this.copyToClipboard([path]);
+      return { kind: "copied", path: card.edited?.path ?? path };
+    }
+    const chosen = target ?? card.last_target ?? targetForLimit(original.limit_bytes);
+    const pending = [...this.jobs]
+      .reverse()
+      .find(
+        (job) =>
+          isSaveOf(job, path) &&
+          job.request.copy_to_clipboard &&
+          stableJson(job.request.edits) === stableJson(edits) &&
+          stableJson(job.request.target) === stableJson(chosen),
+      );
+    if (pending) return { kind: "queued", id: pending.info.id };
+    const id = await this.queueExport({ clip_path: path, edits, target: chosen, copy_to_clipboard: true, keyframe_copy: false, output: "save" });
+    return { kind: "queued", id };
+  }
+
+  /** `Original`: the Save jobs of the clip stop, then the edited version goes to the recycler and the clipboard follows the clip; the edits stay. */
+  async revertToOriginal(path: string): Promise<ClipMeta> {
+    const clip = this.find(path);
+    this.stopSaves(path, true);
+    this.emitJobs();
+    while (this.jobs.some((j) => isSaveOf(j, path) && j.info.state.kind === "running")) {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      const handler = (event: UiEvent) => event.type === "exports" && resolve();
+      this.handlers.add(handler);
+      await promise;
+      this.handlers.delete(handler);
+    }
+    const version = this.versions.get(path);
+    if (version) {
+      this.audit.recycled.push(version.path);
+      this.versions.delete(path);
+      this.swapClipboard(version.path, path);
+    }
+    return this.card(clip);
   }
 
   async startDrag(paths: string[]): Promise<void> {
-    paths.forEach((path) => this.find(path));
-    this.audit.dragged.push([...paths]);
+    this.audit.dragged.push(this.currentFiles(paths));
   }
 
   async openFolder(path: string): Promise<void> {
@@ -587,12 +749,14 @@ export class MockBackend implements Backend {
   /** The export check of the Rust backend, then a job in the mock queue. */
   async queueExport(request: ExportRequest): Promise<number> {
     this.exportPrediction(request, this.config);
+    if (request.output === "save") this.stopSaves(request.clip_path, false);
     const job: MockJob = {
       info: {
         id: this.nextJobId,
         clip_path: request.clip_path,
         target: structuredClone(request.target),
         keyframe_copy: request.keyframe_copy,
+        output: request.output ?? "save_as_new",
         state: { kind: "queued" },
         added_unix_ms: Date.now(),
         run_now: false,
@@ -630,6 +794,7 @@ export class MockBackend implements Backend {
     const old = this.jobs.find((job) => job.info.id === id && (job.info.state.kind === "failed" || job.info.state.kind === "cancelled"));
     if (!old) throw new Error(`invalid input: export ${id} is not failed or cancelled`);
     this.jobs = this.jobs.filter((job) => job !== old);
+    if (old.request.output === "save") this.stopSaves(old.request.clip_path, false);
     const job: MockJob = {
       info: { ...structuredClone(old.info), id: this.nextJobId, state: { kind: "queued" }, added_unix_ms: Date.now(), run_now: false },
       request: old.request,
@@ -704,8 +869,10 @@ export class MockBackend implements Backend {
         const clip = await this.runExport(job, totalMs);
         const id = job.info.id;
         const later = this.jobs.some((j) => j.info.id > id && j.request.copy_to_clipboard && (j.info.state.kind === "queued" || j.info.state.kind === "running"));
-        const copied = job.request.copy_to_clipboard && !later;
-        if (copied) this.audit.copied.push([clip.path]);
+        let copied = job.request.copy_to_clipboard && !later;
+        if (copied) this.writeClipboard(this.currentFiles([clip.path]));
+        // The clipboard swap of a Save also reports the copy.
+        else if (job.request.output === "save" && clip.edited !== null) copied = this.swapClipboard(clip.path, clip.edited.path);
         job.info.state = { kind: "done", clip, copied };
       } catch (err) {
         const text = err instanceof Error ? err.message : String(err);
@@ -716,7 +883,7 @@ export class MockBackend implements Backend {
     this.jobRunning = false;
   }
 
-  /** One export with the config of the moment the job joined the queue. */
+  /** One export with the config of the moment the job joined the queue: the card of the result. */
   private async runExport(job: MockJob, totalMs: number): Promise<ClipMeta> {
     const { request } = job;
     const prediction = this.exportPrediction(request, job.config);
@@ -726,6 +893,20 @@ export class MockBackend implements Backend {
     }
     if (!request.keyframe_copy) await this.encode(job, totalMs);
     const target = request.target;
+    const limitBytes = target.kind === "original" ? source.limit_bytes : prediction.limit_bytes;
+    const facts: FileFacts = {
+      bytes: prediction.predicted_bytes,
+      duration_ms: prediction.output_ms,
+      width: prediction.output.width,
+      height: prediction.output.height,
+      fps: prediction.output.fps,
+      limit_bytes: limitBytes,
+    };
+    this.targets.set(source.path, structuredClone(target));
+    if (request.output === "save") {
+      this.versions.set(source.path, { path: editedPath(source.path), facts, edits: structuredClone(request.edits), target: structuredClone(target) });
+      return this.card(source);
+    }
     const suffix = request.keyframe_copy
       ? "trim"
       : target.kind === "original"
@@ -743,18 +924,15 @@ export class MockBackend implements Backend {
       path,
       game: source.game,
       created_unix_ms: Date.now(),
-      duration_ms: prediction.output_ms,
-      bytes: prediction.predicted_bytes,
-      limit_bytes: target.kind === "original" ? source.limit_bytes : prediction.limit_bytes,
-      width: prediction.output.width,
-      height: prediction.output.height,
-      fps: prediction.output.fps,
+      ...facts,
       favorite: false,
       title: source.title,
       tracks: [],
+      edited: null,
+      last_target: null,
     };
     this.clips.push(exported);
-    return structuredClone(exported);
+    return this.card(exported);
   }
 
   /**

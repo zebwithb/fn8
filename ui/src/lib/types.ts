@@ -33,14 +33,20 @@ export interface TrackInfo {
   channels: number;
 }
 
-/** fn8_types::clip::ClipMeta */
+/**
+ * fn8_ui::LibraryClip: one card of the library (WP-L2), the JSON of fn8_types::clip::ClipMeta
+ * with `edited` and `last_target`. `path` is the original and the ID of the clip in every
+ * command. `bytes`, `duration_ms`, `width`, `height`, `fps` and `limit_bytes` are the facts of
+ * the current version: the edited version when it exists, else the original. The editor
+ * edits the original: `originalOf` (exports.ts).
+ */
 export interface ClipMeta {
   path: string;
   game: string;
   /** Unix milliseconds, UTC. */
   created_unix_ms: number;
   duration_ms: number;
-  /** Size of the MP4 file. The tracks file is not counted. */
+  /** Size of the MP4 file of the current version. The tracks file is not counted. */
   bytes: number;
   limit_bytes: number | null;
   width: number;
@@ -51,7 +57,42 @@ export interface ClipMeta {
   title: string | null;
   /** The separate tracks in file order (Game, Discord, Music, Mic). Empty: no tracks file (an older clip or an export). */
   tracks: TrackInfo[];
+  /** The edited version (a render of the edits), or `null`. */
+  edited: EditedVersion | null;
+  /** The target of the last export of the clip (Save or Save as new), or `null`. */
+  last_target: ExportTarget | null;
 }
+
+/** fn8_ui::FileFacts: the size, length, picture and limit of one file of a clip. */
+export interface FileFacts {
+  bytes: number;
+  duration_ms: number;
+  width: number;
+  height: number;
+  fps: number;
+  limit_bytes: number | null;
+}
+
+/** fn8_ui::EditedVersion: the edited version of a clip, `<clip name>.edit.mp4`. */
+export interface EditedVersion {
+  path: string;
+  /** True when the stored edits are the edits of this render. */
+  up_to_date: boolean;
+  /** The facts of the original. */
+  original: FileFacts;
+  /** The target of this render (its Save). A Save as new changes `last_target`, never this one. */
+  target: ExportTarget | null;
+}
+
+/** fn8_ui::ExportOutput: `save` renders the edits into the edited version of the clip; `save_as_new` makes a new clip. */
+export type ExportOutput = "save" | "save_as_new";
+
+/** fn8_ui::ClipCopy: the answer of `copyClip` (Ctrl+C in the editor). */
+export type ClipCopy =
+  /** The clip went to the clipboard at once: `path` is the file on the clipboard. */
+  | { kind: "copied"; path: string }
+  /** The edits are not rendered yet: a Save with a copy is job `id` of the export queue. */
+  | { kind: "queued"; id: number };
 
 /** fn8_types::media::VideoCodec */
 export type VideoCodec = "h264" | "av1";
@@ -336,6 +377,8 @@ export interface ExportRequest {
   target: ExportTarget;
   copy_to_clipboard: boolean;
   keyframe_copy: boolean;
+  /** Absent: `save_as_new`, the behavior before WP-L2. The editor's Export sends `save`. */
+  output?: ExportOutput;
 }
 
 /** fn8_ui::DeletedClip */
@@ -355,7 +398,7 @@ export interface HotkeyTestResult {
 export type ExportState =
   | { kind: "queued" }
   | { kind: "running"; done_ms: number; total_ms: number }
-  /** `copied`: fn8 put the new clip on the clipboard (the copy rule: only the last job with a copy). */
+  /** `copied`: fn8 put the new clip on the clipboard (the copy rule: only the last job with a copy; or the clipboard swap of a Save). `clip`: the card of the result (Save: the source clip with its new edited version). */
   | { kind: "done"; clip: ClipMeta; copied: boolean }
   | { kind: "failed"; error: string }
   | { kind: "cancelled" };
@@ -368,6 +411,7 @@ export interface QueuedExport {
   target: ExportTarget;
   /** True for "Save copy". */
   keyframe_copy: boolean;
+  output: ExportOutput;
   state: ExportState;
   added_unix_ms: number;
   /** True after `Run now`: the job starts also while a game records with `Wait for game` on. */

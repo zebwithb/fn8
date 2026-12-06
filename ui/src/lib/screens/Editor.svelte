@@ -54,7 +54,7 @@
     truncateOutput,
     validateEdits,
   } from "../edits";
-  import { followExport } from "../exports";
+  import { followExport, originalOf } from "../exports";
   import { approxTime, clock, dateText, duration, exportFailure, fileName, format, limitMb, mb, seconds, timeOfDay } from "../format";
   import { Player, type PlayerLanes } from "../player";
   import type { ClipEdits, ClipMeta, ExportPrediction, ExportPredictionRequest, ExportTarget, LevelColumn, Segment, Speed, TrackId } from "../types";
@@ -494,27 +494,62 @@
     else void player.play(playheadMs);
   }
 
+  /** The snackbar of a copy of the original: `Over N MB` with `Fit` when it is larger than its limit, else `Copied`. */
+  function copiedSnack(bytes: number, clipLimitBytes: number | null) {
+    if (clipLimitBytes !== null && bytes > clipLimitBytes) {
+      showSnack({
+        icon: "cross",
+        text: `Over ${limitMb(clipLimitBytes)} MB`,
+        action: { label: "Fit", primary: true, run: () => (kind = clipLimitBytes === 50_000_000 ? "fit_50mb" : "fit_20mb") },
+      });
+    } else showSnack({ icon: "check", text: "Copied", keys: ["Ctrl", "V"] });
+  }
+
   async function copy(paths: string[], bytes: number, clipLimitBytes: number | null) {
     try {
       await backend.copyToClipboard(paths);
-      if (clipLimitBytes !== null && bytes > clipLimitBytes) {
-        showSnack({
-          icon: "cross",
-          text: `Over ${limitMb(clipLimitBytes)} MB`,
-          action: { label: "Fit", primary: true, run: () => (kind = clipLimitBytes === 50_000_000 ? "fit_50mb" : "fit_20mb") },
-        });
-      } else showSnack({ icon: "check", text: "Copied", keys: ["Ctrl", "V"] });
+      copiedSnack(bytes, clipLimitBytes);
     } catch {
       showSnack({ icon: "cross", text: "Failed" });
     }
   }
 
-  /** `Export` adds a job to the queue and keeps the editor open (spec section 15.7). The queue shows the end. */
+  /** Store the edits that wait for the save delay now, so the backend works on the edits of the screen. */
+  async function flushEdits() {
+    clearTimeout(saveTimer);
+    const save = pendingSave;
+    pendingSave = null;
+    await save?.();
+  }
+
+  /**
+   * The header `Copy` (Ctrl+C): the clip as the editor shows it (WP-L2). Without edits, or with
+   * saved edits, the clip goes to the clipboard at once; new edits add a Save with a copy to the
+   * queue, and the queue shows its end.
+   */
+  async function copyNow() {
+    if (!clip) return;
+    const source = clip;
+    try {
+      await flushEdits();
+      const done = await backend.copyClip(source.path, target);
+      if (done.kind === "queued") {
+        claimJob(done.id);
+        showSnack({ icon: "check", text: "Queued" });
+      } else if (done.path === source.path) copiedSnack(source.bytes, clipLimit);
+      else showSnack({ icon: "check", text: "Copied", keys: ["Ctrl", "V"] });
+    } catch {
+      showSnack({ icon: "cross", text: "Failed" });
+    }
+  }
+
+  /** `Export` is Save (WP-L2): it renders the edits into the edited version of the clip, adds the job to the queue and keeps the editor open (spec section 15.7). The queue shows the end. */
   async function exportNow() {
     if (!clip || queuedShown || !prediction || prediction.video_bitrate === null || !valid) return;
     if (kind === "original" && !edited) return copy([clip.path], clip.bytes, clipLimit);
     try {
-      await backend.queueExport({ clip_path: clip.path, edits: exportEdits, target, copy_to_clipboard: true, keyframe_copy: false });
+      await flushEdits();
+      await backend.queueExport({ clip_path: clip.path, edits: exportEdits, target, copy_to_clipboard: true, keyframe_copy: false, output: "save" });
       queuedShown = true;
       clearTimeout(queuedTimer);
       queuedTimer = window.setTimeout(() => (queuedShown = false), CONFIRM_MS);
@@ -533,6 +568,7 @@
         target: { kind: "original" },
         copy_to_clipboard: false,
         keyframe_copy: true,
+        output: "save_as_new",
       });
       claimJob(job.id);
       const made = await job.done;
@@ -550,7 +586,7 @@
   async function setFavorite() {
     if (!clip) return;
     try {
-      clip = await backend.setFavorite(clip.path, !clip.favorite);
+      clip = originalOf(await backend.setFavorite(clip.path, !clip.favorite));
     } catch {
       showSnack({ icon: "cross", text: "Failed" });
     }
@@ -562,7 +598,7 @@
     const title = titleInput?.value.trim() || null;
     if (save && title !== clip.title) {
       try {
-        clip = await backend.setTitle(clip.path, title);
+        clip = originalOf(await backend.setTitle(clip.path, title));
       } catch {
         showSnack({ icon: "cross", text: "Failed" });
       }
@@ -620,7 +656,7 @@
     const lower = key.toLowerCase();
     if (ctrl && key === "Enter") void exportNow();
     else if (ctrl && lower === "s") void saveCopy();
-    else if (ctrl && lower === "c" && !typing) void copy([clip.path], clip.bytes, clipLimit);
+    else if (ctrl && lower === "c" && !typing) void copyNow();
     else if (ctrl && lower === "z" && !typing) (event.shiftKey ? redo : undo)();
     else if (ctrl && lower === "y" && !typing) redo();
     else if (key === "Escape") {
@@ -656,11 +692,13 @@
   onMount(() => {
     void (async () => {
       const clips = await backend.listClips({ game: null, favorites_only: false, query: null, sort: "newest" });
-      const found = clips.find((c) => c.path === path);
-      if (!found) {
+      const listed = clips.find((c) => c.path === path);
+      if (!listed) {
         missing = true;
         return;
       }
+      // The editor edits the original; the card shows the current version.
+      const found = originalOf(listed);
       const ids = TRACK_ORDER.filter((id) => found.tracks.some((t) => t.id === id));
       let start = newEdits(found.duration_ms, ids);
       try {
@@ -809,7 +847,7 @@
         </p>
       </div>
       <SizeBadge bytes={c.bytes} limit={clipLimit} />
-      <button class="btn" type="button" onclick={() => copy([c.path], c.bytes, clipLimit)}>Copy<span class="hint">Ctrl+C</span></button>
+      <button class="btn" type="button" onclick={copyNow}>Copy<span class="hint">Ctrl+C</span></button>
       <span class="menu-anchor">
         <button
           class="icon-btn"
