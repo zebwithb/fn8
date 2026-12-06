@@ -38,8 +38,8 @@ A second package (WP-D8, design, runs now) designs the visible game list for Set
 - `crates/fn8-games/**` (new crate)
 - `crates/fn8-input/**`, `crates/fn8/**`
 - `Cargo.toml` (root): only the line `fn8-games = { path = "crates/fn8-games" }` in `[workspace.dependencies]`. `Cargo.lock`.
-- Contract files, only the named parts: `crates/fn8-types/src/config.rs` (`GamesConfig`), `crates/fn8-types/src/events.rs` (`ForegroundWindow`), `crates/fn8-types/src/ipc.rs` (`Status.game`)
-- For the new config field: in `crates/fn8-ui/**` only what the field needs (the writer and its tests in `src/config_store.rs`, and a test that builds a `GamesConfig`), `ui/src/lib/types.ts`, `ui/src/lib/contract.test.ts`, `ui/src/lib/fixtures/config.json`
+- Contract files, only the named parts: `crates/fn8-types/src/config.rs` (`GamesConfig`), `crates/fn8-types/src/events.rs` (`ForegroundWindow`), `crates/fn8-types/src/ipc.rs` (`Status.game`, and the new `Status.game_path`)
+- For the new config field and the new `Status` field: in `crates/fn8-ui/**` only what the 2 fields need (the writer and its tests in `src/config_store.rs`, a test that builds a `GamesConfig`, the `Status` literals in `src/backend.rs` and `src/real.rs`), `ui/src/lib/types.ts`, `ui/src/lib/contract.test.ts`, and the fixtures `config.json`, `status.json` and `events.json` in `ui/src/lib/fixtures/`
 - For the row and the name: `ui/src/lib/screens/Settings.svelte` (section Games only), `ui/src/lib/format.ts`, `ui/src/lib/components/TopBar.svelte`, `ui/src/lib/mock.ts`, the CSS file of the row if needed
 - `docs/games.md` (new), `docs/PLAN.md` (the game detection texts), `CONTRIBUTING.md` (2 lines that point to `docs/games.md`), other docs that name `should_arm` or `NON_GAME_EXES`
 
@@ -133,12 +133,12 @@ Each name is safe for a Windows folder: no `< > : " / \ | ? *`, no control chara
 ### 6. The recorder (`crates/fn8`)
 
 1. `GameController` decides with the index. `ArmedGame` holds the name. The line in the log becomes `Game: VALORANT (VALORANT-Win64-Shipping.exe, process 1234), window client 2560x1439.`
-2. `Status.game` is the name of the game, not the file name. Update its doc comment and the consumers (`gameName` in the UI strips `.exe`: remove what is obsolete).
+2. `Status.game` is the name of the game, not the file name. Update its doc comment and the consumers (`gameName` in the UI strips `.exe`: remove what is obsolete). New field `Status.game_path: Option<PathBuf>`, directly after `game`: the full path of the program of the armed game, and `None` when `game` is `None`. `ArmedGame` holds the path. The UI of WP-U4 needs it (the button `Ignore` of WP-D8). The UI does not show it in this package, and fn8 does not write it to the log at the info level. A status line of an older recorder has no such field: it reads as `None`.
 3. fn8 scans:
    - at the start, on a worker thread. The hotkey, the tray and the watcher do not wait for it. Until it ends, the index has the settings and the index file only.
    - after each config reload.
    - when a program gets focus that is not in the index and not in `not_games`, and it is fullscreen or below a library folder, and the last scan started more than 60 s ago. The decision for that window waits for this scan, at most 1 s. So the first clip of a new game has the name from the launcher.
-4. When a scan ends and no game is armed, fn8 decides again for the window that has focus. A game that is armed stays armed, as after a config reload today. A scan request that comes while a scan runs does not start a second scan at the same time: one more scan follows.
+4. When a scan ends and no game is armed, fn8 decides again for the window that has focus. A scan request that comes while a scan runs does not start a second scan at the same time: one more scan follows. A game that is armed stays armed, with one exception (a request of WP-D8): after a config reload, if an entry of `games.deny` fits the program of the armed game, fn8 disarms it at once. The buffer stops, and fn8 waits for a game. So `Never`, and later `Ignore` and the switch of a game, apply at once. No other change disarms a game: `auto_arm` off, an entry removed from `games.allow`, a folder removed from `games.folders`, a scan with a new result.
 5. The scan never runs on a capture, encode, audio or save thread.
 6. After a scan with a changed result, and at the start, one line in the log with counts only, for example `Games: 41 found (Steam 30, Epic 6, Riot 2, Folder 3).` No game names at the info level: users paste logs into public issues.
 7. `--game <exe>` stays: it adds the file name to the allow list for this run.
@@ -167,8 +167,8 @@ Each name is safe for a Windows folder: no `< > : " / \ | ? *`, no control chara
 4. The index file test of section 2. It also fails on a bad input for each rule.
 5. Names: a table test for section 5, with at least `F.E.A.R.`, `The Elder Scrolls V: Skyrim`, a name with `?`, a name with `®`, `CON`, an empty name, and a name of 120 characters.
 6. A live test (`live_`, ignored): a scan of this PC does not panic, each game has a name and a folder that exists, the IDs are unique, and the scan takes less than 1 s. It prints the count for each source and the time. Report these numbers. Never write the names of the games of this PC to a file or to your report.
-7. Controller tests with fake events: a known game starts the buffer in a small window; it stays on at a focus loss; a second game switches; `auto_arm` off leaves only `allow`; the scan rule of section 6.3 with a fake clock (one scan in 60 s, no scan for a program in `not_games`, the decision waits for the scan).
-8. `Status.game` and the clip folder have the name of section 5 (a test at the level where the path is made).
+7. Controller tests with fake events: a known game starts the buffer in a small window; it stays on at a focus loss; a second game switches; `auto_arm` off leaves only `allow`; the scan rule of section 6.3 with a fake clock (one scan in 60 s, no scan for a program in `not_games`, the decision waits for the scan). Config reload: a new `deny` entry in each of the 3 forms (file name, full path, folder) disarms the armed game; a reload that only turns `auto_arm` off, or only removes the `allow` entry of the armed game, does not.
+8. `Status.game` and the clip folder have the name of section 5 (a test at the level where the path is made). `Status.game_path` is the full path of the armed program while its buffer runs, and `None` with no game. The wire test reads a status line without `game_path` as `None`. The UI contract test has the field.
 9. Old settings survive: a `config.toml` of an older fn8 (no `folders` key, values that are not the default in each section, comments) keeps each value and each comment after the first write that adds a folder.
 10. The idle cost test of `crates/fn8` passes: the index adds no work while fn8 waits.
 11. Through `scripts/low.cmd`: `cargo fmt --all --check`; `cargo clippy -p fn8-games -p fn8-input -p fn8 -p fn8-types -p fn8-ui --all-targets -- -D warnings`; `cargo test -p fn8-games -p fn8-input -p fn8 -p fn8-types -p fn8-ui`; the `live_` tests of `fn8-games` and `fn8-input`; in `ui/`: `bun run check`, `bun test`, `bun run design-check`.
