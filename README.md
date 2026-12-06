@@ -10,17 +10,19 @@ A lean game clip recorder for Windows, written in Rust. It captures the game win
 
 - **F8 to clip.** The game still receives the key.
 - **Game window only.** Finds your installed games (Steam, Epic, Riot, Battle.net and more); notifications and other windows stay out.
-- **Separate sound tracks.** Game, Discord voice and mic, each with its own volume.
-- **Fits Discord.** 20 MB (free) or 50 MB (Nitro).
+- **Separate sound tracks.** Game, Discord voice, music and mic, each with its own volume.
+- **Fits Discord.** 20 MB (free) or 50 MB (Nitro Basic).
 - **Profiles.** Fluid (AV1, 60 fps), Sharp (AV1, largest picture), Classic (H.264).
-- **Editor.** Cut, speed, 9:16 crop, text, Smooth motion.
+- **Editor.** Cut, speed, 9:16 crop, text, Smooth motion. Exports wait in a queue.
+- **Advanced mode.** Resolution, size limits up to 1 GB, fixed bitrate or quality, up to 240 fps.
 - **Private.** No account, no upload, no ads.
 
 ## Requirements
 
 - Windows 10 (2004 or later) or Windows 11, x64
-- NVIDIA GPU with NVENC. AV1 needs an RTX 40 series card; older cards use H.264.
-- AMD and Intel GPUs: planned.
+- NVIDIA GPU with NVENC, or AMD GPU with a video encoder (RX 5000 and newer). AV1 needs an RTX 40 or RX 7000 series card; older cards use H.264.
+- AMD support is new and not yet tested on real hardware: run `fn8.exe --self-test` and open an issue with the result.
+- Intel GPUs: planned.
 
 ## Install
 
