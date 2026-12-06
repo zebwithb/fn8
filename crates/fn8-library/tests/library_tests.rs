@@ -924,7 +924,21 @@ fn scan_pairs_tracks_files_and_never_lists_them_as_clips() {
     .unwrap();
     assert_eq!(read_track_list(&a_tracks).unwrap(), three_tracks());
     let odd = game_dir.join("odd.tracks.m4a");
-    fs::write(&odd, build_tracks_file(&[("Music", 2), ("Mic", 1)])).unwrap();
+    fs::write(&odd, build_tracks_file(&[("Crowd", 2), ("Mic", 1)])).unwrap();
+    // WP-A6: a file with the Music track reads all four, in file order.
+    let four = game_dir.join("four.tracks.m4a");
+    fs::write(
+        &four,
+        build_tracks_file(&[("Game", 2), ("Discord", 2), ("Music", 2), ("Mic", 1)]),
+    )
+    .unwrap();
+    assert_eq!(
+        read_track_list(&four).unwrap(),
+        TrackId::ALL
+            .map(|id| TrackInfo::new(id, id.channels()))
+            .to_vec()
+    );
+    fs::remove_file(&four).unwrap();
     assert_eq!(
         read_track_list(&odd).unwrap(),
         vec![TrackInfo::new(TrackId::Mic, 1)]

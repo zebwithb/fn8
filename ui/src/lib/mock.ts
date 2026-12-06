@@ -869,17 +869,17 @@ const SPEECH: Record<"discord" | "mic", [number, number, number][]> = {
   ],
 };
 /** The tone of each mock track, so a test can hear which track plays. */
-export const MOCK_TONE_HZ: Record<TrackId, number> = { game: 220, discord: 440, mic: 880 };
+export const MOCK_TONE_HZ: Record<TrackId, number> = { game: 220, discord: 440, music: 660, mic: 880 };
 
 /**
  * The sound of a mock track: the moments of the design mockups (fights in the game, speech
- * on Discord and the microphone) as a tone with noise, the same on each run.
+ * on Discord and the microphone, steady music) as a tone with noise, the same on each run.
  */
 export function mockTrackAudio(id: TrackId, durationMs: number): TrackAudio {
   const channels = id === "mic" ? 1 : 2;
   const frames = Math.floor((durationMs * MOCK_RATE) / 1000);
   const samples = new Float32Array(frames * channels);
-  let seed = { game: 11, discord: 23, mic: 37 }[id];
+  let seed = { game: 11, discord: 23, music: 31, mic: 37 }[id];
   const random = () => {
     seed = (Math.imul(seed, 1_103_515_245) + 12_345) >>> 0;
     return seed / 4_294_967_296;
@@ -893,6 +893,8 @@ export function mockTrackAudio(id: TrackId, durationMs: number): TrackAudio {
       if (id === "game") {
         const fight = Math.max(...GAME_FIGHTS.map(([center, width, strength]) => strength * Math.exp(-(((at - center) / width) ** 2))));
         db = -40 + 23 * fight + 2 * Math.sin(frame * 0.0005) + (random() - 0.5) * 4;
+      } else if (id === "music") {
+        db = -30 + (random() - 0.5) * 3;
       } else {
         const speech = SPEECH[id].find(([start, end]) => at >= start && at < end);
         db = speech && random() >= 0.16 ? speech[2] - random() * 9 : null;

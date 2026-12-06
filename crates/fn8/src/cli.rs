@@ -29,8 +29,8 @@ Flags:
                       default window).
   --mic on|off        Mix the microphone into the clip (config: audio.microphone, default on;
                       the device: audio.microphone_device, default the Windows default input).
-  --discord on|off    Mix Discord voice chat into the clip, with --game (config: audio.discord_voice,
-                      default on). System audio already contains Discord.
+  --discord on|off    Mix Discord voice chat into the clip, as its own track (config:
+                      audio.discord_voice, default on). The music apps: audio.music, default on.
   --normalize on|off  Even out the clip loudness on save (config: audio.normalize, default on).
   --seconds N         Clip length in seconds (config: clip.seconds, default 30).
   --limit-mb N        Size limit of a clip in MB, 1 MB = 1,000,000 bytes (config: clip.limit_bytes,

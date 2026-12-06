@@ -111,7 +111,7 @@ const clipEdits = object<ClipEdits>({
   parts: array(object<Part>({ start_ms: uint, end_ms: uint, removed: bool, speed: oneOf("0.5x", "1x", "2x", "4x") })),
   crop_9x16: nullable(num),
   texts: array(object<TextItem>({ start_ms: uint, end_ms: uint, text: str, x: num, y: num, size: oneOf("s", "m", "l") })),
-  tracks: array(object<TrackMix>({ id: oneOf("game", "discord", "mic"), gain_db: int, muted: bool })),
+  tracks: array(object<TrackMix>({ id: oneOf("game", "discord", "music", "mic"), gain_db: int, muted: bool })),
   mix_gain_db: int,
   mix_muted: bool,
   smooth: bool,
@@ -161,7 +161,7 @@ const clipMeta = object<ClipMeta>({
   favorite: bool,
   title: nullable(str),
   tracks: array(
-    object<TrackInfo>({ id: oneOf("game", "discord", "mic"), title: oneOf("Game", "Discord", "Mic"), channels: uint }),
+    object<TrackInfo>({ id: oneOf("game", "discord", "music", "mic"), title: oneOf("Game", "Discord", "Music", "Mic"), channels: uint }),
   ),
 });
 
@@ -194,7 +194,7 @@ const checks = {
   config: object<Config>({
     clip: object<ClipConfig>({ seconds: uint, limit_bytes: uint, profile: oneOf("fluid", "sharp", "classic"), copy_to_clipboard: bool, resolution: oneOf("auto", "720p", "1080p", "1440p", "2160p") }),
     capture: object<CaptureConfig>({ mode: oneOf("monitor", "window"), max_fps: uint, cursor: bool }),
-    audio: object<AudioConfig>({ source: oneOf("game_only", "system", "off"), microphone: bool, microphone_device: nullable(str), discord_voice: bool, bitrate: uint, normalize: bool }),
+    audio: object<AudioConfig>({ source: oneOf("game_only", "system", "off"), microphone: bool, microphone_device: nullable(str), discord_voice: bool, music: bool, bitrate: uint, normalize: bool }),
     hotkey: object<HotkeyConfig>({ save_vk: uint }),
     confirm: object<ConfirmConfig>({ sound: bool, volume: uint }),
     storage: object<StorageConfig>({ folder: nullable(str), cap_bytes: nullable(uint) }),

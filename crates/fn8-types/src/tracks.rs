@@ -1,8 +1,10 @@
 //! The separate sound tracks of a clip (WP-A4, `design/v2/spec.md` sections 6.13 and 13.4).
 //!
 //! The clip for Discord keeps one mixed AAC track. Next to it, `<clip name>.tracks.m4a` holds
-//! one AAC track for each source that was on: [`TrackId::Game`], [`TrackId::Discord`] and
-//! [`TrackId::Mic`], in this order. A source that was off has no track.
+//! one AAC track for each source that was on: [`TrackId::Game`], [`TrackId::Discord`],
+//! [`TrackId::Music`] and [`TrackId::Mic`], in this order. A source that was off has no track.
+//! A reader matches the tracks by their title, never by their position: files from before
+//! WP-A6 have no `Music` track.
 //!
 //! Rules of the file:
 //!
@@ -47,23 +49,34 @@ pub fn is_tracks_path(path: &Path) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TrackId {
-    /// The game (process loopback), or all system audio when fn8 records system audio.
+    /// The game (process loopback). In a clip without a game (Desktop), every app that is not
+    /// Discord, a music app or fn8; on Windows without process loopback, all system audio.
     Game,
     /// The voice of the running Discord clients.
     Discord,
+    /// The running music apps and browsers (WP-A6). The owner (2026-12-06): "in one of recent
+    /// clips i could tell game audio, discord audio and music audio were all getting
+    /// recorded, but i would like to split them all".
+    Music,
     /// The microphone.
     Mic,
 }
 
 impl TrackId {
     /// All tracks in the order of the file and of the editor lanes.
-    pub const ALL: [TrackId; 3] = [TrackId::Game, TrackId::Discord, TrackId::Mic];
+    pub const ALL: [TrackId; 4] = [
+        TrackId::Game,
+        TrackId::Discord,
+        TrackId::Music,
+        TrackId::Mic,
+    ];
 
-    /// The track title in the file and in the editor: `Game`, `Discord` or `Mic`.
+    /// The track title in the file and in the editor: `Game`, `Discord`, `Music` or `Mic`.
     pub const fn title(self) -> &'static str {
         match self {
             TrackId::Game => "Game",
             TrackId::Discord => "Discord",
+            TrackId::Music => "Music",
             TrackId::Mic => "Mic",
         }
     }
@@ -73,10 +86,11 @@ impl TrackId {
         TrackId::ALL.into_iter().find(|id| id.title() == title)
     }
 
-    /// The channels of the track: stereo for the game and Discord, mono for the microphone.
+    /// The channels of the track: stereo for the game, Discord and music, mono for the
+    /// microphone.
     pub const fn channels(self) -> u16 {
         match self {
-            TrackId::Game | TrackId::Discord => 2,
+            TrackId::Game | TrackId::Discord | TrackId::Music => 2,
             TrackId::Mic => 1,
         }
     }
@@ -84,7 +98,7 @@ impl TrackId {
     /// The AAC bitrate of the track in bits per second.
     pub const fn bitrate(self) -> u32 {
         match self {
-            TrackId::Game | TrackId::Discord => 96_000,
+            TrackId::Game | TrackId::Discord | TrackId::Music => 96_000,
             TrackId::Mic => 64_000,
         }
     }
@@ -94,7 +108,8 @@ impl TrackId {
         match self {
             TrackId::Game => 0,
             TrackId::Discord => 1,
-            TrackId::Mic => 2,
+            TrackId::Music => 2,
+            TrackId::Mic => 3,
         }
     }
 }
@@ -104,7 +119,7 @@ impl TrackId {
 pub struct TrackInfo {
     /// The source.
     pub id: TrackId,
-    /// The title in the file (`Game`, `Discord` or `Mic`).
+    /// The title in the file (`Game`, `Discord`, `Music` or `Mic`).
     pub title: String,
     /// The channels in the file: 1 or 2.
     pub channels: u16,
@@ -146,6 +161,18 @@ mod tests {
             assert_eq!(TrackId::ALL[id.index()], id);
         }
         assert_eq!(TrackId::from_title("Mix"), None);
+        assert_eq!(TrackId::from_title("Music"), Some(TrackId::Music));
+        let mut sorted = TrackId::ALL;
+        sorted.sort();
+        assert_eq!(
+            sorted,
+            TrackId::ALL,
+            "Ord is the file order (TrackRing sorts by it)"
+        );
+        assert_eq!(
+            serde_json::to_string(&TrackId::Music).unwrap(),
+            r#""music""#
+        );
         let info = TrackInfo::new(TrackId::Mic, 1);
         let json = serde_json::to_string(&info).unwrap();
         assert_eq!(json, r#"{"id":"mic","title":"Mic","channels":1}"#);

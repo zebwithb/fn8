@@ -1,11 +1,11 @@
-//! WASAPI process loopback (game and Discord), system loopback fallback, and optional microphone capture.
+//! WASAPI process loopback (the game, Discord, the music apps and the apps of a Desktop clip),
+//! the system loopback fallback, and the optional microphone.
 
-use std::collections::HashSet;
 use std::mem::size_of;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use fn8_types::Ticks;
 use fn8_types::media::{AudioChunk, AudioSink};
@@ -28,8 +28,8 @@ use windows::Win32::System::Threading::{
 };
 use windows::core::HRESULT;
 
+use crate::apps::{AppPlanner, AppRouter, AppSource, LiveView, RouteRules};
 use crate::device::{MicEndpoint, choose_input_device, endpoint_name, enumerate_input_devices};
-use crate::discord::{DiscordRoot, find_running_discord_roots};
 use crate::mixer::{MultiStreamMixer, StreamId};
 
 /// Output sample rate of [`AudioCapture`] in Hz.
@@ -69,30 +69,32 @@ const MAX_FUTURE_TIMESTAMP: Ticks = Ticks::from_millis(100);
 /// Minimum step size (`10 ms` = 480 frames at 48 kHz) for real-time output chunks.
 const REALTIME_EMIT_MIN_STEP: Ticks = Ticks::from_millis(10);
 
-/// Interval between rescans for newly started or exited Discord root processes.
-const DISCORD_RESCAN_INTERVAL: Duration = Duration::from_secs(5);
-
 /// Audio source target for [`AudioCapture::start`] and [`AudioPlan::primary`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AudioTarget {
     /// Capture only the audio of `pid` and its child processes via WASAPI process loopback.
-    /// If process loopback fails, [`AudioCapture`] falls back to [`AudioTarget::System`].
+    /// If process loopback fails, [`AudioCapture`] records like [`AudioTarget::System`].
     Process(u32),
-    /// Capture all system audio from the default output endpoint.
+    /// No game: every app that plays sound, each by process loopback, in the `Game`,
+    /// `Discord` and `Music` tracks (WP-A6). Without process loopback (Windows build before
+    /// [`MIN_PROCESS_LOOPBACK_BUILD`], or activation fails), the loopback of the default
+    /// output device as one `Game` track.
     System,
 }
 
 /// Multi-source capture plan passed to [`AudioCapture::start_plan`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AudioPlan {
-    /// Primary audio source: a game process tree or all system audio.
+    /// Primary audio source: a game process tree or all apps.
     pub primary: AudioTarget,
     /// Capture running Discord desktop clients (`Discord.exe`, `DiscordPTB.exe`,
-    /// `DiscordCanary.exe`) via process loopback and mix them into the output.
-    ///
-    /// Ignored when `primary` is [`AudioTarget::System`] (or falls back to it),
-    /// because system loopback already contains Discord audio.
+    /// `DiscordCanary.exe`) via process loopback, as the `Discord` track. `false` keeps
+    /// Discord out of every track. Ignored with the system loopback, which holds all sound.
     pub discord_voice: bool,
+    /// Capture the music apps and browsers ([`crate::MUSIC_EXES`]) via process loopback, as
+    /// the `Music` track (WP-A6). `false` keeps them out of every track. Ignored with the
+    /// system loopback, which holds all sound.
+    pub music: bool,
     /// Mix a Windows capture device (microphone) into the output.
     pub microphone: bool,
     /// Endpoint ID of the microphone (see [`crate::InputDevice::id`]). `None` = the Windows
@@ -115,10 +117,14 @@ pub trait TrackSink: Send + Sync {
 pub enum SourceKind {
     /// Primary game process loopback (`AudioTarget::Process(pid)`).
     Game,
-    /// System-wide output loopback (`AudioTarget::System`, requested or fallback).
+    /// System-wide output loopback (no process loopback on this PC).
     System,
     /// Discord voice client process loopback (`Discord.exe`, `DiscordPTB.exe`, `DiscordCanary.exe`).
     Discord,
+    /// A music app or browser process loopback (the `Music` track).
+    Music,
+    /// One app of a Desktop clip (no game) in the `Game` track, by process loopback.
+    App,
     /// Microphone: the chosen capture device or the Windows default input device.
     Microphone,
 }
@@ -129,9 +135,9 @@ pub struct SourceStatus {
     /// Role of this source in the mix.
     pub kind: SourceKind,
     /// Process ID for process-loopback sources, or `None` for system audio,
-    /// microphone, or a waiting Discord slot when no Discord process runs.
+    /// microphone, or a waiting Discord or music slot when no such app runs.
     pub pid: Option<u32>,
-    /// Optional executable or source label (for example `"Discord.exe"` or `"DiscordPTB.exe"`).
+    /// Optional executable or source label (for example `"Discord.exe"` or `"Spotify.exe"`).
     pub name: Option<String>,
     /// Whether the WASAPI stream for this source is currently open and capturing.
     pub attached: bool,
@@ -159,15 +165,17 @@ pub enum AudioError {
     StartupAborted,
 }
 
-/// Returns `true` when Discord process loopback should be active for `plan`
-/// given the `active_primary` target actually opened.
-///
-/// With `primary = System` (or when `Process(pid)` falls back to `System`),
-/// system audio already contains Discord, so Discord process loopback is ignored.
-pub fn should_capture_discord(plan: &AudioPlan, active_primary: AudioTarget) -> bool {
-    plan.discord_voice
-        && !matches!(plan.primary, AudioTarget::System)
-        && !matches!(active_primary, AudioTarget::System)
+/// Returns `true` when Discord process loopback should be active for `plan`.
+/// `process_loopback`: the capture records by process loopback (false: the system loopback,
+/// which already contains Discord).
+pub fn should_capture_discord(plan: &AudioPlan, process_loopback: bool) -> bool {
+    plan.discord_voice && process_loopback
+}
+
+/// Returns `true` when the music apps should be captured for `plan` (the `Music` track).
+/// `process_loopback` as in [`should_capture_discord`].
+pub fn should_capture_music(plan: &AudioPlan, process_loopback: bool) -> bool {
+    plan.music && process_loopback
 }
 
 /// Thread-safe RAII wrapper around a manual-reset Win32 event `HANDLE`.
@@ -322,35 +330,70 @@ fn verify_process_alive(pid: u32) -> Result<(), String> {
     Ok(())
 }
 
-/// Selects `Process(pid)` when `open_process` succeeds, or falls back to `System` and
-/// records the failure reason when `open_process` returns an error.
-fn open_with_fallback<T, EProc, ESys>(
-    target: AudioTarget,
-    open_process: impl FnOnce(u32) -> Result<T, EProc>,
-    open_system: impl FnOnce() -> Result<T, ESys>,
-) -> Result<(T, AudioTarget, Option<String>), ESys>
-where
-    EProc: std::fmt::Display,
-{
-    match target {
-        AudioTarget::System => {
-            let stream = open_system()?;
-            Ok((stream, AudioTarget::System, None))
+/// What a capture records as its base: the game tree, each app on its own, or the system
+/// loopback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+    /// The game tree by process loopback (`AudioTarget::Process`).
+    Game(u32),
+    /// No game: each app by process loopback (a Desktop clip, WP-A6).
+    Apps,
+    /// No process loopback on this PC: the loopback of the default output device, as one
+    /// `Game` track.
+    SystemLoopback,
+}
+
+impl Mode {
+    /// The target as [`AudioCapture::active_target`] reports it.
+    fn target(self) -> AudioTarget {
+        match self {
+            Mode::Game(pid) => AudioTarget::Process(pid),
+            Mode::Apps | Mode::SystemLoopback => AudioTarget::System,
         }
-        AudioTarget::Process(pid) => match open_process(pid) {
-            Ok(stream) => Ok((stream, AudioTarget::Process(pid), None)),
+    }
+}
+
+/// Opens the primary source of `plan`: the game tree when it opens; else each app on its
+/// own when process loopback works on this PC; else the system loopback. Returns the mode,
+/// the primary stream (none for [`Mode::Apps`]) and the reason why the game or process
+/// loopback is not recorded. `allow_process_loopback = false` forces the system loopback
+/// (tests).
+fn open_primary(
+    plan: &AudioPlan,
+    allow_process_loopback: bool,
+) -> Result<(Mode, Option<OpenWasapiStream>, Option<String>), AudioError> {
+    let available = if allow_process_loopback {
+        Ok(())
+    } else {
+        Err("process loopback is off for this capture".to_owned())
+    };
+    let game_error = match (plan.primary, &available) {
+        (AudioTarget::Process(pid), Ok(())) => match open_process_loopback_stream(pid) {
+            Ok(stream) => return Ok((Mode::Game(pid), Some(stream), None)),
             Err(reason) => {
-                let reason_text = reason.to_string();
-                tracing::warn!(
-                    pid,
-                    reason = %reason_text,
-                    "process loopback unavailable; falling back to system loopback"
-                );
-                let stream = open_system()?;
-                Ok((stream, AudioTarget::System, Some(reason_text)))
+                tracing::warn!(pid, reason = %reason, "game process loopback unavailable; recording each app");
+                Some(reason)
             }
         },
+        _ => None,
+    };
+    match available.and_then(|()| probe_process_loopback()) {
+        Ok(()) => Ok((Mode::Apps, None, game_error)),
+        Err(why) => {
+            tracing::warn!(
+                reason = %why,
+                "process loopback unavailable; recording the system loopback as one track"
+            );
+            let stream = open_system_loopback_stream()?;
+            Ok((Mode::SystemLoopback, Some(stream), game_error.or(Some(why))))
+        }
     }
+}
+
+/// Checks that process loopback works on this PC: activates (and drops) a loopback client
+/// of this process. No sound plays and nothing shows in the Volume Mixer.
+fn probe_process_loopback() -> Result<(), String> {
+    open_process_loopback_stream(std::process::id()).map(drop)
 }
 
 struct OpenWasapiStream {
@@ -534,163 +577,350 @@ fn packet_time(info: &BufferInfo) -> Option<Ticks> {
     (time <= qpc_now_ticks() + MAX_FUTURE_TIMESTAMP).then_some(time)
 }
 
-/// Drains all queued packets from `stream` into `mixer` under `stream_id`.
-///
-/// Returns `false` when WASAPI reports a read/query error on the stream.
-fn drain_stream_packets(
-    stream: &OpenWasapiStream,
-    stream_id: StreamId,
-    label: &str,
-    raw_buf: &mut Vec<u8>,
-    decoded_buf: &mut Vec<f32>,
-    mixer: &mut MultiStreamMixer,
-) -> bool {
-    let bytes_per_frame = stream.channels as usize * BYTES_PER_SAMPLE;
-    loop {
-        let next_frames = match stream.capture.get_next_packet_size() {
-            Ok(Some(n)) if n > 0 => n as usize,
-            Ok(_) => return true,
-            Err(err) => {
-                tracing::warn!(source = label, "WASAPI packet query error: {err}");
-                return false;
-            }
-        };
-        let min_bytes = next_frames * bytes_per_frame;
-        if raw_buf.len() < min_bytes {
-            raw_buf.resize(min_bytes, 0);
-        }
-        match stream.capture.read_from_device(raw_buf) {
-            Ok((frames_read, info)) if frames_read > 0 => {
-                let sample_count = frames_read as usize * stream.channels as usize;
-                if info.flags.silent {
-                    decoded_buf.clear();
-                    decoded_buf.resize(sample_count, 0.0);
-                } else {
-                    let valid_bytes = frames_read as usize * bytes_per_frame;
-                    decode_f32_le(&raw_buf[..valid_bytes], decoded_buf);
-                }
+/// The scratch buffers of the packet reads, shared by all streams of the audio thread.
+pub(crate) struct DrainBuffers {
+    raw: Vec<u8>,
+    decoded: Vec<f32>,
+}
 
-                let pkt_time = packet_time(&info).unwrap_or_else(|| {
-                    mixer
-                        .stream_next_time(stream_id)
-                        .unwrap_or_else(qpc_now_ticks)
-                });
-                mixer.push_samples(stream_id, pkt_time, decoded_buf, stream.channels);
-            }
-            Ok(_) => return true,
-            Err(err) => {
-                tracing::warn!(source = label, "WASAPI read error: {err}");
-                return false;
-            }
+impl DrainBuffers {
+    /// Buffers for 1 s of stereo float packets.
+    pub(crate) fn new() -> DrainBuffers {
+        DrainBuffers {
+            raw: vec![0_u8; SAMPLE_RATE as usize * BYTES_PER_FRAME],
+            decoded: Vec::with_capacity(SAMPLE_RATE as usize * CHANNELS as usize / 10),
         }
     }
 }
 
-struct ActiveDiscordStream {
-    pid: u32,
-    exe: String,
-    stream: OpenWasapiStream,
+/// One capture stream: WASAPI, or a fake in the tests.
+pub(crate) trait SourceStream {
+    /// Moves all queued packets into `mixer` under `id`. `false` on a read error.
+    fn drain(
+        &self,
+        id: StreamId,
+        label: &str,
+        bufs: &mut DrainBuffers,
+        mixer: &mut MultiStreamMixer,
+    ) -> bool;
+    /// Stops the stream. The packets that are queued can still be drained.
+    fn stop(&self);
+}
+
+impl SourceStream for OpenWasapiStream {
+    fn drain(
+        &self,
+        id: StreamId,
+        label: &str,
+        bufs: &mut DrainBuffers,
+        mixer: &mut MultiStreamMixer,
+    ) -> bool {
+        let bytes_per_frame = self.channels as usize * BYTES_PER_SAMPLE;
+        loop {
+            let next_frames = match self.capture.get_next_packet_size() {
+                Ok(Some(n)) if n > 0 => n as usize,
+                Ok(_) => return true,
+                Err(err) => {
+                    tracing::warn!(source = label, "WASAPI packet query error: {err}");
+                    return false;
+                }
+            };
+            let min_bytes = next_frames * bytes_per_frame;
+            if bufs.raw.len() < min_bytes {
+                bufs.raw.resize(min_bytes, 0);
+            }
+            match self.capture.read_from_device(&mut bufs.raw) {
+                Ok((frames_read, info)) if frames_read > 0 => {
+                    let sample_count = frames_read as usize * self.channels as usize;
+                    if info.flags.silent {
+                        bufs.decoded.clear();
+                        bufs.decoded.resize(sample_count, 0.0);
+                    } else {
+                        let valid_bytes = frames_read as usize * bytes_per_frame;
+                        decode_f32_le(&bufs.raw[..valid_bytes], &mut bufs.decoded);
+                    }
+
+                    let pkt_time = packet_time(&info).unwrap_or_else(|| {
+                        mixer.stream_next_time(id).unwrap_or_else(qpc_now_ticks)
+                    });
+                    mixer.push_samples(id, pkt_time, &bufs.decoded, self.channels);
+                }
+                Ok(_) => return true,
+                Err(err) => {
+                    tracing::warn!(source = label, "WASAPI read error: {err}");
+                    return false;
+                }
+            }
+        }
+    }
+
+    fn stop(&self) {
+        let _ = self.client.stop_stream();
+    }
+}
+
+/// One attached app tree.
+struct ActiveApp<S> {
+    source: AppSource,
+    stream: S,
     stream_id: StreamId,
     failed: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct FailedDiscordRoot {
-    pid: u32,
-    exe: String,
-    error: String,
+/// The app trees attached by process loopback (Discord, the music apps, the apps of a
+/// Desktop clip), each in the mixer group of its track.
+pub(crate) struct AppStreams<S> {
+    active: Vec<ActiveApp<S>>,
+    failed: Vec<(AppSource, String)>,
+    /// The mixer group of each track: its position in the track list.
+    tracks: Vec<TrackId>,
 }
 
+impl<S: SourceStream> AppStreams<S> {
+    /// No streams yet. `tracks`: the tracks of the capture, in group order.
+    pub(crate) fn new(tracks: &[TrackId]) -> AppStreams<S> {
+        AppStreams {
+            active: Vec::new(),
+            failed: Vec::new(),
+            tracks: tracks.to_vec(),
+        }
+    }
+
+    /// Detaches the streams that failed or are no longer in `wanted`, then attaches each
+    /// app of `wanted` that has no stream (`open` opens and starts its stream). An app that
+    /// does not open is listed as failed until the next call.
+    pub(crate) fn reconcile(
+        &mut self,
+        wanted: &[AppSource],
+        open: &mut dyn FnMut(u32) -> Result<S, String>,
+        bufs: &mut DrainBuffers,
+        mixer: &mut MultiStreamMixer,
+    ) {
+        let is_wanted = |a: &ActiveApp<S>| {
+            wanted
+                .iter()
+                .any(|w| w.pid == a.source.pid && w.track == a.source.track)
+        };
+        let (keep, drop): (Vec<_>, Vec<_>) = std::mem::take(&mut self.active)
+            .into_iter()
+            .partition(|a| !a.failed && is_wanted(a));
+        self.active = keep;
+        for entry in drop {
+            entry.stream.stop();
+            if !entry.failed {
+                let _ = entry
+                    .stream
+                    .drain(entry.stream_id, &entry.source.exe, bufs, mixer);
+            }
+            mixer.remove_stream(entry.stream_id);
+            tracing::info!(
+                pid = entry.source.pid,
+                exe = %entry.source.exe,
+                track = entry.source.track.title(),
+                "detached audio source"
+            );
+        }
+
+        self.failed.clear();
+        for source in wanted {
+            if self
+                .active
+                .iter()
+                .any(|a| a.source.pid == source.pid && a.source.track == source.track)
+            {
+                continue;
+            }
+            match open(source.pid) {
+                Ok(stream) => {
+                    let group = self.tracks.iter().position(|&t| t == source.track);
+                    let stream_id = add_stream(mixer, group);
+                    tracing::info!(
+                        pid = source.pid,
+                        exe = %source.exe,
+                        track = source.track.title(),
+                        "attached audio source"
+                    );
+                    self.active.push(ActiveApp {
+                        source: source.clone(),
+                        stream,
+                        stream_id,
+                        failed: false,
+                    });
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        pid = source.pid,
+                        exe = %source.exe,
+                        track = source.track.title(),
+                        error = %err,
+                        "failed to attach audio source"
+                    );
+                    self.failed.push((source.clone(), err));
+                }
+            }
+        }
+    }
+
+    /// Drains every stream into `mixer`. True when a stream had a read error (it is
+    /// detached at the next [`AppStreams::reconcile`]).
+    pub(crate) fn drain(&mut self, bufs: &mut DrainBuffers, mixer: &mut MultiStreamMixer) -> bool {
+        let mut any_failed = false;
+        for a in &mut self.active {
+            if !a.failed && !a.stream.drain(a.stream_id, &a.source.exe, bufs, mixer) {
+                a.failed = true;
+                any_failed = true;
+            }
+        }
+        any_failed
+    }
+
+    /// Stops every stream.
+    fn stop(&self) {
+        for a in &self.active {
+            a.stream.stop();
+        }
+    }
+
+    /// The processes attached to the `Game` track (the apps of a Desktop clip).
+    pub(crate) fn desktop_pids(&self) -> Vec<u32> {
+        self.active
+            .iter()
+            .filter(|a| a.source.track == TrackId::Game)
+            .map(|a| a.source.pid)
+            .collect()
+    }
+
+    /// The attached apps.
+    fn attached(&self) -> Vec<AppSource> {
+        self.active.iter().map(|a| a.source.clone()).collect()
+    }
+}
+
+/// The kind of source of an app in `track`.
+fn app_kind(track: TrackId) -> SourceKind {
+    match track {
+        TrackId::Game => SourceKind::App,
+        TrackId::Discord => SourceKind::Discord,
+        TrackId::Music => SourceKind::Music,
+        TrackId::Mic => SourceKind::Microphone,
+    }
+}
+
+/// What [`build_source_statuses`] reports besides the apps.
+#[derive(Clone, Copy)]
+struct StatusBase<'a> {
+    mode: Mode,
+    fallback_reason: Option<&'a str>,
+    discord: bool,
+    music: bool,
+    mic_state: Option<Result<(), &'a str>>,
+}
+
+/// The sources in the order of the tracks: the primary source (the game or the system
+/// loopback; none for the apps of a Desktop clip), Discord, music, the Desktop apps and the
+/// microphone. Discord and music show a waiting entry while no such app runs.
 fn build_source_statuses(
-    plan: &AudioPlan,
-    active_target: AudioTarget,
-    fallback_reason: Option<&str>,
-    attached_discord: &[(u32, String)],
-    failed_discord: &[FailedDiscordRoot],
-    mic_state: Option<Result<(), &str>>,
+    base: StatusBase<'_>,
+    attached: &[AppSource],
+    failed: &[(AppSource, String)],
 ) -> Vec<SourceStatus> {
     let mut out = Vec::new();
 
-    match active_target {
-        AudioTarget::Process(pid) => out.push(SourceStatus {
+    match base.mode {
+        Mode::Game(pid) => out.push(SourceStatus {
             kind: SourceKind::Game,
             pid: Some(pid),
             name: None,
             attached: true,
             detail: None,
         }),
-        AudioTarget::System => out.push(SourceStatus {
+        Mode::SystemLoopback => out.push(SourceStatus {
             kind: SourceKind::System,
             pid: None,
             name: None,
             attached: true,
-            detail: fallback_reason.map(str::to_owned),
+            detail: base.fallback_reason.map(str::to_owned),
         }),
+        Mode::Apps => {}
     }
 
-    if should_capture_discord(plan, active_target) {
-        if attached_discord.is_empty() && failed_discord.is_empty() {
+    for (track, enabled, waiting) in [
+        (
+            TrackId::Discord,
+            base.discord,
+            Some("Discord is not running"),
+        ),
+        (TrackId::Music, base.music, Some("no music app is running")),
+        (TrackId::Game, base.mode == Mode::Apps, None),
+    ] {
+        if !enabled {
+            continue;
+        }
+        let attached: Vec<&AppSource> = attached.iter().filter(|s| s.track == track).collect();
+        let failed: Vec<&(AppSource, String)> =
+            failed.iter().filter(|(s, _)| s.track == track).collect();
+        if let Some(waiting) = waiting
+            && attached.is_empty()
+            && failed.is_empty()
+        {
             out.push(SourceStatus {
-                kind: SourceKind::Discord,
+                kind: app_kind(track),
                 pid: None,
                 name: None,
                 attached: false,
-                detail: Some("Discord is not running".to_owned()),
+                detail: Some(waiting.to_owned()),
             });
-        } else {
-            for (pid, exe) in attached_discord {
-                out.push(SourceStatus {
-                    kind: SourceKind::Discord,
-                    pid: Some(*pid),
-                    name: Some(exe.clone()),
-                    attached: true,
-                    detail: None,
-                });
-            }
-            for failed in failed_discord {
-                out.push(SourceStatus {
-                    kind: SourceKind::Discord,
-                    pid: Some(failed.pid),
-                    name: Some(failed.exe.clone()),
-                    attached: false,
-                    detail: Some(failed.error.clone()),
-                });
-            }
         }
-    }
-
-    if let Some(mic) = mic_state {
-        match mic {
-            Ok(()) => out.push(SourceStatus {
-                kind: SourceKind::Microphone,
-                pid: None,
-                name: None,
+        for source in attached {
+            out.push(SourceStatus {
+                kind: app_kind(track),
+                pid: Some(source.pid),
+                name: Some(source.exe.clone()),
                 attached: true,
                 detail: None,
-            }),
-            Err(err) => out.push(SourceStatus {
-                kind: SourceKind::Microphone,
-                pid: None,
-                name: None,
-                attached: false,
-                detail: Some(err.to_owned()),
-            }),
+            });
         }
+        for (source, error) in failed {
+            out.push(SourceStatus {
+                kind: app_kind(track),
+                pid: Some(source.pid),
+                name: Some(source.exe.clone()),
+                attached: false,
+                detail: Some(error.clone()),
+            });
+        }
+    }
+
+    if let Some(mic) = base.mic_state {
+        out.push(SourceStatus {
+            kind: SourceKind::Microphone,
+            pid: None,
+            name: None,
+            attached: mic.is_ok(),
+            detail: mic.err().map(str::to_owned),
+        });
     }
 
     out
 }
 
-type DiscordScanner = Box<dyn FnMut() -> Vec<DiscordRoot> + Send>;
+fn publish_statuses<S: SourceStream>(
+    shared: &Mutex<Vec<SourceStatus>>,
+    base: StatusBase<'_>,
+    apps: &AppStreams<S>,
+) {
+    let statuses = build_source_statuses(base, &apps.attached(), &apps.failed);
+    if let Ok(mut guard) = shared.lock() {
+        *guard = statuses;
+    }
+}
 
-fn default_discord_scanner() -> DiscordScanner {
-    Box::new(|| match find_running_discord_roots() {
-        Ok(roots) => roots,
-        Err(err) => {
-            tracing::warn!("failed to enumerate processes for Discord scan: {err}");
-            Vec::new()
-        }
-    })
+/// Makes the planner of the app trees on the audio thread (COM objects stay on it).
+type PlannerFactory = Box<dyn FnOnce(RouteRules) -> Box<dyn AppPlanner> + Send>;
+
+/// The live planner: process scans and the audio sessions of the render devices.
+fn live_planner() -> PlannerFactory {
+    Box::new(|rules| Box::new(AppRouter::new(rules, Box::new(LiveView::new()))))
 }
 
 fn open_and_start_process_loopback(pid: u32) -> Result<OpenWasapiStream, String> {
@@ -700,119 +930,6 @@ fn open_and_start_process_loopback(pid: u32) -> Result<OpenWasapiStream, String>
         .start_stream()
         .map_err(|e| format!("process loopback start failed for PID {pid}: {e}"))?;
     Ok(stream)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn reconcile_discord_sources(
-    scanner: &mut DiscordScanner,
-    exclude_pid: Option<u32>,
-    discord_streams: &mut Vec<ActiveDiscordStream>,
-    failed_discord: &mut Vec<FailedDiscordRoot>,
-    mixer: &mut MultiStreamMixer,
-    discord_group: Option<usize>,
-    raw_buf: &mut Vec<u8>,
-    decoded_buf: &mut Vec<f32>,
-) {
-    let mut desired = scanner();
-    if let Some(primary_pid) = exclude_pid {
-        desired.retain(|root| root.pid != primary_pid);
-    }
-
-    let desired_pids: HashSet<u32> = desired.iter().map(|r| r.pid).collect();
-
-    // Detach streams whose process exited or whose WASAPI stream failed.
-    let mut i = 0;
-    while i < discord_streams.len() {
-        let should_drop = discord_streams[i].failed
-            || !desired_pids.contains(&discord_streams[i].pid)
-            || verify_process_alive(discord_streams[i].pid).is_err();
-        if should_drop {
-            let entry = discord_streams.remove(i);
-            let _ = entry.stream.client.stop_stream();
-            if !entry.failed {
-                let _ = drain_stream_packets(
-                    &entry.stream,
-                    entry.stream_id,
-                    &entry.exe,
-                    raw_buf,
-                    decoded_buf,
-                    mixer,
-                );
-            }
-            mixer.remove_stream(entry.stream_id);
-            tracing::info!(
-                pid = entry.pid,
-                exe = %entry.exe,
-                "detached Discord audio source"
-            );
-        } else {
-            i += 1;
-        }
-    }
-
-    // Attach newly discovered Discord root processes.
-    failed_discord.clear();
-    for root in desired {
-        if discord_streams.iter().any(|s| s.pid == root.pid) {
-            continue;
-        }
-        match open_and_start_process_loopback(root.pid) {
-            Ok(stream) => {
-                let stream_id = add_stream(mixer, discord_group);
-                tracing::info!(
-                    pid = root.pid,
-                    exe = %root.exe,
-                    "attached Discord audio source"
-                );
-                discord_streams.push(ActiveDiscordStream {
-                    pid: root.pid,
-                    exe: root.exe,
-                    stream,
-                    stream_id,
-                    failed: false,
-                });
-            }
-            Err(err) => {
-                tracing::warn!(
-                    pid = root.pid,
-                    exe = %root.exe,
-                    error = %err,
-                    "failed to attach Discord audio source"
-                );
-                failed_discord.push(FailedDiscordRoot {
-                    pid: root.pid,
-                    exe: root.exe,
-                    error: err,
-                });
-            }
-        }
-    }
-}
-
-fn publish_statuses(
-    shared: &Mutex<Vec<SourceStatus>>,
-    plan: &AudioPlan,
-    active_target: AudioTarget,
-    fallback_reason: Option<&str>,
-    discord_streams: &[ActiveDiscordStream],
-    failed_discord: &[FailedDiscordRoot],
-    mic_state: Option<Result<(), &str>>,
-) {
-    let attached_discord: Vec<(u32, String)> = discord_streams
-        .iter()
-        .map(|s| (s.pid, s.exe.clone()))
-        .collect();
-    let statuses = build_source_statuses(
-        plan,
-        active_target,
-        fallback_reason,
-        &attached_discord,
-        failed_discord,
-        mic_state,
-    );
-    if let Ok(mut guard) = shared.lock() {
-        *guard = statuses;
-    }
 }
 
 fn flush_chunks(pending: &mut Vec<AudioChunk>, sink: &dyn AudioSink) {
@@ -829,10 +946,10 @@ fn add_stream(mixer: &mut MultiStreamMixer, group: Option<usize>) -> StreamId {
     }
 }
 
-/// The tracks of a capture in file order: the primary source (the game, or system audio),
-/// Discord voice when it is captured, the microphone when it opened. None without a
-/// [`TrackSink`].
-fn active_tracks(with_sink: bool, discord: bool, microphone: bool) -> Vec<TrackId> {
+/// The tracks of a capture in file order: the primary source (the game, the Desktop apps,
+/// or the system loopback), Discord voice and the music apps when they are captured, the
+/// microphone when it opened. None without a [`TrackSink`].
+fn active_tracks(with_sink: bool, discord: bool, music: bool, microphone: bool) -> Vec<TrackId> {
     if !with_sink {
         return Vec::new();
     }
@@ -841,6 +958,7 @@ fn active_tracks(with_sink: bool, discord: bool, microphone: bool) -> Vec<TrackI
         .filter(|id| match id {
             TrackId::Game => true,
             TrackId::Discord => discord,
+            TrackId::Music => music,
             TrackId::Mic => microphone,
         })
         .collect()
@@ -869,7 +987,7 @@ fn emit_mix(
 }
 
 struct StartupOutcome {
-    active_target: AudioTarget,
+    mode: Mode,
     fallback_reason: Option<String>,
     missing_microphone: Option<String>,
     tracks: Vec<TrackId>,
@@ -897,20 +1015,31 @@ fn open_plan_microphone(plan: &AudioPlan) -> (Result<OpenWasapiStream, String>, 
     (opened, missing)
 }
 
-#[allow(clippy::too_many_arguments)]
+/// The settings of [`run_audio_worker`] besides the plan and the sinks.
+struct WorkerControl {
+    stop_flag: Arc<AtomicBool>,
+    stop_event: Arc<EventHandle>,
+    sources_state: Arc<Mutex<Vec<SourceStatus>>>,
+    planner: PlannerFactory,
+    allow_process_loopback: bool,
+    failed: Arc<AtomicBool>,
+}
+
 fn run_audio_worker(
     plan: AudioPlan,
     sink: Arc<dyn AudioSink>,
     track_sink: Option<Arc<dyn TrackSink>>,
-    stop_flag: Arc<AtomicBool>,
-    stop_event: Arc<EventHandle>,
-    sources_state: Arc<Mutex<Vec<SourceStatus>>>,
-    mut discord_scanner: DiscordScanner,
-    exclude_primary_from_discord: bool,
-    discord_rescan_interval: Duration,
-    failed: Arc<AtomicBool>,
+    control: WorkerControl,
     startup_tx: mpsc::SyncSender<Result<StartupOutcome, AudioError>>,
 ) {
+    let WorkerControl {
+        stop_flag,
+        stop_event,
+        sources_state,
+        planner,
+        allow_process_loopback,
+        failed,
+    } = control;
     // `_com` MUST remain the first binding so all COM interfaces drop before `CoUninitialize`.
     let _com = match ComGuard::init_mta() {
         Ok(guard) => guard,
@@ -920,19 +1049,16 @@ fn run_audio_worker(
         }
     };
 
-    let (primary, active_target, fallback_reason) = match open_with_fallback(
-        plan.primary,
-        open_process_loopback_stream,
-        open_system_loopback_stream,
-    ) {
+    let (mode, primary, fallback_reason) = match open_primary(&plan, allow_process_loopback) {
         Ok(opened) => opened,
         Err(err) => {
             let _ = startup_tx.send(Err(err));
             return;
         }
     };
-
-    if let Err(err) = primary.client.start_stream() {
+    if let Some(primary) = &primary
+        && let Err(err) = primary.client.start_stream()
+    {
         let _ = startup_tx.send(Err(AudioError::Wasapi(err)));
         return;
     }
@@ -952,75 +1078,59 @@ fn run_audio_worker(
         (None, None)
     };
 
-    let mut raw_buf = vec![0_u8; SAMPLE_RATE as usize * BYTES_PER_FRAME];
-    let mut decoded_buf = Vec::with_capacity(SAMPLE_RATE as usize * CHANNELS as usize / 10);
+    let mut bufs = DrainBuffers::new();
+    let process_loopback = mode != Mode::SystemLoopback;
+    let discord = should_capture_discord(&plan, process_loopback);
+    let music = should_capture_music(&plan, process_loopback);
+    let tracks = active_tracks(track_sink.is_some(), discord, music, mic_stream.is_some());
+    let group_channels: Vec<u16> = tracks.iter().map(|t| t.channels()).collect();
+    let group_of = |id: TrackId| tracks.iter().position(|&t| t == id);
 
-    let discord_enabled = should_capture_discord(&plan, active_target);
-    let exclude_pid = match active_target {
-        AudioTarget::Process(pid) if exclude_primary_from_discord => Some(pid),
-        _ => None,
+    let rules = RouteRules {
+        game_pid: match mode {
+            Mode::Game(pid) => Some(pid),
+            Mode::Apps | Mode::SystemLoopback => None,
+        },
+        discord,
+        music,
+        desktop: mode == Mode::Apps,
+        own_pid: std::process::id(),
     };
-
-    let mut initial_discord_open: Vec<(u32, String, OpenWasapiStream)> = Vec::new();
-    let mut failed_discord: Vec<FailedDiscordRoot> = Vec::new();
-
-    if discord_enabled {
-        let mut desired = discord_scanner();
-        if let Some(primary_pid) = exclude_pid {
-            desired.retain(|root| root.pid != primary_pid);
-        }
-        for root in desired {
-            match open_and_start_process_loopback(root.pid) {
-                Ok(stream) => {
-                    tracing::info!(
-                        pid = root.pid,
-                        exe = %root.exe,
-                        "attached Discord audio source"
-                    );
-                    initial_discord_open.push((root.pid, root.exe, stream));
-                }
-                Err(err) => {
-                    tracing::warn!(
-                        pid = root.pid,
-                        exe = %root.exe,
-                        error = %err,
-                        "failed to attach Discord audio source"
-                    );
-                    failed_discord.push(FailedDiscordRoot {
-                        pid: root.pid,
-                        exe: root.exe,
-                        error: err,
-                    });
-                }
-            }
-        }
-    }
-    let mut last_discord_scan = Instant::now();
+    let mut planner = (rules.discord || rules.music || rules.desktop).then(|| planner(rules));
+    // Open the first app streams before the timeline starts, so the startup scans do not
+    // count as recorded time.
+    let initial = planner
+        .as_mut()
+        .and_then(|planner| planner.wanted(Instant::now(), &[], true))
+        .unwrap_or_default();
+    let mut opened_early: Vec<(u32, Result<OpenWasapiStream, String>)> = initial
+        .iter()
+        .map(|source| (source.pid, open_and_start_process_loopback(source.pid)))
+        .collect();
 
     // Anchor the QPC timeline after all initial WASAPI streams are open and running,
     // right before returning from `start_plan`, so startup latency does not skew the
     // captured duration.
     let start_time = qpc_now_ticks();
-    let tracks = active_tracks(track_sink.is_some(), discord_enabled, mic_stream.is_some());
-    let group_channels: Vec<u16> = tracks.iter().map(|t| t.channels()).collect();
-    let group_of = |id: TrackId| tracks.iter().position(|&t| t == id);
-    let discord_group = group_of(TrackId::Discord);
     let mut mixer =
         MultiStreamMixer::with_groups(SAMPLE_RATE, CHANNELS, start_time, &group_channels);
-    let primary_stream_id = add_stream(&mut mixer, group_of(TrackId::Game));
+    let primary_stream_id = primary
+        .as_ref()
+        .map(|_| add_stream(&mut mixer, group_of(TrackId::Game)));
     let mic_stream_id = mic_stream
         .as_ref()
         .map(|_| add_stream(&mut mixer, group_of(TrackId::Mic)));
-    let mut discord_streams: Vec<ActiveDiscordStream> = initial_discord_open
-        .into_iter()
-        .map(|(pid, exe, stream)| ActiveDiscordStream {
-            pid,
-            exe,
-            stream,
-            stream_id: add_stream(&mut mixer, discord_group),
-            failed: false,
-        })
-        .collect();
+    let mut apps: AppStreams<OpenWasapiStream> = AppStreams::new(&tracks);
+    apps.reconcile(
+        &initial,
+        &mut |pid| match opened_early.iter().position(|(p, _)| *p == pid) {
+            Some(i) => opened_early.swap_remove(i).1,
+            None => open_and_start_process_loopback(pid),
+        },
+        &mut bufs,
+        &mut mixer,
+    );
+    let mut open = open_and_start_process_loopback;
 
     let mic_status = if !plan.microphone {
         None
@@ -1031,33 +1141,35 @@ fn run_audio_worker(
             .as_deref()
             .unwrap_or("microphone unavailable")))
     };
+    let status = StatusBase {
+        mode,
+        fallback_reason: fallback_reason.as_deref(),
+        discord,
+        music,
+        mic_state: mic_status,
+    };
+    publish_statuses(&sources_state, status, &apps);
 
-    publish_statuses(
-        &sources_state,
-        &plan,
-        active_target,
-        fallback_reason.as_deref(),
-        &discord_streams,
-        &failed_discord,
-        mic_status,
-    );
+    let stop_all = |apps: &AppStreams<OpenWasapiStream>| {
+        if let Some(primary) = &primary {
+            primary.stop();
+        }
+        if let Some(mic) = &mic_stream {
+            mic.stop();
+        }
+        apps.stop();
+    };
 
     if startup_tx
         .send(Ok(StartupOutcome {
-            active_target,
+            mode,
             fallback_reason: fallback_reason.clone(),
             missing_microphone,
             tracks: tracks.clone(),
         }))
         .is_err()
     {
-        let _ = primary.client.stop_stream();
-        if let Some(mic) = &mic_stream {
-            let _ = mic.client.stop_stream();
-        }
-        for d in &discord_streams {
-            let _ = d.stream.client.stop_stream();
-        }
+        stop_all(&apps);
         return;
     }
 
@@ -1068,15 +1180,13 @@ fn run_audio_worker(
     loop {
         wait_handles.clear();
         wait_handles.push(stop_event.raw());
-        wait_handles.push(primary.event.as_handle());
-        if let Some(mic) = &mic_stream {
-            wait_handles.push(mic.event.as_handle());
-        }
-        for d in &discord_streams {
+        wait_handles.extend(primary.iter().map(|p| p.event.as_handle()));
+        wait_handles.extend(mic_stream.iter().map(|m| m.event.as_handle()));
+        for a in &apps.active {
             if wait_handles.len() >= MAX_WAIT_HANDLES {
                 break;
             }
-            wait_handles.push(d.stream.event.as_handle());
+            wait_handles.push(a.stream.event.as_handle());
         }
 
         // SAFETY: Every handle in `wait_handles` belongs to `stop_event` or an open WASAPI
@@ -1088,87 +1198,31 @@ fn run_audio_worker(
         // A read error on the primary stream or the microphone (for example
         // `AUDCLNT_E_DEVICE_INVALIDATED` after the device was removed) does not heal by
         // itself. The owner of the capture sees it through `AudioCapture::has_failed` and
-        // starts a new capture.
-        if !drain_stream_packets(
-            &primary,
-            primary_stream_id,
-            "primary",
-            &mut raw_buf,
-            &mut decoded_buf,
-            &mut mixer,
-        ) {
-            failed.store(true, Ordering::Release);
-        }
-
-        if let (Some(mic), Some(mic_id)) = (&mic_stream, mic_stream_id)
-            && !drain_stream_packets(
-                mic,
-                mic_id,
-                "microphone",
-                &mut raw_buf,
-                &mut decoded_buf,
-                &mut mixer,
-            )
-        {
-            failed.store(true, Ordering::Release);
-        }
-
-        let mut any_discord_failed = false;
-        for d in &mut discord_streams {
-            if !drain_stream_packets(
-                &d.stream,
-                d.stream_id,
-                &d.exe,
-                &mut raw_buf,
-                &mut decoded_buf,
-                &mut mixer,
-            ) {
-                d.failed = true;
-                any_discord_failed = true;
+        // starts a new capture. App streams reattach by themselves.
+        for (stream, id, label) in [
+            (primary.as_ref(), primary_stream_id, "primary"),
+            (mic_stream.as_ref(), mic_stream_id, "microphone"),
+        ] {
+            if let (Some(stream), Some(id)) = (stream, id)
+                && !stream.drain(id, label, &mut bufs, &mut mixer)
+            {
+                failed.store(true, Ordering::Release);
             }
         }
+        let any_app_failed = apps.drain(&mut bufs, &mut mixer);
 
         if stopping {
             let stop_time = qpc_now_ticks();
-            let _ = primary.client.stop_stream();
-            if let Some(mic) = &mic_stream {
-                let _ = mic.client.stop_stream();
-            }
-            for d in &discord_streams {
-                let _ = d.stream.client.stop_stream();
-            }
-
-            let _ = drain_stream_packets(
-                &primary,
-                primary_stream_id,
-                "primary",
-                &mut raw_buf,
-                &mut decoded_buf,
-                &mut mixer,
-            );
-            if let (Some(mic), Some(mic_id)) = (&mic_stream, mic_stream_id) {
-                let _ = drain_stream_packets(
-                    mic,
-                    mic_id,
-                    "microphone",
-                    &mut raw_buf,
-                    &mut decoded_buf,
-                    &mut mixer,
-                );
-            }
-            for d in &discord_streams {
-                if !d.failed {
-                    let _ = drain_stream_packets(
-                        &d.stream,
-                        d.stream_id,
-                        &d.exe,
-                        &mut raw_buf,
-                        &mut decoded_buf,
-                        &mut mixer,
-                    );
+            stop_all(&apps);
+            for (stream, id, label) in [
+                (primary.as_ref(), primary_stream_id, "primary"),
+                (mic_stream.as_ref(), mic_stream_id, "microphone"),
+            ] {
+                if let (Some(stream), Some(id)) = (stream, id) {
+                    let _ = stream.drain(id, label, &mut bufs, &mut mixer);
                 }
             }
-
+            let _ = apps.drain(&mut bufs, &mut mixer);
             emit_mix(
                 &mut mixer,
                 stop_time,
@@ -1181,29 +1235,12 @@ fn run_audio_worker(
             break;
         }
 
-        if discord_enabled
-            && (any_discord_failed || last_discord_scan.elapsed() >= discord_rescan_interval)
+        if let Some(planner) = planner.as_mut()
+            && let Some(wanted) =
+                planner.wanted(Instant::now(), &apps.desktop_pids(), any_app_failed)
         {
-            reconcile_discord_sources(
-                &mut discord_scanner,
-                exclude_pid,
-                &mut discord_streams,
-                &mut failed_discord,
-                &mut mixer,
-                discord_group,
-                &mut raw_buf,
-                &mut decoded_buf,
-            );
-            publish_statuses(
-                &sources_state,
-                &plan,
-                active_target,
-                fallback_reason.as_deref(),
-                &discord_streams,
-                &failed_discord,
-                mic_status,
-            );
-            last_discord_scan = Instant::now();
+            apps.reconcile(&wanted, &mut open, &mut bufs, &mut mixer);
+            publish_statuses(&sources_state, status, &apps);
         }
 
         let now = qpc_now_ticks();
@@ -1224,7 +1261,7 @@ fn run_audio_worker(
 
 /// Active audio capture stream delivering 48 kHz, 32-bit float, stereo [`AudioChunk`]s.
 pub struct AudioCapture {
-    active_target: AudioTarget,
+    mode: Mode,
     fallback_reason: Option<String>,
     missing_microphone: Option<String>,
     tracks: Vec<TrackId>,
@@ -1240,8 +1277,10 @@ impl AudioCapture {
     ///
     /// - [`AudioTarget::Process`]`(pid)` uses `wasapi::AudioClient::new_application_loopback_client(pid, true)`.
     ///   If process loopback fails (unsupported Windows build, non-existent/exited PID, or WASAPI
-    ///   activation error), capture automatically falls back to [`AudioTarget::System`] and stores
-    ///   the reason in [`AudioCapture::fallback_reason`].
+    ///   activation error), capture records like [`AudioTarget::System`] and stores the reason in
+    ///   [`AudioCapture::fallback_reason`].
+    /// - [`AudioTarget::System`] records each app that plays sound (no Discord and no music
+    ///   apps: their switches are off here), or the system loopback without process loopback.
     /// - When `microphone` is `true`, the default capture device is mixed with loopback audio
     ///   using clipping-safe summation (`-1.0..=1.0`).
     pub fn start(
@@ -1253,6 +1292,7 @@ impl AudioCapture {
             &AudioPlan {
                 primary: target,
                 discord_voice: false,
+                music: false,
                 microphone,
                 microphone_device: None,
             },
@@ -1263,29 +1303,25 @@ impl AudioCapture {
     /// Starts multi-source audio capture according to `plan` and pushes mixed 48 kHz,
     /// 32-bit float, stereo [`AudioChunk`]s to `sink`.
     ///
-    /// - Mixes the primary source, running Discord voice clients (`Discord.exe`,
-    ///   `DiscordPTB.exe`, `DiscordCanary.exe`, rescanned every 5 s), and optional
-    ///   microphone into one QPC-aligned track.
-    /// - Ignores `plan.discord_voice` when `plan.primary` is [`AudioTarget::System`]
-    ///   or falls back to it, because system loopback already contains Discord.
+    /// - Mixes the primary source (the game tree, or each app that plays sound when there is
+    ///   no game), running Discord voice clients, running music apps and browsers
+    ///   ([`crate::MUSIC_EXES`]), and the optional microphone into one QPC-aligned track.
+    ///   Discord and the music apps are rescanned every 5 s, the apps of a Desktop clip
+    ///   every 1 s (their audio sessions). No app is in two sources ([`crate::route_sources`]).
+    /// - Without process loopback (old Windows, or activation fails) records the system
+    ///   loopback alone: it already holds Discord and the music apps.
     /// - Opens the microphone `plan.microphone_device` by its endpoint ID, or the default
     ///   input device for `None`. A chosen device that is not active records the default
     ///   device: [`AudioCapture::missing_microphone`] gives its name.
     pub fn start_plan(plan: &AudioPlan, sink: Arc<dyn AudioSink>) -> Result<Self, AudioError> {
-        Self::start_plan_internal(
-            plan.clone(),
-            sink,
-            None,
-            default_discord_scanner(),
-            true,
-            DISCORD_RESCAN_INTERVAL,
-        )
+        Self::start_plan_internal(plan.clone(), sink, None, live_planner(), true)
     }
 
     /// Like [`AudioCapture::start_plan`], and pushes the sound of each source on its own into
-    /// `tracks` (WP-A4): [`TrackId::Game`] (the primary source, also when it is system
-    /// audio), [`TrackId::Discord`] (the sum of all Discord clients, while Discord voice is
-    /// captured) and [`TrackId::Mic`] (mono, when the microphone opened). A track has
+    /// `tracks` (WP-A4, WP-A6): [`TrackId::Game`] (the game tree, the apps of a Desktop clip,
+    /// or the system loopback), [`TrackId::Discord`] (the sum of all Discord clients, while
+    /// Discord voice is captured), [`TrackId::Music`] (the sum of the music apps, while they
+    /// are captured) and [`TrackId::Mic`] (mono, when the microphone opened). A track has
     /// chunks from the start of the capture to its stop, silence where its source gave no
     /// sound. [`AudioCapture::tracks`] lists the tracks.
     pub fn start_plan_with_tracks(
@@ -1293,56 +1329,38 @@ impl AudioCapture {
         sink: Arc<dyn AudioSink>,
         tracks: Arc<dyn TrackSink>,
     ) -> Result<Self, AudioError> {
-        Self::start_plan_internal(
-            plan.clone(),
-            sink,
-            Some(tracks),
-            default_discord_scanner(),
-            true,
-            DISCORD_RESCAN_INTERVAL,
-        )
+        Self::start_plan_internal(plan.clone(), sink, Some(tracks), live_planner(), true)
     }
 
     fn start_plan_internal(
         plan: AudioPlan,
         sink: Arc<dyn AudioSink>,
         track_sink: Option<Arc<dyn TrackSink>>,
-        discord_scanner: DiscordScanner,
-        exclude_primary_from_discord: bool,
-        discord_rescan_interval: Duration,
+        planner: PlannerFactory,
+        allow_process_loopback: bool,
     ) -> Result<Self, AudioError> {
         let stop_flag = Arc::new(AtomicBool::new(false));
         let stop_event = Arc::new(EventHandle::new_manual_reset()?);
         let sources_state = Arc::new(Mutex::new(Vec::new()));
         let failed = Arc::new(AtomicBool::new(false));
-        let worker_failed = Arc::clone(&failed);
         let (startup_tx, startup_rx) = mpsc::sync_channel(1);
 
-        let worker_stop_flag = Arc::clone(&stop_flag);
-        let worker_stop_event = Arc::clone(&stop_event);
-        let worker_sources = Arc::clone(&sources_state);
+        let control = WorkerControl {
+            stop_flag: Arc::clone(&stop_flag),
+            stop_event: Arc::clone(&stop_event),
+            sources_state: Arc::clone(&sources_state),
+            planner,
+            allow_process_loopback,
+            failed: Arc::clone(&failed),
+        };
         let worker = thread::Builder::new()
             .name("fn8-audio".to_owned())
-            .spawn(move || {
-                run_audio_worker(
-                    plan,
-                    sink,
-                    track_sink,
-                    worker_stop_flag,
-                    worker_stop_event,
-                    worker_sources,
-                    discord_scanner,
-                    exclude_primary_from_discord,
-                    discord_rescan_interval,
-                    worker_failed,
-                    startup_tx,
-                );
-            })
+            .spawn(move || run_audio_worker(plan, sink, track_sink, control, startup_tx))
             .map_err(AudioError::ThreadSpawn)?;
 
         match startup_rx.recv() {
             Ok(Ok(outcome)) => Ok(Self {
-                active_target: outcome.active_target,
+                mode: outcome.mode,
                 fallback_reason: outcome.fallback_reason,
                 missing_microphone: outcome.missing_microphone,
                 tracks: outcome.tracks,
@@ -1363,12 +1381,20 @@ impl AudioCapture {
         }
     }
 
-    /// Returns the primary target actually being captured ([`AudioTarget::System`] if process loopback fell back).
+    /// Returns the primary target actually being captured: [`AudioTarget::System`] when no
+    /// game was asked for or its process loopback failed.
     pub fn active_target(&self) -> AudioTarget {
-        self.active_target
+        self.mode.target()
     }
 
-    /// When [`AudioTarget::Process`] fell back to [`AudioTarget::System`], returns the reason.
+    /// True when the capture records each app on its own by process loopback (a Desktop
+    /// clip), false for the game tree or the system loopback.
+    pub fn per_app(&self) -> bool {
+        self.mode == Mode::Apps
+    }
+
+    /// Why the game (with [`AudioTarget::Process`]) or process loopback (with the system
+    /// loopback) is not recorded, or `None`.
     pub fn fallback_reason(&self) -> Option<&str> {
         self.fallback_reason.as_deref()
     }
@@ -1388,8 +1414,9 @@ impl AudioCapture {
 
     /// Returns a snapshot of all audio sources currently tracked by this capture session.
     ///
-    /// Includes the primary source, any Discord voice sources (or a waiting entry when
-    /// `discord_voice` is active and no Discord client runs), and the microphone when enabled.
+    /// Includes the primary source, the Discord and music sources (or a waiting entry when
+    /// they are captured and no such app runs), the apps of a Desktop clip, and the
+    /// microphone when enabled.
     pub fn sources(&self) -> Vec<SourceStatus> {
         self.sources_state
             .lock()
@@ -1399,7 +1426,8 @@ impl AudioCapture {
 
     /// True after a read error on the primary stream or the microphone, for example when
     /// the device was removed. The stream does not recover: stop this capture and start a
-    /// new one. Discord sources are not counted: the capture reattaches them by itself.
+    /// new one. App sources (Discord, music, Desktop apps) are not counted: the capture
+    /// reattaches them by itself.
     pub fn has_failed(&self) -> bool {
         self.failed.load(Ordering::Acquire)
     }
@@ -1431,6 +1459,8 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+    use crate::apps::{AudioSession, SystemView, route_sources};
+    use crate::discord::{ProcessInfo, find_running_discord_roots};
 
     #[derive(Default)]
     struct CollectingSink {
@@ -1496,26 +1526,6 @@ mod tests {
     }
 
     #[test]
-    fn fallback_helper_switches_to_system_and_preserves_reason() {
-        let missing_pid = find_nonexistent_pid();
-        let (stream_tag, active, reason) = open_with_fallback(
-            AudioTarget::Process(missing_pid),
-            |pid| -> Result<&'static str, String> {
-                verify_process_alive(pid)?;
-                Ok("process")
-            },
-            || -> Result<&'static str, &'static str> { Ok("system") },
-        )
-        .unwrap();
-
-        assert_eq!(stream_tag, "system");
-        assert_eq!(active, AudioTarget::System);
-        let reason_str = reason.expect("fallback reason must be reported");
-        assert!(!reason_str.is_empty());
-        assert!(reason_str.contains(&missing_pid.to_string()));
-    }
-
-    #[test]
     fn packet_time_rejects_flagged_zero_and_future_timestamps() {
         let now = qpc_now_ticks();
         let valid = BufferInfo::new(0, 0, now.0 as u64);
@@ -1528,114 +1538,354 @@ mod tests {
         assert_eq!(packet_time(&BufferInfo::new(0, 0, future.0 as u64)), None);
     }
 
+    fn plan(primary: AudioTarget, discord_voice: bool, music: bool) -> AudioPlan {
+        AudioPlan {
+            primary,
+            discord_voice,
+            music,
+            // `microphone = false`: the microphone is never opened.
+            microphone: false,
+            microphone_device: None,
+        }
+    }
+
     #[test]
-    fn plan_rules_system_ignores_discord_voice() {
-        let sys_plan = AudioPlan {
-            primary: AudioTarget::System,
-            discord_voice: true,
-            microphone: false,
-            microphone_device: None,
-        };
-        assert!(!should_capture_discord(&sys_plan, AudioTarget::System));
+    fn plan_rules_and_tracks_follow_the_switches() {
+        let all = plan(AudioTarget::System, true, true);
+        assert!(should_capture_discord(&all, true));
+        assert!(should_capture_music(&all, true));
+        // The system loopback already holds Discord and the music apps.
+        assert!(!should_capture_discord(&all, false));
+        assert!(!should_capture_music(&all, false));
+        let off = plan(AudioTarget::Process(4242), false, false);
+        assert!(!should_capture_discord(&off, true));
+        assert!(!should_capture_music(&off, true));
 
-        let game_plan = AudioPlan {
-            primary: AudioTarget::Process(4242),
-            discord_voice: true,
-            microphone: true,
-            microphone_device: None,
-        };
-        assert!(should_capture_discord(
-            &game_plan,
-            AudioTarget::Process(4242)
-        ));
-        // If game process loopback falls back to System, system loopback already contains Discord.
-        assert!(!should_capture_discord(&game_plan, AudioTarget::System));
+        use TrackId::{Discord, Game, Mic, Music};
+        assert_eq!(
+            active_tracks(true, true, true, true),
+            [Game, Discord, Music, Mic]
+        );
+        // Acceptance 2: `audio.music = false` gives no Music track.
+        assert_eq!(active_tracks(true, true, false, true), [Game, Discord, Mic]);
+        assert_eq!(active_tracks(true, false, false, false), [Game]);
+        assert!(active_tracks(false, true, true, true).is_empty());
+    }
 
-        let discord_off = AudioPlan {
-            primary: AudioTarget::Process(4242),
-            discord_voice: false,
-            microphone: false,
-            microphone_device: None,
-        };
-        assert!(!should_capture_discord(
-            &discord_off,
-            AudioTarget::Process(4242)
-        ));
+    fn app(pid: u32, exe: &str, track: TrackId) -> AppSource {
+        AppSource {
+            pid,
+            exe: exe.to_owned(),
+            track,
+        }
+    }
 
-        // Verify source status list omits Discord when System is active.
-        let statuses = build_source_statuses(
-            &sys_plan,
-            AudioTarget::System,
-            None,
-            &[(999, "Discord.exe".to_owned())],
+    #[test]
+    fn build_source_statuses_reports_each_source_in_track_order() {
+        let base = StatusBase {
+            mode: Mode::Game(1000),
+            fallback_reason: None,
+            discord: true,
+            music: true,
+            mic_state: Some(Err("no mic")),
+        };
+        // Waiting for Discord and music, the microphone failed.
+        let waiting = build_source_statuses(base, &[], &[]);
+        let kinds: Vec<SourceKind> = waiting.iter().map(|s| s.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                SourceKind::Game,
+                SourceKind::Discord,
+                SourceKind::Music,
+                SourceKind::Microphone
+            ]
+        );
+        assert_eq!(waiting[0].pid, Some(1000));
+        assert!(waiting[0].attached);
+        assert!(!waiting[1].attached && waiting[1].pid.is_none());
+        assert_eq!(
+            waiting[2].detail.as_deref(),
+            Some("no music app is running")
+        );
+        assert_eq!(waiting[3].detail.as_deref(), Some("no mic"));
+
+        // Two Discord clients, one music app that failed, the microphone attached.
+        let attached = build_source_statuses(
+            StatusBase {
+                mic_state: Some(Ok(())),
+                ..base
+            },
+            &[
+                app(2000, "Discord.exe", TrackId::Discord),
+                app(3000, "DiscordPTB.exe", TrackId::Discord),
+            ],
+            &[(
+                app(4000, "Spotify.exe", TrackId::Music),
+                "access error".into(),
+            )],
+        );
+        assert_eq!(attached.len(), 5);
+        assert!(attached[1].attached && attached[1].pid == Some(2000));
+        assert!(attached[2].attached && attached[2].pid == Some(3000));
+        assert_eq!(attached[3].kind, SourceKind::Music);
+        assert!(!attached[3].attached && attached[3].pid == Some(4000));
+        assert_eq!(attached[3].detail.as_deref(), Some("access error"));
+        assert!(attached[4].attached && attached[4].kind == SourceKind::Microphone);
+
+        // A Desktop clip: no primary entry, the apps of the Game track.
+        let desktop = build_source_statuses(
+            StatusBase {
+                mode: Mode::Apps,
+                discord: false,
+                music: false,
+                mic_state: None,
+                ..base
+            },
+            &[app(5000, "Portal2.exe", TrackId::Game)],
             &[],
-            None,
+        );
+        assert_eq!(desktop.len(), 1);
+        assert_eq!(desktop[0].kind, SourceKind::App);
+        assert_eq!(desktop[0].name.as_deref(), Some("Portal2.exe"));
+
+        // The system loopback: one entry with the reason; Discord and music are in it.
+        let system = build_source_statuses(
+            StatusBase {
+                mode: Mode::SystemLoopback,
+                fallback_reason: Some("old Windows"),
+                discord: false,
+                music: false,
+                mic_state: None,
+            },
+            &[],
+            &[],
         );
         assert_eq!(
-            statuses,
+            system,
             vec![SourceStatus {
                 kind: SourceKind::System,
                 pid: None,
                 name: None,
                 attached: true,
-                detail: None,
+                detail: Some("old Windows".into()),
             }]
         );
     }
 
+    /// The simulated time of [`desktop_apps_land_in_their_tracks`], in frames since `T0`.
+    type SimClock = std::rc::Rc<std::cell::Cell<u64>>;
+
+    const T0: Ticks = Ticks::from_secs(1_000);
+
+    fn frame_ticks(frame: u64) -> Ticks {
+        T0 + Ticks((i128::from(frame) * i128::from(Ticks::PER_SECOND) / 48_000) as i64)
+    }
+
+    /// A fake app stream: a sine of `hz` from its attach time on, up to the simulated now.
+    struct ToneStream {
+        hz: f64,
+        clock: SimClock,
+        next: std::cell::Cell<u64>,
+    }
+
+    impl SourceStream for ToneStream {
+        fn drain(
+            &self,
+            id: StreamId,
+            _label: &str,
+            _bufs: &mut DrainBuffers,
+            mixer: &mut MultiStreamMixer,
+        ) -> bool {
+            let (from, to) = (self.next.get(), self.clock.get());
+            if to > from {
+                let samples: Vec<f32> = (from..to)
+                    .flat_map(|n| {
+                        let v =
+                            0.25 * (std::f64::consts::TAU * self.hz * n as f64 / 48_000.0).sin();
+                        [v as f32; 2]
+                    })
+                    .collect();
+                mixer.push_samples(id, frame_ticks(from), &samples, 2);
+                self.next.set(to);
+            }
+            true
+        }
+        fn stop(&self) {}
+    }
+
+    /// The processes and sessions of the simulated PC.
+    type SimSystem = std::rc::Rc<std::cell::RefCell<(Vec<ProcessInfo>, Vec<AudioSession>)>>;
+
+    struct SimView(SimSystem);
+
+    impl SystemView for SimView {
+        fn processes(&mut self) -> Vec<ProcessInfo> {
+            self.0.borrow().0.clone()
+        }
+        fn sessions(&mut self) -> Vec<AudioSession> {
+            self.0.borrow().1.clone()
+        }
+    }
+
+    fn proc(pid: u32, parent_pid: u32, exe: &str) -> ProcessInfo {
+        ProcessInfo {
+            pid,
+            parent_pid,
+            exe: exe.to_owned(),
+        }
+    }
+
+    /// The power of `hz` in channel 0 of the stereo `samples` (Goertzel).
+    fn tone_power(samples: &[f32], hz: f64) -> f64 {
+        let k = 2.0 * (std::f64::consts::TAU * hz / 48_000.0).cos();
+        let (mut s1, mut s2) = (0.0f64, 0.0f64);
+        for &x in samples.iter().step_by(2) {
+            let s0 = f64::from(x) + k * s1 - s2;
+            s2 = s1;
+            s1 = s0;
+        }
+        s1 * s1 + s2 * s2 - k * s1 * s2
+    }
+
+    /// Acceptance 3: a Desktop clip with fake sessions and fake app streams (no live audio).
+    /// The game, Discord and Spotify each land in their own track and in no other; a call app
+    /// whose session starts at 3 s lands in `Game` within 2 s of stream time.
     #[test]
-    fn build_source_statuses_reports_game_discord_and_mic_states() {
-        let plan = AudioPlan {
-            primary: AudioTarget::Process(1000),
-            discord_voice: true,
-            microphone: true,
-            microphone_device: None,
+    fn desktop_apps_land_in_their_tracks() {
+        const GAME_HZ: f64 = 440.0;
+        const DISCORD_HZ: f64 = 1_000.0;
+        const MUSIC_HZ: f64 = 1_600.0;
+        const LATE_HZ: f64 = 700.0;
+        let hz_of = |pid: u32| match pid {
+            220 => GAME_HZ,
+            400 => DISCORD_HZ,
+            300 => MUSIC_HZ,
+            600 => LATE_HZ,
+            other => panic!("PID {other} must not be attached"),
         };
-
-        // Waiting for Discord + mic failed.
-        let waiting = build_source_statuses(
-            &plan,
-            AudioTarget::Process(1000),
-            None,
-            &[],
-            &[],
-            Some(Err("no mic")),
-        );
-        assert_eq!(waiting.len(), 3);
-        assert_eq!(waiting[0].kind, SourceKind::Game);
-        assert_eq!(waiting[0].pid, Some(1000));
-        assert!(waiting[0].attached);
-        assert_eq!(waiting[1].kind, SourceKind::Discord);
-        assert_eq!(waiting[1].pid, None);
-        assert!(!waiting[1].attached);
-        assert!(waiting[1].detail.is_some());
-        assert_eq!(waiting[2].kind, SourceKind::Microphone);
-        assert!(!waiting[2].attached);
-        assert_eq!(waiting[2].detail.as_deref(), Some("no mic"));
-
-        // Two attached Discord roots (Discord + DiscordPTB) + one failed + mic attached.
-        let attached = build_source_statuses(
-            &plan,
-            AudioTarget::Process(1000),
-            None,
-            &[
-                (2000, "Discord.exe".to_owned()),
-                (3000, "DiscordPTB.exe".to_owned()),
+        let active = |pid| AudioSession { pid, active: true };
+        let system: SimSystem = std::rc::Rc::new(std::cell::RefCell::new((
+            vec![
+                proc(100, 4, "explorer.exe"),
+                proc(200, 100, "steam.exe"),
+                proc(220, 200, "Portal2.exe"),
+                proc(300, 100, "Spotify.exe"),
+                proc(301, 300, "Spotify.exe"),
+                proc(400, 100, "Discord.exe"),
+                proc(401, 400, "Discord.exe"),
+                proc(900, 100, "fn8.exe"),
             ],
-            &[FailedDiscordRoot {
-                pid: 4000,
-                exe: "DiscordCanary.exe".to_owned(),
-                error: "access error".to_owned(),
-            }],
-            Some(Ok(())),
+            vec![
+                active(220),
+                active(301),
+                active(401),
+                active(900),
+                active(0),
+            ],
+        )));
+        let rules = RouteRules {
+            game_pid: None,
+            discord: true,
+            music: true,
+            desktop: true,
+            own_pid: 900,
+        };
+        let mut router = AppRouter::new(rules, Box::new(SimView(system.clone())));
+        let tracks = active_tracks(true, true, true, false);
+        let channels: Vec<u16> = tracks.iter().map(|t| t.channels()).collect();
+        let mut mixer = MultiStreamMixer::with_groups(48_000, 2, T0, &channels);
+        let mut apps: AppStreams<ToneStream> = AppStreams::new(&tracks);
+        let clock: SimClock = std::rc::Rc::new(std::cell::Cell::new(0));
+        let mut open = |pid: u32| -> Result<ToneStream, String> {
+            Ok(ToneStream {
+                hz: hz_of(pid),
+                clock: clock.clone(),
+                next: std::cell::Cell::new(clock.get()),
+            })
+        };
+        let mut bufs = DrainBuffers::new();
+        let (mut out, mut groups) = (Vec::new(), vec![Vec::new(); tracks.len()]);
+        let mut track_samples: Vec<Vec<f32>> = vec![Vec::new(); tracks.len()];
+        let base = Instant::now();
+        for step in 1..=600u64 {
+            let ms = step * 10;
+            // Just after a session read (they come at 10 ms + n s): the worst case.
+            if ms == 3_020 {
+                let mut s = system.borrow_mut();
+                s.0.push(proc(600, 100, "Zoom.exe"));
+                s.1.push(active(600));
+            }
+            clock.set(step * 480);
+            let now = base + Duration::from_millis(ms);
+            if let Some(wanted) = router.wanted(now, &apps.desktop_pids(), false) {
+                apps.reconcile(&wanted, &mut open, &mut bufs, &mut mixer);
+            }
+            assert!(!apps.drain(&mut bufs, &mut mixer));
+            mixer.emit_until_split(frame_ticks(clock.get()), &mut out, &mut groups);
+            out.clear();
+            for (samples, chunks) in track_samples.iter_mut().zip(groups.iter_mut()) {
+                for chunk in chunks.drain(..) {
+                    samples.extend_from_slice(&chunk.samples);
+                }
+            }
+        }
+
+        assert_eq!(tracks, [TrackId::Game, TrackId::Discord, TrackId::Music]);
+        let window = |samples: &[f32], from_ms: usize, to_ms: usize| -> Vec<f32> {
+            samples[from_ms * 96..to_ms * 96].to_vec()
+        };
+        let tones = [GAME_HZ, DISCORD_HZ, MUSIC_HZ, LATE_HZ];
+        for (track, own) in [
+            (TrackId::Game, GAME_HZ),
+            (TrackId::Discord, DISCORD_HZ),
+            (TrackId::Music, MUSIC_HZ),
+        ] {
+            let samples = &track_samples[track.index()];
+            assert!(
+                samples.len().abs_diff(6 * 96_000) <= 4,
+                "{track:?} covers the 6 s: {} samples",
+                samples.len()
+            );
+            let early = window(samples, 1_000, 2_900);
+            let powers = tones.map(|hz| tone_power(&early, hz));
+            let own_power = tone_power(&early, own);
+            println!("{track:?}: tone powers {powers:?}");
+            assert!(own_power > 1e6, "{track:?} lacks its tone: {powers:?}");
+            // A pure tone that is not there reads as leakage of the others (below 1e-6 of the
+            // own tone); an app in a second track would read as loud as the own tone.
+            for (hz, power) in tones.iter().zip(powers) {
+                if *hz != own {
+                    assert!(
+                        power < own_power * 1e-4,
+                        "{track:?} holds the {hz} Hz app too: {powers:?}"
+                    );
+                }
+            }
+        }
+        // The late app is in Game only, from at most 2 s after its first sound.
+        let game = &track_samples[TrackId::Game.index()];
+        // 10 ms windows: the late tone reads about 3,600, the leakage of the game tone at
+        // 700 Hz below 100.
+        let onset_ms = (3_000..6_000)
+            .step_by(10)
+            .find(|&ms| tone_power(&window(game, ms, ms + 10), LATE_HZ) > 1_000.0)
+            .expect("the late app reaches the Game track");
+        println!("the late app starts in Game at {onset_ms} ms (its session started at 3020 ms)");
+        assert!(
+            onset_ms <= 3_020 + 2_000,
+            "the late app came {onset_ms} ms in"
         );
-        assert_eq!(attached.len(), 5);
-        assert!(attached[1].attached && attached[1].pid == Some(2000));
-        assert!(attached[2].attached && attached[2].pid == Some(3000));
-        assert!(!attached[3].attached && attached[3].pid == Some(4000));
-        assert_eq!(attached[3].detail.as_deref(), Some("access error"));
-        assert_eq!(attached[4].kind, SourceKind::Microphone);
-        assert!(attached[4].attached);
+        for (track, own) in [(TrackId::Discord, DISCORD_HZ), (TrackId::Music, MUSIC_HZ)] {
+            let late = window(&track_samples[track.index()], 4_500, 5_900);
+            assert!(
+                tone_power(&late, LATE_HZ) < tone_power(&late, own) * 1e-4,
+                "{track:?} holds the late app"
+            );
+        }
+        // fn8 itself and the system sounds session are never attached.
+        let attached: Vec<u32> = apps.attached().iter().map(|s| s.pid).collect();
+        assert_eq!(attached, [400, 300, 220, 600]);
     }
 
     /// Result of one bounded live capture run.
@@ -1648,13 +1898,20 @@ mod tests {
         chunks: Vec<AudioChunk>,
     }
 
-    /// Captures `target` for `duration` with the microphone off.
-    fn live_run(target: AudioTarget, duration: Duration) -> LiveRun {
+    /// Captures `target` for `duration` with the microphone, Discord and music off.
+    /// `allow_process_loopback = false` forces the system loopback.
+    fn live_run(target: AudioTarget, allow_process_loopback: bool, duration: Duration) -> LiveRun {
         let sink = Arc::new(CollectingSink::default());
         let sink_dyn: Arc<dyn AudioSink> = sink.clone();
         let start = qpc_now_ticks();
-        // `microphone = false`: the microphone is never opened.
-        let capture = AudioCapture::start(target, false, sink_dyn).expect("capture must start");
+        let capture = AudioCapture::start_plan_internal(
+            plan(target, false, false),
+            sink_dyn,
+            None,
+            live_planner(),
+            allow_process_loopback,
+        )
+        .expect("capture must start");
         thread::sleep(duration);
         let active_target = capture.active_target();
         let fallback_reason = capture.fallback_reason().map(str::to_owned);
@@ -1741,15 +1998,31 @@ mod tests {
         );
     }
 
+    /// A planner that attaches what `sources` returns, at every call.
+    struct FnPlanner<F>(F);
+
+    impl<F: FnMut() -> Vec<AppSource>> AppPlanner for FnPlanner<F> {
+        fn wanted(&mut self, _now: Instant, _keep: &[u32], _force: bool) -> Option<Vec<AppSource>> {
+            Some((self.0)())
+        }
+    }
+
+    fn fn_planner(sources: impl FnMut() -> Vec<AppSource> + Send + 'static) -> PlannerFactory {
+        Box::new(move |_rules| Box::new(FnPlanner(sources)))
+    }
+
     #[test]
     #[ignore = "touches live Windows WASAPI audio"]
     fn live_system_loopback() {
-        let run = live_run(AudioTarget::System, Duration::from_secs(3));
+        let run = live_run(AudioTarget::System, false, Duration::from_secs(3));
         assert_eq!(run.active_target, AudioTarget::System);
-        assert!(run.fallback_reason.is_none());
         assert_eq!(run.sources.len(), 1);
         assert_eq!(run.sources[0].kind, SourceKind::System);
         assert!(run.sources[0].attached);
+        assert_eq!(
+            run.sources[0].detail, run.fallback_reason,
+            "the source names why there is no process loopback"
+        );
         assert_continuous_stream("live_system_loopback", &run, 3 * SAMPLE_RATE as usize);
     }
 
@@ -1757,7 +2030,7 @@ mod tests {
     #[ignore = "touches live Windows WASAPI audio"]
     fn live_process_loopback_self() {
         let pid = std::process::id();
-        let run = live_run(AudioTarget::Process(pid), Duration::from_secs(2));
+        let run = live_run(AudioTarget::Process(pid), true, Duration::from_secs(2));
         assert_eq!(
             run.active_target,
             AudioTarget::Process(pid),
@@ -1776,33 +2049,19 @@ mod tests {
     #[ignore = "touches live Windows WASAPI audio"]
     fn live_plan_two_process_sources() {
         let own_pid = std::process::id();
-        let plan = AudioPlan {
-            primary: AudioTarget::Process(own_pid),
-            discord_voice: true,
-            // `microphone = false`: the microphone is never opened.
-            microphone: false,
-            microphone_device: None,
-        };
+        let plan = plan(AudioTarget::Process(own_pid), true, false);
         let sink = Arc::new(CollectingSink::default());
         let sink_dyn: Arc<dyn AudioSink> = sink.clone();
-        let scanner: DiscordScanner = Box::new(move || {
-            vec![DiscordRoot {
-                pid: own_pid,
-                exe: "self-secondary.exe".to_owned(),
-            }]
-        });
+        // The planner gives this process as a second (Discord) source: the routing rules
+        // would leave it out, because it is the game.
+        let planner =
+            fn_planner(move || vec![app(own_pid, "self-secondary.exe", TrackId::Discord)]);
 
         let start = qpc_now_ticks();
         let tracks = Arc::new(CollectingTracks::default());
-        let capture = AudioCapture::start_plan_internal(
-            plan,
-            sink_dyn,
-            Some(tracks.clone()),
-            scanner,
-            false,
-            DISCORD_RESCAN_INTERVAL,
-        )
-        .expect("two-source plan must start");
+        let capture =
+            AudioCapture::start_plan_internal(plan, sink_dyn, Some(tracks.clone()), planner, true)
+                .expect("two-source plan must start");
         assert_eq!(capture.tracks(), [TrackId::Game, TrackId::Discord]);
         thread::sleep(Duration::from_secs(2));
         let active_target = capture.active_target();
@@ -1862,39 +2121,23 @@ mod tests {
     #[ignore = "touches live Windows WASAPI audio"]
     fn live_plan_dynamic_attach_and_drop() {
         let own_pid = std::process::id();
-        let plan = AudioPlan {
-            primary: AudioTarget::Process(own_pid),
-            discord_voice: true,
-            // `microphone = false`: the microphone is never opened.
-            microphone: false,
-            microphone_device: None,
-        };
+        let plan = plan(AudioTarget::Process(own_pid), true, false);
         let sink = Arc::new(CollectingSink::default());
         let sink_dyn: Arc<dyn AudioSink> = sink.clone();
 
         let secondary_visible = Arc::new(AtomicBool::new(false));
-        let scanner_visible = Arc::clone(&secondary_visible);
-        let scanner: DiscordScanner = Box::new(move || {
-            if scanner_visible.load(Ordering::Acquire) {
-                vec![DiscordRoot {
-                    pid: own_pid,
-                    exe: "dynamic-secondary.exe".to_owned(),
-                }]
+        let planner_visible = Arc::clone(&secondary_visible);
+        let planner = fn_planner(move || {
+            if planner_visible.load(Ordering::Acquire) {
+                vec![app(own_pid, "dynamic-secondary.exe", TrackId::Discord)]
             } else {
                 Vec::new()
             }
         });
 
         let start = qpc_now_ticks();
-        let capture = AudioCapture::start_plan_internal(
-            plan,
-            sink_dyn,
-            None,
-            scanner,
-            false,
-            Duration::from_millis(150),
-        )
-        .expect("dynamic plan must start");
+        let capture = AudioCapture::start_plan_internal(plan, sink_dyn, None, planner, true)
+            .expect("dynamic plan must start");
         let active_start = qpc_now_ticks();
 
         // Phase 1: secondary not running yet -> waiting Discord entry.
@@ -1978,13 +2221,7 @@ mod tests {
         }
 
         let own_pid = std::process::id();
-        let plan = AudioPlan {
-            primary: AudioTarget::Process(own_pid),
-            discord_voice: true,
-            // `microphone = false`: the microphone is never opened.
-            microphone: false,
-            microphone_device: None,
-        };
+        let plan = plan(AudioTarget::Process(own_pid), true, false);
         let sink = Arc::new(CollectingSink::default());
         let sink_dyn: Arc<dyn AudioSink> = sink.clone();
 
@@ -2112,7 +2349,7 @@ mod tests {
             thread::sleep(Duration::from_millis(300));
             render_inaudible_tone(Duration::from_secs(1))
         });
-        let run = live_run(AudioTarget::Process(pid), Duration::from_secs(2));
+        let run = live_run(AudioTarget::Process(pid), true, Duration::from_secs(2));
         let tone_start = tone.join().expect("tone thread");
         assert_eq!(run.active_target, AudioTarget::Process(pid));
         assert_continuous_stream("live_tone", &run, 2 * SAMPLE_RATE as usize);
@@ -2151,20 +2388,127 @@ mod tests {
 
     #[test]
     #[ignore = "touches live Windows WASAPI audio"]
-    fn live_process_loopback_missing_pid_falls_back_to_system() {
+    fn live_process_loopback_missing_pid_records_each_app() {
         let missing_pid = find_nonexistent_pid();
-        let run = live_run(AudioTarget::Process(missing_pid), Duration::from_secs(1));
+        let run = live_run(
+            AudioTarget::Process(missing_pid),
+            true,
+            Duration::from_secs(1),
+        );
         assert_eq!(run.active_target, AudioTarget::System);
         let reason = run
             .fallback_reason
             .as_deref()
             .expect("a fallback must report a reason");
-        println!("live_process_loopback_missing_pid_falls_back_to_system: reason={reason}");
+        println!("live_process_loopback_missing_pid_records_each_app: reason={reason}");
         assert!(reason.contains(&missing_pid.to_string()));
-        assert_eq!(run.sources.len(), 1);
-        assert_eq!(run.sources[0].kind, SourceKind::System);
-        assert!(run.sources[0].attached);
-        assert_eq!(run.sources[0].detail.as_deref(), Some(reason));
+        assert!(
+            run.sources
+                .iter()
+                .all(|s| s.kind == SourceKind::App && s.pid != Some(std::process::id())),
+            "only the apps of a Desktop clip: {} sources",
+            run.sources.len()
+        );
         assert_continuous_stream("live_fallback", &run, SAMPLE_RATE as usize);
+    }
+
+    /// Acceptance 7: process loopback of each running music app root and each app with an
+    /// audio session, for 3 s. Prints counts, scan times and levels by executable name only.
+    #[test]
+    #[ignore = "touches live Windows WASAPI audio"]
+    fn live_music_and_session_apps() {
+        let _com = ComGuard::init_mta().expect("COM");
+        let mut view = LiveView::new();
+        let timed = |f: &mut dyn FnMut()| {
+            let t = Instant::now();
+            f();
+            t.elapsed()
+        };
+        let mut processes = Vec::new();
+        let process_scan = timed(&mut || processes = view.processes());
+        let mut sessions = Vec::new();
+        let first_session_read = timed(&mut || sessions = view.sessions());
+        let session_read = timed(&mut || sessions = view.sessions());
+        let rules = RouteRules {
+            game_pid: None,
+            discord: true,
+            music: true,
+            desktop: true,
+            own_pid: std::process::id(),
+        };
+        let mut sources = Vec::new();
+        let routing = timed(&mut || sources = route_sources(&processes, &sessions, &[], &rules));
+        let count = |track| sources.iter().filter(|s| s.track == track).count();
+        println!(
+            "processes {}, sessions {} ({} active); attach: Game {}, Discord {}, Music {}",
+            processes.len(),
+            sessions.len(),
+            sessions.iter().filter(|s| s.active).count(),
+            count(TrackId::Game),
+            count(TrackId::Discord),
+            count(TrackId::Music),
+        );
+        println!(
+            "process scan {process_scan:?}, first session read {first_session_read:?}, \
+             next session read {session_read:?}, routing {routing:?}"
+        );
+
+        let mut opened = Vec::new();
+        let mut slowest_open = Duration::ZERO;
+        let opening = Instant::now();
+        for source in &sources {
+            let t = Instant::now();
+            match open_and_start_process_loopback(source.pid) {
+                Ok(stream) => opened.push((source, stream)),
+                Err(err) => println!("{} ({:?}): not attached: {err}", source.exe, source.track),
+            }
+            slowest_open = slowest_open.max(t.elapsed());
+        }
+        println!(
+            "opened {} of {} loopback streams in {:?} (slowest {slowest_open:?})",
+            opened.len(),
+            sources.len(),
+            opening.elapsed()
+        );
+        let channels = vec![CHANNELS; opened.len()];
+        let start = qpc_now_ticks();
+        let mut mixer = MultiStreamMixer::with_groups(SAMPLE_RATE, CHANNELS, start, &channels);
+        let ids: Vec<StreamId> = (0..opened.len())
+            .map(|g| mixer.add_stream_to_group(g))
+            .collect();
+        let mut bufs = DrainBuffers::new();
+        let (mut out, mut groups) = (Vec::new(), vec![Vec::new(); opened.len()]);
+        let mut levels = vec![(0.0f64, 0usize, 0.0f32); opened.len()];
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+            for ((_, stream), &id) in opened.iter().zip(&ids) {
+                assert!(stream.drain(id, "live", &mut bufs, &mut mixer));
+            }
+            mixer.emit_until_split(qpc_now_ticks() - REALTIME_MIX_LAG, &mut out, &mut groups);
+            out.clear();
+            for (level, chunks) in levels.iter_mut().zip(groups.iter_mut()) {
+                for chunk in chunks.drain(..) {
+                    for &s in &chunk.samples {
+                        level.0 += f64::from(s) * f64::from(s);
+                        level.1 += 1;
+                        level.2 = level.2.max(s.abs());
+                    }
+                }
+            }
+        }
+        for ((source, stream), (sum, n, peak)) in opened.iter().zip(levels) {
+            stream.stop();
+            let db = |x: f64| if x > 0.0 { 10.0 * x.log10() } else { -96.0 };
+            println!(
+                "{} ({:?}): rms {:.1} dBFS, peak {:.1} dBFS, {:.2} s",
+                source.exe,
+                source.track,
+                db(sum / n.max(1) as f64),
+                db(f64::from(peak) * f64::from(peak)),
+                n as f64 / f64::from(SAMPLE_RATE) / f64::from(CHANNELS),
+            );
+            assert!(n > 0, "{} gave no sound frames at all", source.exe);
+        }
     }
 }

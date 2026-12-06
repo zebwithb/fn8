@@ -23,6 +23,11 @@
         "channels": 2
       },
       {
+        "id": "music",
+        "title": "Music",
+        "channels": 2
+      },
+      {
         "id": "mic",
         "title": "Mic",
         "channels": 1

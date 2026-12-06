@@ -89,7 +89,7 @@ pub enum AudioInput {
         /// The audio settings: source, microphone. The AAC bitrate comes from
         /// [`ClipEncode::audio_bitrate`].
         config: AudioConfig,
-        /// The game process for `source = game_only`. `None` records system audio.
+        /// The game process for `source = game_only`. `None` records each app on its own.
         game_pid: Option<u32>,
     },
     /// A 440 Hz test tone as the game sound. Nothing from the audio devices.
@@ -109,11 +109,14 @@ impl AudioInput {
 /// The one place that turns the audio settings into a live capture. `Ok(None)` for
 /// `source = off`.
 ///
-/// - `game_only` with a game process: process loopback of its process tree (falls back to
-///   system audio inside `fn8-audio`). Without a game process: system audio.
-/// - `system`: system audio.
-/// - `discord_voice`: mixes the running Discord clients in (`fn8-audio` ignores it for system
-///   audio, which already contains Discord).
+/// - `game_only` with a game process: process loopback of its process tree. Without a game
+///   process, or when its loopback fails: each app that plays sound on its own (WP-A6), in
+///   the `Game` track.
+/// - `system`: each app that plays sound on its own, like `game_only` without a game.
+///   Without process loopback on this PC, `fn8-audio` records the system loopback as one
+///   `Game` track.
+/// - `discord_voice`: the running Discord clients, in the `Discord` track.
+/// - `music`: the running music apps and browsers, in the `Music` track (WP-A6).
 /// - `microphone`: mixes the microphone in: `microphone_device` by its endpoint ID, or the
 ///   default input device. A chosen device that is missing records the default device
 ///   ([`Recorder::missing_microphone`]).
@@ -132,6 +135,7 @@ pub fn start_audio_capture(
     let plan = AudioPlan {
         primary,
         discord_voice: audio.discord_voice,
+        music: audio.music,
         microphone: audio.microphone,
         microphone_device: audio.microphone_device.clone(),
     };
@@ -695,8 +699,8 @@ impl Recorder {
         self.device.adapter_name()
     }
 
-    /// What the audio track holds, for the console: for example "game audio" or
-    /// "system audio (game audio failed: ...)".
+    /// What the audio track holds, for the console: for example "game audio + music
+    /// (Spotify.exe) + microphone" or "apps (game audio failed: ...)".
     pub fn audio_label(&self) -> &str {
         &self.audio_label
     }
@@ -1043,7 +1047,7 @@ fn start_source(
     Ok(match input {
         AudioInput::Live { config, game_pid } => {
             start_audio_capture(config, *game_pid, sink, tracks)?.map(|capture| {
-                let label = live_label(&capture, config);
+                let label = live_label(&capture, config, *game_pid);
                 (AudioSource::Live(capture), label)
             })
         }
@@ -1064,25 +1068,43 @@ fn start_source(
     })
 }
 
-fn live_label(capture: &AudioCapture, config: &AudioConfig) -> String {
-    let mut parts = vec![match (capture.active_target(), capture.fallback_reason()) {
-        (AudioTarget::Process(_), _) => "game audio".to_string(),
-        (AudioTarget::System, Some(reason)) => {
-            format!("system audio (game audio failed: {reason})")
+fn live_label(capture: &AudioCapture, config: &AudioConfig, game_pid: Option<u32>) -> String {
+    let base = match (capture.active_target(), capture.per_app()) {
+        (AudioTarget::Process(_), _) => "game audio",
+        (AudioTarget::System, true) => "apps",
+        (AudioTarget::System, false) => "system audio",
+    };
+    let mut parts = vec![match capture.fallback_reason() {
+        None => base.to_string(),
+        Some(reason) if game_pid.is_some() => {
+            format!("{base} (game audio failed: {reason})")
         }
-        (AudioTarget::System, None) => "system audio".to_string(),
+        Some(reason) => format!("{base} (no process loopback: {reason})"),
     }];
-    if config.discord_voice && matches!(capture.active_target(), AudioTarget::Process(_)) {
-        let attached: Vec<String> = capture
-            .sources()
-            .into_iter()
-            .filter(|s| s.kind == SourceKind::Discord && s.attached)
-            .map(|s| s.name.unwrap_or_else(|| "Discord".into()))
-            .collect();
-        parts.push(if attached.is_empty() {
+    let sources = capture.sources();
+    let attached = |kind: SourceKind| -> Vec<String> {
+        sources
+            .iter()
+            .filter(|s| s.kind == kind && s.attached)
+            .filter_map(|s| s.name.clone())
+            .collect()
+    };
+    // Discord and music have an entry (waiting, attached or failed) while they are captured.
+    let captured = |kind: SourceKind| sources.iter().any(|s| s.kind == kind);
+    if captured(SourceKind::Discord) {
+        let names = attached(SourceKind::Discord);
+        parts.push(if names.is_empty() {
             "Discord voice (waiting for Discord)".to_string()
         } else {
-            format!("Discord voice ({})", attached.join(", "))
+            format!("Discord voice ({})", names.join(", "))
+        });
+    }
+    if captured(SourceKind::Music) {
+        let names = attached(SourceKind::Music);
+        parts.push(if names.is_empty() {
+            "music (waiting for a music app)".to_string()
+        } else {
+            format!("music ({})", names.join(", "))
         });
     }
     parts.push(match (config.microphone, capture.missing_microphone()) {

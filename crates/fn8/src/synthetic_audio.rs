@@ -1,9 +1,9 @@
 //! Test tones in real time, for `--synthetic` runs and tests: no live audio is read.
 //!
 //! Each source is a sine at about -12 dBFS: the game 440 Hz (stereo), Discord voice 1000 Hz
-//! (stereo), the microphone 2500 Hz (mono). The tones go through the same mixer as the live
-//! capture ([`MultiStreamMixer`] with one group for each track), into the clip and the
-//! separate tracks, never to a speaker.
+//! (stereo), music 1600 Hz (stereo), the microphone 2500 Hz (mono). The tones go through the
+//! same mixer as the live capture ([`MultiStreamMixer`] with one group for each track), into
+//! the clip and the separate tracks, never to a speaker.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -28,6 +28,8 @@ const AMPLITUDE: f64 = 0.25;
 pub const GAME_HZ: f64 = 440.0;
 /// The frequency of the Discord tone in Hz.
 pub const DISCORD_HZ: f64 = 1_000.0;
+/// The frequency of the music tone in Hz.
+pub const MUSIC_HZ: f64 = 1_600.0;
 /// The frequency of the microphone tone in Hz.
 pub const MIC_HZ: f64 = 2_500.0;
 
@@ -36,6 +38,8 @@ pub const MIC_HZ: f64 = 2_500.0;
 pub struct SyntheticSources {
     /// A Discord voice tone.
     pub discord: bool,
+    /// A music tone (the `Music` track, WP-A6).
+    pub music: bool,
     /// A microphone tone.
     pub microphone: bool,
 }
@@ -48,6 +52,7 @@ impl SyntheticSources {
             .filter(|id| match id {
                 TrackId::Game => true,
                 TrackId::Discord => self.discord,
+                TrackId::Music => self.music,
                 TrackId::Mic => self.microphone,
             })
             .collect()
@@ -59,6 +64,7 @@ fn tone_hz(id: TrackId) -> f64 {
     match id {
         TrackId::Game => GAME_HZ,
         TrackId::Discord => DISCORD_HZ,
+        TrackId::Music => MUSIC_HZ,
         TrackId::Mic => MIC_HZ,
     }
 }

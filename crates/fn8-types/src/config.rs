@@ -215,10 +215,13 @@ impl Default for CaptureConfig {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AudioSource {
-    /// Process loopback of the game process tree. Falls back to `System` if it fails.
+    /// Process loopback of the game process tree. Without a game, or when the game loopback
+    /// fails, fn8 records like `System`.
     #[default]
     GameOnly,
-    /// All system audio (WASAPI loopback of the default output device).
+    /// All apps that play sound (WP-A6): each app by process loopback, split into the `Game`
+    /// (all other apps), `Discord` and `Music` tracks. On Windows without process loopback,
+    /// the WASAPI loopback of the default output device as one `Game` track.
     System,
     Off,
 }
@@ -236,9 +239,17 @@ pub struct AudioConfig {
     /// device and reports it. The owner asked to choose the input device (2026-12-04).
     pub microphone_device: Option<String>,
     /// Mix the voice chat of Discord into the clip (process loopback of the `Discord.exe`,
-    /// `DiscordPTB.exe` and `DiscordCanary.exe` process trees). Used with
-    /// `source = game_only`. `system` already contains it. On by default (owner choice).
+    /// `DiscordPTB.exe` and `DiscordCanary.exe` process trees), as its own `Discord` track.
+    /// `false` keeps Discord out of every track. On by default (owner choice).
     pub discord_voice: bool,
+    /// Mix the music apps and browsers into the clip (process loopback of each running
+    /// music app, `fn8_audio::MUSIC_EXES`), as their own `Music` track. `false` = fn8 records
+    /// no music app at all: no `Music` track, and the music apps stay out of the Desktop
+    /// `Game` track too. On by default. The owner (2026-12-06): "in one of recent clips i
+    /// could tell game audio, discord audio and music audio were all getting recorded, but
+    /// i would like to split them all"; Music gets its own track and is in the clip mix by
+    /// default (form, 2026-12-06).
+    pub music: bool,
     /// AAC bitrate in bits per second.
     pub bitrate: u32,
     /// Raise or lower the clip sound to a common loudness when a clip is saved (one gain for
@@ -254,6 +265,7 @@ impl Default for AudioConfig {
             microphone: true,
             microphone_device: None,
             discord_voice: true,
+            music: true,
             bitrate: DEFAULT_AUDIO_BITRATE,
             normalize: true,
         }

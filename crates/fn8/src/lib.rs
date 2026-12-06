@@ -19,8 +19,9 @@
 //!   audio restart, library, save key).
 //! - `recorder::start_audio_capture(audio: &AudioConfig, game_pid, sink, tracks) -> Result<Option<AudioCapture>, AudioError>`:
 //!   the one place that turns the audio settings into a live capture: a `fn8_audio::AudioPlan`
-//!   with the game (or system audio), `discord_voice` and `microphone`. Each source also goes
-//!   on its own into `tracks` (`fn8_audio::TrackSink`, WP-A4).
+//!   with the game (or each app on its own, WP-A6), `discord_voice`, `music` and
+//!   `microphone`. Each source also goes on its own into `tracks` (`fn8_audio::TrackSink`,
+//!   WP-A4).
 //! - `game::GameController`: pure arming rules. `on_event(&GameEvent) -> Option<GameCommand>`
 //!   (`Arm`, `Switch`, `Disarm` of an `ArmedGame { pid, hwnd, exe }`), `set_enabled(bool)`
 //!   (tray "Buffer on"), `release()`, `armed_has_focus()`, `force_next_foreground()`.

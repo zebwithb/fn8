@@ -16,6 +16,7 @@
     "microphone": true,
     "microphone_device": null,
     "discord_voice": true,
+    "music": true,
     "bitrate": 128000,
     "normalize": true
   },
