@@ -3163,7 +3163,11 @@ button.job-name:hover {
   cursor: default;
 }
 
-/* The tag of a job or of a result of Save as new: a separate clip. */
+
+/* ---------- The buffer follows the games: the state Auto and the desktop (design/v2/spec.md section 17) ---------- */
+
+/* The tag of a source that is not a game name: uppercase, in a frame (design/v2/components.css `.kind-tag`). */
+/* It is also the tag of a job or of a result of Save as new: a separate clip. */
 .kind-tag {
   display: inline-flex;
   flex: none;
@@ -3180,4 +3184,16 @@ button.job-name:hover {
 
 .job-target .kind-tag {
   margin-left: 6px;
+}
+
+/* The Buffer switch of the top bar. Its first cell names the state with no recording: Auto or Off.
+   Both words get the same width, so that the status does not move when the word changes. */
+.switch[data-rest] .switch-cell--off {
+  min-width: 48px;
+}
+
+/* The tag Desktop in the recorder status and in the row Now: the buffer records the desktop and no game. */
+.status .kind-tag,
+.setting-control .kind-tag {
+  color: var(--text);
 }

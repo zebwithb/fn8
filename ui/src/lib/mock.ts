@@ -21,6 +21,7 @@ import storageFixture from "./fixtures/storage.json";
 import updateInfoFixture from "./fixtures/update_info.json";
 import { codeToVk, fileStem, folderOf, mbps, vkLabel } from "./format";
 import { entryFits, normalize, scanGameOf } from "./games";
+import { type MockGame, MockGames } from "./mock_games";
 import type { GameProgram, GameScan, GameSource, ScanGame } from "./types";
 import { fitTarget, stableJson } from "./versions";
 import type {
@@ -100,6 +101,14 @@ export const SCENARIOS = [
   // The clip versions (design/v2/screens/library-edited*.html, export-queue-save.html).
   "versions",
   "queue-save",
+  // The buffer follows the games (design/v2/screens/buffer-*.html, settings-capture-*.html).
+  // `auto`: fn8 waits for a game. `desktop`: Desktop is on and no game runs. `buffer-off`: Off
+  // while a game runs, from a recorder that sends no `watching`. `follow-off`: Follow games is
+  // off and the user turned the buffer off.
+  "auto",
+  "desktop",
+  "buffer-off",
+  "follow-off",
 ] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
@@ -217,6 +226,8 @@ export class MockBackend implements Backend {
     onlineChecks: 0,
   };
   private state: Status | null = structuredClone(statusFixture) as Status;
+  /** The game rules of the mock recorder: what the buffer records (WP-G3). */
+  private games: MockGames;
   /** The originals of the clips (`edited` and `last_target` stay `null` here: `card` adds them). */
   private clips: ClipMeta[] = structuredClone(clipsFixture) as ClipMeta[];
   private deleted = new Map<string, ClipMeta>();
@@ -292,6 +303,8 @@ export class MockBackend implements Backend {
         this.updatedVersion = updateInfoFixture.version;
         break;
       case "no-game":
+      case "auto":
+      case "desktop":
         this.state = { ...(this.state as Status), state: "off", game: null, game_path: null };
         break;
       case "capture-tool":
@@ -315,6 +328,13 @@ export class MockBackend implements Backend {
       default:
         break;
     }
+    // The rules of WP-G3: the game of the status has focus. The scenarios of design/v2/spec.md section 17 change the rules or press Off.
+    if (this.scenario === "desktop") this.config.capture.desktop = true;
+    if (this.scenario === "follow-off") this.config.capture.auto_buffer = false;
+    this.games = new MockGames({ ...this.config.capture }, (game) => this.canArm(game));
+    if (this.state?.game && this.state.game_path) this.games.gameStarts({ name: this.state.game, path: this.state.game_path });
+    if (this.scenario === "buffer-off" || this.scenario === "follow-off") this.games.manualOff();
+    this.syncRecorder();
     const advanced = ADVANCED_SCENARIOS[this.scenario];
     if (advanced) {
       this.config.advanced.enabled = true;
@@ -351,7 +371,10 @@ export class MockBackend implements Backend {
       this.state = { ...this.state, state: "error", error: NO_ENCODER, encoder: "" };
       return;
     }
-    if (this.state.error === NO_ENCODER) this.state = { ...this.state, state: "buffering", error: null };
+    if (this.state.error === NO_ENCODER) {
+      this.state = { ...this.state, state: "off", error: null };
+      this.syncRecorder();
+    }
     if (this.state.state === "error") return;
     const card = chosen ?? gpus.find((gpu) => gpu.h264);
     if (!card) return;
@@ -542,12 +565,63 @@ export class MockBackend implements Backend {
     return structuredClone(this.state);
   }
 
+  /** A manual On or Off: the same as the tray item `Buffer on` (WP-G3 rules in `MockGames`). */
   async setBuffer(on: boolean): Promise<Status> {
-    this.state = { ...this.recorder(), state: on ? "buffering" : "off", error: null };
+    const status = this.recorder();
+    if (on && (status.state === "buffering" || status.state === "saving")) return structuredClone(status);
+    if (on) this.games.manualOn();
+    else this.games.manualOff();
+    this.state = { ...status, state: "off", error: null };
+    this.syncRecorder();
     this.emit({ type: "status", status: structuredClone(this.state) });
     // The end of a game lets the jobs that wait for it start.
     void this.runJobs();
     return structuredClone(this.state);
+  }
+
+  /** Test helper: a game starts and gets focus. The recorder then records it if the rules allow it. */
+  gameStarts(name: string, path: string) {
+    this.games.gameStarts({ name, path });
+    this.afterGameChange();
+  }
+
+  /** Test helper: the game that has focus ends. */
+  gameEnds() {
+    this.games.gameEnds();
+    this.afterGameChange();
+  }
+
+  private afterGameChange() {
+    if (this.state === null) return;
+    this.syncRecorder();
+    this.emit({ type: "status", status: structuredClone(this.state) });
+    void this.runJobs();
+  }
+
+  /** The index decides "record" for `game`: not in `games.deny`, and `Auto start` on or the program in `games.allow`. */
+  private canArm(game: MockGame): boolean {
+    const games = this.config.games;
+    if (games.deny.some((entry) => entryFits(entry, game.path))) return false;
+    return games.auto_arm || games.allow.some((entry) => entryFits(entry, game.path));
+  }
+
+  /**
+   * The status after a change of the game rules (design/v2/spec.md section 17.3): a game, the
+   * desktop (`game` is `null`) or nothing. `watching` while nothing records and game detection
+   * is on; the recorder of `buffer-off` is older and sends no `watching`. The error state stays
+   * until the next manual On or Off.
+   */
+  private syncRecorder() {
+    if (this.state === null || this.state.state === "error") return;
+    const wanted = this.games.wanted();
+    const game = wanted === "desktop" ? null : wanted;
+    this.state = {
+      ...this.state,
+      state: wanted === null ? "off" : "buffering",
+      game: game?.name ?? null,
+      game_path: game?.path ?? null,
+      watching: wanted === null && this.games.enabled && this.scenario !== "buffer-off",
+    };
   }
 
   async saveNow(): Promise<void> {
@@ -745,17 +819,17 @@ export class MockBackend implements Backend {
 
   /**
    * Writes the config. Like the recorder after a reload: the status follows the size rule and
-   * the graphics card, and an entry of `games.deny` that fits the program of the armed game
-   * stops its buffer. The queue looks at `Wait for game` again.
+   * the graphics card, `capture.auto_buffer` and `capture.desktop` apply at once, and an entry
+   * of `games.deny` that fits the program of the armed game stops its buffer. The queue looks
+   * at `Wait for game` again.
    */
   async writeConfig(config: Config): Promise<Config> {
     this.config = structuredClone(config);
+    this.games.setRules({ auto_buffer: config.capture.auto_buffer, desktop: config.capture.desktop });
+    this.games.recheck();
     if (this.state !== null) {
+      this.syncRecorder();
       this.updateRecorder();
-      const program = this.state.game_path;
-      if (program !== null && config.games.deny.some((entry) => entryFits(entry, program))) {
-        this.state = { ...this.state, state: "off", game: null, game_path: null };
-      }
       this.emit({ type: "status", status: structuredClone(this.state) });
     }
     void this.runJobs();
@@ -1110,10 +1184,9 @@ export class MockBackend implements Backend {
   }
 
   async startRecorder(): Promise<void> {
-    this.state = structuredClone(statusFixture) as Status;
-    this.state.state = "off";
-    this.state.game = null;
-    this.state.game_path = null;
+    this.state = { ...(structuredClone(statusFixture) as Status), state: "off", game: null, game_path: null };
+    this.games = new MockGames({ ...this.config.capture }, (game) => this.canArm(game));
+    this.syncRecorder();
     this.emit({ type: "status", status: structuredClone(this.state) });
   }
 

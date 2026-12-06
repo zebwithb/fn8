@@ -52,6 +52,10 @@
   ];
   /** Programs that also use F8 by default. */
   const F8_PROGRAMS: Record<string, string> = { "medal.exe": "Medal" };
+  /** The 2 rows of Settings > Capture that decide when fn8 records (design/v2/spec.md section 17.5). */
+  const TIP_FOLLOW = "When you turn the buffer off, the next game starts it again.";
+  const TIP_FOLLOW_OFF = "When you turn the buffer off, it stays off until you turn it on.";
+  const TIP_DESKTOP = "fn8 records the desktop while no game runs, so the buffer and the microphone stay on.";
   const TIP_CAP = "Over the cap, fn8 moves the oldest clips to the Recycle Bin, but favorites stay.";
   const TIP_NO_CAP = "No storage cap is set, so fn8 never deletes clips.";
   /** The encoding profiles (WP-E1): the label and the tooltip of each segment. */
@@ -635,6 +639,15 @@
             <InfoBar kind="info" title="Buffer restarts" tip="The buffer starts again with the new settings." />
           {/if}
         {:else if current === "Capture"}
+          <!-- When fn8 records comes first, how it records after (design/v2/spec.md section 17.5). -->
+          {#snippet followGames()}
+            <Switch aria="Follow games" checked={c.capture.auto_buffer} onchange={(on) => update((next) => (next.capture.auto_buffer = on))} />
+          {/snippet}
+          {@render row("Follow games", c.capture.auto_buffer ? TIP_FOLLOW : TIP_FOLLOW_OFF, followGames)}
+          {#snippet desktop()}
+            <Switch aria="Desktop" checked={c.capture.desktop} onchange={(on) => update((next) => (next.capture.desktop = on))} />
+          {/snippet}
+          {@render row("Desktop", TIP_DESKTOP, desktop)}
           {#snippet source()}
             <Segmented
               options={[

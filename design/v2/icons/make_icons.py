@@ -7,6 +7,7 @@ Output:
 
 States and shapes (each shape has straight edges only):
     off        an empty square frame
+    auto       the 4 corners of the frame of off: fn8 waits for a game (spec section 17.7)
     buffering  a square frame with a solid square in the center
     saving     a solid square with a down arrow
     error      a solid triangle with an exclamation mark
@@ -34,7 +35,7 @@ import zlib
 from pathlib import Path
 
 SIZES = (16, 20, 24, 32)
-STATES = ("off", "buffering", "saving", "error")
+STATES = ("off", "auto", "buffering", "saving", "error")
 SAMPLES = 8  # samples for each pixel edge
 
 ICON_DIR = Path(__file__).resolve().parent
@@ -60,8 +61,11 @@ HEAD = {16: 4, 20: 5, 24: 6, 32: 8}
 MARK_TOP = {16: 6, 20: 8, 24: 9, 32: 12}  # exclamation mark: top of the bar
 MARK_END = {16: 10, 20: 12, 24: 15, 32: 20}  # bottom of the bar
 MARK_DOT = {16: 11, 20: 14, 24: 17, 32: 22}  # top of the dot
+# auto: the length of one arm of a corner. The open part of a side is the frame side minus 2 arms: 4, 6, 6 and 8 px.
+ARM = {16: 5, 20: 6, 24: 8, 32: 10}
 
 TITLES = {
+    "auto": "fn8: auto, waits for a game",
     "off": "fn8: buffer off",
     "buffering": "fn8: buffering",
     "saving": "fn8: saving a clip",
@@ -75,6 +79,12 @@ def square(low: float, high: float) -> Polygon:
 
 def box(left: float, top: float, right: float, bottom: float) -> Polygon:
     return [(left, top), (right, top), (right, bottom), (left, bottom)]
+
+
+def corner(low: float, arm: float, thick: float, flip_x: bool, flip_y: bool, size: int) -> Polygon:
+    """One corner of a frame: an L with 2 arms. `low`: the distance from the icon edge."""
+    points = [(low, low), (low + arm, low), (low + arm, low + thick), (low + thick, low + thick), (low + thick, low + arm), (low, low + arm)]
+    return [(size - x if flip_x else x, size - y if flip_y else y) for x, y in points]
 
 
 def inset_triangle(points: Polygon, distance: float) -> Polygon:
@@ -120,6 +130,11 @@ def layers_for(state: str, size: int) -> list[Layer]:
             (half - shaft, half),
         ]
         return [(BLACK, [square(0, size)]), (WHITE, [outer, arrow])]
+    if state == "auto":
+        arm, flips = ARM[size], [(False, False), (True, False), (True, True), (False, True)]
+        black = [corner(0, arm + 2 * edge, frame + 2 * edge, flip_x, flip_y, size) for flip_x, flip_y in flips]
+        white = [corner(edge, arm, frame, flip_x, flip_y, size) for flip_x, flip_y in flips]
+        return [(BLACK, black), (WHITE, white)]
     if state == "error":
         shaft = SHAFT[size]
         black = [(half, 0.0), (float(size), size - 1.0), (0.0, size - 1.0)]

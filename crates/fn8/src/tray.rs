@@ -22,6 +22,7 @@ use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{PCWSTR, w};
 
 static ICON_OFF: &[u8] = include_bytes!("../../../assets/tray/off.ico");
+static ICON_AUTO: &[u8] = include_bytes!("../../../assets/tray/auto.ico");
 static ICON_BUFFERING: &[u8] = include_bytes!("../../../assets/tray/buffering.ico");
 static ICON_SAVING: &[u8] = include_bytes!("../../../assets/tray/saving.ico");
 static ICON_ERROR: &[u8] = include_bytes!("../../../assets/tray/error.ico");
@@ -35,10 +36,40 @@ pub const MAX_TOOLTIP_UTF16: usize = 127;
 /// Returns the embedded ICO bytes for all four [`RecorderState`] variants.
 pub const fn embedded_icons() -> TrayIcons {
     TrayIcons {
-        off: ICON_OFF,
-        buffering: ICON_BUFFERING,
-        saving: ICON_SAVING,
-        error: ICON_ERROR,
+        off: TrayIcon::Off.ico(),
+        buffering: TrayIcon::Buffering.ico(),
+        saving: TrayIcon::Saving.ico(),
+        error: TrayIcon::Error.ico(),
+    }
+}
+
+/// The icon that the tray shows: the icon of a [`RecorderState`], or `Auto` while the buffer is
+/// off and fn8 waits for a game (`design/v2/spec.md` section 17.7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrayIcon {
+    /// An empty square frame: the buffer is off and no game starts it.
+    Off,
+    /// The 4 corners of the frame of `Off`: the buffer is off and fn8 waits for a game.
+    Auto,
+    /// A square frame with a solid square in the center: the buffer records.
+    Buffering,
+    /// A solid square with a down arrow: a clip is saved.
+    Saving,
+    /// A solid triangle with an exclamation mark.
+    Error,
+}
+
+impl TrayIcon {
+    /// The embedded ICO file of the icon (`assets/tray/<name>.ico`, made by
+    /// `design/v2/icons/make_icons.py`).
+    pub const fn ico(self) -> &'static [u8] {
+        match self {
+            TrayIcon::Off => ICON_OFF,
+            TrayIcon::Auto => ICON_AUTO,
+            TrayIcon::Buffering => ICON_BUFFERING,
+            TrayIcon::Saving => ICON_SAVING,
+            TrayIcon::Error => ICON_ERROR,
+        }
     }
 }
 
@@ -55,10 +86,12 @@ pub struct TooltipContext {
 /// Logical tooltip variant before length truncation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TooltipKind<'a> {
-    /// Buffer is off, optionally waiting for a game process.
-    Off {
-        /// Game name being waited for, if any.
-        waiting_for: Option<&'a str>,
+    /// The buffer is off and nothing starts it until a manual On.
+    Off,
+    /// The buffer is off and fn8 waits for a game (the state `Auto`).
+    Auto {
+        /// What fn8 waits for, for example `a game`.
+        waiting_for: &'a str,
     },
     /// Buffer is running and recording packets.
     Buffering {
@@ -132,15 +165,13 @@ pub fn truncate_tooltip(text: &str) -> String {
 /// code units.
 pub fn format_tooltip(ctx: &TooltipContext, kind: &TooltipKind<'_>) -> String {
     let raw = match kind {
-        TooltipKind::Off { waiting_for: None } => "fn8: off".to_string(),
-        TooltipKind::Off {
-            waiting_for: Some(game),
-        } => {
-            if game.trim().is_empty() {
-                "fn8: off".to_string()
-            } else {
-                format!("fn8: off | waiting for {}", game.trim())
-            }
+        TooltipKind::Off => "fn8: off".to_string(),
+        TooltipKind::Auto { waiting_for } => {
+            let what = waiting_for.trim();
+            format!(
+                "fn8: auto, waits for {}",
+                if what.is_empty() { "a game" } else { what }
+            )
         }
         TooltipKind::Buffering { label, audio_label } => {
             let mb = ctx.limit_bytes.map_or_else(
@@ -222,6 +253,8 @@ pub enum TrayEffect {
     SetState {
         /// New recorder state.
         state: RecorderState,
+        /// The icon of the state: `Auto` for an `Off` while fn8 waits for a game.
+        icon: TrayIcon,
         /// Tooltip text (already truncated to [`MAX_TOOLTIP_UTF16`] UTF-16 code units).
         tooltip: String,
     },
@@ -235,6 +268,7 @@ pub struct TrayStateMachine {
     context: TooltipContext,
     state: RecorderState,
     tooltip: String,
+    /// What fn8 waits for while the buffer is off (the state `Auto`), else `None`.
     waiting_for: Option<String>,
     label: String,
     audio_label: String,
@@ -248,7 +282,7 @@ pub struct TrayStateMachine {
 impl TrayStateMachine {
     /// Creates a new state machine in the `Off` state.
     pub fn new(context: TooltipContext) -> Self {
-        let tooltip = format_tooltip(&context, &TooltipKind::Off { waiting_for: None });
+        let tooltip = format_tooltip(&context, &TooltipKind::Off);
         Self {
             context,
             state: RecorderState::Off,
@@ -279,6 +313,17 @@ impl TrayStateMachine {
     /// Current steady icon state.
     pub const fn state(&self) -> RecorderState {
         self.state
+    }
+
+    /// The icon of the current state: `Auto` while the buffer is off and fn8 waits for a game.
+    pub const fn icon(&self) -> TrayIcon {
+        match self.state {
+            RecorderState::Off if self.waiting_for.is_some() => TrayIcon::Auto,
+            RecorderState::Off => TrayIcon::Off,
+            RecorderState::Buffering => TrayIcon::Buffering,
+            RecorderState::Saving => TrayIcon::Saving,
+            RecorderState::Error => TrayIcon::Error,
+        }
     }
 
     /// Current formatted tooltip text.
@@ -316,10 +361,7 @@ impl TrayStateMachine {
 
     /// Returns the initial [`TrayEffect`] to push the starting state to the tray.
     pub fn initial_effect(&self) -> TrayEffect {
-        TrayEffect::SetState {
-            state: self.state,
-            tooltip: self.tooltip.clone(),
-        }
+        self.current_set_state()
     }
 
     /// Applies `event` and returns the ordered list of [`TrayEffect`]s to apply to the tray.
@@ -330,12 +372,7 @@ impl TrayStateMachine {
                 self.buffer_running = false;
                 self.off_notice_active = false;
                 self.state = RecorderState::Off;
-                self.tooltip = format_tooltip(
-                    &self.context,
-                    &TooltipKind::Off {
-                        waiting_for: self.waiting_for.as_deref(),
-                    },
-                );
+                self.tooltip = self.off_tooltip();
                 vec![self.current_set_state()]
             }
             TrayEvent::BufferStarted(status) => {
@@ -391,12 +428,7 @@ impl TrayStateMachine {
                 if self.off_notice_active && !self.buffer_running {
                     self.off_notice_active = false;
                     self.state = RecorderState::Off;
-                    self.tooltip = format_tooltip(
-                        &self.context,
-                        &TooltipKind::Off {
-                            waiting_for: self.waiting_for.as_deref(),
-                        },
-                    );
+                    self.tooltip = self.off_tooltip();
                     vec![self.current_set_state()]
                 } else {
                     Vec::new()
@@ -416,8 +448,7 @@ impl TrayStateMachine {
                 self.waiting_for = None;
                 self.off_notice_active = false;
                 self.state = RecorderState::Off;
-                self.tooltip =
-                    format_tooltip(&self.context, &TooltipKind::Off { waiting_for: None });
+                self.tooltip = self.off_tooltip();
                 vec![self.current_set_state()]
             }
             TrayEvent::Quit => {
@@ -425,6 +456,15 @@ impl TrayStateMachine {
                 Vec::new()
             }
         }
+    }
+
+    /// The tooltip of `Off`: `Auto` while fn8 waits for a game.
+    fn off_tooltip(&self) -> String {
+        let kind = match &self.waiting_for {
+            Some(what) => TooltipKind::Auto { waiting_for: what },
+            None => TooltipKind::Off,
+        };
+        format_tooltip(&self.context, &kind)
     }
 
     fn buffering_tooltip(&self) -> String {
@@ -450,19 +490,23 @@ impl TrayStateMachine {
     fn current_set_state(&self) -> TrayEffect {
         TrayEffect::SetState {
             state: self.state,
+            icon: self.icon(),
             tooltip: self.tooltip.clone(),
         }
     }
 }
 
 /// Applies a slice of [`TrayEffect`]s to the live [`Tray`] (no-op when `--no-tray` is active).
+///
+/// [`fn8_shell::Tray`] holds one icon for each [`RecorderState`], so there the icon of `Off`
+/// stands for [`TrayIcon::Auto`]; the tooltip and the status line say `auto`.
 pub fn apply_effects(tray: Option<&Tray>, effects: &[TrayEffect]) {
     let Some(tray) = tray else {
         return;
     };
     for effect in effects {
         match effect {
-            TrayEffect::SetState { state, tooltip } => tray.set_state(*state, tooltip),
+            TrayEffect::SetState { state, tooltip, .. } => tray.set_state(*state, tooltip),
             TrayEffect::Flash => tray.flash(),
         }
     }
@@ -648,22 +692,145 @@ mod tests {
         }
     }
 
+    const ALL_ICONS: [TrayIcon; 5] = [
+        TrayIcon::Off,
+        TrayIcon::Auto,
+        TrayIcon::Buffering,
+        TrayIcon::Saving,
+        TrayIcon::Error,
+    ];
+
+    /// The pixels of the `size` px image of `ico` as `[r, g, b, a]`, top row first. Fails if
+    /// the image is missing, not square or not a 32-bit bitmap.
+    fn ico_pixels(ico: &[u8], size: u32) -> Vec<[u8; 4]> {
+        let entry = fn8_shell::parse_ico_entries(ico)
+            .unwrap()
+            .into_iter()
+            .find(|entry| entry.width == size)
+            .unwrap_or_else(|| panic!("no {size} px image"));
+        assert_eq!(entry.height, size, "the {size} px image is not square");
+        let dib = &ico[entry.offset..entry.offset + entry.len];
+        let word = |at: usize| u32::from_le_bytes([dib[at], dib[at + 1], dib[at + 2], dib[at + 3]]);
+        let header = word(0) as usize;
+        assert_eq!(word(4), size, "bitmap width");
+        assert_eq!(word(8), size * 2, "bitmap height (color and mask)");
+        assert_eq!(u16::from_le_bytes([dib[14], dib[15]]), 32, "bits per pixel");
+        let size = size as usize;
+        (0..size)
+            .flat_map(|y| {
+                // Bitmap rows run from the bottom up.
+                let start = header + (size - 1 - y) * size * 4;
+                dib[start..start + size * 4]
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|&[b, g, r, a]| [r, g, b, a])
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
+    /// The tray icon checks of `design/icons/check_icons.py` that the bytes alone decide: each
+    /// icon has a square 32-bit image at 16, 20, 24 and 32 px, and no pixel has a hue.
     #[test]
-    fn embedded_ico_assets_are_valid() {
-        let icons = embedded_icons();
-        for (name, bytes) in [
-            ("off", icons.off),
-            ("buffering", icons.buffering),
-            ("saving", icons.saving),
-            ("error", icons.error),
-        ] {
-            let entries = fn8_shell::parse_ico_entries(bytes)
-                .unwrap_or_else(|e| panic!("{name}.ico failed to parse: {e}"));
-            assert!(
-                !entries.is_empty(),
-                "{name}.ico should contain at least one icon image"
-            );
+    fn each_tray_icon_has_4_square_sizes_and_no_hue() {
+        for icon in ALL_ICONS {
+            for size in [16, 20, 24, 32] {
+                let pixels = ico_pixels(icon.ico(), size);
+                let hue = pixels
+                    .iter()
+                    .filter(|[r, g, b, _]| !(r == g && g == b))
+                    .count();
+                assert_eq!(hue, 0, "{icon:?} at {size} px: {hue} pixels with a hue");
+                assert!(
+                    pixels.iter().any(|p| p[3] == 255 && p[0] == 255),
+                    "{icon:?} at {size} px has no white pixel"
+                );
+            }
         }
+        let bytes: Vec<&[u8]> = ALL_ICONS.iter().map(|icon| icon.ico()).collect();
+        for (i, a) in bytes.iter().enumerate() {
+            for b in &bytes[i + 1..] {
+                assert_ne!(a, b, "2 tray icons are the same file");
+            }
+        }
+    }
+
+    /// `Auto` is the frame of `Off` with open sides: the corners are white, the middle of each
+    /// side and the center are empty, where `Off` has its white frame.
+    #[test]
+    fn auto_icon_is_the_4_corners_of_the_off_frame() {
+        for (size, edge) in [(16usize, 1usize), (20, 1), (24, 1), (32, 2)] {
+            let auto = ico_pixels(TrayIcon::Auto.ico(), size as u32);
+            let off = ico_pixels(TrayIcon::Off.ico(), size as u32);
+            let at = |pixels: &[[u8; 4]], x: usize, y: usize| pixels[y * size + x];
+            let white = [255, 255, 255, 255];
+            let (low, high, mid) = (edge, size - 1 - edge, size / 2);
+            for (x, y) in [(low, low), (high, low), (high, high), (low, high)] {
+                assert_eq!(at(&auto, x, y), white, "{size} px: corner {x},{y} of Auto");
+                assert_eq!(at(&off, x, y), white, "{size} px: corner {x},{y} of Off");
+            }
+            for (x, y) in [(mid, low), (high, mid), (mid, high), (low, mid)] {
+                assert_eq!(
+                    at(&auto, x, y)[3],
+                    0,
+                    "{size} px: side {x},{y} of Auto is not open"
+                );
+                assert_eq!(at(&off, x, y), white, "{size} px: side {x},{y} of Off");
+            }
+            assert_eq!(at(&auto, mid, mid)[3], 0, "{size} px: the center of Auto");
+        }
+    }
+
+    /// The state `Auto` (fn8 waits for a game) picks the 4-corner icon. It keeps it after the
+    /// 1 s notice of F8, and a buffer that starts or a manual Off leaves it.
+    #[test]
+    fn waiting_for_a_game_picks_the_auto_icon() {
+        let mut sm = TrayStateMachine::new(ctx());
+        assert_eq!(sm.icon(), TrayIcon::Off);
+        let fx = sm.on_event(TrayEvent::WaitingForGame("a game".into()));
+        assert_eq!(sm.icon(), TrayIcon::Auto);
+        assert_eq!(
+            sm.icon().ico(),
+            include_bytes!("../../../assets/tray/auto.ico").as_slice()
+        );
+        assert!(!sm.is_buffer_checked());
+        assert_eq!(
+            fx,
+            vec![TrayEffect::SetState {
+                state: RecorderState::Off,
+                icon: TrayIcon::Auto,
+                tooltip: "fn8: auto, waits for a game".into(),
+            }]
+        );
+        assert_eq!(sm.initial_effect(), fx[0]);
+
+        // F8 while fn8 waits: the Error icon for 1 s, then Auto again.
+        sm.on_event(TrayEvent::SaveWhileOff);
+        assert_eq!(sm.icon(), TrayIcon::Error);
+        assert_eq!(sm.tooltip(), "fn8: buffer is off");
+        sm.on_event(TrayEvent::OffNoticeExpired);
+        assert_eq!(sm.icon(), TrayIcon::Auto);
+        assert_eq!(sm.tooltip(), "fn8: auto, waits for a game");
+
+        // A game starts the buffer; a change of the source keeps the Buffering icon.
+        sm.on_event(TrayEvent::BufferStarted(status("Desktop (monitor)", "")));
+        assert_eq!(sm.icon(), TrayIcon::Buffering);
+        let fx = sm.on_event(TrayEvent::BufferStarted(status("Overwatch (window)", "")));
+        assert!(matches!(
+            fx.as_slice(),
+            [TrayEffect::SetState {
+                icon: TrayIcon::Buffering,
+                ..
+            }]
+        ));
+
+        // The game ends: Auto again. A manual Off with no game detection: Off.
+        sm.on_event(TrayEvent::WaitingForGame("a game".into()));
+        assert_eq!(sm.icon(), TrayIcon::Auto);
+        sm.on_event(TrayEvent::BufferStopped);
+        assert_eq!(sm.icon(), TrayIcon::Off);
+        assert_eq!(sm.tooltip(), "fn8: off");
     }
 
     #[test]
@@ -688,12 +855,13 @@ mod tests {
         // Waiting for a game: still off.
         let fx = sm.on_event(TrayEvent::WaitingForGame("a game".into()));
         assert_eq!(sm.state(), RecorderState::Off);
-        assert_eq!(sm.tooltip(), "fn8: off | waiting for a game");
+        assert_eq!(sm.tooltip(), "fn8: auto, waits for a game");
         assert_eq!(
             fx,
             vec![TrayEffect::SetState {
                 state: RecorderState::Off,
-                tooltip: "fn8: off | waiting for a game".into(),
+                icon: TrayIcon::Auto,
+                tooltip: "fn8: auto, waits for a game".into(),
             }]
         );
 
@@ -713,6 +881,7 @@ mod tests {
             fx,
             vec![TrayEffect::SetState {
                 state: RecorderState::Buffering,
+                icon: TrayIcon::Buffering,
                 tooltip: sm.tooltip().to_string(),
             }]
         );
@@ -731,6 +900,7 @@ mod tests {
             fx,
             vec![TrayEffect::SetState {
                 state: RecorderState::Error,
+                icon: TrayIcon::Error,
                 tooltip: "fn8: error: the buffer has no clip yet".into(),
             }]
         );
@@ -743,6 +913,7 @@ mod tests {
             vec![
                 TrayEffect::SetState {
                     state: RecorderState::Buffering,
+                    icon: TrayIcon::Buffering,
                     tooltip:
                         "fn8: buffering Overwatch (window) | 30 s, 20 MB | game audio + Discord voice + microphone"
                             .into(),
@@ -770,6 +941,7 @@ mod tests {
             fx,
             vec![TrayEffect::SetState {
                 state: RecorderState::Error,
+                icon: TrayIcon::Error,
                 tooltip: "fn8: error: no video packet for 2 s".into(),
             }]
         );
@@ -796,6 +968,7 @@ mod tests {
             fx,
             vec![TrayEffect::SetState {
                 state: RecorderState::Off,
+                icon: TrayIcon::Off,
                 tooltip: "fn8: off".into(),
             }]
         );
@@ -809,6 +982,7 @@ mod tests {
             fx,
             vec![TrayEffect::SetState {
                 state: RecorderState::Error,
+                icon: TrayIcon::Error,
                 tooltip: "fn8: buffer is off".into(),
             }]
         );
@@ -820,6 +994,7 @@ mod tests {
             fx,
             vec![TrayEffect::SetState {
                 state: RecorderState::Off,
+                icon: TrayIcon::Off,
                 tooltip: "fn8: off".into(),
             }]
         );
@@ -833,18 +1008,19 @@ mod tests {
     #[test]
     fn tooltips_for_every_state_match_spec() {
         let c = ctx();
-        assert_eq!(
-            format_tooltip(&c, &TooltipKind::Off { waiting_for: None }),
-            "fn8: off"
-        );
+        assert_eq!(format_tooltip(&c, &TooltipKind::Off), "fn8: off");
         assert_eq!(
             format_tooltip(
                 &c,
-                &TooltipKind::Off {
-                    waiting_for: Some("Overwatch")
+                &TooltipKind::Auto {
+                    waiting_for: "a game"
                 }
             ),
-            "fn8: off | waiting for Overwatch"
+            "fn8: auto, waits for a game"
+        );
+        assert_eq!(
+            format_tooltip(&c, &TooltipKind::Auto { waiting_for: " " }),
+            "fn8: auto, waits for a game"
         );
         assert_eq!(
             format_tooltip(
@@ -1010,6 +1186,7 @@ mod tests {
             fx,
             vec![TrayEffect::SetState {
                 state: RecorderState::Buffering,
+                icon: TrayIcon::Buffering,
                 tooltip:
                     "fn8: buffering Overwatch (window) | 30 s, 20 MB | game audio + microphone"
                         .into(),
@@ -1041,6 +1218,7 @@ mod tests {
             fx,
             vec![TrayEffect::SetState {
                 state: RecorderState::Off,
+                icon: TrayIcon::Off,
                 tooltip: "fn8: off".into(),
             }]
         );
