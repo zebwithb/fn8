@@ -33,6 +33,11 @@ Checks:
               - each sound lane of the editor is a group with a name, its waveform is an
                 image with a name, and its mute toggle is a button with a pressed state
                 (aria-pressed). A muted lane must look different: an outline with no fill.
+              - each game of the index in Settings > Games has an accessible name, and
+                its switch is a button that names the game and has a state (aria-checked
+                or aria-pressed). The look of the switch must give the same state. The
+                list scrolls, the page does not: a list of 40 games must not make the
+                page or a container higher. One mockup must show 40 games or more.
 6. self-test  Each check above gets a bad input (for example a 2 px radius, a blue text
               color, a sentence of 9 words, a tooltip that is always visible, a symbol
               button with no aria-label) and must report it. A check that cannot fail is
@@ -301,10 +306,11 @@ NO_OVERFLOW_X = (
     ".transport, .tools, .tool-group, .panel, .target, .size-meter, .size-meter-format, .export-actions, .action-row, .result, .result-row, "
     ".tl-head, .lane-row, .speed, .cut-tag, .video-text-tools, "
     ".setting, .setting-control, .firstrun-body, .firstrun-foot, .choices, .choice, .stepper, .check, .infobar, .snackbar, "
-    ".menu-item, .custom-fields, .keys-list, .badge-size, .btn, .icon-btn, .segmented, .switch, .tip"
+    ".menu-item, .custom-fields, .keys-list, .badge-size, .btn, .icon-btn, .segmented, .switch, .tip, "
+    ".game-head, .game-head-end, .game, .exe"
 )
 # Containers whose content must not be higher than the container.
-NO_OVERFLOW_Y = ".topbar, .statusbar, .toolbar, .panel, .sidebar, .settings-pane, .firstrun-body, .editor-header, .transport, .tools, .tl-head"
+NO_OVERFLOW_Y = ".topbar, .statusbar, .toolbar, .panel, .sidebar, .settings-pane, .firstrun-body, .editor-header, .transport, .tools, .tl-head, .game"
 
 # The word limits of the design. A word is a group of characters with a letter or a digit.
 WORD_LIMITS = {
@@ -312,7 +318,7 @@ WORD_LIMITS = {
     "label": 3,
     "button": 2,
     "tip": 20,  # a tooltip is 1 sentence
-    "labelSelector": ".label, .setting-name, .infobar-title, .target-name, .check-name, .nav-item, .tab, .step, .statusbar-mode, .topbar-title, .lane-name",
+    "labelSelector": ".label, .setting-name, .infobar-title, .target-name, .check-name, .nav-item, .tab, .step, .statusbar-mode, .topbar-title, .lane-name, .game-source",
     "buttonSelector": "button, .btn, .icon-btn, [role=button], [role=menuitem]",
 }
 
@@ -590,6 +596,67 @@ PAGE_TEST = r"""([allowedCharacters, noOverflowX, noOverflowY, isSheet, width, h
     }
   }
 
+  // ---- The index of Settings > Games: a name for each game, a switch that names the game and has a state, and a list that scrolls.
+  const nameOf = (element) => {
+    const label = (element.getAttribute("aria-label") || "").trim();
+    if (label !== "") return label;
+    const labelledBy = document.getElementById(element.getAttribute("aria-labelledby") || "");
+    return labelledBy === null ? "" : labelledBy.textContent.trim();
+  };
+  for (const game of document.body.querySelectorAll(".game")) {
+    const nameElement = game.querySelector(".game-name");
+    const name = nameElement === null ? "" : nameElement.textContent.trim();
+    const where = `${describe(game)} '${name}'`;
+    if (name === "") add(`games: ${where}: the game shows no name (.game-name)`);
+    if (nameOf(game) === "") {
+      add(`games: ${where}: the game has no accessible name (aria-label)`);
+    } else if (name !== "" && !nameOf(game).includes(name)) {
+      add(`games: ${where}: the accessible name '${nameOf(game)}' does not contain the name of the game`);
+    }
+    const toggles = game.querySelectorAll(".game-toggle");
+    if (toggles.length !== 1) {
+      add(`games: ${where}: a game must have 1 switch, this game has ${toggles.length}`);
+      continue;
+    }
+    const toggle = toggles[0];
+    if (toggle.tagName !== "BUTTON") add(`games: ${where}: the switch is not a button`);
+    if (name === "" || !nameOf(toggle).includes(name)) add(`games: ${where}: the switch '${nameOf(toggle)}' does not name the game`);
+    const state = toggle.getAttribute("aria-checked") || toggle.getAttribute("aria-pressed");
+    if (state !== "true" && state !== "false") {
+      add(`games: ${where}: the switch has no state (aria-checked or aria-pressed, "true" or "false")`);
+      continue;
+    }
+    // The bold cell of the switch is its state for the eye. It must agree with the state for a screen reader.
+    const on = toggle.querySelector(".switch-cell--on");
+    const off = toggle.querySelector(".switch-cell--off");
+    if (on === null || off === null) {
+      add(`games: ${where}: the switch does not have the 2 cells Off and On`);
+      continue;
+    }
+    const weight = (cell) => Number(getComputedStyle(cell).fontWeight);
+    const shown = weight(on) > weight(off) ? "true" : weight(off) > weight(on) ? "false" : "";
+    if (shown !== state) add(`games: ${where}: the look of the switch does not show its state (${state === "true" ? "on" : "off"})`);
+  }
+  for (const toggle of document.body.querySelectorAll(".game-toggle")) {
+    if (toggle.closest(".game") === null) add(`games: ${describe(toggle)}: a game switch is outside a game`);
+  }
+  for (const list of document.body.querySelectorAll(".game-list")) {
+    const where = describe(list);
+    const count = list.querySelectorAll(".game").length;
+    if (nameOf(list) === "") add(`games: ${where}: the game list has no accessible name (aria-label)`);
+    const overflow = getComputedStyle(list).overflowY;
+    if (overflow !== "auto" && overflow !== "scroll") add(`games: ${where}: the game list does not scroll (overflow-y is ${overflow})`);
+    if (isSheet) continue;
+    const bottom = Math.round(list.getBoundingClientRect().bottom);
+    if (bottom > height) add(`games: ${where}: ${count} games end at ${bottom} px in a window of ${height} px: the list must scroll, not the page`);
+    for (let parent = list.parentElement; parent !== null; parent = parent.parentElement) {
+      if (parent.scrollHeight > parent.clientHeight + 1) {
+        add(`games: ${where}: ${count} games make ${describe(parent)} ${parent.scrollHeight} px high in a box of ${parent.clientHeight} px: the list must scroll, not the page`);
+        break;
+      }
+    }
+  }
+
   // ---- The boxes of the game pictures, for the pixel check.
   const boxes = [...document.querySelectorAll(".footage")].map((footage) => {
     const box = footage.getBoundingClientRect();
@@ -654,6 +721,22 @@ def launch(playwright):
     return playwright.chromium.launch(headless=True, args=["--allow-file-access-from-files", "--disable-lcd-text"])
 
 
+# One mockup must show a long index, or the scroll check of the page test has no input.
+GAME_ROW = re.compile(r'<li class="game[ "]')
+MANY_GAMES = 40
+
+
+def many_games_problems(pages: dict[str, str], report: list[str] | None = None) -> list[str]:
+    """`pages` gives the HTML of each mockup by name. Fails if no index has MANY_GAMES rows or more."""
+    counts = {name: len(GAME_ROW.findall(text)) for name, text in pages.items() if GAME_ROW.search(text)}
+    most = max(counts.values(), default=0)
+    if report is not None:
+        report.append(f"index: {sum(counts.values())} games on {len(counts)} pages, the longest list has {most} games")
+    if most >= MANY_GAMES:
+        return []
+    return [f"games: the longest index of the mockups has {most} games. One mockup must show {MANY_GAMES} or more."]
+
+
 def mockup_problems(browser, write_screenshots: bool, report: list[str]) -> list[str]:
     pages = sorted(SCREENS.glob("*.html"))
     if not pages:
@@ -668,6 +751,7 @@ def mockup_problems(browser, write_screenshots: bool, report: list[str]) -> list
             problems += [f"{path.name} ({theme}): {problem}" for problem in inspect_page(browser, path.as_uri(), theme, stack, shot)]
     written = f", {len(pages) * len(THEMES)} screenshots written to {SHOTS.relative_to(DESIGN.parent).as_posix()}" if write_screenshots else ""
     report.append(f"{len(pages)} pages, {len(pages) * len(THEMES)} renders (dark and light){written}")
+    problems += many_games_problems({path.name: path.read_text(encoding="utf-8") for path in pages}, report)
     return problems
 
 
@@ -706,6 +790,24 @@ GOOD_LANE = (
     '<path class="wave-peak" d="M0 50V20H4V80H0Z"/><path class="wave-rms" d="M0 50V35H4V65H0Z"/></svg></div></div></div>'
 )
 
+# The index of Settings > Games with 2 games that pass the game check: one is on, one is off.
+SWITCH_CELLS = (
+    '<span class="switch-cells" aria-hidden="true"><span class="switch-cell switch-cell--off">Off</span>'
+    '<span class="switch-cell switch-cell--on">On</span></span>'
+)
+GOOD_GAME = (
+    '<li class="game" aria-label="Hades II, Steam"><span class="game-name" data-content>Hades II</span><span class="game-source">Steam</span>'
+    f'<button class="game-toggle" type="button" role="switch" aria-checked="true" aria-label="Record Hades II">{SWITCH_CELLS}</button></li>'
+)
+OFF_GAME = GOOD_GAME.replace("Hades II", "Celeste").replace('aria-checked="true"', 'aria-checked="false"')
+
+
+def game_list(first: str = GOOD_GAME, style: str = "", rows: int = 0) -> str:
+    """An index with `first` as its first game. `rows`: this many games more. `style`: a style of the list."""
+    more = "".join(GOOD_GAME.replace("Hades II", f"Game {number}") for number in range(rows))
+    return f'<ul class="game-list" aria-label="Index"{style}>{first}{OFF_GAME}{more}</ul>'
+
+
 # (name, body of the page, text that the report must contain). The first page is good: it must have no problem.
 PAGE_CASES: list[tuple[str, str, str | None]] = [
     (
@@ -715,7 +817,8 @@ PAGE_CASES: list[tuple[str, str, str | None]] = [
         f'<p><span class="label">Size limit</span> {GOOD_HELP}</p>'
         f'<button class="icon-btn" type="button" aria-label="More">{SYMBOL}</button><button class="btn" type="button">Save copy<span class="hint">Ctrl+S</span></button>'
         + GOOD_LANE
-        + GOOD_LANE.replace("Game", "Mic").replace('aria-pressed="false"', 'aria-pressed="true"'),
+        + GOOD_LANE.replace("Game", "Mic").replace('aria-pressed="false"', 'aria-pressed="true"')
+        + game_list(),
         None,
     ),
     ("a sentence of 9 words on a screen", "<p>fn8 keeps this much of the game in memory.</p>", "has 9 words, the limit is 6"),
@@ -770,6 +873,29 @@ PAGE_CASES: list[tuple[str, str, str | None]] = [
         GOOD_LANE.replace('aria-pressed="false"', 'aria-pressed="true"').replace('class="wave-rms"', 'class="wave-rms" style="display: inline"'),
         "the waveform does not show the mute state",
     ),
+    ("an index of 40 games that scrolls", game_list(rows=38), None),
+    ("a game with no accessible name", game_list(GOOD_GAME.replace(' aria-label="Hades II, Steam"', "")), "the game has no accessible name"),
+    (
+        "a game with an accessible name that is not its name",
+        game_list(GOOD_GAME.replace('aria-label="Hades II, Steam"', 'aria-label="Game 1"')),
+        "does not contain the name of the game",
+    ),
+    ("a game switch with no state", game_list(GOOD_GAME.replace(' aria-checked="true"', "")), "the switch has no state"),
+    ("a game switch that does not name the game", game_list(GOOD_GAME.replace('aria-label="Record Hades II"', 'aria-label="Record"')), "does not name the game"),
+    (
+        "a game switch that is not a button",
+        game_list(GOOD_GAME.replace('<button class="game-toggle" type="button"', '<span class="game-toggle"').replace("</button>", "</span>")),
+        "the switch is not a button",
+    ),
+    ("a game with no switch", game_list(GOOD_GAME.replace('class="game-toggle"', 'class="btn"')), "a game must have 1 switch, this game has 0"),
+    (
+        "a game that is off and looks on",
+        "<style>.bad .switch-cell--off { font-weight: 400 !important; } .bad .switch-cell--on { font-weight: 700 !important; }</style>"
+        + game_list(GOOD_GAME.replace('class="game-toggle"', 'class="game-toggle bad"').replace('aria-checked="true"', 'aria-checked="false"')),
+        "the look of the switch does not show its state (off)",
+    ),
+    ("an index of 40 games that does not scroll", game_list(style=' style="overflow: visible"', rows=38), "the game list does not scroll"),
+    ("an index of 40 games that makes the page higher", game_list(style=' style="flex: none"', rows=38), "the list must scroll, not the page"),
     ("a 2 px radius on an element", '<div style="width: 40px; height: 40px; border-radius: 2px"></div>', "radius:"),
     ("a 2 px radius in a hover rule", "<style>.bad:hover { border-top-left-radius: 2px; }</style><p class=\"bad\">text</p>", "radius: rule"),
     ("a 2 px radius on a scroll bar thumb", "<style>.bad::-webkit-scrollbar-thumb { border-radius: 2px; }</style><p class=\"bad\">text</p>", "radius: rule"),
@@ -903,6 +1029,10 @@ def self_test(browser, folder: Path) -> list[str]:
     light = folder / "case-light.html"
     light.write_text(FIXTURE.format(v2=V2.as_uri(), body='<p style="color: #005fb8">text</p>'), encoding="utf-8")
     expect("a blue text color in the light theme", inspect_page(browser, light.as_uri(), "light", stack), "color rgb(0, 95, 184) has a hue")
+
+    screens = {path.name: path.read_text(encoding="utf-8") for path in SCREENS.glob("*.html")}
+    expect("the real mockups (an index of 40 games)", many_games_problems(screens), None)
+    expect("mockups with 39 games in the longest index", many_games_problems({"games.html": GOOD_GAME * 39}), "One mockup must show 40 or more")
 
     print(f"self-test: {cases} cases, {len(failures)} in which a check did not do its work")
     return failures

@@ -328,3 +328,100 @@ The owner's direction for this version, in the owner's words:
 | 2 shades of blue | Gray and the text color. In fn8 the loud shape is the strong one, because loudness is what the owner looks for. |
 | A smooth line for each sample at high zoom | fn8 has no zoom. The waveform is steps: one column for each 3 px, with straight lines only. |
 | Red lines for clipping | No hue. A peak level over 0 dB is an inverse cell in the lane head. |
+
+## 14. Settings > Games (WP-D8): the index, folders and programs
+
+Checked 2026-12-06. The rules of the top of this file apply: I read each page, "Picture" means that I also looked at the picture, and I copied no asset.
+
+Not examined: a running copy of the NVIDIA app, Medal, Discord or Steam (the owner's desktop must stay quiet, and the brief does not permit a look at the programs of this PC). The pictures of the NVIDIA page (they are in a slider that my reader does not show). The Steam support page `https://help.steampowered.com/en/faqs/view/4B8B-9697-2338-40EC` (a script loads its text, and my reader does not run it), so section 14.4 uses a second-hand source. The NVIDIA support answer `nvidia.custhelp.com/app/answers/detail/a_id/3173` (the server refused the request).
+
+The owner's direction for this work, in the owner's words:
+
+- "need to work on game detection index, directory and adding executables"
+- "Make it more minimalist [...] explanation can be solved with little symbols or helps symbols"
+
+What went wrong before (measured by the integrator): fn8 did not detect a game in a window, the owner did not find the row `Always`, and a screen capture tool started the buffer as a game.
+
+### 14.1 NVIDIA app: the program list and the scan folders
+
+- Page: https://www.nvidia.com/en-us/geforce/news/nvidia-app-download-and-features/ (text of the part about the Graphics tab)
+- What it is: the Graphics tab has one list of the games and programs that the app found. The page says: "Click the three dots to the right to manually add programs, to point NVIDIA app at new directories to scan for programs, and to restore settings to default." A second menu on a program can "hide a program from the list, and [...] go to the program's folder". A hidden program comes back with a filter: "click on the Sort and Filter button, select 'Hidden'". The list can sort by name and show only some types of programs.
+
+| Took | Where in fn8 |
+|---|---|
+| One list of all the games that the app found, sorted by name | `Index` |
+| Folders that the user gives, and the app scans them | `Folders` with `Add folder` |
+| A program that the user adds by hand | `Add game` |
+| A filter that shows the programs that the user turned off | `Off` with the count: it shows only the games that are off |
+
+| Rejected | Reason |
+|---|---|
+| The 3 add actions behind a `More` symbol (three dots) | The owner did not find a plus symbol. `Add game` and `Add folder` are buttons with words. |
+| Hide: the program leaves the list | A game that is off stays in its place with the switch on `Off`. The user does not look for it. |
+| The word "program" for games | In fn8 each row is a game. Only the menu of `Add game` says what it lists: programs. |
+| A filter for types of programs, a sort menu | One search field is enough for 200 games. The list has one order: by name. |
+
+### 14.2 Medal: "No game detected" and `Add Game`
+
+- Page: https://support.medal.tv/support/solutions/articles/48000922120 (no game detected)
+- Page: https://support.medal.tv/support/solutions/articles/48001159663-how-to-add-non-supported-games-to-medal
+- Picture, the setting: https://s3.amazonaws.com/cdn.freshdesk.com/data/helpdesk/attachments/production/48423008947/original/Yhc-K8AH3z9duZfryvTGOn1V05tPKEYURA.png?1785496071
+- Picture, the choice of the program: https://s3.amazonaws.com/cdn.freshdesk.com/data/helpdesk/attachments/production/48391332969/original/DXBSQEzf1rkTwqagj52FB4AwHSK0MuYJiQ.png?1759844379
+- Picture, the remove menu: https://s3.amazonaws.com/cdn.freshdesk.com/data/helpdesk/attachments/production/48391333169/original/qYzpowjzVqVu4t5HmMjL3shYHpp6d1a9rQ.png?1759844447
+- What it is: Medal shows the game that it records at the top left of the app. With no game, the place says so, and a click on it starts the add flow. The setting is under `Game Detection`: a title `Add New Game`, a sentence below it, and one button `Add Game`. The flow has 6 screens: an explanation with `Continue`, a wait, a menu `Select your game process...` with the programs that run (the picture shows `RazerAppEngine`, `Discord`, `chrome`), "focus the game", a hook step, and a result. A game that the user added is in a second menu, `Unhook Requested Games`, with a bin symbol. The page says that the remove control can take some seconds to show, and that a restart can be necessary.
+
+| Took | Where in fn8 |
+|---|---|
+| The game that the app records now is always visible, also when it is none | `Now`, and the status in the top bar |
+| The fix is next to that state | `Now` and `Add game` are 2 rows apart, and the tooltip of `Now` names `Add game` |
+| The button text `Add Game` | `Add game` |
+| A menu with the programs that run | The menu of `Add game` |
+
+| Rejected | Reason |
+|---|---|
+| 6 screens and "focus the game" | fn8 needs no hook (COMMON.md: no injection). The choice in the menu is the whole flow: 2 clicks. |
+| Browsers and chat programs in the menu | fn8 has a list of programs that are not games. The menu leaves them out, and the programs that fn8 records already. |
+| A sentence below the title | The owner wants no sentences. The explanation is the tooltip of the help glyph. |
+| The added games in a different menu than the detected games | One list. An added program is a row with the source `Added`, a switch and a cross. |
+| A request that the vendor must approve | fn8 has no account and no upload. The program works at once. |
+
+### 14.3 Discord: Registered Games
+
+- Page: https://discord.com/blog/how-to-share-what-youre-playing-listening-to-or-watching-as-your-status-on-discord
+- Picture: https://cdn.prod.website-files.com/5f9072399b2640f14d6a2bf4/6903eda04ad28b55fac81c11_image7.png
+- What it is: the top of the page is a box with the current state: `No game detected`. Below it is one line: "Not seeing your game? Add it!" The link opens a `Select` menu with the programs that run (the picture shows `Snipping Tool`, `Google Chrome`, `Steam`). Below that is the list of the games that Discord knows. Each game is one row: the name, a check badge on some names, "Last played a day ago", and 3 symbol toggles at the right. The page says: "You can also stop showing specific games [...] using the eyeball toggles on the right of the game's name."
+
+| Took | Where in fn8 |
+|---|---|
+| The order: the current state, then the add action, then the list | `Now`, then `Folders` and the head of `Index`, then the rows |
+| One row for each game, with a toggle for that game at the right | A row of the index: name, source, switch |
+| A game that is off stays in the list | The same |
+| The add menu shows what runs now | The menu of `Add game` |
+
+| Rejected | Reason |
+|---|---|
+| A question and a link in a sentence ("Not seeing your game? Add it!") | A button with 2 words. The question is the tooltip of `Now` when there is no game. |
+| 3 symbol toggles with no word in each row | One switch with the cells `Off` and `On`, as each switch in fn8. Its name for a screen reader has the game (`Record Hades II`). |
+| "Last played", verified marks, cover art | The row has what the user needs to find a game and to see why fn8 knows it: the name and the source. |
+| A capture tool and a browser in the add menu | Section 14.2. |
+| Rounded rows with space between them | Square rows of 32 px with a line between them: 15 rows are visible in a window of 800 px. |
+
+### 14.4 Steam: "Add a Non-Steam Game"
+
+- Page (second-hand, I could not read the Steam page): https://www.makeuseof.com/how-to-add-non-steam-games-to-steam-library/
+- What it is: the menu `Games` has the item `Add a Non-Steam Game to My Library`. Steam then loads a list of all the programs that are installed, each with a check box. `Browse` opens the file picker for a program that is not in the list. `Add Selected Programs` ends the flow.
+
+| Took | Where in fn8 |
+|---|---|
+| The file picker as the way to a program that is not in the list | `Browse…`, the last item of the menu of `Add game` |
+
+| Rejected | Reason |
+|---|---|
+| A list of all the installed programs | It is long, and most entries are not games. fn8 lists only the programs that run now and that are not known as "not a game", so the menu is short. |
+| Check boxes and a confirm button | One click on a program adds it. `Undo` and the cross of the row take it back. |
+
+### 14.5 What follows for fn8
+
+1. Discord and Medal show the state "which game now" at the top, and the add action next to it. fn8 does the same, and adds the opposite fix to that row: `Ignore` for a program that is not a game.
+2. Discord and Medal fill the add menu with each program that runs. fn8 can do better, because it has the index: the menu has only the programs that fn8 does not record.
+3. In the pages that I read, no app shows why it knows a game. fn8 shows the source (`Steam`, `Folder`, `Added`), because the owner asked for "index, directory and adding executables": 3 ways into one list.

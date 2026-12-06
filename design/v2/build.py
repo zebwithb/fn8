@@ -1177,29 +1177,23 @@ def setting(name: str, tip: str, control: str, tip_open: bool = False) -> str:
     )
 
 
-def settings(current: str, rows: str) -> str:
+def settings(current: str, rows: str, state: str = "buffering", fill: bool = False, extra: str = "", title: str = "") -> str:
+    """One settings section. `fill`: the section takes the height of the pane, so that a list in it scrolls and the page does not."""
     items = "".join(
         f'<li><a class="nav-item" href="{href}"{CURRENT if name == current else ""}><span>{name}</span></a></li>' for name, href in SECTIONS.items()
     )
     side = f'<aside class="sidebar" aria-label="Sections"><nav class="sidebar-section"><span class="label">Settings</span><ul>{items}</ul></nav></aside>'
     pane = (
-        f'<div class="settings-pane"><section class="settings-group" aria-label="{current}">'
+        f'<div class="settings-pane{" settings-pane--fill" if fill else ""}"><section class="settings-group{" settings-group--fill" if fill else ""}" aria-label="{current}">'
         f'<h2 class="day-header"><span class="label">{current}</span></h2>{rows}</section></div>'
     )
     body = (
-        topbar("settings")
-        + f'<main class="screen"><div class="settings-body">{side}{pane}</div>'
+        topbar("settings", state)
+        + f'<main class="screen"><div class="settings-body">{side}{pane}</div>{extra}'
         + statusbar("Settings", data("fn8 0.1.0"))
         + "</main>"
     )
-    return page(f"Settings, {current}", body)
-
-
-def exe_list(names: list[str], aria: str) -> str:
-    chips = "".join(
-        f'<span class="exe">{data(name)}<button type="button" aria-label="Remove {name}">{ico("cross")}</button></span>' for name in names
-    )
-    return chips + icon_button("plus", f"Add program to {aria}", attrs='aria-haspopup="menu"')
+    return page(title or f"Settings, {current}", body)
 
 
 def settings_clip() -> str:
@@ -1267,14 +1261,313 @@ def settings_storage() -> str:
     )
 
 
-def settings_games() -> str:
-    return settings(
-        "Games",
-        setting("Auto start", "The buffer starts when a game window has focus and stays on until the game closes.", switch("Auto start", True))
-        + setting("Now", "fn8 records this game now.", ico("state-buffering") + data("Valorant"))
-        + setting("Always", "Programs that always start the buffer when they have focus.", exe_list(["osu!.exe", "Minecraft.Windows.exe"], "Always"))
-        + setting("Never", "Programs that never start the buffer, also when they are in Always.", exe_list(["blender.exe"], "Never")),
+# ---- Settings > Games: the index (WP-D8). Each game, program and folder below is invented: build.py reads no disk.
+
+ADDED = "Added"  # the source of a row that comes from games.allow or games.deny
+
+# Where a scan finds the games of each source. A row shows the folder as its title.
+GAME_ROOTS = {
+    "Steam": "D:\\SteamLibrary\\steamapps\\common\\",
+    "Epic": "C:\\Program Files\\Epic Games\\",
+    "Riot": "C:\\Riot Games\\",
+    "Battle.net": "C:\\Program Files (x86)\\",
+    "Ubisoft": "C:\\Program Files (x86)\\Ubisoft\\Ubisoft Game Launcher\\games\\",
+    "EA": "C:\\Program Files\\EA Games\\",
+    "GOG": "C:\\GOG Games\\",
+    "Xbox": "C:\\XboxGames\\",
+    "Folder": "D:\\Games\\",
+}
+
+TIP_AUTO_START = "The buffer starts when a game window has focus and stays on until the game closes."
+TIP_NOW = "fn8 records this game now."
+TIP_NOW_NONE = "fn8 records no game now, so use Add game if your game runs."
+TIP_FOLDERS = "Folders with games that have no launcher: each folder inside is one game."
+TIP_FOLDER_MISSING = "fn8 cannot open E:\\Itch, so its games are not in the index until the drive is back."
+TIP_INDEX = "Games from your launchers, folders and programs: a game that is on starts the buffer in each window size."
+TIP_INDEX_AUTO_OFF = "Auto start is off, so only an added program that is on starts the buffer."
+TIP_NO_GAMES = "fn8 found no launcher game, so add a folder or a program, and a fullscreen program still starts the buffer."
+
+GAMES_KEYS = [
+    ("Tab", "Next"),
+    ("Up/Down", "Move"),
+    ("Space", "On/Off"),
+    ("Del", "Remove"),
+    ("A", "Add game"),
+    ("/", "Search"),
+    ("Ctrl+Z", "Undo"),
+    ("Ctrl+1", "Library"),
+]
+
+
+def game(name: str, source: str, where: str = "", on: bool = True) -> dict:
+    """One row of the index. `where` is the folder of a game, or the entry of an added program."""
+    return {"name": name, "source": source, "where": where or GAME_ROOTS[source] + name, "on": on}
+
+
+def by_name(rows: list[dict]) -> list[dict]:
+    return sorted(rows, key=lambda row: row["name"].lower())
+
+
+# 8 games from 3 launchers, 2 games from the folder D:\Games, 1 added program.
+GAMES_FEW = [
+    game("Counter-Strike 2", "Steam"),
+    game("Elden Ring", "Steam"),
+    game("Hades II", "Steam"),
+    game("Helldivers 2", "Steam"),
+    game("Fortnite", "Epic"),
+    game("Rocket League", "Epic"),
+    game("League of Legends", "Riot"),
+    game("Valorant", "Riot"),
+    game("Celeste", "Folder"),
+    game("Hollow Knight", "Folder"),
+    game("osu!.exe", ADDED, "osu!.exe"),
+]
+
+# The games of a second folder, E:\Itch.
+GAMES_ITCH = [game(name, "Folder", f"E:\\Itch\\{name}") for name in ("A Short Hike", "Among Us", "Baba Is You")]
+
+# 44 rows: each source of the scan, and 2 added programs.
+GAMES_MANY = (
+    [
+        game(name, "Steam")
+        for name in (
+            "Apex Legends",
+            "Baldur's Gate 3",
+            "Counter-Strike 2",
+            "Cyberpunk 2077",
+            "Dark Souls III",
+            "Dead by Daylight",
+            "Deep Rock Galactic",
+            "Dota 2",
+            "Elden Ring",
+            "Hades II",
+            "Helldivers 2",
+            "Lethal Company",
+            "Monster Hunter Wilds",
+            "PUBG",
+            "Rust",
+            "Sea of Thieves",
+            "Stardew Valley",
+            "Team Fortress 2",
+            "Terraria",
+            "The Witcher 3",
+        )
+    ]
+    + [game(name, "Epic") for name in ("Alan Wake 2", "Fall Guys", "Fortnite", "Rocket League")]
+    + [game(name, "Riot") for name in ("League of Legends", "Valorant")]
+    + [game(name, "Battle.net") for name in ("Diablo IV", "Hearthstone", "Overwatch 2", "World of Warcraft")]
+    + [game(name, "Ubisoft") for name in ("Assassin's Creed Mirage", "Rainbow Six Siege")]
+    + [game(name, "EA") for name in ("Battlefield 2042", "It Takes Two")]
+    + [game(name, "GOG") for name in ("Disco Elysium", "Heroes of Might and Magic 3")]
+    + [game(name, "Xbox") for name in ("Forza Horizon 5", "Halo Infinite", "Minecraft")]
+    + [game(name, "Folder") for name in ("Celeste", "Factorio", "Hollow Knight")]
+    + [game("osu!.exe", ADDED, "osu!.exe"), game("RobloxPlayerBeta.exe", ADDED, "RobloxPlayerBeta.exe")]
+)
+
+# Programs that have a window now and that fn8 does not record: (file name, its folder, full path).
+PROGRAMS = [
+    ("blender.exe", "Blender 4.2", "C:\\Program Files\\Blender Foundation\\Blender 4.2\\blender.exe"),
+    ("Code.exe", "Microsoft VS Code", "C:\\Program Files\\Microsoft VS Code\\Code.exe"),
+    ("PathOfExile.exe", "Path of Exile", "C:\\Program Files (x86)\\Grinding Gear Games\\Path of Exile\\PathOfExile.exe"),
+]
+
+SWITCH_CELLS = (
+    '<span class="switch-cells" aria-hidden="true"><span class="switch-cell switch-cell--off">Off</span>'
+    '<span class="switch-cell switch-cell--on">On</span></span>'
+)
+
+
+def game_row(row: dict, state: str = "", locked: bool = False, query: str = "", tab_stop: bool = False) -> str:
+    """One game of the index: the name, the source, Remove (only for an added program) and the switch.
+
+    `state`: "is-new" (added a moment ago) or "is-focus" (the keyboard focus is on the switch). `locked`: Auto
+    start is off, so the switch of a game from the scan is disabled. `tab_stop`: the list is one Tab stop, and
+    this row holds it. The switch has the state (aria-checked): the look of the row comes from it.
+    """
+    name, source = escape(row["name"]), row["source"]
+    added = source == ADDED
+    remove = icon_button("cross", f"Remove {name}", cls="icon-btn--quiet game-remove", attrs='tabindex="-1"') if added else '<span class="game-remove"></span>'
+    tab = "" if tab_stop else ' tabindex="-1"'
+    toggle = (
+        f'<button class="game-toggle{" is-focus" if state == "is-focus" else ""}" type="button" role="switch" '
+        f'aria-checked="{"true" if row["on"] else "false"}" aria-label="Record {name}"{tab}{" disabled" if locked and not added else ""}>{SWITCH_CELLS}</button>'
     )
+    return (
+        f'<li class="game{" is-new" if state == "is-new" else ""}" aria-label="{name}, {source}" title="{escape(row["where"])}">'
+        f'<span class="game-name" data-content>{marked(row["name"], query)}</span><span class="game-source">{source}</span>{remove}{toggle}</li>'
+    )
+
+
+def game_list(rows: list[dict], states: dict[str, str], locked: bool = False, query: str = "") -> str:
+    """The index. It scrolls, and it is one Tab stop: the row with the focus holds it, or the first row."""
+    stop = next((row["name"] for row in rows if states.get(row["name"]) == "is-focus"), rows[0]["name"])
+    items = "".join(game_row(row, states.get(row["name"], ""), locked, query, row["name"] == stop) for row in rows)
+    return f'<ul class="game-list" aria-label="Index">{items}</ul>'
+
+
+def program_menu(active: str) -> str:
+    """The menu of Add game: each program that runs and that fn8 does not record, then the file picker."""
+    rows = "".join(
+        f'<div class="menu-item{" is-active" if exe == active else ""}" role="menuitem" tabindex="-1" title="{escape(path)}">'
+        f'{data(exe)}<span class="hint" data-content>{folder}</span></div>'
+        for exe, folder, path in PROGRAMS
+    )
+    return (
+        f'<div class="menu" role="menu" aria-label="Add game">{rows}<div class="menu-separator" role="separator"></div>'
+        '<div class="menu-item" role="menuitem" tabindex="-1"><span>Browse…</span></div></div>'
+    )
+
+
+def now_row(name: str) -> str:
+    """The game that fn8 records now, with Ignore. With no game: None."""
+    if not name:
+        return setting("Now", TIP_NOW_NONE, ico("state-off") + "<span>None</span>")
+    ignore = button("Ignore", attrs=f'aria-label="Ignore {name}" title="Ignore {name}: fn8 never records it"')
+    return setting("Now", TIP_NOW, ico("state-buffering") + data(name) + ignore)
+
+
+def folders_row(folders: list[tuple[str, bool]], tip: str = TIP_FOLDERS, tip_open: bool = False) -> str:
+    """games.folders: one cell for each folder, then Add folder. `folders`: (path, the folder is missing)."""
+    cells = ""
+    for path, missing in folders:
+        warning = f'<span class="mark mark--mid" role="img" aria-label="Missing">{ico("bang")}</span>' if missing else ""
+        cells += (
+            f'<span class="exe{" exe--missing" if missing else ""}" title="{path}{" is missing" if missing else ""}">{warning}'
+            f'<span class="exe-path" data-content>{path}</span><button type="button" aria-label="Remove {path}">{ico("cross")}</button></span>'
+        )
+    return setting("Folders", tip, cells + button("Add folder", icon="plus"), tip_open)
+
+
+def index_head(count: str, tip: str, tip_open: bool, off: int, query: str, add_menu: str) -> str:
+    """The row above the index: the name, the count, Off only (if a row is off), Search, Add game."""
+    off_only = f'<button class="btn" type="button" aria-pressed="false" aria-label="Off only" title="Off only">Off{data(str(off))}</button>' if off else ""
+    search = (
+        f'<label class="search{" is-focus" if query else ""}"><span class="kbd">/</span>'
+        f'<input type="text" placeholder="Search" value="{escape(query)}" aria-label="Search games"></label>'
+    )
+    add = button(
+        "Add game",
+        "A",
+        "is-press" if add_menu else "",
+        f'{OPENS_MENU} aria-expanded="{"true" if add_menu else "false"}" title="Add a program as a game (A)"',
+        "plus",
+    )
+    return (
+        f'<div class="game-head"><div class="setting-name"><span>Index</span>{help_tip("Index", tip, is_open=tip_open)}{data(count, "game-count")}</div>'
+        f'<div class="game-head-end">{off_only}{search}<span class="menu-anchor">{add}{add_menu}</span></div></div>'
+    )
+
+
+def games_view(
+    rows: list[dict],
+    title: str = "",
+    now: str = "Valorant",
+    auto: bool = True,
+    folders: tuple[tuple[str, bool], ...] = (("D:\\Games", False),),
+    count: str = "",
+    states: dict[str, str] | None = None,
+    query: str = "",
+    folders_tip: str = "",
+    index_tip: str = "",
+    add_menu: str = "",
+    extra: str = "",
+) -> str:
+    """The section Games. `now`: the game that fn8 records, or "". `folders_tip` and `index_tip` show that tooltip open."""
+    rows = by_name(rows)
+    off = sum(1 for row in rows if not row["on"])
+    listing = (
+        game_list(rows, states or {}, locked=not auto, query=query)
+        if rows
+        else f'<div class="game-empty">{mark("info")}<span>No games</span>{help_tip("No games", TIP_NO_GAMES)}</div>'
+    )
+    content = (
+        setting("Auto start", TIP_AUTO_START, switch("Auto start", auto))
+        + now_row(now)
+        + folders_row(list(folders), folders_tip or TIP_FOLDERS, bool(folders_tip))
+        + index_head(count or str(len(rows)), index_tip or TIP_INDEX, bool(index_tip), off, query, add_menu)
+        + listing
+    )
+    return settings("Games", content, state="buffering" if now else "off", fill=True, extra=extra, title=title)
+
+
+def settings_games() -> str:
+    """8 games from 3 launchers, 1 folder with 2 games, 1 added program. fn8 records Valorant."""
+    return games_view(GAMES_FEW)
+
+
+def settings_games_many() -> str:
+    """44 rows: the index scrolls, and the rows above it stay."""
+    return games_view(GAMES_MANY, "Settings, Games, 44 games")
+
+
+def settings_games_search() -> str:
+    query = "ha"
+    found = [row for row in GAMES_MANY if query in row["name"].lower()]
+    return games_view(found, "Settings, Games, search", count=f"{len(found)}/{len(GAMES_MANY)}", query=query)
+
+
+def settings_games_add() -> str:
+    """The case "my game runs and fn8 does not record it", after click 1: the menu of Add game is open."""
+    return games_view(GAMES_FEW, "Settings, Games, Add game", now="", add_menu=program_menu("PathOfExile.exe"))
+
+
+def settings_games_added() -> str:
+    """The same case after click 2: the program is a row of the index, and it is on."""
+    rows = GAMES_FEW + [game(PROGRAMS[2][0], ADDED, PROGRAMS[2][2])]
+    return games_view(rows, "Settings, Games, program added", now="", states={PROGRAMS[2][0]: "is-new"})
+
+
+def settings_games_folder() -> str:
+    """After Add folder: the second folder, its 3 games in the index, and the snackbar."""
+    return games_view(
+        GAMES_FEW + GAMES_ITCH,
+        "Settings, Games, folder added",
+        folders=(("D:\\Games", False), ("E:\\Itch", False)),
+        states={row["name"]: "is-new" for row in GAMES_ITCH},
+        extra=snackbar("check", "Folder added", actions=data("3 games")),
+    )
+
+
+def settings_games_off() -> str:
+    """One game is off. Its switch turns it on again. The keyboard focus is on that switch."""
+    rows = [{**row, "on": row["name"] != "Rocket League"} for row in GAMES_FEW]
+    return games_view(rows, "Settings, Games, a game is off", states={"Rocket League": "is-focus"})
+
+
+def settings_games_ignored() -> str:
+    """After Ignore on a program that is not a game: fn8 records no game, and the program is a row that is off."""
+    rows = GAMES_FEW + [game("ShareX.exe", ADDED, "C:\\Program Files\\ShareX\\ShareX.exe", on=False)]
+    return games_view(
+        rows,
+        "Settings, Games, Ignore",
+        now="",
+        states={"ShareX.exe": "is-new"},
+        extra=snackbar("", "Ignored", actions=data("ShareX.exe") + button("Undo", "Ctrl+Z")),
+    )
+
+
+def settings_games_missing() -> str:
+    """A folder on a drive that is not connected: a warning mark in its cell, and the tooltip says what follows."""
+    return games_view(
+        GAMES_FEW,
+        "Settings, Games, folder missing",
+        folders=(("D:\\Games", False), ("E:\\Itch", True)),
+        folders_tip=TIP_FOLDER_MISSING,
+    )
+
+
+def settings_games_empty() -> str:
+    """A PC with no launcher game, no folder and no added program."""
+    return games_view([], "Settings, Games, no games", now="", folders=())
+
+
+def settings_games_auto_off() -> str:
+    """Auto start is off: the games from the scan are disabled, and an added program still starts the buffer."""
+    return games_view(GAMES_FEW, "Settings, Games, Auto start off", now="", auto=False, index_tip=TIP_INDEX_AUTO_OFF)
+
+
+def settings_games_keys() -> str:
+    return games_view(GAMES_FEW, "Settings, Games, keys", extra=keys_list(GAMES_KEYS))
 
 
 def settings_app() -> str:
@@ -1706,7 +1999,18 @@ PAGES = {
     "settings-audio": ("Settings: Audio", "Discord voice, microphone, loudness", settings_audio),
     "settings-save": ("Settings: Save", "Save key, sound, volume", settings_save),
     "settings-storage": ("Settings: Storage", "Folder and cap", settings_storage),
-    "settings-games": ("Settings: Games", "Game detection and the 2 lists", settings_games),
+    "settings-games": ("Settings: Games", "Now, Folders and the index with 11 games", settings_games),
+    "settings-games-many": ("Settings: Games, 44 games", "The index scrolls, the page does not", settings_games_many),
+    "settings-games-search": ("Settings: Games, search", "Found text and the count 3/44", settings_games_search),
+    "settings-games-add": ("Settings: Games, Add game", "No game now, the menu with the programs that run", settings_games_add),
+    "settings-games-added": ("Settings: Games, program added", "The new row after 2 clicks", settings_games_added),
+    "settings-games-folder": ("Settings: Games, folder added", "A second folder and its 3 games", settings_games_folder),
+    "settings-games-off": ("Settings: Games, a game is off", "Its switch turns it on again", settings_games_off),
+    "settings-games-ignored": ("Settings: Games, Ignore", "A program that is not a game, with Undo", settings_games_ignored),
+    "settings-games-missing": ("Settings: Games, folder missing", "The drive is not connected", settings_games_missing),
+    "settings-games-empty": ("Settings: Games, no games", "No launcher game and no folder", settings_games_empty),
+    "settings-games-auto-off": ("Settings: Games, Auto start off", "Only an added program starts the buffer", settings_games_auto_off),
+    "settings-games-keys": ("Settings: Games, keys", "The Keys list of the section", settings_games_keys),
     "settings-app": ("Settings: App", "Startup, theme, config file", settings_app),
     "first-run-1": ("First run 1: encoder", "The check passed", first_run_1),
     "first-run-1-failed": ("First run 1: encoder error", "The check failed", first_run_1_failed),
