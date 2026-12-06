@@ -22,7 +22,7 @@ use crate::error::BackendError;
 use crate::export_queue::ExportQueue;
 use crate::types::{
     AppInfo, ClipFilter, DeletedClip, ExportPrediction, ExportPredictionRequest, ExportRequest,
-    GameProgram, GameScan, HotkeyTestResult, InputDevice, QueuedExport, RunningProgram,
+    GameProgram, GameScan, GpuInfo, HotkeyTestResult, InputDevice, QueuedExport, RunningProgram,
     StorageUsage, UI_EVENT, UiEvent, UpdateInfo,
 };
 
@@ -201,7 +201,7 @@ pub fn read_config(state: State<'_, AppState>) -> CommandResult<Config> {
 }
 
 /// Write the config. A new clip folder joins the asset protocol scope, so
-/// the player can load clips from it.
+/// the player can load clips from it. The export queue looks at `Wait for game` again.
 #[tauri::command(async)]
 pub fn write_config(
     window: WebviewWindow,
@@ -209,6 +209,7 @@ pub fn write_config(
     config: Config,
 ) -> CommandResult<Config> {
     let saved = text(state.backend().write_config(&config))?;
+    state.exports().wake();
     let folder = text(state.backend().storage_usage())?.clip_folder;
     window
         .asset_protocol_scope()
@@ -249,6 +250,20 @@ pub fn cancel_export_job(state: State<'_, AppState>, id: u64) {
 #[tauri::command(async)]
 pub fn clear_finished_exports(state: State<'_, AppState>) {
     state.exports().clear_finished();
+}
+
+/// `Retry` of a failed or cancelled job: the same request with the config of its first add
+/// joins the end of the queue as a new job. Returns the new job ID.
+#[tauri::command(async)]
+pub fn retry_export_job(state: State<'_, AppState>, id: u64) -> CommandResult<u64> {
+    text(state.exports().retry(id))
+}
+
+/// `Run now`: the jobs that wait now start in their turn, also while a game records with
+/// `Wait for game` on.
+#[tauri::command(async)]
+pub fn run_exports_now(state: State<'_, AppState>) {
+    state.exports().run_now();
 }
 
 /// True when the Smooth export can run (its helper files are present).
@@ -460,6 +475,12 @@ pub fn check_game_folder(path: PathBuf) -> bool {
 #[tauri::command(async)]
 pub fn list_input_devices(state: State<'_, AppState>) -> CommandResult<Vec<InputDevice>> {
     text(state.backend().list_input_devices())
+}
+
+/// The graphics cards of the PC with their encoders, for the row `GPU`. Opens no encoder.
+#[tauri::command(async)]
+pub fn list_gpus(state: State<'_, AppState>) -> CommandResult<Vec<GpuInfo>> {
+    text(state.backend().list_gpus())
 }
 
 /// The Windows folder picker. `null`: the user cancelled.

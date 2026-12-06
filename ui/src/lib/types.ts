@@ -199,7 +199,12 @@ export type ExportTarget =
   | { kind: "original" }
   | { kind: "fit_20mb" }
   | { kind: "fit_50mb" }
-  | { kind: "custom"; limit_bytes: number; max_height: number | null; max_fps: number | null };
+  /** `max_height`: the field `Resolution` (720, 1080, 1440, 2160; `null` = Auto). `max_fps`: the field `FPS` (`null` = the setting). */
+  | { kind: "custom"; limit_bytes: number; max_height: number | null; max_fps: number | null }
+  /** The `Custom` target with the size mode `Bitrate` (Advanced): no size limit. */
+  | { kind: "bitrate"; video_bitrate: number; max_height: number | null; max_fps: number | null }
+  /** The `Custom` target with the size mode `Quality` (Advanced): 1 to 100, no size limit. */
+  | { kind: "quality"; quality: number; max_height: number | null; max_fps: number | null };
 
 /** fn8_types::budget::OutputFormat */
 export interface OutputFormat {
@@ -344,7 +349,8 @@ export interface HotkeyTestResult {
 export type ExportState =
   | { kind: "queued" }
   | { kind: "running"; done_ms: number; total_ms: number }
-  | { kind: "done"; clip: ClipMeta }
+  /** `copied`: fn8 put the new clip on the clipboard (the copy rule: only the last job with a copy). */
+  | { kind: "done"; clip: ClipMeta; copied: boolean }
   | { kind: "failed"; error: string }
   | { kind: "cancelled" };
 
@@ -358,6 +364,16 @@ export interface QueuedExport {
   keyframe_copy: boolean;
   state: ExportState;
   added_unix_ms: number;
+  /** True after `Run now`: the job starts also while a game records with `Wait for game` on. */
+  run_now: boolean;
+}
+
+/** fn8_ui::GpuInfo: a graphics card for the row `GPU`. */
+export interface GpuInfo {
+  /** The DXGI adapter description: the value of `advanced.gpu`. */
+  name: string;
+  h264: boolean;
+  av1: boolean;
 }
 
 /** fn8_ui::UiEvent: the Tauri event "fn8://event". */

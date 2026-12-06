@@ -973,6 +973,16 @@ mod tests {
             ExportTarget::Original,
             ExportTarget::Fit20Mb,
             ExportTarget::Fit50Mb,
+            ExportTarget::Bitrate {
+                video_bitrate: 20_000_000,
+                max_height: None,
+                max_fps: None,
+            },
+            ExportTarget::Quality {
+                quality: 80,
+                max_height: Some(1080),
+                max_fps: Some(60),
+            },
         ]
         .iter()
         .map(|t| serde_json::to_string(t).unwrap())
@@ -982,8 +992,91 @@ mod tests {
             [
                 r#"{"kind":"original"}"#,
                 r#"{"kind":"fit_20mb"}"#,
-                r#"{"kind":"fit_50mb"}"#
+                r#"{"kind":"fit_50mb"}"#,
+                r#"{"kind":"bitrate","video_bitrate":20000000,"max_height":null,"max_fps":null}"#,
+                r#"{"kind":"quality","quality":80,"max_height":1080,"max_fps":60}"#,
             ]
         );
+    }
+
+    /// A 1440p60 source, 30 s of it.
+    fn source_1440p(target: ExportTarget) -> ExportPredictionRequest {
+        let mut req = request(target, 400_000_000, 30_000);
+        (req.source_width, req.source_height) = (2560, 1440);
+        req
+    }
+
+    #[test]
+    fn the_resolution_field_of_custom_is_a_fixed_height_at_the_highest_frame_rate() {
+        let fluid = EncodeProfile::Fluid.encoding(true);
+        let custom = |max_height| ExportTarget::Custom {
+            limit_bytes: 20_000_000,
+            max_height,
+            max_fps: None,
+        };
+        // 1080p in 20 MB for 30 s: 1920 x 1080 at 60 fps, never the 30 fps of `Auto`.
+        let fixed = predict_export_budget(
+            &source_1440p(custom(Some(1080))),
+            fluid,
+            &ExportSettings::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            (fixed.output.width, fixed.output.height, fixed.output.fps),
+            (1920, 1080, 60)
+        );
+        // `Auto` in the field is the ladder, also when the setting is a fixed height.
+        let mut config = fn8_types::config::Config::default();
+        config.clip.resolution = Resolution::P720;
+        let settings = ExportSettings::from(&config.clip_encode());
+        let auto = predict_export_budget(&source_1440p(custom(None)), fluid, &settings).unwrap();
+        assert_eq!((auto.output.height, auto.output.fps), (1080, 60));
+        // `Fit 20 MB` uses the setting.
+        let fit =
+            predict_export_budget(&source_1440p(ExportTarget::Fit20Mb), fluid, &settings).unwrap();
+        assert_eq!((fit.output.width, fit.output.height), (1280, 720));
+        // A fixed height above the source keeps the source.
+        let small = request(custom(Some(2160)), 400_000_000, 30_000);
+        let kept = predict_export_budget(&small, fluid, &ExportSettings::default()).unwrap();
+        assert_eq!((kept.output.width, kept.output.height), (1920, 1080));
+    }
+
+    #[test]
+    fn bitrate_and_quality_targets_have_no_limit() {
+        let fluid = EncodeProfile::Fluid.encoding(true);
+        let bitrate = ExportTarget::Bitrate {
+            video_bitrate: 20_000_000,
+            max_height: None,
+            max_fps: None,
+        };
+        let p = predict_export_budget(&source_1440p(bitrate), fluid, &ExportSettings::default())
+            .unwrap();
+        assert_eq!(p.limit_bytes, None);
+        assert_eq!(p.video_bitrate, Some(20_000_000));
+        assert!(p.fits_limit);
+        // 30 s of 20 Mbps video and 128 kbps audio, plus 1 KB/s.
+        assert_eq!(p.predicted_bytes, 75_510_000);
+        let quality = ExportTarget::Quality {
+            quality: 80,
+            max_height: Some(1080),
+            max_fps: Some(30),
+        };
+        let q = predict_export_budget(&source_1440p(quality), fluid, &ExportSettings::default())
+            .unwrap();
+        assert_eq!(q.limit_bytes, None);
+        assert_eq!(
+            (q.output.width, q.output.height, q.output.fps),
+            (1920, 1080, 30)
+        );
+        // The estimate of fn8_export: 0.1 bits per pixel at quality 80.
+        assert_eq!(q.video_bitrate, Some(6_220_800));
+        // The clip that each target makes: Original keeps the limit of its source.
+        assert_eq!(quality.clip_limit(Some(20_000_000)), None);
+        assert_eq!(bitrate.clip_limit(Some(20_000_000)), None);
+        assert_eq!(
+            ExportTarget::Original.clip_limit(Some(20_000_000)),
+            Some(20_000_000)
+        );
+        assert_eq!(ExportTarget::Fit50Mb.clip_limit(None), Some(50_000_000));
     }
 }

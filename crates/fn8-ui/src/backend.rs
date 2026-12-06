@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use fn8_types::budget::DISCORD_FREE_LIMIT_BYTES;
 use fn8_types::clip::ClipMeta;
-use fn8_types::config::Config;
+use fn8_types::config::{Config, SizeRule};
 use fn8_types::edit::ClipEdits;
 use fn8_types::events::RecorderState;
 use fn8_types::ipc::Status;
@@ -18,7 +18,7 @@ use crate::error::BackendError;
 use crate::export_queue::ExportTask;
 use crate::types::{
     ClipFilter, DeletedClip, ExportPrediction, ExportPredictionRequest, ExportRequest,
-    ExportTarget, HotkeyTestResult, InputDevice, StorageUsage, TrackAudio, UiEvent,
+    ExportTarget, GpuInfo, HotkeyTestResult, InputDevice, StorageUsage, TrackAudio, UiEvent,
     predict_export_budget, profile_encoding, vk_to_label,
 };
 
@@ -168,8 +168,8 @@ pub trait Backend: Send + Sync {
 
     /// Run one job of the export queue ([`crate::ExportQueue`]) on its worker thread: export
     /// the clip with its edits (or an instant keyframe copy) with the config of the task, add
-    /// the new clip to the library, put it on the clipboard when the request asks for it, and
-    /// return it. `progress` gets 0.0 to 1.0. When `cancel` becomes true, the export stops
+    /// the new clip to the library and return it. The queue puts it on the clipboard (the
+    /// copy rule). `progress` gets 0.0 to 1.0. When `cancel` becomes true, the export stops
     /// within 1 s, leaves no file and returns [`BackendError::Cancelled`].
     fn run_export(
         &self,
@@ -210,6 +210,10 @@ pub trait Backend: Send + Sync {
     /// The active microphones (capture endpoints) with their full Windows names. Opens no
     /// microphone.
     fn list_input_devices(&self) -> Result<Vec<InputDevice>, BackendError>;
+
+    /// The graphics cards of the PC for the row `GPU` of Settings > Clip, in high-performance
+    /// order, with their encoders ([`crate::gpus`]). Opens no encoder.
+    fn list_gpus(&self) -> Result<Vec<GpuInfo>, BackendError>;
 
     /// Send each later [`UiEvent`] to `sink`. A backend without events ignores it.
     fn subscribe(&self, sink: EventSink) {
@@ -525,7 +529,11 @@ impl Backend for MockBackend {
             state.config_toml = update_config_toml(&state.config_toml, config)?;
         }
         state.status.clip_seconds = config.clip.seconds;
-        state.status.limit_bytes = config.clip.limit_bytes;
+        // The recorder gives 0 for a size rule with no limit (`Status.limit_bytes`).
+        state.status.limit_bytes = match config.clip_encode().size {
+            SizeRule::Limit(bytes) => bytes,
+            SizeRule::Bitrate(_) | SizeRule::Quality(_) => 0,
+        };
         Ok(config.clone())
     }
 
@@ -579,7 +587,7 @@ impl Backend for MockBackend {
             created_unix_ms: source.created_unix_ms + 1_000,
             duration_ms: prediction.output_ms,
             bytes: prediction.predicted_bytes,
-            limit_bytes: prediction.limit_bytes,
+            limit_bytes: request.target.clip_limit(source.limit_bytes),
             width: prediction.output.width,
             height: prediction.output.height,
             fps: prediction.output.fps,
@@ -592,9 +600,6 @@ impl Backend for MockBackend {
             tracks: Vec::new(),
         };
 
-        if request.copy_to_clipboard {
-            state.audit.copied_paths.push(exported.path.clone());
-        }
         state.clips.push(exported.clone());
         progress(1.0);
         Ok(exported)
@@ -655,6 +660,10 @@ impl Backend for MockBackend {
 
     fn list_input_devices(&self) -> Result<Vec<InputDevice>, BackendError> {
         Ok(sample_input_devices())
+    }
+
+    fn list_gpus(&self) -> Result<Vec<GpuInfo>, BackendError> {
+        Ok(crate::gpus::sample_gpus())
     }
 }
 
@@ -1331,7 +1340,8 @@ mod tests {
         assert_eq!(copy.duration_ms, 9_000);
         assert_eq!((copy.width, copy.height), (source.width, source.height));
         assert_ne!(copy.path, fit.path);
-        assert_eq!(backend.audit_log().copied_paths, vec![fit.path, copy.path]);
+        // The export copies nothing: the queue copies with the copy rule.
+        assert!(backend.audit_log().copied_paths.is_empty());
 
         assert!(
             backend

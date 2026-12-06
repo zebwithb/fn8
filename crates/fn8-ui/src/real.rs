@@ -27,8 +27,8 @@ use crate::config_store::{read_config_file, write_config_file};
 use crate::error::BackendError;
 use crate::export_queue::ExportTask;
 use crate::types::{
-    ClipFilter, DeletedClip, ExportRequest, HotkeyTestResult, InputDevice, StorageUsage,
-    TrackAudio, UiEvent, vk_to_label,
+    ClipFilter, DeletedClip, ExportRequest, ExportTarget, GpuInfo, HotkeyTestResult, InputDevice,
+    StorageUsage, TrackAudio, UiEvent, vk_to_label,
 };
 
 /// The most waveform columns that [`Backend::track_levels`] gives: one for each 3 px of a lane
@@ -199,14 +199,20 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
-/// `<stem> (<what>).mp4` next to the source: `trim` for a keyframe copy, `original`, or the
-/// limit (`20 MB`). A number follows when the name is taken.
+/// `<stem> (<what>).mp4` next to the source: `trim` for a keyframe copy, `original`, the
+/// limit (`20 MB`), the bitrate (`20 Mbps`) or the quality (`quality 80`). A number follows
+/// when the name is taken.
 fn export_path(source: &Path, request: &ExportRequest) -> PathBuf {
-    let what = match (request.keyframe_copy, request.target.limit_bytes()) {
+    let what = match (request.keyframe_copy, request.target) {
         (true, _) => "trim".to_string(),
-        (false, None) => "original".to_string(),
-        (false, Some(limit)) if limit % 1_000_000 == 0 => format!("{} MB", limit / 1_000_000),
-        (false, Some(limit)) => format!("{:.1} MB", limit as f64 / 1_000_000.0),
+        (false, ExportTarget::Bitrate { video_bitrate, .. }) => {
+            format!("{} Mbps", format_number(f64::from(video_bitrate) / 1e6))
+        }
+        (false, ExportTarget::Quality { quality, .. }) => format!("quality {quality}"),
+        (false, target) => match target.limit_bytes() {
+            None => "original".to_string(),
+            Some(limit) => format!("{} MB", format_number(limit as f64 / 1e6)),
+        },
     };
     let stem = source
         .file_stem()
@@ -225,6 +231,15 @@ fn export_path(source: &Path, request: &ExportRequest) -> PathBuf {
         number += 1;
     }
     path
+}
+
+/// `20` for a whole number, else one decimal: `12.5`.
+fn format_number(value: f64) -> String {
+    if value.fract() == 0.0 {
+        format!("{value:.0}")
+    } else {
+        format!("{value:.1}")
+    }
 }
 
 fn now_unix_ms() -> i64 {
@@ -413,19 +428,23 @@ impl Backend for RealBackend {
         let request = &task.request;
         // The clip can be gone since the add: check again.
         let (library, source) = self.export_source(request)?;
+        let (target, settings) = request
+            .target
+            .to_export(&ExportSettings::from(&task.settings.clip_encode()));
         let job = ExportJob {
             source: source.path.clone(),
             out: export_path(&source.path, request),
             edits: request.edits.clone(),
-            target: request.target.to_export(),
+            target,
             mode: if request.keyframe_copy {
                 ExportMode::KeyframeCopy
             } else {
                 ExportMode::Reencode
             },
-            // The profile and the encode settings of the config when the job joined the queue.
+            // The profile and the encode settings of the config when the job joined the queue,
+            // with the fields of a `Custom` target.
             profile: task.settings.clip.profile,
-            settings: ExportSettings::from(&task.settings.clip_encode()),
+            settings,
         };
         let result = fn8_export::export(&job, progress, cancel)?;
         let clip = ClipMeta {
@@ -434,7 +453,7 @@ impl Backend for RealBackend {
             created_unix_ms: now_unix_ms(),
             duration_ms: result.duration_ms,
             bytes: result.bytes,
-            limit_bytes: request.target.limit_bytes().or(source.limit_bytes),
+            limit_bytes: request.target.clip_limit(source.limit_bytes),
             width: result.width,
             height: result.height,
             fps: result.fps,
@@ -444,9 +463,6 @@ impl Backend for RealBackend {
             tracks: Vec::new(),
         };
         library.add(&clip)?;
-        if request.copy_to_clipboard {
-            crate::clipboard::copy_files(std::slice::from_ref(&clip.path))?;
-        }
         Ok(clip)
     }
 
@@ -517,6 +533,20 @@ impl Backend for RealBackend {
             .into_iter()
             .map(InputDevice::from)
             .collect())
+    }
+
+    fn list_gpus(&self) -> Result<Vec<GpuInfo>, BackendError> {
+        let adapters: Vec<(String, u32)> = fn8_capture::adapters()
+            .into_iter()
+            .map(|adapter| (adapter.description, adapter.vendor_id))
+            .collect();
+        let config = self.read_config()?;
+        let status = self.status()?;
+        Ok(crate::gpus::gpu_list(
+            &adapters,
+            config.clip_encode().gpu.as_deref(),
+            status.as_ref(),
+        ))
     }
 
     fn subscribe(&self, sink: EventSink) {
@@ -1355,7 +1385,7 @@ mod tests {
     /// The new clip of a finished job.
     fn made(job: &QueuedExport) -> ClipMeta {
         match &job.state {
-            ExportState::Done { clip } => clip.clone(),
+            ExportState::Done { clip, .. } => clip.clone(),
             other => panic!("job {} ended {other:?}", job.id),
         }
     }

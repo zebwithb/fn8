@@ -507,6 +507,9 @@ mod tests {
         Panic,
         /// Send 10,001 progress calls, then return a clip.
         Chatty,
+        /// Wait for the gate, then run the export of the mock backend: the new clip is in
+        /// its library, so the copy of the queue can put it on the clipboard.
+        Mock,
     }
 
     struct Bench {
@@ -545,11 +548,12 @@ mod tests {
             let running = Arc::new(AtomicUsize::new(0));
             let most_at_once = Arc::new(AtomicUsize::new(0));
             let runner: ExportRunner = {
-                let (ran, tasks, gate, most) = (
+                let (ran, tasks, gate, most, mock) = (
                     Arc::clone(&ran),
                     Arc::clone(&tasks),
                     Arc::clone(&gate),
                     Arc::clone(&most_at_once),
+                    Arc::clone(&backend),
                 );
                 Arc::new(
                     move |task: &ExportTask, progress: &dyn Fn(f32), cancel: &AtomicBool| {
@@ -576,6 +580,12 @@ mod tests {
                                     progress(i as f32 / 10_000.0);
                                 }
                                 Ok(made(&path))
+                            }
+                            Fake::Mock => {
+                                while !gate.load(Ordering::Relaxed) {
+                                    std::thread::sleep(Duration::from_millis(2));
+                                }
+                                mock.run_export(task, progress, cancel)
                             }
                         };
                         running.fetch_sub(1, Ordering::SeqCst);
@@ -605,15 +615,28 @@ mod tests {
         }
 
         fn add(&self, clip: usize) -> u64 {
+            self.add_with(clip, false)
+        }
+
+        /// Add an export of clip `clip`; `copy`: the request asks for the clipboard.
+        fn add_with(&self, clip: usize, copy: bool) -> u64 {
             self.queue
                 .add(ExportRequest {
                     clip_path: self.clips[clip].clone(),
                     edits: ClipEdits::new(self.durations[clip]),
                     target: ExportTarget::Fit20Mb,
-                    copy_to_clipboard: false,
+                    copy_to_clipboard: copy,
                     keyframe_copy: false,
                 })
                 .unwrap()
+        }
+
+        /// Turn `Wait for game` on or off in the config of the mock backend.
+        fn wait_for_game(&self, on: bool) {
+            let mut config = self.backend.read_config().unwrap();
+            config.ui.wait_for_game = on;
+            self.backend.write_config(&config).unwrap();
+            self.queue.wake();
         }
 
         fn state(&self, id: u64) -> ExportState {
@@ -676,7 +699,13 @@ mod tests {
         assert_eq!(bench.ran(), bench.clips);
         assert_eq!(bench.most_at_once.load(Ordering::SeqCst), 1);
         for (id, clip) in ids.iter().zip(&bench.clips) {
-            assert_eq!(bench.state(*id), ExportState::Done { clip: made(clip) });
+            assert_eq!(
+                bench.state(*id),
+                ExportState::Done {
+                    clip: made(clip),
+                    copied: false
+                }
+            );
         }
         let last = lock(&bench.events).last().cloned().unwrap();
         assert_eq!(
