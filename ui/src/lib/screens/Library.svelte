@@ -2,7 +2,7 @@
   import { onMount, tick } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
 
-  import { app, CONFIRM_MS, errorText, showSnack } from "../app.svelte";
+  import { app, claimJob, CONFIRM_MS, errorText, showSnack } from "../app.svelte";
   import { backend } from "../backend";
   import ClipCard from "../components/ClipCard.svelte";
   import Help from "../components/Help.svelte";
@@ -34,6 +34,7 @@
     ["Ctrl+Z", "Undo"],
     ["Ctrl+A", "Select all"],
     ["/", "Search"],
+    ["Q", "Queue"],
     ["Ctrl+,", "Settings"],
   ];
   const SORTS: { value: ClipSort; label: string }[] = [
@@ -62,10 +63,8 @@
   let renamingPath = $state<string | null>(null);
   let copiedPath = $state<string | null>(null);
   const newPaths = new SvelteSet<string>();
-  /** Fit progress of each card, 0 to 1. */
-  const fits = new SvelteMap<string, number>();
-  /** The export job of each card in `fits`, for its Cancel. */
-  const fitJobs = new Map<string, number>();
+  /** The export job of each card with a Fit (`-1` while the queue takes it), for its foot and its Cancel. */
+  const fitJobs = new SvelteMap<string, number>();
   let lastDeleted: ClipMeta[] = [];
 
   let saveError = $state<string | null>(null);
@@ -77,7 +76,8 @@
   let scroller = $state<HTMLElement | null>(null);
   let gameList = $state<HTMLElement | null>(null);
 
-  const limitOf = (clip: ClipMeta) => clip.limit_bytes ?? app.config?.clip.limit_bytes ?? 20_000_000;
+  /** A clip with a limit that it is over. A clip with no limit (Bitrate or Quality) is never over. */
+  const isOver = (clip: ClipMeta) => clip.limit_bytes !== null && clip.bytes > clip.limit_bytes;
   const games = $derived.by(() => {
     const counts = new Map<string, number>();
     for (const clip of all) counts.set(clip.game, (counts.get(clip.game) ?? 0) + 1);
@@ -97,7 +97,7 @@
     return result;
   });
   const selection = $derived(clips.filter((clip) => selected.has(clip.path)));
-  const selectionOver = $derived(selection.filter((clip) => clip.bytes > limitOf(clip)));
+  const selectionOver = $derived(selection.filter(isOver));
   const key = $derived(vkLabel(app.config?.hotkey.save_vk ?? 0x77));
 
   function filter(): ClipFilter {
@@ -139,11 +139,22 @@
     setTimeout(() => set.delete(path), CONFIRM_MS);
   }
 
+  /** The Fit target of a clip that is over its limit. */
   function targetFor(clip: ClipMeta): ExportTarget {
-    const limit = limitOf(clip);
+    const limit = clip.limit_bytes ?? 20_000_000;
     if (limit === 20_000_000) return { kind: "fit_20mb" };
     if (limit === 50_000_000) return { kind: "fit_50mb" };
     return { kind: "custom", limit_bytes: limit, max_height: null, max_fps: null };
+  }
+
+  /** The foot of a card with a Fit: `queued`, or the part of the export that is done. */
+  function fitOf(clip: ClipMeta): { queued: boolean; part: number } | null {
+    const id = fitJobs.get(clip.path);
+    if (id === undefined) return null;
+    const state = app.jobs.find((job) => job.id === id)?.state;
+    if (state?.kind === "queued") return { queued: true, part: 0 };
+    if (state?.kind === "running" && state.total_ms > 0) return { queued: false, part: state.done_ms / state.total_ms };
+    return { queued: false, part: 0 };
   }
 
   function edit(clip: ClipMeta) {
@@ -159,8 +170,8 @@
       return;
     }
     const one = paths.length === 1 ? clips.find((clip) => clip.path === paths[0]) : undefined;
-    if (one && one.bytes > limitOf(one)) {
-      showSnack({ icon: "cross", text: `Over ${limitMb(limitOf(one))} MB`, action: { label: "Fit", primary: true, run: () => fit([one]) } });
+    if (one && isOver(one)) {
+      showSnack({ icon: "cross", text: `Over ${limitMb(one.limit_bytes ?? 0)} MB`, action: { label: "Fit", primary: true, run: () => fit([one]) } });
     } else {
       showSnack({ icon: "check", text: "Copied", keys: ["Ctrl", "V"] });
     }
@@ -229,38 +240,46 @@
     await focusCard(clip.path);
   }
 
-  /** Add a Fit export of each clip (the Fit target of its limit) to the export queue, in order. Each new clip goes to the clipboard. */
+  /**
+   * Add a Fit export of each clip (the Fit target of its limit) to the export queue, in order.
+   * One clip goes to the clipboard when it is done; a Fit of several clips copies nothing
+   * (spec section 5.6). The card shows the job; the queue shows no snackbar for it.
+   */
   async function fit(targets: ClipMeta[]) {
-    for (const clip of targets) if (!fits.has(clip.path)) {
-      fits.set(clip.path, 0);
+    const copy = targets.length === 1;
+    for (const clip of targets) if (!fitJobs.has(clip.path)) {
+      fitJobs.set(clip.path, -1);
       fitError = null;
       try {
-        const job = await followExport(
-          backend,
-          { clip_path: clip.path, edits: newEdits(clip.duration_ms), target: targetFor(clip), copy_to_clipboard: true, keyframe_copy: false },
-          (doneMs, totalMs) => {
-            if (fits.has(clip.path) && totalMs > 0) fits.set(clip.path, doneMs / totalMs);
-          },
-        );
-        fitJobs.set(clip.path, job.id);
-        // Cancel during the add: the card has no progress any more.
-        if (!fits.has(clip.path)) void backend.cancelExportJob(job.id);
-        void finishFit(clip, job.done);
+        const job = await followExport(backend, {
+          clip_path: clip.path,
+          edits: newEdits(clip.duration_ms),
+          target: targetFor(clip),
+          copy_to_clipboard: copy,
+          keyframe_copy: false,
+        });
+        claimJob(job.id);
+        // Cancel during the add: the card has no job any more.
+        if (!fitJobs.has(clip.path)) void backend.cancelExportJob(job.id);
+        else fitJobs.set(clip.path, job.id);
+        void finishFit(clip, job.id, job.done);
       } catch {
-        fits.delete(clip.path);
+        fitJobs.delete(clip.path);
         fitError = clip;
       }
     }
   }
 
-  async function finishFit(clip: ClipMeta, done: Promise<ClipMeta>) {
+  async function finishFit(clip: ClipMeta, id: number, done: Promise<ClipMeta>) {
     try {
       const made = await done;
+      const state = app.jobs.find((job) => job.id === id)?.state;
+      const copied = state?.kind === "done" && state.copied;
       showSnack({
         icon: "check",
-        text: "Copied",
-        keys: ["Ctrl", "V"],
-        badge: { bytes: made.bytes, limit: limitOf(made) },
+        text: copied ? "Copied" : "Saved",
+        keys: copied ? ["Ctrl", "V"] : undefined,
+        badge: { bytes: made.bytes, limit: made.limit_bytes },
         action: { label: "Delete original", run: () => remove([clip]) },
       });
       if (overNotice?.path === clip.path) overNotice = null;
@@ -268,15 +287,14 @@
     } catch (err) {
       if (errorText(err) !== "cancelled") fitError = clip;
     }
-    fits.delete(clip.path);
     fitJobs.delete(clip.path);
-    if (fits.size === 0) await refresh();
+    if (fitJobs.size === 0) await refresh();
   }
 
   async function cancelFit(clip: ClipMeta) {
-    fits.delete(clip.path);
     const job = fitJobs.get(clip.path);
-    if (job !== undefined) await backend.cancelExportJob(job);
+    fitJobs.delete(clip.path);
+    if (job !== undefined && job >= 0) await backend.cancelExportJob(job);
   }
 
   function menuFor(clip: ClipMeta): (MenuItem | null)[] {
@@ -290,7 +308,7 @@
       null,
       { label: "Delete", hint: "Del", run: () => remove([clip]) },
     ];
-    if (clip.bytes > limitOf(clip)) items.unshift({ label: "Fit", run: () => fit([clip]) });
+    if (isOver(clip)) items.unshift({ label: "Fit", run: () => fit([clip]) });
     return items;
   }
 
@@ -424,7 +442,7 @@
         await refresh();
         flash(newPaths, event.path);
         const clip = all.find((c) => c.path === event.path);
-        if (clip && clip.bytes > limitOf(clip)) overNotice = clip;
+        if (clip && isOver(clip)) overNotice = clip;
       } else if (event.type === "recorder_error") {
         saveError = event.message;
       }
@@ -581,12 +599,12 @@
         {@const over = overNotice}
         <InfoBar
           kind="warning"
-          title="Over {limitMb(limitOf(over))} MB"
+          title="Over {limitMb(over.limit_bytes ?? 0)} MB"
           detail="{over.game} · {timeOfDay(over.created_unix_ms)} · {mb(over.bytes)} MB"
           tip="Discord rejects this clip, but Fit makes a smaller copy and keeps the original."
         >
           {#snippet actions()}
-            <button class="btn btn--primary" type="button" aria-label="Fit {limitMb(limitOf(over))} MB" onclick={() => fit([over])}>Fit</button>
+            <button class="btn btn--primary" type="button" aria-label="Fit {limitMb(over.limit_bytes ?? 0)} MB" onclick={() => fit([over])}>Fit</button>
           {/snippet}
         </InfoBar>
       {/if}
@@ -612,12 +630,12 @@
             {#each group.clips as clip (clip.path)}
               <ClipCard
                 {clip}
-                limit={limitOf(clip)}
+                limit={clip.limit_bytes}
                 {query}
                 selected={selected.has(clip.path)}
                 isNew={newPaths.has(clip.path)}
                 copied={copiedPath === clip.path}
-                fitPart={fits.get(clip.path) ?? null}
+                fit={fitOf(clip)}
                 renaming={renamingPath === clip.path}
                 focusable={focusPath === clip.path}
                 menu={menuPath === clip.path ? menuFor(clip) : null}

@@ -51,7 +51,6 @@
     oldClip,
     selectedText,
     ghosts,
-    locked,
     mediaUrl,
     onrange,
     onseek,
@@ -73,7 +72,6 @@
     selectedText: number | null;
     /** The whole-second ranges that Save copy uses. */
     ghosts: Segment[];
-    locked: boolean;
     mediaUrl: string;
     onrange: (startMs: number, endMs: number) => void;
     /** `preview`: a handle moves, so the player shows the frame at the handle. */
@@ -161,7 +159,7 @@
 
   /** `jump`: the playhead goes to the pointer at once (a body), not when the playhead itself is grabbed. */
   function grab(event: PointerEvent, kind: "start" | "end" | "playhead", jump = true) {
-    if (locked || event.button !== 0) return;
+    if (event.button !== 0) return;
     capture(event);
     drag = { kind };
     grabOffsetPx = 0;
@@ -175,14 +173,14 @@
   }
 
   function grabSplit(event: PointerEvent, at: number) {
-    if (locked || event.button !== 0 || (event.target as HTMLElement).closest(".split-remove")) return;
+    if (event.button !== 0 || (event.target as HTMLElement).closest(".split-remove")) return;
     capture(event);
     (event.currentTarget as HTMLElement).focus();
     drag = { kind: "split", at, x: event.clientX, moved: false };
   }
 
   function grabText(event: PointerEvent, index: number, mode: "start" | "end" | "move") {
-    if (locked || event.button !== 0) return;
+    if (event.button !== 0) return;
     capture(event);
     ontext(index);
     const text = edits.texts[index];
@@ -214,7 +212,6 @@
   }
 
   function onHandleKey(event: KeyboardEvent, which: "start" | "end") {
-    if (locked) return;
     const now = which === "start" ? edits.start_ms : edits.end_ms;
     let next: number | null = null;
     if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
@@ -276,7 +273,7 @@
 
 <svelte:window {onpointermove} {onpointerup} />
 
-<div class="timeline" class:timeline--text={edits.texts.length > 0} class:is-locked={locked} style:--seconds={totalSeconds}>
+<div class="timeline" class:timeline--text={edits.texts.length > 0} style:--seconds={totalSeconds}>
   <div class="tl-row tl-row--ruler">
     <div class="tl-head">
       <span class="label">Tracks</span>
@@ -313,7 +310,6 @@
             style:width={percent(text.end_ms - text.start_ms)}
             title="{clock(text.start_ms)} to {clock(text.end_ms)}"
             aria-current={selectedText === index}
-            disabled={locked}
             onpointerdown={(event) => grabText(event, index, "move")}
             onclick={() => ontext(index)}
             ><span data-content>{text.text}</span>{#if selectedText === index}<span
@@ -356,12 +352,11 @@
             aria-pressed={lane.muted}
             aria-label="Mute {lane.name}"
             title="Mute {lane.name} (Shift+{lane.number})"
-            disabled={locked}
             onclick={() => onlane(index, { muted: !lane.muted })}><Icon name={lane.muted ? "mute" : "volume"} /></button
           >
         </div>
         <div class="lane-row">
-          <GainSlider value={lane.gainDb} aria="{lane.name} volume" disabled={locked} onchange={(gain) => onlane(index, { gain_db: gain })} />
+          <GainSlider value={lane.gainDb} aria="{lane.name} volume" onchange={(gain) => onlane(index, { gain_db: gain })} />
           <span class="lane-gain" data-content>{gainText(lane.gainDb)}</span>
         </div>
       </div>
@@ -387,26 +382,24 @@
       <div
         class="handle handle--start"
         role="slider"
-        tabindex={locked ? -1 : 0}
+        tabindex="0"
         aria-label="Clip start"
         aria-valuemin="0"
         aria-valuemax={durationMs / 1000}
         aria-valuenow={edits.start_ms / 1000}
         aria-valuetext={clock(edits.start_ms)}
-        aria-disabled={locked}
         onpointerdown={(event) => grab(event, "start")}
         onkeydown={(event) => onHandleKey(event, "start")}
       ></div>
       <div
         class="handle handle--end"
         role="slider"
-        tabindex={locked ? -1 : 0}
+        tabindex="0"
         aria-label="Clip end"
         aria-valuemin="0"
         aria-valuemax={durationMs / 1000}
         aria-valuenow={edits.end_ms / 1000}
         aria-valuetext={clock(edits.end_ms)}
-        aria-disabled={locked}
         onpointerdown={(event) => grab(event, "end")}
         onkeydown={(event) => onHandleKey(event, "end")}
       ></div>
@@ -419,7 +412,6 @@
         class="split"
         type="button"
         style:left={percent(at)}
-        disabled={locked}
         aria-label="Remove split {clock(at)}"
         title="Split at {clock(at)}: drag to move, Del removes it"
         onpointerdown={(event) => grabSplit(event, at)}

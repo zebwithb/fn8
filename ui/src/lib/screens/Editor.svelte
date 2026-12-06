@@ -1,10 +1,10 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
 
-  import { app, errorText, showSnack } from "../app.svelte";
+  import { app, claimJob, CONFIRM_MS, errorText, showSnack } from "../app.svelte";
   import { audioBuffer } from "../audio";
   import { backend } from "../backend";
-  import { snapSegments, targetLimit } from "../budget";
+  import { clipEncode, resolutionHeight, snapSegments, targetLimit } from "../budget";
   import Help from "../components/Help.svelte";
   import Icon from "../components/Icon.svelte";
   import InfoBar from "../components/InfoBar.svelte";
@@ -55,7 +55,7 @@
     validateEdits,
   } from "../edits";
   import { followExport } from "../exports";
-  import { approxTime, clock, dateText, duration, type ExportFailure, exportFailure, fileName, format, limitMb, mb, seconds, timeOfDay } from "../format";
+  import { approxTime, clock, dateText, duration, exportFailure, fileName, format, limitMb, mb, seconds, timeOfDay } from "../format";
   import { Player, type PlayerLanes } from "../player";
   import type { ClipEdits, ClipMeta, ExportPrediction, ExportPredictionRequest, ExportTarget, LevelColumn, Segment, Speed, TrackId } from "../types";
   import { keptPeakDb } from "../waveform";
@@ -84,6 +84,7 @@
     ["Ctrl+Y", "Redo"],
     ["1-4", "Target"],
     ["Ctrl+Enter", "Export"],
+    ["Q", "Queue"],
     ["Ctrl+S", "Save copy"],
     ["Ctrl+C", "Copy"],
     ["Esc", "Back"],
@@ -116,19 +117,23 @@
   let muted = $state(false);
   let volume = $state(70);
   let kind = $state<Kind>("original");
+  /** The fields of the Custom target (design/v2/spec.md section 15.7). The size mode applies with Advanced on. */
+  let customMode = $state<"limit" | "bitrate" | "quality">("limit");
   let customMb = $state(25);
+  let customMbps = $state(20);
+  let customQuality = $state(80);
+  /** The field `Resolution`: a fixed height, `null` for Auto. */
   let customHeight = $state<number | null>(null);
+  /** The field `FPS`: `null` for the frame rate of the settings. */
   let customFps = $state<number | null>(null);
   let predictions = $state<Partial<Record<Kind, ExportPrediction>>>({});
   let copyPrediction = $state<ExportPrediction | null>(null);
   /** Longest whole-second export lengths for the tooltips, `null` when no length helps. */
   let fitsSeconds = $state<number | null>(null);
   let keeps60Seconds = $state<number | null>(null);
-  /** `job`: the job of the export queue, `null` until the queue took it. */
-  type Phase = { kind: "ready" } | { kind: "exporting"; job: number | null; part: number; doneMs: number; totalMs: number } | { kind: "done"; made: ClipMeta };
-  let phase = $state<Phase>({ kind: "ready" });
-  /** The info bar of the last failed export or Save copy, `null` when none failed. */
-  let failure = $state<ExportFailure | null>(null);
+  /** True for 2 s after a click on Export: the button shows `Queued` and does nothing (spec section 15.7). */
+  let queuedShown = $state(false);
+  let queuedTimer: number | undefined;
   /** False when the Smooth helper files are missing: the Smooth switch is off and disabled. */
   let smoothAvailable = $state(true);
   let menuOpen = $state(false);
@@ -150,7 +155,6 @@
   let moreButton = $state<HTMLButtonElement | null>(null);
   let titleInput = $state<HTMLInputElement | null>(null);
   let textInput = $state<HTMLInputElement | null>(null);
-  let copyAgain = $state<HTMLButtonElement | null>(null);
   let player = $state.raw<Player | null>(null);
 
   const durationMs = $derived(clip?.duration_ms ?? 1);
@@ -168,21 +172,30 @@
   const cutsOnly = $derived(isCutsOnly(exportEdits));
   const edited = $derived(hasEdits(exportEdits, durationMs));
   const copySegments = $derived(snapSegments(keptRanges, durationMs));
-  const exporting = $derived(phase.kind === "exporting");
   const canUndo = $derived(historyTick >= 0 && history.canUndo);
   const shownText = $derived(selectedText ?? textIndexAt(edits, playheadMs));
   const frame = $derived(clip && edits.crop_9x16 !== null ? cropFrame(edits.crop_9x16, clip.width, clip.height) : null);
 
-  const audioBitrate = $derived(app.config?.audio.bitrate ?? 128_000);
-  const clipLimit = $derived(clip?.limit_bytes ?? app.config?.clip.limit_bytes ?? 20_000_000);
+  const encode = $derived(app.config ? clipEncode(app.config) : null);
+  const advancedOn = $derived(app.config?.advanced.enabled ?? false);
+  const audioBitrate = $derived(encode?.audio_bitrate ?? 128_000);
+  const clipLimit = $derived(clip?.limit_bytes ?? null);
+  /** The highest limit of the field `Limit`: 50 MB, or 10000 MB with Advanced on. */
+  const maxCustomMb = $derived(advancedOn ? 10_000 : 50);
   const target = $derived.by((): ExportTarget => {
     if (kind !== "custom") return { kind } as ExportTarget;
-    return { kind: "custom", limit_bytes: Math.round(Math.max(customMb, 0.1) * 1_000_000), max_height: customHeight, max_fps: customFps };
+    const fields = { max_height: customHeight, max_fps: customFps };
+    if (advancedOn && customMode === "bitrate") return { kind: "bitrate", video_bitrate: customMbps * 1_000_000, ...fields };
+    if (advancedOn && customMode === "quality") return { kind: "quality", quality: customQuality, ...fields };
+    return { kind: "custom", limit_bytes: Math.round(Math.min(Math.max(customMb, 0.1), maxCustomMb) * 1_000_000), ...fields };
   });
-  const limitFor = (k: Kind) => (k === "original" ? clipLimit : (targetLimit(k === "custom" ? target : ({ kind: k } as ExportTarget)) ?? clipLimit));
+  /** The limit of a target: `null` for a target with no limit (Bitrate, Quality, Original of a clip with no limit). */
+  const limitFor = (k: Kind) => (k === "original" ? clipLimit : targetLimit(k === "custom" ? target : ({ kind: k } as ExportTarget)));
   const prediction = $derived(predictions[kind] ?? null);
   const limit = $derived(limitFor(kind));
-  const over = $derived(prediction !== null && prediction.predicted_bytes > limit);
+  const over = $derived(prediction !== null && limit !== null && prediction.predicted_bytes > limit);
+  /** The predicted size of a Quality target is an estimate. */
+  const estimate = $derived(target.kind === "quality");
 
   /** The lanes of the timeline: one for each track, or one `Mix` lane for an old clip. */
   const lanes = $derived.by((): LaneView[] => {
@@ -219,13 +232,14 @@
     const original = predictions.original;
     const lengthS = Math.round(output / 1000);
     if (prediction.output.below_quality_floor) {
+      if (limit === null) return { kind: "warning", title: "Low quality", tip: "This bitrate is low for the picture, so use a smaller resolution or a higher bitrate." };
       const fix = limit < 50_000_000 ? "a shorter selection or Fit 50 MB" : "a shorter selection";
       return { kind: "warning", title: "Low quality", tip: `${lengthS} s is long for ${limitMb(limit)} MB, so use ${fix}.` };
     }
     if (kind !== "original" && prediction.output.fps === 30 && clip.fps >= 60 && keeps60Seconds !== null) {
       return { kind: "warning", title: "30 fps", tip: `A selection of ${keeps60Seconds} s or less keeps 60 fps.` };
     }
-    if (kind !== "original" && original && original.predicted_bytes <= limit && prediction.video_bitrate === original.video_bitrate) {
+    if (kind !== "original" && limit !== null && original && original.predicted_bytes <= limit && prediction.video_bitrate === original.video_bitrate) {
       return { kind: "info", title: "Already fits", tip: `This clip already fits ${limitMb(limit)} MB, so Save copy or Copy is enough.` };
     }
     if (app.status?.state === "buffering" && app.status.game) {
@@ -236,12 +250,13 @@
 
   /** The tooltip of a size over the limit: the fix, and the edit that caused it (spec section 6.5). */
   const overTip = $derived.by(() => {
+    const fitLimit = clipLimit ?? 20_000_000;
     const slow = edits.parts.some((p) => !p.removed && p.speed === "0.5x" && p.end_ms > edits.start_ms && p.start_ms < edits.end_ms);
-    if (slow && prediction) {
+    if (slow && prediction && limit !== null) {
       const removeS = Math.ceil(((prediction.predicted_bytes - limit) / prediction.predicted_bytes) * (output / 100)) / 10;
-      return `Slow motion makes the clip longer, so use Fit ${limitMb(clipLimit)} MB or remove ${removeS.toFixed(1)} s.`;
+      return `Slow motion makes the clip longer, so use Fit ${limitMb(fitLimit)} MB or remove ${removeS.toFixed(1)} s.`;
     }
-    return `Discord rejects this file, so use Fit ${limitMb(clipLimit)} MB${fitsSeconds !== null && fitsSeconds >= 1 ? ` or a selection of ${fitsSeconds} s or less` : ""}.`;
+    return `Discord rejects this file, so use Fit ${limitMb(fitLimit)} MB${fitsSeconds !== null && fitsSeconds >= 1 ? ` or a selection of ${fitsSeconds} s or less` : ""}.`;
   });
 
   /** The `title` of the export length: the details (spec section 6.2 rule 1). */
@@ -326,7 +341,8 @@
         copyPrediction = copy;
         const selected = results[kinds.indexOf(kind)];
         const selectedLimit = limitFor(kind);
-        fitsSeconds = selected.predicted_bytes > selectedLimit ? await longest(e, selected.target, (p) => p.predicted_bytes <= selectedLimit) : null;
+        fitsSeconds =
+          selectedLimit !== null && selected.predicted_bytes > selectedLimit ? await longest(e, selected.target, (p) => p.predicted_bytes <= selectedLimit) : null;
         keeps60Seconds = selected.output.fps === 30 ? await longest(e, selected.target, (p) => p.output.fps >= 60) : null;
       } catch (err) {
         console.warn(errorText(err));
@@ -352,38 +368,27 @@
 
   /** Make `next` the edits, with an undo step. Changes with the same `key` in a short time make one step. */
   function commit(next: ClipEdits, key: string | null = null) {
-    if (next === edits || exporting) return;
+    if (next === edits) return;
     history.push(edits, key);
     edits = next;
     historyTick += 1;
-    changed();
   }
 
   function undo() {
-    if (exporting) return;
     const before = history.undo(edits);
     if (!before) return;
     edits = before;
     historyTick += 1;
     editingText = false;
     if (selectedText !== null && !edits.texts[selectedText]) selectedText = null;
-    changed();
   }
 
   function redo() {
-    if (exporting) return;
     const after = history.redo(edits);
     if (!after) return;
     edits = after;
     historyTick += 1;
     if (selectedText !== null && !edits.texts[selectedText]) selectedText = null;
-    changed();
-  }
-
-  /** An edit changed: a finished or failed export no longer applies. */
-  function changed() {
-    failure = null;
-    if (phase.kind === "done") phase = { kind: "ready" };
   }
 
   function setRange(start: number, end: number) {
@@ -489,10 +494,10 @@
     else void player.play(playheadMs);
   }
 
-  async function copy(paths: string[], bytes: number, clipLimitBytes: number) {
+  async function copy(paths: string[], bytes: number, clipLimitBytes: number | null) {
     try {
       await backend.copyToClipboard(paths);
-      if (bytes > clipLimitBytes) {
+      if (clipLimitBytes !== null && bytes > clipLimitBytes) {
         showSnack({
           icon: "cross",
           text: `Over ${limitMb(clipLimitBytes)} MB`,
@@ -504,35 +509,23 @@
     }
   }
 
+  /** `Export` adds a job to the queue and keeps the editor open (spec section 15.7). The queue shows the end. */
   async function exportNow() {
-    if (!clip || exporting || !prediction || prediction.video_bitrate === null || !valid) return;
+    if (!clip || queuedShown || !prediction || prediction.video_bitrate === null || !valid) return;
     if (kind === "original" && !edited) return copy([clip.path], clip.bytes, clipLimit);
-    player?.pause();
-    failure = null;
-    phase = { kind: "exporting", job: null, part: 0, doneMs: 0, totalMs: output };
     try {
-      const job = await followExport(
-        backend,
-        { clip_path: clip.path, edits: exportEdits, target, copy_to_clipboard: true, keyframe_copy: false },
-        (doneMs, totalMs) => {
-          if (phase.kind === "exporting" && totalMs > 0) phase = { ...phase, part: doneMs / totalMs, doneMs, totalMs };
-        },
-      );
-      if (phase.kind === "exporting") phase = { ...phase, job: job.id };
-      const made = await job.done;
-      phase = { kind: "done", made };
-      await tick();
-      copyAgain?.focus();
+      await backend.queueExport({ clip_path: clip.path, edits: exportEdits, target, copy_to_clipboard: true, keyframe_copy: false });
+      queuedShown = true;
+      clearTimeout(queuedTimer);
+      queuedTimer = window.setTimeout(() => (queuedShown = false), CONFIRM_MS);
     } catch (err) {
-      phase = { kind: "ready" };
-      const text = errorText(err);
-      failure = text === "cancelled" ? null : exportFailure(text);
+      showSnack({ icon: "cross", text: exportFailure(errorText(err)).title });
     }
   }
 
+  /** `Save copy`: an instant keyframe copy. The editor shows its end, not the queue. */
   async function saveCopy() {
-    if (!clip || exporting || whole || !cutsOnly || !valid) return;
-    failure = null;
+    if (!clip || whole || !cutsOnly || !valid) return;
     try {
       const job = await followExport(backend, {
         clip_path: clip.path,
@@ -541,16 +534,16 @@
         copy_to_clipboard: false,
         keyframe_copy: true,
       });
+      claimJob(job.id);
       const made = await job.done;
-      const madeLimit = made.limit_bytes ?? clipLimit;
       showSnack({
         icon: "check",
         text: "Saved",
-        badge: { bytes: made.bytes, limit: madeLimit },
-        action: { label: "Copy", run: () => copy([made.path], made.bytes, madeLimit) },
+        badge: { bytes: made.bytes, limit: made.limit_bytes },
+        action: { label: "Copy", run: () => copy([made.path], made.bytes, made.limit_bytes) },
       });
     } catch (err) {
-      failure = exportFailure(errorText(err));
+      showSnack({ icon: "cross", text: exportFailure(errorText(err)).title });
     }
   }
 
@@ -639,7 +632,7 @@
     else if (event.shiftKey && /^Digit[1-3]$/.test(event.code)) {
       const index = Number(event.code.slice(5)) - 1;
       const lane = lanes[index];
-      if (lane && !exporting) setLane(index, { muted: !lane.muted });
+      if (lane) setLane(index, { muted: !lane.muted });
     } else if (key === " " && !control) togglePlay();
     else if (key === "ArrowLeft" || key === "ArrowRight") seek(playheadMs + (key === "ArrowRight" ? 1000 : -1000));
     else if (key === "," || key === ".") seek(playheadMs + (key === "." ? 1 : -1) * frameMs);
@@ -651,7 +644,7 @@
     else if (lower === "c") setCropOn(edits.crop_9x16 === null);
     else if (lower === "t") void textTool();
     else if (lower === "m") muted = !muted;
-    else if (["1", "2", "3", "4"].includes(key) && !exporting) kind = TARGETS[Number(key) - 1].kind;
+    else if (["1", "2", "3", "4"].includes(key)) kind = TARGETS[Number(key) - 1].kind;
     else if (lower === "f") void setFavorite();
     else if (key === "F2") renaming = true;
     else if (key === "Delete" && selectedText !== null) removeTool();
@@ -682,9 +675,17 @@
       edits = start;
       clip = found;
       loaded = true;
-      const limitBytes = found.limit_bytes ?? app.config?.clip.limit_bytes ?? 20_000_000;
-      kind = found.bytes <= limitBytes ? "original" : limitBytes === 50_000_000 ? "fit_50mb" : limitBytes === 20_000_000 ? "fit_20mb" : "custom";
-      customMb = limitBytes / 1_000_000;
+      const limitBytes = found.limit_bytes;
+      kind =
+        limitBytes === null || found.bytes <= limitBytes ? "original" : limitBytes === 50_000_000 ? "fit_50mb" : limitBytes === 20_000_000 ? "fit_20mb" : "custom";
+      customMb = Math.min((limitBytes ?? 25_000_000) / 1_000_000, maxCustomMb);
+      // A new Custom target starts with Limit; Bitrate, Quality and Resolution start with the settings.
+      if (app.config) {
+        customMbps = app.config.advanced.video_bitrate / 1_000_000;
+        customQuality = app.config.advanced.quality;
+        const height = resolutionHeight(app.config.clip.resolution);
+        customHeight = height !== null && height <= found.height ? height : null;
+      }
       for (const id of ids) {
         void backend
           .decodeTrack(found.path, id)
@@ -762,10 +763,17 @@
     return () => observer.disconnect();
   });
 
-  const heightOptions = $derived(
-    clip ? [{ value: 0, label: "Source" }, ...[1440, 1080, 900, 720].filter((h) => h < clip!.height).map((h) => ({ value: h, label: String(h) }))] : [],
+  /** The field `Resolution`: Auto and each fixed height that is not above the clip. */
+  const resolutionOptions = $derived([
+    { value: 0, label: "Auto" },
+    ...[720, 1080, 1440, 2160].filter((h) => h <= (clip?.height ?? 0)).map((h) => ({ value: h, label: h === 2160 ? "4K" : `${h}p` })),
+  ]);
+  /** The field `FPS`: the rates up to the frame rate of the clip, with 120 and more only in Advanced mode. */
+  const fpsOptions = $derived(
+    (advancedOn ? [30, 60, 120, 144, 240] : [30, 60]).filter((f) => f <= (clip?.fps ?? 60)).map((f) => ({ value: f, label: String(f) })),
   );
-  const fpsOptions = $derived(clip ? [clip.fps, ...(clip.fps > 30 ? [30] : [])].map((f) => ({ value: f, label: String(f) })) : []);
+  /** The frame rate of the field `FPS` while it follows the settings. */
+  const settingsFps = $derived(Math.min(clip?.fps ?? 60, encode?.rule.max_fps ?? 60));
   const percent = (part: number) => `${part * 100}%`;
 </script>
 
@@ -845,7 +853,7 @@
             <div
               class="crop-frame"
               role="slider"
-              tabindex={exporting ? -1 : 0}
+              tabindex="0"
               aria-label="Crop position"
               aria-valuemin="0"
               aria-valuemax="100"
@@ -853,7 +861,7 @@
               style:left={percent(frame.left)}
               style:width={percent(frame.width)}
               onpointerdown={(event) => {
-                if (exporting || event.button !== 0 || (event.target as HTMLElement).closest(".video-text")) return;
+                if (event.button !== 0 || (event.target as HTMLElement).closest(".video-text")) return;
                 event.preventDefault();
                 (event.currentTarget as HTMLElement).focus();
                 pictureDrag = { kind: "crop", x: event.clientX, start: edits.crop_9x16 ?? 0.5 };
@@ -877,27 +885,26 @@
               class:is-selected={selectedText === index && !editingText}
               class:is-editing={selectedText === index && editingText}
               role="button"
-              tabindex={exporting ? -1 : 0}
+              tabindex="0"
               aria-label="Text {text.text}"
               style:left={percent(text.x)}
               style:top={percent(text.y)}
               style:font-size="{TEXT_HEIGHT[text.size] * pictureH}px"
               onpointerdown={(event) => {
-                if (exporting || event.button !== 0 || editingText) return;
+                if (event.button !== 0 || editingText) return;
                 event.stopPropagation();
                 if ((event.target as HTMLElement).closest(".video-text-tools")) return;
                 selectedText = index;
                 pictureDrag = { kind: "text", index, x: event.clientX, y: event.clientY, startX: text.x, startY: text.y };
               }}
               ondblclick={async () => {
-                if (exporting) return;
                 selectedText = index;
                 editingText = true;
                 await tick();
                 textInput?.focus();
               }}
               onkeydown={async (event) => {
-                if (editingText || exporting) return;
+                if (editingText) return;
                 const moves: Record<string, [number, number]> = { ArrowLeft: [-0.01, 0], ArrowRight: [0.01, 0], ArrowUp: [0, -0.01], ArrowDown: [0, 0.01] };
                 if (event.key in moves) {
                   event.preventDefault();
@@ -945,10 +952,9 @@
                     ]}
                     value={text.size}
                     aria="Text size"
-                    disabled={exporting}
                     onchange={(size) => commit(setText(edits, index, { size }))}
                   />
-                  <button class="icon-btn" type="button" aria-label="Remove text" title="Remove text (X)" disabled={exporting} onclick={removeTool}
+                  <button class="icon-btn" type="button" aria-label="Remove text" title="Remove text (X)" onclick={removeTool}
                     ><Icon name="bin" /><span class="hint">X</span></button
                   >
                 </div>
@@ -970,15 +976,15 @@
           <Slider value={volume} aria="Player volume" small onchange={(value) => (volume = value)} />
         </div>
       </div>
-      <div class="tools" class:is-locked={exporting} role="toolbar" aria-label="Edit">
-        <button class="btn" type="button" title="{splitAtPlayhead !== null ? 'Join' : 'Split'} at the playhead (S)" disabled={exporting} onclick={splitTool}
+      <div class="tools" role="toolbar" aria-label="Edit">
+        <button class="btn" type="button" title="{splitAtPlayhead !== null ? 'Join' : 'Split'} at the playhead (S)" onclick={splitTool}
           >{splitAtPlayhead !== null ? "Join" : "Split"}<span class="hint">S</span></button
         >
         <button
           class="btn"
           type="button"
           title="{part.removed ? 'Restore' : 'Remove'} this part (X)"
-          disabled={exporting || !canToggleRemove(edits, playheadMs)}
+          disabled={!canToggleRemove(edits, playheadMs)}
           onclick={() => commit(toggleRemove(edits, playheadMs))}>{part.removed ? "Restore" : "Remove"}<span class="hint">X</span></button
         >
         <div class="tool-group">
@@ -988,7 +994,7 @@
             options={SPEEDS.map((speed) => ({ value: speed, label: speed }))}
             value={part.speed}
             aria="Speed of this part"
-            disabled={exporting || part.removed}
+            disabled={part.removed}
             onchange={(speed: Speed) => commit(setSpeed(edits, playheadMs, speed))}
           />
           <span class="hint">[ ]</span>
@@ -1003,16 +1009,15 @@
             ]}
             value={edits.crop_9x16 === null ? "full" : "9:16"}
             aria="Crop"
-            disabled={exporting}
             onchange={(value) => setCropOn(value === "9:16")}
           />
           <span class="hint">C</span>
         </div>
         <div class="tool-group">
-          <button class="btn" type="button" title="Add text at the playhead (T)" disabled={exporting} onclick={textTool}>Text<span class="hint">T</span></button>
+          <button class="btn" type="button" title="Add text at the playhead (T)" onclick={textTool}>Text<span class="hint">T</span></button>
         </div>
         <div class="tools-end">
-          <button class="btn" type="button" title="Undo (Ctrl+Z)" disabled={exporting || !canUndo} onclick={undo}>Undo<span class="hint">Ctrl+Z</span></button>
+          <button class="btn" type="button" title="Undo (Ctrl+Z)" disabled={!canUndo} onclick={undo}>Undo<span class="hint">Ctrl+Z</span></button>
         </div>
       </div>
       <Timeline
@@ -1024,7 +1029,6 @@
         {oldClip}
         {selectedText}
         ghosts={cutsOnly ? copySegments : []}
-        locked={exporting}
         mediaUrl={backend.mediaUrl(c.path)}
         onrange={setRange}
         onseek={(ms) => seek(ms)}
@@ -1032,12 +1036,12 @@
         onsplitmove={(at, to) => {
           const next = moveSplit(edits, at, to, frameMs);
           const index = edits.parts.findIndex((p, i) => i > 0 && p.start_ms === at);
-          if (next === edits || index < 0 || exporting) return at;
+          if (next === edits || index < 0) return at;
           commit(next, "split-move");
           return next.parts[index].start_ms;
         }}
         onsplitkey={(at, key) => {
-          if (exporting || (key !== "Delete" && key !== "Backspace")) return false;
+          if (key !== "Delete" && key !== "Backspace") return false;
           commit(joinSplit(edits, at));
           return true;
         }}
@@ -1054,141 +1058,147 @@
 
     <aside class="panel" aria-label="Export">
       <h2 class="label">Export</h2>
-      {#if phase.kind === "done"}
-        {@const made = phase.made}
-        <div class="result" role="status">
-          <p class="result-title">
-            <Mark kind="ok" />Copied<Help subject="Copied" text="The new clip is on the clipboard and in the library, under Today." end />
-          </p>
-          <div class="result-row">
-            <SizeBadge bytes={made.bytes} limit={made.limit_bytes ?? clipLimit} />
-            <span class="snackbar-keys"><span class="kbd">Ctrl</span>+<span class="kbd">V</span></span>
-          </div>
-          <span class="path" data-content>{fileName(made.path)}</span>
-          <div class="result-row">
-            <button class="btn" type="button" bind:this={copyAgain} onclick={() => copy([made.path], made.bytes, made.limit_bytes ?? clipLimit)}>Copy again</button>
-            <button class="btn" type="button" onclick={() => backend.openFolder(made.path)}>Folder</button>
-          </div>
-        </div>
-        <div class="export-actions">
-          <button class="btn btn--block" type="button" onclick={() => (phase = { kind: "ready" })}><span>New export</span></button>
-        </div>
-      {:else}
-        <div class="targets" class:is-disabled={exporting} role="radiogroup" aria-label="Export target">
-          {#each TARGETS as t, index (t.kind)}
-            {@const p = predictions[t.kind]}
-            <label class="target" class:is-selected={kind === t.kind}>
-              <span class="hint">{index + 1}</span>
-              <input class="visually-hidden" type="radio" name="target" value={t.kind} checked={kind === t.kind} disabled={exporting} onchange={() => (kind = t.kind)} />
-              <span class="radio-mark"></span>
-              <span class="target-name">{t.name}</span>
-              {#if p && (t.kind !== "custom" || kind === "custom")}
-                <SizeBadge bytes={p.predicted_bytes} limit={limitFor(t.kind)} />
-              {/if}
-            </label>
-          {/each}
-        </div>
-        {#if kind === "custom"}
-          <div class="custom-fields">
+      <div class="targets" role="radiogroup" aria-label="Export target">
+        {#each TARGETS as t, index (t.kind)}
+          {@const p = predictions[t.kind]}
+          <label class="target" class:is-selected={kind === t.kind}>
+            <span class="hint">{index + 1}</span>
+            <input class="visually-hidden" type="radio" name="target" value={t.kind} checked={kind === t.kind} onchange={() => (kind = t.kind)} />
+            <span class="radio-mark"></span>
+            <span class="target-name">{t.name}</span>
+            {#if p && (t.kind !== "custom" || kind === "custom")}
+              <SizeBadge bytes={p.predicted_bytes} limit={limitFor(t.kind)} estimate={t.kind === "custom" && estimate} />
+            {/if}
+          </label>
+        {/each}
+      </div>
+      {#if kind === "custom"}
+        <div class="custom-fields">
+          {#if advancedOn}
+            <Segmented
+              options={[
+                { value: "limit" as const, label: "Limit" },
+                { value: "bitrate" as const, label: "Bitrate" },
+                { value: "quality" as const, label: "Quality" },
+              ]}
+              value={customMode}
+              aria="Size"
+              onchange={(value) => (customMode = value)}
+            />
+          {/if}
+          {#if advancedOn && customMode === "bitrate"}
+            <span>Bitrate</span>
+            <div>
+              <input
+                class="input input--number"
+                type="number"
+                min="1"
+                max="200"
+                step="1"
+                aria-label="Bitrate in Mbps"
+                value={customMbps}
+                onchange={(event) => {
+                  customMbps = Math.min(Math.max(Math.round(event.currentTarget.valueAsNumber || 1), 1), 200);
+                  event.currentTarget.value = String(customMbps);
+                }}
+              /><span class="field-unit">Mbps</span>
+            </div>
+          {:else if advancedOn && customMode === "quality"}
+            <span>Quality</span>
+            <div><Slider value={customQuality} aria="Quality" min={1} small onchange={(value) => (customQuality = value)} /><span data-content>{customQuality}</span></div>
+          {:else}
             <span>Limit</span>
             <div>
               <input
                 class="input input--number"
                 type="number"
                 min="1"
-                max="1000"
+                max={maxCustomMb}
                 step="1"
                 aria-label="Limit in MB"
                 value={customMb}
-                disabled={exporting}
-                onchange={(event) => (customMb = Math.min(Math.max(event.currentTarget.valueAsNumber || 1, 1), 1000))}
+                onchange={(event) => {
+                  customMb = Math.min(Math.max(event.currentTarget.valueAsNumber || 1, 1), maxCustomMb);
+                  event.currentTarget.value = String(customMb);
+                }}
               /><span class="field-unit">MB</span>
             </div>
-            <span>Height</span>
-            <div><Select options={heightOptions} value={customHeight ?? 0} aria="Height" disabled={exporting} onchange={(value) => (customHeight = value === 0 ? null : value)} /></div>
-            <span>FPS</span>
-            <div><Select options={fpsOptions} value={customFps ?? c.fps} aria="FPS" disabled={exporting} onchange={(value) => (customFps = value === c.fps ? null : value)} /></div>
-          </div>
-        {/if}
-        <div class="panel-row">
-          <span class="label">Smooth</span>
-          <Help subject="Smooth" text={smoothAvailable ? "Smooth blends extra frames for fluid motion, and the export takes longer." : "Smooth needs the helper files."} />
-          <!-- Without the helper files, the switch can only turn Smooth off (stored edits can have it on). -->
-          <Switch aria="Smooth" checked={edits.smooth} disabled={exporting || (!smoothAvailable && !edits.smooth)} onchange={(on) => commit({ ...edits, smooth: on })} />
+          {/if}
+          <span>Resolution</span>
+          <div><Select options={resolutionOptions} value={customHeight ?? 0} aria="Resolution" onchange={(value) => (customHeight = value === 0 ? null : value)} /></div>
+          <span>FPS</span>
+          <div><Select options={fpsOptions} value={customFps ?? settingsFps} aria="FPS" onchange={(value) => (customFps = value === settingsFps ? null : value)} /></div>
         </div>
-
-        {#if phase.kind === "exporting"}
-          {@const progress = Math.round(phase.part * 100)}
-          <div class="size-meter" role="status" aria-live="polite">
-            <span class="label">Exporting</span>
-            <div class="size-meter-figure"><span data-content>{progress}%</span></div>
-            <div class="progress" role="progressbar" aria-valuenow={progress} aria-valuemin="0" aria-valuemax="100" aria-label="Export progress">
-              <div class="progress-fill" style:width="{progress}%"></div>
+      {/if}
+      <div class="panel-row">
+        <span class="label">Smooth</span>
+        <Help subject="Smooth" text={smoothAvailable ? "Smooth blends extra frames for fluid motion, and the export takes longer." : "Smooth needs the helper files."} end />
+        <!-- Without the helper files, the switch can only turn Smooth off (stored edits can have it on). -->
+        <Switch aria="Smooth" checked={edits.smooth} disabled={!smoothAvailable && !edits.smooth} onchange={(on) => commit({ ...edits, smooth: on })} />
+      </div>
+      {#if prediction}
+        {@const formatLine = `${format(prediction.output.width, prediction.output.height, prediction.output.fps)} · ${seconds(prediction.output_ms)}${edits.smooth ? ` · ${approxTime(prediction.estimated_ms)}` : ""}`}
+        <div class="size-meter" role="status">
+          <span class="label">Predicted</span>
+          {#if limit === null}
+            <!-- A target with no limit (spec section 15.7): the size, and No limit in the place of the bar. -->
+            <div class="size-meter-figure"><span data-content>{estimate ? "~" : ""}{mb(prediction.predicted_bytes)}</span><small data-content>MB</small></div>
+            <div class="size-meter-none">
+              <Mark kind="info" /><span>No limit</span><Help
+                subject="No limit"
+                text={estimate
+                  ? "Quality sets no size limit, and the size depends on the picture."
+                  : kind === "original"
+                    ? "This clip has no size limit, so compare the size with the limit of Discord."
+                    : "A bitrate sets no size limit, so compare the size with the limit of Discord."}
+                end
+              />
+            </div>
+            <div class="size-meter-format"><span data-content>{formatLine}</span></div>
+          {:else}
+            {@const fill = over ? (limit / prediction.predicted_bytes) * 100 : Math.min(100, (prediction.predicted_bytes / limit) * 100)}
+            <div class="size-meter-figure">
+              <span data-content>{mb(prediction.predicted_bytes)}</span><small data-content>/{limitMb(limit)} MB</small><Mark kind={over ? "fail" : "ok"} />
+            </div>
+            <div class="size-meter-bar">
+              <div class="size-meter-fill" style:width="{fill}%"></div>
+              {#if over}<div class="size-meter-over" style:left="{fill}%"></div>{/if}
+              <div class="size-meter-limit" style:left="{over ? fill : 100}%"></div>
             </div>
             <div class="size-meter-format">
-              <span data-content
-                >{(phase.doneMs / 1000).toFixed(1)}/{(phase.totalMs / 1000).toFixed(1)} s{prediction
-                  ? ` · ${format(prediction.output.width, prediction.output.height, prediction.output.fps)}`
-                  : ""}</span
-              >
-            </div>
-          </div>
-          <div class="export-actions">
-            <button class="btn btn--large btn--block" type="button" onclick={() => phase.kind === "exporting" && phase.job !== null && backend.cancelExportJob(phase.job)}><span>Cancel</span></button>
-          </div>
-        {:else}
-          {#if prediction}
-            {@const fill = over ? (limit / prediction.predicted_bytes) * 100 : Math.min(100, (prediction.predicted_bytes / limit) * 100)}
-            <div class="size-meter" role="status">
-              <span class="label">Predicted</span>
-              <div class="size-meter-figure">
-                <span data-content>{mb(prediction.predicted_bytes)}</span><small data-content>/{limitMb(limit)} MB</small><Mark kind={over ? "fail" : "ok"} />
-              </div>
-              <div class="size-meter-bar">
-                <div class="size-meter-fill" style:width="{fill}%"></div>
-                {#if over}<div class="size-meter-over" style:left="{fill}%"></div>{/if}
-                <div class="size-meter-limit" style:left="{over ? fill : 100}%"></div>
-              </div>
-              <div class="size-meter-format">
-                {#if over}<span class="size-meter-over-by" data-content>+{mb(prediction.predicted_bytes - limit)} MB</span>{/if}
-                <span data-content
-                  >{format(prediction.output.width, prediction.output.height, prediction.output.fps)} · {seconds(prediction.output_ms)}{edits.smooth
-                    ? ` · ${approxTime(prediction.estimated_ms)}`
-                    : ""}</span
-                >
-                {#if over}<Help subject="Over the limit" text={overTip} end />{/if}
-              </div>
+              {#if over}<span class="size-meter-over-by" data-content>+{mb(prediction.predicted_bytes - limit)} MB</span>{/if}
+              <span data-content>{formatLine}</span>
+              {#if over}<Help subject="Over the limit" text={overTip} end />{/if}
             </div>
           {/if}
-          {#if failure}
-            {@const failed = failure}
-            <InfoBar kind="error" title={failed.title} tip={failed.tip}>
-              {#snippet actions()}{#if failed.retry}<button class="btn" type="button" onclick={exportNow}>Retry</button>{/if}{/snippet}
-            </InfoBar>
-          {:else if notice}
-            <InfoBar kind={notice.kind} title={notice.title} tip={notice.tip} />
-          {/if}
-          <div class="export-actions">
-            <div class="action-row">
-              {#if kind === "original" && !edited}
-                <button class="btn btn--primary btn--large btn--block" type="button" onclick={exportNow}><span>Copy</span><span class="hint">Ctrl+C</span></button>
-              {:else}
-                <button
-                  class="btn btn--primary btn--large btn--block"
-                  type="button"
-                  disabled={!prediction || prediction.video_bitrate === null || !valid}
-                  onclick={exportNow}><span>Export</span><span class="hint">Ctrl+Enter</span></button
-                >
-              {/if}
-              <Help subject="Export" text="Export encodes the selection again for the target and copies the new clip." end up />
-            </div>
-            <div class="action-row">
-              <button class="btn btn--block" type="button" disabled={whole || !cutsOnly || !valid} onclick={saveCopy}><span>Save copy</span><span class="hint">Ctrl+S</span></button>
-              <Help subject="Save copy" text={saveCopyTip} end up />
-            </div>
-          </div>
-        {/if}
+        </div>
       {/if}
+      {#if notice}
+        <InfoBar kind={notice.kind} title={notice.title} tip={notice.tip} />
+      {/if}
+      <div class="export-actions">
+        <div class="action-row">
+          {#if kind === "original" && !edited}
+            <button class="btn btn--primary btn--large btn--block" type="button" onclick={exportNow}><span>Copy</span><span class="hint">Ctrl+C</span></button>
+          {:else if queuedShown}
+            <button class="btn btn--primary btn--large btn--block" type="button" aria-live="polite" onclick={() => {}}
+              ><span class="btn-state"><Icon name="check" />Queued</span></button
+            >
+          {:else}
+            <button
+              class="btn btn--primary btn--large btn--block"
+              type="button"
+              disabled={!prediction || prediction.video_bitrate === null || !valid}
+              onclick={exportNow}><span>Export</span><span class="hint">Ctrl+Enter</span></button
+            >
+          {/if}
+          <Help subject="Export" text="Export adds the clip to the queue, and the last export copies the new clip." end up />
+        </div>
+        <div class="action-row">
+          <button class="btn btn--block" type="button" disabled={whole || !cutsOnly || !valid} onclick={saveCopy}><span>Save copy</span><span class="hint">Ctrl+S</span></button>
+          <Help subject="Save copy" text={saveCopyTip} end up />
+        </div>
+      </div>
     </aside>
   </div>
   {#if app.keysOpen}<KeysList items={KEYS} />{/if}
