@@ -37,7 +37,8 @@
     ],
     "deny": [
       "blender.exe"
-    ]
+    ],
+    "folders": []
   },
   "ui": {
     "theme": "dark"

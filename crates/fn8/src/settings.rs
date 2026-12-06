@@ -77,20 +77,6 @@ pub fn load_config(path: Option<&Path>) -> anyhow::Result<Config> {
     }
 }
 
-/// The folder and the file name part for clips of `exe`: `Overwatch.exe` gives `Overwatch`.
-pub fn game_name(exe: &str) -> String {
-    let name = exe.trim();
-    let split = name
-        .len()
-        .checked_sub(4)
-        .and_then(|i| name.get(i..).map(|ext| (i, ext)));
-    let stem = match split {
-        Some((i, ext)) if i > 0 && ext.eq_ignore_ascii_case(".exe") => &name[..i],
-        _ => name,
-    };
-    stem.to_string()
-}
-
 /// Combines the config and the flags. `env` reads an environment variable (`USERPROFILE`,
 /// `LOCALAPPDATA`); `absolute` makes a path absolute.
 pub fn resolve(
@@ -350,13 +336,6 @@ mod tests {
             Some("eldenring.exe")
         );
         assert_eq!(s.capture_mode, CaptureMode::Window);
-    }
-
-    #[test]
-    fn game_name_strips_only_the_exe_extension() {
-        assert_eq!(game_name("Overwatch.exe"), "Overwatch");
-        assert_eq!(game_name("cs2.EXE"), "cs2");
-        assert_eq!(game_name("game"), "game");
     }
 
     #[test]

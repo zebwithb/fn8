@@ -2400,6 +2400,22 @@ button.thumb-cell.is-hover {
   height: 10px;
 }
 
+/* A game folder: a long path is cut, and its title gives the full path. */
+.exe--path {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.exe--path > span {
+  display: block;
+  min-width: 0;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 22px;
+}
+
 .setting-control .icon-btn {
   min-width: 24px;
   height: 24px;

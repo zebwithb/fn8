@@ -1,11 +1,18 @@
-//! Game detection rules: turns the events of `fn8_input::GameWatcher` and the games settings
-//! into buffer commands. Pure logic: no Windows calls, so tests feed it fake events.
+//! Game detection: turns the events of `fn8_input::GameWatcher` into buffer commands with the
+//! rules of `fn8_games::GameIndex`, and plans the scans of the installed games. Pure logic: no
+//! Windows calls and no threads, so tests feed it fake events, a fake clock and fake scans.
 
-use fn8_input::should_arm;
+use std::time::{Duration, Instant};
+
+use fn8_games::{Decision, GameIndex, Scan};
 use fn8_types::config::GamesConfig;
 use fn8_types::events::{ForegroundWindow, GameEvent};
 
-use crate::settings::game_name;
+/// A program that the index does not know gets a new scan when the last scan started longer
+/// ago than this.
+pub const RESCAN_AFTER: Duration = Duration::from_secs(60);
+/// The longest time that the decision for such a program waits for its scan.
+pub const SCAN_WAIT: Duration = Duration::from_secs(1);
 
 /// A game that the buffer records.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -14,24 +21,14 @@ pub struct ArmedGame {
     pub pid: u32,
     /// The game window (`HWND` value) that had focus when the game armed.
     pub hwnd: isize,
-    /// Executable file name, for example `Overwatch.exe`.
+    /// Executable file name, for example `VALORANT-Win64-Shipping.exe`.
     pub exe: String,
-}
-
-impl ArmedGame {
-    /// The name for the clip folder, the clip file and the tray: `Overwatch.exe` gives
-    /// `Overwatch`.
-    pub fn name(&self) -> String {
-        game_name(&self.exe)
-    }
-
-    fn from_window(window: &ForegroundWindow) -> ArmedGame {
-        ArmedGame {
-            pid: window.pid,
-            hwnd: window.hwnd,
-            exe: window.exe.clone(),
-        }
-    }
+    /// The name of the game (`docs/games.md`, section "Names"), for example `VALORANT`: the
+    /// clip folder, the clip file, the tray and `Status.game`.
+    pub name: String,
+    /// The full path of the program (`ForegroundWindow.path`): `Status.game_path`. Empty when
+    /// Windows gave no path.
+    pub path: String,
 }
 
 /// What the recorder must do after an event.
@@ -45,30 +42,62 @@ pub enum GameCommand {
     Disarm(ArmedGame),
 }
 
-/// The arming rules of `docs/PLAN.md` section 5.2.
+/// Starts one scan of the installed games away from the main thread. The result comes back
+/// through [`GameController::on_scan_done`].
+pub trait ScanStarter {
+    /// Starts a scan with `config`. `false` if no scan could start.
+    fn start(&self, config: GamesConfig) -> bool;
+}
+
+/// What a finished scan changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScanDone {
+    /// The first scan, or a scan with other games than the scan before it.
+    pub changed: bool,
+    /// The decision for the window that has focus, made again with the new scan.
+    pub command: Option<GameCommand>,
+}
+
+/// The arming rules of `docs/games.md`.
 ///
-/// - Arm when `fn8_input::should_arm` is true for the foreground window.
+/// - Arm when the index decides "record" for the foreground window.
 /// - Stay armed while the game runs, also when it loses focus. Disarm when it exits.
 /// - A second game that gets focus while one is armed: switch to it.
 /// - While detection is off (tray "Buffer on" turned off), nothing arms.
-#[derive(Clone, Debug)]
+/// - Scans: one at a time, and one more when a request comes while one runs. A program that
+///   the index does not know, and that is fullscreen or below a library folder, gets a scan
+///   when the last one started more than [`RESCAN_AFTER`] ago: its decision waits for that
+///   scan, at most [`SCAN_WAIT`].
 pub struct GameController {
-    games: GamesConfig,
+    index: GameIndex,
+    starter: Box<dyn ScanStarter>,
     enabled: bool,
     force_next: bool,
     armed: Option<ArmedGame>,
     foreground: Option<ForegroundWindow>,
+    scan_running: bool,
+    scan_again: bool,
+    last_scan: Option<Instant>,
+    scanned: bool,
+    /// The decision for the foreground window waits for the running scan until then.
+    waiting_until: Option<Instant>,
 }
 
 impl GameController {
-    /// A controller with detection on and no game armed.
-    pub fn new(games: GamesConfig) -> GameController {
+    /// A controller with detection on, no game armed and no scan yet.
+    pub fn new(games: GamesConfig, starter: Box<dyn ScanStarter>) -> GameController {
         GameController {
-            games,
+            index: GameIndex::new(games),
+            starter,
             enabled: true,
             force_next: false,
             armed: None,
             foreground: None,
+            scan_running: false,
+            scan_again: false,
+            last_scan: None,
+            scanned: false,
+            waiting_until: None,
         }
     }
 
@@ -95,34 +124,39 @@ impl GameController {
         )
     }
 
-    /// Applies one watcher event.
-    pub fn on_event(&mut self, event: &GameEvent) -> Option<GameCommand> {
+    /// Applies one watcher event at the time `now`.
+    pub fn on_event(&mut self, event: &GameEvent, now: Instant) -> Option<GameCommand> {
         match event {
             GameEvent::Foreground(window) => {
                 self.foreground = Some(window.clone());
+                self.waiting_until = None;
                 if !self.enabled {
                     return None;
                 }
-                let wants = std::mem::take(&mut self.force_next) || should_arm(window, &self.games);
-                match &self.armed {
-                    Some(game) if game.pid == window.pid => None,
-                    Some(_) if wants => {
-                        let game = ArmedGame::from_window(window);
-                        self.armed = Some(game.clone());
-                        Some(GameCommand::Switch(game))
+                let mut decision = self.index.decide(window);
+                if std::mem::take(&mut self.force_next) {
+                    decision.record = true;
+                } else if decision.reason.wants_scan()
+                    && self
+                        .armed
+                        .as_ref()
+                        .is_none_or(|game| game.pid != window.pid)
+                    && self
+                        .last_scan
+                        .is_none_or(|at| now.saturating_duration_since(at) > RESCAN_AFTER)
+                {
+                    self.request_scan(now);
+                    if self.scan_running {
+                        self.waiting_until = Some(now + SCAN_WAIT);
+                        return None;
                     }
-                    Some(_) => None,
-                    None if wants => {
-                        let game = ArmedGame::from_window(window);
-                        self.armed = Some(game.clone());
-                        Some(GameCommand::Arm(game))
-                    }
-                    None => None,
                 }
+                self.apply(window, decision)
             }
             GameEvent::Exited { pid } => {
                 if self.foreground.as_ref().is_some_and(|w| w.pid == *pid) {
                     self.foreground = None;
+                    self.waiting_until = None;
                 }
                 if self.armed.as_ref().is_some_and(|g| g.pid == *pid) {
                     self.armed.take().map(GameCommand::Disarm)
@@ -138,18 +172,13 @@ impl GameController {
     pub fn set_enabled(&mut self, enabled: bool) -> Option<GameCommand> {
         self.enabled = enabled;
         if !enabled {
+            self.waiting_until = None;
             return self.armed.take().map(GameCommand::Disarm);
         }
         if self.armed.is_some() {
             return None;
         }
-        let window = self
-            .foreground
-            .as_ref()
-            .filter(|w| should_arm(w, &self.games))?;
-        let game = ArmedGame::from_window(window);
-        self.armed = Some(game.clone());
-        Some(GameCommand::Arm(game))
+        self.decide_foreground()
     }
 
     /// Forgets the armed game without a command: its window closed, or its buffer did not
@@ -158,188 +187,561 @@ impl GameController {
         self.armed.take()
     }
 
-    /// Uses new detection rules from the next focus change on (config reload). The armed
-    /// game stays armed, also if the new rules would not arm it.
-    pub fn set_games(&mut self, games: GamesConfig) {
-        self.games = games;
+    /// Uses new detection rules from the next focus change on (config reload) and scans
+    /// again. When an entry of the new `games.deny` fits the program of the armed game, it
+    /// disarms at once: the result is that `Disarm`. No other change disarms the armed game.
+    pub fn set_games(&mut self, games: GamesConfig, now: Instant) -> Option<GameCommand> {
+        self.index.set_config(games);
+        self.request_scan(now);
+        let denied = self
+            .armed
+            .as_ref()
+            .is_some_and(|game| self.index.is_denied(&game.exe, &game.path));
+        if denied {
+            self.armed.take().map(GameCommand::Disarm)
+        } else {
+            None
+        }
+    }
+
+    /// Starts a scan, or asks for one more after the running scan.
+    pub fn request_scan(&mut self, now: Instant) {
+        if self.scan_running {
+            self.scan_again = true;
+        } else if self.starter.start(self.index.config().clone()) {
+            self.scan_running = true;
+            self.last_scan = Some(now);
+        }
+    }
+
+    /// Uses the result of the scan that ran. Starts the requested next scan. When no game is
+    /// armed, or a decision waited for this scan, decides again for the window that has focus.
+    pub fn on_scan_done(&mut self, scan: Scan, now: Instant) -> ScanDone {
+        self.scan_running = false;
+        let changed = !self.scanned || self.index.scan().games != scan.games;
+        self.scanned = true;
+        self.index.set_scan(scan);
+        if std::mem::take(&mut self.scan_again) {
+            self.request_scan(now);
+        }
+        let waited = self.waiting_until.take().is_some();
+        let command = if waited || self.armed.is_none() {
+            self.decide_foreground()
+        } else {
+            None
+        };
+        ScanDone { changed, command }
+    }
+
+    /// The time at which a decision that waits for a scan is made without it.
+    pub fn deadline(&self) -> Option<Instant> {
+        self.waiting_until
+    }
+
+    /// Makes a waiting decision without the scan when [`GameController::deadline`] passed.
+    pub fn on_deadline(&mut self, now: Instant) -> Option<GameCommand> {
+        if self.waiting_until.is_some_and(|until| now >= until) {
+            self.waiting_until = None;
+            self.decide_foreground()
+        } else {
+            None
+        }
+    }
+
+    /// The decision for the foreground window with the current index.
+    fn decide_foreground(&mut self) -> Option<GameCommand> {
+        if !self.enabled {
+            return None;
+        }
+        let window = self.foreground.clone()?;
+        let decision = self.index.decide(&window);
+        self.apply(&window, decision)
+    }
+
+    /// Arms or switches to `window` when `decision` records.
+    fn apply(&mut self, window: &ForegroundWindow, decision: Decision) -> Option<GameCommand> {
+        let switch = match &self.armed {
+            Some(game) if game.pid == window.pid => return None,
+            Some(_) => true,
+            None => false,
+        };
+        if !decision.record {
+            return None;
+        }
+        let game = ArmedGame {
+            pid: window.pid,
+            hwnd: window.hwnd,
+            exe: window.exe.clone(),
+            name: decision.name,
+            path: window.path.clone(),
+        };
+        self.armed = Some(game.clone());
+        Some(if switch {
+            GameCommand::Switch(game)
+        } else {
+            GameCommand::Arm(game)
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+    use std::path::PathBuf;
+    use std::rc::Rc;
+
+    use fn8_games::{Game, Source};
+    use fn8_input::{Rect, is_fullscreen};
+    use fn8_library::{LocalStamp, clip_path};
+
     use super::*;
 
-    fn window(pid: u32, exe: &str, fullscreen: bool) -> ForegroundWindow {
+    /// Records the configs of the scans that the controller starts.
+    #[derive(Clone, Default)]
+    struct FakeStarter(Rc<RefCell<Vec<GamesConfig>>>);
+
+    impl ScanStarter for FakeStarter {
+        fn start(&self, config: GamesConfig) -> bool {
+            self.0.borrow_mut().push(config);
+            true
+        }
+    }
+
+    impl FakeStarter {
+        fn count(&self) -> usize {
+            self.0.borrow().len()
+        }
+    }
+
+    const VALORANT: &str =
+        r"C:\Riot Games\VALORANT\live\ShooterGame\Binaries\Win64\VALORANT-Win64-Shipping.exe";
+    const OVERWATCH: &str = r"C:\Program Files (x86)\Overwatch\_retail_\Overwatch.exe";
+
+    fn window(pid: u32, path: &str, fullscreen: bool) -> ForegroundWindow {
         ForegroundWindow {
             hwnd: pid as isize * 16,
             pid,
-            exe: exe.into(),
+            exe: fn8_games::paths::last_part(path).into(),
+            path: path.into(),
             fullscreen,
         }
     }
 
-    fn focus(c: &mut GameController, pid: u32, exe: &str, fullscreen: bool) -> Option<GameCommand> {
-        c.on_event(&GameEvent::Foreground(window(pid, exe, fullscreen)))
-    }
-
-    fn game(pid: u32, exe: &str) -> ArmedGame {
-        ArmedGame {
-            pid,
-            hwnd: pid as isize * 16,
-            exe: exe.into(),
+    fn scan_with_valorant() -> Scan {
+        Scan {
+            games: vec![
+                Game {
+                    id: "riot:valorant.live".into(),
+                    name: "VALORANT".into(),
+                    source: Source::Riot,
+                    folder: PathBuf::from("C:/Riot Games/VALORANT/live"),
+                },
+                Game {
+                    id: "battle_net:overwatch".into(),
+                    name: "Overwatch".into(),
+                    source: Source::BattleNet,
+                    folder: PathBuf::from(r"C:\Program Files (x86)\Overwatch"),
+                },
+            ],
+            ..Scan::default()
         }
     }
 
-    #[test]
-    fn arms_on_a_fullscreen_game_and_names_it() {
-        let mut c = GameController::new(GamesConfig::default());
-        let cmd = focus(&mut c, 10, "Overwatch.exe", true);
-        assert_eq!(cmd, Some(GameCommand::Arm(game(10, "Overwatch.exe"))));
-        assert_eq!(c.armed().map(ArmedGame::name).as_deref(), Some("Overwatch"));
-        assert!(c.armed_has_focus());
+    /// A controller with `games` whose first scan has ended with [`scan_with_valorant`].
+    fn scanned(games: GamesConfig, now: Instant) -> (GameController, FakeStarter) {
+        let starter = FakeStarter::default();
+        let mut c = GameController::new(games, Box::new(starter.clone()));
+        c.request_scan(now);
+        let done = c.on_scan_done(scan_with_valorant(), now);
+        assert!(done.changed && done.command.is_none());
+        (c, starter)
     }
 
-    #[test]
-    fn explorer_browsers_and_windowed_apps_do_not_arm() {
-        let mut c = GameController::new(GamesConfig::default());
-        assert_eq!(focus(&mut c, 1, "explorer.exe", true), None);
-        assert_eq!(focus(&mut c, 2, "chrome.exe", true), None);
-        assert_eq!(focus(&mut c, 3, "msedge.exe", true), None);
-        assert_eq!(focus(&mut c, 4, "eldenring.exe", false), None);
-        assert_eq!(c.armed(), None);
+    fn focus(c: &mut GameController, w: ForegroundWindow, now: Instant) -> Option<GameCommand> {
+        c.on_event(&GameEvent::Foreground(w), now)
     }
 
-    #[test]
-    fn stays_armed_on_focus_loss_and_disarms_on_exit() {
-        let mut c = GameController::new(GamesConfig::default());
-        focus(&mut c, 10, "Overwatch.exe", true);
-        // Alt+Tab to Discord and the desktop, then back.
-        assert_eq!(focus(&mut c, 20, "Discord.exe", false), None);
-        assert!(!c.armed_has_focus());
-        assert_eq!(focus(&mut c, 1, "explorer.exe", true), None);
-        assert_eq!(focus(&mut c, 10, "Overwatch.exe", true), None);
-        assert!(c.armed_has_focus());
-        assert_eq!(c.armed(), Some(&game(10, "Overwatch.exe")));
+    fn armed_name(cmd: Option<GameCommand>) -> Option<String> {
+        match cmd {
+            Some(GameCommand::Arm(game) | GameCommand::Switch(game)) => Some(game.name),
+            _ => None,
+        }
+    }
 
-        // Another process ends: no change.
-        assert_eq!(c.on_event(&GameEvent::Exited { pid: 20 }), None);
-        // The game ends.
+    /// The measured cases of WP-G2: the window rectangles of the owner's PC.
+    #[test]
+    fn measured_cases_with_their_window_sizes() {
+        let t = Instant::now();
+        let primary = Rect::new(0, 0, 2560, 1440);
+        let fs = |rect: Rect| is_fullscreen(rect, primary);
+        let (mut c, _) = scanned(GamesConfig::default(), t);
+
+        // (a) A program below the Riot game folder, 2560 x 1439 on 2560 x 1440.
+        let cmd = focus(
+            &mut c,
+            window(10, VALORANT, fs(Rect::new(0, 0, 2560, 1439))),
+            t,
+        );
+        assert_eq!(armed_name(cmd).as_deref(), Some("VALORANT"));
+        c.release();
+
+        // (b) ShareX with a window of 4480 x 1440 over 2 monitors.
+        let sharex = window(
+            11,
+            r"C:\Program Files\ShareX\ShareX.exe",
+            fs(Rect::new(-1920, 0, 2560, 1440)),
+        );
+        assert!(sharex.fullscreen);
+        assert_eq!(focus(&mut c, sharex, t), None);
+
+        // (c) NVIDIA Overlay with 2559 x 1440.
+        let overlay = window(
+            12,
+            r"C:\Program Files\NVIDIA Corporation\NVIDIA app\CEF\NVIDIA Overlay.exe",
+            fs(Rect::new(0, 0, 2559, 1440)),
+        );
+        assert!(overlay.fullscreen);
+        assert_eq!(focus(&mut c, overlay, t), None);
+
+        // (d) An unknown program: 2560 x 1439 is fullscreen, 2560 x 1437 is not.
+        let narrow = window(14, r"C:\Other\unknown.exe", fs(Rect::new(0, 0, 2560, 1437)));
+        assert_eq!(focus(&mut c, narrow, t), None);
+        // The first scan started at `t`: within 60 s the decision does not wait.
+        let unknown = window(13, r"C:\Other\unknown.exe", fs(Rect::new(0, 0, 2560, 1439)));
         assert_eq!(
-            c.on_event(&GameEvent::Exited { pid: 10 }),
-            Some(GameCommand::Disarm(game(10, "Overwatch.exe")))
+            armed_name(focus(&mut c, unknown, t)).as_deref(),
+            Some("unknown")
+        );
+    }
+
+    #[test]
+    fn a_known_game_arms_in_a_small_window_and_stays_on_at_a_focus_loss() {
+        let t = Instant::now();
+        let (mut c, _) = scanned(GamesConfig::default(), t);
+        let cmd = focus(&mut c, window(10, VALORANT, false), t);
+        assert!(matches!(&cmd, Some(GameCommand::Arm(g)) if g.name == "VALORANT" && g.pid == 10));
+        assert!(c.armed_has_focus());
+        // Alt+Tab to Discord and the desktop, then back.
+        assert_eq!(
+            focus(&mut c, window(20, r"C:\Apps\Discord\Discord.exe", false), t),
+            None
+        );
+        assert!(!c.armed_has_focus());
+        assert_eq!(
+            focus(&mut c, window(1, r"C:\Windows\explorer.exe", true), t),
+            None
+        );
+        assert_eq!(focus(&mut c, window(10, VALORANT, false), t), None);
+        assert!(c.armed_has_focus());
+        // Another process ends: no change. The game ends: disarm.
+        assert_eq!(c.on_event(&GameEvent::Exited { pid: 20 }, t), None);
+        assert!(
+            matches!(c.on_event(&GameEvent::Exited { pid: 10 }, t), Some(GameCommand::Disarm(g)) if g.pid == 10)
         );
         assert_eq!(c.armed(), None);
-        assert!(!c.armed_has_focus());
-        assert_eq!(c.on_event(&GameEvent::Exited { pid: 10 }), None);
     }
 
     #[test]
     fn a_second_game_with_focus_switches() {
-        let mut c = GameController::new(GamesConfig::default());
-        focus(&mut c, 10, "Overwatch.exe", true);
-        assert_eq!(
-            focus(&mut c, 30, "cs2.exe", true),
-            Some(GameCommand::Switch(game(30, "cs2.exe")))
-        );
-        // The first game ends later: it is no longer armed, so nothing happens.
-        assert_eq!(c.on_event(&GameEvent::Exited { pid: 10 }), None);
-        assert_eq!(c.armed(), Some(&game(30, "cs2.exe")));
+        let t = Instant::now();
+        let (mut c, _) = scanned(GamesConfig::default(), t);
+        focus(&mut c, window(10, VALORANT, true), t);
+        let cmd = focus(&mut c, window(30, OVERWATCH, false), t);
+        assert!(matches!(&cmd, Some(GameCommand::Switch(g)) if g.name == "Overwatch"));
+        assert_eq!(c.on_event(&GameEvent::Exited { pid: 10 }, t), None);
+        assert_eq!(c.armed().map(|g| g.pid), Some(30));
     }
 
     #[test]
-    fn deny_list_wins_over_allow_list_and_fullscreen() {
-        let mut c = GameController::new(GamesConfig {
-            auto_arm: true,
-            allow: vec!["Overwatch.exe".into()],
-            deny: vec!["overwatch.exe".into(), "cs2.exe".into()],
-        });
-        assert_eq!(focus(&mut c, 10, "Overwatch.exe", true), None);
-        assert_eq!(focus(&mut c, 30, "cs2.exe", true), None);
-        assert_eq!(c.armed(), None);
-        // A denied game does not take over an armed game either.
-        focus(&mut c, 40, "eldenring.exe", true);
-        assert_eq!(focus(&mut c, 30, "cs2.exe", true), None);
-        assert_eq!(c.armed(), Some(&game(40, "eldenring.exe")));
-    }
-
-    #[test]
-    fn auto_arm_off_arms_only_the_allow_list() {
-        let mut c = GameController::new(GamesConfig {
+    fn auto_arm_off_leaves_only_the_allow_list() {
+        let t = Instant::now();
+        let games = GamesConfig {
             auto_arm: false,
-            allow: vec!["Overwatch.exe".into()],
-            deny: Vec::new(),
-        });
-        assert_eq!(focus(&mut c, 40, "eldenring.exe", true), None);
-        // The allow list arms also a window that is not fullscreen.
+            allow: vec![r"D:\Games\Celeste".into()],
+            ..GamesConfig::default()
+        };
+        let (mut c, starter) = scanned(games, t);
+        assert_eq!(focus(&mut c, window(10, VALORANT, true), t), None);
         assert_eq!(
-            focus(&mut c, 10, "Overwatch.exe", false),
-            Some(GameCommand::Arm(game(10, "Overwatch.exe")))
+            focus(
+                &mut c,
+                window(11, r"C:\Other\unknown.exe", true),
+                t + RESCAN_AFTER * 2
+            ),
+            None
         );
-        assert_eq!(focus(&mut c, 40, "eldenring.exe", true), None);
+        assert_eq!(
+            starter.count(),
+            1,
+            "auto_arm off: no scan for an unknown program"
+        );
+        let cmd = focus(
+            &mut c,
+            window(12, r"D:\Games\Celeste\Celeste.exe", false),
+            t,
+        );
+        assert_eq!(armed_name(cmd).as_deref(), Some("Celeste"));
+    }
+
+    #[test]
+    fn deny_wins_and_a_denied_game_does_not_take_over() {
+        let t = Instant::now();
+        let games = GamesConfig {
+            allow: vec!["overwatch.exe".into()],
+            deny: vec!["Overwatch.exe".into()],
+            ..GamesConfig::default()
+        };
+        let (mut c, _) = scanned(games, t);
+        focus(&mut c, window(10, VALORANT, true), t);
+        assert_eq!(focus(&mut c, window(30, OVERWATCH, true), t), None);
+        assert_eq!(c.armed().map(|g| g.pid), Some(10));
+    }
+
+    #[test]
+    fn an_unknown_program_gets_one_scan_in_60_s_and_its_decision_waits_for_it() {
+        let t = Instant::now();
+        let (mut c, starter) = scanned(GamesConfig::default(), t);
+        let new_game = r"D:\Games\Brand New\bin\BrandNew.exe";
+        let later = t + RESCAN_AFTER + Duration::from_secs(1);
+
+        // A program in not_games gets no scan.
+        assert_eq!(
+            focus(&mut c, window(5, r"C:\Apps\ShareX\ShareX.exe", true), later),
+            None
+        );
+        assert_eq!(starter.count(), 1);
+
+        // An unknown fullscreen program: a scan starts and the decision waits.
+        assert_eq!(focus(&mut c, window(40, new_game, true), later), None);
+        assert_eq!(starter.count(), 2);
+        assert_eq!(c.deadline(), Some(later + SCAN_WAIT));
+        // The scan finds the game: the decision uses its name.
+        let mut found = scan_with_valorant();
+        found.games.push(Game {
+            id: "epic:brandnew".into(),
+            name: "Brand New".into(),
+            source: Source::Epic,
+            folder: PathBuf::from(r"D:\Games\Brand New"),
+        });
+        let done = c.on_scan_done(found, later);
+        assert!(done.changed);
+        assert_eq!(armed_name(done.command).as_deref(), Some("Brand New"));
+        assert_eq!(c.deadline(), None);
+        c.release();
+
+        // Within 60 s of that scan: no new scan, the decision is made at once.
+        let other = window(41, r"C:\Other\other.exe", true);
+        assert_eq!(
+            armed_name(focus(&mut c, other, later + Duration::from_secs(30))).as_deref(),
+            Some("other")
+        );
+        assert_eq!(starter.count(), 2);
+        c.release();
+
+        // After 60 s a scan that ends too late: the deadline decides without it.
+        let late = later + RESCAN_AFTER + Duration::from_secs(1);
+        assert_eq!(
+            focus(&mut c, window(42, r"C:\Other\third.exe", true), late),
+            None
+        );
+        assert_eq!(starter.count(), 3);
+        assert_eq!(c.on_deadline(late + SCAN_WAIT / 2), None);
+        assert_eq!(
+            armed_name(c.on_deadline(late + SCAN_WAIT)).as_deref(),
+            Some("third")
+        );
+        // The scan ends later with the same games: no change, the armed game stays.
+        let done = c.on_scan_done(scan_with_valorant(), late + Duration::from_secs(3));
+        assert!(done.changed, "the Brand New game is gone");
+        assert_eq!(done.command, None);
+        let done = {
+            c.request_scan(late + Duration::from_secs(4));
+            c.on_scan_done(scan_with_valorant(), late + Duration::from_secs(5))
+        };
+        assert!(!done.changed);
+    }
+
+    #[test]
+    fn a_scan_request_during_a_scan_gives_one_more_scan_after_it() {
+        let t = Instant::now();
+        let starter = FakeStarter::default();
+        let mut c = GameController::new(GamesConfig::default(), Box::new(starter.clone()));
+        c.request_scan(t);
+        c.set_games(
+            GamesConfig {
+                auto_arm: false,
+                ..GamesConfig::default()
+            },
+            t,
+        );
+        c.request_scan(t);
+        assert_eq!(starter.count(), 1, "no second scan at the same time");
+        c.on_scan_done(Scan::default(), t);
+        assert_eq!(starter.count(), 2, "one more scan follows");
+        assert!(
+            !starter.0.borrow()[1].auto_arm,
+            "the next scan uses the new settings"
+        );
+        c.on_scan_done(Scan::default(), t);
+        assert_eq!(starter.count(), 2);
+    }
+
+    #[test]
+    fn the_end_of_a_scan_decides_again_when_no_game_is_armed() {
+        let t = Instant::now();
+        let starter = FakeStarter::default();
+        let mut c = GameController::new(GamesConfig::default(), Box::new(starter.clone()));
+        c.request_scan(t);
+        // Before the first scan the index knows Overwatch by its file name only.
+        let small = window(30, r"E:\Blizzard\Overwatch\Overwatch.exe", false);
+        assert_eq!(
+            armed_name(focus(&mut c, small, t)).as_deref(),
+            Some("Overwatch")
+        );
+        c.release();
+        // An unknown program in a window: nothing until the scan names its folder.
+        let mut scan = scan_with_valorant();
+        scan.games.push(Game {
+            id: "gog:1".into(),
+            name: "Quiet Game".into(),
+            source: Source::Gog,
+            folder: PathBuf::from(r"E:\GOG\Quiet"),
+        });
+        assert_eq!(
+            focus(&mut c, window(50, r"E:\GOG\Quiet\quiet.exe", false), t),
+            None
+        );
+        let done = c.on_scan_done(scan, t);
+        assert_eq!(armed_name(done.command).as_deref(), Some("Quiet Game"));
     }
 
     #[test]
     fn tray_off_blocks_arming_until_it_is_on_again() {
-        let mut c = GameController::new(GamesConfig::default());
-        focus(&mut c, 10, "Overwatch.exe", true);
-        assert_eq!(
-            c.set_enabled(false),
-            Some(GameCommand::Disarm(game(10, "Overwatch.exe")))
-        );
+        let t = Instant::now();
+        let (mut c, _) = scanned(GamesConfig::default(), t);
+        focus(&mut c, window(10, VALORANT, true), t);
+        assert!(matches!(c.set_enabled(false), Some(GameCommand::Disarm(_))));
         assert!(!c.is_enabled());
-        assert_eq!(focus(&mut c, 30, "cs2.exe", true), None);
-        assert_eq!(focus(&mut c, 10, "Overwatch.exe", true), None);
-        assert_eq!(c.armed(), None);
-
-        // On again while the game has focus: it arms at once.
-        assert_eq!(
-            c.set_enabled(true),
-            Some(GameCommand::Arm(game(10, "Overwatch.exe")))
-        );
+        assert_eq!(focus(&mut c, window(10, VALORANT, true), t), None);
+        assert_eq!(armed_name(c.set_enabled(true)).as_deref(), Some("VALORANT"));
         assert_eq!(c.set_enabled(true), None);
-
-        // On again while the desktop has focus: nothing arms until a game gets focus.
         c.set_enabled(false);
-        focus(&mut c, 1, "explorer.exe", true);
+        focus(&mut c, window(1, r"C:\Windows\explorer.exe", true), t);
         assert_eq!(c.set_enabled(true), None);
-        assert_eq!(
-            focus(&mut c, 30, "cs2.exe", true),
-            Some(GameCommand::Arm(game(30, "cs2.exe")))
-        );
     }
 
     #[test]
     fn forced_foreground_arms_the_first_window_only() {
-        let mut c = GameController::new(GamesConfig {
+        let t = Instant::now();
+        let games = GamesConfig {
             auto_arm: false,
             ..GamesConfig::default()
-        });
+        };
+        let (mut c, _) = scanned(games, t);
         c.force_next_foreground();
+        let code = r"C:\Apps\VS Code\Code.exe";
         assert_eq!(
-            focus(&mut c, 5, "Code.exe", false),
-            Some(GameCommand::Arm(game(5, "Code.exe")))
+            armed_name(focus(&mut c, window(5, code, false), t)).as_deref(),
+            Some("Code")
         );
-        assert_eq!(
-            c.on_event(&GameEvent::Exited { pid: 5 }),
-            Some(GameCommand::Disarm(game(5, "Code.exe")))
-        );
-        assert_eq!(focus(&mut c, 6, "Code.exe", false), None);
+        c.on_event(&GameEvent::Exited { pid: 5 }, t);
+        assert_eq!(focus(&mut c, window(6, code, false), t), None);
     }
 
     #[test]
     fn released_game_arms_again_on_its_next_focus() {
-        let mut c = GameController::new(GamesConfig::default());
-        focus(&mut c, 10, "Overwatch.exe", true);
-        assert_eq!(c.release(), Some(game(10, "Overwatch.exe")));
-        let mut again = window(10, "Overwatch.exe", true);
+        let t = Instant::now();
+        let (mut c, _) = scanned(GamesConfig::default(), t);
+        focus(&mut c, window(10, VALORANT, true), t);
+        assert_eq!(c.release().map(|g| g.pid), Some(10));
+        let mut again = window(10, VALORANT, true);
         again.hwnd = 999;
+        let cmd = focus(&mut c, again, t);
+        assert!(matches!(cmd, Some(GameCommand::Arm(g)) if g.hwnd == 999));
+    }
+
+    /// After a reload, a new `deny` entry in each of its 3 forms stops the armed game at
+    /// once. Other changes do not.
+    #[test]
+    fn a_reload_with_a_deny_entry_for_the_armed_game_disarms_it_at_once() {
+        let t = Instant::now();
+        let allow_valorant = GamesConfig {
+            allow: vec!["valorant-win64-shipping.exe".into()],
+            ..GamesConfig::default()
+        };
+        for deny in [
+            "VALORANT-Win64-Shipping.exe",
+            VALORANT,
+            "c:/riot games/valorant/live",
+        ] {
+            let (mut c, _) = scanned(allow_valorant.clone(), t);
+            focus(&mut c, window(10, VALORANT, true), t);
+            let games = GamesConfig {
+                deny: vec![deny.into()],
+                ..allow_valorant.clone()
+            };
+            let cmd = c.set_games(games, t);
+            assert!(
+                matches!(&cmd, Some(GameCommand::Disarm(g)) if g.pid == 10),
+                "{deny}: {cmd:?}"
+            );
+            assert_eq!(c.armed(), None);
+            // It stays denied at its next focus.
+            assert_eq!(focus(&mut c, window(10, VALORANT, true), t), None, "{deny}");
+        }
+
+        let (mut c, _) = scanned(allow_valorant.clone(), t);
+        focus(&mut c, window(10, VALORANT, true), t);
+        let off = GamesConfig {
+            auto_arm: false,
+            ..allow_valorant.clone()
+        };
+        assert_eq!(c.set_games(off, t), None, "auto_arm off");
         assert_eq!(
-            c.on_event(&GameEvent::Foreground(again)),
-            Some(GameCommand::Arm(ArmedGame {
-                pid: 10,
-                hwnd: 999,
-                exe: "Overwatch.exe".into()
-            }))
+            c.set_games(GamesConfig::default(), t),
+            None,
+            "allow entry removed"
         );
+        let other_deny = GamesConfig {
+            deny: vec![r"C:\Riot Games\VALORANT\liv".into(), "cs2.exe".into()],
+            ..GamesConfig::default()
+        };
+        assert_eq!(
+            c.set_games(other_deny, t),
+            None,
+            "a deny entry for another program"
+        );
+        assert_eq!(c.armed().map(|g| g.pid), Some(10));
+    }
+
+    /// `Status.game` and the clip folder use the name of the armed game.
+    #[test]
+    fn the_clip_folder_has_the_name_of_the_game() {
+        let t = Instant::now();
+        let (mut c, _) = scanned(GamesConfig::default(), t);
+        let Some(GameCommand::Arm(game)) = focus(&mut c, window(10, VALORANT, true), t) else {
+            panic!("VALORANT must arm");
+        };
+        assert_eq!(game.exe, "VALORANT-Win64-Shipping.exe");
+        let root = tempfile::tempdir().unwrap();
+        let stamp = LocalStamp {
+            year: 2026,
+            month: 12,
+            day: 6,
+            hour: 21,
+            minute: 30,
+            second: 5,
+        };
+        let path = clip_path(root.path(), &game.name, stamp);
+        assert_eq!(
+            path,
+            root.path()
+                .join("VALORANT")
+                .join("VALORANT 2026-12-06 21-30-05.mp4")
+        );
+        let (name, path) = crate::app::status_game(Some(&game));
+        assert_eq!(name.as_deref(), Some("VALORANT"));
+        assert_eq!(path, Some(PathBuf::from(VALORANT)));
+        assert_eq!(crate::app::status_game(None), (None, None));
     }
 }

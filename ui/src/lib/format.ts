@@ -112,9 +112,9 @@ export function fileStem(path: string): string {
   return dot > 0 ? name.slice(0, dot) : name;
 }
 
-/** Display name of a game executable: "Overwatch.exe" gives "Overwatch". */
-export function gameName(exe: string): string {
-  return exe.replace(/\.exe$/i, "");
+/** True for a drive root such as "D:\" or "D:": it holds more than games. */
+export function isDriveRoot(path: string): boolean {
+  return /^[A-Za-z]:[\\/]*$/.test(path.trim());
 }
 
 /** Label of a Windows virtual-key code. Same table as fn8_ui::vk_to_label. */

@@ -17,7 +17,7 @@
   import Switch from "../components/Switch.svelte";
   import UpdateBar from "../components/UpdateBar.svelte";
   import { newEdits } from "../edits";
-  import { codeToVk, format, gameName, isFunctionKey, mb, reservedKeyName, versionText, vkLabel } from "../format";
+  import { codeToVk, format, isDriveRoot, isFunctionKey, mb, reservedKeyName, versionText, vkLabel } from "../format";
   import type { IconName } from "../icons";
   import type { AppInfo, AudioSource, CaptureMode, Config, EncodeProfile, ExportPrediction, InputDevice, Theme } from "../types";
   import { checkButton } from "../update_check";
@@ -215,6 +215,20 @@
     showSnack({ icon: "info", text: "Folder changed" });
   }
 
+  /** The compare form of a folder: no case, `\` separators, no separator at the end. */
+  const folderKey = (path: string) => path.trim().replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+
+  async function addGameFolder() {
+    const folder = await backend.pickFolder(null).catch(() => null);
+    if (!folder) return;
+    if (isDriveRoot(folder)) {
+      showSnack({ icon: "cross", text: "Not a game folder" });
+      return;
+    }
+    if ((config?.games.folders ?? []).some((known) => folderKey(known) === folderKey(folder))) return;
+    await update((c) => c.games.folders.push(folder));
+  }
+
   function onSectionKey(event: KeyboardEvent) {
     const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
     if (step === 0) return;
@@ -280,6 +294,21 @@
         <Menu items={addItems} aria="Add program" end onclose={() => (addMenu = null)} />
       {/if}
     </span>
+  {/if}
+{/snippet}
+
+{#snippet gameFolders()}
+  {#if config}
+    {#each config.games.folders as folder, index (folder)}
+      <span class="exe exe--path"
+        ><span data-content title={folder}>{folder}</span><button
+          type="button"
+          aria-label="Remove {folder}"
+          onclick={() => update((c) => c.games.folders.splice(index, 1))}><Icon name="cross" /></button
+        ></span
+      >
+    {/each}
+    <button class="icon-btn" type="button" aria-label="Add game folder" title="Add game folder" onclick={addGameFolder}><Icon name="plus" /></button>
   {/if}
 {/snippet}
 
@@ -545,9 +574,10 @@
           {/snippet}
           {@render row("Auto start", "The buffer starts when a game window has focus and stays on until the game closes.", autoStart)}
           {#snippet now()}
-            <Icon name={statusIcon} /><span data-content>{app.status?.game ? gameName(app.status.game) : "None"}</span>
+            <Icon name={statusIcon} /><span data-content>{app.status?.game ?? "None"}</span>
           {/snippet}
           {@render row("Now", "fn8 records this game now.", now)}
+          {@render row("Folders", "Folders with games that have no launcher: each folder inside is one game.", gameFolders)}
           {#snippet always()}{@render programs("allow", "Always")}{/snippet}
           {@render row("Always", "Programs that always start the buffer when they have focus.", always)}
           {#snippet never()}{@render programs("deny", "Never")}{/snippet}

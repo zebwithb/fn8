@@ -133,7 +133,7 @@ export class MockBackend implements Backend {
     switch (this.scenario) {
       case "empty":
         this.clips = [];
-        this.state = { ...(this.state as Status), state: "off", game: null };
+        this.state = { ...(this.state as Status), state: "off", game: null, game_path: null };
         this.config.storage.cap_bytes = null;
         break;
       case "encoder-error":
@@ -570,6 +570,7 @@ export class MockBackend implements Backend {
     this.state = structuredClone(statusFixture) as Status;
     this.state.state = "off";
     this.state.game = null;
+    this.state.game_path = null;
     this.emit({ type: "status", status: structuredClone(this.state) });
   }
 

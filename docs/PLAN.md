@@ -42,7 +42,7 @@ Assumptions (the owner did not decide these yet):
 | Ring buffer | Encoded packets in RAM. Eviction removes whole GOPs and keeps at least 2 keyframes (the OBS design). GOP = 1 s. | A save is a copy of packet references plus a remux. There is no re-encode. |
 | Size fit | Encode the ring at the target bitrate. After the mux, measure the file. If it is too large, remove the oldest GOP and mux again. | The size limit becomes a check that can fail, not a hope. |
 | Hotkey | Raw Input with `RIDEV_INPUTSINK` on a message-only window. | Raw Input only listens. `RegisterHotKey` (used by the `global-hotkey` crate) takes F8 away from the game. |
-| Game detection | `SetWinEventHook(EVENT_SYSTEM_FOREGROUND)`, a fullscreen test, and an allow list and a deny list. | It reacts to events, so idle CPU is near zero. |
+| Game detection | `SetWinEventHook(EVENT_SYSTEM_FOREGROUND)` and the game index of `fn8-games`: the games of the launchers (read from local files and the registry), the game folders of the user, an index file, the allow list and the deny list, and a fullscreen test for unknown programs. | It reacts to events, so idle CPU is near zero. |
 | UI framework | Tauri 2 with Svelte 5, Vite and TypeScript. | The HTML `<video>` element plays H.264 and AV1 with hardware decode. egui has no maintained video widget. |
 | Save confirmation | A short sound and a tray icon flash. | Windows Do Not Disturb moves toasts to the notification center during games. |
 | Discord share | Copy the clip file to the clipboard (`CF_HDROP`). Drag a clip out of the library. | The user pastes into Discord with Ctrl+V. One manual paste test is still necessary. |
@@ -89,7 +89,7 @@ The save does not re-encode, so the game sees no extra GPU work.
 | Tray menu | `fn8.exe`, native menu | Status line ("Buffering: Valorant, 30 s, 20 MB"), Save clip (F8), Buffer on/off, Open library, Settings, Quit |
 | Library | `fn8-ui.exe` | Thumbnail grid grouped by day. Each card: game, length, size badge. Card actions: Copy, drag, Favorite, Rename, Delete with undo. Filter by game. Storage bar. |
 | Trim and export | `fn8-ui.exe` | Video player, filmstrip with start and end handles, Save copy (instant), targets Original / Fit 20 MB / Fit 50 MB / Custom, predicted size, Copy after export |
-| Settings | `fn8-ui.exe` | Capture (monitor, fps), Clip (length, size limit, codec), Audio (game only, all system audio, microphone), Hotkey (F8, conflict warning), Confirmation (sound, volume), Storage (folder, cap), Games (allow list, deny list), Start with Windows |
+| Settings | `fn8-ui.exe` | Capture (monitor, fps), Clip (length, size limit, codec), Audio (game only, all system audio, microphone), Hotkey (F8, conflict warning), Confirmation (sound, volume), Storage (folder, cap), Games (auto start, game folders, allow list, deny list), Start with Windows |
 | First run | `fn8-ui.exe`, once | Encoder check, Discord tier (20 or 50 MB), F8 test press with the save sound |
 
 ### 3.5 Tray states and sounds
@@ -213,7 +213,7 @@ flowchart TB
 
 Capture mode (owner choice, 2026-12-04: "if overwatch is on only capture overwatch video"): fn8 captures the game window (`CreateForWindow`), not the monitor. Other windows, notifications and the desktop stay out of the clip, also after an Alt+Tab. Window capture can fail in true exclusive fullscreen. When a window capture delivers no frames for 3 s while the game has focus, fn8 switches to the monitor of the game and says why. `capture.mode = "monitor"` always captures the monitor.
 
-Game detection: `fn8-input::GameWatcher` reports the foreground window. When `should_arm` is true (deny list, allow list, fullscreen, not a known non-game), fn8 starts the buffer on that window and records the audio of that process. The buffer stays on while the game runs, also when it loses focus, and stops when the game exits.
+Game detection: `fn8-input::GameWatcher` reports the foreground window with the full path of its program. `fn8_games::GameIndex` decides with the rules of [games.md](games.md): the deny list, the allow list, the list of programs that are not games, the folders of installed games (Steam, Epic, Riot, Battle.net, Ubisoft Connect, the EA app, GOG, the Xbox app, and the game folders of the user), and a fullscreen test for unknown programs (2 pixels of slack at each edge). A known game starts the buffer in each window size. fn8 starts the buffer on that window, names the clip folder after the game, and records the audio of that process. The buffer stays on while the game runs, also when it loses focus, and stops when the game exits.
 
 ### 5.3 Frame pacing
 

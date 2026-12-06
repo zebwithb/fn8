@@ -219,12 +219,20 @@ pub struct StorageConfig {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GamesConfig {
-    /// Start the buffer when a fullscreen or borderless game gets focus.
+    /// Start the buffer when a game gets focus: a game that the index knows (launcher, game
+    /// folder, the index file of `fn8-games`) in each window size, an unknown program when it
+    /// is fullscreen. Off: only `allow` starts the buffer.
     pub auto_arm: bool,
-    /// Executable names (for example `cs2.exe`) that always arm the buffer. Case-insensitive.
+    /// Programs that always start the buffer. Case-insensitive. Each entry is a file name
+    /// (`cs2.exe`), or an absolute path of the program or of a folder above it
+    /// (`D:\Games\Celeste\Celeste.exe`, `D:\Games\Celeste`).
     pub allow: Vec<String>,
-    /// Executable names that never arm the buffer. Case-insensitive. Wins over `allow`.
+    /// Programs that never start the buffer, in the same 2 forms as `allow`. Wins over `allow`.
     pub deny: Vec<String>,
+    /// Library folders of games without a launcher: each folder directly in one of them is
+    /// one game, with the name of its folder. A drive root, or a folder that holds the
+    /// Windows folder, is ignored.
+    pub folders: Vec<PathBuf>,
 }
 
 impl Default for GamesConfig {
@@ -233,6 +241,7 @@ impl Default for GamesConfig {
             auto_arm: true,
             allow: Vec::new(),
             deny: Vec::new(),
+            folders: Vec::new(),
         }
     }
 }
@@ -340,6 +349,7 @@ mod tests {
     fn round_trip() {
         let mut c = Config::default();
         c.games.deny.push("explorer.exe".into());
+        c.games.folders.push(PathBuf::from(r"D:\Games"));
         c.storage.cap_bytes = Some(50_000_000_000);
         let text = toml::to_string(&c).unwrap();
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), c);

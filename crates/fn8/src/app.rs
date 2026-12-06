@@ -21,18 +21,21 @@ use fn8_media::TrackRing;
 use fn8_ring::{PacketRing, RingStats};
 use fn8_shell::{Sounds, Tray, TrayCommand, copy_file_to_clipboard};
 use fn8_types::Ticks;
-use fn8_types::config::{AudioSource, CaptureMode};
+use fn8_types::config::{AudioSource, CaptureMode, GamesConfig};
 use fn8_types::events::{GameEvent, InputEvent, RecorderState};
 use fn8_types::ipc::{Event, Request, Status};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, RECT};
-use windows::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent};
+use windows::Win32::System::Threading::{
+    CreateEventW, GetCurrentThread, INFINITE, SetEvent, SetThreadPriority,
+    THREAD_MODE_BACKGROUND_BEGIN,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetClientRect, MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW,
     QS_ALLINPUT, TranslateMessage, WM_QUIT,
 };
 
 use crate::cli::{Args, TestFault, USAGE};
-use crate::game::{ArmedGame, GameCommand, GameController};
+use crate::game::{ArmedGame, GameCommand, GameController, ScanStarter};
 use crate::ipc::{IpcHost, IpcInput};
 use crate::out::say;
 use crate::recorder::{
@@ -193,13 +196,21 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         }
     };
 
+    let scanner = ScanWorker {
+        tx: event_tx.clone(),
+        wake: Arc::clone(&wake),
+    };
     let saver = Saver::start(event_tx, Arc::clone(&wake))?;
 
     let device = AudioDevice::new(watch_audio_devices(&settings));
 
-    let mut games = GameController::new(settings.games.clone());
+    let mut games = GameController::new(settings.games.clone(), Box::new(scanner));
     if settings.capture_foreground {
         games.force_next_foreground();
+    }
+    if !settings.synthetic {
+        // The scan runs on its own thread: the hotkey, the tray and the watcher do not wait.
+        games.request_scan(Instant::now());
     }
     let now = Instant::now();
     let stop_at = settings.run_for.map(|d| now + d);
@@ -209,6 +220,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         .map(|&(fault, after)| (now + after, fault))
         .collect();
     faults.sort_by_key(|&(at, _)| at);
+    let first_scan_pending = !settings.synthetic;
     let mut ctrl = LiveController {
         settings,
         args,
@@ -242,6 +254,8 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         video_failed: false,
         mic_reported: None,
         quit: false,
+        setup_cpu: Duration::ZERO,
+        first_scan_pending,
     };
 
     if ctrl.settings.synthetic {
@@ -256,7 +270,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         let fx = tray_model.on_event(TrayEvent::WaitingForGame(WAITING_FOR.into()));
         apply_effects(tray.as_ref(), &fx);
     }
-    let setup_cpu = cpu_time();
+    ctrl.setup_cpu = cpu_time();
 
     main_loop(
         &mut ctrl,
@@ -280,6 +294,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     }
     bridge.stop();
     let video_failed = ctrl.video_failed;
+    let setup_cpu = ctrl.setup_cpu;
     let failed_saves = ctrl.finish_and_stop(memory)?;
     let total_cpu = cpu_time();
     say!(
@@ -383,6 +398,49 @@ enum MainEvent {
     Game(GameEvent),
     SaveDone(SaveReport),
     Ipc(IpcInput),
+    /// A scan of the installed games ended.
+    GamesScanned(fn8_games::Scan),
+}
+
+/// Runs each scan of the installed games on a thread of its own (never on a capture, encode,
+/// audio or save thread) and sends the result to the main loop.
+struct ScanWorker {
+    tx: Sender<MainEvent>,
+    wake: Arc<WakeEvent>,
+}
+
+impl ScanStarter for ScanWorker {
+    fn start(&self, config: GamesConfig) -> bool {
+        let tx = self.tx.clone();
+        let wake = Arc::clone(&self.wake);
+        let spawned = std::thread::Builder::new()
+            .name("fn8-games-scan".to_owned())
+            .spawn(move || {
+                // SAFETY: lowers the priority (CPU and I/O) of this thread only, so a game
+                // that starts at the same time keeps its CPU time.
+                let _ =
+                    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };
+                let scan = fn8_games::scan(&config);
+                if tx.send(MainEvent::GamesScanned(scan)).is_ok() {
+                    wake.signal();
+                }
+            });
+        if let Err(e) = &spawned {
+            tracing::warn!("the game scan does not start: {e}");
+        }
+        spawned.is_ok()
+    }
+}
+
+/// `Status.game` and `Status.game_path`: the name and the program path of the armed game.
+pub(crate) fn status_game(armed: Option<&ArmedGame>) -> (Option<String>, Option<PathBuf>) {
+    match armed {
+        Some(game) => (
+            Some(game.name.clone()),
+            (!game.path.is_empty()).then(|| PathBuf::from(&game.path)),
+        ),
+        None => (None, None),
+    }
 }
 
 /// What one save did, reported by the save thread to the main thread.
@@ -438,6 +496,11 @@ struct LiveController {
     mic_reported: Option<String>,
     /// `Request::Quit` arrived: the main loop ends, and a running save finishes first.
     quit: bool,
+    /// The CPU time of the setup: the start, and the first scan of the installed games (a
+    /// one-time cost). The rest is the cost of the run.
+    setup_cpu: Duration,
+    /// The first scan of the installed games did not end yet.
+    first_scan_pending: bool,
 }
 
 impl LiveController {
@@ -463,7 +526,7 @@ impl LiveController {
                     CaptureMode::Monitor => monitor_of_window(game.hwnd),
                 };
                 (
-                    game.name(),
+                    game.name.clone(),
                     VideoInput::Capture { target, cursor },
                     Some(game.pid),
                 )
@@ -560,11 +623,12 @@ impl LiveController {
                 self.stop_recorder();
                 match client_size(game.hwnd) {
                     Some((w, h)) => say!(
-                        "Game: {} (process {}), window client {w}x{h}.",
+                        "Game: {} ({}, process {}), window client {w}x{h}.",
+                        game.name,
                         game.exe,
                         game.pid
                     ),
-                    None => say!("Game: {} (process {}).", game.exe, game.pid),
+                    None => say!("Game: {} ({}, process {}).", game.name, game.exe, game.pid),
                 }
                 self.watch_exit(Some(game.pid));
                 let target = BufferTarget::Game(game);
@@ -579,14 +643,20 @@ impl LiveController {
                 }
             }
             GameCommand::Disarm(game) => {
-                self.stop_recorder();
-                self.watch_exit(None);
-                say!("{} ended. fn8 waits for a game.", game.exe);
-                let fx = tray_model.on_event(TrayEvent::WaitingForGame(WAITING_FOR.into()));
-                apply_effects(tray, &fx);
+                self.wait_for_game(&format!("{} ended", game.name), tray_model, tray);
             }
         }
         true
+    }
+
+    /// Stops the buffer of the armed game and its exit watch, says `why` in one line, and
+    /// shows that fn8 waits for a game.
+    fn wait_for_game(&mut self, why: &str, tray_model: &mut TrayStateMachine, tray: Option<&Tray>) {
+        self.stop_recorder();
+        self.watch_exit(None);
+        say!("{why}. fn8 waits for a game.");
+        let fx = tray_model.on_event(TrayEvent::WaitingForGame(WAITING_FOR.into()));
+        apply_effects(tray, &fx);
     }
 
     fn stop_recorder(&mut self) {
@@ -703,13 +773,11 @@ impl LiveController {
         } else {
             tray_model.state()
         };
+        let (game, game_path) = status_game(self.recorder.as_ref().and(self.games.armed()));
         Status {
             state,
-            game: self
-                .recorder
-                .as_ref()
-                .and(self.games.armed())
-                .map(|game| game.exe.clone()),
+            game,
+            game_path,
             clip_seconds: self.settings.seconds,
             limit_bytes: self.settings.limit_bytes,
             encoder: self
@@ -825,7 +893,15 @@ impl LiveController {
         {
             hotkey.set_key(new.save_vk);
         }
-        self.games.set_games(new.games.clone());
+        if let Some(GameCommand::Disarm(game)) =
+            self.games.set_games(new.games.clone(), Instant::now())
+        {
+            let why = format!(
+                "{} is in the Never list now: fn8 stops its buffer",
+                game.name
+            );
+            self.wait_for_game(&why, tray_model, tray);
+        }
         self.sounds = match (new.sound, self.sounds.take()) {
             (false, _) => None,
             (true, Some(sounds)) => Some(sounds),
@@ -903,6 +979,7 @@ impl LiveController {
         };
 
         push(self.off_notice_until);
+        push(self.games.deadline());
         if !self.auto_saved && self.recorder.is_some() {
             push(self.save_at);
         }
@@ -1042,7 +1119,22 @@ fn main_loop(
                     }
                 }
                 MainEvent::Game(event) => {
-                    if let Some(cmd) = ctrl.games.on_event(&event)
+                    if let Some(cmd) = ctrl.games.on_event(&event, Instant::now())
+                        && !ctrl.on_game_command(cmd, tray_model, tray)
+                    {
+                        return;
+                    }
+                }
+                MainEvent::GamesScanned(scan) => {
+                    if std::mem::take(&mut ctrl.first_scan_pending) {
+                        ctrl.setup_cpu = cpu_time();
+                    }
+                    let summary = scan.summary();
+                    let done = ctrl.games.on_scan_done(scan, Instant::now());
+                    if done.changed {
+                        say!("{summary}");
+                    }
+                    if let Some(cmd) = done.command
                         && !ctrl.on_game_command(cmd, tray_model, tray)
                     {
                         return;
@@ -1080,6 +1172,12 @@ fn main_loop(
             ctrl.off_notice_until = None;
             let fx = tray_model.on_event(TrayEvent::OffNoticeExpired);
             apply_effects(tray, &fx);
+        }
+
+        if let Some(cmd) = ctrl.games.on_deadline(now)
+            && !ctrl.on_game_command(cmd, tray_model, tray)
+        {
+            return;
         }
 
         if ctrl.hotkey_test_until.is_some_and(|until| now >= until) {

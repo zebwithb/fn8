@@ -11,8 +11,10 @@ export type RecorderState = "off" | "buffering" | "saving" | "error";
 /** fn8_types::ipc::Status */
 export interface Status {
   state: RecorderState;
-  /** Executable name of the game that armed the buffer. */
+  /** Name of the game that armed the buffer, for example "VALORANT". The clip folder has the same name. */
   game: string | null;
+  /** Full path of the program of that game. `null` when `game` is `null`, and from an older recorder. */
+  game_path: string | null;
   clip_seconds: number;
   limit_bytes: number;
   encoder: string;
@@ -117,6 +119,8 @@ export interface GamesConfig {
   auto_arm: boolean;
   allow: string[];
   deny: string[];
+  /** Library folders of games without a launcher: each folder inside is one game. */
+  folders: string[];
 }
 
 /** fn8_types::config::UiConfig. Only fn8-ui reads it. */

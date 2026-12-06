@@ -31,6 +31,7 @@ fn8-encode.workspace = true
 fn8-ring.workspace = true
 fn8-media.workspace = true
 fn8-audio.workspace = true
+fn8-games.workspace = true
 fn8-input.workspace = true
 fn8-ipc.workspace = true
 fn8-shell.workspace = true
