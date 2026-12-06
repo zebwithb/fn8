@@ -54,6 +54,7 @@
     truncateOutput,
     validateEdits,
   } from "../edits";
+  import { followExport } from "../exports";
   import { approxTime, clock, dateText, duration, type ExportFailure, exportFailure, fileName, format, limitMb, mb, seconds, timeOfDay } from "../format";
   import { Player, type PlayerLanes } from "../player";
   import type { ClipEdits, ClipMeta, ExportPrediction, ExportPredictionRequest, ExportTarget, LevelColumn, Segment, Speed, TrackId } from "../types";
@@ -123,7 +124,8 @@
   /** Longest whole-second export lengths for the tooltips, `null` when no length helps. */
   let fitsSeconds = $state<number | null>(null);
   let keeps60Seconds = $state<number | null>(null);
-  type Phase = { kind: "ready" } | { kind: "exporting"; part: number; doneMs: number; totalMs: number } | { kind: "done"; made: ClipMeta };
+  /** `job`: the job of the export queue, `null` until the queue took it. */
+  type Phase = { kind: "ready" } | { kind: "exporting"; job: number | null; part: number; doneMs: number; totalMs: number } | { kind: "done"; made: ClipMeta };
   let phase = $state<Phase>({ kind: "ready" });
   /** The info bar of the last failed export or Save copy, `null` when none failed. */
   let failure = $state<ExportFailure | null>(null);
@@ -507,15 +509,17 @@
     if (kind === "original" && !edited) return copy([clip.path], clip.bytes, clipLimit);
     player?.pause();
     failure = null;
-    phase = { kind: "exporting", part: 0, doneMs: 0, totalMs: output };
+    phase = { kind: "exporting", job: null, part: 0, doneMs: 0, totalMs: output };
     try {
-      const made = await backend.exportClip({
-        clip_path: clip.path,
-        edits: exportEdits,
-        target,
-        copy_to_clipboard: true,
-        keyframe_copy: false,
-      });
+      const job = await followExport(
+        backend,
+        { clip_path: clip.path, edits: exportEdits, target, copy_to_clipboard: true, keyframe_copy: false },
+        (doneMs, totalMs) => {
+          if (phase.kind === "exporting" && totalMs > 0) phase = { ...phase, part: doneMs / totalMs, doneMs, totalMs };
+        },
+      );
+      if (phase.kind === "exporting") phase = { ...phase, job: job.id };
+      const made = await job.done;
       phase = { kind: "done", made };
       await tick();
       copyAgain?.focus();
@@ -530,13 +534,14 @@
     if (!clip || exporting || whole || !cutsOnly || !valid) return;
     failure = null;
     try {
-      const made = await backend.exportClip({
+      const job = await followExport(backend, {
         clip_path: clip.path,
         edits: exportEdits,
         target: { kind: "original" },
         copy_to_clipboard: false,
         keyframe_copy: true,
       });
+      const made = await job.done;
       const madeLimit = made.limit_bytes ?? clipLimit;
       showSnack({
         icon: "check",
@@ -691,14 +696,8 @@
       .smoothAvailable()
       .then((available) => (smoothAvailable = available))
       .catch((err) => console.warn(errorText(err)));
-    const stop = backend.onEvent((event) => {
-      if (event.type === "export_progress" && phase.kind === "exporting" && event.total_ms > 0) {
-        phase = { kind: "exporting", part: event.done_ms / event.total_ms, doneMs: event.done_ms, totalMs: event.total_ms };
-      }
-    });
     window.addEventListener("keydown", onWindowKey);
     return () => {
-      stop();
       window.removeEventListener("keydown", onWindowKey);
       clearTimeout(saveTimer);
       void pendingSave?.();
@@ -1135,7 +1134,7 @@
             </div>
           </div>
           <div class="export-actions">
-            <button class="btn btn--large btn--block" type="button" onclick={() => backend.cancelExport()}><span>Cancel</span></button>
+            <button class="btn btn--large btn--block" type="button" onclick={() => phase.kind === "exporting" && phase.job !== null && backend.cancelExportJob(phase.job)}><span>Cancel</span></button>
           </div>
         {:else}
           {#if prediction}

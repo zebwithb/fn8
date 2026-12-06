@@ -9,18 +9,27 @@
 //!   save now, hotkey test, first run, clip list (filter, search, sort),
 //!   storage usage, favorite, title, rename, delete through a [`Recycler`],
 //!   undo delete, copy to clipboard, drag-out, open folder, read and write
-//!   config, export prediction, export and its cancel, the active microphones
+//!   config, export prediction, the check and the run of one export
+//!   ([`Backend::check_export`], [`Backend::run_export`]), the active microphones
 //!   ([`Backend::list_input_devices`], WP-A5), the recorder events, and for the editor
 //!   (WP-U3) the stored edits of a clip ([`Backend::clip_edits`],
 //!   [`Backend::set_clip_edits`]), the waveform of a track ([`Backend::track_levels`],
 //!   `fn8_media::track_levels`) and its decoded sound ([`Backend::decode_track`],
 //!   [`TrackAudio`], sent as raw bytes by the command `decode_track`).
+//! - [`ExportQueue`] (WP-X4): the exports of the editor and the library. One worker thread
+//!   runs one job at a time, in the order of the queue; each job keeps the request and the
+//!   config of its add ([`ExportTask`]). The commands: `queue_export(request)` (checks the
+//!   request and returns the job ID at once), `export_jobs` (the list of [`QueuedExport`]:
+//!   ID, clip, target, [`ExportState`], added time), `cancel_export_job(id)` (a queued job
+//!   never runs, a running job stops within 1 s and deletes its `.part` file) and
+//!   `clear_finished_exports`. Each change sends [`UiEvent::Exports`] with the full list (at
+//!   most one event for each 1% of a job). The queue lives in memory; the exit of the app
+//!   cancels the jobs and waits for the running export to stop.
 //! - [`RealBackend`]: the release backend. Clip library (`fn8-library`), the
 //!   config file, the clipboard (`fn8-shell`), the Recycle Bin ([`RecycleBin`]),
 //!   the recorder pipe (`fn8-ipc`), the export engine (`fn8-export`) and the
 //!   microphone list (`fn8_audio::list_input_devices`). Without the recorder,
-//!   the status is `None` ("not running"). One export runs at a time;
-//!   [`Backend::cancel_export`] stops it.
+//!   the status is `None` ("not running").
 //! - [`MockBackend`] with sample clips, and [`RecordingRecycler`], a fake
 //!   recycler, for tests and development.
 //! - [`config_store`]: `config.toml` through `toml_edit`. Writes keep comments
@@ -67,6 +76,7 @@ pub mod commands;
 pub mod config_store;
 mod drag;
 pub mod error;
+pub mod export_queue;
 pub mod games;
 pub mod real;
 pub mod single_instance;
@@ -82,13 +92,14 @@ use tauri::{Emitter, Manager};
 pub use backend::{Backend, EventSink, MockAuditLog, MockBackend, RecordingRecycler, Recycler};
 pub use commands::AppState;
 pub use error::BackendError;
+pub use export_queue::{ExportQueue, ExportTask};
 pub use real::{RealBackend, RealPaths, RecycleBin};
 pub use single_instance::{SingleInstanceGuard, UI_INSTANCE_MUTEX, focus_running_window};
 pub use types::{
     AppInfo, ClipFilter, ClipSort, DeletedClip, ExportPrediction, ExportPredictionRequest,
-    ExportRequest, ExportTarget, GameProgram, GameScan, HotkeyTestResult, InputDevice,
-    RunningProgram, StorageUsage, TrackAudio, UI_EVENT, UiEvent, UpdateInfo, predict_export_budget,
-    profile_encoding, vk_to_label,
+    ExportRequest, ExportState, ExportTarget, GameProgram, GameScan, HotkeyTestResult, InputDevice,
+    QueuedExport, RunningProgram, StorageUsage, TrackAudio, UI_EVENT, UiEvent, UpdateInfo,
+    predict_export_budget, profile_encoding, vk_to_label,
 };
 
 /// Start the window with the [`RealBackend`] of the current Windows user.
@@ -109,26 +120,30 @@ pub fn run(updated: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
 ///
 /// The asset protocol serves only the clip folder (`$VIDEO/fn8` from
 /// `tauri.conf.json`, plus the configured folder added here). The recorder
-/// events of the backend go to the window as the event [`UI_EVENT`].
-/// `updated` is the version of a finished update (the command `take_updated`).
+/// events of the backend and the events of the export queue go to the window as the event
+/// [`UI_EVENT`]. `updated` is the version of a finished update (the command `take_updated`).
+/// The exit of the app (the window closes, or an update installs) cancels the export jobs
+/// and waits until the running export stopped and deleted its `.part` file.
 pub fn run_with_backend(
     backend: Arc<dyn Backend>,
     updated: Option<String>,
 ) -> Result<(), tauri::Error> {
     let app_state = AppState::new(Arc::clone(&backend), updated);
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .manage(app_state)
         .setup(move |app| {
             let folder = backend.storage_usage()?.clip_folder;
             app.asset_protocol_scope().allow_directory(&folder, true)?;
 
             let handle = app.handle().clone();
-            backend.subscribe(Arc::new(move |event: UiEvent| {
+            let sink: EventSink = Arc::new(move |event: UiEvent| {
                 if let Err(err) = handle.emit(UI_EVENT, event) {
-                    tracing::warn!("cannot send a recorder event to the window: {err}");
+                    tracing::warn!("cannot send an event to the window: {err}");
                 }
-            }));
+            });
+            backend.subscribe(Arc::clone(&sink));
+            app.state::<AppState>().exports().subscribe(sink);
 
             if let Some(window) = app.get_webview_window("main") {
                 let dark = match backend.read_config().map(|c| c.ui.theme) {
@@ -160,8 +175,10 @@ pub fn run_with_backend(
             commands::read_config,
             commands::write_config,
             commands::predict_export,
-            commands::export_clip,
-            commands::cancel_export,
+            commands::queue_export,
+            commands::export_jobs,
+            commands::cancel_export_job,
+            commands::clear_finished_exports,
             commands::smooth_available,
             commands::get_clip_edits,
             commands::set_clip_edits,
@@ -184,5 +201,11 @@ pub fn run_with_backend(
             commands::cancel_update,
             commands::take_updated,
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())?;
+    app.run(|app, event| {
+        if let tauri::RunEvent::Exit = event {
+            app.state::<AppState>().exports().shutdown();
+        }
+    });
+    Ok(())
 }

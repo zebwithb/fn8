@@ -5,11 +5,10 @@
 //! `None` ("not running") and the calls that need the recorder give
 //! [`BackendError::RecorderNotRunning`]. The UI never starts `fn8.exe` by itself.
 
-use std::cell::Cell;
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -26,6 +25,7 @@ use fn8_types::tracks::{TrackId, tracks_path};
 use crate::backend::{Backend, EventSink, Recycler};
 use crate::config_store::{read_config_file, write_config_file};
 use crate::error::BackendError;
+use crate::export_queue::ExportTask;
 use crate::types::{
     ClipFilter, DeletedClip, ExportRequest, HotkeyTestResult, InputDevice, StorageUsage,
     TrackAudio, UiEvent, vk_to_label,
@@ -89,8 +89,6 @@ pub struct RealBackend {
     /// The clips that this session deleted, with their edits, for Undo.
     deleted: Mutex<HashMap<PathBuf, (ClipMeta, Option<ClipEdits>)>>,
     recorder: RecorderLink,
-    /// The cancel flag of the export that runs now. One export at a time.
-    export: Mutex<Option<Arc<AtomicBool>>>,
     levels: Mutex<LevelCache>,
 }
 
@@ -111,7 +109,6 @@ impl RealBackend {
             recycler,
             deleted: Mutex::new(HashMap::new()),
             recorder,
-            export: Mutex::new(None),
             levels: Mutex::new(HashMap::new()),
         })
     }
@@ -169,6 +166,24 @@ impl RealBackend {
         }
         Ok(tracks_path(path))
     }
+
+    /// The library and the source clip of an export request: the clip is in the library, the
+    /// edits fit its length, and a keyframe copy has only cuts.
+    fn export_source(
+        &self,
+        request: &ExportRequest,
+    ) -> Result<(Arc<Library>, ClipMeta), BackendError> {
+        let library = self.library()?;
+        let source = self.clip(&library, &request.clip_path)?;
+        request
+            .edits
+            .validate(source.duration_ms)
+            .map_err(|err| BackendError::InvalidInput(err.to_string()))?;
+        if request.keyframe_copy && !request.edits.is_cuts_only() {
+            return Err(BackendError::CopyNeedsReencode);
+        }
+        Ok((library, source))
+    }
 }
 
 /// The clip folder of `config`, or the default folder.
@@ -182,15 +197,6 @@ fn clip_folder(config: &Config, paths: &RealPaths) -> PathBuf {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poison| poison.into_inner())
-}
-
-/// Clears the running export of [`RealBackend`] when the export ends.
-struct ExportSlot<'a>(&'a Mutex<Option<Arc<AtomicBool>>>);
-
-impl Drop for ExportSlot<'_> {
-    fn drop(&mut self) {
-        *lock(self.0) = None;
-    }
 }
 
 /// `<stem> (<what>).mp4` next to the source: `trim` for a keyframe copy, `original`, or the
@@ -394,25 +400,19 @@ impl Backend for RealBackend {
         Ok(config.clone())
     }
 
-    fn export_clip(&self, request: &ExportRequest) -> Result<ClipMeta, BackendError> {
-        let library = self.library()?;
-        let source = self.clip(&library, &request.clip_path)?;
-        request
-            .edits
-            .validate(source.duration_ms)
-            .map_err(|err| BackendError::InvalidInput(err.to_string()))?;
-        if request.keyframe_copy && !request.edits.is_cuts_only() {
-            return Err(BackendError::CopyNeedsReencode);
-        }
-        let cancel = Arc::new(AtomicBool::new(false));
-        {
-            let mut running = lock(&self.export);
-            if running.is_some() {
-                return Err(BackendError::InvalidInput("an export runs already".into()));
-            }
-            *running = Some(Arc::clone(&cancel));
-        }
-        let _slot = ExportSlot(&self.export);
+    fn check_export(&self, request: &ExportRequest) -> Result<(), BackendError> {
+        self.export_source(request).map(|_| ())
+    }
+
+    fn run_export(
+        &self,
+        task: &ExportTask,
+        progress: &dyn Fn(f32),
+        cancel: &AtomicBool,
+    ) -> Result<ClipMeta, BackendError> {
+        let request = &task.request;
+        // The clip can be gone since the add: check again.
+        let (library, source) = self.export_source(request)?;
         let job = ExportJob {
             source: source.path.clone(),
             out: export_path(&source.path, request),
@@ -423,30 +423,10 @@ impl Backend for RealBackend {
             } else {
                 ExportMode::Reencode
             },
-            // The profile of the config at export time.
-            profile: self.read_config()?.clip.profile,
+            // The profile of the config when the job joined the queue.
+            profile: task.settings.clip.profile,
         };
-        // The progress is a part of the whole export; the window shows it as export time.
-        let total_ms = job.edits.output_ms();
-        let sink = lock(&self.recorder.sink).clone();
-        let sent = Cell::new(None::<u32>);
-        // About 100 events per encode: one for each 1% of the selection.
-        let progress = |part: f32| {
-            let Some(sink) = sink.as_ref() else {
-                return;
-            };
-            let done_ms = (f64::from(part) * f64::from(total_ms)).round() as u32;
-            let step = (total_ms / 100).max(1);
-            if sent
-                .get()
-                .is_some_and(|last| done_ms < total_ms && done_ms.abs_diff(last) < step)
-            {
-                return;
-            }
-            sent.set(Some(done_ms));
-            sink(UiEvent::ExportProgress { done_ms, total_ms });
-        };
-        let result = fn8_export::export(&job, &progress, &cancel)?;
+        let result = fn8_export::export(&job, progress, cancel)?;
         let clip = ClipMeta {
             path: result.path,
             game: source.game.clone(),
@@ -467,13 +447,6 @@ impl Backend for RealBackend {
             crate::clipboard::copy_files(std::slice::from_ref(&clip.path))?;
         }
         Ok(clip)
-    }
-
-    fn cancel_export(&self) -> Result<(), BackendError> {
-        if let Some(cancel) = lock(&self.export).as_ref() {
-            cancel.store(true, Ordering::Relaxed);
-        }
-        Ok(())
     }
 
     fn smooth_available(&self) -> bool {
@@ -793,7 +766,8 @@ mod tests {
     use fn8_types::events::RecorderState;
 
     use super::*;
-    use crate::types::{ClipSort, ExportTarget};
+    use crate::export_queue::ExportQueue;
+    use crate::types::{ClipSort, ExportState, ExportTarget, QueuedExport};
 
     /// A fake Recycle Bin: a folder in the test directory.
     struct FolderRecycler {
@@ -1349,26 +1323,61 @@ mod tests {
         }
     }
 
+    /// Export `requests` through an export queue on `backend` and wait up to 50 s until each
+    /// job ended. Returns the final jobs and every list that the queue sent.
+    fn run_queue(
+        backend: &Arc<RealBackend>,
+        requests: Vec<ExportRequest>,
+    ) -> (Vec<QueuedExport>, Vec<Vec<QueuedExport>>) {
+        let queue = ExportQueue::new(Arc::clone(backend) as Arc<dyn Backend>);
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&events);
+        queue.subscribe(Arc::new(move |event| {
+            if let UiEvent::Exports { jobs } = event {
+                seen.lock().unwrap().push(jobs);
+            }
+        }));
+        for request in requests {
+            queue.add(request).unwrap();
+        }
+        let deadline = Instant::now() + Duration::from_secs(50);
+        while !queue.list().iter().all(|j| j.state.is_finished()) {
+            assert!(Instant::now() < deadline, "timeout: {:?}", queue.list());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let jobs = queue.list();
+        queue.shutdown();
+        let events = events.lock().unwrap().clone();
+        (jobs, events)
+    }
+
+    /// The new clip of a finished job.
+    fn made(job: &QueuedExport) -> ClipMeta {
+        match &job.state {
+            ExportState::Done { clip } => clip.clone(),
+            other => panic!("job {} ended {other:?}", job.id),
+        }
+    }
+
     #[test]
-    fn export_of_a_broken_clip_is_a_typed_error_and_adds_nothing() {
+    fn export_of_a_broken_clip_fails_its_job_and_adds_nothing() {
         let fixture = Fixture::new();
-        let backend = fixture.backend();
+        let backend = Arc::new(fixture.backend());
         let path = sample(&fixture.paths.default_clip_folder)[0].path.clone();
         let before = backend.list_clips(&ClipFilter::default()).unwrap();
         let request = export_request(path.clone(), 30_000, 10_000, ExportTarget::Fit20Mb);
-        assert!(matches!(
-            backend.export_clip(&request),
-            Err(BackendError::Export(_))
-        ));
+        // Two jobs: the failed first job does not stop the second.
+        let (jobs, _) = run_queue(&backend, vec![request.clone(), request]);
+        assert_eq!(jobs.len(), 2);
+        for job in &jobs {
+            assert!(
+                matches!(&job.state, ExportState::Failed { error } if error.starts_with("export error:")),
+                "{job:?}"
+            );
+        }
         assert_eq!(backend.list_clips(&ClipFilter::default()).unwrap(), before);
         let folder = fs::read_dir(path.parent().unwrap()).unwrap().count();
         assert_eq!(folder, 2, "no output and no .part file next to the source");
-        // The slot is free again: a cancel without an export does nothing.
-        backend.cancel_export().unwrap();
-        assert!(matches!(
-            backend.export_clip(&request),
-            Err(BackendError::Export(_))
-        ));
     }
 
     #[test]
@@ -1468,18 +1477,15 @@ mod tests {
             .expect("the scan finds the test clip")
     }
 
-    /// A real export through the backend: the new clip is in the library next to the
-    /// source, with its size, and progress events reach the window.
+    /// Real exports through the export queue: 2 jobs on one clip give 2 new files next to the
+    /// source and 2 new library rows, with their sizes, and the progress reaches the window.
     #[test]
     #[ignore = "GPU: NVDEC and NVENC, and FFmpeg of fn8-dev for the test clip"]
-    fn gpu_export_adds_a_new_clip_and_keeps_the_source() {
+    fn gpu_two_queued_exports_of_one_clip_add_two_clips() {
         let fixture = Fixture::new();
         let source = synthetic_clip(&fixture);
         let folder = source.parent().unwrap().to_path_buf();
-        let backend = fixture.backend();
-        let events = Arc::new(Mutex::new(Vec::new()));
-        let seen = Arc::clone(&events);
-        backend.subscribe(Arc::new(move |event| seen.lock().unwrap().push(event)));
+        let backend = Arc::new(fixture.backend());
         let original = scanned(&backend, &source);
 
         let request = export_request(
@@ -1488,37 +1494,49 @@ mod tests {
             original.duration_ms,
             ExportTarget::Fit20Mb,
         );
-        let made = backend.export_clip(&request).unwrap();
+        let (jobs, events) = run_queue(&backend, vec![request.clone(), request]);
+        let made: Vec<ClipMeta> = jobs.iter().map(made).collect();
         assert!(source.exists());
-        assert_eq!(made.path, folder.join("Synthetic 1 (20 MB).mp4"));
-        assert_eq!(made.bytes, fs::metadata(&made.path).unwrap().len());
-        assert!(made.bytes <= 20_000_000);
-        assert_eq!(made.limit_bytes, Some(20_000_000));
         assert_eq!(
-            (made.game.as_str(), made.duration_ms),
-            ("Synthetic", 10_000)
+            made.iter().map(|c| c.path.clone()).collect::<Vec<_>>(),
+            vec![
+                folder.join("Synthetic 1 (20 MB).mp4"),
+                folder.join("Synthetic 1 (20 MB 2).mp4")
+            ]
         );
         let listed = backend.list_clips(&ClipFilter::default()).unwrap();
-        assert!(listed.contains(&made));
         assert!(listed.contains(&original));
-        let progress: Vec<UiEvent> = events
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|e| matches!(e, UiEvent::ExportProgress { .. }))
-            .cloned()
-            .collect();
-        assert!(progress.len() >= 10, "{} progress events", progress.len());
-        assert_eq!(
-            progress.last(),
-            Some(&UiEvent::ExportProgress {
-                done_ms: 10_000,
-                total_ms: 10_000
-            })
-        );
+        for clip in &made {
+            assert_eq!(clip.bytes, fs::metadata(&clip.path).unwrap().len());
+            assert!(clip.bytes <= 20_000_000);
+            assert_eq!(clip.limit_bytes, Some(20_000_000));
+            assert_eq!(
+                (clip.game.as_str(), clip.duration_ms),
+                ("Synthetic", 10_000)
+            );
+            assert!(listed.contains(clip));
+        }
+        for job in &jobs {
+            // The progress of the job: its running states, without the repeats of the events
+            // of other changes (the add of the second job while the first runs).
+            let mut progress: Vec<(u32, u32)> = events
+                .iter()
+                .filter_map(|list| match list.iter().find(|j| j.id == job.id)?.state {
+                    ExportState::Running { done_ms, total_ms } => Some((done_ms, total_ms)),
+                    _ => None,
+                })
+                .collect();
+            progress.dedup();
+            assert!(
+                (10..=101).contains(&progress.len()),
+                "{} progress events",
+                progress.len()
+            );
+            assert_eq!(progress.last(), Some(&(10_000, 10_000)));
+        }
     }
 
-    /// The edits of the editor reach the file through `export_clip`: a 2x part, the 9:16 crop
+    /// The edits of the editor reach the file through the export queue: a 2x part, the 9:16 crop
     /// and a text item give the planned length (within 1 frame), a 506 x 900 picture from the
     /// 1600 x 900 source, and a file under the target. With `FN8_EXPORT_FRAME=<png>`, the
     /// frame at 4.5 s (the text item) goes to that file for a side by side with the editor.
@@ -1531,7 +1549,7 @@ mod tests {
 
         let fixture = Fixture::new();
         let source = synthetic_clip(&fixture);
-        let backend = fixture.backend();
+        let backend = Arc::new(fixture.backend());
         let original = scanned(&backend, &source);
         let mut edits = ClipEdits::new(original.duration_ms);
         edits.parts = vec![
@@ -1575,15 +1593,17 @@ mod tests {
         assert_eq!(planned.output_ms, 8_000);
         assert_eq!((planned.output.width, planned.output.height), (506, 900));
 
-        let made = backend
-            .export_clip(&ExportRequest {
+        let (jobs, _) = run_queue(
+            &backend,
+            vec![ExportRequest {
                 clip_path: source.clone(),
                 edits,
                 target,
                 copy_to_clipboard: false,
                 keyframe_copy: false,
-            })
-            .unwrap();
+            }],
+        );
+        let made = made(&jobs[0]);
         let frame_ms = 1000.0 / f64::from(original.fps);
         assert!(
             f64::from(made.duration_ms.abs_diff(planned.output_ms)) <= frame_ms,

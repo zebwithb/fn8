@@ -7,7 +7,7 @@
 
 import type { Backend } from "./backend";
 import { hasAv1, predictExport, profileEncoding } from "./budget";
-import { validateEdits } from "./edits";
+import { outputMs, validateEdits } from "./edits";
 import clipsFixture from "./fixtures/clips.json";
 import configFixture from "./fixtures/config.json";
 import gameFoldersFixture from "./fixtures/game_folders.json";
@@ -34,6 +34,7 @@ import type {
   HotkeyTestResult,
   InputDevice,
   LevelColumn,
+  QueuedExport,
   RunningProgram,
   Status,
   StorageUsage,
@@ -78,7 +79,7 @@ export type Scenario = (typeof SCENARIOS)[number];
 
 /** How long the mock hotkey test waits for the save key, like the recorder. */
 const HOTKEY_TEST_MS = 10_000;
-/** The mock export takes this long. */
+/** The mock export takes this long by default. */
 const EXPORT_MS = 1_200;
 /** The update checks of the `update-*` scenarios take this long, so `Checking` shows. */
 const UPDATE_CHECK_DELAY_MS = 800;
@@ -108,6 +109,15 @@ export interface MockAuditLog {
   onlineChecks: number;
 }
 
+/** A job of the mock export queue, with the snapshot of the config of its add. */
+interface MockJob {
+  info: QueuedExport;
+  request: ExportRequest;
+  config: Config;
+  /** Stops the running mock encode. */
+  stop: (() => void) | null;
+}
+
 export class MockBackend implements Backend {
   readonly isMock = true;
   readonly scenario: Scenario;
@@ -130,7 +140,13 @@ export class MockBackend implements Backend {
   private firstRun = false;
   private handlers = new Set<(event: UiEvent) => void>();
   private scenarioSent = false;
-  private cancelExportRun: (() => void) | null = null;
+  /** The jobs of the mock export queue, oldest first. */
+  private jobs: MockJob[] = [];
+  private nextJobId = 1;
+  /** True while `runJobs` works through the queue. */
+  private jobRunning = false;
+  /** The length of one mock encode in milliseconds. The tests make it shorter. */
+  exportMs = EXPORT_MS;
   private cancelDownloadRun: (() => void) | null = null;
   /** `updated`: the version that `takeUpdated` returns once. */
   private updatedVersion: string | null = null;
@@ -415,12 +431,57 @@ export class MockBackend implements Backend {
     return predictExport(request, profileEncoding(this.config.clip.profile, hasAv1(this.state)));
   }
 
-  async exportClip(request: ExportRequest): Promise<ClipMeta> {
+  /** The export check of the Rust backend, then a job in the mock queue. */
+  async queueExport(request: ExportRequest): Promise<number> {
+    this.exportPrediction(request, this.config);
+    const job: MockJob = {
+      info: {
+        id: this.nextJobId,
+        clip_path: request.clip_path,
+        target: structuredClone(request.target),
+        keyframe_copy: request.keyframe_copy,
+        state: { kind: "queued" },
+        added_unix_ms: Date.now(),
+      },
+      request: structuredClone(request),
+      config: structuredClone(this.config),
+      stop: null,
+    };
+    this.nextJobId += 1;
+    this.jobs.push(job);
+    this.emitJobs();
+    void this.runJobs();
+    return job.info.id;
+  }
+
+  async exportJobs(): Promise<QueuedExport[]> {
+    return structuredClone(this.jobs.map((job) => job.info));
+  }
+
+  async cancelExportJob(id: number): Promise<void> {
+    const job = this.jobs.find((j) => j.info.id === id);
+    if (job?.info.state.kind === "queued") {
+      job.info.state = { kind: "cancelled" };
+      this.emitJobs();
+    } else if (job?.info.state.kind === "running") job.stop?.();
+  }
+
+  async clearFinishedExports(): Promise<void> {
+    this.jobs = this.jobs.filter((job) => job.info.state.kind === "queued" || job.info.state.kind === "running");
+    this.emitJobs();
+  }
+
+  private emitJobs() {
+    this.emit({ type: "exports", jobs: structuredClone(this.jobs.map((job) => job.info)) });
+  }
+
+  /** The prediction of the export of `request` with `config`, or the error of the Rust check. */
+  private exportPrediction(request: ExportRequest, config: Config): ExportPrediction {
     if (request.keyframe_copy && request.target.kind !== "original") {
       throw new Error("invalid input: a keyframe copy keeps the original quality; use the Original target");
     }
     const source = this.find(request.clip_path);
-    const prediction = predictExport(
+    return predictExport(
       {
         source_width: source.width,
         source_height: source.height,
@@ -429,15 +490,42 @@ export class MockBackend implements Backend {
         source_duration_ms: source.duration_ms,
         edits: request.edits,
         target: request.target,
-        audio_bitrate: this.config.audio.bitrate,
+        audio_bitrate: config.audio.bitrate,
         keyframe_copy: request.keyframe_copy,
       },
-      profileEncoding(this.config.clip.profile, hasAv1(this.state)),
+      profileEncoding(config.clip.profile, hasAv1(this.state)),
     );
+  }
+
+  /** The worker of the mock queue: one job at a time, oldest first. */
+  private async runJobs() {
+    if (this.jobRunning) return;
+    this.jobRunning = true;
+    let job: MockJob | undefined;
+    while ((job = this.jobs.find((j) => j.info.state.kind === "queued")) !== undefined) {
+      const totalMs = outputMs(job.request.edits);
+      job.info.state = { kind: "running", done_ms: 0, total_ms: totalMs };
+      this.emitJobs();
+      try {
+        job.info.state = { kind: "done", clip: await this.runExport(job, totalMs) };
+      } catch (err) {
+        const text = err instanceof Error ? err.message : String(err);
+        job.info.state = text === "cancelled" ? { kind: "cancelled" } : { kind: "failed", error: text };
+      }
+      this.emitJobs();
+    }
+    this.jobRunning = false;
+  }
+
+  /** One export with the config of the moment the job joined the queue. */
+  private async runExport(job: MockJob, totalMs: number): Promise<ClipMeta> {
+    const { request } = job;
+    const prediction = this.exportPrediction(request, job.config);
+    const source = this.find(request.clip_path);
     if (request.edits.smooth && !(await this.smoothAvailable())) {
       throw new Error("Smooth is not available: rife-ncnn-vulkan.exe not found");
     }
-    if (!request.keyframe_copy) await this.encode(prediction.output_ms);
+    if (!request.keyframe_copy) await this.encode(job, totalMs);
     const suffix = request.keyframe_copy
       ? "trim"
       : request.target.kind === "original"
@@ -468,33 +556,38 @@ export class MockBackend implements Backend {
     return structuredClone(exported);
   }
 
-  /** Progress events over `EXPORT_MS`. `export-slow` stops and waits for Cancel. */
-  private encode(totalMs: number): Promise<void> {
+  /**
+   * Progress over `exportMs`, one event for each whole percent like the Rust queue.
+   * `export-slow` stops and waits for Cancel. `export-failed` fails at the end.
+   */
+  private encode(job: MockJob, totalMs: number): Promise<void> {
     const { promise, resolve, reject } = Promise.withResolvers<void>();
     const started = performance.now();
     const stopAt = this.scenario === "export-slow" ? SLOW_EXPORT_STOP : 1;
+    let sentPercent = 0;
     const tick = () => {
-      const part = Math.min((performance.now() - started) / EXPORT_MS, stopAt);
-      this.emit({ type: "export_progress", done_ms: Math.round(totalMs * part), total_ms: totalMs });
+      const part = Math.min((performance.now() - started) / this.exportMs, stopAt);
+      const percent = Math.floor(part * 100);
+      if (percent > sentPercent) {
+        sentPercent = percent;
+        job.info.state = { kind: "running", done_ms: Math.round(totalMs * part), total_ms: totalMs };
+        this.emitJobs();
+      }
       if (part >= 1) {
         clearInterval(timer);
-        this.cancelExportRun = null;
+        job.stop = null;
         if (this.scenario === "export-failed") reject(new Error("encoder error: the mock export failed"));
         else resolve();
       }
     };
-    const timer = setInterval(tick, 100);
-    this.cancelExportRun = () => {
+    const timer = setInterval(tick, 16);
+    job.stop = () => {
       clearInterval(timer);
-      this.cancelExportRun = null;
+      job.stop = null;
       reject(new Error("cancelled"));
     };
     tick();
     return promise;
-  }
-
-  async cancelExport(): Promise<void> {
-    this.cancelExportRun?.();
   }
 
   /** `no-smooth`: the Smooth helper files are missing. */

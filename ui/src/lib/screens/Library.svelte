@@ -15,6 +15,7 @@
   import StatusBar from "../components/StatusBar.svelte";
   import UpdateBar from "../components/UpdateBar.svelte";
   import { newEdits } from "../edits";
+  import { followExport } from "../exports";
   import { dayKey, dayLabel, limitMb, mb, storageText, timeOfDay, vkLabel } from "../format";
   import type { ClipFilter, ClipMeta, ClipSort, ExportTarget, StorageUsage } from "../types";
 
@@ -63,8 +64,8 @@
   const newPaths = new SvelteSet<string>();
   /** Fit progress of each card, 0 to 1. */
   const fits = new SvelteMap<string, number>();
-  let fitQueue: ClipMeta[] = [];
-  let fitRunning: string | null = null;
+  /** The export job of each card in `fits`, for its Cancel. */
+  const fitJobs = new Map<string, number>();
   let lastDeleted: ClipMeta[] = [];
 
   let saveError = $state<string | null>(null);
@@ -228,51 +229,54 @@
     await focusCard(clip.path);
   }
 
-  /** Export each clip with the Fit target of its limit, one after the other. Each new clip goes to the clipboard. */
-  function fit(targets: ClipMeta[]) {
+  /** Add a Fit export of each clip (the Fit target of its limit) to the export queue, in order. Each new clip goes to the clipboard. */
+  async function fit(targets: ClipMeta[]) {
     for (const clip of targets) if (!fits.has(clip.path)) {
       fits.set(clip.path, 0);
-      fitQueue.push(clip);
-    }
-    void runFits();
-  }
-
-  async function runFits() {
-    if (fitRunning !== null) return;
-    for (let clip = fitQueue.shift(); clip; clip = fitQueue.shift()) {
-      fitRunning = clip.path;
       fitError = null;
       try {
-        const made = await backend.exportClip({
-          clip_path: clip.path,
-          edits: newEdits(clip.duration_ms),
-          target: targetFor(clip),
-          copy_to_clipboard: true,
-          keyframe_copy: false,
-        });
-        const source = clip;
-        showSnack({
-          icon: "check",
-          text: "Copied",
-          keys: ["Ctrl", "V"],
-          badge: { bytes: made.bytes, limit: limitOf(made) },
-          action: { label: "Delete original", run: () => remove([source]) },
-        });
-        if (overNotice?.path === clip.path) overNotice = null;
-        flash(newPaths, made.path);
-      } catch (err) {
-        if (errorText(err) !== "cancelled") fitError = clip;
+        const job = await followExport(
+          backend,
+          { clip_path: clip.path, edits: newEdits(clip.duration_ms), target: targetFor(clip), copy_to_clipboard: true, keyframe_copy: false },
+          (doneMs, totalMs) => {
+            if (fits.has(clip.path) && totalMs > 0) fits.set(clip.path, doneMs / totalMs);
+          },
+        );
+        fitJobs.set(clip.path, job.id);
+        // Cancel during the add: the card has no progress any more.
+        if (!fits.has(clip.path)) void backend.cancelExportJob(job.id);
+        void finishFit(clip, job.done);
+      } catch {
+        fits.delete(clip.path);
+        fitError = clip;
       }
-      fits.delete(clip.path);
     }
-    fitRunning = null;
-    await refresh();
+  }
+
+  async function finishFit(clip: ClipMeta, done: Promise<ClipMeta>) {
+    try {
+      const made = await done;
+      showSnack({
+        icon: "check",
+        text: "Copied",
+        keys: ["Ctrl", "V"],
+        badge: { bytes: made.bytes, limit: limitOf(made) },
+        action: { label: "Delete original", run: () => remove([clip]) },
+      });
+      if (overNotice?.path === clip.path) overNotice = null;
+      flash(newPaths, made.path);
+    } catch (err) {
+      if (errorText(err) !== "cancelled") fitError = clip;
+    }
+    fits.delete(clip.path);
+    fitJobs.delete(clip.path);
+    if (fits.size === 0) await refresh();
   }
 
   async function cancelFit(clip: ClipMeta) {
-    fitQueue = fitQueue.filter((queued) => queued.path !== clip.path);
-    if (fitRunning === clip.path) await backend.cancelExport();
-    else fits.delete(clip.path);
+    fits.delete(clip.path);
+    const job = fitJobs.get(clip.path);
+    if (job !== undefined) await backend.cancelExportJob(job);
   }
 
   function menuFor(clip: ClipMeta): (MenuItem | null)[] {
@@ -423,8 +427,6 @@
         if (clip && clip.bytes > limitOf(clip)) overNotice = clip;
       } else if (event.type === "recorder_error") {
         saveError = event.message;
-      } else if (event.type === "export_progress" && fitRunning !== null && event.total_ms > 0) {
-        fits.set(fitRunning, event.done_ms / event.total_ms);
       }
     });
     window.addEventListener("keydown", onWindowKey);

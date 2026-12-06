@@ -118,12 +118,11 @@ pub enum UiEvent {
         /// The error text of the recorder.
         message: String,
     },
-    /// Progress of the running export.
-    ExportProgress {
-        /// Encoded length of the selection in milliseconds.
-        done_ms: u32,
-        /// Length of the selection in milliseconds.
-        total_ms: u32,
+    /// The export queue changed: a job joined, started, moved 1% further, ended, or left.
+    /// The full list, in the order of the queue ([`crate::ExportQueue`]).
+    Exports {
+        /// Every job of the queue, oldest first.
+        jobs: Vec<QueuedExport>,
     },
     /// Progress of the download of an online update (`Install` of `Update ready`).
     UpdateProgress {
@@ -359,6 +358,60 @@ pub struct ExportRequest {
     pub copy_to_clipboard: bool,
     /// Whether to perform an instant keyframe copy (no re-encode).
     pub keyframe_copy: bool,
+}
+
+/// The state of a job of the export queue.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ExportState {
+    /// The job waits for the jobs before it.
+    Queued,
+    /// The job exports now.
+    Running {
+        /// Encoded length of the export in milliseconds.
+        done_ms: u32,
+        /// Length of the export in milliseconds, after the cuts and the speed.
+        total_ms: u32,
+    },
+    /// The export is in the library.
+    Done {
+        /// The new clip.
+        clip: ClipMeta,
+    },
+    /// The export failed. The source clip did not change.
+    Failed {
+        /// The error text, as the export command gave it before the queue.
+        error: String,
+    },
+    /// The user cancelled the job, or the app exited. No file remains.
+    Cancelled,
+}
+
+impl ExportState {
+    /// True when the job ended: done, failed or cancelled.
+    pub const fn is_finished(&self) -> bool {
+        matches!(
+            self,
+            ExportState::Done { .. } | ExportState::Failed { .. } | ExportState::Cancelled
+        )
+    }
+}
+
+/// One job of the export queue: the command `export_jobs` and the event [`UiEvent::Exports`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueuedExport {
+    /// The ID that `queue_export` returned. IDs start at 1 and grow.
+    pub id: u64,
+    /// The source clip.
+    pub clip_path: PathBuf,
+    /// The size target of the request.
+    pub target: ExportTarget,
+    /// True for "Save copy" (a keyframe copy).
+    pub keyframe_copy: bool,
+    /// Where the job is now.
+    pub state: ExportState,
+    /// When the job joined the queue, in Unix milliseconds.
+    pub added_unix_ms: i64,
 }
 
 /// Result of deleting a clip through the recycler.
