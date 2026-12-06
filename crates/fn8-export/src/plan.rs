@@ -1,7 +1,7 @@
 //! The size rules: edit checks, keyframe snapping, crop, output format, predicted size and
 //! export time. No file access, so `fn8-ui` predicts with the same code.
 
-use fn8_types::budget::{Encoding, OutputFormat, pick_output, video_bitrate};
+use fn8_types::budget::{Encoding, OutputFormat, OutputRule, pick_output, video_bitrate};
 use fn8_types::edit::{ClipEdits, KeptSegment, Speed};
 
 use crate::smooth::CHUNK_FRAMES;
@@ -297,7 +297,7 @@ pub fn plan_source(
     else {
         let predicted = (f64::from(source.audio_bitrate) * seconds / 8.0).round() as u64;
         return Ok(plan(
-            pick_output(width, height, 1, fps, encoding),
+            pick_output(width, height, 1, OutputRule::auto(fps), encoding),
             None,
             predicted,
         ));
@@ -310,7 +310,7 @@ pub fn plan_source(
     let output = if video_bps < budget {
         source_output
     } else {
-        pick_output(width, height, video_bps, fps, encoding)
+        pick_output(width, height, video_bps, OutputRule::auto(fps), encoding)
     };
     let stream_bytes = (f64::from(video_bps) + f64::from(source.audio_bitrate)) * seconds / 8.0;
     let predicted = (stream_bytes + seconds * MP4_OVERHEAD_BYTES_PER_SECOND).round() as u64;

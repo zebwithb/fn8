@@ -46,7 +46,7 @@ mod spike {
     use fn8_encode::{EncoderSettings, NvencEncoder, NvencPreset, VideoPipeline};
     use fn8_types::Ticks;
     use fn8_types::budget::{
-        DEFAULT_AUDIO_BITRATE, DISCORD_FREE_LIMIT_BYTES, pick_output, video_bitrate,
+        DEFAULT_AUDIO_BITRATE, DISCORD_FREE_LIMIT_BYTES, OutputRule, pick_output, video_bitrate,
     };
     use fn8_types::config::EncodeProfile;
     use fn8_types::media::{Packet, PacketSink, VideoCodec, VideoStreamInfo};
@@ -298,7 +298,7 @@ mod spike {
             source.0,
             source.1,
             args.bitrate,
-            MAX_FPS,
+            OutputRule::auto(MAX_FPS),
             EncodeProfile::Classic.encoding(true),
         );
         let mut settings = EncoderSettings::new(output, args.bitrate);

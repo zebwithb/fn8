@@ -8,7 +8,10 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::budget::{DEFAULT_AUDIO_BITRATE, DISCORD_FREE_LIMIT_BYTES, Encoding, OutputOrder};
+use crate::budget::{
+    DEFAULT_AUDIO_BITRATE, DISCORD_FREE_LIMIT_BYTES, DISCORD_NITRO_BASIC_LIMIT_BYTES, Encoding,
+    OutputOrder, OutputRule, Resolution,
+};
 use crate::media::VideoCodec;
 
 /// Windows virtual-key code of F8, the default save key.
@@ -26,7 +29,83 @@ pub struct Config {
     pub games: GamesConfig,
     pub ui: UiConfig,
     pub updates: UpdatesConfig,
+    pub advanced: AdvancedConfig,
     pub start_with_windows: bool,
+}
+
+/// Highest size limit without Advanced mode: Discord Nitro Basic.
+pub const NORMAL_MAX_LIMIT_BYTES: u64 = DISCORD_NITRO_BASIC_LIMIT_BYTES;
+/// Highest frame rate without Advanced mode.
+pub const NORMAL_MAX_FPS: u32 = 60;
+/// Highest frame rate fn8 records or exports.
+pub const MAX_FPS: u32 = 240;
+
+impl Config {
+    /// The encode settings in effect after the Advanced rule. With `advanced.enabled` false,
+    /// every advanced field has its default, the limit is at most [`NORMAL_MAX_LIMIT_BYTES`]
+    /// and the frame rate at most [`NORMAL_MAX_FPS`]. So turning Advanced off always gives
+    /// the normal behavior back, whatever the hidden values are. The recorder and the export
+    /// read the settings only through this method.
+    pub fn clip_encode(&self) -> ClipEncode {
+        let advanced = if self.advanced.enabled {
+            self.advanced.clone()
+        } else {
+            AdvancedConfig::default()
+        };
+        let (limit_cap, fps_cap) = if self.advanced.enabled {
+            (u64::MAX, MAX_FPS)
+        } else {
+            (NORMAL_MAX_LIMIT_BYTES, NORMAL_MAX_FPS)
+        };
+        let size = match advanced.size_mode {
+            SizeMode::Limit => SizeRule::Limit(self.clip.limit_bytes.clamp(1, limit_cap)),
+            SizeMode::Bitrate => SizeRule::Bitrate(advanced.video_bitrate.max(1)),
+            SizeMode::Quality => SizeRule::Quality(advanced.quality.clamp(1, 100)),
+        };
+        ClipEncode {
+            size,
+            rule: OutputRule {
+                max_fps: self.capture.max_fps.clamp(1, fps_cap),
+                resolution: self.clip.resolution,
+                min_bits_per_pixel: advanced.min_bits_per_pixel,
+            },
+            audio_bitrate: if self.advanced.enabled {
+                self.audio.bitrate
+            } else {
+                DEFAULT_AUDIO_BITRATE
+            },
+            speed: advanced.encoder_speed,
+            gpu: advanced.gpu,
+        }
+    }
+}
+
+/// How the size of a clip is set (Advanced mode).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SizeRule {
+    /// Fit this many bytes: the size budget, capped at `budget::MAX_BITS_PER_PIXEL`.
+    Limit(u64),
+    /// A fixed video bitrate in bits per second. No size check.
+    Bitrate(u32),
+    /// Constant quality 1 to 100 (100 = best). No size limit: the file grows with the
+    /// content. Each encoder maps it to its own quantizer scale.
+    Quality(u8),
+}
+
+/// The settings of one encode, from [`Config::clip_encode`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClipEncode {
+    /// The size rule.
+    pub size: SizeRule,
+    /// Frame rate, resolution and quality floor for `budget::pick_output`.
+    pub rule: OutputRule,
+    /// Audio bitrate in bits per second.
+    pub audio_bitrate: u32,
+    /// Encoder speed against quality.
+    pub speed: EncoderSpeed,
+    /// The DXGI adapter description of the GPU to use, or `None` for the GPU that shows the
+    /// game.
+    pub gpu: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -40,6 +119,9 @@ pub struct ClipConfig {
     pub profile: EncodeProfile,
     /// Put each saved clip on the clipboard as a file (`CF_HDROP`).
     pub copy_to_clipboard: bool,
+    /// Picture height: `Auto` or a fixed height. The owner (2026-12-06): "1080p60 option
+    /// resize option for higher resolution".
+    pub resolution: Resolution,
 }
 
 impl Default for ClipConfig {
@@ -49,6 +131,7 @@ impl Default for ClipConfig {
             limit_bytes: DISCORD_FREE_LIMIT_BYTES,
             profile: EncodeProfile::Fluid,
             copy_to_clipboard: true,
+            resolution: Resolution::Auto,
         }
     }
 }
@@ -279,6 +362,74 @@ impl Default for UpdatesConfig {
     }
 }
 
+/// How the size of a clip is set in Advanced mode.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SizeMode {
+    /// Fit `clip.limit_bytes`. Advanced mode allows limits above 50 MB (up to 1 GB and
+    /// custom).
+    #[default]
+    Limit,
+    /// `advanced.video_bitrate`, no size check.
+    Bitrate,
+    /// `advanced.quality`, no size limit.
+    Quality,
+}
+
+/// Encoder speed against quality. `Balanced` is the setting of earlier builds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EncoderSpeed {
+    /// Fastest preset: lowest GPU load, a little less quality per bit.
+    Fast,
+    /// Today's presets.
+    #[default]
+    Balanced,
+    /// Slowest preset: best quality per bit, more GPU time.
+    Quality,
+}
+
+/// Advanced settings, used only while `enabled` is true ([`Config::clip_encode`]). The owner
+/// (2026-12-06): "higher quality limits -> which should be flagged advanced mode". Chosen:
+/// bigger size limits, no size limit, manual bitrate and quality floor, and "encoding, gpu
+/// selection, and other advanced features premiere pro might implement?". The frame rate
+/// (`capture.max_fps`, up to 240), the size limit (`clip.limit_bytes`, above 50 MB) and the
+/// audio bitrate (`audio.bitrate`) keep their own keys; Advanced mode unlocks them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AdvancedConfig {
+    /// Advanced mode on. The UI shows the advanced rows only while it is on.
+    pub enabled: bool,
+    /// How the size of a clip is set.
+    pub size_mode: SizeMode,
+    /// Video bitrate in bits per second for `SizeMode::Bitrate`.
+    pub video_bitrate: u32,
+    /// Constant quality 1 to 100 for `SizeMode::Quality`.
+    pub quality: u8,
+    /// Quality floor in bits per pixel; `None` = the floor of the codec (0.035 AV1, 0.05 H.264).
+    pub min_bits_per_pixel: Option<f64>,
+    /// Encoder speed against quality.
+    pub encoder_speed: EncoderSpeed,
+    /// The DXGI adapter description of the GPU for capture, encode and export (for example
+    /// `"AMD Radeon RX 7800 XT"`), or `None` for the GPU that shows the game. An adapter that
+    /// is not present falls back to `None`.
+    pub gpu: Option<String>,
+}
+
+impl Default for AdvancedConfig {
+    fn default() -> Self {
+        AdvancedConfig {
+            enabled: false,
+            size_mode: SizeMode::Limit,
+            video_bitrate: 20_000_000,
+            quality: 80,
+            min_bits_per_pixel: None,
+            encoder_speed: EncoderSpeed::Balanced,
+            gpu: None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -353,5 +504,50 @@ mod tests {
         c.storage.cap_bytes = Some(50_000_000_000);
         let text = toml::to_string(&c).unwrap();
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), c);
+    }
+
+    /// Advanced off gives the normal behavior back, whatever the hidden values are.
+    #[test]
+    fn advanced_off_clamps_and_ignores_hidden_values() {
+        let text = "[clip]\nlimit_bytes = 500000000\nresolution = \"1080p\"\n\
+                    [capture]\nmax_fps = 144\n[audio]\nbitrate = 320000\n\
+                    [advanced]\nenabled = false\nsize_mode = \"quality\"\n\
+                    min_bits_per_pixel = 0.01\nencoder_speed = \"fast\"\ngpu = \"Other GPU\"\n";
+        let off: Config = toml::from_str(text).unwrap();
+        let e = off.clip_encode();
+        assert_eq!(e.size, SizeRule::Limit(NORMAL_MAX_LIMIT_BYTES));
+        assert_eq!(e.rule.max_fps, 60);
+        // The resolution is a normal setting, not an advanced one.
+        assert_eq!(e.rule.resolution, Resolution::P1080);
+        assert_eq!(e.rule.min_bits_per_pixel, None);
+        assert_eq!(e.audio_bitrate, DEFAULT_AUDIO_BITRATE);
+        assert_eq!(e.speed, EncoderSpeed::Balanced);
+        assert_eq!(e.gpu, None);
+
+        let on: Config =
+            toml::from_str(&text.replace("enabled = false", "enabled = true")).unwrap();
+        let e = on.clip_encode();
+        assert_eq!(e.size, SizeRule::Quality(80));
+        assert_eq!(e.rule.max_fps, 144);
+        assert_eq!(e.rule.min_bits_per_pixel, Some(0.01));
+        assert_eq!(e.audio_bitrate, 320_000);
+        assert_eq!(e.speed, EncoderSpeed::Fast);
+        assert_eq!(e.gpu.as_deref(), Some("Other GPU"));
+
+        let mut limit = on.clone();
+        limit.advanced.size_mode = SizeMode::Limit;
+        assert_eq!(limit.clip_encode().size, SizeRule::Limit(500_000_000));
+        limit.advanced.size_mode = SizeMode::Bitrate;
+        assert_eq!(limit.clip_encode().size, SizeRule::Bitrate(20_000_000));
+    }
+
+    /// The defaults reproduce the encode of earlier builds.
+    #[test]
+    fn default_encode_is_the_old_behavior() {
+        let e = Config::default().clip_encode();
+        assert_eq!(e.size, SizeRule::Limit(DISCORD_FREE_LIMIT_BYTES));
+        assert_eq!(e.rule, OutputRule::auto(60));
+        assert_eq!(e.audio_bitrate, DEFAULT_AUDIO_BITRATE);
+        assert_eq!(e.speed, EncoderSpeed::Balanced);
     }
 }

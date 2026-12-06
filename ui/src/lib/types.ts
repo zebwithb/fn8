@@ -63,13 +63,21 @@ export type CaptureMode = "monitor" | "window";
 export type AudioSource = "game_only" | "system" | "off";
 /** fn8_types::config::Theme */
 export type Theme = "dark" | "light" | "system";
+/** fn8_types::budget::Resolution: auto, or a fixed height at the highest frame rate (never scaled up). */
+export type Resolution = "auto" | "720p" | "1080p" | "1440p" | "2160p";
+/** fn8_types::config::SizeMode */
+export type SizeMode = "limit" | "bitrate" | "quality";
+/** fn8_types::config::EncoderSpeed */
+export type EncoderSpeed = "fast" | "balanced" | "quality";
 
 /** fn8_types::config::ClipConfig */
 export interface ClipConfig {
   seconds: number;
+  /** Without Advanced mode the recorder uses at most 50,000,000. */
   limit_bytes: number;
   profile: EncodeProfile;
   copy_to_clipboard: boolean;
+  resolution: Resolution;
 }
 
 /** fn8_types::config::CaptureConfig */
@@ -134,6 +142,21 @@ export interface UpdatesConfig {
   check_online: boolean;
 }
 
+/** fn8_types::config::AdvancedConfig. Used only while `enabled` is true (`Config::clip_encode`). */
+export interface AdvancedConfig {
+  enabled: boolean;
+  size_mode: SizeMode;
+  /** Bits per second for size_mode "bitrate". */
+  video_bitrate: number;
+  /** 1 to 100 for size_mode "quality". */
+  quality: number;
+  /** Bits per pixel; null = the floor of the codec. */
+  min_bits_per_pixel: number | null;
+  encoder_speed: EncoderSpeed;
+  /** DXGI adapter description; null = the GPU that shows the game. */
+  gpu: string | null;
+}
+
 /** fn8_types::config::Config */
 export interface Config {
   clip: ClipConfig;
@@ -145,6 +168,7 @@ export interface Config {
   games: GamesConfig;
   ui: UiConfig;
   updates: UpdatesConfig;
+  advanced: AdvancedConfig;
   start_with_windows: boolean;
 }
 

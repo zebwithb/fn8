@@ -28,6 +28,7 @@ import updateInfo from "./fixtures/update_info.json";
 import { COPY_NEEDS_REENCODE, exportFailure } from "./format";
 import type {
   AppInfo,
+  AdvancedConfig,
   AudioConfig,
   CaptureConfig,
   ClipConfig,
@@ -165,7 +166,7 @@ const checks = {
   status,
   clips: array(clipMeta),
   config: object<Config>({
-    clip: object<ClipConfig>({ seconds: uint, limit_bytes: uint, profile: oneOf("fluid", "sharp", "classic"), copy_to_clipboard: bool }),
+    clip: object<ClipConfig>({ seconds: uint, limit_bytes: uint, profile: oneOf("fluid", "sharp", "classic"), copy_to_clipboard: bool, resolution: oneOf("auto", "720p", "1080p", "1440p", "2160p") }),
     capture: object<CaptureConfig>({ mode: oneOf("monitor", "window"), max_fps: uint, cursor: bool }),
     audio: object<AudioConfig>({ source: oneOf("game_only", "system", "off"), microphone: bool, microphone_device: nullable(str), discord_voice: bool, bitrate: uint, normalize: bool }),
     hotkey: object<HotkeyConfig>({ save_vk: uint }),
@@ -174,6 +175,15 @@ const checks = {
     games: object<GamesConfig>({ auto_arm: bool, allow: array(str), deny: array(str), folders: array(str) }),
     ui: object<UiConfig>({ theme: oneOf("dark", "light", "system") }),
     updates: object<UpdatesConfig>({ check_online: bool }),
+    advanced: object<AdvancedConfig>({
+      enabled: bool,
+      size_mode: oneOf("limit", "bitrate", "quality"),
+      video_bitrate: uint,
+      quality: uint,
+      min_bits_per_pixel: nullable(num),
+      encoder_speed: oneOf("fast", "balanced", "quality"),
+      gpu: nullable(str),
+    }),
     start_with_windows: bool,
   }),
   storage: object<StorageUsage>({ used_bytes: uint, cap_bytes: nullable(uint), clip_count: uint, clip_folder: str }),

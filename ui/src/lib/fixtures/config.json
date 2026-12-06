@@ -3,7 +3,8 @@
     "seconds": 30,
     "limit_bytes": 20000000,
     "profile": "fluid",
-    "copy_to_clipboard": true
+    "copy_to_clipboard": true,
+    "resolution": "auto"
   },
   "capture": {
     "mode": "window",
@@ -44,6 +45,15 @@
   },
   "updates": {
     "check_online": true
+  },
+  "advanced": {
+    "enabled": false,
+    "size_mode": "limit",
+    "video_bitrate": 20000000,
+    "quality": 80,
+    "min_bits_per_pixel": null,
+    "encoder_speed": "balanced",
+    "gpu": null
   },
   "start_with_windows": false
 }

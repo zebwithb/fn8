@@ -531,7 +531,7 @@ mod tests {
     /// normalization enabled and enforces the PLAN section 7 limit (`<= 1 s`).
     fn measure_30s_nvenc_save_with_normalization(limit_bytes: u64) -> (SavedClip, Duration) {
         use fn8_media::{AacEncoder, DEFAULT_AAC_BITRATE};
-        use fn8_types::budget::{pick_output, video_bitrate};
+        use fn8_types::budget::{OutputRule, pick_output, video_bitrate};
         use fn8_types::config::EncodeProfile;
         use fn8_types::media::{
             AudioChunk, Packet, PacketSink, Rational, StreamInfo, StreamKind, VideoCodec,
@@ -548,7 +548,7 @@ mod tests {
             1920,
             1080,
             v_bitrate,
-            60,
+            OutputRule::auto(60),
             EncodeProfile::Classic.encoding(true),
         );
         let fps = output.fps;

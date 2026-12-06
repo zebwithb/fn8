@@ -16,7 +16,7 @@ use fn8_media::{AacEncoder, AacSink, TrackRing};
 use fn8_ring::PacketRing;
 use fn8_types::Ticks;
 use fn8_types::budget::{
-    DEFAULT_AUDIO_BITRATE, NO_AV1_MARK, OutputFormat, pick_output, video_bitrate,
+    DEFAULT_AUDIO_BITRATE, NO_AV1_MARK, OutputFormat, OutputRule, pick_output, video_bitrate,
 };
 use fn8_types::config::{AudioConfig, AudioSource as ConfigAudioSource, EncodeProfile};
 use fn8_types::media::{
@@ -975,7 +975,13 @@ fn open_video(
     );
     let settings_for = |av1: bool| {
         let encoding = config.profile.encoding(av1);
-        let output = pick_output(source.0, source.1, bitrate, config.max_fps, encoding);
+        let output = pick_output(
+            source.0,
+            source.1,
+            bitrate,
+            OutputRule::auto(config.max_fps),
+            encoding,
+        );
         EncoderSettings {
             codec: encoding.codec,
             ..EncoderSettings::new(output, bitrate)

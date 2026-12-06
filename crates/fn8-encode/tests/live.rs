@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use fn8_capture::{CaptureTarget, GpuDevice};
 use fn8_encode::{EncoderSettings, VideoPipeline};
-use fn8_types::budget::pick_output;
+use fn8_types::budget::{OutputRule, pick_output};
 use fn8_types::config::EncodeProfile;
 use fn8_types::media::{Packet, PacketSink};
 
@@ -37,7 +37,7 @@ fn live_pipeline_primary_monitor() {
             width,
             height,
             bitrate,
-            60,
+            OutputRule::auto(60),
             EncodeProfile::Classic.encoding(true),
         ),
         bitrate,

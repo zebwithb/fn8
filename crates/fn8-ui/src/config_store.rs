@@ -5,8 +5,8 @@ use std::fs;
 use std::path::Path;
 
 use fn8_types::config::{
-    AudioConfig, CaptureConfig, ClipConfig, Config, ConfirmConfig, GamesConfig, HotkeyConfig,
-    StorageConfig, UiConfig, UpdatesConfig,
+    AdvancedConfig, AudioConfig, CaptureConfig, ClipConfig, Config, ConfirmConfig, GamesConfig,
+    HotkeyConfig, StorageConfig, UiConfig, UpdatesConfig,
 };
 use serde::Serialize;
 use toml_edit::{DocumentMut, Item, Table, TableLike, Value};
@@ -39,6 +39,7 @@ pub fn update_config_toml(existing_toml: &str, config: &Config) -> Result<String
         games,
         ui,
         updates,
+        advanced,
         start_with_windows,
     } = config;
     let root = doc.as_table_mut();
@@ -53,6 +54,7 @@ pub fn update_config_toml(existing_toml: &str, config: &Config) -> Result<String
         limit_bytes,
         profile,
         copy_to_clipboard,
+        resolution,
     } = clip;
     let t = section(root, "clip");
     set(t, "seconds", Some(edit_value(seconds)?));
@@ -61,6 +63,7 @@ pub fn update_config_toml(existing_toml: &str, config: &Config) -> Result<String
     // `clip.codec` of earlier builds: the profile replaces it.
     set(t, "codec", None);
     set(t, "copy_to_clipboard", Some(edit_value(copy_to_clipboard)?));
+    set(t, "resolution", Some(edit_value(resolution)?));
 
     let CaptureConfig {
         mode,
@@ -129,6 +132,28 @@ pub fn update_config_toml(existing_toml: &str, config: &Config) -> Result<String
     let UpdatesConfig { check_online } = updates;
     let t = section(root, "updates");
     set(t, "check_online", Some(edit_value(check_online)?));
+
+    let AdvancedConfig {
+        enabled,
+        size_mode,
+        video_bitrate,
+        quality,
+        min_bits_per_pixel,
+        encoder_speed,
+        gpu,
+    } = advanced;
+    let t = section(root, "advanced");
+    set(t, "enabled", Some(edit_value(enabled)?));
+    set(t, "size_mode", Some(edit_value(size_mode)?));
+    set(t, "video_bitrate", Some(edit_value(video_bitrate)?));
+    set(t, "quality", Some(edit_value(quality)?));
+    set(
+        t,
+        "min_bits_per_pixel",
+        min_bits_per_pixel.as_ref().map(edit_value).transpose()?,
+    );
+    set(t, "encoder_speed", Some(edit_value(encoder_speed)?));
+    set(t, "gpu", gpu.as_ref().map(edit_value).transpose()?);
 
     Ok(doc.to_string())
 }
@@ -210,7 +235,10 @@ fn edit_value<T: Serialize + ?Sized>(field: &T) -> Result<Value, BackendError> {
 mod tests {
     use std::path::PathBuf;
 
-    use fn8_types::config::{AudioSource, CaptureMode, EncodeProfile, Theme};
+    use fn8_types::budget::Resolution;
+    use fn8_types::config::{
+        AudioSource, CaptureMode, EncodeProfile, EncoderSpeed, SizeMode, Theme,
+    };
 
     use super::*;
 
@@ -247,6 +275,7 @@ answer = 42
                 limit_bytes: 20_000_000,
                 profile: EncodeProfile::Classic,
                 copy_to_clipboard: false,
+                resolution: Resolution::P1080,
             },
             capture: CaptureConfig {
                 mode: CaptureMode::Window,
@@ -281,6 +310,15 @@ answer = 42
             },
             updates: UpdatesConfig {
                 check_online: false,
+            },
+            advanced: AdvancedConfig {
+                enabled: true,
+                size_mode: SizeMode::Quality,
+                video_bitrate: 40_000_000,
+                quality: 90,
+                min_bits_per_pixel: Some(0.02),
+                encoder_speed: EncoderSpeed::Quality,
+                gpu: Some("Example GPU".into()),
             },
             start_with_windows: true,
         }
