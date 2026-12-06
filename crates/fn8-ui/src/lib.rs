@@ -79,6 +79,7 @@ pub mod error;
 pub mod export_queue;
 pub mod games;
 pub mod real;
+mod shell_icons;
 pub mod single_instance;
 mod system;
 pub mod types;
@@ -107,6 +108,10 @@ pub use types::{
 /// Starts `fn8.exe` first when its pipe is absent. `updated`: the version that
 /// `fn8-update.exe` just installed (`--updated <version>`).
 pub fn run(updated: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
+    if updated.is_some() {
+        // Before the window opens: its taskbar button then gets the icon of this version.
+        shell_icons::reload();
+    }
     let backend = RealBackend::open_default()?;
     if !system::recorder_pipe_exists(&fn8_ipc::pipe_name())
         && let Err(err) = system::start_recorder()

@@ -59,6 +59,7 @@ Measured on 2026-12-06 on a PC with Windows 11 at 100% display scale.
 3. Not measured, from the same source: at 125% scale the taskbar resizes the 40 px picture to 30 px, at 150% 48 px to 36 px, at 200% 64 px to 48 px. The list of the Start menu shows the 24 px picture.
 4. Before fn8 had `window_icon.rs`, the title bar showed the 32 px picture at 16 px. "F8" was not readable there (a capture of the real window).
 5. `b2-zoom.png` and `preview.png` draw the taskbar picture with the bicubic filter of Pillow (`taskbar_icon` in `preview.py`). The filter of Windows is not known, so the real taskbar differs a little.
+6. An update replaces the program at the same path, and Windows Explorer keeps the old pictures of its icon. Measured after the update from 0.1.178 (B) to 0.1.188 (B2): the title bar showed B2, and the taskbar and the Desktop shortcut showed B. So fn8 asks Explorer to load each icon again at its first start after an update (`crates/fn8-ui/src/shell_icons.rs`).
 
 ## Change the variant
 

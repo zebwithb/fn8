@@ -21,7 +21,7 @@ The app looks for a new version when its window opens and once an hour. A click 
 1. Look at the info bar `Update ready` with the version. Point to its `?` to read the notes.
 2. Click `Install`.
 
-fn8 downloads only the files that changed and shows the progress. `Cancel` stops the download. A failed or cancelled download changes nothing. Then the app closes, the updater replaces the files and starts the new version, and Settings > App shows `Updated · <version>`.
+fn8 downloads only the files that changed and shows the progress. `Cancel` stops the download. A failed or cancelled download changes nothing. Then the app closes, the updater replaces the files and starts the new version, and Settings > App shows `Updated · <version>`. At this start fn8 asks Windows to load its icons again, so the icons of the Desktop can blink one time.
 
 Settings > App > `Online check` off: fn8 makes no network calls. `Check` still looks on GitHub when you click it.
 

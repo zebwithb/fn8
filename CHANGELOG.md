@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.188
+## 0.1.189
 
 - New app icon: the F8 key with a gray front side.
 - The title bar shows a sharp icon.
