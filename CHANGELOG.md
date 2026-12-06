@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.217
+## 0.1.219
 
 - Settings > Clip: `Resolution` (Auto, 720p, 1080p, 1440p, 4K) at 60 fps. fn8 never scales a picture up.
 - `Advanced`: limits up to 1 GB, a fixed bitrate or a fixed quality, quality floor, up to 240 fps, audio bitrate, encoder speed, GPU choice.
@@ -9,6 +9,7 @@
 - Faster export: up to 2 times faster with edits.
 - Music apps (Spotify, browsers) get their own `Music` track. Desktop clips split the sound per app.
 - `fn8.exe --self-test` checks the video encoder of a PC.
+- Updates try again when Windows holds a file for a moment.
 - New app icon: the F8 key with a gray front side.
 - The title bar shows a sharp icon.
 - Settings > Games: `Index` lists your games. Each game has an `Off`/`On` switch.

@@ -11,6 +11,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use crate::manifest::{VERSION_FILE, VersionInfo, relative_path};
 use crate::package::Package;
@@ -89,7 +90,7 @@ impl Layout {
     /// `app.new` is deleted, and so is `app.failed` when its programs have ended.
     pub fn recover(&self) -> io::Result<()> {
         if !self.app().exists() && self.app_old().exists() {
-            std::fs::rename(self.app_old(), self.app())?;
+            rename_dir(&self.app_old(), &self.app())?;
             tracing::warn!("recovered {} from app.old", self.app().display());
         }
         remove_dir(&self.app_new())?;
@@ -132,10 +133,10 @@ impl Layout {
         before(Step::MoveOldAside)?;
         if self.app().exists() {
             remove_dir(&self.app_old())?;
-            std::fs::rename(self.app(), self.app_old())?;
+            rename_dir(&self.app(), &self.app_old())?;
         }
         before(Step::MoveNewIn)?;
-        std::fs::rename(&new, self.app())
+        rename_dir(&new, &self.app())
     }
 
     /// Deletes `app.old` after the new version works.
@@ -155,9 +156,9 @@ impl Layout {
         }
         remove_dir(&self.app_failed())?;
         if self.app().exists() {
-            std::fs::rename(self.app(), self.app_failed())?;
+            rename_dir(&self.app(), &self.app_failed())?;
         }
-        std::fs::rename(self.app_old(), self.app())?;
+        rename_dir(&self.app_old(), &self.app())?;
         if let Err(e) = remove_dir(&self.app_failed()) {
             tracing::warn!("app.failed stays until its programs end: {e}");
         }
@@ -171,6 +172,31 @@ fn remove_dir(dir: &Path) -> io::Result<()> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
         other => other,
     }
+}
+
+/// How long [`rename_dir`] tries again while Windows refuses the rename.
+const RENAME_RETRY: Duration = Duration::from_secs(5);
+
+/// Renames the folder `from` to `to`. Windows refuses a folder rename while any handle in it
+/// is open: a program that just ended can hold its exe for a moment, and an antivirus scans
+/// new files. A refusal (access denied, sharing violation) is tried again for
+/// [`RENAME_RETRY`]; other errors return at once.
+fn rename_dir(from: &Path, to: &Path) -> io::Result<()> {
+    let deadline = Instant::now() + RENAME_RETRY;
+    loop {
+        match std::fs::rename(from, to) {
+            Err(e) if is_refusal(&e) && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            other => return other,
+        }
+    }
+}
+
+/// True for the errors of a file that another program holds open.
+fn is_refusal(e: &io::Error) -> bool {
+    // 32 = ERROR_SHARING_VIOLATION, 33 = ERROR_LOCK_VIOLATION.
+    e.kind() == io::ErrorKind::PermissionDenied || matches!(e.raw_os_error(), Some(32 | 33))
 }
 
 #[cfg(test)]
