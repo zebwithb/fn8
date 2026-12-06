@@ -73,6 +73,7 @@ pub mod single_instance;
 mod system;
 pub mod types;
 mod window;
+pub mod window_icon;
 
 use std::sync::Arc;
 
@@ -137,8 +138,17 @@ pub fn run_with_backend(
                     Ok(Theme::Dark) | Err(_) => true,
                 };
                 window::apply_frame_style(&window, dark)?;
+                apply_window_icon(&window);
             }
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::ScaleFactorChanged { .. } = event
+                && window.label() == "main"
+                && let Some(window) = window.get_webview_window("main")
+            {
+                apply_window_icon(&window);
+            }
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_status,
@@ -185,4 +195,31 @@ pub fn run_with_backend(
             commands::take_updated,
         ])
         .run(tauri::generate_context!())
+}
+
+/// The icons that [`window_icon`] loaded for the window `main`.
+static MAIN_ICONS: std::sync::Mutex<window_icon::WindowIcons> =
+    std::sync::Mutex::new(window_icon::WindowIcons::new());
+
+/// Give `window` the small and large icon of the icon resource at its DPI.
+/// A failure writes 1 warning and keeps the current icon.
+fn apply_window_icon(window: &tauri::WebviewWindow) {
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::HiDpi::GetDpiForWindow;
+
+    let result = window
+        .hwnd()
+        .map_err(|err| err.to_string())
+        .and_then(|hwnd| {
+            // SAFETY: a null name gives the handle of the program; `hwnd` is the live window.
+            let (module, dpi) = unsafe { (GetModuleHandleW(None), GetDpiForWindow(hwnd)) };
+            let module = module.map_err(|err| err.to_string())?;
+            let mut icons = MAIN_ICONS.lock().unwrap_or_else(|p| p.into_inner());
+            icons
+                .apply(hwnd, module, dpi)
+                .map_err(|err| err.to_string())
+        });
+    if let Err(err) = result {
+        tracing::warn!("cannot set the window icons: {err}");
+    }
 }

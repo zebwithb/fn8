@@ -1,0 +1,116 @@
+//! The icons of the window: the small icon (title bar) and the large icon
+//! (taskbar, Alt+Tab), loaded at the true size from the icon resource.
+//!
+//! Tauri gives the window one RGBA picture of the large size as its small
+//! icon, so Windows shrinks it. [`WindowIcons::apply`] loads the picture of
+//! each exact size from the icon resource instead, for a DPI value.
+
+use windows::Win32::Foundation::{HMODULE, HWND, LPARAM, WPARAM};
+use windows::Win32::UI::HiDpi::GetSystemMetricsForDpi;
+use windows::Win32::UI::WindowsAndMessaging::{
+    DestroyIcon, HICON, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, SM_CXICON,
+    SM_CXSMICON, SM_CYICON, SM_CYSMICON, SYSTEM_METRICS_INDEX, SendMessageW, WM_SETICON,
+};
+use windows::core::PCWSTR;
+
+/// The resource ID of the app icon (the ID that tauri-build gives it).
+pub const APP_ICON_RESOURCE_ID: u16 = tauri::utils::platform::WINDOWS_APP_ICON_RESOURCE_ID;
+
+/// The small and the large icon that this module loaded and gave to a window.
+///
+/// It destroys its old icons only after the window has the new ones, and it
+/// never destroys an icon that it did not load. On drop it destroys its icons:
+/// drop it only after the window is gone or has other icons.
+#[derive(Debug, Default)]
+pub struct WindowIcons {
+    small: isize,
+    big: isize,
+}
+
+impl WindowIcons {
+    /// No icons loaded yet.
+    pub const fn new() -> Self {
+        Self { small: 0, big: 0 }
+    }
+
+    /// Load the small and the large icon for `dpi` from the icon resource
+    /// [`APP_ICON_RESOURCE_ID`] of `module`, and set them on `hwnd` with
+    /// `WM_SETICON` (`ICON_SMALL` and `ICON_BIG`).
+    ///
+    /// On an error the window keeps its current icons.
+    pub fn apply(&mut self, hwnd: HWND, module: HMODULE, dpi: u32) -> windows::core::Result<()> {
+        let small = load(module, dpi, SM_CXSMICON, SM_CYSMICON)?;
+        let big = match load(module, dpi, SM_CXICON, SM_CYICON) {
+            Ok(big) => big,
+            Err(err) => {
+                destroy(small);
+                return Err(err);
+            }
+        };
+        for (kind, icon) in [(ICON_SMALL, small), (ICON_BIG, big)] {
+            // SAFETY: `hwnd` is a window handle of the caller; WM_SETICON takes
+            // the icon handle as LPARAM and returns the previous icon.
+            unsafe {
+                SendMessageW(
+                    hwnd,
+                    WM_SETICON,
+                    Some(WPARAM(kind as usize)),
+                    Some(LPARAM(icon.0 as isize)),
+                );
+            }
+        }
+        destroy(HICON(self.small as _));
+        destroy(HICON(self.big as _));
+        self.small = small.0 as isize;
+        self.big = big.0 as isize;
+        Ok(())
+    }
+}
+
+impl Drop for WindowIcons {
+    fn drop(&mut self) {
+        destroy(HICON(self.small as _));
+        destroy(HICON(self.big as _));
+    }
+}
+
+/// Load the icon resource of `module` at the size of the metrics `cx`, `cy` for `dpi`.
+fn load(
+    module: HMODULE,
+    dpi: u32,
+    cx: SYSTEM_METRICS_INDEX,
+    cy: SYSTEM_METRICS_INDEX,
+) -> windows::core::Result<HICON> {
+    // SAFETY: GetSystemMetricsForDpi only reads system values.
+    let (w, h) = unsafe {
+        (
+            GetSystemMetricsForDpi(cx, dpi),
+            GetSystemMetricsForDpi(cy, dpi),
+        )
+    };
+    // SAFETY: the name is an integer resource ID (MAKEINTRESOURCE), and
+    // `module` is a module handle of the caller. Without LR_SHARED the icon
+    // belongs to this module, which destroys it with DestroyIcon.
+    let handle = unsafe {
+        LoadImageW(
+            Some(module.into()),
+            PCWSTR(usize::from(APP_ICON_RESOURCE_ID) as *const u16),
+            IMAGE_ICON,
+            w,
+            h,
+            LR_DEFAULTCOLOR,
+        )
+    }?;
+    Ok(HICON(handle.0))
+}
+
+/// Destroy an icon that this module loaded. A null handle does nothing.
+fn destroy(icon: HICON) {
+    if icon.is_invalid() {
+        return;
+    }
+    // SAFETY: `icon` came from LoadImageW without LR_SHARED, and no window uses it now.
+    if let Err(err) = unsafe { DestroyIcon(icon) } {
+        tracing::warn!("DestroyIcon failed: {err}");
+    }
+}
