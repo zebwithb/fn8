@@ -473,15 +473,18 @@ impl TrackAudio {
 }
 
 /// Compute the predicted export of `req` with `encoding` (the codec and the format order of
-/// the profile) by [`fn8_export::plan_source`], so the prediction and the export use the same
-/// rules: the export length after the speed, the picture after the crop, the profile floors
-/// and the export time. The source has one keyframe each whole second (fn8 clips).
+/// the profile) and `settings` (`ExportSettings::from(&config.clip_encode())`: resolution,
+/// frame rate, floor, audio bitrate, speed, GPU) by [`fn8_export::plan_source`], so the
+/// prediction and the export use the same rules: the export length after the speed, the
+/// picture after the crop, the profile floors and the export time. The source has one
+/// keyframe each whole second (fn8 clips).
 ///
 /// A size target never raises the bitrate above the source bitrate, so
 /// "Fit 50 MB" on a 14 MB clip does not make a larger file.
 pub fn predict_export_budget(
     req: &ExportPredictionRequest,
     encoding: Encoding,
+    settings: &ExportSettings,
 ) -> Result<ExportPrediction, BackendError> {
     let source = SourceInfo {
         width: req.source_width,
@@ -505,7 +508,7 @@ pub fn predict_export_budget(
         req.target.to_export(),
         mode,
         encoding,
-        &ExportSettings::default(),
+        settings,
     )?;
     Ok(ExportPrediction {
         target: req.target,
@@ -558,7 +561,11 @@ mod tests {
 
     /// [`predict_export_budget`] with the `Classic` profile (H.264).
     fn predict(req: &ExportPredictionRequest) -> Result<ExportPrediction, BackendError> {
-        predict_export_budget(req, EncodeProfile::Classic.encoding(true))
+        predict_export_budget(
+            req,
+            EncodeProfile::Classic.encoding(true),
+            &ExportSettings::default(),
+        )
     }
 
     fn request(target: ExportTarget, source_bytes: u64, end_ms: u32) -> ExportPredictionRequest {
@@ -616,11 +623,26 @@ mod tests {
         );
     }
 
+    /// The editor prediction follows the resolution of the config, as the export does.
+    #[test]
+    fn prediction_follows_the_resolution_of_the_config() {
+        let mut req = request(ExportTarget::Fit50Mb, 400_000_000, 30_000);
+        (req.source_width, req.source_height) = (2560, 1440);
+        let mut config = fn8_types::config::Config::default();
+        config.clip.resolution = fn8_types::budget::Resolution::P1080;
+        let settings = ExportSettings::from(&config.clip_encode());
+        let fluid = EncodeProfile::Fluid.encoding(true);
+        let fixed = predict_export_budget(&req, fluid, &settings).unwrap();
+        assert_eq!((fixed.output.width, fixed.output.height), (1920, 1080));
+        let auto = predict_export_budget(&req, fluid, &ExportSettings::default()).unwrap();
+        assert_eq!((auto.output.width, auto.output.height), (2560, 1440));
+    }
+
     #[test]
     fn fit_follows_the_profile_and_the_reported_encoder() {
         let req = request(ExportTarget::Fit20Mb, 400_000_000, 30_000);
         let format = |encoding| {
-            let p = predict_export_budget(&req, encoding).unwrap();
+            let p = predict_export_budget(&req, encoding, &ExportSettings::default()).unwrap();
             (p.output.width, p.output.height, p.output.fps)
         };
         assert_eq!(

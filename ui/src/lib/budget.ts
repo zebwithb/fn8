@@ -21,11 +21,13 @@ const U32_MAX = 4_294_967_295;
 /** About 1 KB/s of MP4 overhead (fn8_export plan.rs). */
 const MP4_OVERHEAD_BYTES_PER_SECOND = 1000;
 
-// The export time model of fn8_export plan.rs (measured on an RTX 4070).
-const START_MS = 400;
-const DECODE_MS_PER_MPIXEL = 0.55;
-const ENCODE_MS_PER_MPIXEL = 1.1;
-const TEXT_MS_PER_MPIXEL = 2.5;
+// The export time model of fn8_export plan.rs (measured on an RTX 4070). Decode and encode
+// run on 2 threads, so the slower of the 2 counts. The prediction does not know the source
+// codec (decode as H.264) and uses the `Balanced` encoder speed.
+const START_MS = 300;
+const DECODE_MS_PER_MPIXEL = 0.45;
+const ENCODE_MS_PER_MPIXEL: Record<VideoCodec, number> = { h264: 0.7, av1: 0.62 };
+const TEXT_MS_PER_MPIXEL = 1.7;
 const SMOOTH_MS_PER_MPIXEL = 78;
 const SMOOTH_START_MS = 1700;
 const COPY_MS_PER_SECOND = 10;
@@ -117,7 +119,7 @@ export function keptMs(segments: Segment[]): number {
 }
 
 /** fn8_export estimate_ms: the export time of a re-encode in ms. */
-function estimateMs(req: ExportPredictionRequest, edits: ClipEdits, kept: KeptSegment[], output: OutputFormat, exportMs: number): number {
+function estimateMs(req: ExportPredictionRequest, edits: ClipEdits, kept: KeptSegment[], output: OutputFormat, exportMs: number, codec: VideoCodec): number {
   const mpixel = (w: number, h: number) => (w * h) / 1e6;
   const decodedFrames = (keptMs(kept) / 1000) * req.source_fps;
   const outFrames = Math.ceil((exportMs * output.fps) / 1000);
@@ -127,11 +129,9 @@ function estimateMs(req: ExportPredictionRequest, edits: ClipEdits, kept: KeptSe
     0,
   );
   const textFrames = (textMs / 1000) * output.fps;
-  let total =
-    START_MS +
-    decodedFrames * mpixel(req.source_width, req.source_height) * DECODE_MS_PER_MPIXEL +
-    outFrames * outMpixel * ENCODE_MS_PER_MPIXEL +
-    textFrames * outMpixel * TEXT_MS_PER_MPIXEL;
+  const decode = decodedFrames * mpixel(req.source_width, req.source_height) * DECODE_MS_PER_MPIXEL;
+  const encode = outFrames * outMpixel * ENCODE_MS_PER_MPIXEL[codec] + textFrames * outMpixel * TEXT_MS_PER_MPIXEL;
+  let total = START_MS + Math.max(decode, encode);
   if (edits.smooth) {
     const chunks = kept.reduce((sum, s) => {
       const frames = Math.floor((speedOutputMs(s.speed, s.end_ms - s.start_ms) * output.fps) / 1000);
@@ -174,7 +174,7 @@ export function predictExport(req: ExportPredictionRequest, encoding: Encoding =
     audio_bitrate: req.audio_bitrate,
     output,
     fits_limit: limit === null || predicted <= limit,
-    estimated_ms: req.keyframe_copy ? Math.round(START_MS + seconds * COPY_MS_PER_SECOND) : estimateMs(req, req.edits, kept, output, exportMs),
+    estimated_ms: req.keyframe_copy ? Math.round(START_MS + seconds * COPY_MS_PER_SECOND) : estimateMs(req, req.edits, kept, output, exportMs, encoding.codec),
   });
 
   if (req.keyframe_copy) {

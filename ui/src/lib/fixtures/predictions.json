@@ -48,7 +48,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4677
+      "estimated_ms": 1907
     }
   },
   {
@@ -100,7 +100,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4677
+      "estimated_ms": 1907
     }
   },
   {
@@ -152,7 +152,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4677
+      "estimated_ms": 2114
     }
   },
   {
@@ -210,7 +210,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2738
+      "estimated_ms": 1466
     }
   },
   {
@@ -268,7 +268,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2738
+      "estimated_ms": 1466
     }
   },
   {
@@ -326,7 +326,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2738
+      "estimated_ms": 1466
     }
   },
   {
@@ -378,7 +378,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 700
+      "estimated_ms": 600
     }
   },
   {
@@ -430,7 +430,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 775
     }
   },
   {
@@ -482,7 +482,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 775
     }
   },
   {
@@ -534,7 +534,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 721
     }
   },
   {
@@ -592,7 +592,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 721
     }
   },
   {
@@ -650,7 +650,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 1012
+      "estimated_ms": 605
     }
   },
   {
@@ -708,7 +708,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1012
+      "estimated_ms": 605
     }
   },
   {
@@ -760,7 +760,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 490
+      "estimated_ms": 390
     }
   },
   {
@@ -812,7 +812,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4320
+      "estimated_ms": 1963
     }
   },
   {
@@ -864,7 +864,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4320
+      "estimated_ms": 1963
     }
   },
   {
@@ -916,7 +916,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4320
+      "estimated_ms": 1773
     }
   },
   {
@@ -974,7 +974,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2543
+      "estimated_ms": 1369
     }
   },
   {
@@ -1032,7 +1032,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2543
+      "estimated_ms": 1369
     }
   },
   {
@@ -1090,7 +1090,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2543
+      "estimated_ms": 1369
     }
   },
   {
@@ -1142,7 +1142,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 680
+      "estimated_ms": 580
     }
   },
   {
@@ -1218,7 +1218,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3608
+      "estimated_ms": 1505
     }
   },
   {
@@ -1294,7 +1294,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3608
+      "estimated_ms": 1505
     }
   },
   {
@@ -1370,7 +1370,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3608
+      "estimated_ms": 1661
     }
   },
   {
@@ -1452,7 +1452,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2838
+      "estimated_ms": 1175
     }
   },
   {
@@ -1534,7 +1534,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2153
+      "estimated_ms": 1175
     }
   },
   {
@@ -1616,7 +1616,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2153
+      "estimated_ms": 1175
     }
   },
   {
@@ -1692,7 +1692,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 630
+      "estimated_ms": 530
     }
   },
   {
@@ -1762,7 +1762,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4392
+      "estimated_ms": 1907
     }
   },
   {
@@ -1832,7 +1832,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4392
+      "estimated_ms": 2114
     }
   },
   {
@@ -1902,7 +1902,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4392
+      "estimated_ms": 1907
     }
   },
   {
@@ -1978,7 +1978,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2453
+      "estimated_ms": 1233
     }
   },
   {
@@ -2054,7 +2054,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2453
+      "estimated_ms": 1233
     }
   },
   {
@@ -2130,7 +2130,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2453
+      "estimated_ms": 1233
     }
   },
   {
@@ -2182,7 +2182,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2650
+      "estimated_ms": 1428
     }
   },
   {
@@ -2234,7 +2234,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2650
+      "estimated_ms": 1428
     }
   },
   {
@@ -2286,7 +2286,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2650
+      "estimated_ms": 1428
     }
   },
   {
@@ -2344,7 +2344,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2650
+      "estimated_ms": 1428
     }
   },
   {
@@ -2402,7 +2402,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2056
+      "estimated_ms": 1428
     }
   },
   {
@@ -2460,7 +2460,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2056
+      "estimated_ms": 1428
     }
   },
   {
@@ -2512,7 +2512,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 7528
+      "estimated_ms": 3514
     }
   },
   {
@@ -2564,7 +2564,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4677
+      "estimated_ms": 2114
     }
   },
   {
@@ -2616,7 +2616,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 7528
+      "estimated_ms": 3514
     }
   },
   {
@@ -2674,7 +2674,7 @@
         "below_quality_floor": true
       },
       "fits_limit": true,
-      "estimated_ms": 3650
+      "estimated_ms": 1466
     }
   },
   {
@@ -2732,7 +2732,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 3650
+      "estimated_ms": 1466
     }
   },
   {
@@ -2790,7 +2790,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3650
+      "estimated_ms": 1466
     }
   },
   {
@@ -2857,7 +2857,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2440
+      "estimated_ms": 1466
     }
   },
   {
@@ -2924,7 +2924,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2440
+      "estimated_ms": 1466
     }
   },
   {
@@ -2991,7 +2991,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2440
+      "estimated_ms": 1466
     }
   },
   {
@@ -3064,7 +3064,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2440
+      "estimated_ms": 1466
     }
   },
   {
@@ -3137,7 +3137,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2022
+      "estimated_ms": 1466
     }
   },
   {
@@ -3210,7 +3210,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2022
+      "estimated_ms": 1466
     }
   },
   {
@@ -3283,7 +3283,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 62489
+      "estimated_ms": 61493
     }
   },
   {
@@ -3356,7 +3356,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 62489
+      "estimated_ms": 61493
     }
   },
   {
@@ -3429,7 +3429,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 62489
+      "estimated_ms": 61493
     }
   },
   {
@@ -3508,7 +3508,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 62489
+      "estimated_ms": 61493
     }
   },
   {
@@ -3587,7 +3587,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 25233
+      "estimated_ms": 24706
     }
   },
   {
@@ -3666,7 +3666,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 25233
+      "estimated_ms": 24706
     }
   },
   {
@@ -3718,7 +3718,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4677
+      "estimated_ms": 1907
     }
   },
   {
@@ -3770,7 +3770,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4677
+      "estimated_ms": 2114
     }
   },
   {
@@ -3822,7 +3822,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4677
+      "estimated_ms": 1907
     }
   },
   {
@@ -3880,7 +3880,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3251
+      "estimated_ms": 1466
     }
   },
   {
@@ -3938,7 +3938,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2738
+      "estimated_ms": 1466
     }
   },
   {
@@ -3996,7 +3996,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2738
+      "estimated_ms": 1466
     }
   },
   {
@@ -4048,7 +4048,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 700
+      "estimated_ms": 600
     }
   },
   {
@@ -4100,7 +4100,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 775
     }
   },
   {
@@ -4152,7 +4152,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 721
     }
   },
   {
@@ -4204,7 +4204,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 775
     }
   },
   {
@@ -4262,7 +4262,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 775
     }
   },
   {
@@ -4320,7 +4320,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 1012
+      "estimated_ms": 605
     }
   },
   {
@@ -4378,7 +4378,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1012
+      "estimated_ms": 605
     }
   },
   {
@@ -4430,7 +4430,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 490
+      "estimated_ms": 390
     }
   },
   {
@@ -4482,7 +4482,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4320
+      "estimated_ms": 1773
     }
   },
   {
@@ -4534,7 +4534,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4320
+      "estimated_ms": 1773
     }
   },
   {
@@ -4586,7 +4586,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4320
+      "estimated_ms": 1963
     }
   },
   {
@@ -4644,7 +4644,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2543
+      "estimated_ms": 1369
     }
   },
   {
@@ -4702,7 +4702,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2543
+      "estimated_ms": 1369
     }
   },
   {
@@ -4760,7 +4760,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2543
+      "estimated_ms": 1369
     }
   },
   {
@@ -4812,7 +4812,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 680
+      "estimated_ms": 580
     }
   },
   {
@@ -4888,7 +4888,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3608
+      "estimated_ms": 1661
     }
   },
   {
@@ -4964,7 +4964,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3608
+      "estimated_ms": 1661
     }
   },
   {
@@ -5040,7 +5040,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3608
+      "estimated_ms": 1505
     }
   },
   {
@@ -5122,7 +5122,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2538
+      "estimated_ms": 1175
     }
   },
   {
@@ -5204,7 +5204,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2153
+      "estimated_ms": 1175
     }
   },
   {
@@ -5286,7 +5286,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2153
+      "estimated_ms": 1175
     }
   },
   {
@@ -5362,7 +5362,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 630
+      "estimated_ms": 530
     }
   },
   {
@@ -5432,7 +5432,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4392
+      "estimated_ms": 2114
     }
   },
   {
@@ -5502,7 +5502,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4392
+      "estimated_ms": 2114
     }
   },
   {
@@ -5572,7 +5572,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4392
+      "estimated_ms": 1907
     }
   },
   {
@@ -5648,7 +5648,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2453
+      "estimated_ms": 1233
     }
   },
   {
@@ -5724,7 +5724,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2453
+      "estimated_ms": 1233
     }
   },
   {
@@ -5800,7 +5800,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2453
+      "estimated_ms": 1233
     }
   },
   {
@@ -5852,7 +5852,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2650
+      "estimated_ms": 1428
     }
   },
   {
@@ -5904,7 +5904,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2650
+      "estimated_ms": 1428
     }
   },
   {
@@ -5956,7 +5956,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2650
+      "estimated_ms": 1428
     }
   },
   {
@@ -6014,7 +6014,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2650
+      "estimated_ms": 1428
     }
   },
   {
@@ -6072,7 +6072,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2056
+      "estimated_ms": 1428
     }
   },
   {
@@ -6130,7 +6130,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2056
+      "estimated_ms": 1428
     }
   },
   {
@@ -6182,7 +6182,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 7528
+      "estimated_ms": 3929
     }
   },
   {
@@ -6234,7 +6234,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4677
+      "estimated_ms": 2114
     }
   },
   {
@@ -6286,7 +6286,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 7528
+      "estimated_ms": 3514
     }
   },
   {
@@ -6344,7 +6344,7 @@
         "below_quality_floor": true
       },
       "fits_limit": true,
-      "estimated_ms": 3650
+      "estimated_ms": 1466
     }
   },
   {
@@ -6402,7 +6402,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 3650
+      "estimated_ms": 1466
     }
   },
   {
@@ -6460,7 +6460,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3650
+      "estimated_ms": 1466
     }
   },
   {
@@ -6527,7 +6527,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2440
+      "estimated_ms": 1466
     }
   },
   {
@@ -6594,7 +6594,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2440
+      "estimated_ms": 1466
     }
   },
   {
@@ -6661,7 +6661,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2440
+      "estimated_ms": 1466
     }
   },
   {
@@ -6734,7 +6734,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2440
+      "estimated_ms": 1466
     }
   },
   {
@@ -6807,7 +6807,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2022
+      "estimated_ms": 1466
     }
   },
   {
@@ -6880,7 +6880,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2022
+      "estimated_ms": 1466
     }
   },
   {
@@ -6953,7 +6953,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 62489
+      "estimated_ms": 61493
     }
   },
   {
@@ -7026,7 +7026,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 62489
+      "estimated_ms": 61493
     }
   },
   {
@@ -7099,7 +7099,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 62489
+      "estimated_ms": 61493
     }
   },
   {
@@ -7178,7 +7178,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 62489
+      "estimated_ms": 61493
     }
   },
   {
@@ -7257,7 +7257,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 25233
+      "estimated_ms": 24706
     }
   },
   {
@@ -7336,7 +7336,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 25233
+      "estimated_ms": 24706
     }
   },
   {
@@ -7388,7 +7388,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4677
+      "estimated_ms": 2114
     }
   },
   {
@@ -7440,7 +7440,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4677
+      "estimated_ms": 1907
     }
   },
   {
@@ -7492,7 +7492,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4677
+      "estimated_ms": 1907
     }
   },
   {
@@ -7550,7 +7550,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2738
+      "estimated_ms": 1466
     }
   },
   {
@@ -7608,7 +7608,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2738
+      "estimated_ms": 1466
     }
   },
   {
@@ -7666,7 +7666,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2738
+      "estimated_ms": 1466
     }
   },
   {
@@ -7718,7 +7718,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 700
+      "estimated_ms": 600
     }
   },
   {
@@ -7770,7 +7770,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 775
     }
   },
   {
@@ -7822,7 +7822,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 721
     }
   },
   {
@@ -7874,7 +7874,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 775
     }
   },
   {
@@ -7932,7 +7932,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 721
     }
   },
   {
@@ -7990,7 +7990,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 1012
+      "estimated_ms": 605
     }
   },
   {
@@ -8048,7 +8048,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1012
+      "estimated_ms": 605
     }
   },
   {
@@ -8100,7 +8100,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 490
+      "estimated_ms": 390
     }
   },
   {
@@ -8152,7 +8152,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4320
+      "estimated_ms": 1773
     }
   },
   {
@@ -8204,7 +8204,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4320
+      "estimated_ms": 1963
     }
   },
   {
@@ -8256,7 +8256,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4320
+      "estimated_ms": 1773
     }
   },
   {
@@ -8314,7 +8314,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3014
+      "estimated_ms": 1369
     }
   },
   {
@@ -8372,7 +8372,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2543
+      "estimated_ms": 1369
     }
   },
   {
@@ -8430,7 +8430,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2543
+      "estimated_ms": 1369
     }
   },
   {
@@ -8482,7 +8482,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 680
+      "estimated_ms": 580
     }
   },
   {
@@ -8558,7 +8558,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3608
+      "estimated_ms": 1661
     }
   },
   {
@@ -8634,7 +8634,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3608
+      "estimated_ms": 1505
     }
   },
   {
@@ -8710,7 +8710,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3608
+      "estimated_ms": 1661
     }
   },
   {
@@ -8792,7 +8792,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2538
+      "estimated_ms": 1175
     }
   },
   {
@@ -8874,7 +8874,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2153
+      "estimated_ms": 1175
     }
   },
   {
@@ -8956,7 +8956,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2153
+      "estimated_ms": 1175
     }
   },
   {
@@ -9032,7 +9032,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 630
+      "estimated_ms": 530
     }
   },
   {
@@ -9102,7 +9102,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4392
+      "estimated_ms": 1907
     }
   },
   {
@@ -9172,7 +9172,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4392
+      "estimated_ms": 1907
     }
   },
   {
@@ -9242,7 +9242,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4392
+      "estimated_ms": 2114
     }
   },
   {
@@ -9318,7 +9318,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2453
+      "estimated_ms": 1233
     }
   },
   {
@@ -9394,7 +9394,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2453
+      "estimated_ms": 1233
     }
   },
   {
@@ -9470,7 +9470,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2453
+      "estimated_ms": 1233
     }
   },
   {
@@ -9522,7 +9522,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2650
+      "estimated_ms": 1428
     }
   },
   {
@@ -9574,7 +9574,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2650
+      "estimated_ms": 1428
     }
   },
   {
@@ -9626,7 +9626,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2650
+      "estimated_ms": 1428
     }
   },
   {
@@ -9684,7 +9684,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2650
+      "estimated_ms": 1428
     }
   },
   {
@@ -9742,7 +9742,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2056
+      "estimated_ms": 1428
     }
   },
   {
@@ -9800,7 +9800,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2056
+      "estimated_ms": 1428
     }
   },
   {
@@ -9852,7 +9852,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 7528
+      "estimated_ms": 3514
     }
   },
   {
@@ -9904,7 +9904,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4677
+      "estimated_ms": 1907
     }
   },
   {
@@ -9956,7 +9956,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 7528
+      "estimated_ms": 3929
     }
   },
   {
@@ -10014,7 +10014,7 @@
         "below_quality_floor": true
       },
       "fits_limit": true,
-      "estimated_ms": 3650
+      "estimated_ms": 1466
     }
   },
   {
@@ -10072,7 +10072,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 3650
+      "estimated_ms": 1466
     }
   },
   {
@@ -10130,7 +10130,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3650
+      "estimated_ms": 1466
     }
   },
   {
@@ -10197,7 +10197,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2440
+      "estimated_ms": 1466
     }
   },
   {
@@ -10264,7 +10264,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2440
+      "estimated_ms": 1466
     }
   },
   {
@@ -10331,7 +10331,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2440
+      "estimated_ms": 1466
     }
   },
   {
@@ -10404,7 +10404,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2440
+      "estimated_ms": 1466
     }
   },
   {
@@ -10477,7 +10477,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2022
+      "estimated_ms": 1466
     }
   },
   {
@@ -10550,7 +10550,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2022
+      "estimated_ms": 1466
     }
   },
   {
@@ -10623,7 +10623,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 62489
+      "estimated_ms": 61493
     }
   },
   {
@@ -10696,7 +10696,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 62489
+      "estimated_ms": 61493
     }
   },
   {
@@ -10769,7 +10769,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 62489
+      "estimated_ms": 61493
     }
   },
   {
@@ -10848,7 +10848,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 62489
+      "estimated_ms": 61493
     }
   },
   {
@@ -10927,7 +10927,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 25233
+      "estimated_ms": 24706
     }
   },
   {
@@ -11006,7 +11006,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 25233
+      "estimated_ms": 24706
     }
   },
   {
@@ -11058,7 +11058,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4677
+      "estimated_ms": 1907
     }
   },
   {
@@ -11110,7 +11110,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4677
+      "estimated_ms": 2114
     }
   },
   {
@@ -11162,7 +11162,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4677
+      "estimated_ms": 2114
     }
   },
   {
@@ -11220,7 +11220,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3251
+      "estimated_ms": 1466
     }
   },
   {
@@ -11278,7 +11278,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2738
+      "estimated_ms": 1466
     }
   },
   {
@@ -11336,7 +11336,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2738
+      "estimated_ms": 1466
     }
   },
   {
@@ -11388,7 +11388,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 700
+      "estimated_ms": 600
     }
   },
   {
@@ -11440,7 +11440,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 721
     }
   },
   {
@@ -11492,7 +11492,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 775
     }
   },
   {
@@ -11544,7 +11544,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 775
     }
   },
   {
@@ -11602,7 +11602,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 721
     }
   },
   {
@@ -11660,7 +11660,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 1012
+      "estimated_ms": 605
     }
   },
   {
@@ -11718,7 +11718,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1012
+      "estimated_ms": 605
     }
   },
   {
@@ -11770,7 +11770,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 490
+      "estimated_ms": 390
     }
   },
   {
@@ -11822,7 +11822,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4320
+      "estimated_ms": 1963
     }
   },
   {
@@ -11874,7 +11874,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4320
+      "estimated_ms": 1773
     }
   },
   {
@@ -11926,7 +11926,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4320
+      "estimated_ms": 1773
     }
   },
   {
@@ -11984,7 +11984,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2543
+      "estimated_ms": 1369
     }
   },
   {
@@ -12042,7 +12042,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2543
+      "estimated_ms": 1369
     }
   },
   {
@@ -12100,7 +12100,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2543
+      "estimated_ms": 1369
     }
   },
   {
@@ -12152,7 +12152,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 680
+      "estimated_ms": 580
     }
   },
   {
@@ -12228,7 +12228,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3608
+      "estimated_ms": 1661
     }
   },
   {
@@ -12304,7 +12304,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3608
+      "estimated_ms": 1505
     }
   },
   {
@@ -12380,7 +12380,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3608
+      "estimated_ms": 1661
     }
   },
   {
@@ -12462,7 +12462,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2838
+      "estimated_ms": 1175
     }
   },
   {
@@ -12544,7 +12544,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2153
+      "estimated_ms": 1175
     }
   },
   {
@@ -12626,7 +12626,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2153
+      "estimated_ms": 1175
     }
   },
   {
@@ -12702,7 +12702,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 630
+      "estimated_ms": 530
     }
   },
   {
@@ -12754,7 +12754,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 8954
+      "estimated_ms": 3514
     }
   },
   {
@@ -12806,7 +12806,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 6102
+      "estimated_ms": 2633
     }
   },
   {
@@ -12858,7 +12858,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 8954
+      "estimated_ms": 3514
     }
   },
   {
@@ -12916,7 +12916,7 @@
         "below_quality_floor": true
       },
       "fits_limit": true,
-      "estimated_ms": 5076
+      "estimated_ms": 2633
     }
   },
   {
@@ -12974,7 +12974,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 5076
+      "estimated_ms": 2633
     }
   },
   {
@@ -13032,7 +13032,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 5076
+      "estimated_ms": 2633
     }
   },
   {
@@ -13084,7 +13084,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1000
+      "estimated_ms": 900
     }
   },
   {
@@ -13136,7 +13136,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 775
     }
   },
   {
@@ -13188,7 +13188,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 721
     }
   },
   {
@@ -13240,7 +13240,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 775
     }
   },
   {
@@ -13298,7 +13298,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 775
     }
   },
   {
@@ -13356,7 +13356,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 1012
+      "estimated_ms": 605
     }
   },
   {
@@ -13414,7 +13414,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1012
+      "estimated_ms": 605
     }
   },
   {
@@ -13466,7 +13466,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 490
+      "estimated_ms": 390
     }
   },
   {
@@ -13518,7 +13518,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 8597
+      "estimated_ms": 3380
     }
   },
   {
@@ -13570,7 +13570,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 5865
+      "estimated_ms": 2536
     }
   },
   {
@@ -13622,7 +13622,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 8597
+      "estimated_ms": 3778
     }
   },
   {
@@ -13680,7 +13680,7 @@
         "below_quality_floor": true
       },
       "fits_limit": true,
-      "estimated_ms": 4881
+      "estimated_ms": 2536
     }
   },
   {
@@ -13738,7 +13738,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 4881
+      "estimated_ms": 2536
     }
   },
   {
@@ -13796,7 +13796,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4881
+      "estimated_ms": 2536
     }
   },
   {
@@ -13848,7 +13848,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 980
+      "estimated_ms": 880
     }
   },
   {
@@ -13924,7 +13924,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 6815
+      "estimated_ms": 3022
     }
   },
   {
@@ -14000,7 +14000,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 5276
+      "estimated_ms": 2050
     }
   },
   {
@@ -14076,7 +14076,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 6815
+      "estimated_ms": 2711
     }
   },
   {
@@ -14158,7 +14158,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3907
+      "estimated_ms": 2050
     }
   },
   {
@@ -14240,7 +14240,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 3907
+      "estimated_ms": 2050
     }
   },
   {
@@ -14322,7 +14322,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3907
+      "estimated_ms": 2050
     }
   },
   {
@@ -14398,7 +14398,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 850
+      "estimated_ms": 750
     }
   },
   {
@@ -14468,7 +14468,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 8383
+      "estimated_ms": 3929
     }
   },
   {
@@ -14538,7 +14538,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 5532
+      "estimated_ms": 2166
     }
   },
   {
@@ -14608,7 +14608,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 8383
+      "estimated_ms": 3514
     }
   },
   {
@@ -14684,7 +14684,7 @@
         "below_quality_floor": true
       },
       "fits_limit": true,
-      "estimated_ms": 4506
+      "estimated_ms": 2166
     }
   },
   {
@@ -14760,7 +14760,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 4506
+      "estimated_ms": 2166
     }
   },
   {
@@ -14836,7 +14836,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4506
+      "estimated_ms": 2166
     }
   },
   {
@@ -14888,7 +14888,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4977
+      "estimated_ms": 2594
     }
   },
   {
@@ -14940,7 +14940,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4977
+      "estimated_ms": 2594
     }
   },
   {
@@ -14992,7 +14992,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4977
+      "estimated_ms": 2594
     }
   },
   {
@@ -15050,7 +15050,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4336
+      "estimated_ms": 2594
     }
   },
   {
@@ -15108,7 +15108,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 3770
+      "estimated_ms": 2594
     }
   },
   {
@@ -15166,7 +15166,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3770
+      "estimated_ms": 2594
     }
   },
   {
@@ -15218,7 +15218,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 14656
+      "estimated_ms": 7558
     }
   },
   {
@@ -15270,7 +15270,7 @@
         "below_quality_floor": true
       },
       "fits_limit": true,
-      "estimated_ms": 6901
+      "estimated_ms": 2633
     }
   },
   {
@@ -15322,7 +15322,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 14656
+      "estimated_ms": 6728
     }
   },
   {
@@ -15380,7 +15380,7 @@
         "below_quality_floor": true
       },
       "fits_limit": true,
-      "estimated_ms": 6901
+      "estimated_ms": 2633
     }
   },
   {
@@ -15438,7 +15438,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 6901
+      "estimated_ms": 2633
     }
   },
   {
@@ -15496,7 +15496,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 6901
+      "estimated_ms": 2633
     }
   },
   {
@@ -15563,7 +15563,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4430
+      "estimated_ms": 2633
     }
   },
   {
@@ -15630,7 +15630,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4430
+      "estimated_ms": 2633
     }
   },
   {
@@ -15697,7 +15697,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4430
+      "estimated_ms": 2633
     }
   },
   {
@@ -15770,7 +15770,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4430
+      "estimated_ms": 2633
     }
   },
   {
@@ -15843,7 +15843,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 3628
+      "estimated_ms": 2633
     }
   },
   {
@@ -15916,7 +15916,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3628
+      "estimated_ms": 2633
     }
   },
   {
@@ -15989,7 +15989,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 121075
+      "estimated_ms": 119286
     }
   },
   {
@@ -16062,7 +16062,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 121075
+      "estimated_ms": 119286
     }
   },
   {
@@ -16135,7 +16135,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 121075
+      "estimated_ms": 119286
     }
   },
   {
@@ -16214,7 +16214,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 121075
+      "estimated_ms": 119286
     }
   },
   {
@@ -16293,7 +16293,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 48334
+      "estimated_ms": 47412
     }
   },
   {
@@ -16372,7 +16372,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 48334
+      "estimated_ms": 47412
     }
   },
   {
@@ -16424,7 +16424,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4677
+      "estimated_ms": 2114
     }
   },
   {
@@ -16476,7 +16476,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4677
+      "estimated_ms": 1907
     }
   },
   {
@@ -16528,7 +16528,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4677
+      "estimated_ms": 1907
     }
   },
   {
@@ -16586,7 +16586,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2738
+      "estimated_ms": 1466
     }
   },
   {
@@ -16644,7 +16644,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2738
+      "estimated_ms": 1466
     }
   },
   {
@@ -16702,7 +16702,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2738
+      "estimated_ms": 1466
     }
   },
   {
@@ -16754,7 +16754,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 700
+      "estimated_ms": 600
     }
   },
   {
@@ -16806,7 +16806,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 775
     }
   },
   {
@@ -16858,7 +16858,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 721
     }
   },
   {
@@ -16910,7 +16910,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 775
     }
   },
   {
@@ -16968,7 +16968,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 721
     }
   },
   {
@@ -17026,7 +17026,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 1012
+      "estimated_ms": 605
     }
   },
   {
@@ -17084,7 +17084,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1012
+      "estimated_ms": 605
     }
   },
   {
@@ -17136,7 +17136,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 490
+      "estimated_ms": 390
     }
   },
   {
@@ -17188,7 +17188,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4320
+      "estimated_ms": 1773
     }
   },
   {
@@ -17240,7 +17240,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4320
+      "estimated_ms": 1963
     }
   },
   {
@@ -17292,7 +17292,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4320
+      "estimated_ms": 1773
     }
   },
   {
@@ -17350,7 +17350,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3014
+      "estimated_ms": 1369
     }
   },
   {
@@ -17408,7 +17408,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2543
+      "estimated_ms": 1369
     }
   },
   {
@@ -17466,7 +17466,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2543
+      "estimated_ms": 1369
     }
   },
   {
@@ -17518,7 +17518,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 680
+      "estimated_ms": 580
     }
   },
   {
@@ -17594,7 +17594,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3608
+      "estimated_ms": 1661
     }
   },
   {
@@ -17670,7 +17670,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3608
+      "estimated_ms": 1505
     }
   },
   {
@@ -17746,7 +17746,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3608
+      "estimated_ms": 1661
     }
   },
   {
@@ -17828,7 +17828,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2538
+      "estimated_ms": 1175
     }
   },
   {
@@ -17910,7 +17910,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2153
+      "estimated_ms": 1175
     }
   },
   {
@@ -17992,7 +17992,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2153
+      "estimated_ms": 1175
     }
   },
   {
@@ -18068,7 +18068,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 630
+      "estimated_ms": 530
     }
   },
   {
@@ -18120,7 +18120,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4677
+      "estimated_ms": 1907
     }
   },
   {
@@ -18172,7 +18172,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4677
+      "estimated_ms": 1907
     }
   },
   {
@@ -18224,7 +18224,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4677
+      "estimated_ms": 2114
     }
   },
   {
@@ -18282,7 +18282,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2738
+      "estimated_ms": 1466
     }
   },
   {
@@ -18340,7 +18340,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2738
+      "estimated_ms": 1466
     }
   },
   {
@@ -18398,7 +18398,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2738
+      "estimated_ms": 1466
     }
   },
   {
@@ -18450,7 +18450,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 700
+      "estimated_ms": 600
     }
   },
   {
@@ -18502,7 +18502,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 775
     }
   },
   {
@@ -18554,7 +18554,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 775
     }
   },
   {
@@ -18606,7 +18606,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 721
     }
   },
   {
@@ -18664,7 +18664,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 721
     }
   },
   {
@@ -18722,7 +18722,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 1012
+      "estimated_ms": 605
     }
   },
   {
@@ -18780,7 +18780,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1012
+      "estimated_ms": 605
     }
   },
   {
@@ -18832,7 +18832,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 490
+      "estimated_ms": 390
     }
   },
   {
@@ -18884,7 +18884,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4320
+      "estimated_ms": 1963
     }
   },
   {
@@ -18936,7 +18936,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4320
+      "estimated_ms": 1963
     }
   },
   {
@@ -18988,7 +18988,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4320
+      "estimated_ms": 1773
     }
   },
   {
@@ -19046,7 +19046,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2543
+      "estimated_ms": 1369
     }
   },
   {
@@ -19104,7 +19104,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2543
+      "estimated_ms": 1369
     }
   },
   {
@@ -19162,7 +19162,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2543
+      "estimated_ms": 1369
     }
   },
   {
@@ -19214,7 +19214,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 680
+      "estimated_ms": 580
     }
   },
   {
@@ -19290,7 +19290,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3608
+      "estimated_ms": 1505
     }
   },
   {
@@ -19366,7 +19366,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3608
+      "estimated_ms": 1505
     }
   },
   {
@@ -19442,7 +19442,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3608
+      "estimated_ms": 1661
     }
   },
   {
@@ -19524,7 +19524,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2838
+      "estimated_ms": 1175
     }
   },
   {
@@ -19606,7 +19606,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2153
+      "estimated_ms": 1175
     }
   },
   {
@@ -19688,7 +19688,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2153
+      "estimated_ms": 1175
     }
   },
   {
@@ -19764,7 +19764,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 630
+      "estimated_ms": 530
     }
   },
   {
@@ -19816,7 +19816,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2538
+      "estimated_ms": 1104
     }
   },
   {
@@ -19868,7 +19868,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2538
+      "estimated_ms": 1207
     }
   },
   {
@@ -19920,7 +19920,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2538
+      "estimated_ms": 1104
     }
   },
   {
@@ -19978,7 +19978,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1826
+      "estimated_ms": 883
     }
   },
   {
@@ -20036,7 +20036,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 1569
+      "estimated_ms": 883
     }
   },
   {
@@ -20094,7 +20094,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1569
+      "estimated_ms": 883
     }
   },
   {
@@ -20146,7 +20146,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 550
+      "estimated_ms": 450
     }
   },
   {
@@ -20198,7 +20198,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 775
     }
   },
   {
@@ -20250,7 +20250,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 721
     }
   },
   {
@@ -20302,7 +20302,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 721
     }
   },
   {
@@ -20360,7 +20360,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 775
     }
   },
   {
@@ -20418,7 +20418,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 1012
+      "estimated_ms": 605
     }
   },
   {
@@ -20476,7 +20476,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1012
+      "estimated_ms": 605
     }
   },
   {
@@ -20528,7 +20528,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 490
+      "estimated_ms": 390
     }
   },
   {
@@ -20580,7 +20580,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2182
+      "estimated_ms": 970
     }
   },
   {
@@ -20632,7 +20632,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2182
+      "estimated_ms": 1056
     }
   },
   {
@@ -20684,7 +20684,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2182
+      "estimated_ms": 1056
     }
   },
   {
@@ -20742,7 +20742,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2182
+      "estimated_ms": 970
     }
   },
   {
@@ -20800,7 +20800,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 1374
+      "estimated_ms": 786
     }
   },
   {
@@ -20858,7 +20858,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1374
+      "estimated_ms": 786
     }
   },
   {
@@ -20910,7 +20910,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 530
+      "estimated_ms": 430
     }
   },
   {
@@ -20986,7 +20986,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2004
+      "estimated_ms": 903
     }
   },
   {
@@ -21062,7 +21062,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2004
+      "estimated_ms": 980
     }
   },
   {
@@ -21138,7 +21138,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2004
+      "estimated_ms": 980
     }
   },
   {
@@ -21220,7 +21220,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2004
+      "estimated_ms": 903
     }
   },
   {
@@ -21302,7 +21302,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 1277
+      "estimated_ms": 737
     }
   },
   {
@@ -21384,7 +21384,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1277
+      "estimated_ms": 737
     }
   },
   {
@@ -21460,7 +21460,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 520
+      "estimated_ms": 420
     }
   },
   {
@@ -21512,7 +21512,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4677
+      "estimated_ms": 2114
     }
   },
   {
@@ -21564,7 +21564,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4677
+      "estimated_ms": 1907
     }
   },
   {
@@ -21616,7 +21616,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4677
+      "estimated_ms": 1907
     }
   },
   {
@@ -21674,7 +21674,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2738
+      "estimated_ms": 1466
     }
   },
   {
@@ -21732,7 +21732,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2738
+      "estimated_ms": 1466
     }
   },
   {
@@ -21790,7 +21790,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2738
+      "estimated_ms": 1466
     }
   },
   {
@@ -21842,7 +21842,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 700
+      "estimated_ms": 600
     }
   },
   {
@@ -21894,7 +21894,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 775
     }
   },
   {
@@ -21946,7 +21946,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 721
     }
   },
   {
@@ -21998,7 +21998,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 775
     }
   },
   {
@@ -22056,7 +22056,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 721
     }
   },
   {
@@ -22114,7 +22114,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 1012
+      "estimated_ms": 605
     }
   },
   {
@@ -22172,7 +22172,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1012
+      "estimated_ms": 605
     }
   },
   {
@@ -22224,7 +22224,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 490
+      "estimated_ms": 390
     }
   },
   {
@@ -22276,7 +22276,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4320
+      "estimated_ms": 1773
     }
   },
   {
@@ -22328,7 +22328,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4320
+      "estimated_ms": 1963
     }
   },
   {
@@ -22380,7 +22380,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4320
+      "estimated_ms": 1773
     }
   },
   {
@@ -22438,7 +22438,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3014
+      "estimated_ms": 1369
     }
   },
   {
@@ -22496,7 +22496,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2543
+      "estimated_ms": 1369
     }
   },
   {
@@ -22554,7 +22554,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2543
+      "estimated_ms": 1369
     }
   },
   {
@@ -22606,7 +22606,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 680
+      "estimated_ms": 580
     }
   },
   {
@@ -22682,7 +22682,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3608
+      "estimated_ms": 1661
     }
   },
   {
@@ -22758,7 +22758,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3608
+      "estimated_ms": 1505
     }
   },
   {
@@ -22834,7 +22834,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3608
+      "estimated_ms": 1661
     }
   },
   {
@@ -22916,7 +22916,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2538
+      "estimated_ms": 1175
     }
   },
   {
@@ -22998,7 +22998,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2153
+      "estimated_ms": 1175
     }
   },
   {
@@ -23080,7 +23080,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2153
+      "estimated_ms": 1175
     }
   },
   {
@@ -23156,7 +23156,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 630
+      "estimated_ms": 530
     }
   },
   {
@@ -23208,7 +23208,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4677
+      "estimated_ms": 1907
     }
   },
   {
@@ -23260,7 +23260,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4677
+      "estimated_ms": 1907
     }
   },
   {
@@ -23312,7 +23312,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4677
+      "estimated_ms": 2114
     }
   },
   {
@@ -23370,7 +23370,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2738
+      "estimated_ms": 1466
     }
   },
   {
@@ -23428,7 +23428,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2738
+      "estimated_ms": 1466
     }
   },
   {
@@ -23486,7 +23486,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2738
+      "estimated_ms": 1466
     }
   },
   {
@@ -23538,7 +23538,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 700
+      "estimated_ms": 600
     }
   },
   {
@@ -23590,7 +23590,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 775
     }
   },
   {
@@ -23642,7 +23642,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 775
     }
   },
   {
@@ -23694,7 +23694,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 721
     }
   },
   {
@@ -23752,7 +23752,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 721
     }
   },
   {
@@ -23810,7 +23810,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 1012
+      "estimated_ms": 605
     }
   },
   {
@@ -23868,7 +23868,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1012
+      "estimated_ms": 605
     }
   },
   {
@@ -23920,7 +23920,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 490
+      "estimated_ms": 390
     }
   },
   {
@@ -23972,7 +23972,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4320
+      "estimated_ms": 1963
     }
   },
   {
@@ -24024,7 +24024,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4320
+      "estimated_ms": 1963
     }
   },
   {
@@ -24076,7 +24076,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4320
+      "estimated_ms": 1773
     }
   },
   {
@@ -24134,7 +24134,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2543
+      "estimated_ms": 1369
     }
   },
   {
@@ -24192,7 +24192,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2543
+      "estimated_ms": 1369
     }
   },
   {
@@ -24250,7 +24250,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2543
+      "estimated_ms": 1369
     }
   },
   {
@@ -24302,7 +24302,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 680
+      "estimated_ms": 580
     }
   },
   {
@@ -24378,7 +24378,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3608
+      "estimated_ms": 1505
     }
   },
   {
@@ -24454,7 +24454,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3608
+      "estimated_ms": 1505
     }
   },
   {
@@ -24530,7 +24530,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3608
+      "estimated_ms": 1661
     }
   },
   {
@@ -24612,7 +24612,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2838
+      "estimated_ms": 1175
     }
   },
   {
@@ -24694,7 +24694,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2153
+      "estimated_ms": 1175
     }
   },
   {
@@ -24776,7 +24776,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2153
+      "estimated_ms": 1175
     }
   },
   {
@@ -24852,7 +24852,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 630
+      "estimated_ms": 530
     }
   },
   {
@@ -24904,7 +24904,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4677
+      "estimated_ms": 1907
     }
   },
   {
@@ -24956,7 +24956,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4677
+      "estimated_ms": 2114
     }
   },
   {
@@ -25008,7 +25008,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4677
+      "estimated_ms": 1907
     }
   },
   {
@@ -25066,7 +25066,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2738
+      "estimated_ms": 1466
     }
   },
   {
@@ -25124,7 +25124,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2738
+      "estimated_ms": 1466
     }
   },
   {
@@ -25182,7 +25182,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2738
+      "estimated_ms": 1466
     }
   },
   {
@@ -25234,7 +25234,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 700
+      "estimated_ms": 600
     }
   },
   {
@@ -25286,7 +25286,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 775
     }
   },
   {
@@ -25338,7 +25338,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 721
     }
   },
   {
@@ -25390,7 +25390,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 721
     }
   },
   {
@@ -25448,7 +25448,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 775
     }
   },
   {
@@ -25506,7 +25506,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 1012
+      "estimated_ms": 605
     }
   },
   {
@@ -25564,7 +25564,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1012
+      "estimated_ms": 605
     }
   },
   {
@@ -25616,7 +25616,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 490
+      "estimated_ms": 390
     }
   },
   {
@@ -25668,7 +25668,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4320
+      "estimated_ms": 1773
     }
   },
   {
@@ -25720,7 +25720,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4320
+      "estimated_ms": 1963
     }
   },
   {
@@ -25772,7 +25772,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4320
+      "estimated_ms": 1963
     }
   },
   {
@@ -25830,7 +25830,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3380
+      "estimated_ms": 1369
     }
   },
   {
@@ -25888,7 +25888,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2543
+      "estimated_ms": 1369
     }
   },
   {
@@ -25946,7 +25946,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2543
+      "estimated_ms": 1369
     }
   },
   {
@@ -25998,7 +25998,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 680
+      "estimated_ms": 580
     }
   },
   {
@@ -26074,7 +26074,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3608
+      "estimated_ms": 1505
     }
   },
   {
@@ -26150,7 +26150,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3608
+      "estimated_ms": 1661
     }
   },
   {
@@ -26226,7 +26226,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3608
+      "estimated_ms": 1661
     }
   },
   {
@@ -26308,7 +26308,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2538
+      "estimated_ms": 1175
     }
   },
   {
@@ -26390,7 +26390,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2153
+      "estimated_ms": 1175
     }
   },
   {
@@ -26472,7 +26472,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2153
+      "estimated_ms": 1175
     }
   },
   {
@@ -26548,7 +26548,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 630
+      "estimated_ms": 530
     }
   },
   {
@@ -26600,7 +26600,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4677
+      "estimated_ms": 2114
     }
   },
   {
@@ -26652,7 +26652,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4677
+      "estimated_ms": 1907
     }
   },
   {
@@ -26704,7 +26704,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4677
+      "estimated_ms": 1907
     }
   },
   {
@@ -26762,7 +26762,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2738
+      "estimated_ms": 1466
     }
   },
   {
@@ -26820,7 +26820,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2738
+      "estimated_ms": 1466
     }
   },
   {
@@ -26878,7 +26878,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2738
+      "estimated_ms": 1466
     }
   },
   {
@@ -26930,7 +26930,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 700
+      "estimated_ms": 600
     }
   },
   {
@@ -26982,7 +26982,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 775
     }
   },
   {
@@ -27034,7 +27034,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 721
     }
   },
   {
@@ -27086,7 +27086,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 775
     }
   },
   {
@@ -27144,7 +27144,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 721
     }
   },
   {
@@ -27202,7 +27202,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 1012
+      "estimated_ms": 605
     }
   },
   {
@@ -27260,7 +27260,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1012
+      "estimated_ms": 605
     }
   },
   {
@@ -27312,7 +27312,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 490
+      "estimated_ms": 390
     }
   },
   {
@@ -27364,7 +27364,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4320
+      "estimated_ms": 1773
     }
   },
   {
@@ -27416,7 +27416,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4320
+      "estimated_ms": 1963
     }
   },
   {
@@ -27468,7 +27468,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4320
+      "estimated_ms": 1773
     }
   },
   {
@@ -27526,7 +27526,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3014
+      "estimated_ms": 1369
     }
   },
   {
@@ -27584,7 +27584,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2543
+      "estimated_ms": 1369
     }
   },
   {
@@ -27642,7 +27642,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2543
+      "estimated_ms": 1369
     }
   },
   {
@@ -27694,7 +27694,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 680
+      "estimated_ms": 580
     }
   },
   {
@@ -27770,7 +27770,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3608
+      "estimated_ms": 1661
     }
   },
   {
@@ -27846,7 +27846,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3608
+      "estimated_ms": 1505
     }
   },
   {
@@ -27922,7 +27922,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3608
+      "estimated_ms": 1661
     }
   },
   {
@@ -28004,7 +28004,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2538
+      "estimated_ms": 1175
     }
   },
   {
@@ -28086,7 +28086,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2153
+      "estimated_ms": 1175
     }
   },
   {
@@ -28168,7 +28168,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2153
+      "estimated_ms": 1175
     }
   },
   {
@@ -28244,7 +28244,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 630
+      "estimated_ms": 530
     }
   },
   {
@@ -28296,7 +28296,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4677
+      "estimated_ms": 1907
     }
   },
   {
@@ -28348,7 +28348,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4677
+      "estimated_ms": 1907
     }
   },
   {
@@ -28400,7 +28400,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4677
+      "estimated_ms": 2114
     }
   },
   {
@@ -28458,7 +28458,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2738
+      "estimated_ms": 1466
     }
   },
   {
@@ -28516,7 +28516,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2738
+      "estimated_ms": 1466
     }
   },
   {
@@ -28574,7 +28574,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2738
+      "estimated_ms": 1466
     }
   },
   {
@@ -28626,7 +28626,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 700
+      "estimated_ms": 600
     }
   },
   {
@@ -28678,7 +28678,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 775
     }
   },
   {
@@ -28730,7 +28730,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 775
     }
   },
   {
@@ -28782,7 +28782,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 721
     }
   },
   {
@@ -28840,7 +28840,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 721
     }
   },
   {
@@ -28898,7 +28898,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 1012
+      "estimated_ms": 605
     }
   },
   {
@@ -28956,7 +28956,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1012
+      "estimated_ms": 605
     }
   },
   {
@@ -29008,7 +29008,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 490
+      "estimated_ms": 390
     }
   },
   {
@@ -29060,7 +29060,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4320
+      "estimated_ms": 1963
     }
   },
   {
@@ -29112,7 +29112,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4320
+      "estimated_ms": 1963
     }
   },
   {
@@ -29164,7 +29164,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4320
+      "estimated_ms": 1773
     }
   },
   {
@@ -29222,7 +29222,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2543
+      "estimated_ms": 1369
     }
   },
   {
@@ -29280,7 +29280,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2543
+      "estimated_ms": 1369
     }
   },
   {
@@ -29338,7 +29338,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2543
+      "estimated_ms": 1369
     }
   },
   {
@@ -29390,7 +29390,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 680
+      "estimated_ms": 580
     }
   },
   {
@@ -29466,7 +29466,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3608
+      "estimated_ms": 1505
     }
   },
   {
@@ -29542,7 +29542,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3608
+      "estimated_ms": 1505
     }
   },
   {
@@ -29618,7 +29618,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3608
+      "estimated_ms": 1661
     }
   },
   {
@@ -29700,7 +29700,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2838
+      "estimated_ms": 1175
     }
   },
   {
@@ -29782,7 +29782,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2153
+      "estimated_ms": 1175
     }
   },
   {
@@ -29864,7 +29864,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2153
+      "estimated_ms": 1175
     }
   },
   {
@@ -29940,7 +29940,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 630
+      "estimated_ms": 530
     }
   },
   {
@@ -29992,7 +29992,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2538
+      "estimated_ms": 1104
     }
   },
   {
@@ -30044,7 +30044,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2538
+      "estimated_ms": 1207
     }
   },
   {
@@ -30096,7 +30096,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2538
+      "estimated_ms": 1104
     }
   },
   {
@@ -30154,7 +30154,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1826
+      "estimated_ms": 883
     }
   },
   {
@@ -30212,7 +30212,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 1569
+      "estimated_ms": 883
     }
   },
   {
@@ -30270,7 +30270,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1569
+      "estimated_ms": 883
     }
   },
   {
@@ -30322,7 +30322,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 550
+      "estimated_ms": 450
     }
   },
   {
@@ -30374,7 +30374,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 775
     }
   },
   {
@@ -30426,7 +30426,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 721
     }
   },
   {
@@ -30478,7 +30478,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 721
     }
   },
   {
@@ -30536,7 +30536,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 775
     }
   },
   {
@@ -30594,7 +30594,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 1012
+      "estimated_ms": 605
     }
   },
   {
@@ -30652,7 +30652,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1012
+      "estimated_ms": 605
     }
   },
   {
@@ -30704,7 +30704,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 490
+      "estimated_ms": 390
     }
   },
   {
@@ -30756,7 +30756,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2182
+      "estimated_ms": 970
     }
   },
   {
@@ -30808,7 +30808,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2182
+      "estimated_ms": 1056
     }
   },
   {
@@ -30860,7 +30860,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2182
+      "estimated_ms": 1056
     }
   },
   {
@@ -30918,7 +30918,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2182
+      "estimated_ms": 970
     }
   },
   {
@@ -30976,7 +30976,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 1374
+      "estimated_ms": 786
     }
   },
   {
@@ -31034,7 +31034,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1374
+      "estimated_ms": 786
     }
   },
   {
@@ -31086,7 +31086,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 530
+      "estimated_ms": 430
     }
   },
   {
@@ -31162,7 +31162,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2004
+      "estimated_ms": 903
     }
   },
   {
@@ -31238,7 +31238,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2004
+      "estimated_ms": 980
     }
   },
   {
@@ -31314,7 +31314,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2004
+      "estimated_ms": 980
     }
   },
   {
@@ -31396,7 +31396,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2004
+      "estimated_ms": 903
     }
   },
   {
@@ -31478,7 +31478,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 1277
+      "estimated_ms": 737
     }
   },
   {
@@ -31560,7 +31560,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1277
+      "estimated_ms": 737
     }
   },
   {
@@ -31636,7 +31636,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 520
+      "estimated_ms": 420
     }
   },
   {
@@ -31688,7 +31688,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4677
+      "estimated_ms": 2114
     }
   },
   {
@@ -31740,7 +31740,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4677
+      "estimated_ms": 1907
     }
   },
   {
@@ -31792,7 +31792,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4677
+      "estimated_ms": 1907
     }
   },
   {
@@ -31850,7 +31850,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2738
+      "estimated_ms": 1466
     }
   },
   {
@@ -31908,7 +31908,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2738
+      "estimated_ms": 1466
     }
   },
   {
@@ -31966,7 +31966,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2738
+      "estimated_ms": 1466
     }
   },
   {
@@ -32018,7 +32018,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 700
+      "estimated_ms": 600
     }
   },
   {
@@ -32070,7 +32070,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 775
     }
   },
   {
@@ -32122,7 +32122,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 721
     }
   },
   {
@@ -32174,7 +32174,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 775
     }
   },
   {
@@ -32232,7 +32232,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1519
+      "estimated_ms": 721
     }
   },
   {
@@ -32290,7 +32290,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 1012
+      "estimated_ms": 605
     }
   },
   {
@@ -32348,7 +32348,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 1012
+      "estimated_ms": 605
     }
   },
   {
@@ -32400,7 +32400,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 490
+      "estimated_ms": 390
     }
   },
   {
@@ -32452,7 +32452,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4320
+      "estimated_ms": 1773
     }
   },
   {
@@ -32504,7 +32504,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4320
+      "estimated_ms": 1963
     }
   },
   {
@@ -32556,7 +32556,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 4320
+      "estimated_ms": 1773
     }
   },
   {
@@ -32614,7 +32614,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3014
+      "estimated_ms": 1369
     }
   },
   {
@@ -32672,7 +32672,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2543
+      "estimated_ms": 1369
     }
   },
   {
@@ -32730,7 +32730,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2543
+      "estimated_ms": 1369
     }
   },
   {
@@ -32782,7 +32782,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 680
+      "estimated_ms": 580
     }
   },
   {
@@ -32858,7 +32858,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3608
+      "estimated_ms": 1661
     }
   },
   {
@@ -32934,7 +32934,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3608
+      "estimated_ms": 1505
     }
   },
   {
@@ -33010,7 +33010,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 3608
+      "estimated_ms": 1661
     }
   },
   {
@@ -33092,7 +33092,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2538
+      "estimated_ms": 1175
     }
   },
   {
@@ -33174,7 +33174,7 @@
         "below_quality_floor": true
       },
       "fits_limit": false,
-      "estimated_ms": 2153
+      "estimated_ms": 1175
     }
   },
   {
@@ -33256,7 +33256,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 2153
+      "estimated_ms": 1175
     }
   },
   {
@@ -33332,7 +33332,7 @@
         "below_quality_floor": false
       },
       "fits_limit": true,
-      "estimated_ms": 630
+      "estimated_ms": 530
     }
   }
 ]

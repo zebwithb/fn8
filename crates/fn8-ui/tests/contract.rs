@@ -203,8 +203,12 @@ fn prediction_cases(clips: &[ClipMeta]) -> Vec<PredictionCase> {
         let index = cases.len();
         let profile = profiles[index % profiles.len()];
         let av1 = index % 4 != 3;
-        let prediction =
-            predict_export_budget(&request, profile.encoding(av1)).expect("valid sample request");
+        let prediction = predict_export_budget(
+            &request,
+            profile.encoding(av1),
+            &fn8_export::ExportSettings::default(),
+        )
+        .expect("valid sample request");
         cases.push(PredictionCase {
             request,
             profile,

@@ -152,9 +152,13 @@ pub trait Backend: Send + Sync {
         &self,
         request: &ExportPredictionRequest,
     ) -> Result<ExportPrediction, BackendError> {
-        let profile = self.read_config()?.clip.profile;
+        let config = self.read_config()?;
         let status = self.status()?;
-        predict_export_budget(request, profile_encoding(profile, status.as_ref()))
+        predict_export_budget(
+            request,
+            profile_encoding(config.clip.profile, status.as_ref()),
+            &fn8_export::ExportSettings::from(&config.clip_encode()),
+        )
     }
 
     /// Check an export request before it joins the export queue: the clip is in the library,
@@ -755,6 +759,7 @@ impl MockState {
                 keyframe_copy: request.keyframe_copy,
             },
             profile_encoding(config.clip.profile, Some(&self.status)),
+            &fn8_export::ExportSettings::from(&config.clip_encode()),
         )?;
         Ok((source, prediction))
     }
