@@ -1,4 +1,4 @@
-//! WP-A4: the separate tracks file. Synthetic tones only.
+//! WP-A4 and WP-A6: the separate tracks file. Synthetic tones only.
 
 use std::f64::consts::TAU;
 
@@ -152,4 +152,83 @@ fn sound_before_time_zero_is_dropped_gaps_are_silence_and_no_sound_writes_no_fil
     assert!(peak(2.1, 2.9) < 0.001, "the gap is not silent");
     assert!((peak(3.1, 3.4) - AMPLITUDE as f32).abs() < 0.02);
     assert!((peak(1.1, 1.9) - AMPLITUDE as f32).abs() < 0.02);
+}
+
+/// The power of `hz` in channel 0 of `samples` with `channels` channels (Goertzel).
+fn power(samples: &[f32], channels: usize, hz: f64) -> f64 {
+    let k = 2.0 * (TAU * hz / 48_000.0).cos();
+    let (mut s1, mut s2) = (0.0f64, 0.0f64);
+    for &x in samples.iter().step_by(channels) {
+        let s0 = f64::from(x) + k * s1 - s2;
+        s2 = s1;
+        s1 = s0;
+    }
+    s1 * s1 + s2 * s2 - k * s1 * s2
+}
+
+/// WP-A6 acceptance 1 and 5 (file level): the Music track sits between Discord and the
+/// microphone, and a file without it (written before WP-A6) still reads by title.
+#[test]
+fn music_is_the_third_track_and_old_files_read_by_title() {
+    let dir = tempfile::tempdir().unwrap();
+    let tones = [
+        (TrackId::Mic, 2_500.0),
+        (TrackId::Music, 1_600.0),
+        (TrackId::Game, 440.0),
+        (TrackId::Discord, 1_000.0),
+    ];
+    let ring = TrackRing::new(Ticks::from_secs(30));
+    // Pushed in another order than the file order.
+    for (id, hz) in tones {
+        push_tone(&ring, id, hz, T0, 2);
+    }
+    let out = dir.path().join("Four.tracks.m4a");
+    let written = write_tracks(&ring.clip(T0, T0 + Ticks::from_secs(2)), T0, 0.0, &out)
+        .unwrap()
+        .unwrap();
+    let four: Vec<TrackInfo> = TrackId::ALL
+        .iter()
+        .map(|&id| TrackInfo::new(id, id.channels()))
+        .collect();
+    assert_eq!(written.tracks, four);
+    assert_eq!(read_tracks(&out).unwrap().tracks, four);
+    for (id, hz) in tones {
+        let track = decode_track(&out, id).unwrap();
+        let channels = usize::from(track.info.channels);
+        let window = &track.samples[24_000 * channels..72_000 * channels];
+        let own = power(window, channels, hz);
+        for (_, other) in tones.iter().filter(|(other, _)| *other != id) {
+            assert!(
+                power(window, channels, *other) < own * 1e-3,
+                "{id:?} holds {other} Hz"
+            );
+        }
+    }
+    assert_eq!(track_levels(&out, TrackId::Music, 4).unwrap().len(), 4);
+
+    // A file of WP-A4: Game, Discord, Mic. The microphone is the third track in it.
+    let old_ring = TrackRing::new(Ticks::from_secs(30));
+    for (id, hz) in tones.iter().filter(|(id, _)| *id != TrackId::Music) {
+        push_tone(&old_ring, *id, *hz, T0, 2);
+    }
+    let old = dir.path().join("Three.tracks.m4a");
+    write_tracks(&old_ring.clip(T0, T0 + Ticks::from_secs(2)), T0, 0.0, &old)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        read_tracks(&old).unwrap().tracks,
+        vec![
+            TrackInfo::new(TrackId::Game, 2),
+            TrackInfo::new(TrackId::Discord, 2),
+            TrackInfo::new(TrackId::Mic, 1),
+        ]
+    );
+    let mic = decode_track(&old, TrackId::Mic).unwrap();
+    assert_eq!(mic.info.channels, 1);
+    let window = &mic.samples[24_000..72_000];
+    assert!(power(window, 1, 2_500.0) > power(window, 1, 1_600.0) * 1e3);
+    assert!(matches!(
+        decode_track(&old, TrackId::Music),
+        Err(fn8_media::MediaError::TrackNotFound { .. })
+    ));
 }

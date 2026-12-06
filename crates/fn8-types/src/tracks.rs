@@ -164,7 +164,11 @@ mod tests {
         assert_eq!(TrackId::from_title("Music"), Some(TrackId::Music));
         let mut sorted = TrackId::ALL;
         sorted.sort();
-        assert_eq!(sorted, TrackId::ALL, "Ord is the file order (TrackRing sorts by it)");
+        assert_eq!(
+            sorted,
+            TrackId::ALL,
+            "Ord is the file order (TrackRing sorts by it)"
+        );
         assert_eq!(
             serde_json::to_string(&TrackId::Music).unwrap(),
             r#""music""#

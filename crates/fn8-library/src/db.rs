@@ -1197,7 +1197,8 @@ mod tests {
             fps: 60,
             favorite: true,
             title: Some("Clutch 1v3".into()),
-            tracks: TrackId::ALL
+            // A row of WP-A4: three tracks, no Music (WP-A6 matches tracks by title).
+            tracks: [TrackId::Game, TrackId::Discord, TrackId::Mic]
                 .into_iter()
                 .map(|id| TrackInfo::new(id, id.channels()))
                 .collect(),
