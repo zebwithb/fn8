@@ -30,7 +30,7 @@ use crate::graph::Graph;
 use crate::probe::Source;
 use crate::run::VideoOut;
 use crate::smooth::Smoother;
-use crate::text::TextOverlay;
+use crate::text::{SubtitleOverlay, SubtitleSpec, TextOverlay};
 use crate::timeline::{Span, total_frames};
 use crate::{CropArea, ExportError};
 
@@ -623,6 +623,8 @@ pub(crate) struct VideoEdits<'a> {
     pub(crate) crop: Option<CropArea>,
     /// The text items, in clip times.
     pub(crate) texts: &'a [TextItem],
+    /// The subtitles that the picture shows, in clip times (`None`: no subtitles).
+    pub(crate) subtitles: Option<SubtitleSpec<'a>>,
     /// The folder of the RIFE helper when Smooth is on.
     pub(crate) smooth: Option<&'a Path>,
 }
@@ -697,13 +699,14 @@ impl Slot {
     }
 }
 
-/// The last stage of the re-encode: text items, then one encoder for each of the settings
-/// (each with its budget guard). Takes output frames in order.
+/// The last stage of the re-encode: text items and subtitles, then one encoder for each of the
+/// settings (each with its budget guard). Takes output frames in order.
 pub(crate) struct Output<'a> {
     width: u32,
     height: u32,
     gpu: &'a Gpu,
     texts: Vec<TextOverlay>,
+    subtitles: Option<SubtitleOverlay>,
     upload: Option<UploadPool>,
     slots: Vec<Slot>,
     /// The next output frame.
@@ -719,6 +722,7 @@ impl<'a> Output<'a> {
         settings: &[EncodeSettings],
         gpu: &'a Gpu,
         texts: &[TextItem],
+        subtitles: Option<&SubtitleSpec<'_>>,
         total: u64,
         progress: &'a dyn Fn(f32),
     ) -> Result<Self, ExportError> {
@@ -730,11 +734,15 @@ impl<'a> Output<'a> {
             .iter()
             .map(|t| TextOverlay::new(t, width, height))
             .collect::<Result<Vec<_>, _>>()?;
+        let subtitles = subtitles
+            .map(|spec| SubtitleOverlay::new(spec, width, height))
+            .transpose()?;
         Ok(Output {
             width,
             height,
             gpu,
             texts,
+            subtitles,
             upload: None,
             slots: settings
                 .iter()
@@ -765,6 +773,24 @@ impl<'a> Output<'a> {
         self.texts.iter().find(|t| t.shows(source_ms))
     }
 
+    /// True when the frame of `source_ms` gets a text item or a subtitle.
+    fn draws_at(&self, source_ms: f64) -> bool {
+        self.text_at(source_ms).is_some()
+            || self.subtitles.as_ref().is_some_and(|s| s.shows(source_ms))
+    }
+
+    /// Blends the text item and the subtitle of `source_ms` into the frame in memory `sw`:
+    /// the subtitles last (section 18.13 rule 2).
+    fn draw(&mut self, sw: &Frame, source_ms: f64) -> Result<(), ExportError> {
+        if let Some(text) = self.text_at(source_ms) {
+            text.blend(sw)?;
+        }
+        if let Some(subtitles) = self.subtitles.as_mut() {
+            subtitles.blend(sw, source_ms)?;
+        }
+        Ok(())
+    }
+
     fn upload(&mut self, sw: &Frame) -> Result<Frame, ExportError> {
         if self.upload.is_none() {
             self.upload = Some(UploadPool::new(&self.gpu.device, self.width, self.height)?);
@@ -774,22 +800,19 @@ impl<'a> Output<'a> {
 
     /// Sends the GPU frame `frame`, the picture at the source time `source_ms`.
     fn send(&mut self, frame: Frame, source_ms: f64) -> Result<(), ExportError> {
-        let frame = match self.text_at(source_ms) {
-            Some(text) => {
-                let sw = download(&frame)?;
-                text.blend(&sw)?;
-                self.upload(&sw)?
-            }
-            None => frame,
+        let frame = if self.draws_at(source_ms) {
+            let sw = download(&frame)?;
+            self.draw(&sw, source_ms)?;
+            self.upload(&sw)?
+        } else {
+            frame
         };
         self.encode(&frame)
     }
 
     /// Sends the NV12 frame in memory `sw`, the picture at the source time `source_ms`.
     pub(crate) fn send_memory(&mut self, sw: Frame, source_ms: f64) -> Result<(), ExportError> {
-        if let Some(text) = self.text_at(source_ms) {
-            text.blend(&sw)?;
-        }
+        self.draw(&sw, source_ms)?;
         let frame = self.upload(&sw)?;
         self.encode(&frame)
     }
@@ -1068,6 +1091,7 @@ pub(crate) fn encode_video(
         settings,
         gpu,
         edits.texts,
+        edits.subtitles.as_ref(),
         total_frames(edits.spans),
         progress,
     )?;

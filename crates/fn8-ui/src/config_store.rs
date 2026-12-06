@@ -6,7 +6,7 @@ use std::path::Path;
 
 use fn8_types::config::{
     AdvancedConfig, AudioConfig, CaptureConfig, ClipConfig, Config, ConfirmConfig, GamesConfig,
-    HotkeyConfig, StorageConfig, UiConfig, UpdatesConfig,
+    HotkeyConfig, StorageConfig, SubtitlesConfig, UiConfig, UpdatesConfig,
 };
 use serde::Serialize;
 use toml_edit::{DocumentMut, Item, Table, TableLike, Value};
@@ -40,6 +40,7 @@ pub fn update_config_toml(existing_toml: &str, config: &Config) -> Result<String
         ui,
         updates,
         advanced,
+        subtitles,
         start_with_windows,
     } = config;
     let root = doc.as_table_mut();
@@ -134,10 +135,21 @@ pub fn update_config_toml(existing_toml: &str, config: &Config) -> Result<String
     let UiConfig {
         theme,
         wait_for_game,
+        subtitle_style,
     } = ui;
     let t = section(root, "ui");
     set(t, "theme", Some(edit_value(theme)?));
     set(t, "wait_for_game", Some(edit_value(wait_for_game)?));
+    set(
+        t,
+        "subtitle_style",
+        subtitle_style.as_ref().map(edit_value).transpose()?,
+    );
+
+    let SubtitlesConfig { auto, language } = subtitles;
+    let t = section(root, "subtitles");
+    set(t, "auto", Some(edit_value(auto)?));
+    set(t, "language", Some(edit_value(language)?));
 
     let UpdatesConfig { check_online } = updates;
     let t = section(root, "updates");
@@ -229,16 +241,31 @@ fn set(table: &mut dyn TableLike, key: &str, value: Option<Value>) {
 }
 
 /// Convert a serde value to a `toml_edit` value with default formatting.
-/// Enums get their serde names, so this file never repeats them.
+/// Enums get their serde names, so this file never repeats them. A struct becomes an inline
+/// table (`ui.subtitle_style`).
 fn edit_value<T: Serialize + ?Sized>(field: &T) -> Result<Value, BackendError> {
     let plain =
         toml::Value::try_from(field).map_err(|err| BackendError::Config(err.to_string()))?;
-    let mut value: Value = plain
-        .to_string()
-        .parse()
-        .map_err(|err: toml_edit::TomlError| BackendError::Config(err.to_string()))?;
+    let mut value = inline(&plain)?;
     value.decor_mut().clear();
     Ok(value)
+}
+
+/// The `toml_edit` value of `plain`, with tables as inline tables.
+fn inline(plain: &toml::Value) -> Result<Value, BackendError> {
+    match plain {
+        toml::Value::Table(table) => {
+            let mut out = toml_edit::InlineTable::new();
+            for (key, item) in table {
+                out.insert(key, inline(item)?);
+            }
+            Ok(Value::InlineTable(out))
+        }
+        other => other
+            .to_string()
+            .parse()
+            .map_err(|err: toml_edit::TomlError| BackendError::Config(err.to_string())),
+    }
 }
 
 #[cfg(test)]
@@ -249,6 +276,7 @@ mod tests {
     use fn8_types::config::{
         AudioSource, CaptureMode, EncodeProfile, EncoderSpeed, SizeMode, Theme,
     };
+    use fn8_types::edit::{SubtitleKind, SubtitlePosition, SubtitleSize, SubtitleStyle};
 
     use super::*;
 
@@ -321,6 +349,14 @@ answer = 42
             ui: UiConfig {
                 theme: Theme::Light,
                 wait_for_game: true,
+                subtitle_style: Some(SubtitleStyle {
+                    kind: SubtitleKind::Pop,
+                    size: SubtitleSize::L,
+                    font: "Impact".into(),
+                    color: "#33E0FF".into(),
+                    highlight: "#FF4D4D".into(),
+                    position: Some(SubtitlePosition { x: 0.25, y: 0.5 }),
+                }),
             },
             updates: UpdatesConfig {
                 check_online: false,
@@ -333,6 +369,10 @@ answer = 42
                 min_bits_per_pixel: Some(0.02),
                 encoder_speed: EncoderSpeed::Slow,
                 gpu: Some("Example GPU".into()),
+            },
+            subtitles: SubtitlesConfig {
+                auto: true,
+                language: "nl".into(),
             },
             start_with_windows: true,
         }
@@ -474,6 +514,46 @@ check_online = false
         for line in OLD_FILE.lines().filter(|line| line.contains('#')) {
             assert!(text.contains(line), "lost {line:?} in:\n{text}");
         }
+    }
+
+    /// Acceptance 6 of WP-SB2: the first write of the subtitle keys (`Auto subtitles` on, a
+    /// style) into an older file keeps each value and each comment of that file.
+    #[test]
+    fn first_subtitles_write_of_an_old_file_keeps_each_value_and_comment() {
+        let old = parse_config(OLD_FILE).unwrap();
+        assert_eq!(old.subtitles, SubtitlesConfig::default());
+        assert_eq!(old.ui.subtitle_style, None);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, OLD_FILE).unwrap();
+        let mut config = read_config_file(&path).unwrap();
+        config.subtitles.auto = true;
+        config.ui.subtitle_style = Some(SubtitleStyle {
+            kind: SubtitleKind::Pop,
+            position: Some(SubtitlePosition { x: 0.5, y: 0.6 }),
+            ..SubtitleStyle::default()
+        });
+        write_config_file(&path, &config).unwrap();
+
+        let reloaded = read_config_file(&path).unwrap();
+        assert_eq!(reloaded, config);
+        let mut back = reloaded.clone();
+        back.subtitles = old.subtitles.clone();
+        back.ui.subtitle_style = None;
+        assert_eq!(back, old, "each old value is the same");
+        let text = fs::read_to_string(&path).unwrap();
+        for line in OLD_FILE.lines().filter(|line| line.contains('#')) {
+            assert!(text.contains(line), "lost {line:?} in:\n{text}");
+        }
+        assert!(text.contains("subtitle_style = {"), "{text}");
+        // A later write without a style removes the key.
+        config.ui.subtitle_style = None;
+        write_config_file(&path, &config).unwrap();
+        assert!(
+            !fs::read_to_string(&path)
+                .unwrap()
+                .contains("subtitle_style")
+        );
     }
 
     /// An older file with values outside the settings screen: one save of

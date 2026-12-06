@@ -1,0 +1,16 @@
+Parakeet TDT 0.6B v3 (speech model of fn8 subtitles)
+
+Model: nvidia/parakeet-tdt-0.6b-v3 by NVIDIA
+       https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3
+License: Creative Commons Attribution 4.0 International (CC-BY-4.0)
+       https://creativecommons.org/licenses/by/4.0/
+       Full legal text: https://creativecommons.org/licenses/by/4.0/legalcode
+
+Changes: the model was converted to ONNX and quantized to int8 by k2-fsa
+(sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8,
+https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models). fn8 uses that
+int8 ONNX export unchanged.
+
+fn8 does not ship the model. fn8 downloads it on the first use of subtitles,
+after a click on Download, into %LOCALAPPDATA%\fn8\models, and checks its
+SHA-256 value.

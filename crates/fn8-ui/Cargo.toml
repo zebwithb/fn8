@@ -21,6 +21,7 @@ tauri-build.workspace = true
 fn8-export.workspace = true
 fn8-ipc.workspace = true
 fn8-library.workspace = true
+fn8-subtitles.workspace = true
 fn8-media.workspace = true
 fn8-types.workspace = true
 serde.workspace = true

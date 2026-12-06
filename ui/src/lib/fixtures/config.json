@@ -45,7 +45,8 @@
   },
   "ui": {
     "theme": "dark",
-    "wait_for_game": false
+    "wait_for_game": false,
+    "subtitle_style": null
   },
   "updates": {
     "check_online": true
@@ -58,6 +59,10 @@
     "min_bits_per_pixel": null,
     "encoder_speed": "balanced",
     "gpu": null
+  },
+  "subtitles": {
+    "auto": false,
+    "language": "auto"
   },
   "start_with_windows": false
 }

@@ -1,0 +1,1792 @@
+{
+  "models": [
+    {
+      "state": "none",
+      "download_bytes": 487855297,
+      "disk_bytes": 671220638
+    },
+    {
+      "state": "downloading",
+      "done_bytes": 212000000,
+      "total_bytes": 487855297
+    },
+    {
+      "state": "failed",
+      "reason": "disk_full",
+      "download_bytes": 487855297,
+      "disk_bytes": 671220638
+    },
+    {
+      "state": "ready",
+      "disk_bytes": 671220638
+    }
+  ],
+  "request": {
+    "clip_path": "C:\\Users\\Sam\\Videos\\fn8\\Elden Ring\\Elden Ring 2026-12-03 23-05-41.mp4",
+    "language": "en",
+    "replace": true
+  },
+  "starts": [
+    {
+      "kind": "transcript",
+      "edits": {
+        "start_ms": 0,
+        "end_ms": 60000,
+        "parts": [
+          {
+            "start_ms": 0,
+            "end_ms": 60000,
+            "removed": false,
+            "speed": "1x"
+          }
+        ],
+        "crop_9x16": null,
+        "texts": [],
+        "tracks": [],
+        "mix_gain_db": 0,
+        "mix_muted": false,
+        "smooth": false,
+        "subtitles": {
+          "style": {
+            "kind": "pop",
+            "size": "l",
+            "font": "Impact",
+            "color": "#FFFFFF",
+            "highlight": "#FFE600",
+            "position": {
+              "x": 0.5,
+              "y": 0.7
+            }
+          },
+          "lines": [
+            {
+              "start_ms": 1000,
+              "end_ms": 1850,
+              "words": [
+                {
+                  "text": "nice",
+                  "start_ms": 1000,
+                  "end_ms": 1250
+                },
+                {
+                  "text": "shot",
+                  "start_ms": 1300,
+                  "end_ms": 1550
+                }
+              ],
+              "track": "mic"
+            },
+            {
+              "start_ms": 4000,
+              "end_ms": 5150,
+              "words": [
+                {
+                  "text": "nice",
+                  "start_ms": 4000,
+                  "end_ms": 4250
+                },
+                {
+                  "text": "shot",
+                  "start_ms": 4300,
+                  "end_ms": 4550
+                },
+                {
+                  "text": "he",
+                  "start_ms": 4600,
+                  "end_ms": 4850
+                }
+              ],
+              "track": "discord"
+            },
+            {
+              "start_ms": 7000,
+              "end_ms": 8450,
+              "words": [
+                {
+                  "text": "nice",
+                  "start_ms": 7000,
+                  "end_ms": 7250
+                },
+                {
+                  "text": "shot",
+                  "start_ms": 7300,
+                  "end_ms": 7550
+                },
+                {
+                  "text": "he",
+                  "start_ms": 7600,
+                  "end_ms": 7850
+                },
+                {
+                  "text": "is",
+                  "start_ms": 7900,
+                  "end_ms": 8150
+                }
+              ],
+              "track": "mic"
+            },
+            {
+              "start_ms": 10000,
+              "end_ms": 11750,
+              "words": [
+                {
+                  "text": "nice",
+                  "start_ms": 10000,
+                  "end_ms": 10250
+                },
+                {
+                  "text": "shot",
+                  "start_ms": 10300,
+                  "end_ms": 10550
+                },
+                {
+                  "text": "he",
+                  "start_ms": 10600,
+                  "end_ms": 10850
+                },
+                {
+                  "text": "is",
+                  "start_ms": 10900,
+                  "end_ms": 11150
+                },
+                {
+                  "text": "low",
+                  "start_ms": 11200,
+                  "end_ms": 11450
+                }
+              ],
+              "track": "discord"
+            },
+            {
+              "start_ms": 13000,
+              "end_ms": 13850,
+              "words": [
+                {
+                  "text": "nice",
+                  "start_ms": 13000,
+                  "end_ms": 13250
+                },
+                {
+                  "text": "shot",
+                  "start_ms": 13300,
+                  "end_ms": 13550
+                }
+              ],
+              "track": "mic"
+            },
+            {
+              "start_ms": 16000,
+              "end_ms": 17150,
+              "words": [
+                {
+                  "text": "nice",
+                  "start_ms": 16000,
+                  "end_ms": 16250
+                },
+                {
+                  "text": "shot",
+                  "start_ms": 16300,
+                  "end_ms": 16550
+                },
+                {
+                  "text": "he",
+                  "start_ms": 16600,
+                  "end_ms": 16850
+                }
+              ],
+              "track": "discord"
+            },
+            {
+              "start_ms": 19000,
+              "end_ms": 20450,
+              "words": [
+                {
+                  "text": "nice",
+                  "start_ms": 19000,
+                  "end_ms": 19250
+                },
+                {
+                  "text": "shot",
+                  "start_ms": 19300,
+                  "end_ms": 19550
+                },
+                {
+                  "text": "he",
+                  "start_ms": 19600,
+                  "end_ms": 19850
+                },
+                {
+                  "text": "is",
+                  "start_ms": 19900,
+                  "end_ms": 20150
+                }
+              ],
+              "track": "mic"
+            },
+            {
+              "start_ms": 22000,
+              "end_ms": 23750,
+              "words": [
+                {
+                  "text": "nice",
+                  "start_ms": 22000,
+                  "end_ms": 22250
+                },
+                {
+                  "text": "shot",
+                  "start_ms": 22300,
+                  "end_ms": 22550
+                },
+                {
+                  "text": "he",
+                  "start_ms": 22600,
+                  "end_ms": 22850
+                },
+                {
+                  "text": "is",
+                  "start_ms": 22900,
+                  "end_ms": 23150
+                },
+                {
+                  "text": "low",
+                  "start_ms": 23200,
+                  "end_ms": 23450
+                }
+              ],
+              "track": "discord"
+            },
+            {
+              "start_ms": 25000,
+              "end_ms": 25850,
+              "words": [
+                {
+                  "text": "nice",
+                  "start_ms": 25000,
+                  "end_ms": 25250
+                },
+                {
+                  "text": "shot",
+                  "start_ms": 25300,
+                  "end_ms": 25550
+                }
+              ],
+              "track": "mic"
+            },
+            {
+              "start_ms": 28000,
+              "end_ms": 29150,
+              "words": [
+                {
+                  "text": "nice",
+                  "start_ms": 28000,
+                  "end_ms": 28250
+                },
+                {
+                  "text": "shot",
+                  "start_ms": 28300,
+                  "end_ms": 28550
+                },
+                {
+                  "text": "he",
+                  "start_ms": 28600,
+                  "end_ms": 28850
+                }
+              ],
+              "track": "discord"
+            },
+            {
+              "start_ms": 31000,
+              "end_ms": 32450,
+              "words": [
+                {
+                  "text": "nice",
+                  "start_ms": 31000,
+                  "end_ms": 31250
+                },
+                {
+                  "text": "shot",
+                  "start_ms": 31300,
+                  "end_ms": 31550
+                },
+                {
+                  "text": "he",
+                  "start_ms": 31600,
+                  "end_ms": 31850
+                },
+                {
+                  "text": "is",
+                  "start_ms": 31900,
+                  "end_ms": 32150
+                }
+              ],
+              "track": "mic"
+            },
+            {
+              "start_ms": 34000,
+              "end_ms": 35750,
+              "words": [
+                {
+                  "text": "nice",
+                  "start_ms": 34000,
+                  "end_ms": 34250
+                },
+                {
+                  "text": "shot",
+                  "start_ms": 34300,
+                  "end_ms": 34550
+                },
+                {
+                  "text": "he",
+                  "start_ms": 34600,
+                  "end_ms": 34850
+                },
+                {
+                  "text": "is",
+                  "start_ms": 34900,
+                  "end_ms": 35150
+                },
+                {
+                  "text": "low",
+                  "start_ms": 35200,
+                  "end_ms": 35450
+                }
+              ],
+              "track": "discord"
+            },
+            {
+              "start_ms": 37000,
+              "end_ms": 37850,
+              "words": [
+                {
+                  "text": "nice",
+                  "start_ms": 37000,
+                  "end_ms": 37250
+                },
+                {
+                  "text": "shot",
+                  "start_ms": 37300,
+                  "end_ms": 37550
+                }
+              ],
+              "track": "mic"
+            },
+            {
+              "start_ms": 40000,
+              "end_ms": 41150,
+              "words": [
+                {
+                  "text": "nice",
+                  "start_ms": 40000,
+                  "end_ms": 40250
+                },
+                {
+                  "text": "shot",
+                  "start_ms": 40300,
+                  "end_ms": 40550
+                },
+                {
+                  "text": "he",
+                  "start_ms": 40600,
+                  "end_ms": 40850
+                }
+              ],
+              "track": "discord"
+            },
+            {
+              "start_ms": 43000,
+              "end_ms": 44450,
+              "words": [
+                {
+                  "text": "nice",
+                  "start_ms": 43000,
+                  "end_ms": 43250
+                },
+                {
+                  "text": "shot",
+                  "start_ms": 43300,
+                  "end_ms": 43550
+                },
+                {
+                  "text": "he",
+                  "start_ms": 43600,
+                  "end_ms": 43850
+                },
+                {
+                  "text": "is",
+                  "start_ms": 43900,
+                  "end_ms": 44150
+                }
+              ],
+              "track": "mic"
+            },
+            {
+              "start_ms": 46000,
+              "end_ms": 47750,
+              "words": [
+                {
+                  "text": "nice",
+                  "start_ms": 46000,
+                  "end_ms": 46250
+                },
+                {
+                  "text": "shot",
+                  "start_ms": 46300,
+                  "end_ms": 46550
+                },
+                {
+                  "text": "he",
+                  "start_ms": 46600,
+                  "end_ms": 46850
+                },
+                {
+                  "text": "is",
+                  "start_ms": 46900,
+                  "end_ms": 47150
+                },
+                {
+                  "text": "low",
+                  "start_ms": 47200,
+                  "end_ms": 47450
+                }
+              ],
+              "track": "discord"
+            },
+            {
+              "start_ms": 49000,
+              "end_ms": 49850,
+              "words": [
+                {
+                  "text": "nice",
+                  "start_ms": 49000,
+                  "end_ms": 49250
+                },
+                {
+                  "text": "shot",
+                  "start_ms": 49300,
+                  "end_ms": 49550
+                }
+              ],
+              "track": "mic"
+            },
+            {
+              "start_ms": 52000,
+              "end_ms": 53150,
+              "words": [
+                {
+                  "text": "nice",
+                  "start_ms": 52000,
+                  "end_ms": 52250
+                },
+                {
+                  "text": "shot",
+                  "start_ms": 52300,
+                  "end_ms": 52550
+                },
+                {
+                  "text": "he",
+                  "start_ms": 52600,
+                  "end_ms": 52850
+                }
+              ],
+              "track": "discord"
+            },
+            {
+              "start_ms": 55000,
+              "end_ms": 56450,
+              "words": [
+                {
+                  "text": "nice",
+                  "start_ms": 55000,
+                  "end_ms": 55250
+                },
+                {
+                  "text": "shot",
+                  "start_ms": 55300,
+                  "end_ms": 55550
+                },
+                {
+                  "text": "he",
+                  "start_ms": 55600,
+                  "end_ms": 55850
+                },
+                {
+                  "text": "is",
+                  "start_ms": 55900,
+                  "end_ms": 56150
+                }
+              ],
+              "track": "mic"
+            },
+            {
+              "start_ms": 58000,
+              "end_ms": 59750,
+              "words": [
+                {
+                  "text": "nice",
+                  "start_ms": 58000,
+                  "end_ms": 58250
+                },
+                {
+                  "text": "shot",
+                  "start_ms": 58300,
+                  "end_ms": 58550
+                },
+                {
+                  "text": "he",
+                  "start_ms": 58600,
+                  "end_ms": 58850
+                },
+                {
+                  "text": "is",
+                  "start_ms": 58900,
+                  "end_ms": 59150
+                },
+                {
+                  "text": "low",
+                  "start_ms": 59200,
+                  "end_ms": 59450
+                }
+              ],
+              "track": "discord"
+            }
+          ],
+          "language": "auto"
+        }
+      }
+    },
+    {
+      "kind": "queued",
+      "id": 11
+    }
+  ],
+  "transcript": {
+    "lines": [
+      {
+        "start_ms": 1000,
+        "end_ms": 1850,
+        "words": [
+          {
+            "text": "nice",
+            "start_ms": 1000,
+            "end_ms": 1250
+          },
+          {
+            "text": "shot",
+            "start_ms": 1300,
+            "end_ms": 1550
+          }
+        ],
+        "track": "mic"
+      },
+      {
+        "start_ms": 4000,
+        "end_ms": 5150,
+        "words": [
+          {
+            "text": "nice",
+            "start_ms": 4000,
+            "end_ms": 4250
+          },
+          {
+            "text": "shot",
+            "start_ms": 4300,
+            "end_ms": 4550
+          },
+          {
+            "text": "he",
+            "start_ms": 4600,
+            "end_ms": 4850
+          }
+        ],
+        "track": "discord"
+      },
+      {
+        "start_ms": 7000,
+        "end_ms": 8450,
+        "words": [
+          {
+            "text": "nice",
+            "start_ms": 7000,
+            "end_ms": 7250
+          },
+          {
+            "text": "shot",
+            "start_ms": 7300,
+            "end_ms": 7550
+          },
+          {
+            "text": "he",
+            "start_ms": 7600,
+            "end_ms": 7850
+          },
+          {
+            "text": "is",
+            "start_ms": 7900,
+            "end_ms": 8150
+          }
+        ],
+        "track": "mic"
+      },
+      {
+        "start_ms": 10000,
+        "end_ms": 11750,
+        "words": [
+          {
+            "text": "nice",
+            "start_ms": 10000,
+            "end_ms": 10250
+          },
+          {
+            "text": "shot",
+            "start_ms": 10300,
+            "end_ms": 10550
+          },
+          {
+            "text": "he",
+            "start_ms": 10600,
+            "end_ms": 10850
+          },
+          {
+            "text": "is",
+            "start_ms": 10900,
+            "end_ms": 11150
+          },
+          {
+            "text": "low",
+            "start_ms": 11200,
+            "end_ms": 11450
+          }
+        ],
+        "track": "discord"
+      },
+      {
+        "start_ms": 13000,
+        "end_ms": 13850,
+        "words": [
+          {
+            "text": "nice",
+            "start_ms": 13000,
+            "end_ms": 13250
+          },
+          {
+            "text": "shot",
+            "start_ms": 13300,
+            "end_ms": 13550
+          }
+        ],
+        "track": "mic"
+      },
+      {
+        "start_ms": 16000,
+        "end_ms": 17150,
+        "words": [
+          {
+            "text": "nice",
+            "start_ms": 16000,
+            "end_ms": 16250
+          },
+          {
+            "text": "shot",
+            "start_ms": 16300,
+            "end_ms": 16550
+          },
+          {
+            "text": "he",
+            "start_ms": 16600,
+            "end_ms": 16850
+          }
+        ],
+        "track": "discord"
+      },
+      {
+        "start_ms": 19000,
+        "end_ms": 20450,
+        "words": [
+          {
+            "text": "nice",
+            "start_ms": 19000,
+            "end_ms": 19250
+          },
+          {
+            "text": "shot",
+            "start_ms": 19300,
+            "end_ms": 19550
+          },
+          {
+            "text": "he",
+            "start_ms": 19600,
+            "end_ms": 19850
+          },
+          {
+            "text": "is",
+            "start_ms": 19900,
+            "end_ms": 20150
+          }
+        ],
+        "track": "mic"
+      },
+      {
+        "start_ms": 22000,
+        "end_ms": 23750,
+        "words": [
+          {
+            "text": "nice",
+            "start_ms": 22000,
+            "end_ms": 22250
+          },
+          {
+            "text": "shot",
+            "start_ms": 22300,
+            "end_ms": 22550
+          },
+          {
+            "text": "he",
+            "start_ms": 22600,
+            "end_ms": 22850
+          },
+          {
+            "text": "is",
+            "start_ms": 22900,
+            "end_ms": 23150
+          },
+          {
+            "text": "low",
+            "start_ms": 23200,
+            "end_ms": 23450
+          }
+        ],
+        "track": "discord"
+      },
+      {
+        "start_ms": 25000,
+        "end_ms": 25850,
+        "words": [
+          {
+            "text": "nice",
+            "start_ms": 25000,
+            "end_ms": 25250
+          },
+          {
+            "text": "shot",
+            "start_ms": 25300,
+            "end_ms": 25550
+          }
+        ],
+        "track": "mic"
+      },
+      {
+        "start_ms": 28000,
+        "end_ms": 29150,
+        "words": [
+          {
+            "text": "nice",
+            "start_ms": 28000,
+            "end_ms": 28250
+          },
+          {
+            "text": "shot",
+            "start_ms": 28300,
+            "end_ms": 28550
+          },
+          {
+            "text": "he",
+            "start_ms": 28600,
+            "end_ms": 28850
+          }
+        ],
+        "track": "discord"
+      },
+      {
+        "start_ms": 31000,
+        "end_ms": 32450,
+        "words": [
+          {
+            "text": "nice",
+            "start_ms": 31000,
+            "end_ms": 31250
+          },
+          {
+            "text": "shot",
+            "start_ms": 31300,
+            "end_ms": 31550
+          },
+          {
+            "text": "he",
+            "start_ms": 31600,
+            "end_ms": 31850
+          },
+          {
+            "text": "is",
+            "start_ms": 31900,
+            "end_ms": 32150
+          }
+        ],
+        "track": "mic"
+      },
+      {
+        "start_ms": 34000,
+        "end_ms": 35750,
+        "words": [
+          {
+            "text": "nice",
+            "start_ms": 34000,
+            "end_ms": 34250
+          },
+          {
+            "text": "shot",
+            "start_ms": 34300,
+            "end_ms": 34550
+          },
+          {
+            "text": "he",
+            "start_ms": 34600,
+            "end_ms": 34850
+          },
+          {
+            "text": "is",
+            "start_ms": 34900,
+            "end_ms": 35150
+          },
+          {
+            "text": "low",
+            "start_ms": 35200,
+            "end_ms": 35450
+          }
+        ],
+        "track": "discord"
+      },
+      {
+        "start_ms": 37000,
+        "end_ms": 37850,
+        "words": [
+          {
+            "text": "nice",
+            "start_ms": 37000,
+            "end_ms": 37250
+          },
+          {
+            "text": "shot",
+            "start_ms": 37300,
+            "end_ms": 37550
+          }
+        ],
+        "track": "mic"
+      },
+      {
+        "start_ms": 40000,
+        "end_ms": 41150,
+        "words": [
+          {
+            "text": "nice",
+            "start_ms": 40000,
+            "end_ms": 40250
+          },
+          {
+            "text": "shot",
+            "start_ms": 40300,
+            "end_ms": 40550
+          },
+          {
+            "text": "he",
+            "start_ms": 40600,
+            "end_ms": 40850
+          }
+        ],
+        "track": "discord"
+      },
+      {
+        "start_ms": 43000,
+        "end_ms": 44450,
+        "words": [
+          {
+            "text": "nice",
+            "start_ms": 43000,
+            "end_ms": 43250
+          },
+          {
+            "text": "shot",
+            "start_ms": 43300,
+            "end_ms": 43550
+          },
+          {
+            "text": "he",
+            "start_ms": 43600,
+            "end_ms": 43850
+          },
+          {
+            "text": "is",
+            "start_ms": 43900,
+            "end_ms": 44150
+          }
+        ],
+        "track": "mic"
+      },
+      {
+        "start_ms": 46000,
+        "end_ms": 47750,
+        "words": [
+          {
+            "text": "nice",
+            "start_ms": 46000,
+            "end_ms": 46250
+          },
+          {
+            "text": "shot",
+            "start_ms": 46300,
+            "end_ms": 46550
+          },
+          {
+            "text": "he",
+            "start_ms": 46600,
+            "end_ms": 46850
+          },
+          {
+            "text": "is",
+            "start_ms": 46900,
+            "end_ms": 47150
+          },
+          {
+            "text": "low",
+            "start_ms": 47200,
+            "end_ms": 47450
+          }
+        ],
+        "track": "discord"
+      },
+      {
+        "start_ms": 49000,
+        "end_ms": 49850,
+        "words": [
+          {
+            "text": "nice",
+            "start_ms": 49000,
+            "end_ms": 49250
+          },
+          {
+            "text": "shot",
+            "start_ms": 49300,
+            "end_ms": 49550
+          }
+        ],
+        "track": "mic"
+      },
+      {
+        "start_ms": 52000,
+        "end_ms": 53150,
+        "words": [
+          {
+            "text": "nice",
+            "start_ms": 52000,
+            "end_ms": 52250
+          },
+          {
+            "text": "shot",
+            "start_ms": 52300,
+            "end_ms": 52550
+          },
+          {
+            "text": "he",
+            "start_ms": 52600,
+            "end_ms": 52850
+          }
+        ],
+        "track": "discord"
+      },
+      {
+        "start_ms": 55000,
+        "end_ms": 56450,
+        "words": [
+          {
+            "text": "nice",
+            "start_ms": 55000,
+            "end_ms": 55250
+          },
+          {
+            "text": "shot",
+            "start_ms": 55300,
+            "end_ms": 55550
+          },
+          {
+            "text": "he",
+            "start_ms": 55600,
+            "end_ms": 55850
+          },
+          {
+            "text": "is",
+            "start_ms": 55900,
+            "end_ms": 56150
+          }
+        ],
+        "track": "mic"
+      },
+      {
+        "start_ms": 58000,
+        "end_ms": 59750,
+        "words": [
+          {
+            "text": "nice",
+            "start_ms": 58000,
+            "end_ms": 58250
+          },
+          {
+            "text": "shot",
+            "start_ms": 58300,
+            "end_ms": 58550
+          },
+          {
+            "text": "he",
+            "start_ms": 58600,
+            "end_ms": 58850
+          },
+          {
+            "text": "is",
+            "start_ms": 58900,
+            "end_ms": 59150
+          },
+          {
+            "text": "low",
+            "start_ms": 59200,
+            "end_ms": 59450
+          }
+        ],
+        "track": "discord"
+      }
+    ],
+    "language": "auto",
+    "detected_language": null,
+    "tracks": [
+      "mic",
+      "discord"
+    ]
+  },
+  "edits": {
+    "start_ms": 0,
+    "end_ms": 60000,
+    "parts": [
+      {
+        "start_ms": 0,
+        "end_ms": 60000,
+        "removed": false,
+        "speed": "1x"
+      }
+    ],
+    "crop_9x16": null,
+    "texts": [],
+    "tracks": [],
+    "mix_gain_db": 0,
+    "mix_muted": false,
+    "smooth": false,
+    "subtitles": {
+      "style": {
+        "kind": "pop",
+        "size": "l",
+        "font": "Impact",
+        "color": "#FFFFFF",
+        "highlight": "#FFE600",
+        "position": {
+          "x": 0.5,
+          "y": 0.7
+        }
+      },
+      "lines": [
+        {
+          "start_ms": 1000,
+          "end_ms": 1850,
+          "words": [
+            {
+              "text": "nice",
+              "start_ms": 1000,
+              "end_ms": 1250
+            },
+            {
+              "text": "shot",
+              "start_ms": 1300,
+              "end_ms": 1550
+            }
+          ],
+          "track": "mic"
+        },
+        {
+          "start_ms": 4000,
+          "end_ms": 5150,
+          "words": [
+            {
+              "text": "nice",
+              "start_ms": 4000,
+              "end_ms": 4250
+            },
+            {
+              "text": "shot",
+              "start_ms": 4300,
+              "end_ms": 4550
+            },
+            {
+              "text": "he",
+              "start_ms": 4600,
+              "end_ms": 4850
+            }
+          ],
+          "track": "discord"
+        },
+        {
+          "start_ms": 7000,
+          "end_ms": 8450,
+          "words": [
+            {
+              "text": "nice",
+              "start_ms": 7000,
+              "end_ms": 7250
+            },
+            {
+              "text": "shot",
+              "start_ms": 7300,
+              "end_ms": 7550
+            },
+            {
+              "text": "he",
+              "start_ms": 7600,
+              "end_ms": 7850
+            },
+            {
+              "text": "is",
+              "start_ms": 7900,
+              "end_ms": 8150
+            }
+          ],
+          "track": "mic"
+        },
+        {
+          "start_ms": 10000,
+          "end_ms": 11750,
+          "words": [
+            {
+              "text": "nice",
+              "start_ms": 10000,
+              "end_ms": 10250
+            },
+            {
+              "text": "shot",
+              "start_ms": 10300,
+              "end_ms": 10550
+            },
+            {
+              "text": "he",
+              "start_ms": 10600,
+              "end_ms": 10850
+            },
+            {
+              "text": "is",
+              "start_ms": 10900,
+              "end_ms": 11150
+            },
+            {
+              "text": "low",
+              "start_ms": 11200,
+              "end_ms": 11450
+            }
+          ],
+          "track": "discord"
+        },
+        {
+          "start_ms": 13000,
+          "end_ms": 13850,
+          "words": [
+            {
+              "text": "nice",
+              "start_ms": 13000,
+              "end_ms": 13250
+            },
+            {
+              "text": "shot",
+              "start_ms": 13300,
+              "end_ms": 13550
+            }
+          ],
+          "track": "mic"
+        },
+        {
+          "start_ms": 16000,
+          "end_ms": 17150,
+          "words": [
+            {
+              "text": "nice",
+              "start_ms": 16000,
+              "end_ms": 16250
+            },
+            {
+              "text": "shot",
+              "start_ms": 16300,
+              "end_ms": 16550
+            },
+            {
+              "text": "he",
+              "start_ms": 16600,
+              "end_ms": 16850
+            }
+          ],
+          "track": "discord"
+        },
+        {
+          "start_ms": 19000,
+          "end_ms": 20450,
+          "words": [
+            {
+              "text": "nice",
+              "start_ms": 19000,
+              "end_ms": 19250
+            },
+            {
+              "text": "shot",
+              "start_ms": 19300,
+              "end_ms": 19550
+            },
+            {
+              "text": "he",
+              "start_ms": 19600,
+              "end_ms": 19850
+            },
+            {
+              "text": "is",
+              "start_ms": 19900,
+              "end_ms": 20150
+            }
+          ],
+          "track": "mic"
+        },
+        {
+          "start_ms": 22000,
+          "end_ms": 23750,
+          "words": [
+            {
+              "text": "nice",
+              "start_ms": 22000,
+              "end_ms": 22250
+            },
+            {
+              "text": "shot",
+              "start_ms": 22300,
+              "end_ms": 22550
+            },
+            {
+              "text": "he",
+              "start_ms": 22600,
+              "end_ms": 22850
+            },
+            {
+              "text": "is",
+              "start_ms": 22900,
+              "end_ms": 23150
+            },
+            {
+              "text": "low",
+              "start_ms": 23200,
+              "end_ms": 23450
+            }
+          ],
+          "track": "discord"
+        },
+        {
+          "start_ms": 25000,
+          "end_ms": 25850,
+          "words": [
+            {
+              "text": "nice",
+              "start_ms": 25000,
+              "end_ms": 25250
+            },
+            {
+              "text": "shot",
+              "start_ms": 25300,
+              "end_ms": 25550
+            }
+          ],
+          "track": "mic"
+        },
+        {
+          "start_ms": 28000,
+          "end_ms": 29150,
+          "words": [
+            {
+              "text": "nice",
+              "start_ms": 28000,
+              "end_ms": 28250
+            },
+            {
+              "text": "shot",
+              "start_ms": 28300,
+              "end_ms": 28550
+            },
+            {
+              "text": "he",
+              "start_ms": 28600,
+              "end_ms": 28850
+            }
+          ],
+          "track": "discord"
+        },
+        {
+          "start_ms": 31000,
+          "end_ms": 32450,
+          "words": [
+            {
+              "text": "nice",
+              "start_ms": 31000,
+              "end_ms": 31250
+            },
+            {
+              "text": "shot",
+              "start_ms": 31300,
+              "end_ms": 31550
+            },
+            {
+              "text": "he",
+              "start_ms": 31600,
+              "end_ms": 31850
+            },
+            {
+              "text": "is",
+              "start_ms": 31900,
+              "end_ms": 32150
+            }
+          ],
+          "track": "mic"
+        },
+        {
+          "start_ms": 34000,
+          "end_ms": 35750,
+          "words": [
+            {
+              "text": "nice",
+              "start_ms": 34000,
+              "end_ms": 34250
+            },
+            {
+              "text": "shot",
+              "start_ms": 34300,
+              "end_ms": 34550
+            },
+            {
+              "text": "he",
+              "start_ms": 34600,
+              "end_ms": 34850
+            },
+            {
+              "text": "is",
+              "start_ms": 34900,
+              "end_ms": 35150
+            },
+            {
+              "text": "low",
+              "start_ms": 35200,
+              "end_ms": 35450
+            }
+          ],
+          "track": "discord"
+        },
+        {
+          "start_ms": 37000,
+          "end_ms": 37850,
+          "words": [
+            {
+              "text": "nice",
+              "start_ms": 37000,
+              "end_ms": 37250
+            },
+            {
+              "text": "shot",
+              "start_ms": 37300,
+              "end_ms": 37550
+            }
+          ],
+          "track": "mic"
+        },
+        {
+          "start_ms": 40000,
+          "end_ms": 41150,
+          "words": [
+            {
+              "text": "nice",
+              "start_ms": 40000,
+              "end_ms": 40250
+            },
+            {
+              "text": "shot",
+              "start_ms": 40300,
+              "end_ms": 40550
+            },
+            {
+              "text": "he",
+              "start_ms": 40600,
+              "end_ms": 40850
+            }
+          ],
+          "track": "discord"
+        },
+        {
+          "start_ms": 43000,
+          "end_ms": 44450,
+          "words": [
+            {
+              "text": "nice",
+              "start_ms": 43000,
+              "end_ms": 43250
+            },
+            {
+              "text": "shot",
+              "start_ms": 43300,
+              "end_ms": 43550
+            },
+            {
+              "text": "he",
+              "start_ms": 43600,
+              "end_ms": 43850
+            },
+            {
+              "text": "is",
+              "start_ms": 43900,
+              "end_ms": 44150
+            }
+          ],
+          "track": "mic"
+        },
+        {
+          "start_ms": 46000,
+          "end_ms": 47750,
+          "words": [
+            {
+              "text": "nice",
+              "start_ms": 46000,
+              "end_ms": 46250
+            },
+            {
+              "text": "shot",
+              "start_ms": 46300,
+              "end_ms": 46550
+            },
+            {
+              "text": "he",
+              "start_ms": 46600,
+              "end_ms": 46850
+            },
+            {
+              "text": "is",
+              "start_ms": 46900,
+              "end_ms": 47150
+            },
+            {
+              "text": "low",
+              "start_ms": 47200,
+              "end_ms": 47450
+            }
+          ],
+          "track": "discord"
+        },
+        {
+          "start_ms": 49000,
+          "end_ms": 49850,
+          "words": [
+            {
+              "text": "nice",
+              "start_ms": 49000,
+              "end_ms": 49250
+            },
+            {
+              "text": "shot",
+              "start_ms": 49300,
+              "end_ms": 49550
+            }
+          ],
+          "track": "mic"
+        },
+        {
+          "start_ms": 52000,
+          "end_ms": 53150,
+          "words": [
+            {
+              "text": "nice",
+              "start_ms": 52000,
+              "end_ms": 52250
+            },
+            {
+              "text": "shot",
+              "start_ms": 52300,
+              "end_ms": 52550
+            },
+            {
+              "text": "he",
+              "start_ms": 52600,
+              "end_ms": 52850
+            }
+          ],
+          "track": "discord"
+        },
+        {
+          "start_ms": 55000,
+          "end_ms": 56450,
+          "words": [
+            {
+              "text": "nice",
+              "start_ms": 55000,
+              "end_ms": 55250
+            },
+            {
+              "text": "shot",
+              "start_ms": 55300,
+              "end_ms": 55550
+            },
+            {
+              "text": "he",
+              "start_ms": 55600,
+              "end_ms": 55850
+            },
+            {
+              "text": "is",
+              "start_ms": 55900,
+              "end_ms": 56150
+            }
+          ],
+          "track": "mic"
+        },
+        {
+          "start_ms": 58000,
+          "end_ms": 59750,
+          "words": [
+            {
+              "text": "nice",
+              "start_ms": 58000,
+              "end_ms": 58250
+            },
+            {
+              "text": "shot",
+              "start_ms": 58300,
+              "end_ms": 58550
+            },
+            {
+              "text": "he",
+              "start_ms": 58600,
+              "end_ms": 58850
+            },
+            {
+              "text": "is",
+              "start_ms": 58900,
+              "end_ms": 59150
+            },
+            {
+              "text": "low",
+              "start_ms": 59200,
+              "end_ms": 59450
+            }
+          ],
+          "track": "discord"
+        }
+      ],
+      "language": "auto"
+    }
+  },
+  "jobs": [
+    {
+      "id": 11,
+      "clip_path": "C:\\Users\\Sam\\Videos\\fn8\\Elden Ring\\Elden Ring 2026-12-03 23-05-41.mp4",
+      "target": {
+        "kind": "fit_20mb"
+      },
+      "keyframe_copy": false,
+      "output": "save",
+      "state": {
+        "kind": "running",
+        "done_ms": 37200,
+        "total_ms": 60000
+      },
+      "added_unix_ms": 1764799144000,
+      "run_now": false,
+      "kind": "subtitles"
+    },
+    {
+      "id": 12,
+      "clip_path": "C:\\Users\\Sam\\Videos\\fn8\\Elden Ring\\Elden Ring 2026-12-03 23-05-41.mp4",
+      "target": {
+        "kind": "fit_20mb"
+      },
+      "keyframe_copy": false,
+      "output": "save",
+      "state": {
+        "kind": "queued"
+      },
+      "added_unix_ms": 1764799148000,
+      "run_now": false,
+      "kind": "auto_subtitles"
+    },
+    {
+      "id": 13,
+      "clip_path": "C:\\Users\\Sam\\Videos\\fn8\\Elden Ring\\Elden Ring 2026-12-03 23-05-41.mp4",
+      "target": {
+        "kind": "fit_20mb"
+      },
+      "keyframe_copy": false,
+      "output": "save",
+      "state": {
+        "kind": "transcribed",
+        "lines": 7,
+        "written": true
+      },
+      "added_unix_ms": 1764799152000,
+      "run_now": false,
+      "kind": "auto_subtitles"
+    },
+    {
+      "id": 14,
+      "clip_path": "C:\\Users\\Sam\\Videos\\fn8\\Elden Ring\\Elden Ring 2026-12-03 23-05-41.mp4",
+      "target": {
+        "kind": "fit_20mb"
+      },
+      "keyframe_copy": false,
+      "output": "save",
+      "state": {
+        "kind": "transcribed",
+        "lines": 0,
+        "written": false
+      },
+      "added_unix_ms": 1764799156000,
+      "run_now": false,
+      "kind": "auto_subtitles"
+    },
+    {
+      "id": 15,
+      "clip_path": "C:\\Users\\Sam\\Videos\\fn8\\Elden Ring\\Elden Ring 2026-12-03 23-05-41.mp4",
+      "target": {
+        "kind": "fit_20mb"
+      },
+      "keyframe_copy": false,
+      "output": "save",
+      "state": {
+        "kind": "failed",
+        "error": "subtitles failed: the speech model stopped"
+      },
+      "added_unix_ms": 1764799160000,
+      "run_now": false,
+      "kind": "subtitles"
+    }
+  ],
+  "events": [
+    {
+      "type": "subtitle_model",
+      "model": {
+        "state": "downloading",
+        "done_bytes": 212000000,
+        "total_bytes": 487855297
+      }
+    }
+  ],
+  "fonts": [
+    {
+      "name": "Cascadia Mono",
+      "bold": true
+    },
+    {
+      "name": "Comic Sans MS",
+      "bold": true
+    }
+  ],
+  "languages": [
+    {
+      "code": "bg",
+      "name": "Bulgarian"
+    },
+    {
+      "code": "hr",
+      "name": "Croatian"
+    },
+    {
+      "code": "cs",
+      "name": "Czech"
+    },
+    {
+      "code": "da",
+      "name": "Danish"
+    },
+    {
+      "code": "nl",
+      "name": "Dutch"
+    },
+    {
+      "code": "en",
+      "name": "English"
+    },
+    {
+      "code": "et",
+      "name": "Estonian"
+    },
+    {
+      "code": "fi",
+      "name": "Finnish"
+    },
+    {
+      "code": "fr",
+      "name": "French"
+    },
+    {
+      "code": "de",
+      "name": "German"
+    },
+    {
+      "code": "el",
+      "name": "Greek"
+    },
+    {
+      "code": "hu",
+      "name": "Hungarian"
+    },
+    {
+      "code": "it",
+      "name": "Italian"
+    },
+    {
+      "code": "lv",
+      "name": "Latvian"
+    },
+    {
+      "code": "lt",
+      "name": "Lithuanian"
+    },
+    {
+      "code": "mt",
+      "name": "Maltese"
+    },
+    {
+      "code": "pl",
+      "name": "Polish"
+    },
+    {
+      "code": "pt",
+      "name": "Portuguese"
+    },
+    {
+      "code": "ro",
+      "name": "Romanian"
+    },
+    {
+      "code": "ru",
+      "name": "Russian"
+    },
+    {
+      "code": "sk",
+      "name": "Slovak"
+    },
+    {
+      "code": "sl",
+      "name": "Slovenian"
+    },
+    {
+      "code": "es",
+      "name": "Spanish"
+    },
+    {
+      "code": "sv",
+      "name": "Swedish"
+    },
+    {
+      "code": "uk",
+      "name": "Ukrainian"
+    }
+  ]
+}

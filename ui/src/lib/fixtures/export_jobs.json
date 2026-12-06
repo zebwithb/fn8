@@ -28,7 +28,8 @@
       "copied": true
     },
     "added_unix_ms": 1764799004000,
-    "run_now": false
+    "run_now": false,
+    "kind": "export"
   },
   {
     "id": 2,
@@ -44,7 +45,8 @@
       "total_ms": 34000
     },
     "added_unix_ms": 1764799008000,
-    "run_now": false
+    "run_now": false,
+    "kind": "export"
   },
   {
     "id": 3,
@@ -58,7 +60,8 @@
       "kind": "queued"
     },
     "added_unix_ms": 1764799012000,
-    "run_now": false
+    "run_now": false,
+    "kind": "export"
   },
   {
     "id": 4,
@@ -76,7 +79,8 @@
       "error": "text item cannot be drawn: the font Cascadia Mono is missing"
     },
     "added_unix_ms": 1764799016000,
-    "run_now": false
+    "run_now": false,
+    "kind": "export"
   },
   {
     "id": 5,
@@ -90,6 +94,7 @@
       "kind": "cancelled"
     },
     "added_unix_ms": 1764799020000,
-    "run_now": false
+    "run_now": false,
+    "kind": "export"
   }
 ]

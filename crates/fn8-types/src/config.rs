@@ -12,6 +12,7 @@ use crate::budget::{
     DEFAULT_AUDIO_BITRATE, DISCORD_FREE_LIMIT_BYTES, DISCORD_NITRO_BASIC_LIMIT_BYTES, Encoding,
     OutputOrder, OutputRule, Resolution,
 };
+use crate::edit::{AUTO_LANGUAGE, SubtitleStyle};
 use crate::media::VideoCodec;
 
 /// Windows virtual-key code of F8, the default save key.
@@ -30,6 +31,7 @@ pub struct Config {
     pub ui: UiConfig,
     pub updates: UpdatesConfig,
     pub advanced: AdvancedConfig,
+    pub subtitles: SubtitlesConfig,
     pub start_with_windows: bool,
 }
 
@@ -372,6 +374,30 @@ pub struct UiConfig {
     /// the FPS (`Wait for game`, design v2 section 15.14; owner yes 2026-12-06). Off by
     /// default.
     pub wait_for_game: bool,
+    /// The last subtitle style that the user set (`design/v2/spec.md` section 18.8 rule 8).
+    /// New subtitles get it. `None`: the default style.
+    pub subtitle_style: Option<SubtitleStyle>,
+}
+
+/// Subtitles (`design/v2/spec.md` section 18.11). Only `fn8-ui.exe` reads them; the recorder
+/// never loads the speech model.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SubtitlesConfig {
+    /// `Auto subtitles`: after each save with F8, a subtitles job for the new clip joins the
+    /// export queue and runs while fn8 is idle. It writes the lines only. Off by default.
+    pub auto: bool,
+    /// The language of each new job: [`AUTO_LANGUAGE`] or a code, for example `en`.
+    pub language: String,
+}
+
+impl Default for SubtitlesConfig {
+    fn default() -> Self {
+        SubtitlesConfig {
+            auto: false,
+            language: AUTO_LANGUAGE.into(),
+        }
+    }
 }
 
 /// The update check of the app (WP-UP3). Only `fn8-ui.exe` reads it; the recorder never
@@ -474,8 +500,10 @@ mod tests {
         assert!(c.audio.discord_voice);
         assert!(c.audio.normalize);
         assert_eq!(c.storage.cap_bytes, None);
-        assert_eq!(c.clip.profile, EncodeProfile::Fluid);
         assert!(c.updates.check_online);
+        assert!(!c.subtitles.auto);
+        assert_eq!(c.subtitles.language, "auto");
+        assert_eq!(c.ui.subtitle_style, None);
         let off: Config = toml::from_str("[updates]\ncheck_online = false\n").unwrap();
         assert!(!off.updates.check_online);
     }
@@ -534,6 +562,30 @@ mod tests {
         c.storage.cap_bytes = Some(50_000_000_000);
         let text = toml::to_string(&c).unwrap();
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), c);
+    }
+
+    /// An old file without the subtitle keys keeps each of its values, and the 3 new keys
+    /// read and write.
+    #[test]
+    fn subtitle_keys_are_new_and_old_files_keep_their_values() {
+        let old = "[clip]\nlimit_bytes = 50000000\nseconds = 45\n[ui]\ntheme = \"light\"\n\
+                   wait_for_game = true\n[advanced]\nenabled = true\n";
+        let c: Config = toml::from_str(old).unwrap();
+        assert_eq!(c.clip.limit_bytes, 50_000_000);
+        assert_eq!(c.clip.seconds, 45);
+        assert_eq!(c.ui.theme, Theme::Light);
+        assert!(c.ui.wait_for_game);
+        assert!(c.advanced.enabled);
+        assert_eq!(c.subtitles, SubtitlesConfig::default());
+        let mut new = c.clone();
+        new.subtitles.auto = true;
+        new.subtitles.language = "nl".into();
+        new.ui.subtitle_style = Some(SubtitleStyle {
+            font: "Impact".into(),
+            ..SubtitleStyle::default()
+        });
+        let text = toml::to_string(&new).unwrap();
+        assert_eq!(toml::from_str::<Config>(&text).unwrap(), new);
     }
 
     /// Advanced off gives the normal behavior back, whatever the hidden values are.

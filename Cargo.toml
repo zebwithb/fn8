@@ -22,6 +22,7 @@ fn8-encode = { path = "crates/fn8-encode" }
 fn8-media = { path = "crates/fn8-media" }
 fn8-audio = { path = "crates/fn8-audio" }
 fn8-input = { path = "crates/fn8-input" }
+fn8-subtitles = { path = "crates/fn8-subtitles" }
 fn8-shell = { path = "crates/fn8-shell" }
 fn8-export = { path = "crates/fn8-export" }
 fn8-games = { path = "crates/fn8-games" }
@@ -43,6 +44,13 @@ embed-resource = "3.0.12"
 # Online updates from GitHub Releases (WP-UP3): HTTPS download and a signed manifest.
 ureq = "3.6.0"
 ed25519-dalek = { version = "3.0.0", features = ["rand_core"] }
+# Subtitles (WP-SB2): Parakeet TDT 0.6B v3 int8 and Silero VAD through sherpa-onnx, on the
+# CPU only, in fn8-ui.exe. `shared`: `sherpa-onnx-c-api.dll` and `onnxruntime.dll` next to
+# the program (the `static` libraries need a newer MSVC STL than this toolchain links).
+sherpa-onnx = { version = "2.0.3", default-features = false, features = ["shared"] }
+sha2 = "0.11.3"
+bzip2 = "0.6.1"
+tar = "0.4.46"
 
 # Data and IPC
 serde = { version = "1.0.229", features = ["derive"] }

@@ -6,10 +6,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use fn8_library::{EditedVersion, Render, edited_path, is_edited_path};
+use fn8_subtitles::ModelState;
 use fn8_types::budget::DISCORD_FREE_LIMIT_BYTES;
 use fn8_types::clip::ClipMeta;
 use fn8_types::config::{Config, SizeRule};
-use fn8_types::edit::ClipEdits;
+use fn8_types::edit::{ClipEdits, SubtitleWord, Transcript, VoiceTrack};
 use fn8_types::events::RecorderState;
 use fn8_types::ipc::Status;
 use fn8_types::tracks::{LEVEL_FLOOR_DB, TrackId, TrackInfo};
@@ -17,7 +18,7 @@ use fn8_types::tracks::{LEVEL_FLOOR_DB, TrackId, TrackInfo};
 use crate::clipboard::{FileClipboard, swap_original};
 use crate::config_store::{parse_config, read_config_file, update_config_toml, write_config_file};
 use crate::error::BackendError;
-use crate::export_queue::ExportTask;
+use crate::export_queue::{ExportTask, SubtitlesTask};
 use crate::types::{
     ClipFilter, DeletedClip, ExportOutput, ExportPrediction, ExportPredictionRequest,
     ExportRequest, ExportTarget, GpuInfo, HotkeyTestResult, InputDevice, LibraryClip, StorageUsage,
@@ -242,6 +243,60 @@ pub trait Backend: Send + Sync {
     /// order, with their encoders ([`crate::gpus`]). Opens no encoder.
     fn list_gpus(&self) -> Result<Vec<GpuInfo>, BackendError>;
 
+    /// The transcript of the clip at `path` (WP-SB2), or `None` when no subtitles job ended
+    /// for it. It is kept outside the edits.
+    fn transcript(&self, path: &Path) -> Result<Option<Transcript>, BackendError>;
+
+    /// Store the transcript of the clip at `path`; `None` removes it. Nothing else changes.
+    fn set_transcript(
+        &self,
+        path: &Path,
+        transcript: Option<&Transcript>,
+    ) -> Result<(), BackendError>;
+
+    /// Mark the clip at `path` for an automatic subtitles job: F8 saved it while `Auto
+    /// subtitles` was on.
+    fn mark_auto_subtitles(&self, path: &Path) -> Result<(), BackendError>;
+
+    /// The marked clips without a transcript, oldest first: the automatic jobs of a closed
+    /// app (section 18.12 rule 9).
+    fn pending_auto_subtitles(&self) -> Result<Vec<PathBuf>, BackendError>;
+
+    /// The state of the speech model ([`ModelState`]).
+    fn subtitle_model(&self) -> ModelState;
+
+    /// `Download` or `Retry` of the speech model: the download starts on its own thread
+    /// (unless it runs or the model is ready). Each change sends [`UiEvent::SubtitleModel`].
+    fn download_subtitle_model(&self) -> ModelState;
+
+    /// `Cancel` of the download: it stops and its `.part` files are deleted.
+    fn cancel_subtitle_model_download(&self);
+
+    /// `Remove` of the model: it goes away at once, and its files after 8 s unless
+    /// [`Backend::undo_remove_subtitle_model`] comes first.
+    fn remove_subtitle_model(&self) -> Result<ModelState, BackendError>;
+
+    /// `Undo` of `Remove` within 8 s.
+    fn undo_remove_subtitle_model(&self) -> Result<ModelState, BackendError>;
+
+    /// Run one subtitles job of the queue on its worker thread: the voice tracks of the clip
+    /// through the speech model (CPU, 4 threads, below-normal priority). `progress(done_ms,
+    /// total_ms)` in clip time. When `cancel` becomes true it stops within 1 s with
+    /// [`BackendError::Cancelled`]. Stores nothing: the queue stores the result.
+    fn run_subtitles(
+        &self,
+        task: &SubtitlesTask,
+        progress: &dyn Fn(u32, u32),
+        cancel: &AtomicBool,
+    ) -> Result<Transcript, BackendError>;
+
+    /// Free the RAM of the speech model: the queue has no subtitles job that runs or waits.
+    fn release_subtitle_model(&self) {}
+
+    /// The app exits: the model download stops (its `.part` files stay) and a pending
+    /// `Remove` deletes its files.
+    fn shutdown_subtitle_model(&self) {}
+
     /// Send each later [`UiEvent`] to `sink`. A backend without events ignores it.
     fn subscribe(&self, sink: EventSink) {
         drop(sink);
@@ -279,6 +334,12 @@ struct MockState {
     clip_folder: PathBuf,
     first_run: bool,
     audit: MockAuditLog,
+    /// The transcript of each clip that has one.
+    transcripts: HashMap<PathBuf, Transcript>,
+    /// The clips that F8 saved while `Auto subtitles` was on.
+    auto_subtitles: Vec<PathBuf>,
+    /// The state of the mock speech model.
+    model: ModelState,
 }
 
 /// In-memory [`Backend`] with sample clips for Wave 1 development and tests.
@@ -310,11 +371,22 @@ impl MockBackend {
             clip_folder,
             first_run: false,
             audit: MockAuditLog::default(),
+            transcripts: HashMap::new(),
+            auto_subtitles: Vec::new(),
+            model: MOCK_MODEL_READY,
         };
         Self {
             state: Mutex::new(state),
             recycler,
         }
+    }
+
+    /// Set the state of the mock speech model (tests of the states without a model).
+    pub fn set_subtitle_model(&self, model: ModelState) {
+        self.state
+            .lock()
+            .expect("mock backend mutex poisoned")
+            .model = model;
     }
 
     /// Create a [`MockBackend`] backed by a real config file on disk (typically in a temp dir).
@@ -518,6 +590,9 @@ impl Backend for MockBackend {
         let old_path = state.clips[index].path.clone();
         if let Some(edits) = state.edits.remove(&old_path) {
             state.edits.insert(new_path.clone(), edits);
+        }
+        if let Some(transcript) = state.transcripts.remove(&old_path) {
+            state.transcripts.insert(new_path.clone(), transcript);
         }
         if let Some(mut version) = state.edited.remove(&old_path) {
             version.path = edited_path(&new_path);
@@ -761,7 +836,131 @@ impl Backend for MockBackend {
     fn list_gpus(&self) -> Result<Vec<GpuInfo>, BackendError> {
         Ok(crate::gpus::sample_gpus())
     }
+
+    fn transcript(&self, path: &Path) -> Result<Option<Transcript>, BackendError> {
+        let state = self.state.lock().expect("mock backend mutex poisoned");
+        state.clip(path)?;
+        Ok(state.transcripts.get(path).cloned())
+    }
+
+    fn set_transcript(
+        &self,
+        path: &Path,
+        transcript: Option<&Transcript>,
+    ) -> Result<(), BackendError> {
+        let mut state = self.state.lock().expect("mock backend mutex poisoned");
+        state.clip(path)?;
+        match transcript {
+            Some(t) => state.transcripts.insert(path.to_path_buf(), t.clone()),
+            None => state.transcripts.remove(path),
+        };
+        Ok(())
+    }
+
+    fn mark_auto_subtitles(&self, path: &Path) -> Result<(), BackendError> {
+        let mut state = self.state.lock().expect("mock backend mutex poisoned");
+        state.clip(path)?;
+        if !state.auto_subtitles.iter().any(|p| p == path) {
+            state.auto_subtitles.push(path.to_path_buf());
+        }
+        Ok(())
+    }
+
+    fn pending_auto_subtitles(&self) -> Result<Vec<PathBuf>, BackendError> {
+        let state = self.state.lock().expect("mock backend mutex poisoned");
+        Ok(state
+            .auto_subtitles
+            .iter()
+            .filter(|p| !state.transcripts.contains_key(*p))
+            .cloned()
+            .collect())
+    }
+
+    fn subtitle_model(&self) -> ModelState {
+        self.state
+            .lock()
+            .expect("mock backend mutex poisoned")
+            .model
+    }
+
+    /// The mock model is ready at once.
+    fn download_subtitle_model(&self) -> ModelState {
+        let mut state = self.state.lock().expect("mock backend mutex poisoned");
+        state.model = MOCK_MODEL_READY;
+        state.model
+    }
+
+    fn cancel_subtitle_model_download(&self) {}
+
+    fn remove_subtitle_model(&self) -> Result<ModelState, BackendError> {
+        let mut state = self.state.lock().expect("mock backend mutex poisoned");
+        state.model = ModelState::None {
+            download_bytes: 487_855_297,
+            disk_bytes: 671_220_638,
+        };
+        Ok(state.model)
+    }
+
+    fn undo_remove_subtitle_model(&self) -> Result<ModelState, BackendError> {
+        Ok(self.download_subtitle_model())
+    }
+
+    /// A sample transcript of the voice tracks of the clip: 1 line for each 3 s of the clip,
+    /// on `Mic` and `Discord` in turn (or on `Mix`).
+    fn run_subtitles(
+        &self,
+        task: &SubtitlesTask,
+        progress: &dyn Fn(u32, u32),
+        cancel: &AtomicBool,
+    ) -> Result<Transcript, BackendError> {
+        let meta = {
+            let state = self.state.lock().expect("mock backend mutex poisoned");
+            if !matches!(state.model, ModelState::Ready { .. }) {
+                return Err(BackendError::NoModel);
+            }
+            state.clip(&task.clip_path)?.clone()
+        };
+        let tracks: Vec<TrackId> = meta.tracks.iter().map(|t| t.id).collect();
+        let voices: Vec<VoiceTrack> = fn8_subtitles::voice_sources(&meta.path, &tracks)?
+            .into_iter()
+            .map(|v| v.track)
+            .collect();
+        let duration = meta.duration_ms;
+        let mut words_of: Vec<(VoiceTrack, Vec<SubtitleWord>)> =
+            voices.iter().map(|&v| (v, Vec::new())).collect();
+        let said = ["nice", "shot", "he", "is", "low", "push", "now."];
+        for (n, start) in (1_000..duration.saturating_sub(1_000))
+            .step_by(3_000)
+            .enumerate()
+        {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(BackendError::Cancelled);
+            }
+            progress(start, duration);
+            let words = &mut words_of[n % voices.len()].1;
+            for (i, text) in said.iter().take(2 + n % 4).enumerate() {
+                let at = start + 300 * i as u32;
+                words.push(SubtitleWord {
+                    text: (*text).into(),
+                    start_ms: at,
+                    end_ms: at + 250,
+                });
+            }
+        }
+        progress(duration, duration);
+        Ok(Transcript {
+            lines: fn8_subtitles::make_lines(&words_of, duration, &Default::default()),
+            language: task.language.clone(),
+            detected_language: None,
+            tracks: voices,
+        })
+    }
 }
+
+/// The model of [`MockBackend`]: ready, with the size of the real model.
+const MOCK_MODEL_READY: ModelState = ModelState::Ready {
+    disk_bytes: 671_220_638,
+};
 
 /// The mock waveform of `track` in `columns` parts: the game is loud in waves, music is
 /// steady, Discord and the microphone speak at times and are silent between.

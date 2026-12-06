@@ -9,8 +9,9 @@ use std::path::PathBuf;
 use std::process::ChildStdin;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use fn8_subtitles::ModelState;
 use fn8_types::config::Config;
-use fn8_types::edit::ClipEdits;
+use fn8_types::edit::{ClipEdits, Transcript};
 use fn8_types::ipc::Status;
 use fn8_types::tracks::TrackId;
 use tauri::ipc::Response;
@@ -22,7 +23,8 @@ use crate::export_queue::ExportQueue;
 use crate::types::{
     AppInfo, ClipCopy, ClipFilter, DeletedClip, ExportPrediction, ExportPredictionRequest,
     ExportRequest, ExportTarget, GameProgram, GameScan, GpuInfo, HotkeyTestResult, InputDevice,
-    LibraryClip, QueuedExport, RunningProgram, StorageUsage, UI_EVENT, UiEvent, UpdateInfo,
+    LibraryClip, QueuedExport, RunningProgram, StorageUsage, SubtitlesRequest, SubtitlesStart,
+    UI_EVENT, UiEvent, UpdateInfo,
 };
 
 /// Tauri state that holds the active [`Backend`], its export queue, the version of a finished
@@ -35,6 +37,9 @@ pub struct AppState {
     download: Mutex<Option<ChildStdin>>,
     /// The last scan of `scan_games`, for the menu `Add game`.
     games: Mutex<Option<fn8_games::Scan>>,
+    /// True when the last `Remove` of the speech model turned `Auto subtitles` off, so its
+    /// `Undo` turns it on again.
+    auto_before_remove: Mutex<bool>,
 }
 
 impl AppState {
@@ -47,6 +52,7 @@ impl AppState {
             updated: Mutex::new(updated),
             download: Mutex::new(None),
             games: Mutex::new(None),
+            auto_before_remove: Mutex::new(false),
         }
     }
 
@@ -288,6 +294,96 @@ pub fn run_exports_now(state: State<'_, AppState>) {
 #[tauri::command(async)]
 pub fn smooth_available(state: State<'_, AppState>) -> bool {
     state.backend().smooth_available()
+}
+
+/// The state of the speech model (WP-SB2): `none`, `downloading`, `failed` or `ready`.
+#[tauri::command(async)]
+pub fn subtitle_model(state: State<'_, AppState>) -> ModelState {
+    state.backend().subtitle_model()
+}
+
+/// `Download` or `Retry` of the speech model. Its progress comes as the event
+/// `subtitle_model`.
+#[tauri::command(async)]
+pub fn download_subtitle_model(state: State<'_, AppState>) -> ModelState {
+    state.backend().download_subtitle_model()
+}
+
+/// `Cancel` of the model download: its `.part` files are deleted.
+#[tauri::command(async)]
+pub fn cancel_subtitle_model_download(state: State<'_, AppState>) {
+    state.backend().cancel_subtitle_model_download();
+}
+
+/// `Remove` of the speech model (Settings > Subtitles): the model goes away, its files after
+/// 8 s, and `Auto subtitles` goes off (section 18.10 rule 7).
+#[tauri::command(async)]
+pub fn remove_subtitle_model(state: State<'_, AppState>) -> CommandResult<ModelState> {
+    let backend = state.backend();
+    let model = text(backend.remove_subtitle_model())?;
+    let mut config = text(backend.read_config())?;
+    let was_on = config.subtitles.auto;
+    if was_on {
+        config.subtitles.auto = false;
+        text(backend.write_config(&config))?;
+    }
+    *state
+        .auto_before_remove
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = was_on;
+    Ok(model)
+}
+
+/// `Undo` of `Remove` within 8 s: the model is ready again, and `Auto subtitles` is on again
+/// when `Remove` turned it off.
+#[tauri::command(async)]
+pub fn undo_remove_subtitle_model(state: State<'_, AppState>) -> CommandResult<ModelState> {
+    let backend = state.backend();
+    let model = text(backend.undo_remove_subtitle_model())?;
+    let was_on = std::mem::take(
+        &mut *state
+            .auto_before_remove
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner),
+    );
+    if was_on && matches!(model, ModelState::Ready { .. }) {
+        let mut config = text(backend.read_config())?;
+        config.subtitles.auto = true;
+        text(backend.write_config(&config))?;
+    }
+    Ok(model)
+}
+
+/// `Start` of the tab `Subtitles` (U), or a change of `Language` with `replace`: the lines of
+/// the stored transcript at once, or a subtitles job in the export queue.
+#[tauri::command(async)]
+pub fn start_subtitles(
+    state: State<'_, AppState>,
+    request: SubtitlesRequest,
+) -> CommandResult<SubtitlesStart> {
+    text(state.exports().start_subtitles(request))
+}
+
+/// The transcript of a clip, kept outside its edits. `null`: no subtitles job ended for it.
+#[tauri::command(async)]
+pub fn clip_transcript(
+    state: State<'_, AppState>,
+    path: PathBuf,
+) -> CommandResult<Option<Transcript>> {
+    text(state.backend().transcript(&path))
+}
+
+/// The font families of Windows, A to Z, each with `bold`, for the select `Font`.
+#[tauri::command(async)]
+pub fn font_families() -> CommandResult<Vec<fn8_export::FontFamily>> {
+    fn8_export::font_families().map_err(|err| err.to_string())
+}
+
+/// The languages of the speech model, A to Z by name, for the select `Language` (the value
+/// `auto` is not in the list).
+#[tauri::command(async)]
+pub fn subtitle_languages() -> Vec<fn8_subtitles::Language> {
+    fn8_subtitles::LANGUAGES.to_vec()
 }
 
 /// The version, the git commit and the config file, for the Settings screen.

@@ -28,6 +28,12 @@
 //!   counted; the next `Save` of its clip sends it to the recycler.
 //!   [`Library::record`] and [`Library::records`] give a clip with its edits, its edited
 //!   version and the target of its last export ([`Library::set_export_target`]).
+//! - The transcript of a clip (schema 5, WP-SB2): what the speech model found
+//!   (`fn8_types::edit::Transcript`), kept outside the edits so `Remove subtitles` and `Reset
+//!   edits` keep it: `Library::transcript`, `Library::set_transcript`. It follows a rename and
+//!   goes with the clip. `Library::set_auto_subtitles` marks a clip that F8 saved while `Auto
+//!   subtitles` was on; `Library::pending_auto_subtitles` gives the marked clips without a
+//!   transcript (the automatic jobs to add again at the start of the app).
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]

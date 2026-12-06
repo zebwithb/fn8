@@ -1,6 +1,13 @@
-//! Text items on the video (`design/v2/spec.md` section 6.12): Cascadia Mono Bold, white,
-//! with a black edge, drawn with DirectWrite into a coverage mask once per item, then blended
-//! into the NV12 frames that show the item.
+//! Text on the video, drawn with DirectWrite into a coverage mask, then blended into the NV12
+//! frames that show it.
+//!
+//! - Text items (`design/v2/spec.md` section 6.12): Cascadia Mono Bold, white, with a black
+//!   edge, 1 row ([`TextOverlay`]).
+//! - Subtitles (section 18.7, WP-SB2): the style `Line` (1 or 2 rows of a line at a time) or
+//!   `Word pop` (1 to 3 large words, the current word in the highlight color), in the text
+//!   color of the user, the bold face of any Windows font family, the edge of a text item
+//!   (black, or white for a dark text color), at the position of the user
+//!   ([`SubtitleOverlay`]). [`font_families`] lists the families for the select `Font`.
 //!
 //! FFmpeg `drawtext` is in the LGPL build, but it loads a font file at face index 0, and the
 //! Windows 11 font `CascadiaMono.ttf` is a variable font whose default instance is Regular.
@@ -8,16 +15,22 @@
 
 use std::mem::ManuallyDrop;
 
-use fn8_types::edit::TextItem;
-use rsmpeg::ffi;
-use windows::Win32::Graphics::DirectWrite::{
-    DWRITE_FACTORY_TYPE_ISOLATED, DWRITE_FONT_METRICS, DWRITE_FONT_STRETCH_NORMAL,
-    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_BOLD, DWRITE_GLYPH_METRICS,
-    DWRITE_GLYPH_RUN, DWRITE_GRID_FIT_MODE_DISABLED, DWRITE_MEASURING_MODE_NATURAL,
-    DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC, DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE,
-    DWRITE_TEXTURE_ALIASED_1x1, DWriteCreateFactory, IDWriteFactory2,
+use fn8_types::edit::{
+    ClipEdits, DEFAULT_SUBTITLE_FONT, SubtitleKind, SubtitleLine, SubtitleStyle, TextItem,
+    parse_hex_color,
 };
-use windows::core::{BOOL, w};
+use rsmpeg::ffi;
+use serde::{Deserialize, Serialize};
+use windows::Win32::Graphics::DirectWrite::{
+    DWRITE_FACTORY_TYPE_ISOLATED, DWRITE_FONT_METRICS, DWRITE_FONT_SIMULATIONS_NONE,
+    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT,
+    DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_GLYPH_METRICS, DWRITE_GLYPH_RUN,
+    DWRITE_GRID_FIT_MODE_DISABLED, DWRITE_MEASURING_MODE_NATURAL,
+    DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC, DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+    DWRITE_TEXTURE_ALIASED_1x1, DWriteCreateFactory, IDWriteFactory2, IDWriteFontCollection,
+    IDWriteFontFace, IDWriteLocalizedStrings,
+};
+use windows::core::{BOOL, HSTRING, w};
 
 use crate::ExportError;
 use crate::av::{Frame, check};
@@ -45,60 +58,96 @@ struct Coverage {
     alpha: Vec<u8>,
 }
 
-/// Draws `text` in Cascadia Mono of `weight` at `em` pixels with the center of its line box at
-/// `center_x`, `center_y`. Grayscale anti-aliasing, no hinting.
-fn coverage(
-    text: &str,
-    weight: DWRITE_FONT_WEIGHT,
-    em: f32,
-    center_x: f32,
-    center_y: f32,
-) -> Result<Coverage, ExportError> {
-    // SAFETY: plain DirectWrite calls. Every pointer passed in points to a live local buffer
-    // of the stated length. The font face reference in the glyph run is released after use.
-    unsafe {
-        let factory: IDWriteFactory2 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED)
-            .map_err(|e| text_error("DWriteCreateFactory", e))?;
-        let mut collection = None;
-        factory
-            .GetSystemFontCollection(&mut collection, false)
-            .map_err(|e| text_error("GetSystemFontCollection", e))?;
-        let collection =
-            collection.ok_or_else(|| ExportError::Text("no system font collection".into()))?;
+/// A DirectWrite factory and the system fonts.
+struct Fonts {
+    factory: IDWriteFactory2,
+    collection: IDWriteFontCollection,
+}
+
+impl Fonts {
+    fn new() -> Result<Self, ExportError> {
+        // SAFETY: plain DirectWrite calls with a local output location.
+        unsafe {
+            let factory: IDWriteFactory2 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED)
+                .map_err(|e| text_error("DWriteCreateFactory", e))?;
+            let mut collection = None;
+            factory
+                .GetSystemFontCollection(&mut collection, false)
+                .map_err(|e| text_error("GetSystemFontCollection", e))?;
+            let collection =
+                collection.ok_or_else(|| ExportError::Text("no system font collection".into()))?;
+            Ok(Fonts {
+                factory,
+                collection,
+            })
+        }
+    }
+
+    /// The face of `family` in `weight` (a simulated bold when the family has no bold face),
+    /// or `None` when the family is not installed.
+    fn face(
+        &self,
+        family: &str,
+        weight: DWRITE_FONT_WEIGHT,
+    ) -> Result<Option<IDWriteFontFace>, ExportError> {
+        let name = HSTRING::from(family);
         let mut index = 0u32;
         let mut exists = BOOL(0);
-        collection
-            .FindFamilyName(w!("Cascadia Mono"), &mut index, &mut exists)
-            .map_err(|e| text_error("FindFamilyName", e))?;
-        if !exists.as_bool() {
-            return Err(ExportError::Text(format!(
-                "the font {FAMILY} is not installed"
-            )));
+        // SAFETY: `name` and the outputs are live locals for the calls.
+        unsafe {
+            self.collection
+                .FindFamilyName(&name, &mut index, &mut exists)
+                .map_err(|e| text_error("FindFamilyName", e))?;
+            if !exists.as_bool() {
+                return Ok(None);
+            }
+            let font = self
+                .collection
+                .GetFontFamily(index)
+                .and_then(|family| {
+                    family.GetFirstMatchingFont(
+                        weight,
+                        DWRITE_FONT_STRETCH_NORMAL,
+                        DWRITE_FONT_STYLE_NORMAL,
+                    )
+                })
+                .map_err(|e| text_error("GetFirstMatchingFont", e))?;
+            font.CreateFontFace()
+                .map(Some)
+                .map_err(|e| text_error("CreateFontFace", e))
         }
-        let font = collection
-            .GetFontFamily(index)
-            .and_then(|family| {
-                family.GetFirstMatchingFont(
-                    weight,
-                    DWRITE_FONT_STRETCH_NORMAL,
-                    DWRITE_FONT_STYLE_NORMAL,
-                )
-            })
-            .map_err(|e| text_error("GetFirstMatchingFont", e))?;
-        let face = font
-            .CreateFontFace()
-            .map_err(|e| text_error("CreateFontFace", e))?;
-        let mut metrics = DWRITE_FONT_METRICS::default();
-        face.GetMetrics(&mut metrics);
-        let units = f32::from(metrics.designUnitsPerEm.max(1));
-        let scale = em / units;
+    }
+}
 
-        let codepoints: Vec<u32> = text.chars().map(u32::from).collect();
-        let count = codepoints.len();
-        let mut glyphs = vec![0u16; count];
+fn metrics(face: &IDWriteFontFace) -> DWRITE_FONT_METRICS {
+    let mut metrics = DWRITE_FONT_METRICS::default();
+    // SAFETY: `metrics` is a valid output location.
+    unsafe { face.GetMetrics(&mut metrics) };
+    metrics
+}
+
+/// The glyphs of a text in one face at one em size.
+struct Run {
+    glyphs: Vec<u16>,
+    advances: Vec<f32>,
+    /// The sum of the advances in pixels.
+    width: f32,
+    /// True when the face has no glyph for a character that is not a space.
+    missing: bool,
+}
+
+fn shape(face: &IDWriteFontFace, text: &str, em: f32) -> Result<Run, ExportError> {
+    let metrics = metrics(face);
+    let scale = em / f32::from(metrics.designUnitsPerEm.max(1));
+    let chars: Vec<char> = text.chars().collect();
+    let codepoints: Vec<u32> = chars.iter().map(|&c| u32::from(c)).collect();
+    let count = codepoints.len();
+    let mut glyphs = vec![0u16; count];
+    let mut glyph_metrics = vec![DWRITE_GLYPH_METRICS::default(); count];
+    // SAFETY: every pointer points to a live local buffer of `count` elements.
+    unsafe {
         face.GetGlyphIndices(codepoints.as_ptr(), count as u32, glyphs.as_mut_ptr())
             .map_err(|e| text_error("GetGlyphIndices", e))?;
-        let mut glyph_metrics = vec![DWRITE_GLYPH_METRICS::default(); count];
         face.GetDesignGlyphMetrics(
             glyphs.as_ptr(),
             count as u32,
@@ -106,28 +155,48 @@ fn coverage(
             false,
         )
         .map_err(|e| text_error("GetDesignGlyphMetrics", e))?;
-        let advances: Vec<f32> = glyph_metrics
-            .iter()
-            .map(|m| m.advanceWidth as f32 * scale)
-            .collect();
-        let width: f32 = advances.iter().sum();
-        let ascent = f32::from(metrics.ascent) * scale;
-        let descent = f32::from(metrics.descent) * scale;
-        let origin_x = center_x - width / 2.0;
-        let baseline_y = center_y - (ascent + descent) / 2.0 + ascent;
+    }
+    let advances: Vec<f32> = glyph_metrics
+        .iter()
+        .map(|m| m.advanceWidth as f32 * scale)
+        .collect();
+    let missing = glyphs
+        .iter()
+        .zip(&chars)
+        .any(|(&g, c)| g == 0 && !c.is_whitespace());
+    Ok(Run {
+        width: advances.iter().sum(),
+        glyphs,
+        advances,
+        missing,
+    })
+}
 
-        let mut run = DWRITE_GLYPH_RUN {
-            fontFace: ManuallyDrop::new(Some(face)),
+/// The grayscale coverage of `run` with its origin at `origin_x` and its baseline at
+/// `baseline_y`. No hinting.
+fn rasterize(
+    fonts: &Fonts,
+    face: &IDWriteFontFace,
+    run: &Run,
+    em: f32,
+    origin_x: f32,
+    baseline_y: f32,
+) -> Result<Coverage, ExportError> {
+    // SAFETY: the glyph run points to the live buffers of `run`. The font face reference in
+    // the glyph run is released after use; the alpha buffer has the size of the bounds.
+    unsafe {
+        let mut glyph_run = DWRITE_GLYPH_RUN {
+            fontFace: ManuallyDrop::new(Some(face.clone())),
             fontEmSize: em,
-            glyphCount: count as u32,
-            glyphIndices: glyphs.as_ptr(),
-            glyphAdvances: advances.as_ptr(),
+            glyphCount: run.glyphs.len() as u32,
+            glyphIndices: run.glyphs.as_ptr(),
+            glyphAdvances: run.advances.as_ptr(),
             glyphOffsets: std::ptr::null(),
             isSideways: BOOL(0),
             bidiLevel: 0,
         };
-        let analysis = factory.CreateGlyphRunAnalysis(
-            &run,
+        let analysis = fonts.factory.CreateGlyphRunAnalysis(
+            &glyph_run,
             None,
             DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
             DWRITE_MEASURING_MODE_NATURAL,
@@ -136,7 +205,7 @@ fn coverage(
             origin_x,
             baseline_y,
         );
-        ManuallyDrop::drop(&mut run.fontFace);
+        ManuallyDrop::drop(&mut glyph_run.fontFace);
         let analysis = analysis.map_err(|e| text_error("CreateGlyphRunAnalysis", e))?;
         let bounds = analysis
             .GetAlphaTextureBounds(DWRITE_TEXTURE_ALIASED_1x1)
@@ -157,6 +226,29 @@ fn coverage(
             alpha,
         })
     }
+}
+
+/// Draws `text` in Cascadia Mono of `weight` at `em` pixels with the center of its line box at
+/// `center_x`, `center_y`. Grayscale anti-aliasing, no hinting.
+fn coverage(
+    text: &str,
+    weight: DWRITE_FONT_WEIGHT,
+    em: f32,
+    center_x: f32,
+    center_y: f32,
+) -> Result<Coverage, ExportError> {
+    let fonts = Fonts::new()?;
+    let face = fonts
+        .face(FAMILY, weight)?
+        .ok_or_else(|| ExportError::Text(format!("the font {FAMILY} is not installed")))?;
+    let metrics = metrics(&face);
+    let scale = em / f32::from(metrics.designUnitsPerEm.max(1));
+    let run = shape(&face, text, em)?;
+    let ascent = f32::from(metrics.ascent) * scale;
+    let descent = f32::from(metrics.descent) * scale;
+    let origin_x = center_x - run.width / 2.0;
+    let baseline_y = center_y - (ascent + descent) / 2.0 + ascent;
+    rasterize(&fonts, &face, &run, em, origin_x, baseline_y)
 }
 
 /// The black edge: the glyph coverage grown by `radius` pixels with a soft border, in a box
@@ -347,6 +439,609 @@ impl TextOverlay {
     }
 }
 
+/// A color in limited-range BT.709: luma and the 2 chroma values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Yuv {
+    y: u32,
+    u: u32,
+    v: u32,
+}
+
+impl Yuv {
+    const BLACK: Yuv = Yuv {
+        y: Y_BLACK,
+        u: UV_GRAY,
+        v: UV_GRAY,
+    };
+    const WHITE: Yuv = Yuv {
+        y: Y_WHITE,
+        u: UV_GRAY,
+        v: UV_GRAY,
+    };
+
+    fn from_rgb([r, g, b]: [u8; 3]) -> Self {
+        let (r, g, b) = (
+            f64::from(r) / 255.0,
+            f64::from(g) / 255.0,
+            f64::from(b) / 255.0,
+        );
+        let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        let cb = (b - luma) / 1.8556;
+        let cr = (r - luma) / 1.5748;
+        Yuv {
+            y: (16.0 + 219.0 * luma).round() as u32,
+            u: (128.0 + 224.0 * cb).round().clamp(16.0, 240.0) as u32,
+            v: (128.0 + 224.0 * cr).round().clamp(16.0, 240.0) as u32,
+        }
+    }
+
+    /// True for a luma below 50% (section 18.7 rule 3: the edge is then white).
+    fn is_dark(self) -> bool {
+        self.y < (16 + 235) / 2
+    }
+}
+
+/// The subtitles of an export: the style and the lines that the picture shows (the lines of
+/// a muted track are left out, section 18.6 rule 10).
+pub(crate) struct SubtitleSpec<'a> {
+    style: &'a SubtitleStyle,
+    lines: Vec<&'a SubtitleLine>,
+}
+
+impl<'a> SubtitleSpec<'a> {
+    /// The subtitles of `edits`, or `None` when no line shows.
+    pub(crate) fn of(edits: &'a ClipEdits) -> Option<Self> {
+        let subtitles = edits.subtitles.as_ref()?;
+        let lines: Vec<&SubtitleLine> = edits.shown_lines().collect();
+        (!lines.is_empty()).then_some(SubtitleSpec {
+            style: &subtitles.style,
+            lines,
+        })
+    }
+}
+
+/// What shows at one time: 1 or 2 rows of a line (`Line`), or a group of 1 to 3 words
+/// (`Word pop`). It shows from `start_ms` to the start of the next piece, the last piece to
+/// the end of its line.
+struct Piece {
+    start_ms: u32,
+    /// The words of each row, as indexes into the words of the line.
+    rows: Vec<Vec<usize>>,
+}
+
+/// One line, measured and cut into pieces.
+struct LineLayout {
+    runs: Vec<Run>,
+    word_starts: Vec<u32>,
+    pieces: Vec<Piece>,
+}
+
+/// The coverage of one piece: the edge box, the glyph coverage in it, and for each pixel the
+/// word that covers it (`u8::MAX`: none).
+struct Block {
+    edge: Coverage,
+    text: Vec<u8>,
+    owner: Vec<u8>,
+}
+
+/// The blend of one state into NV12: `y = (y * keep + add) / 255`, the same for each chroma
+/// value with its own `add`.
+struct Blend {
+    x0: usize,
+    y0: usize,
+    x1: usize,
+    y1: usize,
+    keep_y: Vec<u8>,
+    add_y: Vec<u16>,
+    keep_uv: Vec<u8>,
+    add_u: Vec<u16>,
+    add_v: Vec<u16>,
+}
+
+/// What the picture shows at one time: (line, piece, current word or `usize::MAX`).
+type State = (usize, usize, usize);
+
+/// The subtitles of an export, ready to blend into NV12 frames of one size. Each piece is
+/// drawn when a frame first shows it; the last piece and the last blend stay in memory.
+pub(crate) struct SubtitleOverlay {
+    fonts: Fonts,
+    face: IDWriteFontFace,
+    em: f32,
+    ascent: f32,
+    line_height: f32,
+    space: f32,
+    width: u32,
+    height: u32,
+    kind: SubtitleKind,
+    center_x: f32,
+    bottom_y: f32,
+    text: Yuv,
+    highlight: Yuv,
+    edge: Yuv,
+    lines: Vec<(u32, u32, LineLayout)>,
+    block: Option<((usize, usize), Block)>,
+    blend: Option<(State, Blend)>,
+}
+
+impl SubtitleOverlay {
+    /// The overlay of `spec` on a `width` x `height` export picture (after the crop). A font
+    /// that is not on the PC, or that lacks a glyph of the words, gives Cascadia Mono.
+    pub(crate) fn new(
+        spec: &SubtitleSpec<'_>,
+        width: u32,
+        height: u32,
+    ) -> Result<Self, ExportError> {
+        let style = spec.style;
+        let fonts = Fonts::new()?;
+        let em = (style.size.height_fraction(style.kind) * f64::from(height)) as f32;
+        let fallback = || {
+            fonts
+                .face(DEFAULT_SUBTITLE_FONT, DWRITE_FONT_WEIGHT_BOLD)?
+                .ok_or_else(|| {
+                    ExportError::Text(format!("the font {DEFAULT_SUBTITLE_FONT} is not installed"))
+                })
+        };
+        let mut face = match fonts.face(&style.font, DWRITE_FONT_WEIGHT_BOLD)? {
+            Some(face) => face,
+            None => fallback()?,
+        };
+        let mut layouts = Vec::new();
+        for attempt in 0..2 {
+            layouts.clear();
+            let mut missing = false;
+            for line in &spec.lines {
+                let runs = line
+                    .words
+                    .iter()
+                    .map(|w| shape(&face, &w.text, em))
+                    .collect::<Result<Vec<_>, _>>()?;
+                missing |= runs.iter().any(|r| r.missing);
+                layouts.push(runs);
+            }
+            if !missing || attempt == 1 {
+                break;
+            }
+            face = fallback()?;
+        }
+        let m = metrics(&face);
+        let scale = em / f32::from(m.designUnitsPerEm.max(1));
+        let ascent = f32::from(m.ascent) * scale;
+        let line_height =
+            (f32::from(m.ascent) + f32::from(m.descent) + f32::from(m.lineGap)) * scale;
+        let space = shape(&face, " ", em)?.width;
+        let max_width = 0.9 * width as f32;
+        let lines = spec
+            .lines
+            .iter()
+            .zip(layouts)
+            .map(|(line, runs)| {
+                let widths: Vec<f32> = runs.iter().map(|r| r.width).collect();
+                let starts: Vec<u32> = line.words.iter().map(|w| w.start_ms).collect();
+                let pieces = pieces(style.kind, line, &widths, space, max_width);
+                (
+                    line.start_ms,
+                    line.end_ms,
+                    LineLayout {
+                        runs,
+                        word_starts: starts,
+                        pieces,
+                    },
+                )
+            })
+            .collect();
+        let text = Yuv::from_rgb(parse_hex_color(&style.color).unwrap_or([255, 255, 255]));
+        let highlight = Yuv::from_rgb(parse_hex_color(&style.highlight).unwrap_or([255, 230, 0]));
+        let position = style.block_position();
+        Ok(SubtitleOverlay {
+            fonts,
+            face,
+            em,
+            ascent,
+            line_height,
+            space,
+            width,
+            height,
+            kind: style.kind,
+            center_x: (position.x * f64::from(width)) as f32,
+            bottom_y: (position.y * f64::from(height)) as f32,
+            edge: if text.is_dark() {
+                Yuv::WHITE
+            } else {
+                Yuv::BLACK
+            },
+            text,
+            highlight,
+            lines,
+            block: None,
+            blend: None,
+        })
+    }
+
+    /// What a frame of the source time `source_ms` shows, or `None`.
+    fn state_at(&self, source_ms: f64) -> Option<State> {
+        let (index, (_, _, layout)) =
+            self.lines.iter().enumerate().find(|(_, (start, end, _))| {
+                source_ms >= f64::from(*start) && source_ms < f64::from(*end)
+            })?;
+        let piece = layout
+            .pieces
+            .iter()
+            .rposition(|p| source_ms >= f64::from(p.start_ms))
+            .unwrap_or(0);
+        let current = match self.kind {
+            SubtitleKind::Line => usize::MAX,
+            SubtitleKind::Pop => {
+                let words: Vec<usize> = layout.pieces[piece].rows.concat();
+                words
+                    .iter()
+                    .rev()
+                    .find(|&&w| source_ms >= f64::from(layout.word_starts[w]))
+                    .or(words.first())
+                    .copied()
+                    .unwrap_or(usize::MAX)
+            }
+        };
+        Some((index, piece, current))
+    }
+
+    /// True if a frame that shows the source time `source_ms` shows a subtitle.
+    pub(crate) fn shows(&self, source_ms: f64) -> bool {
+        self.state_at(source_ms).is_some()
+    }
+
+    /// Draws the piece `piece` of line `line`.
+    fn draw(&self, line: usize, piece: usize) -> Result<Block, ExportError> {
+        let layout = &self.lines[line].2;
+        let rows = &layout.pieces[piece].rows;
+        let row_width = |row: &Vec<usize>| {
+            row.iter().map(|&w| layout.runs[w].width).sum::<f32>()
+                + self.space * row.len().saturating_sub(1) as f32
+        };
+        let (width, height) = (self.width as f32, self.height as f32);
+        let block_width = rows.iter().map(row_width).fold(0.0, f32::max);
+        let block_height = self.line_height * rows.len() as f32;
+        // The block stays inside the picture (section 18.8 rule 6).
+        let left = (self.center_x - block_width / 2.0).clamp(0.0, (width - block_width).max(0.0));
+        let center = left + block_width / 2.0;
+        let top = (self.bottom_y - block_height).clamp(0.0, (height - block_height).max(0.0));
+        let mut words: Vec<(usize, Coverage)> = Vec::new();
+        for (r, row) in rows.iter().enumerate() {
+            let baseline = top + r as f32 * self.line_height + self.ascent;
+            let mut x = center - row_width(row) / 2.0;
+            for &w in row {
+                let run = &layout.runs[w];
+                words.push((
+                    w,
+                    rasterize(&self.fonts, &self.face, run, self.em, x, baseline)?,
+                ));
+                x += run.width + self.space;
+            }
+        }
+        let non_empty = words.iter().filter(|(_, c)| c.width > 0 && c.height > 0);
+        let x0 = non_empty.clone().map(|(_, c)| c.left).min().unwrap_or(0);
+        let y0 = non_empty.clone().map(|(_, c)| c.top).min().unwrap_or(0);
+        let x1 = non_empty
+            .clone()
+            .map(|(_, c)| c.left + c.width as i32)
+            .max()
+            .unwrap_or(0);
+        let y1 = non_empty
+            .map(|(_, c)| c.top + c.height as i32)
+            .max()
+            .unwrap_or(0);
+        let (bw, bh) = ((x1 - x0).max(0) as usize, (y1 - y0).max(0) as usize);
+        let mut glyphs = Coverage {
+            left: x0,
+            top: y0,
+            width: bw,
+            height: bh,
+            alpha: vec![0; bw * bh],
+        };
+        let mut owner_in_glyphs = vec![u8::MAX; bw * bh];
+        for (w, c) in &words {
+            for y in 0..c.height {
+                for x in 0..c.width {
+                    let a = c.alpha[y * c.width + x];
+                    let gx = (c.left - x0) as usize + x;
+                    let gy = (c.top - y0) as usize + y;
+                    let i = gy * bw + gx;
+                    if a > glyphs.alpha[i] {
+                        glyphs.alpha[i] = a;
+                        owner_in_glyphs[i] = (*w).min(254) as u8;
+                    }
+                }
+            }
+        }
+        let (edge, text) = edge(&glyphs, (f64::from(self.em) * EDGE_FRACTION).max(1.0));
+        let pad = (edge.width - glyphs.width) / 2;
+        let mut owner = vec![u8::MAX; edge.width * edge.height];
+        for y in 0..glyphs.height {
+            let from = &owner_in_glyphs[y * bw..(y + 1) * bw];
+            let at = (y + pad) * edge.width + pad;
+            owner[at..at + bw].copy_from_slice(from);
+        }
+        Ok(Block { edge, text, owner })
+    }
+
+    /// The blend of `block` with `current` (the word in the highlight color, or `usize::MAX`).
+    fn blend_of(&self, block: &Block, current: usize) -> Blend {
+        let (width, height) = (self.width as i32, self.height as i32);
+        let edge = &block.edge;
+        let x0 = edge.left.clamp(0, width) as usize;
+        let y0 = edge.top.clamp(0, height) as usize;
+        let x1 = (edge.left + edge.width as i32).clamp(0, width) as usize;
+        let y1 = (edge.top + edge.height as i32).clamp(0, height) as usize;
+        let current = u8::try_from(current).unwrap_or(u8::MAX - 1).min(254);
+        // (keep, add y, add u, add v) of the luma pixel x, y.
+        let at = |x: usize, y: usize| -> (u32, u32, u32, u32) {
+            if !(x0..x1).contains(&x) || !(y0..y1).contains(&y) {
+                return (255, 0, 0, 0);
+            }
+            let i = (y as i32 - edge.top) as usize * edge.width + (x as i32 - edge.left) as usize;
+            let (e, c) = (u32::from(edge.alpha[i]), u32::from(block.text[i]));
+            let color = if block.owner[i] == current && self.kind == SubtitleKind::Pop {
+                self.highlight
+            } else {
+                self.text
+            };
+            let outline = e * (255 - c) / 255;
+            (
+                (255 - e) * (255 - c) / 255,
+                self.edge.y * outline + color.y * c,
+                self.edge.u * outline + color.u * c,
+                self.edge.v * outline + color.v * c,
+            )
+        };
+        let mut keep_y = Vec::with_capacity((x1 - x0) * (y1 - y0));
+        let mut add_y = Vec::with_capacity(keep_y.capacity());
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let (k, a, _, _) = at(x, y);
+                keep_y.push(k as u8);
+                add_y.push(a as u16);
+            }
+        }
+        let (cx0, cy0) = (x0 / 2, y0 / 2);
+        let (cx1, cy1) = (x1.div_ceil(2), y1.div_ceil(2));
+        let n = (cx1 - cx0) * (cy1 - cy0);
+        let (mut keep_uv, mut add_u, mut add_v) = (
+            Vec::with_capacity(n),
+            Vec::with_capacity(n),
+            Vec::with_capacity(n),
+        );
+        for cy in cy0..cy1 {
+            for cx in cx0..cx1 {
+                let (mut k, mut u, mut v) = (0, 0, 0);
+                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    let (kk, _, uu, vv) = at(2 * cx + dx, 2 * cy + dy);
+                    k += kk;
+                    u += uu;
+                    v += vv;
+                }
+                keep_uv.push((k / 4) as u8);
+                add_u.push((u / 4) as u16);
+                add_v.push((v / 4) as u16);
+            }
+        }
+        Blend {
+            x0,
+            y0,
+            x1,
+            y1,
+            keep_y,
+            add_y,
+            keep_uv,
+            add_u,
+            add_v,
+        }
+    }
+
+    /// Blends the subtitle of the source time `source_ms` into the NV12 frame `frame` in
+    /// memory. A time without a subtitle leaves the frame as it is.
+    pub(crate) fn blend(&mut self, frame: &Frame, source_ms: f64) -> Result<(), ExportError> {
+        let Some(state) = self.state_at(source_ms) else {
+            return Ok(());
+        };
+        if self.blend.as_ref().is_none_or(|(s, _)| *s != state) {
+            let key = (state.0, state.1);
+            if self.block.as_ref().is_none_or(|(k, _)| *k != key) {
+                let block = self.draw(key.0, key.1)?;
+                self.block = Some((key, block));
+            }
+            let block = &self.block.as_ref().expect("drawn above").1;
+            let blend = self.blend_of(block, state.2);
+            self.blend = Some((state, blend));
+        }
+        self.blend.as_ref().expect("made above").1.apply(frame)
+    }
+}
+
+/// Cuts a line into pieces: for `Line` the rows (greedy, at most `max_width` wide) 2 at a
+/// time, for `Word pop` groups of up to 3 words that fit `max_width`. A piece shows from its
+/// first word (the first piece: from the line start) to the next piece (the last: to the line
+/// end).
+fn pieces(
+    kind: SubtitleKind,
+    line: &SubtitleLine,
+    widths: &[f32],
+    space: f32,
+    max_width: f32,
+) -> Vec<Piece> {
+    let mut groups: Vec<Vec<Vec<usize>>> = Vec::new();
+    match kind {
+        SubtitleKind::Line => {
+            let mut rows: Vec<Vec<usize>> = Vec::new();
+            let mut row_width = 0.0;
+            for (w, &width) in widths.iter().enumerate() {
+                match rows.last_mut() {
+                    Some(row) if row_width + space + width <= max_width => {
+                        row.push(w);
+                        row_width += space + width;
+                    }
+                    _ => {
+                        rows.push(vec![w]);
+                        row_width = width;
+                    }
+                }
+            }
+            groups.extend(rows.chunks(2).map(<[Vec<usize>]>::to_vec));
+        }
+        SubtitleKind::Pop => {
+            let mut group: Vec<usize> = Vec::new();
+            let mut group_width = 0.0;
+            for (w, &width) in widths.iter().enumerate() {
+                if !group.is_empty()
+                    && (group.len() == 3 || group_width + space + width > max_width)
+                {
+                    groups.push(vec![std::mem::take(&mut group)]);
+                }
+                group_width = if group.is_empty() {
+                    width
+                } else {
+                    group_width + space + width
+                };
+                group.push(w);
+            }
+            if !group.is_empty() {
+                groups.push(vec![group]);
+            }
+        }
+    }
+    let starts: Vec<u32> = groups
+        .iter()
+        .enumerate()
+        .map(|(i, rows)| {
+            if i == 0 {
+                line.start_ms
+            } else {
+                line.words[rows[0][0]].start_ms
+            }
+        })
+        .collect();
+    groups
+        .into_iter()
+        .zip(starts)
+        .map(|(rows, start_ms)| Piece { start_ms, rows })
+        .collect()
+}
+
+impl Blend {
+    fn apply(&self, frame: &Frame) -> Result<(), ExportError> {
+        // SAFETY: `frame.0` is a valid NV12 frame in memory of at least the picture size that
+        // the blend was made for (checked below). `av_frame_make_writable` gives this frame
+        // its own buffers. Every index stays inside the box, which is inside the picture.
+        unsafe {
+            let f = frame.0;
+            if (*f).format != ffi::AV_PIX_FMT_NV12
+                || ((*f).width as usize) < self.x1
+                || ((*f).height as usize) < self.y1
+            {
+                return Err(ExportError::InvalidJob(
+                    "the subtitles do not fit the frame".into(),
+                ));
+            }
+            check("av_frame_make_writable", ffi::av_frame_make_writable(f))?;
+            let box_w = self.x1 - self.x0;
+            let stride = (*f).linesize[0] as isize;
+            for (row, y) in (self.y0..self.y1).enumerate() {
+                let line = (*f).data[0].offset(y as isize * stride).add(self.x0);
+                let pixels = std::slice::from_raw_parts_mut(line, box_w);
+                let keep = &self.keep_y[row * box_w..(row + 1) * box_w];
+                let add = &self.add_y[row * box_w..(row + 1) * box_w];
+                for ((p, &k), &a) in pixels.iter_mut().zip(keep).zip(add) {
+                    *p = ((u32::from(*p) * u32::from(k) + u32::from(a)) / 255) as u8;
+                }
+            }
+            let (cx0, cy0) = (self.x0 / 2, self.y0 / 2);
+            let (cx1, cy1) = (self.x1.div_ceil(2), self.y1.div_ceil(2));
+            let chroma_w = cx1 - cx0;
+            let stride = (*f).linesize[1] as isize;
+            for (row, cy) in (cy0..cy1).enumerate() {
+                let line = (*f).data[1].offset(cy as isize * stride).add(2 * cx0);
+                let samples = std::slice::from_raw_parts_mut(line, 2 * chroma_w);
+                let range = row * chroma_w..(row + 1) * chroma_w;
+                let keep = &self.keep_uv[range.clone()];
+                let add_u = &self.add_u[range.clone()];
+                let add_v = &self.add_v[range];
+                for (((pair, &k), &au), &av) in samples
+                    .as_chunks_mut::<2>()
+                    .0
+                    .iter_mut()
+                    .zip(keep)
+                    .zip(add_u)
+                    .zip(add_v)
+                {
+                    let k = u32::from(k);
+                    pair[0] = ((u32::from(pair[0]) * k + u32::from(au)) / 255) as u8;
+                    pair[1] = ((u32::from(pair[1]) * k + u32::from(av)) / 255) as u8;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A font family of Windows for the select `Font` (`design/v2/spec.md` section 18.8).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FontFamily {
+    /// The English name of the family, the value of `SubtitleStyle::font`.
+    pub name: String,
+    /// True when the family has a bold face. Without one, the export makes the regular face
+    /// bolder (a simulated bold).
+    pub bold: bool,
+}
+
+fn family_name(names: &IDWriteLocalizedStrings) -> Option<String> {
+    let mut index = 0u32;
+    let mut exists = BOOL(0);
+    // SAFETY: the outputs are live locals; the buffer has the length that DirectWrite gave
+    // plus the NUL.
+    unsafe {
+        names
+            .FindLocaleName(w!("en-us"), &mut index, &mut exists)
+            .ok()?;
+        if !exists.as_bool() {
+            index = 0;
+        }
+        let len = names.GetStringLength(index).ok()? as usize;
+        let mut buffer = vec![0u16; len + 1];
+        names.GetString(index, &mut buffer).ok()?;
+        Some(String::from_utf16_lossy(&buffer[..len]))
+    }
+}
+
+/// The font families of Windows (DirectWrite system fonts), A to Z, each with its bold face
+/// or not (section 18.18, need 8).
+pub fn font_families() -> Result<Vec<FontFamily>, ExportError> {
+    let fonts = Fonts::new()?;
+    let mut families = Vec::new();
+    // SAFETY: plain DirectWrite calls on the system collection.
+    unsafe {
+        for index in 0..fonts.collection.GetFontFamilyCount() {
+            let Ok(family) = fonts.collection.GetFontFamily(index) else {
+                continue;
+            };
+            let Some(name) = family.GetFamilyNames().ok().and_then(|n| family_name(&n)) else {
+                continue;
+            };
+            let bold = family
+                .GetFirstMatchingFont(
+                    DWRITE_FONT_WEIGHT_BOLD,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    DWRITE_FONT_STYLE_NORMAL,
+                )
+                .is_ok_and(|font| {
+                    font.GetWeight().0 >= DWRITE_FONT_WEIGHT_SEMI_BOLD.0
+                        && font.GetSimulations() == DWRITE_FONT_SIMULATIONS_NONE
+                });
+            families.push(FontFamily { name, bold });
+        }
+    }
+    families.sort_by_key(|f| f.name.to_lowercase());
+    families.dedup_by(|a, b| a.name == b.name);
+    Ok(families)
+}
+
 #[cfg(test)]
 mod tests {
     use fn8_types::edit::TextSize;
@@ -457,5 +1152,394 @@ mod tests {
         assert!(black > 50, "black pixels: {black}");
         assert!(overlay.shows(1_000.0) && overlay.shows(3_999.0));
         assert!(!overlay.shows(999.0) && !overlay.shows(4_000.0));
+    }
+
+    use fn8_types::edit::{
+        Part, Speed, SubtitlePosition, SubtitleWord, Subtitles, TrackMix, VoiceTrack,
+    };
+    use fn8_types::tracks::TrackId;
+
+    /// An NV12 frame of `width` x `height` in neutral gray (Y 128, U and V 128).
+    fn gray(width: usize, height: usize) -> Frame {
+        let frame = Frame::new().unwrap();
+        // SAFETY: a new frame gets its own NV12 buffers of the set size.
+        unsafe {
+            (*frame.0).format = ffi::AV_PIX_FMT_NV12;
+            (*frame.0).width = width as i32;
+            (*frame.0).height = height as i32;
+            check("av_frame_get_buffer", ffi::av_frame_get_buffer(frame.0, 0)).unwrap();
+            for plane in 0..2 {
+                let lines = if plane == 0 { height } else { height / 2 };
+                let stride = (*frame.0).linesize[plane] as usize;
+                std::ptr::write_bytes((*frame.0).data[plane], 128, stride * lines);
+            }
+        }
+        frame
+    }
+
+    fn luma(frame: &Frame, x: usize, y: usize) -> u8 {
+        // SAFETY: the callers read inside the picture of the frame.
+        unsafe { *(*frame.0).data[0].add(y * (*frame.0).linesize[0] as usize + x) }
+    }
+
+    /// U and V of the chroma sample at `cx`, `cy`.
+    fn chroma(frame: &Frame, cx: usize, cy: usize) -> (u8, u8) {
+        // SAFETY: the callers read inside the chroma plane of the frame.
+        unsafe {
+            let at = (*frame.0).data[1].add(cy * (*frame.0).linesize[1] as usize + 2 * cx);
+            (*at, *at.add(1))
+        }
+    }
+
+    /// Words of `text`, 300 ms apart from `start_ms`.
+    fn line(text: &str, start_ms: u32, end_ms: u32, track: VoiceTrack) -> SubtitleLine {
+        SubtitleLine {
+            start_ms,
+            end_ms,
+            words: text
+                .split_whitespace()
+                .enumerate()
+                .map(|(i, w)| SubtitleWord {
+                    text: w.into(),
+                    start_ms: start_ms + 300 * i as u32,
+                    end_ms: start_ms + 300 * i as u32 + 250,
+                })
+                .collect(),
+            track,
+        }
+    }
+
+    fn subtitled(lines: Vec<SubtitleLine>, style: SubtitleStyle) -> ClipEdits {
+        ClipEdits {
+            subtitles: Some(Subtitles {
+                style,
+                lines,
+                language: "auto".into(),
+            }),
+            ..ClipEdits::new(30_000)
+        }
+    }
+
+    fn overlay(edits: &ClipEdits, width: u32, height: u32) -> SubtitleOverlay {
+        SubtitleOverlay::new(&SubtitleSpec::of(edits).unwrap(), width, height).unwrap()
+    }
+
+    /// The rows of the frame with mostly white pixels (Y 230 or more), as bands of rows.
+    fn white_bands(frame: &Frame, width: usize, height: usize) -> Vec<(usize, usize)> {
+        let mut bands: Vec<(usize, usize)> = Vec::new();
+        for y in 0..height {
+            let lit = (0..width).filter(|&x| luma(frame, x, y) >= 230).count();
+            if lit > 0 {
+                match bands.last_mut() {
+                    Some(band) if band.1 + 1 >= y => band.1 = y,
+                    _ => bands.push((y, y)),
+                }
+            }
+        }
+        bands
+    }
+
+    /// Acceptance 5: `Line` with 2 rows, at the default position (bottom center, 92%).
+    #[test]
+    fn line_style_shows_a_long_line_in_2_rows_at_the_bottom() {
+        let (width, height) = (640usize, 360usize);
+        let text = "he is low he is one shot push now push now go go go";
+        let style = SubtitleStyle {
+            size: fn8_types::edit::SubtitleSize::L,
+            ..SubtitleStyle::default()
+        };
+        let edits = subtitled(vec![line(text, 1_000, 6_000, VoiceTrack::Discord)], style);
+        let mut subs = overlay(&edits, width as u32, height as u32);
+        let pieces = &subs.lines[0].2.pieces;
+        assert_eq!(pieces[0].rows.len(), 2, "the first piece has 2 rows");
+        let next = pieces.get(1).map(|p| (p.start_ms, p.rows[0][0]));
+        let frame = gray(width, height);
+        subs.blend(&frame, 1_000.0).unwrap();
+        let bands = white_bands(&frame, width, height);
+        assert_eq!(bands.len(), 2, "{bands:?}");
+        // The bottom of the text is near 92% of the height (the descent is below the ink).
+        let bottom = bands[1].1 as f64;
+        assert!(
+            bottom < 0.92 * 360.0 && bottom > 0.92 * 360.0 - 25.0,
+            "{bottom}"
+        );
+        // Centered: the ink spreads to both halves the same.
+        let blend = &subs.blend.as_ref().unwrap().1;
+        let center = (blend.x0 + blend.x1) as f64 / 2.0;
+        assert!((center - 320.0).abs() < 8.0, "{center}");
+        // No pixel outside the subtitle box changed.
+        assert_eq!(luma(&frame, 5, 5), 128);
+        // The rows after the second row show when their first word starts.
+        if let Some((start_ms, first)) = next {
+            let words = &edits.subtitles.as_ref().unwrap().lines[0].words;
+            assert_eq!(start_ms, words[first].start_ms);
+        }
+        assert!(subs.shows(5_999.0) && !subs.shows(6_000.0) && !subs.shows(999.0));
+    }
+
+    /// The x center of the pixels whose chroma has the hue of yellow (U well below gray).
+    fn yellow_center(frame: &Frame, width: usize, height: usize) -> Option<f64> {
+        let (mut sum, mut count) = (0.0, 0.0);
+        for cy in 0..height / 2 {
+            for cx in 0..width / 2 {
+                if chroma(frame, cx, cy).0 < 90 {
+                    sum += cx as f64 * 2.0;
+                    count += 1.0;
+                }
+            }
+        }
+        (count > 0.0).then(|| sum / count)
+    }
+
+    /// Acceptance 5: `Word pop` gives the current word the highlight color, and only that
+    /// word.
+    #[test]
+    fn word_pop_highlights_the_current_word() {
+        let (width, height) = (960usize, 540usize);
+        let style = SubtitleStyle {
+            kind: SubtitleKind::Pop,
+            ..SubtitleStyle::default()
+        };
+        // 3 words: one group. Starts at 1.0 s, 1.3 s and 1.6 s.
+        let edits = subtitled(
+            vec![line("aim one tap", 1_000, 2_500, VoiceTrack::Mic)],
+            style,
+        );
+        let mut subs = overlay(&edits, width as u32, height as u32);
+        assert_eq!(subs.lines[0].2.pieces.len(), 1);
+        let at = |subs: &mut SubtitleOverlay, t: f64| {
+            let frame = gray(width, height);
+            subs.blend(&frame, t).unwrap();
+            frame
+        };
+        let first = at(&mut subs, 1_100.0);
+        let second = at(&mut subs, 1_400.0);
+        let third = at(&mut subs, 2_400.0);
+        let x = |f: &Frame| yellow_center(f, width, height).expect("a yellow word");
+        let (a, b, c) = (x(&first), x(&second), x(&third));
+        assert!(a < b && b < c, "the highlight moves right: {a} {b} {c}");
+        // White text stays for the other words.
+        assert!(white_bands(&second, width, height).len() == 1);
+        // The default `Word pop` position: the bottom at 72% of the height.
+        assert_eq!(subs.state_at(1_400.0), Some((0, 0, 1)));
+        // Before the first word of the group starts, the first word is current.
+        assert_eq!(subs.state_at(1_000.0), Some((0, 0, 0)));
+    }
+
+    #[test]
+    fn word_pop_groups_have_at_most_3_words_that_fit() {
+        let style = SubtitleStyle {
+            kind: SubtitleKind::Pop,
+            size: fn8_types::edit::SubtitleSize::L,
+            ..SubtitleStyle::default()
+        };
+        let edits = subtitled(
+            vec![line(
+                "a b c d e f g extraordinarily",
+                1_000,
+                5_000,
+                VoiceTrack::Mic,
+            )],
+            style,
+        );
+        // A 9:16 crop picture: 304 x 540.
+        let subs = overlay(&edits, 304, 540);
+        let pieces = &subs.lines[0].2.pieces;
+        let sizes: Vec<usize> = pieces.iter().map(|p| p.rows[0].len()).collect();
+        assert!(sizes.iter().all(|&n| (1..=3).contains(&n)), "{sizes:?}");
+        assert_eq!(
+            *sizes.last().unwrap(),
+            1,
+            "the long word is alone: {sizes:?}"
+        );
+        assert!(pieces.windows(2).all(|p| p[0].start_ms < p[1].start_ms));
+        assert_eq!(pieces[0].start_ms, 1_000);
+    }
+
+    /// Acceptance 5: a user color shows with its luma and chroma; a dark color gets a white
+    /// edge.
+    #[test]
+    fn a_user_color_and_a_dark_color_with_a_white_edge() {
+        let (width, height) = (640usize, 360usize);
+        let cyan = SubtitleStyle {
+            color: "#33E0FF".into(),
+            size: fn8_types::edit::SubtitleSize::L,
+            ..SubtitleStyle::default()
+        };
+        let want = Yuv::from_rgb([0x33, 0xE0, 0xFF]);
+        assert!(want.u > 150 && want.v < 100, "{want:?}");
+        let edits = subtitled(vec![line("HHHH", 1_000, 3_000, VoiceTrack::Mic)], cyan);
+        let mut subs = overlay(&edits, width as u32, height as u32);
+        let frame = gray(width, height);
+        subs.blend(&frame, 1_500.0).unwrap();
+        let colored = (0..height / 2)
+            .flat_map(|cy| (0..width / 2).map(move |cx| (cx, cy)))
+            .filter(|&(cx, cy)| {
+                let (u, v) = chroma(&frame, cx, cy);
+                u32::from(u).abs_diff(want.u) <= 4 && u32::from(v).abs_diff(want.v) <= 4
+            })
+            .count();
+        assert!(
+            colored > 30,
+            "{colored} chroma samples have the cyan of the text"
+        );
+        let lit = (0..height)
+            .flat_map(|y| (0..width).map(move |x| (x, y)))
+            .filter(|&(x, y)| u32::from(luma(&frame, x, y)).abs_diff(want.y) <= 2)
+            .count();
+        assert!(lit > 100, "{lit} pixels have the luma of the text");
+
+        let dark = SubtitleStyle {
+            color: "#202020".into(),
+            size: fn8_types::edit::SubtitleSize::L,
+            ..SubtitleStyle::default()
+        };
+        let edits = subtitled(vec![line("HHHH", 1_000, 3_000, VoiceTrack::Mic)], dark);
+        let mut subs = overlay(&edits, width as u32, height as u32);
+        let frame = gray(width, height);
+        subs.blend(&frame, 1_500.0).unwrap();
+        let white = (0..height)
+            .flat_map(|y| (0..width).map(move |x| (x, y)))
+            .filter(|&(x, y)| luma(&frame, x, y) >= 230)
+            .count();
+        assert!(white > 50, "{white} white edge pixels");
+    }
+
+    /// The glyph coverage of the first piece of a 1-line clip in the font `font`.
+    fn glyphs_in(font: &str) -> Vec<u8> {
+        let style = SubtitleStyle {
+            font: font.into(),
+            ..SubtitleStyle::default()
+        };
+        let edits = subtitled(
+            vec![line("Ggwp team", 1_000, 3_000, VoiceTrack::Mic)],
+            style,
+        );
+        overlay(&edits, 1280, 720).draw(0, 0).unwrap().text
+    }
+
+    /// Acceptance 5: a font other than Cascadia Mono changes the glyphs; a font that is not on
+    /// the PC gives Cascadia Mono.
+    #[test]
+    fn another_font_changes_the_glyphs_and_a_missing_font_gives_cascadia_mono() {
+        let families = font_families().unwrap();
+        let arial = families
+            .iter()
+            .find(|f| f.name == "Arial")
+            .expect("Arial is a Windows font");
+        assert!(arial.bold);
+        assert!(families.iter().any(|f| f.name == "Cascadia Mono"));
+        for pair in families.windows(2) {
+            assert!(pair[0].name.to_lowercase() <= pair[1].name.to_lowercase());
+        }
+        let default = glyphs_in(DEFAULT_SUBTITLE_FONT);
+        assert_ne!(glyphs_in("Arial"), default);
+        assert_eq!(glyphs_in("No Such Font 8"), default);
+    }
+
+    /// Acceptance 5: the position of the user moves the block, and the block stays inside the
+    /// picture.
+    #[test]
+    fn the_position_moves_the_block_inside_the_picture() {
+        let (width, height) = (800u32, 450u32);
+        let at = |x: f64, y: f64| {
+            let style = SubtitleStyle {
+                position: Some(SubtitlePosition { x, y }),
+                ..SubtitleStyle::default()
+            };
+            let edits = subtitled(
+                vec![line("nice shot", 1_000, 3_000, VoiceTrack::Mic)],
+                style,
+            );
+            let mut subs = overlay(&edits, width, height);
+            let frame = gray(width as usize, height as usize);
+            subs.blend(&frame, 1_000.0).unwrap();
+            let b = &subs.blend.as_ref().unwrap().1;
+            (b.x0, b.y0, b.x1, b.y1)
+        };
+        let (x0, _, x1, y1) = at(0.25, 0.5);
+        let center = (x0 + x1) as f64 / 2.0;
+        assert!((center - 200.0).abs() < 8.0, "{center}");
+        assert!(
+            (y1 as f64) < 0.5 * 450.0 + 10.0 && (y1 as f64) > 0.5 * 450.0 - 40.0,
+            "{y1}"
+        );
+        let (_, y0, x1, y1) = at(1.0, 0.0);
+        assert!(
+            x1 <= 800 && x1 > 780,
+            "the block ends at the right edge: {x1}"
+        );
+        assert!(y0 == 0 || y1 > 0, "the block is inside the top edge");
+    }
+
+    /// Acceptance 5: a line of a muted track is not drawn.
+    #[test]
+    fn a_muted_track_hides_its_lines() {
+        let mut edits = subtitled(
+            vec![
+                line("mic words", 1_000, 2_000, VoiceTrack::Mic),
+                line("discord words", 3_000, 4_000, VoiceTrack::Discord),
+            ],
+            SubtitleStyle::default(),
+        );
+        edits.tracks = vec![TrackMix {
+            id: TrackId::Mic,
+            gain_db: 0,
+            muted: true,
+        }];
+        let subs = overlay(&edits, 640, 360);
+        assert!(!subs.shows(1_500.0), "the muted Mic line shows");
+        assert!(subs.shows(3_500.0));
+        edits.tracks[0].id = TrackId::Discord;
+        edits.tracks.push(TrackMix {
+            id: TrackId::Mic,
+            gain_db: 0,
+            muted: true,
+        });
+        assert!(
+            SubtitleSpec::of(&edits).is_none(),
+            "both tracks muted: nothing to draw"
+        );
+    }
+
+    /// Acceptance 5: a line in a removed part is not drawn, and a line in a 0.5x part shows
+    /// twice as long, with the frame times of the export ([`crate::timeline::spans`]).
+    #[test]
+    fn cuts_and_speed_follow_the_frames_of_the_export() {
+        let part = |start_ms, end_ms, removed, speed| Part {
+            start_ms,
+            end_ms,
+            removed,
+            speed,
+        };
+        let mut edits = subtitled(
+            vec![
+                line("normal speed", 500, 1_500, VoiceTrack::Mic),
+                line("cut away", 2_500, 3_500, VoiceTrack::Mic),
+                line("slow motion", 4_500, 5_500, VoiceTrack::Mic),
+            ],
+            SubtitleStyle::default(),
+        );
+        edits.parts = vec![
+            part(0, 2_000, false, Speed::Normal),
+            part(2_000, 4_000, true, Speed::Normal),
+            part(4_000, 6_000, false, Speed::Half),
+            part(6_000, 30_000, false, Speed::Normal),
+        ];
+        edits.validate(30_000).unwrap();
+        let subs = overlay(&edits, 640, 360);
+        let fps = 60;
+        let mut frames = [0u32; 3];
+        for span in crate::timeline::spans(&edits.kept_segments(), fps) {
+            for k in span.k_start..span.k_end {
+                let t = span.source_seconds(k, fps) * 1000.0;
+                if let Some((line, _, _)) = subs.state_at(t) {
+                    frames[line] += 1;
+                }
+            }
+        }
+        assert_eq!(frames[1], 0, "the line in the removed part shows");
+        assert!((59..=61).contains(&frames[0]), "{frames:?}");
+        assert!(frames[2].abs_diff(2 * frames[0]) <= 2, "{frames:?}");
     }
 }

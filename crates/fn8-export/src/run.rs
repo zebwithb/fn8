@@ -14,6 +14,7 @@ use crate::plan::plan_with;
 use crate::probe::{Source, probe};
 use crate::reencode::{EncodeSettings, Gpu, Rate, VideoEdits, encode_video};
 use crate::smooth::rife_dir;
+use crate::text::SubtitleSpec;
 use crate::timeline::{Span, spans};
 use crate::{
     ExportError, ExportJob, ExportPlan, ExportResult, ExportTarget, crop_area, plan_source,
@@ -252,6 +253,7 @@ fn run(
             .crop_9x16
             .map(|p| crop_area(source.info.width, source.info.height, p)),
         texts: &job.edits.texts,
+        subtitles: SubtitleSpec::of(&job.edits),
         smooth: smooth.as_deref(),
     };
     let mut audio: Option<Option<AudioOut>> = None;

@@ -55,6 +55,22 @@
 //!   variable font `CascadiaMono.ttf`. A frame shows a text item when the source time of the
 //!   frame is inside the item, so the times follow the cuts and the speed. Only frames with
 //!   text go through the CPU (download, blend, upload).
+//! - Subtitles (`ClipEdits::subtitles`, WP-SB2, `design/v2/spec.md` section 18.7): drawn
+//!   last, after the crop, the scale and Smooth, at the size of the export picture, with the
+//!   same DirectWrite path. The bold face of `SubtitleStyle::font` (Cascadia Mono when the
+//!   family is not on the PC or lacks a glyph of the words), em size
+//!   `SubtitleSize::height_fraction` of the picture height, the text color and the edge of a
+//!   text item (black, white for a dark text color), at most 90% of the picture width, the
+//!   bottom center of the block at `SubtitleStyle::block_position`, inside the picture.
+//!   `Line`: the rows of the line 2 at a time; the next 2 rows show when their first word
+//!   starts. `Word pop`: groups of up to 3 words that fit; the current word (the last word that
+//!   started) in the highlight color. Only the lines of `ClipEdits::shown_lines` show (a
+//!   muted track hides its lines). Their times are clip times as for a text item, so a line in
+//!   a removed part never shows and a line in a 0.5x part shows twice as long. Subtitles need
+//!   a re-encode (`ClipEdits::is_cuts_only` is false) and change neither the length nor the
+//!   predicted size.
+//! - [`font_families`]: the font families of Windows (DirectWrite), A to Z, each with
+//!   [`FontFamily::bold`], for the select `Font`.
 //! - Track mix: with a `<clip>.tracks.m4a` and a lane with a gain or a mute, the export mixes
 //!   the tracks (the stored `fn8_gain_db` first, then the lane gain), with no loudness rule,
 //!   and limits the sum at -1 dBFS. Without lanes, the clip sound gets `mix_gain_db` and
@@ -117,6 +133,7 @@ pub use plan::{
 };
 pub use run::{MAX_SIZE_RETRIES, export, plan};
 pub use smooth::smooth_available;
+pub use text::{FontFamily, font_families};
 
 /// What the result must fit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
