@@ -1,4 +1,4 @@
-//! Foreground game detection, fullscreen checks, arming rules, and elevation checks.
+//! Foreground window watching, fullscreen checks, and elevation checks.
 
 use std::cell::RefCell;
 use std::ffi::c_void;
@@ -9,7 +9,6 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use crossbeam_channel::Sender;
-use fn8_types::config::GamesConfig;
 use fn8_types::events::{ForegroundWindow, GameEvent};
 use windows::Win32::Foundation::{HANDLE, HWND, RECT, WAIT_OBJECT_0};
 use windows::Win32::Graphics::Gdi::{
@@ -30,95 +29,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::Error as WinError;
 
 use crate::InputError;
-use crate::win_util::{
-    EventHandle, OwnedHandle, extract_exe_name, is_process_exited, query_process_info,
-};
-
-/// Built-in lowercase executable names that never auto-arm the replay buffer, even
-/// when running fullscreen (unless the user explicitly adds them to `GamesConfig::allow`).
-pub const NON_GAME_EXES: &[&str] = &[
-    // fn8 itself
-    "fn8.exe",
-    "fn8-ui.exe",
-    // Windows shell and system UI
-    "dwm.exe",
-    "explorer.exe",
-    "lockapp.exe",
-    "mstsc.exe",
-    "screenclippinghost.exe",
-    "searchapp.exe",
-    "searchhost.exe",
-    "shellexperiencehost.exe",
-    "snippingtool.exe",
-    "startmenuexperiencehost.exe",
-    "systemsettings.exe",
-    "taskmgr.exe",
-    // Web browsers
-    "arc.exe",
-    "brave.exe",
-    "chrome.exe",
-    "firefox.exe",
-    "floorp.exe",
-    "helium.exe",
-    "iexplore.exe",
-    "librewolf.exe",
-    "msedge.exe",
-    "opera.exe",
-    "opera_gx.exe",
-    "thorium.exe",
-    "vivaldi.exe",
-    "waterfox.exe",
-    "zen.exe",
-    // Video and media players
-    "jellyfinmediaplayer.exe",
-    "kodi.exe",
-    "microsoft.media.player.exe",
-    "mpc-be.exe",
-    "mpc-be64.exe",
-    "mpc-hc.exe",
-    "mpc-hc64.exe",
-    "mpv.exe",
-    "plex.exe",
-    "potplayer.exe",
-    "potplayer64.exe",
-    "potplayermini.exe",
-    "potplayermini64.exe",
-    "spotify.exe",
-    "stremio-shell-ng.exe",
-    "stremio.exe",
-    "video.ui.exe",
-    "vlc.exe",
-    "wmplayer.exe",
-    // Chat, productivity, editors, terminals, launchers
-    "acrobat.exe",
-    "acrord32.exe",
-    "cmd.exe",
-    "code.exe",
-    "devenv.exe",
-    "discord.exe",
-    "discordcanary.exe",
-    "discordptb.exe",
-    "excel.exe",
-    "ms-teams.exe",
-    "notepad++.exe",
-    "notepad.exe",
-    "obs32.exe",
-    "obs64.exe",
-    "photos.exe",
-    "photosapp.exe",
-    "powerpnt.exe",
-    "powershell.exe",
-    "pwsh.exe",
-    "slack.exe",
-    "steam.exe",
-    "steamwebhelper.exe",
-    "teams.exe",
-    "telegram.exe",
-    "vesktop.exe",
-    "windowsterminal.exe",
-    "winword.exe",
-    "zoom.exe",
-];
+use crate::win_util::{EventHandle, OwnedHandle, is_process_exited, query_process_info};
 
 /// Screen-coordinate rectangle (`left`, `top`, `right`, `bottom`) in virtual desktop pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -156,59 +67,24 @@ impl From<RECT> for Rect {
     }
 }
 
-/// Returns `true` if `window_rect` completely covers `monitor_rect`
-/// (exclusive fullscreen, borderless fullscreen, or a window larger than the monitor).
+/// Pixels that a window edge can stay inside the monitor edge and still count as fullscreen.
+/// A game in "windowed fullscreen" measured 2560 x 1439 on a monitor of 2560 x 1440.
+pub const FULLSCREEN_SLACK_PX: i32 = 2;
+
+/// Returns `true` if `window_rect` covers `monitor_rect` (exclusive fullscreen, borderless
+/// fullscreen, or a window larger than the monitor). Each edge of the window can end up to
+/// [`FULLSCREEN_SLACK_PX`] pixels inside the edge of the monitor.
 ///
-/// Returns `false` if `monitor_rect` is empty/degenerate or if any edge of `window_rect`
-/// fails to reach the corresponding edge of `monitor_rect`.
+/// Returns `false` if `monitor_rect` is empty/degenerate or if an edge of `window_rect` ends
+/// more than [`FULLSCREEN_SLACK_PX`] pixels inside the corresponding edge of `monitor_rect`.
 pub fn is_fullscreen(window_rect: Rect, monitor_rect: Rect) -> bool {
     if monitor_rect.right <= monitor_rect.left || monitor_rect.bottom <= monitor_rect.top {
         return false;
     }
-    window_rect.left <= monitor_rect.left
-        && window_rect.top <= monitor_rect.top
-        && window_rect.right >= monitor_rect.right
-        && window_rect.bottom >= monitor_rect.bottom
-}
-
-/// Returns `true` if `exe` matches an entry in [`NON_GAME_EXES`] (case-insensitive).
-pub fn is_non_game_exe(exe: &str) -> bool {
-    let name = extract_exe_name(exe);
-    NON_GAME_EXES
-        .iter()
-        .any(|non_game| non_game.eq_ignore_ascii_case(name))
-}
-
-/// Decides whether the recorder should arm the replay buffer for `window`.
-///
-/// Precedence:
-/// 1. `config.deny` (case-insensitive) always returns `false` and wins over `allow`.
-/// 2. `config.allow` (case-insensitive) always returns `true`, even if windowed or
-///    `config.auto_arm` is `false`.
-/// 3. If `!config.auto_arm`, returns `false`.
-/// 4. If `!window.fullscreen`, returns `false`.
-/// 5. If `window.exe` is empty or in [`NON_GAME_EXES`] (case-insensitive), returns `false`.
-/// 6. Otherwise returns `true`.
-pub fn should_arm(window: &ForegroundWindow, config: &GamesConfig) -> bool {
-    let exe = extract_exe_name(&window.exe);
-    if exe.is_empty() {
-        return false;
-    }
-    if list_contains_exe(&config.deny, exe) {
-        return false;
-    }
-    if list_contains_exe(&config.allow, exe) {
-        return true;
-    }
-    if !config.auto_arm || !window.fullscreen {
-        return false;
-    }
-    !is_non_game_exe(exe)
-}
-
-fn list_contains_exe(list: &[String], exe: &str) -> bool {
-    list.iter()
-        .any(|entry| extract_exe_name(entry).eq_ignore_ascii_case(exe))
+    window_rect.left <= monitor_rect.left + FULLSCREEN_SLACK_PX
+        && window_rect.top <= monitor_rect.top + FULLSCREEN_SLACK_PX
+        && window_rect.right >= monitor_rect.right - FULLSCREEN_SLACK_PX
+        && window_rect.bottom >= monitor_rect.bottom - FULLSCREEN_SLACK_PX
 }
 
 /// Returns whether the process with `pid` is running with an elevated (administrator) token.
@@ -623,6 +499,7 @@ fn inspect_foreground_window(hwnd: HWND) -> Option<ForegroundWindow> {
         hwnd: hwnd.0 as isize,
         pid,
         exe: info.exe,
+        path: info.path,
         fullscreen,
     })
 }
@@ -659,19 +536,9 @@ fn is_hwnd_fullscreen(hwnd: HWND) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
     use std::time::Instant;
 
     use super::*;
-
-    fn fg(exe: &str, fullscreen: bool) -> ForegroundWindow {
-        ForegroundWindow {
-            hwnd: 0x1234,
-            pid: 4242,
-            exe: exe.to_owned(),
-            fullscreen,
-        }
-    }
 
     #[test]
     fn is_fullscreen_exact_monitor_size() {
@@ -680,20 +547,23 @@ mod tests {
     }
 
     #[test]
-    fn is_fullscreen_rejects_one_px_offset_or_smaller() {
-        let monitor = Rect::new(0, 0, 1920, 1080);
-        // Shifted 1 px right, left, down, or up (borderless with 1 px offset).
-        assert!(!is_fullscreen(Rect::new(1, 0, 1921, 1080), monitor));
-        assert!(!is_fullscreen(Rect::new(-1, 0, 1919, 1080), monitor));
-        assert!(!is_fullscreen(Rect::new(0, 1, 1920, 1081), monitor));
-        assert!(!is_fullscreen(Rect::new(0, -1, 1920, 1079), monitor));
-        // 1 px inset on any edge.
-        assert!(!is_fullscreen(Rect::new(1, 0, 1920, 1080), monitor));
-        assert!(!is_fullscreen(Rect::new(0, 1, 1920, 1080), monitor));
-        assert!(!is_fullscreen(Rect::new(0, 0, 1919, 1080), monitor));
-        assert!(!is_fullscreen(Rect::new(0, 0, 1920, 1079), monitor));
+    fn is_fullscreen_allows_2_px_at_each_edge_and_no_more() {
+        let monitor = Rect::new(0, 0, 2560, 1440);
+        // Measured: a game in "windowed fullscreen" was 1 pixel short.
+        assert!(is_fullscreen(Rect::new(0, 0, 2560, 1439), monitor));
+        // 2 px inside at each edge, alone and all together.
+        assert!(is_fullscreen(Rect::new(2, 0, 2560, 1440), monitor));
+        assert!(is_fullscreen(Rect::new(0, 2, 2560, 1440), monitor));
+        assert!(is_fullscreen(Rect::new(0, 0, 2558, 1440), monitor));
+        assert!(is_fullscreen(Rect::new(0, 0, 2560, 1438), monitor));
+        assert!(is_fullscreen(Rect::new(2, 2, 2558, 1438), monitor));
+        // 3 px inside at one edge is too short.
+        assert!(!is_fullscreen(Rect::new(3, 0, 2560, 1440), monitor));
+        assert!(!is_fullscreen(Rect::new(0, 3, 2560, 1440), monitor));
+        assert!(!is_fullscreen(Rect::new(0, 0, 2557, 1440), monitor));
+        assert!(!is_fullscreen(Rect::new(0, 0, 2560, 1437), monitor));
         // Maximized window above a 40 px taskbar.
-        assert!(!is_fullscreen(Rect::new(-8, -8, 1928, 1048), monitor));
+        assert!(!is_fullscreen(Rect::new(-8, -8, 2568, 1408), monitor));
     }
 
     #[test]
@@ -701,7 +571,8 @@ mod tests {
         // Secondary monitor to the left of primary (negative X).
         let left_monitor = Rect::new(-2560, 0, 0, 1440);
         assert!(is_fullscreen(Rect::new(-2560, 0, 0, 1440), left_monitor));
-        assert!(!is_fullscreen(Rect::new(-2559, 0, 1, 1440), left_monitor));
+        assert!(is_fullscreen(Rect::new(-2558, 0, 2, 1440), left_monitor));
+        assert!(!is_fullscreen(Rect::new(-2557, 0, 3, 1440), left_monitor));
 
         // Secondary monitor to the right and shifted vertically.
         let right_monitor = Rect::new(1920, -360, 4480, 1080);
@@ -729,112 +600,6 @@ mod tests {
             Rect::new(0, 0, 1920, 1080),
             Rect::new(0, 1080, 1920, 1080)
         ));
-    }
-
-    #[test]
-    fn should_arm_deny_wins_over_allow() {
-        let config = GamesConfig {
-            auto_arm: true,
-            allow: vec!["cs2.exe".into()],
-            deny: vec!["cs2.exe".into()],
-        };
-        assert!(!should_arm(&fg("cs2.exe", true), &config));
-        assert!(!should_arm(&fg("cs2.exe", false), &config));
-    }
-
-    #[test]
-    fn should_arm_is_case_insensitive() {
-        let config = GamesConfig {
-            auto_arm: true,
-            allow: vec!["CS2.EXE".into()],
-            deny: vec!["Valorant-Win64-Shipping.EXE".into()],
-        };
-        assert!(should_arm(&fg("cs2.exe", false), &config));
-        assert!(should_arm(&fg("Cs2.Exe", true), &config));
-        assert!(!should_arm(
-            &fg("valorant-win64-shipping.exe", true),
-            &config
-        ));
-        assert!(!should_arm(&fg("CHROME.EXE", true), &config));
-        assert!(!should_arm(&fg("Explorer.Exe", true), &config));
-    }
-
-    #[test]
-    fn should_arm_fullscreen_browser_does_not_arm_but_unknown_exe_arms() {
-        let config = GamesConfig::default();
-        assert!(!should_arm(&fg("chrome.exe", true), &config));
-        assert!(!should_arm(&fg("msedge.exe", true), &config));
-        assert!(!should_arm(&fg("firefox.exe", true), &config));
-        assert!(!should_arm(&fg("vlc.exe", true), &config));
-        assert!(!should_arm(&fg("explorer.exe", true), &config));
-        assert!(!should_arm(&fg("fn8.exe", true), &config));
-        assert!(!should_arm(&fg("fn8-ui.exe", true), &config));
-
-        // Fullscreen unknown executable arms.
-        assert!(should_arm(&fg("eldenring.exe", true), &config));
-        // Windowed unknown executable does not arm.
-        assert!(!should_arm(&fg("eldenring.exe", false), &config));
-        // Empty executable name never arms.
-        assert!(!should_arm(&fg("", true), &config));
-    }
-
-    #[test]
-    fn should_arm_auto_arm_false_arms_only_allow_list() {
-        let config = GamesConfig {
-            auto_arm: false,
-            allow: vec!["cs2.exe".into(), "chrome.exe".into()],
-            deny: vec!["chrome.exe".into()],
-        };
-        // Unknown fullscreen game does not arm when auto_arm is false.
-        assert!(!should_arm(&fg("eldenring.exe", true), &config));
-        // Explicitly allowed game arms whether fullscreen or windowed.
-        assert!(should_arm(&fg("cs2.exe", true), &config));
-        assert!(should_arm(&fg("cs2.exe", false), &config));
-        // Deny still beats allow.
-        assert!(!should_arm(&fg("chrome.exe", true), &config));
-    }
-
-    #[test]
-    fn non_game_exes_constant_is_clean_and_covers_required_categories() {
-        let mut seen = HashSet::new();
-        for &entry in NON_GAME_EXES {
-            assert_eq!(
-                entry,
-                entry.to_ascii_lowercase(),
-                "NON_GAME_EXES entry must be lowercase: {entry}"
-            );
-            assert!(
-                entry.ends_with(".exe"),
-                "NON_GAME_EXES entry must end with .exe: {entry}"
-            );
-            assert!(
-                !entry.contains('\\') && !entry.contains('/'),
-                "NON_GAME_EXES entry must be a basename: {entry}"
-            );
-            assert!(
-                seen.insert(entry),
-                "duplicate entry in NON_GAME_EXES: {entry}"
-            );
-        }
-
-        // Required examples from WP-I1 brief.
-        for required in [
-            "explorer.exe",
-            "chrome.exe",
-            "msedge.exe",
-            "firefox.exe",
-            "vlc.exe",
-            "mpv.exe",
-            "fn8.exe",
-            "fn8-ui.exe",
-            // The owner watched Stremio fullscreen and fn8 armed it (2026-12-04).
-            "stremio-shell-ng.exe",
-        ] {
-            assert!(
-                is_non_game_exe(required),
-                "expected {required} to be in NON_GAME_EXES"
-            );
-        }
     }
 
     #[test]

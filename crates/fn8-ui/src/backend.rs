@@ -781,6 +781,10 @@ pub fn sample_status() -> Status {
     Status {
         state: RecorderState::Buffering,
         game: Some("Valorant".into()),
+        game_path: Some(
+            r"C:\Riot Games\VALORANT\live\ShooterGame\Binaries\Win64\VALORANT-Win64-Shipping.exe"
+                .into(),
+        ),
         clip_seconds: 30,
         limit_bytes: DISCORD_FREE_LIMIT_BYTES,
         encoder: "h264_nvenc 1600x900 60 fps 4.94 Mbps".into(),

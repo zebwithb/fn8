@@ -29,7 +29,11 @@ pub struct ForegroundWindow {
     pub pid: u32,
     /// Executable file name, for example `cs2.exe`.
     pub exe: String,
-    /// True if the window covers its whole monitor (exclusive fullscreen or borderless).
+    /// Full path of the program, for example `C:\Games\Counter-Strike 2\game\bin\win64\cs2.exe`.
+    /// Empty when Windows denies access to the process.
+    pub path: String,
+    /// True if the window covers its whole monitor (exclusive fullscreen or borderless). Each
+    /// edge of the window can end up to 2 pixels before the edge of the monitor.
     pub fullscreen: bool,
 }
 

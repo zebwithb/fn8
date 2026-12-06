@@ -114,11 +114,13 @@ pub fn update_config_toml(existing_toml: &str, config: &Config) -> Result<String
         auto_arm,
         allow,
         deny,
+        folders,
     } = games;
     let t = section(root, "games");
     set(t, "auto_arm", Some(edit_value(auto_arm)?));
     set(t, "allow", Some(edit_value(allow)?));
     set(t, "deny", Some(edit_value(deny)?));
+    set(t, "folders", Some(edit_value(folders)?));
 
     let UiConfig { theme } = ui;
     let t = section(root, "ui");
@@ -270,8 +272,9 @@ answer = 42
             },
             games: GamesConfig {
                 auto_arm: false,
-                allow: vec!["cs2.exe".into()],
+                allow: vec!["cs2.exe".into(), r"D:\Games\Celeste".into()],
                 deny: vec!["explorer.exe".into(), "obs64.exe".into()],
+                folders: vec![PathBuf::from(r"D:\Games"), PathBuf::from(r"E:\Old Games")],
             },
             ui: UiConfig {
                 theme: Theme::Light,
@@ -312,7 +315,7 @@ answer = 42
         config.storage.folder = None;
         config.storage.cap_bytes = None;
         let text = update_config_toml(USER_FILE, &config).unwrap();
-        assert!(!text.contains("folder"), "{text}");
+        assert!(!text.contains("folder ="), "{text}");
         assert!(!text.contains("cap_bytes"), "{text}");
         assert_eq!(parse_config(&text).unwrap(), config);
     }
@@ -334,6 +337,91 @@ answer = 42
             update_config_toml("", &config),
             Err(BackendError::Config(_))
         ));
+    }
+
+    /// A file of an older fn8: no `games.folders` key, a value that is not the default in
+    /// each section, and comments.
+    const OLD_FILE: &str = "\
+# my fn8 settings
+start_with_windows = true # start with Windows
+
+[clip]
+# clip length
+seconds = 45
+limit_bytes = 50000000
+profile = \"sharp\"
+copy_to_clipboard = false
+
+[capture]
+mode = \"monitor\" # whole monitor
+max_fps = 30
+cursor = false
+
+[audio]
+source = \"system\"
+microphone = false
+microphone_device = \"{0.0.1.00000000}.{fn8-test-mic}\"
+discord_voice = false
+bitrate = 96000
+normalize = false
+
+[hotkey]
+save_vk = 120 # F9
+
+[confirm]
+sound = false
+volume = 10
+
+[storage]
+folder = 'D:\\Clips'
+cap_bytes = 100000000000
+
+# the games of the user
+[games]
+auto_arm = false # only my list
+allow = [\"cs2.exe\"]
+deny = [\"explorer.exe\"]
+
+[ui]
+theme = \"light\"
+
+[updates]
+check_online = false
+";
+
+    /// The first write that adds a game folder keeps each value and each comment of an older
+    /// file.
+    #[test]
+    fn first_folder_write_of_an_old_file_keeps_each_value_and_comment() {
+        let old = parse_config(OLD_FILE).unwrap();
+        let default = Config::default();
+        assert_ne!(old.clip, default.clip);
+        assert_ne!(old.capture, default.capture);
+        assert_ne!(old.audio, default.audio);
+        assert_ne!(old.hotkey, default.hotkey);
+        assert_ne!(old.confirm, default.confirm);
+        assert_ne!(old.storage, default.storage);
+        assert_ne!(old.games, default.games);
+        assert_ne!(old.ui, default.ui);
+        assert_ne!(old.updates, default.updates);
+        assert_ne!(old.start_with_windows, default.start_with_windows);
+        assert!(old.games.folders.is_empty());
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, OLD_FILE).unwrap();
+        let mut config = read_config_file(&path).unwrap();
+        config.games.folders.push(PathBuf::from(r"D:\Games"));
+        write_config_file(&path, &config).unwrap();
+
+        let reloaded = read_config_file(&path).unwrap();
+        let mut expected = old.clone();
+        expected.games.folders = vec![PathBuf::from(r"D:\Games")];
+        assert_eq!(reloaded, expected);
+        let text = fs::read_to_string(&path).unwrap();
+        for line in OLD_FILE.lines().filter(|line| line.contains('#')) {
+            assert!(text.contains(line), "lost {line:?} in:\n{text}");
+        }
     }
 
     /// An older file with values outside the settings screen: one save of

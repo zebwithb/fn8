@@ -1,6 +1,8 @@
 //! Idle cost of `fn8.exe` while it waits for a game. WP-G1 acceptance 4: the game detection
 //! is event-driven, so 30 s of waiting must cost less than 0.1 s of CPU time. WP-REC
-//! acceptance 4: the IPC server adds at most 0.05 s of CPU time in 30 s without an app.
+//! acceptance 4: the IPC server adds at most 0.05 s of CPU time in 30 s without an app. The
+//! setup that fn8 reports includes the first scan of the installed games (WP-G2), a one-time
+//! cost on a thread with background priority: the index adds no work while fn8 waits.
 //!
 //! The tests start `fn8.exe` with its own `APPDATA` (a temp folder with `games.auto_arm =
 //! false`) and a pipe name of their own, so no window arms, nothing is captured and the

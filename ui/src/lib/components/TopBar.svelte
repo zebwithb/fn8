@@ -1,7 +1,7 @@
 <script lang="ts">
   import { app, errorText, refreshStatus, showSnack } from "../app.svelte";
   import { backend } from "../backend";
-  import { gameName, limitMb } from "../format";
+  import { limitMb } from "../format";
   import type { IconName } from "../icons";
   import Icon from "./Icon.svelte";
   import Switch from "./Switch.svelte";
@@ -26,7 +26,7 @@
       case "off":
         return { icon: "state-off", text: "Off", full: "Off. Starts when a game has focus." };
       case "buffering": {
-        const parts = [...(status.game ? [gameName(status.game)] : []), `${status.clip_seconds} s`, `${limitMb(status.limit_bytes)} MB`];
+        const parts = [...(status.game ? [status.game] : []), `${status.clip_seconds} s`, `${limitMb(status.limit_bytes)} MB`];
         return { icon: "state-buffering", text: parts.join(" · "), full: `Buffering: ${parts.join(", ")}` };
       }
       case "saving":

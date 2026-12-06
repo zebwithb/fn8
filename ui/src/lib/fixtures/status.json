@@ -1,6 +1,7 @@
 {
   "state": "buffering",
   "game": "Valorant",
+  "game_path": "C:\\Riot Games\\VALORANT\\live\\ShooterGame\\Binaries\\Win64\\VALORANT-Win64-Shipping.exe",
   "clip_seconds": 30,
   "limit_bytes": 20000000,
   "encoder": "h264_nvenc 1600x900 60 fps 4.94 Mbps",

@@ -1045,6 +1045,7 @@ dependencies = [
  "fn8-audio",
  "fn8-capture",
  "fn8-encode",
+ "fn8-games",
  "fn8-input",
  "fn8-ipc",
  "fn8-library",
@@ -1119,6 +1120,19 @@ dependencies = [
  "serde",
  "tempfile",
  "thiserror 2.0.21",
+ "tracing",
+ "windows",
+]
+
+[[package]]
+name = "fn8-games"
+version = "0.1.0"
+dependencies = [
+ "fn8-types",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
  "tracing",
  "windows",
 ]

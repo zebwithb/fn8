@@ -11,14 +11,15 @@
 //!   low-level keyboard hook, never `RIDEV_NOLEGACY`: the game must still receive the key.
 //! - `GameWatcher::start(tx: Sender<GameEvent>) -> Result<GameWatcher, InputError>`:
 //!   `SetWinEventHook(EVENT_SYSTEM_FOREGROUND, ..., WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS)`.
-//!   Sends `GameEvent::Foreground` with the exe name (`QueryFullProcessImageNameW`, process
-//!   opened with `PROCESS_QUERY_LIMITED_INFORMATION` only) and the fullscreen flag.
+//!   Sends `GameEvent::Foreground` with the full path and the file name of the program
+//!   (`QueryFullProcessImageNameW`, process opened with `PROCESS_QUERY_LIMITED_INFORMATION`
+//!   only) and the fullscreen flag. The rules that decide which program is a game are in
+//!   `fn8-games`.
 //!   `GameWatcher::watch_exit(Option<u32>)`: `GameEvent::Exited` is sent only for the process
 //!   that this call names (the armed game).
-//! - Pure functions with tests: `is_fullscreen(window_rect, monitor_rect)`,
-//!   `should_arm(&ForegroundWindow, &GamesConfig) -> bool` (deny list wins, then allow list,
-//!   then fullscreen and not on a built-in list of non-games such as `explorer.exe` and browsers),
-//!   and the parser for one `RAWKEYBOARD` record.
+//! - Pure functions with tests: `is_fullscreen(window_rect, monitor_rect)` (each window edge
+//!   can end `FULLSCREEN_SLACK_PX` = 2 pixels inside the monitor edge), and the parser for one
+//!   `RAWKEYBOARD` record.
 
 #![cfg(windows)]
 #![warn(missing_docs)]
@@ -29,9 +30,7 @@ mod win_util;
 
 use thiserror::Error;
 
-pub use game_detect::{
-    GameWatcher, NON_GAME_EXES, Rect, is_elevated, is_fullscreen, is_non_game_exe, should_arm,
-};
+pub use game_detect::{FULLSCREEN_SLACK_PX, GameWatcher, Rect, is_elevated, is_fullscreen};
 pub use raw_input::{HotkeyListener, HotkeyState, RawKeyEvent, parse_raw_keyboard};
 pub use win_util::{qpc_now, qpc_to_ticks};
 pub use windows::Win32::UI::Input::RAWKEYBOARD;

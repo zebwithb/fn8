@@ -111,15 +111,17 @@ pub fn qpc_now() -> Ticks {
 pub(crate) struct ProcessInfo {
     /// Executable file name (e.g. `cs2.exe`), or empty if Windows denied access.
     pub(crate) exe: String,
+    /// Full path of the executable, or empty if Windows denied access.
+    pub(crate) path: String,
     /// Process creation time as a 64-bit `FILETIME`, if readable.
     pub(crate) creation_time: Option<u64>,
 }
 
-/// Queries the executable file name and creation time of `pid`.
+/// Queries the executable path, its file name and the creation time of `pid`.
 ///
 /// Opens the process with `PROCESS_QUERY_LIMITED_INFORMATION` only and closes the handle
 /// before returning. Returns `None` if the process no longer exists. Returns `Some` with
-/// an empty `exe` if Windows denied access (for example, a protected process).
+/// an empty `exe` and `path` if Windows denied access (for example, a protected process).
 pub(crate) fn query_process_info(pid: u32) -> Option<ProcessInfo> {
     // SAFETY: Opening a process with `PROCESS_QUERY_LIMITED_INFORMATION` is read-only
     // and does not inject into or modify the target process.
@@ -129,6 +131,7 @@ pub(crate) fn query_process_info(pid: u32) -> Option<ProcessInfo> {
             if err.code() == ERROR_ACCESS_DENIED.to_hresult() {
                 return Some(ProcessInfo {
                     exe: String::new(),
+                    path: String::new(),
                     creation_time: None,
                 });
             }
@@ -136,13 +139,18 @@ pub(crate) fn query_process_info(pid: u32) -> Option<ProcessInfo> {
         }
     };
 
-    let exe = query_exe_name_from_handle(handle.raw()).unwrap_or_default();
+    let path = query_image_path_from_handle(handle.raw()).unwrap_or_default();
+    let exe = extract_exe_name(&path).to_owned();
     let creation_time = query_creation_time_from_handle(handle.raw());
-    Some(ProcessInfo { exe, creation_time })
+    Some(ProcessInfo {
+        exe,
+        path,
+        creation_time,
+    })
 }
 
-/// Reads the executable basename (e.g. `cs2.exe`) from an open process handle.
-fn query_exe_name_from_handle(handle: HANDLE) -> Option<String> {
+/// Reads the full executable path (e.g. `C:\Games\cs2.exe`) from an open process handle.
+fn query_image_path_from_handle(handle: HANDLE) -> Option<String> {
     let mut cap = 512usize;
     loop {
         let mut buf = vec![0u16; cap];
@@ -159,8 +167,7 @@ fn query_exe_name_from_handle(handle: HANDLE) -> Option<String> {
         };
         match res {
             Ok(()) => {
-                let full_path = String::from_utf16_lossy(&buf[..len as usize]);
-                return Some(extract_exe_name(&full_path).to_owned());
+                return Some(String::from_utf16_lossy(&buf[..len as usize]));
             }
             Err(_) => {
                 // SAFETY: `GetLastError` reads the calling thread's last-error code.
@@ -265,6 +272,12 @@ mod tests {
         let self_pid = std::process::id();
         let info = query_process_info(self_pid).expect("must be able to query own process");
         assert!(!info.exe.is_empty());
+        assert!(
+            std::path::Path::new(&info.path).is_absolute(),
+            "{}",
+            info.path
+        );
+        assert!(info.path.ends_with(&info.exe));
         assert!(info.creation_time.is_some());
         assert!(!is_process_exited(self_pid, info.creation_time));
         // A different creation time simulates PID reuse after exit.

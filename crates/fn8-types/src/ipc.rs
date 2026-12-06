@@ -44,8 +44,13 @@ pub enum Event {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Status {
     pub state: RecorderState,
-    /// Executable name of the game that armed the buffer.
+    /// Name of the game that armed the buffer (`docs/games.md`, section "Names"), for example
+    /// `VALORANT`. The clip folder has the same name.
     pub game: Option<String>,
+    /// The full path of the program of the game that armed the buffer. `None` when `game` is
+    /// `None`. A recorder of an older version sends no such field: it reads as `None`.
+    #[serde(default)]
+    pub game_path: Option<PathBuf>,
     pub clip_seconds: u32,
     pub limit_bytes: u64,
     /// For example "h264_nvenc 1600x900 60 fps 4.94 Mbps".
@@ -87,12 +92,25 @@ mod tests {
             r#"{"type":"status","state":"buffering","game":"cs2.exe","clip_seconds":30,"limit_bytes":20000000,"encoder":"","error":null}"#,
         )
         .unwrap();
+        // A recorder of an older version sends no `game_path`.
         assert!(matches!(
             status,
             Event::Status(Status {
                 state: RecorderState::Buffering,
+                game_path: None,
                 ..
             })
         ));
+        let with_path = Event::Status(Status {
+            game: Some("Celeste".into()),
+            game_path: Some(r"D:\Games\Celeste\Celeste.exe".into()),
+            ..Status::default()
+        });
+        let text = serde_json::to_string(&with_path).unwrap();
+        assert!(
+            text.contains(r#""game_path":"D:\\Games\\Celeste\\Celeste.exe""#),
+            "{text}"
+        );
+        assert_eq!(serde_json::from_str::<Event>(&text).unwrap(), with_path);
     }
 }

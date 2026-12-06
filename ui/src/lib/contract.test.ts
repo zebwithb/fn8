@@ -118,6 +118,7 @@ const exportTarget: Check = (v, at) => {
 const status = object<Status>({
   state: oneOf("off", "buffering", "saving", "error"),
   game: nullable(str),
+  game_path: nullable(str),
   clip_seconds: uint,
   limit_bytes: uint,
   encoder: str,
@@ -165,7 +166,7 @@ const checks = {
     hotkey: object<HotkeyConfig>({ save_vk: uint }),
     confirm: object<ConfirmConfig>({ sound: bool, volume: uint }),
     storage: object<StorageConfig>({ folder: nullable(str), cap_bytes: nullable(uint) }),
-    games: object<GamesConfig>({ auto_arm: bool, allow: array(str), deny: array(str) }),
+    games: object<GamesConfig>({ auto_arm: bool, allow: array(str), deny: array(str), folders: array(str) }),
     ui: object<UiConfig>({ theme: oneOf("dark", "light", "system") }),
     updates: object<UpdatesConfig>({ check_online: bool }),
     start_with_windows: bool,
