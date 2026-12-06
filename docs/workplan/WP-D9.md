@@ -107,3 +107,11 @@ In your final report: show `b2-sheet.png` and `b2-zoom.png` as Markdown images w
 ## Not in this package
 
 The key on the empty library screen of the app. The tray icons. How the window of fn8 loads its icon (WP-U5). A build or a release: the integrator merges, builds, checks and releases.
+
+## Correction (2026-12-06, after the launch)
+
+The line "This PC shows 16 px in the title bar and 24 px on the taskbar" is wrong for the taskbar. Measured on this PC at 100% scale: the taskbar button shows the 32 px picture, resized to 24 px by Windows. The method and the cause are in `docs/workplan/WP-U5.md` ("Correction after the merge").
+
+1. The chosen pixels do not change.
+2. Not measured, from the source that WP-U5.md names: at 125% scale the taskbar resizes 40 px to 30 px, at 150% 48 px to 36 px, at 200% 64 px to 48 px. The 24 px picture shows in the list of the Start menu.
+3. The README of the icon folder must give the measured fact where it names the taskbar. The integrator checks it at the merge.

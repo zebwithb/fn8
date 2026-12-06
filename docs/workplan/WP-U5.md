@@ -68,3 +68,12 @@ Read-only: everything else. Do not change `crates/fn8-ui/icons/**`: WP-D9 draws 
 ## Not in this package
 
 The picture that the taskbar draws: no check can read it without a visible window, so the owner checks it by eye, and the integrator measures the icons of the real window after the update. The tray icon. A new icon (WP-D9). A release: the integrator merges, checks and releases.
+
+## Correction after the merge (2026-12-06)
+
+Result 2 is wrong for the taskbar. Measured on the taskbar of a PC with Windows 11 at 100% scale: the button of fn8 shows the 32 px picture of the icon file, resized to 24 px. It does not show the 24 px picture, and it does not ask the window.
+
+1. The method: a capture of the taskbar button, compared with each picture of the icon file. The 24 px picture fits 33% of its pixels. A 32 px picture that is resized to 24 px fits best (mean error 10 of 255 levels).
+2. The cause, from https://github.com/tringi/papers/blob/main/windows-state-of-icons.md: for a program with a shortcut in the Start menu, the Windows 11 taskbar takes the icon of the shortcut at the large size (`SM_CXICON`) and resizes it to 3/4. fn8 has such a shortcut.
+3. Result 1 holds. Before this package the title bar showed the 32 px picture at 16 px, and "F8" was not readable.
+4. The large icon stays at the size `SM_CXICON`, as Windows documents it.

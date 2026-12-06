@@ -1,9 +1,15 @@
-//! The icons of the window: the small icon (title bar) and the large icon
-//! (taskbar, Alt+Tab), loaded at the true size from the icon resource.
+//! The icons of the window: the small icon, which the title bar shows, and the
+//! large icon, for each part of Windows that asks the window for one. Both are
+//! loaded at the true size from the icon resource.
 //!
 //! Tauri gives the window one RGBA picture of the large size as its small
-//! icon, so Windows shrinks it. [`WindowIcons::apply`] loads the picture of
-//! each exact size from the icon resource instead, for a DPI value.
+//! icon, so Windows shrinks it: at 100% scale the title bar showed the 32 px
+//! picture at 16 px. [`WindowIcons::apply`] loads the picture of each exact
+//! size from the icon resource instead, for a DPI value.
+//!
+//! The taskbar of Windows 11 does not ask the window when the program has a
+//! shortcut in the Start menu. It takes the icon of the shortcut at the large
+//! size and shrinks it to 3/4 (measured for fn8: the 32 px picture at 24 px).
 
 use windows::Win32::Foundation::{HMODULE, HWND, LPARAM, WPARAM};
 use windows::Win32::UI::HiDpi::GetSystemMetricsForDpi;
