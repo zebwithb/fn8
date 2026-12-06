@@ -22,9 +22,70 @@ Each time a window gets focus, fn8 reads the full path of its program. The first
 Notes:
 
 1. A fullscreen window covers its monitor. Each edge of the window can end 2 pixels before the edge of the monitor. A "windowed fullscreen" game of 2560 x 1439 on a monitor of 2560 x 1440 is fullscreen.
-2. The buffer stays on while the game runs, also when it loses focus. It stops when the game ends.
-3. When a second game gets focus, fn8 switches to it.
+2. The buffer stays on while the game runs, also when it loses focus. When the game ends, fn8 goes back to the desktop or stops the buffer (see "The buffer follows the games").
+3. When a second game gets focus, fn8 switches to it (see "Seamless switch").
 4. Row 5 stops browsers, players, chat programs, capture tools (for example ShareX), overlays (for example NVIDIA Overlay), launchers and crash reporters. It also stops them when they are fullscreen or in the folder of a game.
+
+## The buffer follows the games
+
+The settings are in `%APPDATA%\fn8\config.toml`, section `[capture]`.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `auto_buffer` | On | The buffer follows the games. A game starts the buffer, also after a manual Off. |
+| `desktop` | Off | fn8 records the desktop while no game runs. It switches between the desktop and each game without a click. |
+
+A manual Off or On is the tray item `Buffer on` or the `Buffer` switch in the top bar of the app.
+
+With `auto_buffer` on:
+
+1. A game that the rules of "How fn8 decides" arm starts the buffer. A manual Off before does not stop this.
+2. A manual Off stops the buffer of the game that runs now. That game starts the buffer again only after it ends and starts again. The next game starts the buffer at once.
+3. A manual Off also stops the desktop. The desktop records again after the next game, or after a manual On.
+4. When the game ends: with `desktop` on, fn8 records the desktop. With `desktop` off, the buffer stops and fn8 waits for a game.
+5. A manual On without a game records the desktop. Each game then takes over, and after each game fn8 goes back to the desktop, as if `desktop` were on. A manual Off ends this.
+
+With `auto_buffer` off (the behavior of earlier builds):
+
+1. A manual Off turns game detection off. No game starts the buffer until a manual On.
+2. A manual On without a game records the desktop until a game starts the buffer. With `desktop` off, the buffer stops when that game ends.
+3. `desktop` works as with `auto_buffer` on while game detection is on.
+
+A change of `auto_buffer` or `desktop` applies at once when fn8 reads the settings again (the app sends the reload). fn8 does not restart. `desktop` on also ends a manual Off. `auto_buffer` on turns game detection on again and starts the buffer for the game that has focus.
+
+The app reads the state in `Status`:
+
+| State | `state` | `watching` | `game` |
+|---|---|---|---|
+| fn8 records a game | `buffering` | `false` | The name of the game |
+| fn8 records the desktop | `buffering` | `false` | `null` |
+| fn8 waits for a game (the top bar shows `Auto`) | `off` | `true` | `null` |
+| Off: a manual Off with `auto_buffer` off | `off` | `false` | `null` |
+
+## Seamless switch
+
+A switch is a change of the source while the buffer runs: desktop to game, game to desktop, or game to game. fn8 starts the recorder of the new source first. Then it stops the old recorder. Thus the new source records at once.
+
+The ring of the old source stays after the switch. The save key uses it until the new ring holds 10 s of video, or the full clip length if that is shorter. Thus F8 right after a switch saves the last seconds of the old source, up to the switch: for example the end of the game that closed. F8 never finds "no buffer". After that time, F8 saves the new source.
+
+fn8 keeps one GPU device while a buffer runs, and each new recorder uses it. On NVIDIA, each new GPU device with an encoder leaves 2 handles in the driver after fn8 frees it. Thus a new device for each switch would leak handles. When no buffer runs, fn8 frees the device.
+
+fn8 does not keep one ring across a switch. The desktop and a game window have different sizes, so the output format changes. One MP4 file cannot hold 2 video formats.
+
+Costs:
+
+1. Memory: one more ring for at most 10 s after a switch. At a limit of 50 MB the ring holds up to about 50 MB of video and audio. The separate tracks add about 0.2 MB for each second of each source.
+2. GPU: 2 encoder sessions run at the same time for about 0.1 s (the start of the new recorder and the stop of the old one).
+3. A clip never holds 2 sources.
+
+Measured on the development PC (NVIDIA, debug build, synthetic source, `crates/fn8/tests/switch.rs`):
+
+| Switch | First frame of the new source after the event | F8 right after the switch |
+|---|---|---|
+| Earlier builds: stop, then start on a new GPU device | 351 ms (the stop took 76 ms) | No clip until the new ring has its first keyframe, then only the seconds of the new source |
+| Now: start on the kept GPU device, then stop | 45 to 55 ms | A clip of the old source up to the switch |
+
+20 switches between game and desktop leave the ring memory (87.6 kB to 88.4 kB) and the handles (534 to 535) at their start value. With a new GPU device for each start, the handles grew by 2 for each switch.
 
 ## Names
 

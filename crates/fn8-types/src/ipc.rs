@@ -51,6 +51,13 @@ pub struct Status {
     /// `None`. A recorder of an older version sends no such field: it reads as `None`.
     #[serde(default)]
     pub game_path: Option<PathBuf>,
+    /// fn8 watches for games and no buffer runs (`state` is `Off`): the app shows `Auto`.
+    /// `false` while a buffer runs, and for a real Off (a manual Off with
+    /// `capture.auto_buffer` off). A recorder of an older version sends no such field: it
+    /// reads as `false`. While the buffer records the desktop, `state` is `Buffering` and
+    /// `game` is `None`.
+    #[serde(default)]
+    pub watching: bool,
     pub clip_seconds: u32,
     /// The size limit of a clip in bytes. 0 = no size limit (`SizeMode::Bitrate` or
     /// `SizeMode::Quality` in Advanced mode): the app shows `No limit`, never "0 MB".
@@ -94,12 +101,13 @@ mod tests {
             r#"{"type":"status","state":"buffering","game":"cs2.exe","clip_seconds":30,"limit_bytes":20000000,"encoder":"","error":null}"#,
         )
         .unwrap();
-        // A recorder of an older version sends no `game_path`.
+        // A recorder of an older version sends no `game_path` and no `watching`.
         assert!(matches!(
             status,
             Event::Status(Status {
                 state: RecorderState::Buffering,
                 game_path: None,
+                watching: false,
                 ..
             })
         ));

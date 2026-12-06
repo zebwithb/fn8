@@ -808,6 +808,7 @@ pub fn sample_status() -> Status {
             r"C:\Riot Games\VALORANT\live\ShooterGame\Binaries\Win64\VALORANT-Win64-Shipping.exe"
                 .into(),
         ),
+        watching: false,
         clip_seconds: 30,
         limit_bytes: DISCORD_FREE_LIMIT_BYTES,
         encoder: "h264_nvenc 1600x900 60 fps 4.94 Mbps".into(),

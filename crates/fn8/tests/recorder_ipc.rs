@@ -23,6 +23,9 @@ use fn8_types::ipc::{Event, Request, Status};
 const STATUS_ANSWER: Duration = Duration::from_millis(200);
 /// Acceptance limit: a reload shows the new clip length in the status.
 const RELOAD_APPLIED: Duration = Duration::from_secs(1);
+/// Acceptance limit (WP-G3): a reload of the buffer rules starts or stops the buffer, and the
+/// new source records, within 1 s.
+const SWITCH_LIMIT: Duration = Duration::from_secs(1);
 /// Acceptance limit: the audio capture restarts after a device change or a stream failure.
 const AUDIO_RESTART: Duration = Duration::from_secs(2);
 /// No video for 2 s, plus one video check (0.5 s) and the restart (NVENC open).
@@ -433,6 +436,66 @@ fn gpu_no_video_restarts_the_pipeline_once_then_shows_the_error_state() {
     assert_eq!(message, error);
     run.wait_line("Video stopped again", Duration::from_secs(1));
     assert_eq!(run.count_lines("fn8 restarted the buffer"), 1);
+}
+
+/// WP-G3: `Status.watching` in each state, and a reload of `capture.auto_buffer` and
+/// `capture.desktop` applies at once. With `--synthetic` the test pattern stands for the
+/// desktop; no game runs.
+#[test]
+#[ignore = "GPU: NVENC for about 10 s"]
+fn gpu_watching_follows_the_buffer_rules_and_a_reload_applies_them_at_once() {
+    const CLIP: &str = "[clip]\nseconds = 4\n";
+    let run = Run::start("watch", CLIP, &[]);
+    run.wait_line("Buffer on:", Duration::from_secs(20));
+    let mut app = App::connect(&run.pipe);
+    let state = |s: &Status| (s.state, s.watching, s.game.clone());
+
+    // The start (a manual On) records the desktop.
+    let status = app.status();
+    assert_eq!(state(&status), (RecorderState::Buffering, false, None));
+
+    // A manual Off with `auto_buffer` on (the default): fn8 watches for games.
+    app.drain();
+    app.send(&Request::SetBuffer { on: false });
+    let status = app.wait_status(Duration::from_secs(2), |s| s.state == RecorderState::Off);
+    assert!(status.watching, "{status:?}");
+
+    // `desktop` on: the desktop records at once, without a click. Off again: it stops.
+    let mut reload = |config: &str, want: RecorderState| {
+        run.write_config(&format!("{CLIP}[capture]\n{config}"));
+        app.drain();
+        let sent = Instant::now();
+        app.send(&Request::ReloadConfig);
+        let status = app.wait_status(Duration::from_secs(5), |s| s.state == want);
+        let applied = sent.elapsed();
+        println!("reload {config:?}: {status:?} after {applied:?}");
+        assert!(applied <= SWITCH_LIMIT, "{config:?} took {applied:?}");
+        status
+    };
+    let status = reload("desktop = true\n", RecorderState::Buffering);
+    assert_eq!(state(&status), (RecorderState::Buffering, false, None));
+    let status = reload("desktop = false\n", RecorderState::Off);
+    assert!(status.watching, "{status:?}");
+
+    // `auto_buffer` off: detection stays on until a manual Off, which is a real Off.
+    run.write_config(&format!("{CLIP}[capture]\nauto_buffer = false\n"));
+    app.send(&Request::ReloadConfig);
+    let status = app.status();
+    assert_eq!(state(&status), (RecorderState::Off, true, None));
+    app.send(&Request::SetBuffer { on: true });
+    app.wait_status(Duration::from_secs(5), |s| {
+        s.state == RecorderState::Buffering
+    });
+    app.send(&Request::SetBuffer { on: false });
+    let status = app.wait_status(Duration::from_secs(2), |s| s.state == RecorderState::Off);
+    assert!(!status.watching, "{status:?}");
+
+    // `auto_buffer` on again: fn8 watches for games at once.
+    run.write_config(&format!("{CLIP}[capture]\nauto_buffer = true\n"));
+    app.drain();
+    app.send(&Request::ReloadConfig);
+    let status = app.wait_status(Duration::from_secs(1), |s| s.watching);
+    assert_eq!(status.state, RecorderState::Off);
 }
 
 /// WP-H1: a GPU of a vendor without a video encoder in fn8 (simulated with

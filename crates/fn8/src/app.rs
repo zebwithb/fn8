@@ -34,17 +34,17 @@ use windows::Win32::UI::WindowsAndMessaging::{
     QS_ALLINPUT, TranslateMessage, WM_QUIT,
 };
 
+use crate::buffer::{Previous, save_source};
 use crate::cli::{Args, TestFault, USAGE};
-use crate::game::{ArmedGame, GameCommand, GameController, ScanStarter};
+use crate::game::{ArmedGame, BufferRules, GameCommand, GameController, ScanStarter, Wanted};
 use crate::ipc::{IpcHost, IpcInput};
 use crate::out::say;
 use crate::recorder::{
     AudioInput, Fault, Health, Recorder, RecorderConfig, VideoInput, monitor_of_window,
+    release_device,
 };
-use crate::save::{SaveTarget, SavedClip, save_clip};
-use crate::settings::{
-    DESKTOP_NAME, ReloadPlan, RunSettings, config_path, load_config, resolve, size_limit,
-};
+use crate::save::{SaveTarget, SavedClip, save_clip, save_stopped_clip};
+use crate::settings::{DESKTOP_NAME, ReloadPlan, RunSettings, config_path, load_config, resolve};
 use crate::win::{
     InstanceLock, MemoryUse, cpu_time, keep_mta_alive, memory_use, route_ctrl_c, trim_working_set,
 };
@@ -210,7 +210,11 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
 
     let device = AudioDevice::new(watch_audio_devices(&settings));
 
-    let mut games = GameController::new(settings.games.clone(), Box::new(scanner));
+    let mut games = GameController::new(
+        settings.games.clone(),
+        buffer_rules(&settings),
+        Box::new(scanner),
+    );
     if settings.capture_foreground {
         games.force_next_foreground();
     }
@@ -234,6 +238,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         recorder: None,
         target: None,
         buffer_name: String::new(),
+        previous: None,
         library,
         saver,
         sounds,
@@ -264,7 +269,9 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         first_scan_pending,
     };
 
-    if ctrl.settings.synthetic {
+    let run_loop = if ctrl.settings.synthetic {
+        // A manual On: the test pattern stands for the desktop.
+        ctrl.games.manual_on();
         match ctrl.start_recorder(BufferTarget::Synthetic) {
             Ok(status) => {
                 let fx = tray_model.on_event(TrayEvent::BufferStarted(status));
@@ -283,6 +290,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
                 );
             }
         }
+        true
     } else {
         say!(
             "Waiting for a game. fn8 starts the buffer when a game gets focus ({} capture).",
@@ -290,17 +298,21 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         );
         let fx = tray_model.on_event(TrayEvent::WaitingForGame(WAITING_FOR.into()));
         apply_effects(tray.as_ref(), &fx);
-    }
+        // `capture.desktop`: the desktop records until a game gets focus.
+        ctrl.follow_games(&mut tray_model, tray.as_ref())
+    };
     ctrl.setup_cpu = cpu_time();
 
-    main_loop(
-        &mut ctrl,
-        &mut tray_model,
-        tray.as_ref(),
-        &tray_rx,
-        &event_rx,
-        &wake,
-    );
+    if run_loop {
+        main_loop(
+            &mut ctrl,
+            &mut tray_model,
+            tray.as_ref(),
+            &tray_rx,
+            &event_rx,
+            &wake,
+        );
+    }
 
     let memory = memory_use();
     drop(tray);
@@ -340,6 +352,14 @@ fn open_library(settings: &RunSettings) -> anyhow::Result<Library> {
             settings.library_db.display()
         )
     })
+}
+
+/// The buffer rules of `settings` for the game controller.
+fn buffer_rules(settings: &RunSettings) -> BufferRules {
+    BufferRules {
+        auto_buffer: settings.auto_buffer,
+        desktop: settings.desktop,
+    }
 }
 
 /// True if fn8 must watch the default audio devices: live audio that is not off.
@@ -397,11 +417,11 @@ fn capture_mode_name(mode: CaptureMode) -> &'static str {
 }
 
 /// What a buffer records.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 enum BufferTarget {
-    /// The test pattern and the test tone (`--synthetic`).
+    /// The test pattern and the test tone (`--synthetic`). It stands for the desktop.
     Synthetic,
-    /// The primary monitor and system audio, without a game (the user turned the buffer on).
+    /// The primary monitor and system audio, without a game.
     Desktop,
     /// A game: its window or its monitor, and its audio.
     Game(ArmedGame),
@@ -457,7 +477,8 @@ impl ScanStarter for ScanWorker {
     }
 }
 
-/// `Status.game` and `Status.game_path`: the name and the program path of the armed game.
+/// `Status.game` and `Status.game_path`: the name and the program path of the recorded game.
+/// The desktop and the test pattern give `None`.
 pub(crate) fn status_game(armed: Option<&ArmedGame>) -> (Option<String>, Option<PathBuf>) {
     match armed {
         Some(game) => (
@@ -488,6 +509,9 @@ struct LiveController {
     target: Option<BufferTarget>,
     /// Clip folder and file name of the running buffer: the game name or `Desktop`.
     buffer_name: String,
+    /// The rings of the source before the last switch, for saves right after it
+    /// (`buffer::Previous`).
+    previous: Option<Previous>,
     library: Arc<Library>,
     saver: Saver,
     sounds: Option<Arc<Sounds>>,
@@ -565,7 +589,7 @@ impl LiveController {
                 game_pid,
             }
         };
-        let recorder = Recorder::start(RecorderConfig {
+        let started = Recorder::start(RecorderConfig {
             video,
             audio,
             seconds: self.settings.seconds,
@@ -574,7 +598,15 @@ impl LiveController {
             fault_hooks: !self.args.test_faults.is_empty(),
             fault_no_av1: false,
             fault_vendor: self.args.test_vendor,
-        })?;
+        });
+        // The old recorder (if any) does not survive a failed switch: the error state shows.
+        let recorder = match started {
+            Ok(recorder) => recorder,
+            Err(e) => {
+                self.stop_recorder();
+                return Err(e);
+            }
+        };
         let status = BufferStatus {
             label: buffer_label(&name, &recorder),
             audio_label: recorder.audio_label().to_string(),
@@ -584,7 +616,16 @@ impl LiveController {
         trim_working_set();
 
         let now = Instant::now();
-        self.recorder = Some(recorder);
+        // A switch: the new source records already, then the old recorder stops. Its ring
+        // serves the saves until the new ring holds enough.
+        if let Some(old) = self.recorder.replace(recorder) {
+            let (previous, stats) = Previous::retire(old, std::mem::take(&mut self.buffer_name));
+            match stats {
+                Ok(stats) => self.last_stats = Some(stats),
+                Err(e) => tracing::warn!("recorder stop failed: {e:#}"),
+            }
+            self.previous = Some(previous);
+        }
         self.target = Some(target);
         self.retry_at = None;
         self.buffer_name = name;
@@ -601,10 +642,21 @@ impl LiveController {
         Ok(status)
     }
 
-    /// Tells the game watcher which process exit to report.
-    fn watch_exit(&self, pid: Option<u32>) {
+    /// Tells the game watcher which process exit to report: the armed game, else the game
+    /// that a manual Off stopped.
+    fn watch_exit(&self) {
         if let Some(watcher) = &self.watcher {
-            watcher.watch_exit(pid);
+            watcher.watch_exit(self.games.exit_watch());
+        }
+    }
+
+    /// What the desktop target records: the primary monitor, or the test pattern with
+    /// `--synthetic`.
+    fn desktop_target(&self) -> BufferTarget {
+        if self.settings.synthetic {
+            BufferTarget::Synthetic
+        } else {
+            BufferTarget::Desktop
         }
     }
 
@@ -627,7 +679,7 @@ impl LiveController {
         play_error(&self.sounds, self.settings.volume);
         if matches!(target, BufferTarget::Game(_)) {
             self.games.release();
-            self.watch_exit(None);
+            self.watch_exit();
         }
         self.video_failed = true;
         let fx = tray_model.on_event(TrayEvent::VideoStopped(reason));
@@ -635,56 +687,58 @@ impl LiveController {
         !self.stop_on_failure()
     }
 
-    /// Starts, switches or stops the buffer for a game command. Returns `false` when fn8 must
-    /// stop (the buffer did not start and nothing can show the error).
+    /// Says how the armed game changed, then makes the buffer follow the games. Returns
+    /// `false` when fn8 must stop (the buffer did not start and nothing can show the error).
     fn on_game_command(
         &mut self,
         cmd: GameCommand,
         tray_model: &mut TrayStateMachine,
         tray: Option<&Tray>,
     ) -> bool {
-        match cmd {
-            GameCommand::Arm(game) | GameCommand::Switch(game) => {
-                self.stop_recorder();
-                match client_size(game.hwnd) {
-                    Some((w, h)) => say!(
-                        "Game: {} ({}, process {}), window client {w}x{h}.",
-                        game.name,
-                        game.exe,
-                        game.pid
-                    ),
-                    None => say!("Game: {} ({}, process {}).", game.name, game.exe, game.pid),
-                }
-                self.watch_exit(Some(game.pid));
-                let target = BufferTarget::Game(game);
-                match self.start_recorder(target.clone()) {
-                    Ok(status) => {
-                        let fx = tray_model.on_event(TrayEvent::BufferStarted(status));
-                        apply_effects(tray, &fx);
-                    }
-                    Err(err) => {
-                        return self.start_failed(&target, format!("{err:#}"), tray_model, tray);
-                    }
-                }
-            }
-            GameCommand::Disarm(game) => {
-                self.wait_for_game(&format!("{} ended", game.name), tray_model, tray);
-            }
+        if let GameCommand::Disarm(game) = &cmd {
+            say!("{} ended.", game.name);
         }
-        true
+        self.follow_games(tray_model, tray)
     }
 
-    /// Stops the buffer of the armed game and its exit watch, says `why` in one line, and
-    /// shows that fn8 waits for a game.
-    fn wait_for_game(&mut self, why: &str, tray_model: &mut TrayStateMachine, tray: Option<&Tray>) {
-        self.stop_recorder();
-        self.watch_exit(None);
-        say!("{why}. fn8 waits for a game.");
-        let fx = tray_model.on_event(TrayEvent::WaitingForGame(WAITING_FOR.into()));
-        apply_effects(tray, &fx);
+    /// Makes the buffer record what the game rules want (`GameController::wanted`): the
+    /// armed game, the desktop, or nothing. A new source starts before the old one stops
+    /// (`buffer`). Returns `false` when fn8 must stop (the buffer did not start and nothing
+    /// can show the error).
+    fn follow_games(&mut self, tray_model: &mut TrayStateMachine, tray: Option<&Tray>) -> bool {
+        self.watch_exit();
+        let wanted = match self.games.wanted() {
+            Wanted::Game(game) => Some(BufferTarget::Game(game.clone())),
+            Wanted::Desktop => Some(self.desktop_target()),
+            Wanted::Nothing => None,
+        };
+        if wanted == self.target {
+            return true;
+        }
+        let Some(target) = wanted else {
+            self.stop_recorder();
+            say!("fn8 waits for a game.");
+            let fx = tray_model.on_event(TrayEvent::WaitingForGame(WAITING_FOR.into()));
+            apply_effects(tray, &fx);
+            return true;
+        };
+        if let BufferTarget::Game(game) = &target {
+            say_game(game);
+        }
+        match self.start_recorder(target.clone()) {
+            Ok(status) => {
+                let fx = tray_model.on_event(TrayEvent::BufferStarted(status));
+                apply_effects(tray, &fx);
+                true
+            }
+            Err(err) => self.start_failed(&target, format!("{err:#}"), tray_model, tray),
+        }
     }
 
+    /// Stops the buffer and frees its rings, the old ring of a switch, and the kept GPU
+    /// device.
     fn stop_recorder(&mut self) {
+        self.previous = None;
         if let Some(rec) = self.recorder.take() {
             let ring = Arc::clone(rec.ring());
             match rec.stop() {
@@ -694,6 +748,8 @@ impl LiveController {
             ring.clear();
             say!("Buffer off.");
         }
+        // No recorder runs: the idle fn8 holds no GPU device.
+        release_device();
         self.target = None;
         self.retry_at = None;
         self.pending_rebuild = false;
@@ -722,21 +778,28 @@ impl LiveController {
         }
     }
 
+    /// Starts a save of the clip at `press`: from the running buffer, or right after a switch
+    /// from the ring of the old source (`buffer::save_source`). `false` when no buffer runs.
     fn request_save(&self, press: Ticks) -> bool {
-        let Some(rec) = &self.recorder else {
+        let live = self
+            .recorder
+            .as_ref()
+            .map(|rec| (rec, self.buffer_name.as_str()));
+        let Some(source) = save_source(live, self.previous.as_ref(), press) else {
             say!("Buffer is off: clip not saved.");
             return false;
         };
         self.saver.request(SaveJob {
-            ring: Arc::clone(rec.ring()),
-            tracks: Arc::clone(rec.tracks()),
-            press,
+            ring: source.ring,
+            tracks: source.tracks,
+            press: source.press,
+            wait: source.wait,
             library: Arc::clone(&self.library),
             target: SaveTarget {
                 out_dir: self.settings.out_dir.clone(),
-                game_name: self.buffer_name.clone(),
-                seconds: rec.config().seconds,
-                limit_bytes: size_limit(&rec.config().encode),
+                game_name: source.name,
+                seconds: source.seconds,
+                limit_bytes: source.limit_bytes,
                 normalize: self.settings.audio.normalize,
             },
             clipboard: self.settings.clipboard,
@@ -798,11 +861,18 @@ impl LiveController {
         } else {
             tray_model.state()
         };
-        let (game, game_path) = status_game(self.recorder.as_ref().and(self.games.armed()));
+        let game = match (&self.recorder, &self.target) {
+            (Some(_), Some(BufferTarget::Game(game))) => Some(game),
+            _ => None,
+        };
+        let (game, game_path) = status_game(game);
         Status {
             state,
             game,
             game_path,
+            watching: state == RecorderState::Off
+                && self.recorder.is_none()
+                && self.games.is_enabled(),
             clip_seconds: self.settings.seconds,
             // 0 for no size limit (Advanced: a fixed bitrate or constant quality).
             limit_bytes: self.settings.limit_bytes().unwrap_or(0),
@@ -881,7 +951,7 @@ impl LiveController {
         }
     }
 
-    /// `SetBuffer`: the same as the tray "Buffer on" item. Off also turns game detection off.
+    /// `SetBuffer`: the same as the tray "Buffer on" item (a manual On or Off).
     fn set_buffer(&mut self, on: bool, tray_model: &mut TrayStateMachine, tray: Option<&Tray>) {
         let fx = if on {
             if tray_model.is_buffer_checked() {
@@ -922,12 +992,12 @@ impl LiveController {
         if let Some(GameCommand::Disarm(game)) =
             self.games.set_games(new.games.clone(), Instant::now())
         {
-            let why = format!(
-                "{} is in the Never list now: fn8 stops its buffer",
+            say!(
+                "{} is in the Never list now: fn8 stops its buffer.",
                 game.name
             );
-            self.wait_for_game(&why, tray_model, tray);
         }
+        self.games.set_rules(buffer_rules(&new));
         self.sounds = match (new.sound, self.sounds.take()) {
             (false, _) => None,
             (true, Some(sounds)) => Some(sounds),
@@ -949,7 +1019,11 @@ impl LiveController {
         });
         apply_effects(tray, &fx);
 
-        if self.recorder.is_none() {
+        // The game rules and the buffer rules apply at once. A new source starts with the
+        // new settings, so it needs no rebuild.
+        let before = self.target.clone();
+        self.follow_games(tray_model, tray);
+        if self.recorder.is_none() || self.target != before {
             return Ok(());
         }
         if plan.rebuild {
@@ -1060,28 +1134,26 @@ impl MenuTarget for LiveController {
     }
 
     fn stop_buffer(&mut self) {
-        self.games.set_enabled(false);
-        self.watch_exit(None);
+        self.games.manual_off();
+        self.watch_exit();
         self.stop_recorder();
     }
 
     fn start_buffer(&mut self) -> Result<BufferStatus, String> {
-        let target = if self.settings.synthetic {
-            BufferTarget::Synthetic
-        } else {
-            match self.games.set_enabled(true) {
-                Some(GameCommand::Arm(game) | GameCommand::Switch(game)) => {
-                    self.watch_exit(Some(game.pid));
-                    BufferTarget::Game(game)
-                }
-                Some(GameCommand::Disarm(_)) | None => BufferTarget::Desktop,
+        self.games.manual_on();
+        self.watch_exit();
+        let target = match self.games.wanted() {
+            Wanted::Game(game) => {
+                say_game(game);
+                BufferTarget::Game(game.clone())
             }
+            Wanted::Desktop | Wanted::Nothing => self.desktop_target(),
         };
         let is_game = matches!(target, BufferTarget::Game(_));
         self.start_recorder(target).map_err(|e| {
             if is_game {
                 self.games.release();
-                self.watch_exit(None);
+                self.watch_exit();
             }
             format!("{e:#}")
         })
@@ -1245,6 +1317,12 @@ fn main_loop(
             }
         }
 
+        if let (Some(previous), Some(rec)) = (&ctrl.previous, &ctrl.recorder)
+            && previous.done(rec)
+        {
+            ctrl.previous = None;
+        }
+
         if ctrl.recorder.is_some() && ctrl.next_video_check.is_some_and(|at| now >= at) {
             ctrl.next_video_check = Some(now + VIDEO_CHECK_EVERY);
             let focused = ctrl.games.armed_has_focus();
@@ -1265,12 +1343,11 @@ fn main_loop(
                     }
                 }
                 Health::TargetClosed => {
-                    say!("The game window closed. fn8 waits for a game.");
-                    ctrl.stop_recorder();
+                    say!("The game window closed.");
                     ctrl.games.release();
-                    ctrl.watch_exit(None);
-                    let fx = tray_model.on_event(TrayEvent::WaitingForGame(WAITING_FOR.into()));
-                    apply_effects(tray, &fx);
+                    if !ctrl.follow_games(tray_model, tray) {
+                        return;
+                    }
                 }
                 Health::Restarted(reason) => {
                     say!(
@@ -1546,6 +1623,19 @@ fn buffer_label(name: &str, recorder: &Recorder) -> String {
     format!("{name} ({})", recorder.capture_label())
 }
 
+/// The console line for the game that the buffer records next.
+fn say_game(game: &ArmedGame) {
+    match client_size(game.hwnd) {
+        Some((w, h)) => say!(
+            "Game: {} ({}, process {}), window client {w}x{h}.",
+            game.name,
+            game.exe,
+            game.pid
+        ),
+        None => say!("Game: {} ({}, process {}).", game.name, game.exe, game.pid),
+    }
+}
+
 fn play_error(sounds: &Option<Arc<Sounds>>, volume: u8) {
     if let Some(sounds) = sounds {
         sounds.play_error(volume);
@@ -1663,6 +1753,8 @@ struct SaveJob {
     ring: Arc<PacketRing>,
     tracks: Arc<TrackRing>,
     press: Ticks,
+    /// Wait for a video packet after `press`: false for the ring of a stopped recorder.
+    wait: bool,
     library: Arc<Library>,
     target: SaveTarget,
     clipboard: bool,
@@ -1675,7 +1767,12 @@ impl SaveJob {
     /// tracks. Returns the report and whether the save counts as a failure for the process
     /// exit code.
     fn run(self) -> (SaveReport, bool) {
-        let saved = save_clip(
+        let save = if self.wait {
+            save_clip
+        } else {
+            save_stopped_clip
+        };
+        let saved = save(
             &self.ring,
             &self.tracks,
             &self.library,

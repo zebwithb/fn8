@@ -1179,6 +1179,7 @@ mod tests {
                 state: RecorderState::Off,
                 game: None,
                 game_path: None,
+                watching: false,
                 clip_seconds: 30,
                 limit_bytes: 20_000_000,
                 encoder: "h264_nvenc".into(),

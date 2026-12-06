@@ -25,6 +25,10 @@ pub struct RunSettings {
     pub capture_mode: CaptureMode,
     /// Arm on the window that has focus when fn8 starts, whatever it is (`--capture-foreground`).
     pub capture_foreground: bool,
+    /// The buffer follows the games: `capture.auto_buffer`.
+    pub auto_buffer: bool,
+    /// Record the desktop while no game runs: `capture.desktop`.
+    pub desktop: bool,
     /// Clip length and ring length in seconds.
     pub seconds: u32,
     /// The encode settings: [`Config::clip_encode`] after `--limit-mb`. The size rule, the
@@ -135,6 +139,8 @@ pub fn resolve(
         games,
         capture_mode: args.capture.unwrap_or(config.capture.mode),
         capture_foreground: args.capture_foreground,
+        auto_buffer: config.capture.auto_buffer,
+        desktop: config.capture.desktop,
         seconds,
         encode,
         profile: config.clip.profile,
@@ -515,12 +521,15 @@ mod tests {
             assert!(plan.restart_audio && !plan.rebuild, "{config:?}");
         }
 
-        // Loudness, sound, clipboard and games apply without a restart of anything.
+        // Loudness, sound, clipboard, games and the buffer rules apply without a restart of
+        // anything (the buffer rules through the game controller).
         let mut config = old_config.clone();
         config.audio.normalize = false;
         config.confirm.sound = false;
         config.clip.copy_to_clipboard = false;
         config.games.auto_arm = false;
+        config.capture.auto_buffer = false;
+        config.capture.desktop = true;
         assert_eq!(
             ReloadPlan::between(&old, &settings(&config)),
             ReloadPlan::default()
