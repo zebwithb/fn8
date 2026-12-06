@@ -23,6 +23,7 @@ import type {
   HotkeyTestResult,
   InputDevice,
   LevelColumn,
+  QueuedExport,
   RunningProgram,
   Status,
   StorageUsage,
@@ -56,8 +57,14 @@ export interface Backend {
   readConfig(): Promise<Config>;
   writeConfig(config: Config): Promise<Config>;
   predictExport(request: ExportPredictionRequest): Promise<ExportPrediction>;
-  exportClip(request: ExportRequest): Promise<ClipMeta>;
-  cancelExport(): Promise<void>;
+  /** Adds an export to the export queue and returns its job ID at once. A request that fails its check rejects. */
+  queueExport(request: ExportRequest): Promise<number>;
+  /** The jobs of the export queue, oldest first. Each change also sends the event `exports`. */
+  exportJobs(): Promise<QueuedExport[]>;
+  /** A queued job never runs. A running job stops within 1 s, and the next job starts. */
+  cancelExportJob(id: number): Promise<void>;
+  /** Removes the finished jobs. The running and the queued jobs stay. */
+  clearFinishedExports(): Promise<void>;
   /** True when the Smooth export can run: its helper files are present. */
   smoothAvailable(): Promise<boolean>;
   /** The stored edits of a clip, or `null` (design/v2/spec.md section 6.8 rule 1). */
@@ -134,8 +141,10 @@ const tauriBackend: Backend = {
   readConfig: () => invoke("read_config"),
   writeConfig: (config) => invoke("write_config", { config }),
   predictExport: (request) => invoke("predict_export", { request }),
-  exportClip: (request) => invoke("export_clip", { request }),
-  cancelExport: () => invoke("cancel_export"),
+  queueExport: (request) => invoke("queue_export", { request }),
+  exportJobs: () => invoke("export_jobs"),
+  cancelExportJob: (id) => invoke("cancel_export_job", { id }),
+  clearFinishedExports: () => invoke("clear_finished_exports"),
   smoothAvailable: () => invoke("smooth_available"),
   getClipEdits: (path) => invoke("get_clip_edits", { path }),
   setClipEdits: (path, edits) => invoke("set_clip_edits", { path, edits }),

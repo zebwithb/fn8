@@ -16,6 +16,7 @@ import deleted from "./fixtures/deleted.json";
 import editsFixture from "./fixtures/edits.json";
 import events from "./fixtures/events.json";
 import exportErrors from "./fixtures/export_errors.json";
+import exportJobs from "./fixtures/export_jobs.json";
 import filter from "./fixtures/filter.json";
 import gamePrograms from "./fixtures/game_programs.json";
 import gameScan from "./fixtures/game_scan.json";
@@ -41,6 +42,7 @@ import type {
   EncodeProfile,
   ExportPrediction,
   ExportPredictionRequest,
+  ExportState,
   ExportTarget,
   GameProgram,
   GameScan,
@@ -49,6 +51,7 @@ import type {
   HotkeyTestResult,
   OutputFormat,
   Part,
+  QueuedExport,
   RunningProgram,
   Status,
   StorageConfig,
@@ -137,7 +140,7 @@ const uiEvent: Check = (v, at) => {
     status: object<Extract<UiEvent, { type: "status" }>>({ type: str, status: nullable(status) }),
     clip_saved: object<Extract<UiEvent, { type: "clip_saved" }>>({ type: str, path: str, bytes: uint }),
     recorder_error: object<Extract<UiEvent, { type: "recorder_error" }>>({ type: str, message: str }),
-    export_progress: object<Extract<UiEvent, { type: "export_progress" }>>({ type: str, done_ms: uint, total_ms: uint }),
+    exports: object<Extract<UiEvent, { type: "exports" }>>({ type: str, jobs: array(queuedExport) }),
     update_progress: object<Extract<UiEvent, { type: "update_progress" }>>({ type: str, done_bytes: uint, total_bytes: uint }),
   };
   const check = shapes[type as UiEvent["type"]];
@@ -160,6 +163,29 @@ const clipMeta = object<ClipMeta>({
   tracks: array(
     object<TrackInfo>({ id: oneOf("game", "discord", "mic"), title: oneOf("Game", "Discord", "Mic"), channels: uint }),
   ),
+});
+
+const exportState: Check = (v, at) => {
+  const kind = (v as { kind?: unknown } | null)?.kind;
+  const shapes: Record<ExportState["kind"], Check> = {
+    queued: object<Extract<ExportState, { kind: "queued" }>>({ kind: str }),
+    running: object<Extract<ExportState, { kind: "running" }>>({ kind: str, done_ms: uint, total_ms: uint }),
+    done: object<Extract<ExportState, { kind: "done" }>>({ kind: str, clip: clipMeta }),
+    failed: object<Extract<ExportState, { kind: "failed" }>>({ kind: str, error: str }),
+    cancelled: object<Extract<ExportState, { kind: "cancelled" }>>({ kind: str }),
+  };
+  const check = shapes[kind as ExportState["kind"]];
+  if (!check) fail(`${at}.kind`, Object.keys(shapes).join(" | "), kind);
+  check(v, at);
+};
+
+const queuedExport = object<QueuedExport>({
+  id: uint,
+  clip_path: str,
+  target: exportTarget,
+  keyframe_copy: bool,
+  state: exportState,
+  added_unix_ms: uint,
 });
 
 const checks = {
@@ -234,6 +260,7 @@ const checks = {
   game_programs: array(object<GameProgram>({ exe: str, path: str })),
   edits: clipEdits,
   export_errors: array(str),
+  export_jobs: array(queuedExport),
 };
 
 const fixtures: Record<keyof typeof checks, unknown> = {
@@ -253,6 +280,7 @@ const fixtures: Record<keyof typeof checks, unknown> = {
   game_programs: gamePrograms,
   edits: editsFixture,
   export_errors: exportErrors,
+  export_jobs: exportJobs,
 };
 
 describe("Rust fixtures parse with the TypeScript types", () => {
@@ -265,6 +293,9 @@ describe("Rust fixtures parse with the TypeScript types", () => {
     expect(() => checks.status({ ...statusFixture, extra: 1 }, "status")).toThrow();
     expect(() => checks.events([{ type: "status", status: null, extra: 1 }], "events")).toThrow();
     expect(() => checks.events([{ type: "new_thing" }], "events")).toThrow("events[0].type");
+    expect(() => checks.export_jobs([{ ...exportJobs[2], state: { kind: "paused" } }], "export_jobs")).toThrow("export_jobs[0].state.kind");
+    // The fixture has a job in each state.
+    expect(new Set(exportJobs.map((job) => job.state.kind)).size).toBe(5);
   });
 
   test("the edits follow the rules of ClipEdits::validate in TypeScript too", () => {

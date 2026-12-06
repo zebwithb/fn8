@@ -338,12 +338,33 @@ export interface HotkeyTestResult {
   key_name: string;
 }
 
+/** fn8_ui::ExportState: where a job of the export queue is. */
+export type ExportState =
+  | { kind: "queued" }
+  | { kind: "running"; done_ms: number; total_ms: number }
+  | { kind: "done"; clip: ClipMeta }
+  | { kind: "failed"; error: string }
+  | { kind: "cancelled" };
+
+/** fn8_ui::QueuedExport: one job of the export queue. */
+export interface QueuedExport {
+  /** The ID that `queueExport` returned. */
+  id: number;
+  clip_path: string;
+  target: ExportTarget;
+  /** True for "Save copy". */
+  keyframe_copy: boolean;
+  state: ExportState;
+  added_unix_ms: number;
+}
+
 /** fn8_ui::UiEvent: the Tauri event "fn8://event". */
 export type UiEvent =
   | { type: "status"; status: Status | null }
   | { type: "clip_saved"; path: string; bytes: number }
   | { type: "recorder_error"; message: string }
-  | { type: "export_progress"; done_ms: number; total_ms: number }
+  /** The export queue changed: the full list, oldest first. */
+  | { type: "exports"; jobs: QueuedExport[] }
   | { type: "update_progress"; done_bytes: number; total_bytes: number };
 
 /** fn8_ui::AppInfo */

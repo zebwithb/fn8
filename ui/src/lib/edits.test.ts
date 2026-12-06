@@ -34,6 +34,7 @@ import {
   truncateOutput,
   validateEdits,
 } from "./edits";
+import { followExport } from "./exports";
 import { MockBackend } from "./mock";
 import type { ClipEdits } from "./types";
 
@@ -237,8 +238,9 @@ describe("export request", () => {
     const prediction = predictExport(request);
     expect(prediction.output_ms).toBe(outputMs(e));
     expect(prediction.output.width).toBe(cropWidth(source.width, source.height));
-    const made = await mock.exportClip({ clip_path: source.path, edits: e, target: { kind: "fit_50mb" }, copy_to_clipboard: false, keyframe_copy: false });
+    mock.exportMs = 20;
+    const made = await (await followExport(mock, { clip_path: source.path, edits: e, target: { kind: "fit_50mb" }, copy_to_clipboard: false, keyframe_copy: false })).done;
     expect(made.duration_ms).toBe(90_000);
-    await expect(mock.exportClip({ clip_path: source.path, edits: { ...e, end_ms: 0 }, target: { kind: "fit_50mb" }, copy_to_clipboard: false, keyframe_copy: false })).rejects.toThrow("handles");
+    await expect(followExport(mock, { clip_path: source.path, edits: { ...e, end_ms: 0 }, target: { kind: "fit_50mb" }, copy_to_clipboard: false, keyframe_copy: false })).rejects.toThrow("handles");
   });
 });

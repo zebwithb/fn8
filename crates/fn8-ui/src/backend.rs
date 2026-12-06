@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use fn8_types::budget::DISCORD_FREE_LIMIT_BYTES;
@@ -14,6 +15,7 @@ use fn8_types::tracks::{LEVEL_FLOOR_DB, TrackId, TrackInfo};
 
 use crate::config_store::{parse_config, read_config_file, update_config_toml, write_config_file};
 use crate::error::BackendError;
+use crate::export_queue::ExportTask;
 use crate::types::{
     ClipFilter, DeletedClip, ExportPrediction, ExportPredictionRequest, ExportRequest,
     ExportTarget, HotkeyTestResult, InputDevice, StorageUsage, TrackAudio, UiEvent,
@@ -155,12 +157,22 @@ pub trait Backend: Send + Sync {
         predict_export_budget(request, profile_encoding(profile, status.as_ref()))
     }
 
-    /// Export a clip with its edits (or an instant keyframe copy) and return metadata for
-    /// the output clip.
-    fn export_clip(&self, request: &ExportRequest) -> Result<ClipMeta, BackendError>;
+    /// Check an export request before it joins the export queue: the clip is in the library,
+    /// the edits fit its length, and "Save copy" (a keyframe copy) has only cuts
+    /// ([`BackendError::CopyNeedsReencode`]). Writes nothing.
+    fn check_export(&self, request: &ExportRequest) -> Result<(), BackendError>;
 
-    /// Stop the export that runs now. Without a running export, nothing happens.
-    fn cancel_export(&self) -> Result<(), BackendError>;
+    /// Run one job of the export queue ([`crate::ExportQueue`]) on its worker thread: export
+    /// the clip with its edits (or an instant keyframe copy) with the config of the task, add
+    /// the new clip to the library, put it on the clipboard when the request asks for it, and
+    /// return it. `progress` gets 0.0 to 1.0. When `cancel` becomes true, the export stops
+    /// within 1 s, leaves no file and returns [`BackendError::Cancelled`].
+    fn run_export(
+        &self,
+        task: &ExportTask,
+        progress: &dyn Fn(f32),
+        cancel: &AtomicBool,
+    ) -> Result<ClipMeta, BackendError>;
 
     /// True when the Smooth export can run: its helper files are present
     /// (`fn8_export::smooth_available`). False: the editor disables the Smooth switch.
@@ -231,7 +243,6 @@ struct MockState {
 pub struct MockBackend {
     state: Mutex<MockState>,
     recycler: Arc<dyn Recycler>,
-    sink: Mutex<Option<EventSink>>,
 }
 
 impl MockBackend {
@@ -258,7 +269,6 @@ impl MockBackend {
         Self {
             state: Mutex::new(state),
             recycler,
-            sink: Mutex::new(None),
         }
     }
 
@@ -515,37 +525,27 @@ impl Backend for MockBackend {
         Ok(config.clone())
     }
 
-    fn export_clip(&self, request: &ExportRequest) -> Result<ClipMeta, BackendError> {
-        if request.keyframe_copy && request.target != ExportTarget::Original {
-            return Err(BackendError::InvalidInput(
-                "a keyframe copy keeps the original quality; use the Original target".into(),
-            ));
-        }
+    fn check_export(&self, request: &ExportRequest) -> Result<(), BackendError> {
         let config = self.read_config()?;
+        let state = self.state.lock().expect("mock backend mutex poisoned");
+        state.export_plan(request, &config).map(|_| ())
+    }
+
+    fn run_export(
+        &self,
+        task: &ExportTask,
+        progress: &dyn Fn(f32),
+        cancel: &AtomicBool,
+    ) -> Result<ClipMeta, BackendError> {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(BackendError::Cancelled);
+        }
+        let request = &task.request;
         let mut state = self.state.lock().expect("mock backend mutex poisoned");
-        let source = state
-            .clips
-            .iter()
-            .find(|c| c.path == request.clip_path)
-            .cloned()
-            .ok_or_else(|| BackendError::NotFound(request.clip_path.display().to_string()))?;
-
-        let encoding = profile_encoding(config.clip.profile, Some(&state.status));
-        let prediction = predict_export_budget(
-            &ExportPredictionRequest {
-                source_width: source.width,
-                source_height: source.height,
-                source_fps: source.fps,
-                source_bytes: source.bytes,
-                source_duration_ms: source.duration_ms,
-                edits: request.edits.clone(),
-                target: request.target,
-                audio_bitrate: config.audio.bitrate,
-                keyframe_copy: request.keyframe_copy,
-            },
-            encoding,
-        )?;
-
+        // The config of the moment the job joined the queue.
+        let (source, prediction) = state.export_plan(request, &task.settings)?;
+        // The mock "encodes" at once: the start and the end.
+        progress(0.0);
         let stem = source
             .path
             .file_stem()
@@ -592,27 +592,8 @@ impl Backend for MockBackend {
             state.audit.copied_paths.push(exported.path.clone());
         }
         state.clips.push(exported.clone());
-        drop(state);
-        // The mock "encodes" at once: one progress event at the start, one at the end.
-        let sink = self
-            .sink
-            .lock()
-            .expect("mock backend mutex poisoned")
-            .clone();
-        if let Some(sink) = sink {
-            for done_ms in [0, exported.duration_ms] {
-                sink(UiEvent::ExportProgress {
-                    done_ms,
-                    total_ms: exported.duration_ms,
-                });
-            }
-        }
+        progress(1.0);
         Ok(exported)
-    }
-
-    fn cancel_export(&self) -> Result<(), BackendError> {
-        // The mock export completes inside `export_clip`, so no export runs here.
-        Ok(())
     }
 
     fn smooth_available(&self) -> bool {
@@ -670,10 +651,6 @@ impl Backend for MockBackend {
 
     fn list_input_devices(&self) -> Result<Vec<InputDevice>, BackendError> {
         Ok(sample_input_devices())
-    }
-
-    fn subscribe(&self, sink: EventSink) {
-        *self.sink.lock().expect("mock backend mutex poisoned") = Some(sink);
     }
 }
 
@@ -749,6 +726,37 @@ impl MockState {
             None if paths.is_empty() => Err(BackendError::InvalidInput("no clip given".into())),
             None => Ok(()),
         }
+    }
+
+    /// The source clip of `request` and the prediction of its export with `config`: the mock
+    /// export result. Errors as the real export check: an unknown clip, edits that break a
+    /// rule, a keyframe copy with another target than Original or with more than cuts.
+    fn export_plan(
+        &self,
+        request: &ExportRequest,
+        config: &Config,
+    ) -> Result<(ClipMeta, ExportPrediction), BackendError> {
+        if request.keyframe_copy && request.target != ExportTarget::Original {
+            return Err(BackendError::InvalidInput(
+                "a keyframe copy keeps the original quality; use the Original target".into(),
+            ));
+        }
+        let source = self.clip(&request.clip_path)?.clone();
+        let prediction = predict_export_budget(
+            &ExportPredictionRequest {
+                source_width: source.width,
+                source_height: source.height,
+                source_fps: source.fps,
+                source_bytes: source.bytes,
+                source_duration_ms: source.duration_ms,
+                edits: request.edits.clone(),
+                target: request.target,
+                audio_bitrate: config.audio.bitrate,
+                keyframe_copy: request.keyframe_copy,
+            },
+            profile_encoding(config.clip.profile, Some(&self.status)),
+        )?;
+        Ok((source, prediction))
     }
 }
 
@@ -1276,9 +1284,19 @@ mod tests {
     #[test]
     fn export_fits_the_target_and_copy_snaps_to_seconds() {
         let backend = MockBackend::new();
-        let progress = Arc::new(Mutex::new(Vec::new()));
-        let seen = Arc::clone(&progress);
-        backend.subscribe(Arc::new(move |event| seen.lock().unwrap().push(event)));
+        let parts = Mutex::new(Vec::new());
+        let export = |request: ExportRequest| {
+            backend.check_export(&request)?;
+            let task = ExportTask {
+                request,
+                settings: backend.read_config()?,
+            };
+            backend.run_export(
+                &task,
+                &|part| parts.lock().unwrap().push(part),
+                &AtomicBool::new(false),
+            )
+        };
         let source = backend.list_clips(&ClipFilter::default()).unwrap()[1].clone();
         let mut edits = ClipEdits::new(source.duration_ms);
         edits.start_ms = 1_400;
@@ -1291,29 +1309,20 @@ mod tests {
             keyframe_copy,
         };
 
-        let fit = backend
-            .export_clip(&request(
-                ExportTarget::Custom {
-                    limit_bytes: 2_000_000,
-                    max_height: None,
-                    max_fps: None,
-                },
-                false,
-            ))
-            .unwrap();
+        let fit = export(request(
+            ExportTarget::Custom {
+                limit_bytes: 2_000_000,
+                max_height: None,
+                max_fps: None,
+            },
+            false,
+        ))
+        .unwrap();
         assert!(fit.bytes <= 2_000_000, "{} B", fit.bytes);
         assert_eq!(fit.duration_ms, 7_800);
-        assert_eq!(
-            progress.lock().unwrap().last(),
-            Some(&UiEvent::ExportProgress {
-                done_ms: 7_800,
-                total_ms: 7_800
-            })
-        );
+        assert_eq!(*parts.lock().unwrap(), vec![0.0, 1.0]);
 
-        let copy = backend
-            .export_clip(&request(ExportTarget::Original, true))
-            .unwrap();
+        let copy = export(request(ExportTarget::Original, true)).unwrap();
         assert_eq!(copy.duration_ms, 9_000);
         assert_eq!((copy.width, copy.height), (source.width, source.height));
         assert_ne!(copy.path, fit.path);
@@ -1321,7 +1330,7 @@ mod tests {
 
         assert!(
             backend
-                .export_clip(&request(ExportTarget::Fit20Mb, true))
+                .check_export(&request(ExportTarget::Fit20Mb, true))
                 .is_err()
         );
         // Save copy does not encode: speed needs Export.
@@ -1332,8 +1341,17 @@ mod tests {
             ..request(ExportTarget::Original, true)
         };
         assert!(matches!(
-            backend.export_clip(&slow_copy),
+            backend.check_export(&slow_copy),
             Err(BackendError::CopyNeedsReencode)
+        ));
+        // A cancel before the start makes nothing.
+        let task = ExportTask {
+            request: request(ExportTarget::Fit20Mb, false),
+            settings: backend.read_config().unwrap(),
+        };
+        assert!(matches!(
+            backend.run_export(&task, &|_| {}, &AtomicBool::new(true)),
+            Err(BackendError::Cancelled)
         ));
     }
 

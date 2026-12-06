@@ -21,9 +21,9 @@ use fn8_ui::backend::{default_mock_clip_folder, sample_clips, sample_status};
 use fn8_ui::config_store::{parse_config, read_config_file, write_config_file};
 use fn8_ui::{
     AppInfo, Backend, BackendError, ClipFilter, ClipSort, DeletedClip, ExportPrediction,
-    ExportPredictionRequest, ExportTarget, GameProgram, GameScan, HotkeyTestResult, InputDevice,
-    MockBackend, RunningProgram, StorageUsage, TrackAudio, UiEvent, UpdateInfo,
-    predict_export_budget,
+    ExportPredictionRequest, ExportState, ExportTarget, GameProgram, GameScan, HotkeyTestResult,
+    InputDevice, MockBackend, QueuedExport, RunningProgram, StorageUsage, TrackAudio, UiEvent,
+    UpdateInfo, predict_export_budget,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -228,6 +228,73 @@ fn export_errors() -> Vec<String> {
     .iter()
     .map(ToString::to_string)
     .collect()
+}
+
+/// The jobs of the export queue in each state: the Fit 20 MB of the library, done; the editor
+/// export at 62%; a Fit 50 MB that waits; a failed export; a cancelled "Save copy".
+fn export_jobs(clips: &[ClipMeta]) -> Vec<QueuedExport> {
+    let job = |id: u64, clip: &ClipMeta, target, keyframe_copy, state| QueuedExport {
+        id,
+        clip_path: clip.path.clone(),
+        target,
+        keyframe_copy,
+        state,
+        added_unix_ms: 1_764_799_000_000 + id as i64 * 4_000,
+    };
+    let made = ClipMeta {
+        path: clips[1].path.with_file_name("Fit (20 MB).mp4"),
+        bytes: 19_400_000,
+        limit_bytes: Some(20_000_000),
+        favorite: false,
+        tracks: Vec::new(),
+        ..clips[1].clone()
+    };
+    vec![
+        job(
+            1,
+            &clips[1],
+            ExportTarget::Fit20Mb,
+            false,
+            ExportState::Done { clip: made },
+        ),
+        job(
+            2,
+            &clips[0],
+            ExportTarget::Fit20Mb,
+            false,
+            ExportState::Running {
+                done_ms: 21_100,
+                total_ms: 34_000,
+            },
+        ),
+        job(
+            3,
+            &clips[2],
+            ExportTarget::Fit50Mb,
+            false,
+            ExportState::Queued,
+        ),
+        job(
+            4,
+            &clips[3],
+            ExportTarget::Custom {
+                limit_bytes: 8_000_000,
+                max_height: Some(720),
+                max_fps: Some(30),
+            },
+            false,
+            ExportState::Failed {
+                error: BackendError::Text("the font Cascadia Mono is missing".into()).to_string(),
+            },
+        ),
+        job(
+            5,
+            &clips[0],
+            ExportTarget::Original,
+            true,
+            ExportState::Cancelled,
+        ),
+    ]
 }
 
 /// Compare (or, with `FN8_UPDATE_FIXTURES=1`, write) one fixture, then read
@@ -690,9 +757,8 @@ fn fixtures_match_the_rust_types() {
         UiEvent::RecorderError {
             message: "Disk full".into(),
         },
-        UiEvent::ExportProgress {
-            done_ms: 21_100,
-            total_ms: 34_000,
+        UiEvent::Exports {
+            jobs: export_jobs(&clips)[1..3].to_vec(),
         },
         UiEvent::UpdateProgress {
             done_bytes: 12_400_000,
@@ -779,6 +845,7 @@ fn fixtures_match_the_rust_types() {
         check_fixture("programs.json", &programs),
         check_fixture("input_devices.json", &input_devices),
         check_fixture("export_errors.json", &export_errors()),
+        check_fixture("export_jobs.json", &export_jobs(&clips)),
         check_fixture("game_scan.json", &sample_game_scan()),
         check_fixture("game_programs.json", &sample_game_programs()),
         check_fixture("game_paths.json", &path_cases()),

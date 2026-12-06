@@ -19,16 +19,18 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
 use crate::backend::Backend;
 use crate::error::BackendError;
+use crate::export_queue::ExportQueue;
 use crate::types::{
     AppInfo, ClipFilter, DeletedClip, ExportPrediction, ExportPredictionRequest, ExportRequest,
-    GameProgram, GameScan, HotkeyTestResult, InputDevice, RunningProgram, StorageUsage, UI_EVENT,
-    UiEvent, UpdateInfo,
+    GameProgram, GameScan, HotkeyTestResult, InputDevice, QueuedExport, RunningProgram,
+    StorageUsage, UI_EVENT, UiEvent, UpdateInfo,
 };
 
-/// Tauri state that holds the active [`Backend`], the version of a finished
+/// Tauri state that holds the active [`Backend`], its export queue, the version of a finished
 /// update, the running update download, and the last scan of the games.
 pub struct AppState {
     backend: Arc<dyn Backend>,
+    exports: ExportQueue,
     updated: Mutex<Option<String>>,
     /// The stdin of the running `fn8-update --download`, for its cancel.
     download: Mutex<Option<ChildStdin>>,
@@ -41,6 +43,7 @@ impl AppState {
     /// that `fn8-update.exe` just installed (`--updated <version>`).
     pub fn new(backend: Arc<dyn Backend>, updated: Option<String>) -> Self {
         Self {
+            exports: ExportQueue::new(Arc::clone(&backend)),
             backend,
             updated: Mutex::new(updated),
             download: Mutex::new(None),
@@ -51,6 +54,11 @@ impl AppState {
     /// The active [`Backend`].
     pub fn backend(&self) -> &dyn Backend {
         self.backend.as_ref()
+    }
+
+    /// The export queue of the app.
+    pub fn exports(&self) -> &ExportQueue {
+        &self.exports
     }
 
     /// The installed version of a finished update, once; then `None`.
@@ -218,16 +226,29 @@ pub fn predict_export(
     text(state.backend().predict_export(&request))
 }
 
-/// Export a trimmed clip: a keyframe copy or a re-encode to a size target.
+/// Add an export (a re-encode to a size target, or a keyframe copy) to the export queue and
+/// return its job ID at once. A request that fails its check joins no queue: the error text.
 #[tauri::command(async)]
-pub fn export_clip(state: State<'_, AppState>, request: ExportRequest) -> CommandResult<ClipMeta> {
-    text(state.backend().export_clip(&request))
+pub fn queue_export(state: State<'_, AppState>, request: ExportRequest) -> CommandResult<u64> {
+    text(state.exports().add(request))
 }
 
-/// Stop the running export.
+/// The jobs of the export queue, oldest first.
 #[tauri::command(async)]
-pub fn cancel_export(state: State<'_, AppState>) -> CommandResult<()> {
-    text(state.backend().cancel_export())
+pub fn export_jobs(state: State<'_, AppState>) -> Vec<QueuedExport> {
+    state.exports().list()
+}
+
+/// Cancel one export job: a queued job never runs, a running job stops within 1 s.
+#[tauri::command(async)]
+pub fn cancel_export_job(state: State<'_, AppState>, id: u64) {
+    state.exports().cancel(id);
+}
+
+/// Remove the finished export jobs. The running and the queued jobs stay.
+#[tauri::command(async)]
+pub fn clear_finished_exports(state: State<'_, AppState>) {
+    state.exports().clear_finished();
 }
 
 /// True when the Smooth export can run (its helper files are present).

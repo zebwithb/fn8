@@ -25,9 +25,35 @@
     "message": "Disk full"
   },
   {
-    "type": "export_progress",
-    "done_ms": 21100,
-    "total_ms": 34000
+    "type": "exports",
+    "jobs": [
+      {
+        "id": 2,
+        "clip_path": "C:\\Users\\Sam\\Videos\\fn8\\Valorant\\Valorant 2026-12-04 21-30-33.mp4",
+        "target": {
+          "kind": "fit_20mb"
+        },
+        "keyframe_copy": false,
+        "state": {
+          "kind": "running",
+          "done_ms": 21100,
+          "total_ms": 34000
+        },
+        "added_unix_ms": 1764799008000
+      },
+      {
+        "id": 3,
+        "clip_path": "C:\\Users\\Sam\\Videos\\fn8\\Counter-Strike 2\\Counter-Strike 2 2026-12-04 20-47-33.mp4",
+        "target": {
+          "kind": "fit_50mb"
+        },
+        "keyframe_copy": false,
+        "state": {
+          "kind": "queued"
+        },
+        "added_unix_ms": 1764799012000
+      }
+    ]
   },
   {
     "type": "update_progress",

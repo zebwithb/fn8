@@ -2,11 +2,18 @@ import { describe, expect, test } from "bun:test";
 
 import { predictExport } from "./budget";
 import { newEdits } from "./edits";
+import { followExport } from "./exports";
 import { clock, codeToVk, dayLabel, mb, sizeBadge, storageText, vkLabel } from "./format";
 import { MockBackend } from "./mock";
-import type { ClipFilter } from "./types";
+import type { ClipFilter, ExportRequest } from "./types";
 
 const all: ClipFilter = { game: null, favorites_only: false, query: null, sort: "newest" };
+
+/** One export through the mock export queue, with a short mock encode: the new clip. */
+async function exportClip(mock: MockBackend, request: ExportRequest) {
+  mock.exportMs = 20;
+  return (await followExport(mock, request)).done;
+}
 
 describe("browser mock backend", () => {
   test("lists, filters, searches and sorts like the Rust backend", async () => {
@@ -57,10 +64,10 @@ describe("browser mock backend", () => {
     const source = (await mock.listClips(all))[1];
     const edits = { ...newEdits(source.duration_ms), start_ms: 1_400, end_ms: 9_200 };
     const request = { clip_path: source.path, edits, copy_to_clipboard: true };
-    const copy = await mock.exportClip({ ...request, target: { kind: "original" }, keyframe_copy: true });
+    const copy = await exportClip(mock, { ...request, target: { kind: "original" }, keyframe_copy: true });
     expect(copy.duration_ms).toBe(9_000);
     expect(mock.audit.copied).toEqual([[copy.path]]);
-    await expect(mock.exportClip({ ...request, target: { kind: "fit_20mb" }, keyframe_copy: true })).rejects.toThrow();
+    await expect(exportClip(mock, { ...request, target: { kind: "fit_20mb" }, keyframe_copy: true })).rejects.toThrow();
   });
 
   test("a save copy with cuts snaps each part and joins parts that then touch", async () => {
@@ -79,7 +86,7 @@ describe("browser mock backend", () => {
         { start_ms: 15_000, end_ms: source.duration_ms, removed: false, speed: "1x" as const },
       ],
     };
-    const copy = await mock.exportClip({ clip_path: source.path, edits, target: { kind: "original" }, copy_to_clipboard: false, keyframe_copy: true });
+    const copy = await exportClip(mock, { clip_path: source.path, edits, target: { kind: "original" }, copy_to_clipboard: false, keyframe_copy: true });
     expect(copy.duration_ms).toBe(9_000 + 6_000);
   });
 
@@ -89,8 +96,8 @@ describe("browser mock backend", () => {
     const edits = newEdits(source.duration_ms);
     edits.parts[0].speed = "2x";
     const request = { clip_path: source.path, edits, copy_to_clipboard: false };
-    await expect(mock.exportClip({ ...request, target: { kind: "original" }, keyframe_copy: true })).rejects.toThrow("Save copy");
-    expect((await mock.exportClip({ ...request, target: { kind: "original" }, keyframe_copy: false })).duration_ms).toBe(source.duration_ms / 2);
+    await expect(exportClip(mock, { ...request, target: { kind: "original" }, keyframe_copy: true })).rejects.toThrow("Save copy");
+    expect((await exportClip(mock, { ...request, target: { kind: "original" }, keyframe_copy: false })).duration_ms).toBe(source.duration_ms / 2);
   });
 
   test("edits are stored with the clip and checked", async () => {
