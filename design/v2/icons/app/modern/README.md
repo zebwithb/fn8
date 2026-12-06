@@ -1,6 +1,10 @@
 # App icon experiment: a more modern key cap
 
-This is an experiment (WP-D7). It makes pictures for the owner. It changes no file that ships: fn8 keeps variant B.
+This is an experiment (WP-D7). It makes pictures for the owner. It changed no file that ships: fn8 kept variant B during the experiment.
+
+Result (2026-12-06): the owner chose B2 with the words "this one". B2 is the icon that ships now. It is a variant of `../make_app_icon.py` (WP-D9): see `../README.md`. This folder stays as the record of the experiment. Its text below is the state of 2026-12-05: "B (now)" is the icon that shipped then.
+
+Do not change `out/B2-<size>.png`. These are the pictures that the owner chose, and `../check.py` compares the icon with them (the rule `chosen`).
 
 The owner said (2026-12-05): "B is nicest. wondering if we can make a more modern version just to experiment".
 
@@ -91,9 +95,11 @@ To change a small size, edit `FIT` (the key) or `PIXEL_LETTERS` (the letters) in
 
 Font: `CascadiaMono.ttf` from the Fonts folder of Windows, weight 700 (Bold) for "F8", weight 400 for the labels of the sheets. The repo has no copy of the font. See `references.md` 9.
 
-`check_modern.py` enforces: R = G = B in each picture and each sheet, the 5 sizes of each name, 2 separate letters at 16, 24, 32 and 48 px on the 2 backgrounds (the rule of `../check.py`), flat tones only at 16, 24 and 32 px (4 or fewer, B4 is exempt), the same bytes on each run, files that are equal to a new run, pictures of B that are equal to the icon that ships, and exit code 0 of `../check.py`.
+`check_modern.py` enforces: R = G = B in each picture and each sheet, the 5 sizes of each name, 2 separate letters at 16, 24, 32 and 48 px on the 2 backgrounds (the rule of `../check.py`), flat tones only at 16, 24 and 32 px (4 or fewer, B4 is exempt), the same bytes on each run, files that are equal to a new run, pictures of B that are equal to variant B of `../make_app_icon.py`, and exit code 0 of `../check.py`.
 
 ## What a version that ships needs
+
+WP-D9 did this work for B2 (2026-12-06): see `../README.md`. The list below is the plan of 2026-12-05.
 
 This folder is not that version. If the owner chooses a variant, the work is:
 

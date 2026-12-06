@@ -1,27 +1,47 @@
-"""Makes the fn8 app icon: a clean "F8" (design version 2, WP-D5).
+"""Makes the fn8 app icon: a clean "F8" (design version 2, WP-D5 and WP-D9).
 
-The icon has 3 variants. Each variant shows the same 2 letters:
-    A  tile     a solid white square with a black "F8"
-    B  key cap  a black key with a white frame, a thick bottom edge and a white "F8"
-    C  letters  a white "F8" with a black edge, no square
+The icon has 4 variants. Each variant shows the same 2 letters:
+    A   tile                a solid white square with a black "F8"
+    B   key cap             a black key with a white frame, a thick bottom edge and a white "F8"
+    C   letters             a white "F8" with a black edge, no square
+    B2  key cap with depth  a black key face with a white rim, a gray front side and a
+                            white "F8" with round bowls in the 8. This variant ships.
 
-Each variant uses 2 colors only: white (255, 255, 255) and black (0, 0, 0). The
-white parts show on a dark background. The black parts show on a light
-background. All edges are horizontal or vertical: no curve, no slanted line, no
-gray pixel.
+A, B and C use 2 colors only: white (255, 255, 255) and black (0, 0, 0). All their
+edges are horizontal or vertical: no curve, no slanted line, no gray pixel.
+B2 has gray pixels in 2 places only: the front side of the key (1 flat tone, 140 of
+255) and the curves of the 8. Each edge of its key and each edge of its F is on a
+whole pixel. The corners of its key are square.
+In each variant, the white parts show on a dark background and the black parts show
+on a light background.
 
 Sources:
     pixels/<variant>-<size>.txt  the drawings for 16, 20, 24 and 32 px, made by hand.
                                  "." is empty, "#" is black, "o" is white.
-    MASTER (in this file)        the vector master for all other sizes. Its unit is
-                                 1/64 of the icon width. At 64, 128, 256, 512 and
-                                 1024 px, each unit is a whole number of pixels. At
-                                 other sizes (40, 48), the script moves each edge
-                                 to a whole pixel and gives each line a whole number
-                                 of pixels. Thus a line has the same width in each
-                                 place and no edge is soft.
+                                 B2 only: "=" is the tone of the front side. A digit
+                                 from 1 to 9 is a pixel on a curve of the 8: white
+                                 on that many tenths of a black pixel.
+    MASTER (in this file)        the vector master of A, B and C for all other sizes.
+                                 Its unit is 1/64 of the icon width. At 64, 128, 256,
+                                 512 and 1024 px, each unit is a whole number of
+                                 pixels. At other sizes (40, 48), the script moves
+                                 each edge to a whole pixel and gives each line a
+                                 whole number of pixels. Thus a line has the same
+                                 width in each place and no edge is soft.
+    KEY and LETTERS (in this     the vector master of B2 for all other sizes. The key
+    file)                        has the unit of MASTER. The letters have their own
+                                 unit: 1/512 of the icon width. The F is 3 rectangles.
+                                 The 8 is 2 bowls. The outline and the hole of a bowl
+                                 are rectangles with 4 round corners: each corner is a
+                                 quarter of an ellipse. These shapes were drawn for fn8,
+                                 after the letters of the picture that the owner chose
+                                 (modern/out/B2-256.png). The script reads no font
+                                 file, and the repo has no outline data of a font.
+                                 The script computes each curve with whole numbers:
+                                 16 x 16 sample points for each pixel. Thus each PC
+                                 writes the same bytes.
 
-Output of each run (the 3 variants):
+Output of each run (the 4 variants):
     masters/<variant>.svg        the vector master, 256 units wide
     variants/<variant>.ico       16, 20, 24, 32, 40, 48, 64 and 256 px, 32-bit
 
@@ -32,11 +52,12 @@ Output of each run (the variant of --variant, default: RECOMMENDED):
 The output is the same on each run. After this script, run:
     python design/v2/icons/app/check.py
     python design/v2/icons/app/preview.py
+    python design/v2/icons/app/b2_sheet.py
 
 Do not use "tauri icon" for these files. It scales one picture to each size, so the
 small sizes get gray, soft edges.
 
-Usage: python design/v2/icons/app/make_app_icon.py [--variant A|B|C] [--root FOLDER]
+Usage: python design/v2/icons/app/make_app_icon.py [--variant A|B|C|B2] [--root FOLDER]
 Only the Python standard library is necessary.
 """
 
@@ -46,18 +67,23 @@ import argparse
 import struct
 import zlib
 from dataclasses import dataclass
+from functools import lru_cache
 from itertools import groupby
+from math import isqrt
 from pathlib import Path
 
 APP_DIR = Path(__file__).resolve().parent
 REPO = APP_DIR.parents[3]
 PIXEL_DIR = APP_DIR / "pixels"
 
-VARIANTS = ("A", "B", "C")
-VARIANT_NAMES = {"A": "tile", "B": "key cap", "C": "letters"}
-# The owner picked B as the closest ("icon B seems p good", 2026-12-05) and asked for a
-# terminal-style spin-off of it (WP-D6). B is the app icon until then.
-RECOMMENDED = "B"
+VARIANTS = ("A", "B", "C", "B2")
+VARIANT_NAMES = {"A": "tile", "B": "key cap", "C": "letters", "B2": "key cap with depth"}
+# The variants with the key of B2: a front side in the tone SIDE and round bowls in the 8.
+DEPTH_VARIANTS = ("B2",)
+# The owner chose B2 on 2026-12-06 with the words "this one", about the line
+# "B2 depth: B1 with a flat gray front side" of the experiment (modern/sheet.png).
+# Before that: "B is nicest. wondering if we can make a more modern version just to experiment".
+RECOMMENDED = "B2"
 
 PIXEL_SIZES = (16, 20, 24, 32)  # drawn by hand
 ICO_SIZES = (16, 20, 24, 32, 40, 48, 64, 256)
@@ -92,9 +118,16 @@ ICNS_PNG = ((b"ic07", 128), (b"ic08", 256), (b"ic09", 512), (b"ic10", 1024), (b"
 
 BLACK = 0
 WHITE = 255
+SIDE = 140  # B2: the 1 flat gray tone of the front side of the key
+
+# The characters of pixels/*.txt and their gray levels. "." is an empty pixel.
+# A digit n is white on n tenths of a black pixel: 5 is the level 128.
+PIXEL_LEVELS = {"#": BLACK, "o": WHITE, "=": SIDE, **{str(tenths): (WHITE * tenths + 5) // 10 for tenths in range(1, 10)}}
 
 # One filled rectangle: gray level, left, top, right, bottom. Later rectangles are on top.
 Rect = tuple[int, int, int, int, int]
+# One box in pixels: left, top, right, bottom. Right and bottom are not in the box.
+Box = tuple[int, int, int, int]
 
 
 @dataclass
@@ -162,7 +195,13 @@ MASTER = {
 
 
 def master_rects(variant: str, size: int) -> list[Rect]:
-    """The vector master of one variant at `size` pixels. Each edge is on a whole pixel."""
+    """The vector master of one variant at `size` pixels. Each edge is on a whole pixel.
+
+    For B2 these are the key and the F. The 8 has curves: see eight_cover.
+    """
+    if variant in DEPTH_VARIANTS:
+        parts = depth(size)
+        return [*parts.key, *((WHITE, *box) for box in parts.f_boxes)]
     spec = MASTER[variant]
 
     def at(units: int) -> int:
@@ -226,6 +265,203 @@ def master_rects(variant: str, size: int) -> list[Rect]:
     return rects + f_rects + eight_rects
 
 
+# ---------------------------------------------------------------- vector master of B2
+
+LETTER_UNITS = 512  # the letters of B2 have their own unit: 512 letter units are the icon width
+SAMPLES = 16  # sample points for each pixel, across and down
+
+
+@dataclass(frozen=True)
+class KeySpec:
+    """The key of B2 in units. 64 units are the icon width. Positions start at the top left corner."""
+
+    square: int  # left and top edge of the key
+    edge: int  # width of the black edge. Half a pixel goes down: 1 px at 48 px.
+    face: int  # left and top edge of the black face. The white rim is between the edge and the face.
+    face_bottom: int  # bottom edge of the face. Below it: the rim, then the front side down to the edge.
+
+
+@dataclass(frozen=True)
+class Oval:
+    """One closed line of the 8 in letter units: a rectangle with 4 round corners.
+
+    Each corner is a quarter of an ellipse. The middle of the shape is the center line of
+    the 8. `top` and `bottom` are down from the top of the F.
+    """
+
+    half: int  # half of the width
+    top: int
+    bottom: int
+    top_rx: int  # the 2 top corners: the radius across
+    top_ry: int  # and the radius down
+    bottom_rx: int  # the 2 bottom corners
+    bottom_ry: int
+
+
+@dataclass(frozen=True)
+class LetterSpec:
+    """The "F" and the "8" of B2 in letter units. Positions start at the left edge and at the top of the F."""
+
+    cap: int  # height of the F
+    stem: int  # width of the upright line of the F
+    arm: int  # height of the top line and of the middle line of the F
+    f_right: int  # right end of the top line of the F
+    arm_right: int  # right end of the middle line of the F
+    middle: int  # top of the middle line of the F
+    axis: int  # center line of the 8
+    bowls: tuple[tuple[Oval, Oval], tuple[Oval, Oval]]  # the top and the bottom bowl of the 8: (outline, hole). The bowls overlap at the middle.
+
+    @property
+    def right(self) -> int:
+        """The right edge of the 8."""
+        return self.axis + max(outline.half for outline, _ in self.bowls)
+
+
+# The parts of the pictures that the owner chose: at 256 px a margin of 16 px, an edge of 8 px,
+# a rim of 8 px and a front side of 32 px. At 48 px: 3, 1, 2 and 6 px.
+KEY = KeySpec(square=4, edge=2, face=8, face_bottom=48)
+# Measured in modern/out/B2-256.png (2 letter units are 1 px there): the F is 88 px high and its
+# lines are 16 and 15 px wide. The 8 goes 1 px above and 1 px below the F, as a round letter does.
+# The corners of the 8 are smaller than half of a bowl: the bowls have short straight sides, as
+# the letters of the app have (Cascadia Mono Bold). The numbers are the best fit to that picture.
+LETTERS = LetterSpec(
+    cap=176,
+    stem=32,
+    arm=30,
+    f_right=120,
+    arm_right=96,
+    middle=80,
+    axis=203,
+    bowls=(
+        (
+            Oval(half=57, top=-2, bottom=85, top_rx=49, top_ry=40, bottom_rx=56, bottom_ry=39),
+            Oval(half=23, top=29, bottom=68, top_rx=19, top_ry=19, bottom_rx=23, bottom_ry=18),
+        ),
+        (
+            Oval(half=62, top=80, bottom=178, top_rx=60, top_ry=43, bottom_rx=54, bottom_ry=45),
+            Oval(half=27, top=98, bottom=147, top_rx=27, top_ry=20, bottom_rx=24, bottom_ry=20),
+        ),
+    ),
+)
+
+
+@dataclass(frozen=True)
+class Depth:
+    """B2 at one size, in pixels. Each number is a whole number."""
+
+    key: tuple[Rect, ...]  # the black edge, the front side, the white rim, the black face
+    face: Box
+    f_boxes: tuple[Box, Box, Box]  # the upright line, the top line and the middle line of the F
+    cap: int  # height of the F
+    axis: int  # center line of the 8 in halves of a pixel: the 8 is the same at its left and at its right
+
+
+@lru_cache(maxsize=None)
+def depth(size: int) -> Depth:
+    """The key and the F of B2 at `size` pixels. Each edge is on a whole pixel."""
+
+    def at(units: int) -> int:
+        return (2 * units * size + UNITS) // (2 * UNITS)
+
+    low = at(KEY.square)
+    high = size - low
+    edge = max(1, KEY.edge * size // UNITS)
+    face = (at(KEY.face), at(KEY.face), size - at(KEY.face), size - at(UNITS - KEY.face_bottom))
+    frame = face[0] - low - edge
+    rim = (low + edge, low + edge, high - edge, face[3] + frame)
+    side = (rim[0], rim[3], rim[2], high - edge)
+
+    # The F is `cap` pixels high. Half a pixel goes down: 16 px at 48 px, as in the picture that the owner chose.
+    cap = (LETTERS.cap * size + LETTER_UNITS // 2 - 1) // LETTER_UNITS
+
+    def line(letter_units: int) -> int:
+        """A length of the letters in pixels: 1 or more."""
+        return max(1, (2 * letter_units * cap + LETTERS.cap) // (2 * LETTERS.cap))
+
+    # The letters are in the middle of the face.
+    left = face[0] + ((face[2] - face[0]) * LETTERS.cap - LETTERS.right * cap + LETTERS.cap) // (2 * LETTERS.cap)
+    top = face[1] + (face[3] - face[1] - cap) // 2
+    stem, arm, middle = line(LETTERS.stem), line(LETTERS.arm), line(LETTERS.middle)
+    f_right, arm_right = left + line(LETTERS.f_right), left + line(LETTERS.arm_right)
+    axis = 2 * left + (4 * LETTERS.axis * cap + LETTERS.cap) // (2 * LETTERS.cap)
+    parts = (
+        frame - 1,
+        side[3] - side[1] - 1,
+        left - face[0] - 1,
+        top - face[1] - 1,
+        arm_right - left - stem - 1,
+        f_right - arm_right,
+        middle - arm - 1,
+        cap - middle - arm - 1,
+    )
+    if cap < 1 or min(parts) < 0:
+        raise ValueError(f"variant B2 has no vector drawing at {size} px: a part has no room")
+    return Depth(
+        key=((BLACK, low, low, high, high), (SIDE, *side), (WHITE, *rim), (BLACK, *face)),
+        face=face,
+        f_boxes=((left, top, left + stem, top + cap), (left, top, f_right, top + arm), (left, top + middle, arm_right, top + middle + arm)),
+        cap=cap,
+        axis=axis,
+    )
+
+
+@lru_cache(maxsize=None)
+def eight_cover(size: int) -> tuple[tuple[int, int, int], ...]:
+    """The 8 of B2 at `size` pixels: (x, y, part) for each pixel that the 8 touches.
+
+    `part` is the number of the 256 sample points of the pixel (16 x 16) that are in the 8.
+    All numbers are whole numbers, so each PC gives the same result. Positions are in
+    1/32 of a pixel: the sample points are at the odd positions.
+    """
+    parts = depth(size)
+    scale = 2 * SAMPLES * parts.cap  # LETTERS.cap letter units are `scale` positions
+    axis = SAMPLES * parts.axis
+    top = 2 * SAMPLES * parts.f_boxes[0][1]
+
+    def span(y: int, oval: Oval) -> tuple[int, int] | None:
+        """The sample points of the row at `y` that are in one shape: the first, and 1 after the last."""
+        down = (y - top) * LETTERS.cap
+        if not oval.top * scale <= down <= oval.bottom * scale:
+            return None
+        straight, bend = oval.half * scale, 0
+        corners = ((oval.top_rx, oval.top_ry, (oval.top + oval.top_ry) * scale - down), (oval.bottom_rx, oval.bottom_ry, down - (oval.bottom - oval.bottom_ry) * scale))
+        for rx, ry, inside in corners:
+            if inside > 0:  # the row goes through 2 corners: the quarter of an ellipse gives the width
+                straight = (oval.half - rx) * scale
+                bend = isqrt(rx * rx * (ry * ry * scale * scale - inside * inside) // (ry * ry))
+        reach = (straight + bend) // LETTERS.cap
+        first, end = (axis - reach) // 2, (axis + reach - 1) // 2 + 1
+        return (first, end) if first < end else None
+
+    first_row = top // (2 * SAMPLES) + min(outline.top * parts.cap // LETTERS.cap for outline, _ in LETTERS.bowls)
+    end_row = top // (2 * SAMPLES) - min(-outline.bottom * parts.cap // LETTERS.cap for outline, _ in LETTERS.bowls)
+    cover = []
+    for row in range(first_row, end_row):
+        counts: dict[int, int] = {}
+        for sample in range(row * SAMPLES, (row + 1) * SAMPLES):
+            y = 2 * sample + 1
+            pieces = []
+            for outline, gap in LETTERS.bowls:
+                outer = span(y, outline)
+                if outer is None:
+                    continue
+                hole = span(y, gap)
+                pieces += [outer] if hole is None else [(outer[0], min(hole[0], outer[1])), (max(hole[1], outer[0]), outer[1])]
+            reached = 0  # the 2 bowls overlap: count each sample point 1 time
+            for first, end in sorted(pieces):
+                first = max(first, reached)
+                if first >= end:
+                    continue
+                reached = end
+                for x in range(first // SAMPLES, (end - 1) // SAMPLES + 1):
+                    counts[x] = counts.get(x, 0) + min(end, (x + 1) * SAMPLES) - max(first, x * SAMPLES)
+        cover += [(x, row, part) for x, part in sorted(counts.items())]
+    left, face_top, right, bottom = parts.face
+    if not cover or any(not (max(left + 1, parts.f_boxes[1][2]) <= x < right - 1 and face_top < y < bottom - 1) for x, y, _ in cover):
+        raise ValueError(f"variant B2 has no vector drawing at {size} px: the 8 has no room")
+    return tuple(cover)
+
+
 # ---------------------------------------------------------------- bitmaps
 
 
@@ -233,13 +469,13 @@ def read_pixels(variant: str, size: int) -> Bitmap:
     """Reads one drawing that was made by hand."""
     path = PIXEL_DIR / f"{variant}-{size}.txt"
     rows = path.read_text(encoding="ascii").split()
-    if len(rows) != size or any(len(row) != size or set(row) - set(".#o") for row in rows):
-        raise ValueError(f"{path.name} must have {size} rows of {size} characters from '.', '#' and 'o'")
+    if len(rows) != size or any(len(row) != size or set(row) - {".", *PIXEL_LEVELS} for row in rows):
+        raise ValueError(f"{path.name} must have {size} rows of {size} characters from '.', '#', 'o', '=' and the digits 1 to 9")
     bitmap = Bitmap.empty(size)
     for y, row in enumerate(rows):
         for x, character in enumerate(row):
             if character != ".":
-                bitmap.fill((BLACK if character == "#" else WHITE, x, y, x + 1, y + 1))
+                bitmap.fill((PIXEL_LEVELS[character], x, y, x + 1, y + 1))
     return bitmap
 
 
@@ -250,6 +486,10 @@ def bitmap(variant: str, size: int) -> Bitmap:
     result = Bitmap.empty(size)
     for rect in master_rects(variant, size):
         result.fill(rect)
+    if variant in DEPTH_VARIANTS:
+        # The 8 is white on the black face. A pixel on a curve gets the part of white that covers it.
+        for x, y, part in eight_cover(size):
+            result.gray[y * size + x] = (2 * WHITE * part + SAMPLES * SAMPLES) // (2 * SAMPLES * SAMPLES)
     return result
 
 
@@ -333,13 +573,62 @@ def icns_file(variant: str) -> bytes:
     return b"icns" + struct.pack(">I", len(body) + 8) + body
 
 
+def svg_number(halves: int) -> str:
+    """A position of the SVG file. The letters of B2 are on halves of a unit."""
+    return f"{halves // 2}.5" if halves % 2 else str(halves // 2)
+
+
+def eight_outline() -> str:
+    """The 8 of B2 as the path data of the SVG file: lines and arcs. A hole goes the other way around."""
+    parts = depth(SVG_SIZE)
+    if 2 * parts.cap != LETTERS.cap:
+        raise ValueError("in the SVG file, 1 letter unit must be half a unit")
+    top = 2 * parts.f_boxes[0][1]
+    shapes = []
+    for bowl in LETTERS.bowls:
+        for oval, way in zip(bowl, (1, -1)):
+
+            def x(across: int) -> str:
+                return svg_number(parts.axis + way * across)
+
+            def arc(rx: int, ry: int, across: int, down: int) -> str:
+                return f"A{svg_number(rx)} {svg_number(ry)} 0 0 {(way + 1) // 2} {x(across)} {svg_number(top + down)}"
+
+            # A line with no length is not written: a corner can be as wide as half of the shape.
+            shapes.append(
+                f"M{x(oval.top_rx - oval.half)} {svg_number(top + oval.top)}"
+                + (f"H{x(oval.half - oval.top_rx)}" if oval.half > oval.top_rx else "")
+                + arc(oval.top_rx, oval.top_ry, oval.half, oval.top + oval.top_ry)
+                + f"V{svg_number(top + oval.bottom - oval.bottom_ry)}"
+                + arc(oval.bottom_rx, oval.bottom_ry, oval.half - oval.bottom_rx, oval.bottom)
+                + (f"H{x(oval.bottom_rx - oval.half)}" if oval.half > oval.bottom_rx else "")
+                + arc(oval.bottom_rx, oval.bottom_ry, -oval.half, oval.bottom - oval.bottom_ry)
+                + f"V{svg_number(top + oval.top + oval.top_ry)}"
+                + arc(oval.top_rx, oval.top_ry, oval.top_rx - oval.half, oval.top)
+                + "Z"
+            )
+    return " ".join(shapes)
+
+
 def svg_file(variant: str) -> bytes:
-    """The vector master as an SVG file, 256 units wide. Each path has horizontal and vertical lines only."""
+    """The vector master as an SVG file, 256 units wide.
+
+    Each path has horizontal and vertical lines only. The exception is the 8 of B2: its path
+    has arcs, and the attribute data-letter marks it. check.py permits a curve in such a path only.
+    """
     title = f"fn8 app icon, variant {variant} ({VARIANT_NAMES[variant]})"
+
+    def outline(boxes: list[Box]) -> str:
+        return " ".join(f"M{left} {top}H{right}V{bottom}H{left}Z" for left, top, right, bottom in boxes)
+
+    letters = variant in DEPTH_VARIANTS
+    rects = list(depth(SVG_SIZE).key) if letters else master_rects(variant, SVG_SIZE)
     paths = []
-    for level, group in groupby(master_rects(variant, SVG_SIZE), key=lambda rect: rect[0]):
-        outline = " ".join(f"M{left} {top}H{right}V{bottom}H{left}Z" for _, left, top, right, bottom in group)
-        paths.append(f'  <path fill="{"#ffffff" if level == WHITE else "#000000"}" d="{outline}"/>\n')
+    for level, group in groupby(rects, key=lambda rect: rect[0]):
+        paths.append(f'  <path fill="#{bytes((level,) * 3).hex()}" d="{outline([rect[1:] for rect in group])}"/>\n')
+    if letters:
+        paths.append(f'  <path data-letter="F" fill="#ffffff" d="{outline(list(depth(SVG_SIZE).f_boxes))}"/>\n')
+        paths.append(f'  <path data-letter="8" fill="#ffffff" shape-rendering="geometricPrecision" d="{eight_outline()}"/>\n')
     text = (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {SVG_SIZE} {SVG_SIZE}" width="{SVG_SIZE}" height="{SVG_SIZE}" '
         f'shape-rendering="crispEdges" role="img" aria-label="{title}" data-variant="{variant}">\n'
@@ -374,6 +663,9 @@ def main() -> None:
     for name, content in files.items():
         path = arguments.root / name
         path.parent.mkdir(parents=True, exist_ok=True)
+        # Git on Windows can give a text file other line ends. Such a file has the content of this run: it stays as it is.
+        if path.suffix == ".svg" and path.is_file() and path.read_bytes().replace(b"\r\n", b"\n") == content:
+            continue
         path.write_bytes(content)
     print(f"variant {arguments.variant} ({VARIANT_NAMES[arguments.variant]}) is the app icon: wrote {len(files)} files to {arguments.root}")
     print(f"  {TAURI_DIR}/icon.ico ({', '.join(str(size) for size in ICO_SIZES)} px), icon.icns, {len(TAURI_PNG)} PNG files")

@@ -1,7 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" shape-rendering="crispEdges" role="img" aria-label="fn8 app icon, variant B (key cap)" data-variant="B">
-  <title>fn8 app icon, variant B (key cap)</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" shape-rendering="crispEdges" role="img" aria-label="fn8 app icon, variant B2 (key cap with depth)" data-variant="B2">
+  <title>fn8 app icon, variant B2 (key cap with depth)</title>
   <path fill="#000000" d="M16 16H240V240H16Z"/>
-  <path fill="#ffffff" d="M24 24H232V232H24Z"/>
-  <path fill="#000000" d="M40 40H216V200H40Z"/>
-  <path fill="#ffffff" d="M56 56H72V184H56Z M56 56H112V72H56Z M56 108H100V124H56Z M136 56H200V72H136Z M140 108H196V124H140Z M136 168H200V184H136Z M136 56H152V108H136Z M184 56H200V108H184Z M136 124H152V184H136Z M184 124H200V184H184Z"/>
+  <path fill="#8c8c8c" d="M24 200H232V232H24Z"/>
+  <path fill="#ffffff" d="M24 24H232V200H24Z"/>
+  <path fill="#000000" d="M32 32H224V192H32Z"/>
+  <path data-letter="F" fill="#ffffff" d="M62 68H78V156H62Z M62 68H122V83H62Z M62 108H110V123H62Z"/>
+  <path data-letter="8" fill="#ffffff" shape-rendering="geometricPrecision" d="M159.5 67H167.5A24.5 20 0 0 1 192 87V91A28 19.5 0 0 1 164 110.5H163A28 19.5 0 0 1 135 91V87A24.5 20 0 0 1 159.5 67Z M165.5 82.5H161.5A9.5 9.5 0 0 0 152 92V93A11.5 9 0 0 0 163.5 102A11.5 9 0 0 0 175 93V92A9.5 9.5 0 0 0 165.5 82.5Z M162.5 108H164.5A30 21.5 0 0 1 194.5 129.5V134.5A27 22.5 0 0 1 167.5 157H159.5A27 22.5 0 0 1 132.5 134.5V129.5A30 21.5 0 0 1 162.5 108Z M163.5 117A13.5 10 0 0 0 150 127V131.5A12 10 0 0 0 162 141.5H165A12 10 0 0 0 177 131.5V127A13.5 10 0 0 0 163.5 117Z"/>
 </svg>

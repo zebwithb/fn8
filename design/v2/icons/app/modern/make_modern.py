@@ -1,9 +1,12 @@
 """Draws the fn8 app icon experiment "a more modern key cap" (WP-D7).
 
 This is an experiment. It makes pictures for the owner. It changes no file that ships.
+The owner chose B2 on 2026-12-06. The icon that ships is variant B2 of make_app_icon.py now.
+The pictures out/B2-<size>.png are the pictures that the owner chose: ../check.py compares
+the icon with them. The name "(now)" of B is the state at the time of the experiment.
 
 The pictures (each at 16, 24, 32, 48 and 256 px, transparent background):
-    B   key cap (now)  the app icon that ships, from make_app_icon.py, not changed
+    B   key cap (now)  the app icon that shipped then, from make_app_icon.py, not changed
     B1  app key        B with the letters of the app, more space, a thinner frame
     B2  depth          B1 with a top face and a gray front side
     B3  shadow         B1 with a hard shadow at an offset
@@ -453,7 +456,7 @@ def letters(size: int, face: Box, narrow: bool = False) -> np.ndarray:
 
 
 def shipped(size: int) -> Picture:
-    """Variant B: the drawing that ships, from make_app_icon.py."""
+    """Variant B: the drawing that shipped at the time of the experiment, from make_app_icon.py."""
     bitmap = maker.bitmap("B", size)
     as_array = lambda data: np.frombuffer(bytes(data), np.uint8).reshape(size, size).copy()  # noqa: E731
     return Picture(as_array(bitmap.gray), as_array(bitmap.alpha))

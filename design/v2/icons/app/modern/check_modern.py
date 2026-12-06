@@ -16,8 +16,9 @@ Checks:
               it is soft on purpose.
 5. repeat     2 runs of make_modern.py give the same bytes in each file.
 6. current    Each file of a new run is in the folder and shows the same picture.
-7. shipped    Nothing that ships changed: each picture of B is equal to the drawing of
-              make_app_icon.py, and design/v2/icons/app/check.py has the exit code 0.
+7. shipped    The experiment changed no file of make_app_icon.py: each picture of B is equal
+              to the drawing of variant B in make_app_icon.py (the icon that shipped during
+              the experiment), and design/v2/icons/app/check.py has the exit code 0.
 8. self-test  Each check above gets a bad input (for example a pink pixel, a picture of
               20 px, an F that touches the 8, a gray pixel on the frame, a blurred key)
               and must report it. A check that cannot fail is a failure.
