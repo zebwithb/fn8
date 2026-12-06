@@ -23,9 +23,10 @@ Checks:
               - the monospace font stack on each element, and only characters that
                 Cascadia Mono and Consolas both contain
               - few words: text on a screen has 6 words or fewer for each element, a
-                label has 3 words or fewer, a button has 2 words or fewer. Data (the
-                attribute data-content) and tooltips are not counted. On a sheet, text
-                about the design (the attribute data-doc) is not counted.
+                label has 3 words or fewer, a button has 2 words or fewer (and the 1 name
+                of 3 words that the owner used: "Save as new"). Data (the attribute
+                data-content) and tooltips are not counted. On a sheet, text about the
+                design (the attribute data-doc) is not counted.
               - each help glyph has an aria-label, takes the keyboard focus, and has a
                 tooltip (aria-describedby, role="tooltip") of 1 sentence that is hidden
                 by default and shows inside the window on keyboard focus
@@ -44,6 +45,13 @@ Checks:
                 has 1 Cancel button that names the clip. The queue is inside the window,
                 and the Queue button of the status bar agrees with it (open or closed,
                 and the count of the jobs that run or wait).
+              - clip versions (spec section 16): a size badge has the pencil cell only
+                with the hidden word "Edited", and a card says "edited" only with that
+                pencil. The Save button has a state, and only Save with edits that are
+                not saved is the primary button. Original is on only for a clip with an
+                edited version. The Copy button of the editor says what it copies, and
+                it waits only for a Save job. A job of Save as new has the tag New, and
+                the size badge of a done Save has the pencil.
 6. self-test  Each check above gets a bad input (for example a 2 px radius, a blue text
               color, a sentence of 9 words, a tooltip that is always visible, a symbol
               button with no aria-label) and must report it. A check that cannot fail is
@@ -318,7 +326,7 @@ NO_OVERFLOW_X = (
     ".setting, .setting-control, .firstrun-body, .firstrun-foot, .choices, .choice, .stepper, .check, .infobar, .snackbar, "
     ".menu-item, .custom-fields, .keys-list, .badge-size, .btn, .icon-btn, .segmented, .switch, .tip, "
     ".game-head, .game-head-end, .game, .exe, "
-    ".clip-output, .panel-row, .size-meter-none, .statusbar-end, .queue, .queue-head, .queue-head-end, .job, .job-end"
+    ".clip-output, .panel-row, .size-meter-none, .statusbar-end, .queue, .queue-head, .queue-head-end, .job, .job-end, .job-target"
 )
 # Containers whose content must not be higher than the container.
 NO_OVERFLOW_Y = ".topbar, .statusbar, .toolbar, .panel, .sidebar, .settings-pane, .firstrun-body, .editor-header, .transport, .tools, .tl-head, .game, .queue-head, .job"
@@ -328,6 +336,7 @@ WORD_LIMITS = {
     "text": 6,  # the own text of one element on a screen
     "label": 3,
     "button": 2,
+    "buttonNames": ["Save as new"],  # the names of 3 words that the owner used. No other button has 3 words.
     "tip": 20,  # a tooltip is 1 sentence
     "labelSelector": ".label, .setting-name, .infobar-title, .target-name, .check-name, .nav-item, .tab, .step, .statusbar-mode, .topbar-title, .lane-name, .game-source",
     "buttonSelector": "button, .btn, .icon-btn, [role=button], [role=menuitem]",
@@ -503,7 +512,7 @@ PAGE_TEST = r"""([allowedCharacters, noOverflowX, noOverflowY, isSheet, width, h
     if (element.matches(limits.labelSelector) && countWords(ownWords(element)) > limits.label) {
       add(`words: ${describe(element)}: the label '${sample(ownWords(element))}' has ${countWords(ownWords(element))} words, the limit is ${limits.label}`);
     }
-    if (element.matches(limits.buttonSelector) && countWords(ownWords(element)) > limits.button) {
+    if (element.matches(limits.buttonSelector) && countWords(ownWords(element)) > limits.button && !limits.buttonNames.includes(sample(ownWords(element)))) {
       add(`words: ${describe(element)}: the button '${sample(ownWords(element))}' has ${countWords(ownWords(element))} words, the limit is ${limits.button}`);
     }
   }
@@ -731,6 +740,85 @@ PAGE_TEST = r"""([allowedCharacters, noOverflowX, noOverflowY, isSheet, width, h
     }
   }
 
+  // ---- Clip versions (spec section 16): the pencil of an edited version, the states of Save and Copy, the kind of a job.
+  for (const badge of document.body.querySelectorAll(".badge-size")) {
+    const pencil = badge.querySelector(".badge-edit") !== null;
+    const hidden = badge.querySelector(".visually-hidden");
+    const says = hidden !== null && /\bEdited\b/.test(hidden.textContent);
+    if (pencil !== says) {
+      add(`versions: ${describe(badge)} '${badge.textContent.trim()}': the pencil cell and the hidden word 'Edited' do not agree (${pencil ? "a pencil" : "no pencil"})`);
+    }
+  }
+  for (const card of document.body.querySelectorAll(".clip-card")) {
+    const badge = card.querySelector(".badge-size");
+    if (badge === null) continue;
+    const pencil = badge.querySelector(".badge-edit") !== null;
+    if (pencil !== /, edited\b/.test(nameOf(card))) {
+      add(`versions: ${describe(card)}: the accessible name '${nameOf(card)}' and the pencil of the size badge do not agree (${pencil ? "a pencil" : "no pencil"})`);
+    }
+  }
+  const SAVE_STATES = ["save", "none", "saved", "queued", "running"];
+  for (const save of document.body.querySelectorAll(".save-btn")) {
+    const state = save.getAttribute("data-state") || "";
+    const where = `${describe(save)} '${nameOf(save)}'`;
+    if (!SAVE_STATES.includes(state)) {
+      add(`versions: ${where}: the Save button has no state (data-state: save, none, saved, queued or running)`);
+      continue;
+    }
+    const primary = save.classList.contains("btn--primary") && !save.disabled && save.getAttribute("aria-disabled") !== "true";
+    if ((state === "save") !== primary) {
+      add(`versions: ${where}: only Save with edits that are not saved is the primary button and takes a click (${state})`);
+    }
+    if (state === "running") {
+      const meter = save.querySelector(".queue-meter");
+      const fill = save.querySelector(".queue-meter-fill");
+      const percent = Number((nameOf(save).match(/(\d+)%/) || [])[1]);
+      const shown = meter === null || fill === null || meter.clientWidth === 0 ? NaN : (fill.getBoundingClientRect().width / meter.clientWidth) * 100;
+      if (!(Math.abs(shown - percent) <= 2)) add(`versions: ${where}: the meter of Save shows ${Math.round(shown)}% and its name says ${percent}%`);
+    }
+    const editor = save.closest(".editor");
+    if (editor === null) continue; // a specimen on a sheet
+    const edited = editor.querySelector(".editor-header .badge-edit") !== null;
+    const original = editor.querySelector("button.original-btn");
+    if (original === null) {
+      add(`versions: ${where}: the panel has no Original button (button.original-btn)`);
+    } else if (original.disabled === edited) {
+      add(`versions: ${where}: Original is ${original.disabled ? "off" : "on"}, and the clip has ${edited ? "an" : "no"} edited version`);
+    }
+    if (state === "saved" && !edited) add(`versions: ${where}: the button says Saved, and the size badge of the header has no pencil`);
+    if (state === "none" && edited) add(`versions: ${where}: the button has nothing to save, and the clip has an edited version`);
+    const copy = editor.querySelector(".editor-header button.copy-btn");
+    if (copy === null) {
+      add(`versions: ${where}: the header has no Copy button (button.copy-btn)`);
+      continue;
+    }
+    const copies = copy.getAttribute("data-copies");
+    const want = state === "saved" ? "edited" : state === "none" ? "original" : "save";
+    if (copies !== want) add(`versions: ${where}: Copy says '${copies}', and the state of Save (${state}) needs '${want}' (data-copies)`);
+    const busy = copy.getAttribute("aria-busy") === "true";
+    if (busy && state !== "queued" && state !== "running") add(`versions: ${where}: Copy waits for a Save job, and Save is not queued or running (${state})`);
+    if (!busy && (copy.querySelector("svg") !== null) !== (copies !== "original")) {
+      add(`versions: ${where}: the pencil of Copy shows only when Copy gives the edited clip ('${copies}')`);
+    }
+  }
+  for (const job of document.body.querySelectorAll(".job[data-kind]")) {
+    const kind = job.getAttribute("data-kind");
+    const label = nameOf(job);
+    const where = `${describe(job)} '${label}'`;
+    if (kind !== "save" && kind !== "new") {
+      add(`versions: ${where}: the kind of the job is '${kind}' (data-kind: save or new)`);
+      continue;
+    }
+    if ((kind === "new") !== (job.querySelector(".kind-tag") !== null)) add(`versions: ${where}: only a Save as new job has the tag New (${kind})`);
+    if (!label.includes("Save") || label.includes("Save as new") !== (kind === "new")) {
+      add(`versions: ${where}: the accessible name does not say ${kind === "new" ? "Save as new" : "Save"}`);
+    }
+    const badge = job.querySelector(".badge-size");
+    if (badge !== null && (badge.querySelector(".badge-edit") !== null) !== (kind === "save")) {
+      add(`versions: ${where}: the size badge of a done Save has the pencil, and the badge of a new clip has none (${kind})`);
+    }
+  }
+
   // ---- The boxes of the game pictures, for the pixel check.
   const boxes = [...document.querySelectorAll(".footage")].map((footage) => {
     const box = footage.getBoundingClientRect();
@@ -907,6 +995,47 @@ def queue(first: str = JOB_RUNNING, second: str = JOB_DONE, expanded: str = "tru
     )
 
 
+# Clip versions (spec section 16): the parts of an editor, a card and 2 jobs that pass the versions check.
+BADGE_PLAIN = (
+    f'<span class="badge-size badge-size--ok"><span class="badge-mark">{SYMBOL}</span>'
+    '<span class="badge-text" data-content><span class="visually-hidden">Fits: </span>47.1/50 MB</span></span>'
+)
+BADGE_EDITED = (
+    f'<span class="badge-size badge-size--ok"><span class="badge-edit">{SYMBOL}</span><span class="badge-mark">{SYMBOL}</span>'
+    '<span class="badge-text" data-content><span class="visually-hidden">Edited, fits: </span>18.7/20 MB</span></span>'
+)
+SAVE_BUTTON = '<button class="btn btn--primary save-btn" type="button" data-state="save">Save</button>'
+SAVE_SAVED = '<button class="btn save-btn" type="button" data-state="saved" aria-disabled="true">Saved</button>'
+SAVE_RUNNING = (
+    '<button class="btn save-btn" type="button" data-state="running" aria-disabled="true" aria-label="Save: running, 62%">'
+    '<span class="queue-meter"><span class="queue-meter-fill" style="width: 62%"></span></span></button>'
+)
+COPY_BUTTON = f'<button class="btn copy-btn" type="button" data-copies="save">{SYMBOL}Copy</button>'
+ORIGINAL_BUTTON = '<button class="btn original-btn" type="button" disabled>Original</button>'
+EDITED_CARD = (
+    '<article class="clip-card" tabindex="0" aria-label="Clip C, 34 seconds, 18.7 of 20 megabytes, edited" style="width: 250px">'
+    f'<div class="card-foot">{BADGE_EDITED}<button class="btn" type="button">Copy</button></div></article>'
+)
+JOB_NEW_RUNNING = (
+    JOB_RUNNING.replace('data-state="running"', 'data-state="running" data-kind="new"')
+    .replace("Clip A, Fit 20 MB", "Clip A, Save as new, Fit 20 MB")
+    .replace('<span class="job-target" data-content>Fit 20 MB</span>', '<span class="job-target"><span data-content>Fit 20 MB</span><span class="kind-tag">New</span></span>')
+)
+JOB_SAVE_DONE = (
+    JOB_DONE.replace('data-state="done"', 'data-state="done" data-kind="save"')
+    .replace("Clip B, Fit 20 MB", "Clip B, Save, Fit 20 MB")
+    .replace('<div class="job-end">', f'<div class="job-end">{BADGE_EDITED}')
+)
+
+
+def versions(save: str = SAVE_BUTTON, badge: str = BADGE_PLAIN, copy: str = COPY_BUTTON, original: str = ORIGINAL_BUTTON) -> str:
+    """An editor with the size badge and the Copy button in its header, and the 3 buttons of the export panel."""
+    return (
+        f'<div class="editor"><header class="editor-header">{badge}{copy}</header><aside class="panel" aria-label="Export">'
+        f'<div class="export-actions">{save}<button class="btn" type="button">Save as new</button>{original}</div></aside></div>'
+    )
+
+
 # (name, body of the page, text that the report must contain). The first page is good: it must have no problem.
 PAGE_CASES: list[tuple[str, str, str | None]] = [
     (
@@ -1014,6 +1143,43 @@ PAGE_CASES: list[tuple[str, str, str | None]] = [
     ("a Queue button that says closed while the queue is open", queue(expanded="false"), "aria-expanded is false, and the queue is open"),
     ("a Queue button with a count of 3 for 1 job that runs", queue(count="3"), "the Queue button shows 3 jobs, and 1 jobs run or wait"),
     ("a queue that is not inside the window", queue(style=' style="right: -300px"'), "the queue is not inside the window"),
+    ("an editor with edits that are not saved, an edited card, and the 2 kinds of a job", versions() + EDITED_CARD + queue(JOB_NEW_RUNNING, JOB_SAVE_DONE), None),
+    (
+        "a Saved button, the pencil on the header badge, and Original on",
+        versions(SAVE_SAVED, BADGE_EDITED, COPY_BUTTON.replace('data-copies="save"', 'data-copies="edited"'), ORIGINAL_BUTTON.replace(" disabled", "")),
+        None,
+    ),
+    ("a pencil on a size badge with no word for a screen reader", BADGE_EDITED.replace("Edited, fits: ", "Fits: "), "the hidden word 'Edited' do not agree (a pencil)"),
+    ("a card that says edited and has no pencil", EDITED_CARD.replace(BADGE_EDITED, BADGE_PLAIN), "the pencil of the size badge do not agree (no pencil)"),
+    ("a Save button with no state", versions(SAVE_BUTTON.replace(' data-state="save"', "")), "the Save button has no state"),
+    (
+        "a Saved button that is still the primary button",
+        versions(SAVE_BUTTON.replace('data-state="save"', 'data-state="saved"'), BADGE_EDITED, COPY_BUTTON.replace('data-copies="save"', 'data-copies="edited"'), ORIGINAL_BUTTON.replace(" disabled", "")),
+        "only Save with edits that are not saved is the primary button",
+    ),
+    ("an Original button that is on for a clip with no edited version", versions(original=ORIGINAL_BUTTON.replace(" disabled", "")), "Original is on, and the clip has no edited version"),
+    ("an Original button that is off for a clip with an edited version", versions(badge=BADGE_EDITED), "Original is off, and the clip has an edited version"),
+    ("a Saved button with no pencil on the header badge", versions(SAVE_SAVED, copy=COPY_BUTTON.replace('data-copies="save"', 'data-copies="edited"')), "the size badge of the header has no pencil"),
+    (
+        "a Save button with nothing to save for a clip with an edited version",
+        versions(SAVE_BUTTON.replace('data-state="save"', 'data-state="none" disabled'), BADGE_EDITED, COPY_BUTTON.replace('data-copies="save"', 'data-copies="original"').replace(SYMBOL, ""), ORIGINAL_BUTTON.replace(" disabled", "")),
+        "the button has nothing to save, and the clip has an edited version",
+    ),
+    (
+        "a Copy button that says original while edits are not saved",
+        versions(copy=COPY_BUTTON.replace('data-copies="save"', 'data-copies="original"').replace(SYMBOL, "")),
+        "Copy says 'original', and the state of Save (save) needs 'save'",
+    ),
+    (
+        "a Copy button with a pencil for the original",
+        versions(SAVE_BUTTON.replace('data-state="save"', 'data-state="none" disabled'), copy=COPY_BUTTON.replace('data-copies="save"', 'data-copies="original"')),
+        "the pencil of Copy shows only when Copy gives the edited clip",
+    ),
+    ("a Copy button that waits with no Save job", versions(copy=COPY_BUTTON.replace("<button", '<button aria-busy="true"')), "Copy waits for a Save job, and Save is not queued or running"),
+    ("a Save meter that shows 20% for 62%", versions(SAVE_RUNNING.replace("width: 62%", "width: 20%")), "the meter of Save shows 20% and its name says 62%"),
+    ("a Save as new job with no tag", queue(JOB_NEW_RUNNING.replace('<span class="kind-tag">New</span>', ""), JOB_SAVE_DONE), "only a Save as new job has the tag New (new)"),
+    ("a done Save job with no pencil on its size badge", queue(JOB_NEW_RUNNING, JOB_SAVE_DONE.replace(BADGE_EDITED, BADGE_PLAIN)), "the size badge of a done Save has the pencil"),
+    ("a Save job with a name that says Save as new", queue(JOB_NEW_RUNNING, JOB_SAVE_DONE.replace("Clip B, Save,", "Clip B, Save as new,")), "the accessible name does not say Save"),
     ("a 2 px radius on an element", '<div style="width: 40px; height: 40px; border-radius: 2px"></div>', "radius:"),
     ("a 2 px radius in a hover rule", "<style>.bad:hover { border-top-left-radius: 2px; }</style><p class=\"bad\">text</p>", "radius: rule"),
     ("a 2 px radius on a scroll bar thumb", "<style>.bad::-webkit-scrollbar-thumb { border-radius: 2px; }</style><p class=\"bad\">text</p>", "radius: rule"),
@@ -1093,6 +1259,13 @@ def self_test(browser, folder: Path) -> list[str]:
     expect(
         "a color literal in the queue rules of components.css",
         css_problems({**real, "components.css": components.replace(queue_rule, ".queue-empty {\n  color: #3b82f6;\n  display: flex;")}),
+        "color literal",
+    )
+    versions_rule = ".kind-tag {\n  display: inline-flex;"
+    assert versions_rule in components, "the self-test did not find .kind-tag in components.css"
+    expect(
+        "a color literal in the rules of the clip versions in components.css",
+        css_problems({**real, "components.css": components.replace(versions_rule, ".kind-tag {\n  color: #3b82f6;\n  display: inline-flex;")}),
         "color literal",
     )
     expect("a token with a hue", css_problems({**real, "tokens.css": tokens.replace("--stroke: #333333;", "--stroke: #333344;")}), "#333344, which has a hue")
