@@ -842,6 +842,7 @@ fn active_tracks(with_sink: bool, discord: bool, microphone: bool) -> Vec<TrackI
             TrackId::Game => true,
             TrackId::Discord => discord,
             TrackId::Mic => microphone,
+            TrackId::Music => false,
         })
         .collect()
 }

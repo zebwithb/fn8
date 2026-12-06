@@ -924,7 +924,7 @@ fn scan_pairs_tracks_files_and_never_lists_them_as_clips() {
     .unwrap();
     assert_eq!(read_track_list(&a_tracks).unwrap(), three_tracks());
     let odd = game_dir.join("odd.tracks.m4a");
-    fs::write(&odd, build_tracks_file(&[("Music", 2), ("Mic", 1)])).unwrap();
+    fs::write(&odd, build_tracks_file(&[("Crowd", 2), ("Mic", 1)])).unwrap();
     assert_eq!(
         read_track_list(&odd).unwrap(),
         vec![TrackInfo::new(TrackId::Mic, 1)]

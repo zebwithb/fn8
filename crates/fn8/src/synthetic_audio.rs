@@ -49,6 +49,7 @@ impl SyntheticSources {
                 TrackId::Game => true,
                 TrackId::Discord => self.discord,
                 TrackId::Mic => self.microphone,
+                TrackId::Music => false,
             })
             .collect()
     }
@@ -59,7 +60,7 @@ fn tone_hz(id: TrackId) -> f64 {
     match id {
         TrackId::Game => GAME_HZ,
         TrackId::Discord => DISCORD_HZ,
-        TrackId::Mic => MIC_HZ,
+        TrackId::Mic | TrackId::Music => MIC_HZ,
     }
 }
 

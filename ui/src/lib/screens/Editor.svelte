@@ -96,7 +96,7 @@
     { kind: "custom", name: "Custom" },
   ];
   /** The lanes of a clip with tracks, in the order of the editor (spec section 6.13). */
-  const TRACK_ORDER: TrackId[] = ["game", "discord", "mic"];
+  const TRACK_ORDER: TrackId[] = ["game", "discord", "music", "mic"];
   /** The edits wait this long after the last change before fn8 stores them. */
   const SAVE_DELAY_MS = 400;
   /** A Cascadia Mono character is about this part of its font size wide. */

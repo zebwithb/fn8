@@ -658,14 +658,15 @@ impl Backend for MockBackend {
     }
 }
 
-/// The mock waveform of `track` in `columns` parts: the game is loud in waves, Discord and the
-/// microphone speak at times and are silent between.
+/// The mock waveform of `track` in `columns` parts: the game is loud in waves, music is
+/// steady, Discord and the microphone speak at times and are silent between.
 fn sample_levels(track: TrackId, columns: usize) -> Vec<(f32, f32)> {
     (0..columns)
         .map(|column| {
             let at = (column as f32 + 0.5) / columns.max(1) as f32;
             let rms = match track {
                 TrackId::Game => -28.0 + 10.0 * (at * 19.0).sin(),
+                TrackId::Music => -32.0 + 2.0 * (at * 41.0).sin(),
                 TrackId::Discord if (at * 7.0).fract() < 0.4 => -22.0,
                 TrackId::Mic if (at * 5.0).fract() < 0.2 => -18.0,
                 TrackId::Discord | TrackId::Mic => LEVEL_FLOOR_DB,
@@ -676,8 +677,8 @@ fn sample_levels(track: TrackId, columns: usize) -> Vec<(f32, f32)> {
         .collect()
 }
 
-/// The mock sound of `track` for `duration_ms`: a tone (Game 220 Hz, Discord 440 Hz, Mic
-/// 880 Hz) at a quarter of full level, 8,000 samples per second.
+/// The mock sound of `track` for `duration_ms`: a tone (Game 220 Hz, Discord 440 Hz, Music
+/// 880 Hz, Mic 1760 Hz) at a quarter of full level, 8,000 samples per second.
 fn sample_track_audio(track: TrackId, duration_ms: u32) -> TrackAudio {
     const RATE: u32 = 8_000;
     let hz = 220.0 * f64::from(1u32 << track.index());

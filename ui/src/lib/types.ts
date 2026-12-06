@@ -22,12 +22,12 @@ export interface Status {
 }
 
 /** fn8_types::tracks::TrackId: one source of the clip sound. */
-export type TrackId = "game" | "discord" | "mic";
+export type TrackId = "game" | "discord" | "music" | "mic";
 
 /** fn8_types::tracks::TrackInfo: one track of `<clip name>.tracks.m4a`. */
 export interface TrackInfo {
   id: TrackId;
-  /** `Game`, `Discord` or `Mic`. */
+  /** `Game`, `Discord`, `Music` or `Mic`. */
   title: string;
   /** 1 (the microphone) or 2. */
   channels: number;
@@ -49,7 +49,7 @@ export interface ClipMeta {
   favorite: boolean;
   /** `null` shows the game name. */
   title: string | null;
-  /** The separate tracks in file order (Game, Discord, Mic). Empty: no tracks file (an older clip or an export). */
+  /** The separate tracks in file order (Game, Discord, Music, Mic). Empty: no tracks file (an older clip or an export). */
   tracks: TrackInfo[];
 }
 
@@ -95,6 +95,8 @@ export interface AudioConfig {
   microphone_device: string | null;
   /** Mix Discord voice chat into the clip (with source "game_only"). */
   discord_voice: boolean;
+  /** Mix the music apps and browsers into the clip, as their own Music track. */
+  music: boolean;
   /** AAC bits per second. */
   bitrate: number;
   /** Even out the clip loudness on save. */
