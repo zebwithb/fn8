@@ -223,3 +223,18 @@ When to run: after the update with the game list in Settings > Games (0.1.178 or
 2. Each game with a wrong name, and the name of its clip folder.
 3. Each program that started the buffer and is not a game.
 4. Each control of Settings > Games that did not work with the mouse or with the keyboard.
+
+---
+
+## Test 6: App icon
+
+When to run: after the update with the new app icon (0.1.188 or later). Where Windows shows which picture: [the icon notes](../design/v2/icons/app/README.md).
+
+1. Open fn8. Look at the icon at the left end of the title bar. Check that you can read "F8".
+2. Look at the fn8 button on the taskbar. Check that the key has a gray front side.
+3. Look at the `fn8` shortcut on the Desktop and in the Start menu. Check that each one shows the same key.
+
+### What to paste back
+
+1. For each place (title bar, taskbar, Desktop, Start menu): does it show the new icon? (Yes or No.)
+2. Each place where the icon is not sharp enough for you.

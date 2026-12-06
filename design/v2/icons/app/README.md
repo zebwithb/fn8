@@ -4,7 +4,7 @@ The owner asked: "also the icon should be a clean looking F8".
 
 ## The icon that ships: variant B2 (key cap with depth)
 
-Look at `b2-sheet.png` first. Then look at `b2-zoom.png`: it shows the pixels that the title bar (16 px) and the taskbar (24 px) get.
+Look at `b2-sheet.png` first. Then look at `b2-zoom.png`: it shows the pixels that the title bar gets (16 px), and the picture that the taskbar shows (the 32 px picture, resized to 24 px by Windows).
 
 B2 is a black key face with a white rim, a gray front side and a white "F8". The 8 has round bowls.
 
@@ -44,6 +44,21 @@ All numbers are pixels.
 2. The 20 px drawing is new. It is between the 16 px and the 24 px drawing: the key of the 24 px drawing (margin 1), the front side of the 16 px drawing (3 rows), and letters with lines of 2 px as at 24 px. The middle line of the 8 is 1 px, so that each hole of the 8 is 2 x 2 px.
 3. Do not make the letters at 16 px taller. They are 7 px high, with 1 empty row above and below. Taller letters need a thinner front side, and the front side is what the owner chose.
 4. 40 px and more come from the vector master. Each edge of the key and each edge of the F is on a whole pixel. Only the 8 has gray pixels.
+
+## Where Windows shows which picture
+
+Measured on 2026-12-06 on a PC with Windows 11 at 100% display scale.
+
+| Place | Picture | How it is known |
+|---|---|---|
+| Title bar | The 16 px picture | The window gives Windows the picture of the small icon size from the icon file (`crates/fn8-ui/src/window_icon.rs`). Its live test compares the pixels at 96, 120 and 144 DPI: 16, 20 and 24 px. |
+| Taskbar | The 32 px picture, resized to 24 px by Windows | A capture of the real taskbar button with variant B, compared with each picture of the icon file. The 24 px picture fits 33% of its pixels. The 32 px picture, resized to 24 px with a bicubic filter, fits with a mean error of 10 of 255 levels. |
+
+1. The cause for the taskbar, from https://github.com/tringi/papers/blob/main/windows-state-of-icons.md: when a program has a shortcut in the Start menu, the taskbar of Windows 11 does not ask the window for an icon. It takes the icon of the shortcut at the large size (32 px at 100% scale) and resizes it to 3/4. fn8 has such a shortcut, so fn8 cannot give the taskbar a different picture.
+2. So the taskbar picture has soft edges for each variant, also for B before.
+3. Not measured, from the same source: at 125% scale the taskbar resizes the 40 px picture to 30 px, at 150% 48 px to 36 px, at 200% 64 px to 48 px. The list of the Start menu shows the 24 px picture.
+4. Before fn8 had `window_icon.rs`, the title bar showed the 32 px picture at 16 px. "F8" was not readable there (a capture of the real window).
+5. `b2-zoom.png` and `preview.png` draw the taskbar picture with the bicubic filter of Pillow (`taskbar_icon` in `preview.py`). The filter of Windows is not known, so the real taskbar differs a little.
 
 ## Change the variant
 
@@ -123,7 +138,7 @@ Measured values of the rule `chosen` (2026-12-06): 0.00% at 48 px (0 of 468 pixe
 ## Limits
 
 1. Do not use `tauri icon` for these files. It scales one picture to each size, so the small sizes get soft edges.
-2. At 125% and 150% display scale, the taskbar asks for 30 px and 36 px (source: the Microsoft size table, `references.md` 1.2). The ICO has no such image (the work package fixes the 8 sizes), so Windows scales the 32 px or the 40 px image down. The edges are then soft. This PC uses 100% scale (measured 2026-12-05: 96 DPI), so its taskbar uses the 24 px drawing and its title bar the 16 px drawing.
+2. The taskbar shows no picture of the ICO at its true size, at each display scale: see "Where Windows shows which picture". Its edges are soft. The title bar shows the picture of its size: 16, 20, 24 and 32 px at 100%, 125%, 150% and 200% scale.
 3. The sheets are drawings on plain backgrounds. The title bar, the taskbar and the desktop in `preview.png` are drawings too. They are not captures of the real Windows desktop.
 4. At 48 and 256 px, B2 is not equal to the chosen pictures pixel for pixel. The key is equal. The letters have the same place and the same size, but their gray pixels differ, because they do not come from the font. The F has no gray pixel now: in the chosen 48 px picture, 3 of its edges were gray.
 5. `b2_sheet.py` and `preview.py` write the same bytes on each run on one PC. They use fonts of Windows for the text, so a different PC can write different bytes. `make_app_icon.py` writes the same bytes on each PC.

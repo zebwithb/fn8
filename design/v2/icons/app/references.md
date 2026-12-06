@@ -39,6 +39,7 @@ The owner's direction, in the owner's words:
 - Page: https://learn.microsoft.com/en-us/windows/apps/design/style/iconography/app-icon-construction
 - Picture, icon locations: https://learn.microsoft.com/en-us/windows/apps/design/iconography/images/win-11-icon-locations.png
 - What it is: the sizes that Windows 11 shows. Title bar and system tray: 16, 20, 24 and 32 px at 100%, 125%, 150% and 200% scale. Taskbar: 24, 30, 36 and 48 px. Start pins: 32, 40, 48 and 64 px. The page says: "it will look for an exact size match first. If there is no exact match it will look for the next size above and scale down." The minimum set is 16, 24, 32, 48 and 256 px.
+- Measured on 2026-12-06: the taskbar shows these sizes, but it does not take the picture of that size from the ICO. It takes the large icon (32 px at 100% scale) and resizes it. See README.md, "Where Windows shows which picture".
 
 | Took | Where in the fn8 icon |
 |---|---|

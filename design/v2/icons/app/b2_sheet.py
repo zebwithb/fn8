@@ -12,6 +12,8 @@ no 20 px and no 40 px picture: these 2 places are empty in that column.
 
 b2-zoom.png has the 16, 20 and 24 px pictures of B (before) and B2 (ships), 8 times larger
 with hard pixel edges, and at their true size. B2 is below B, so one size is in one column.
+The last column is the picture that the taskbar of Windows 11 shows: the 32 px picture,
+resized to 24 px (preview.taskbar_icon). The taskbar does not show the 24 px picture.
 
 The script draws in memory and writes 2 PNG files. It opens no window. A second run writes
 the same bytes on the same PC.
@@ -44,14 +46,16 @@ THEMES = ((DARK, 0xF2, 0xA6), (LIGHT, 0x1A, 0x5C))  # background, text, small te
 
 SIZES = (16, 20, 24, 32, 40, 48)  # the true pixels of the main sheet
 CHOSEN_SIZES = (16, 24, 32, 48)  # the sizes of the pictures that the owner chose
-ZOOM_SIZES = {16: "16 px, title bar", 20: "20 px", 24: "24 px, taskbar"}
+# The tiles of the zoom sheet: the label, the size on the screen, and True for the picture of the taskbar.
+ZOOM_TILES = (("16 px, title bar", 16, False), ("20 px", 20, False), ("24 px", 24, False), ("taskbar: 32 px at 24 px", 24, True))
+ZOOM_LARGEST = max(size for _, size, _ in ZOOM_TILES)
 ZOOM = 8
 LARGE = 224
 MARGIN = 22
 GAP = 26
 COLUMN = 2 * MARGIN + sum(SIZES) + GAP * (len(SIZES) - 1)
 HALF = 470
-ROW = 34 + max(ZOOM_SIZES) * ZOOM + 46  # zoom sheet: a title, the pictures, the sizes
+ROW = 34 + ZOOM_LARGEST * ZOOM + 46  # zoom sheet: a title, the pictures, the sizes
 
 
 def chosen(size: int) -> Image.Image:
@@ -107,7 +111,7 @@ def sheet() -> Image.Image:
 
 def zoom_sheet() -> Image.Image:
     rows = (("B (before)", "B"), ("B2 (ships)", SHIPS))
-    width = 2 * MARGIN + sum(size * ZOOM + 12 + size for size in ZOOM_SIZES) + 36 * (len(ZOOM_SIZES) - 1)
+    width = 2 * MARGIN + sum(size * ZOOM + 12 + size for _, size, _ in ZOOM_TILES) + 36 * (len(ZOOM_TILES) - 1)
     half = 14 + ROW * len(rows)
     image = Image.new("L", (width, half * 2), DARK)
     draw = ImageDraw.Draw(image)
@@ -116,10 +120,10 @@ def zoom_sheet() -> Image.Image:
         for row, (title, variant) in enumerate(rows):
             top = number * half + 14 + row * ROW
             draw.text((MARGIN, top), title, font=preview.MONO_LARGE, fill=text)
-            base = top + 34 + max(ZOOM_SIZES) * ZOOM
+            base = top + 34 + ZOOM_LARGEST * ZOOM
             x = MARGIN
-            for size, label in ZOOM_SIZES.items():
-                picture = preview.icon(variant, size)
+            for label, size, on_taskbar in ZOOM_TILES:
+                picture = preview.taskbar_icon(variant, size, background) if on_taskbar else preview.icon(variant, size)
                 preview.paste(image, picture.resize((size * ZOOM, size * ZOOM), Image.NEAREST), x, base - size * ZOOM)
                 preview.paste(image, picture, x + size * ZOOM + 12, base - size)
                 draw.text((x, base + 8), label, font=preview.MONO, fill=dim)

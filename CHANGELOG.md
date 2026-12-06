@@ -1,7 +1,9 @@
 # Changelog
 
-## 0.1.178
+## 0.1.188
 
+- New app icon: the F8 key with a gray front side.
+- The title bar shows a sharp icon.
 - Settings > Games: `Index` lists your games. Each game has an `Off`/`On` switch.
 - `Add game` adds a program that runs now, in 2 clicks.
 - `Ignore` turns off the program that fn8 records now.

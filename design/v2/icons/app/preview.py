@@ -5,9 +5,12 @@ is the first one. For each variant, on a dark and on a light background:
     - each size at its real size: 16, 20, 24, 32, 40, 48, 64, 128 and 256 px
     - the 16 px drawing, 8 times larger
     - a title bar with the 16 px icon
-    - a taskbar with the 24 px icon and the 4 tray icons at 16 px
-    - a taskbar with the 32 px icon and the 4 tray icons at 20 px
+    - a taskbar at 100 % scale: the 32 px icon, resized to 24 px, and the 4 tray icons at 16 px
+    - a taskbar at 125 % scale: the 40 px icon, resized to 30 px, and the 4 tray icons at 20 px
     - a desktop with the 48 px icon and the 256 px icon
+
+The taskbar of Windows 11 does not show the picture of its size from the icon file. It takes
+the large icon and resizes it to 3/4: see taskbar_icon.
 
 The script draws in memory and writes one PNG file. It opens no window. The title
 bar, the taskbar and the desktop are drawings, not captures of the screen.
@@ -81,6 +84,22 @@ def paste(sheet: Image.Image, picture: Image.Image, left: int, top: int) -> None
     sheet.paste(picture.getchannel("L"), (left, top), picture.getchannel("A"))
 
 
+def taskbar_icon(variant: str, size: int, backdrop: int) -> Image.Image:
+    """The picture that the taskbar of Windows 11 shows at `size` px, on the gray level `backdrop`.
+
+    For a program with a shortcut in the Start menu, the taskbar takes the large icon (4/3 of
+    `size`: 32 px at 100 % scale) and resizes it. It does not take the picture of `size` px.
+    Measured on 2026-12-06 with a capture of the real taskbar at 100 % scale: README.md,
+    "Where Windows shows which picture". The filter of Windows is not known. BICUBIC is the
+    filter of Pillow that is nearest to the capture.
+    """
+    source = size * 4 // 3
+    flat = Image.new("L", (source, source), backdrop)
+    paste(flat, icon(variant, source), 0, 0)
+    small = flat.resize((size, size), Image.BICUBIC)
+    return Image.merge("LA", (small, Image.new("L", small.size, 255)))
+
+
 def size_row(sheet: Image.Image, draw: ImageDraw.ImageDraw, variant: str, theme: str, left: int, top: int) -> None:
     """Each size at its real size, with the bottom edges in one line."""
     colors = THEMES[theme]
@@ -107,7 +126,10 @@ def title_bar(sheet: Image.Image, draw: ImageDraw.ImageDraw, variant: str, theme
 
 
 def taskbar(sheet: Image.Image, draw: ImageDraw.ImageDraw, variant: str, theme: str, left: int, top: int, width: int, size: int, tray: int) -> None:
-    """A taskbar with 1 empty app place, the fn8 icon as an app that runs, the 4 tray icons and a clock."""
+    """A taskbar with 1 empty app place, the fn8 icon as an app that runs, the 4 tray icons and a clock.
+
+    `size` is the size of the icon on the taskbar. The picture is the large icon, resized: taskbar_icon.
+    """
     colors = THEMES[theme]
     height = size * 2
     draw.rectangle((left, top, left + width - 1, top + height - 1), fill=colors["bar"])
@@ -118,7 +140,7 @@ def taskbar(sheet: Image.Image, draw: ImageDraw.ImageDraw, variant: str, theme: 
     inset = (plate - size) // 2
     draw.rectangle((x + inset, y + inset, x + inset + size - 1, y + inset + size - 1), outline=colors["line"])
     x += plate + 4
-    paste(sheet, icon(variant, size), x + inset, y + inset)
+    paste(sheet, taskbar_icon(variant, size, colors["bar"]), x + inset, y + inset)
     draw.rectangle((x + plate // 2 - size // 6, y + plate - 3, x + plate // 2 + size // 6 - 1, y + plate - 1), fill=colors["dim"])
     clock = "12:00"
     x = left + width - GAP - int(draw.textlength(clock, font=UI))
@@ -153,9 +175,9 @@ def context_row(sheet: Image.Image, draw: ImageDraw.ImageDraw, variant: str, the
     title_bar(sheet, draw, variant, theme, x, top + GAP, width)
     draw.text((x, top + GAP + 36), "title bar, 16 px", font=MONO, fill=colors["dim"])
     taskbar(sheet, draw, variant, theme, x, top + GAP + 64, width, 24, 16)
-    draw.text((x, top + GAP + 116), "taskbar, 24 px. Tray icons, 16 px", font=MONO, fill=colors["dim"])
-    taskbar(sheet, draw, variant, theme, x, top + GAP + 144, width, 32, 20)
-    draw.text((x, top + GAP + 212), "taskbar, 32 px. Tray icons, 20 px", font=MONO, fill=colors["dim"])
+    draw.text((x, top + GAP + 116), "taskbar: 32 px at 24 px. Tray, 16 px", font=MONO, fill=colors["dim"])
+    taskbar(sheet, draw, variant, theme, x, top + GAP + 144, width, 30, 20)
+    draw.text((x, top + GAP + 212), "taskbar: 40 px at 30 px. Tray, 20 px", font=MONO, fill=colors["dim"])
     # The desktop.
     x += width + GAP
     desktop(sheet, draw, variant, theme, x, top + GAP, left + PANEL_WIDTH - GAP - x, CONTEXT_ROW - 2 * GAP)

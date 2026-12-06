@@ -6,6 +6,8 @@ Result (2026-12-06): the owner chose B2 with the words "this one". B2 is the ico
 
 Do not change `out/B2-<size>.png`. These are the pictures that the owner chose, and `../check.py` compares the icon with them (the rule `chosen`).
 
+The label `24 px, taskbar` on `sheet-zoom.png` is wrong. The taskbar of Windows 11 shows the 32 px picture, resized to 24 px: see `../README.md`, "Where Windows shows which picture".
+
 The owner said (2026-12-05): "B is nicest. wondering if we can make a more modern version just to experiment".
 
 Look at `sheet.png` first. Then look at `sheet-zoom.png`: it shows the pixels that the title bar (16 px) and the taskbar (24 px) get. `sheet-more.png` has 3 other ideas.
