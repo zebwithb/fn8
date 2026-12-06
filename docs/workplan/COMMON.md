@@ -32,6 +32,7 @@ The owner uses this PC while you work.
 6. Give every run a time limit. Close what you start. Never end a process that you did not start.
 7. Short GPU runs (NVENC, video processor) are allowed, because they are invisible. Keep each run under 60 s. Mark GPU tests `#[ignore]` and start their names with `gpu_`. Mark tests that touch live Windows audio or input the same way, with the prefix `live_`.
 8. No system installs, no admin rights, no changes to environment variables or PATH. FFmpeg and libclang come from `scripts/dev-setup.ps1` (the `.dev` folder). If `.dev` is missing in your checkout, run `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev-setup.ps1`. Read `docs/dev-setup.md` if a build cannot find FFmpeg or libclang.
+9. The owner may play a game while you work. Start each build and each test run through `scripts/low.cmd`: below-normal priority and 4 build jobs. Example: `scripts/low.cmd cargo test -p fn8-types`. Use it also for `bun` and `python` runs that take more than a few seconds.
 
 ## 3. Git and files
 
@@ -41,6 +42,7 @@ The owner uses this PC while you work.
 4. In your own crate `Cargo.toml` you may add dependencies only as `name.workspace = true`, and you may add `windows` features. If you need a crate that the root `[workspace.dependencies]` table does not have, write a contract change request and work without it.
 5. Code from Backsight and Rewind (GPL-3) and Hindsight (PolyForm Noncommercial) is for reading only. Do not copy it.
 6. Do the work yourself. Start no sub-agents.
+7. The repository is public (https://github.com/zebwithb/fn8). Commit no personal data: no Windows user name, no absolute path of a home folder, no email address, no host name, and no list of the programs or games on this PC. Use paths relative to the repository in files. Fixtures and examples use invented data (the user `Sam`, games that everybody knows). Absolute paths belong only in your final chat message.
 
 ## 4. Quality
 

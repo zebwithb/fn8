@@ -150,6 +150,9 @@ The main thread writes these briefs after it reviews the wave 1 results, because
 | WP-H1 (later) | AMD and Intel GPUs: recorder encoder per vendor (`h264_amf`/`av1_amf`, `h264_qsv`/`av1_qsv`; capture and D3D11 video processor stay), export on D3D11 frames (`d3d11va` decode, `scale_d3d11`) instead of CUDA; profiles fall back per vendor. Owner: "can we add support for amd cards? should be a sidegrade and good for a later update". Needs an AMD PC for the owner test. | omp Opus, high | E1, X2 |
 | WP-F1 (later) | Smaller FFmpeg: drop `avdevice` (unused, 5 MB) and build a minimal LGPL FFmpeg with only fn8's codecs and filters; ship the LGPL text and the source link | omp Opus, medium | X2 |
 | [WP-UP3](workplan/WP-UP3.md) | Install and update from GitHub Releases: signed manifest (Ed25519), delta download, `fn8-setup.exe`, `Online check` opt-out | omp Opus, high | UP1, UP2 |
+| [WP-G2](workplan/WP-G2.md) | Game index: a data file of games and non-games, the games of the PC from launcher data (Steam, Epic, Riot, Battle.net, Ubisoft, EA, GOG, Xbox), game folders (`games.folders`), game names, and the row `Folders`. Owner: "need to work on game detection index, directory and adding executables" | omp Opus, high | G1, REC, U2 |
+| [WP-D8](workplan/WP-D8.md) | Design: Settings > Games with the game list (sources, a switch for each game, folders, add a program) | omp Fable, high | D3 |
+| WP-U4 (next) | Build the game list of WP-D8 in `ui/` and `fn8-ui` on the engine of WP-G2, after the owner approves the screens | omp Opus, medium | G2, D8 |
 | WP-Q1 | End-to-end tests: synthetic source to saved clip under each limit | agy Gemini Neon, high | REC |
 | WP-D2 | Design review of the built UI against design v2 | omp Fable, high | U2, U3 |
 
