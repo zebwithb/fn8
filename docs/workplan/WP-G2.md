@@ -82,18 +82,18 @@ A game folder is the install folder of one game. A library folder holds game fol
 | Source | Read | Name | Game folder | Leave out |
 |---|---|---|---|---|
 | `steam` | The Steam folder: `HKCU\Software\Valve\Steam`, value `SteamPath` (fallback: `HKLM\SOFTWARE\WOW6432Node\Valve\Steam`, value `InstallPath`). The libraries: each `path` in `steamapps\libraryfolders.vdf`. The games: each `steamapps\appmanifest_<id>.acf`. | `name` | `<library>\steamapps\common\<installdir>` | An app ID in `steam_not_games`: its folder is known as not a game. A manifest whose folder is missing. |
-| `epic` | `%ProgramData%\Epic\EpicGamesLauncher\Data\Manifests\*.item` (JSON) | `DisplayName` | `InstallLocation` | A file without `"games"` in `AppCategories` (engines, plugins). An empty `InstallLocation`. |
+| `epic` | `%ProgramData%\Epic\EpicGamesLauncher\Data\Manifests\*.item` (JSON) | `DisplayName` | `InstallLocation` | A file without `"games"` in `AppCategories` (engines, plugins). A file whose `MainGameAppName` is not equal to its `AppName` (extra content). A file with `bIsIncompleteInstall` true. An empty `InstallLocation`. |
 | `riot` | Uninstall keys with the name `Riot Game <product>.<patchline>` | `DisplayName` | `InstallLocation` | The Riot Client (`Riot Game Riot_Client.`) |
 | `battle_net` | Uninstall keys whose `UninstallString` has `Blizzard Uninstaller.exe` | `DisplayName` | `InstallLocation` | The launcher (key `Battle.net`) |
-| `ubisoft` | Uninstall keys with the name `Uplay Install <number>` | `DisplayName` | `InstallLocation` | |
+| `ubisoft` | `HKLM\SOFTWARE\WOW6432Node\Ubisoft\Launcher\Installs\<id>`, value `InstallDir` | `DisplayName` of the uninstall key `Uplay Install <id>`. Else the folder name. | `InstallDir` | |
 | `ea` | Uninstall keys whose `UninstallString` has `\EAInstaller\` | `DisplayName` | `InstallLocation` | |
 | `gog` | `HKLM\SOFTWARE\WOW6432Node\GOG.com\Games\<id>` | `gameName` | `path` | An entry with a `dependsOn` value (extra content) |
-| `xbox` | `<drive>:\XboxGames` on each fixed drive is a library folder | Folder name | Each folder in it that has a `Content` folder | |
+| `xbox` | `<drive>:\XboxGames` on each fixed drive is a library folder. The hidden file `<drive>:\.GamingRoot` can name another folder: read it if you can, else use `XboxGames` only. | `DefaultDisplayName` of `ShellVisuals` in `Content\MicrosoftGame.config`, if it does not start with `ms-resource`. Else the folder name. | Each folder in it that has `Content\MicrosoftGame.config` | |
 | `folder` | Each entry of `games.folders` is a library folder | Folder name | Each folder directly in it | An entry that is a drive root or that holds the Windows folder: ignore it and log it once. |
 
 1. Uninstall keys: `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall` in `HKLM` (the 64-bit and the 32-bit view) and in `HKCU`.
 2. Each `steamapps\common` folder is a library folder too.
-3. The formats of `steam`, `epic`, `riot` and `battle_net` are measured on a real PC. Check the formats of `ubisoft`, `ea`, `gog` and `xbox` against a public source (for example the library plugins of Playnite, which are open source: read them, copy no code) and cite the source in your report. If a format is different, follow the source and say so.
+3. The formats of `steam`, `epic`, `riot` and `battle_net` are measured on a real PC. The integrator compared `epic`, `ubisoft`, `ea`, `gog` and `xbox` with an open-source scanner (MIT license): https://github.com/VantaCode420/SmartHdrManager/blob/main/Library.cs. The table has the result. Read that file or the library plugins of Playnite for more detail. Write your own code: copy none. Cite your sources in your report. If a format is different, follow the source and say so.
 4. Paths: compare with no case, `/` equal to `\`, no `\\?\` prefix, and only at a folder border (`d:\games\ab` is not below `d:\games\a`). The registry of one launcher has `C:/Riot Games/VALORANT/live`.
 5. A source that fails (a missing key, a broken file) gives no games and one log line. It never removes the games of another source, and it never panics.
 6. The readers of the disk and the registry are thin. The parsers take plain data (text, or a list of key name and values), so that fixtures test them.
