@@ -2395,6 +2395,209 @@ button.thumb-cell.is-hover {
   padding: 0;
 }
 
+/* ---------- Settings: Games (the index) ---------- */
+
+/* The section Games takes the height of the pane. The index scrolls, the page does not.
+   In a window that is too low for 5 rows of the index, the pane scrolls. */
+.settings-pane--fill {
+  display: flex;
+  flex-direction: column;
+}
+
+.settings-group--fill {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.settings-group--fill > * {
+  flex: none;
+}
+
+/* A folder in a cell: a long path is cut, and the title has the full path. */
+.exe > .exe-path {
+  display: block;
+  max-width: 240px;
+  overflow: hidden;
+  line-height: 22px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+}
+
+/* A folder that fn8 cannot open: a warning mark at the left of its cell. */
+.exe > .mark {
+  align-self: stretch;
+  width: 22px;
+  height: auto;
+  padding: 0;
+  border-width: 0 var(--line) 0 0;
+}
+
+.exe > .mark .ico {
+  width: 12px;
+  height: 12px;
+}
+
+.exe--missing .exe-path {
+  color: var(--text-secondary);
+}
+
+/* A menu below its button, in line with the right edge of the button. */
+.menu-anchor {
+  position: relative;
+  display: inline-flex;
+}
+
+.menu-anchor > .menu {
+  position: absolute;
+  top: calc(100% + var(--space-1));
+  right: 0;
+  z-index: 5;
+}
+
+/* The row above the index: the name, the count, then Off only, Search and Add game. */
+.game-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-6);
+  min-height: 44px;
+  border-bottom: var(--line) solid var(--stroke-control);
+}
+
+.game-count {
+  color: var(--text-secondary);
+  font: var(--font-caption);
+}
+
+.game-head-end {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.game-head .search {
+  width: 184px;
+}
+
+.settings-group--fill > .game-list,
+.settings-group--fill > .game-empty {
+  flex: 1;
+  min-height: 160px;
+}
+
+/* The list keeps the room of its scroll bar at all times, so that the switches do not move when it
+   gets one. In the section, that room is outside the column of the rows above. */
+.game-list {
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.settings-group--fill > .game-list {
+  margin-right: calc(-1 * var(--scrollbar-size));
+}
+
+/* One game: the name, the source, Remove (an added program only), the switch. */
+.game {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: 32px;
+  padding: 0 var(--space-2);
+  border-bottom: var(--line) solid var(--stroke);
+}
+
+.game:hover,
+.game:focus-within {
+  background: var(--surface-hover);
+}
+
+.game-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.game-source {
+  flex: none;
+  width: 80px;
+  color: var(--text-tertiary);
+  font: var(--font-caption);
+  white-space: nowrap;
+}
+
+/* Each row keeps the room of Remove, so that the switches are in one column. */
+.game-remove {
+  flex: none;
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  padding: 0;
+}
+
+button.game-remove:hover {
+  background: var(--inv);
+  color: var(--on-inv);
+}
+
+.game-remove .ico {
+  width: 10px;
+  height: 10px;
+}
+
+/* The switch of a row is a button with role="switch". aria-checked is the only place for the
+   state, so the look cannot disagree with it. */
+.game-toggle {
+  display: inline-flex;
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.game-toggle[aria-checked="false"] .switch-cell--off,
+.game-toggle[aria-checked="true"] .switch-cell--on {
+  border-color: var(--inv);
+  background: var(--inv);
+  color: var(--on-inv);
+  font-weight: 700;
+}
+
+/* Auto start is off: the switch keeps its state as the bold cell, and has no fill. */
+.game-toggle:disabled {
+  cursor: default;
+}
+
+.game-toggle:disabled .switch-cell {
+  border-color: var(--stroke);
+  background: transparent;
+  color: var(--text-disabled);
+}
+
+/* A game that does not start the buffer: it is off, or Auto start is off. */
+.game:has(.game-toggle[aria-checked="false"]) .game-name,
+.game:has(.game-toggle:disabled) .game-name {
+  color: var(--text-tertiary);
+}
+
+/* A row that the user added a moment ago, for 2 s (--dur-confirm). */
+.game.is-new {
+  outline: var(--line-strong) solid var(--text);
+  outline-offset: calc(-1 * var(--line-strong));
+}
+
+.game-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  color: var(--text-secondary);
+}
+
 /* ---------- First run ---------- */
 
 .firstrun {

@@ -498,7 +498,7 @@ A clip that fn8 saved before the separate tracks has only the mixed sound. A cli
 
 ## 7. Settings
 
-Mockups: `settings.html` (Clip), `settings-capture.html`, `settings-audio.html`, `settings-save.html`, `settings-storage.html`, `settings-games.html`, `settings-app.html`.
+Mockups: `settings.html` (Clip), `settings-capture.html`, `settings-audio.html`, `settings-save.html`, `settings-storage.html`, `settings-games.html` and 11 more pages for Games (section 14.1), `settings-app.html`.
 
 ### 7.1 Layout
 
@@ -534,9 +534,9 @@ Section 10.6 gives the tooltip of each row.
 | Storage | `Folder` | The path, `Change`, `Open` | `storage.folder` |
 | Storage | `Cap` | Number field with `GB`, and a switch | `storage.cap_bytes` |
 | Games | `Auto start` | Switch | `games.auto_arm` |
-| Games | `Now` | Data: the status symbol and the game that fn8 records. `None` if no game. | `Status.game` |
-| Games | `Always` | Programs, and Add (plus symbol) | `games.allow` |
-| Games | `Never` | Programs, and Add (plus symbol) | `games.deny` |
+| Games | `Now` | Data: the status symbol and the game that fn8 records, then `Ignore`. With no game: `None`. (Section 14.6) | `Status.game`, `games.deny` |
+| Games | `Folders` | One cell for each folder, with a cross. Then `Add folder`. (Section 14.7) | `games.folders` |
+| Games | `Index` | The count, `Off` (only if a game is off), Search, `Add game`. Below it: the list of the games, one row for each game, with a switch. (Sections 14.3 to 14.5) | `games.allow`, `games.deny` |
 | App | `Startup` | Switch | `start_with_windows` |
 | App | `Theme` | Select: `Dark`, `Light`, `System` | `ui.theme` |
 | App | `Config` | The path of `config.toml`, and `Open` | |
@@ -548,7 +548,7 @@ More rules:
 1. The section `Save` replaces the sections Hotkey and Confirmation. The section `App` replaces Startup, Appearance and About. The row `Tray icon` (information only) is gone. The version is in the status bar.
 2. `Discord voice` is disabled when `Source` is `System` or `Off`. Its tooltip is then: `System audio already has the voice chat.`
 3. `Loudness` and `Bitrate` are disabled when `Source` is `Off` and `Microphone` is off.
-4. A program in a list is a cell with its name and a cross (`aria-label="Remove cs2.exe"`). Add opens a menu with the programs that have a window now, and the item `Other`.
+4. The rows `Always` and `Never` are gone (WP-D8). The index replaces them: a program that the user adds is a row with the source `Added`, a switch and a cross. Section 14 gives each control and the config change that it makes.
 5. `Key`, `Change`: the key has a dashed frame, and the buttons are replaced by `Cancel` with the hint `Esc`. The tooltip is: `Press the new key, or press Esc to cancel.`
 6. The warnings of the save key and the results of `Test` are info bars below the row (section 10.5).
 7. A change of `Length`, `Limit` or `Profile` while the recorder is buffering shows the info bar `Buffer restarts` for 4 s.
@@ -744,9 +744,16 @@ The numbers in a tooltip and in a `title` are computed (the limit, the range, th
 | Storage | `Folder` | `Change`, `Open` | `New clips go here, and fn8 does not move old clips.` |
 | Storage | `Cap` | `GB` | The 2 Storage tooltips of section 10.2 |
 | Games | `Auto start` | | `The buffer starts when a game window has focus and stays on until the game closes.` |
-| Games | `Now` | `None` | `fn8 records this game now.` |
-| Games | `Always` | `Other` | `Programs that always start the buffer when they have focus.` |
-| Games | `Never` | `Other` | `Programs that never start the buffer, also when they are in Always.` |
+| Games | `Now` | `Ignore` | `fn8 records this game now.` |
+| Games | `Now`, no game | `None` | `fn8 records no game now, so use Add game if your game runs.` |
+| Games | `Folders` | `Add folder` | `Folders with games that have no launcher: each folder inside is one game.` |
+| Games | `Folders`, a folder is missing | | `fn8 cannot open E:\Itch, so its games are not in the index until the drive is back.` With 2 folders or more: `fn8 cannot open 2 folders, so their games are not in the index until the drives are back.` |
+| Games | `Index` | `Add game`, `Off` (filter), `Search`, `Off`, `On` | `Games from your launchers, folders and programs: a game that is on starts the buffer in each window size.` |
+| Games | `Index`, `Auto start` is off | | `Auto start is off, so only an added program that is on starts the buffer.` |
+| Games | `Index`, the sources | `Steam`, `Epic`, `Riot`, `Battle.net`, `Ubisoft`, `EA`, `GOG`, `Xbox`, `Folder`, `Added` | |
+| Games | `Index`, no game | `No games` | `fn8 found no launcher game, so add a folder or a program, and a fullscreen program still starts the buffer.` |
+| Games | `Index`, no search result | `No match`, `Clear` | |
+| Games | Menu of `Add game` | The file name and the folder name of each program (data), then `Browse…` | |
 | App | `Startup` | | `fn8 starts in the tray with Windows and opens no window.` |
 | App | `Theme` | `Dark`, `Light`, `System` | `Dark is black and light is white.` |
 | App | `Config` | `Open` | `A change applies at once, and fn8 keeps the comments in the file.` |
@@ -758,7 +765,7 @@ The numbers in a tooltip and in a `title` are computed (the limit, the range, th
 
 Section names: `Clip`, `Capture`, `Audio`, `Save`, `Storage`, `Games`, `App`.
 
-`aria-label` of the symbol buttons: `Play sound`, `Add program to Always`, `Add program to Never`, `Remove ` and the program name.
+`aria-label` of the symbol buttons: `Play sound`, `Remove ` and the folder or the program name. Section 14.10 gives each other name of the section Games for a screen reader.
 
 ### 10.7 First run and Keys lists
 
@@ -918,3 +925,287 @@ Packages: WP-X1 (export engine, cuts), WP-A4 (separate tracks), WP-U3 (builds th
 | Crop formats other than 9:16, a crop that moves, a blurred background | One format and one position: 1 key. |
 | Fonts, colors, animation and several lines for text | One style that is readable on each picture. |
 | Transitions, music, stickers, freeze frame, subtitles | Not in the owner's 5 edits. |
+
+## 14. Settings > Games: the index (WP-D8)
+
+Status: design, 2026-12-06. WP-U4 builds it on the engine of WP-G2 (`docs/workplan/WP-G2.md`). The owner said: "need to work on game detection index, directory and adding executables".
+
+What went wrong before, and the answer of this design:
+
+| Before | Now |
+|---|---|
+| fn8 did not record a game in a window. The owner did not find the row `Always`, or the word did not say what the row does. | `Add game` is a button with words, 2 rows below `Now`. The game is in the index after 2 clicks. |
+| A screen capture tool started the buffer as a game. | `Ignore` is next to the name in `Now`: 1 click. |
+| The user did not see which games fn8 knows. | The index: one row for each game, with its source and a switch. |
+
+### 14.1 Mockups
+
+| Mockup | Content |
+|---|---|
+| `settings-games.html` | 8 games from 3 launchers, 1 folder with 2 games, 1 added program. fn8 records Valorant. |
+| `settings-games-many.html` | 44 games: the index scrolls, the page does not |
+| `settings-games-search.html` | Search with the text `ha`: 3 of 44 games |
+| `settings-games-add.html` | No game now. The menu of `Add game` is open. |
+| `settings-games-added.html` | The program is a new row of the index |
+| `settings-games-folder.html` | A second folder, its 3 games, the snackbar `Folder added` |
+| `settings-games-off.html` | One game is off. The keyboard focus is on its switch. |
+| `settings-games-ignored.html` | After `Ignore`: the program is a row that is off, and the snackbar has `Undo` |
+| `settings-games-missing.html` | A folder on a drive that is not connected |
+| `settings-games-empty.html` | A PC with no game |
+| `settings-games-auto-off.html` | `Auto start` is off |
+| `settings-games-keys.html` | The Keys list of the section |
+
+All games, programs and folders in the mockups are invented.
+
+### 14.2 Terms
+
+| Term | Meaning |
+|---|---|
+| Index | The list of the games that fn8 knows on this PC. The owner's word. |
+| Game | One row of the index |
+| Scan game | A game that the scan of WP-G2 found: from a launcher, or from a folder of `games.folders`. Its source is `Steam`, `Epic`, `Riot`, `Battle.net`, `Ubisoft`, `EA`, `GOG`, `Xbox` or `Folder`. |
+| Added program | A row that comes from an entry of `games.allow` or `games.deny`. Its source is `Added`. |
+| On, off | A game that is on starts the buffer. fn8 ignores a game that is off. |
+| Fits | An entry fits a program by the rule of WP-G2 section 4: the file name, the full path, or a folder above the program. |
+
+The words `Always` and `Never` are gone. One switch for each game says the same with the 2 words that each other setting has: `Off` and `On`.
+
+### 14.3 Layout
+
+From top to bottom, 640 px wide:
+
+1. `Auto start`, `Now`, `Folders`: 3 rows of 44 px, as each settings row.
+2. The head of the index, 44 px: `Index`, a help glyph and the count at the left. At the right: `Off` with a count (only if a game is off), Search, `Add game` with the hint `A`.
+3. The index: one row of 32 px for each game. It takes the rest of the height.
+
+Rules:
+
+1. The index scrolls. The page and the pane do not scroll. In a window of 1280 x 800 the index is 500 px high and shows 15 rows (measured in `settings-games-many.html`).
+2. The index is at least 160 px high (5 rows). Only in a window that is too low for that, the pane scrolls.
+3. The index keeps the room of its scroll bar (10 px) at the right of the 640 px, at all times. Thus the switches do not move when the count of rows changes.
+4. One row, from left to right: the name, the source (80 px), Remove (cross, 24 px, only for an added program), the switch.
+5. The count is the count of the rows: `11`. With a search text or with `Off` pressed: found and total, `3/44`.
+6. The scan takes less than 1 s, so there is no progress state. The UI reads the games when the section opens, and again after each change of `games.folders`.
+
+### 14.4 The rows of the index
+
+The index has:
+
+1. One row for each scan game.
+2. One row for each entry of `games.allow`.
+3. One row for each entry of `games.deny` that is not the folder of a scan game. Paths are compared by the rule of WP-G2 section 3.4 (no case, `/` is equal to `\`).
+4. An entry that is in both lists is one row. It is off, because `games.deny` wins.
+5. An entry of `games.deny` below a folder of `games.folders` that is missing has no row while the folder is missing. The entry stays in the config.
+
+| Part | Scan game | Added program |
+|---|---|---|
+| Name | The name from the scan | The last part of the entry: `osu!.exe`, or the folder name |
+| Source | The source of the scan | `Added` |
+| `title` of the row | The folder of the game | The entry as it is in the config |
+| Switch is on | No entry of `games.deny` is equal to the folder of the game | The entry is in `games.allow` and not in `games.deny` |
+| Remove | No | Yes |
+
+The order is the name, with no case. There is one order and no sort menu.
+
+fn8 gives no other name to an added program: the row shows the file name. The clips of the program get the name of WP-G2 section 5.
+
+### 14.5 Controls and the config change of each
+
+"Append" adds one entry at the end of the list, only if the list does not have it. Each change writes `config.toml` at once.
+
+| Control | Config change |
+|---|---|
+| `Auto start` | `games.auto_arm` is `true` (on) or `false` (off) |
+| Switch of a scan game, to off | Append the folder of the game to `games.deny` |
+| Switch of a scan game, to on | Remove each entry of `games.deny` that is equal to the folder of the game |
+| Switch of an added program, to off | Remove the entry from `games.allow`. Append the same text to `games.deny`. |
+| Switch of an added program, to on | Remove the entry from `games.deny`. Append the same text to `games.allow`. |
+| Remove (cross) of an added program | Remove the entry from `games.allow` and from `games.deny` |
+| `Add game`, then a program | Step 1: remove each entry of `games.deny` that fits the program. Step 2: append the full path of the program to `games.allow`. Step 2 does not apply if an entry of `games.allow` fits the program, or if the program is below the folder of a scan game and `Auto start` is on. |
+| `Add game`, then `Browse…` | The file picker opens (filter: `.exe`). Then the same 2 steps with that program. |
+| `Add folder` | The folder picker opens. Append the folder to `games.folders`. |
+| Remove (cross) of a folder | Remove the folder from `games.folders`. The entries of `games.deny` stay. |
+| `Ignore` | Section 14.6 |
+| Search, `Off` | None |
+
+After a change:
+
+1. `Add game`: the index scrolls to the row of the program (or of its scan game), and the row has a 2 px frame for 2 s. If nothing changed, because fn8 records the program already, the result is the same.
+2. `Add folder`: the new cell shows, the new games have the frame, and a snackbar gives the count (section 14.9). fn8 refuses a drive root and a folder that holds the Windows folder (snackbar `Not a game folder`). A folder that is in the list is not added again: its cell gets the focus.
+3. Remove of an added program or of a folder: the row or the cell goes away, and a snackbar has `Undo` for 8 s.
+4. A switch has no snackbar: the same switch takes the change back.
+5. `Undo` and Ctrl+Z set `games.folders`, `games.allow` and `games.deny` to the values before the action.
+
+`Add game` uses the full path, not the file name. Thus a second program with the same file name (`game.exe`, `launcher.exe`) does not start the buffer. The config file still accepts a file name, and the index shows it.
+
+### 14.6 `Now`, `Ignore` and the menu of `Add game`
+
+`Now`:
+
+| State | Content |
+|---|---|
+| fn8 records a game | The status symbol of section 3.3, the name (`Status.game`), and the button `Ignore` |
+| No game | The empty frame symbol and `None` |
+
+`Ignore` is for a program that is not a game (a capture tool, a player), and for a game that the user does not want in clips. It applies to the program that fn8 records now. The first rule that fits:
+
+1. The program is below the folder of a scan game: the same as the switch of that game, to off.
+2. An entry of `games.allow` fits the program: the same as the switch of that row, to off.
+3. Else: append the full path of the program to `games.deny`. The index gets a new row with the source `Added`, and it is off.
+
+Then: fn8 stops the buffer for that program, `Now` shows `None`, the row has the frame for 2 s, and the snackbar `Ignored` has the name and `Undo`. The switch of the row turns the program on again at each later time.
+
+The menu of `Add game`:
+
+1. It lists each program that has a window now, in the order of the file name. One item: the file name, then the name of its folder in the hint color. The `title` is the full path.
+2. It leaves out: fn8, each program of the built-in list of programs that are not games (browsers, players, capture tools, launchers), and each program that fn8 records already at its next focus in each window size.
+3. A scan game that is off, and each game while `Auto start` is off, is in the menu: the user gets the same fix in the same place.
+4. After a separator: `Browse…`. With no program to list, the menu has only `Browse…`.
+5. The first item is active when the menu opens. Up, Down and Enter select. Esc closes the menu and gives the focus back to `Add game`.
+
+### 14.7 `Folders`
+
+1. One cell for each entry of `games.folders`: the path and a cross. A path that is longer than 240 px is cut, and the `title` has the full path. The cells wrap to a second line.
+2. `Add folder` is a button with the plus symbol and 2 words. WP-G2 builds this row with a plus symbol only: change it. The owner did not find the plus symbol of `Always`.
+3. A missing folder (the drive is not connected, or the folder is gone): the cell has the warning mark (mid gray, exclamation mark) at its left, and its `title` is `E:\Itch is missing`. The tooltip of the row says what follows (section 10.6). The folder stays in the config, and its games come back with the drive.
+4. The games of a folder are rows of the index with the source `Folder`. The `title` of the row gives the folder.
+
+### 14.8 The shortest paths
+
+The case of the brief: "my game runs and fn8 does not record it". Start: the section Games. End: fn8 records the game at its next focus.
+
+| Step | Click | Key |
+|---|---|---|
+| 1 | `Add game` | A |
+| 2 | The program in the menu | Down to the program, then Enter |
+
+2 clicks. The target was 2 or fewer. `settings-games-add.html` shows the screen after click 1, and `settings-games-added.html` after click 2.
+
+| Task | Clicks |
+|---|---|
+| My game runs and fn8 does not record it | 2 |
+| The same, and the row of the game is visible and off | 1: its switch |
+| The same, because `Auto start` is off | 1: `Auto start` (each game), or 2: `Add game` (this game only) |
+| fn8 records a program that is not a game | 1: `Ignore` |
+| Turn a game off, or on again | 1: its switch |
+| Find the games that are off | 1: `Off` |
+| Add a folder with games | 1, then the folder picker |
+| Add a program that does not run | 2, then the file picker |
+| Remove a folder or an added program | 1 |
+
+A program of the built-in list of programs that are not games is not in the menu. `Browse…` adds it, and `games.allow` wins over that list.
+
+### 14.9 States and text
+
+States with no color (additions to section 9):
+
+| State | Signal |
+|---|---|
+| Game is on | The cell `On` is inverse and bold. The name has the text color. |
+| Game is off | The cell `Off` is inverse and bold. The name is gray (`--text-tertiary`). |
+| Scan game while `Auto start` is off | The switch is disabled: no fill, and the bold cell still gives its state. The name is gray. |
+| Row that is new | 2 px frame in the text color for 2 s |
+| Folder is missing | Warning mark in its cell |
+| `Off` filter is on | The button has the pressed look (`aria-pressed="true"`), and the count is `2/44` |
+| Menu is open | `Add game` has the pressed look and `aria-expanded="true"` |
+
+More states:
+
+1. No game (`settings-games-empty.html`): the count is `0`. In the place of the index: the mark `i`, `No games` and a help glyph.
+2. No search result: the mark `i`, `No match` and the button `Clear`, as in the library (section 5.7).
+3. `Off` is a toggle button with the count of the rows that are off. It shows only if a row is off. Pressed, the index shows only those rows. It works together with the search. A row that the user turns on stays visible until the filter changes.
+4. Search looks in the name, the source and the entry of an added program. It is not case-sensitive. The found text is inverse in the name. The field, its key `/` and its Esc rule are the same as in the library (section 5.7).
+5. `Auto start` off (`settings-games-auto-off.html`): the switch of each scan game is disabled. An added program keeps its switch. The tooltip of `Index` changes (section 10.6).
+
+Snackbars (additions to section 10.4):
+
+| Event | Symbol | Text | Then |
+|---|---|---|---|
+| `Add folder` | Check | `Folder added` | The count of new games: `3 games` |
+| `Add folder` with a drive root or a folder that holds Windows | Cross | `Not a game folder` | |
+| `Ignore` | | `Ignored` | The name, and the button `Undo` with the hint `Ctrl+Z` |
+| Remove of a folder or of an added program | | `Removed` | The path or the name, and the button `Undo` with the hint `Ctrl+Z` |
+
+### 14.10 Names for a screen reader, and the markup of a row
+
+| Element | Name |
+|---|---|
+| The index (`ul`) | `aria-label="Index"` |
+| A row (`li.game`) | `aria-label="Hades II, Steam"`: the name and the source |
+| The switch of a row (`button.game-toggle`, `role="switch"`) | `aria-label="Record Hades II"`, with `aria-checked="true"` or `"false"` |
+| Remove of an added program | `aria-label="Remove osu!.exe"` |
+| Remove of a folder | `aria-label="Remove D:\Games"` |
+| Warning mark of a missing folder | `role="img"`, `aria-label="Missing"` |
+| `Ignore` | `aria-label="Ignore Valorant"`, `title="Ignore Valorant: fn8 never records it"` |
+| `Add game` | `aria-haspopup="menu"`, `aria-expanded`, `title="Add a program as a game (A)"`. The menu: `aria-label="Add game"`. |
+| `Off` | `aria-label="Off only"`, `title="Off only"`, `aria-pressed` |
+| Search | `aria-label="Search games"` |
+
+1. `aria-checked` on the switch is the only place for the state of a game. The styles read it: the inverse cell (`.game-toggle[aria-checked="true"] .switch-cell--on`) and the gray name (`.game:has(.game-toggle[aria-checked="false"])`). Thus the look cannot disagree with the state.
+2. The styles are in `components.css` under `Settings: Games (the index)`: `.settings-pane--fill`, `.settings-group--fill`, `.game-head`, `.game-list`, `.game`, `.game-toggle`, `.game-empty`, `.menu-anchor`, `.exe-path`. No token is new.
+
+### 14.11 Keyboard
+
+Each action of the section works with the keyboard.
+
+1. Tab order: `Auto start`, `Now` (`Ignore`), `Folders` (each cross, `Add folder`), `Index` (`Off`, Search, `Add game`), the index, the status bar. Each help glyph is a stop before its control.
+2. The index is one Tab stop, as the game list of the library (section 5.2). The focus is on the switch of one row. Up and Down move by one game. Home and End go to the first and the last game. Page Up and Page Down move by one page. The row with the focus scrolls into view.
+3. Space or Enter changes the switch. Del removes an added program.
+4. `A` opens the menu of `Add game`. `/` and Ctrl+F put the focus in Search. A letter key types a letter while a field has the focus.
+5. Ctrl+Z is `Undo` while a snackbar with `Undo` shows.
+
+The Keys list of the section Games (`settings-games-keys.html`). It replaces the list of section 10.7 while this section shows:
+
+| Key | Text | What it does |
+|---|---|---|
+| Tab | `Next` | |
+| Up/Down | `Move` | In the section list: the section, as before. In the index: one game. |
+| Space | `On/Off` | The switch of the game with the focus |
+| Del | `Remove` | An added program in the index |
+| A | `Add game` | Opens the menu |
+| / | `Search` | |
+| Ctrl+Z | `Undo` | |
+| Ctrl+1 | `Library` | |
+
+No conflict: the settings used only Tab, Up/Down, Ctrl+1, Ctrl+, and `?` before. `/` and Ctrl+Z do the same as in the library. Up/Down act on the list that has the focus. `A` has no Ctrl, and it is off while a field has the focus and while `Key` waits for a new save key (a different section). The save key (F8) is not a key of the UI.
+
+### 14.12 Checks (additions to section 12)
+
+| Check | Fails when |
+|---|---|
+| mockups: games | A row of the index (`.game`) has no accessible name, or its name does not contain the name that it shows. A row does not have exactly 1 switch. The switch (`.game-toggle`) is not a button, does not name the game, or has no state (`aria-checked` or `aria-pressed`, `true` or `false`). The bold cell of the switch does not agree with that state. A switch is outside a row. |
+| mockups: games, the list | The index (`.game-list`) has no name or does not scroll. The index ends below the window. The index makes a container or the page higher than its box (the list must scroll, not the page). No mockup has an index of 40 games or more. |
+| mockups: overflow | Also for the head of the index, each row and each folder cell |
+| mockups: words | The source of a row (`.game-source`) is a label (3 words or fewer) |
+
+The self-test has 77 cases now (section 13.3 says 65). The 12 new cases: an index of 40 games that scrolls (must pass), the real mockups (must pass), and 10 bad inputs: no name on a row, a name that is not the name of the game, no state on a switch, a switch that does not name the game, a switch that is not a button, a row with no switch, a game that is off and looks on, an index of 40 games that does not scroll, an index of 40 games that makes the page higher, and mockups with 39 games in the longest index.
+
+### 14.13 Decisions that the integrator must know
+
+Contract change requests (the design works without each of them, with the limit that the row gives):
+
+| # | File | Change | Without it |
+|---|---|---|---|
+| 1 | `crates/fn8/src/game.rs` (`GameController`, WP-G2) | After a config reload: if an entry of `games.deny` fits the game that is armed, fn8 disarms it. Today the doc comment says: "The armed game stays armed, also if the new rules would not arm it." | `Ignore` and a switch to off apply when the program ends. Until then fn8 records it, and `Now` shows its name. |
+| 2 | `crates/fn8-types/src/ipc.rs` (`Status`) | A new field with the full path of the program of the armed game, for example `game_path: Option<PathBuf>`. | The UI takes the program that runs and that has the name `Status.game` by the name rule of WP-G2 section 5. If there is not exactly 1 such program, `Ignore` is disabled. |
+
+More decisions:
+
+1. No config field is new. `games.allow`, `games.deny` and `games.folders` hold all that the section shows.
+2. The UI needs from `fn8-ui.exe` (WP-U4): the games of the scan (name, source, folder), which folders of `games.folders` are missing, and the programs that have a window with their full path. The filter of the menu (section 14.6 rule 2) needs the decision function of `fn8-games`.
+3. `Ignore` of a program that fn8 knows from the name list of its index file (WP-G2 section 2, `games`) writes the full path to `games.deny`. `games.deny` wins over that list.
+4. The component sheet (`components.html`) still shows the old menu `Add program` with the item `Other`. The sheet is not a file of WP-D8. The menu of this section is in `settings-games-add.html`.
+5. A headless browser hides scroll bars, so `settings-games-many.html` shows no scroll bar. The product shows the square scroll bar of section 3.1 in the 10 px at the right of the rows.
+6. Nobody used this design with a real pointer or a real keyboard. The mockups are static. The owner must accept the look.
+
+### 14.14 Not in this version
+
+| Left out | Reason |
+|---|---|
+| A name that the user gives to an added program | It needs a config field. The file name is enough to find the row, and the clips get the name rule of WP-G2. |
+| A menu to sort, a filter for each source | The search finds a name and a source (`steam`). 200 games need no more. |
+| Cover art, icons, "last played", play time | The owner wants a minimal list of text. fn8 reads no such data. |
+| A mark in the index for the game that fn8 records now | `Now` is 2 rows above the index, with the fix (`Ignore`). |
+| Settings for one game (its own key, limit or profile) | Not in the owner's 3 words. Each game uses the settings of the other sections. |
+| A drop of a program file on the window | `Add game` and `Browse…` do the same in 2 clicks. |
+| A button to scan again | The scan runs when the section opens and takes less than 1 s. |
