@@ -26,7 +26,8 @@
           >{#each snack.keys as key, index (key)}{#if index > 0}+{/if}<span class="kbd">{key}</span>{/each}</span
         >
       {/if}
-      {#if snack.badge}<SizeBadge bytes={snack.badge.bytes} limit={snack.badge.limit} />{/if}
+      {#if snack.tag}<span class="kind-tag">{snack.tag}</span>{/if}
+      {#if snack.badge}<SizeBadge bytes={snack.badge.bytes} limit={snack.badge.limit} edited={snack.badge.edited} />{/if}
       {#if snack.action}
         {@const action = snack.action}
         <button

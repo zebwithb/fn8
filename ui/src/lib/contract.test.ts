@@ -603,7 +603,7 @@ describe("export errors", () => {
   test("each Rust error text that the editor names gets its own info bar", () => {
     const [copy, missing, smooth, text, other] = exportErrors as string[];
     expect(copy).toBe(COPY_NEEDS_REENCODE);
-    expect([copy, missing, smooth, text, other].map((e) => exportFailure(e).title)).toEqual(["Needs Export", "Smooth missing", "Smooth failed", "Text failed", "Export failed"]);
+    expect([copy, missing, smooth, text, other].map((e) => exportFailure(e).title)).toEqual(["Needs Save", "Smooth missing", "Smooth failed", "Text failed", "Export failed"]);
     expect(exportFailure(missing).retry).toBe(false);
     expect(exportFailure(other).retry).toBe(true);
   });

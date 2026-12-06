@@ -39,12 +39,15 @@ export function mbps(bps: number): string {
   return (bps / 1_000_000).toFixed(2);
 }
 
-/** The target of a job in the queue (design/v2/spec.md section 15.8): `Fit 20 MB`, `100 MB`, `20 Mbps`, `Quality 80`. */
+/**
+ * The target of a job in the queue (design/v2/spec.md sections 15.8 and 16.10): `Source`, `Fit 20 MB`,
+ * `100 MB`, `20 Mbps`, `Quality 80`, or `Quick cut` for the copy with no encode.
+ */
 export function targetText(target: ExportTarget, keyframeCopy = false): string {
-  if (keyframeCopy) return "Save copy";
+  if (keyframeCopy) return "Quick cut";
   switch (target.kind) {
     case "original":
-      return "Original";
+      return "Source";
     case "fit_20mb":
       return "Fit 20 MB";
     case "fit_50mb":
@@ -218,7 +221,7 @@ export interface ExportFailure {
 /** The info bar for the error text of an export (the texts of fn8_ui::BackendError). */
 export function exportFailure(text: string): ExportFailure {
   if (text === COPY_NEEDS_REENCODE) {
-    return { title: "Needs Export", tip: "Speed, crop, text, volume and Smooth need Export, because Save copy does not encode the video.", retry: false };
+    return { title: "Needs Save", tip: "Speed, crop, text, volume and Smooth need Save, because Quick cut does not encode the video.", retry: false };
   }
   if (text.startsWith("Smooth is not available")) {
     return { title: "Smooth missing", tip: "The Smooth helper files are missing, so turn Smooth off for this export.", retry: false };

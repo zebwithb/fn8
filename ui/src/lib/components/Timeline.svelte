@@ -444,7 +444,7 @@
     {/each}
     {#if ghostsDiffer}
       {#each ghosts as ghost (ghost.start_ms)}
-        <div class="ghost" style:left={percent(ghost.start_ms)} style:width={percent(ghost.end_ms - ghost.start_ms)} title="Save copy uses this range"></div>
+        <div class="ghost" style:left={percent(ghost.start_ms)} style:width={percent(ghost.end_ms - ghost.start_ms)} title="Quick cut uses this range"></div>
       {/each}
     {/if}
     <div class="playhead-grab" aria-hidden="true" style:left={percent(playheadMs)} onpointerdown={(event) => grab(event, "playhead", false)}>

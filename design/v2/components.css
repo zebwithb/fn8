@@ -260,6 +260,12 @@ mark {
   bottom: calc(100% + 6px);
 }
 
+/* For a glyph in the middle of a row (Original in the export panel, spec section 16.4): the tooltip is centered on it. */
+.help--center .tip {
+  left: 50%;
+  transform: translateX(-50%);
+}
+
 /* ---------- Mark: a state as a symbol ---------- */
 
 .mark {

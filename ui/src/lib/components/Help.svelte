@@ -8,13 +8,15 @@
   // Esc hides it and keeps the focus. Near the right or the bottom edge of
   // the window, the tooltip opens to the left or upward. `lines`: a tooltip
   // of data lines (for example the notes of an update) instead of `text`.
+  // `center`: the glyph is in the middle of a row, so the tooltip is centered on it.
   let {
     subject,
     text = "",
     lines = [],
     end = false,
     up = false,
-  }: { subject: string; text?: string; lines?: string[]; end?: boolean; up?: boolean } = $props();
+    center = false,
+  }: { subject: string; text?: string; lines?: string[]; end?: boolean; up?: boolean; center?: boolean } = $props();
 
   const id = `tip-${nextId++}`;
   let closed = $state(false);
@@ -48,6 +50,7 @@
 <span
   class="help"
   class:help--end={end || flipEnd}
+  class:help--center={center && !flipEnd}
   class:help--up={up || flipUp}
   class:is-closed={closed}
   role="none"
