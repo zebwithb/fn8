@@ -83,7 +83,7 @@ mod known {
     use windows::Win32::UI::Shell::{
         FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_LocalAppData,
         FOLDERID_Music, FOLDERID_Pictures, FOLDERID_RoamingAppData, FOLDERID_Videos,
-        KF_FLAG_DEFAULT, SHGetKnownFolderPath,
+        KF_FLAG_DONT_VERIFY, SHGetKnownFolderPath,
     };
     use windows::core::GUID;
 
@@ -105,8 +105,11 @@ mod known {
     }
 
     fn known_folder(id: &GUID) -> Option<String> {
+        // `KF_FLAG_DONT_VERIFY`: the rule needs the path only. Without the flag Windows
+        // opens the folder, which can take seconds for a folder on a network drive, and
+        // gives no path for a folder that is gone.
         // SAFETY: `id` is a known folder ID. The returned string is freed below.
-        let path = unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None) }.ok()?;
+        let path = unsafe { SHGetKnownFolderPath(id, KF_FLAG_DONT_VERIFY, None) }.ok()?;
         // SAFETY: `path` is a NUL-terminated string from the call above.
         let text = unsafe { path.to_string() }.ok();
         // SAFETY: frees the string of `SHGetKnownFolderPath` once.

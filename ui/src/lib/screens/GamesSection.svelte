@@ -84,8 +84,10 @@
   const filtered = $derived(query.trim() !== "" || offOnly);
   const tabKey = $derived(shown.some((row) => row.key === focusKey) ? focusKey : (shown[0]?.key ?? null));
   const missing = $derived(new Set((scan?.missing_folders ?? []).map(normalize)));
+  /** The folders of the settings, each text one time: a file that the user edits by hand can have a folder 2 times. */
+  const folders = $derived([...new Set(games.folders)]);
   const foldersTip = $derived.by(() => {
-    const gone = games.folders.filter((folder) => missing.has(normalize(folder)));
+    const gone = folders.filter((folder) => missing.has(normalize(folder)));
     if (gone.length === 1) return `fn8 cannot open ${gone[0]}, so its games are not in the index until the drive is back.`;
     if (gone.length > 1) return `fn8 cannot open ${gone.length} folders, so their games are not in the index until the drives are back.`;
     return TIP_FOLDERS;
@@ -203,7 +205,7 @@
     }
     const next = addFolder(games, folder);
     if (next === null) {
-      const at = games.folders.findIndex((known) => normalize(known) === normalize(folder));
+      const at = folders.findIndex((known) => normalize(known) === normalize(folder));
       folderCells?.querySelectorAll<HTMLElement>(".exe button")[at]?.focus();
       return;
     }
@@ -318,7 +320,7 @@
 <div class="setting">
   <div class="setting-name"><span>Folders</span><Help subject="Folders" text={foldersTip} /></div>
   <div class="setting-control" bind:this={folderCells}>
-    {#each games.folders as folder (folder)}
+    {#each folders as folder (folder)}
       {@const gone = missing.has(normalize(folder))}
       <span class="exe" class:exe--missing={gone} title={gone ? `${folder} is missing` : folder}
         >{#if gone}<span class="mark mark--mid" role="img" aria-label="Missing"><Icon name="bang" /></span>{/if}<span class="exe-path" data-content

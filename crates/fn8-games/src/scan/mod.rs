@@ -28,7 +28,8 @@ use crate::reg::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY, KEY_WOW
 /// One installed game.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Game {
-    /// Stable between scans: `steam:730`, `riot:valorant.live`, `folder:d:\games\celeste`.
+    /// Stable between scans, and one ID names one game of a scan: `steam:730`,
+    /// `riot:valorant.live`, `folder:d:\games\celeste`.
     pub id: String,
     /// The name from the launcher, safe for a Windows folder.
     pub name: String,
@@ -236,16 +237,22 @@ pub(crate) fn new_game(
     })
 }
 
-/// Joins the sources in the order of the scan: one folder gives one game (the first source
-/// wins), the games sorted by name.
+/// Joins the sources in the order of the scan: one folder gives one game, and one ID names
+/// one game (the app keys the rows of its index by the ID). The first source wins. The games
+/// are sorted by name.
 pub(crate) fn merge(parts: impl IntoIterator<Item = Found>) -> Scan {
     let mut scan = Scan::default();
     let mut game_folders = HashSet::new();
+    let mut ids = HashSet::new();
     let mut libraries = HashSet::new();
     let mut not_games = HashSet::new();
     for part in parts {
         for game in part.games {
-            if game_folders.insert(paths::normalize(&game.folder.to_string_lossy())) {
+            // A copy of a Steam library can have a second manifest with the same app ID.
+            if !ids.contains(&game.id)
+                && game_folders.insert(paths::normalize(&game.folder.to_string_lossy()))
+            {
+                ids.insert(game.id.clone());
                 scan.games.push(game);
             }
         }
@@ -374,6 +381,20 @@ pub(crate) mod tests {
         assert_eq!(scan.libraries.len(), 1);
         assert_eq!(scan.summary(), "Games: 2 found (Steam 1, Folder 1).");
         assert_eq!(Scan::default().summary(), "Games: 0 found.");
+    }
+
+    #[test]
+    fn two_games_with_one_id_give_one_game() {
+        let copies = Found {
+            games: vec![
+                game("steam:730", "Counter-Strike 2", Source::Steam, r"D:\A\CS2"),
+                game("steam:730", "Counter-Strike 2", Source::Steam, r"E:\B\CS2"),
+            ],
+            ..Found::default()
+        };
+        let scan = merge([copies]);
+        assert_eq!(scan.games.len(), 1);
+        assert_eq!(scan.games[0].folder, PathBuf::from(r"D:\A\CS2"));
     }
 
     #[test]

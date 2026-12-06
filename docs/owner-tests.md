@@ -205,17 +205,21 @@ When to run: at M2 (once the tray app exists).
 
 ## Test 5: Game detection and game names
 
-When to run: after the update with the game index (0.1.172 or later). The rules are in [games.md](games.md).
+When to run: after the update with the game list in Settings > Games (0.1.178 or later). The rules are in [games.md](games.md).
 
 1. Start a game from each launcher that you use (for example Steam, Riot, Battle.net) in windowed or "windowed fullscreen" mode.
 2. Click the game window. Check that the tray icon shows the Buffering state, and that the fn8 app shows the name of the game and not the name of its program file.
 3. Press `F8`. Check that the clip is in the folder with the name of the game.
-4. Open Settings > Games. Add your folder of games without a launcher to `Folders`. Start a game from that folder. Check that fn8 records it with the name of its folder.
-5. While fn8 records a game, add its program to `Never`. Check that the buffer stops at once. Then remove it from `Never`.
-6. Open a capture tool or a browser in fullscreen. Check that the buffer does not start.
+4. Open Settings > Games. Click `Add folder` and choose your folder of games without a launcher. Check that the message gives the count of games. Start a game from that folder. Check that fn8 records it with the name of its folder.
+5. Click `Add folder` and choose `Documents`. Check the message `Not a game folder`.
+6. Start a program that is not in `Index`. Click `Add game`, then the program. Check that it has a row with the source `Added`, and that fn8 records it.
+7. While fn8 records a program, click `Ignore` next to `Now`. Check that the buffer stops at once and that the row is `Off`. Then set its switch to `On`.
+8. Turn a game `Off` with its switch. Start the game. Check that the buffer does not start. Then set its switch to `On`.
+9. Open a capture tool or a browser in fullscreen. Check that the buffer does not start.
 
 ### What to paste back
 
 1. For each game: the launcher, the window mode, and whether the buffer started. (Yes or No.)
 2. Each game with a wrong name, and the name of its clip folder.
 3. Each program that started the buffer and is not a game.
+4. Each control of Settings > Games that did not work with the mouse or with the keyboard.

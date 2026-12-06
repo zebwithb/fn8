@@ -172,4 +172,46 @@ mod tests {
         let missing = missing_folders(&config, &sam(), |path| path == Path::new(r"D:\Games"));
         assert_eq!(missing, [PathBuf::from(r"E:\Itch")]);
     }
+
+    /// Live: the programs that have a window on this PC, through the rule of the menu. It
+    /// opens no window and prints no name of a program.
+    #[test]
+    #[ignore = "live: reads the programs that have a window on this PC"]
+    fn live_the_menu_of_this_pc_has_full_paths_one_time_each() {
+        let running = crate::system::window_programs().unwrap();
+        assert!(!running.is_empty(), "a desktop has a program with a window");
+        for program in &running {
+            assert!(program.path.is_absolute(), "a path that is not full");
+            let name = program.path.file_name().map(|name| name.to_string_lossy());
+            assert_eq!(name.as_deref(), Some(program.exe.as_str()));
+        }
+        let config = GamesConfig::default();
+        let pc = PcFolders::of_this_pc();
+        let (scan, _) = scan_games(&config, &pc);
+        let with_window = running.len();
+        let menu = add_menu(&config, scan, pc, running, None);
+        assert!(menu.len() <= with_window);
+        let keys: Vec<(String, String)> = menu
+            .iter()
+            .map(|p| {
+                (
+                    p.exe.to_lowercase(),
+                    paths::normalize(&p.path.to_string_lossy()),
+                )
+            })
+            .collect();
+        assert!(
+            keys.windows(2).all(|pair| pair[0] < pair[1]),
+            "the menu is not in the order of the file name, or has a program 2 times"
+        );
+        assert!(
+            keys.iter()
+                .all(|(exe, _)| !FN8_PROGRAMS.contains(&exe.as_str())),
+            "the menu lists a program of fn8"
+        );
+        println!(
+            "live menu: {with_window} programs with a window, {} items in the menu",
+            menu.len()
+        );
+    }
 }

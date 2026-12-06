@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.178
+
+- Settings > Games: `Index` lists your games. Each game has an `Off`/`On` switch.
+- `Add game` adds a program that runs now, in 2 clicks.
+- `Ignore` turns off the program that fn8 records now.
+- `Add folder` gives the count of games. fn8 refuses a folder that cannot hold games, such as Documents.
+
 ## 0.1.172
 
 - Finds installed games: Steam, Epic, Riot, Battle.net, Ubisoft, EA, GOG, Xbox. A known game records in any window size.
