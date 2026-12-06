@@ -52,6 +52,13 @@ Checks:
                 edited version. The Copy button of the editor says what it copies, and
                 it waits only for a Save job. A job of Save as new has the tag New, and
                 the size badge of a done Save has the pencil.
+              - the buffer follows the games (spec section 17): in a top bar, the recorder
+                status has a state and the Buffer switch has a rest state. The switch is
+                on only while the buffer records, and its look gives the same state. The
+                first cell reads Auto or Off, and it agrees with a status that says Auto
+                or Off. A status that records has a source, and only a buffer that
+                records the desktop has the tag Desktop. The switch points to the status
+                (aria-describedby) and says what a click does (title).
 6. self-test  Each check above gets a bad input (for example a 2 px radius, a blue text
               color, a sentence of 9 words, a tooltip that is always visible, a symbol
               button with no aria-label) and must report it. A check that cannot fail is
@@ -819,6 +826,63 @@ PAGE_TEST = r"""([allowedCharacters, noOverflowX, noOverflowY, isSheet, width, h
     }
   }
 
+  // ---- The buffer follows the games (spec section 17): the recorder status and the Buffer switch of a top bar agree.
+  const BUFFER_STATES = ["off", "auto", "buffering", "saving", "error"];
+  for (const bar of document.body.querySelectorAll(".topbar")) {
+    const status = bar.querySelector(".status");
+    const toggle = bar.querySelector(".switch");
+    if (status === null || toggle === null) continue; // the top bar of the first run
+    const state = status.getAttribute("data-state");
+    const rest = toggle.getAttribute("data-rest");
+    if (state === null && rest === null) continue; // a top bar of version 2
+    const full = nameOf(status);
+    const where = `${describe(status)} '${full}'`;
+    if (!BUFFER_STATES.includes(state)) {
+      add(`buffer: ${where}: the status has no state (data-state: off, auto, buffering, saving or error)`);
+      continue;
+    }
+    if (rest !== "auto" && rest !== "off") {
+      add(`buffer: ${where}: the Buffer switch has no rest state (data-rest: auto or off)`);
+      continue;
+    }
+    const input = toggle.querySelector('input[role="switch"]');
+    const first = toggle.querySelector(".switch-cell--off");
+    const second = toggle.querySelector(".switch-cell--on");
+    if (input === null || first === null || second === null) {
+      add(`buffer: ${where}: the Buffer switch does not have a switch input and 2 cells`);
+      continue;
+    }
+    const word = first.textContent.trim();
+    if (word !== (rest === "auto" ? "Auto" : "Off") || second.textContent.trim() !== "On") {
+      add(`buffer: ${where}: the first cell reads '${word}', and its rest state is ${rest}`);
+    }
+    const records = state === "buffering" || state === "saving";
+    if (input.checked !== records) add(`buffer: ${where}: the switch is ${input.checked ? "on" : "off"}, and the state is ${state}`);
+    // The bold cell of the switch is its state for the eye.
+    const bold = (cell) => Number(getComputedStyle(cell).fontWeight) >= 700;
+    if (bold(second) !== input.checked || bold(first) === input.checked) {
+      add(`buffer: ${where}: the look of the switch does not show its state (${input.checked ? "on" : "off"})`);
+    }
+    if (state === "auto" && rest !== "auto") add(`buffer: ${where}: the status says Auto, and the first cell of the switch reads Off`);
+    if (state === "off" && rest !== "off") add(`buffer: ${where}: the status says Off, and the first cell of the switch reads Auto`);
+    if (state === "auto" && !/^Auto\b/.test(full)) add(`buffer: ${where}: the name of the status does not say Auto`);
+    if (state === "off" && !/^Off\b/.test(full)) add(`buffer: ${where}: the name of the status does not say Off`);
+    const source = status.getAttribute("data-source");
+    if (records !== (source === "game" || source === "desktop")) {
+      add(`buffer: ${where}: a status that records has a source (data-source: game or desktop), and each other status has none (${state}, ${source})`);
+    }
+    const tag = status.querySelector(".kind-tag") !== null;
+    if (tag !== (state === "buffering" && source === "desktop")) {
+      add(`buffer: ${where}: only a buffer that records the desktop has the tag Desktop (${source}, ${tag ? "a tag" : "no tag"})`);
+    }
+    if (source === "desktop" && !/desktop/i.test(full)) add(`buffer: ${where}: the name of the status does not say that the desktop records`);
+    if (status.querySelector("svg") === null) add(`buffer: ${where}: the status has no symbol`);
+    if (status.id === "" || input.getAttribute("aria-describedby") !== status.id) {
+      add(`buffer: ${where}: the Buffer switch does not point to the status (aria-describedby)`);
+    }
+    if ((toggle.getAttribute("title") || "").trim() === "") add(`buffer: ${where}: the Buffer switch does not say what a click does (title)`);
+  }
+
   // ---- The boxes of the game pictures, for the pixel check.
   const boxes = [...document.querySelectorAll(".footage")].map((footage) => {
     const box = footage.getBoundingClientRect();
@@ -1036,6 +1100,31 @@ def versions(save: str = SAVE_BUTTON, badge: str = BADGE_PLAIN, copy: str = COPY
     )
 
 
+def buffer_bar(
+    state: str = ' data-state="auto"',
+    rest: str = "auto",
+    word: str = "Auto",
+    checked: bool = False,
+    tag: bool = False,
+    full: str = "Auto. The buffer starts when a game has focus.",
+    describes: str = "status-a",
+    status_id: str = "status-a",
+) -> str:
+    """A top bar of spec section 17 that passes the buffer check: fn8 waits for a game. `state`: the state attributes of the status."""
+    tag_html = '<span class="kind-tag">Desktop</span>' if tag else ""
+    return (
+        f'<header class="topbar"><div class="status" id="{status_id}"{state} role="status" aria-label="{full}">{SYMBOL}{tag_html}'
+        f'<span data-content>30 s</span></div><label class="switch" data-rest="{rest}" title="Start now"><span>Buffer</span>'
+        f'<input class="visually-hidden" type="checkbox" role="switch" aria-label="Buffer" aria-describedby="{describes}"{" checked" if checked else ""}>'
+        f'<span class="switch-cells" aria-hidden="true"><span class="switch-cell switch-cell--off">{word}</span>'
+        '<span class="switch-cell switch-cell--on">On</span></span></label></header>'
+    )
+
+
+RECORDS_GAME = ' data-state="buffering" data-source="game"'
+RECORDS_DESKTOP = ' data-state="buffering" data-source="desktop"'
+
+
 # (name, body of the page, text that the report must contain). The first page is good: it must have no problem.
 PAGE_CASES: list[tuple[str, str, str | None]] = [
     (
@@ -1177,6 +1266,33 @@ PAGE_CASES: list[tuple[str, str, str | None]] = [
     ),
     ("a Copy button that waits with no Save job", versions(copy=COPY_BUTTON.replace("<button", '<button aria-busy="true"')), "Copy waits for a Save job, and Save is not queued or running"),
     ("a Save meter that shows 20% for 62%", versions(SAVE_RUNNING.replace("width: 62%", "width: 20%")), "the meter of Save shows 20% and its name says 62%"),
+    (
+        "2 good top bars: fn8 waits for a game, and the desktop records",
+        buffer_bar() + buffer_bar(RECORDS_DESKTOP, checked=True, tag=True, full="Buffering: the desktop, 30 s, 20 MB", describes="status-b", status_id="status-b"),
+        None,
+    ),
+    ("a status that says Auto next to a switch that reads Off", buffer_bar(rest="off", word="Off"), "the status says Auto, and the first cell of the switch reads Off"),
+    (
+        "a status that says Off next to a switch that reads Auto",
+        buffer_bar(' data-state="off"', full="Off. The next game starts the buffer."),
+        "the status says Off, and the first cell of the switch reads Auto",
+    ),
+    ("a Buffer switch that is on while fn8 waits for a game", buffer_bar(checked=True), "the switch is on, and the state is auto"),
+    ("a Buffer switch whose first cell does not read its rest state", buffer_bar(word="Off"), "the first cell reads 'Off', and its rest state is auto"),
+    ("a status with no state next to a Buffer switch with a rest state", buffer_bar(""), "the status has no state"),
+    ("a status that records with no source", buffer_bar(' data-state="buffering"', checked=True, full="Buffering: 30 s, 20 MB"), "a status that records has a source"),
+    (
+        "a game status with the tag Desktop",
+        buffer_bar(RECORDS_GAME, checked=True, tag=True, full="Buffering: Valorant, 30 s, 20 MB"),
+        "only a buffer that records the desktop has the tag Desktop (game, a tag)",
+    ),
+    (
+        "a desktop status with no tag",
+        buffer_bar(RECORDS_DESKTOP, checked=True, full="Buffering: the desktop, 30 s, 20 MB"),
+        "only a buffer that records the desktop has the tag Desktop (desktop, no tag)",
+    ),
+    ("an Auto status whose name says Off", buffer_bar(full="Off. Starts when a game has focus."), "the name of the status does not say Auto"),
+    ("a Buffer switch that does not point to the status", buffer_bar(describes="status-none"), "the Buffer switch does not point to the status"),
     ("a Save as new job with no tag", queue(JOB_NEW_RUNNING.replace('<span class="kind-tag">New</span>', ""), JOB_SAVE_DONE), "only a Save as new job has the tag New (new)"),
     ("a done Save job with no pencil on its size badge", queue(JOB_NEW_RUNNING, JOB_SAVE_DONE.replace(BADGE_EDITED, BADGE_PLAIN)), "the size badge of a done Save has the pencil"),
     ("a Save job with a name that says Save as new", queue(JOB_NEW_RUNNING, JOB_SAVE_DONE.replace("Clip B, Save,", "Clip B, Save as new,")), "the accessible name does not say Save"),
@@ -1266,6 +1382,13 @@ def self_test(browser, folder: Path) -> list[str]:
     expect(
         "a color literal in the rules of the clip versions in components.css",
         css_problems({**real, "components.css": components.replace(versions_rule, ".kind-tag {\n  color: #3b82f6;\n  display: inline-flex;")}),
+        "color literal",
+    )
+    buffer_rule = ".switch[data-rest] .switch-cell--off {\n  min-width:"
+    assert buffer_rule in components, "the self-test did not find the rule of the Buffer switch in components.css"
+    expect(
+        "a color literal in the rules of the buffer that follows the games in components.css",
+        css_problems({**real, "components.css": components.replace(buffer_rule, ".switch[data-rest] .switch-cell--off {\n  color: #3b82f6;\n  min-width:")}),
         "color literal",
     )
     expect("a token with a hue", css_problems({**real, "tokens.css": tokens.replace("--stroke: #333333;", "--stroke: #333344;")}), "#333344, which has a hue")
