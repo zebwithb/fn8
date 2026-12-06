@@ -18,7 +18,7 @@ use serde::Deserialize;
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
 use crate::error::BackendError;
-use crate::types::{RunningProgram, UpdateInfo};
+use crate::types::{GameProgram, RunningProgram, UpdateInfo};
 
 /// The program that installs updates, next to `fn8-ui.exe`.
 const UPDATER_EXE: &str = "fn8-update.exe";
@@ -292,13 +292,96 @@ pub fn play_save_sound(volume: u8) {
 /// duplicates. `window` is true when one of its processes has a visible
 /// top-level window with a title.
 pub fn running_programs() -> Result<Vec<RunningProgram>, BackendError> {
-    use std::collections::{BTreeMap, HashSet};
+    use std::collections::BTreeMap;
 
-    use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM};
+    use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
         TH32CS_SNAPPROCESS,
     };
+
+    let windowed = windowed_processes()?;
+
+    // SAFETY: a process snapshot has no input pointers. `CloseHandle` below closes it.
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)? };
+    let mut programs: BTreeMap<String, RunningProgram> = BTreeMap::new();
+    let mut entry = PROCESSENTRY32W {
+        dwSize: size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `snapshot` is a valid process snapshot and `entry.dwSize` is set.
+    let mut next = unsafe { Process32FirstW(snapshot, &mut entry) };
+    while next.is_ok() {
+        let len = entry
+            .szExeFile
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(entry.szExeFile.len());
+        let exe = String::from_utf16_lossy(&entry.szExeFile[..len]);
+        let window = windowed.contains(&entry.th32ProcessID);
+        let program = programs
+            .entry(exe.to_lowercase())
+            .or_insert_with(|| RunningProgram { exe, window });
+        program.window |= window;
+        // SAFETY: as for `Process32FirstW`.
+        next = unsafe { Process32NextW(snapshot, &mut entry) };
+    }
+    // SAFETY: `snapshot` is a valid handle that this function owns.
+    unsafe { CloseHandle(snapshot)? };
+    Ok(programs.into_values().collect())
+}
+
+/// The programs that have a visible top-level window with a title now, with their full path,
+/// for the menu `Add game`. A process whose path Windows does not give (a protected process)
+/// is left out. One item for each process: the caller removes the doubles.
+pub fn window_programs() -> Result<Vec<GameProgram>, BackendError> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
+    };
+    use windows::core::PWSTR;
+
+    let mut programs = Vec::new();
+    for pid in windowed_processes()? {
+        // SAFETY: opens a handle with the least access right. `CloseHandle` below closes it.
+        let Ok(process) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) })
+        else {
+            continue;
+        };
+        let mut buffer = [0u16; 1024];
+        let mut len = buffer.len() as u32;
+        // SAFETY: `process` is valid, `buffer` holds `len` characters, and `len` gets the count.
+        let named = unsafe {
+            QueryFullProcessImageNameW(
+                process,
+                PROCESS_NAME_WIN32,
+                PWSTR(buffer.as_mut_ptr()),
+                &mut len,
+            )
+        };
+        // SAFETY: `process` is a valid handle that this function owns.
+        let _ = unsafe { CloseHandle(process) };
+        if named.is_err() {
+            continue;
+        }
+        let path = PathBuf::from(String::from_utf16_lossy(&buffer[..len as usize]));
+        let Some(exe) = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+        else {
+            continue;
+        };
+        programs.push(GameProgram { exe, path });
+    }
+    Ok(programs)
+}
+
+/// The process IDs that have a visible top-level window with a title and no owner.
+fn windowed_processes() -> Result<std::collections::HashSet<u32>, BackendError> {
+    use std::collections::HashSet;
+
+    use windows::Win32::Foundation::{HWND, LPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GW_OWNER, GetWindow, GetWindowTextLengthW, GetWindowThreadProcessId,
         IsWindowVisible,
@@ -332,42 +415,15 @@ pub fn running_programs() -> Result<Vec<RunningProgram>, BackendError> {
             LPARAM(&mut windowed as *mut HashSet<u32> as isize),
         )?
     };
-
-    // SAFETY: a process snapshot has no input pointers. `CloseHandle` below closes it.
-    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)? };
-    let mut programs: BTreeMap<String, RunningProgram> = BTreeMap::new();
-    let mut entry = PROCESSENTRY32W {
-        dwSize: size_of::<PROCESSENTRY32W>() as u32,
-        ..Default::default()
-    };
-    // SAFETY: `snapshot` is a valid process snapshot and `entry.dwSize` is set.
-    let mut next = unsafe { Process32FirstW(snapshot, &mut entry) };
-    while next.is_ok() {
-        let len = entry
-            .szExeFile
-            .iter()
-            .position(|&c| c == 0)
-            .unwrap_or(entry.szExeFile.len());
-        let exe = String::from_utf16_lossy(&entry.szExeFile[..len]);
-        let window = windowed.contains(&entry.th32ProcessID);
-        let program = programs
-            .entry(exe.to_lowercase())
-            .or_insert_with(|| RunningProgram { exe, window });
-        program.window |= window;
-        // SAFETY: as for `Process32FirstW`.
-        next = unsafe { Process32NextW(snapshot, &mut entry) };
-    }
-    // SAFETY: `snapshot` is a valid handle that this function owns.
-    unsafe { CloseHandle(snapshot)? };
-    Ok(programs.into_values().collect())
+    Ok(windowed)
 }
 
 /// What the picker of [`pick`] chooses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PickKind {
-    /// A folder (the clip folder).
+    /// A folder (the clip folder, a game folder).
     Folder,
-    /// A program file (`*.exe`) for the Always and Never lists.
+    /// A program file (`*.exe`) for `Add game`.
     Program,
 }
 

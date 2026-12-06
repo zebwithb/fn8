@@ -19,12 +19,11 @@ use std::path::{Path, PathBuf};
 use fn8_types::config::GamesConfig;
 use serde::{Deserialize, Serialize};
 
+use crate::folders::PcFolders;
 use crate::index_file::IndexFile;
 use crate::names::safe_name;
-
 use crate::paths;
 use crate::reg::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY, KEY_WOW64_64KEY, Key};
-pub(crate) use folder::usable as folder_usable;
 
 /// One installed game.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -139,7 +138,7 @@ pub fn scan(config: &GamesConfig) -> Scan {
     let file = IndexFile::builtin();
     let exists = |path: &Path| path.is_dir();
     let uninstall = uninstall_entries();
-    let system_root = std::env::var("SystemRoot").ok();
+    let pc = PcFolders::of_this_pc();
     let parts = Source::ALL.map(|source| {
         guarded(source, || match source {
             Source::Steam => steam::read(file, &exists),
@@ -150,7 +149,7 @@ pub fn scan(config: &GamesConfig) -> Scan {
             Source::Ea => Ok(uninstall::ea(&uninstall, &exists)),
             Source::Gog => gog::read(&exists),
             Source::Xbox => Ok(xbox::read()),
-            Source::Folder => Ok(folder::read(&config.folders, system_root.as_deref())),
+            Source::Folder => Ok(folder::read(&config.folders, &pc)),
         })
     });
     merge(parts)

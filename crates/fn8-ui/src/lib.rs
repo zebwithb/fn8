@@ -25,6 +25,12 @@
 //!   recycler, for tests and development.
 //! - [`config_store`]: `config.toml` through `toml_edit`. Writes keep comments
 //!   and unknown keys.
+//! - [`games`] (WP-U4, Settings > Games): the commands `scan_games` ([`GameScan`]: the games
+//!   of `fn8_games::scan` and the missing folders of `games.folders`), `game_programs` (the
+//!   menu `Add game`: each program with a window that `fn8_games::GameIndex::offers_to_add`
+//!   offers, as a [`GameProgram`] with its full path), `check_game_folder` (the folder rule
+//!   `fn8_games::can_be_library`) and `pick_program` (the full path of a program). The list
+//!   logic of the screen is in `ui/src/lib/games.ts`; it writes the config with `write_config`.
 //! - [`types`]: request and response types of the commands, the recorder
 //!   events ([`UiEvent`]), and [`predict_export_budget`], which plans with
 //!   `fn8_export::plan_source`. Prediction and export requests carry the edits of the editor
@@ -61,6 +67,7 @@ pub mod commands;
 pub mod config_store;
 mod drag;
 pub mod error;
+pub mod games;
 pub mod real;
 pub mod single_instance;
 mod system;
@@ -79,9 +86,9 @@ pub use real::{RealBackend, RealPaths, RecycleBin};
 pub use single_instance::{SingleInstanceGuard, UI_INSTANCE_MUTEX, focus_running_window};
 pub use types::{
     AppInfo, ClipFilter, ClipSort, DeletedClip, ExportPrediction, ExportPredictionRequest,
-    ExportRequest, ExportTarget, HotkeyTestResult, InputDevice, RunningProgram, StorageUsage,
-    TrackAudio, UI_EVENT, UiEvent, UpdateInfo, predict_export_budget, profile_encoding,
-    vk_to_label,
+    ExportRequest, ExportTarget, GameProgram, GameScan, HotkeyTestResult, InputDevice,
+    RunningProgram, StorageUsage, TrackAudio, UI_EVENT, UiEvent, UpdateInfo, predict_export_budget,
+    profile_encoding, vk_to_label,
 };
 
 /// Start the window with the [`RealBackend`] of the current Windows user.
@@ -166,6 +173,9 @@ pub fn run_with_backend(
             commands::start_recorder,
             commands::play_save_sound,
             commands::running_programs,
+            commands::scan_games,
+            commands::game_programs,
+            commands::check_game_folder,
             commands::list_input_devices,
             commands::pick_folder,
             commands::pick_program,

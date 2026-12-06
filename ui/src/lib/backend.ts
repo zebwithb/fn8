@@ -18,6 +18,8 @@ import type {
   ExportPrediction,
   ExportPredictionRequest,
   ExportRequest,
+  GameProgram,
+  GameScan,
   HotkeyTestResult,
   InputDevice,
   LevelColumn,
@@ -89,12 +91,19 @@ export interface Backend {
   openConfig(): Promise<void>;
   startRecorder(): Promise<void>;
   playSaveSound(volume: number): Promise<void>;
+  /** The programs that run now, for the warning `F8 clash`. */
   runningPrograms(): Promise<RunningProgram[]>;
+  /** The scan for the index of Settings > Games, with the settings of the config file. */
+  scanGames(): Promise<GameScan>;
+  /** The items of the menu `Add game`: programs with a window that fn8 does not record. */
+  gamePrograms(): Promise<GameProgram[]>;
+  /** True if the folder can be an entry of `games.folders` (fn8_games::can_be_library). */
+  checkGameFolder(path: string): Promise<boolean>;
   /** The active microphones. Opens no microphone. */
   listInputDevices(): Promise<InputDevice[]>;
   /** `null`: the user cancelled. */
   pickFolder(start: string | null): Promise<string | null>;
-  /** The file name of the chosen program. `null`: the user cancelled. */
+  /** The full path of the chosen program. `null`: the user cancelled. */
   pickProgram(): Promise<string | null>;
   /** Calls `handler` for each recorder event. Returns the function that stops it. */
   onEvent(handler: (event: UiEvent) => void): () => void;
@@ -143,6 +152,9 @@ const tauriBackend: Backend = {
   startRecorder: () => invoke("start_recorder"),
   playSaveSound: (volume) => invoke("play_save_sound", { volume }),
   runningPrograms: () => invoke("running_programs"),
+  scanGames: () => invoke("scan_games"),
+  gamePrograms: () => invoke("game_programs"),
+  checkGameFolder: (path) => invoke("check_game_folder", { path }),
   listInputDevices: () => invoke("list_input_devices"),
   pickFolder: (start) => invoke("pick_folder", { start }),
   pickProgram: () => invoke("pick_program"),
@@ -154,6 +166,13 @@ const tauriBackend: Backend = {
   isMock: false,
 };
 
+declare global {
+  interface Window {
+    /** The browser mock backend (mock mode only): the headless checks give it the answers of the pickers. */
+    fn8Mock?: MockBackend;
+  }
+}
+
 /** The active backend. Vite replaces the condition at build time. */
 export const backend: Backend =
   import.meta.env.VITE_MOCK_BACKEND === "1" ? mockFromAddress() : tauriBackend;
@@ -161,7 +180,9 @@ export const backend: Backend =
 /** The mock backend with the scenario and the theme of the address: `?mock=empty&theme=light`. */
 function mockFromAddress(): MockBackend {
   const params = new URLSearchParams(location.search);
-  return new MockBackend(params.get("mock"), params.get("theme"));
+  const mock = new MockBackend(params.get("mock"), params.get("theme"));
+  window.fn8Mock = mock;
+  return mock;
 }
 
 /**

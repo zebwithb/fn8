@@ -1,0 +1,73 @@
+{
+  "windows": "C:\\Windows",
+  "system": [
+    "C:\\Program Files",
+    "C:\\Program Files (x86)",
+    "C:\\ProgramData",
+    "C:\\Users\\Sam"
+  ],
+  "user": [
+    "C:\\Users\\Sam\\Desktop",
+    "C:\\Users\\Sam\\Documents",
+    "C:\\Users\\Sam\\Downloads",
+    "C:\\Users\\Sam\\Music",
+    "C:\\Users\\Sam\\Pictures",
+    "C:\\Users\\Sam\\Videos",
+    "C:\\Users\\Sam\\AppData\\Local",
+    "C:\\Users\\Sam\\AppData\\Roaming"
+  ],
+  "cases": [
+    [
+      "D:\\Games",
+      true
+    ],
+    [
+      "E:\\Itch",
+      true
+    ],
+    [
+      "C:\\",
+      false
+    ],
+    [
+      "D:\\",
+      false
+    ],
+    [
+      "C:\\Windows",
+      false
+    ],
+    [
+      "C:\\Windows\\System32",
+      false
+    ],
+    [
+      "C:\\Users",
+      false
+    ],
+    [
+      "C:\\Users\\Sam",
+      false
+    ],
+    [
+      "C:\\Program Files",
+      false
+    ],
+    [
+      "C:\\Program Files\\Epic Games",
+      true
+    ],
+    [
+      "C:\\Users\\Sam\\Documents",
+      false
+    ],
+    [
+      "C:\\Users\\Sam\\Documents\\Games",
+      true
+    ],
+    [
+      "C:\\Users\\Sam\\Downloads",
+      false
+    ]
+  ]
+}

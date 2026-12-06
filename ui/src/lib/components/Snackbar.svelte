@@ -20,6 +20,7 @@
     >
       {#if snack.icon}<Icon name={snack.icon} />{/if}
       <span>{snack.text}</span>
+      {#if snack.detail}<span data-content>{snack.detail}</span>{/if}
       {#if snack.keys}
         <span class="snackbar-keys"
           >{#each snack.keys as key, index (key)}{#if index > 0}+{/if}<span class="kbd">{key}</span>{/each}</span

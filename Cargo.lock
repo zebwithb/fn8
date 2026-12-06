@@ -1226,6 +1226,7 @@ dependencies = [
  "clipboard-win",
  "fn8-audio",
  "fn8-export",
+ "fn8-games",
  "fn8-ipc",
  "fn8-library",
  "fn8-media",

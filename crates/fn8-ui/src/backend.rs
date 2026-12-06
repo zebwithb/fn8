@@ -1045,8 +1045,9 @@ fn default_mock_config_toml(clip_folder: &Path) -> String {
          \n\
          [games]\n\
          auto_arm = true\n\
-         allow = [\"osu!.exe\", \"Minecraft.Windows.exe\"]\n\
-         deny = [\"blender.exe\"]\n"
+         allow = [\"osu!.exe\"]\n\
+         deny = []\n\
+         folders = ['D:\\Games']\n"
     )
 }
 

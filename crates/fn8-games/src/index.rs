@@ -5,10 +5,10 @@ use std::collections::{HashMap, HashSet};
 use fn8_types::config::GamesConfig;
 use fn8_types::events::ForegroundWindow;
 
+use crate::folders::{PcFolders, can_be_library};
 use crate::index_file::IndexFile;
 use crate::names::{exe_stem, safe_name};
 use crate::paths;
-use crate::scan::folder_usable;
 use crate::scan::{Game, Scan};
 
 /// Why the index decided as it did. The first rule that fits decides.
@@ -117,7 +117,7 @@ pub struct GameIndex {
     config: GamesConfig,
     scan: Scan,
     file: &'static IndexFile,
-    system_root: Option<String>,
+    pc: PcFolders,
     allow: Vec<Entry>,
     deny: Vec<Entry>,
     game_folders: HashMap<String, usize>,
@@ -126,26 +126,19 @@ pub struct GameIndex {
 }
 
 impl GameIndex {
-    /// An index with `config`, the index file of this build and no scan yet.
+    /// An index with `config`, the index file of this build, the folders of this PC and no
+    /// scan yet.
     pub fn new(config: GamesConfig) -> GameIndex {
-        GameIndex::with_parts(
-            config,
-            IndexFile::builtin(),
-            std::env::var("SystemRoot").ok(),
-        )
+        GameIndex::with_parts(config, IndexFile::builtin(), PcFolders::of_this_pc())
     }
 
-    /// An index with an own index file and Windows folder (tests).
-    pub fn with_parts(
-        config: GamesConfig,
-        file: &'static IndexFile,
-        system_root: Option<String>,
-    ) -> GameIndex {
+    /// An index with an own index file and own folders of the PC (tests).
+    pub fn with_parts(config: GamesConfig, file: &'static IndexFile, pc: PcFolders) -> GameIndex {
         let mut index = GameIndex {
             config,
             scan: Scan::default(),
             file,
-            system_root,
+            pc,
             allow: Vec::new(),
             deny: Vec::new(),
             game_folders: HashMap::new(),
@@ -188,6 +181,32 @@ impl GameIndex {
             exe.trim().to_lowercase()
         };
         self.deny.iter().any(|entry| entry.fits(&exe, &path))
+    }
+
+    /// True if the menu of `Add game` (`design/v2/spec.md` section 14.6) lists the program at
+    /// `path` with the file name `exe`: fn8 does not record it in a window that is not
+    /// fullscreen, its file name is not in `not_games` of the index file, and it is not below
+    /// the folder of a Steam tool. A scan game that is off, and each game while
+    /// `games.auto_arm` is off, is listed.
+    pub fn offers_to_add(&self, exe: &str, path: &str) -> bool {
+        let decision = self.decide(&ForegroundWindow {
+            hwnd: 0,
+            pid: 0,
+            exe: exe.to_owned(),
+            path: path.to_owned(),
+            fullscreen: false,
+        });
+        if decision.record || decision.reason == Reason::NoPath {
+            return false;
+        }
+        let path = paths::normalize(path);
+        let exe = if exe.trim().is_empty() {
+            paths::last_part(&path).to_owned()
+        } else {
+            exe.trim().to_lowercase()
+        };
+        !self.file.is_not_game(&exe)
+            && !paths::ancestors(&path).any(|folder| self.not_game_folders.contains(folder))
     }
 
     /// The decision for `window`: start the buffer or not, the name, and the rule.
@@ -283,8 +302,9 @@ impl GameIndex {
             .config
             .folders
             .iter()
-            .map(|folder| paths::normalize(&folder.to_string_lossy()))
-            .filter(|folder| folder_usable(folder, self.system_root.as_deref()));
+            .map(|folder| folder.to_string_lossy())
+            .filter(|folder| can_be_library(folder, &self.pc))
+            .map(|folder| paths::normalize(&folder));
         self.libraries = self
             .scan
             .libraries
@@ -349,9 +369,17 @@ mod tests {
         }
     }
 
+    /// The folders of an invented PC: Windows on drive C, the profile of Sam.
+    fn sam_pc() -> PcFolders {
+        PcFolders {
+            windows: Some(r"C:\Windows".into()),
+            system: vec![r"C:\Program Files".into(), r"C:\Users\Sam".into()],
+            user: vec![r"C:\Users\Sam\Documents".into()],
+        }
+    }
+
     fn index(config: GamesConfig) -> GameIndex {
-        let mut index =
-            GameIndex::with_parts(config, IndexFile::builtin(), Some(r"C:\Windows".into()));
+        let mut index = GameIndex::with_parts(config, IndexFile::builtin(), sam_pc());
         index.set_scan(scanned());
         index
     }
@@ -558,10 +586,11 @@ mod tests {
                 PathBuf::from(r"E:\Games"),
                 PathBuf::from(r"F:\"),
                 PathBuf::from(r"C:\"),
+                PathBuf::from(r"C:\Users\Sam\Documents"),
             ],
             ..GamesConfig::default()
         };
-        let index = GameIndex::with_parts(config, IndexFile::builtin(), Some(r"C:\Windows".into()));
+        let index = GameIndex::with_parts(config, IndexFile::builtin(), sam_pc());
         assert_eq!(
             index
                 .decide(&window(r"E:\Games\Celeste\Celeste.exe", false))
@@ -580,10 +609,56 @@ mod tests {
                 .reason,
             Reason::NotFullscreen
         );
+        assert_eq!(
+            index
+                .decide(&window(r"C:\Users\Sam\Documents\Tool\tool.exe", false))
+                .reason,
+            Reason::NotFullscreen
+        );
         // Before the scan the index knows no launcher folder.
         assert_eq!(
             index.decide(&window(VALORANT, false)).reason,
             Reason::KnownExe
         );
+    }
+
+    /// The menu of `Add game` leaves out what fn8 records, `not_games` and Steam tools, and
+    /// lists a scan game that is off and each game while `auto_arm` is off.
+    #[test]
+    fn the_add_menu_lists_programs_that_fn8_does_not_record() {
+        let offers = |config: GamesConfig, path: &str| {
+            index(config).offers_to_add(paths::last_part(path), path)
+        };
+        let base = GamesConfig::default();
+        // fn8 records it already.
+        assert!(!offers(base.clone(), CELESTE));
+        assert!(!offers(base.clone(), r"C:\Games\osu!\osu!.exe"));
+        let allowed = GamesConfig {
+            allow: vec!["tool.exe".into()],
+            ..base.clone()
+        };
+        assert!(!offers(allowed, r"C:\Tools\tool.exe"));
+        // Not a game, a Steam tool, no path.
+        assert!(!offers(base.clone(), r"C:\Apps\ShareX\ShareX.exe"));
+        assert!(!offers(
+            base.clone(),
+            r"D:\SteamLibrary\steamapps\common\Lossless Scaling\LS.exe"
+        ));
+        assert!(!offers(base.clone(), ""));
+        // A program in a window that fn8 does not know.
+        assert!(offers(base.clone(), r"C:\Tools\tool.exe"));
+        // A scan game that is off, and a game while auto_arm is off.
+        let off = GamesConfig {
+            deny: vec![r"D:\SteamLibrary\steamapps\common\Celeste".into()],
+            ..base.clone()
+        };
+        assert!(offers(off, CELESTE));
+        let auto_off = GamesConfig {
+            auto_arm: false,
+            ..base.clone()
+        };
+        assert!(offers(auto_off.clone(), CELESTE));
+        // Also while auto_arm is off, a program of `not_games` is not listed.
+        assert!(!offers(auto_off, r"C:\Apps\ShareX\ShareX.exe"));
     }
 }

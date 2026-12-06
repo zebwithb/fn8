@@ -32,13 +32,12 @@
   "games": {
     "auto_arm": true,
     "allow": [
-      "osu!.exe",
-      "Minecraft.Windows.exe"
+      "osu!.exe"
     ],
-    "deny": [
-      "blender.exe"
-    ],
-    "folders": []
+    "deny": [],
+    "folders": [
+      "D:\\Games"
+    ]
   },
   "ui": {
     "theme": "dark"

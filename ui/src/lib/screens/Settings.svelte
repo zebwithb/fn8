@@ -9,7 +9,6 @@
   import InfoBar from "../components/InfoBar.svelte";
   import KeysList from "../components/KeysList.svelte";
   import Mark from "../components/Mark.svelte";
-  import Menu, { type MenuItem } from "../components/Menu.svelte";
   import Segmented from "../components/Segmented.svelte";
   import Select from "../components/Select.svelte";
   import Slider from "../components/Slider.svelte";
@@ -17,10 +16,10 @@
   import Switch from "../components/Switch.svelte";
   import UpdateBar from "../components/UpdateBar.svelte";
   import { newEdits } from "../edits";
-  import { codeToVk, format, isDriveRoot, isFunctionKey, mb, reservedKeyName, versionText, vkLabel } from "../format";
-  import type { IconName } from "../icons";
+  import { codeToVk, format, isFunctionKey, mb, reservedKeyName, versionText, vkLabel } from "../format";
   import type { AppInfo, AudioSource, CaptureMode, Config, EncodeProfile, ExportPrediction, InputDevice, Theme } from "../types";
   import { checkButton } from "../update_check";
+  import GamesSection, { GAMES_KEYS } from "./GamesSection.svelte";
 
   // The settings (design/v2/spec.md section 7): one section at a time, one
   // row for each setting, a help glyph for each explanation. A change
@@ -65,15 +64,14 @@
   let keyNotice = $state<KeyNotice | null>(null);
   let clash = $state<string | null>(null);
 
-  let addMenu = $state<"allow" | "deny" | null>(null);
-  let addItems = $state<(MenuItem | null)[]>([]);
   let sectionList = $state<HTMLElement | null>(null);
   let profileGroup = $state<HTMLElement | null>(null);
   /** The active microphones. `null`: not read yet, or the list failed. */
   let devices = $state<InputDevice[] | null>(null);
 
-  async function update(change: (config: Config) => void, restartsBuffer = false) {
-    if (!config) return;
+  /** Writes the config with `change`. Returns false when the file cannot be written. */
+  async function update(change: (config: Config) => void, restartsBuffer = false): Promise<boolean> {
+    if (!config) return false;
     const next = structuredClone($state.snapshot(config)) as Config;
     change(next);
     try {
@@ -84,9 +82,11 @@
         clearTimeout(restartTimer);
         restartTimer = window.setTimeout(() => (restarts = false), RESTART_NOTICE_MS);
       }
+      return true;
     } catch (err) {
       notSaved = true;
       console.warn(errorText(err));
+      return false;
     }
   }
 
@@ -184,49 +184,12 @@
     requestAnimationFrame(() => profileGroup?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus());
   }
 
-  async function openAdd(list: "allow" | "deny") {
-    let running: string[] = [];
-    try {
-      running = (await backend.runningPrograms()).filter((p) => p.window).map((p) => p.exe);
-    } catch {
-      running = [];
-    }
-    const taken = new Set((config?.games[list] ?? []).map((exe) => exe.toLowerCase()));
-    const add = (exe: string) => update((c) => c.games[list].push(exe));
-    addItems = [
-      ...running.filter((exe) => !taken.has(exe.toLowerCase())).map((exe): MenuItem => ({ label: exe, run: () => add(exe) })),
-      ...(running.length > 0 ? [null] : []),
-      {
-        label: "Other",
-        run: () =>
-          void backend.pickProgram().then((exe) => {
-            if (exe) void add(exe);
-          }),
-      },
-    ];
-    addMenu = list;
-  }
-
   async function changeFolder() {
     const folder = await backend.pickFolder(storageFolder || null).catch(() => null);
     if (!folder) return;
     await update((c) => (c.storage.folder = folder));
     storageFolder = folder;
     showSnack({ icon: "info", text: "Folder changed" });
-  }
-
-  /** The compare form of a folder: no case, `\` separators, no separator at the end. */
-  const folderKey = (path: string) => path.trim().replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
-
-  async function addGameFolder() {
-    const folder = await backend.pickFolder(null).catch(() => null);
-    if (!folder) return;
-    if (isDriveRoot(folder)) {
-      showSnack({ icon: "cross", text: "Not a game folder" });
-      return;
-    }
-    if ((config?.games.folders ?? []).some((known) => folderKey(known) === folderKey(folder))) return;
-    await update((c) => c.games.folders.push(folder));
   }
 
   function onSectionKey(event: KeyboardEvent) {
@@ -246,9 +209,6 @@
     return () => window.removeEventListener("keydown", onCaptureKey, true);
   });
 
-  const statusIcon = $derived<IconName>(
-    app.status?.state === "buffering" ? "state-buffering" : app.status?.state === "saving" ? "state-saving" : app.status?.state === "error" ? "state-error" : "state-off",
-  );
   const lowQuality = $derived(output?.output.below_quality_floor ?? false);
   /** The recorder runs H.264 because the graphics card has no AV1 encoder. */
   const noAv1 = $derived((config?.clip.profile ?? "classic") !== "classic" && !hasAv1(app.status ?? null));
@@ -275,43 +235,6 @@
   </div>
 {/snippet}
 
-{#snippet programs(list: "allow" | "deny", label: string)}
-  {#if config}
-    {#each config.games[list] as exe, index (exe)}
-      <span class="exe"
-        ><span data-content>{exe}</span><button
-          type="button"
-          aria-label="Remove {exe}"
-          onclick={() => update((c) => c.games[list].splice(index, 1))}><Icon name="cross" /></button
-        ></span
-      >
-    {/each}
-    <span class="menu-anchor">
-      <button class="icon-btn" type="button" aria-label="Add program to {label}" title="Add program to {label}" aria-haspopup="menu" onclick={() => openAdd(list)}
-        ><Icon name="plus" /></button
-      >
-      {#if addMenu === list}
-        <Menu items={addItems} aria="Add program" end onclose={() => (addMenu = null)} />
-      {/if}
-    </span>
-  {/if}
-{/snippet}
-
-{#snippet gameFolders()}
-  {#if config}
-    {#each config.games.folders as folder, index (folder)}
-      <span class="exe exe--path"
-        ><span data-content title={folder}>{folder}</span><button
-          type="button"
-          aria-label="Remove {folder}"
-          onclick={() => update((c) => c.games.folders.splice(index, 1))}><Icon name="cross" /></button
-        ></span
-      >
-    {/each}
-    <button class="icon-btn" type="button" aria-label="Add game folder" title="Add game folder" onclick={addGameFolder}><Icon name="plus" /></button>
-  {/if}
-{/snippet}
-
 <div class="settings-body">
   <aside class="sidebar" aria-label="Sections">
     <nav class="sidebar-section">
@@ -331,10 +254,10 @@
       </ul>
     </nav>
   </aside>
-  <div class="settings-pane">
+  <div class="settings-pane" class:settings-pane--fill={current === "Games"}>
     {#if config}
       {@const c = config}
-      <section class="settings-group" aria-label={current}>
+      <section class="settings-group" class:settings-group--fill={current === "Games"} aria-label={current}>
         <h2 class="day-header"><span class="label">{current}</span></h2>
         {#if notSaved}
           <InfoBar kind="error" title="Settings not saved" detail={info?.config_path ?? ""} tip="fn8 cannot write the settings file." />
@@ -569,19 +492,7 @@
           {/snippet}
           {@render row("Cap", c.storage.cap_bytes === null ? TIP_NO_CAP : TIP_CAP, cap)}
         {:else if current === "Games"}
-          {#snippet autoStart()}
-            <Switch aria="Auto start" checked={c.games.auto_arm} onchange={(on) => update((next) => (next.games.auto_arm = on))} />
-          {/snippet}
-          {@render row("Auto start", "The buffer starts when a game window has focus and stays on until the game closes.", autoStart)}
-          {#snippet now()}
-            <Icon name={statusIcon} /><span data-content>{app.status?.game ?? "None"}</span>
-          {/snippet}
-          {@render row("Now", "fn8 records this game now.", now)}
-          {@render row("Folders", "Folders with games that have no launcher: each folder inside is one game.", gameFolders)}
-          {#snippet always()}{@render programs("allow", "Always")}{/snippet}
-          {@render row("Always", "Programs that always start the buffer when they have focus.", always)}
-          {#snippet never()}{@render programs("deny", "Never")}{/snippet}
-          {@render row("Never", "Programs that never start the buffer, also when they are in Always.", never)}
+          <GamesSection games={c.games} save={(games) => update((next) => (next.games = $state.snapshot(games)))} />
         {:else}
           {#snippet startup()}
             <Switch aria="Startup" checked={c.start_with_windows} onchange={(on) => update((next) => (next.start_with_windows = on))} />
@@ -627,7 +538,7 @@
     {/if}
   </div>
 </div>
-{#if app.keysOpen}<KeysList items={KEYS} />{/if}
+{#if app.keysOpen}<KeysList items={current === "Games" ? GAMES_KEYS : KEYS} />{/if}
 <StatusBar mode="Settings"><span data-content>fn8 {info?.version ?? ""}</span></StatusBar>
 
 <style>

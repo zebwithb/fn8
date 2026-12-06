@@ -35,6 +35,7 @@ tracing-subscriber.workspace = true
 [target.'cfg(windows)'.dependencies]
 fn8-audio.workspace = true
 clipboard-win.workspace = true
+fn8-games.workspace = true
 fn8-shell.workspace = true
 trash.workspace = true
 windows = { workspace = true, features = [
