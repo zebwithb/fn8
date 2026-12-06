@@ -29,24 +29,35 @@
 //!   whole percent of a running job (at most 101 events for one job), the end, a removal.
 //! - The queue lives in memory only. [`ExportQueue::shutdown`] (the app exits) cancels every
 //!   job and waits for the running one to stop.
+//! - Subtitles jobs (WP-SB2, `design/v2/spec.md` sections 18.5 and 18.12) are jobs of the
+//!   same queue ([`JobKind`]): [`ExportQueue::start_subtitles`] (`Start`, U, a change of
+//!   `Language`) and [`ExportQueue::clip_saved`] (`Auto subtitles` after a save with F8).
+//!   Cancel, `Retry`, `Wait for game` and `Run now` work for a job from the editor as for an
+//!   export. An automatic job starts only while no game records and no other job runs or
+//!   waits (whatever `Wait for game` says), `Run now` does not start it, and it does not keep
+//!   the app open ([`ExportQueue::has_unfinished`]). The end of a job stores the transcript
+//!   with the clip and writes the subtitles into the stored edits when the clip has none (or
+//!   the job replaces them); nothing else of the clip changes. When no subtitles job runs or
+//!   waits, the speech model leaves the RAM ([`Backend::release_subtitle_model`]).
 
 use std::cell::Cell;
 use std::panic::AssertUnwindSafe;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use fn8_subtitles::ModelState;
 use fn8_types::config::Config;
-use fn8_types::edit::ClipEdits;
+use fn8_types::edit::{ClipEdits, SubtitleStyle, Subtitles, Transcript};
 use fn8_types::events::RecorderState;
 
 use crate::backend::{Backend, EventSink};
 use crate::error::BackendError;
 use crate::types::{
-    ClipCopy, ExportOutput, ExportRequest, ExportState, ExportTarget, LibraryClip, QueuedExport,
-    UiEvent, has_edits,
+    ClipCopy, ExportOutput, ExportRequest, ExportState, ExportTarget, JobKind, LibraryClip,
+    QueuedExport, SubtitlesRequest, SubtitlesStart, UiEvent, has_edits,
 };
 
 /// While each queued job waits for the game, the worker looks at the recorder again after
@@ -67,6 +78,23 @@ pub struct ExportTask {
     pub settings: Config,
 }
 
+/// The fixed inputs of one subtitles job, from the moment it joined the queue.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SubtitlesTask {
+    /// The clip.
+    pub clip_path: PathBuf,
+    /// The length of the clip.
+    pub duration_ms: u32,
+    /// The language of the job: `auto` or a code.
+    pub language: String,
+    /// True: the new lines replace the subtitles of the clip (a change of `Language`).
+    pub replace: bool,
+    /// True for a job of `Auto subtitles`.
+    pub auto: bool,
+    /// The style of new subtitles: `ui.subtitle_style`, else the default style.
+    pub style: SubtitleStyle,
+}
+
 /// Runs one export on the worker thread: `progress` gets 0.0 to 1.0, and the export stops
 /// soon after `cancel` becomes true.
 type ExportRunner = Arc<
@@ -75,10 +103,17 @@ type ExportRunner = Arc<
         + Sync,
 >;
 
+/// What a job does, with its fixed inputs.
+#[derive(Clone)]
+enum Work {
+    Export(Arc<ExportTask>),
+    Subtitles(Arc<SubtitlesTask>),
+}
+
 /// One job and what the worker needs for it.
 struct Entry {
     info: QueuedExport,
-    task: Arc<ExportTask>,
+    work: Work,
     cancel: Arc<AtomicBool>,
 }
 
@@ -90,27 +125,49 @@ struct QueueState {
 }
 
 impl QueueState {
-    /// Add a queued job for `task` at the end and return its ID. A `Save` replaces the older
+    /// Add a queued job for `work` at the end and return its ID. A `Save` replaces the older
     /// `Save` jobs of its clip: a queued one leaves the list, a running one gets the cancel
     /// flag (it stops within 1 s, then this job runs).
-    fn push(&mut self, request: &ExportRequest, task: Arc<ExportTask>) -> u64 {
-        if request.output == ExportOutput::Save {
-            self.stop_saves(&request.clip_path, false);
-        }
+    fn push(&mut self, work: Work) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
-        self.jobs.push(Entry {
-            info: QueuedExport {
+        let info = match &work {
+            Work::Export(task) => {
+                let request = &task.request;
+                if request.output == ExportOutput::Save {
+                    self.stop_saves(&request.clip_path, false);
+                }
+                QueuedExport {
+                    id,
+                    clip_path: request.clip_path.clone(),
+                    target: request.target,
+                    keyframe_copy: request.keyframe_copy,
+                    output: request.output,
+                    state: ExportState::Queued,
+                    added_unix_ms: now_unix_ms(),
+                    run_now: false,
+                    kind: JobKind::Export,
+                }
+            }
+            Work::Subtitles(task) => QueuedExport {
                 id,
-                clip_path: request.clip_path.clone(),
-                target: request.target,
-                keyframe_copy: request.keyframe_copy,
-                output: request.output,
+                clip_path: task.clip_path.clone(),
+                target: ExportTarget::Fit20Mb,
+                keyframe_copy: false,
+                output: ExportOutput::Save,
                 state: ExportState::Queued,
                 added_unix_ms: now_unix_ms(),
                 run_now: false,
+                kind: if task.auto {
+                    JobKind::AutoSubtitles
+                } else {
+                    JobKind::Subtitles
+                },
             },
-            task,
+        };
+        self.jobs.push(Entry {
+            info,
+            work,
             cancel: Arc::new(AtomicBool::new(false)),
         });
         id
@@ -141,12 +198,30 @@ impl QueueState {
 }
 
 impl Entry {
+    /// The export task of an export job.
+    fn export(&self) -> Option<&ExportTask> {
+        match &self.work {
+            Work::Export(task) => Some(task),
+            Work::Subtitles(_) => None,
+        }
+    }
+
     /// True for an unfinished `Save` of the clip at `clip`.
     fn is_save_of(&self, clip: &Path) -> bool {
-        let request = &self.task.request;
-        request.output == ExportOutput::Save
-            && request.clip_path == clip
-            && !self.info.state.is_finished()
+        self.export().is_some_and(|task| {
+            task.request.output == ExportOutput::Save
+                && task.request.clip_path == clip
+                && !self.info.state.is_finished()
+        })
+    }
+
+    /// True for an unfinished subtitles job of any kind.
+    fn is_unfinished_subtitles(&self) -> bool {
+        matches!(self.work, Work::Subtitles(_)) && !self.info.state.is_finished()
+    }
+
+    fn is_auto(&self) -> bool {
+        self.info.kind == JobKind::AutoSubtitles
     }
 }
 
@@ -226,14 +301,152 @@ impl ExportQueue {
             if state.closed {
                 return Err(BackendError::InvalidInput("the app exits".into()));
             }
-            let task = Arc::new(ExportTask {
-                request: request.clone(),
-                settings,
-            });
-            state.push(&request, task)
+            state.push(Work::Export(Arc::new(ExportTask { request, settings })))
         };
         self.started()?;
         Ok(id)
+    }
+
+    /// `Start` of the tab `Subtitles` (also U), or a change of `Language` (`replace`).
+    ///
+    /// - A subtitles job of the clip that waits or runs: its ID.
+    /// - `Start` of a clip with a transcript with lines (of the language of the request, when
+    ///   it names one): the lines come back at once with no model run, written into the
+    ///   stored edits when the clip has no subtitles ([`SubtitlesStart::Transcript`]).
+    /// - Else a subtitles job joins the end of the queue ([`SubtitlesStart::Queued`]). It
+    ///   needs the model ([`BackendError::NoModel`]) and a voice track
+    ///   ([`BackendError::NoVoiceTrack`]).
+    pub fn start_subtitles(
+        &self,
+        request: SubtitlesRequest,
+    ) -> Result<SubtitlesStart, BackendError> {
+        let backend = &self.shared.backend;
+        let path = request.clip_path.as_path();
+        let config = backend.read_config()?;
+        let language = request
+            .language
+            .clone()
+            .unwrap_or_else(|| config.subtitles.language.clone());
+        if !fn8_subtitles::is_language(&language) {
+            return Err(BackendError::InvalidInput(format!(
+                "{language} is not a language of the speech model"
+            )));
+        }
+        let clip = backend.clip(path)?;
+        if let Some(id) = self.shared.pending_subtitles(path) {
+            return Ok(SubtitlesStart::Queued { id });
+        }
+        let style = style_of(&config);
+        if !request.replace
+            && let Some(transcript) = backend.transcript(path)?
+            && !transcript.lines.is_empty()
+            && request
+                .language
+                .as_ref()
+                .is_none_or(|l| *l == transcript.language)
+        {
+            let duration_ms = clip.original().duration_ms;
+            let mut edits = backend
+                .clip_edits(path)?
+                .unwrap_or_else(|| ClipEdits::new(duration_ms));
+            if edits.subtitles.is_none() {
+                edits.subtitles = transcript.subtitles(style);
+                backend.set_clip_edits(path, Some(&edits))?;
+            }
+            return Ok(SubtitlesStart::Transcript {
+                edits: Box::new(edits),
+            });
+        }
+        let id = self.push_subtitles(&clip, language, request.replace, false, style)?;
+        Ok(SubtitlesStart::Queued { id })
+    }
+
+    /// A job for `clip` at the end of the queue, after the checks of the model and the voice
+    /// tracks.
+    fn push_subtitles(
+        &self,
+        clip: &LibraryClip,
+        language: String,
+        replace: bool,
+        auto: bool,
+        style: SubtitleStyle,
+    ) -> Result<u64, BackendError> {
+        if !matches!(
+            self.shared.backend.subtitle_model(),
+            ModelState::Ready { .. }
+        ) {
+            return Err(BackendError::NoModel);
+        }
+        let tracks: Vec<_> = clip.meta.tracks.iter().map(|t| t.id).collect();
+        fn8_subtitles::voice_sources(&clip.meta.path, &tracks)?;
+        let id = {
+            let mut state = lock(&self.shared.state);
+            if state.closed {
+                return Err(BackendError::InvalidInput("the app exits".into()));
+            }
+            state.push(Work::Subtitles(Arc::new(SubtitlesTask {
+                clip_path: clip.meta.path.clone(),
+                duration_ms: clip.original().duration_ms,
+                language,
+                replace,
+                auto,
+                style,
+            })))
+        };
+        self.started()?;
+        Ok(id)
+    }
+
+    /// The recorder saved the clip at `path` with F8: with `Auto subtitles` on and the model
+    /// on the disk, the clip gets the mark of an automatic job and an automatic subtitles job
+    /// joins the queue (section 18.12 rule 1). Returns its ID, or `None` (the switch is off,
+    /// no model, no voice track).
+    pub fn clip_saved(&self, path: &Path) -> Result<Option<u64>, BackendError> {
+        let backend = &self.shared.backend;
+        let config = backend.read_config()?;
+        if !config.subtitles.auto || !matches!(backend.subtitle_model(), ModelState::Ready { .. }) {
+            return Ok(None);
+        }
+        let clip = backend.clip(path)?;
+        backend.mark_auto_subtitles(path)?;
+        match self.push_subtitles(
+            &clip,
+            config.subtitles.language.clone(),
+            false,
+            true,
+            style_of(&config),
+        ) {
+            Ok(id) => Ok(Some(id)),
+            Err(BackendError::NoVoiceTrack) => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
+    /// The start of the app: with `Auto subtitles` on and the model on the disk, an automatic
+    /// job for each clip that F8 saved while the switch was on and that has no transcript
+    /// (section 18.12 rule 9). Returns the count of new jobs.
+    pub fn resume_auto_subtitles(&self) -> Result<usize, BackendError> {
+        let backend = &self.shared.backend;
+        let config = backend.read_config()?;
+        if !config.subtitles.auto || !matches!(backend.subtitle_model(), ModelState::Ready { .. }) {
+            return Ok(0);
+        }
+        let mut added = 0;
+        for path in backend.pending_auto_subtitles()? {
+            if self.shared.pending_subtitles(&path).is_some() {
+                continue;
+            }
+            let Ok(clip) = backend.clip(&path) else {
+                continue;
+            };
+            let language = config.subtitles.language.clone();
+            match self.push_subtitles(&clip, language, false, true, style_of(&config)) {
+                Ok(_) => added += 1,
+                Err(BackendError::NoVoiceTrack) => {}
+                Err(err) => return Err(err),
+            }
+        }
+        Ok(added)
     }
 
     /// `Copy` of the editor (Ctrl+C): put the clip at `path` on the clipboard in its current
@@ -320,18 +533,18 @@ impl ExportQueue {
                     BackendError::InvalidInput(format!("export {id} is not failed or cancelled"))
                 })?;
             let old = state.jobs.remove(index);
-            let request = old.task.request.clone();
-            state.push(&request, old.task)
+            state.push(old.work)
         };
         self.started()?;
         Ok(new_id)
     }
 
     /// `Run now`: each job that waits now starts in its turn, also while a game records with
-    /// `Wait for game` on. A later job waits again.
+    /// `Wait for game` on. A later job waits again. An automatic subtitles job keeps waiting
+    /// (section 18.12 rule 3).
     pub fn run_now(&self) {
         for entry in &mut lock(&self.shared.state).jobs {
-            if entry.info.state == ExportState::Queued {
+            if entry.info.state == ExportState::Queued && !entry.is_auto() {
                 entry.info.run_now = true;
             }
         }
@@ -345,12 +558,13 @@ impl ExportQueue {
         self.shared.wake.notify_all();
     }
 
-    /// True while a job runs or waits.
+    /// True while a job that keeps the app open runs or waits: each job but an automatic
+    /// subtitles job (section 18.12 rule 9).
     pub fn has_unfinished(&self) -> bool {
         lock(&self.shared.state)
             .jobs
             .iter()
-            .any(|e| !e.info.state.is_finished())
+            .any(|e| !e.info.state.is_finished() && !e.is_auto())
     }
 
     /// Every job, oldest first.
@@ -460,29 +674,32 @@ impl Shared {
         }
     }
 
-    /// True while `Wait for game` is on and the recorder records a game. An error of the
-    /// config or the pipe counts as no game.
-    fn game_records(&self) -> bool {
+    /// (A game records now, `Wait for game` is on). A game records while the recorder is
+    /// buffering or saving and its status names a game. An error of the config or the pipe
+    /// counts as no game and off.
+    fn game_state(&self) -> (bool, bool) {
         let waits = self
             .backend
             .read_config()
             .is_ok_and(|config| config.ui.wait_for_game);
-        waits
-            && self.backend.status().ok().flatten().is_some_and(|status| {
-                matches!(
-                    status.state,
-                    RecorderState::Buffering | RecorderState::Saving
-                ) && status.game.is_some()
-            })
+        let records = self.backend.status().ok().flatten().is_some_and(|status| {
+            matches!(
+                status.state,
+                RecorderState::Buffering | RecorderState::Saving
+            ) && status.game.is_some()
+        });
+        (records, waits)
     }
 
-    /// The next job to run: the oldest queued job that may start. Waits for a job, or, while
-    /// each queued job waits for the game, looks again each [`GAME_CHECK`]. `None`: the app
-    /// exits.
-    fn next_job(&self) -> Option<(u64, Arc<ExportTask>, Arc<AtomicBool>, u32)> {
+    /// The next job to run: the oldest queued job that may start. An export or a subtitles
+    /// job from the editor waits for the game while `Wait for game` is on, unless `Run now`
+    /// let it go. An automatic subtitles job waits while a game records or another job runs or
+    /// waits. Waits for a job, or, while each queued job waits, looks again each
+    /// [`GAME_CHECK`]. `None`: the app exits.
+    fn next_job(&self) -> Option<(u64, Work, Arc<AtomicBool>, u32)> {
         let mut state = lock(&self.state);
-        // The answer of `game_records` for this pass: read without the lock of the list.
-        let mut game: Option<bool> = None;
+        // The answer of `game_state` for this pass: read without the lock of the list.
+        let mut game: Option<(bool, bool)> = None;
         loop {
             if state.closed {
                 return None;
@@ -496,29 +713,36 @@ impl Shared {
                 game = None;
                 continue;
             }
-            let blocked = match game {
-                Some(blocked) => blocked,
-                None if state.jobs.iter().any(|e| queued(e) && !e.info.run_now) => {
-                    drop(state);
-                    game = Some(self.game_records());
-                    state = lock(&self.state);
-                    continue;
-                }
-                None => false,
+            let Some((records, waits)) = game else {
+                drop(state);
+                game = Some(self.game_state());
+                state = lock(&self.state);
+                continue;
             };
-            if let Some(entry) = state
+            let blocked = records && waits;
+            let busy = state
                 .jobs
-                .iter_mut()
-                .find(|e| e.info.state == ExportState::Queued && (e.info.run_now || !blocked))
-            {
-                let total_ms = entry.task.request.edits.output_ms();
+                .iter()
+                .any(|e| !e.is_auto() && !e.info.state.is_finished());
+            if let Some(entry) = state.jobs.iter_mut().find(|e| {
+                e.info.state == ExportState::Queued
+                    && if e.is_auto() {
+                        !busy && !records
+                    } else {
+                        e.info.run_now || !blocked
+                    }
+            }) {
+                let total_ms = match &entry.work {
+                    Work::Export(task) => task.request.edits.output_ms(),
+                    Work::Subtitles(task) => task.duration_ms,
+                };
                 entry.info.state = ExportState::Running {
                     done_ms: 0,
                     total_ms,
                 };
                 return Some((
                     entry.info.id,
-                    Arc::clone(&entry.task),
+                    entry.work.clone(),
                     Arc::clone(&entry.cancel),
                     total_ms,
                 ));
@@ -535,7 +759,9 @@ impl Shared {
     /// The copy rule: true when no job after `id` has a copy and runs or waits.
     fn last_copy(&self, id: u64) -> bool {
         !lock(&self.state).jobs.iter().any(|e| {
-            e.info.id > id && e.task.request.copy_to_clipboard && !e.info.state.is_finished()
+            e.info.id > id
+                && e.export().is_some_and(|t| t.request.copy_to_clipboard)
+                && !e.info.state.is_finished()
         })
     }
 
@@ -547,12 +773,22 @@ impl Shared {
             .iter()
             .rev()
             .find(|e| {
-                let request = &e.task.request;
                 e.is_save_of(clip)
-                    && request.copy_to_clipboard
-                    && request.edits == *edits
-                    && request.target == target
+                    && e.export().is_some_and(|task| {
+                        task.request.copy_to_clipboard
+                            && task.request.edits == *edits
+                            && task.request.target == target
+                    })
             })
+            .map(|e| e.info.id)
+    }
+
+    /// The subtitles job of the clip at `clip` that runs or waits.
+    fn pending_subtitles(&self, clip: &Path) -> Option<u64> {
+        lock(&self.state)
+            .jobs
+            .iter()
+            .find(|e| e.is_unfinished_subtitles() && e.info.clip_path == clip)
             .map(|e| e.info.id)
     }
 
@@ -598,59 +834,153 @@ impl Shared {
         })
     }
 
+    /// Stores the result of a subtitles job (section 18.12 rule 4): the transcript always,
+    /// and the subtitles in the stored edits when the clip has none or the job replaces them.
+    /// Each other edit stays. True when it wrote the edits.
+    fn store_subtitles(
+        &self,
+        task: &SubtitlesTask,
+        transcript: &Transcript,
+    ) -> Result<bool, BackendError> {
+        let path = task.clip_path.as_path();
+        self.backend.set_transcript(path, Some(transcript))?;
+        if transcript.lines.is_empty() {
+            return Ok(false);
+        }
+        let mut edits = self
+            .backend
+            .clip_edits(path)?
+            .unwrap_or_else(|| ClipEdits::new(task.duration_ms));
+        let style = match &edits.subtitles {
+            // A change of `Language` keeps the style of the clip (section 18.9 rule 6).
+            Some(old) if task.replace => old.style.clone(),
+            Some(_) => return Ok(false),
+            None => task.style.clone(),
+        };
+        edits.subtitles = Some(Subtitles {
+            style,
+            lines: transcript.lines.clone(),
+            language: transcript.language.clone(),
+        });
+        self.backend.set_clip_edits(path, Some(&edits))?;
+        Ok(true)
+    }
+
     /// The loop of the worker thread: take the next job, run it, store the result.
     fn work(&self) {
-        while let Some((id, task, cancel, total_ms)) = self.next_job() {
+        while let Some((id, work, cancel, total_ms)) = self.next_job() {
             self.emit();
-
-            // The start sent 0%. Then one event for each further whole percent.
-            let sent_percent = Cell::new(0u32);
-            let progress = |part: f32| {
-                let part = part.clamp(0.0, 1.0);
-                let percent = (part * 100.0).floor() as u32;
-                if percent <= sent_percent.get() {
-                    return;
-                }
-                sent_percent.set(percent);
-                let done_ms = (f64::from(part) * f64::from(total_ms)).round() as u32;
-                self.set_state(id, ExportState::Running { done_ms, total_ms });
-                self.emit();
-            };
-            // A panic in one export (FFmpeg glue, a bad clip) must not end the worker: the job
-            // would stay `Running` and no later job would run.
-            let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
-                (self.runner)(&task, &progress, &cancel)
-            }))
-            .unwrap_or_else(|_| {
-                Err(BackendError::Export(
-                    "the export stopped unexpectedly".into(),
-                ))
-            });
-            let end = match result {
-                Ok(clip) => {
-                    // The copy rule, else the clipboard swap of a Save: both put the clip on
-                    // the clipboard.
-                    let copied = (task.request.copy_to_clipboard
-                        && self.last_copy(id)
-                        && self.copy(&clip.path))
-                        || (task.request.output == ExportOutput::Save && self.swap(&clip.path));
-                    ExportState::Done {
-                        clip: Box::new(clip),
-                        copied,
-                    }
-                }
-                Err(_) if cancel.load(Ordering::Relaxed) => ExportState::Cancelled,
-                Err(BackendError::Cancelled) => ExportState::Cancelled,
-                Err(err) => ExportState::Failed {
-                    error: err.to_string(),
-                },
+            let end = match work {
+                Work::Export(task) => self.run_export(id, &task, &cancel, total_ms),
+                Work::Subtitles(task) => self.run_subtitles(id, &task, &cancel),
             };
             self.set_state(id, end);
+            if !lock(&self.state)
+                .jobs
+                .iter()
+                .any(Entry::is_unfinished_subtitles)
+            {
+                self.backend.release_subtitle_model();
+            }
             // `revert_to_original` waits for the end of a running Save.
             self.wake.notify_all();
             self.emit();
         }
     }
+
+    /// Sends `Running` for each further whole percent of the job `id`.
+    fn reporter(&self, id: u64) -> impl Fn(u32, u32) + '_ {
+        // The start sent 0%. Then one event for each further whole percent.
+        let sent_percent = Cell::new(0u32);
+        move |done_ms: u32, total_ms: u32| {
+            let done_ms = done_ms.min(total_ms);
+            let percent = (u64::from(done_ms) * 100 / u64::from(total_ms.max(1))) as u32;
+            if percent <= sent_percent.get() {
+                return;
+            }
+            sent_percent.set(percent);
+            self.set_state(id, ExportState::Running { done_ms, total_ms });
+            self.emit();
+        }
+    }
+
+    fn run_export(
+        &self,
+        id: u64,
+        task: &ExportTask,
+        cancel: &AtomicBool,
+        total_ms: u32,
+    ) -> ExportState {
+        let report = self.reporter(id);
+        let progress = |part: f32| {
+            let part = f64::from(part.clamp(0.0, 1.0));
+            report((part * f64::from(total_ms)).round() as u32, total_ms);
+        };
+        // A panic in one export (FFmpeg glue, a bad clip) must not end the worker: the job
+        // would stay `Running` and no later job would run.
+        let result =
+            std::panic::catch_unwind(AssertUnwindSafe(|| (self.runner)(task, &progress, cancel)))
+                .unwrap_or_else(|_| {
+                    Err(BackendError::Export(
+                        "the export stopped unexpectedly".into(),
+                    ))
+                });
+        match result {
+            Ok(clip) => {
+                // The copy rule, else the clipboard swap of a Save: both put the clip on
+                // the clipboard.
+                let copied =
+                    (task.request.copy_to_clipboard && self.last_copy(id) && self.copy(&clip.path))
+                        || (task.request.output == ExportOutput::Save && self.swap(&clip.path));
+                ExportState::Done {
+                    clip: Box::new(clip),
+                    copied,
+                }
+            }
+            Err(_) if cancel.load(Ordering::Relaxed) => ExportState::Cancelled,
+            Err(BackendError::Cancelled) => ExportState::Cancelled,
+            Err(err) => ExportState::Failed {
+                error: err.to_string(),
+            },
+        }
+    }
+
+    fn run_subtitles(&self, id: u64, task: &SubtitlesTask, cancel: &AtomicBool) -> ExportState {
+        let progress = self.reporter(id);
+        let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            self.backend.run_subtitles(task, &progress, cancel)
+        }))
+        .unwrap_or_else(|_| {
+            Err(BackendError::Subtitles(
+                "the speech model stopped unexpectedly".into(),
+            ))
+        });
+        let transcript = match result {
+            Ok(transcript) => transcript,
+            Err(_) if cancel.load(Ordering::Relaxed) => return ExportState::Cancelled,
+            Err(BackendError::Cancelled) => return ExportState::Cancelled,
+            Err(err) => {
+                return ExportState::Failed {
+                    error: err.to_string(),
+                };
+            }
+        };
+        match self.store_subtitles(task, &transcript) {
+            Ok(written) => ExportState::Transcribed {
+                lines: u32::try_from(transcript.lines.len()).unwrap_or(u32::MAX),
+                written,
+            },
+            Err(err) => ExportState::Failed {
+                error: err.to_string(),
+            },
+        }
+    }
+}
+
+/// The style of new subtitles: the last style that the user set, else the default style
+/// (section 18.3 rule 7).
+fn style_of(config: &Config) -> SubtitleStyle {
+    config.ui.subtitle_style.clone().unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -1518,5 +1848,264 @@ mod tests {
             "the newest Save of each clip is its edited version"
         );
         assert_eq!(duration(1), 10_000);
+    }
+
+    fn auto_on(bench: &Bench) {
+        let mut config = bench.backend.read_config().unwrap();
+        config.subtitles.auto = true;
+        bench.backend.write_config(&config).unwrap();
+    }
+
+    /// The edits of acceptance 6 of WP-SB2: cuts, a speed, the 9:16 crop, a text item and
+    /// track volumes.
+    fn rich_edits(duration_ms: u32) -> ClipEdits {
+        use fn8_types::edit::{Part, Speed, TextItem, TextSize, TrackMix};
+        use fn8_types::tracks::TrackId;
+        let part = |start_ms, end_ms, removed, speed| Part {
+            start_ms,
+            end_ms,
+            removed,
+            speed,
+        };
+        let mut edits = ClipEdits::new(duration_ms);
+        edits.start_ms = 500;
+        edits.parts = vec![
+            part(0, 8_000, false, Speed::Normal),
+            part(8_000, 12_000, true, Speed::Normal),
+            part(12_000, 20_000, false, Speed::Half),
+            part(20_000, duration_ms, false, Speed::Normal),
+        ];
+        edits.crop_9x16 = Some(0.3);
+        edits.texts.push(TextItem {
+            start_ms: 1_000,
+            end_ms: 3_000,
+            text: "ACE".into(),
+            x: 0.5,
+            y: 0.2,
+            size: TextSize::L,
+        });
+        edits.tracks = vec![
+            TrackMix {
+                id: TrackId::Game,
+                gain_db: -6,
+                muted: false,
+            },
+            TrackMix {
+                id: TrackId::Discord,
+                gain_db: 4,
+                muted: false,
+            },
+        ];
+        edits.validate(duration_ms).unwrap();
+        edits
+    }
+
+    fn start(bench: &Bench, clip: usize, language: Option<&str>, replace: bool) -> SubtitlesStart {
+        bench
+            .queue
+            .start_subtitles(SubtitlesRequest {
+                clip_path: bench.clips[clip].clone(),
+                language: language.map(str::to_string),
+                replace,
+            })
+            .unwrap()
+    }
+
+    /// Acceptance 6 of WP-SB2: a subtitles job writes its lines and keeps each other edit;
+    /// `Start` after `Remove subtitles` brings the lines back with no model run; a change of
+    /// `Language` replaces the lines and keeps the style.
+    #[test]
+    fn a_subtitles_job_writes_its_lines_and_keeps_every_other_edit() {
+        use fn8_types::edit::{SubtitleKind, SubtitleStyle};
+        let bench = Bench::new(&[Fake::Quick]);
+        let clip = bench.clips[0].clone();
+        let duration = bench.durations[0];
+        let old = rich_edits(duration);
+        bench.backend.set_clip_edits(&clip, Some(&old)).unwrap();
+        let SubtitlesStart::Queued { id } = start(&bench, 0, None, false) else {
+            panic!("no job");
+        };
+        bench.wait_all_finished();
+        let job = bench.queue.list().into_iter().find(|j| j.id == id).unwrap();
+        assert_eq!(job.kind, JobKind::Subtitles);
+        let ExportState::Transcribed { lines, written } = job.state else {
+            panic!("{:?}", job.state);
+        };
+        assert!(written && lines > 0);
+        let stored = bench.backend.clip_edits(&clip).unwrap().unwrap();
+        stored.validate(duration).unwrap();
+        let subtitles = stored.subtitles.clone().unwrap();
+        assert_eq!(subtitles.lines.len(), lines as usize);
+        assert_eq!(subtitles.style, SubtitleStyle::default());
+        let mut without = stored.clone();
+        without.subtitles = None;
+        assert_eq!(without, old, "every other edit is the same");
+        assert!(bench.ran().is_empty(), "no export ran");
+
+        // `Remove subtitles`, then `Start`: the lines come back at once, no job.
+        bench.backend.set_clip_edits(&clip, Some(&old)).unwrap();
+        let jobs = bench.queue.list().len();
+        let SubtitlesStart::Transcript { edits } = start(&bench, 0, None, false) else {
+            panic!("a job ran again");
+        };
+        assert_eq!(bench.queue.list().len(), jobs);
+        assert_eq!(edits.subtitles.as_ref().unwrap().lines, subtitles.lines);
+        assert_eq!(
+            bench.backend.clip_edits(&clip).unwrap(),
+            Some((*edits).clone())
+        );
+
+        // A change of `Language`: a new job, the lines replace the old ones, the style stays.
+        let mut pop = (*edits).clone();
+        pop.subtitles.as_mut().unwrap().style.kind = SubtitleKind::Pop;
+        bench.backend.set_clip_edits(&clip, Some(&pop)).unwrap();
+        let SubtitlesStart::Queued { .. } = start(&bench, 0, Some("nl"), true) else {
+            panic!("no job");
+        };
+        bench.wait_all_finished();
+        let after = bench.backend.clip_edits(&clip).unwrap().unwrap();
+        let subtitles = after.subtitles.unwrap();
+        assert_eq!(subtitles.style.kind, SubtitleKind::Pop);
+        assert_eq!(subtitles.language, "nl");
+        assert!(matches!(
+            bench.queue.start_subtitles(SubtitlesRequest {
+                clip_path: clip,
+                language: Some("xx".into()),
+                replace: true,
+            }),
+            Err(BackendError::InvalidInput(_))
+        ));
+    }
+
+    #[test]
+    fn subtitles_need_the_model_and_a_voice_track() {
+        use fn8_types::edit::VoiceTrack;
+        let bench = Bench::new(&[Fake::Quick, Fake::Quick, Fake::Quick, Fake::Quick]);
+        // Clip 2 has only a `Game` track: no voice for subtitles.
+        let request = |clip: usize| SubtitlesRequest {
+            clip_path: bench.clips[clip].clone(),
+            language: None,
+            replace: false,
+        };
+        assert!(matches!(
+            bench.queue.start_subtitles(request(2)),
+            Err(BackendError::NoVoiceTrack)
+        ));
+        // Clip 3 has no tracks file: its `Mix`.
+        let SubtitlesStart::Queued { .. } = start(&bench, 3, None, false) else {
+            panic!("no job");
+        };
+        bench.wait_all_finished();
+        let transcript = bench.backend.transcript(&bench.clips[3]).unwrap().unwrap();
+        assert_eq!(transcript.tracks, vec![VoiceTrack::Mix]);
+        assert!(transcript.lines.iter().all(|l| l.track == VoiceTrack::Mix));
+        bench.backend.set_subtitle_model(ModelState::None {
+            download_bytes: 1,
+            disk_bytes: 1,
+        });
+        assert!(matches!(
+            bench.queue.start_subtitles(request(0)),
+            Err(BackendError::NoModel)
+        ));
+    }
+
+    /// Acceptance 7 of WP-SB2: with `Auto subtitles` on, a new clip gets a queued subtitles
+    /// job. While a game records, it does not start (`Run now` and `Wait for game` off change
+    /// nothing). The clip file, its edited version and the clipboard do not change.
+    #[test]
+    fn auto_subtitles_wait_for_an_idle_pc_and_change_no_clip_file() {
+        let bench = Bench::new(&[Fake::Quick]);
+        let clip = bench.clips[0].clone();
+        assert_eq!(
+            bench.queue.clip_saved(&clip).unwrap(),
+            None,
+            "off by default"
+        );
+        auto_on(&bench);
+        let config = bench.backend.read_config().unwrap();
+        assert!(!config.ui.wait_for_game);
+        let status = bench.backend.status().unwrap().unwrap();
+        assert!(status.game.is_some(), "the sample status records a game");
+        let before = bench.backend.clip(&clip).unwrap();
+
+        let id = bench
+            .queue
+            .clip_saved(&clip)
+            .unwrap()
+            .expect("an automatic job");
+        let job = bench.queue.list().into_iter().find(|j| j.id == id).unwrap();
+        assert_eq!(job.kind, JobKind::AutoSubtitles);
+        assert!(
+            !bench.queue.has_unfinished(),
+            "an automatic job does not keep the app open"
+        );
+        bench.queue.run_now();
+        std::thread::sleep(GAME_CHECK + Duration::from_millis(500));
+        assert_eq!(
+            bench.state(id),
+            ExportState::Queued,
+            "it ran while a game records"
+        );
+        assert_eq!(
+            bench.backend.pending_auto_subtitles().unwrap(),
+            vec![clip.clone()]
+        );
+
+        bench.backend.set_buffer(false).unwrap();
+        bench.queue.wake();
+        bench.wait_all_finished();
+        assert!(matches!(
+            bench.state(id),
+            ExportState::Transcribed { written: true, .. }
+        ));
+        let after = bench.backend.clip(&clip).unwrap();
+        assert_eq!(after.meta, before.meta, "the clip file and its card stay");
+        assert_eq!(
+            after.edited.as_ref().map(|v| (&v.path, &v.original)),
+            before.edited.as_ref().map(|v| (&v.path, &v.original))
+        );
+        assert!(bench.backend.audit_log().copied_paths.is_empty());
+        assert!(bench.ran().is_empty(), "no export ran");
+        assert!(bench.backend.pending_auto_subtitles().unwrap().is_empty());
+        assert!(
+            bench
+                .backend
+                .clip_edits(&clip)
+                .unwrap()
+                .unwrap()
+                .subtitles
+                .is_some()
+        );
+    }
+
+    /// An automatic job waits while an export runs, and a new queue (the next start of the
+    /// app) adds the job of a marked clip without a transcript.
+    #[test]
+    fn an_auto_job_waits_for_the_exports_and_comes_back_after_a_restart() {
+        let bench = Bench::new(&[Fake::Quick, Fake::Gated]);
+        bench.backend.set_buffer(false).unwrap();
+        auto_on(&bench);
+        let export = bench.add(1);
+        bench.wait(|jobs| matches!(jobs[0].state, ExportState::Running { .. }));
+        let auto = bench.queue.clip_saved(&bench.clips[0]).unwrap().unwrap();
+        std::thread::sleep(GAME_CHECK + Duration::from_millis(300));
+        assert_eq!(
+            bench.state(auto),
+            ExportState::Queued,
+            "it ran during an export"
+        );
+        bench.gate.store(true, Ordering::Relaxed);
+        bench.wait_all_finished();
+        assert!(matches!(bench.state(export), ExportState::Done { .. }));
+        assert!(matches!(bench.state(auto), ExportState::Transcribed { .. }));
+
+        bench.backend.mark_auto_subtitles(&bench.clips[1]).unwrap();
+        let restarted = ExportQueue::new(bench.backend.clone());
+        assert_eq!(restarted.resume_auto_subtitles().unwrap(), 1);
+        let jobs = restarted.list();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].clip_path, bench.clips[1]);
+        assert_eq!(jobs[0].kind, JobKind::AutoSubtitles);
+        restarted.shutdown();
     }
 }

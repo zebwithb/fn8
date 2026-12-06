@@ -15,9 +15,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use fn8_export::{ExportJob, ExportMode, ExportSettings};
 use fn8_ipc::{Client, ClientReceiver, ClientSender, IpcError};
 use fn8_library::{ClipRecord, Library, LibraryError, Render, staged_edited_path};
+use fn8_subtitles::{ClipVoices, Engine, ModelManager, ModelState, ModelStore};
 use fn8_types::clip::ClipMeta;
 use fn8_types::config::Config;
-use fn8_types::edit::ClipEdits;
+use fn8_types::edit::{ClipEdits, Transcript};
 use fn8_types::ipc::{Event, Request, Status};
 use fn8_types::time::Ticks;
 use fn8_types::tracks::{TrackId, tracks_path};
@@ -25,7 +26,7 @@ use fn8_types::tracks::{TrackId, tracks_path};
 use crate::backend::{Backend, EventSink, Recycler};
 use crate::config_store::{read_config_file, write_config_file};
 use crate::error::BackendError;
-use crate::export_queue::ExportTask;
+use crate::export_queue::{ExportTask, SubtitlesTask};
 use crate::types::{
     ClipFilter, DeletedClip, ExportOutput, ExportRequest, ExportTarget, GpuInfo, HotkeyTestResult,
     InputDevice, LibraryClip, StorageUsage, TrackAudio, UiEvent, vk_to_label,
@@ -90,6 +91,12 @@ pub struct RealBackend {
     deleted: Mutex<HashMap<PathBuf, ClipRecord>>,
     recorder: RecorderLink,
     levels: Mutex<LevelCache>,
+    /// The transcripts of the clips that this session deleted, for Undo.
+    deleted_transcripts: Mutex<HashMap<PathBuf, Transcript>>,
+    /// The speech model in `models` next to the library (`%LOCALAPPDATA%\fn8\models`).
+    models: Arc<ModelManager>,
+    /// The loaded speech model while subtitles jobs run (about 0.9 GB of RAM).
+    engine: Mutex<Option<Arc<Engine>>>,
 }
 
 impl RealBackend {
@@ -100,6 +107,11 @@ impl RealBackend {
         let folder = clip_folder(&config, &paths);
         let library = Library::open(&paths.library_db, &folder)?;
         let recorder = RecorderLink::new(paths.pipe.clone());
+        let models_dir = paths
+            .library_db
+            .parent()
+            .unwrap_or(Path::new("."))
+            .join("models");
         Ok(Self {
             paths,
             library: Mutex::new(LibraryState {
@@ -110,6 +122,9 @@ impl RealBackend {
             deleted: Mutex::new(HashMap::new()),
             recorder,
             levels: Mutex::new(HashMap::new()),
+            deleted_transcripts: Mutex::new(HashMap::new()),
+            models: Arc::new(ModelManager::new(ModelStore::new(models_dir))),
+            engine: Mutex::new(None),
         })
     }
 
@@ -383,6 +398,8 @@ impl Backend for RealBackend {
             }
             Err(err) => return Err(err.into()),
         };
+        // The transcript stays with the clip through Undo (it is not in the record).
+        let transcript = library.transcript(path).ok().flatten();
         library
             .remove(path, &LibraryRecycler(self.recycler.as_ref()))
             .map_err(|err| match err {
@@ -391,6 +408,9 @@ impl Backend for RealBackend {
             })?;
         let clip = LibraryClip::from_record(&record);
         lock(&self.deleted).insert(path.to_path_buf(), record);
+        if let Some(transcript) = transcript {
+            lock(&self.deleted_transcripts).insert(path.to_path_buf(), transcript);
+        }
         Ok(DeletedClip {
             clip,
             can_undo: true,
@@ -431,6 +451,9 @@ impl Backend for RealBackend {
         library.set_edits(path, record.edits.as_ref())?;
         library.set_edited(path, edited.map(|version| &version.render))?;
         library.set_export_target(path, record.export_target.as_deref())?;
+        if let Some(transcript) = lock(&self.deleted_transcripts).remove(path) {
+            library.set_transcript(path, Some(&transcript))?;
+        }
         self.card(&library, path)
     }
 
@@ -660,7 +683,96 @@ impl Backend for RealBackend {
         ))
     }
 
+    fn transcript(&self, path: &Path) -> Result<Option<Transcript>, BackendError> {
+        Ok(self.library()?.transcript(path)?)
+    }
+
+    fn set_transcript(
+        &self,
+        path: &Path,
+        transcript: Option<&Transcript>,
+    ) -> Result<(), BackendError> {
+        Ok(self.library()?.set_transcript(path, transcript)?)
+    }
+
+    fn mark_auto_subtitles(&self, path: &Path) -> Result<(), BackendError> {
+        Ok(self.library()?.set_auto_subtitles(path, true)?)
+    }
+
+    fn pending_auto_subtitles(&self) -> Result<Vec<PathBuf>, BackendError> {
+        Ok(self.library()?.pending_auto_subtitles()?)
+    }
+
+    fn subtitle_model(&self) -> ModelState {
+        self.models.state()
+    }
+
+    fn download_subtitle_model(&self) -> ModelState {
+        self.models.start_download()
+    }
+
+    fn cancel_subtitle_model_download(&self) {
+        self.models.cancel_download();
+    }
+
+    fn remove_subtitle_model(&self) -> Result<ModelState, BackendError> {
+        // The loaded model keeps its files open.
+        self.release_subtitle_model();
+        self.models.remove()?;
+        Ok(self.models.state())
+    }
+
+    fn undo_remove_subtitle_model(&self) -> Result<ModelState, BackendError> {
+        Ok(self.models.undo_remove()?)
+    }
+
+    fn run_subtitles(
+        &self,
+        task: &SubtitlesTask,
+        progress: &dyn Fn(u32, u32),
+        cancel: &AtomicBool,
+    ) -> Result<Transcript, BackendError> {
+        let clip = Backend::clip(self, &task.clip_path)?;
+        let engine = {
+            let mut engine = lock(&self.engine);
+            match engine.as_ref() {
+                Some(loaded) => Arc::clone(loaded),
+                None => {
+                    let paths = self.models.paths().ok_or(BackendError::NoModel)?;
+                    let loaded = Arc::new(Engine::load(&paths)?);
+                    *engine = Some(Arc::clone(&loaded));
+                    loaded
+                }
+            }
+        };
+        let voices = ClipVoices {
+            clip: clip.meta.path.clone(),
+            duration_ms: clip.original().duration_ms,
+            tracks: clip.meta.tracks.iter().map(|t| t.id).collect(),
+        };
+        Ok(fn8_subtitles::transcribe_clip(
+            &engine,
+            &voices,
+            &task.language,
+            progress,
+            cancel,
+        )?)
+    }
+
+    fn release_subtitle_model(&self) {
+        lock(&self.engine).take();
+    }
+
+    fn shutdown_subtitle_model(&self) {
+        self.release_subtitle_model();
+        self.models.shutdown();
+    }
+
     fn subscribe(&self, sink: EventSink) {
+        let model_sink = Arc::clone(&sink);
+        self.models.subscribe(Arc::new(move |model| {
+            model_sink(UiEvent::SubtitleModel { model });
+        }));
         *lock(&self.recorder.sink) = Some(sink);
     }
 }

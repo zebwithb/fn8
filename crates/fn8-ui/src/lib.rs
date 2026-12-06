@@ -90,6 +90,31 @@
 //!   the download) and `take_updated` (the version of `--updated <version>`,
 //!   once). [`AppInfo`] has the version and git commit of `version.json`;
 //!   [`UpdateInfo`] is one newer version.
+//! - Subtitles (WP-SB2, `design/v2/spec.md` section 18; engine `fn8_subtitles`). The
+//!   commands: `subtitle_model` (`fn8_subtitles::ModelState`, JSON tag `state`: `none {
+//!   download_bytes, disk_bytes }`, `downloading { done_bytes, total_bytes }`, `failed {
+//!   reason: network | check | disk_full, download_bytes, disk_bytes }`, `ready { disk_bytes
+//!   }`), `download_subtitle_model` (`Download`, `Retry`: continues a `.part` file; each whole
+//!   percent and the end send [`UiEvent::SubtitleModel`] `{ model }`),
+//!   `cancel_subtitle_model_download` (deletes the `.part` files), `remove_subtitle_model`
+//!   (the model goes away, its files after 8 s; `Auto subtitles` goes off),
+//!   `undo_remove_subtitle_model` (within 8 s; `Auto subtitles` comes back),
+//!   `start_subtitles(request: SubtitlesRequest { clip_path, language?, replace? })` →
+//!   [`SubtitlesStart`] (`transcript { edits }`: the lines of the stored transcript at once,
+//!   or `queued { id }`: a job of the export queue; errors `NoModel`, `NoVoiceTrack`),
+//!   `clip_transcript(path)` (`fn8_types::edit::Transcript` or `null`), `font_families`
+//!   (`fn8_export::FontFamily { name, bold }`, A to Z) and `subtitle_languages`
+//!   (`fn8_subtitles::Language { code, name }`, the 25 languages of the model). A subtitles
+//!   job is a [`QueuedExport`] with [`QueuedExport::kind`] `subtitles` or `auto_subtitles`
+//!   ([`JobKind`]): `running { done_ms, total_ms }` in clip time of the sound, then
+//!   [`ExportState::Transcribed`] `{ lines, written }` (`lines` 0: `No speech`), `failed` or
+//!   `cancelled`; `cancel_export_job`, `retry_export_job`, `run_exports_now` (not for an
+//!   automatic job) and `clear_finished_exports` work for it. The end of a job stores the
+//!   transcript with the clip and writes `ClipEdits::subtitles` into the stored edits when
+//!   the clip has none (or replaces them for a change of `Language`); then the window reads
+//!   the edits again (`get_clip_edits`). `Auto subtitles` (`subtitles.auto`): each
+//!   [`UiEvent::ClipSaved`] adds an automatic job ([`ExportQueue::clip_saved`]), and the start
+//!   of the app adds the jobs that a closed app left ([`ExportQueue::resume_auto_subtitles`]).
 //!
 //! The frontend lives in `ui/`. `ui/src/lib/types.ts` mirrors the JSON of
 //! these types, and `tests/contract.rs` writes the fixtures that its tests read.
@@ -124,15 +149,16 @@ pub use backend::{Backend, EventSink, MockAuditLog, MockBackend, RecordingRecycl
 pub use close_rule::{CloseAction, CloseRule};
 pub use commands::AppState;
 pub use error::BackendError;
-pub use export_queue::{ExportQueue, ExportTask};
+pub use export_queue::{ExportQueue, ExportTask, SubtitlesTask};
 pub use real::{RealBackend, RealPaths, RecycleBin};
 pub use single_instance::{SingleInstanceGuard, UI_INSTANCE_MUTEX, focus_running_window};
 pub use types::{
     AppInfo, ClipCopy, ClipFilter, ClipSort, DeletedClip, EditedVersion, ExportOutput,
     ExportPrediction, ExportPredictionRequest, ExportRequest, ExportState, ExportTarget, FileFacts,
-    GameProgram, GameScan, GpuInfo, HotkeyTestResult, InputDevice, LibraryClip, QueuedExport,
-    RunningProgram, StorageUsage, TrackAudio, UI_EVENT, UiEvent, UpdateInfo, edits_match,
-    has_edits, predict_export_budget, profile_encoding, vk_to_label,
+    GameProgram, GameScan, GpuInfo, HotkeyTestResult, InputDevice, JobKind, LibraryClip,
+    QueuedExport, RunningProgram, StorageUsage, SubtitlesRequest, SubtitlesStart, TrackAudio,
+    UI_EVENT, UiEvent, UpdateInfo, edits_match, has_edits, predict_export_budget, profile_encoding,
+    vk_to_label,
 };
 
 /// Start the window with the [`RealBackend`] of the current Windows user.
@@ -181,8 +207,17 @@ pub fn run_with_backend(
                 match &event {
                     // A new recorder state: `Wait for game` can let a job start.
                     UiEvent::Status { .. } => handle.state::<AppState>().exports().wake(),
+                    // `Auto subtitles` after a save with F8.
+                    UiEvent::ClipSaved { path, .. } => {
+                        if let Err(err) = handle.state::<AppState>().exports().clip_saved(path) {
+                            tracing::warn!("cannot add the automatic subtitles job: {err}");
+                        }
+                    }
                     UiEvent::Exports { jobs } => {
-                        let unfinished = jobs.iter().any(|job| !job.state.is_finished());
+                        // An automatic subtitles job does not keep the app open.
+                        let unfinished = jobs.iter().any(|job| {
+                            !job.state.is_finished() && job.kind != JobKind::AutoSubtitles
+                        });
                         if handle.state::<CloseRule>().on_queue_change(unfinished) {
                             // The window hid for the exports, and the last job ended.
                             handle.exit(0);
@@ -196,6 +231,9 @@ pub fn run_with_backend(
             });
             backend.subscribe(Arc::clone(&sink));
             app.state::<AppState>().exports().subscribe(sink);
+            if let Err(err) = app.state::<AppState>().exports().resume_auto_subtitles() {
+                tracing::warn!("cannot add the automatic subtitles jobs: {err}");
+            }
 
             if let Some(window) = app.get_webview_window("main") {
                 let dark = match backend.read_config().map(|c| c.ui.theme) {
@@ -265,6 +303,15 @@ pub fn run_with_backend(
             commands::clear_finished_exports,
             commands::retry_export_job,
             commands::run_exports_now,
+            commands::subtitle_model,
+            commands::download_subtitle_model,
+            commands::cancel_subtitle_model_download,
+            commands::remove_subtitle_model,
+            commands::undo_remove_subtitle_model,
+            commands::start_subtitles,
+            commands::clip_transcript,
+            commands::font_families,
+            commands::subtitle_languages,
             commands::smooth_available,
             commands::get_clip_edits,
             commands::set_clip_edits,
@@ -292,6 +339,7 @@ pub fn run_with_backend(
     app.run(|app, event| {
         if let tauri::RunEvent::Exit = event {
             app.state::<AppState>().exports().shutdown();
+            app.state::<AppState>().backend().shutdown_subtitle_model();
         }
     });
     Ok(())

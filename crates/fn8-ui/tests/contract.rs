@@ -10,13 +10,18 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use fn8_export::FontFamily;
 use fn8_games::{Game, GameIndex, IndexFile, PcFolders, Source, can_be_library, paths};
+use fn8_subtitles::{DownloadFailure, ModelState};
 use fn8_types::budget::Resolution;
 use fn8_types::clip::ClipMeta;
 use fn8_types::config::{
     AdvancedConfig, Config, EncodeProfile, EncoderSpeed, GamesConfig, SizeMode,
 };
-use fn8_types::edit::{ClipEdits, Part, Speed, TextItem, TextSize, TrackMix};
+use fn8_types::edit::{
+    ClipEdits, Part, Speed, SubtitleKind, SubtitlePosition, SubtitleSize, SubtitleStyle, TextItem,
+    TextSize, TrackMix, Transcript,
+};
 use fn8_types::events::RecorderState;
 use fn8_types::ipc::Status;
 use fn8_types::tracks::TrackId;
@@ -25,9 +30,9 @@ use fn8_ui::config_store::{parse_config, read_config_file, write_config_file};
 use fn8_ui::{
     AppInfo, Backend, BackendError, ClipCopy, ClipFilter, ClipSort, DeletedClip, ExportOutput,
     ExportPrediction, ExportPredictionRequest, ExportRequest, ExportState, ExportTarget,
-    ExportTask, GameProgram, GameScan, GpuInfo, HotkeyTestResult, InputDevice, LibraryClip,
-    MockBackend, QueuedExport, RunningProgram, StorageUsage, TrackAudio, UiEvent, UpdateInfo,
-    predict_export_budget,
+    ExportTask, GameProgram, GameScan, GpuInfo, HotkeyTestResult, InputDevice, JobKind,
+    LibraryClip, MockBackend, QueuedExport, RunningProgram, StorageUsage, SubtitlesRequest,
+    SubtitlesStart, SubtitlesTask, TrackAudio, UiEvent, UpdateInfo, predict_export_budget,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -435,6 +440,7 @@ fn export_jobs(clips: &[ClipMeta]) -> Vec<QueuedExport> {
         state,
         added_unix_ms: 1_764_799_000_000 + id as i64 * 4_000,
         run_now: false,
+        kind: JobKind::Export,
     };
     let made = ClipMeta {
         path: clips[1].path.with_file_name("Fit (20 MB).mp4"),
@@ -927,6 +933,8 @@ fn old_settings_survive_the_advanced_settings() {
             "capture.auto_buffer",
             "capture.desktop",
             "clip.resolution",
+            "subtitles.auto",
+            "subtitles.language",
             "ui.wait_for_game",
         ],
         "only the new keys:\n{text}"
@@ -1126,6 +1134,7 @@ fn fixtures_match_the_rust_types() {
         check_fixture("game_steps.json", &game_steps()),
         check_fixture("gpus.json", &gpus),
         check_fixture("versions.json", &versions()),
+        check_fixture("subtitles.json", &subtitles_fixture(&backend, &clips)),
     ]
     .into_iter()
     .filter_map(Result::err)
@@ -1134,6 +1143,157 @@ fn fixtures_match_the_rust_types() {
         errors.is_empty(),
         "{errors:?}. Run `FN8_UPDATE_FIXTURES=1 cargo test -p fn8-ui --test contract`, then `bun test` in ui/."
     );
+}
+
+/// A language of `subtitle_languages`, as JSON.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct LanguageFixture {
+    code: String,
+    name: String,
+}
+
+/// The shapes of the subtitles (WP-SB2) for `ui/src/lib/types.ts`: the 4 model states, a
+/// request and the 2 answers of `start_subtitles`, a transcript, edits with subtitles, the
+/// subtitles jobs of the queue, the model event, 2 font families and the languages.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct SubtitlesFixture {
+    models: Vec<ModelState>,
+    request: SubtitlesRequest,
+    starts: Vec<SubtitlesStart>,
+    transcript: Transcript,
+    edits: ClipEdits,
+    jobs: Vec<QueuedExport>,
+    events: Vec<UiEvent>,
+    fonts: Vec<FontFamily>,
+    languages: Vec<LanguageFixture>,
+}
+
+/// The subtitles of the Malenia clip of the samples (60 s, all 4 tracks) on the mock backend.
+fn subtitles_fixture(backend: &MockBackend, clips: &[ClipMeta]) -> SubtitlesFixture {
+    let clip = &clips[4];
+    let task = SubtitlesTask {
+        clip_path: clip.path.clone(),
+        duration_ms: clip.duration_ms,
+        language: "auto".into(),
+        replace: false,
+        auto: false,
+        style: SubtitleStyle::default(),
+    };
+    let transcript = backend
+        .run_subtitles(
+            &task,
+            &|_, _| {},
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .unwrap();
+    let mut edits = ClipEdits::new(clip.duration_ms);
+    edits.subtitles = transcript.subtitles(SubtitleStyle {
+        kind: SubtitleKind::Pop,
+        size: SubtitleSize::L,
+        font: "Impact".into(),
+        color: "#FFFFFF".into(),
+        highlight: "#FFE600".into(),
+        position: Some(SubtitlePosition { x: 0.5, y: 0.7 }),
+    });
+    assert_eq!(edits.validate(clip.duration_ms), Ok(()));
+    let job = |id: u64, kind: JobKind, state: ExportState| QueuedExport {
+        id,
+        clip_path: clip.path.clone(),
+        target: ExportTarget::Fit20Mb,
+        keyframe_copy: false,
+        output: ExportOutput::Save,
+        state,
+        added_unix_ms: 1_764_799_100_000 + id as i64 * 4_000,
+        run_now: false,
+        kind,
+    };
+    let jobs = vec![
+        job(
+            11,
+            JobKind::Subtitles,
+            ExportState::Running {
+                done_ms: 37_200,
+                total_ms: 60_000,
+            },
+        ),
+        job(12, JobKind::AutoSubtitles, ExportState::Queued),
+        job(
+            13,
+            JobKind::AutoSubtitles,
+            ExportState::Transcribed {
+                lines: 7,
+                written: true,
+            },
+        ),
+        job(
+            14,
+            JobKind::AutoSubtitles,
+            ExportState::Transcribed {
+                lines: 0,
+                written: false,
+            },
+        ),
+        job(
+            15,
+            JobKind::Subtitles,
+            ExportState::Failed {
+                error: BackendError::Subtitles("the speech model stopped".into()).to_string(),
+            },
+        ),
+    ];
+    let models = vec![
+        ModelState::None {
+            download_bytes: 487_855_297,
+            disk_bytes: 671_220_638,
+        },
+        ModelState::Downloading {
+            done_bytes: 212_000_000,
+            total_bytes: 487_855_297,
+        },
+        ModelState::Failed {
+            reason: DownloadFailure::DiskFull,
+            download_bytes: 487_855_297,
+            disk_bytes: 671_220_638,
+        },
+        ModelState::Ready {
+            disk_bytes: 671_220_638,
+        },
+    ];
+    SubtitlesFixture {
+        events: vec![UiEvent::SubtitleModel { model: models[1] }],
+        models,
+        request: SubtitlesRequest {
+            clip_path: clip.path.clone(),
+            language: Some("en".into()),
+            replace: true,
+        },
+        starts: vec![
+            SubtitlesStart::Transcript {
+                edits: Box::new(edits.clone()),
+            },
+            SubtitlesStart::Queued { id: 11 },
+        ],
+        transcript,
+        edits,
+        jobs,
+        fonts: vec![
+            FontFamily {
+                name: "Cascadia Mono".into(),
+                bold: true,
+            },
+            FontFamily {
+                name: "Comic Sans MS".into(),
+                bold: true,
+            },
+        ],
+        languages: fn8_subtitles::LANGUAGES
+            .iter()
+            .map(|l| LanguageFixture {
+                code: l.code.into(),
+                name: l.name.into(),
+            })
+            .collect(),
+    }
 }
 
 /// The bytes of the command `decode_track` for a small [`TrackAudio`]: `bun test` reads them

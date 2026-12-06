@@ -8,7 +8,7 @@
   1. It builds the UI (bun run build), fn8.exe, fn8-update.exe, fn8-setup.exe
      and fn8-ui.exe (with tauri/custom-protocol) in release mode.
   2. It writes the package folder %LOCALAPPDATA%\fn8\updates\<version>+<sha>\
-     with the 3 programs, the FFmpeg DLLs, the Smooth helper (rife-ncnn-vulkan.exe,
+     with the 3 programs, the 2 DLLs of sherpa-onnx (subtitles), the FFmpeg DLLs, the Smooth helper (rife-ncnn-vulkan.exe,
      vcomp140.dll, the rife-v4.6 model folder and LICENSE-rife-ncnn-vulkan.txt,
      from .dev\rife-ncnn-vulkan-20221029), manifest.json (version, sha,
      built_at, notes, and the SHA-256 and size of each file) and manifest.sig
@@ -153,7 +153,10 @@ foreach ($item in $rifeItems) {
 $package = Join-Path $updates "$version+$sha"
 if (Test-Path $package) { Remove-Item $package -Recurse -Force }
 New-Item -ItemType Directory -Path $package | Out-Null
-foreach ($exe in 'fn8.exe', 'fn8-ui.exe', 'fn8-update.exe') {
+# The sherpa-onnx build script of fn8-subtitles copies its runtime next to fn8-ui.exe:
+# fn8-ui.exe imports sherpa-onnx-c-api.dll, which imports onnxruntime.dll from the same
+# folder (not the older onnxruntime.dll of Windows ML in System32).
+foreach ($exe in 'fn8.exe', 'fn8-ui.exe', 'fn8-update.exe', 'sherpa-onnx-c-api.dll', 'onnxruntime.dll') {
     $built = Join-Path $target "release\$exe"
     if ($DryRun -and -not (Test-Path $built)) {
         Write-Host "Dry run: no $built, not copied."

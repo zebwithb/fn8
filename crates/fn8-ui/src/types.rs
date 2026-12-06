@@ -4,6 +4,7 @@ use std::ops::Deref;
 use std::path::{Path, PathBuf};
 
 use fn8_export::{ExportMode, ExportSettings, SourceInfo, plan_source};
+use fn8_subtitles::ModelState;
 use fn8_types::budget::{
     DISCORD_FREE_LIMIT_BYTES, DISCORD_NITRO_BASIC_LIMIT_BYTES, Encoding, NO_AV1_MARK, OutputFormat,
     Resolution,
@@ -340,6 +341,13 @@ pub enum UiEvent {
         done_bytes: u64,
         /// Bytes to download in all (files that the installed app has are copied).
         total_bytes: u64,
+    },
+    /// The state of the speech model changed: a download step of 1%, its end, `Remove` or
+    /// `Undo` (WP-SB2, `design/v2/spec.md` section 18.10). The tab `Subtitles` and Settings >
+    /// Subtitles show the same value.
+    SubtitleModel {
+        /// The new state.
+        model: ModelState,
     },
 }
 
@@ -699,6 +707,15 @@ pub enum ExportState {
     },
     /// The user cancelled the job, or the app exited. No file remains.
     Cancelled,
+    /// A subtitles job is done (WP-SB2): the transcript is stored with the clip.
+    Transcribed {
+        /// The lines that the model found. 0: `No speech`.
+        lines: u32,
+        /// True when the job wrote the subtitles into the stored edits of the clip. False:
+        /// no speech, or the clip had subtitles already (an automatic job, or `Start` that
+        /// does not replace).
+        written: bool,
+    },
 }
 
 impl ExportState {
@@ -706,7 +723,10 @@ impl ExportState {
     pub const fn is_finished(&self) -> bool {
         matches!(
             self,
-            ExportState::Done { .. } | ExportState::Failed { .. } | ExportState::Cancelled
+            ExportState::Done { .. }
+                | ExportState::Failed { .. }
+                | ExportState::Cancelled
+                | ExportState::Transcribed { .. }
         )
     }
 }
@@ -730,6 +750,62 @@ pub struct QueuedExport {
     pub added_unix_ms: i64,
     /// True after `Run now`: the job starts also while a game records with `Wait for game` on.
     pub run_now: bool,
+    /// What the job does: an export, or a subtitles job from the editor or from `Auto
+    /// subtitles`. For a subtitles job, `target`, `keyframe_copy` and `output` have no
+    /// meaning (`fit_20mb`, false, `save`), and `Running` counts clip time of the sound.
+    #[serde(default)]
+    pub kind: JobKind,
+}
+
+/// What a job of the queue does (WP-SB2, `design/v2/spec.md` section 18.12).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobKind {
+    /// An export (`Save`, `Save as new`, a copy).
+    #[default]
+    Export,
+    /// A subtitles job from the editor (`Start`, U, a change of `Language`). Target text
+    /// `Subtitles`.
+    Subtitles,
+    /// A subtitles job of `Auto subtitles` after a save with F8. Target text `Auto
+    /// subtitles`. It starts only while no game records and no other job runs or waits, `Run
+    /// now` does not start it, and it does not keep the app open.
+    AutoSubtitles,
+}
+
+/// A subtitles job for the queue (the command `start_subtitles`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SubtitlesRequest {
+    /// The clip.
+    pub clip_path: PathBuf,
+    /// The language of the job: `auto` or a code of `fn8_subtitles::LANGUAGES`. `None`: the
+    /// setting `subtitles.language`.
+    #[serde(default)]
+    pub language: Option<String>,
+    /// True for a change of `Language` (section 18.9 rule 6): the model runs again and the
+    /// new lines replace the subtitles of the clip. False (`Start`): the stored transcript
+    /// gives the lines back without a model run, and a job writes only into a clip without
+    /// subtitles.
+    #[serde(default)]
+    pub replace: bool,
+}
+
+/// The answer of `start_subtitles`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SubtitlesStart {
+    /// The stored transcript gave the lines at once, with no model run (section 18.3 rule
+    /// 4). `edits`: the stored edits of the clip with the subtitles.
+    Transcript {
+        /// The new stored edits.
+        edits: Box<ClipEdits>,
+    },
+    /// A subtitles job is in the queue (a new one, or the one of this clip that waits or
+    /// runs already).
+    Queued {
+        /// The job ID.
+        id: u64,
+    },
 }
 
 /// A graphics card of the PC for the row `GPU` of Settings > Clip (the command `list_gpus`).

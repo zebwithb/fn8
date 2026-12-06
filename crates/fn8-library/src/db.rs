@@ -9,7 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use fn8_types::clip::ClipMeta;
-use fn8_types::edit::ClipEdits;
+use fn8_types::edit::{ClipEdits, Transcript};
 use fn8_types::tracks::{TrackId, TrackInfo, tracks_path};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, TransactionBehavior, params};
 
@@ -22,7 +22,7 @@ use crate::recycler::Recycler;
 pub const BUSY_TIMEOUT_MS: u64 = 2_000;
 
 /// Highest database schema version understood by this crate.
-pub const LATEST_SCHEMA_VERSION: u32 = 4;
+pub const LATEST_SCHEMA_VERSION: u32 = 5;
 
 /// Ordered, numbered SQL migrations applied inside an `IMMEDIATE` transaction.
 ///
@@ -36,6 +36,11 @@ pub const LATEST_SCHEMA_VERSION: u32 = 4;
 /// picture, frame rate, limit and target (`edited_target`, opaque text), and the edits it
 /// applied (`edited_edits`, JSON; `NULL`: no edited version). `export_target`: the target of
 /// the last export of the clip (opaque text), a `Save` or a `Save as new`.
+///
+/// Version 5 (WP-SB2): the transcript of the clip (`fn8_types::edit::Transcript` as JSON;
+/// `NULL`: no subtitles job ended), outside the edits, and `auto_subtitles` (1: F8 saved the
+/// clip while `Auto subtitles` was on, so it gets an automatic subtitles job until it has a
+/// transcript).
 const MIGRATIONS: &[(u32, &str)] = &[
     (
         1,
@@ -86,6 +91,13 @@ const MIGRATIONS: &[(u32, &str)] = &[
     ALTER TABLE clips ADD COLUMN edited_limit_bytes INTEGER;
     ALTER TABLE clips ADD COLUMN edited_target TEXT;
     ALTER TABLE clips ADD COLUMN export_target TEXT;
+    "#,
+    ),
+    (
+        5,
+        r#"
+    ALTER TABLE clips ADD COLUMN transcript TEXT;
+    ALTER TABLE clips ADD COLUMN auto_subtitles INTEGER NOT NULL DEFAULT 0;
     "#,
     ),
 ];
@@ -433,6 +445,69 @@ impl Library {
             return Err(LibraryError::NotFound(path.to_path_buf()));
         }
         Ok(())
+    }
+
+    /// The transcript of the clip at `path` (WP-SB2), or `None` when no subtitles job ended
+    /// for it. It stays when the edits change or go.
+    pub fn transcript(&self, path: &Path) -> Result<Option<Transcript>, LibraryError> {
+        let conn = self.lock_conn()?;
+        let text: Option<String> = conn
+            .query_row(
+                "SELECT transcript FROM clips WHERE path = ?1",
+                params![path_to_string(path)],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| LibraryError::NotFound(path.to_path_buf()))?;
+        Ok(text.map(|t| serde_json::from_str(&t)).transpose()?)
+    }
+
+    /// Stores the transcript of the clip at `path`. `None` removes it. The other values of
+    /// the clip do not change.
+    pub fn set_transcript(
+        &self,
+        path: &Path,
+        transcript: Option<&Transcript>,
+    ) -> Result<(), LibraryError> {
+        let text = transcript.map(serde_json::to_string).transpose()?;
+        let conn = self.lock_conn()?;
+        let updated = conn.execute(
+            "UPDATE clips SET transcript = ?1 WHERE path = ?2",
+            params![text, path_to_string(path)],
+        )?;
+        if updated == 0 {
+            return Err(LibraryError::NotFound(path.to_path_buf()));
+        }
+        Ok(())
+    }
+
+    /// Marks the clip at `path` for an automatic subtitles job (`Auto subtitles` was on when
+    /// F8 saved it), or clears the mark.
+    pub fn set_auto_subtitles(&self, path: &Path, on: bool) -> Result<(), LibraryError> {
+        let conn = self.lock_conn()?;
+        let updated = conn.execute(
+            "UPDATE clips SET auto_subtitles = ?1 WHERE path = ?2",
+            params![i64::from(on), path_to_string(path)],
+        )?;
+        if updated == 0 {
+            return Err(LibraryError::NotFound(path.to_path_buf()));
+        }
+        Ok(())
+    }
+
+    /// The clips with the mark of [`Library::set_auto_subtitles`] and no transcript, oldest
+    /// first: the automatic jobs that the app adds again at its start.
+    pub fn pending_auto_subtitles(&self) -> Result<Vec<PathBuf>, LibraryError> {
+        let conn = self.lock_conn()?;
+        let mut statement = conn.prepare(
+            "SELECT path FROM clips WHERE auto_subtitles = 1 AND transcript IS NULL \
+             ORDER BY created_unix_ms ASC, path ASC",
+        )?;
+        let paths = statement
+            .query_map([], |row| row.get::<_, String>(0))?
+            .map(|p| p.map(PathBuf::from))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(paths)
     }
 
     /// [`LibraryError::NotFound`] when the clip at `path` is not in the index.
@@ -1675,7 +1750,7 @@ mod tests {
         }
 
         let lib = Library::open(&db_path, &clip_root).unwrap();
-        assert_eq!(lib.schema_version().unwrap(), 4);
+        assert_eq!(lib.schema_version().unwrap(), LATEST_SCHEMA_VERSION);
         let expected = ClipMeta {
             path: clip.clone(),
             game: "Valorant".into(),
@@ -1741,5 +1816,121 @@ mod tests {
             Some(r#"{"kind":"fit_50mb"}"#)
         );
         assert_eq!(lib.total_bytes().unwrap(), 8 + 11 + 13);
+    }
+
+    /// Acceptance 6 of WP-SB2 on a copy of a schema 4 library with non-default values: the
+    /// migration adds the transcript, and the first transcript and subtitles writes keep the
+    /// favorite, the title, the tracks, the edits and the edited version.
+    #[test]
+    fn schema_4_rows_survive_the_transcript_migration_and_the_first_subtitles_write() {
+        use fn8_types::edit::{
+            AUTO_LANGUAGE, Speed, SubtitleLine, SubtitleStyle, SubtitleWord, TextItem, TextSize,
+            TrackMix, VoiceTrack,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("library.db");
+        let clip_root = dir.path().join("clips");
+        let clip = clip_root.join("Valorant").join("Flick.mp4");
+        fs::create_dir_all(clip.parent().unwrap()).unwrap();
+        fs::write(&clip, b"old clip").unwrap();
+        fs::write(tracks_path(&clip), b"four tracks").unwrap();
+        let mut edits = ClipEdits::new(30_000);
+        edits.end_ms = 28_000;
+        edits.parts[0].end_ms = 12_000;
+        edits.parts.push(fn8_types::edit::Part {
+            start_ms: 12_000,
+            end_ms: 30_000,
+            removed: false,
+            speed: Speed::Half,
+        });
+        edits.crop_9x16 = Some(0.4);
+        edits.texts.push(TextItem {
+            start_ms: 2_000,
+            end_ms: 5_000,
+            text: "ACE".into(),
+            x: 0.5,
+            y: 0.8,
+            size: TextSize::L,
+        });
+        edits.tracks.push(TrackMix {
+            id: TrackId::Mic,
+            gain_db: 6,
+            muted: false,
+        });
+        let edited_json = serde_json::to_string(&edits).unwrap();
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE schema_version (version INTEGER PRIMARY KEY, \
+                 applied_unix_ms INTEGER NOT NULL);
+                 INSERT INTO schema_version VALUES (1, 0);
+                 INSERT INTO schema_version VALUES (2, 0);
+                 INSERT INTO schema_version VALUES (3, 0);
+                 INSERT INTO schema_version VALUES (4, 0);",
+            )
+            .unwrap();
+            for (_, sql) in &MIGRATIONS[..4] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.execute(
+                "INSERT INTO clips (path, game, created_unix_ms, duration_ms, bytes, \
+                 limit_bytes, width, height, fps, favorite, title, tracks, tracks_bytes, edits, \
+                 export_target) VALUES (?1, 'Valorant', 1796416233000, 30000, 8, 20000000, \
+                 1600, 900, 60, 1, 'Flick on Ascent', 'Game:2,Discord:2,Mic:1', 11, ?2, \
+                 '{\"kind\":\"fit_50mb\"}')",
+                params![path_to_string(&clip), edited_json],
+            )
+            .unwrap();
+        }
+        // The test works on a copy of that database, as the brief asks.
+        let copy = dir.path().join("library-copy.db");
+        fs::copy(&db_path, &copy).unwrap();
+        let lib = Library::open(&copy, &clip_root).unwrap();
+        assert_eq!(lib.schema_version().unwrap(), 5);
+        let before = lib.record(&clip).unwrap().unwrap();
+        assert!(before.meta.favorite);
+        assert_eq!(before.meta.title.as_deref(), Some("Flick on Ascent"));
+        assert_eq!(lib.transcript(&clip).unwrap(), None);
+        assert!(lib.pending_auto_subtitles().unwrap().is_empty());
+
+        let line = SubtitleLine {
+            start_ms: 9_000,
+            end_ms: 10_800,
+            words: vec![SubtitleWord {
+                text: "low".into(),
+                start_ms: 9_000,
+                end_ms: 9_400,
+            }],
+            track: VoiceTrack::Discord,
+        };
+        let transcript = Transcript {
+            lines: vec![line],
+            language: AUTO_LANGUAGE.into(),
+            detected_language: None,
+            tracks: vec![VoiceTrack::Mic, VoiceTrack::Discord],
+        };
+        lib.set_auto_subtitles(&clip, true).unwrap();
+        assert_eq!(lib.pending_auto_subtitles().unwrap(), vec![clip.clone()]);
+        lib.set_transcript(&clip, Some(&transcript)).unwrap();
+        assert!(lib.pending_auto_subtitles().unwrap().is_empty());
+        let mut with_subtitles = edits.clone();
+        with_subtitles.subtitles = transcript.subtitles(SubtitleStyle::default());
+        lib.set_edits(&clip, Some(&with_subtitles)).unwrap();
+        drop(lib);
+
+        let lib = Library::open(&copy, &clip_root).unwrap();
+        let after = lib.record(&clip).unwrap().unwrap();
+        assert_eq!(after.meta, before.meta);
+        assert_eq!(after.edited, before.edited);
+        assert_eq!(after.export_target, before.export_target);
+        let mut stored = after.edits.unwrap();
+        assert!(stored.subtitles.is_some());
+        stored.subtitles = None;
+        assert_eq!(stored, edits, "every old edit is the same");
+        assert_eq!(lib.transcript(&clip).unwrap(), Some(transcript.clone()));
+        // `Remove subtitles` removes them from the edits; the transcript stays.
+        lib.set_edits(&clip, Some(&edits)).unwrap();
+        assert_eq!(lib.transcript(&clip).unwrap(), Some(transcript));
     }
 }

@@ -70,6 +70,27 @@ pub enum BackendError {
     /// Reading the tracks file of a clip failed.
     #[error("tracks file error: {0}")]
     Media(#[from] fn8_media::MediaError),
+    /// The clip has separate tracks and none is `Mic` or `Discord`. The UI shows `No voice
+    /// track`.
+    #[error("the clip has no Mic track and no Discord track")]
+    NoVoiceTrack,
+    /// The speech model is not on the disk. The UI shows the state `No model`.
+    #[error("the speech model is not on the disk")]
+    NoModel,
+    /// The speech model stopped with an error (`Subtitles failed`). The clip did not change.
+    #[error("subtitles failed: {0}")]
+    Subtitles(String),
+}
+
+impl From<fn8_subtitles::SubtitleError> for BackendError {
+    fn from(err: fn8_subtitles::SubtitleError) -> Self {
+        match err {
+            fn8_subtitles::SubtitleError::Cancelled => BackendError::Cancelled,
+            fn8_subtitles::SubtitleError::NoVoiceTrack => BackendError::NoVoiceTrack,
+            fn8_subtitles::SubtitleError::NoModel => BackendError::NoModel,
+            other => BackendError::Subtitles(other.to_string()),
+        }
+    }
 }
 
 impl From<fn8_export::ExportError> for BackendError {
