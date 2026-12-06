@@ -112,11 +112,6 @@ export function fileStem(path: string): string {
   return dot > 0 ? name.slice(0, dot) : name;
 }
 
-/** True for a drive root such as "D:\" or "D:": it holds more than games. */
-export function isDriveRoot(path: string): boolean {
-  return /^[A-Za-z]:[\\/]*$/.test(path.trim());
-}
-
 /** Label of a Windows virtual-key code. Same table as fn8_ui::vk_to_label. */
 export function vkLabel(vk: number): string {
   if (vk >= 0x70 && vk <= 0x87) return `F${vk - 0x6f}`;

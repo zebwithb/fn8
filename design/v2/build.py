@@ -1838,7 +1838,8 @@ def components() -> str:
             specimen("Card over its limit", menu([("Fit", "", "active")] + [(a, b, "") for a, b, _ in CARD_MENU[:2]] + CARD_MENU[5:], aria="Clip over the limit")),
             specimen("Editor: More", menu(EDITOR_MENU, aria="Clip")),
             specimen("Sort", menu([("Newest", "", "checked"), ("Oldest", "", ""), ("Largest", "", ""), ("Smallest", "", "")], aria="Sort")),
-            specimen("Add program", menu([("cs2.exe", "", "active"), ("Overwatch.exe", "", ""), None, ("Other", "", "")], aria="Add program")),
+            specimen("Add game", program_menu("blender.exe")),
+            specimen("Add game, nothing runs", '<div class="menu" role="menu" aria-label="Add game, nothing runs"><div class="menu-item is-active" role="menuitem" tabindex="-1"><span>Browse…</span></div></div>'),
             specimen("Keys: library", keys_list(LIBRARY_KEYS)),
             specimen("Keys: editor", keys_list(EDITOR_KEYS)),
         )

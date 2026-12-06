@@ -1031,7 +1031,7 @@ fn8 gives no other name to an added program: the row shows the file name. The cl
 After a change:
 
 1. `Add game`: the index scrolls to the row of the program (or of its scan game), and the row has a 2 px frame for 2 s. If nothing changed, because fn8 records the program already, the result is the same.
-2. `Add folder`: the new cell shows, the new games have the frame, and a snackbar gives the count (section 14.9). fn8 refuses a drive root and a folder that holds the Windows folder (snackbar `Not a game folder`). A folder that is in the list is not added again: its cell gets the focus.
+2. `Add folder`: the new cell shows, the new games have the frame, and a snackbar gives the count (section 14.9). fn8 refuses a folder that cannot hold games (section 14.7 rule 5, snackbar `Not a game folder`) and writes nothing. A folder that is in the list is not added again: its cell gets the focus.
 3. Remove of an added program or of a folder: the row or the cell goes away, and a snackbar has `Undo` for 8 s.
 4. A switch has no snackbar: the same switch takes the change back.
 5. `Undo` and Ctrl+Z set `games.folders`, `games.allow` and `games.deny` to the values before the action.
@@ -1058,7 +1058,7 @@ Then: fn8 stops the buffer for that program, `Now` shows `None`, the row has the
 The menu of `Add game`:
 
 1. It lists each program that has a window now, in the order of the file name. One item: the file name, then the name of its folder in the hint color. The `title` is the full path.
-2. It leaves out: fn8, each program of the built-in list of programs that are not games (browsers, players, capture tools, launchers), and each program that fn8 records already at its next focus in each window size.
+2. It leaves out: fn8, each program of the built-in list of programs that are not games (browsers, players, capture tools, launchers), and each program that fn8 records already at its next focus in each window size. The engine decides: `fn8_games::GameIndex::offers_to_add` (WP-U4).
 3. A scan game that is off, and each game while `Auto start` is off, is in the menu: the user gets the same fix in the same place.
 4. After a separator: `Browse…`. With no program to list, the menu has only `Browse…`.
 5. The first item is active when the menu opens. Up, Down and Enter select. Esc closes the menu and gives the focus back to `Add game`.
@@ -1069,6 +1069,7 @@ The menu of `Add game`:
 2. `Add folder` is a button with the plus symbol and 2 words. WP-G2 builds this row with a plus symbol only: change it. The owner did not find the plus symbol of `Always`.
 3. A missing folder (the drive is not connected, or the folder is gone): the cell has the warning mark (mid gray, exclamation mark) at its left, and its `title` is `E:\Itch is missing`. The tooltip of the row says what follows (section 10.6). The folder stays in the config, and its games come back with the drive.
 4. The games of a folder are rows of the index with the source `Folder`. The `title` of the row gives the folder.
+5. fn8 refuses a folder that cannot hold games (WP-U4, `fn8_games::can_be_library`): a drive root; the Windows folder, a folder that holds it, or a folder below it; a folder that is or holds a Program Files folder, `%ProgramData%` or the profile folder of the user; the folders Desktop, Documents, Downloads, Music, Pictures, Videos, `AppData\Local` and `AppData\Roaming` of the user (asked from the shell, because a user can move them). A folder below a folder of the last 2 groups can hold games: `C:\Program Files\Epic Games`, `Documents\Games`. The app asks the backend (no copy of the rule in the UI), and the scan and the recorder ignore such a folder in the settings file.
 
 ### 14.8 The shortest paths
 
@@ -1122,7 +1123,7 @@ Snackbars (additions to section 10.4):
 | Event | Symbol | Text | Then |
 |---|---|---|---|
 | `Add folder` | Check | `Folder added` | The count of new games: `3 games` |
-| `Add folder` with a drive root or a folder that holds Windows | Cross | `Not a game folder` | |
+| `Add folder` with a folder that cannot hold games (section 14.7 rule 5) | Cross | `Not a game folder` | |
 | `Ignore` | | `Ignored` | The name, and the button `Undo` with the hint `Ctrl+Z` |
 | Remove of a folder or of an added program | | `Removed` | The path or the name, and the button `Undo` with the hint `Ctrl+Z` |
 
@@ -1182,21 +1183,23 @@ The self-test has 77 cases now (section 13.3 says 65). The 12 new cases: an inde
 
 ### 14.13 Decisions that the integrator must know
 
-Contract change requests (the design works without each of them, with the limit that the row gives):
+Contract change requests (the design works without each of them, with the limit that the row gives). WP-G2 made both changes in fn8 0.1.172, and WP-U4 uses them:
 
 | # | File | Change | Without it |
 |---|---|---|---|
 | 1 | `crates/fn8/src/game.rs` (`GameController`, WP-G2) | After a config reload: if an entry of `games.deny` fits the game that is armed, fn8 disarms it. Today the doc comment says: "The armed game stays armed, also if the new rules would not arm it." | `Ignore` and a switch to off apply when the program ends. Until then fn8 records it, and `Now` shows its name. |
-| 2 | `crates/fn8-types/src/ipc.rs` (`Status`) | A new field with the full path of the program of the armed game, for example `game_path: Option<PathBuf>`. | The UI takes the program that runs and that has the name `Status.game` by the name rule of WP-G2 section 5. If there is not exactly 1 such program, `Ignore` is disabled. |
+| 2 | `crates/fn8-types/src/ipc.rs` (`Status`) | A new field with the full path of the program of the armed game, for example `game_path: Option<PathBuf>`. | The UI takes the program that runs and that has the name `Status.game` by the name rule of WP-G2 section 5. If there is not exactly 1 such program, `Ignore` is disabled. (WP-U4: `Ignore` is disabled when `Status.game_path` is `null`.) |
 
 More decisions:
 
 1. No config field is new. `games.allow`, `games.deny` and `games.folders` hold all that the section shows.
-2. The UI needs from `fn8-ui.exe` (WP-U4): the games of the scan (name, source, folder), which folders of `games.folders` are missing, and the programs that have a window with their full path. The filter of the menu (section 14.6 rule 2) needs the decision function of `fn8-games`.
+2. The UI needs from `fn8-ui.exe` (WP-U4): the games of the scan (name, source, folder), which folders of `games.folders` are missing, and the programs that have a window with their full path. The filter of the menu (section 14.6 rule 2) needs the decision function of `fn8-games`. WP-U4 built them as the commands `scan_games`, `game_programs`, `check_game_folder` and `pick_program` (full path).
 3. `Ignore` of a program that fn8 knows from the name list of its index file (WP-G2 section 2, `games`) writes the full path to `games.deny`. `games.deny` wins over that list.
-4. The component sheet (`components.html`) still shows the old menu `Add program` with the item `Other`. The sheet is not a file of WP-D8. The menu of this section is in `settings-games-add.html`.
-5. A headless browser hides scroll bars, so `settings-games-many.html` shows no scroll bar. The product shows the square scroll bar of section 3.1 in the 10 px at the right of the rows.
-6. Nobody used this design with a real pointer or a real keyboard. The mockups are static. The owner must accept the look.
+4. The component sheet (`components.html`) shows the menu `Add game` of section 14.6 (WP-U4). The old menu `Add program` with the item `Other` is gone.
+5. The switch of a scan game while `Auto start` is off has `aria-disabled="true"`, not `disabled` (WP-U4): it keeps the keyboard focus, so Up and Down still move through the index. The look is the same.
+6. The menu of the mockups lists `Code.exe`. The real menu leaves it out, because `code.exe` is in `not_games` of the index file. The browser mock keeps the 3 programs of the mockup.
+7. A headless browser hides scroll bars, so `settings-games-many.html` shows no scroll bar. The product shows the square scroll bar of section 3.1 in the 10 px at the right of the rows.
+8. Nobody used this design with a real pointer or a real keyboard. The mockups are static. The owner must accept the look.
 
 ### 14.14 Not in this version
 

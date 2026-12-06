@@ -17,6 +17,8 @@ import editsFixture from "./fixtures/edits.json";
 import events from "./fixtures/events.json";
 import exportErrors from "./fixtures/export_errors.json";
 import filter from "./fixtures/filter.json";
+import gamePrograms from "./fixtures/game_programs.json";
+import gameScan from "./fixtures/game_scan.json";
 import hotkey from "./fixtures/hotkey.json";
 import predictions from "./fixtures/predictions.json";
 import programs from "./fixtures/programs.json";
@@ -39,6 +41,8 @@ import type {
   ExportPrediction,
   ExportPredictionRequest,
   ExportTarget,
+  GameProgram,
+  GameScan,
   GamesConfig,
   HotkeyConfig,
   HotkeyTestResult,
@@ -48,6 +52,7 @@ import type {
   Status,
   StorageConfig,
   StorageUsage,
+  ScanGame,
   TextItem,
   TrackInfo,
   TrackMix,
@@ -212,6 +217,11 @@ const checks = {
   app_info: object<AppInfo>({ version: str, sha: nullable(str), config_path: nullable(str) }),
   update_info: object<UpdateInfo>({ version: str, sha: str, built_at: str, notes: array(str), package: nullable(str) }),
   programs: array(object<RunningProgram>({ exe: str, window: bool })),
+  game_scan: object<GameScan>({
+    games: array(object<ScanGame>({ id: str, name: str, source: oneOf("steam", "epic", "riot", "battle_net", "ubisoft", "ea", "gog", "xbox", "folder"), folder: str })),
+    missing_folders: array(str),
+  }),
+  game_programs: array(object<GameProgram>({ exe: str, path: str })),
   edits: clipEdits,
   export_errors: array(str),
 };
@@ -229,6 +239,8 @@ const fixtures: Record<keyof typeof checks, unknown> = {
   app_info: appInfo,
   update_info: updateInfo,
   programs,
+  game_scan: gameScan,
+  game_programs: gamePrograms,
   edits: editsFixture,
   export_errors: exportErrors,
 };

@@ -10,12 +10,17 @@ import { hasAv1, predictExport, profileEncoding } from "./budget";
 import { validateEdits } from "./edits";
 import clipsFixture from "./fixtures/clips.json";
 import configFixture from "./fixtures/config.json";
+import gameFoldersFixture from "./fixtures/game_folders.json";
+import gameProgramsFixture from "./fixtures/game_programs.json";
+import gameScanFixture from "./fixtures/game_scan.json";
 import inputDevicesFixture from "./fixtures/input_devices.json";
 import programsFixture from "./fixtures/programs.json";
 import statusFixture from "./fixtures/status.json";
 import storageFixture from "./fixtures/storage.json";
 import updateInfoFixture from "./fixtures/update_info.json";
 import { codeToVk, fileStem, folderOf, vkLabel } from "./format";
+import { entryFits, normalize, scanGameOf } from "./games";
+import type { GameProgram, GameScan, GameSource, ScanGame } from "./types";
 import type {
   AppInfo,
   ClipEdits,
@@ -62,6 +67,12 @@ export const SCENARIOS = [
   "update-error",
   "update-dev",
   "update-slow",
+  // Settings > Games (design/v2/screens/settings-games*.html).
+  "no-game",
+  "capture-tool",
+  "games-many",
+  "folder-missing",
+  "no-games",
 ] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
@@ -125,6 +136,15 @@ export class MockBackend implements Backend {
   private updatedVersion: string | null = null;
   /** The stored edits of each clip. */
   private edits = new Map<string, ClipEdits>();
+  /** The games of the launchers (not of `games.folders`) that the mock scan finds. */
+  private launcherGames: ScanGame[] = (gameScanFixture as GameScan).games.filter((game) => game.source !== "folder");
+  /** The game folders in each library folder, by the normalized path of the library. */
+  private folderGames: Record<string, string[]> = { "d:\\games": ["Celeste", "Hollow Knight"], "e:\\itch": ["A Short Hike", "Among Us", "Baba Is You"] };
+  /** Normalized library folders whose drive is not connected. */
+  private missingFolders = new Set<string>();
+  /** The answers of the next folder and program pickers; empty: the default answer. */
+  private folderPicks: (string | null)[] = [];
+  private programPicks: (string | null)[] = [];
 
   /** `scenario`: a name of `SCENARIOS`. `theme`: the `ui.theme` of the mock config. */
   constructor(scenario: string | null = null, theme: string | null = null) {
@@ -162,6 +182,27 @@ export class MockBackend implements Backend {
         break;
       case "updated":
         this.updatedVersion = updateInfoFixture.version;
+        break;
+      case "no-game":
+        this.state = { ...(this.state as Status), state: "off", game: null, game_path: null };
+        break;
+      case "capture-tool":
+        // A capture tool that fn8 records as a game: the case of `Ignore`.
+        this.state = { ...(this.state as Status), game: "ShareX", game_path: "C:\\Program Files\\ShareX\\ShareX.exe" };
+        break;
+      case "games-many":
+        this.launcherGames = manyLauncherGames();
+        this.folderGames["d:\\games"] = ["Celeste", "Factorio", "Hollow Knight"];
+        this.config.games.allow = ["osu!.exe", "RobloxPlayerBeta.exe"];
+        break;
+      case "folder-missing":
+        this.config.games.folders = ["D:\\Games", "E:\\Itch"];
+        this.missingFolders.add("e:\\itch");
+        break;
+      case "no-games":
+        this.state = { ...(this.state as Status), state: "off", game: null, game_path: null };
+        this.launcherGames = [];
+        this.config.games = { ...this.config.games, allow: [], deny: [], folders: [] };
         break;
       default:
         break;
@@ -356,10 +397,16 @@ export class MockBackend implements Backend {
     return structuredClone(this.config);
   }
 
+  /** Writes the config. Like the recorder after a reload, an entry of `games.deny` that fits the program of the armed game stops its buffer. */
   async writeConfig(config: Config): Promise<Config> {
     this.config = structuredClone(config);
     if (this.state !== null) {
       this.state = { ...this.state, clip_seconds: config.clip.seconds, limit_bytes: config.clip.limit_bytes };
+      const program = this.state.game_path;
+      if (program !== null && config.games.deny.some((entry) => entryFits(entry, program))) {
+        this.state = { ...this.state, state: "off", game: null, game_path: null };
+        this.emit({ type: "status", status: structuredClone(this.state) });
+      }
     }
     return this.readConfig();
   }
@@ -589,12 +636,54 @@ export class MockBackend implements Backend {
     return structuredClone(inputDevicesFixture);
   }
 
+  /** The scan: the launcher games, and one game for each folder in a library of `games.folders`. */
+  async scanGames(): Promise<GameScan> {
+    const games = [...this.launcherGames];
+    const missing: string[] = [];
+    for (const library of this.config.games.folders) {
+      const key = normalize(library);
+      if (!(await this.checkGameFolder(library))) continue;
+      if (this.missingFolders.has(key)) {
+        missing.push(library);
+        continue;
+      }
+      const root = library.replace(/[\\/]+$/, "");
+      for (const name of this.folderGames[key] ?? []) {
+        games.push({ id: `folder:${key}\\${name.toLowerCase()}`, name, source: "folder", folder: `${root}\\${name}` });
+      }
+    }
+    games.sort((a, b) => (a.name.toLowerCase() < b.name.toLowerCase() ? -1 : a.name.toLowerCase() > b.name.toLowerCase() ? 1 : 0));
+    return { games, missing_folders: missing };
+  }
+
+  /** The programs of the mockup, without each program that fn8 records already. */
+  async gamePrograms(): Promise<GameProgram[]> {
+    const scan = await this.scanGames();
+    const { allow, deny, auto_arm } = this.config.games;
+    return (gameProgramsFixture as GameProgram[]).filter(({ path }) => {
+      if (deny.some((entry) => entryFits(entry, path))) return true;
+      return !allow.some((entry) => entryFits(entry, path)) && !(auto_arm && scanGameOf(scan, path) !== null);
+    });
+  }
+
+  /** The answer of the folder rule from the fixture that Rust writes; another folder can be a library. */
+  async checkGameFolder(path: string): Promise<boolean> {
+    const known = (gameFoldersFixture.cases as [string, boolean][]).find(([folder]) => normalize(folder) === normalize(path));
+    return known?.[1] ?? true;
+  }
+
+  /** The next answers of the pickers, as the user chooses them (`null`: Cancel). For the headless checks. */
+  queuePicks(folders: (string | null)[], programs: (string | null)[] = []) {
+    this.folderPicks.push(...folders);
+    this.programPicks.push(...programs);
+  }
+
   async pickFolder(): Promise<string | null> {
-    return "D:\\Clips";
+    return this.folderPicks.length > 0 ? (this.folderPicks.shift() ?? null) : "D:\\Clips";
   }
 
   async pickProgram(): Promise<string | null> {
-    return "game.exe";
+    return this.programPicks.length > 0 ? (this.programPicks.shift() ?? null) : "C:\\Games\\Tetris\\Tetris.exe";
   }
 
   onEvent(handler: (event: UiEvent) => void): () => void {
@@ -607,6 +696,56 @@ export class MockBackend implements Backend {
   mediaUrl(): string {
     return `${import.meta.env.BASE_URL}sample.webm`;
   }
+}
+
+/** Where the mock scan finds the games of each source. */
+const MOCK_ROOTS: Record<Exclude<GameSource, "folder">, string> = {
+  steam: "D:\\SteamLibrary\\steamapps\\common",
+  epic: "C:\\Program Files\\Epic Games",
+  riot: "C:\\Riot Games",
+  battle_net: "C:\\Program Files (x86)",
+  ubisoft: "C:\\Program Files (x86)\\Ubisoft\\Ubisoft Game Launcher\\games",
+  ea: "C:\\Program Files\\EA Games",
+  gog: "C:\\GOG Games",
+  xbox: "C:\\XboxGames",
+};
+
+/** The 39 launcher games of the mockup `settings-games-many.html` (design/v2/build.py `GAMES_MANY`). */
+function manyLauncherGames(): ScanGame[] {
+  const names: Record<Exclude<GameSource, "folder">, string[]> = {
+    steam: [
+      "Apex Legends",
+      "Baldur's Gate 3",
+      "Counter-Strike 2",
+      "Cyberpunk 2077",
+      "Dark Souls III",
+      "Dead by Daylight",
+      "Deep Rock Galactic",
+      "Dota 2",
+      "Elden Ring",
+      "Hades II",
+      "Helldivers 2",
+      "Lethal Company",
+      "Monster Hunter Wilds",
+      "PUBG",
+      "Rust",
+      "Sea of Thieves",
+      "Stardew Valley",
+      "Team Fortress 2",
+      "Terraria",
+      "The Witcher 3",
+    ],
+    epic: ["Alan Wake 2", "Fall Guys", "Fortnite", "Rocket League"],
+    riot: ["League of Legends", "Valorant"],
+    battle_net: ["Diablo IV", "Hearthstone", "Overwatch 2", "World of Warcraft"],
+    ubisoft: ["Assassin's Creed Mirage", "Rainbow Six Siege"],
+    ea: ["Battlefield 2042", "It Takes Two"],
+    gog: ["Disco Elysium", "Heroes of Might and Magic 3"],
+    xbox: ["Forza Horizon 5", "Halo Infinite", "Minecraft"],
+  };
+  return (Object.entries(names) as [Exclude<GameSource, "folder">, string[]][]).flatMap(([source, list]) =>
+    list.map((name) => ({ id: `${source}:${name.toLowerCase()}`, name, source, folder: `${MOCK_ROOTS[source]}\\${name}` })),
+  );
 }
 
 /** The sample rate of the mock tracks. */

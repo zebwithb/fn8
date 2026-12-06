@@ -11,8 +11,8 @@ Each time a window gets focus, fn8 reads the full path of its program. The first
 | # | Condition | Buffer |
 |---|---|---|
 | 1 | Windows gives no path for the program (a protected process). | No |
-| 2 | The program fits an entry of `games.deny` (`Never`). | No |
-| 3 | The program fits an entry of `games.allow` (`Always`). | Yes |
+| 2 | The program fits an entry of `games.deny` (a row of the index that is `Off`). | No |
+| 3 | The program fits an entry of `games.allow` (an added program that is `On`). | Yes |
 | 4 | `games.auto_arm` (`Auto start`) is off. | No |
 | 5 | The file name is in `not_games` of the index file, or the program is in the folder of a Steam tool. | No |
 | 6 | The program is in the folder of an installed game or in a library folder, or its file name is in `games` of the index file. | Yes, in each window size |
@@ -48,12 +48,12 @@ Examples: `F.E.A.R.` gives `F.E.A.R`. `The Elder Scrolls V: Skyrim` gives `The E
 
 The settings are in `%APPDATA%\fn8\config.toml`, section `[games]`, and in the app, Settings > Games.
 
-| Setting | Row in the app | What it does |
+| Setting | In the app | What it does |
 |---|---|---|
 | `auto_arm` | `Auto start` | On (default): rows 5 to 8 apply. Off: only `allow` starts the buffer. |
 | `folders` | `Folders` | Library folders of games without a launcher. Each folder inside is one game. |
-| `allow` | `Always` | Programs that always start the buffer. |
-| `deny` | `Never` | Programs that never start the buffer. `deny` wins over `allow`. A new entry that fits the game that fn8 records now stops its buffer at once. |
+| `allow` | `Index`: an added program that is `On` | Programs that always start the buffer. |
+| `deny` | `Index`: a row that is `Off` | Programs that never start the buffer. `deny` wins over `allow`. A new entry that fits the game that fn8 records now stops its buffer at once. |
 
 An entry of `allow` or `deny` has one of 2 forms:
 
@@ -68,11 +68,29 @@ Example:
 [games]
 auto_arm = true
 folders = ['D:\Games', 'E:\Emulators']
-allow = ["javaw.exe"]
+allow = ['D:\Games\osu!\osu!.exe', "javaw.exe"]
 deny = ['D:\Games\Benchmark', "blender.exe"]
 ```
 
-fn8 ignores a folder in `folders` that is a drive root (`D:\`) or that holds the Windows folder. The app refuses a drive root with the message `Not a game folder`.
+### The index in the app
+
+Settings > Games shows the index: one row for each game that the scan found, and one row for each entry of `allow` and `deny` (the source `Added`). Each row has an `Off`/`On` switch.
+
+1. The switch of a game of the scan writes its folder to `deny` (off) or removes it (on).
+2. `Add game` lists the programs that have a window now and that fn8 does not record. It writes the full path of the program to `allow`. `Browse…` picks a program file.
+3. `Ignore`, next to the game that fn8 records now, turns that game off. fn8 stops its buffer at once.
+4. A file name in `allow` or `deny` of an older settings file is a row with the source `Added`. Each control works on it.
+
+### Folders that fn8 refuses
+
+A library folder holds game folders. fn8 refuses a folder that cannot be one. The app shows `Not a game folder` and writes nothing. fn8 ignores such a folder in the settings file and writes one log line. fn8 refuses a folder that:
+
+1. is a drive root (`D:\`);
+2. is the Windows folder, holds it, or is below it;
+3. is or holds a Program Files folder (`%ProgramFiles%`, `%ProgramFiles(x86)%`), `%ProgramData%`, or your profile folder (`%USERPROFILE%`);
+4. is one of your folders Desktop, Documents, Downloads, Music, Pictures, Videos, `AppData\Local` or `AppData\Roaming`. fn8 asks Windows for them, so a folder that you moved also counts.
+
+A folder below a folder of line 3 or 4 can be a library folder: `C:\Program Files\Epic Games`, `Documents\Games`.
 
 ## Sources of the scan
 
@@ -90,7 +108,7 @@ A game folder is the install folder of one game. A library folder holds game fol
 | EA | Uninstall keys whose `UninstallString` has `\EAInstaller\` | `DisplayName` | `InstallLocation` | |
 | GOG | `HKLM\SOFTWARE\WOW6432Node\GOG.com\Games\<id>` | `gameName` | `path` | An entry with a `dependsOn` value (extra content) |
 | Xbox | `<drive>:\XboxGames` on each fixed drive, and the folders that the hidden file `<drive>:\.GamingRoot` names, are library folders. | `DefaultDisplayName` of `ShellVisuals` in `Content\MicrosoftGame.config`, else the folder name | Each folder in a library folder with `Content\MicrosoftGame.config` | A name that starts with `ms-resource` gives the folder name. |
-| Folder | Each entry of `games.folders` is a library folder. | The folder name | Each folder directly in it | A drive root, or a folder that holds the Windows folder |
+| Folder | Each entry of `games.folders` is a library folder. | The folder name | Each folder directly in it | A folder that fn8 refuses (see "Folders that fn8 refuses") |
 
 The uninstall keys are `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall` in `HKLM` (the 64-bit and the 32-bit view) and in `HKCU`.
 

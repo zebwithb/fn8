@@ -18,6 +18,8 @@ export const CONFIRM_MS = 2_000;
 export interface Snack {
   icon: IconName | null;
   text: string;
+  /** Data after the text, for example the name of a game or `3 games`. */
+  detail?: string;
   /** Keys after the text, for example ["Ctrl", "V"]. */
   keys?: string[];
   /** A size badge after the text. */

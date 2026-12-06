@@ -6,6 +6,8 @@
     hint?: string;
     /** A check mark at the right: the current value of a select. */
     checked?: boolean;
+    /** Data: the label is data (data-content), `detail` follows it in the hint color, and `title` is the tooltip. */
+    data?: { detail: string; title: string };
     run: () => void;
   }
 </script>
@@ -83,13 +85,18 @@
         role={item.checked === undefined ? "menuitem" : "menuitemradio"}
         aria-checked={item.checked === undefined ? undefined : item.checked}
         tabindex="-1"
+        title={item.data?.title}
         data-index={index}
         onmouseenter={() => focusItem(index)}
         onclick={() => choose(index)}
         onkeydown={() => {}}
       >
-        <span>{item.label}</span>
-        {#if item.checked}<Icon name="check" />{:else if item.hint}<span class="hint">{item.hint}</span>{/if}
+        {#if item.data}
+          <span data-content>{item.label}</span><span class="hint" data-content>{item.data.detail}</span>
+        {:else}
+          <span>{item.label}</span>
+          {#if item.checked}<Icon name="check" />{:else if item.hint}<span class="hint">{item.hint}</span>{/if}
+        {/if}
       </div>
     {/if}
   {/each}

@@ -343,11 +343,39 @@ export interface UpdateInfo {
   package: string | null;
 }
 
-/** fn8_ui::RunningProgram */
+/** fn8_ui::RunningProgram: for the warning `F8 clash`. */
 export interface RunningProgram {
   exe: string;
   /** True when the program has a visible window. */
   window: boolean;
+}
+
+/** fn8_games::Source: where the scan found a game. */
+export type GameSource = "steam" | "epic" | "riot" | "battle_net" | "ubisoft" | "ea" | "gog" | "xbox" | "folder";
+
+/** fn8_games::Game: one installed game. */
+export interface ScanGame {
+  /** Stable between scans: `steam:730`, `folder:d:\games\celeste`. */
+  id: string;
+  name: string;
+  source: GameSource;
+  /** The install folder of the game. */
+  folder: string;
+}
+
+/** fn8_ui::GameScan: the command `scan_games`. */
+export interface GameScan {
+  /** Sorted by name. */
+  games: ScanGame[];
+  /** Entries of `games.folders` that fn8 cannot open now. */
+  missing_folders: string[];
+}
+
+/** fn8_ui::GameProgram: an item of the menu `Add game`. */
+export interface GameProgram {
+  exe: string;
+  /** The full path. */
+  path: string;
 }
 
 /** fn8_ui::InputDevice: an active microphone. */

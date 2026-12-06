@@ -21,16 +21,19 @@ use crate::backend::Backend;
 use crate::error::BackendError;
 use crate::types::{
     AppInfo, ClipFilter, DeletedClip, ExportPrediction, ExportPredictionRequest, ExportRequest,
-    HotkeyTestResult, InputDevice, RunningProgram, StorageUsage, UI_EVENT, UiEvent, UpdateInfo,
+    GameProgram, GameScan, HotkeyTestResult, InputDevice, RunningProgram, StorageUsage, UI_EVENT,
+    UiEvent, UpdateInfo,
 };
 
 /// Tauri state that holds the active [`Backend`], the version of a finished
-/// update, and the running update download.
+/// update, the running update download, and the last scan of the games.
 pub struct AppState {
     backend: Arc<dyn Backend>,
     updated: Mutex<Option<String>>,
     /// The stdin of the running `fn8-update --download`, for its cancel.
     download: Mutex<Option<ChildStdin>>,
+    /// The last scan of `scan_games`, for the menu `Add game`.
+    games: Mutex<Option<fn8_games::Scan>>,
 }
 
 impl AppState {
@@ -41,6 +44,7 @@ impl AppState {
             backend,
             updated: Mutex::new(updated),
             download: Mutex::new(None),
+            games: Mutex::new(None),
         }
     }
 
@@ -384,10 +388,51 @@ pub fn play_save_sound(volume: u8) {
     crate::system::play_save_sound(volume);
 }
 
-/// The programs that run now.
+/// The programs that run now, for the warning `F8 clash`.
 #[tauri::command(async)]
 pub fn running_programs() -> CommandResult<Vec<RunningProgram>> {
     text(crate::system::running_programs())
+}
+
+/// The scan for the index of Settings > Games: the installed games and the missing folders of
+/// `games.folders`, with the settings of the config file. The screen asks for it when the
+/// section opens and after each change of `games.folders`.
+#[tauri::command(async)]
+pub fn scan_games(state: State<'_, AppState>) -> CommandResult<GameScan> {
+    let config = text(state.backend().read_config())?.games;
+    let (scan, view) = crate::games::scan_games(&config, &fn8_games::PcFolders::of_this_pc());
+    *state.games.lock().unwrap_or_else(PoisonError::into_inner) = Some(scan);
+    Ok(view)
+}
+
+/// The items of the menu `Add game`: the programs that have a window now and that fn8 does
+/// not record (`fn8_games::GameIndex::offers_to_add`), without the programs of fn8.
+#[tauri::command(async)]
+pub fn game_programs(state: State<'_, AppState>) -> CommandResult<Vec<GameProgram>> {
+    let config = text(state.backend().read_config())?.games;
+    let pc = fn8_games::PcFolders::of_this_pc();
+    let cached = state
+        .games
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    let scan = cached.unwrap_or_else(|| crate::games::scan_games(&config, &pc).0);
+    let running = text(crate::system::window_programs())?;
+    let own = std::env::current_exe().ok();
+    Ok(crate::games::add_menu(
+        &config,
+        scan,
+        pc,
+        running,
+        own.as_deref().and_then(std::path::Path::parent),
+    ))
+}
+
+/// True if `path` can be an entry of `games.folders` (`fn8_games::can_be_library`). The app
+/// refuses another folder with `Not a game folder` and writes nothing.
+#[tauri::command(async)]
+pub fn check_game_folder(path: PathBuf) -> bool {
+    fn8_games::can_be_library(&path.to_string_lossy(), &fn8_games::PcFolders::of_this_pc())
 }
 
 /// The active microphones, for the `Mic device` setting. Opens no microphone.
@@ -410,18 +455,14 @@ pub fn pick_folder(
     ))
 }
 
-/// The Windows file picker for a program (`*.exe`). Returns the file name
-/// only, for example `osu!.exe`. `null`: the user cancelled.
+/// The Windows file picker for a program (`*.exe`). Returns the full path,
+/// for example `D:\Games\osu!\osu!.exe`. `null`: the user cancelled.
 #[tauri::command(async)]
-pub fn pick_program(window: WebviewWindow) -> CommandResult<Option<String>> {
+pub fn pick_program(window: WebviewWindow) -> CommandResult<Option<PathBuf>> {
     let owner = window.hwnd().map_err(|err| err.to_string())?.0 as isize;
-    let picked = text(crate::system::pick(
+    text(crate::system::pick(
         owner,
         crate::system::PickKind::Program,
         None,
-    ))?;
-    Ok(picked.and_then(|path| {
-        path.file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-    }))
+    ))
 }

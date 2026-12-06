@@ -1,0 +1,65 @@
+{
+  "games": [
+    {
+      "id": "folder:d:\\games\\celeste",
+      "name": "Celeste",
+      "source": "folder",
+      "folder": "D:\\Games\\Celeste"
+    },
+    {
+      "id": "steam:730",
+      "name": "Counter-Strike 2",
+      "source": "steam",
+      "folder": "D:\\SteamLibrary\\steamapps\\common\\Counter-Strike 2"
+    },
+    {
+      "id": "steam:1245620",
+      "name": "Elden Ring",
+      "source": "steam",
+      "folder": "D:\\SteamLibrary\\steamapps\\common\\Elden Ring"
+    },
+    {
+      "id": "epic:fortnite",
+      "name": "Fortnite",
+      "source": "epic",
+      "folder": "C:\\Program Files\\Epic Games\\Fortnite"
+    },
+    {
+      "id": "steam:1145350",
+      "name": "Hades II",
+      "source": "steam",
+      "folder": "D:\\SteamLibrary\\steamapps\\common\\Hades II"
+    },
+    {
+      "id": "steam:553850",
+      "name": "Helldivers 2",
+      "source": "steam",
+      "folder": "D:\\SteamLibrary\\steamapps\\common\\Helldivers 2"
+    },
+    {
+      "id": "folder:d:\\games\\hollow knight",
+      "name": "Hollow Knight",
+      "source": "folder",
+      "folder": "D:\\Games\\Hollow Knight"
+    },
+    {
+      "id": "riot:league_of_legends.live",
+      "name": "League of Legends",
+      "source": "riot",
+      "folder": "C:\\Riot Games\\League of Legends"
+    },
+    {
+      "id": "epic:sugar",
+      "name": "Rocket League",
+      "source": "epic",
+      "folder": "C:\\Program Files\\Epic Games\\Rocket League"
+    },
+    {
+      "id": "riot:valorant.live",
+      "name": "Valorant",
+      "source": "riot",
+      "folder": "C:\\Riot Games\\Valorant"
+    }
+  ],
+  "missing_folders": []
+}

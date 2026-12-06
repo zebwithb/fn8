@@ -16,7 +16,15 @@
 //    - lanes: a sound lane without a named group, a named waveform or exactly
 //      one mute toggle with aria-pressed, or with a look that disagrees with
 //      aria-pressed (design/v2/spec.md section 13.3);
+//    - games: a row of the index of Settings > Games without a name that holds
+//      the name it shows, or without exactly 1 switch that is a button, names
+//      the game, has a state and looks like that state (spec section 14.12);
+//    - games-list: an index that has no name, does not scroll, ends below the
+//      window or makes a container or the page higher than its box;
 //    - console: a console error, a page error or a failed request.
+//    The words rule also fails on a source of a game (.game-source) of more
+//    than 3 words, and the overflow rule also covers the head of the index,
+//    each row and each folder cell.
 // 3. Side-by-side sheets in scratch/u2/: the app next to each mockup of
 //    design/v2/screens/, dark and light. The editor sheets (WP-U3) also go to
 //    scratch/u3/sheets/.
@@ -50,7 +58,10 @@ const NO_OVERFLOW_X =
   ".transport, .panel, .target, .size-meter, .size-meter-format, .export-actions, .action-row, .result, .result-row, " +
   ".setting, .setting-control, .firstrun-body, .firstrun-foot, .choices, .choice, .stepper, .check, .infobar, .snackbar, " +
   ".menu-item, .custom-fields, .keys-list, .badge-size, .btn, .icon-btn, .segmented, .switch, .tip, " +
-  ".tools, .tool-group, .tl-head, .lane-row, .speed, .cut-tag, .video-text-tools, .panel-row";
+  ".tools, .tool-group, .tl-head, .lane-row, .speed, .cut-tag, .video-text-tools, .panel-row, " +
+  ".game-head, .game-head-end, .game, .exe";
+/** A label (the source of a game) has 3 words or fewer (design/v2/spec.md section 14.12). */
+const LABEL_LIMIT = 3;
 const WORD_LIMIT = 6;
 
 const deadline = setTimeout(() => {
@@ -59,7 +70,7 @@ const deadline = setTimeout(() => {
 }, TIME_LIMIT_MS);
 
 /** The rules, run in the page. Returns one line for each problem, with the rule name first. */
-function pageRules([noOverflowX, wordLimit, width]: [string, number, number]): string[] {
+function pageRules([noOverflowX, wordLimit, width, height, labelLimit]: [string, number, number, number, number]): string[] {
   const problems = new Set<string>();
   const describe = (element: Element) => {
     const name = typeof element.className === "string" ? element.className : (element.getAttribute("class") ?? "");
@@ -205,6 +216,57 @@ function pageRules([noOverflowX, wordLimit, width]: [string, number, number]): s
     if (!part.closest(".lane")) problems.add(`lanes: ${describe(part)} is outside a lane`);
   }
 
+  // The index of Settings > Games (design/v2/spec.md section 14.12).
+  const nameOf = (element: Element) => (element.getAttribute("aria-label") ?? "").trim();
+  for (const game of document.querySelectorAll(".game")) {
+    const name = (game.querySelector(".game-name")?.textContent ?? "").trim();
+    const where = `${describe(game)} '${name}'`;
+    if (name === "") problems.add(`games: ${where}: the game shows no name (.game-name)`);
+    if (nameOf(game) === "") problems.add(`games: ${where}: the game has no accessible name (aria-label)`);
+    else if (name !== "" && !nameOf(game).includes(name)) problems.add(`games: ${where}: the accessible name '${nameOf(game)}' does not contain the name of the game`);
+    const source = (game.querySelector(".game-source")?.textContent ?? "").trim();
+    if (countWords(source) > labelLimit) problems.add(`words: ${where}: the source '${source}' is not a label of ${labelLimit} words or fewer`);
+    const toggles = game.querySelectorAll(".game-toggle");
+    if (toggles.length !== 1) {
+      problems.add(`games: ${where}: a game must have 1 switch, this game has ${toggles.length}`);
+      continue;
+    }
+    const toggle = toggles[0];
+    if (toggle.tagName !== "BUTTON") problems.add(`games: ${where}: the switch is not a button`);
+    if (name === "" || !nameOf(toggle).includes(name)) problems.add(`games: ${where}: the switch '${nameOf(toggle)}' does not name the game`);
+    const state = toggle.getAttribute("aria-checked") ?? toggle.getAttribute("aria-pressed");
+    if (state !== "true" && state !== "false") {
+      problems.add(`games: ${where}: the switch has no state (aria-checked or aria-pressed, "true" or "false")`);
+      continue;
+    }
+    const on = toggle.querySelector(".switch-cell--on");
+    const off = toggle.querySelector(".switch-cell--off");
+    if (on === null || off === null) {
+      problems.add(`games: ${where}: the switch does not have the 2 cells Off and On`);
+      continue;
+    }
+    const weight = (cell: Element) => Number(getComputedStyle(cell).fontWeight);
+    const shown = weight(on) > weight(off) ? "true" : weight(off) > weight(on) ? "false" : "";
+    if (shown !== state) problems.add(`games: ${where}: the look of the switch does not show its state (${state === "true" ? "on" : "off"})`);
+  }
+  for (const toggle of document.querySelectorAll(".game-toggle")) {
+    if (toggle.closest(".game") === null) problems.add(`games: ${describe(toggle)}: a game switch is outside a game`);
+  }
+  for (const list of document.querySelectorAll(".game-list")) {
+    const where = describe(list);
+    const count = list.querySelectorAll(".game").length;
+    if (nameOf(list) === "") problems.add(`games-list: ${where}: the game list has no accessible name (aria-label)`);
+    const overflow = getComputedStyle(list).overflowY;
+    if (overflow !== "auto" && overflow !== "scroll") problems.add(`games-list: ${where}: the game list does not scroll (overflow-y is ${overflow})`);
+    const bottom = Math.round(list.getBoundingClientRect().bottom);
+    if (bottom > height) problems.add(`games-list: ${where}: ${count} games end at ${bottom} px in a window of ${height} px`);
+    for (let parent = list.parentElement; parent !== null; parent = parent.parentElement) {
+      if (parent.scrollHeight > parent.clientHeight + 1) {
+        problems.add(`games-list: ${where}: ${count} games make ${describe(parent)} ${parent.scrollHeight} px high in a box of ${parent.clientHeight} px: the list must scroll, not the page`);
+        break;
+      }
+    }
+  }
   // Horizontal overflow of the page and of the containers that must not cut off their content.
   if (document.documentElement.scrollWidth > width) problems.add(`overflow: the page is ${document.documentElement.scrollWidth} px wide`);
   for (const element of document.querySelectorAll(noOverflowX)) {
@@ -603,10 +665,111 @@ const STATES: State[] = [
       await page.getByText("F8 works").waitFor();
     },
   },
+  // Settings > Games (WP-U4): the 12 states of the mockups of WP-D8.
+  { name: "settings-games-many", scenario: "games-many", hash: "#/settings/games", mockup: "settings-games-many" },
+  {
+    name: "settings-games-search",
+    scenario: "games-many",
+    hash: "#/settings/games",
+    mockup: "settings-games-search",
+    setup: async (page) => {
+      await page.locator(".game").first().waitFor();
+      await page.keyboard.press("/");
+      await page.keyboard.type("ha");
+      await page.locator(".game-count", { hasText: "3/44" }).waitFor();
+    },
+  },
   {
     name: "settings-games-add",
+    scenario: "no-game",
     hash: "#/settings/games",
-    setup: async (page) => page.getByRole("button", { name: "Add program to Always" }).click(),
+    mockup: "settings-games-add",
+    setup: async (page) => {
+      await page.locator(".game").first().waitFor();
+      await page.getByRole("button", { name: /Add game/ }).click();
+      await page.getByRole("menu", { name: "Add game" }).waitFor();
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("ArrowDown");
+    },
+  },
+  {
+    name: "settings-games-added",
+    scenario: "no-game",
+    hash: "#/settings/games",
+    mockup: "settings-games-added",
+    setup: async (page) => {
+      await page.locator(".game").first().waitFor();
+      await page.keyboard.press("a");
+      await page.getByRole("menu", { name: "Add game" }).waitFor();
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("Enter");
+      await page.locator(".game.is-new", { hasText: "PathOfExile.exe" }).waitFor();
+    },
+  },
+  {
+    name: "settings-games-folder",
+    hash: "#/settings/games",
+    mockup: "settings-games-folder",
+    setup: async (page) => {
+      await page.locator(".game").first().waitFor();
+      await page.evaluate(() => window.fn8Mock?.queuePicks(["E:\\Itch"]));
+      await page.getByRole("button", { name: "Add folder" }).click();
+      await page.locator(".snackbar", { hasText: "Folder added" }).waitFor();
+    },
+  },
+  {
+    name: "settings-games-off",
+    hash: "#/settings/games",
+    mockup: "settings-games-off",
+    setup: async (page) => {
+      await page.getByRole("switch", { name: "Record Rocket League" }).focus();
+      await page.keyboard.press("Space");
+      await page.getByRole("switch", { name: "Record Rocket League", checked: false }).waitFor();
+    },
+  },
+  {
+    name: "settings-games-ignored",
+    scenario: "capture-tool",
+    hash: "#/settings/games",
+    mockup: "settings-games-ignored",
+    setup: async (page) => {
+      await page.locator(".game").first().waitFor();
+      await page.getByRole("button", { name: "Ignore ShareX" }).click();
+      await page.locator(".snackbar", { hasText: "Ignored" }).waitFor();
+      await page.mouse.move(0, HEIGHT - 1);
+    },
+  },
+  {
+    name: "settings-games-missing",
+    scenario: "folder-missing",
+    hash: "#/settings/games",
+    mockup: "settings-games-missing",
+    setup: async (page) => {
+      await page.getByRole("img", { name: "Missing" }).waitFor();
+      await page.getByRole("button", { name: "Help: Folders" }).focus();
+    },
+  },
+  { name: "settings-games-empty", scenario: "no-games", hash: "#/settings/games", mockup: "settings-games-empty" },
+  {
+    name: "settings-games-auto-off",
+    scenario: "no-game",
+    hash: "#/settings/games",
+    mockup: "settings-games-auto-off",
+    setup: async (page) => {
+      await page.getByRole("switch", { name: "Auto start" }).click({ force: true });
+      await page.getByRole("switch", { name: "Auto start", checked: false }).waitFor();
+      await page.getByRole("button", { name: "Help: Index" }).focus();
+    },
+  },
+  {
+    name: "settings-games-keys",
+    hash: "#/settings/games",
+    mockup: "settings-games-keys",
+    setup: async (page) => {
+      await page.locator(".game").first().waitFor();
+      await page.keyboard.press("?");
+    },
   },
   {
     name: "settings-storage-no-cap",
@@ -732,13 +895,13 @@ async function openState(browser: Browser, base: string, state: State, theme: Th
 }
 
 async function checkState(page: Page): Promise<string[]> {
-  return page.evaluate(pageRules, [NO_OVERFLOW_X, WORD_LIMIT, WIDTH] as [string, number, number]);
+  return page.evaluate(pageRules, [NO_OVERFLOW_X, WORD_LIMIT, WIDTH, HEIGHT, LABEL_LIMIT] as [string, number, number, number, number]);
 }
 
 /** Each rule must find its bad input exactly where the script put it. */
 async function selfTest(browser: Browser, base: string): Promise<string[]> {
   const failures: string[] = [];
-  const cases: { rule: string; inject: string; hash?: string }[] = [
+  const cases: { rule: string; inject: string; hash?: string; scenario?: string }[] = [
     { rule: "radius", inject: `document.querySelector(".btn").style.borderRadius = "4px"` },
     { rule: "color", inject: `document.querySelector(".tab").style.color = "rgb(40, 120, 255)"` },
     {
@@ -768,11 +931,26 @@ async function selfTest(browser: Browser, base: string): Promise<string[]> {
       hash: MALENIA,
       inject: `{ const lane = document.querySelector(".lane"); lane.querySelector(".lane-mute").setAttribute("aria-pressed", "true"); lane.querySelector(".wave-peak").style.fill = "rgb(136, 136, 136)"; }`,
     },
+    // The bad inputs of the index of Settings > Games (design/v2/spec.md section 14.12).
+    ...[
+      `document.querySelector(".game").removeAttribute("aria-label")`,
+      `document.querySelector(".game").setAttribute("aria-label", "Another game, Steam")`,
+      `document.querySelector(".game-toggle").removeAttribute("aria-checked")`,
+      `document.querySelector(".game-toggle").setAttribute("aria-label", "Record")`,
+      `{ const b = document.querySelector(".game-toggle"); const s = document.createElement("span"); s.className = "game-toggle"; s.setAttribute("aria-checked", "true"); s.setAttribute("aria-label", b.getAttribute("aria-label")); s.innerHTML = b.innerHTML; b.replaceWith(s); }`,
+      `document.querySelector(".game-toggle").remove()`,
+      `{ const t = document.querySelector(".game-toggle"); t.setAttribute("aria-checked", "false"); t.querySelector(".switch-cell--on").style.fontWeight = "700"; t.querySelector(".switch-cell--off").style.fontWeight = "400"; }`,
+    ].map((inject) => ({ rule: "games", hash: "#/settings/games", inject })),
+    { rule: "words", hash: "#/settings/games", inject: `document.querySelector(".game-source").textContent = "a source of many words"` },
+    { rule: "games-list", hash: "#/settings/games", scenario: "games-many", inject: `document.querySelector(".game-list").style.overflowY = "visible"` },
+    { rule: "games-list", hash: "#/settings/games", scenario: "games-many", inject: `document.querySelector(".game-list").style.flex = "none"` },
+    { rule: "games-list", hash: "#/settings/games", inject: `document.querySelector(".game-list").removeAttribute("aria-label")` },
   ];
-  for (const { rule, inject, hash } of cases) {
+  for (const { rule, inject, hash, scenario } of cases) {
     const errors: string[] = [];
-    const page = await openState(browser, base, { name: `self-test ${rule}`, hash: hash ?? "#/settings/clip" }, "dark", errors);
-    if (hash) await page.locator(".wave-peak").first().waitFor();
+    const page = await openState(browser, base, { name: `self-test ${rule}`, hash: hash ?? "#/settings/clip", scenario }, "dark", errors);
+    if (hash === MALENIA) await page.locator(".wave-peak").first().waitFor();
+    if (hash === "#/settings/games") await page.locator(".game").first().waitFor();
     const clean = [...(await checkState(page)), ...errors];
     await page.evaluate(inject);
     await page.waitForTimeout(50);
@@ -855,4 +1033,4 @@ if (errors.length > 0) {
   console.error(`${errors.length} problem(s):\n${errors.join("\n")}`);
   process.exit(1);
 }
-console.log(`${checked} screens (${STATES.length} states, dark and light), 8 rules, 0 problems. Sheets in ${OUT} and ${OUT_EDITOR}`);
+console.log(`${checked} screens (${STATES.length} states, dark and light), 10 rules, 0 problems. Sheets in ${OUT} and ${OUT_EDITOR}`);

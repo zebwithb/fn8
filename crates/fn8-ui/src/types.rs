@@ -165,13 +165,32 @@ pub struct UpdateInfo {
     pub package: Option<PathBuf>,
 }
 
-/// A program that runs now, for the Always and Never lists.
+/// A program that runs now, for the warning `F8 clash` of the row `Key`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunningProgram {
     /// Executable file name, for example `cs2.exe`.
     pub exe: String,
     /// True when the program has a visible top-level window.
     pub window: bool,
+}
+
+/// The scan for the index of Settings > Games: the command `scan_games`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GameScan {
+    /// The installed games, sorted by name (`fn8_games::scan`).
+    pub games: Vec<fn8_games::Game>,
+    /// The entries of `games.folders` that fn8 cannot open now: a drive that is not connected,
+    /// or a folder that is gone. Their games come back with the drive.
+    pub missing_folders: Vec<PathBuf>,
+}
+
+/// A program for the menu `Add game`: it has a window now, and fn8 does not record it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GameProgram {
+    /// Executable file name, for example `PathOfExile.exe`.
+    pub exe: String,
+    /// The full path of the program.
+    pub path: PathBuf,
 }
 
 /// An active microphone (capture endpoint), for the `Mic device` setting.

@@ -6,28 +6,21 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 
 use super::{Found, Source, new_game};
+use crate::folders::{PcFolders, can_be_library};
 use crate::paths;
 
-/// True if the normalized entry of `games.folders` can be a library folder: not a drive root,
-/// and not a folder that holds the Windows folder (`system_root`, for example `C:\Windows`).
-pub(crate) fn usable(normalized: &str, system_root: Option<&str>) -> bool {
-    !paths::is_drive_root(normalized)
-        && system_root.is_none_or(|root| !paths::is_within(&paths::normalize(root), normalized))
-}
-
-/// The games below the entries of `games.folders`. An entry that is not [`usable`] is ignored
-/// and logged once.
-pub(crate) fn read(entries: &[PathBuf], system_root: Option<&str>) -> Found {
+/// The games below the entries of `games.folders`. An entry that cannot be a library
+/// ([`can_be_library`]) is ignored and logged once.
+pub(crate) fn read(entries: &[PathBuf], pc: &PcFolders) -> Found {
     static LOGGED: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
     let mut found = Found::default();
     for entry in entries {
         let text = entry.to_string_lossy();
-        let normalized = paths::normalize(&text);
-        if !usable(&normalized, system_root) {
+        if !can_be_library(&text, pc) {
             let mut logged = LOGGED.lock().unwrap_or_else(|poison| poison.into_inner());
-            if logged.insert(normalized) {
+            if logged.insert(paths::normalize(&text)) {
                 tracing::info!(
-                    "Games: a game folder in the settings is a drive root or holds Windows: fn8 ignores it."
+                    "Games: a folder in the settings is a folder of Windows or of the user, not a game folder: fn8 ignores it."
                 );
             }
             continue;
@@ -87,8 +80,14 @@ mod tests {
             lib.clone(),
             PathBuf::from(r"C:\"),
             PathBuf::from(r"C:\Windows"),
+            PathBuf::from(r"C:\Users\Sam"),
         ];
-        let found = read(&entries, Some(r"C:\Windows"));
+        let pc = PcFolders {
+            windows: Some(r"C:\Windows".into()),
+            system: vec![r"C:\Users\Sam".into()],
+            user: Vec::new(),
+        };
+        let found = read(&entries, &pc);
         let names: Vec<&str> = found.games.iter().map(|g| g.name.as_str()).collect();
         assert_eq!(names, ["Celeste", "F.E.A.R"]);
         assert_eq!(found.games[0].folder, lib.join("Celeste"));
@@ -100,11 +99,5 @@ mod tests {
             )
         );
         assert_eq!(found.libraries, [lib]);
-
-        assert!(!usable("d:", None));
-        assert!(!usable("c:", Some(r"C:\Windows")));
-        assert!(!usable(r"c:\windows", Some(r"C:\Windows")));
-        assert!(usable(r"c:\games", Some(r"C:\Windows")));
-        assert!(usable(r"c:\win", Some(r"C:\Windows")));
     }
 }

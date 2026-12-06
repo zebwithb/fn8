@@ -8,19 +8,22 @@
 //! After a deliberate contract change: `FN8_UPDATE_FIXTURES=1 cargo test -p fn8-ui --test contract`.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use fn8_games::{Game, GameIndex, IndexFile, PcFolders, Source, can_be_library, paths};
 use fn8_types::clip::ClipMeta;
-use fn8_types::config::{Config, EncodeProfile};
+use fn8_types::config::{Config, EncodeProfile, GamesConfig};
 use fn8_types::edit::{ClipEdits, Part, Speed, TextItem, TextSize, TrackMix};
 use fn8_types::events::RecorderState;
 use fn8_types::ipc::Status;
 use fn8_types::tracks::TrackId;
 use fn8_ui::backend::{default_mock_clip_folder, sample_clips, sample_status};
+use fn8_ui::config_store::{parse_config, read_config_file, write_config_file};
 use fn8_ui::{
     AppInfo, Backend, BackendError, ClipFilter, ClipSort, DeletedClip, ExportPrediction,
-    ExportPredictionRequest, ExportTarget, HotkeyTestResult, InputDevice, MockBackend,
-    RunningProgram, StorageUsage, TrackAudio, UiEvent, UpdateInfo, predict_export_budget,
+    ExportPredictionRequest, ExportTarget, GameProgram, GameScan, HotkeyTestResult, InputDevice,
+    MockBackend, RunningProgram, StorageUsage, TrackAudio, UiEvent, UpdateInfo,
+    predict_export_budget,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -252,6 +255,407 @@ where
     Ok(())
 }
 
+/// One game of the samples: the folder is the root of its source and its name.
+fn game(id: &str, name: &str, source: Source) -> Game {
+    let root = match source {
+        Source::Steam => r"D:\SteamLibrary\steamapps\common",
+        Source::Epic => r"C:\Program Files\Epic Games",
+        Source::Riot => r"C:\Riot Games",
+        _ => r"D:\Games",
+    };
+    Game {
+        id: id.into(),
+        name: name.into(),
+        source,
+        folder: PathBuf::from(format!(r"{root}\{name}")),
+    }
+}
+
+/// The scan of the mockup `settings-games.html`: 8 games from 3 launchers and 2 games of the
+/// folder `D:\Games`, sorted by name. The browser mock shows it.
+fn sample_game_scan() -> GameScan {
+    let mut games = vec![
+        game("steam:730", "Counter-Strike 2", Source::Steam),
+        game("steam:1245620", "Elden Ring", Source::Steam),
+        game("steam:1145350", "Hades II", Source::Steam),
+        game("steam:553850", "Helldivers 2", Source::Steam),
+        game("epic:fortnite", "Fortnite", Source::Epic),
+        game("epic:sugar", "Rocket League", Source::Epic),
+        game(
+            "riot:league_of_legends.live",
+            "League of Legends",
+            Source::Riot,
+        ),
+        game("riot:valorant.live", "Valorant", Source::Riot),
+        game(r"folder:d:\games\celeste", "Celeste", Source::Folder),
+        game(
+            r"folder:d:\games\hollow knight",
+            "Hollow Knight",
+            Source::Folder,
+        ),
+    ];
+    games.sort_by_key(|game| game.name.to_lowercase());
+    GameScan {
+        games,
+        missing_folders: Vec::new(),
+    }
+}
+
+/// The programs of the menu `Add game` in the mockup `settings-games-add.html`.
+fn sample_game_programs() -> Vec<GameProgram> {
+    [
+        r"C:\Program Files\Blender Foundation\Blender 4.2\blender.exe",
+        r"C:\Program Files\Microsoft VS Code\Code.exe",
+        r"C:\Program Files (x86)\Grinding Gear Games\Path of Exile\PathOfExile.exe",
+    ]
+    .iter()
+    .map(|path| GameProgram {
+        exe: paths::last_part(path).to_owned(),
+        path: PathBuf::from(path),
+    })
+    .collect()
+}
+
+/// The path compares of `fn8_games` with their answers. `ui/src/lib/games.ts` is a second
+/// implementation of them; its test reads this file and must give the same answers.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct PathCases {
+    /// A path and its compare form (`paths::normalize`).
+    normalize: Vec<(String, String)>,
+    /// A path, a folder, and true if the path is the folder or below it at a folder border.
+    within: Vec<(String, String, bool)>,
+    /// An entry of `games.allow` or `games.deny`, the full path of a program, and true if the
+    /// entry fits the program (`GameIndex::is_denied` with that entry).
+    fits: Vec<(String, String, bool)>,
+}
+
+fn path_cases() -> PathCases {
+    const CELESTE: &str = r"D:\SteamLibrary\steamapps\common\Celeste\Celeste.exe";
+    let normalize = [
+        "C:/Riot Games/VALORANT/live",
+        r"\\?\D:\Games\Celeste\",
+        r"D:\\Games\\\Celeste",
+        "\"E:\\Games\"",
+        r"C:\",
+        "C:/",
+        "D:",
+        r"\\?\UNC\server\share\Games",
+        r"\\server\share\",
+        "  ",
+        r" D:\Games\Café ",
+    ]
+    .iter()
+    .map(|&path| (path.to_owned(), paths::normalize(path)))
+    .collect();
+    let within = [
+        (r"d:\games\a\a.exe", r"d:\games\a"),
+        (r"d:\games\a", r"d:\games\a"),
+        (r"d:\games\ab\ab.exe", r"d:\games\a"),
+        (r"d:\games", r"d:\games\a"),
+        (r"d:\games\a", ""),
+        (
+            "C:/Riot Games/VALORANT/live/x.exe",
+            r"c:\riot games\valorant",
+        ),
+        (r"E:\Games\Celeste\Celeste.exe", "E:/GAMES/"),
+        (r"\\?\D:\Games\x.exe", r"D:\Games"),
+    ]
+    .iter()
+    .map(|&(path, folder)| {
+        let answer = paths::is_within(&paths::normalize(path), &paths::normalize(folder));
+        (path.to_owned(), folder.to_owned(), answer)
+    })
+    .collect();
+    let fits = [
+        ("Celeste.exe", CELESTE),
+        (r"D:/SteamLibrary/steamapps/common/Celeste/", CELESTE),
+        (r"D:\SteamLibrary\steamapps\common\Cel", CELESTE),
+        ("notepad2.exe", r"C:\Tools\notepad2.exe"),
+        (
+            r"E:\Games\Celeste\Celeste.exe",
+            r"E:\Games\Celeste\Celeste.exe",
+        ),
+        ("CHROME.EXE", r"C:\Apps\chrome.exe"),
+        (r"C:\Tools", r"C:\Tools\Sub\tool.exe"),
+        (r"C:\Tool", r"C:\Tools\tool.exe"),
+        (r"Tools\tool.exe", r"C:\Tools\tool.exe"),
+        ("", r"C:\a.exe"),
+        ("  cs2.exe ", r"D:\x\cs2.exe"),
+        ("cs2", r"D:\x\cs2.exe"),
+        (
+            r"D:\Games\Celeste\Celeste.exe",
+            r"D:\Games\Celeste\Celeste2.exe",
+        ),
+        ("osu!.exe", r"C:\Games\osu!\osu!.exe"),
+        (r"\\server\share\Games", r"\\server\share\Games\a\a.exe"),
+        ("c:/tools/", r"C:\Tools\a.exe"),
+    ]
+    .iter()
+    .map(|&(entry, program)| {
+        let index = GameIndex::with_parts(
+            GamesConfig {
+                deny: vec![entry.to_owned()],
+                ..GamesConfig::default()
+            },
+            IndexFile::builtin(),
+            PcFolders::default(),
+        );
+        (
+            entry.to_owned(),
+            program.to_owned(),
+            index.is_denied("", program),
+        )
+    })
+    .collect();
+    PathCases {
+        normalize,
+        within,
+        fits,
+    }
+}
+
+/// The folders of an invented PC and the answers of the folder rule for it. The browser mock
+/// answers the folder check from this file, so the rule has one implementation.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct FolderCases {
+    windows: Option<String>,
+    system: Vec<String>,
+    user: Vec<String>,
+    /// A folder and true if it can be an entry of `games.folders`.
+    cases: Vec<(String, bool)>,
+}
+
+fn folder_cases() -> FolderCases {
+    let pc = PcFolders {
+        windows: Some(r"C:\Windows".into()),
+        system: vec![
+            r"C:\Program Files".into(),
+            r"C:\Program Files (x86)".into(),
+            r"C:\ProgramData".into(),
+            r"C:\Users\Sam".into(),
+        ],
+        user: [
+            "Desktop",
+            "Documents",
+            "Downloads",
+            "Music",
+            "Pictures",
+            "Videos",
+            r"AppData\Local",
+            r"AppData\Roaming",
+        ]
+        .iter()
+        .map(|name| format!(r"C:\Users\Sam\{name}"))
+        .collect(),
+    };
+    let cases = [
+        r"D:\Games",
+        r"E:\Itch",
+        r"C:\",
+        r"D:\",
+        r"C:\Windows",
+        r"C:\Windows\System32",
+        r"C:\Users",
+        r"C:\Users\Sam",
+        r"C:\Program Files",
+        r"C:\Program Files\Epic Games",
+        r"C:\Users\Sam\Documents",
+        r"C:\Users\Sam\Documents\Games",
+        r"C:\Users\Sam\Downloads",
+    ]
+    .iter()
+    .map(|&folder| (folder.to_owned(), can_be_library(folder, &pc)))
+    .collect();
+    FolderCases {
+        windows: pc.windows,
+        system: pc.system,
+        user: pc.user,
+        cases,
+    }
+}
+
+/// One control of Settings > Games on the settings of fn8 0.1.172, and the games settings
+/// after it, as `design/v2/spec.md` section 14.5 gives them. `ui/src/lib/games.ts` must
+/// give the same lists; the test `old_settings_survive_the_game_controls` writes them.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct GameStep {
+    /// `switch` (a scan game to off), `add_game` or `ignore`.
+    action: String,
+    /// The `id` of the scan game, or the full path of the program.
+    target: String,
+    /// The games settings after the control.
+    games: GamesConfig,
+}
+
+/// The settings, the scan and the 3 steps of the old-settings check.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct GameSteps {
+    games: GamesConfig,
+    scan: GameScan,
+    steps: Vec<GameStep>,
+}
+
+/// A `config.toml` of fn8 0.1.172: file names in `allow` and `deny`, 2 folders, a value that is
+/// not the default in each other section, and comments.
+const CONFIG_0_1_172: &str = "\
+# fn8 settings of Sam
+start_with_windows = true # start in the tray
+
+[clip]
+# clip length
+seconds = 45
+limit_bytes = 50000000
+profile = \"sharp\"
+copy_to_clipboard = false
+
+[capture]
+mode = \"monitor\" # whole monitor
+max_fps = 30
+cursor = false
+
+[audio]
+source = \"system\"
+microphone = false
+microphone_device = \"{0.0.1.00000000}.{fn8-test-mic}\"
+discord_voice = false
+bitrate = 96000
+normalize = false
+
+[hotkey]
+save_vk = 120 # F9
+
+[confirm]
+sound = false
+volume = 10
+
+[storage]
+folder = 'D:\\Clips'
+cap_bytes = 100000000000
+
+# the games of Sam
+[games]
+auto_arm = true # games of the launchers too
+allow = [\"cs2.exe\"] # added by hand
+deny = [\"blender.exe\"]
+folders = ['D:\\Games', 'E:\\Itch'] # 2 libraries
+
+[ui]
+theme = \"light\"
+
+[updates]
+check_online = false
+";
+
+const POE: &str = r"C:\Program Files (x86)\Grinding Gear Games\Path of Exile\PathOfExile.exe";
+const CS2: &str =
+    r"D:\SteamLibrary\steamapps\common\Counter-Strike Global Offensive\game\bin\win64\cs2.exe";
+
+fn game_steps() -> GameSteps {
+    let games = parse_config(CONFIG_0_1_172).unwrap().games;
+    let scan = GameScan {
+        games: vec![
+            game(r"folder:d:\games\celeste", "Celeste", Source::Folder),
+            game("steam:1145350", "Hades II", Source::Steam),
+            game("riot:valorant.live", "Valorant", Source::Riot),
+        ],
+        missing_folders: vec![PathBuf::from(r"E:\Itch")],
+    };
+    let strings = |items: &[&str]| items.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let hades = r"D:\SteamLibrary\steamapps\common\Hades II";
+    // Spec 14.5: the switch of a scan game to off appends its folder to `deny`.
+    let switched = GamesConfig {
+        deny: strings(&["blender.exe", hades]),
+        ..games.clone()
+    };
+    // `Add game`: no entry of `deny` fits, so step 2 appends the full path to `allow`.
+    let added = GamesConfig {
+        allow: strings(&["cs2.exe", POE]),
+        ..switched.clone()
+    };
+    // `Ignore` rule 2: the entry `cs2.exe` of `allow` fits, so it moves to `deny`.
+    let ignored = GamesConfig {
+        allow: strings(&[POE]),
+        deny: strings(&["blender.exe", hades, "cs2.exe"]),
+        ..added.clone()
+    };
+    GameSteps {
+        games,
+        scan,
+        steps: vec![
+            GameStep {
+                action: "switch".into(),
+                target: "steam:1145350".into(),
+                games: switched,
+            },
+            GameStep {
+                action: "add_game".into(),
+                target: POE.into(),
+                games: added,
+            },
+            GameStep {
+                action: "ignore".into(),
+                target: CS2.into(),
+                games: ignored,
+            },
+        ],
+    }
+}
+
+/// WP-U4 acceptance 6: a switch, an `Add game` and an `Ignore` on the settings of fn8 0.1.172
+/// change only the entries that spec 14.5 names. Each other value and each comment stays.
+#[test]
+fn old_settings_survive_the_game_controls() {
+    let old = parse_config(CONFIG_0_1_172).unwrap();
+    let default = Config::default();
+    assert_ne!(old.clip, default.clip);
+    assert_ne!(old.capture, default.capture);
+    assert_ne!(old.audio, default.audio);
+    assert_ne!(old.hotkey, default.hotkey);
+    assert_ne!(old.confirm, default.confirm);
+    assert_ne!(old.storage, default.storage);
+    assert_ne!(old.ui, default.ui);
+    assert_ne!(old.updates, default.updates);
+    assert_ne!(old.start_with_windows, default.start_with_windows);
+    assert_eq!(old.games.folders.len(), 2);
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    fs::write(&path, CONFIG_0_1_172).unwrap();
+    let steps = game_steps();
+    let mut before = old.games.clone();
+    for step in &steps.steps {
+        let mut config = read_config_file(&path).unwrap();
+        assert_eq!(config.games, before, "{}", step.action);
+        config.games = step.games.clone();
+        write_config_file(&path, &config).unwrap();
+
+        let reloaded = read_config_file(&path).unwrap();
+        let expected = Config {
+            games: step.games.clone(),
+            ..old.clone()
+        };
+        assert_eq!(reloaded, expected, "{}", step.action);
+        // Each comment stays. A line of another section stays as it was; a line of `[games]`
+        // keeps its comment after the new value.
+        let text = fs::read_to_string(&path).unwrap();
+        let games_keys = ["auto_arm", "allow", "deny", "folders"];
+        for line in CONFIG_0_1_172.lines().filter(|line| line.contains('#')) {
+            let kept = if games_keys.iter().any(|key| line.starts_with(key)) {
+                line.split_once('#').map(|(_, c)| format!("#{c}")).unwrap()
+            } else {
+                line.to_owned()
+            };
+            assert!(
+                text.contains(&kept),
+                "{}: lost {kept:?} in:\n{text}",
+                step.action
+            );
+        }
+        before = step.games.clone();
+    }
+    assert!(!Path::new(&path.with_extension("toml.part")).exists());
+}
+
 #[test]
 fn fixtures_match_the_rust_types() {
     let backend = MockBackend::new();
@@ -375,6 +779,11 @@ fn fixtures_match_the_rust_types() {
         check_fixture("programs.json", &programs),
         check_fixture("input_devices.json", &input_devices),
         check_fixture("export_errors.json", &export_errors()),
+        check_fixture("game_scan.json", &sample_game_scan()),
+        check_fixture("game_programs.json", &sample_game_programs()),
+        check_fixture("game_paths.json", &path_cases()),
+        check_fixture("game_folders.json", &folder_cases()),
+        check_fixture("game_steps.json", &game_steps()),
     ]
     .into_iter()
     .filter_map(Result::err)

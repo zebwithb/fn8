@@ -1,0 +1,98 @@
+{
+  "games": {
+    "auto_arm": true,
+    "allow": [
+      "cs2.exe"
+    ],
+    "deny": [
+      "blender.exe"
+    ],
+    "folders": [
+      "D:\\Games",
+      "E:\\Itch"
+    ]
+  },
+  "scan": {
+    "games": [
+      {
+        "id": "folder:d:\\games\\celeste",
+        "name": "Celeste",
+        "source": "folder",
+        "folder": "D:\\Games\\Celeste"
+      },
+      {
+        "id": "steam:1145350",
+        "name": "Hades II",
+        "source": "steam",
+        "folder": "D:\\SteamLibrary\\steamapps\\common\\Hades II"
+      },
+      {
+        "id": "riot:valorant.live",
+        "name": "Valorant",
+        "source": "riot",
+        "folder": "C:\\Riot Games\\Valorant"
+      }
+    ],
+    "missing_folders": [
+      "E:\\Itch"
+    ]
+  },
+  "steps": [
+    {
+      "action": "switch",
+      "target": "steam:1145350",
+      "games": {
+        "auto_arm": true,
+        "allow": [
+          "cs2.exe"
+        ],
+        "deny": [
+          "blender.exe",
+          "D:\\SteamLibrary\\steamapps\\common\\Hades II"
+        ],
+        "folders": [
+          "D:\\Games",
+          "E:\\Itch"
+        ]
+      }
+    },
+    {
+      "action": "add_game",
+      "target": "C:\\Program Files (x86)\\Grinding Gear Games\\Path of Exile\\PathOfExile.exe",
+      "games": {
+        "auto_arm": true,
+        "allow": [
+          "cs2.exe",
+          "C:\\Program Files (x86)\\Grinding Gear Games\\Path of Exile\\PathOfExile.exe"
+        ],
+        "deny": [
+          "blender.exe",
+          "D:\\SteamLibrary\\steamapps\\common\\Hades II"
+        ],
+        "folders": [
+          "D:\\Games",
+          "E:\\Itch"
+        ]
+      }
+    },
+    {
+      "action": "ignore",
+      "target": "D:\\SteamLibrary\\steamapps\\common\\Counter-Strike Global Offensive\\game\\bin\\win64\\cs2.exe",
+      "games": {
+        "auto_arm": true,
+        "allow": [
+          "C:\\Program Files (x86)\\Grinding Gear Games\\Path of Exile\\PathOfExile.exe"
+        ],
+        "deny": [
+          "blender.exe",
+          "D:\\SteamLibrary\\steamapps\\common\\Hades II",
+          "cs2.exe"
+        ],
+        "folders": [
+          "D:\\Games",
+          "E:\\Itch"
+        ]
+      }
+    }
+  ]
+}

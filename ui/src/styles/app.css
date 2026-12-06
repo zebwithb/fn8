@@ -170,11 +170,6 @@ input.visually-hidden {
   color: var(--text-secondary);
 }
 
-/* A program name in the Add field of the Always and Never lists. */
-.input--program {
-  width: 160px;
-}
-
 /* The editor (design/v2/spec.md section 6, version 2.1). */
 
 /* The box of the video picture without the letterbox: the crop frame and the text items lie on it. */
