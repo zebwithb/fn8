@@ -1,7 +1,7 @@
 """Makes the preview sheet of the fn8 app icon: preview.png.
 
-The sheet shows the 3 variants of make_app_icon.py. For each variant, on a dark and
-on a light background:
+The sheet shows the 4 variants of make_app_icon.py. The variant that ships (RECOMMENDED)
+is the first one. For each variant, on a dark and on a light background:
     - each size at its real size: 16, 20, 24, 32, 40, 48, 64, 128 and 256 px
     - the 16 px drawing, 8 times larger
     - a title bar with the 16 px icon
@@ -166,12 +166,14 @@ def main() -> None:
     block = BLOCK_TITLE + SIZE_ROW + GAP + CONTEXT_ROW + GAP
     sheet = Image.new("L", (width, HEADER + len(maker.VARIANTS) * block), SHEET)
     draw = ImageDraw.Draw(sheet)
-    draw.text((GAP, 14), "fn8 app icon: 3 variants", font=MONO_LARGE, fill=TEXT)
-    names = ". ".join(f"{variant} = {maker.VARIANT_NAMES[variant]}" for variant in maker.VARIANTS)
-    draw.text((GAP, 44), f"{names}. Recommended: {maker.RECOMMENDED}. Left: dark background. Right: light background. Sizes in pixels.", font=MONO, fill=LABEL)
+    ships = maker.RECOMMENDED
+    variants = (ships, *(variant for variant in maker.VARIANTS if variant != ships))
+    draw.text((GAP, 14), f"fn8 app icon: variant {ships} ({maker.VARIANT_NAMES[ships]}) ships", font=MONO_LARGE, fill=TEXT)
+    names = ". ".join(f"{variant} = {maker.VARIANT_NAMES[variant]}" for variant in variants)
+    draw.text((GAP, 44), f"{len(variants)} variants: {names}. Left: dark background. Right: light background. Sizes in pixels.", font=MONO, fill=LABEL)
     top = HEADER
-    for variant in maker.VARIANTS:
-        mark = "  (recommended)" if variant == maker.RECOMMENDED else ""
+    for variant in variants:
+        mark = "  (ships)" if variant == ships else ""
         draw.text((GAP, top + 8), f"{variant}  {maker.VARIANT_NAMES[variant]}{mark}", font=MONO_LARGE, fill=TEXT)
         for column, theme in enumerate(THEMES):
             left = GAP + column * (PANEL_WIDTH + GAP)
