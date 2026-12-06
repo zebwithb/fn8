@@ -6,17 +6,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use fn8_media::mux_clip;
 use fn8_types::Ticks;
-use fn8_types::budget::Encoding;
 use fn8_types::media::{ClipPackets, Packet, StreamInfo, VideoCodec, VideoStreamInfo};
 
 use crate::audio::{self, AudioOut, Coder};
 use crate::copy::copy_video;
+use crate::plan::plan_with;
 use crate::probe::{Source, probe};
-use crate::reencode::{EncodeSettings, VideoEdits, encode_video};
+use crate::reencode::{EncodeSettings, Gpu, Rate, VideoEdits, encode_video};
 use crate::smooth::rife_dir;
-use crate::timeline::spans;
+use crate::timeline::{Span, spans};
 use crate::{
-    ExportError, ExportJob, ExportMode, ExportPlan, ExportResult, crop_area, plan_source,
+    ExportError, ExportJob, ExportPlan, ExportResult, ExportTarget, crop_area, plan_source,
     retry_bitrate,
 };
 
@@ -45,6 +45,7 @@ pub fn plan(job: &ExportJob) -> Result<ExportPlan, ExportError> {
         job.target,
         job.mode,
         job.profile.encoding(true),
+        &job.settings,
     )
 }
 
@@ -55,8 +56,10 @@ pub fn plan(job: &ExportJob) -> Result<ExportPlan, ExportError> {
 /// deletes `<out>.part` and returns [`ExportError::Cancelled`]. On any error, no
 /// `<out>.part` remains and `out` is not written.
 ///
-/// When the profile asks for AV1 and `av1_nvenc` does not open, the export plans again with
-/// H.264 (`EncodeProfile::encoding(false)`) and encodes with `h264_nvenc`.
+/// When the profile asks for AV1 and the AV1 encoder of the GPU does not open, the export
+/// plans again with H.264 (`EncodeProfile::encoding(false)`) and encodes with the H.264
+/// encoder of the same GPU. When a copy of the source in place of a re-encode
+/// ([`ExportPlan::copies_source`]) ends up over the limit, the export re-encodes.
 pub fn export(
     job: &ExportJob,
     progress: &dyn Fn(f32),
@@ -73,16 +76,50 @@ pub fn export(
     }
     let part = part_path(&job.out)?;
     let source = probe(&job.source)?;
-    let attempt = |encoding: Encoding| {
-        let plan = plan_source(&source.info, &job.edits, job.target, job.mode, encoding)?;
-        run(&source, job, &plan, encoding.codec, &part, progress, cancel)
-    };
-    let outcome = match attempt(job.profile.encoding(true)) {
-        Err(ExportError::NoAv1Encoder(reason)) => {
-            tracing::warn!("no AV1 encoder ({reason}); the export uses H.264");
-            attempt(job.profile.encoding(false))
+    // The GPU opens at the first re-encode, and stays open for the attempts after it.
+    let mut gpu = None;
+    let (mut av1, mut allow_copy) = (true, true);
+    let outcome = loop {
+        let encoding = job.profile.encoding(av1);
+        let attempt = plan_with(
+            &source.info,
+            &job.edits,
+            job.target,
+            job.mode,
+            encoding,
+            &job.settings,
+            allow_copy,
+        )
+        .and_then(|plan| {
+            run(
+                &source,
+                job,
+                &plan,
+                encoding.codec,
+                &part,
+                &mut gpu,
+                progress,
+                cancel,
+            )
+        });
+        match attempt {
+            Err(ExportError::NoAv1Encoder(reason)) if av1 => {
+                tracing::warn!("no AV1 encoder ({reason}); the export uses H.264");
+                av1 = false;
+            }
+            Err(ExportError::CopyDoesNotFit {
+                predicted_bytes,
+                limit_bytes,
+            }) if allow_copy && job.mode == crate::ExportMode::Reencode => {
+                tracing::info!(
+                    predicted_bytes,
+                    limit_bytes,
+                    "the copy of the source is over the limit; the export re-encodes"
+                );
+                allow_copy = false;
+            }
+            other => break other,
         }
-        other => other,
     };
     match outcome {
         Ok(result) => {
@@ -123,12 +160,33 @@ fn part_path(out: &Path) -> Result<PathBuf, ExportError> {
     Ok(out.with_file_name(part))
 }
 
+/// The audio of a re-encode over `spans` at `bitrate`.
+fn reencode_audio(
+    source: &Source,
+    job: &ExportJob,
+    spans: &[Span],
+    bitrate: u32,
+    cancel: &AtomicBool,
+) -> Result<Option<AudioOut>, ExportError> {
+    if audio::sound_unchanged(&job.edits) {
+        let ranges: Vec<(f64, f64)> = spans
+            .iter()
+            .map(|s| (f64::from(s.start_ms) / 1000.0, f64::from(s.end_ms) / 1000.0))
+            .collect();
+        audio::build(source, &ranges, Coder::Quality, bitrate, cancel)
+    } else {
+        audio::build_edited(source, spans, &job.edits, bitrate, cancel)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn run(
     source: &Source,
     job: &ExportJob,
     plan: &ExportPlan,
     codec: VideoCodec,
     part: &Path,
+    gpu: &mut Option<Gpu>,
     progress: &dyn Fn(f32),
     cancel: &AtomicBool,
 ) -> Result<ExportResult, ExportError> {
@@ -147,119 +205,150 @@ fn run(
             frames_held: video.frames_held,
             audio_copied: audio.is_some_and(|a| a.copied),
         };
-    match job.mode {
-        ExportMode::KeyframeCopy => {
-            if let Some(limit_bytes) = plan.limit_bytes.filter(|_| !plan.fits_limit) {
-                return Err(ExportError::CopyDoesNotFit {
-                    predicted_bytes: plan.predicted_bytes,
-                    limit_bytes,
-                });
-            }
-            let bitrate = plan.video_bitrate.unwrap_or(0);
-            let (video, ranges) = copy_video(source, &plan.segments, bitrate, cancel)?;
-            let audio = audio::build(source, &ranges, Coder::Fast, cancel)?;
-            let (bytes, duration_ms) = write(&video, audio.as_ref(), part, cancel)?;
-            if let Some(limit_bytes) = plan.limit_bytes.filter(|&l| bytes > l) {
-                return Err(ExportError::CopyDoesNotFit {
-                    predicted_bytes: bytes,
-                    limit_bytes,
-                });
-            }
-            progress(1.0);
-            Ok(result(bytes, duration_ms, &video, audio.as_ref()))
+    if plan.copies_source {
+        if let Some(limit_bytes) = plan.limit_bytes.filter(|_| !plan.fits_limit) {
+            return Err(ExportError::CopyDoesNotFit {
+                predicted_bytes: plan.predicted_bytes,
+                limit_bytes,
+            });
         }
-        ExportMode::Reencode => {
-            let mut bitrate = plan.video_bitrate.ok_or(ExportError::NoVideoBudget)?;
-            let smooth = if job.edits.smooth {
-                Some(rife_dir().ok_or_else(|| {
-                    ExportError::SmoothUnavailable(
-                        "rife-ncnn-vulkan.exe, vcomp140.dll or the rife-v4.6 model is missing"
-                            .into(),
-                    )
-                })?)
-            } else {
-                None
-            };
-            let spans = spans(&plan.segments, plan.fps);
-            let audio = if audio::sound_unchanged(&job.edits) {
-                let ranges: Vec<(f64, f64)> = spans
-                    .iter()
-                    .map(|s| (f64::from(s.start_ms) / 1000.0, f64::from(s.end_ms) / 1000.0))
-                    .collect();
-                audio::build(source, &ranges, Coder::Quality, cancel)?
-            } else {
-                audio::build_edited(source, &spans, &job.edits, cancel)?
-            };
-            let edits = VideoEdits {
-                spans: &spans,
-                crop: job
-                    .edits
-                    .crop_9x16
-                    .map(|p| crop_area(source.info.width, source.info.height, p)),
-                texts: &job.edits.texts,
-                smooth: smooth.as_deref(),
-            };
-            let mut retries = 0;
-            loop {
-                // Smooth takes minutes: one Smooth run feeds the bitrate and the lower bitrates
-                // of the size retries at once, so a retry does not run RIFE again.
-                let bitrates: Vec<u32> = if smooth.is_some() && plan.limit_bytes.is_some() {
-                    SMOOTH_RETRY_FACTORS
-                        .iter()
-                        .take((MAX_SIZE_RETRIES - retries) as usize + 1)
-                        .map(|f| ((f64::from(bitrate) * f).round() as u32).max(1))
-                        .collect()
-                } else {
-                    vec![bitrate]
-                };
-                let settings: Vec<EncodeSettings> = bitrates
-                    .iter()
-                    .map(|&bitrate| EncodeSettings {
-                        codec,
-                        width: plan.width,
-                        height: plan.height,
-                        fps: plan.fps,
-                        bitrate,
-                        guard: plan.limit_bytes.is_some(),
-                    })
-                    .collect();
-                let videos = encode_video(source, &edits, &settings, progress, cancel)?;
-                let mut over = None;
-                for (video, &tried) in videos.iter().zip(&bitrates) {
-                    let (bytes, duration_ms) = write(video, audio.as_ref(), part, cancel)?;
-                    match plan.limit_bytes {
-                        Some(limit_bytes) if bytes > limit_bytes => {
-                            if retries == MAX_SIZE_RETRIES {
-                                return Err(ExportError::OverLimit {
-                                    bytes,
-                                    limit_bytes,
-                                    retries,
-                                });
-                            }
-                            retries += 1;
-                            over = Some((tried, bytes, limit_bytes));
-                        }
-                        _ => {
-                            return Ok(ExportResult {
-                                video_bitrate: Some(tried),
-                                retries,
-                                ..result(bytes, duration_ms, video, audio.as_ref())
-                            });
-                        }
-                    }
-                }
-                let (tried, bytes, limit_bytes) = over.expect("each video was over the limit");
-                bitrate = retry_bitrate(tried, bytes, limit_bytes);
-                tracing::info!(
-                    bytes,
-                    limit_bytes,
-                    tried,
-                    bitrate,
-                    "export over the limit, retry"
-                );
-            }
+        let bitrate = plan.video_bitrate.unwrap_or(0);
+        let (video, ranges) = copy_video(source, &plan.segments, bitrate, cancel)?;
+        let audio = audio::build(source, &ranges, Coder::Fast, plan.audio_bitrate, cancel)?;
+        let (bytes, duration_ms) = write(&video, audio.as_ref(), part, cancel)?;
+        if let Some(limit_bytes) = plan.limit_bytes.filter(|&l| bytes > l) {
+            return Err(ExportError::CopyDoesNotFit {
+                predicted_bytes: bytes,
+                limit_bytes,
+            });
         }
+        progress(1.0);
+        return Ok(result(bytes, duration_ms, &video, audio.as_ref()));
     }
+
+    let mut bitrate = plan.video_bitrate.ok_or(ExportError::NoVideoBudget)?;
+    let quality = match job.target {
+        ExportTarget::Quality { quality } => Some(quality),
+        _ => None,
+    };
+    let smooth = if job.edits.smooth {
+        Some(rife_dir().ok_or_else(|| {
+            ExportError::SmoothUnavailable(
+                "rife-ncnn-vulkan.exe, vcomp140.dll or the rife-v4.6 model is missing".into(),
+            )
+        })?)
+    } else {
+        None
+    };
+    let gpu = match gpu {
+        Some(gpu) => gpu,
+        None => gpu.insert(Gpu::open(job.settings.gpu.as_deref())?),
+    };
+    let spans = spans(&plan.segments, plan.fps);
+    let edits = VideoEdits {
+        spans: &spans,
+        crop: job
+            .edits
+            .crop_9x16
+            .map(|p| crop_area(source.info.width, source.info.height, p)),
+        texts: &job.edits.texts,
+        smooth: smooth.as_deref(),
+    };
+    let mut audio: Option<Option<AudioOut>> = None;
+    let mut retries = 0;
+    loop {
+        // Smooth takes minutes: one Smooth run feeds the bitrate and the lower bitrates of the
+        // size retries at once, so a retry does not run RIFE again.
+        let rates: Vec<Rate> = match quality {
+            Some(quality) => vec![Rate::Quality(quality)],
+            None if smooth.is_some() && plan.limit_bytes.is_some() => SMOOTH_RETRY_FACTORS
+                .iter()
+                .take((MAX_SIZE_RETRIES - retries) as usize + 1)
+                .map(|f| Rate::Bitrate(((f64::from(bitrate) * f).round() as u32).max(1)))
+                .collect(),
+            None => vec![Rate::Bitrate(bitrate)],
+        };
+        let settings: Vec<EncodeSettings> = rates
+            .iter()
+            .map(|&rate| EncodeSettings {
+                codec,
+                width: plan.width,
+                height: plan.height,
+                fps: plan.fps,
+                rate,
+                guard: plan.limit_bytes.is_some(),
+                speed: job.settings.speed,
+            })
+            .collect();
+        let videos = match &audio {
+            Some(_) => encode_video(source, &edits, &settings, gpu, progress, cancel)?,
+            None => {
+                // The first encode builds the audio on a second thread at the same time.
+                let (built, videos) = std::thread::scope(|scope| {
+                    let worker = std::thread::Builder::new()
+                        .name("fn8-export-audio".into())
+                        .spawn_scoped(scope, || {
+                            reencode_audio(source, job, &spans, plan.audio_bitrate, cancel)
+                        });
+                    let videos = encode_video(source, &edits, &settings, gpu, progress, cancel);
+                    let built = match worker {
+                        Ok(worker) => worker.join().unwrap_or_else(|_| {
+                            Err(ExportError::InvalidJob("the audio thread panicked".into()))
+                        }),
+                        Err(_) => reencode_audio(source, job, &spans, plan.audio_bitrate, cancel),
+                    };
+                    (built, videos)
+                });
+                let videos = videos?;
+                audio = Some(built?);
+                videos
+            }
+        };
+        let audio = audio.as_ref().and_then(Option::as_ref);
+        let mut over = None;
+        for (video, rate) in videos.iter().zip(&rates) {
+            let (bytes, duration_ms) = write(video, audio, part, cancel)?;
+            let tried = match *rate {
+                Rate::Bitrate(tried) => tried,
+                Rate::Quality(_) => average_bitrate(&video.packets, duration_ms),
+            };
+            match plan.limit_bytes {
+                Some(limit_bytes) if bytes > limit_bytes => {
+                    if retries == MAX_SIZE_RETRIES {
+                        return Err(ExportError::OverLimit {
+                            bytes,
+                            limit_bytes,
+                            retries,
+                        });
+                    }
+                    retries += 1;
+                    over = Some((tried, bytes, limit_bytes));
+                }
+                _ => {
+                    return Ok(ExportResult {
+                        video_bitrate: Some(tried),
+                        retries,
+                        ..result(bytes, duration_ms, video, audio)
+                    });
+                }
+            }
+        }
+        let (tried, bytes, limit_bytes) = over.expect("each video was over the limit");
+        bitrate = retry_bitrate(tried, bytes, limit_bytes);
+        tracing::info!(
+            bytes,
+            limit_bytes,
+            tried,
+            bitrate,
+            "export over the limit, retry"
+        );
+    }
+}
+
+/// The average bitrate of `packets` over `duration_ms`, in bits per second.
+fn average_bitrate(packets: &[Arc<Packet>], duration_ms: u32) -> u32 {
+    let bits: u64 = packets.iter().map(|p| p.data.len() as u64 * 8).sum();
+    (bits * 1000 / u64::from(duration_ms.max(1))).min(u64::from(u32::MAX)) as u32
 }
 
 /// Muxes the tracks to `part`. Returns the size in bytes and the video length in ms.

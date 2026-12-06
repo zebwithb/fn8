@@ -110,25 +110,28 @@ fn open_clip_audio<'a>(
 }
 
 /// The audio for the source ranges `ranges` (seconds from video time zero, in order), as
-/// recorded. The ranges are joined without gaps. `None` if the source has no audio track.
+/// recorded. The ranges are joined without gaps. The packets are copied when the ranges fall
+/// on AAC frame borders and `bitrate` is at least the source bitrate; else the sound is
+/// encoded again at `bitrate`. `None` if the source has no audio track.
 pub(crate) fn build(
     source: &Source,
     ranges: &[(f64, f64)],
     coder: Coder,
+    bitrate: u32,
     cancel: &AtomicBool,
 ) -> Result<Option<AudioOut>, ExportError> {
     let Some((track, input, packets)) = open_clip_audio(source, cancel)? else {
         return Ok(None);
     };
     let sample_ranges = sample_ranges(ranges, track.sample_rate);
-    if track.aac_lc && on_frame_borders(&packets, &sample_ranges) {
+    if track.aac_lc && bitrate >= track.bitrate && on_frame_borders(&packets, &sample_ranges) {
         return Ok(Some(copy_packets(track, &packets, &sample_ranges)));
     }
     let samples = decode_ranges(&input, track, &packets, &sample_ranges, cancel)?;
     encode(
         track.sample_rate,
         track.channels,
-        track.bitrate,
+        bitrate.min(track.bitrate),
         &samples,
         coder,
         cancel,
@@ -144,11 +147,13 @@ pub(crate) fn build(
 ///   each channel, as in the recorder mix. Without the tracks file: [`ExportError::InvalidJob`].
 /// - Else the clip sound with `mix_gain_db`, or silence with `mix_muted`.
 /// - Then each span with a speed goes through `atempo`, each span gets its exact length in
-///   the export, and the result is limited at -1 dBFS.
+///   the export, and the result is limited at -1 dBFS, then encoded at `bitrate` (at most
+///   the source bitrate).
 pub(crate) fn build_edited(
     source: &Source,
     spans: &[Span],
     edits: &ClipEdits,
+    bitrate: u32,
     cancel: &AtomicBool,
 ) -> Result<Option<AudioOut>, ExportError> {
     let Some((track, input, packets)) = open_clip_audio(source, cancel)? else {
@@ -221,7 +226,7 @@ pub(crate) fn build_edited(
         let out = encode(
             sr,
             track.channels,
-            track.bitrate,
+            bitrate.min(track.bitrate),
             &limited,
             Coder::Quality,
             cancel,

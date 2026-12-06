@@ -1,11 +1,15 @@
 //! The size rules: edit checks, keyframe snapping, crop, output format, predicted size and
 //! export time. No file access, so `fn8-ui` predicts with the same code.
 
-use fn8_types::budget::{Encoding, OutputFormat, OutputRule, pick_output, video_bitrate};
+use fn8_types::budget::{
+    Encoding, OutputFormat, OutputRule, Resolution, capped_bitrate, pick_output, video_bitrate,
+};
+use fn8_types::config::{EncoderSpeed, NORMAL_MAX_LIMIT_BYTES};
 use fn8_types::edit::{ClipEdits, KeptSegment, Speed};
+use fn8_types::media::VideoCodec;
 
 use crate::smooth::CHUNK_FRAMES;
-use crate::{ExportError, ExportMode, ExportPlan, ExportTarget, SourceInfo};
+use crate::{ExportError, ExportMode, ExportPlan, ExportSettings, ExportTarget, SourceInfo};
 
 /// About 1 KB/s of MP4 overhead (`docs/PLAN.md` section 5.6).
 const MP4_OVERHEAD_BYTES_PER_SECOND: f64 = 1000.0;
@@ -16,22 +20,49 @@ const RETRY_EXTRA: f64 = 0.03;
 /// A retry never lowers the bitrate below this part of the previous bitrate.
 const RETRY_MIN_FACTOR: f64 = 0.1;
 
+/// The average bitrate of an AAC track varies around its nominal bitrate. A lower audio
+/// bitrate in the settings re-encodes the sound only when it is below this part of the
+/// source bitrate.
+const AUDIO_KEEP_FACTOR: f64 = 0.9;
+
+/// The constant quality estimate ([`quality_bitrate`]): bits per pixel at quality 80, and the
+/// quality points that double the bitrate (6 quantizer steps, 0.35 steps per point).
+const QUALITY_BPP_AT_80: f64 = 0.1;
+const QUALITY_POINTS_PER_DOUBLE: f64 = 6.0 / 0.35;
+
 /// Export time model, measured on the owner's PC (RTX 4070, Ryzen 7 5800X3D) with the
-/// `gpu_` tests of this crate: a fixed start, then time per pixel of each decoded source frame,
-/// each encoded output frame, each output frame with text, and each Smooth output frame.
-const START_MS: f64 = 400.0;
-/// Milliseconds per million decoded source pixels.
-const DECODE_MS_PER_MPIXEL: f64 = 0.55;
-/// Milliseconds per million encoded output pixels.
-const ENCODE_MS_PER_MPIXEL: f64 = 1.1;
+/// reference exports of `docs/research/export-speed.md`: a fixed start, then the larger of
+/// the decode (decode thread) and the encode with the text items (encode thread), then
+/// Smooth.
+const START_MS: f64 = 300.0;
+/// Milliseconds per million decoded source pixels (NVDEC: 2.95 s for 30 s of H.264 1440p60,
+/// 1.95 s for AV1).
+const fn decode_ms_per_mpixel(codec: Option<VideoCodec>) -> f64 {
+    match codec {
+        Some(VideoCodec::Av1) => 0.3,
+        Some(VideoCodec::H264) | None => 0.45,
+    }
+}
 /// Milliseconds per million output pixels of a frame with text (download, blend, upload).
-const TEXT_MS_PER_MPIXEL: f64 = 2.5;
+const TEXT_MS_PER_MPIXEL: f64 = 1.7;
 /// Milliseconds per million output pixels of a Smooth frame (frame files, RIFE, blend).
 const SMOOTH_MS_PER_MPIXEL: f64 = 78.0;
 /// Milliseconds to start the RIFE helper for one chunk of frames.
 const SMOOTH_START_MS: f64 = 1700.0;
 /// Milliseconds of a keyframe copy per second of kept clip.
 const COPY_MS_PER_SECOND: f64 = 10.0;
+
+/// Milliseconds per million encoded output pixels with the preset of `speed`.
+const fn encode_ms_per_mpixel(codec: VideoCodec, speed: EncoderSpeed) -> f64 {
+    match (codec, speed) {
+        (VideoCodec::H264, EncoderSpeed::Fast) => 0.5,
+        (VideoCodec::H264, EncoderSpeed::Balanced) => 0.7,
+        (VideoCodec::H264, EncoderSpeed::Quality) => 1.5,
+        (VideoCodec::Av1, EncoderSpeed::Fast) => 0.45,
+        (VideoCodec::Av1, EncoderSpeed::Balanced) => 0.62,
+        (VideoCodec::Av1, EncoderSpeed::Quality) => 1.35,
+    }
+}
 
 fn invalid<T>(text: &str) -> Result<T, ExportError> {
     Err(ExportError::InvalidJob(text.into()))
@@ -132,12 +163,77 @@ fn capped_source(target: ExportTarget, width: u32, height: u32, fps: u32) -> (u3
     }
 }
 
+/// The audio bitrate of an export of a source track of `source_bps` with `wanted` in the
+/// settings: never above the source, and lower only when `wanted` is clearly lower
+/// ([`AUDIO_KEEP_FACTOR`]). `0` without audio.
+pub(crate) fn audio_bitrate(source_bps: u32, wanted: u32) -> u32 {
+    if source_bps == 0 || f64::from(wanted) >= f64::from(source_bps) * AUDIO_KEEP_FACTOR {
+        source_bps
+    } else {
+        wanted.max(1)
+    }
+}
+
+/// The bitrate that constant quality `quality` (1 to 100) gives at `output`, on average: the
+/// estimate behind the predicted size of [`ExportTarget::Quality`].
+pub(crate) fn quality_bitrate(quality: u8, output: &OutputFormat) -> u32 {
+    let bpp =
+        QUALITY_BPP_AT_80 * 2f64.powf((f64::from(quality) - 80.0) / QUALITY_POINTS_PER_DOUBLE);
+    let bits = bpp * f64::from(output.width) * f64::from(output.height) * f64::from(output.fps);
+    bits.round().clamp(1.0, f64::from(u32::MAX)) as u32
+}
+
+/// True if a re-encode job of `source` can copy the packets of the source instead: the edits
+/// keep the whole clip as recorded, the source has the codec of `encoding`, the sound keeps
+/// its bitrate, and the target allows the source as it is ([`ExportTarget::Original`], or a
+/// [`ExportTarget::Fit`] that the source fits with its format and the rule of `settings`).
+fn copies_source(
+    source: &SourceInfo,
+    edits: &ClipEdits,
+    target: ExportTarget,
+    encoding: Encoding,
+    settings: &ExportSettings,
+) -> bool {
+    let whole = edits.is_cuts_only()
+        && matches!(
+            edits.kept_segments()[..],
+            [KeptSegment { start_ms: 0, end_ms, .. }] if end_ms == source.duration_ms
+        );
+    if !whole
+        || source.codec != Some(encoding.codec)
+        || audio_bitrate(source.audio_bitrate, settings.audio_bitrate) != source.audio_bitrate
+    {
+        return false;
+    }
+    match target {
+        ExportTarget::Original => true,
+        ExportTarget::Fit {
+            limit_bytes,
+            max_height,
+            max_fps,
+        } => {
+            source.bytes <= limit_bytes
+                && max_height.is_none_or(|h| h >= source.height)
+                && max_fps.is_none_or(|f| f >= source.fps)
+                && settings
+                    .rule
+                    .resolution
+                    .height()
+                    .is_none_or(|h| h >= source.height)
+                && settings.rule.max_fps >= source.fps
+        }
+        ExportTarget::Bitrate { .. } | ExportTarget::Quality { .. } => false,
+    }
+}
+
 /// Estimated export time in milliseconds (see [`START_MS`]).
 fn estimate_ms(
     source: &SourceInfo,
     edits: &ClipEdits,
     output: &OutputFormat,
     output_ms: u32,
+    codec: VideoCodec,
+    speed: EncoderSpeed,
 ) -> u32 {
     let mpixel = |w: u32, h: u32| f64::from(w) * f64::from(h) / 1e6;
     let decoded_frames =
@@ -160,10 +256,11 @@ fn estimate_ms(
         })
         .sum();
     let text_frames = f64::from(text_ms) / 1000.0 * f64::from(output.fps);
-    let mut total = START_MS
-        + decoded_frames * mpixel(source.width, source.height) * DECODE_MS_PER_MPIXEL
-        + out_frames * out_mpixel * ENCODE_MS_PER_MPIXEL
+    let decode =
+        decoded_frames * mpixel(source.width, source.height) * decode_ms_per_mpixel(source.codec);
+    let encode = out_frames * out_mpixel * encode_ms_per_mpixel(codec, speed)
         + text_frames * out_mpixel * TEXT_MS_PER_MPIXEL;
+    let mut total = START_MS + decode.max(encode);
     if edits.smooth {
         let chunks: f64 = edits
             .kept_segments()
@@ -180,29 +277,51 @@ fn estimate_ms(
     total.round().clamp(0.0, f64::from(u32::MAX)) as u32
 }
 
-/// The plan of an export of `source` with `edits` and `encoding` (the codec and the format
-/// order of the re-encode), without a file.
+/// The plan of an export of `source` with `edits`, `encoding` (the codec and the format order
+/// of the re-encode) and `settings`, without a file.
 ///
 /// Rules:
 /// - The edits must pass `ClipEdits::validate` for the source length.
 /// - A keyframe copy needs `ClipEdits::is_cuts_only` ([`ExportError::CopyNeedsReencode`]).
 ///   It uses [`snap_segments`], keeps the source format, and its size is the part of the
 ///   source size that its kept length is.
+/// - A re-encode job copies the source instead when the source already fits it without a
+///   change ([`ExportPlan::copies_source`]): no edits, the codec of `encoding`, the source
+///   audio bitrate, and the source size and format allowed by the target and the rule.
 /// - A re-encode lasts `ClipEdits::output_ms` (the speed of each part applies). A 9:16 crop
 ///   ([`crop_area`]) makes the picture narrower, and the source video bitrate that a target
 ///   may use shrinks with the kept part of the picture.
+/// - The audio bitrate is the one of the source, or the lower one of `settings`.
 /// - [`ExportTarget::Original`] keeps the source format (after the crop) and the source video
-///   bitrate (for the kept part of the picture).
+///   bitrate (for the kept part of the picture). It ignores the rule of `settings`.
+/// - The other targets pick the format with `pick_output` and the rule of `settings`: its
+///   highest frame rate, `Auto` or a fixed height (never scaled up), and its quality floor.
 /// - A [`ExportTarget::Fit`] re-encode uses `fn8_types::budget::video_bitrate` for the export
 ///   length in whole seconds (rounded up), but never more than that source video bitrate.
-///   The output format is `pick_output` with `encoding`, or the source format when the
-///   source bitrate is lower than the budget.
+///   With `Auto` and a source bitrate below the budget, it keeps the source format. Above
+///   50 MB, the bitrate stops at `capped_bitrate` of the format.
+/// - [`ExportTarget::Bitrate`] encodes its bitrate. [`ExportTarget::Quality`] keeps the
+///   source size (or the fixed height) and predicts the size with [`quality_bitrate`].
 pub fn plan_source(
     source: &SourceInfo,
     edits: &ClipEdits,
     target: ExportTarget,
     mode: ExportMode,
     encoding: Encoding,
+    settings: &ExportSettings,
+) -> Result<ExportPlan, ExportError> {
+    plan_with(source, edits, target, mode, encoding, settings, true)
+}
+
+/// [`plan_source`]; with `allow_copy` false, a re-encode job never copies the source.
+pub(crate) fn plan_with(
+    source: &SourceInfo,
+    edits: &ClipEdits,
+    target: ExportTarget,
+    mode: ExportMode,
+    encoding: Encoding,
+    settings: &ExportSettings,
+    allow_copy: bool,
 ) -> Result<ExportPlan, ExportError> {
     if source.width == 0 || source.height == 0 || source.fps == 0 {
         return invalid("source dimensions and fps must be greater than zero");
@@ -213,33 +332,48 @@ pub fn plan_source(
     edits
         .validate(source.duration_ms)
         .map_err(|err| ExportError::InvalidJob(err.to_string()))?;
-    let limit = target.limit_bytes();
-    if limit == Some(0) {
-        return invalid("size limit must be greater than zero");
+    match target {
+        ExportTarget::Fit { limit_bytes: 0, .. } => {
+            return invalid("size limit must be greater than zero");
+        }
+        ExportTarget::Bitrate { video_bitrate: 0 } => {
+            return invalid("video bitrate must be greater than zero");
+        }
+        ExportTarget::Quality { quality } if !(1..=100).contains(&quality) => {
+            return invalid("quality must be 1 to 100");
+        }
+        _ => {}
     }
     if mode == ExportMode::KeyframeCopy && !edits.is_cuts_only() {
         return Err(ExportError::CopyNeedsReencode);
     }
+    let limit = target.limit_bytes();
+    let copy = mode == ExportMode::KeyframeCopy
+        || (allow_copy && copies_source(source, edits, target, encoding, settings));
 
-    let segments = match mode {
-        ExportMode::KeyframeCopy => snap_segments(
+    let segments = if copy {
+        snap_segments(
             &edits.kept_segments(),
             &source.keyframes_ms,
             source.duration_ms,
-        ),
-        ExportMode::Reencode => edits.kept_segments(),
+        )
+    } else {
+        edits.kept_segments()
     };
     let kept = kept_ms(&segments);
-    let output_ms = match mode {
-        ExportMode::KeyframeCopy => kept,
-        ExportMode::Reencode => edits.output_ms(),
-    };
+    let output_ms = if copy { kept } else { edits.output_ms() };
     let seconds = f64::from(output_ms) / 1000.0;
     let source_total_bps = source.bytes as f64 * 8.0 * 1000.0 / f64::from(source.duration_ms);
     let source_video_bps =
         (source_total_bps - f64::from(source.audio_bitrate)).clamp(0.0, f64::from(u32::MAX));
+    let audio_bps = if copy {
+        source.audio_bitrate
+    } else {
+        audio_bitrate(source.audio_bitrate, settings.audio_bitrate)
+    };
     let plan = |output: OutputFormat, video: Option<u32>, predicted_bytes: u64| ExportPlan {
         segments: segments.clone(),
+        copies_source: copy,
         kept_ms: kept,
         output_ms,
         width: output.width,
@@ -247,17 +381,25 @@ pub fn plan_source(
         fps: output.fps,
         below_quality_floor: output.below_quality_floor,
         video_bitrate: video,
-        audio_bitrate: source.audio_bitrate,
+        audio_bitrate: audio_bps,
         limit_bytes: limit,
         predicted_bytes,
         fits_limit: limit.is_none_or(|l| predicted_bytes <= l),
-        estimated_ms: match mode {
-            ExportMode::KeyframeCopy => (START_MS + seconds * COPY_MS_PER_SECOND).round() as u32,
-            ExportMode::Reencode => estimate_ms(source, edits, &output, output_ms),
+        estimated_ms: if copy {
+            (START_MS + seconds * COPY_MS_PER_SECOND).round() as u32
+        } else {
+            estimate_ms(
+                source,
+                edits,
+                &output,
+                output_ms,
+                encoding.codec,
+                settings.speed,
+            )
         },
     };
 
-    if mode == ExportMode::KeyframeCopy {
+    if copy {
         let ratio = f64::from(kept) / f64::from(source.duration_ms);
         let predicted = (source.bytes as f64 * ratio).round().max(1.0) as u64;
         let output = OutputFormat {
@@ -275,46 +417,70 @@ pub fn plan_source(
     let source_video_bps =
         (source_video_bps * f64::from(crop_width) / f64::from(source.width)).round() as u32;
     let (width, height, fps) = capped_source(target, crop_width, source.height, source.fps);
+    let rule = OutputRule {
+        max_fps: fps.min(settings.rule.max_fps.max(1)),
+        ..settings.rule
+    };
     let source_output = OutputFormat {
         width,
         height,
-        fps,
+        fps: rule.max_fps,
         below_quality_floor: false,
     };
-
-    let Some(limit_bytes) = limit else {
-        let stream_bytes =
-            (f64::from(source_video_bps) + f64::from(source.audio_bitrate)) * seconds / 8.0;
-        let predicted = (stream_bytes + seconds * MP4_OVERHEAD_BYTES_PER_SECOND).round() as u64;
-        return Ok(plan(
-            source_output,
-            Some(source_video_bps),
-            predicted.max(1),
-        ));
+    let predict = |video_bps: u32| {
+        let stream_bytes = (f64::from(video_bps) + f64::from(audio_bps)) * seconds / 8.0;
+        ((stream_bytes + seconds * MP4_OVERHEAD_BYTES_PER_SECOND).round() as u64).max(1)
     };
 
-    let Some(budget) = video_bitrate(limit_bytes, output_ms.div_ceil(1000), source.audio_bitrate)
-    else {
-        let predicted = (f64::from(source.audio_bitrate) * seconds / 8.0).round() as u64;
-        return Ok(plan(
-            pick_output(width, height, 1, OutputRule::auto(fps), encoding),
-            None,
-            predicted,
-        ));
-    };
-    let video_bps = if source_video_bps > 0 {
-        budget.min(source_video_bps)
-    } else {
-        budget
-    };
-    let output = if video_bps < budget {
-        source_output
-    } else {
-        pick_output(width, height, video_bps, OutputRule::auto(fps), encoding)
-    };
-    let stream_bytes = (f64::from(video_bps) + f64::from(source.audio_bitrate)) * seconds / 8.0;
-    let predicted = (stream_bytes + seconds * MP4_OVERHEAD_BYTES_PER_SECOND).round() as u64;
-    Ok(plan(output, Some(video_bps), predicted))
+    match target {
+        ExportTarget::Original => {
+            let output = OutputFormat {
+                fps,
+                ..source_output
+            };
+            Ok(plan(
+                output,
+                Some(source_video_bps),
+                predict(source_video_bps),
+            ))
+        }
+        ExportTarget::Bitrate { video_bitrate } => {
+            let output = pick_output(width, height, video_bitrate, rule, encoding);
+            Ok(plan(output, Some(video_bitrate), predict(video_bitrate)))
+        }
+        ExportTarget::Quality { quality } => {
+            let output = pick_output(width, height, u32::MAX, rule, encoding);
+            let estimate = quality_bitrate(quality, &output);
+            Ok(plan(output, Some(estimate), predict(estimate)))
+        }
+        ExportTarget::Fit { limit_bytes, .. } => {
+            let Some(budget) = video_bitrate(limit_bytes, output_ms.div_ceil(1000), audio_bps)
+            else {
+                let predicted = (f64::from(audio_bps) * seconds / 8.0).round() as u64;
+                return Ok(plan(
+                    pick_output(width, height, 1, rule, encoding),
+                    None,
+                    predicted,
+                ));
+            };
+            let video_bps = if source_video_bps > 0 {
+                budget.min(source_video_bps)
+            } else {
+                budget
+            };
+            let output = if rule.resolution == Resolution::Auto && video_bps < budget {
+                source_output
+            } else {
+                pick_output(width, height, video_bps, rule, encoding)
+            };
+            let video_bps = if limit_bytes > NORMAL_MAX_LIMIT_BYTES {
+                capped_bitrate(video_bps, &output)
+            } else {
+                video_bps
+            };
+            Ok(plan(output, Some(video_bps), predict(video_bps)))
+        }
+    }
 }
 
 /// The video bitrate of the next size retry: `bitrate` lowered by the measured overshoot of
@@ -346,7 +512,47 @@ mod tests {
             target,
             mode,
             EncodeProfile::Classic.encoding(true),
+            &ExportSettings::default(),
         )
+    }
+
+    /// [`plan_source`] of a re-encode with `profile` and `settings`.
+    fn with(
+        source: &SourceInfo,
+        edits: &ClipEdits,
+        target: ExportTarget,
+        profile: EncodeProfile,
+        settings: &ExportSettings,
+    ) -> ExportPlan {
+        plan_source(
+            source,
+            edits,
+            target,
+            ExportMode::Reencode,
+            profile.encoding(true),
+            settings,
+        )
+        .unwrap()
+    }
+
+    fn rule(resolution: Resolution, max_fps: u32) -> ExportSettings {
+        ExportSettings {
+            rule: OutputRule {
+                max_fps,
+                resolution,
+                min_bits_per_pixel: None,
+            },
+            ..ExportSettings::default()
+        }
+    }
+
+    fn source_1440p(bytes: u64, codec: Option<VideoCodec>) -> SourceInfo {
+        SourceInfo {
+            width: 2560,
+            height: 1440,
+            codec,
+            ..source_1600x900(bytes, 30_000)
+        }
     }
 
     fn seg(start_ms: u32, end_ms: u32) -> KeptSegment {
@@ -403,6 +609,7 @@ mod tests {
             bytes,
             audio_bitrate: 128_000,
             keyframes_ms: Vec::new(),
+            codec: None,
         }
     }
 
@@ -710,6 +917,7 @@ mod tests {
                 fit(20_000_000),
                 ExportMode::Reencode,
                 profile.encoding(av1),
+                &ExportSettings::default(),
             )
             .unwrap();
             assert!(plan.fits_limit);
@@ -752,5 +960,223 @@ mod tests {
         assert_eq!(retry_bitrate(5_000_000, 21_000_000, 20_000_000), 4_600_000);
         assert_eq!(retry_bitrate(5_000_000, 20_000_000, 20_000_000), 4_850_000);
         assert_eq!(retry_bitrate(5_000_000, 100_000_000, 20_000_000), 500_000);
+    }
+
+    /// The owner's "1080p60 option": a fixed height scales a larger source down, never a
+    /// smaller one up, at the highest frame rate, also when the bitrate is under the floor
+    /// (the flag tells the editor) and when the source bitrate is under the budget.
+    #[test]
+    fn a_fixed_resolution_scales_down_never_up_at_the_highest_frame_rate() {
+        let whole = ClipEdits::new(30_000);
+        let source = source_1440p(100_000_000, None);
+        let format = |profile, settings: &ExportSettings, target| {
+            let p = with(&source, &whole, target, profile, settings);
+            assert!(p.fits_limit);
+            (p.width, p.height, p.fps, p.below_quality_floor)
+        };
+        let p1080 = rule(Resolution::P1080, 60);
+        assert_eq!(
+            format(EncodeProfile::Fluid, &p1080, fit(20_000_000)),
+            (1920, 1080, 60, false)
+        );
+        // H.264 at 1080p60 and 4.94 Mbps is under its floor of 0.05: still 1080p60.
+        assert_eq!(
+            format(EncodeProfile::Classic, &p1080, fit(20_000_000)),
+            (1920, 1080, 60, true)
+        );
+        assert_eq!(
+            format(
+                EncodeProfile::Fluid,
+                &rule(Resolution::P2160, 60),
+                fit(50_000_000)
+            ),
+            (2560, 1440, 60, false)
+        );
+        assert_eq!(
+            format(
+                EncodeProfile::Sharp,
+                &rule(Resolution::P720, 30),
+                fit(20_000_000)
+            ),
+            (1280, 720, 30, false)
+        );
+        // Auto with a highest frame rate of 30: the ladder at 30 fps only.
+        assert_eq!(
+            format(
+                EncodeProfile::Fluid,
+                &rule(Resolution::Auto, 30),
+                fit(20_000_000)
+            ),
+            (2560, 1440, 30, false)
+        );
+        // A source bitrate under the budget: the fixed height still applies.
+        let low = source_1440p(14_000_000, None);
+        let p = with(
+            &low,
+            &whole,
+            fit(50_000_000),
+            EncodeProfile::Fluid,
+            &rule(Resolution::P720, 60),
+        );
+        assert_eq!((p.width, p.height, p.fps), (1280, 720, 60));
+        assert_eq!(p.video_bitrate, Some(14_000_000 * 8 / 30 - 128_000));
+        // A smaller source keeps its size.
+        let small = source_1600x900(60_000_000, 30_000);
+        let p = with(
+            &small,
+            &whole,
+            fit(20_000_000),
+            EncodeProfile::Fluid,
+            &p1080,
+        );
+        assert_eq!((p.width, p.height), (1600, 900));
+    }
+
+    /// Advanced limits above 50 MB stop at 0.2 bits per pixel: a 1 GB target gives a file far
+    /// below 1 GB; every limit still holds.
+    #[test]
+    fn limits_above_50_mb_stop_at_the_bits_per_pixel_cap() {
+        let whole = ClipEdits::new(30_000);
+        let source = source_1440p(400_000_000, None);
+        let auto = rule(Resolution::Auto, 60);
+        let plan = |limit| with(&source, &whole, fit(limit), EncodeProfile::Fluid, &auto);
+        let gb = plan(1_000_000_000);
+        assert_eq!((gb.width, gb.height, gb.fps), (2560, 1440, 60));
+        // 0.2 x 2560 x 1440 x 60.
+        assert_eq!(gb.video_bitrate, Some(44_236_800));
+        assert!(gb.predicted_bytes < 200_000_000, "{}", gb.predicted_bytes);
+        let mb100 = plan(100_000_000);
+        assert_eq!(mb100.video_bitrate, video_bitrate(100_000_000, 30, 128_000));
+        for p in [&gb, &mb100] {
+            assert!(p.fits_limit && p.predicted_bytes <= p.limit_bytes.unwrap());
+        }
+        // 50 MB is a normal limit: no cap, the budget of the plan table.
+        assert_eq!(plan(50_000_000).video_bitrate, Some(12_538_666));
+    }
+
+    #[test]
+    fn bitrate_and_quality_targets_have_no_limit() {
+        let whole = ClipEdits::new(30_000);
+        let source = source_1440p(100_000_000, None);
+        let auto = ExportSettings::default();
+        let fixed = with(
+            &source,
+            &whole,
+            ExportTarget::Bitrate {
+                video_bitrate: 20_000_000,
+            },
+            EncodeProfile::Fluid,
+            &auto,
+        );
+        assert_eq!((fixed.width, fixed.height, fixed.fps), (2560, 1440, 60));
+        assert_eq!(fixed.video_bitrate, Some(20_000_000));
+        assert_eq!(fixed.predicted_bytes, 75_510_000);
+        assert_eq!((fixed.limit_bytes, fixed.fits_limit), (None, true));
+
+        let quality = |q, settings: &ExportSettings| {
+            with(
+                &source,
+                &whole,
+                ExportTarget::Quality { quality: q },
+                EncodeProfile::Fluid,
+                settings,
+            )
+        };
+        let q80 = quality(80, &auto);
+        assert_eq!((q80.width, q80.height, q80.fps), (2560, 1440, 60));
+        assert_eq!(q80.video_bitrate, Some(22_118_400));
+        assert_eq!(q80.limit_bytes, None);
+        let q80_1080 = quality(80, &rule(Resolution::P1080, 60));
+        assert_eq!((q80_1080.width, q80_1080.height), (1920, 1080));
+        assert!(quality(100, &auto).predicted_bytes > q80.predicted_bytes);
+        assert!(quality(40, &auto).predicted_bytes < q80.predicted_bytes);
+        for bad in [
+            ExportTarget::Quality { quality: 0 },
+            ExportTarget::Quality { quality: 101 },
+            ExportTarget::Bitrate { video_bitrate: 0 },
+        ] {
+            assert!(matches!(
+                classic(&source, &whole, bad, ExportMode::Reencode),
+                Err(ExportError::InvalidJob(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn the_audio_bitrate_of_the_settings_only_lowers() {
+        let source = source_1600x900(60_000_000, 30_000);
+        let audio = |bps| ExportSettings {
+            audio_bitrate: bps,
+            ..ExportSettings::default()
+        };
+        let whole = ClipEdits::new(30_000);
+        let fit20 = fit(20_000_000);
+        let low = with(
+            &source,
+            &whole,
+            fit20,
+            EncodeProfile::Classic,
+            &audio(96_000),
+        );
+        assert_eq!(low.audio_bitrate, 96_000);
+        assert_eq!(low.video_bitrate, video_bitrate(20_000_000, 30, 96_000));
+        for bps in [120_000, 128_000, 320_000] {
+            let p = with(&source, &whole, fit20, EncodeProfile::Classic, &audio(bps));
+            assert_eq!(p.audio_bitrate, 128_000, "{bps}");
+        }
+    }
+
+    /// A job that the source already fits copies the source: instant, no quality loss.
+    #[test]
+    fn a_source_that_fits_unchanged_is_copied() {
+        let source = SourceInfo {
+            codec: Some(VideoCodec::Av1),
+            ..source_1600x900(14_000_000, 30_000)
+        };
+        let whole = ClipEdits::new(30_000);
+        let auto = ExportSettings::default();
+        let fluid = EncodeProfile::Fluid;
+        let fit20 = fit(20_000_000);
+        let copy = with(&source, &whole, fit20, fluid, &auto);
+        assert!(copy.copies_source);
+        assert_eq!(copy.predicted_bytes, 14_000_000);
+        assert_eq!((copy.width, copy.height, copy.fps), (1600, 900, 60));
+        assert_eq!(copy.segments, vec![seg(0, 30_000)]);
+        assert!(copy.estimated_ms < 1_000);
+        assert!(with(&source, &whole, ExportTarget::Original, fluid, &auto).copies_source);
+
+        let copies = |edits: &ClipEdits, target, profile, settings: &ExportSettings| {
+            with(&source, edits, target, profile, settings).copies_source
+        };
+        // Another codec, a cut, a smaller limit, a smaller height or frame rate, lower sound.
+        let cut = cuts(30_000, &[(1_000, 30_000)]);
+        assert!(!copies(&whole, fit20, EncodeProfile::Classic, &auto));
+        assert!(!copies(&cut, fit20, fluid, &auto));
+        assert!(!copies(&whole, fit(10_000_000), fluid, &auto));
+        assert!(!copies(&whole, fit20, fluid, &rule(Resolution::P720, 60)));
+        assert!(!copies(&whole, fit20, fluid, &rule(Resolution::Auto, 30)));
+        let low_audio = ExportSettings {
+            audio_bitrate: 64_000,
+            ..ExportSettings::default()
+        };
+        assert!(!copies(&whole, fit20, fluid, &low_audio));
+        assert!(!copies(
+            &whole,
+            ExportTarget::Quality { quality: 80 },
+            fluid,
+            &auto
+        ));
+        // `export` plans again without the copy when the copied file is over the limit.
+        let again = plan_with(
+            &source,
+            &whole,
+            fit20,
+            ExportMode::Reencode,
+            fluid.encoding(true),
+            &auto,
+            false,
+        )
+        .unwrap();
+        assert!(!again.copies_source);
     }
 }

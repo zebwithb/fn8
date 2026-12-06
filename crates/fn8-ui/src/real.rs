@@ -12,7 +12,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use fn8_export::{ExportJob, ExportMode};
+use fn8_export::{ExportJob, ExportMode, ExportSettings};
 use fn8_ipc::{Client, ClientReceiver, ClientSender, IpcError};
 use fn8_library::{Library, LibraryError};
 use fn8_types::clip::ClipMeta;
@@ -423,8 +423,9 @@ impl Backend for RealBackend {
             } else {
                 ExportMode::Reencode
             },
-            // The profile of the config when the job joined the queue.
+            // The profile and the encode settings of the config when the job joined the queue.
             profile: task.settings.clip.profile,
+            settings: ExportSettings::from(&task.settings.clip_encode()),
         };
         let result = fn8_export::export(&job, progress, cancel)?;
         let clip = ClipMeta {

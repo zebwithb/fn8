@@ -1,6 +1,6 @@
 [package]
 name = "fn8-export"
-description = "Export of saved fn8 clips with their edits (cuts, speed, crop, text, track mix, Smooth): keyframe copy or NVDEC to NVENC re-encode under a size limit."
+description = "Export of saved fn8 clips with their edits (cuts, speed, crop, text, track mix, Smooth): keyframe copy or GPU re-encode (NVIDIA NVENC, AMD AMF) under a size limit."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,7 +14,15 @@ bytes.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
-windows = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_DirectWrite"] }
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_System_LibraryLoader",
+] }
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -42,7 +42,8 @@ pub(crate) fn copy_video(
     cancel: &AtomicBool,
 ) -> Result<(VideoOut, Vec<(f64, f64)>), ExportError> {
     let codec = source
-        .video_codec
+        .info
+        .codec
         .ok_or_else(|| ExportError::UnsupportedSource {
             path: source.path.clone(),
             reason: "a keyframe copy needs H.264 or AV1 video".into(),
