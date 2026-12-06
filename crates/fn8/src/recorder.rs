@@ -247,6 +247,44 @@ impl VideoRate {
 /// The last GPU name of `advanced.gpu` that was not present, so the warning comes once.
 static MISSING_GPU: LazyLock<Mutex<Option<String>>> = LazyLock::new(|| Mutex::new(None));
 
+/// The GPU device of the last recorder that started, and the `advanced.gpu` it was opened
+/// for. The next recorder reuses it while it is not removed, so a switch between two sources
+/// opens no new device: on NVIDIA each D3D11 device that had an encoder on it leaves 2
+/// handles in the driver after it is freed (measured for WP-G3), so a new device for each
+/// switch would leak handles. A device for a named adapter that is missing is not kept.
+/// [`release_device`] frees it when no buffer runs.
+static DEVICE: Mutex<Option<(Option<String>, GpuDevice)>> = Mutex::new(None);
+
+/// Frees the kept GPU device ([`DEVICE`]): call it when no recorder runs. A recorder that
+/// still runs keeps its own reference.
+pub fn release_device() {
+    *DEVICE.lock().unwrap_or_else(PoisonError::into_inner) = None;
+}
+
+/// True once Windows removed `device` (driver update, driver reset, GPU hang).
+fn removed(device: &GpuDevice) -> bool {
+    // SAFETY: plain query on a live device. It returns an error once the device is removed.
+    unsafe { device.device().GetDeviceRemovedReason() }.is_err()
+}
+
+/// [`new_device`], or the kept device of the last start when it was opened for the same
+/// `gpu` and is not removed. `fresh` always opens a new device (after a lost device).
+fn open_device(gpu: Option<&str>, fresh: bool) -> anyhow::Result<(GpuDevice, Option<String>)> {
+    let mut kept = DEVICE.lock().unwrap_or_else(PoisonError::into_inner);
+    if !fresh
+        && let Some((for_gpu, device)) = kept.as_ref()
+        && for_gpu.as_deref() == gpu
+        && !removed(device)
+    {
+        return Ok((device.clone(), None));
+    }
+    let (device, note) = new_device(gpu)?;
+    *kept = note
+        .is_none()
+        .then(|| (gpu.map(str::to_owned), device.clone()));
+    Ok((device, note))
+}
+
 /// The GPU device of a run: the adapter that `gpu` names (`advanced.gpu`), else the
 /// high-performance adapter, the default of earlier builds. The second value says why a named
 /// adapter is not used; the warning goes to the log once for each name.
@@ -255,7 +293,7 @@ static MISSING_GPU: LazyLock<Mutex<Option<String>>> = LazyLock::new(|| Mutex::ne
 /// shows: Windows copies them between the GPUs through system memory, which is slower than
 /// a capture on the adapter that shows the game (Microsoft, Windows.UI.Composition-Win32
 /// Samples issue 61). So a chosen adapter records; it can cost more than the default.
-fn open_device(gpu: Option<&str>) -> anyhow::Result<(GpuDevice, Option<String>)> {
+fn new_device(gpu: Option<&str>) -> anyhow::Result<(GpuDevice, Option<String>)> {
     let mut note = None;
     if let Some(name) = gpu {
         match GpuDevice::new_on(name) {
@@ -500,7 +538,7 @@ impl Recorder {
     /// A window capture that does not start falls back to the monitor of the window
     /// ([`Recorder::fallback`] tells why).
     pub fn start(mut config: RecorderConfig) -> anyhow::Result<Recorder> {
-        let (device, gpu_note) = open_device(config.encode.gpu.as_deref())?;
+        let (device, gpu_note) = open_device(config.encode.gpu.as_deref(), false)?;
         let vendor = config.fault_vendor.unwrap_or_else(|| device.vendor_id());
         let family = EncoderFamily::for_vendor(vendor).ok_or_else(|| no_video_encoder(&device))?;
         let rate = VideoRate::new(config.encode.size, config.seconds, config.audio_bitrate())?;
@@ -779,8 +817,7 @@ impl Recorder {
     /// True if the GPU device was removed (driver update, driver reset, GPU hang) or a
     /// [`Fault::GpuLost`] waits.
     fn device_lost(&mut self) -> bool {
-        // SAFETY: plain query on a live device. It returns an error once the device is removed.
-        let removed = unsafe { self.device.device().GetDeviceRemovedReason() }.is_err();
+        let removed = removed(&self.device);
         std::mem::take(&mut self.gpu_lost) || removed
     }
 
@@ -788,7 +825,7 @@ impl Recorder {
     fn recover_device(&mut self, why: &str) -> Health {
         let reason = format!("GPU device lost ({why})");
         self.ring.clear();
-        match open_device(self.config.encode.gpu.as_deref()) {
+        match open_device(self.config.encode.gpu.as_deref(), true) {
             Ok((device, _)) => self.device = device,
             Err(e) => return Health::DeviceLost(format!("{reason}; no new GPU device: {e:#}")),
         }

@@ -166,6 +166,7 @@ const status = object<Status>({
   state: oneOf("off", "buffering", "saving", "error"),
   game: nullable(str),
   game_path: nullable(str),
+  watching: bool,
   clip_seconds: uint,
   limit_bytes: uint,
   encoder: str,

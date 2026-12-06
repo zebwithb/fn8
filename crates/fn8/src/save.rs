@@ -148,6 +148,18 @@ pub fn save_clip(
     if !ring.wait_for(press, PACKET_WAIT) {
         tracing::warn!("no video packet after the key press within 1 s; the clip ends earlier");
     }
+    save_stopped_clip(ring, tracks, library, target, press)
+}
+
+/// [`save_clip`] without the wait for a video packet after `press`: for the ring of a
+/// recorder that stopped (`buffer::Previous`), which gets no more packets.
+pub fn save_stopped_clip(
+    ring: &PacketRing,
+    tracks: &TrackRing,
+    library: &Library,
+    target: &SaveTarget,
+    press: Ticks,
+) -> anyhow::Result<SavedClip> {
     let mut clip = ring
         .clip(press, Ticks::from_secs(i64::from(target.seconds)))
         .context("the buffer has no clip yet")?;

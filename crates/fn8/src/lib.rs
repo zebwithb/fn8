@@ -22,9 +22,17 @@
 //!   with the game (or each app on its own, WP-A6), `discord_voice`, `music` and
 //!   `microphone`. Each source also goes on its own into `tracks` (`fn8_audio::TrackSink`,
 //!   WP-A4).
-//! - `game::GameController`: pure arming rules. `on_event(&GameEvent) -> Option<GameCommand>`
-//!   (`Arm`, `Switch`, `Disarm` of an `ArmedGame { pid, hwnd, exe }`), `set_enabled(bool)`
-//!   (tray "Buffer on"), `release()`, `armed_has_focus()`, `force_next_foreground()`.
+//! - `game::GameController`: pure arming rules. `new(games, BufferRules { auto_buffer,
+//!   desktop }, starter)`, `on_event(&GameEvent) -> Option<GameCommand>` (`Arm`, `Switch`,
+//!   `Disarm` of an `ArmedGame { pid, hwnd, exe }`), `manual_on()` and `manual_off()` (tray
+//!   "Buffer on", `SetBuffer`), `set_rules(BufferRules)` (config reload), `wanted() -> Wanted`
+//!   (`Game`, `Desktop`, `Nothing`: what the buffer records now), `exit_watch()`,
+//!   `is_enabled()` (fn8 watches for games), `release()`, `armed_has_focus()`,
+//!   `force_next_foreground()`.
+//! - `buffer::Previous::retire(recorder, name)` and `buffer::save_source(live, previous,
+//!   press)`: the switch between two sources. The new recorder starts first, the old one
+//!   stops after it, and its ring serves the saves until the new ring holds
+//!   `buffer::KEEP_OLD_RING` of video (`docs/games.md`, section "Seamless switch").
 //! - `recorder::Recorder::start(RecorderConfig) -> anyhow::Result<Recorder>`: GPU device (the
 //!   adapter of `encode.gpu`, else the high-performance adapter), the encoder of its vendor
 //!   (`fn8_encode::EncoderFamily`: NVENC or AMF, opened at start; another vendor or an
@@ -45,10 +53,13 @@
 //!   without frames for 3 s of focus, or one that does not start, switches to the monitor of
 //!   the window), `set_audio_config(&AudioConfig)`, `audio_failed()`, `restart_audio()`
 //!   (keeps the video ring; the gap becomes silence), `inject(Fault)` (tests), `stop()`.
+//!   Each start reuses the GPU device of the last start while it is not removed (no new
+//!   device for a switch); `recorder::release_device()` frees it when no buffer runs.
 //! - `save::save_clip(ring, tracks, library, target, press) -> anyhow::Result<SavedClip>`: wait
 //!   for a video packet after the press (at most 1 s), cut the clip and its separate tracks,
 //!   `fn8_media::save_within_limit` to `fn8_library::clip_path` (no size check for a size
-//!   rule without a limit), add the index row.
+//!   rule without a limit), add the index row. `save::save_stopped_clip` (same arguments)
+//!   skips the wait: for the ring of a recorder that stopped.
 //!   `SavedClip::summary()` is the console line. After that line,
 //!   `SavedClip::write_tracks(library)` writes `<clip name>.tracks.m4a` and its index tracks.
 //! - `synthetic_audio`: the test tones (game 440 Hz, Discord 1000 Hz, mic 2500 Hz) through the
@@ -74,6 +85,8 @@ pub mod settings;
 
 #[cfg(windows)]
 pub mod app;
+#[cfg(windows)]
+pub mod buffer;
 #[cfg(windows)]
 pub mod ffmpeg_log;
 #[cfg(windows)]

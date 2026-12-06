@@ -15,6 +15,8 @@ export interface Status {
   game: string | null;
   /** Full path of the program of that game. `null` when `game` is `null`, and from an older recorder. */
   game_path: string | null;
+  /** fn8 watches for games and no buffer runs (`state` is "off"): the top bar shows `Auto`. `false` while a buffer runs and for a real Off; an older recorder sends no field (read it as `false`). The desktop records with `state` "buffering" and `game` `null`. */
+  watching: boolean;
   clip_seconds: number;
   limit_bytes: number;
   encoder: string;
