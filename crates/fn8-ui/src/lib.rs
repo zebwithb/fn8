@@ -1,7 +1,8 @@
 //! Tauri 2 desktop UI of fn8 (`fn8-ui.exe`). Work packages WP-U1, WP-U2 and WP-U3.
 //!
-//! The UI process starts on request and exits when its window closes. It
-//! never keeps a tray icon or a hidden window, so it costs nothing during play.
+//! The UI process starts on request and exits when its window closes, or after the last
+//! export job when the window closed during exports. It never keeps a tray icon, so it costs
+//! nothing during play.
 //!
 //! # API contract
 //!

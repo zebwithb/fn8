@@ -1125,9 +1125,9 @@
             </div>
           {/if}
           <span>Resolution</span>
-          <div><Select options={resolutionOptions} value={customHeight ?? 0} aria="Resolution" onchange={(value) => (customHeight = value === 0 ? null : value)} /></div>
+          <div><Select options={resolutionOptions} value={customHeight ?? 0} aria="Resolution" end onchange={(value) => (customHeight = value === 0 ? null : value)} /></div>
           <span>FPS</span>
-          <div><Select options={fpsOptions} value={customFps ?? settingsFps} aria="FPS" onchange={(value) => (customFps = value === settingsFps ? null : value)} /></div>
+          <div><Select options={fpsOptions} value={customFps ?? settingsFps} aria="FPS" end onchange={(value) => (customFps = value === settingsFps ? null : value)} /></div>
         </div>
       {/if}
       <div class="panel-row">

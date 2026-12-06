@@ -408,7 +408,8 @@ pub struct ExportPrediction {
     pub target: ExportTarget,
     /// Length of the export in milliseconds, after the cuts and the speed of each part.
     pub output_ms: u32,
-    /// Active size limit in bytes, or `None` for Original.
+    /// Active size limit in bytes, or `None` for a target without one (Original, Bitrate,
+    /// Quality).
     pub limit_bytes: Option<u64>,
     /// Predicted output file size in bytes.
     pub predicted_bytes: u64,
@@ -418,7 +419,7 @@ pub struct ExportPrediction {
     pub audio_bitrate: u32,
     /// Selected output resolution (after the crop), frame rate, and quality floor flag.
     pub output: OutputFormat,
-    /// Whether `predicted_bytes` is at or below `limit_bytes` (always true for Original).
+    /// Whether `predicted_bytes` is at or below `limit_bytes` (always true without a limit).
     pub fits_limit: bool,
     /// Estimated time of the export in milliseconds on an RTX 4070 class GPU. Smooth adds
     /// the RIFE time.

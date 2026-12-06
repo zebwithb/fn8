@@ -1,5 +1,5 @@
-// Follow one job of the export queue (WP-X4). The editor and the library add a job with
-// `followExport`, show its progress and wait for the new clip, as before the queue.
+// Follow one job of the export queue (WP-X4). The library (Fit) and the editor (Save copy)
+// add a job with `followExport` and wait for the new clip; they show its end themselves.
 
 import type { Backend } from "./backend";
 import type { ClipMeta, ExportRequest, QueuedExport } from "./types";

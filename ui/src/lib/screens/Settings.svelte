@@ -609,6 +609,7 @@
                   <Menu
                     aria="GPU"
                     up
+                    end
                     items={gpuItems}
                     onclose={() => {
                       gpuOpen = false;

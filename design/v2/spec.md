@@ -522,14 +522,13 @@ Section 10.6 gives the tooltip of each row.
 | Clip | `Auto copy` | Switch | `clip.copy_to_clipboard` |
 | Clip | `Advanced` | The head of a group, with a switch at the right. On: 7 rows show below it (section 15.4). | `advanced.enabled` (new) |
 | Capture | `Source` | Segments: `Window`, `Monitor` | `capture.mode` (new) |
-| Capture | `Max FPS` | Select: `60`, `30` | `capture.max_fps` |
+| Capture | `Max FPS` | Select: `60`, `30`. Only while `Advanced` is off; it shows 60 for a stored value above 60. With `Advanced` on, the row `Max FPS` of the group `Advanced` sets the same field (section 15.4). | `capture.max_fps` |
 | Capture | `Pointer` | Switch | `capture.cursor` |
 | Audio | `Source` | Segments: `Game`, `System`, `Off` | `audio.source` |
 | Audio | `Discord voice` | Switch | `audio.discord_voice` (new) |
 | Audio | `Microphone` | Switch | `audio.microphone` |
 | Audio | `Mic device` | Select: `Default · <name>`, then each active input device by its full Windows name. Disabled while `Microphone` is off. A saved device that is not connected shows a warning mark and `Missing`. | `audio.microphone_device` (new, WP-A5) |
 | Audio | `Loudness` | Switch | `audio.normalize` (new) |
-| Audio | `Bitrate` | Select: 96, 128, 160, 192 kbps | `audio.bitrate` (new) |
 | Save | `Key` | The key, `Change`, `Test` | `hotkey.save_vk` |
 | Save | `Sound` | Switch | `confirm.sound` |
 | Save | `Volume` | Slider, the number, Play (symbol) | `confirm.volume` |
@@ -549,7 +548,7 @@ More rules:
 
 1. The section `Save` replaces the sections Hotkey and Confirmation. The section `App` replaces Startup, Appearance and About. The row `Tray icon` (information only) is gone. The version is in the status bar.
 2. `Discord voice` is disabled when `Source` is `System` or `Off`. Its tooltip is then: `System audio already has the voice chat.`
-3. `Loudness` and `Bitrate` are disabled when `Source` is `Off` and `Microphone` is off.
+3. `Loudness` is disabled when `Source` is `Off` and `Microphone` is off. The row `Bitrate` is gone: the row `Audio bitrate` of the group `Advanced` sets `audio.bitrate` (section 15.4).
 4. The rows `Always` and `Never` are gone (WP-D8). The index replaces them: a program that the user adds is a row with the source `Added`, a switch and a cross. Section 14 gives each control and the config change that it makes.
 5. `Key`, `Change`: the key has a dashed frame, and the buttons are replaced by `Cancel` with the hint `Esc`. The tooltip is: `Press the new key, or press Esc to cancel.`
 6. The warnings of the save key and the results of `Test` are info bars below the row (section 10.5).
@@ -734,14 +733,13 @@ The numbers in a tooltip and in a `title` are computed (the limit, the range, th
 | Clip | `Auto copy` | | `After each save, press Ctrl+V in Discord.` |
 | Clip | `Advanced` | `Off`, `On` | `Advanced adds larger limits, bitrate and quality modes, the encoder speed and the GPU choice.` The rows of `Advanced`: section 15.9. |
 | Capture | `Source` | `Window`, `Monitor` | `Window shows only the game, and fn8 uses the monitor if the window gives no frames for 3 s.` |
-| Capture | `Max FPS` | | `fn8 uses 30 fps when a long clip needs it to stay sharp.` |
+| Capture | `Max FPS` | | `fn8 uses 30 fps when a long clip needs it to stay sharp.` Only while `Advanced` is off. |
 | Capture | `Pointer` | | `Shows the mouse pointer in the clip.` |
 | Audio | `Source` | `Game`, `System`, `Off` | `Game keeps music players and browsers out of the clip.` |
 | Audio | `Discord voice` | | `Adds the voice chat of Discord to each clip.` |
 | Audio | `Microphone` | | `Adds the microphone, which fn8 opens only while the buffer is on.` |
 | Audio | `Mic device` | `Default · <name>`, `Missing` | `The microphone that fn8 adds to each clip.` When missing: `This microphone is not connected, so fn8 records the default device.` |
 | Audio | `Loudness` | | `fn8 sets each saved clip to a common loudness.` |
-| Audio | `Bitrate` | | `A higher value leaves less of the size limit for the picture.` |
 | Save | `Key` | `Change`, `Test`, `Cancel` | `The game also receives this key.` |
 | Save | `Sound` | | `fn8 plays a short sound when the clip is on the disk.` |
 | Save | `Volume` | | `The volume of the save sound and the error sound.` |
@@ -1219,7 +1217,7 @@ More decisions:
 
 ## 15. Resolution, Advanced, GPU and the export queue (WP-D10)
 
-Status: design, 2026-12-06. The owner must say yes to the screens and to each new word (section 15.1) before WP-U6 builds them. The contract is `crates/fn8-types/src/config.rs` and `budget.rs` (commit "Contract: resolution, advanced mode"). WP-H1 (recorder), WP-X3 (export) and WP-X4 (queue engine) build the parts behind the screens.
+Status: built by WP-U6, 2026-12-06. The owner said yes to the screens and to the words (answer `yes, b, wait yes format no, 1`). The contract is `crates/fn8-types/src/config.rs` and `budget.rs`. WP-H1 (recorder), WP-X3 (export) and WP-X4 (queue engine) build the parts behind the screens.
 
 The owner said: "First implement 1080p60 option resize option for higher resolution, also higher quality limits -> which should be flagged advanced mode, an export queue, optimize export speeds and add support to amd using the most cost optimized option there is."
 
@@ -1233,7 +1231,7 @@ The design in 5 lines:
 4. `Export` adds a job to the queue. The editor does not lock.
 5. The queue is a `Queue` button in the status bar of each screen. A click opens the list above it.
 
-### 15.1 New words: the owner must approve each word
+### 15.1 New words (the owner said yes)
 
 | # | Word | Where | Meaning |
 |---|---|---|---|
@@ -1242,11 +1240,11 @@ The design in 5 lines:
 | 3 | `Advanced` | Group head and switch in Settings > Clip | The mode that shows the advanced rows |
 | 4 | `100 MB`, `500 MB`, `1 GB` | Values of `Limit` with `Advanced` on | |
 | 5 | `Size` | Row of `Advanced` | How fn8 sets the size of a clip |
-| 6 | `Quality` | Value of `Size`, and value of `Speed` | `Size`: one picture quality, no size limit. `Speed`: the slowest encoder setting. |
+| 6 | `Quality` | Value of `Size` | One picture quality, no size limit |
 | 7 | `No limit` | The row `Limit` and the predicted size, while the size mode is `Bitrate` or `Quality` | |
 | 8 | `Mbps` | Unit of the bitrate field (before: only in tooltips) | |
 | 9 | `Floor`, `bpp` | Row of `Advanced` and its unit | The quality floor in bits per pixel |
-| 10 | `Speed`, `Fast`, `Balanced` | Row of `Advanced` and 2 of its values | The encoder speed against the quality |
+| 10 | `Speed`, `Fast`, `Balanced`, `Slow` | Row of `Advanced` and its 3 values | The encoder speed against the quality |
 | 11 | `Audio bitrate` | Row of `Advanced` (it replaces `Bitrate` of the section Audio) | |
 | 12 | `GPU` | Row of `Advanced` | The graphics card that records and exports |
 | 13 | `Queue` | Button of the status bar, name of the list | The export queue |
@@ -1256,18 +1254,13 @@ The design in 5 lines:
 
 Words of version 2 with a new place: `Limit` and `Bitrate` (values of `Size`), `Max FPS` (row of `Advanced`), `Encoder` (row of `Advanced`), `Custom`, `None`, `Missing`, `Off`, `Low quality`, `Clear`, `Retry`, `Copy`, `Folder`, `Cancel`, `Copied`, `Saved`, `Export failed`.
 
-Words of the 2 proposals (section 15.14): `Format`, `Wait for game`, `Waiting`, `Run now`.
+Words of `Wait for game` (section 15.8): `Wait for game`, `Waiting`, `Run now`.
 
-2 words have 2 meanings. The brief gave these words, and the mockups use them. The owner decides:
-
-| Word | Meaning 1 | Meaning 2 | Other choice |
-|---|---|---|---|
-| `Quality` | Value of `Size`: one picture quality, no size limit | Value of `Speed`: the slowest encoder setting | `Speed` with `Fast`, `Balanced`, `Slow` |
-| `Speed` | Row of `Advanced`: the encoder speed | `SPEED` in the editor: the play speed of a part | `Preset` as the name of the row |
+The owner chose `b` for the 2 words with 2 meanings: the values of `Speed` are `Fast`, `Balanced`, `Slow` (`advanced.encoder_speed = "slow"`), so `Quality` means only the size mode. `Speed` stays the name of the row; the editor has `SPEED` for the play speed of a part, in a different screen.
 
 ### 15.2 Mockups
 
-22 pages, each in dark and light (44 screenshots in `design/v2/screenshots/`). All graphics cards, clips and numbers are invented. The PC of the mockups has a screen of 2560 x 1440.
+21 pages, each in dark and light (42 screenshots in `design/v2/screenshots/`). All graphics cards, clips and numbers are invented. The PC of the mockups has a screen of 2560 x 1440.
 
 | Mockup | Content |
 |---|---|
@@ -1291,8 +1284,7 @@ Words of the 2 proposals (section 15.14): `Format`, `Wait for game`, `Waiting`, 
 | `export-queue-done.html` | 5 done jobs. The keyboard focus is on a job. |
 | `export-queue-failed.html` | A failed job, a cancelled job, a done job |
 | `export-queue-empty.html` | The queue in the settings: `No exports` |
-| `editor-export-format.html` | Proposal 1: `Format` |
-| `export-queue-waiting.html` | Proposal 2: `Wait for game` |
+| `export-queue-waiting.html` | `Wait for game` is on and a game records: 3 jobs wait, the info bar `Waiting` with `Run now` |
 
 The older mockups do not show the `Queue` button. In the product, each screen with a status bar has it. `settings.html` shows the section Clip of version 2 (the rows `Output` and `Format`). `settings-advanced-off.html` shows the section as it is now.
 
@@ -1351,7 +1343,7 @@ Each change writes `config.toml` at once. "Remove the key" gives the default of 
 | `Floor`, with `Custom` | Number field and `bpp` | 0.005 to 0.200, step 0.005 | `advanced.min_bits_per_pixel` | The floor of the codec |
 | `Max FPS` | Segments | 30, 60, 120, 144, 240 | `capture.max_fps` | 60 |
 | `Audio bitrate` | Select | 96, 128, 160, 192, 256, 320 kbps | `audio.bitrate` = kbps x 1,000 | 128 kbps |
-| `Speed` | Segments | `Fast`, `Balanced`, `Quality` | `advanced.encoder_speed` = `"fast"`, `"balanced"`, `"quality"` | `Balanced` |
+| `Speed` | Segments | `Fast`, `Balanced`, `Slow` | `advanced.encoder_speed` = `"fast"`, `"balanced"`, `"slow"` | `Balanced` |
 | `GPU` | Select | `Auto`, then each graphics card | `Auto` removes the key `advanced.gpu`. A graphics card writes its name (the DXGI description). | `Auto` |
 | `Encoder` | Data | `Status.encoder` | None | |
 
@@ -1454,18 +1446,21 @@ The `Queue` button is at the right of the status bar, at the left of `Keys`. It 
 | A job runs | `Queue`, the count of the jobs that run or wait, a meter of 56 px for the job that runs, the percent | `Queue: 1 running, 2 queued, 62%` |
 | No job runs, 1 or more failed | Inverse button: `Queue`, a cross, the count of the failed jobs | `Queue: 1 failed` |
 | No job runs, none failed, 1 or more done | `Queue`, a check mark, the count of the done jobs | `Queue: 5 done` |
+| `Wait for game` holds the jobs (no job runs) | `Queue`, the count of the jobs that wait, the waiting symbol | `Queue: 3 queued, waiting for the game` |
 
 The button has `aria-haspopup="dialog"`, `aria-expanded` and `title="Queue (Q)"`. While the list is open, the button has the pressed look.
 
 The list (`export-queue.html`):
 
 1. It is 600 px wide. It is at the right, 8 px above the status bar, as the Keys list. It is 60% of the screen height at most, and then the list scrolls.
-2. The head, 36 px: `QUEUE`, the count of the jobs in the list, and `Clear` at the right.
+2. The head, 36 px: `QUEUE`, the count of the jobs in the list, then at the right `Wait for game` with a help glyph and a switch, and `Clear`.
 3. One row of 32 px for each job: the mark of its state, the title of the clip (or the game and the time), the target, then the progress or the actions.
 4. The target as data: `Original`, `Fit 20 MB`, `Fit 50 MB`. For `Custom`: its value, `100 MB`, `20 Mbps` or `Quality 80`.
 5. Order: the job that runs, then the jobs that wait in the order of the queue, then the finished jobs, newest first. A stronger line is between the jobs that wait and the finished jobs.
 6. A click on the `Queue` button or the key Q opens and closes the list. Esc and a click outside close it. The Keys list closes when the queue opens, and the queue closes when the Keys list opens.
 7. An export does not open the list.
+8. `Wait for game` writes `ui.wait_for_game` (default off). While it is on and the recorder records a game (`Status.state` is buffering or saving, and `Status.game` is set), the queue starts no new job; a job that runs finishes. Below the head, the info bar `Waiting` gives the game and the button `Run now`: a click starts the jobs that wait at that moment, also while the game records; a later job waits again. When the game closes, the queue starts again (`export-queue-waiting.html`).
+9. A close of the window while a job runs or waits hides the window. The queue finishes, then the app exits. There is no question. With an empty queue, a close exits at once. A second start of `fn8-ui.exe` shows the hidden window again. Each other exit (the system, an update) cancels the jobs and deletes the `.part` file.
 
 The states of a job:
 
@@ -1527,7 +1522,7 @@ Settings > Clip. Each tooltip is 1 sentence of 20 words or fewer. The numbers ar
 | `Floor`, disabled | | `Quality has no bitrate, so the floor does not apply.` |
 | `Max FPS` | `30`, `60`, `120`, `144`, `240` | `The highest frame rate of a clip, and a higher rate needs more bits for the same picture.` |
 | `Audio bitrate` | `128 kbps` | `A higher value leaves less of the size limit for the picture.` |
-| `Speed` | `Fast`, `Balanced`, `Quality` | `Fast uses the least of the graphics card, and Quality gives the best picture for each bit.` |
+| `Speed` | `Fast`, `Balanced`, `Slow` | `Fast uses the least of the graphics card, and Slow gives the best picture for each bit.` |
 | `GPU` | `Auto`, the names (data), `AV1 · H.264`, `H.264`, `None` | `Auto uses the graphics card that shows the game, so no frame moves between cards.` |
 | `GPU`, missing | `Missing` | `This graphics card is not connected, so fn8 uses Auto.` |
 | `Encoder` | `Off` | Section 15.6 |
@@ -1541,7 +1536,7 @@ The export panel:
 | Predicted size, `Quality` | `No limit` | `Quality sets no size limit, and the size depends on the picture.` |
 | Main button | `Export`, `Queued` | `Export adds the clip to the queue, and the last export copies the new clip.` |
 
-The queue: `Queue`, `Clear`, `Queued`, `Cancelled`, `Copy`, `Copied`, `Folder`, `Retry`, `No exports`, and the titles of the errors.
+The queue: `Queue`, `Clear`, `Queued`, `Cancelled`, `Copy`, `Copied`, `Folder`, `Retry`, `No exports`, and the titles of the errors. `Wait for game` with the tooltip `The queue waits while a game records, so an export never lowers the FPS.` `Waiting` with the tooltip `The queue starts again when the game closes.` `Run now`.
 
 Names for a screen reader:
 
@@ -1610,7 +1605,7 @@ The settings need no new key: each new control is a Tab stop. Left and Right cha
 
 ### 15.12 Styles, symbol and checks
 
-1. The styles are in `design/v2/screens/components-advanced.css`. They are product styles with the rules of `components.css` (tokens only, no radius, no color literal). Copy them into the UI. The file is in `screens/` because WP-D10 could add files only there. The rules can move to the end of `components.css` with no change.
+1. The styles are at the end of `design/v2/components.css` (section "Resolution, Advanced, the GPU list and the export queue"), with the rules of that file (tokens only, no radius, no color literal). The UI has the same rules at the end of `ui/src/styles/components.css`.
 2. The classes: `.clip-output`, `.day-header--switch`, `.input--wide`, `.segment:disabled`, `.encoder-line`, `.btn-state`, `.menu-item[aria-disabled="true"]`, `.size-meter-none`, `.custom-fields > .segmented`, `.queue-btn`, `.queue-meter`, `.queue`, `.queue-head`, `.job-list`, `.job`, `.job-name`, `.job-target`, `.job-end`, `.job-state`, `.job-error`, `.queue-empty`. The file also has 2 groups of rules that the built UI has in other files: `.profile-options` and `.panel-row`.
 3. `data-state` on a job is the only place for its state. The gray name of a cancelled job reads it.
 4. No token is new. One symbol is new: the minus (`minus` in `build.py`), for a cancelled job. It has straight lines only.
@@ -1619,11 +1614,11 @@ Checks (additions to section 12):
 
 | Check | Fails when |
 |---|---|
-| css | `components-advanced.css` has a radius other than 0, a radius token or a color literal |
+| css | The rules of this section in `components.css` have a radius other than 0, a radius token or a color literal |
 | mockups: overflow | Also for the output format, the `Smooth` row, the `No limit` line, the end of the status bar, the queue, its head and each job |
 | mockups: queue | A job (`.job`) has no state (`data-state`), or its accessible name does not have its clip and its state. The mark is not the mark of the state. A job that runs does not have exactly 1 progress bar, or a different job has one. The fill of the bar is more than 2% away from `aria-valuenow`. A job that runs or waits does not have exactly 1 Cancel button that names the clip, or a finished job has one. The queue has no name or is not inside the window. The `Queue` button has no name, says closed while the queue is open (or the reverse), or shows a count that is not the count of the jobs that run or wait. |
 
-The self-test has 89 cases now (section 14.12 says 77). The 12 new cases: a color literal in `components-advanced.css`, a good queue (must pass), and 10 bad queues: no state, a name that is not the clip, the mark of a different state, no progress bar, a bar that shows 20% for a value of 62, a Cancel button that does not name the clip, a done job with a Cancel button, a `Queue` button that says closed, a count of 3 for 1 job, and a queue outside the window.
+The self-test has 89 cases (section 14.12 says 77). The 12 new cases: a color literal in the queue rules of `components.css`, a good queue (must pass), and 10 bad queues: no state, a name that is not the clip, the mark of a different state, no progress bar, a bar that shows 20% for a value of 62, a Cancel button that does not name the clip, a done job with a Cancel button, a `Queue` button that says closed, a count of 3 for 1 job, and a queue outside the window. `ui/scripts/design-check.ts` applies the same queue rule to the built screens, with 10 bad queues in its self-test.
 
 ### 15.13 Decisions that the integrator must know
 
@@ -1641,25 +1636,23 @@ What the screens need from the other packages. The design works without each of 
 
 More decisions:
 
-1. The rows `Bitrate` (Audio) and `Max FPS` (Capture) change as section 15.4 says. Sections 7.2 and 10.6 still list them: this section is correct.
-2. With `Advanced` off, the custom limit is 1 to 50 MB in Settings and in the `Custom` target. The built UI accepts 1 to 1000 MB today. The owner chose: larger limits are a part of `Advanced`.
+1. The rows `Bitrate` (Audio) and `Max FPS` (Capture) change as section 15.4 says. Sections 7.2 and 10.6 say the same.
+2. With `Advanced` off, the custom limit is 1 to 50 MB in Settings and in the `Custom` target. The owner chose: larger limits are a part of `Advanced`.
 3. With a fixed size, `Fluid` and `Sharp` give the same clip, because the contract uses the order of a profile only for `Auto`. The design shows no notice for this.
 4. The recorder status of the top bar reads the size mode from the config (`advanced.size_mode`), because `Status` has only `limit_bytes`.
 5. The settings of `Advanced` apply to each game. A job of the queue keeps the settings of the moment of the click (WP-X4).
-6. The queue lives in memory (WP-X4). The design has no notice when the user exits with jobs in the queue.
+6. The queue lives in memory (WP-X4). A close of the window with jobs hides the window until the last job ends (section 15.8, rule 9; the owner's answer `1`).
 7. A headless browser hides scroll bars. A queue with many jobs shows the square scroll bar of section 3.1 in the product.
 8. Nobody used this design with a real pointer, a real keyboard, an AMD graphics card or a real export. The mockups are static, and each number in them is computed by hand from the contract. The owner must accept the look.
 
-### 15.14 Proposals: not a part of the design until the owner says yes
+WP-U6 built each need of the table: the GPU list from `fn8_capture::adapters()` with the encoders of the vendor and the name (no encoder opens), the command `retry_export_job(id)`, the copy rule in the queue worker, `limit_bytes: null` for a clip of `Bitrate` or `Quality` (the recorder already wrote it), the estimate of `plan()` for `Quality`, the recorder status in the mode `Quality` as the recorder gives it, and the main screen as the source with no game (a fixed size above the game: the size in `Status.encoder`).
 
-The brief permits 2 more options in the style of Premiere Pro. Both are on their own mockups, and no other page shows them.
+### 15.14 The 2 proposals: the answers of the owner
 
-| # | Option | Where | What it does | Why it fits fn8 | Needs |
-|---|---|---|---|---|---|
-| 1 | `Format`: `AV1`, `H.264` (proposal) | The fields of the `Custom` target, with `Advanced` on (`editor-export-format.html`) | The codec of one export. It starts with the codec of the profile. With no AV1 encoder, `AV1` is disabled. | A copy for a phone or a program that cannot play AV1 needs no change of the profile and no new recording. Premiere Pro has `Format` in each export. | A codec in the export job (WP-X3) |
-| 2 | `Wait for game` (proposal) | A switch in the head of the queue (`export-queue-waiting.html`) | On: no job starts while fn8 records a game. The queue shows the info bar `Waiting` with the game and the button `Run now`. The `Queue` button shows the count and the waiting symbol. The queue starts when the game closes. Off is the default. | The FPS cost is the main goal of fn8, and an export uses the graphics card. Today the info bar `Game running` only warns. Media Encoder can start its queue when the PC is idle. | A config field and a pause in the queue worker (WP-X4) |
-
-Text of the proposals: `Format`, `AV1`, `H.264`. `Wait for game` with the tooltip `The queue waits while a game records, so an export never lowers the FPS.` `Waiting` with the tooltip `The queue starts again when the game closes.` `Run now`.
+| # | Option | Answer | Result |
+|---|---|---|---|
+| 1 | `Format`: `AV1`, `H.264` in the `Custom` target | `format no` | Not built. Its mockup, its screenshots and its words are gone. |
+| 2 | `Wait for game`: a switch in the head of the queue | `wait yes` | Built: section 15.8, rule 8, and `export-queue-waiting.html`. |
 
 ### 15.15 Not in this version
 
