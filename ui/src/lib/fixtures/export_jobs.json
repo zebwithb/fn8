@@ -21,9 +21,11 @@
         "favorite": false,
         "title": null,
         "tracks": []
-      }
+      },
+      "copied": true
     },
-    "added_unix_ms": 1764799004000
+    "added_unix_ms": 1764799004000,
+    "run_now": false
   },
   {
     "id": 2,
@@ -37,7 +39,8 @@
       "done_ms": 21100,
       "total_ms": 34000
     },
-    "added_unix_ms": 1764799008000
+    "added_unix_ms": 1764799008000,
+    "run_now": false
   },
   {
     "id": 3,
@@ -49,7 +52,8 @@
     "state": {
       "kind": "queued"
     },
-    "added_unix_ms": 1764799012000
+    "added_unix_ms": 1764799012000,
+    "run_now": false
   },
   {
     "id": 4,
@@ -65,7 +69,8 @@
       "kind": "failed",
       "error": "text item cannot be drawn: the font Cascadia Mono is missing"
     },
-    "added_unix_ms": 1764799016000
+    "added_unix_ms": 1764799016000,
+    "run_now": false
   },
   {
     "id": 5,
@@ -77,6 +82,7 @@
     "state": {
       "kind": "cancelled"
     },
-    "added_unix_ms": 1764799020000
+    "added_unix_ms": 1764799020000,
+    "run_now": false
   }
 ]

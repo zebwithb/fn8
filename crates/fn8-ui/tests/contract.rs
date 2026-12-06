@@ -11,8 +11,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use fn8_games::{Game, GameIndex, IndexFile, PcFolders, Source, can_be_library, paths};
+use fn8_types::budget::Resolution;
 use fn8_types::clip::ClipMeta;
-use fn8_types::config::{Config, EncodeProfile, GamesConfig};
+use fn8_types::config::{
+    AdvancedConfig, Config, EncodeProfile, EncoderSpeed, GamesConfig, SizeMode,
+};
 use fn8_types::edit::{ClipEdits, Part, Speed, TextItem, TextSize, TrackMix};
 use fn8_types::events::RecorderState;
 use fn8_types::ipc::Status;
@@ -21,21 +24,91 @@ use fn8_ui::backend::{default_mock_clip_folder, sample_clips, sample_status};
 use fn8_ui::config_store::{parse_config, read_config_file, write_config_file};
 use fn8_ui::{
     AppInfo, Backend, BackendError, ClipFilter, ClipSort, DeletedClip, ExportPrediction,
-    ExportPredictionRequest, ExportState, ExportTarget, GameProgram, GameScan, HotkeyTestResult,
-    InputDevice, MockBackend, QueuedExport, RunningProgram, StorageUsage, TrackAudio, UiEvent,
-    UpdateInfo, predict_export_budget,
+    ExportPredictionRequest, ExportState, ExportTarget, GameProgram, GameScan, GpuInfo,
+    HotkeyTestResult, InputDevice, MockBackend, QueuedExport, RunningProgram, StorageUsage,
+    TrackAudio, UiEvent, UpdateInfo, predict_export_budget,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-/// One prediction case: the request, the profile, whether the recorder has AV1, and the Rust
-/// answer. The TypeScript port of the budget (browser mock mode) must give the same answer.
+/// One prediction case: the request, the profile, whether the recorder has AV1, the settings
+/// of the config, and the Rust answer. The TypeScript port of the budget (browser mock mode)
+/// must give the same answer.
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 struct PredictionCase {
     request: ExportPredictionRequest,
     profile: EncodeProfile,
     av1: bool,
+    /// The settings that differ from the default config, or `None` for the default.
+    settings: Option<CaseSettings>,
     prediction: ExportPrediction,
+}
+
+/// The fields of the config that the export reads (`ExportSettings::from(&config.clip_encode())`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct CaseSettings {
+    /// `clip.resolution`.
+    resolution: Resolution,
+    /// `capture.max_fps`.
+    max_fps: u32,
+    /// `audio.bitrate`.
+    audio_bitrate: u32,
+    /// `[advanced]`.
+    advanced: AdvancedConfig,
+}
+
+impl CaseSettings {
+    /// The default config with these settings.
+    fn config(&self) -> Config {
+        let mut config = Config::default();
+        config.clip.resolution = self.resolution;
+        config.capture.max_fps = self.max_fps;
+        config.audio.bitrate = self.audio_bitrate;
+        config.advanced = self.advanced.clone();
+        config
+    }
+}
+
+/// The settings of the extra cases: a fixed height with `Advanced` off (the hidden values of
+/// `Advanced` have no effect), and 2 sets with `Advanced` on (frame rate above 60, another
+/// audio bitrate, a custom floor, each encoder speed).
+fn case_settings() -> Vec<CaseSettings> {
+    let hidden = AdvancedConfig {
+        enabled: false,
+        min_bits_per_pixel: Some(0.15),
+        encoder_speed: EncoderSpeed::Slow,
+        ..AdvancedConfig::default()
+    };
+    vec![
+        CaseSettings {
+            resolution: Resolution::P1080,
+            max_fps: 144,
+            audio_bitrate: 96_000,
+            advanced: hidden,
+        },
+        CaseSettings {
+            resolution: Resolution::P1440,
+            max_fps: 144,
+            audio_bitrate: 96_000,
+            advanced: AdvancedConfig {
+                enabled: true,
+                size_mode: SizeMode::Quality,
+                min_bits_per_pixel: Some(0.08),
+                encoder_speed: EncoderSpeed::Slow,
+                ..AdvancedConfig::default()
+            },
+        },
+        CaseSettings {
+            resolution: Resolution::Auto,
+            max_fps: 30,
+            audio_bitrate: 192_000,
+            advanced: AdvancedConfig {
+                enabled: true,
+                encoder_speed: EncoderSpeed::Fast,
+                ..AdvancedConfig::default()
+            },
+        },
+    ]
 }
 
 fn fixture_dir() -> PathBuf {
@@ -162,6 +235,30 @@ fn prediction_cases(clips: &[ClipMeta]) -> Vec<PredictionCase> {
             max_fps: Some(30),
         },
     ];
+    // The targets of the `Custom` fields of WP-U6: a fixed resolution, a large limit (the
+    // bits-per-pixel cap), a bitrate and a quality.
+    let advanced_targets = [
+        ExportTarget::Custom {
+            limit_bytes: 20_000_000,
+            max_height: Some(1080),
+            max_fps: None,
+        },
+        ExportTarget::Custom {
+            limit_bytes: 500_000_000,
+            max_height: Some(1440),
+            max_fps: Some(144),
+        },
+        ExportTarget::Bitrate {
+            video_bitrate: 20_000_000,
+            max_height: None,
+            max_fps: None,
+        },
+        ExportTarget::Quality {
+            quality: 80,
+            max_height: Some(1080),
+            max_fps: Some(30),
+        },
+    ];
     // Each case gets the next profile, and every fourth case runs without AV1, so the
     // fixture covers every profile, both orders and both quality floors.
     let profiles = [
@@ -169,8 +266,8 @@ fn prediction_cases(clips: &[ClipMeta]) -> Vec<PredictionCase> {
         EncodeProfile::Sharp,
         EncodeProfile::Classic,
     ];
-    let mut requests = Vec::new();
-    for clip in clips {
+    let mut requests: Vec<(ExportPredictionRequest, Option<CaseSettings>)> = Vec::new();
+    for (index, clip) in clips.iter().enumerate() {
         let request = |edits: ClipEdits, target, keyframe_copy| ExportPredictionRequest {
             source_width: clip.width,
             source_height: clip.height,
@@ -184,35 +281,81 @@ fn prediction_cases(clips: &[ClipMeta]) -> Vec<PredictionCase> {
         };
         for edits in cut_edits(clip.duration_ms) {
             for target in targets {
-                requests.push(request(edits.clone(), target, false));
+                requests.push((request(edits.clone(), target, false), None));
             }
             // Save copy: the source format, snapped to whole seconds.
-            requests.push(request(edits, ExportTarget::Original, true));
+            requests.push((request(edits, ExportTarget::Original, true), None));
         }
         // The clips with tracks also get the edits that need a re-encode.
         if !clip.tracks.is_empty() {
             for edits in reencode_edits(clip.duration_ms) {
                 for target in targets {
-                    requests.push(request(edits.clone(), target, false));
+                    requests.push((request(edits.clone(), target, false), None));
+                }
+            }
+        }
+        // The first 6 clips: the trim and the crop with text, with each target, in the
+        // default settings and in each set of `case_settings`.
+        if index < 6 {
+            let trimmed = cut_edits(clip.duration_ms).swap_remove(1);
+            let edited = reencode_edits(clip.duration_ms).swap_remove(3);
+            let all = targets.iter().skip(1).chain(&advanced_targets);
+            for settings in [None]
+                .into_iter()
+                .chain(case_settings().into_iter().map(Some))
+            {
+                for edits in [&trimmed, &edited] {
+                    for &target in all.clone() {
+                        let skip = settings.is_none() && targets.contains(&target);
+                        if !skip {
+                            requests
+                                .push((request(edits.clone(), target, false), settings.clone()));
+                        }
+                    }
                 }
             }
         }
     }
+    // A 1440p60 source of 30 s at 400 Mbps (a recording with no size limit): a large limit
+    // stops at 0.2 bits per pixel.
+    for settings in [None]
+        .into_iter()
+        .chain(case_settings().into_iter().map(Some))
+    {
+        for &target in &advanced_targets {
+            let request = ExportPredictionRequest {
+                source_width: 2560,
+                source_height: 1440,
+                source_fps: 60,
+                source_bytes: 1_500_000_000,
+                source_duration_ms: 30_000,
+                edits: trim(30_000, 0, 30_000),
+                target,
+                audio_bitrate: 128_000,
+                keyframe_copy: false,
+            };
+            requests.push((request, settings.clone()));
+        }
+    }
     let mut cases = Vec::new();
-    for request in requests {
+    for (request, settings) in requests {
         let index = cases.len();
         let profile = profiles[index % profiles.len()];
         let av1 = index % 4 != 3;
+        let config = settings
+            .as_ref()
+            .map_or_else(Config::default, CaseSettings::config);
         let prediction = predict_export_budget(
             &request,
             profile.encoding(av1),
-            &fn8_export::ExportSettings::default(),
+            &fn8_export::ExportSettings::from(&config.clip_encode()),
         )
         .expect("valid sample request");
         cases.push(PredictionCase {
             request,
             profile,
             av1,
+            settings,
             prediction,
         });
     }
@@ -244,6 +387,7 @@ fn export_jobs(clips: &[ClipMeta]) -> Vec<QueuedExport> {
         keyframe_copy,
         state,
         added_unix_ms: 1_764_799_000_000 + id as i64 * 4_000,
+        run_now: false,
     };
     let made = ClipMeta {
         path: clips[1].path.with_file_name("Fit (20 MB).mp4"),
@@ -259,7 +403,10 @@ fn export_jobs(clips: &[ClipMeta]) -> Vec<QueuedExport> {
             &clips[1],
             ExportTarget::Fit20Mb,
             false,
-            ExportState::Done { clip: made },
+            ExportState::Done {
+                clip: made,
+                copied: true,
+            },
         ),
         job(
             2,
@@ -672,6 +819,70 @@ fn game_steps() -> GameSteps {
     }
 }
 
+/// The keys of a config file as `section.key` (a key of the root: `key`).
+fn config_keys(text: &str) -> std::collections::BTreeSet<String> {
+    let table: toml::Table = text.parse().unwrap();
+    let mut keys = std::collections::BTreeSet::new();
+    for (name, value) in &table {
+        match value.as_table() {
+            Some(section) => keys.extend(section.keys().map(|key| format!("{name}.{key}"))),
+            None => {
+                keys.insert(name.clone());
+            }
+        }
+    }
+    keys
+}
+
+/// WP-U6 acceptance 5: one write from the new Settings (`Resolution`, `Advanced`, `Wait for
+/// game`) on the settings of fn8 0.1.172 keeps each other value and each comment, and adds
+/// only the new keys of the contract.
+#[test]
+fn old_settings_survive_the_advanced_settings() {
+    let old = parse_config(CONFIG_0_1_172).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    fs::write(&path, CONFIG_0_1_172).unwrap();
+
+    let mut config = read_config_file(&path).unwrap();
+    assert_eq!(config, old);
+    config.clip.resolution = Resolution::P1080;
+    config.advanced.enabled = true;
+    config.advanced.size_mode = SizeMode::Quality;
+    config.ui.wait_for_game = true;
+    write_config_file(&path, &config).unwrap();
+
+    let reloaded = read_config_file(&path).unwrap();
+    assert_eq!(reloaded, config, "the new values are in the file");
+    let mut others = reloaded.clone();
+    others.clip.resolution = old.clip.resolution;
+    others.advanced = old.advanced.clone();
+    others.ui.wait_for_game = old.ui.wait_for_game;
+    assert_eq!(others, old, "each other value stays");
+
+    let text = fs::read_to_string(&path).unwrap();
+    for line in CONFIG_0_1_172.lines().filter(|line| line.contains('#')) {
+        assert!(text.contains(line), "lost {line:?} in:\n{text}");
+    }
+    let before = config_keys(CONFIG_0_1_172);
+    let after = config_keys(&text);
+    assert!(before.is_subset(&after), "a key went away:\n{text}");
+    let added: Vec<&str> = after.difference(&before).map(String::as_str).collect();
+    assert_eq!(
+        added,
+        [
+            "advanced.enabled",
+            "advanced.encoder_speed",
+            "advanced.quality",
+            "advanced.size_mode",
+            "advanced.video_bitrate",
+            "clip.resolution",
+            "ui.wait_for_game",
+        ],
+        "only the new keys:\n{text}"
+    );
+}
+
 /// WP-U4 acceptance 6: a switch, an `Add game` and an `Ignore` on the settings of fn8 0.1.172
 /// change only the entries that spec 14.5 names. Each other value and each comment stays.
 #[test]
@@ -802,6 +1013,7 @@ fn fixtures_match_the_rust_types() {
         },
     ];
     let input_devices: Vec<InputDevice> = backend.list_input_devices().unwrap();
+    let gpus: Vec<GpuInfo> = backend.list_gpus().unwrap();
 
     // Edits with every field set: 3 parts (one removed, one at 2x), a crop, a text item,
     // 2 track lanes and Smooth.
@@ -855,6 +1067,7 @@ fn fixtures_match_the_rust_types() {
         check_fixture("game_paths.json", &path_cases()),
         check_fixture("game_folders.json", &folder_cases()),
         check_fixture("game_steps.json", &game_steps()),
+        check_fixture("gpus.json", &gpus),
     ]
     .into_iter()
     .filter_map(Result::err)

@@ -5,9 +5,10 @@ use std::path::PathBuf;
 use fn8_export::{ExportMode, ExportSettings, SourceInfo, plan_source};
 use fn8_types::budget::{
     DISCORD_FREE_LIMIT_BYTES, DISCORD_NITRO_BASIC_LIMIT_BYTES, Encoding, NO_AV1_MARK, OutputFormat,
+    Resolution,
 };
 use fn8_types::clip::ClipMeta;
-use fn8_types::config::EncodeProfile;
+use fn8_types::config::{EncodeProfile, MAX_FPS};
 use fn8_types::edit::ClipEdits;
 use fn8_types::ipc::Status;
 use serde::{Deserialize, Serialize};
@@ -244,55 +245,134 @@ pub enum ExportTarget {
     /// Fit inside the Discord Nitro Basic upload limit (50,000,000 bytes).
     #[serde(rename = "fit_50mb")]
     Fit50Mb,
-    /// Fit inside a user-specified decimal byte limit, with an optional
-    /// highest picture height and frame rate.
+    /// Fit inside a user-specified decimal byte limit, with the fields `Resolution` and
+    /// `FPS` of the `Custom` target.
     Custom {
         /// Target file size limit in bytes (1 MB = 1,000,000 bytes).
         limit_bytes: u64,
-        /// Highest output height in pixels. `None`: the source height.
+        /// The field `Resolution`: a fixed output height (720, 1080, 1440 or 2160), never
+        /// above the source. `None`: `Auto`, the size budget picks the height.
         #[serde(default)]
         max_height: Option<u32>,
-        /// Highest output frame rate. `None`: the source frame rate.
+        /// The field `FPS`: the highest output frame rate. `None`: the frame rate of the
+        /// settings.
+        #[serde(default)]
+        max_fps: Option<u32>,
+    },
+    /// A fixed video bitrate and no size limit: the `Custom` target with the size mode
+    /// `Bitrate` (Advanced mode).
+    Bitrate {
+        /// Video bitrate in bits per second.
+        video_bitrate: u32,
+        /// The field `Resolution`, as in [`ExportTarget::Custom`].
+        #[serde(default)]
+        max_height: Option<u32>,
+        /// The field `FPS`, as in [`ExportTarget::Custom`].
+        #[serde(default)]
+        max_fps: Option<u32>,
+    },
+    /// Constant quality 1 to 100 (100 = best) and no size limit: the `Custom` target with the
+    /// size mode `Quality` (Advanced mode).
+    Quality {
+        /// Quality 1 to 100.
+        quality: u8,
+        /// The field `Resolution`, as in [`ExportTarget::Custom`].
+        #[serde(default)]
+        max_height: Option<u32>,
+        /// The field `FPS`, as in [`ExportTarget::Custom`].
         #[serde(default)]
         max_fps: Option<u32>,
     },
 }
 
 impl ExportTarget {
-    /// Return the byte limit for this target, or `None` for [`ExportTarget::Original`].
+    /// Return the byte limit for this target, or `None` for a target without one
+    /// ([`ExportTarget::Original`], [`ExportTarget::Bitrate`], [`ExportTarget::Quality`]).
     pub const fn limit_bytes(self) -> Option<u64> {
         match self {
-            ExportTarget::Original => None,
+            ExportTarget::Original
+            | ExportTarget::Bitrate { .. }
+            | ExportTarget::Quality { .. } => None,
             ExportTarget::Fit20Mb => Some(DISCORD_FREE_LIMIT_BYTES),
             ExportTarget::Fit50Mb => Some(DISCORD_NITRO_BASIC_LIMIT_BYTES),
             ExportTarget::Custom { limit_bytes, .. } => Some(limit_bytes),
         }
     }
 
-    /// The target of the export engine.
-    pub const fn to_export(self) -> fn8_export::ExportTarget {
+    /// The limit of the clip that an export to this target makes from a source with the limit
+    /// `source_limit`: `Original` keeps the limit of the source, `Bitrate` and `Quality` make a
+    /// clip with no limit.
+    pub const fn clip_limit(self, source_limit: Option<u64>) -> Option<u64> {
         match self {
-            ExportTarget::Original => fn8_export::ExportTarget::Original,
-            ExportTarget::Fit20Mb => fn8_export::ExportTarget::Fit {
-                limit_bytes: DISCORD_FREE_LIMIT_BYTES,
-                max_height: None,
-                max_fps: None,
-            },
-            ExportTarget::Fit50Mb => fn8_export::ExportTarget::Fit {
-                limit_bytes: DISCORD_NITRO_BASIC_LIMIT_BYTES,
-                max_height: None,
-                max_fps: None,
-            },
+            ExportTarget::Original => source_limit,
+            other => other.limit_bytes(),
+        }
+    }
+
+    /// The target of the export engine and the encode settings of the job. `settings` comes
+    /// from the config (`ExportSettings::from(&config.clip_encode())`). The targets `Original`,
+    /// `Fit 20 MB` and `Fit 50 MB` use it as it is. The `Custom`, `Bitrate` and `Quality`
+    /// targets set its resolution (`max_height`, `None` is `Auto`) and, with `max_fps`, its
+    /// frame rate, so the field `Resolution` has the meaning of the setting: a fixed size at
+    /// the highest frame rate, never larger than the source.
+    pub fn to_export(
+        self,
+        settings: &ExportSettings,
+    ) -> (fn8_export::ExportTarget, ExportSettings) {
+        let fit = |limit_bytes, max_height, max_fps| fn8_export::ExportTarget::Fit {
+            limit_bytes,
+            max_height,
+            max_fps,
+        };
+        let (target, fields) = match self {
+            ExportTarget::Original => (fn8_export::ExportTarget::Original, None),
+            ExportTarget::Fit20Mb => (fit(DISCORD_FREE_LIMIT_BYTES, None, None), None),
+            ExportTarget::Fit50Mb => (fit(DISCORD_NITRO_BASIC_LIMIT_BYTES, None, None), None),
             ExportTarget::Custom {
                 limit_bytes,
                 max_height,
                 max_fps,
-            } => fn8_export::ExportTarget::Fit {
-                limit_bytes,
+            } => (
+                fit(limit_bytes, max_height, max_fps),
+                Some((max_height, max_fps)),
+            ),
+            ExportTarget::Bitrate {
+                video_bitrate,
                 max_height,
                 max_fps,
-            },
+            } => (
+                fn8_export::ExportTarget::Bitrate { video_bitrate },
+                Some((max_height, max_fps)),
+            ),
+            ExportTarget::Quality {
+                quality,
+                max_height,
+                max_fps,
+            } => (
+                fn8_export::ExportTarget::Quality { quality },
+                Some((max_height, max_fps)),
+            ),
+        };
+        let mut settings = settings.clone();
+        if let Some((height, fps)) = fields {
+            settings.rule.resolution = fixed_resolution(height);
+            if let Some(fps) = fps {
+                settings.rule.max_fps = fps.clamp(1, MAX_FPS);
+            }
         }
+        (target, settings)
+    }
+}
+
+/// The [`Resolution`] of the field `Resolution`: `None` and a height that is not one of the 4
+/// fixed heights are `Auto` (a `Custom` target still caps the source at that height).
+fn fixed_resolution(height: Option<u32>) -> Resolution {
+    match height {
+        Some(720) => Resolution::P720,
+        Some(1080) => Resolution::P1080,
+        Some(1440) => Resolution::P1440,
+        Some(2160) => Resolution::P2160,
+        _ => Resolution::Auto,
     }
 }
 
@@ -328,7 +408,8 @@ pub struct ExportPrediction {
     pub target: ExportTarget,
     /// Length of the export in milliseconds, after the cuts and the speed of each part.
     pub output_ms: u32,
-    /// Active size limit in bytes, or `None` for Original.
+    /// Active size limit in bytes, or `None` for a target without one (Original, Bitrate,
+    /// Quality).
     pub limit_bytes: Option<u64>,
     /// Predicted output file size in bytes.
     pub predicted_bytes: u64,
@@ -338,7 +419,7 @@ pub struct ExportPrediction {
     pub audio_bitrate: u32,
     /// Selected output resolution (after the crop), frame rate, and quality floor flag.
     pub output: OutputFormat,
-    /// Whether `predicted_bytes` is at or below `limit_bytes` (always true for Original).
+    /// Whether `predicted_bytes` is at or below `limit_bytes` (always true without a limit).
     pub fits_limit: bool,
     /// Estimated time of the export in milliseconds on an RTX 4070 class GPU. Smooth adds
     /// the RIFE time.
@@ -377,6 +458,9 @@ pub enum ExportState {
     Done {
         /// The new clip.
         clip: ClipMeta,
+        /// True when fn8 put the new clip on the clipboard: the request asked for it, and no
+        /// later job with a copy ran or waited at the end of this job (the copy rule).
+        copied: bool,
     },
     /// The export failed. The source clip did not change.
     Failed {
@@ -412,6 +496,22 @@ pub struct QueuedExport {
     pub state: ExportState,
     /// When the job joined the queue, in Unix milliseconds.
     pub added_unix_ms: i64,
+    /// True after `Run now`: the job starts also while a game records with `Wait for game` on.
+    pub run_now: bool,
+}
+
+/// A graphics card of the PC for the row `GPU` of Settings > Clip (the command `list_gpus`).
+/// fn8 opens no encoder for the list: the encoders come from the vendor and the name of the
+/// card, and from the encoder line of the recorder for the card that records.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GpuInfo {
+    /// The DXGI adapter description, the value of `advanced.gpu`, for example
+    /// `AMD Radeon RX 7800 XT`.
+    pub name: String,
+    /// True when fn8 can record H.264 on the card (NVENC or AMF).
+    pub h264: bool,
+    /// True when fn8 can record AV1 on the card.
+    pub av1: bool,
 }
 
 /// Result of deleting a clip through the recycler.
@@ -502,14 +602,8 @@ pub fn predict_export_budget(
     } else {
         ExportMode::Reencode
     };
-    let plan = plan_source(
-        &source,
-        &req.edits,
-        req.target.to_export(),
-        mode,
-        encoding,
-        settings,
-    )?;
+    let (target, settings) = req.target.to_export(settings);
+    let plan = plan_source(&source, &req.edits, target, mode, encoding, &settings)?;
     Ok(ExportPrediction {
         target: req.target,
         output_ms: plan.output_ms,
@@ -883,6 +977,16 @@ mod tests {
             ExportTarget::Original,
             ExportTarget::Fit20Mb,
             ExportTarget::Fit50Mb,
+            ExportTarget::Bitrate {
+                video_bitrate: 20_000_000,
+                max_height: None,
+                max_fps: None,
+            },
+            ExportTarget::Quality {
+                quality: 80,
+                max_height: Some(1080),
+                max_fps: Some(60),
+            },
         ]
         .iter()
         .map(|t| serde_json::to_string(t).unwrap())
@@ -892,8 +996,91 @@ mod tests {
             [
                 r#"{"kind":"original"}"#,
                 r#"{"kind":"fit_20mb"}"#,
-                r#"{"kind":"fit_50mb"}"#
+                r#"{"kind":"fit_50mb"}"#,
+                r#"{"kind":"bitrate","video_bitrate":20000000,"max_height":null,"max_fps":null}"#,
+                r#"{"kind":"quality","quality":80,"max_height":1080,"max_fps":60}"#,
             ]
         );
+    }
+
+    /// A 1440p60 source, 30 s of it.
+    fn source_1440p(target: ExportTarget) -> ExportPredictionRequest {
+        let mut req = request(target, 400_000_000, 30_000);
+        (req.source_width, req.source_height) = (2560, 1440);
+        req
+    }
+
+    #[test]
+    fn the_resolution_field_of_custom_is_a_fixed_height_at_the_highest_frame_rate() {
+        let fluid = EncodeProfile::Fluid.encoding(true);
+        let custom = |max_height| ExportTarget::Custom {
+            limit_bytes: 20_000_000,
+            max_height,
+            max_fps: None,
+        };
+        // 1080p in 20 MB for 30 s: 1920 x 1080 at 60 fps, never the 30 fps of `Auto`.
+        let fixed = predict_export_budget(
+            &source_1440p(custom(Some(1080))),
+            fluid,
+            &ExportSettings::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            (fixed.output.width, fixed.output.height, fixed.output.fps),
+            (1920, 1080, 60)
+        );
+        // `Auto` in the field is the ladder, also when the setting is a fixed height.
+        let mut config = fn8_types::config::Config::default();
+        config.clip.resolution = Resolution::P720;
+        let settings = ExportSettings::from(&config.clip_encode());
+        let auto = predict_export_budget(&source_1440p(custom(None)), fluid, &settings).unwrap();
+        assert_eq!((auto.output.height, auto.output.fps), (1080, 60));
+        // `Fit 20 MB` uses the setting.
+        let fit =
+            predict_export_budget(&source_1440p(ExportTarget::Fit20Mb), fluid, &settings).unwrap();
+        assert_eq!((fit.output.width, fit.output.height), (1280, 720));
+        // A fixed height above the source keeps the source.
+        let small = request(custom(Some(2160)), 400_000_000, 30_000);
+        let kept = predict_export_budget(&small, fluid, &ExportSettings::default()).unwrap();
+        assert_eq!((kept.output.width, kept.output.height), (1920, 1080));
+    }
+
+    #[test]
+    fn bitrate_and_quality_targets_have_no_limit() {
+        let fluid = EncodeProfile::Fluid.encoding(true);
+        let bitrate = ExportTarget::Bitrate {
+            video_bitrate: 20_000_000,
+            max_height: None,
+            max_fps: None,
+        };
+        let p = predict_export_budget(&source_1440p(bitrate), fluid, &ExportSettings::default())
+            .unwrap();
+        assert_eq!(p.limit_bytes, None);
+        assert_eq!(p.video_bitrate, Some(20_000_000));
+        assert!(p.fits_limit);
+        // 30 s of 20 Mbps video and 128 kbps audio, plus 1 KB/s.
+        assert_eq!(p.predicted_bytes, 75_510_000);
+        let quality = ExportTarget::Quality {
+            quality: 80,
+            max_height: Some(1080),
+            max_fps: Some(30),
+        };
+        let q = predict_export_budget(&source_1440p(quality), fluid, &ExportSettings::default())
+            .unwrap();
+        assert_eq!(q.limit_bytes, None);
+        assert_eq!(
+            (q.output.width, q.output.height, q.output.fps),
+            (1920, 1080, 30)
+        );
+        // The estimate of fn8_export: 0.1 bits per pixel at quality 80.
+        assert_eq!(q.video_bitrate, Some(6_220_800));
+        // The clip that each target makes: Original keeps the limit of its source.
+        assert_eq!(quality.clip_limit(Some(20_000_000)), None);
+        assert_eq!(bitrate.clip_limit(Some(20_000_000)), None);
+        assert_eq!(
+            ExportTarget::Original.clip_limit(Some(20_000_000)),
+            Some(20_000_000)
+        );
+        assert_eq!(ExportTarget::Fit50Mb.clip_limit(None), Some(50_000_000));
     }
 }

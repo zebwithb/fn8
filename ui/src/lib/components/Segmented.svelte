@@ -21,7 +21,7 @@
   }
 </script>
 
-<div class="segmented" role="radiogroup" aria-label={aria} bind:this={group}>
+<div class="segmented" role="radiogroup" aria-label={aria} aria-disabled={disabled || undefined} bind:this={group}>
   {#each options as option (option.value)}
     <button
       class="segment"

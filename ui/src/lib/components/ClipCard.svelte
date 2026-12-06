@@ -6,6 +6,7 @@
   import Highlight from "./Highlight.svelte";
   import Icon from "./Icon.svelte";
   import Menu, { type MenuItem } from "./Menu.svelte";
+  import Mark from "./Mark.svelte";
   import SizeBadge from "./SizeBadge.svelte";
   import Thumb from "./Thumb.svelte";
 
@@ -18,7 +19,7 @@
     selected,
     isNew,
     copied,
-    fitPart,
+    fit,
     renaming,
     focusable,
     menu,
@@ -35,14 +36,14 @@
     onkeydown,
   }: {
     clip: ClipMeta;
-    /** The limit of the clip: its own, or the limit of the config. */
-    limit: number;
+    /** The limit of the clip, or `null` for a clip with no limit (Bitrate or Quality). */
+    limit: number | null;
     query: string;
     selected: boolean;
     isNew: boolean;
     copied: boolean;
-    /** Progress of a Fit of this card, 0 to 1. `null`: no Fit runs. */
-    fitPart: number | null;
+    /** The Fit of this card: `queued`, or `part` of it done (0 to 1). `null`: no Fit. */
+    fit: { queued: boolean; part: number } | null;
     renaming: boolean;
     /** The card is the Tab stop of the grid. */
     focusable: boolean;
@@ -62,10 +63,10 @@
     onkeydown: (event: KeyboardEvent) => void;
   } = $props();
 
-  const over = $derived(clip.bytes > limit);
+  const over = $derived(limit !== null && clip.bytes > limit);
   const label = $derived(
     `${clip.title ? `${clip.title}, ` : ""}${clip.game}, ${Math.round(clip.duration_ms / 1000)} seconds, ` +
-      `${mb(clip.bytes)} of ${limitMb(limit)} megabytes${over ? ", over the limit" : ""}`,
+      (limit === null ? `${mb(clip.bytes)} megabytes` : `${mb(clip.bytes)} of ${limitMb(limit)} megabytes${over ? ", over the limit" : ""}`),
   );
   const favoriteLabel = $derived(clip.favorite ? "Unfavorite" : "Favorite");
   /** Tab order of the controls in the card: only in the card that is the Tab stop. */
@@ -179,13 +180,17 @@
     </p>
   </div>
   <div class="card-foot">
-    {#if fitPart !== null}
+    {#if fit !== null && fit.queued}
+      <span class="card-progress"><Mark kind="wait" /><span>Queued</span></span>
+    {:else if fit !== null}
       <div class="card-progress">
-        <span data-content>{Math.round(fitPart * 100)}%</span>
-        <div class="progress" role="progressbar" aria-valuenow={Math.round(fitPart * 100)} aria-valuemin="0" aria-valuemax="100" aria-label="Fit {limitMb(limit)} MB">
-          <div class="progress-fill" style:width="{fitPart * 100}%"></div>
+        <span data-content>{Math.round(fit.part * 100)}%</span>
+        <div class="progress" role="progressbar" aria-valuenow={Math.round(fit.part * 100)} aria-valuemin="0" aria-valuemax="100" aria-label="Fit {limitMb(limit ?? 0)} MB">
+          <div class="progress-fill" style:width="{fit.part * 100}%"></div>
         </div>
       </div>
+    {/if}
+    {#if fit !== null}
       <button
         class="btn"
         type="button"
@@ -202,8 +207,8 @@
           class="btn btn--primary"
           type="button"
           tabindex={inner}
-          aria-label="Fit {limitMb(limit)} MB"
-          title="Fit {limitMb(limit)} MB"
+          aria-label="Fit {limitMb(limit ?? 0)} MB"
+          title="Fit {limitMb(limit ?? 0)} MB"
           onclick={(event) => {
             event.stopPropagation();
             onfit();

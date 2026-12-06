@@ -1,7 +1,8 @@
 //! Tauri 2 desktop UI of fn8 (`fn8-ui.exe`). Work packages WP-U1, WP-U2 and WP-U3.
 //!
-//! The UI process starts on request and exits when its window closes. It
-//! never keeps a tray icon or a hidden window, so it costs nothing during play.
+//! The UI process starts on request and exits when its window closes, or after the last
+//! export job when the window closed during exports. It never keeps a tray icon, so it costs
+//! nothing during play.
 //!
 //! # API contract
 //!
@@ -16,15 +17,23 @@
 //!   [`Backend::set_clip_edits`]), the waveform of a track ([`Backend::track_levels`],
 //!   `fn8_media::track_levels`) and its decoded sound ([`Backend::decode_track`],
 //!   [`TrackAudio`], sent as raw bytes by the command `decode_track`).
-//! - [`ExportQueue`] (WP-X4): the exports of the editor and the library. One worker thread
-//!   runs one job at a time, in the order of the queue; each job keeps the request and the
-//!   config of its add ([`ExportTask`]). The commands: `queue_export(request)` (checks the
+//! - [`ExportQueue`] (WP-X4, WP-U6): the exports of the editor and the library. One worker
+//!   thread runs one job at a time, in the order of the queue; each job keeps the request and
+//!   the config of its add ([`ExportTask`]). The commands: `queue_export(request)` (checks the
 //!   request and returns the job ID at once), `export_jobs` (the list of [`QueuedExport`]:
 //!   ID, clip, target, [`ExportState`], added time), `cancel_export_job(id)` (a queued job
-//!   never runs, a running job stops within 1 s and deletes its `.part` file) and
-//!   `clear_finished_exports`. Each change sends [`UiEvent::Exports`] with the full list (at
-//!   most one event for each 1% of a job). The queue lives in memory; the exit of the app
+//!   never runs, a running job stops within 1 s and deletes its `.part` file),
+//!   `retry_export_job(id)` (a failed or cancelled job joins the end again with its first
+//!   request and config), `run_exports_now` (the jobs that wait for the game start) and
+//!   `clear_finished_exports`. `Wait for game` (`ui.wait_for_game`): no new job starts while
+//!   the recorder records a game. The copy rule: only the last job with a copy copies. Each
+//!   change sends [`UiEvent::Exports`] with the full list (at most one event for each 1% of a
+//!   job). The queue lives in memory. A close of the window with unfinished jobs hides the
+//!   window, and the app exits after the last job ([`close_rule`]); any other exit of the app
 //!   cancels the jobs and waits for the running export to stop.
+//! - [`gpus`] (WP-U6): the command `list_gpus` ([`GpuInfo`]): the graphics cards of
+//!   `fn8_capture::adapters` with their encoders, for the row `GPU` of Settings > Clip. It
+//!   opens no encoder.
 //! - [`RealBackend`]: the release backend. Clip library (`fn8-library`), the
 //!   config file, the clipboard (`fn8-shell`), the Recycle Bin ([`RecycleBin`]),
 //!   the recorder pipe (`fn8-ipc`), the export engine (`fn8-export`) and the
@@ -47,7 +56,7 @@
 //!   [`Backend::smooth_available`] tells the editor whether the Smooth export can run.
 //! - [`SingleInstanceGuard`]: one `fn8-ui.exe` per user session. It does not
 //!   touch `fn8.exe`. [`focus_running_window`]: a second start brings the open
-//!   window to the front.
+//!   window to the front, and shows it when a close hid it for the export queue.
 //! - [`run`] and [`run_with_backend`]: start the window. The window has
 //!   square corners (`DWMWCP_DONOTROUND`) and a title bar in the theme color.
 //!   [`run`] first starts `fn8.exe` from its own folder, hidden, when the
@@ -72,12 +81,14 @@ compile_error!("fn8-ui is a Windows app: it needs the Windows shell, clipboard a
 
 pub mod backend;
 mod clipboard;
+pub mod close_rule;
 pub mod commands;
 pub mod config_store;
 mod drag;
 pub mod error;
 pub mod export_queue;
 pub mod games;
+pub mod gpus;
 pub mod real;
 mod shell_icons;
 pub mod single_instance;
@@ -92,6 +103,7 @@ use fn8_types::config::Theme;
 use tauri::{Emitter, Manager};
 
 pub use backend::{Backend, EventSink, MockAuditLog, MockBackend, RecordingRecycler, Recycler};
+pub use close_rule::{CloseAction, CloseRule};
 pub use commands::AppState;
 pub use error::BackendError;
 pub use export_queue::{ExportQueue, ExportTask};
@@ -99,9 +111,9 @@ pub use real::{RealBackend, RealPaths, RecycleBin};
 pub use single_instance::{SingleInstanceGuard, UI_INSTANCE_MUTEX, focus_running_window};
 pub use types::{
     AppInfo, ClipFilter, ClipSort, DeletedClip, ExportPrediction, ExportPredictionRequest,
-    ExportRequest, ExportState, ExportTarget, GameProgram, GameScan, HotkeyTestResult, InputDevice,
-    QueuedExport, RunningProgram, StorageUsage, TrackAudio, UI_EVENT, UiEvent, UpdateInfo,
-    predict_export_budget, profile_encoding, vk_to_label,
+    ExportRequest, ExportState, ExportTarget, GameProgram, GameScan, GpuInfo, HotkeyTestResult,
+    InputDevice, QueuedExport, RunningProgram, StorageUsage, TrackAudio, UI_EVENT, UiEvent,
+    UpdateInfo, predict_export_budget, profile_encoding, vk_to_label,
 };
 
 /// Start the window with the [`RealBackend`] of the current Windows user.
@@ -128,8 +140,10 @@ pub fn run(updated: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
 /// `tauri.conf.json`, plus the configured folder added here). The recorder
 /// events of the backend and the events of the export queue go to the window as the event
 /// [`UI_EVENT`]. `updated` is the version of a finished update (the command `take_updated`).
-/// The exit of the app (the window closes, or an update installs) cancels the export jobs
-/// and waits until the running export stopped and deleted its `.part` file.
+/// A close of the window while exports run or wait hides the window; the app exits after the
+/// last job ([`CloseRule`]). Each other exit of the app (an empty queue, an update that
+/// installs, the system) cancels the export jobs and waits until the running export stopped
+/// and deleted its `.part` file.
 pub fn run_with_backend(
     backend: Arc<dyn Backend>,
     updated: Option<String>,
@@ -138,12 +152,25 @@ pub fn run_with_backend(
 
     let app = tauri::Builder::default()
         .manage(app_state)
+        .manage(CloseRule::default())
         .setup(move |app| {
             let folder = backend.storage_usage()?.clip_folder;
             app.asset_protocol_scope().allow_directory(&folder, true)?;
 
             let handle = app.handle().clone();
             let sink: EventSink = Arc::new(move |event: UiEvent| {
+                match &event {
+                    // A new recorder state: `Wait for game` can let a job start.
+                    UiEvent::Status { .. } => handle.state::<AppState>().exports().wake(),
+                    UiEvent::Exports { jobs } => {
+                        let unfinished = jobs.iter().any(|job| !job.state.is_finished());
+                        if handle.state::<CloseRule>().on_queue_change(unfinished) {
+                            // The window hid for the exports, and the last job ended.
+                            handle.exit(0);
+                        }
+                    }
+                    _ => {}
+                }
                 if let Err(err) = handle.emit(UI_EVENT, event) {
                     tracing::warn!("cannot send an event to the window: {err}");
                 }
@@ -163,11 +190,32 @@ pub fn run_with_backend(
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::ScaleFactorChanged { .. } = event
-                && window.label() == "main"
-                && let Some(window) = window.get_webview_window("main")
-            {
-                apply_window_icon(&window);
+            if window.label() != "main" {
+                return;
+            }
+            match event {
+                tauri::WindowEvent::ScaleFactorChanged { .. } => {
+                    if let Some(window) = window.get_webview_window("main") {
+                        apply_window_icon(&window);
+                    }
+                }
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    let queue = window.state::<AppState>();
+                    let rule = window.state::<CloseRule>();
+                    if rule.on_close(queue.exports().has_unfinished()) == CloseAction::Hide {
+                        api.prevent_close();
+                        if let Err(err) = window.hide() {
+                            tracing::warn!("cannot hide the window: {err}");
+                        }
+                        // The last job can end between the check and the hide.
+                        if rule.on_queue_change(queue.exports().has_unfinished()) {
+                            window.app_handle().exit(0);
+                        }
+                    }
+                }
+                // A second start showed the hidden window: the app stays open.
+                tauri::WindowEvent::Focused(true) => window.state::<CloseRule>().on_focus(),
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -194,6 +242,8 @@ pub fn run_with_backend(
             commands::export_jobs,
             commands::cancel_export_job,
             commands::clear_finished_exports,
+            commands::retry_export_job,
+            commands::run_exports_now,
             commands::smooth_available,
             commands::get_clip_edits,
             commands::set_clip_edits,
@@ -209,6 +259,7 @@ pub fn run_with_backend(
             commands::game_programs,
             commands::check_game_folder,
             commands::list_input_devices,
+            commands::list_gpus,
             commands::pick_folder,
             commands::pick_program,
             commands::check_update,

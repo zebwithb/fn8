@@ -3,12 +3,13 @@
 
   import { app, checkUpdateNow, errorText, saveConfig, showSnack } from "../app.svelte";
   import { backend } from "../backend";
-  import { hasAv1 } from "../budget";
+  import { clipEncode, hasAv1, MAX_BITS_PER_PIXEL, MIN_BITS_PER_PIXEL, NO_AV1_MARK, profileEncoding, resolutionHeight } from "../budget";
   import Help from "../components/Help.svelte";
   import Icon from "../components/Icon.svelte";
   import InfoBar from "../components/InfoBar.svelte";
   import KeysList from "../components/KeysList.svelte";
-  import Mark from "../components/Mark.svelte";
+  import Mark, { type MarkKind } from "../components/Mark.svelte";
+  import Menu, { type MenuItem } from "../components/Menu.svelte";
   import Segmented from "../components/Segmented.svelte";
   import Select from "../components/Select.svelte";
   import Slider from "../components/Slider.svelte";
@@ -16,8 +17,22 @@
   import Switch from "../components/Switch.svelte";
   import UpdateBar from "../components/UpdateBar.svelte";
   import { newEdits } from "../edits";
-  import { codeToVk, format, isFunctionKey, mb, reservedKeyName, versionText, vkLabel } from "../format";
-  import type { AppInfo, AudioSource, CaptureMode, Config, EncodeProfile, ExportPrediction, InputDevice, Theme } from "../types";
+  import { codeToVk, format, isFunctionKey, limitMb, mbps, reservedKeyName, versionText, vkLabel } from "../format";
+  import type {
+    AppInfo,
+    AudioSource,
+    CaptureMode,
+    Config,
+    EncodeProfile,
+    EncoderSpeed,
+    ExportPrediction,
+    ExportTarget,
+    GpuInfo,
+    InputDevice,
+    Resolution,
+    SizeMode,
+    Theme,
+  } from "../types";
   import { checkButton } from "../update_check";
   import GamesSection, { GAMES_KEYS } from "./GamesSection.svelte";
 
@@ -32,6 +47,7 @@
   const KEYS: [string, string][] = [
     ["Tab", "Next"],
     ["Up/Down", "Section"],
+    ["Q", "Queue"],
     ["Ctrl+1", "Library"],
   ];
   /** Programs that also use F8 by default. */
@@ -46,6 +62,37 @@
   ];
   /** "Buffer restarts" shows this long. */
   const RESTART_NOTICE_MS = 4_000;
+  /** The rows of Settings > Clip of design/v2/spec.md section 15.5. */
+  const RESOLUTIONS: { value: Resolution; label: string }[] = [
+    { value: "auto", label: "Auto" },
+    { value: "720p", label: "720p" },
+    { value: "1080p", label: "1080p" },
+    { value: "1440p", label: "1440p" },
+    { value: "2160p", label: "4K" },
+  ];
+  const SIZE_MODES: { value: SizeMode; label: string }[] = [
+    { value: "limit", label: "Limit" },
+    { value: "bitrate", label: "Bitrate" },
+    { value: "quality", label: "Quality" },
+  ];
+  const FLOOR_MODES = [
+    { value: "auto", label: "Auto" },
+    { value: "custom", label: "Custom" },
+  ];
+  const FRAME_RATES = [30, 60, 120, 144, 240].map((fps) => ({ value: fps, label: String(fps) }));
+  const AUDIO_BITRATES = [96, 128, 160, 192, 256, 320].map((kbps) => ({ value: kbps * 1000, label: `${kbps} kbps` }));
+  const SPEEDS: { value: EncoderSpeed; label: string }[] = [
+    { value: "fast", label: "Fast" },
+    { value: "balanced", label: "Balanced" },
+    { value: "slow", label: "Slow" },
+  ];
+  /** The limits in MB without and with Advanced mode; the custom field accepts 1 MB up to the last. */
+  const LIMITS = [20, 50];
+  const LIMITS_ADVANCED = [20, 50, 100, 500, 1000];
+  const MAX_LIMIT_MB = 50;
+  const MAX_LIMIT_MB_ADVANCED = 10_000;
+  const TIP_ENCODER = "The encoder that the recorder uses now.";
+  const NO_ENCODER = "No video encoder on this GPU";
 
   const current = $derived<Section>(SECTIONS.find((name) => name.toLowerCase() === section) ?? "Clip");
   const config = $derived(app.config);
@@ -55,7 +102,12 @@
   let restarts = $state(false);
   let restartTimer: number | undefined;
   let output = $state<ExportPrediction | null>(null);
+  /** The user selected `Custom` in `Limit`: the field shows also for 20 MB or 50 MB. */
   let customLimit = $state(false);
+  /** The graphics cards for the row `GPU`. `null`: not read yet, or the list failed. */
+  let gpus = $state<GpuInfo[] | null>(null);
+  let gpuOpen = $state(false);
+  let gpuButton = $state<HTMLButtonElement | null>(null);
   let storageFolder = $state("");
 
   type KeyNotice = { kind: "ok" | "warning" | "error"; title: string; detail?: string; tip: string; retry?: boolean };
@@ -90,32 +142,84 @@
     }
   }
 
-  // The output format of the recorder for this length, limit and profile: the
-  // budget of the Rust side, with the screen as the source. The backend reads
-  // the profile from the config and the AV1 support from the status.
+  /**
+   * The picture that fn8 records now (spec section 15.3 rule 4). A fixed height above the
+   * picture of the game: the recorder records the game size, so its encoder line gives it.
+   * Else the main screen.
+   */
+  const recorded = $derived.by(() => {
+    const main = { width: Math.round(screen.width * devicePixelRatio), height: Math.round(screen.height * devicePixelRatio) };
+    const fixed = config ? resolutionHeight(config.clip.resolution) : null;
+    const status = app.status;
+    const line = /(\d+)x(\d+) /.exec(status?.encoder ?? "");
+    const recording = status?.state === "buffering" || status?.state === "saving";
+    if (fixed !== null && recording && line && Number(line[2]) < Math.min(fixed, main.height)) return { width: Number(line[1]), height: Number(line[2]) };
+    return main;
+  });
+  const encode = $derived(config ? clipEncode(config) : null);
+
+  // The output format of the recorder for this length, size rule, resolution and profile:
+  // the budget of the Rust side, with `recorded` as the picture. The backend reads the profile
+  // and the settings from the config and the AV1 support from the status.
   $effect(() => {
-    if (!config) return;
+    if (!config || !encode) return;
     const seconds = config.clip.seconds;
+    const height = resolutionHeight(config.clip.resolution);
+    const size = encode.size;
+    const target: ExportTarget =
+      size.kind === "limit"
+        ? { kind: "custom", limit_bytes: size.bytes, max_height: height, max_fps: null }
+        : size.kind === "bitrate"
+          ? { kind: "bitrate", video_bitrate: size.bps, max_height: height, max_fps: null }
+          : { kind: "quality", quality: size.quality, max_height: height, max_fps: null };
     // Read here so that a new profile or a new AV1 report predicts again.
     void [config.clip.profile, app.status?.encoder];
     void backend
       .predictExport({
-        source_width: Math.round(screen.width * devicePixelRatio),
-        source_height: Math.round(screen.height * devicePixelRatio),
-        source_fps: config.capture.max_fps,
+        source_width: recorded.width,
+        source_height: recorded.height,
+        source_fps: encode.rule.max_fps,
         source_bytes: 1_000_000_000_000,
         source_duration_ms: seconds * 1000,
         edits: newEdits(seconds * 1000),
         keyframe_copy: false,
-        target: { kind: "custom", limit_bytes: config.clip.limit_bytes, max_height: null, max_fps: null },
-        audio_bitrate: config.audio.bitrate,
+        target,
+        audio_bitrate: encode.audio_bitrate,
       })
       .then((p) => (output = p), () => (output = null));
   });
 
+  // The graphics cards, read each time the section Clip opens with Advanced on.
   $effect(() => {
-    if (config && config.clip.limit_bytes !== 20_000_000 && config.clip.limit_bytes !== 50_000_000) customLimit = true;
+    if (current !== "Clip" || !config?.advanced.enabled) return;
+    void backend.listGpus().then(
+      (list) => (gpus = list),
+      () => (gpus = null),
+    );
   });
+
+  /** The limit in effect: Advanced off shows at most 50 MB (spec section 15.4). */
+  const limitMaxMb = $derived(config?.advanced.enabled ? MAX_LIMIT_MB_ADVANCED : MAX_LIMIT_MB);
+  const limitOptions = $derived([
+    ...(config?.advanced.enabled ? LIMITS_ADVANCED : LIMITS).map((value) => ({ value: String(value), label: value === 1000 ? "1 GB" : `${value} MB` })),
+    { value: "custom", label: "Custom" },
+  ]);
+  const limitValue = $derived.by(() => {
+    const shown = Math.min(config?.clip.limit_bytes ?? 0, limitMaxMb * 1_000_000) / 1_000_000;
+    return customLimit || !limitOptions.some((option) => option.value === String(shown)) ? "custom" : String(shown);
+  });
+
+  function chooseLimit(value: string) {
+    customLimit = value === "custom";
+    if (value !== "custom") void update((next) => (next.clip.limit_bytes = Number(value) * 1_000_000), true);
+  }
+
+  /** The custom limit: whole MB from 1 to 50 MB, or to 10000 MB with Advanced on. A value outside goes back into the range. */
+  function setCustomLimit(input: HTMLInputElement) {
+    const value = Math.min(Math.max(Math.round(input.valueAsNumber || 25), 1), limitMaxMb);
+    input.value = String(value);
+    void update((next) => (next.clip.limit_bytes = value * 1_000_000), true);
+  }
 
   $effect(() => {
     if (current === "Save" && config?.hotkey.save_vk === 0x77) {
@@ -212,6 +316,73 @@
   const lowQuality = $derived(output?.output.below_quality_floor ?? false);
   /** The recorder runs H.264 because the graphics card has no AV1 encoder. */
   const noAv1 = $derived((config?.clip.profile ?? "classic") !== "classic" && !hasAv1(app.status ?? null));
+  /** The quality floor of the codec of the profile, in bits per pixel. */
+  const codecFloor = $derived(MIN_BITS_PER_PIXEL[profileEncoding(config?.clip.profile ?? "fluid", hasAv1(app.status ?? null)).codec]);
+  /** A fixed height above the source: fn8 records the source size (spec section 15.3 rule 6). */
+  const aboveSource = $derived.by(() => {
+    const fixed = config ? resolutionHeight(config.clip.resolution) : null;
+    return fixed !== null && recorded.height < fixed;
+  });
+  const limitTip = $derived.by(() => {
+    const mode = config?.advanced.enabled ? config.advanced.size_mode : "limit";
+    if (mode !== "limit") return `Size is ${mode === "bitrate" ? "Bitrate" : "Quality"}, so a clip has no size limit and can be too large for Discord.`;
+    return config?.advanced.enabled
+      ? "Each new clip fits this limit, but fn8 uses no more than 0.2 bits per pixel."
+      : "Discord free is 20 MB and Nitro Basic is 50 MB, and each new clip fits this limit.";
+  });
+  /** The tooltip of `Low quality`: the limit that a fixed size needs (spec section 15.3 rule 7), else the advice of version 2. */
+  const lowQualityTip = $derived.by(() => {
+    if (!config || !encode || !output) return "";
+    const seconds = config.clip.seconds;
+    const fixed = RESOLUTIONS.find((r) => r.value === config.clip.resolution && r.value !== "auto");
+    const size = encode.size;
+    if (size.kind === "bitrate") return `${mbps(size.bps)} Mbps is low for this picture, so use a smaller resolution or a higher bitrate.`;
+    if (size.kind === "quality" || !fixed) return `${seconds} s is long for ${limitMb(size.kind === "limit" ? size.bytes : 0)} MB, so use a shorter length or a higher limit.`;
+    const floor = encode.rule.min_bits_per_pixel ?? codecFloor;
+    const { width, height, fps } = output.output;
+    const needMb = Math.ceil(((floor * width * height * fps + encode.audio_bitrate) * seconds) / 8 / 0.95 / 1_000_000);
+    return `${fixed.label} needs ${needMb} MB for ${seconds} s, so use Auto or a higher limit.`;
+  });
+  const profileTip = $derived.by(() => {
+    if (!output || !encode) return "How fn8 encodes each clip.";
+    if (encode.size.kind === "quality") {
+      const { width, height, fps } = output.output;
+      const most = Math.round((2 * MAX_BITS_PER_PIXEL * width * height * fps * (config?.clip.seconds ?? 30)) / 8 / 1_000_000);
+      return `How fn8 encodes each clip, now with ${most} MB of memory at most.`;
+    }
+    if (output.video_bitrate === null) return "How fn8 encodes each clip.";
+    return `How fn8 encodes each clip, now at video ${mbps(output.video_bitrate)} Mbps and ${Math.round(output.predicted_bytes / 1_000_000)} MB of memory.`;
+  });
+  const sizeTip = $derived.by(() => {
+    if (config?.advanced.size_mode === "bitrate" && output) {
+      return `Each clip of ${config.clip.seconds} s is ${(output.predicted_bytes / 1_000_000).toFixed(1)} MB at this bitrate, and fn8 keeps that much in memory.`;
+    }
+    if (config?.advanced.size_mode === "quality") return "100 is the best picture, and the size of a clip depends on the game.";
+    return "Limit fits each clip to a size, Bitrate sets the video bitrate, and Quality keeps one picture quality.";
+  });
+  /** A saved graphics card that is not in the PC: fn8 uses Auto, and the config keeps the name. */
+  const gpuMissing = $derived(config?.advanced.gpu != null && gpus !== null && !gpus.some((gpu) => gpu.name === config?.advanced.gpu));
+  const gpuItems = $derived<MenuItem[]>([
+    { label: "Auto", checked: config?.advanced.gpu == null, run: () => void update((next) => (next.advanced.gpu = null), true) },
+    ...(gpus ?? []).map((gpu) => ({
+      label: gpu.name,
+      data: { detail: gpu.av1 ? "AV1 · H.264" : gpu.h264 ? "H.264" : "None", title: gpu.name },
+      checked: config?.advanced.gpu === gpu.name,
+      disabled: !gpu.h264,
+      run: () => void update((next) => (next.advanced.gpu = gpu.name), true),
+    })),
+  ]);
+  /** The row `Encoder` (spec section 15.6): the encoder line of the recorder and its state. */
+  const encoderView = $derived.by((): { text: string; mark: MarkKind | null; tip: string; off: boolean } => {
+    const status = app.status;
+    if (status?.state === "error") {
+      const tip = status.error === NO_ENCODER ? "This graphics card has no video encoder, so select a different GPU." : TIP_ENCODER;
+      return { text: status.error ?? "Error", mark: "fail", tip, off: false };
+    }
+    if (!status || status.encoder === "") return { text: "Off", mark: null, tip: TIP_ENCODER, off: true };
+    if (status.encoder.includes(NO_AV1_MARK)) return { text: status.encoder, mark: "warning", tip: "This graphics card has no AV1 encoder, so fn8 uses H.264.", off: false };
+    return { text: status.encoder, mark: null, tip: TIP_ENCODER, off: false };
+  });
   const audioOff = $derived(config ? config.audio.source === "off" && !config.audio.microphone : false);
   const savedMic = $derived(config?.audio.microphone_device ?? null);
   /** The saved microphone is not active now: fn8 records the default device. */
@@ -228,9 +399,9 @@
   });
 </script>
 
-{#snippet row(name: string, tip: string, control: import("svelte").Snippet)}
+{#snippet row(name: string, tip: string, control: import("svelte").Snippet, up = false)}
   <div class="setting">
-    <div class="setting-name"><span>{name}</span><Help subject={name} text={tip} /></div>
+    <div class="setting-name"><span>{name}</span><Help subject={name} text={tip} {up} /></div>
     <div class="setting-control">{@render control()}</div>
   </div>
 {/snippet}
@@ -264,6 +435,8 @@
         {/if}
 
         {#if current === "Clip"}
+          {@const advancedOn = c.advanced.enabled}
+          {@const sizeMode = advancedOn ? c.advanced.size_mode : "limit"}
           {#snippet length()}
             <Select
               options={[15, 30, 45, 60, 90, 120].map((s) => ({ value: s, label: `${s} s` }))}
@@ -274,35 +447,41 @@
           {/snippet}
           {@render row("Length", "fn8 keeps this much of the game in memory.", length)}
           {#snippet limit()}
-            <Segmented
-              options={[
-                { value: "20", label: "20 MB" },
-                { value: "50", label: "50 MB" },
-                { value: "custom", label: "Custom" },
-              ]}
-              value={customLimit ? "custom" : String(c.clip.limit_bytes / 1_000_000)}
-              aria="Limit"
-              onchange={(value) => {
-                customLimit = value === "custom";
-                if (value !== "custom") void update((next) => (next.clip.limit_bytes = Number(value) * 1_000_000), true);
-              }}
-            />
-            {#if customLimit}
-              <input
-                class="input input--number"
-                type="number"
-                min="1"
-                max="1000"
-                aria-label="Limit in MB"
-                value={c.clip.limit_bytes / 1_000_000}
-                onchange={(event) => {
-                  const value = Math.min(Math.max(Math.round(event.currentTarget.valueAsNumber || 25), 1), 1000);
-                  void update((next) => (next.clip.limit_bytes = value * 1_000_000), true);
-                }}
-              /><span class="field-unit">MB</span>
+            {#if sizeMode !== "limit"}
+              <Mark kind="info" /><span>No limit</span>
+            {:else}
+              <Segmented options={limitOptions} value={limitValue} aria="Limit" onchange={chooseLimit} />
+              {#if limitValue === "custom"}
+                <input
+                  class="input input--number"
+                  type="number"
+                  min="1"
+                  max={limitMaxMb}
+                  aria-label="Limit in MB"
+                  value={Math.min(c.clip.limit_bytes, limitMaxMb * 1_000_000) / 1_000_000}
+                  onchange={(event) => setCustomLimit(event.currentTarget)}
+                /><span class="field-unit">MB</span>
+              {/if}
             {/if}
           {/snippet}
-          {@render row("Limit", "Discord free is 20 MB and Nitro Basic is 50 MB, and each new clip fits this limit.", limit)}
+          {@render row("Limit", limitTip, limit)}
+          {#snippet resolution()}
+            <Segmented options={RESOLUTIONS} value={c.clip.resolution} aria="Resolution" onchange={(value) => update((next) => (next.clip.resolution = value), true)} />
+            {#if output}
+              <span class="clip-output"
+                >{#if aboveSource}<Mark kind="info" />{/if}<span data-content>{format(output.output.width, output.output.height, output.output.fps)}</span
+                >{#if aboveSource}<Help
+                    subject="Output"
+                    text="The game picture is {recorded.width} x {recorded.height}, and fn8 never makes a picture larger."
+                    end
+                  />{/if}</span
+              >
+            {/if}
+          {/snippet}
+          {@render row("Resolution", `Auto picks the largest picture that stays sharp, and a fixed size always has ${encode?.rule.max_fps ?? 60} fps.`, resolution)}
+          {#if lowQuality}
+            <InfoBar kind="warning" title="Low quality" tip={lowQualityTip} />
+          {/if}
           {#snippet profile()}
             {#if noAv1}
               <Mark kind="warning" /><span data-content>No AV1</span><Help subject="No AV1" text="This graphics card has no AV1 encoder, so fn8 uses H.264." />
@@ -322,26 +501,136 @@
                 >
               {/each}
             </div>
-            <span data-content>{output ? format(output.output.width, output.output.height, output.output.fps) : ""}</span>
           {/snippet}
-          {@render row(
-            "Profile",
-            output && output.video_bitrate !== null
-              ? `The picture that fits this length and limit, at video ${(output.video_bitrate / 1_000_000).toFixed(2)} Mbps and ${mb(output.predicted_bytes).replace(/\.\d$/, "")} MB of memory.`
-              : "The picture that fits this length and limit.",
-            profile,
-          )}
-          {#if lowQuality}
-            <InfoBar
-              kind="warning"
-              title="Low quality"
-              tip="{c.clip.seconds} s is long for {c.clip.limit_bytes / 1_000_000} MB, so use a shorter length or a higher limit."
-            />
-          {/if}
+          {@render row("Profile", profileTip, profile)}
           {#snippet autoCopy()}
             <Switch aria="Auto copy" checked={c.clip.copy_to_clipboard} onchange={(on) => update((next) => (next.clip.copy_to_clipboard = on))} />
           {/snippet}
           {@render row("Auto copy", "After each save, press Ctrl+V in Discord.", autoCopy)}
+          <h2 class="day-header day-header--switch">
+            <span class="label">Advanced</span><Help
+              subject="Advanced"
+              text="Advanced adds larger limits, bitrate and quality modes, the encoder speed and the GPU choice."
+            /><Switch aria="Advanced" checked={advancedOn} onchange={(on) => update((next) => (next.advanced.enabled = on), true)} />
+          </h2>
+          {#if advancedOn}
+            {#snippet size()}
+              <Segmented options={SIZE_MODES} value={c.advanced.size_mode} aria="Size" onchange={(value) => update((next) => (next.advanced.size_mode = value), true)} />
+              {#if c.advanced.size_mode === "bitrate"}
+                <input
+                  class="input input--number"
+                  type="number"
+                  min="1"
+                  max="200"
+                  aria-label="Bitrate in Mbps"
+                  value={c.advanced.video_bitrate / 1_000_000}
+                  onchange={(event) => {
+                    const value = Math.min(Math.max(Math.round(event.currentTarget.valueAsNumber || 20), 1), 200);
+                    event.currentTarget.value = String(value);
+                    void update((next) => (next.advanced.video_bitrate = value * 1_000_000), true);
+                  }}
+                /><span class="field-unit">Mbps</span>
+              {:else if c.advanced.size_mode === "quality"}
+                <Slider value={c.advanced.quality} aria="Quality" min={1} onchange={(value) => update((next) => (next.advanced.quality = value), true)} />
+                <span data-content>{c.advanced.quality}</span>
+              {/if}
+            {/snippet}
+            {@render row("Size", sizeTip, size)}
+            {#snippet floor()}
+              <Segmented
+                options={FLOOR_MODES}
+                value={c.advanced.min_bits_per_pixel === null ? "auto" : "custom"}
+                aria="Floor"
+                disabled={c.advanced.size_mode === "quality"}
+                onchange={(value) => update((next) => (next.advanced.min_bits_per_pixel = value === "auto" ? null : codecFloor), true)}
+              />
+              {#if c.advanced.min_bits_per_pixel === null}
+                <span class="dim" data-content>{codecFloor.toFixed(3)} bpp</span>
+              {:else}
+                <input
+                  class="input input--number input--wide"
+                  type="number"
+                  min="0.005"
+                  max="0.2"
+                  step="0.005"
+                  aria-label="Floor in bits per pixel"
+                  disabled={c.advanced.size_mode === "quality"}
+                  value={c.advanced.min_bits_per_pixel.toFixed(3)}
+                  onchange={(event) => {
+                    const value = Math.round(Math.min(Math.max(event.currentTarget.valueAsNumber || codecFloor, 0.005), 0.2) * 200) / 200;
+                    event.currentTarget.value = value.toFixed(3);
+                    void update((next) => (next.advanced.min_bits_per_pixel = value), true);
+                  }}
+                /><span class="field-unit">bpp</span>
+              {/if}
+            {/snippet}
+            {@render row(
+              "Floor",
+              c.advanced.size_mode === "quality"
+                ? "Quality has no bitrate, so the floor does not apply."
+                : "The lowest quality in bits per pixel before fn8 uses a smaller picture or 30 fps.",
+              floor,
+            )}
+            {#snippet maxFps()}
+              <Segmented
+                options={FRAME_RATES}
+                value={c.capture.max_fps}
+                aria="Max FPS"
+                onchange={(value) => update((next) => (next.capture.max_fps = value), true)}
+              />
+            {/snippet}
+            {@render row("Max FPS", "The highest frame rate of a clip, and a higher rate needs more bits for the same picture.", maxFps)}
+            {#snippet audioBitrate()}
+              <Select
+                options={AUDIO_BITRATES}
+                value={c.audio.bitrate}
+                aria="Audio bitrate"
+                onchange={(value) => update((next) => (next.audio.bitrate = value), true)}
+              />
+            {/snippet}
+            {@render row("Audio bitrate", "A higher value leaves less of the size limit for the picture.", audioBitrate)}
+            {#snippet speed()}
+              <Segmented options={SPEEDS} value={c.advanced.encoder_speed} aria="Speed" onchange={(value) => update((next) => (next.advanced.encoder_speed = value), true)} />
+            {/snippet}
+            {@render row("Speed", "Fast uses the least of the graphics card, and Slow gives the best picture for each bit.", speed, true)}
+            {#snippet gpu()}
+              {#if gpuMissing}<Mark kind="warning" /><span>Missing</span>{/if}
+              <span class="menu-anchor">
+                <button
+                  class="select"
+                  type="button"
+                  aria-haspopup="menu"
+                  aria-expanded={gpuOpen}
+                  aria-label="GPU"
+                  bind:this={gpuButton}
+                  onclick={() => (gpuOpen = !gpuOpen)}><span data-content>{c.advanced.gpu ?? "Auto"}</span><Icon name="down" /></button
+                >
+                {#if gpuOpen}
+                  <Menu
+                    aria="GPU"
+                    up
+                    end
+                    items={gpuItems}
+                    onclose={() => {
+                      gpuOpen = false;
+                      gpuButton?.focus();
+                    }}
+                  />
+                {/if}
+              </span>
+            {/snippet}
+            {@render row(
+              "GPU",
+              gpuMissing ? "This graphics card is not connected, so fn8 uses Auto." : "Auto uses the graphics card that shows the game, so no frame moves between cards.",
+              gpu,
+              true,
+            )}
+            {#snippet encoder()}
+              {#if encoderView.mark}<Mark kind={encoderView.mark} />{/if}
+              <span class="encoder-line" class:is-error={encoderView.mark === "fail"} class:dim={encoderView.off} data-content>{encoderView.text}</span>
+            {/snippet}
+            {@render row("Encoder", encoderView.tip, encoder, true)}
+          {/if}
           {#if restarts}
             <InfoBar kind="info" title="Buffer restarts" tip="The buffer starts again with the new settings." />
           {/if}
@@ -358,15 +647,18 @@
             />
           {/snippet}
           {@render row("Source", "Window shows only the game, and fn8 uses the monitor if the window gives no frames for 3 s.", source)}
-          {#snippet maxFps()}
-            <Select
-              options={[60, 30].map((f) => ({ value: f, label: String(f) }))}
-              value={c.capture.max_fps}
-              aria="Max FPS"
-              onchange={(value) => update((next) => (next.capture.max_fps = value))}
-            />
-          {/snippet}
-          {@render row("Max FPS", "fn8 uses 30 fps when a long clip needs it to stay sharp.", maxFps)}
+          {#if !c.advanced.enabled}
+            <!-- With Advanced on, the row Max FPS of the group Advanced sets the same field (spec section 15.4). -->
+            {#snippet maxFps()}
+              <Select
+                options={[60, 30].map((f) => ({ value: f, label: String(f) }))}
+                value={Math.min(c.capture.max_fps, 60)}
+                aria="Max FPS"
+                onchange={(value) => update((next) => (next.capture.max_fps = value))}
+              />
+            {/snippet}
+            {@render row("Max FPS", "fn8 uses 30 fps when a long clip needs it to stay sharp.", maxFps)}
+          {/if}
           {#snippet pointer()}
             <Switch aria="Pointer" checked={c.capture.cursor} onchange={(on) => update((next) => (next.capture.cursor = on))} />
           {/snippet}
@@ -421,16 +713,6 @@
             <Switch aria="Loudness" checked={c.audio.normalize} disabled={audioOff} onchange={(on) => update((next) => (next.audio.normalize = on))} />
           {/snippet}
           {@render row("Loudness", "fn8 sets each saved clip to a common loudness.", loudness)}
-          {#snippet bitrate()}
-            <Select
-              options={[96, 128, 160, 192].map((k) => ({ value: k * 1000, label: `${k} kbps` }))}
-              value={c.audio.bitrate}
-              aria="Bitrate"
-              disabled={audioOff}
-              onchange={(value) => update((next) => (next.audio.bitrate = value))}
-            />
-          {/snippet}
-          {@render row("Bitrate", "A higher value leaves less of the size limit for the picture.", bitrate)}
         {:else if current === "Save"}
           {#snippet key()}
             <span class="keycap" class:keycap--listening={listening || testing} data-content>{vkLabel(c.hotkey.save_vk)}</span>
@@ -542,12 +824,6 @@
 <StatusBar mode="Settings"><span data-content>fn8 {info?.version ?? ""}</span></StatusBar>
 
 <style>
-  /* The profile segments each carry their own help glyph, so they stand apart. */
-  .profile-options {
-    gap: var(--space-2);
-  }
-
-  .profile-option,
   .check-state {
     display: inline-flex;
     align-items: center;

@@ -19,6 +19,12 @@
 //    - games: a row of the index of Settings > Games without a name that holds
 //      the name it shows, or without exactly 1 switch that is a button, names
 //      the game, has a state and looks like that state (spec section 14.12);
+//    - queue: a job of the export queue without a state, a name with its clip
+//      and its state, the mark of its state, exactly 1 progress bar that shows
+//      its value (only while it runs) and exactly 1 Cancel button that names
+//      the clip (only while it runs or waits); a queue without a name or
+//      outside the window; a Queue button that disagrees with the open queue or
+//      with the count of the jobs that run or wait (spec section 15.12);
 //    - games-list: an index that has no name, does not scroll, ends below the
 //      window or makes a container or the page higher than its box;
 //    - console: a console error, a page error or a failed request.
@@ -59,7 +65,7 @@ const NO_OVERFLOW_X =
   ".setting, .setting-control, .firstrun-body, .firstrun-foot, .choices, .choice, .stepper, .check, .infobar, .snackbar, " +
   ".menu-item, .custom-fields, .keys-list, .badge-size, .btn, .icon-btn, .segmented, .switch, .tip, " +
   ".tools, .tool-group, .tl-head, .lane-row, .speed, .cut-tag, .video-text-tools, .panel-row, " +
-  ".game-head, .game-head-end, .game, .exe";
+  ".game-head, .game-head-end, .game, .exe, .clip-output, .size-meter-none, .statusbar-end, .queue, .queue-head, .queue-head-end, .job, .job-end";
 /** A label (the source of a game) has 3 words or fewer (design/v2/spec.md section 14.12). */
 const LABEL_LIMIT = 3;
 const WORD_LIMIT = 6;
@@ -267,6 +273,59 @@ function pageRules([noOverflowX, wordLimit, width, height, labelLimit]: [string,
       }
     }
   }
+  // The export queue (design/v2/spec.md section 15.12): a state, a name and a mark for each job, the controls of its state,
+  // and a Queue button that agrees with the list.
+  const JOB_MARKS: Record<string, string> = { running: "Running", queued: "Waiting", done: "OK", failed: "Failed", cancelled: "Cancelled" };
+  for (const job of document.querySelectorAll(".job")) {
+    const name = (job.querySelector(".job-name")?.textContent ?? "").trim();
+    const where = `${describe(job)} '${name}'`;
+    const state = job.getAttribute("data-state") ?? "";
+    if (name === "") problems.add(`queue: ${where}: the job shows no name (.job-name)`);
+    if (!(state in JOB_MARKS)) {
+      problems.add(`queue: ${where}: the job has no state (data-state: running, queued, done, failed or cancelled)`);
+      continue;
+    }
+    const label = nameOf(job);
+    if (name === "" || !label.includes(name) || !label.includes(state)) problems.add(`queue: ${where}: the accessible name '${label}' does not contain the name and the state of the job (${state})`);
+    const marks = job.querySelectorAll(".mark");
+    if (marks.length !== 1 || marks[0].getAttribute("aria-label") !== JOB_MARKS[state]) problems.add(`queue: ${where}: the mark does not show the state (${state})`);
+    const bars = job.querySelectorAll("[role=progressbar]");
+    if ((state === "running") !== (bars.length === 1)) problems.add(`queue: ${where}: only a job that runs has a progress bar, and it has 1 (${state}, ${bars.length})`);
+    for (const bar of bars) {
+      const value = Number(bar.getAttribute("aria-valuenow"));
+      const fill = bar.querySelector(".progress-fill");
+      const shown = fill === null || bar.clientWidth === 0 ? Number.NaN : (fill.getBoundingClientRect().width / bar.clientWidth) * 100;
+      if (!(value >= 0 && value <= 100) || !(Math.abs(shown - value) <= 2)) problems.add(`queue: ${where}: the progress bar shows ${Math.round(shown)}% and its value is ${value}`);
+    }
+    const cancels = job.querySelectorAll(".job-cancel");
+    if ((state === "running" || state === "queued") !== (cancels.length === 1)) {
+      problems.add(`queue: ${where}: a job that runs or waits has 1 Cancel button, a finished job has none (${state}, ${cancels.length})`);
+    }
+    for (const cancel of cancels) {
+      if (cancel.tagName !== "BUTTON" || name === "" || !nameOf(cancel).includes(name)) problems.add(`queue: ${where}: the Cancel button '${nameOf(cancel)}' is not a button that names the clip`);
+    }
+  }
+  const queues = [...document.querySelectorAll(".queue")];
+  for (const queue of queues) {
+    const where = describe(queue);
+    if (queue.getAttribute("role") !== "dialog" || nameOf(queue) === "") problems.add(`queue: ${where}: the queue has no accessible name (role="dialog" with an aria-label)`);
+    const list = queue.querySelector(".job-list");
+    if (list !== null && nameOf(list) === "") problems.add(`queue: ${where}: the list of the jobs has no accessible name (aria-label)`);
+    const box = queue.getBoundingClientRect();
+    if (box.left < 0 || box.top < 0 || box.right > width || box.bottom > height) problems.add(`queue: ${where}: the queue is not inside the window`);
+  }
+  for (const button of document.querySelectorAll(".queue-btn")) {
+    const where = describe(button);
+    const expanded = button.getAttribute("aria-expanded");
+    if (button.tagName !== "BUTTON" || nameOf(button) === "") problems.add(`queue: ${where}: the Queue button is not a button with an accessible name`);
+    if (expanded !== (queues.length > 0 ? "true" : "false")) problems.add(`queue: ${where}: aria-expanded is ${expanded}, and the queue is ${queues.length > 0 ? "open" : "closed"}`);
+    const count = button.querySelector(".queue-count");
+    if (queues.length > 0) {
+      const todo = document.querySelectorAll('.job[data-state="running"], .job[data-state="queued"]').length;
+      const shown = count === null ? 0 : Number(count.textContent);
+      if (shown !== todo) problems.add(`queue: ${where}: the Queue button shows ${shown} jobs, and ${todo} jobs run or wait`);
+    }
+  }
   // Horizontal overflow of the page and of the containers that must not cut off their content.
   if (document.documentElement.scrollWidth > width) problems.add(`overflow: the page is ${document.documentElement.scrollWidth} px wide`);
   for (const element of document.querySelectorAll(noOverflowX)) {
@@ -297,6 +356,32 @@ const WIDOW = "#/editor/" + encodeURIComponent("C:\\Users\\Sam\\Videos\\fn8\\Ove
 const card = (page: Page, title: string) => page.locator(".clip-card", { hasText: title }).first();
 
 const blur = (page: Page) => page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+
+const CLUTCH = "#/editor/" + encodeURIComponent("C:\\Users\\Sam\\Videos\\fn8\\Valorant\\Valorant 2026-12-04 21-30-33.mp4");
+
+/** Open the export queue with its key and wait for its list. */
+async function openQueue(page: Page) {
+  await page.locator(".queue-btn").waitFor();
+  await page.keyboard.press("q");
+  await page.locator(".queue").waitFor();
+}
+
+/** The Custom target of the editor with Advanced on, the size mode `mode`, and the resolution 720p (the clip is 1600 x 900) for Limit and Bitrate. */
+async function customAdvanced(page: Page, mode: "Limit" | "Bitrate" | "Quality") {
+  await page.locator(".size-meter").waitFor();
+  await page.keyboard.press("4");
+  await page.locator(".custom-fields").waitFor();
+  await page.getByRole("radiogroup", { name: "Size", exact: true }).getByRole("radio", { name: mode }).click();
+  if (mode === "Limit") {
+    await page.getByRole("spinbutton", { name: "Limit in MB" }).fill("100");
+    await page.getByRole("spinbutton", { name: "Limit in MB" }).press("Tab");
+  }
+  if (mode !== "Quality") {
+    await page.getByRole("button", { name: "Resolution", exact: true }).click();
+    await page.getByRole("menu", { name: "Resolution" }).getByText("720p", { exact: true }).click();
+  }
+  await page.mouse.move(1, 1);
+}
 
 /** Move the selection handles to whole seconds with their keys. */
 async function select(page: Page, startS: number, endS: number, durationS = 60) {
@@ -542,24 +627,24 @@ const STATES: State[] = [
     },
   },
   {
-    name: "editor-exporting",
+    name: "editor-export-queued",
     scenario: "export-slow",
     hash: MALENIA,
-    mockup: "editor-exporting",
+    mockup: "editor-export-queued",
     setup: async (page) => {
       await malenia(page);
       await page.keyboard.press("Control+Enter");
-      await page.getByText("62%").waitFor();
+      await page.locator(".btn-state", { hasText: "Queued" }).waitFor();
     },
   },
   {
-    name: "editor-done",
+    name: "editor-export-done",
     hash: MALENIA,
-    mockup: "editor-done",
+    mockup: "editor-export-done",
     setup: async (page) => {
       await malenia(page);
       await page.keyboard.press("Control+Enter");
-      await page.getByRole("button", { name: "Copy again" }).waitFor();
+      await page.locator(".snackbar", { hasText: "Copied" }).waitFor();
     },
   },
   {
@@ -854,10 +939,103 @@ const STATES: State[] = [
       await page.getByText("Received").waitFor();
     },
   },
+  // Resolution, Advanced, the GPU list and the export queue (WP-U6): the states of the mockups of WP-D10.
+  {
+    name: "settings-advanced-off",
+    hash: "#/settings/clip",
+    mockup: "settings-advanced-off",
+    setup: async (page) => {
+      await page.getByRole("radiogroup", { name: "Resolution", exact: true }).getByRole("radio", { name: "1080p" }).click();
+      await page.getByRole("button", { name: "Help: Advanced" }).hover();
+    },
+  },
+  {
+    name: "settings-resolution-smaller",
+    scenario: "resolution-smaller",
+    hash: "#/settings/clip",
+    mockup: "settings-resolution-smaller",
+    setup: async (page) => page.getByRole("button", { name: "Help: Output" }).hover(),
+  },
+  {
+    name: "settings-resolution-low",
+    hash: "#/settings/clip",
+    mockup: "settings-resolution-low",
+    setup: async (page) => {
+      await page.getByRole("radiogroup", { name: "Resolution", exact: true }).getByRole("radio", { name: "1440p" }).click();
+      await page.locator(".infobar", { hasText: "Low quality" }).waitFor();
+    },
+  },
+  { name: "settings-advanced", scenario: "advanced", hash: "#/settings/clip", mockup: "settings-advanced" },
+  { name: "settings-advanced-bitrate", scenario: "advanced-bitrate", hash: "#/settings/clip", mockup: "settings-advanced-bitrate" },
+  {
+    name: "settings-advanced-quality",
+    scenario: "advanced-quality",
+    hash: "#/settings/clip",
+    mockup: "settings-advanced-quality",
+    setup: async (page) => page.getByRole("button", { name: "Help: Limit" }).hover(),
+  },
+  {
+    name: "settings-advanced-gpu",
+    scenario: "advanced-gpu",
+    hash: "#/settings/clip",
+    mockup: "settings-advanced-gpu",
+    setup: async (page) => {
+      await page.getByRole("button", { name: "GPU", exact: true }).click();
+      await page.getByRole("menu", { name: "GPU" }).waitFor();
+    },
+  },
+  { name: "settings-advanced-amd", scenario: "amd", hash: "#/settings/clip", mockup: "settings-advanced-amd" },
+  {
+    name: "settings-advanced-no-av1",
+    scenario: "amd-no-av1",
+    hash: "#/settings/clip",
+    mockup: "settings-advanced-no-av1",
+    setup: async (page) => page.getByRole("button", { name: "Help: Encoder" }).hover(),
+  },
+  {
+    name: "settings-advanced-no-encoder",
+    scenario: "no-encoder",
+    hash: "#/settings/clip",
+    mockup: "settings-advanced-no-encoder",
+    setup: async (page) => page.getByRole("button", { name: "Help: Encoder" }).hover(),
+  },
+  {
+    name: "editor-export-advanced",
+    scenario: "advanced",
+    hash: CLUTCH,
+    mockup: "editor-export-advanced",
+    setup: async (page) => customAdvanced(page, "Limit"),
+  },
+  {
+    name: "editor-export-bitrate",
+    scenario: "advanced",
+    hash: CLUTCH,
+    mockup: "editor-export-bitrate",
+    setup: async (page) => customAdvanced(page, "Bitrate"),
+  },
+  {
+    name: "editor-export-quality",
+    scenario: "advanced",
+    hash: CLUTCH,
+    mockup: "editor-export-quality",
+    setup: async (page) => customAdvanced(page, "Quality"),
+  },
+  { name: "export-queue", scenario: "queue", hash: "#/library", mockup: "export-queue", setup: openQueue },
+  { name: "export-queue-running", scenario: "queue-running", hash: MALENIA, mockup: "export-queue-running", setup: openQueue },
+  { name: "export-queue-done", scenario: "queue-done", hash: "#/library", mockup: "export-queue-done", setup: openQueue },
+  { name: "export-queue-failed", scenario: "queue-failed", hash: "#/library", mockup: "export-queue-failed", setup: openQueue },
+  { name: "export-queue-empty", hash: "#/settings/clip", mockup: "export-queue-empty", setup: openQueue },
+  { name: "export-queue-waiting", scenario: "queue-waiting", hash: "#/library", mockup: "export-queue-waiting", setup: openQueue },
 ];
 
 async function openState(browser: Browser, base: string, state: State, theme: Theme, errors: string[]): Promise<Page> {
-  const context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT }, timezoneId: "Europe/Amsterdam", locale: "en-GB" });
+  // The PC of the mockups has a screen of 2560 x 1440 (design/v2/spec.md section 15.2): the source of the output format.
+  const context = await browser.newContext({
+    viewport: { width: WIDTH, height: HEIGHT },
+    screen: { width: 2560, height: 1440 },
+    timezoneId: "Europe/Amsterdam",
+    locale: "en-GB",
+  });
   const page = await context.newPage();
   await page.clock.setFixedTime(state.clock ?? NOW);
   if (state.long) {
@@ -901,7 +1079,7 @@ async function checkState(page: Page): Promise<string[]> {
 /** Each rule must find its bad input exactly where the script put it. */
 async function selfTest(browser: Browser, base: string): Promise<string[]> {
   const failures: string[] = [];
-  const cases: { rule: string; inject: string; hash?: string; scenario?: string }[] = [
+  const cases: { rule: string; inject: string; hash?: string; scenario?: string; queue?: boolean }[] = [
     { rule: "radius", inject: `document.querySelector(".btn").style.borderRadius = "4px"` },
     { rule: "color", inject: `document.querySelector(".tab").style.color = "rgb(40, 120, 255)"` },
     {
@@ -945,12 +1123,26 @@ async function selfTest(browser: Browser, base: string): Promise<string[]> {
     { rule: "games-list", hash: "#/settings/games", scenario: "games-many", inject: `document.querySelector(".game-list").style.overflowY = "visible"` },
     { rule: "games-list", hash: "#/settings/games", scenario: "games-many", inject: `document.querySelector(".game-list").style.flex = "none"` },
     { rule: "games-list", hash: "#/settings/games", inject: `document.querySelector(".game-list").removeAttribute("aria-label")` },
+    // The 10 bad queues of design/v2/spec.md section 15.12, on the open queue of the scenario `queue`.
+    ...[
+      `document.querySelector('.job[data-state="running"]').removeAttribute("data-state")`,
+      `document.querySelector('.job[data-state="running"]').setAttribute("aria-label", "Job 1, running")`,
+      `document.querySelector('.job[data-state="running"] .mark').setAttribute("aria-label", "OK")`,
+      `document.querySelector('.job[data-state="running"] [role=progressbar]').removeAttribute("role")`,
+      `document.querySelector('.job[data-state="running"] .progress-fill').style.width = "20%"`,
+      `document.querySelector('.job[data-state="running"] .job-cancel').setAttribute("aria-label", "Cancel")`,
+      `{ const b = document.createElement("button"); b.className = "icon-btn job-cancel"; b.setAttribute("aria-label", "Cancel Ceiling shot"); document.querySelector('.job[data-state="done"] .job-end').append(b); }`,
+      `document.querySelector(".queue-btn").setAttribute("aria-expanded", "false")`,
+      `document.querySelector(".queue-btn .queue-count").textContent = "7"`,
+      `document.querySelector(".queue").style.bottom = "900px"`,
+    ].map((inject) => ({ rule: "queue", hash: "#/library", scenario: "queue", queue: true, inject })),
   ];
-  for (const { rule, inject, hash, scenario } of cases) {
+  for (const { rule, inject, hash, scenario, queue } of cases) {
     const errors: string[] = [];
     const page = await openState(browser, base, { name: `self-test ${rule}`, hash: hash ?? "#/settings/clip", scenario }, "dark", errors);
     if (hash === MALENIA) await page.locator(".wave-peak").first().waitFor();
     if (hash === "#/settings/games") await page.locator(".game").first().waitFor();
+    if (queue) await openQueue(page);
     const clean = [...(await checkState(page)), ...errors];
     await page.evaluate(inject);
     await page.waitForTimeout(50);
@@ -1033,4 +1225,4 @@ if (errors.length > 0) {
   console.error(`${errors.length} problem(s):\n${errors.join("\n")}`);
   process.exit(1);
 }
-console.log(`${checked} screens (${STATES.length} states, dark and light), 10 rules, 0 problems. Sheets in ${OUT} and ${OUT_EDITOR}`);
+console.log(`${checked} screens (${STATES.length} states, dark and light), 11 rules, 0 problems. Sheets in ${OUT} and ${OUT_EDITOR}`);

@@ -2,18 +2,21 @@
   import Icon from "./Icon.svelte";
   import Menu from "./Menu.svelte";
 
-  // A select: a button with the current value that opens a menu of the values.
+  // A select: a button with the current value that opens a menu of the values. `end`: the
+  // menu lines up with the right edge of the button (a select at the right of a panel).
   let {
     options,
     value,
     aria,
     disabled = false,
+    end = false,
     onchange,
   }: {
     options: { value: T; label: string }[];
     value: T;
     aria: string;
     disabled?: boolean;
+    end?: boolean;
     onchange: (value: T) => void;
   } = $props();
 
@@ -44,6 +47,7 @@
   {#if open}
     <Menu
       {aria}
+      {end}
       items={options.map((option) => ({ label: option.label, checked: option.value === value, run: () => onchange(option.value) }))}
       onclose={() => {
         open = false;

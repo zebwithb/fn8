@@ -117,7 +117,7 @@
           {#if !checking && recorder}
             <span class="check-data" data-content>{encoderFailed ? (recorder.error ?? "") : recorder.encoder}</span>
             {#if encoderFailed}
-              <Help subject="Encoder" text="fn8 needs an NVIDIA graphics card (GTX 900 series or newer) and a current driver." end />
+              <Help subject="Encoder" text="fn8 needs an NVIDIA or AMD graphics card with a video encoder and a current driver." end />
               <button class="btn" type="button" onclick={check}>Retry</button>
             {/if}
           {/if}

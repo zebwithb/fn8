@@ -20,6 +20,7 @@ import type {
   ExportRequest,
   GameProgram,
   GameScan,
+  GpuInfo,
   HotkeyTestResult,
   InputDevice,
   LevelColumn,
@@ -65,6 +66,12 @@ export interface Backend {
   cancelExportJob(id: number): Promise<void>;
   /** Removes the finished jobs. The running and the queued jobs stay. */
   clearFinishedExports(): Promise<void>;
+  /** `Retry`: a failed or cancelled job joins the end of the queue again with its first request and settings. Returns the new job ID. */
+  retryExportJob(id: number): Promise<number>;
+  /** `Run now`: the jobs that wait now start in their turn, also while a game records with `Wait for game` on. */
+  runExportsNow(): Promise<void>;
+  /** The graphics cards of the PC with their encoders, for the row `GPU`. Opens no encoder. */
+  listGpus(): Promise<GpuInfo[]>;
   /** True when the Smooth export can run: its helper files are present. */
   smoothAvailable(): Promise<boolean>;
   /** The stored edits of a clip, or `null` (design/v2/spec.md section 6.8 rule 1). */
@@ -145,6 +152,9 @@ const tauriBackend: Backend = {
   exportJobs: () => invoke("export_jobs"),
   cancelExportJob: (id) => invoke("cancel_export_job", { id }),
   clearFinishedExports: () => invoke("clear_finished_exports"),
+  retryExportJob: (id) => invoke("retry_export_job", { id }),
+  runExportsNow: () => invoke("run_exports_now"),
+  listGpus: () => invoke("list_gpus"),
   smoothAvailable: () => invoke("smooth_available"),
   getClipEdits: (path) => invoke("get_clip_edits", { path }),
   setClipEdits: (path, edits) => invoke("set_clip_edits", { path, edits }),

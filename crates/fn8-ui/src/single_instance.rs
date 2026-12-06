@@ -71,9 +71,10 @@ impl Drop for SingleInstanceGuard {
     }
 }
 
-/// Brings the window of the `fn8-ui.exe` that already runs to the front, and
-/// restores it when it is minimized. A second start calls this before it
-/// exits. Returns `false` when no such window is found.
+/// Brings the window of the `fn8-ui.exe` that already runs to the front. It
+/// restores the window when it is minimized, and shows it when a close hid it
+/// while exports ran or waited (`crate::close_rule`). A second start calls this
+/// before it exits. Returns `false` when no such window is found.
 #[cfg(windows)]
 pub fn focus_running_window() -> bool {
     use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM};
@@ -83,7 +84,7 @@ pub fn focus_running_window() -> bool {
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-        SW_RESTORE, SetForegroundWindow, ShowWindow,
+        SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow,
     };
     use windows::core::{BOOL, PWSTR};
 
@@ -125,9 +126,8 @@ pub fn focus_running_window() -> bool {
         let mut title = [0u16; 16];
         // SAFETY: `hwnd` comes from `EnumWindows`; `title` is a valid buffer.
         let len = unsafe { GetWindowTextW(hwnd, &mut title) };
-        // SAFETY: plain queries of a window handle from `EnumWindows`.
-        let visible = unsafe { IsWindowVisible(hwnd) }.as_bool();
-        if !visible || String::from_utf16_lossy(&title[..len.max(0) as usize]) != TITLE {
+        // A hidden window counts too: a close with exports hides the window of the app.
+        if String::from_utf16_lossy(&title[..len.max(0) as usize]) != TITLE {
             return BOOL::from(true);
         }
         let mut pid = 0u32;
@@ -161,6 +161,9 @@ pub fn focus_running_window() -> bool {
     };
     // SAFETY: `hwnd` is a top-level window found above; a closed window makes the calls fail.
     unsafe {
+        if !IsWindowVisible(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_SHOW);
+        }
         if IsIconic(hwnd).as_bool() {
             let _ = ShowWindow(hwnd, SW_RESTORE);
         }

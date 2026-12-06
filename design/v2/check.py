@@ -222,7 +222,7 @@ def hue_literals(text: str) -> list[str]:
 
 
 # Files with product styles: no color literal, each color comes from a token.
-COMPONENT_FILES = ("components.css", "components-advanced.css")
+COMPONENT_FILES = ("components.css",)
 
 
 def css_problems(files: dict[str, str]) -> list[str]:
@@ -838,7 +838,6 @@ FIXTURE = """<!doctype html>
 <title>fn8 check fixture</title>
 <link rel="stylesheet" href="{v2}/tokens.css">
 <link rel="stylesheet" href="{v2}/components.css">
-<link rel="stylesheet" href="{v2}/screens/components-advanced.css">
 <link rel="stylesheet" href="{v2}/screens/mock.css">
 <script src="{v2}/screens/mock.js"></script>
 </head>
@@ -1074,7 +1073,6 @@ def self_test(browser, folder: Path) -> list[str]:
 
     tokens = (V2 / "tokens.css").read_text(encoding="utf-8")
     components = (V2 / "components.css").read_text(encoding="utf-8")
-    advanced = (SCREENS / "components-advanced.css").read_text(encoding="utf-8")
     mock = (SCREENS / "mock.css").read_text(encoding="utf-8")
 
     # 1. contrast
@@ -1085,15 +1083,17 @@ def self_test(browser, folder: Path) -> list[str]:
     expect("a text token in no pair", contrast_problems(tokens.replace("--focus: #ffffff;", "--focus: #ffffff;\n  --text-new: #ffffff;")), "is in no pair")
 
     # 2. css
-    real = {"tokens.css": tokens, "components.css": components, "components-advanced.css": advanced, "mock.css": mock}
+    real = {"tokens.css": tokens, "components.css": components, "mock.css": mock}
     expect("the real CSS files", css_problems(real), None)
     expect("a 2 px radius in components.css", css_problems({**real, "components.css": components + "\n.bad { border-radius: 2px; }\n"}), "is a radius other than 0")
     expect("a radius token", css_problems({**real, "tokens.css": tokens + "\n:root { --radius-card: 8px; }\n"}), "a radius token exists")
     expect("a color literal in components.css", css_problems({**real, "components.css": components + "\n.bad { color: #3b82f6; }\n"}), "color literal")
+    queue_rule = ".queue-empty {\n  display: flex;"
+    assert queue_rule in components, "the self-test did not find .queue-empty in components.css"
     expect(
-        "a color literal in components-advanced.css",
-        css_problems({**real, "components-advanced.css": advanced + "\n.bad { color: #3b82f6; }\n"}),
-        "components-advanced.css line",
+        "a color literal in the queue rules of components.css",
+        css_problems({**real, "components.css": components.replace(queue_rule, ".queue-empty {\n  color: #3b82f6;\n  display: flex;")}),
+        "color literal",
     )
     expect("a token with a hue", css_problems({**real, "tokens.css": tokens.replace("--stroke: #333333;", "--stroke: #333344;")}), "#333344, which has a hue")
     expect("a mock style with a hue outside a game picture", css_problems({**real, "mock.css": mock + "\n.sheet h1 { color: rgb(0, 95, 184); }\n"}), "has a hue")
@@ -1186,7 +1186,6 @@ def main() -> int:
     files = {
         "tokens.css": tokens,
         "components.css": (V2 / "components.css").read_text(encoding="utf-8"),
-        "components-advanced.css": (SCREENS / "components-advanced.css").read_text(encoding="utf-8"),
         "mock.css": (SCREENS / "mock.css").read_text(encoding="utf-8"),
     }
     uses = sum(len(re.findall(r"var\(--", files[name])) for name in COMPONENT_FILES)

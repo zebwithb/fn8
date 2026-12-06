@@ -7,7 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 
 import { parseTrackAudio } from "./audio";
-import { hasAv1, predictExport, profileEncoding } from "./budget";
+import { DEFAULT_SETTINGS, exportSettings, hasAv1, predictExport, profileEncoding } from "./budget";
 import { newEdits, validateEdits } from "./edits";
 import appInfo from "./fixtures/app_info.json";
 import clips from "./fixtures/clips.json";
@@ -18,6 +18,7 @@ import events from "./fixtures/events.json";
 import exportErrors from "./fixtures/export_errors.json";
 import exportJobs from "./fixtures/export_jobs.json";
 import filter from "./fixtures/filter.json";
+import gpus from "./fixtures/gpus.json";
 import gamePrograms from "./fixtures/game_programs.json";
 import gameScan from "./fixtures/game_scan.json";
 import hotkey from "./fixtures/hotkey.json";
@@ -45,6 +46,8 @@ import type {
   ExportState,
   ExportTarget,
   GameProgram,
+  GpuInfo,
+  Resolution,
   GameScan,
   GamesConfig,
   HotkeyConfig,
@@ -69,8 +72,22 @@ import type {
 /** Throws with a JSON path when the value does not match. */
 type Check = (value: unknown, at: string) => void;
 type Shape<T> = { [K in keyof T]-?: Check };
-/** One case of predictions.json: the request, the profile, AV1 support and the Rust answer. */
-type PredictionCase = { request: ExportPredictionRequest; profile: EncodeProfile; av1: boolean; prediction: ExportPrediction };
+/** The settings of a case of predictions.json that differ from the default config. */
+type CaseSettings = { resolution: Resolution; max_fps: number; audio_bitrate: number; advanced: AdvancedConfig };
+/** One case of predictions.json: the request, the profile, AV1 support, the settings and the Rust answer. */
+type PredictionCase = { request: ExportPredictionRequest; profile: EncodeProfile; av1: boolean; settings: CaseSettings | null; prediction: ExportPrediction };
+
+/** The export settings of a case: the default config with the settings of the case. */
+function caseSettings(settings: CaseSettings | null) {
+  if (settings === null) return DEFAULT_SETTINGS;
+  return exportSettings({
+    ...(config as Config),
+    clip: { ...(config as Config).clip, resolution: settings.resolution },
+    capture: { ...(config as Config).capture, max_fps: settings.max_fps },
+    audio: { ...(config as Config).audio, bitrate: settings.audio_bitrate },
+    advanced: settings.advanced,
+  });
+}
 
 const fail = (at: string, want: string, value: unknown): never => {
   throw new Error(`${at}: expected ${want}, got ${JSON.stringify(value)}`);
@@ -121,8 +138,23 @@ const exportTarget: Check = (v, at) => {
   const kind = (v as { kind?: unknown } | null)?.kind;
   if (kind === "custom") {
     object<Extract<ExportTarget, { kind: "custom" }>>({ kind: str, limit_bytes: uint, max_height: nullable(uint), max_fps: nullable(uint) })(v, at);
+  } else if (kind === "bitrate") {
+    object<Extract<ExportTarget, { kind: "bitrate" }>>({ kind: str, video_bitrate: uint, max_height: nullable(uint), max_fps: nullable(uint) })(v, at);
+  } else if (kind === "quality") {
+    object<Extract<ExportTarget, { kind: "quality" }>>({ kind: str, quality: uint, max_height: nullable(uint), max_fps: nullable(uint) })(v, at);
   } else object<{ kind: string }>({ kind: oneOf("original", "fit_20mb", "fit_50mb") })(v, at);
 };
+
+const advancedConfig = object<AdvancedConfig>({
+  enabled: bool,
+  size_mode: oneOf("limit", "bitrate", "quality"),
+  video_bitrate: uint,
+  quality: uint,
+  min_bits_per_pixel: nullable(num),
+  encoder_speed: oneOf("fast", "balanced", "slow"),
+  gpu: nullable(str),
+});
+const resolution = oneOf("auto", "720p", "1080p", "1440p", "2160p");
 
 const status = object<Status>({
   state: oneOf("off", "buffering", "saving", "error"),
@@ -170,7 +202,7 @@ const exportState: Check = (v, at) => {
   const shapes: Record<ExportState["kind"], Check> = {
     queued: object<Extract<ExportState, { kind: "queued" }>>({ kind: str }),
     running: object<Extract<ExportState, { kind: "running" }>>({ kind: str, done_ms: uint, total_ms: uint }),
-    done: object<Extract<ExportState, { kind: "done" }>>({ kind: str, clip: clipMeta }),
+    done: object<Extract<ExportState, { kind: "done" }>>({ kind: str, clip: clipMeta, copied: bool }),
     failed: object<Extract<ExportState, { kind: "failed" }>>({ kind: str, error: str }),
     cancelled: object<Extract<ExportState, { kind: "cancelled" }>>({ kind: str }),
   };
@@ -186,6 +218,7 @@ const queuedExport = object<QueuedExport>({
   keyframe_copy: bool,
   state: exportState,
   added_unix_ms: uint,
+  run_now: bool,
 });
 
 const checks = {
@@ -201,15 +234,7 @@ const checks = {
     games: object<GamesConfig>({ auto_arm: bool, allow: array(str), deny: array(str), folders: array(str) }),
     ui: object<UiConfig>({ theme: oneOf("dark", "light", "system"), wait_for_game: bool }),
     updates: object<UpdatesConfig>({ check_online: bool }),
-    advanced: object<AdvancedConfig>({
-      enabled: bool,
-      size_mode: oneOf("limit", "bitrate", "quality"),
-      video_bitrate: uint,
-      quality: uint,
-      min_bits_per_pixel: nullable(num),
-      encoder_speed: oneOf("fast", "balanced", "slow"),
-      gpu: nullable(str),
-    }),
+    advanced: advancedConfig,
     start_with_windows: bool,
   }),
   storage: object<StorageUsage>({ used_bytes: uint, cap_bytes: nullable(uint), clip_count: uint, clip_folder: str }),
@@ -230,6 +255,7 @@ const checks = {
       }),
       profile: oneOf("fluid", "sharp", "classic"),
       av1: bool,
+      settings: nullable(object<CaseSettings>({ resolution, max_fps: uint, audio_bitrate: uint, advanced: advancedConfig })),
       prediction: object<ExportPrediction>({
         target: exportTarget,
         output_ms: uint,
@@ -261,6 +287,7 @@ const checks = {
   edits: clipEdits,
   export_errors: array(str),
   export_jobs: array(queuedExport),
+  gpus: array(object<GpuInfo>({ name: str, h264: bool, av1: bool })),
 };
 
 const fixtures: Record<keyof typeof checks, unknown> = {
@@ -281,6 +308,7 @@ const fixtures: Record<keyof typeof checks, unknown> = {
   edits: editsFixture,
   export_errors: exportErrors,
   export_jobs: exportJobs,
+  gpus,
 };
 
 describe("Rust fixtures parse with the TypeScript types", () => {
@@ -315,8 +343,8 @@ describe("TypeScript budget port", () => {
     const cases = predictions as PredictionCase[];
     expect(cases.length).toBeGreaterThan(20);
     const withinOnePercent = (actual: number, expected: number) => Math.abs(actual - expected) <= expected * 0.01;
-    for (const { request, profile, av1, prediction } of cases) {
-      const port = predictExport(request, profileEncoding(profile, av1));
+    for (const { request, profile, av1, settings, prediction } of cases) {
+      const port = predictExport(request, profileEncoding(profile, av1), caseSettings(settings));
       const at = JSON.stringify({ edits: request.edits, target: request.target, keyframe_copy: request.keyframe_copy });
       // Same picture, frame rate and export length; bytes and time within 1%.
       expect({ output: port.output, output_ms: port.output_ms, limit: port.limit_bytes, fits: port.fits_limit, video: port.video_bitrate === null, at }).toEqual({
@@ -346,10 +374,27 @@ describe("TypeScript budget port", () => {
   test("covers every target, every profile with and without AV1, and the too-small limit", () => {
     const cases = predictions as PredictionCase[];
     const kinds = new Set(cases.map((c) => c.prediction.target.kind));
-    expect([...kinds].sort()).toEqual(["custom", "fit_20mb", "fit_50mb", "original"]);
+    expect([...kinds].sort()).toEqual(["bitrate", "custom", "fit_20mb", "fit_50mb", "original", "quality"]);
     const profiles = new Set(cases.map((c) => `${c.profile} ${c.av1}`));
     expect([...profiles].sort()).toEqual(["classic false", "classic true", "fluid false", "fluid true", "sharp false", "sharp true"]);
     expect(cases.some((c) => c.prediction.video_bitrate === null)).toBe(true);
+  });
+
+  test("covers a fixed resolution, Advanced on and off, each encoder speed and the large-limit cap", () => {
+    const cases = predictions as PredictionCase[];
+    const settings = cases.map((c) => c.settings).filter((s) => s !== null);
+    expect(new Set(settings.map((s) => s.resolution)).size).toBeGreaterThan(2);
+    expect(settings.some((s) => s.advanced.enabled)).toBe(true);
+    expect(settings.some((s) => !s.advanced.enabled && s.advanced.min_bits_per_pixel !== null)).toBe(true);
+    const speeds = new Set(settings.map((s) => s.advanced.encoder_speed));
+    expect(speeds.has("fast") && speeds.has("slow")).toBe(true);
+    // A Fit above 50 MB stops at 0.2 bits per pixel.
+    expect(
+      cases.some((c) => {
+        const { output, video_bitrate, limit_bytes } = c.prediction;
+        return (limit_bytes ?? 0) > 50_000_000 && video_bitrate === Math.floor(0.2 * output.width * output.height * output.fps);
+      }),
+    ).toBe(true);
   });
 
   test("the profiles pick the WP-E1 formats for a 1440p source", () => {

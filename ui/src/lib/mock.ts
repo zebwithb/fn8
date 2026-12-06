@@ -6,19 +6,20 @@
 // mockups that the sample data alone does not show. See `SCENARIOS`.
 
 import type { Backend } from "./backend";
-import { hasAv1, predictExport, profileEncoding } from "./budget";
-import { outputMs, validateEdits } from "./edits";
+import { cappedBitrate, clipEncode, exportSettings, hasAv1, NORMAL_MAX_LIMIT_BYTES, pickOutput, predictExport, profileEncoding, videoBitrate } from "./budget";
+import { newEdits, outputMs, validateEdits } from "./edits";
 import clipsFixture from "./fixtures/clips.json";
 import configFixture from "./fixtures/config.json";
 import gameFoldersFixture from "./fixtures/game_folders.json";
 import gameProgramsFixture from "./fixtures/game_programs.json";
 import gameScanFixture from "./fixtures/game_scan.json";
+import gpusFixture from "./fixtures/gpus.json";
 import inputDevicesFixture from "./fixtures/input_devices.json";
 import programsFixture from "./fixtures/programs.json";
 import statusFixture from "./fixtures/status.json";
 import storageFixture from "./fixtures/storage.json";
 import updateInfoFixture from "./fixtures/update_info.json";
-import { codeToVk, fileStem, folderOf, vkLabel } from "./format";
+import { codeToVk, fileStem, folderOf, mbps, vkLabel } from "./format";
 import { entryFits, normalize, scanGameOf } from "./games";
 import type { GameProgram, GameScan, GameSource, ScanGame } from "./types";
 import type {
@@ -31,6 +32,9 @@ import type {
   ExportPrediction,
   ExportPredictionRequest,
   ExportRequest,
+  ExportState,
+  ExportTarget,
+  GpuInfo,
   HotkeyTestResult,
   InputDevice,
   LevelColumn,
@@ -74,6 +78,21 @@ export const SCENARIOS = [
   "games-many",
   "folder-missing",
   "no-games",
+  // Resolution, Advanced, the GPU list (design/v2/screens/settings-advanced*.html, settings-resolution-*.html).
+  "advanced",
+  "advanced-bitrate",
+  "advanced-quality",
+  "advanced-gpu",
+  "amd",
+  "amd-no-av1",
+  "no-encoder",
+  "resolution-smaller",
+  // The export queue (design/v2/screens/export-queue*.html).
+  "queue",
+  "queue-running",
+  "queue-done",
+  "queue-failed",
+  "queue-waiting",
 ] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
@@ -91,6 +110,31 @@ const SLOW_DOWNLOAD_STOP = 0.39;
 /** `export-slow` stops at this part of the export until Cancel. */
 const SLOW_EXPORT_STOP = 0.62;
 const FORBIDDEN_NAME = /[<>:"/\\|?*\u0000-\u001f]/;
+/** The picture of the mock game: the PC of the mockups has a screen of 2560 x 1440. */
+const GAME_SOURCE: [number, number] = [2560, 1440];
+
+/** The Advanced settings of each scenario of design/v2/spec.md section 15.2 (Advanced is on in each). */
+const ADVANCED_SCENARIOS: Partial<Record<Scenario, (config: Config) => void>> = {
+  advanced: (c) => {
+    c.clip.limit_bytes = 100_000_000;
+    c.clip.resolution = "1440p";
+  },
+  "advanced-bitrate": (c) => (c.advanced.size_mode = "bitrate"),
+  "advanced-quality": (c) => (c.advanced.size_mode = "quality"),
+  "advanced-gpu": (c) => {
+    c.clip.limit_bytes = 250_000_000;
+    c.capture.max_fps = 144;
+    c.audio.bitrate = 192_000;
+    c.advanced.min_bits_per_pixel = 0.02;
+    c.advanced.encoder_speed = "fast";
+  },
+  amd: (c) => (c.advanced.gpu = "AMD Radeon RX 7800 XT"),
+  "amd-no-av1": (c) => (c.advanced.gpu = "AMD Radeon RX 6600"),
+  "no-encoder": (c) => (c.advanced.gpu = "Intel UHD Graphics 770"),
+};
+
+/** The text of the recorder when the graphics card has no video encoder. */
+const NO_ENCODER = "No video encoder on this GPU";
 
 /** Side effects that the mock records instead of doing them. */
 export interface MockAuditLog {
@@ -145,6 +189,8 @@ export class MockBackend implements Backend {
   private nextJobId = 1;
   /** True while `runJobs` works through the queue. */
   private jobRunning = false;
+  /** The picture size of the mock game: `resolution-smaller` records a 1920 x 1080 game. */
+  private gameSource: [number, number] = GAME_SOURCE;
   /** The length of one mock encode in milliseconds. The tests make it shorter. */
   exportMs = EXPORT_MS;
   private cancelDownloadRun: (() => void) | null = null;
@@ -223,6 +269,106 @@ export class MockBackend implements Backend {
       default:
         break;
     }
+    const advanced = ADVANCED_SCENARIOS[this.scenario];
+    if (advanced) {
+      this.config.advanced.enabled = true;
+      advanced(this.config);
+      this.updateRecorder();
+    }
+    if (this.scenario === "resolution-smaller") {
+      this.config.clip.resolution = "1440p";
+      this.gameSource = [1920, 1080];
+      this.updateRecorder();
+    }
+    if (this.scenario.startsWith("queue")) this.seedQueue();
+  }
+
+  /**
+   * The status of the mock recorder after a new config, as the recorder gives it after a
+   * restart of the buffer: the limit of the size rule (0: no limit) and the encoder line of
+   * the mock game on the graphics card of the settings. A card with no encoder is the error
+   * state.
+   */
+  private updateRecorder() {
+    if (this.state === null) return;
+    const encode = clipEncode(this.config);
+    const size = encode.size;
+    this.state = { ...this.state, clip_seconds: this.config.clip.seconds, limit_bytes: size.kind === "limit" ? size.bytes : 0 };
+    const gpus = gpusFixture as GpuInfo[];
+    const chosen = gpus.find((gpu) => gpu.name === encode.gpu);
+    if (chosen && !chosen.h264) {
+      this.state = { ...this.state, state: "error", error: NO_ENCODER, encoder: "" };
+      return;
+    }
+    if (this.state.error === NO_ENCODER) this.state = { ...this.state, state: "buffering", error: null };
+    if (this.state.state === "error") return;
+    const card = chosen ?? gpus.find((gpu) => gpu.h264);
+    if (!card) return;
+    const av1 = card.av1 && this.scenario !== "no-av1";
+    const encoding = profileEncoding(this.config.clip.profile, av1);
+    const [width, height] = this.gameSource;
+    const budget =
+      size.kind === "limit" ? (videoBitrate(size.bytes, this.config.clip.seconds, encode.audio_bitrate) ?? 1) : size.kind === "bitrate" ? size.bps : 4_294_967_295;
+    const output = pickOutput(width, height, budget, encode.rule, encoding);
+    const rate = size.kind === "limit" && size.bytes > NORMAL_MAX_LIMIT_BYTES ? cappedBitrate(budget, output) : budget;
+    const mark = encoding.codec === "h264" && this.config.clip.profile !== "classic" ? " (no AV1)" : "";
+    const vendor = card.name.startsWith("AMD") ? "amf" : "nvenc";
+    const tail = size.kind === "quality" ? `quality ${size.quality}` : `${mbps(rate)} Mbps`;
+    this.state = { ...this.state, encoder: `${encoding.codec}_${vendor}${mark} ${output.width}x${output.height} ${output.fps} fps ${tail}` };
+  }
+
+  /** The jobs of the `queue-*` scenarios: the states of the mockups of the export queue. */
+  private seedQueue() {
+    const clip = (title: string) => this.clips.find((c) => c.title === title) as ClipMeta;
+    const done = (title: string, bytes: number, limit: number | null): ExportState => ({
+      kind: "done",
+      clip: { ...structuredClone(clip(title)), path: `${folderOf(clip(title).path)}\\${fileStem(clip(title).path)} (export).mp4`, bytes, limit_bytes: limit, tracks: [] },
+      copied: false,
+    });
+    const fit20: ExportTarget = { kind: "fit_20mb" };
+    const quality: ExportTarget = { kind: "quality", quality: 80, max_height: null, max_fps: null };
+    const running = (part: number): ExportState => ({ kind: "running", done_ms: Math.round(34_000 * part), total_ms: 34_000 });
+    const seeds: Record<string, [string, ExportTarget, ExportState][]> = {
+      queue: [
+        ["Ceiling shot", fit20, done("Ceiling shot", 16_852_000, 20_000_000)],
+        ["Widow 4k", { kind: "custom", limit_bytes: 100_000_000, max_height: null, max_fps: null }, done("Widow 4k", 62_452_000, 100_000_000)],
+        ["Malenia, finally", fit20, running(0.62)],
+        ["Ace on Mirage", fit20, { kind: "queued" }],
+        ["Clutch 1v3 on Ascent", quality, { kind: "queued" }],
+      ],
+      "queue-running": [["Malenia, finally", fit20, running(0.12)]],
+      "queue-done": [
+        ["Ceiling shot", fit20, done("Ceiling shot", 16_852_000, 20_000_000)],
+        ["Widow 4k", { kind: "custom", limit_bytes: 100_000_000, max_height: null, max_fps: null }, done("Widow 4k", 62_452_000, 100_000_000)],
+        ["Malenia, finally", fit20, done("Malenia, finally", 18_652_000, 20_000_000)],
+        ["Ace on Mirage", fit20, done("Ace on Mirage", 18_952_000, 20_000_000)],
+        ["Clutch 1v3 on Ascent", quality, done("Clutch 1v3 on Ascent", 211_952_000, null)],
+      ],
+      "queue-failed": [
+        ["Malenia, finally", fit20, done("Malenia, finally", 18_652_000, 20_000_000)],
+        ["Clutch 1v3 on Ascent", quality, { kind: "cancelled" }],
+        ["Ace on Mirage", fit20, { kind: "failed", error: "encoder error: the mock export failed" }],
+      ],
+      "queue-waiting": [
+        ["Malenia, finally", fit20, { kind: "queued" }],
+        ["Ace on Mirage", fit20, { kind: "queued" }],
+        ["Clutch 1v3 on Ascent", quality, { kind: "queued" }],
+      ],
+    };
+    if (this.scenario === "queue-waiting") this.config.ui.wait_for_game = true;
+    for (const [title, target, state] of seeds[this.scenario] ?? []) {
+      const source = clip(title);
+      const request: ExportRequest = { clip_path: source.path, edits: newEdits(source.duration_ms), target, copy_to_clipboard: true, keyframe_copy: false };
+      this.jobs.push({
+        info: { id: this.nextJobId, clip_path: source.path, target, keyframe_copy: false, state, added_unix_ms: Date.now(), run_now: false },
+        request,
+        config: structuredClone(this.config),
+        stop: null,
+      });
+      this.nextJobId += 1;
+    }
+    // A job that runs in a mockup stays at its percent: no mock encode runs for it.
+    this.jobRunning = this.jobs.some((job) => job.info.state.kind === "running");
   }
 
   private find(path: string): ClipMeta {
@@ -276,6 +422,8 @@ export class MockBackend implements Backend {
   async setBuffer(on: boolean): Promise<Status> {
     this.state = { ...this.recorder(), state: on ? "buffering" : "off", error: null };
     this.emit({ type: "status", status: structuredClone(this.state) });
+    // The end of a game lets the jobs that wait for it start.
+    void this.runJobs();
     return structuredClone(this.state);
   }
 
@@ -413,22 +561,27 @@ export class MockBackend implements Backend {
     return structuredClone(this.config);
   }
 
-  /** Writes the config. Like the recorder after a reload, an entry of `games.deny` that fits the program of the armed game stops its buffer. */
+  /**
+   * Writes the config. Like the recorder after a reload: the status follows the size rule and
+   * the graphics card, and an entry of `games.deny` that fits the program of the armed game
+   * stops its buffer. The queue looks at `Wait for game` again.
+   */
   async writeConfig(config: Config): Promise<Config> {
     this.config = structuredClone(config);
     if (this.state !== null) {
-      this.state = { ...this.state, clip_seconds: config.clip.seconds, limit_bytes: config.clip.limit_bytes };
+      this.updateRecorder();
       const program = this.state.game_path;
       if (program !== null && config.games.deny.some((entry) => entryFits(entry, program))) {
         this.state = { ...this.state, state: "off", game: null, game_path: null };
-        this.emit({ type: "status", status: structuredClone(this.state) });
       }
+      this.emit({ type: "status", status: structuredClone(this.state) });
     }
+    void this.runJobs();
     return this.readConfig();
   }
 
   async predictExport(request: ExportPredictionRequest): Promise<ExportPrediction> {
-    return predictExport(request, profileEncoding(this.config.clip.profile, hasAv1(this.state)));
+    return predictExport(request, profileEncoding(this.config.clip.profile, hasAv1(this.state)), exportSettings(this.config));
   }
 
   /** The export check of the Rust backend, then a job in the mock queue. */
@@ -442,6 +595,7 @@ export class MockBackend implements Backend {
         keyframe_copy: request.keyframe_copy,
         state: { kind: "queued" },
         added_unix_ms: Date.now(),
+        run_now: false,
       },
       request: structuredClone(request),
       config: structuredClone(this.config),
@@ -471,6 +625,41 @@ export class MockBackend implements Backend {
     this.emitJobs();
   }
 
+  /** `Retry`: the same request with the config of the first add, as a new job at the end. */
+  async retryExportJob(id: number): Promise<number> {
+    const old = this.jobs.find((job) => job.info.id === id && (job.info.state.kind === "failed" || job.info.state.kind === "cancelled"));
+    if (!old) throw new Error(`invalid input: export ${id} is not failed or cancelled`);
+    this.jobs = this.jobs.filter((job) => job !== old);
+    const job: MockJob = {
+      info: { ...structuredClone(old.info), id: this.nextJobId, state: { kind: "queued" }, added_unix_ms: Date.now(), run_now: false },
+      request: old.request,
+      config: old.config,
+      stop: null,
+    };
+    this.nextJobId += 1;
+    this.jobs.push(job);
+    this.emitJobs();
+    void this.runJobs();
+    return job.info.id;
+  }
+
+  /** `Run now`: the jobs that wait now start, also while a game records. */
+  async runExportsNow(): Promise<void> {
+    for (const job of this.jobs) if (job.info.state.kind === "queued") job.info.run_now = true;
+    this.emitJobs();
+    void this.runJobs();
+  }
+
+  async listGpus(): Promise<GpuInfo[]> {
+    return structuredClone(gpusFixture as GpuInfo[]);
+  }
+
+  /** `Wait for game` is on and the recorder records a game: a new job waits. */
+  private gameRecords(): boolean {
+    const state = this.state;
+    return this.config.ui.wait_for_game && state !== null && (state.state === "buffering" || state.state === "saving") && state.game !== null;
+  }
+
   private emitJobs() {
     this.emit({ type: "exports", jobs: structuredClone(this.jobs.map((job) => job.info)) });
   }
@@ -490,24 +679,34 @@ export class MockBackend implements Backend {
         source_duration_ms: source.duration_ms,
         edits: request.edits,
         target: request.target,
-        audio_bitrate: config.audio.bitrate,
+        audio_bitrate: clipEncode(config).audio_bitrate,
         keyframe_copy: request.keyframe_copy,
       },
       profileEncoding(config.clip.profile, hasAv1(this.state)),
+      exportSettings(config),
     );
   }
 
-  /** The worker of the mock queue: one job at a time, oldest first. */
+  /**
+   * The worker of the mock queue: one job at a time, oldest first. While a game records with
+   * `Wait for game` on, only a job of `Run now` starts. The copy rule: a job copies only when
+   * no later job with a copy runs or waits.
+   */
   private async runJobs() {
     if (this.jobRunning) return;
     this.jobRunning = true;
     let job: MockJob | undefined;
-    while ((job = this.jobs.find((j) => j.info.state.kind === "queued")) !== undefined) {
+    while ((job = this.jobs.find((j) => j.info.state.kind === "queued" && (j.info.run_now || !this.gameRecords()))) !== undefined) {
       const totalMs = outputMs(job.request.edits);
       job.info.state = { kind: "running", done_ms: 0, total_ms: totalMs };
       this.emitJobs();
       try {
-        job.info.state = { kind: "done", clip: await this.runExport(job, totalMs) };
+        const clip = await this.runExport(job, totalMs);
+        const id = job.info.id;
+        const later = this.jobs.some((j) => j.info.id > id && j.request.copy_to_clipboard && (j.info.state.kind === "queued" || j.info.state.kind === "running"));
+        const copied = job.request.copy_to_clipboard && !later;
+        if (copied) this.audit.copied.push([clip.path]);
+        job.info.state = { kind: "done", clip, copied };
       } catch (err) {
         const text = err instanceof Error ? err.message : String(err);
         job.info.state = text === "cancelled" ? { kind: "cancelled" } : { kind: "failed", error: text };
@@ -526,13 +725,16 @@ export class MockBackend implements Backend {
       throw new Error("Smooth is not available: rife-ncnn-vulkan.exe not found");
     }
     if (!request.keyframe_copy) await this.encode(job, totalMs);
+    const target = request.target;
     const suffix = request.keyframe_copy
       ? "trim"
-      : request.target.kind === "original"
+      : target.kind === "original"
         ? "original"
-        : request.target.kind === "custom"
-          ? "custom"
-          : `${(prediction.limit_bytes ?? 0) / 1_000_000} MB`;
+        : target.kind === "bitrate"
+          ? `${target.video_bitrate / 1_000_000} Mbps`
+          : target.kind === "quality"
+            ? `quality ${target.quality}`
+            : `${(prediction.limit_bytes ?? 0) / 1_000_000} MB`;
     const stem = fileStem(source.path);
     const folder = folderOf(source.path);
     let path = `${folder}\\${stem} (${suffix}).mp4`;
@@ -543,7 +745,7 @@ export class MockBackend implements Backend {
       created_unix_ms: Date.now(),
       duration_ms: prediction.output_ms,
       bytes: prediction.predicted_bytes,
-      limit_bytes: prediction.limit_bytes ?? source.limit_bytes,
+      limit_bytes: target.kind === "original" ? source.limit_bytes : prediction.limit_bytes,
       width: prediction.output.width,
       height: prediction.output.height,
       fps: prediction.output.fps,
@@ -551,7 +753,6 @@ export class MockBackend implements Backend {
       title: source.title,
       tracks: [],
     };
-    if (request.copy_to_clipboard) this.audit.copied.push([path]);
     this.clips.push(exported);
     return structuredClone(exported);
   }

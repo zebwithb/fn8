@@ -1,0 +1,22 @@
+[
+  {
+    "name": "NVIDIA GeForce RTX 4070",
+    "h264": true,
+    "av1": true
+  },
+  {
+    "name": "AMD Radeon RX 7800 XT",
+    "h264": true,
+    "av1": true
+  },
+  {
+    "name": "AMD Radeon RX 6600",
+    "h264": true,
+    "av1": false
+  },
+  {
+    "name": "Intel UHD Graphics 770",
+    "h264": false,
+    "av1": false
+  }
+]
