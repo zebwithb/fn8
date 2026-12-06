@@ -782,12 +782,15 @@ def timeline(
     texts: tuple[tuple[float, float, str, bool], ...] = (),
     ghosts: tuple[tuple[float, float], ...] = (),
     locked: bool = False,
+    subs: tuple[tuple[float, float, str, str], ...] = (),
+    subs_tag: str = "",
 ) -> str:
     """The ruler, the text lane, the video and the sound lanes, with the marks of the edits.
 
     `splits` are the borders between parts. `removed` are the parts that the export drops. `speeds` are parts with
     a speed other than 1x: (start, end, speed). `texts` are text items: (start, end, text, selected). `ghosts` are
-    the whole-second ranges that Save copy uses.
+    the whole-second ranges that Save copy uses. `subs` are the subtitle lines of section 18: (start, end, text,
+    state), and `subs_tag` is the tag of their source (`Mix`).
     """
 
     def percent(value: float) -> str:
@@ -817,6 +820,8 @@ def timeline(
             if selected
         )
         rows += f'<div class="tl-row tl-row--text"><div class="tl-head"><span class="label">Text</span>{ranges}</div><div class="tl-body">{bars}</div></div>'
+    if subs:
+        rows += sub_lane(subs, subs_tag, seconds)
     rows += f'<div class="tl-row tl-row--video"><div class="tl-head"><span class="label">Video</span></div><div class="tl-body filmstrip">{frames}</div></div>'
     rows += "".join(lane(kind, number, kept, seconds, gain, muted) for number, (kind, gain, muted) in enumerate(tracks, 1))
 
@@ -841,7 +846,7 @@ def timeline(
     )
     marks += "".join(f'<div class="ghost" style="{span(first, last)}" title="Save copy uses this range"></div>' for first, last in ghosts)
     marks += f'<div class="playhead" style="left: {percent(playhead)}"></div>'
-    classes = "timeline" + (" timeline--text" if texts else "") + (" is-locked" if locked else "")
+    classes = "timeline" + (" timeline--text" if texts else "") + (" timeline--subs" if subs else "") + (" is-locked" if locked else "")
     return f'<div class="{classes}" style="--seconds: {seconds}">{rows}<div class="tl-over">{marks}</div></div>'
 
 
@@ -936,11 +941,14 @@ def editor(
     status_html: str = "",
     copy: str = "",
     more: str = "",
+    panel_label: str = "Export",
+    top: str = "",
 ) -> str:
     """One editor screen. `length` is the length of the export. `stage` is what lies on the picture (crop, text).
 
     `queue`: the Queue button of the status bar. `status_html`: a recorder status other than the default.
     `copy`: the Copy button of the header in a state of section 16. `more`: the More button with its open menu.
+    `panel_label`: the name of the right panel (section 18: the tab that shows). `top`: a top bar other than that of version 2.
     """
     header = (
         '<header class="editor-header">'
@@ -961,8 +969,8 @@ def editor(
         + f"</div></div>{tool_row or tools(undo=False)}{line}</section>"
     )
     body = (
-        topbar("library", status_html=status_html)
-        + f'<main class="screen"><div class="editor">{header}{main}<aside class="panel" aria-label="Export">{panel}</aside></div>{extra}'
+        (top or topbar("library", status_html=status_html))
+        + f'<main class="screen"><div class="editor">{header}{main}<aside class="panel" aria-label="{panel_label}">{panel}</aside></div>{extra}'
         + statusbar("Editor", data(file, "path"), queue=queue)
         + "</main>"
     )
@@ -1228,14 +1236,15 @@ def settings(
     queue: str = "",
     status_html: str = "",
     top: str = "",
+    sections: dict[str, str] | None = None,
 ) -> str:
     """One settings section. `fill`: the section takes the height of the pane, so that a list in it scrolls and the page does not.
 
     `queue`: the Queue button of the status bar. `status_html`: a recorder status other than the default.
-    `top`: a top bar other than that of version 2 (section 17).
+    `top`: a top bar other than that of version 2 (section 17). `sections`: a section list other than that of version 2 (section 18).
     """
     items = "".join(
-        f'<li><a class="nav-item" href="{href}"{CURRENT if name == current else ""}><span>{name}</span></a></li>' for name, href in SECTIONS.items()
+        f'<li><a class="nav-item" href="{href}"{CURRENT if name == current else ""}><span>{name}</span></a></li>' for name, href in (sections or SECTIONS).items()
     )
     side = f'<aside class="sidebar" aria-label="Sections"><nav class="sidebar-section"><span class="label">Settings</span><ul>{items}</ul></nav></aside>'
     pane = (
@@ -2523,18 +2532,15 @@ def editor_save_keys() -> str:
     return version_editor("Editor, keys of Save", "save", "save", extra=keys_list(VERSION_KEYS))
 
 
-def editor_save_advanced() -> str:
-    """The highest panel: Advanced on, Custom, Smooth, an info bar and the 3 buttons.
-
-    The clip has an edited version of Fit 50 MB. The target is new, so the edits are not saved.
-    """
+def save_advanced_panel(label: bool = True) -> str:
+    """The highest export panel: Advanced on, Custom, Smooth, an info bar and the 3 buttons. `label`: the panel starts with its label (section 18: with its tabs)."""
     custom = (
         '<label class="target is-selected"><span class="hint">4</span><input class="visually-hidden" type="radio" name="target" checked>'
         f'<span class="radio-mark"></span><span class="target-name">Custom</span>{badge("62.5", "100 MB")}</label>'
     )
-    panel = (
-        '<h2 class="label">Export</h2>'
-        '<div class="targets" role="radiogroup" aria-label="Export target">'
+    return (
+        ('<h2 class="label">Export</h2>' if label else "")
+        + '<div class="targets" role="radiogroup" aria-label="Export target">'
         + target(1, TARGET_SOURCE, "63.3", "100 MB")
         + target(2, "Fit 20 MB", "19.0", "20 MB")
         + target(3, "Fit 50 MB", "47.5", "50 MB")
@@ -2546,6 +2552,14 @@ def editor_save_advanced() -> str:
         + infobar("warning", "Game running", tip="An export uses the graphics card and can lower the FPS of the game.", role="status", tip_cls="help--end")
         + version_actions("save", original="95.0")
     )
+
+
+def editor_save_advanced() -> str:
+    """The highest panel: Advanced on, Custom, Smooth, an info bar and the 3 buttons.
+
+    The clip has an edited version of Fit 50 MB. The target is new, so the edits are not saved.
+    """
+    panel = save_advanced_panel()
     return editor(
         "Editor, Save with Advanced on",
         line=timeline(30, "valorant", 4, 24, 11.3),
@@ -3312,6 +3326,823 @@ def tray_auto() -> str:
     return page("Tray icons: Auto", body, sheet=True)
 
 
+# ---------------------------------------------------------------- subtitles (section 18, WP-D13)
+
+# fn8 makes subtitles from the Mic and Discord tracks with a speech model on this PC, and the export burns
+# them into the picture. Each word, each time and each number below is invented: build.py reads no sound
+# and runs no model. The styles of this section are at the end of components.css.
+#
+# The colors of the subtitles are content of the video, not UI. They show on the picture, and in the color
+# swatches of the style panel: the only hue outside a game picture (check.py has one exemption for
+# `.sub-colors > .sub-swatch > i`).
+
+TIP_SUB_STYLE = "Line shows 1 or 2 rows of text, and Word pop shows 1 to 3 large words."
+TIP_SUB_POSITION = "Drag the subtitles on the picture, or use the arrow keys for steps of 1%."
+TIP_SUB_LINES = "Each line shows while its words sound, and a click on a line moves the playhead to it."
+TIP_SUB_LINES_MIX = "These lines come from the mixed sound, so game sound can give wrong words."
+TIP_SUB_START = "Start makes subtitles from the Mic and Discord tracks on this PC, and no sound leaves it."
+TIP_SUB_START_MIX = "Start makes subtitles from the mixed sound of this clip on this PC, and no sound leaves it."
+TIP_SUB_MODEL = "The speech model is a file of 0.6 GB that fn8 downloads once and then uses with no network."
+TIP_SUB_DOWNLOAD = "Download gets the speech model, and then fn8 makes the subtitles of this clip."
+TIP_SUB_DOWNLOAD_FAILED = "fn8 cannot get the speech model, so check the network and try again."
+TIP_SUB_CHECK_FAILED = "The file did not pass its check, so fn8 deleted it."
+TIP_SUB_DISK = "The disk has less than 0.6 GB free, so make room and try again."
+TIP_SUB_NO_SPEECH = "fn8 found no speech in the Mic and Discord tracks, so select the language if people speak."
+TIP_SUB_FAILED = "The speech model stopped with an error, and the clip did not change."
+TIP_SUB_NO_VOICE = "This clip has no Mic track and no Discord track, so fn8 has no voice for subtitles."
+TIP_SUB_GAME = "A subtitles job uses the processor and can lower the FPS of the game."
+TIP_AUTO_SUBS = "After each save, fn8 makes the subtitles when no game records and no export runs."
+TIP_AUTO_SUBS_OFF = "Download the model first, because automatic subtitles need it."
+TIP_SUB_LANGUAGE = "Auto finds the language of each clip, so select a language if fn8 finds a wrong one."
+TIP_SUB_MODEL_NONE = "The speech model is a file of 0.6 GB, and fn8 downloads it only after a click."
+TIP_SUB_MODEL_READY = "The speech model runs on this PC, and Remove gives the disk space back."
+
+# The 6 colors of a palette. A hex field next to the palette takes each other color.
+SUB_COLORS = [("White", "#FFFFFF"), ("Yellow", "#FFE600"), ("Green", "#5CFF5C"), ("Cyan", "#33E0FF"), ("Pink", "#FF5CCD"), ("Red", "#FF4D4D")]
+SUB_WHITE, SUB_YELLOW = "#FFFFFF", "#FFE600"
+
+# The height of the text as a part of the height of the export picture, and the default position
+# (the bottom edge of the block, as a percent of the height).
+SUB_SIZES = {"line": {"S": 0.04, "M": 0.055, "L": 0.07}, "pop": {"S": 0.08, "M": 0.11, "L": 0.14}}
+SUB_DEFAULT_Y = {"line": 92, "pop": 72}
+SUB_FONT = "Cascadia Mono"
+SUB_FONTS = ["Arial", "Arial Black", "Bahnschrift", "Calibri", "Comic Sans MS", "Consolas", "Georgia", "Impact", "Segoe UI", "Tahoma", "Verdana"]
+SUB_LANGUAGES = ["Auto", "Dutch", "English", "French", "German", "Italian", "Polish", "Spanish"]
+
+# The lines of the clip `Flick` (Valorant, 30 s): (start, end, text, track). They agree with the speech of the
+# synthetic Discord and Mic lanes (SPEECH). Where 2 people speak at the same time, the later line waits.
+FLICK_LINES = [
+    (1.5, 2.7, "two pushing B main", "discord"),
+    (4.5, 5.4, "one more heaven", "discord"),
+    (8.2, 8.8, "on my way", "mic"),
+    (9.0, 10.8, "he is low, he is one shot", "discord"),
+    (12.3, 13.3, "last one on site", "discord"),
+    (18.8, 20.2, "wait wait I got this", "mic"),
+    (20.3, 21.8, "no way, no way", "discord"),
+    (23.4, 24.6, "that was insane", "discord"),
+    (24.9, 25.6, "nice flick", "mic"),
+    (27.6, 28.5, "clip that", "discord"),
+]
+
+# The lines of the old clip `Widow 4k` (Overwatch 2, 30 s). It has one Mix track.
+WIDOW_LINES = [
+    (1.2, 2.4, "group up first", "mix"),
+    (4.0, 6.2, "their Widow is top left", "mix"),
+    (9.6, 13.4, "they have no shields left, push now, push with me on the left side", "mix"),
+    (15.0, 15.8, "one", "mix"),
+    (16.4, 17.2, "two", "mix"),
+    (18.0, 19.5, "that is three", "mix"),
+    (21.0, 23.2, "four, she got four of them", "mix"),
+    (25.5, 27.0, "that goes in the clip", "mix"),
+]
+
+SUBTITLE_KEYS = (
+    VERSION_KEYS[: VERSION_KEYS.index(("T", "Text")) + 1]
+    + [("U", "Subtitles"), ("Up/Down", "Line"), ("Enter", "Edit line"), ("Shift+Enter", "Split line"), ("J", "Join lines")]
+    + VERSION_KEYS[VERSION_KEYS.index(("T", "Text")) + 1 :]
+)
+
+# The More menu of the Subtitles panel.
+SUBTITLE_MENU = [("Reset style", "", ""), None, ("Remove subtitles", "", "")]
+
+# The settings with the section Subtitles, between Games and App.
+SUB_SECTIONS = {**{name: href for name, href in SECTIONS.items() if name != "App"}, "Subtitles": "settings-subtitles.html", "App": SECTIONS["App"]}
+
+
+def sub_states(lines: list[tuple[float, float, str, str]], selected: int = 0, muted: tuple[str, ...] = ()) -> tuple[tuple[float, float, str, str], ...]:
+    """The lines with the state of each: "is-selected" (line number `selected`), "is-off" (its track is muted) or ""."""
+    return tuple(
+        (first, last, text, "is-selected" if number == selected else "is-off" if track in muted else "")
+        for number, (first, last, text, track) in enumerate(lines, 1)
+    )
+
+
+def sub_lane(lines: tuple[tuple[float, float, str, str], ...], tag: str, seconds: float) -> str:
+    """The subtitle lane of the timeline: one bar for each line. The selected line has 2 ends that take a drag.
+
+    A bar has no text: a line of 2 s is 24 px wide in a clip of 60 s. The list of the panel has the words.
+    """
+
+    def percent(value: float) -> str:
+        return f"{value / seconds * 100:.3f}%"
+
+    bars = ""
+    for number, (first, last, text, state) in enumerate(lines, 1):
+        selected = state == "is-selected"
+        note = ". Its track is muted." if state == "is-off" else ""
+        bars += (
+            f'<button class="text-bar sub-bar{" " + state if state else ""}" type="button" style="left: {percent(first)}; width: {percent(last - first)}" '
+            f'aria-label="Line {number}: {escape(text)}" title="{clock(first)} to {clock(last)} · {escape(text)}{note}"{CURRENT if selected else ""}></button>'
+        )
+        if selected:
+            bars += "".join(
+                f'<div class="sub-end" role="slider" tabindex="0" aria-label="{name}" aria-valuemin="0" aria-valuemax="{seconds:g}" '
+                f'aria-valuenow="{value:g}" aria-valuetext="{clock(value)}" style="left: {percent(value)}"></div>'
+                for name, value in (("Line start", first), ("Line end", last))
+            )
+    tag_html = f'<span class="kind-tag" title="From the mixed sound">{tag}</span>' if tag else ""
+    return (
+        '<div class="tl-row tl-row--subs" role="group" aria-label="Subtitles">'
+        f'<div class="tl-head"><span class="label">Subtitles</span>{tag_html}{data(str(len(lines)), "tl-head-data")}</div>'
+        f'<div class="tl-body">{bars}</div></div>'
+    )
+
+
+def video_subs(
+    words: list[str],
+    style: str = "line",
+    size: str = "M",
+    now: int = -1,
+    height: int = 330,
+    left: float = 50,
+    top: float | None = None,
+    color: str = SUB_WHITE,
+    highlight: str = SUB_YELLOW,
+    font: str = "",
+    state: str = "",
+) -> str:
+    """The subtitles on the picture. `words`: the words that show now. `now`: the current word (Word pop).
+
+    `height`: the height of the picture in the mockup, in px: the text height is a part of it (SUB_SIZES).
+    `left` and `top`: the center of the bottom edge of the block, in percent of the export picture.
+    `state`: "is-selected" shows the frame, "is-dark" gives a dark text color its white edge.
+    """
+    pixels = round(SUB_SIZES[style][size] * height)
+    top = SUB_DEFAULT_Y[style] if top is None else top
+    if style == "pop":
+        inner = " ".join(f'<span class="is-now">{escape(word)}</span>' if index == now else f"<span>{escape(word)}</span>" for index, word in enumerate(words))
+    else:
+        inner = escape(" ".join(words))
+    family = f"; font-family: '{font}', sans-serif" if font else ""
+    return (
+        f'<div class="video-subs{" " + state if state else ""}" data-style="{style}" data-size="{size}" role="group" tabindex="0" '
+        f'aria-label="Subtitles on the picture" title="Drag to move" data-content '
+        f'style="left: {left:g}%; top: {top:g}%; font-size: {pixels}px; --sub-color: {color}; --sub-highlight: {highlight}{family}">{inner}</div>'
+    )
+
+
+def panel_tabs(current: str) -> str:
+    """The 2 tabs of the right panel of the editor."""
+    tabs = "".join(
+        f'<button class="panel-tab" type="button" role="tab" aria-selected="{"true" if name == current else "false"}" title="{name} (U)">{name}</button>'
+        for name in ("Export", "Subtitles")
+    )
+    return f'<div class="panel-tabs" role="tablist" aria-label="Panel">{tabs}</div>'
+
+
+def sub_palette(name: str, value: str, disabled: bool = False) -> str:
+    """6 color swatches and a hex field. `value`: the color now. A swatch is checked if it has that color."""
+    off = " disabled" if disabled else ""
+    cells = "".join(
+        f'<button class="sub-swatch" type="button" role="radio" aria-checked="{"true" if color == value else "false"}" aria-label="{label}" '
+        f'title="{label} · {color}"{off}><i style="background: {color}"></i></button>'
+        for label, color in SUB_COLORS
+    )
+    group_off = ' aria-disabled="true"' if disabled else ""
+    return (
+        f'<div class="sub-colors" role="radiogroup" aria-label="{name}"{group_off}>{cells}</div>'
+        f'<input class="input sub-hex" type="text" value="{value}" maxlength="7" aria-label="{name} as a hex value"{off}>'
+    )
+
+
+def sub_style(
+    style: str = "line",
+    size: str = "M",
+    font: str = SUB_FONT,
+    color: str = SUB_WHITE,
+    highlight: str = SUB_YELLOW,
+    position: str = "",
+    font_missing: bool = False,
+) -> str:
+    """The style of the subtitles of the clip: 6 rows. Highlight applies to Word pop only.
+
+    `font_missing`: the font of the clip is not on this PC, so the picture uses the default font.
+    """
+
+    def row(name: str, control: str, tip: str = "", title: str = "") -> str:
+        title_html = f' title="{title}"' if title else ""
+        return (
+            f'<div class="sub-name"{title_html}><span class="label">{name}</span>{help_tip(name, tip, _sub_tip) if tip else ""}</div>'
+            f'<div class="sub-control">{control}</div>'
+        )
+
+    pop = style == "pop"
+    position = position or f"50% · {SUB_DEFAULT_Y[style]}%"
+    missing = f'<span class="mark mark--mid" role="img" aria-label="Missing" title="This font is not on this PC, so fn8 uses {SUB_FONT}">{ico("bang")}</span>'
+    return (
+        f'<div class="sub-style" role="group" aria-label="Style" data-style="{style}">'
+        + row("Style", segmented(["Line", "Word pop"], "Word pop" if pop else "Line", "Style"), TIP_SUB_STYLE)
+        + row("Size", segmented(["S", "M", "L"], size, "Size"))
+        + row("Font", (missing if font_missing else "") + select(font, "Font"))
+        + row("Color", sub_palette("Color", color), title="The color of the text")
+        + row("Highlight", sub_palette("Highlight", highlight, disabled=not pop), title="The color of the current word in Word pop")
+        + row("Position", data(position), TIP_SUB_POSITION)
+        + "</div>"
+    )
+
+
+def sub_list(
+    lines: tuple[tuple[float, float, str, str], ...],
+    editing: tuple[str, str] | None = None,
+    tag: str = "",
+    language: str = "Auto · EN",
+    more: str = "",
+) -> str:
+    """The lines of the clip as a list. `editing`: the user types in the selected line: the text before and after the caret."""
+    rows = ""
+    for number, (first, last, text, state) in enumerate(lines, 1):
+        selected = state == "is-selected"
+        if selected and editing is not None:
+            before, after = editing
+            body = (
+                f'<span class="sub-edit" role="textbox" tabindex="0" aria-label="Words of line {number}" data-content>'
+                f'{escape(before)}<i class="caret"></i>{escape(after)}</span>'
+            )
+        else:
+            body = data(escape(text), "sub-text")
+        note = ". Its track is muted." if state == "is-off" else ""
+        rows += (
+            f'<li class="sub-row{" is-off" if state == "is-off" else ""}" role="option" aria-selected="{"true" if selected else "false"}" '
+            f'tabindex="{"0" if selected else "-1"}" title="{clock(first)} to {clock(last)}{note}">{data(clock(first), "sub-time")}{body}</li>'
+        )
+    tag_html = f'<span class="kind-tag" title="From the mixed sound">{tag}</span>' if tag else ""
+    tip = TIP_SUB_LINES_MIX if tag else TIP_SUB_LINES
+    return (
+        f'<div class="sub-head"><span class="label">Lines</span>{data(str(len(lines)), "sub-count")}{tag_html}{help_tip("Lines", tip, _sub_tip)}'
+        f'<div class="sub-head-end">{select(language, "Language")}{more or icon_button("more", "More", attrs=OPENS_MENU)}</div></div>'
+        f'<ul class="sub-list" role="listbox" aria-label="Lines">{rows}</ul>'
+    )
+
+
+def sub_tools(first: float, last: float, split: bool = False, join: bool = True) -> str:
+    """The actions of the selected line. `split`: the caret or the playhead is between 2 words of the line."""
+    cut = button("Split", "Shift+Enter", "btn--block", 'title="Split this line at the caret (Shift+Enter)"' + ("" if split else " disabled"))
+    glue = button("Join", "J", "btn--block", 'title="Join with the next line (J)"' + ("" if join else " disabled"))
+    remove = button("Remove", "X", "sub-remove", 'title="Remove this line (X)"')
+    return (
+        '<div class="sub-tools" role="toolbar" aria-label="Line">'
+        f'<div class="panel-row"><span class="label">Line</span>{data(f"{clock(first)} · {last - first:.1f} s", "sub-range")}{remove}</div>'
+        f'<div class="panel-row">{cut}{glue}</div></div>'
+    )
+
+
+def sub_job(state: str, percent: int = 0, detail: str = "") -> str:
+    """The speech model or the subtitles job of the clip, in the panel.
+
+    `state`: "none" (the model is not on the disk), "downloading", or "queued" and "running" (the job waits or runs).
+    """
+    if state == "none":
+        return (
+            '<div class="size-meter sub-job" data-state="none" role="status">'
+            f'<span class="label">Model{help_tip("Model", TIP_SUB_MODEL, _sub_tip)}</span>'
+            f'<div class="size-meter-figure">{data("0.6")}<small data-content>GB</small></div>'
+            f'<div class="size-meter-none">{mark("info")}<span>Not downloaded</span></div></div>'
+        )
+    if state == "queued":
+        return (
+            '<div class="size-meter sub-job" data-state="queued" role="status" aria-live="polite"><span class="label">Subtitles</span>'
+            f'<div class="size-meter-none">{mark("wait")}<span>Queued</span></div></div>'
+        )
+    label, name = ("Downloading", "Download progress") if state == "downloading" else ("Transcribing", "Subtitles progress")
+    return (
+        f'<div class="size-meter sub-job" data-state="{state}" role="status" aria-live="polite"><span class="label">{label}</span>'
+        f'<div class="size-meter-figure">{data(f"{percent}%")}</div>'
+        f'<div class="progress" role="progressbar" aria-valuenow="{percent}" aria-valuemin="0" aria-valuemax="100" aria-label="{name}">'
+        f'<div class="progress-fill" style="width: {percent}%"></div></div>'
+        f'<div class="size-meter-format">{data(detail)}</div></div>'
+    )
+
+
+# The info bars of the Subtitles panel and of Settings > Subtitles: (mark, title, tooltip, button).
+SUB_BARS = {
+    "download": ("error", "Download failed", TIP_SUB_DOWNLOAD_FAILED, "Retry"),
+    "check": ("error", "Download failed", TIP_SUB_CHECK_FAILED, "Retry"),
+    "disk": ("error", "Download failed", TIP_SUB_DISK, "Retry"),
+    "failed": ("error", "Subtitles failed", TIP_SUB_FAILED, "Retry"),
+    "no-speech": ("info", "No speech", TIP_SUB_NO_SPEECH, ""),
+    "no-voice": ("info", "No voice track", TIP_SUB_NO_VOICE, ""),
+    "empty": ("info", "No subtitles", "", ""),
+    "game": ("warning", "Game running", TIP_SUB_GAME, ""),
+}
+
+
+# The panel is at the right edge of the window, so a tooltip in it opens to the left of its glyph.
+# On a sheet and in the settings, the same parts are at the left, and the tooltip opens to the right.
+_sub_tip = "help--end"
+
+
+def sub_bar(kind: str, tip_cls: str | None = None) -> str:
+    mark_kind, title, tip, action = SUB_BARS[kind]
+    role = "alert" if mark_kind == "error" else "status"
+    return infobar(mark_kind, title, tip=tip, actions=button(action) if action else "", role=role, tip_cls=_sub_tip if tip_cls is None else tip_cls)
+
+
+def sub_actions(main: str, name: str = "", tip: str = "") -> str:
+    """The main button of the Subtitles panel, at the bottom, with its help glyph."""
+    help_html = help_tip(name, tip, "help--end help--up") if tip else ""
+    return f'<div class="export-actions"><div class="action-row">{main}{help_html}</div></div>'
+
+
+SUB_START = button("Start", "U", "btn--primary btn--large btn--block")
+SUB_DOWNLOAD = button("Download", cls="btn--primary btn--large btn--block")
+SUB_CANCEL = button("Cancel", cls="btn--large btn--block")
+
+
+def sub_language_row(value: str = "Auto") -> str:
+    return f'<div class="panel-row"><span class="label">Language</span>{help_tip("Language", TIP_SUB_LANGUAGE, _sub_tip)}{select(value, "Language")}</div>'
+
+
+def sub_done_panel(
+    lines: tuple[tuple[float, float, str, str], ...],
+    style: str = "line",
+    font: str = SUB_FONT,
+    editing: tuple[str, str] | None = None,
+    split: bool = False,
+    tag: str = "",
+    language: str = "Auto · EN",
+    more: str = "",
+) -> str:
+    """The Subtitles panel of a clip with subtitles: the style, the lines, and the actions of the selected line."""
+    chosen = [(first, last) for first, last, _, state in lines if state == "is-selected"]
+    last_line = bool(lines) and lines[-1][3] == "is-selected"
+    line_tools = sub_tools(*chosen[0], split=split, join=not last_line) if chosen else ""
+    return sub_style(style, font=font) + sub_list(lines, editing, tag, language, more) + line_tools
+
+
+FLICK = dict(
+    clip_title="Flick",
+    meta="Valorant · Wed 2 Dec, 20:31 · 0:30 · 1600 x 900 · 60 fps",
+    clip_badge=badge("18.2", "20 MB"),
+    scene="valorant footage--hud",
+    file="Valorant 2026-12-02 20-31-33.mp4",
+    length="30.0 s",
+    length_title="Selection: 0:00.0 to 0:30.0",
+)
+
+# The line at the playhead of the mockups: line 4, and the current word is `one`.
+FLICK_AT = 10.1
+FLICK_LINE = 4
+
+
+def subtitles_editor(
+    title: str,
+    panel: str,
+    lines: tuple[tuple[float, float, str, str], ...] = (),
+    stage: str = "",
+    tab: str = "Subtitles",
+    crop: str = "Full",
+    extra: str = "",
+    queue: str = "",
+    view: str = "auto",
+) -> str:
+    """The editor of the clip `Flick` in one state of section 18. `lines`: the subtitle lane. `view`: the state of the top bar."""
+    return editor(
+        title,
+        time=f"<b>{clock(FLICK_AT)}</b> / 0:30.0",
+        line=timeline(30, "valorant", 0, 30, FLICK_AT, subs=lines),
+        panel=panel_tabs(tab) + panel,
+        panel_label=tab,
+        tool_row=tools(crop=crop, undo=bool(lines)),
+        stage=stage,
+        extra=extra,
+        queue=queue or QUEUE_IDLE,
+        copy=copy_button("save" if lines else "original"),
+        top=buffer_topbar("library", view),
+        **FLICK,
+    )
+
+
+def flick_words(style: str) -> tuple[list[str], int]:
+    """What the picture shows at the playhead: the whole line, or the group of 3 words with the current word."""
+    return (["he", "is", "one"], 2) if style == "pop" else (["he is low, he is one shot"], -1)
+
+
+def editor_subtitles() -> str:
+    """Subtitles in the style Line. The line at the playhead is selected: its bar, its row in the list, its actions."""
+    lines = sub_states(FLICK_LINES, FLICK_LINE)
+    words, _ = flick_words("line")
+    return subtitles_editor("Editor, subtitles, Line", sub_done_panel(lines), lines, video_subs(words))
+
+
+def editor_subtitles_pop() -> str:
+    """The style Word pop: 3 large words, and the current word has the highlight color. The font is Impact."""
+    lines = sub_states(FLICK_LINES, FLICK_LINE)
+    words, now = flick_words("pop")
+    stage = video_subs(words, "pop", now=now, font="Impact", state="is-selected")
+    return subtitles_editor("Editor, subtitles, Word pop", sub_done_panel(lines, "pop", "Impact"), lines, stage)
+
+
+def editor_subtitles_crop() -> str:
+    """Word pop with the 9:16 crop: the export picture is narrow, so 1 word shows at a time."""
+    lines = sub_states(FLICK_LINES, FLICK_LINE)
+    stage = crop_frame(0.5, "506 x 900") + video_subs(["one"], "pop", now=0, font="Impact")
+    return subtitles_editor("Editor, subtitles, Word pop and crop 9:16", sub_done_panel(lines, "pop", "Impact"), lines, stage, crop="9:16")
+
+
+def editor_subtitles_edit() -> str:
+    """The user types in line 4. The caret is between 2 words, so Split is on."""
+    lines = sub_states(FLICK_LINES, FLICK_LINE)
+    words, _ = flick_words("line")
+    panel = sub_done_panel(lines, editing=("he is low,", " he is one shot"), split=True)
+    return subtitles_editor("Editor, subtitles, a line in edit", panel, lines, video_subs(words, state="is-selected"))
+
+
+def editor_subtitles_font() -> str:
+    """The open font list. The pointer is on Impact, and the picture shows that font at once."""
+    lines = sub_states(FLICK_LINES, FLICK_LINE)
+    words, _ = flick_words("line")
+    fonts = f'<div class="mock-menu" style="top: 186px; right: 16px">{font_menu(SUB_FONT, "Impact")}</div>'
+    return subtitles_editor("Editor, subtitles, font list", sub_done_panel(lines), lines, video_subs(words, font="Impact"), extra=fonts)
+
+
+def editor_subtitles_menu() -> str:
+    """The More menu of the Subtitles panel: Reset style and Remove subtitles."""
+    lines = sub_states(FLICK_LINES, FLICK_LINE)
+    words, _ = flick_words("line")
+    open_more = icon_button("more", "More", attrs=OPENS_MENU + ' aria-expanded="true"')
+    more_menu = f'<div class="mock-menu" style="top: 340px; right: 16px">{menu(SUBTITLE_MENU, aria="Subtitles")}</div>'
+    return subtitles_editor("Editor, subtitles, More menu", sub_done_panel(lines, more=open_more), lines, video_subs(words), extra=more_menu)
+
+
+def editor_subtitles_keys() -> str:
+    """The Keys list of the editor with the keys of the subtitles."""
+    lines = sub_states(FLICK_LINES, FLICK_LINE)
+    words, _ = flick_words("line")
+    return subtitles_editor("Editor, subtitles, keys", sub_done_panel(lines), lines, video_subs(words), extra=keys_list(SUBTITLE_KEYS))
+
+
+def editor_subtitles_export() -> str:
+    """The tab Export of a clip with subtitles: the subtitles are an edit, so Save is the primary action."""
+    lines = sub_states(FLICK_LINES)
+    words, _ = flick_words("line")
+    panel = version_targets(("18.2", "18.2", "18.2"), "20 MB") + size_meter("18.2", "20 MB", 91, "1600 x 900 · 60 fps · 30.0 s") + version_actions("save")
+    return subtitles_editor("Editor, subtitles, Export tab", panel, lines, video_subs(words), tab="Export")
+
+
+def editor_subtitles_empty() -> str:
+    """The tab Subtitles of a clip with no subtitles. The model is on the disk."""
+    panel = sub_bar("empty") + sub_actions(SUB_START, "Start", TIP_SUB_START)
+    return subtitles_editor("Editor, subtitles, none yet", panel)
+
+
+def editor_subtitles_model() -> str:
+    """The first use: the speech model is not on the disk. Download shows its size before a click."""
+    panel = sub_job("none") + sub_actions(SUB_DOWNLOAD, "Download", TIP_SUB_DOWNLOAD)
+    return subtitles_editor("Editor, subtitles, model not downloaded", panel)
+
+
+def editor_subtitles_download() -> str:
+    """The download of the model runs. The editor is not locked."""
+    panel = sub_job("downloading", 35, "212/602 MB") + sub_actions(SUB_CANCEL)
+    return subtitles_editor("Editor, subtitles, download in progress", panel)
+
+
+def editor_subtitles_failed() -> str:
+    """The download failed: the info bar with Retry. No file stays on the disk."""
+    panel = sub_job("none") + sub_bar("download") + sub_actions(SUB_DOWNLOAD, "Download", TIP_SUB_DOWNLOAD)
+    return subtitles_editor("Editor, subtitles, download failed", panel)
+
+
+def editor_subtitles_running() -> str:
+    """The subtitles job of this clip runs. It is a job of the queue, and the editor is not locked."""
+    panel = sub_job("running", 62, "18.6/30.0 s · Mic · Discord") + sub_actions(SUB_CANCEL)
+    return subtitles_editor("Editor, subtitles, transcription in progress", panel, queue=queue_button(running=1, percent=62))
+
+
+def editor_subtitles_none() -> str:
+    """The model found no speech in the voice tracks."""
+    panel = sub_bar("no-speech") + sub_language_row() + sub_actions(SUB_START, "Start", TIP_SUB_START)
+    return subtitles_editor("Editor, subtitles, no speech found", panel)
+
+
+def editor_subtitles_mix() -> str:
+    """An old clip with one Mix track: the subtitles come from the mixed sound, and the tag Mix says so. The line has 2 rows."""
+    lines = sub_states(WIDOW_LINES, 3)
+    rows = ["they have no shields left, push now, push with me on the left side"]
+    return editor(
+        "Editor, subtitles of an old clip with one Mix lane",
+        clip_title="Widow 4k",
+        meta="Overwatch 2 · Wed 2 Dec, 22:10 · 0:30 · 1600 x 900 · 60 fps",
+        clip_badge=badge("18.8", "20 MB"),
+        scene="overwatch footage--hud",
+        time="<b>0:11.3</b> / 0:30.0",
+        length="30.0 s",
+        length_title="Selection: 0:00.0 to 0:30.0",
+        file="Overwatch 2 2026-12-02 22-10-17.mp4",
+        line=timeline(30, "overwatch", 0, 30, 11.3, tracks=[("mix", 0, False)], subs=lines, subs_tag="Mix"),
+        panel=panel_tabs("Subtitles") + sub_done_panel(lines, tag="Mix"),
+        panel_label="Subtitles",
+        tool_row=tools(),
+        stage=video_subs(rows, height=418),
+        queue=QUEUE_IDLE,
+        copy=copy_button("save"),
+        top=buffer_topbar("library", "auto"),
+    )
+
+
+def editor_subtitles_advanced() -> str:
+    """The highest export panel with the 2 tabs: Advanced on, Custom, Smooth, an info bar and the 3 buttons. It still fits."""
+    lines = sub_states(FLICK_LINES)
+    words, _ = flick_words("line")
+    return editor(
+        "Editor, subtitles, the highest export panel",
+        line=timeline(30, "valorant", 4, 24, 11.3, subs=lines),
+        panel=panel_tabs("Export") + save_advanced_panel(label=False),
+        tool_row=tools(),
+        stage=video_subs(words),
+        queue=QUEUE_IDLE,
+        status_html=recorder_status(STATUS_100),
+        copy=copy_button("save"),
+        **{**CLUTCH, "clip_badge": badge("47.5", "50 MB", edited=True)},
+    )
+
+
+def font_menu(selected: str, active: str = "") -> str:
+    """The list of the Font select: the default font, then each font family of Windows by name. The list scrolls."""
+
+    def item(name: str) -> str:
+        checked = ' aria-checked="true"' if name == selected else ""
+        end = ico("check") if name == selected else ""
+        return f'<div class="menu-item{" is-active" if name == active else ""}" role="menuitemradio" tabindex="-1"{checked}>{data(name)}{end}</div>'
+
+    rows = item(SUB_FONT) + '<div class="menu-separator" role="separator"></div>' + "".join(item(name) for name in SUB_FONTS)
+    return f'<div class="menu menu--list" role="menu" aria-label="Font">{rows}</div>'
+
+
+def language_menu(selected: str) -> str:
+    """The list of the Language select: Auto first, then each language of the model by name."""
+    return menu([(name, "", "checked" if name == selected else "") for name in SUB_LANGUAGES], "menu--list", "Language")
+
+
+# ---- Settings > Subtitles.
+
+
+def sub_setting(name: str, tip: str, control: str, attrs: str = "", tip_open: bool = False) -> str:
+    """A settings row as setting(), with attributes for the row."""
+    return (
+        f'<div class="setting"{" " + attrs if attrs else ""}><div class="setting-name"><span>{name}</span>{help_tip(name, tip, is_open=tip_open)}</div>'
+        f'<div class="setting-control">{control}</div></div>'
+    )
+
+
+def model_row(state: str, percent: int = 0) -> str:
+    """The row Model. `state`: "none", "downloading", "failed" or "ready"."""
+    if state == "downloading":
+        control = (
+            f'<div class="progress model-progress" role="progressbar" aria-label="Download progress" aria-valuenow="{percent}" aria-valuemin="0" aria-valuemax="100">'
+            f'<div class="progress-fill" style="width: {percent}%"></div></div>{data("212/602 MB")}{button("Cancel")}'
+        )
+    elif state == "ready":
+        control = mark("ok") + data("602 MB") + button("Remove")
+    else:
+        control = data("0.6 GB") + button("Download")
+    tip = TIP_SUB_MODEL_READY if state == "ready" else TIP_SUB_MODEL_NONE
+    return sub_setting("Model", tip, control, f'data-model="{state}"')
+
+
+def subtitle_rows(model: str = "none", auto: bool = False, percent: int = 0, tip: str = "", language: str = "Auto") -> str:
+    """The 3 rows of Settings > Subtitles. `tip`: the row whose tooltip is open, "auto" or "language"."""
+    ready = model == "ready"
+    return (
+        sub_setting(
+            "Auto subtitles",
+            TIP_AUTO_SUBS if ready else TIP_AUTO_SUBS_OFF,
+            switch("Auto subtitles", auto and ready, disabled=not ready),
+            'data-auto-subtitles',
+            tip_open=tip == "auto",
+        )
+        + model_row(model, percent)
+        + (sub_bar("download", "") if model == "failed" else "")
+        + sub_setting("Language", TIP_SUB_LANGUAGE, select(language, "Language"), tip_open=tip == "language")
+    )
+
+
+def subtitles_view(title: str, rows: str, **more) -> str:
+    more.setdefault("queue", QUEUE_IDLE)
+    return settings("Subtitles", rows, title=title, top=buffer_topbar("settings", "auto"), sections=SUB_SECTIONS, **more)
+
+
+def settings_subtitles() -> str:
+    """The default: no model on the disk. Auto subtitles is off, and it is disabled until the model is ready."""
+    return subtitles_view("Settings, Subtitles", subtitle_rows(tip="auto"))
+
+
+def settings_subtitles_download() -> str:
+    """The download of the model runs."""
+    return subtitles_view("Settings, Subtitles, download in progress", subtitle_rows("downloading", percent=35))
+
+
+def settings_subtitles_failed() -> str:
+    """The download failed: the info bar below the row Model."""
+    return subtitles_view("Settings, Subtitles, download failed", subtitle_rows("failed"))
+
+
+def settings_subtitles_ready() -> str:
+    """The model is on the disk, and Auto subtitles is on."""
+    return subtitles_view("Settings, Subtitles, model ready", subtitle_rows("ready", auto=True, tip="auto"))
+
+
+# ---- The queue with subtitles jobs.
+
+
+def subtitles_job(name: str, state: str, percent: int = 0, auto: bool = False, lines: int = 0, cls: str = "") -> str:
+    """One subtitles job of the queue. `auto`: fn8 added it after a save (Auto subtitles). `lines`: the result of a done job, 0 for no speech."""
+    icon, mark_cls, word, spoken = JOB_STATES[state]
+    target_name = "Auto subtitles" if auto else "Subtitles"
+    label = f"{name}, {target_name}, {spoken}"
+    mark_html = f'<span class="mark{mark_cls}" role="img" aria-label="{word}">{ico(icon)}</span>'
+    name_html = data(name, "job-name")
+    cancel = (
+        f'<button class="icon-btn icon-btn--quiet job-cancel" type="button" aria-label="Cancel {escape(name)}" title="Cancel (Del)">{ico("cross")}</button>'
+    )
+    retry = button("Retry", attrs='title="Retry (R)"')
+    if state == "running":
+        label += f", {percent}%"
+        end = (
+            f'<div class="progress" role="progressbar" aria-label="Subtitles progress" aria-valuenow="{percent}" aria-valuemin="0" aria-valuemax="100">'
+            f'<div class="progress-fill" style="width: {percent}%"></div></div>{data(f"{percent}%", "job-percent")}{cancel}'
+        )
+    elif state == "queued":
+        end = f'<span class="job-state">Queued</span>{cancel}'
+    elif state == "done":
+        name_html = f'<button class="job-name" type="button" title="Edit (Enter)" data-content>{escape(name)}</button>'
+        end = data(f"{lines} lines", "job-state") if lines else '<span class="job-state">No speech</span>'
+    elif state == "failed":
+        end = f'<span class="job-error" title="{TIP_SUB_FAILED}">Subtitles failed</span>{retry}'
+    else:
+        end = f'<span class="job-state">Cancelled</span>{retry}'
+    return (
+        f'<li class="job{" " + cls if cls else ""}" data-state="{state}" data-kind="subtitles" aria-label="{escape(label)}">{mark_html}{name_html}'
+        f'{data(target_name, "job-target")}<div class="job-end">{end}</div></li>'
+    )
+
+
+SUBTITLE_JOBS = [
+    subtitles_job("Flick", "running", percent=62),
+    job("Ace on Mirage", "Fit 20 MB", "queued", kind="save"),
+    subtitles_job("Valorant · 21:12", "queued", auto=True),
+    subtitles_job("Ceiling shot", "queued", auto=True, cls="job--last"),
+    subtitles_job("Clutch 1v3 on Ascent", "done", auto=True, lines=7),
+    subtitles_job("Double save", "done", auto=True),
+]
+
+
+def export_queue_subtitles() -> str:
+    """Subtitles jobs in the queue: a job from the editor runs, 2 automatic jobs wait behind an export, and 2 are done."""
+    return library(
+        "Export queue, subtitles jobs",
+        overlay=queue_panel(SUBTITLE_JOBS),
+        queue=queue_button(running=1, queued=3, percent=62, is_open=True),
+        top=buffer_topbar("library", "auto"),
+    )
+
+
+def components_subtitles() -> str:
+    """Each state of section 18 on one sheet."""
+    global _sub_tip
+    _sub_tip = ""
+    try:
+        return subtitles_sheet()
+    finally:
+        _sub_tip = "help--end"
+
+
+def subtitles_sheet() -> str:
+    """The content of the sheet. A tooltip opens to the right of its glyph."""
+
+    def picture(label: str, content: str, crop: bool = False) -> str:
+        return specimen(label, stage_specimen((crop_frame(0.5, "506 x 900") if crop else "") + content))
+
+    def lane_only(lines: tuple, tag: str = "") -> str:
+        return f'<div class="timeline timeline--subs" style="--seconds: 30">{sub_lane(lines, tag, 30)}</div>'
+
+    def panel_part(label: str, content: str) -> str:
+        return specimen(label, content, "specimen--panel")
+
+    def bar_part(label: str, kind: str) -> str:
+        return specimen(label, sub_bar(kind), "specimen--panel")
+
+    def setting_part(label: str, content: str, room: int = 0) -> str:
+        return specimen(label, f'<div style="width: 440px; padding-bottom: {room}px">{content}</div>')
+
+    def on(words: list[str], style: str = "line", size: str = "M", now: int = -1, **more) -> str:
+        """Subtitles on the small picture of a specimen: it is 178 px high."""
+        return video_subs(words, style, size, now, height=178, **more)
+
+    line = ["he is low, he is one shot"]
+    long_line = ["they have no shields left, push now, push with me on the left side"]
+    pop = ["he", "is", "one"]
+    lines = sub_states(FLICK_LINES, FLICK_LINE)
+    muted = sub_states(FLICK_LINES, FLICK_LINE, muted=("mic",))
+    job_list = f'<section class="queue" role="dialog" aria-label="Queue" style="position: static"><ul class="job-list" aria-label="Exports">{"".join(SUBTITLE_JOBS)}'
+    job_list += subtitles_job("Widow 4k", "failed") + subtitles_job("Flick", "cancelled") + "</ul></section>"
+    body = (
+        doc("h1", "fn8 v2 components: subtitles")
+        + doc(
+            "p",
+            "fn8 makes subtitles from the Mic and Discord tracks with a speech model on this PC, and the export burns them into the picture. "
+            "The colors of the subtitles are content of the video: the picture and the color swatches are the only places with a hue. "
+            'Add "#light" to the address for the light theme.',
+            "sheet-lead",
+        )
+        + doc("h2", "On the picture, style Line: 1 or 2 rows at the bottom, sizes S, M and L")
+        + row(
+            picture("S: 4% of the picture height", on(line, size="S")),
+            picture("M: 5.5% (the default)", on(line)),
+            picture("L: 7%", on(line, size="L")),
+            picture("A long line: 2 rows, and the block grows up", on(long_line)),
+        )
+        + doc("h2", "On the picture, style Word pop: 1 to 3 large words, and the current word has the highlight color")
+        + row(
+            picture("S: 8% of the picture height", on(pop, "pop", "S", 2)),
+            picture("M: 11% (the default)", on(pop, "pop", "M", 2)),
+            picture("L: 14%", on(pop, "pop", "L", 2)),
+            picture("Crop 9:16: 1 word fits", on(["one"], "pop", "M", 0), crop=True),
+        )
+        + doc("h2", "Color, highlight, font and position")
+        + row(
+            picture("Text Yellow, highlight Cyan, font Impact", on(pop, "pop", "M", 2, color="#FFE600", highlight="#33E0FF", font="Impact")),
+            picture("Text Pink, font Segoe UI", on(line, color="#FF5CCD", font="Segoe UI")),
+            picture("A drag moved the block to the top: 50% · 14%", on(line, top=14, state="is-selected")),
+            picture("A dark text color gets a white edge", on(line, color="#202020", state="is-dark")),
+        )
+        + doc("h2", "Timeline: the subtitle lane has one bar for each line")
+        + row(specimen("Line 4 is selected: a frame and 2 thick ends that take a drag", lane_only(lines)))
+        + row(specimen("Mic is muted: its 3 lines do not show in the export, and their bars are dashed", lane_only(muted)))
+        + row(specimen("An old clip: the tag Mix", lane_only(sub_states(WIDOW_LINES), "Mix")))
+        + doc("h2", "The right panel of the editor has 2 tabs: the key U changes the tab")
+        + row(
+            panel_part("Export shows", f'<div style="padding: 12px 16px 0">{panel_tabs("Export")}</div>'),
+            panel_part("Subtitles shows", f'<div style="padding: 12px 16px 0">{panel_tabs("Subtitles")}</div>'),
+        )
+        + doc("h2", "Style: the swatches and the picture are the only places with a hue")
+        + row(
+            panel_part("Line (the default values): Highlight is off", sub_style()),
+            panel_part("Word pop, size L, font Impact, text Yellow, highlight Cyan", sub_style("pop", "L", "Impact", "#FFE600", "#33E0FF")),
+            panel_part("A color from the hex field: no swatch is checked", sub_style("pop", color="#B0FF00", position="50% · 14%")),
+        )
+        + row(
+            panel_part("The font of the clip is not on this PC: a warning mark, and the picture uses Cascadia Mono", sub_style(font="Bebas Neue", font_missing=True)),
+        )
+        + doc("h2", "Lines: the list, a line in edit, and the actions of the selected line")
+        + row(
+            panel_part("Line 4 is selected", sub_list(lines) + sub_tools(9.0, 10.8)),
+            panel_part("The user types, and the caret is between 2 words: Split is on", sub_list(lines, ("he is low,", " he is one shot")) + sub_tools(9.0, 10.8, split=True)),
+            panel_part("Mic is muted: its lines have a line through them", sub_list(muted, tag="") + sub_tools(9.0, 10.8)),
+        )
+        + row(
+            panel_part("The last line is selected: Join is off", sub_list(sub_states(WIDOW_LINES, 8), tag="Mix", language="Auto · EN") + sub_tools(25.5, 27.0, join=False)),
+            specimen("More menu of the panel", menu(SUBTITLE_MENU, aria="Subtitles")),
+            specimen("Font list", font_menu(SUB_FONT, "Impact")),
+            specimen("Language list", language_menu("Auto")),
+        )
+        + doc("h2", "The model and the job, in the panel")
+        + row(
+            panel_part("No subtitles yet, the model is ready", sub_bar("empty") + sub_actions(SUB_START, "Start", TIP_SUB_START)),
+            panel_part("No subtitles yet, an old clip: the tooltip of Start names the mixed sound", sub_bar("empty") + sub_actions(SUB_START, "Start", TIP_SUB_START_MIX)),
+        )
+        + row(
+            panel_part("The model is not on the disk", sub_job("none") + sub_actions(SUB_DOWNLOAD, "Download", TIP_SUB_DOWNLOAD)),
+            panel_part("The download runs", sub_job("downloading", 35, "212/602 MB") + sub_actions(SUB_CANCEL)),
+        )
+        + row(
+            panel_part("The job waits in the queue", sub_job("queued") + sub_actions(SUB_CANCEL)),
+            panel_part("The job runs", sub_job("running", 62, "18.6/30.0 s · Mic · Discord") + sub_actions(SUB_CANCEL)),
+            panel_part("The job runs on an old clip", sub_job("running", 62, "18.6/30.0 s · Mix") + sub_actions(SUB_CANCEL)),
+        )
+        + doc("h2", "Info bars of the panel")
+        + row(
+            bar_part("No network", "download"),
+            bar_part("The file did not pass the SHA-256 check", "check"),
+            bar_part("The disk is full", "disk"),
+            bar_part("The model stopped", "failed"),
+        )
+        + row(
+            bar_part("No speech in the voice tracks", "no-speech"),
+            bar_part("A clip with only a Game track", "no-voice"),
+            bar_part("A game records while a job from the editor runs", "game"),
+        )
+        + doc("h2", "Settings > Subtitles")
+        + row(
+            setting_part("No model: Auto subtitles is disabled", subtitle_rows()),
+            setting_part("The download runs", subtitle_rows("downloading", percent=35)),
+        )
+        + row(
+            setting_part("The download failed", subtitle_rows("failed")),
+            setting_part("The model is ready, Auto subtitles is on", subtitle_rows("ready", auto=True)),
+        )
+        + doc("h2", "Queue: a subtitles job has the target Subtitles or Auto subtitles")
+        + row(job_list)
+        + doc("h2", "Snackbars and keys")
+        + row(
+            specimen("A job from the editor is done, and the editor shows a different clip", snackbar("check", "Subtitles ready", actions=data("Flick") + button("Edit"))),
+            specimen("Remove of the model, Undo for 8 s", snackbar("", "Model removed", actions=button("Undo", "Ctrl+Z"))),
+            specimen("Keys: editor", keys_list(SUBTITLE_KEYS)),
+        )
+    )
+    return page("Components: subtitles", body, sheet=True)
+
+
 PAGES = {
     "library": ("Library", "Hover on a card, a clip over its limit, the Copied state", library_default),
     "library-select": ("Library, multi-select", "3 clips selected, the selection toolbar", library_select),
@@ -3400,6 +4231,28 @@ PAGES = {
     "settings-capture-follow-off": ("Settings: Capture, Follow games off", "Off stays until the next click", settings_capture_follow_off),
     "components-buffer": ("Components: the buffer follows the games", "Each state of the top bar, each click, the 2 rows", components_buffer),
     "tray-auto": ("Tray icons: Auto", "A proposal: a 5th icon for the state Auto", tray_auto),
+    "editor-subtitles": ("Editor: subtitles, Line", "The subtitle lane, the tab Subtitles, the style and the lines", editor_subtitles),
+    "editor-subtitles-pop": ("Editor: subtitles, Word pop", "3 large words, the highlight color, the font Impact", editor_subtitles_pop),
+    "editor-subtitles-crop": ("Editor: subtitles, Word pop and crop 9:16", "1 word fits the narrow picture", editor_subtitles_crop),
+    "editor-subtitles-edit": ("Editor: subtitles, a line in edit", "The caret in the words, Split, Join and Remove", editor_subtitles_edit),
+    "editor-subtitles-font": ("Editor: subtitles, font list", "The fonts of Windows by name, with the result on the picture", editor_subtitles_font),
+    "editor-subtitles-menu": ("Editor: subtitles, More menu", "Reset style and Remove subtitles", editor_subtitles_menu),
+    "editor-subtitles-keys": ("Editor: subtitles, keys", "U, Up/Down, Enter, Shift+Enter and J", editor_subtitles_keys),
+    "editor-subtitles-export": ("Editor: subtitles, Export tab", "The subtitles are an edit, so Save is the primary action", editor_subtitles_export),
+    "editor-subtitles-advanced": ("Editor: subtitles, highest export panel", "The 2 tabs and the highest panel still fit", editor_subtitles_advanced),
+    "editor-subtitles-empty": ("Editor: subtitles, none yet", "The tab Subtitles with Start", editor_subtitles_empty),
+    "editor-subtitles-model": ("Editor: subtitles, model not downloaded", "The first use: 0.6 GB and Download", editor_subtitles_model),
+    "editor-subtitles-download": ("Editor: subtitles, download in progress", "The percent, the bar and Cancel", editor_subtitles_download),
+    "editor-subtitles-failed": ("Editor: subtitles, download failed", "The info bar with Retry", editor_subtitles_failed),
+    "editor-subtitles-running": ("Editor: subtitles, transcription in progress", "The job of this clip runs in the queue", editor_subtitles_running),
+    "editor-subtitles-none": ("Editor: subtitles, no speech found", "The info bar and the language", editor_subtitles_none),
+    "editor-subtitles-mix": ("Editor: subtitles of an old clip", "From the Mix track, with the tag Mix, and a line of 2 rows", editor_subtitles_mix),
+    "settings-subtitles": ("Settings: Subtitles", "Auto subtitles, Model and Language, with no model on the disk", settings_subtitles),
+    "settings-subtitles-download": ("Settings: Subtitles, download in progress", "The row Model shows the progress", settings_subtitles_download),
+    "settings-subtitles-failed": ("Settings: Subtitles, download failed", "The info bar below the row Model", settings_subtitles_failed),
+    "settings-subtitles-ready": ("Settings: Subtitles, model ready", "Auto subtitles is on, and Remove gives the space back", settings_subtitles_ready),
+    "export-queue-subtitles": ("Export queue, subtitles jobs", "A job from the editor and automatic jobs", export_queue_subtitles),
+    "components-subtitles": ("Components: subtitles", "Each state of the picture, the lane, the panel, the model and the job", components_subtitles),
 }
 
 
