@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use fn8_capture::{CaptureTarget, GpuDevice};
-use fn8_encode::{EncoderSettings, VideoPipeline};
+use fn8_encode::{EncoderFamily, EncoderSettings, RateControl, VideoPipeline};
 use fn8_types::budget::{OutputRule, pick_output};
 use fn8_types::config::EncodeProfile;
 use fn8_types::media::{Packet, PacketSink};
@@ -33,6 +33,7 @@ fn live_pipeline_primary_monitor() {
     let (width, height) = target.source_size().unwrap();
     let bitrate = 4_938_666;
     let settings = EncoderSettings::new(
+        EncoderFamily::for_vendor(device.vendor_id()).expect("an NVIDIA or AMD GPU"),
         pick_output(
             width,
             height,
@@ -40,7 +41,7 @@ fn live_pipeline_primary_monitor() {
             OutputRule::auto(60),
             EncodeProfile::Classic.encoding(true),
         ),
-        bitrate,
+        RateControl::Bitrate(bitrate),
     );
     let sink = Arc::new(VecSink::default());
     let pipeline = VideoPipeline::start(&device, target, true, &settings, sink.clone()).unwrap();

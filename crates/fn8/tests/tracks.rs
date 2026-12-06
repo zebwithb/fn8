@@ -23,7 +23,7 @@ use fn8_capture::{SyntheticMode, qpc_now};
 use fn8_library::Library;
 use fn8_media::{AacEncoder, AacSink, TrackRing, decode_track, read_tracks, write_tracks};
 use fn8_types::Ticks;
-use fn8_types::config::EncodeProfile;
+use fn8_types::config::{Config, EncodeProfile};
 use fn8_types::media::{AudioSink, Packet, PacketSink};
 use fn8_types::tracks::{TrackId, TrackInfo, tracks_path};
 use rsmpeg::ffi;
@@ -33,15 +33,17 @@ const LIMIT: u64 = 20_000_000;
 const AUDIO_FRAME: Duration = Duration::from_micros(21_333);
 
 fn start(sources: SyntheticSources, seconds: u32) -> Recorder {
+    let mut config = Config::default();
+    config.clip.limit_bytes = LIMIT;
     Recorder::start(RecorderConfig {
-        video: VideoInput::Synthetic(SyntheticMode::Pattern),
+        video: VideoInput::synthetic(SyntheticMode::Pattern),
         audio: AudioInput::SyntheticSources(sources),
         seconds,
-        limit_bytes: LIMIT,
-        max_fps: 60,
+        encode: config.clip_encode(),
         profile: EncodeProfile::Classic,
         fault_no_av1: false,
         fault_hooks: false,
+        fault_vendor: None,
     })
     .unwrap()
 }
@@ -51,7 +53,7 @@ fn target(dir: &Path, seconds: u32) -> SaveTarget {
         out_dir: dir.to_path_buf(),
         game_name: "Tones".into(),
         seconds,
-        limit_bytes: LIMIT,
+        limit_bytes: Some(LIMIT),
         normalize: true,
     }
 }

@@ -42,7 +42,9 @@ use crate::recorder::{
     AudioInput, Fault, Health, Recorder, RecorderConfig, VideoInput, monitor_of_window,
 };
 use crate::save::{SaveTarget, SavedClip, save_clip};
-use crate::settings::{DESKTOP_NAME, ReloadPlan, RunSettings, config_path, load_config, resolve};
+use crate::settings::{
+    DESKTOP_NAME, ReloadPlan, RunSettings, config_path, load_config, resolve, size_limit,
+};
 use crate::win::{
     InstanceLock, MemoryUse, cpu_time, keep_mta_alive, memory_use, route_ctrl_c, trim_working_set,
 };
@@ -105,11 +107,15 @@ pub fn status_line(
 
 /// Runs `fn8.exe` with the parsed flags until Ctrl+C, tray Quit, `Request::Quit`, or
 /// `--run-for`. Exit code 1 if a save failed or the video stopped for good,
-/// [`EXIT_ALREADY_RUNNING`] if another fn8 runs.
+/// [`EXIT_ALREADY_RUNNING`] if another fn8 runs. `--self-test` runs the encoder test of
+/// [`crate::self_test`] instead, also while another fn8 runs.
 pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     if args.help {
         say!("{USAGE}");
         return Ok(ExitCode::SUCCESS);
+    }
+    if args.self_test {
+        return Ok(crate::self_test::run());
     }
     let pipe = args.pipe.clone().unwrap_or_else(fn8_ipc::pipe_name);
     let Some(instance) = InstanceLock::acquire(&pipe)? else {
@@ -149,7 +155,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
 
     let mut tray_model = TrayStateMachine::new(TooltipContext {
         seconds: settings.seconds,
-        limit_bytes: settings.limit_bytes,
+        limit_bytes: settings.limit_bytes(),
     });
     apply_effects(tray.as_ref(), &[tray_model.initial_effect()]);
 
@@ -259,9 +265,24 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     };
 
     if ctrl.settings.synthetic {
-        let status = ctrl.start_recorder(BufferTarget::Synthetic)?;
-        let fx = tray_model.on_event(TrayEvent::BufferStarted(status));
-        apply_effects(tray.as_ref(), &fx);
+        match ctrl.start_recorder(BufferTarget::Synthetic) {
+            Ok(status) => {
+                let fx = tray_model.on_event(TrayEvent::BufferStarted(status));
+                apply_effects(tray.as_ref(), &fx);
+            }
+            // Nothing could show the error state: stop as before.
+            Err(e) if ctrl.stop_on_failure() => return Err(e),
+            // The error state shows the reason (for example a GPU without a video encoder);
+            // fn8 runs on and answers the fn8 app.
+            Err(e) => {
+                ctrl.start_failed(
+                    &BufferTarget::Synthetic,
+                    format!("{e:#}"),
+                    &mut tray_model,
+                    tray.as_ref(),
+                );
+            }
+        }
     } else {
         say!(
             "Waiting for a game. fn8 starts the buffer when a game gets focus ({} capture).",
@@ -329,6 +350,9 @@ fn watch_audio_devices(settings: &RunSettings) -> bool {
 fn print_start(settings: &RunSettings, label: &str, recorder: &Recorder) {
     let output = recorder.output();
     let source = recorder.source_size();
+    if let Some(note) = recorder.gpu_note() {
+        say!("{note}: fn8 uses {}.", recorder.adapter_name());
+    }
     if let Some(fallback) = recorder.fallback() {
         say!("{fallback}. fn8 records the monitor of the game.");
     }
@@ -336,23 +360,24 @@ fn print_start(settings: &RunSettings, label: &str, recorder: &Recorder) {
         say!("No AV1 encoder ({reason}): fn8 records H.264.");
     }
     say!(
-        "Buffer on: {label}, source {}x{}, output {}x{} at {} fps, video {:.2} Mbps, clip {} s, limit {} MB, audio: {}.",
+        "Buffer on: {label}, source {}x{}, output {}x{} at {} fps, video {}, clip {} s, {}, audio: {}.",
         source.0,
         source.1,
         output.width,
         output.height,
         output.fps,
-        f64::from(recorder.video_bitrate()) / 1e6,
+        recorder.rate_text(),
         settings.seconds,
-        settings.limit_bytes as f64 / 1e6,
+        settings.size_text(),
         recorder.audio_label()
     );
     if output.below_quality_floor {
         say!("The size limit is small for this clip length: the picture quality is low.");
     }
     say!(
-        "GPU: {}. NVENC open {} ms. Clip folder: {}",
+        "GPU: {}. {} open {} ms. Clip folder: {}",
         recorder.adapter_name(),
+        recorder.encoder_family().label(),
         recorder.encoder_open_time().as_millis(),
         settings.out_dir.display()
     );
@@ -509,7 +534,7 @@ impl LiveController {
         let (name, video, game_pid) = match &target {
             BufferTarget::Synthetic => (
                 "Test".to_string(),
-                VideoInput::Synthetic(SyntheticMode::Pattern),
+                VideoInput::synthetic(SyntheticMode::Pattern),
                 None,
             ),
             BufferTarget::Desktop => (
@@ -544,11 +569,11 @@ impl LiveController {
             video,
             audio,
             seconds: self.settings.seconds,
-            limit_bytes: self.settings.limit_bytes,
-            max_fps: self.settings.max_fps,
+            encode: self.settings.encode.clone(),
             profile: self.settings.profile,
             fault_hooks: !self.args.test_faults.is_empty(),
             fault_no_av1: false,
+            fault_vendor: self.args.test_vendor,
         })?;
         let status = BufferStatus {
             label: buffer_label(&name, &recorder),
@@ -711,7 +736,7 @@ impl LiveController {
                 out_dir: self.settings.out_dir.clone(),
                 game_name: self.buffer_name.clone(),
                 seconds: rec.config().seconds,
-                limit_bytes: rec.config().limit_bytes,
+                limit_bytes: size_limit(&rec.config().encode),
                 normalize: self.settings.audio.normalize,
             },
             clipboard: self.settings.clipboard,
@@ -779,7 +804,8 @@ impl LiveController {
             game,
             game_path,
             clip_seconds: self.settings.seconds,
-            limit_bytes: self.settings.limit_bytes,
+            // 0 for no size limit (Advanced: a fixed bitrate or constant quality).
+            limit_bytes: self.settings.limit_bytes().unwrap_or(0),
             encoder: self
                 .recorder
                 .as_ref()
@@ -912,14 +938,14 @@ impl LiveController {
         }
         self.settings = new;
         say!(
-            "Config reloaded: clip {} s, limit {} MB, save key {}.",
+            "Config reloaded: clip {} s, {}, save key {}.",
             self.settings.seconds,
-            self.settings.limit_bytes as f64 / 1e6,
+            self.settings.size_text(),
             key_name(self.settings.save_vk)
         );
         let fx = tray_model.set_context(TooltipContext {
             seconds: self.settings.seconds,
-            limit_bytes: self.settings.limit_bytes,
+            limit_bytes: self.settings.limit_bytes(),
         });
         apply_effects(tray, &fx);
 

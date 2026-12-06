@@ -12,7 +12,7 @@ use fn8_types::Ticks;
 use fn8_types::media::{PacketSink, VideoStreamInfo};
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 
-use crate::{EncodeError, EncoderSettings, HwFrame, NvencEncoder};
+use crate::{EncodeError, EncoderSettings, HwFrame, VideoEncoder};
 
 /// Counters of a running [`VideoPipeline`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -28,7 +28,7 @@ pub struct PipelineStats {
     /// Ticks skipped because the pipeline thread came late.
     pub ticks_missed: u64,
     /// Output frames where the bitrate budget made the encoder repeat the last frame instead
-    /// of a new one (content that NVENC cannot compress enough). They are also counted in
+    /// of a new one (content that the encoder cannot compress enough). They are also counted in
     /// `frames_encoded` or `frames_repeated`.
     pub frames_held: u64,
     /// Frame pool recreations: frames that arrived with a content size other than the pool
@@ -375,7 +375,7 @@ fn lock(shared: &Mutex<Shared>) -> std::sync::MutexGuard<'_, Shared> {
 }
 
 struct Setup {
-    encoder: NvencEncoder,
+    encoder: VideoEncoder,
     converter: Nv12Converter,
     input: Input,
 }
@@ -387,7 +387,7 @@ impl Setup {
         settings: &EncoderSettings,
         counters: &Arc<Counters>,
     ) -> Result<Setup, EncodeError> {
-        let encoder = NvencEncoder::open(device, settings)?;
+        let encoder = VideoEncoder::open(device, settings)?;
         let output = settings.output;
         let converter = Nv12Converter::new(device, output.width, output.height)?;
         let input = match source {

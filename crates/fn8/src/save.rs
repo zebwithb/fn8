@@ -30,8 +30,9 @@ pub struct SaveTarget {
     pub game_name: String,
     /// Clip length in seconds.
     pub seconds: u32,
-    /// Size limit in bytes.
-    pub limit_bytes: u64,
+    /// Size limit in bytes, or `None` for no size limit (Advanced: a fixed bitrate or
+    /// constant quality). Without a limit the save drops no GOP.
+    pub limit_bytes: Option<u64>,
     /// Even out the audio loudness before the mux (`audio.normalize`).
     pub normalize: bool,
 }
@@ -43,8 +44,8 @@ pub struct SavedClip {
     pub path: PathBuf,
     /// File size in bytes.
     pub bytes: u64,
-    /// The size limit in bytes.
-    pub limit_bytes: u64,
+    /// The size limit in bytes, or `None` for no size limit.
+    pub limit_bytes: Option<u64>,
     /// Video duration.
     pub duration: Ticks,
     /// Oldest GOPs removed to fit the limit.
@@ -74,8 +75,8 @@ pub struct PendingTracks {
 }
 
 impl SavedClip {
-    /// The console line for this clip: path, size against the limit, duration, GOPs dropped,
-    /// audio loudness/gain when normalized, and the save time.
+    /// The console line for this clip: path, size against the limit (or `no limit`),
+    /// duration, GOPs dropped, audio loudness/gain when normalized, and the save time.
     pub fn summary(&self) -> String {
         let audio_part = match self.loudness {
             Some(r) if r.measured_lufs.is_finite() && r.measured_lufs >= -70.0 => {
@@ -86,10 +87,13 @@ impl SavedClip {
             None => String::new(),
         };
         format!(
-            "Saved {} | {:.2} / {} MB{} | {:.2} s | {} GOPs dropped{} | saved in {} ms",
+            "Saved {} | {:.2} / {}{} | {:.2} s | {} GOPs dropped{} | saved in {} ms",
             self.path.display(),
             self.bytes as f64 / 1e6,
-            format_mb(self.limit_bytes),
+            self.limit_bytes.map_or_else(
+                || "no limit".to_string(),
+                |l| format!("{} MB", format_mb(l))
+            ),
             if self.over_limit {
                 " OVER THE LIMIT"
             } else {
@@ -170,7 +174,7 @@ pub fn save_clip(
         std::fs::create_dir_all(dir)
             .with_context(|| format!("cannot make the folder {}", dir.display()))?;
     }
-    let outcome = save_within_limit(clip, &path, target.limit_bytes)
+    let outcome = save_within_limit(clip, &path, target.limit_bytes.unwrap_or(u64::MAX))
         .with_context(|| format!("cannot write {}", path.display()))?;
     let save_time = Duration::from_nanos((qpc_now() - press).0.max(0) as u64 * 100);
     let created_unix_ms = SystemTime::now()
@@ -188,7 +192,7 @@ pub fn save_clip(
             created_unix_ms,
             duration_ms: outcome.duration.as_millis().clamp(0, i64::from(u32::MAX)) as u32,
             bytes: outcome.bytes,
-            limit_bytes: Some(target.limit_bytes),
+            limit_bytes: target.limit_bytes,
             width: video.width,
             height: video.height,
             fps,
@@ -231,7 +235,7 @@ mod tests {
         let mut clip = SavedClip {
             path: PathBuf::from(r"C:\clips\Overwatch.mp4"),
             bytes: 18_420_000,
-            limit_bytes: 20_000_000,
+            limit_bytes: Some(20_000_000),
             duration: Ticks::from_millis(29_980),
             gops_dropped: 0,
             over_limit: false,
@@ -260,6 +264,13 @@ mod tests {
 
         clip.loudness = None;
         assert!(!clip.summary().contains("audio"));
+
+        clip.limit_bytes = None;
+        assert!(
+            clip.summary().contains(" | 18.42 / no limit | "),
+            "{}",
+            clip.summary()
+        );
     }
 
     /// A ring with a clip of `seconds` and a track ring with the same audio as the `Game` track.
@@ -444,7 +455,7 @@ mod tests {
             out_dir: dir.path().join("on"),
             game_name: "Overwatch".into(),
             seconds: 4,
-            limit_bytes: 20_000_000,
+            limit_bytes: Some(20_000_000),
             normalize: true,
         };
         let saved_on = save_clip(&ring, &tracks, &library, &target_on, press).unwrap();
@@ -472,7 +483,7 @@ mod tests {
             out_dir: dir.path().join("off"),
             game_name: "Overwatch".into(),
             seconds: 4,
-            limit_bytes: 20_000_000,
+            limit_bytes: Some(20_000_000),
             normalize: false,
         };
         let saved_off = save_clip(&ring, &tracks, &library, &target_off, press).unwrap();
@@ -488,13 +499,26 @@ mod tests {
             out_dir: dir.path().join("tight"),
             game_name: "Overwatch".into(),
             seconds: 4,
-            limit_bytes: tight_limit,
+            limit_bytes: Some(tight_limit),
             normalize: true,
         };
         let saved_tight = save_clip(&ring, &tracks, &library, &target_tight, press).unwrap();
         assert!(saved_tight.gops_dropped >= 1);
         assert!(!saved_tight.over_limit);
         assert!(saved_tight.bytes <= tight_limit);
+        // Without a size limit the same clip keeps every GOP and the index row has no limit.
+        let target_free = SaveTarget {
+            out_dir: dir.path().join("free"),
+            limit_bytes: None,
+            ..target_tight.clone()
+        };
+        let saved_free = save_clip(&ring, &tracks, &library, &target_free, press).unwrap();
+        assert_eq!(saved_free.gops_dropped, 0);
+        assert!(!saved_free.over_limit);
+        assert_eq!(
+            library.get(&saved_free.path).unwrap().unwrap().limit_bytes,
+            None
+        );
         // The tracks start at the new first video frame and last as long as the clip.
         saved_tight.write_tracks(&library).unwrap().unwrap();
         let out = tracks_path(&saved_tight.path);
@@ -743,7 +767,7 @@ mod tests {
             out_dir: dir.path().to_path_buf(),
             game_name: "Overwatch".into(),
             seconds,
-            limit_bytes,
+            limit_bytes: Some(limit_bytes),
             normalize: true,
         };
         let started = Instant::now();

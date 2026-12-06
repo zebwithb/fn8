@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use anyhow::Context;
 use fn8_types::config::{
-    AudioConfig, AudioSource, CaptureMode, Config, EncodeProfile, GamesConfig,
+    AudioConfig, AudioSource, CaptureMode, ClipEncode, Config, EncodeProfile, GamesConfig, SizeRule,
 };
 
 use crate::cli::Args;
@@ -27,16 +27,17 @@ pub struct RunSettings {
     pub capture_foreground: bool,
     /// Clip length and ring length in seconds.
     pub seconds: u32,
-    /// Size limit of a clip in bytes.
-    pub limit_bytes: u64,
+    /// The encode settings: [`Config::clip_encode`] after `--limit-mb`. The size rule, the
+    /// frame rate, the resolution, the quality floor, the audio bitrate, the encoder speed and
+    /// the GPU. With Advanced off they are the settings of earlier builds.
+    pub encode: ClipEncode,
     /// Encoding profile of the clips: `clip.profile`. It picks the codec and the output order.
     pub profile: EncodeProfile,
-    /// Highest output frame rate.
-    pub max_fps: u32,
     /// Capture the mouse cursor.
     pub cursor: bool,
     /// Audio settings of the config, with `--mic`, `--discord` and `--normalize` applied.
-    /// `--synthetic` ignores the capture sources and records a test tone.
+    /// `--synthetic` ignores the capture sources and records a test tone. The recorder takes
+    /// the AAC bitrate from `encode.audio_bitrate`, not from `audio.bitrate`.
     pub audio: AudioConfig,
     /// Windows virtual-key code of the save key.
     pub save_vk: u16,
@@ -109,11 +110,15 @@ pub fn resolve(
     if let Some(normalize) = args.normalize {
         audio.normalize = normalize;
     }
-    let limit_bytes = args.limit_bytes.unwrap_or(config.clip.limit_bytes);
+    let mut config = config.clone();
+    if let Some(limit) = args.limit_bytes {
+        config.clip.limit_bytes = limit;
+    }
     anyhow::ensure!(
-        limit_bytes > 0,
+        config.clip.limit_bytes > 0,
         "clip.limit_bytes in the config must not be 0"
     );
+    let encode = config.clip_encode();
     let seconds = args.seconds.unwrap_or(config.clip.seconds);
     anyhow::ensure!(
         (1..=crate::cli::MAX_SECONDS).contains(&seconds),
@@ -131,8 +136,7 @@ pub fn resolve(
         capture_mode: args.capture.unwrap_or(config.capture.mode),
         capture_foreground: args.capture_foreground,
         seconds,
-        limit_bytes,
-        max_fps: config.capture.max_fps.clamp(1, 240),
+        encode,
         profile: config.clip.profile,
         cursor: config.capture.cursor,
         audio,
@@ -151,9 +155,10 @@ pub fn resolve(
 /// What a config reload must change in a running fn8 (`docs/PLAN.md` section 5.9).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ReloadPlan {
-    /// The buffer must start again with new encoder settings: the clip length, the size
-    /// limit, the profile, the frame rate, the cursor, the capture mode or the audio track
-    /// (on, off or its bitrate) changed. The clips in the ring are lost.
+    /// The buffer must start again with new encoder settings: the clip length, the encode
+    /// settings (size rule, frame rate, resolution, quality floor, speed, GPU, audio
+    /// bitrate), the profile, the cursor, the capture mode or the audio track (on or off)
+    /// changed. The clips in the ring are lost.
     pub rebuild: bool,
     /// Only the audio sources changed (game or system audio, Discord voice, microphone, the
     /// microphone device): the audio capture starts again with them. The video ring stays.
@@ -167,14 +172,10 @@ pub struct ReloadPlan {
 impl ReloadPlan {
     /// The changes from `old` to `new`.
     pub fn between(old: &RunSettings, new: &RunSettings) -> ReloadPlan {
-        let track = |s: &RunSettings| match s.audio.source {
-            AudioSource::Off => 0,
-            _ => s.audio.bitrate,
-        };
+        let track = |s: &RunSettings| s.audio.source != AudioSource::Off;
         let rebuild = old.seconds != new.seconds
-            || old.limit_bytes != new.limit_bytes
+            || old.encode != new.encode
             || old.profile != new.profile
-            || old.max_fps != new.max_fps
             || old.cursor != new.cursor
             || old.capture_mode != new.capture_mode
             || track(old) != track(new);
@@ -191,9 +192,37 @@ impl ReloadPlan {
     }
 }
 
+/// The size limit of `encode`, or `None` when its size rule has no limit (a fixed bitrate or
+/// constant quality).
+pub fn size_limit(encode: &ClipEncode) -> Option<u64> {
+    match encode.size {
+        SizeRule::Limit(bytes) => Some(bytes),
+        SizeRule::Bitrate(_) | SizeRule::Quality(_) => None,
+    }
+}
+
+impl RunSettings {
+    /// The size limit of a clip, or `None` when the size rule has no limit ([`size_limit`]).
+    pub fn limit_bytes(&self) -> Option<u64> {
+        size_limit(&self.encode)
+    }
+
+    /// The size rule for the console, for example `limit 20 MB` or `quality 80, no size limit`.
+    pub fn size_text(&self) -> String {
+        match self.encode.size {
+            SizeRule::Limit(bytes) => format!("limit {} MB", bytes as f64 / 1e6),
+            SizeRule::Bitrate(bps) => {
+                format!("bitrate {:.2} Mbps, no size limit", f64::from(bps) / 1e6)
+            }
+            SizeRule::Quality(q) => format!("quality {q}, no size limit"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use fn8_types::config::VK_F8;
+    use fn8_types::budget::Resolution;
+    use fn8_types::config::{EncoderSpeed, SizeMode, VK_F8};
 
     use super::*;
 
@@ -217,7 +246,12 @@ mod tests {
             s.library_db,
             PathBuf::from(r"C:\Users\owner\AppData\Local\fn8\library.db")
         );
-        assert_eq!((s.seconds, s.limit_bytes), (30, 20_000_000));
+        assert_eq!(
+            (s.seconds, s.encode.size),
+            (30, SizeRule::Limit(20_000_000))
+        );
+        assert_eq!(s.limit_bytes(), Some(20_000_000));
+        assert_eq!(s.size_text(), "limit 20 MB");
         assert_eq!(s.save_vk, fn8_types::config::VK_F8);
         assert_eq!(s.audio, AudioConfig::default());
         assert_eq!(s.games, GamesConfig::default());
@@ -241,7 +275,10 @@ mod tests {
             ..Args::default()
         };
         let s = resolve(&config, &args, env, same).unwrap();
-        assert_eq!((s.seconds, s.limit_bytes), (15, 50_000_000));
+        assert_eq!(
+            (s.seconds, s.encode.size),
+            (15, SizeRule::Limit(50_000_000))
+        );
         assert_eq!(s.out_dir, PathBuf::from(r"D:\clips"));
         assert!(!s.audio.microphone);
         assert_eq!(s.games.allow, vec!["Overwatch.exe".to_string()]);
@@ -363,15 +400,28 @@ mod tests {
         let old = settings(&old_config);
         assert_eq!(ReloadPlan::between(&old, &old), ReloadPlan::default());
 
-        let changes: [fn(&mut Config); 8] = [
+        let changes: [fn(&mut Config); 12] = [
             |c| c.clip.seconds = 10,
             |c| c.clip.limit_bytes = 50_000_000,
             |c| c.clip.profile = EncodeProfile::Classic,
             |c| c.clip.profile = EncodeProfile::Sharp,
+            |c| c.clip.resolution = Resolution::P1080,
             |c| c.capture.max_fps = 30,
             |c| c.capture.cursor = false,
             |c| c.capture.mode = CaptureMode::Monitor,
             |c| c.audio.source = AudioSource::Off,
+            |c| {
+                c.advanced.enabled = true;
+                c.advanced.size_mode = SizeMode::Quality;
+            },
+            |c| {
+                c.advanced.enabled = true;
+                c.advanced.gpu = Some("AMD Radeon RX 7800 XT".into());
+            },
+            |c| {
+                c.advanced.enabled = true;
+                c.audio.bitrate = 192_000;
+            },
         ];
         for change in changes {
             let mut config = old_config.clone();
@@ -380,6 +430,70 @@ mod tests {
             assert!(plan.rebuild, "{config:?}");
             assert!(!plan.restart_audio, "{config:?}");
         }
+        // Advanced values that Advanced mode hides change nothing.
+        let mut config = old_config.clone();
+        config.advanced.size_mode = SizeMode::Quality;
+        config.advanced.encoder_speed = EncoderSpeed::Quality;
+        config.capture.max_fps = 144;
+        config.audio.bitrate = 256_000;
+        assert_eq!(
+            ReloadPlan::between(&old, &settings(&config)),
+            ReloadPlan::default()
+        );
+    }
+
+    #[test]
+    fn run_settings_take_the_encode_settings_of_the_advanced_rule() {
+        // Advanced off: the settings of earlier builds, whatever the hidden values are.
+        let mut config = Config::default();
+        config.clip.limit_bytes = 1_000_000_000;
+        config.capture.max_fps = 144;
+        config.audio.bitrate = 256_000;
+        config.advanced.size_mode = SizeMode::Quality;
+        config.advanced.encoder_speed = EncoderSpeed::Fast;
+        config.advanced.gpu = Some("AMD Radeon RX 7800 XT".into());
+        let off = settings(&config);
+        assert_eq!(off.encode, config.clip_encode());
+        assert_eq!(off.encode.size, SizeRule::Limit(50_000_000));
+        assert_eq!(off.encode.rule.max_fps, 60);
+        assert_eq!(off.encode.audio_bitrate, 128_000);
+        assert_eq!(off.encode.speed, EncoderSpeed::Balanced);
+        assert_eq!(off.encode.gpu, None);
+        assert_eq!(off.limit_bytes(), Some(50_000_000));
+        // `--limit-mb` follows the same rule.
+        let flagged = resolve(
+            &config,
+            &Args {
+                limit_bytes: Some(200_000_000),
+                ..Args::default()
+            },
+            env,
+            same,
+        )
+        .unwrap();
+        assert_eq!(flagged.encode.size, SizeRule::Limit(50_000_000));
+
+        // Advanced on: every advanced value reaches the recorder.
+        config.advanced.enabled = true;
+        let on = settings(&config);
+        assert_eq!(on.encode, config.clip_encode());
+        assert_eq!(on.encode.size, SizeRule::Quality(80));
+        assert_eq!(on.encode.rule.max_fps, 144);
+        assert_eq!(on.encode.audio_bitrate, 256_000);
+        assert_eq!(on.encode.speed, EncoderSpeed::Fast);
+        assert_eq!(on.encode.gpu.as_deref(), Some("AMD Radeon RX 7800 XT"));
+        assert_eq!(on.limit_bytes(), None);
+        assert_eq!(on.size_text(), "quality 80, no size limit");
+
+        config.advanced.size_mode = SizeMode::Limit;
+        let big = settings(&config);
+        assert_eq!(big.encode.size, SizeRule::Limit(1_000_000_000));
+        assert_eq!(big.size_text(), "limit 1000 MB");
+        config.advanced.size_mode = SizeMode::Bitrate;
+        assert_eq!(
+            settings(&config).size_text(),
+            "bitrate 20.00 Mbps, no size limit"
+        );
     }
 
     #[test]

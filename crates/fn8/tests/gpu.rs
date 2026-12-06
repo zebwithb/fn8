@@ -19,7 +19,7 @@ use fn8_capture::CaptureTarget;
 use fn8_capture::{SyntheticMode, qpc_now};
 use fn8_library::{ClipFilter, Library};
 use fn8_types::budget::{DEFAULT_AUDIO_BITRATE, NO_AV1_MARK, video_bitrate};
-use fn8_types::config::EncodeProfile;
+use fn8_types::config::{ClipEncode, Config, EncodeProfile};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, SW_SHOWNOACTIVATE, ShowWindow, WINDOW_EX_STYLE,
@@ -31,20 +31,27 @@ const SECONDS: u32 = 30;
 /// Acceptance limit of WP-C1: working set at or below 150 MB at 50 MB / 30 s.
 const MAX_WORKING_SET: u64 = 150_000_000;
 
+/// The encode settings of the default config with a size limit of `limit_bytes`.
+fn limit_encode(limit_bytes: u64) -> ClipEncode {
+    let mut config = Config::default();
+    config.clip.limit_bytes = limit_bytes;
+    config.clip_encode()
+}
+
 /// Fills the ring with 31.5 s of noise, saves one clip and checks it. Returns the working set
 /// with the full ring (the larger of the values before and after the save).
 fn record_and_save(limit_bytes: u64) -> MemoryUse {
     let dir = tempfile::tempdir().unwrap();
     let library = Library::open(&dir.path().join("lib.db"), dir.path()).unwrap();
     let mut recorder = Recorder::start(RecorderConfig {
-        video: VideoInput::Synthetic(SyntheticMode::Noise),
+        video: VideoInput::synthetic(SyntheticMode::Noise),
         audio: AudioInput::Synthetic,
         seconds: SECONDS,
-        limit_bytes,
-        max_fps: 60,
+        encode: limit_encode(limit_bytes),
         profile: EncodeProfile::Classic,
         fault_hooks: false,
         fault_no_av1: false,
+        fault_vendor: None,
     })
     .unwrap();
     // As `fn8.exe` does after the start.
@@ -58,7 +65,7 @@ fn record_and_save(limit_bytes: u64) -> MemoryUse {
         out_dir: dir.path().to_path_buf(),
         game_name: "Noise".into(),
         seconds: SECONDS,
-        limit_bytes,
+        limit_bytes: Some(limit_bytes),
         normalize: true,
     };
     let clip = save_clip(
@@ -189,14 +196,14 @@ fn record_profile_clip(
 ) -> (fn8::save::SavedClip, String) {
     let library = Library::open(&dir.join("lib.db"), dir).unwrap();
     let mut recorder = Recorder::start(RecorderConfig {
-        video: VideoInput::Synthetic(SyntheticMode::Noise),
+        video: VideoInput::synthetic(SyntheticMode::Noise),
         audio: AudioInput::Synthetic,
         seconds: PROFILE_SECONDS,
-        limit_bytes: PROFILE_LIMIT,
-        max_fps: 60,
+        encode: limit_encode(PROFILE_LIMIT),
         profile,
         fault_hooks: false,
         fault_no_av1,
+        fault_vendor: None,
     })
     .unwrap();
     std::thread::sleep(Duration::from_millis(
@@ -208,7 +215,7 @@ fn record_profile_clip(
         out_dir: dir.to_path_buf(),
         game_name: format!("{profile:?}"),
         seconds: PROFILE_SECONDS,
-        limit_bytes: PROFILE_LIMIT,
+        limit_bytes: Some(PROFILE_LIMIT),
         normalize: true,
     };
     let clip = save_clip(
@@ -357,11 +364,11 @@ fn window_without_frames_switches_to_the_monitor(shown: bool) {
         },
         audio: AudioInput::Synthetic,
         seconds: 10,
-        limit_bytes: 20_000_000,
-        max_fps: 60,
+        encode: limit_encode(20_000_000),
         profile: EncodeProfile::Classic,
         fault_hooks: false,
         fault_no_av1: false,
+        fault_vendor: None,
     })
     .unwrap();
     if recorder.fallback().is_none() {

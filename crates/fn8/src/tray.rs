@@ -47,8 +47,9 @@ pub const fn embedded_icons() -> TrayIcons {
 pub struct TooltipContext {
     /// Clip length in seconds.
     pub seconds: u32,
-    /// Size limit of a clip in bytes (decimal megabytes: `1 MB = 1_000_000` bytes).
-    pub limit_bytes: u64,
+    /// Size limit of a clip in bytes (decimal megabytes: `1 MB = 1_000_000` bytes), or `None`
+    /// for no size limit (Advanced: a fixed bitrate or constant quality).
+    pub limit_bytes: Option<u64>,
 }
 
 /// Logical tooltip variant before length truncation.
@@ -142,16 +143,15 @@ pub fn format_tooltip(ctx: &TooltipContext, kind: &TooltipKind<'_>) -> String {
             }
         }
         TooltipKind::Buffering { label, audio_label } => {
-            let mb = format_limit_mb(ctx.limit_bytes);
+            let mb = ctx.limit_bytes.map_or_else(
+                || "no limit".to_string(),
+                |l| format!("{} MB", format_limit_mb(l)),
+            );
             if audio_label.trim().is_empty() {
-                format!(
-                    "fn8: buffering {} | {} s, {mb} MB",
-                    label.trim(),
-                    ctx.seconds
-                )
+                format!("fn8: buffering {} | {} s, {mb}", label.trim(), ctx.seconds)
             } else {
                 format!(
-                    "fn8: buffering {} | {} s, {mb} MB | {}",
+                    "fn8: buffering {} | {} s, {mb} | {}",
                     label.trim(),
                     ctx.seconds,
                     audio_label.trim()
@@ -637,7 +637,7 @@ mod tests {
     fn ctx() -> TooltipContext {
         TooltipContext {
             seconds: 30,
-            limit_bytes: 20_000_000,
+            limit_bytes: Some(20_000_000),
         }
     }
 

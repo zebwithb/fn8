@@ -23,7 +23,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    if args.console || args.help {
+    if args.console || args.help || args.self_test {
         fn8::out::attach_parent_console();
     }
     let console = args.console;

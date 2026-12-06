@@ -18,7 +18,8 @@ Usage:
       [--normalize on|off] [--seconds N] [--limit-mb N] [--out-dir <path>]
       [--library-db <path>] [--no-sound] [--no-clipboard] [--no-tray]
       [--synthetic] [--capture-foreground] [--save-after <s>] [--run-for <s>]
-      [--pipe <name>] [--no-ipc] [--test-fault <kind>@<s>] [--console]
+      [--pipe <name>] [--no-ipc] [--test-fault <kind>@<s>] [--test-vendor <id>] [--console]
+  fn8 --self-test
 
 Flags:
   --game <exe>        Also record this game when it is not fullscreen (for example
@@ -32,7 +33,8 @@ Flags:
                       default on). System audio already contains Discord.
   --normalize on|off  Even out the clip loudness on save (config: audio.normalize, default on).
   --seconds N         Clip length in seconds (config: clip.seconds, default 30).
-  --limit-mb N        Size limit of a clip in MB, 1 MB = 1,000,000 bytes (default 20).
+  --limit-mb N        Size limit of a clip in MB, 1 MB = 1,000,000 bytes (config: clip.limit_bytes,
+                      default 20; at most 50 without Advanced mode).
   --out-dir <path>    Clip folder (default %USERPROFILE%\\Videos\\fn8).
   --library-db <path> Clip index (default %LOCALAPPDATA%\\fn8\\library.db).
   --no-sound          Do not play the save and error sounds.
@@ -51,8 +53,14 @@ Flags:
                       With --synthetic only: make a fault this many seconds after fn8
                       starts (tests). Kinds: video-stall, gpu-lost, audio-device-change,
                       audio-stream-fail. Use the flag again for more faults.
+  --test-vendor <id>  With --synthetic only: treat the GPU as one of this PCI vendor ID, for
+                      example 0x8086 (tests of a GPU without a video encoder).
   --console           Print each line on the console (stdout) instead of the log file
                       %LOCALAPPDATA%\\fn8\\logs\\fn8.log (tests, and fn8 as a service).
+  --self-test         Test the video encoder of this PC and exit: list the GPUs, encode 3 s of
+                      a test pattern (1080p60) with each codec of the GPU at two speeds into a
+                      temp folder, check and delete the files, print a report. No window, no
+                      screen capture, no sound, no microphone. Exit code 0 when all pass.
   --help              Show this text.
 
 Stop fn8 with Ctrl+C, the tray menu, or the Quit request on the pipe (fn8-update sends it).
@@ -125,6 +133,10 @@ pub struct Args {
     pub no_ipc: bool,
     /// `--test-fault`: faults and their times after the start, in the order given.
     pub test_faults: Vec<(TestFault, Duration)>,
+    /// `--test-vendor`: the PCI vendor ID that the recorder sees instead of the real one.
+    pub test_vendor: Option<u32>,
+    /// `--self-test`: test the video encoder and exit.
+    pub self_test: bool,
     /// `--console`: lines to stdout, `tracing` messages to stderr, no log file.
     pub console: bool,
     /// `--help`.
@@ -205,6 +217,17 @@ where
                 let spec = value("--test-fault")?;
                 parsed.test_faults.push(test_fault(&spec)?);
             }
+            "--test-vendor" => {
+                let text = value("--test-vendor")?;
+                let digits = text
+                    .trim()
+                    .trim_start_matches("0x")
+                    .trim_start_matches("0X");
+                parsed.test_vendor = Some(u32::from_str_radix(digits, 16).map_err(|_| {
+                    format!("--test-vendor needs a hexadecimal vendor ID, not {text}")
+                })?);
+            }
+            "--self-test" => parsed.self_test = true,
             "--console" => parsed.console = true,
             "--help" | "-h" | "/?" => parsed.help = true,
             other => return Err(format!("unknown flag {other}. Run fn8 --help")),
@@ -212,6 +235,9 @@ where
     }
     if !parsed.test_faults.is_empty() && !parsed.synthetic {
         return Err("--test-fault needs --synthetic".into());
+    }
+    if parsed.test_vendor.is_some() && !parsed.synthetic {
+        return Err("--test-vendor needs --synthetic".into());
     }
     Ok(parsed)
 }
@@ -356,6 +382,24 @@ mod tests {
                 (TestFault::AudioDeviceChange, Duration::from_millis(4500)),
             ]
         );
+    }
+
+    #[test]
+    fn self_test_and_test_vendor_parse() {
+        assert!(parse("--self-test").unwrap().self_test);
+        assert!(!parse("").unwrap().self_test);
+        assert_eq!(
+            parse("--synthetic --test-vendor 0x8086")
+                .unwrap()
+                .test_vendor,
+            Some(0x8086)
+        );
+        assert_eq!(
+            parse("--synthetic --test-vendor 1002").unwrap().test_vendor,
+            Some(0x1002)
+        );
+        assert!(parse("--test-vendor 0x8086").is_err());
+        assert!(parse("--synthetic --test-vendor intel").is_err());
     }
 
     #[test]

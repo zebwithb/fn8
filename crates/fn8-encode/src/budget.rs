@@ -1,4 +1,4 @@
-//! A hard cap on the encoder output, for content that NVENC cannot fit into the bitrate.
+//! A hard cap on the encoder output, for content that the encoder cannot fit into the bitrate.
 //!
 //! NVENC VBR keeps the average at the target while it can lower the quality. Content with
 //! very fine detail (measured: full-frame random noise at 1600 x 900, 60 fps) reaches the
@@ -11,7 +11,8 @@
 ///
 /// The bucket holds at most 0.75 s of bits. Thus any window of N seconds of output carries at
 /// most the bits of N + 0.75 seconds, plus the packets that are still in the encoder when
-/// the guard reacts (FFmpeg nvenc keeps 3 frames in flight by default). That keeps every
+/// the guard reacts (FFmpeg nvenc keeps 3 frames in flight by default; fn8 sets
+/// `async_depth=4` on AMF). That keeps every
 /// clip that the ring buffer cuts inside bitrate x (seconds + 1 s).
 #[derive(Clone, Debug)]
 pub(crate) struct BudgetGuard {
