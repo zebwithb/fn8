@@ -1086,18 +1086,6 @@ fn run_audio_worker(
     let group_channels: Vec<u16> = tracks.iter().map(|t| t.channels()).collect();
     let group_of = |id: TrackId| tracks.iter().position(|&t| t == id);
 
-    // Anchor the QPC timeline once the primary stream and the microphone run. The app
-    // streams that attach next start with silence until their first packet.
-    let start_time = qpc_now_ticks();
-    let mut mixer =
-        MultiStreamMixer::with_groups(SAMPLE_RATE, CHANNELS, start_time, &group_channels);
-    let primary_stream_id = primary
-        .as_ref()
-        .map(|_| add_stream(&mut mixer, group_of(TrackId::Game)));
-    let mic_stream_id = mic_stream
-        .as_ref()
-        .map(|_| add_stream(&mut mixer, group_of(TrackId::Mic)));
-
     let rules = RouteRules {
         game_pid: match mode {
             Mode::Game(pid) => Some(pid),
@@ -1109,13 +1097,40 @@ fn run_audio_worker(
         own_pid: std::process::id(),
     };
     let mut planner = (rules.discord || rules.music || rules.desktop).then(|| planner(rules));
+    // Open the first app streams before the timeline starts, so the startup scans do not
+    // count as recorded time.
+    let initial = planner
+        .as_mut()
+        .and_then(|planner| planner.wanted(Instant::now(), &[], true))
+        .unwrap_or_default();
+    let mut opened_early: Vec<(u32, Result<OpenWasapiStream, String>)> = initial
+        .iter()
+        .map(|source| (source.pid, open_and_start_process_loopback(source.pid)))
+        .collect();
+
+    // Anchor the QPC timeline after all initial WASAPI streams are open and running,
+    // right before returning from `start_plan`, so startup latency does not skew the
+    // captured duration.
+    let start_time = qpc_now_ticks();
+    let mut mixer =
+        MultiStreamMixer::with_groups(SAMPLE_RATE, CHANNELS, start_time, &group_channels);
+    let primary_stream_id = primary
+        .as_ref()
+        .map(|_| add_stream(&mut mixer, group_of(TrackId::Game)));
+    let mic_stream_id = mic_stream
+        .as_ref()
+        .map(|_| add_stream(&mut mixer, group_of(TrackId::Mic)));
     let mut apps: AppStreams<OpenWasapiStream> = AppStreams::new(&tracks);
+    apps.reconcile(
+        &initial,
+        &mut |pid| match opened_early.iter().position(|(p, _)| *p == pid) {
+            Some(i) => opened_early.swap_remove(i).1,
+            None => open_and_start_process_loopback(pid),
+        },
+        &mut bufs,
+        &mut mixer,
+    );
     let mut open = open_and_start_process_loopback;
-    if let Some(planner) = planner.as_mut()
-        && let Some(wanted) = planner.wanted(Instant::now(), &[], true)
-    {
-        apps.reconcile(&wanted, &mut open, &mut bufs, &mut mixer);
-    }
 
     let mic_status = if !plan.microphone {
         None
@@ -1857,7 +1872,10 @@ mod tests {
             .find(|&ms| tone_power(&window(game, ms, ms + 10), LATE_HZ) > 1_000.0)
             .expect("the late app reaches the Game track");
         println!("the late app starts in Game at {onset_ms} ms (its session started at 3020 ms)");
-        assert!(onset_ms <= 3_020 + 2_000, "the late app came {onset_ms} ms in");
+        assert!(
+            onset_ms <= 3_020 + 2_000,
+            "the late app came {onset_ms} ms in"
+        );
         for (track, own) in [(TrackId::Discord, DISCORD_HZ), (TrackId::Music, MUSIC_HZ)] {
             let late = window(&track_samples[track.index()], 4_500, 5_900);
             assert!(

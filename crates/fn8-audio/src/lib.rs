@@ -57,8 +57,8 @@ pub mod mixer;
 pub mod silence;
 
 pub use apps::{
-    AppSource, AudioSession, FN8_EXES, MUSIC_EXES, RouteRules, find_music_roots, is_fn8_exe,
-    is_music_exe, route_sources,
+    AUDIO_ROUTER_EXES, AppSource, AudioSession, FN8_EXES, MUSIC_EXES, RouteRules, find_music_roots,
+    is_audio_router_exe, is_fn8_exe, is_music_exe, route_sources,
 };
 pub use capture::{
     AudioCapture, AudioError, AudioPlan, AudioTarget, CHANNELS, MIN_PROCESS_LOOPBACK_BUILD,

@@ -25,6 +25,9 @@
 //!   the WebView2 of the editor): the confirmation sound and the editor playback must not go
 //!   into the clips.
 //! - Discord with `audio.discord_voice = false`, and the music apps with `audio.music = false`.
+//! - The Windows audio engine and the sound mixer apps ([`AUDIO_ROUTER_EXES`], for example
+//!   SteelSeries Sonar or Voicemeeter): they play the sound of other apps again on the
+//!   headset, so their tree would count those apps twice.
 //! - A Desktop app whose process tree holds one of the apps above, for example
 //!   `explorer.exe`: its own sound would bring theirs.
 
@@ -66,6 +69,22 @@ pub const MUSIC_EXES: &[&str] = &[
 /// Executable names of fn8's own programs. Their sound never goes into a clip.
 pub const FN8_EXES: &[&str] = &["fn8.exe", "fn8-ui.exe", "fn8-update.exe"];
 
+/// Executable names of the Windows audio engine and of the sound mixer apps that play the
+/// sound of other apps again (a mix sent to the headset). Their sound never goes into the
+/// `Game` track of a Desktop clip: the apps in the mix are captured on their own.
+pub const AUDIO_ROUTER_EXES: &[&str] = &[
+    "audiodg.exe",
+    "SteelSeriesSonar.exe",
+    "voicemeeter.exe",
+    "voicemeeter_x64.exe",
+    "voicemeeterpro.exe",
+    "voicemeeterpro_x64.exe",
+    "voicemeeter8.exe",
+    "voicemeeter8x64.exe",
+    "WaveLink.exe",
+    "NVIDIA Broadcast.exe",
+];
+
 /// Interval between process scans for Discord and music apps that start or exit.
 pub(crate) const PROCESS_RESCAN_INTERVAL: Duration = Duration::from_secs(5);
 
@@ -85,6 +104,13 @@ pub fn is_music_exe(exe: &str) -> bool {
 /// Returns `true` when `exe` is in [`FN8_EXES`] (ASCII case-insensitive).
 pub fn is_fn8_exe(exe: &str) -> bool {
     FN8_EXES.iter().any(|name| exe.eq_ignore_ascii_case(name))
+}
+
+/// Returns `true` when `exe` is in [`AUDIO_ROUTER_EXES`] (ASCII case-insensitive).
+pub fn is_audio_router_exe(exe: &str) -> bool {
+    AUDIO_ROUTER_EXES
+        .iter()
+        .any(|name| exe.eq_ignore_ascii_case(name))
 }
 
 /// Finds the root process of each running music app and browser tree in `processes`.
@@ -136,6 +162,8 @@ enum AppClass {
     Fn8,
     Discord,
     Music,
+    /// The audio engine or a sound mixer app ([`AUDIO_ROUTER_EXES`]).
+    Router,
 }
 
 /// The parent links of a process snapshot.
@@ -181,7 +209,8 @@ impl<'a> ProcessTree<'a> {
         a == b || self.is_ancestor(a, b) || self.is_ancestor(b, a)
     }
 
-    /// The nearest process of the chain of `pid` that belongs to fn8, Discord or a music app.
+    /// The nearest process of the chain of `pid` that belongs to fn8, Discord, a music app
+    /// or a sound mixer app.
     fn class(&self, pid: u32, own_pid: u32) -> AppClass {
         for p in self.chain(pid) {
             if p.pid == own_pid || is_fn8_exe(&p.exe) {
@@ -192,6 +221,9 @@ impl<'a> ProcessTree<'a> {
             }
             if is_music_exe(&p.exe) {
                 return AppClass::Music;
+            }
+            if is_audio_router_exe(&p.exe) {
+                return AppClass::Router;
             }
         }
         AppClass::Other
@@ -470,6 +502,9 @@ mod tests {
             p(801, 800, "msedgewebview2.exe"),
             p(OWN, 800, "fn8.exe"),
             p(600, 100, "Zoom.exe"),
+            p(1100, 100, "SteelSeriesGG.exe"),
+            p(1101, 1100, "SteelSeriesSonar.exe"),
+            p(1200, 4, "audiodg.exe"),
         ]
     }
 
@@ -508,6 +543,7 @@ mod tests {
             assert!(!is_music_exe(exe), "{exe}");
         }
         assert!(is_fn8_exe("FN8-UI.EXE"));
+        assert!(is_audio_router_exe("steelseriessonar.exe"));
     }
 
     #[test]
@@ -564,6 +600,9 @@ mod tests {
             }, // silent call app
             active(100), // explorer: holds Spotify, Discord, fn8
             active(4242), // an unknown process: wait for the next scan
+            active(1101), // Sonar plays the mix of the other apps again: never
+            active(1100), // SteelSeries GG holds Sonar: left out
+            active(1200), // the Windows audio engine: never
         ];
         let sources = route_sources(&desktop(), &sessions, &[], &rules(None, true));
         assert_eq!(
