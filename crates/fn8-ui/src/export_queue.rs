@@ -1,4 +1,4 @@
-//! The export queue (WP-X4). The user adds exports and keeps working while they run.
+//! The export queue (WP-X4, WP-U6). The user adds exports and keeps working while they run.
 //!
 //! - One worker thread runs one export at a time, in the order of the queue, so the GPU
 //!   encoder sessions and the FPS cost of a running game stay predictable. The thread starts
@@ -8,6 +8,16 @@
 //! - [`ExportQueue::cancel`]: a queued job never runs; a running job gets the cancel flag of
 //!   `fn8_export::export`, which stops within 1 s and deletes its `.part` file. Then the next
 //!   job starts.
+//! - [`ExportQueue::retry`]: a failed or cancelled job joins the end of the queue again with
+//!   the request and the config of its first add. The old row goes away.
+//! - `Wait for game` (`ui.wait_for_game`, owner yes 2026-12-06): while it is on and the
+//!   recorder records a game (the state is buffering or saving, and the status names a game),
+//!   no new job starts; a running job finishes. The worker looks again each second and at each
+//!   [`ExportQueue::wake`]. [`ExportQueue::run_now`] lets the jobs that wait at that moment
+//!   start, also while the game records.
+//! - The copy rule (`design/v2/spec.md` section 15.7): at the end of a job, fn8 copies the new
+//!   clip only if the request asks for it and no later job with a copy runs or waits. Thus
+//!   3 exports change the clipboard once, at the end.
 //! - Each change sends [`UiEvent::Exports`] with the full list: a new job, a start, each
 //!   whole percent of a running job (at most 101 events for one job), the end, a removal.
 //! - The queue lives in memory only. [`ExportQueue::shutdown`] (the app exits) cancels every
@@ -15,17 +25,23 @@
 
 use std::cell::Cell;
 use std::panic::AssertUnwindSafe;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use fn8_types::clip::ClipMeta;
 use fn8_types::config::Config;
+use fn8_types::events::RecorderState;
 
 use crate::backend::{Backend, EventSink};
 use crate::error::BackendError;
 use crate::types::{ExportRequest, ExportState, QueuedExport, UiEvent};
+
+/// While each queued job waits for the game, the worker looks at the recorder again after
+/// this time.
+const GAME_CHECK: Duration = Duration::from_secs(1);
 
 /// The fixed inputs of one job: the request, and the config when the job joined the queue.
 #[derive(Clone, Debug, PartialEq)]
@@ -57,10 +73,33 @@ struct QueueState {
     closed: bool,
 }
 
+impl QueueState {
+    /// Add a queued job for `task` at the end and return its ID.
+    fn push(&mut self, request: &ExportRequest, task: Arc<ExportTask>) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.jobs.push(Entry {
+            info: QueuedExport {
+                id,
+                clip_path: request.clip_path.clone(),
+                target: request.target,
+                keyframe_copy: request.keyframe_copy,
+                state: ExportState::Queued,
+                added_unix_ms: now_unix_ms(),
+                run_now: false,
+            },
+            task,
+            cancel: Arc::new(AtomicBool::new(false)),
+        });
+        id
+    }
+}
+
 struct Shared {
+    backend: Arc<dyn Backend>,
     runner: ExportRunner,
     state: Mutex<QueueState>,
-    /// Wakes the worker for a new job or for the shutdown.
+    /// Wakes the worker for a new job, a new recorder status or the shutdown.
     wake: Condvar,
     sink: Mutex<Option<EventSink>>,
     /// Held while a list is taken and sent, so the window gets the lists in the order of
@@ -68,9 +107,9 @@ struct Shared {
     order: Mutex<()>,
 }
 
-/// The export queue of the app: one worker, jobs with a settings snapshot, cancel, one event.
+/// The export queue of the app: one worker, jobs with a settings snapshot, cancel, retry,
+/// `Wait for game` and the copy rule, one event.
 pub struct ExportQueue {
-    backend: Arc<dyn Backend>,
     shared: Arc<Shared>,
     worker: Mutex<Option<JoinHandle<()>>>,
 }
@@ -95,12 +134,12 @@ impl ExportQueue {
         )
     }
 
-    /// A queue that checks requests and reads the config through `backend`, and runs each job
-    /// with `runner`.
+    /// A queue that checks requests, reads the config and the recorder status, and copies
+    /// through `backend`, and runs each job with `runner`.
     fn with_runner(backend: Arc<dyn Backend>, runner: ExportRunner) -> Self {
         Self {
-            backend,
             shared: Arc::new(Shared {
+                backend,
                 runner,
                 state: Mutex::new(QueueState {
                     jobs: Vec::new(),
@@ -124,33 +163,77 @@ impl ExportQueue {
     /// [`Backend::check_export`] (the clip exists, the edits fit it, "Save copy" has only
     /// cuts); the job keeps the config of this moment.
     pub fn add(&self, request: ExportRequest) -> Result<u64, BackendError> {
-        self.backend.check_export(&request)?;
-        let settings = self.backend.read_config()?;
+        self.shared.backend.check_export(&request)?;
+        let settings = self.shared.backend.read_config()?;
         let id = {
             let mut state = lock(&self.shared.state);
             if state.closed {
                 return Err(BackendError::InvalidInput("the app exits".into()));
             }
-            let id = state.next_id;
-            state.next_id += 1;
-            state.jobs.push(Entry {
-                info: QueuedExport {
-                    id,
-                    clip_path: request.clip_path.clone(),
-                    target: request.target,
-                    keyframe_copy: request.keyframe_copy,
-                    state: ExportState::Queued,
-                    added_unix_ms: now_unix_ms(),
-                },
-                task: Arc::new(ExportTask { request, settings }),
-                cancel: Arc::new(AtomicBool::new(false)),
+            let task = Arc::new(ExportTask {
+                request: request.clone(),
+                settings,
             });
-            id
+            state.push(&request, task)
         };
-        self.start_worker()?;
-        self.shared.wake.notify_all();
-        self.shared.emit();
+        self.started()?;
         Ok(id)
+    }
+
+    /// `Retry` of a failed or cancelled job: the same request with the same config joins the
+    /// end of the queue as a new job, and the old job leaves the list. Returns the new ID.
+    /// Another job, or an unknown ID, is [`BackendError::InvalidInput`].
+    pub fn retry(&self, id: u64) -> Result<u64, BackendError> {
+        let new_id = {
+            let mut state = lock(&self.shared.state);
+            if state.closed {
+                return Err(BackendError::InvalidInput("the app exits".into()));
+            }
+            let index = state
+                .jobs
+                .iter()
+                .position(|e| {
+                    e.info.id == id
+                        && matches!(
+                            e.info.state,
+                            ExportState::Failed { .. } | ExportState::Cancelled
+                        )
+                })
+                .ok_or_else(|| {
+                    BackendError::InvalidInput(format!("export {id} is not failed or cancelled"))
+                })?;
+            let old = state.jobs.remove(index);
+            let request = old.task.request.clone();
+            state.push(&request, old.task)
+        };
+        self.started()?;
+        Ok(new_id)
+    }
+
+    /// `Run now`: each job that waits now starts in its turn, also while a game records with
+    /// `Wait for game` on. A later job waits again.
+    pub fn run_now(&self) {
+        for entry in &mut lock(&self.shared.state).jobs {
+            if entry.info.state == ExportState::Queued {
+                entry.info.run_now = true;
+            }
+        }
+        self.wake();
+        self.shared.emit();
+    }
+
+    /// Let the worker look at the config and the recorder status again: the status or the
+    /// config changed.
+    pub fn wake(&self) {
+        self.shared.wake.notify_all();
+    }
+
+    /// True while a job runs or waits.
+    pub fn has_unfinished(&self) -> bool {
+        lock(&self.shared.state)
+            .jobs
+            .iter()
+            .any(|e| !e.info.state.is_finished())
     }
 
     /// Every job, oldest first.
@@ -213,6 +296,14 @@ impl ExportQueue {
         }
     }
 
+    /// A job joined: start the worker, wake it, send the list.
+    fn started(&self) -> Result<(), BackendError> {
+        self.start_worker()?;
+        self.shared.wake.notify_all();
+        self.shared.emit();
+        Ok(())
+    }
+
     /// Start the worker thread when it does not run yet.
     fn start_worker(&self) -> Result<(), BackendError> {
         let mut worker = lock(&self.worker);
@@ -252,38 +343,99 @@ impl Shared {
         }
     }
 
-    /// The loop of the worker thread: take the oldest queued job, run it, store the result.
-    fn work(&self) {
+    /// True while `Wait for game` is on and the recorder records a game. An error of the
+    /// config or the pipe counts as no game.
+    fn game_records(&self) -> bool {
+        let waits = self
+            .backend
+            .read_config()
+            .is_ok_and(|config| config.ui.wait_for_game);
+        waits
+            && self.backend.status().ok().flatten().is_some_and(|status| {
+                matches!(
+                    status.state,
+                    RecorderState::Buffering | RecorderState::Saving
+                ) && status.game.is_some()
+            })
+    }
+
+    /// The next job to run: the oldest queued job that may start. Waits for a job, or, while
+    /// each queued job waits for the game, looks again each [`GAME_CHECK`]. `None`: the app
+    /// exits.
+    fn next_job(&self) -> Option<(u64, Arc<ExportTask>, Arc<AtomicBool>, u32)> {
+        let mut state = lock(&self.state);
+        // The answer of `game_records` for this pass: read without the lock of the list.
+        let mut game: Option<bool> = None;
         loop {
-            let (id, task, cancel, total_ms) = {
-                let mut state = lock(&self.state);
-                loop {
-                    if state.closed {
-                        return;
-                    }
-                    if let Some(entry) = state
-                        .jobs
-                        .iter_mut()
-                        .find(|e| e.info.state == ExportState::Queued)
-                    {
-                        let total_ms = entry.task.request.edits.output_ms();
-                        entry.info.state = ExportState::Running {
-                            done_ms: 0,
-                            total_ms,
-                        };
-                        break (
-                            entry.info.id,
-                            Arc::clone(&entry.task),
-                            Arc::clone(&entry.cancel),
-                            total_ms,
-                        );
-                    }
-                    state = self
-                        .wake
-                        .wait(state)
-                        .unwrap_or_else(PoisonError::into_inner);
+            if state.closed {
+                return None;
+            }
+            let queued = |e: &Entry| e.info.state == ExportState::Queued;
+            if !state.jobs.iter().any(queued) {
+                state = self
+                    .wake
+                    .wait(state)
+                    .unwrap_or_else(PoisonError::into_inner);
+                game = None;
+                continue;
+            }
+            let blocked = match game {
+                Some(blocked) => blocked,
+                None if state.jobs.iter().any(|e| queued(e) && !e.info.run_now) => {
+                    drop(state);
+                    game = Some(self.game_records());
+                    state = lock(&self.state);
+                    continue;
                 }
+                None => false,
             };
+            if let Some(entry) = state
+                .jobs
+                .iter_mut()
+                .find(|e| e.info.state == ExportState::Queued && (e.info.run_now || !blocked))
+            {
+                let total_ms = entry.task.request.edits.output_ms();
+                entry.info.state = ExportState::Running {
+                    done_ms: 0,
+                    total_ms,
+                };
+                return Some((
+                    entry.info.id,
+                    Arc::clone(&entry.task),
+                    Arc::clone(&entry.cancel),
+                    total_ms,
+                ));
+            }
+            state = self
+                .wake
+                .wait_timeout(state, GAME_CHECK)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+            game = None;
+        }
+    }
+
+    /// The copy rule: true when no job after `id` has a copy and runs or waits.
+    fn last_copy(&self, id: u64) -> bool {
+        !lock(&self.state).jobs.iter().any(|e| {
+            e.info.id > id && e.task.request.copy_to_clipboard && !e.info.state.is_finished()
+        })
+    }
+
+    /// Put `path` on the clipboard. A failure keeps the clip and writes a warning.
+    fn copy(&self, path: &Path) -> bool {
+        match self.backend.copy_to_clipboard(&[path.to_path_buf()]) {
+            Ok(()) => true,
+            Err(err) => {
+                tracing::warn!("cannot copy the export to the clipboard: {err}");
+                false
+            }
+        }
+    }
+
+    /// The loop of the worker thread: take the next job, run it, store the result.
+    fn work(&self) {
+        while let Some((id, task, cancel, total_ms)) = self.next_job() {
             self.emit();
 
             // The start sent 0%. Then one event for each further whole percent.
@@ -310,7 +462,12 @@ impl Shared {
                 ))
             });
             let end = match result {
-                Ok(clip) => ExportState::Done { clip },
+                Ok(clip) => {
+                    let copied = task.request.copy_to_clipboard
+                        && self.last_copy(id)
+                        && self.copy(&clip.path);
+                    ExportState::Done { clip, copied }
+                }
                 Err(_) if cancel.load(Ordering::Relaxed) => ExportState::Cancelled,
                 Err(BackendError::Cancelled) => ExportState::Cancelled,
                 Err(err) => ExportState::Failed {
