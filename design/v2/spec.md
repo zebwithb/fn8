@@ -4367,7 +4367,7 @@ The owner answered all 5 in a form (2026-12-07). 1: yes. 2: a line of step 1. 3:
 
 ## 22. Several speakers: the workspace `Subtitles`, a lane for each speaker, 2 lines at the same time (WP-D17)
 
-Status: a design, 2026-12-07. It is not built, and the owner has not seen these screens. WP-SB3 measures the voice split at the same time. The engine package and the package that builds the screens start after the yes of the owner. The names of the data in this section are a proposal: the names of the engine package are correct.
+Status: approved by the owner, 2026-12-07 (form: look and the 15 words yes, the answers of section 22.19). Not built. WP-SB3 measures the voice split. The engine package and the package that builds the screens start after its report. The names of the data in this section are a proposal: the names of the engine package are correct.
 
 The owner said (2026-12-07): "the subtitles track must include editing for multiple speakers. discord may have more than one (edge case in parties), up to 5 or 6 (considering overwatch) -> and own subs. the UI might get messy, so it would be useful if we optimize the 'workspace'".
 
@@ -4948,6 +4948,8 @@ More decisions:
 10. The mockups are static. Nobody used this design with a real voice model, a real party, a real pointer or a real keyboard. The owner must accept the look.
 
 ### 22.19 Questions for the owner
+
+The owner answered in a form (2026-12-07). 1: yes. 2: A (you are speaker 1, the voices of Discord are `Speaker 2` to `Speaker 7`). 4: A. 5: A. 6: A. 3: the owner did not pick A or B and wrote "the colours should have a color wheel option". Integrator reading (binding until the owner says otherwise): A stays (the words in the color of the speaker, the current word in the highlight color), and each color control (the color of a speaker, `HIGHLIGHT`, `COLOR` of section 18.8) gets a color wheel next to its swatches and its hex field. The wheel opens in a popover from a button `Wheel` at the end of the swatches. It is video content as the swatches: only the wheel and the preview square show hue (the exemption of section 18.17), and the frame, the labels and the buttons stay gray. The package that builds the screens designs its exact look and keys within the rules of section 1, and adds a mockup and a check for it.
 
 Each question has the answer of the mockups first. The owner can answer with the letters.
 
