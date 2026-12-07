@@ -51,6 +51,8 @@ sherpa-onnx = { version = "2.0.3", default-features = false, features = ["shared
 sha2 = "0.11.3"
 bzip2 = "0.6.1"
 tar = "0.4.46"
+# The log export of the app (WP-LG1): one zip with deflate only.
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 # Data and IPC
 serde = { version = "1.0.229", features = ["derive"] }

@@ -1021,6 +1021,22 @@ fn fixtures_match_the_rust_types() {
                 ..status.clone()
             }),
         },
+        // The last press of the save key came while the buffer was off.
+        UiEvent::Status {
+            status: Some(Status {
+                state: RecorderState::Off,
+                game: None,
+                game_path: None,
+                watching: true,
+                last_press: Some(fn8_types::ipc::KeyPress {
+                    key: "F8".into(),
+                    at_ms: 1_796_676_000_000,
+                    buffer_on: false,
+                    result: fn8_types::ipc::PressResult::BufferOff,
+                }),
+                ..status.clone()
+            }),
+        },
         UiEvent::Status { status: None },
         UiEvent::ClipSaved {
             path: first.clone(),

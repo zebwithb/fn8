@@ -20,11 +20,12 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use crate::backend::Backend;
 use crate::error::BackendError;
 use crate::export_queue::ExportQueue;
+use crate::log_export::LogExportError;
 use crate::types::{
     AppInfo, ClipCopy, ClipFilter, DeletedClip, ExportPrediction, ExportPredictionRequest,
     ExportRequest, ExportTarget, GameProgram, GameScan, GpuInfo, HotkeyTestResult, InputDevice,
-    LibraryClip, QueuedExport, RunningProgram, StorageUsage, SubtitlesRequest, SubtitlesStart,
-    UI_EVENT, UiEvent, UpdateInfo,
+    LibraryClip, LogExport, QueuedExport, RunningProgram, StorageUsage, SubtitlesRequest,
+    SubtitlesStart, UI_EVENT, UiEvent, UpdateInfo,
 };
 
 /// Tauri state that holds the active [`Backend`], its export queue, the version of a finished
@@ -517,6 +518,73 @@ pub fn open_config(state: State<'_, AppState>) -> CommandResult<()> {
         .config_path()
         .ok_or_else(|| "this backend has no config file".to_string())?;
     text(crate::system::open_with_default_program(&path))
+}
+
+/// The log folder of fn8 (`%LOCALAPPDATA%\fn8\logs`), for the row `Logs` of Settings > App.
+/// The path is not scrubbed: it is for the screen of the user.
+#[tauri::command(async)]
+pub fn log_folder() -> CommandResult<PathBuf> {
+    crate::app_log::folder().ok_or_else(|| "LOCALAPPDATA is not set".to_string())
+}
+
+/// Open the log folder in File Explorer. It is made first when it does not exist.
+#[tauri::command(async)]
+pub fn open_log_folder() -> CommandResult<()> {
+    let folder = log_folder()?;
+    std::fs::create_dir_all(&folder).map_err(|err| err.to_string())?;
+    text(crate::system::show_in_explorer(&folder))
+}
+
+/// `Export` of the row `Logs`: writes `fn8-logs-<YYYY-MM-DD-HHMMSS>.zip` into the Downloads
+/// folder (`crate::log_export`; the user name and the PC name become `<user>` and `<pc>`),
+/// puts it on the clipboard as a file, and returns its path and size. A clipboard that does
+/// not take the zip is no failure: `copied` is `false`. A failed export leaves no part of a
+/// zip, does not touch the clipboard, and names its kind ([`LogExportError`]). It also works
+/// while the recorder does not run (`status.json` is `null`).
+#[tauri::command(async)]
+pub fn export_logs(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<LogExport, LogExportError> {
+    let log_dir = crate::app_log::folder();
+    let downloads = crate::pc_facts::downloads_folder().ok_or(LogExportError::NoAccess)?;
+    let version = match crate::system::installed_version() {
+        Some((version, sha)) => format!("{version} ({sha})"),
+        None => format!("{} (development build)", app.package_info().version),
+    };
+    // The recorder may not run: the zip then says so.
+    let status = state.backend().status().unwrap_or_else(|err| {
+        tracing::warn!("log export: no recorder status: {err}");
+        None
+    });
+    let config_path = state.backend().config_path();
+    let (now_unix_s, offset_min) = crate::pc_facts::now_and_offset();
+    let input = crate::log_export::ExportInput {
+        log_dir: log_dir.as_deref(),
+        config_path: config_path.as_deref(),
+        system: crate::pc_facts::PcFacts::read(version.clone()).text(),
+        status,
+        version,
+        now_unix_s,
+        offset_min,
+        scrubber: crate::log_export::Scrubber::from_env(),
+    };
+    let (path, bytes) = crate::log_export::export(&input, &downloads).inspect_err(|err| {
+        tracing::warn!("log export failed: {err}");
+    })?;
+    let copied = match crate::clipboard::copy_files(std::slice::from_ref(&path)) {
+        Ok(()) => true,
+        Err(err) => {
+            tracing::warn!("log export: the zip is not on the clipboard: {err}");
+            false
+        }
+    };
+    tracing::info!("log export: {} ({bytes} bytes)", path.display());
+    Ok(LogExport {
+        path,
+        bytes,
+        copied,
+    })
 }
 
 /// Start `fn8.exe`, on the `Start` button of the status "not running".

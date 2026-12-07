@@ -21,7 +21,29 @@ export interface Status {
   limit_bytes: number;
   encoder: string;
   error: string | null;
+  /** The last press of the save key since the start of the recorder; `null` when there was none, and from an older recorder. */
+  last_press: KeyPress | null;
 }
+
+/** fn8_types::ipc::KeyPress: one press of the save key, as the recorder saw it. */
+export interface KeyPress {
+  /** The name of the save key, for example "F8". */
+  key: string;
+  /** Milliseconds since 1970-01-01 00:00 UTC. */
+  at_ms: number;
+  /** True when a buffer ran at the press. */
+  buffer_on: boolean;
+  result: PressResult;
+}
+
+/** fn8_types::ipc::PressResult: what one press of the save key did. `saving` until the save ends. */
+export type PressResult =
+  | { kind: "saving" }
+  | { kind: "saved"; path: string; bytes: number }
+  | { kind: "buffer_off" }
+  | { kind: "test" }
+  | { kind: "save_failed"; reason: string }
+  | { kind: "no_frames" };
 
 /** fn8_types::tracks::TrackId: one source of the clip sound. */
 export type TrackId = "game" | "discord" | "music" | "mic";
