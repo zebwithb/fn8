@@ -31,8 +31,9 @@ use fn8_ui::{
     AppInfo, Backend, BackendError, ClipCopy, ClipFilter, ClipSort, DeletedClip, ExportOutput,
     ExportPrediction, ExportPredictionRequest, ExportRequest, ExportState, ExportTarget,
     ExportTask, GameProgram, GameScan, GpuInfo, HotkeyTestResult, InputDevice, JobKind,
-    LibraryClip, MockBackend, QueuedExport, RunningProgram, StorageUsage, SubtitlesRequest,
-    SubtitlesStart, SubtitlesTask, TrackAudio, UiEvent, UpdateInfo, predict_export_budget,
+    LibraryClip, LogExport, LogExportError, MockBackend, QueuedExport, RunningProgram,
+    StorageUsage, SubtitlesRequest, SubtitlesStart, SubtitlesTask, TrackAudio, UiEvent, UpdateInfo,
+    predict_export_budget,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
