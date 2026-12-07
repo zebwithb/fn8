@@ -15,6 +15,9 @@
 //! - `PacketRing::wait_for(&self, time: Ticks, timeout: Duration) -> bool`: blocks until a
 //!   video packet with `time >= time` is in the ring.
 //! - `PacketRing::stats(&self) -> RingStats` (packets, bytes, video span, keyframes) and `clear(&self)`.
+//! - `PacketRing::set_clip_length(&self, clip_length: Ticks)`: a longer length applies as new
+//!   video arrives (nothing is lost at the change), a shorter length removes the oldest GOPs
+//!   at once.
 //!
 //! # Rules
 //!
@@ -385,6 +388,15 @@ impl PacketRing {
     pub fn clear(&self) {
         let mut state = self.lock();
         state.clear_packets();
+    }
+
+    /// Changes the clip length that the ring keeps. With a longer length the ring keeps its
+    /// packets until its video span reaches the new length plus one GOP. With a shorter
+    /// length it removes the oldest GOPs at once, by the eviction rule.
+    pub fn set_clip_length(&self, clip_length: Ticks) {
+        let mut state = self.lock();
+        state.clip_length = clip_length.max(Ticks::ZERO);
+        state.evict_excess_gops();
     }
 
     fn lock(&self) -> MutexGuard<'_, RingState> {

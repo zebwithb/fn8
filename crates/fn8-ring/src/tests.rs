@@ -497,6 +497,37 @@ fn clear_empties_packets_and_keeps_stream_info() {
     );
 }
 
+/// WP-AC7 review: the ring of a running buffer follows the switch `Save highlights`. A
+/// longer clip length loses nothing at the change and applies as new video arrives; a
+/// shorter one applies at once.
+#[test]
+fn set_clip_length_grows_with_new_video_and_shrinks_at_once() {
+    let within = |span: Ticks, length: i64| {
+        Ticks::from_secs(length) <= span && span <= Ticks::from_secs(length) + ONE_GOP
+    };
+    let push = |ring: &PacketRing, from: i64, to: i64| {
+        for frame in from..to {
+            ring.push(make_video_packet(frame, frame % GOP_FRAMES == 0, 100));
+        }
+    };
+    let ring = PacketRing::new(Ticks::from_secs(2));
+    ring.set_stream_info(sample_stream_info());
+    push(&ring, 0, 10 * GOP_FRAMES);
+    let short = ring.stats();
+    assert!(within(short.video_span, 2), "{short:?}");
+
+    ring.set_clip_length(Ticks::from_secs(5));
+    assert_eq!(ring.stats(), short, "a longer length removes nothing");
+    push(&ring, 10 * GOP_FRAMES, 20 * GOP_FRAMES);
+    let long = ring.stats();
+    assert!(within(long.video_span, 5), "{long:?}");
+
+    ring.set_clip_length(Ticks::from_secs(2));
+    let again = ring.stats();
+    assert!(within(again.video_span, 2), "{again:?}");
+    assert_eq!(again.keyframes, short.keyframes);
+}
+
 #[test]
 fn audio_straddling_gop_boundary_early_and_late() {
     let ring = PacketRing::new(Ticks::from_secs(1));

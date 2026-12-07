@@ -1004,11 +1004,7 @@ impl LiveController {
         // The tap is off before the change, so that one detector never gets the pictures of
         // 2 sources; the open groups of the old buffer are saved from its ring.
         self.highlight_flush("a new buffer starts");
-        let ring_margin = if self.settings.highlights.enabled {
-            RING_MARGIN
-        } else {
-            Ticks::ZERO
-        };
+        let ring_margin = self.ring_margin();
         let started = Recorder::start_with_tap(
             RecorderConfig {
                 video,
@@ -1269,6 +1265,16 @@ impl LiveController {
                 Some(KILL_FEED_GAME.to_owned())
             }
             _ => None,
+        }
+    }
+
+    /// What the ring of a buffer keeps more than the clip length: [`RING_MARGIN`] while
+    /// `Save highlights` is on.
+    fn ring_margin(&self) -> Ticks {
+        if self.settings.highlights.enabled {
+            RING_MARGIN
+        } else {
+            Ticks::ZERO
         }
     }
 
@@ -1956,8 +1962,15 @@ impl LiveController {
         self.highlight_sounds = highlight_sounds(&self.settings, self.sounds.as_ref());
         if highlights_changed {
             // `[highlights]` applies at once: no new recorder, no new pipeline. A new cap
-            // applies at the next automatic save.
+            // applies at the next automatic save. The ring of the running buffer follows the
+            // switch `Save highlights`: turned on, it keeps its packets until it holds the
+            // margin too, so a clip of this buffer does not lose its first seconds.
             say!("{}", highlights_start_line(&self.settings));
+            if let Some(rec) = &self.recorder {
+                rec.ring().set_clip_length(
+                    Ticks::from_secs(i64::from(rec.config().seconds)) + self.ring_margin(),
+                );
+            }
             self.send_rule();
             if let Some(line) =
                 self.detection
