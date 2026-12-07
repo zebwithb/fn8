@@ -1,11 +1,22 @@
 # Changelog
 
-## 0.1.238
+## 0.1.333
 
+- `Highlights`: fn8 saves a clip by itself when you get a multi-kill in Valorant. Turn on `Save highlights` in Settings > Highlights. `Kill` and `Death` have their own switches.
+- fn8 reads only the kill feed of its own recording. Nothing runs in the game.
+- The library has 2 lists: `Clips` and `Highlights`. `Keep` (K) keeps a highlight for good.
+- `Highlights` has a size cap (10 GB at first). The oldest ones go to the Recycle Bin.
+- The editor marks each kill and each death of a clip. N and Shift+N jump between the marks.
+- Subtitles: fn8 writes what you and Discord say, on your PC (editor tab `Subtitles`). The export shows them as `Line` or `Word pop`.
+- Settings > App: `Logs` with `Export` makes one zip for a bug report. `Last F8` shows what the last press did.
+- Settings > PC check: other recorders, programs that take F8, overlays, and the state of the PC.
+- One buffer switch in the top bar and the tray: `Off`, `Auto`, `On`. `Auto` starts the buffer when a game gets focus and stops it when the game closes.
+- The buffer starts again by itself when the video stops. The top bar shows `Restarting` or `No video`.
+- Valorant: fn8 records the monitor when the game window gives no picture.
+- The tray menu: `Open fn8`, `Buffer`, `Settings`, `Restart`, `Exit`.
 - Clip versions: `Save` puts your edits into the clip itself (one card, a pencil mark). `Save as new` makes a separate clip. `Original` goes back.
 - After `Save`, the clipboard gets the edited clip if it held the original. Ctrl+C on unsaved edits saves, then copies.
 - `Fit` on a card keeps one card. `Quick cut` is the instant cut of before.
-- The buffer follows your games: a game starts it, its exit stops it. `Off` lasts until that game closes. Setting: `Follow games`.
 - `Desktop` (Settings > Capture): records the desktop between games and switches by itself.
 - The top bar and the tray show `Auto` while fn8 waits for a game.
 - Faster switch between sources, and no handle leak at each buffer start.
