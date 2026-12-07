@@ -314,9 +314,11 @@ fn pairwise_sum(values: &[f32]) -> f32 {
     }
 }
 
-/// Step 3 to 5: the tops of the kill rows and of the death rows of the player in one picture.
-/// One box for each row: boxes closer than [`KillFeedRule::row_merge`] in y keep only the box with
-/// the higher score.
+/// Step 3 to 5: the tops of the kill rows and of the death rows of the player in one picture. A
+/// row with the own mark on both sides (a kill box and a death box closer than
+/// [`KillFeedRule::self_row`] in y) is neither: each box near it goes away. Then one box for each
+/// row: boxes closer than [`KillFeedRule::row_merge`] in y keep only the box with the higher
+/// score. A port of `rows4` (`rules2.py`, with no outline).
 pub(crate) fn rows(
     rule: &KillFeedRule,
     slots: &[[SlotBox; 2]],
@@ -327,6 +329,9 @@ pub(crate) fn rows(
         let (s, a, d) = (f64::from(b.score), f64::from(b.ally), f64::from(b.side));
         s >= strong || (s >= score && a >= ally && d >= side)
     };
+    let second_kill = |b: &SlotBox| {
+        f64::from(b.score) >= rule.second_kill_score && f64::from(b.ally) >= rule.second_kill_ally
+    };
     let mut candidates: Vec<(f32, f32, usize)> = Vec::with_capacity(slots.len() * 2);
     for slot in slots {
         let k = &slot[KILL];
@@ -336,7 +341,8 @@ pub(crate) fn rows(
             rule.kill_score,
             rule.kill_ally,
             rule.kill_side,
-        ) {
+        ) || second_kill(k)
+        {
             candidates.push((k.score, k.top, KILL));
         }
         let d = &slot[DEATH];
@@ -354,6 +360,20 @@ pub(crate) fn rows(
             candidates.push((d.score, d.top, DEATH));
         }
     }
+    // Rows with the own mark on both sides: a kill box with a death box less than `self_row`
+    // away in y. Most samples have none, so this allocates nothing.
+    let near = |a: f32, b: f32| (a - b).abs() < rule.self_row;
+    let self_rows: Vec<f32> = candidates
+        .iter()
+        .filter(|&&(_, y, side)| {
+            side == KILL
+                && candidates
+                    .iter()
+                    .any(|&(_, z, other)| other == DEATH && near(y, z))
+        })
+        .map(|&(_, y, _)| y)
+        .collect();
+    candidates.retain(|&(_, top, _)| !self_rows.iter().any(|&y| near(top, y)));
     candidates.sort_by(|a, b| {
         b.0.total_cmp(&a.0)
             .then(b.1.total_cmp(&a.1))

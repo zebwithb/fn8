@@ -1,0 +1,864 @@
+//! The region tap: pictures of one rectangle of the captured frames, from the video thread to
+//! another thread (WP-AC9).
+
+use std::fmt::Display;
+use std::ops::Deref;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, TryLockError};
+use std::time::{Duration, Instant};
+
+use fn8_capture::{GpuDevice, Rect, RegionPicture, RegionReader, qpc_now};
+use fn8_types::Ticks;
+use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
+
+/// The shortest time between two log lines about tap errors.
+const LOG_INTERVAL: i64 = 10 * Ticks::PER_SECOND;
+
+/// The function from the content size of a frame to the rectangle that the tap reads.
+type RegionFn = dyn Fn(u32, u32) -> Option<Rect> + Send + Sync;
+
+/// Counters of a [`RegionTap`], over all pipelines that used it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TapStats {
+    /// Copies of the rectangle that the video thread queued on the GPU.
+    pub copies: u64,
+    /// Pictures that the tap gave to the receiver ([`TapSample::Picture`]).
+    pub pictures: u64,
+    /// [`TapSample::Repeat`] samples.
+    pub repeats: u64,
+    /// [`TapSample::NoRegion`] samples.
+    pub no_regions: u64,
+    /// Samples that a newer sample replaced before the receiver took them.
+    pub replaced: u64,
+    /// Failed copies and reads, and rectangles of the region function that are not inside
+    /// the frame. Each one skips a sample.
+    pub errors: u64,
+    /// The longest time of one copy call on the video thread that reused the staging
+    /// texture of the reader (each copy after the first of a rectangle size).
+    pub copy_time_max: Duration,
+    /// The longest time of one copy call on the video thread that made the staging texture
+    /// (the first copy of a rectangle size in a pipeline).
+    pub first_copy_time_max: Duration,
+    /// The longest time of one read call on the video thread (with or without a picture).
+    pub read_time_max: Duration,
+}
+
+#[derive(Default)]
+struct TapCounters {
+    copies: AtomicU64,
+    pictures: AtomicU64,
+    repeats: AtomicU64,
+    no_regions: AtomicU64,
+    replaced: AtomicU64,
+    errors: AtomicU64,
+    copy_nanos_max: AtomicU64,
+    first_copy_nanos_max: AtomicU64,
+    read_nanos_max: AtomicU64,
+}
+
+impl TapCounters {
+    fn snapshot(&self) -> TapStats {
+        TapStats {
+            copies: self.copies.load(Ordering::Relaxed),
+            pictures: self.pictures.load(Ordering::Relaxed),
+            repeats: self.repeats.load(Ordering::Relaxed),
+            no_regions: self.no_regions.load(Ordering::Relaxed),
+            replaced: self.replaced.load(Ordering::Relaxed),
+            errors: self.errors.load(Ordering::Relaxed),
+            copy_time_max: Duration::from_nanos(self.copy_nanos_max.load(Ordering::Relaxed)),
+            first_copy_time_max: Duration::from_nanos(
+                self.first_copy_nanos_max.load(Ordering::Relaxed),
+            ),
+            read_time_max: Duration::from_nanos(self.read_nanos_max.load(Ordering::Relaxed)),
+        }
+    }
+}
+
+fn add(counter: &AtomicU64) {
+    counter.fetch_add(1, Ordering::Relaxed);
+}
+
+/// A sample that waits for the receiver.
+enum Sample {
+    Picture(RegionPicture),
+    Repeat(Ticks),
+    NoRegion {
+        width: u32,
+        height: u32,
+        time: Ticks,
+    },
+}
+
+impl Sample {
+    fn into_buffer(self) -> Option<Vec<u8>> {
+        match self {
+            Sample::Picture(picture) => Some(picture.bgra),
+            Sample::Repeat(_) | Sample::NoRegion { .. } => None,
+        }
+    }
+}
+
+/// The handover between the video thread and the receiver.
+#[derive(Default)]
+struct Slot {
+    /// The newest sample that the receiver did not take.
+    sample: Option<Sample>,
+    /// A picture buffer that the receiver gave back.
+    free: Option<Vec<u8>>,
+}
+
+/// The state that the tap, its receiver and the video threads share.
+struct TapShared {
+    on: AtomicBool,
+    interval: Ticks,
+    region: Box<RegionFn>,
+    slot: Mutex<Slot>,
+    ready: Condvar,
+    counters: TapCounters,
+    /// The QPC time of the last log line about an error.
+    last_log: AtomicI64,
+}
+
+impl TapShared {
+    fn slot(&self) -> MutexGuard<'_, Slot> {
+        self.slot.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Counts an error and writes a log line if the last one is 10 s old or older.
+    fn error(&self, error: impl Display) {
+        add(&self.counters.errors);
+        let now = qpc_now().0;
+        let last = self.last_log.load(Ordering::Relaxed);
+        if now.saturating_sub(last) >= LOG_INTERVAL
+            && self
+                .last_log
+                .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
+                .is_ok()
+        {
+            tracing::warn!("region tap skipped a sample: {error}");
+        }
+    }
+}
+
+/// The tap of one rectangle of the captured frames: the video thread copies the rectangle
+/// of a frame 1 time in each interval and gives the pictures to the [`TapReceiver`].
+///
+/// One tap lives longer than a pipeline: give it to each [`crate::VideoPipeline`] that
+/// starts (`start_with_tap`, `start_synthetic_with_tap`), one pipeline at a time. The
+/// receiver stays the same. A clone is a second handle of the same tap.
+#[derive(Clone)]
+pub struct RegionTap {
+    shared: Arc<TapShared>,
+}
+
+impl RegionTap {
+    /// Makes a tap that is off, and its receiver.
+    ///
+    /// `interval`: the time from one sample to the next (0.5 s for the kill feed). It must be
+    /// more than zero. `region`: the rectangle for a content size (width, height) of the
+    /// frames, or `None` for a size that the caller does not read. The video thread calls it
+    /// when the content size changes. It must be fast and must not panic.
+    pub fn new<F>(interval: Ticks, region: F) -> (RegionTap, TapReceiver)
+    where
+        F: Fn(u32, u32) -> Option<Rect> + Send + Sync + 'static,
+    {
+        assert!(
+            interval > Ticks::ZERO,
+            "the tap interval must be more than zero"
+        );
+        let shared = Arc::new(TapShared {
+            on: AtomicBool::new(false),
+            interval,
+            region: Box::new(region),
+            slot: Mutex::new(Slot::default()),
+            ready: Condvar::new(),
+            counters: TapCounters::default(),
+            last_log: AtomicI64::new(i64::MIN),
+        });
+        (
+            RegionTap {
+                shared: Arc::clone(&shared),
+            },
+            TapReceiver { shared },
+        )
+    }
+
+    /// Turns the tap on or off. The running pipeline applies it at its next tick: no new
+    /// pipeline. Off: the video thread does 1 atomic load for each tick and no GPU call
+    /// for the tap, and it drops a sample that it could not hand over yet.
+    pub fn set_on(&self, on: bool) {
+        self.shared.on.store(on, Ordering::Relaxed);
+    }
+
+    /// True while the tap is on.
+    pub fn is_on(&self) -> bool {
+        self.shared.on.load(Ordering::Relaxed)
+    }
+
+    /// The counters so far.
+    pub fn stats(&self) -> TapStats {
+        self.shared.counters.snapshot()
+    }
+}
+
+/// The receiver of the samples of a [`RegionTap`]. It keeps only the newest sample: a sample
+/// that the receiver did not take is replaced by the next one (counted in
+/// [`TapStats::replaced`]).
+pub struct TapReceiver {
+    shared: Arc<TapShared>,
+}
+
+impl TapReceiver {
+    /// The next sample, or `None` when none comes in `timeout`.
+    pub fn recv_timeout(&self, timeout: Duration) -> Option<TapSample> {
+        let deadline = Instant::now() + timeout;
+        let mut slot = self.shared.slot();
+        loop {
+            if let Some(sample) = slot.sample.take() {
+                return Some(self.wrap(sample));
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return None;
+            }
+            slot = self
+                .shared
+                .ready
+                .wait_timeout(slot, deadline - now)
+                .unwrap_or_else(|p| p.into_inner())
+                .0;
+        }
+    }
+
+    /// The sample that waits now, if one waits.
+    pub fn try_recv(&self) -> Option<TapSample> {
+        let sample = self.shared.slot().sample.take()?;
+        Some(self.wrap(sample))
+    }
+
+    fn wrap(&self, sample: Sample) -> TapSample {
+        match sample {
+            Sample::Picture(picture) => TapSample::Picture(TapPicture {
+                picture,
+                shared: Arc::clone(&self.shared),
+            }),
+            Sample::Repeat(time) => TapSample::Repeat { time },
+            Sample::NoRegion {
+                width,
+                height,
+                time,
+            } => TapSample::NoRegion {
+                width,
+                height,
+                time,
+            },
+        }
+    }
+}
+
+/// One sample of a [`RegionTap`].
+#[derive(Debug)]
+pub enum TapSample {
+    /// A new picture of the rectangle.
+    Picture(TapPicture),
+    /// A sample was due, and no new frame came since the last picture: the picture is the
+    /// same as the last [`TapSample::Picture`], at `time`. The tap also sends it when frames
+    /// came after the last picture but no new frame came in the whole interval after the due
+    /// time (a still screen right after a change: the tap cannot read a frame that went back
+    /// to the capture pool). No `Repeat` comes before the first picture after the tap turned
+    /// on, a new pipeline started, or the rectangle changed.
+    Repeat {
+        /// The time of the tick, on the clock of the packets.
+        time: Ticks,
+    },
+    /// The region function gave no rectangle (or a rectangle that is not inside the frame)
+    /// for the content size `width` x `height`: the tap makes no copy. It comes 1 time for
+    /// each change of the content size, and again after the tap turned on or a new pipeline
+    /// started.
+    NoRegion {
+        /// The content width of the frames.
+        width: u32,
+        /// The content height of the frames.
+        height: u32,
+        /// The time of the tick, on the clock of the packets.
+        time: Ticks,
+    },
+}
+
+/// A picture of the rectangle. It dereferences to [`RegionPicture`]: `bgra`, `width`,
+/// `height`, `stride` (row `y` starts at byte `y * stride`) and `time`. `time` is the time
+/// of the tick whose packet shows the frame of the picture (`Packet::time` of the ring).
+/// The buffer goes back to the tap when the picture drops.
+pub struct TapPicture {
+    picture: RegionPicture,
+    shared: Arc<TapShared>,
+}
+
+impl Deref for TapPicture {
+    type Target = RegionPicture;
+
+    fn deref(&self) -> &RegionPicture {
+        &self.picture
+    }
+}
+
+impl Drop for TapPicture {
+    fn drop(&mut self) {
+        let buffer = std::mem::take(&mut self.picture.bgra);
+        let mut slot = self.shared.slot();
+        if slot.free.is_none() {
+            slot.free = Some(buffer);
+        }
+    }
+}
+
+impl std::fmt::Debug for TapPicture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TapPicture")
+            .field("width", &self.picture.width)
+            .field("height", &self.picture.height)
+            .field("stride", &self.picture.stride)
+            .field("time", &self.picture.time)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What the tap does on one tick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    Nothing,
+    Copy,
+    Repeat,
+}
+
+/// When the tap takes a sample: a pure state machine of the tick times.
+#[derive(Clone, Debug)]
+struct Schedule {
+    interval: Ticks,
+    /// The time from which the next sample is due. `None` before the first tick.
+    due: Option<Ticks>,
+    /// A picture of the current rectangle was copied: a `Repeat` may follow it.
+    pictured: bool,
+    /// A new frame came since the last sample.
+    changed: bool,
+}
+
+impl Schedule {
+    fn new(interval: Ticks) -> Schedule {
+        Schedule {
+            interval,
+            due: None,
+            pictured: false,
+            changed: false,
+        }
+    }
+
+    /// Forgets everything: the first tick after this is due at once, and no `Repeat` comes
+    /// before the next copy.
+    fn reset(&mut self) {
+        *self = Schedule::new(self.interval);
+    }
+
+    /// The receiver has no valid last picture (a new rectangle, a failed copy or read): no
+    /// `Repeat` comes before the next copy.
+    fn forget_picture(&mut self) {
+        self.pictured = false;
+        self.changed = true;
+    }
+
+    /// One tick at `time`. `new_frame`: the tick has a new frame.
+    fn tick(&mut self, time: Ticks, new_frame: bool) -> Step {
+        self.changed |= new_frame;
+        let due = *self.due.get_or_insert(time);
+        if time < due {
+            return Step::Nothing;
+        }
+        if new_frame {
+            self.due = Some(time + self.interval);
+            self.changed = false;
+            self.pictured = true;
+            return Step::Copy;
+        }
+        if self.pictured && (!self.changed || time >= due + self.interval) {
+            self.due = Some(time + self.interval);
+            self.changed = false;
+            return Step::Repeat;
+        }
+        Step::Nothing
+    }
+}
+
+/// The video-thread side of the handover. It never blocks: when the receiver holds the
+/// lock, the sample waits in `outbox` for the next tick.
+struct Sender {
+    shared: Arc<TapShared>,
+    outbox: Option<Sample>,
+    /// The buffer that the next read fills.
+    spare: RegionPicture,
+}
+
+impl Sender {
+    fn new(shared: Arc<TapShared>) -> Sender {
+        Sender {
+            shared,
+            outbox: None,
+            spare: RegionPicture::default(),
+        }
+    }
+
+    /// Sends the picture in `spare`.
+    fn send_picture(&mut self) {
+        let picture = std::mem::take(&mut self.spare);
+        self.send(Sample::Picture(picture));
+    }
+
+    fn send(&mut self, sample: Sample) {
+        if let Some(old) = self.outbox.replace(sample) {
+            add(&self.shared.counters.replaced);
+            Self::reuse(&mut self.spare, old.into_buffer());
+        }
+        self.flush();
+    }
+
+    /// Takes `buffer` as the buffer of `spare` if `spare` has none. Returns the buffer when
+    /// `spare` keeps its own.
+    fn reuse(spare: &mut RegionPicture, buffer: Option<Vec<u8>>) -> Option<Vec<u8>> {
+        match buffer {
+            Some(buffer) if spare.bgra.capacity() == 0 => {
+                spare.bgra = buffer;
+                None
+            }
+            other => other,
+        }
+    }
+
+    /// Hands the waiting sample to the receiver if the lock is free.
+    fn flush(&mut self) {
+        let Some(sample) = self.outbox.take() else {
+            return;
+        };
+        let mut slot = match self.shared.slot.try_lock() {
+            Ok(slot) => slot,
+            Err(TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(TryLockError::WouldBlock) => {
+                self.outbox = Some(sample);
+                return;
+            }
+        };
+        let mut back = None;
+        if let Some(old) = slot.sample.replace(sample) {
+            add(&self.shared.counters.replaced);
+            back = old.into_buffer();
+        }
+        if back.is_none() && self.spare.bgra.capacity() == 0 {
+            back = slot.free.take();
+        }
+        if let Some(buffer) = Self::reuse(&mut self.spare, back)
+            && slot.free.is_none()
+        {
+            slot.free = Some(buffer);
+        }
+        drop(slot);
+        self.shared.ready.notify_one();
+    }
+
+    /// Drops the waiting sample and keeps its buffer.
+    fn clear(&mut self) {
+        if let Some(sample) = self.outbox.take() {
+            Self::reuse(&mut self.spare, sample.into_buffer());
+        }
+    }
+}
+
+/// The tap in one video thread: the schedule, the reader and the sender.
+pub(crate) struct TapRunner {
+    shared: Arc<TapShared>,
+    reader: RegionReader,
+    schedule: Schedule,
+    sender: Sender,
+    /// The tap was on at the last tick.
+    active: bool,
+    /// The content size of the last new frame while the tap was on.
+    size: Option<(u32, u32)>,
+    /// The rectangle for `size`.
+    rect: Option<Rect>,
+    /// A copy waits for its read.
+    reading: bool,
+    /// The size of the staging texture of the reader: the size of the last good copy.
+    staged: Option<(u32, u32)>,
+}
+
+impl TapRunner {
+    /// The tap for a video thread on `device`. Makes no GPU call.
+    pub(crate) fn new(device: &GpuDevice, tap: &RegionTap) -> TapRunner {
+        let shared = Arc::clone(&tap.shared);
+        TapRunner {
+            schedule: Schedule::new(shared.interval),
+            sender: Sender::new(Arc::clone(&shared)),
+            reader: RegionReader::new(device),
+            shared,
+            active: false,
+            size: None,
+            rect: None,
+            reading: false,
+            staged: None,
+        }
+    }
+
+    /// One output tick at `time` (the packet time of the tick). `frame`: the new frame of the
+    /// tick (its texture and content size), `None` when the tick repeats the last frame.
+    /// Call it before the frame goes back to the capture pool.
+    pub(crate) fn tick(&mut self, time: Ticks, frame: Option<(&ID3D11Texture2D, (u32, u32))>) {
+        if !self.shared.on.load(Ordering::Relaxed) {
+            if self.active {
+                self.stop();
+            }
+            return;
+        }
+        self.active = true;
+        self.sender.flush();
+        if self.reading {
+            self.read();
+        }
+        if let Some((_, size)) = frame
+            && self.size != Some(size)
+        {
+            self.resize(size, time);
+        }
+        let Some(rect) = self.rect else {
+            return;
+        };
+        match self.schedule.tick(time, frame.is_some()) {
+            Step::Copy => {
+                if let Some((texture, _)) = frame {
+                    self.copy(texture, rect, time);
+                }
+            }
+            // A picture that was not read yet must come first.
+            Step::Repeat if !self.reading => {
+                add(&self.shared.counters.repeats);
+                self.sender.send(Sample::Repeat(time));
+            }
+            Step::Repeat | Step::Nothing => {}
+        }
+    }
+
+    /// The tap turned off: forget the state, so the next on starts fresh.
+    fn stop(&mut self) {
+        self.active = false;
+        self.schedule.reset();
+        self.sender.clear();
+        self.size = None;
+        self.rect = None;
+        self.reading = false;
+    }
+
+    fn resize(&mut self, size: (u32, u32), time: Ticks) {
+        self.size = Some(size);
+        let (width, height) = size;
+        let rect = match (self.shared.region)(width, height) {
+            Some(rect)
+                if rect.left < rect.right
+                    && rect.top < rect.bottom
+                    && rect.right <= width
+                    && rect.bottom <= height =>
+            {
+                Some(rect)
+            }
+            Some(rect) => {
+                self.shared.error(format_args!(
+                    "the region {rect:?} is not inside the frame of {width}x{height}"
+                ));
+                None
+            }
+            None => None,
+        };
+        if rect != self.rect {
+            self.schedule.forget_picture();
+            self.rect = rect;
+        }
+        if rect.is_none() {
+            self.reading = false;
+            add(&self.shared.counters.no_regions);
+            self.sender.send(Sample::NoRegion {
+                width,
+                height,
+                time,
+            });
+        }
+    }
+
+    fn copy(&mut self, texture: &ID3D11Texture2D, rect: Rect, time: Ticks) {
+        let size = (rect.width(), rect.height());
+        let started = Instant::now();
+        let result = self.reader.copy(texture, rect, time);
+        let counters = &self.shared.counters;
+        if self.staged == Some(size) {
+            max_nanos(&counters.copy_nanos_max, started);
+        } else {
+            max_nanos(&counters.first_copy_nanos_max, started);
+        }
+        match result {
+            Ok(()) => {
+                add(&counters.copies);
+                self.staged = Some(size);
+                self.reading = true;
+            }
+            Err(error) => {
+                self.schedule.forget_picture();
+                self.shared.error(error);
+            }
+        }
+    }
+
+    fn read(&mut self) {
+        let started = Instant::now();
+        let result = self.reader.read(&mut self.sender.spare);
+        max_nanos(&self.shared.counters.read_nanos_max, started);
+        match result {
+            Ok(true) => {
+                self.reading = false;
+                add(&self.shared.counters.pictures);
+                self.sender.send_picture();
+            }
+            Ok(false) => {}
+            Err(error) => {
+                self.reading = false;
+                self.schedule.forget_picture();
+                self.shared.error(error);
+            }
+        }
+    }
+}
+
+fn max_nanos(counter: &AtomicU64, started: Instant) {
+    counter.fetch_max(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FPS: i64 = 60;
+    const HALF_SECOND: Ticks = Ticks(Ticks::PER_SECOND / 2);
+
+    fn tick_time(index: i64) -> Ticks {
+        Ticks(index * Ticks::PER_SECOND / FPS)
+    }
+
+    /// Runs ticks `from..to` at 60 each second; `new_frame(index)` says which have a new
+    /// frame. Returns the steps that are not `Nothing`, with their tick index.
+    fn run(
+        schedule: &mut Schedule,
+        ticks: std::ops::Range<i64>,
+        new_frame: impl Fn(i64) -> bool,
+    ) -> Vec<(i64, Step)> {
+        ticks
+            .filter_map(|i| {
+                let new = new_frame(i);
+                let step = schedule.tick(tick_time(i), new);
+                if step == Step::Copy {
+                    assert!(new, "a copy on tick {i} without a new frame");
+                }
+                (step != Step::Nothing).then_some((i, step))
+            })
+            .collect()
+    }
+
+    /// Item 1 of the tests: with a new frame on each tick, 1 copy in each 0.5 s.
+    #[test]
+    fn copies_once_each_interval() {
+        let mut schedule = Schedule::new(HALF_SECOND);
+        let steps = run(&mut schedule, 0..600, |_| true);
+        assert_eq!(steps.len(), 20, "10 s give 20 copies: {steps:?}");
+        for (k, (index, step)) in steps.iter().enumerate() {
+            assert_eq!(*step, Step::Copy);
+            assert_eq!(*index, k as i64 * 30, "copy {k} 0.5 s after the last one");
+        }
+    }
+
+    /// Copies come only on ticks with a new frame, never closer than the interval.
+    #[test]
+    fn copies_only_on_new_frames() {
+        let mut schedule = Schedule::new(HALF_SECOND);
+        // A source of 7 frames each second: a new frame on each ninth tick or so.
+        let steps = run(&mut schedule, 0..600, |i| i % 9 == 4);
+        let copies: Vec<i64> = steps
+            .iter()
+            .filter(|(_, s)| *s == Step::Copy)
+            .map(|(i, _)| *i)
+            .collect();
+        assert!(steps.iter().all(|(_, s)| *s == Step::Copy), "{steps:?}");
+        assert!(copies.iter().all(|i| i % 9 == 4));
+        for pair in copies.windows(2) {
+            assert!(pair[1] - pair[0] >= 30, "copies {pair:?} closer than 0.5 s");
+            assert!(pair[1] - pair[0] < 30 + 9, "copies {pair:?} wait too long");
+        }
+        assert_eq!(copies.len(), 17, "{copies:?}");
+    }
+
+    /// With no new frame for 3 s, a repeat comes 2 times each second.
+    #[test]
+    fn still_picture_repeats_twice_each_second() {
+        let mut schedule = Schedule::new(HALF_SECOND);
+        assert_eq!(run(&mut schedule, 0..1, |_| true), [(0, Step::Copy)]);
+        let steps = run(&mut schedule, 1..181, |_| false);
+        assert_eq!(
+            steps,
+            (1..=6).map(|k| (k * 30, Step::Repeat)).collect::<Vec<_>>()
+        );
+        // A new frame ends the repeats: the next due tick copies it.
+        let steps = run(&mut schedule, 181..240, |_| true);
+        assert_eq!(steps, [(210, Step::Copy)]);
+    }
+
+    /// A frame after the last copy and then a still screen: the sample waits 1 interval for
+    /// a new frame, then a repeat comes, then repeats 2 times each second.
+    #[test]
+    fn change_then_still_repeats_after_one_interval() {
+        let mut schedule = Schedule::new(HALF_SECOND);
+        let steps = run(&mut schedule, 0..300, |i| i == 0 || i == 10);
+        assert_eq!(
+            steps,
+            [
+                (0, Step::Copy),
+                (60, Step::Repeat),
+                (90, Step::Repeat),
+                (120, Step::Repeat),
+                (150, Step::Repeat),
+                (180, Step::Repeat),
+                (210, Step::Repeat),
+                (240, Step::Repeat),
+                (270, Step::Repeat),
+            ]
+        );
+    }
+
+    /// No repeat before the first copy: a still screen after the start gives nothing.
+    #[test]
+    fn no_repeat_before_the_first_picture() {
+        let mut schedule = Schedule::new(HALF_SECOND);
+        assert!(run(&mut schedule, 0..180, |_| false).is_empty());
+        assert_eq!(run(&mut schedule, 180..181, |_| true), [(180, Step::Copy)]);
+        schedule.forget_picture();
+        assert!(run(&mut schedule, 181..300, |_| false).is_empty());
+    }
+
+    /// Off gives nothing; on again starts with a copy at the first new frame.
+    #[test]
+    fn reset_starts_fresh() {
+        let mut schedule = Schedule::new(HALF_SECOND);
+        assert_eq!(run(&mut schedule, 0..20, |_| true), [(0, Step::Copy)]);
+        schedule.reset();
+        assert_eq!(run(&mut schedule, 20..21, |_| true), [(20, Step::Copy)]);
+    }
+
+    fn tap() -> (RegionTap, TapReceiver) {
+        RegionTap::new(HALF_SECOND, |_, _| None)
+    }
+
+    /// Fills the spare buffer as `RegionReader::read` does, with `value` in each byte.
+    fn fill(sender: &mut Sender, value: u8, time: i64) {
+        sender.spare.bgra.clear();
+        sender.spare.bgra.extend_from_slice(&[value; 64]);
+        sender.spare.width = 4;
+        sender.spare.height = 4;
+        sender.spare.stride = 16;
+        sender.spare.time = Ticks(time);
+    }
+
+    /// Item 2 of the tests: a receiver that never reads gets only the newest sample, and the
+    /// replaced samples are counted.
+    #[test]
+    fn slow_receiver_gets_the_newest_sample() {
+        let (tap, rx) = tap();
+        let mut sender = Sender::new(Arc::clone(&tap.shared));
+        for k in 0..10u8 {
+            fill(&mut sender, k, i64::from(k));
+            sender.send_picture();
+        }
+        sender.send(Sample::Repeat(Ticks(10)));
+        assert_eq!(tap.stats().replaced, 10);
+        match rx.try_recv() {
+            Some(TapSample::Repeat { time }) => assert_eq!(time, Ticks(10)),
+            other => panic!("expected the repeat, got {other:?}"),
+        }
+        fill(&mut sender, 42, 11);
+        sender.send_picture();
+        match rx.try_recv() {
+            Some(TapSample::Picture(p)) => {
+                assert_eq!(p.time, Ticks(11));
+                assert!(p.bgra.iter().all(|&b| b == 42));
+            }
+            other => panic!("expected the picture, got {other:?}"),
+        }
+        assert!(rx.try_recv().is_none());
+        assert_eq!(tap.stats().replaced, 10);
+    }
+
+    /// The video side never blocks: while the receiver holds the lock, the sample waits and
+    /// goes out at the next flush. A blocking send on this thread would never return.
+    #[test]
+    fn send_does_not_block_while_the_receiver_holds_the_lock() {
+        let (tap, rx) = tap();
+        let mut sender = Sender::new(Arc::clone(&tap.shared));
+        let held = tap.shared.slot();
+        fill(&mut sender, 1, 1);
+        sender.send_picture();
+        fill(&mut sender, 2, 2);
+        sender.send_picture();
+        sender.flush();
+        drop(held);
+        assert_eq!(
+            tap.stats().replaced,
+            1,
+            "the second picture replaced the first"
+        );
+        assert!(rx.try_recv().is_none(), "the slot is empty until a flush");
+        sender.flush();
+        match rx.recv_timeout(Duration::from_millis(10)) {
+            Some(TapSample::Picture(p)) => assert_eq!(p.time, Ticks(2)),
+            other => panic!("expected the second picture, got {other:?}"),
+        }
+    }
+
+    /// The buffers go back and forth: after the first rounds no new buffer is made.
+    #[test]
+    fn buffers_are_reused() {
+        let (tap, rx) = tap();
+        let mut sender = Sender::new(Arc::clone(&tap.shared));
+        let mut seen = Vec::new();
+        for round in 0..50 {
+            fill(&mut sender, round as u8, round);
+            sender.send_picture();
+            if round % 3 == 0 {
+                // A slow receiver: a second picture replaces the first one.
+                fill(&mut sender, round as u8, round);
+                sender.send_picture();
+            }
+            let Some(TapSample::Picture(picture)) = rx.try_recv() else {
+                panic!("round {round}: no picture");
+            };
+            let address = picture.bgra.as_ptr() as usize;
+            if !seen.contains(&address) {
+                assert!(round < 3, "round {round} made a new buffer");
+                seen.push(address);
+            }
+        }
+        assert!(seen.len() <= 3, "{} buffers", seen.len());
+    }
+
+    /// Errors write at most 1 log line in 10 s, and each one counts.
+    #[test]
+    fn errors_count() {
+        let (tap, _rx) = tap();
+        for _ in 0..5 {
+            tap.shared.error("test");
+        }
+        assert_eq!(tap.stats().errors, 5);
+        let first = tap.shared.last_log.load(Ordering::Relaxed);
+        assert!(first > i64::MIN);
+        tap.shared.error("test");
+        assert_eq!(tap.shared.last_log.load(Ordering::Relaxed), first);
+    }
+}

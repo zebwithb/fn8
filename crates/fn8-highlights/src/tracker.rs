@@ -1,5 +1,5 @@
 //! Steps 6 and 7 of the rule: track the rows of one side over the samples, and give an event for
-//! each new row. A port of `track_events` (`rules.py`) of the prototype.
+//! each new row. A port of `track_events` (`rules2.py` of round 2, with `life` and `gap`).
 
 use fn8_types::Ticks;
 
@@ -23,7 +23,8 @@ struct Track {
 #[derive(Debug, Default)]
 pub(crate) struct RowTracker {
     tracks: Vec<Track>,
-    /// The top and the last time of confirmed rows that left the tracker.
+    /// The top of confirmed rows that left the tracker, and the last time at which a row that
+    /// comes back is the same row (the first sample of the row + [`KillFeedRule::life`]).
     lost: Vec<(i32, Ticks)>,
     used: Vec<bool>,
 }
@@ -45,8 +46,12 @@ impl RowTracker {
         for &y in rows.iter() {
             let mut best: Option<(usize, i32)> = None;
             for (j, track) in self.tracks.iter().enumerate() {
+                if self.used[j] || (at - track.last > rule.gap && at - track.first > rule.life) {
+                    // Used, or the row of this track ended its life: a row after a gap is new.
+                    continue;
+                }
                 let d = track.y - y;
-                if !self.used[j] && fits(d) && best.is_none_or(|(_, bd)| d.abs() < bd) {
+                if fits(d) && best.is_none_or(|(_, bd)| d.abs() < bd) {
                     best = Some((j, d.abs()));
                 }
             }
@@ -55,7 +60,7 @@ impl RowTracker {
                     let known = self
                         .lost
                         .iter()
-                        .any(|&(ly, lt)| at - lt <= rule.memory && fits(ly - y));
+                        .any(|&(ly, until)| at <= until && fits(ly - y));
                     self.tracks.push(Track {
                         y,
                         last: at,
@@ -85,11 +90,11 @@ impl RowTracker {
             let keep = used[j] || at - track.last <= rule.grace;
             j += 1;
             if !keep && track.confirmed {
-                lost.push((track.y, track.last));
+                lost.push((track.y, track.first + rule.life));
             }
             keep
         });
-        lost.retain(|&(_, lt)| at - lt <= rule.memory);
+        lost.retain(|&(_, until)| at <= until);
     }
 
     /// The first time of the rows that can still give an event, if any.
@@ -134,18 +139,34 @@ mod tests {
     #[test]
     fn two_new_rows_in_one_sample_give_two_events() {
         let rows: &[i32] = &[38, 65];
-        assert_eq!(run(&[(0.0, rows), (0.5, rows), (1.0, rows)]), [0.0, 0.0]);
+        let samples: Vec<(f64, &[i32])> = (0..KillFeedRule::default().hold)
+            .map(|i| (0.5 * f64::from(i), rows))
+            .collect();
+        assert_eq!(run(&samples), [0.0, 0.0]);
     }
 
     #[test]
-    fn a_row_that_comes_back_within_the_memory_gives_no_second_event() {
+    fn a_row_that_comes_back_within_its_life_gives_no_second_event() {
         let row: &[i32] = &[38];
         let none: &[i32] = &[];
-        let mut samples: Vec<(f64, &[i32])> = vec![(0.0, row), (0.5, row), (1.0, row)];
-        // Not seen for 2 s (more than the grace of 1.5 s), back 1 row higher.
-        samples.extend([(1.5, none), (2.0, none), (2.5, none), (3.0, none)]);
         let higher: &[i32] = &[11];
-        samples.extend([(3.5, higher), (4.0, higher), (4.5, higher)]);
+        // Seen from 0.0 to 1.5 s, then not seen for 2.5 s (more than the grace of 1.5 s).
+        let seen: Vec<(f64, &[i32])> = vec![(0.0, row), (0.5, row), (1.0, row), (1.5, row)];
+        let mut samples = seen.clone();
+        samples.extend([
+            (2.0, none),
+            (2.5, none),
+            (3.0, none),
+            (3.5, none),
+            (4.0, none),
+        ]);
+        // Back 1 row higher at 4.5 s, before the first sample + the life of 5.0 s.
+        samples.extend([(4.5, higher), (5.0, higher), (5.5, higher), (6.0, higher)]);
         assert_eq!(run(&samples), [0.0]);
+        // Back at the first sample + 5.5 s: a new row.
+        let mut samples = seen;
+        samples.extend((4..11).map(|i| (0.5 * f64::from(i), none)));
+        samples.extend([(5.5, higher), (6.0, higher), (6.5, higher), (7.0, higher)]);
+        assert_eq!(run(&samples), [0.0, 5.5]);
     }
 }
