@@ -164,10 +164,13 @@ The menu, the clicks and the tooltips of `design/spec.md` section 4 stay. The 4 
 3. To make the icons again: `python design/v2/icons/make_icons.py` (tray) and `python design/v2/icons/app/make_app_icon.py [--variant A|B|C]` (app icon). Both give the same bytes on each run.
 4. `design/icons/` (WP-D1) still has the old drawings. They are history.
 5. Section 17.7 proposes a 5th icon, for the state `Auto`. It is a proposal: fn8 has no file for it.
+6. Section 20.9 adds 1 line to the menu and 2 tooltips for the moments. It adds no icon, and no state of the moments changes the icon.
 
 ## 5. Library
 
 Mockups: `library.html`, `library-select.html`, `library-search.html`, `library-empty.html`, `library-error.html`, `library-save-failed.html`, `library-over.html`.
+
+Section 20.5 adds a second list, `Moments`, with 2 tabs at the top of the sidebar, a label on the picture of a card, and `Keep`. With `Save moments` off and no clip in that list, the library is as this section gives it.
 
 ### 5.1 Layout
 
@@ -331,6 +334,8 @@ The marks on the timeline:
 7. During an export the tools row and the timeline have 50% opacity, and their controls are disabled.
 
 A click in a body moves the playhead. A drag of a handle changes the selection, as before.
+
+Section 20.7 adds the moments lane: the first lane below the ruler, with one diamond for each moment of the clip. It shows only for a clip with a moment.
 
 ### 6.4 Targets
 
@@ -513,7 +518,7 @@ Mockups: `settings.html` (Clip), `settings-capture.html`, `settings-audio.html`,
 
 ### 7.1 Layout
 
-1. Left: the list of 8 sections, 208 px (section 18.11 adds `Subtitles` between `Games` and `App`). A click shows that section. The pane shows one section at a time (it was one long page).
+1. Left: the list of 9 sections, 208 px (section 18.11 adds `Subtitles` between `Games` and `App`, and section 20.4 adds `Moments` between `Games` and `Subtitles`). A click shows that section. The pane shows one section at a time (it was one long page).
 2. Right: the section name and its rows, 640 px wide at most.
 3. One row of 44 px for each setting: the name (1 to 3 words), a help glyph, and the control at the right. There is no description line.
 4. A switch has 2 cells, `Off` and `On`. The word next to the switch is gone.
@@ -551,6 +556,12 @@ Section 10.6 gives the tooltip of each row.
 | Games | `Now` | Data: the status symbol and the game that fn8 records, then `Ignore`. With no game: `None`. (Section 14.6) | `Status.game`, `games.deny` |
 | Games | `Folders` | One cell for each folder, with a cross. Then `Add folder`. (Section 14.7) | `games.folders` |
 | Games | `Index` | The count, `Off` (only if a game is off), Search, `Add game`. Below it: the list of the games, one row for each game, with a switch. (Sections 14.3 to 14.5) | `games.allow`, `games.deny` |
+| Moments | `Save moments` | Switch. Off: the section shows only this row and `Reads` (section 20.4). | `moments.enabled` (a proposal, section 20.15) |
+| Moments | `Reads` | Text: `Own recording only` | |
+| Moments | `Kill`, `Multi-kill`, `Ace`, `Clutch`, `Death` | 5 rows, each with a switch | `moments.kill`, `moments.multi_kill`, `moments.ace`, `moments.clutch`, `moments.death` (a proposal) |
+| Moments | `Cap` | Number field with `GB`. No switch. | `moments.cap_bytes` (a proposal) |
+| Moments | `Sound` | Switch | `moments.sound` (a proposal) |
+| Moments | `Games` | The count. Below it: one row for each game with a detector, with the state of the detection and a switch. (Section 20.4) | `moments.games_off` (a proposal) |
 | Subtitles | `Auto subtitles` | Switch. Disabled until the speech model is on the disk (section 18.11). | `subtitles.auto` (new) |
 | Subtitles | `Model` | Data: the size. Then `Download`, or a progress bar and `Cancel`, or a check mark and `Remove` (section 18.10). | The model file. No config field. |
 | Subtitles | `Language` | Select: `Auto`, then each language of the model by name | `subtitles.language` (new) |
@@ -638,6 +649,8 @@ This section replaces each UI text of `design/spec.md`. Data (titles, games, siz
 
 `aria-label` of the symbol buttons: `Favorite`, `Unfavorite`, `More`, `Select`, `Favorites only`, `Delete`, `Clear selection`, `Close`, `Open folder`.
 
+Section 20.10 gives the text of the 2 lists `Clips` and `Moments`: the tabs, `Keep`, the labels of the moments, `Expires next`, `CAP` and `No moments yet`.
+
 ### 10.3 Editor
 
 | Place | Text | Tooltip of the help glyph |
@@ -713,6 +726,8 @@ The numbers in a tooltip and in a `title` are computed (the limit, the range, th
 
 Section 16.9 adds the snackbars of `Save`, `Save as new`, `Copy` and `Original`. Section 18.14 adds `Subtitles ready` and `Model removed`.
 
+Section 20.10 adds the snackbar `Kept`.
+
 ### 10.5 Info bars
 
 | Mark | Title | Data | Tooltip | Buttons | Where |
@@ -743,6 +758,8 @@ Section 16.9 adds the snackbars of `Save`, `Save as new`, `Copy` and `Original`.
 `Details` shows `Status.encoder` and the error text as data that the user can select.
 
 Section 18.14 adds the info bars of the subtitles: `Download failed`, `Subtitles failed`, `No speech`, `No subtitles`, `No voice track`, and a second tooltip for `Game running`.
+
+Section 20.10 adds the info bars of the moments: `No detection` and `Clips expire`.
 
 ### 10.6 Settings
 
@@ -789,7 +806,7 @@ Section 18.14 adds the info bars of the subtitles: `Download failed`, `Subtitles
 | App | `Version` | `Check failed` | The error of the check. |
 | App | `Online check` | | `Looks for new fn8 releases on GitHub.` |
 
-Section names: `Clip`, `Capture`, `Audio`, `Save`, `Storage`, `Games`, `Subtitles`, `App`. Section 18.14 gives the text of the section `Subtitles`.
+Section names: `Clip`, `Capture`, `Audio`, `Save`, `Storage`, `Games`, `Moments`, `Subtitles`, `App`. Section 18.14 gives the text of the section `Subtitles`, and section 20.10 the text of the section `Moments`.
 
 `aria-label` of the symbol buttons: `Play sound`, `Remove ` and the folder or the program name. Section 14.10 gives each other name of the section Games for a screen reader.
 
@@ -2935,3 +2952,474 @@ The owner answered all 5 in a form (2026-12-06), each as in the mockups. 1: yes.
 4. Delete with a selected line removes the line, as X does. It never deletes the clip while a line is selected.
 5. A join of a `Mic` line and a `Discord` line keeps the track of the first line.
 6. Checks: `bun test` (the rules of the screens and the key table), `bun run design-check` (each state of the mockups of this section next to its mockup, dark and light, with the subtitles rule and its self-test cases), `bun run timeline-check` (the subtitle lane), and `python design/v2/check.py`.
+
+## 20. Moments: clips that fn8 saves by itself (WP-D15)
+
+Status: design, 2026-12-07. Not built. The owner sees the screens first: "No build before you see the screens." WP-AC1 measures the detector at the same time. This section gives the screens, not the detector.
+
+The owner asked: "new feature: auto-clipping, how do existing  software implement it and how can we make it better?" The research is in `docs/research/auto-clipping.md`. The owner then chose in a form (2026-12-07):
+
+1. Moments: each kill, a multi-kill (2 or more kills in one fight), an ace, a clutch, and the death of the player. No clip for a round win or a match win.
+2. Games: Valorant first, Overwatch 2 after it.
+3. Automatic clips go into their own list with a size cap. The oldest automatic clips expire. One key keeps a clip.
+4. An automatic clip always has the clip length from Settings (30 s now).
+
+If this section and sections 1 to 19 disagree, this section is correct.
+
+The design in 9 lines:
+
+1. The feature has one word: `Moments`. A moment is a kill, a multi-kill, an ace, a clutch or a death. The word `Auto` stays the word of the buffer (section 17).
+2. Settings gets the section `Moments`. `Save moments` is off by default. Off: the section has 2 rows, the library and the tray are as before, and fn8 does no detector work.
+3. The library gets 2 tabs at the top of the sidebar: `Clips` and `Moments`. The key M changes the list.
+4. A card shows its moment as a label on the picture: `KILL`, `3 KILLS`, `ACE`, `CLUTCH`, `DEATH`.
+5. `Keep` (key K) moves a clip from `Moments` to `Clips`. The cap deletes only clips of the list `Moments`. It never deletes a clip that the user kept.
+6. The sidebar shows the cap as a meter. The clips that the cap deletes next have a dashed frame and the cell `EXPIRES NEXT`.
+7. The editor shows each moment of the clip as a diamond in a lane below the ruler.
+8. fn8 shows for each game if the detection works: in the list of the games, in the top bar (the tag `MOMENTS` or `NO DETECTION`), in an info bar and in the tray menu. F8 always works.
+9. During a match fn8 shows nothing and plays no sound for a moment: no overlay, no pop-up, no counter, no tray icon change.
+
+### 20.1 New words (the owner must say yes)
+
+Each word has one example with invented numbers.
+
+| # | Word | Where | Meaning | Example |
+|---|---|---|---|---|
+| 1 | `Moments` | Section of the settings. Second tab of the library. Lane of the editor. | The feature, and the list of the clips that fn8 saved by itself | You play Valorant and press no key. After the match, the list `Moments` has 8 clips. |
+| 2 | `Save moments` | First row of Settings > Moments, a switch | fn8 saves a clip by itself when a moment happens | Off: only F8 saves a clip. On: fn8 also saves a clip when you kill 3 enemies. |
+| 3 | `Reads`, `Own recording only` | Second row of Settings > Moments | What fn8 looks at to find a moment | fn8 looks at the video that it records for the kill banner. It does not open the game. |
+| 4 | `Kill` | Row of Settings > Moments, a switch. Label of a clip. | One kill with no other kill of yours in the 4 s before or after it | You kill 1 enemy at 21:36:10, and your next kill is at 21:36:40. The clip has the label `KILL`. |
+| 5 | `Multi-kill`, and the labels `2 kills`, `3 kills` and so on | Row of Settings > Moments, a switch. Label of a clip. | 2 or more kills with 4 s or less between them. They go into 1 clip. | You kill at 0:19, 0:22 and 0:26. 1 clip, label `3 KILLS`. It ends at 0:30. |
+| 6 | `Ace` | Row, a switch. Label. | You kill each of the 5 enemies in one round | Your 5th kill of the round: the clip has the label `ACE`. |
+| 7 | `Clutch` | Row, a switch. Label. | You win a round as the last player of your team who is alive | Your 4 teammates are dead, 2 enemies are alive, and your team wins the round. |
+| 8 | `Death` | Row, a switch. Label. | An enemy kills you | You die at 21:39. The clip shows the 26 s before your death. |
+| 9 | `Clips` | First tab of the library | Each clip that you saved with F8, and each clip that you kept | The 148 clips that the library shows today |
+| 10 | `Keep`, `Kept` | Button on a card of the list `Moments` (key K). Button of the editor header. Snackbar. | The clip goes to the list `Clips`. The cap cannot delete it. | You press K on the clip `3 KILLS`. `Moments` goes from 163 to 162 clips, `Clips` from 148 to 149. |
+| 11 | `Cap` | Row of Settings > Moments. Meter at the bottom of the sidebar. | The most disk space that the list `Moments` uses | Cap 5 GB: about 250 clips of 20 MB. Clip 251 deletes the oldest clip of the list. |
+| 12 | `Expires next` | Cell on a card. Button of the toolbar with a count. | fn8 deletes this clip when the next 5 clips arrive | The list has 4.96 of 5 GB. The next 5 clips need 100 MB. The 3 oldest clips (57 MB) get the cell. |
+| 13 | `Watching` | State of a game in Settings > Moments | fn8 records this game now and looks for moments | You are in a Valorant match: the row `Valorant` shows a check mark and `Watching`. |
+| 14 | `Ready` | State of a game | fn8 can find moments in this game. The game does not record now. | Valorant is closed: the row shows `Ready`. |
+| 15 | `No detection` | State of a game. Tag of the top bar. Title of an info bar. | fn8 records the game and cannot find its screen elements. It saves no moments. | A Valorant update moves the kill banner. fn8 shows `NO DETECTION`. You still clip with F8. |
+| 16 | `Not supported` | State of a game | The game that records has no detector | You play Elden Ring: its row shows `Not supported`, and its switch is off. |
+| 17 | The tag `MOMENTS` | The end of the recorder status in the top bar | fn8 looks for moments in the game that records now | The top bar shows `Valorant · 30 s · 20 MB` and then `MOMENTS` in a frame. |
+| 18 | `Check update`, `Turn off` | Buttons of the info bar `No detection` | Look for a new fn8 now. Stop the moments for this game. | After `Turn off`, the row `Valorant` is off, and the info bar goes away. |
+| 19 | `Sound` | Row of Settings > Moments, a switch | fn8 plays the save sound when it saves a moment | Off: you hear nothing at a kill. On: the save sound plays 4 s after the kill. |
+| 20 | `Games` | Head of the list in Settings > Moments | The games in which fn8 finds moments | `Valorant` and `Overwatch 2`, each with a switch |
+| 21 | `Next moment`, `Previous moment` | Keys list of the editor (N, Shift+N) | The playhead goes to the next or the previous diamond | The playhead is at 0:14. N moves it to the kill at 0:19. |
+| 22 | `No moments yet` | The empty list `Moments` | `Save moments` is on, and fn8 saved no moment | Your first match with `Save moments` on, before your first kill |
+| 23 | `Clips expire` | Info bar below the row `Cap` | The new cap is smaller than the list | The list has 3.0 GB, and you type 2 for the cap. The bar shows `12 clips · 228 MB`. |
+| 24 | The diamond (no word on the screen) | Mark in the moments lane. The empty list. | Solid: a kill, an ace, a clutch. A frame: a death. | A clip `3 KILLS` has 3 solid diamonds at 0:19, 0:22 and 0:26. |
+
+No word of sections 1 to 19 goes away. `Sound` and `Cap` are words of the sections Save and Storage. In the section `Moments` they mean the same for the moments.
+
+### 20.2 Mockups
+
+15 pages, each in dark and light (30 screenshots in `design/v2/screenshots/`). Each clip, each time and each number is invented: `build.py` runs no detector. The mockups show fn8 with the detectors of 2 games. Valorant comes first. Until the detector of Overwatch 2 exists, the list `Games` has the row `Valorant` only.
+
+| Mockup | Content |
+|---|---|
+| `settings-moments.html` | `Save moments` is on, each of the 5 moments is on, and fn8 watches Valorant: the row shows a check mark and `Watching`, and the top bar shows the tag `MOMENTS` |
+| `settings-moments-off.html` | The default: `Save moments` is off. The section has 2 rows. |
+| `settings-moments-first.html` | The first time that `Save moments` turns on: the tooltip of `Reads` is open, the 5 moments have their default values, and no game runs (`Ready`) |
+| `settings-moments-unsupported.html` | Elden Ring records: its row is first, with `Not supported` and a switch that is off and disabled |
+| `settings-moments-lost.html` | The detection stopped in Valorant: the warning mark and `No detection` in the row, the info bar below the list, and `NO DETECTION` in the top bar |
+| `library-moments.html` | The list `Moments`: the 2 tabs, 12 of 163 clips with their labels, `Keep` on each card, the cap meter `3.0/5 GB` |
+| `library-moments-full.html` | The list is full (`5.0/5 GB`). `Expires next 3` is pressed: the 3 oldest clips with a dashed frame and the cell `EXPIRES NEXT`. |
+| `library-moments-select.html` | 3 clips are selected: the selection toolbar with `Keep` as the primary action |
+| `library-moments-kept.html` | After K on the newest clip: the card is gone, the counts of the tabs changed, and the snackbar `Kept` has `Undo` |
+| `library-moments-empty.html` | fn8 watches Valorant, and the list has no clip: the diamond, `No moments yet` and a help glyph |
+| `library-moments-clips.html` | The list `Clips`: the kept clip `3 KILLS` is a clip as each other, with `Copy` and the star. 3 older clips have a label too. |
+| `library-moments-lost.html` | The info bar `No detection` above the grid, with `Check update` and `Turn off` |
+| `editor-moments.html` | The clip `3 KILLS` in the editor: the moments lane with 3 diamonds, a line from each diamond through the video, the label and `Keep` in the header |
+| `tray-moments.html` | A sheet: the line of the tray menu and the tooltip in each state, and the signs of a save |
+| `components-moments.html` | A sheet: the rule of the group in 4 pictures, each state of the card, the tabs, the cap meter, the toolbars, the snackbars, the card menu, the Keys lists, the 4 top bars, the 5 states of a game, the 2 info bars, the lane with each kind of mark, the 2 symbols |
+
+The older mockups do not change: only `index.html` has 15 new links. `build.py` got 2 small additions in shared parts: `card()` reads the values `moment` and `auto` of a clip, and `timeline()` has the parameter `moments`.
+
+### 20.3 Terms, and the rule that puts moments into one clip
+
+| Term | Meaning |
+|---|---|
+| Moment | One event that fn8 finds in its recording: a kill of the player, an ace, a clutch, a death of the player. It has a kind and a time. |
+| Group | The moments that go into one clip |
+| Wait | The 4 s after a moment in which the group can grow |
+| Label | The 1 name of a clip with a moment: `Kill`, `<N> kills`, `Ace`, `Clutch` or `Death` |
+| List `Moments` | The clips that fn8 saved by itself and that the user did not keep |
+| Kept clip | A clip that was in the list `Moments` and that the user moved to `Clips` |
+
+The rule is the rule of the integrator (brief of WP-D15, rule 6). The sheet `components-moments.html` shows it in 4 pictures, so that the owner can judge it.
+
+1. A moment of a kind that is on starts a wait of 4 s.
+2. A moment in the wait goes into the same group, and the wait starts again.
+3. When the wait ends, fn8 saves the last 30 s (`clip.seconds`). Thus the clip ends 4 s after the last moment of the group, and that moment is at 0:26 of a clip of 0:30.
+4. A group makes a clip only if 1 or more of its moments has a kind that is on.
+5. The clip gets 1 label: the strongest moment of the group whose switch is on. The order is `Ace`, `Clutch`, `<N> kills`, `Kill`, `Death`. N is the count of the kills in the group.
+6. The switch `Kill` is for a group with 1 kill. The switch `Multi-kill` is for a group with 2 or more kills. Thus each label has 1 switch: a user who does not want the clips `DEATH` turns `Death` off.
+7. The clip stores each moment of its 30 s whose kind is on, with its time. These are the marks of the editor (section 20.7). A clip can hold moments of an older group.
+
+The 4 pictures of the sheet:
+
+| Case | Moments | Clips | To judge |
+|---|---|---|---|
+| A | 3 kills at 0:20, 0:23 and 0:26.5 | 1 clip `3 KILLS`, from 0:00.5 to 0:30.5 | The rule works as the owner chose |
+| B | 2 kills at 0:28 and 0:37 (9 s between them) | 2 clips `KILL`. They share 21 s. | A slow fight gives clips that show almost the same video |
+| C | A kill at 0:26, the death of the player at 0:28 | 1 clip `KILL` with 2 marks | The label does not say that the player died |
+| D | A slow ace: kills at 0:26, 0:33, 0:40, 0:59 and 1:02 | The clip `ACE` holds kills 3, 4 and 5. With `Kill` on, kills 1 to 3 are also in 3 clips `KILL`. | An ace that is longer than the clip length is not whole in 1 clip. This follows from choice 4 of the owner. |
+
+F8 and a moment:
+
+1. F8 works as before at all times. It saves the last 30 s to the list `Clips`.
+2. If the F8 clip holds each moment of a group, fn8 saves no automatic clip for that group. The user has the clip already.
+3. With `Save moments` on, an F8 clip of a game with a detector gets the same label and the same marks.
+4. An automatic save does not copy to the clipboard (`Auto copy` is for F8 only), and it starts no `Auto subtitles` job. The job starts when the user keeps the clip.
+
+### 20.4 Settings > Moments
+
+The section list has 9 sections: `Moments` is between `Games` and `Subtitles`.
+
+With `Save moments` off, the section has the 2 rows `Save moments` and `Reads`. With `Save moments` on, it has 9 rows and the list `Games`, in this order:
+
+| Row | Control | `aria-label` | Config field (a proposal, section 20.15) | Default |
+|---|---|---|---|---|
+| `Save moments` | Switch | `Save moments` | `moments.enabled` | Off |
+| `Reads` | Text: `Own recording only`. No control. | | | |
+| `Kill` | Switch | `Kill` | `moments.kill` | Off |
+| `Multi-kill` | Switch | `Multi-kill` | `moments.multi_kill` | On |
+| `Ace` | Switch | `Ace` | `moments.ace` | On |
+| `Clutch` | Switch | `Clutch` | `moments.clutch` | On |
+| `Death` | Switch | `Death` | `moments.death` | Off |
+| `Cap` | Number field with `GB`. Whole numbers from 1 to 100. No switch: the list always has a cap. | `Cap in GB` | `moments.cap_bytes` | 5 GB |
+| `Sound` | Switch | `Sound` | `moments.sound` | Off |
+| `Games` | The head of the list: the name, a help glyph, the count of the games with a detector | | | |
+| A game of the list | Switch | `Moments in Valorant` | `moments.games_off` (the games that the user turned off) | On |
+
+Section 20.10 gives each tooltip. Section 20.13 gives the reason for each default.
+
+**The list `Games`.** A row is a row of the index of section 14.4 (`.game`), 32 px high. From left to right: the symbol of Buffering (only for the game that records now), the name, the state, the switch.
+
+| State (`data-detect`) | Mark | Text | When | Switch |
+|---|---|---|---|---|
+| `ready` | None | `Ready` | The game has a detector and does not record now | On |
+| `watching` | Check | `Watching` | The game records, and fn8 looks for moments | On |
+| `lost` | Warning (exclamation mark on mid gray) | `No detection` | The game records, and the detector cannot find the screen elements of the game | On |
+| `unsupported` | `i` | `Not supported` | The game that records has no detector. The row shows only while that game records, as the first row. | Off and disabled |
+| `off` | None | No text | The user turned the game off | Off |
+
+Rules:
+
+1. A change applies at once. The app writes the field and sends `Request::ReloadConfig`, as for each other row. No info bar shows, and the buffer does not start again.
+2. `Save moments` off stops the detector at once. The clips of the list `Moments` stay, and no clip expires, because no clip arrives.
+3. First use: the first time that `Save moments` turns on, the tooltip of `Reads` opens by itself, and the focus goes to its help glyph. Esc or the next click closes it. The row `Reads` shows at all times, also while the switch is off, so the user can read it before the first click.
+4. The row `Reads` has 3 words on the screen. Its tooltip has the rest (rule 3 of the brief: 6 words or fewer).
+5. `Cap`: a number below the size of the list shows the info bar `Clips expire` below the row, with the count and the size of the clips that expire (`12 clips · 228 MB`) and the button `Undo`. `Undo` writes the old number again. fn8 deletes at the next automatic save, not at the change. So the user has time to keep clips.
+6. The count at the right of `Games` is the count of the games with a detector. The row of a game with no detector is not in the count.
+7. A switch of a game that is off stops the detector for that game only. F8 and the buffer do not change.
+8. The 5 switches of the moments have no disabled state. With each of them off, fn8 saves no moment, and the detector does no work.
+
+### 20.5 Library: the 2 lists
+
+**When the tabs show.** The tabs show when `Save moments` is on, or when the list `Moments` has 1 clip or more. In each other case the library is the library of section 5: no tab, no new word.
+
+**Layout.** The sidebar has, from top to bottom: the 2 tabs (44 px, the height of the toolbar), the game list of section 5.2, and at the bottom the storage (list `Clips`) or the cap meter (list `Moments`).
+
+| Part | Content | Data that it changes |
+|---|---|---|
+| Tab `Clips` | The name and the count of the clips. `role="tab"`, `aria-selected`. | The list that shows (UI state, not in the config). The window opens on `Clips`. |
+| Tab `Moments` | The name and the count of the clips of the list | The same |
+| Game list | The games of the list that shows, with their counts. `All games` is first. | The filter |
+| Cap meter | The label `CAP`, a help glyph, `3.0/5 GB`, a bar | None. It shows `moments.cap_bytes` and the size of the list. |
+| Toolbar | Search, Sort, and the button `Expires next` with a count (only when 1 clip or more expires next). No Favorites button. | The filter |
+| Card | Section 5.5, with the changes below | |
+
+**The card.**
+
+| Part | In the list `Moments` | In the list `Clips` |
+|---|---|---|
+| Label of the moment | A cell at the bottom right of the picture, at the left of the length: `3 KILLS`. Uppercase, bold. | The same, for a kept clip and for an F8 clip with a moment |
+| Star | None. The key F does nothing. | As before |
+| `Expires next` | A cell at the top right of the picture with a dashed frame, and the card has a dashed frame | Never |
+| Line 1, line 2 | As section 5.5: the game, then the time. A clip of the list has no title until the user gives it one (F2). | As before |
+| Main button | `Keep` | `Copy`, or `Fit` |
+| `More` menu | `Keep`, `Copy`, `Edit`, `Select`, `Rename`, `Folder`, separator, `Delete` | As section 5.5 |
+| `aria-label` | `Valorant, 3 kills, 30 seconds, 18.6 of 20 megabytes`, and `, expires next` at the end if it does | The label is in the name, after the game |
+
+**Keep.**
+
+| Input | Result | Data |
+|---|---|---|
+| `Keep` on a card, or K | The card goes away from `Moments`. The count of `Moments` is 1 lower, the count of `Clips` is 1 higher. Snackbar `Kept` with `Undo` (Ctrl+Z, 8 s). | The file moves from the folder `Moments` to the clip folder. The clip is a clip of `Clips` from now on. It keeps its label and its marks. |
+| `Keep` in the selection toolbar, or K with a selection | The same for each selected clip. Snackbar: `Kept`, `3 clips`, `Undo`. | The same |
+| `Undo` | The clips are in `Moments` again, at their old places | The files move back |
+| `Save` in the editor (section 16.4) | The clip is kept, because it has work of the user. The button `Keep` of the header shows `Kept`. | The same as `Keep` |
+| `Save as new` | The new clip is in `Clips`. The clip of the list stays in `Moments`. | |
+| `Copy` (Ctrl+C), `Rename`, `Edit` | No change of the list. They do not keep the clip. | |
+| `Delete`, or Del | As for each clip: the Recycle Bin, and the snackbar `Deleted` with `Undo` | |
+
+**The cap.**
+
+1. The cap counts only the files of the list `Moments`. The storage cap of section 5.3 counts only the list `Clips`. A kept clip is under the rules of `Clips`: with the default settings (no storage cap) fn8 never deletes it.
+2. After each automatic save, fn8 deletes the oldest clips of the list until the list is at the cap or below it.
+3. fn8 deletes an expired clip with no Recycle Bin. Reason: the cap is a promise about the disk, and a player of an other recorder wrote "by the end of the day I'll end up with over 60GB of deleted clips". Question 5 of section 20.16 asks the owner.
+4. An expiry shows no snackbar and plays no sound. The count of the tab and the meter change.
+5. `Expires next` marks the oldest clips that fn8 deletes when the next 5 clips arrive. The room for 5 clips is 5 times the limit of Settings > Clip (100 MB at 20 MB). With more free room than that, no clip has the mark, and the button `Expires next` does not show.
+6. The button `Expires next` shows the count. Pressed (`aria-pressed="true"`), the grid shows only these clips, and the toolbar shows found and total (`3/268`).
+7. The meter has no state "full" of its own: a full list is the normal state after some weeks. The bar is full, and the button `Expires next` shows.
+8. fn8 never deletes a clip that is open in the editor or that an export job reads. It deletes the next oldest clip.
+
+**Multi-select, search, sort.** Section 5.6 applies. The selection toolbar has: the count, the total size, `Keep` (inverse, K), `Copy` (Ctrl+C), Delete (bin, Del) and Clear. It has no Favorite and no `Fit`. The search also looks in the label: `ace` finds each clip `ACE`. The sort has the 4 values of section 5.4.
+
+**Empty list.** Centered: the diamond (64 px), and one line: `No moments yet` with a help glyph. There is no button: the settings are 1 click away in the top bar.
+
+**Status bar.** The path is the folder of the list that shows: the clip folder, or its folder `Moments`.
+
+### 20.6 The state of the detection: where it shows
+
+Other recorders miss clips with no warning. That is the complaint that players name most (research, section 4). So fn8 shows the state in 4 places. None of them is on the screen of the game.
+
+| State | Top bar, at the end of the recorder status | Settings > Moments, row of the game | Info bar | Tray menu, line 2 |
+|---|---|---|---|---|
+| `Save moments` off | No sign | The list does not show | None | No line |
+| On, no game records | No sign | `Ready` | None | `Moments: on` |
+| On, a game with no detector records | No sign | `Not supported`, first row | None | `Moments: not in Elden Ring` |
+| On, fn8 watches the game | The tag `MOMENTS` | Check mark, `Watching` | None | `Moments: watching Valorant` |
+| On, the detection stopped | A warning mark and the tag `NO DETECTION` | Warning mark, `No detection` | `No detection` in the library (both lists) and below the list `Games` | `Moments: no detection in Valorant` |
+| On, the user turned the game off | No sign | No text, the switch is off | None | `Moments: off for Valorant` |
+
+The top bar:
+
+1. The sign is inside the recorder status (`.status`), after the data. The tags have the look of `.kind-tag`: uppercase, 16 px high, in a frame. Their class is `.moment-tag`, with `data-detect="watching"` or `"lost"`.
+2. The full text of the status (`aria-label` and `title`) ends with `, moments on` or with `, no moment detection`: `Buffering: Valorant, 30 s, 20 MB, moments on`.
+3. The sign shows only while a game records. It never shows with `Auto`, `Off` or the tag `Desktop`.
+4. The status has `role="status"`, so a screen reader reads a change one time.
+
+The info bar `No detection`:
+
+1. Mark: warning. Title: `No detection`. Data: the game and the time when the detection stopped (`Valorant · 21:44`). A help glyph. Buttons: `Check update` (inverse) and `Turn off`.
+2. `Check update` does the same as `Check` of Settings > App > `Version` and shows that section. A game update that moves the screen elements needs a new fn8.
+3. `Turn off` turns the switch of that game off in Settings > Moments. The bar goes away.
+4. The bar stays after the game closes. It goes away when the detection works again, after `Turn off`, or after an fn8 update.
+5. The state is not an error: F8 and the buffer work. So the mark is the warning mark, and the tray keeps the icon of Buffering.
+
+### 20.7 Editor: the moments lane
+
+1. A clip with 1 moment or more has the lane `MOMENTS`. It is the first lane below the ruler, 20 px high, above the text lane and the subtitle lane. Its head shows the label `MOMENTS` and the count.
+2. Each moment is a mark: a diamond of 16 px whose center is at the time of the moment. A kill is solid. A death is a frame. An ace and a clutch are solid and have their word (`ACE`, `CLUTCH`) at the right of the diamond. If the word does not fit before the end of the lane, it is at the left.
+3. A line goes from each mark down through the video row and stops at its bottom edge. The line has 2 tones (white and black dashes), so it shows on each picture. A split and the playhead cross the sound lanes, so the 3 kinds of line differ.
+4. A mark is a button. A click moves the playhead to the moment. N moves the playhead to the next mark, Shift+N to the previous mark.
+5. A mark has no edit: the user cannot move or delete it. A mark in a removed part or outside the selection stays, under the dark range.
+6. The marks are not in the exported video. They do not change the predicted size.
+7. The header shows the label of the clip as a tag (`.moment-tag`) at the left of the size badge. A clip of the list `Moments` also has the button `Keep` (hint `K`) between the size badge and `Copy`. After the click the button shows a check mark and `Kept` and takes no click.
+8. The status bar shows the file with its folder: `Moments\Valorant 2026-12-04 21-41-33.mp4`.
+
+Markup of the lane:
+
+```html
+<div class="tl-row tl-row--moments" role="group" aria-label="Moments">
+  <div class="tl-head"><span class="label">Moments</span><span class="tl-head-data" data-content>3</span></div>
+  <div class="tl-body">
+    <button class="moment-mark" type="button" data-kind="kill" style="left: 63.333%"
+            aria-label="Kill at 0:19.0" title="Kill · 0:19.0"><svg class="ico">…</svg></button>
+  </div>
+</div>
+```
+
+| Attribute | Values | Meaning |
+|---|---|---|
+| `data-kind` on `.moment-mark` | `kill`, `death`, `ace`, `clutch` | The kind of the moment |
+| `aria-label` | `Kill at 0:19.0`, `Death at 0:27.6`, `Ace at 0:26.0`, `Clutch at 0:26.0` | The kind and the time |
+| `.moment-line` in `.tl-over` | One for each mark, `left` as the mark | The line through the video |
+| `.timeline--moments` | On the timeline | It moves the video row down by the height of the lane |
+
+### 20.8 During a match
+
+1. fn8 draws nothing on the game and opens no window: no overlay, no pop-up, no counter, no notification.
+2. An automatic save plays no sound (`moments.sound` is off by default) and does not change the tray icon. The icon of Saving and the save sound stay the signs of F8.
+3. The tag `MOMENTS`, the list and the counts are in the window of fn8. A player who has that window on a second monitor sees a new card 4 s after a moment. The card shows what the player did. It shows nothing about the enemies. Decision 9 of section 20.15 gives the stricter variant.
+
+### 20.9 Tray
+
+The tray belongs to `fn8.exe`. The icons, the clicks and the items of the menu stay (section 4, section 17.7). The mockup is `tray-moments.html`.
+
+| `Save moments` | The recorder | Line 2 of the menu | Tooltip of the icon |
+|---|---|---|---|
+| Off | Each state | No line | No change |
+| On | fn8 waits for a game, or the desktop records | `Moments: on` | No change |
+| On | Valorant records, and fn8 watches it | `Moments: watching Valorant` | `fn8: buffering Valorant, 30 s, 20 MB, moments on` |
+| On | Valorant records, and the detection stopped | `Moments: no detection in Valorant` | `fn8: buffering Valorant, 30 s, 20 MB, no moment detection` |
+| On | A game with no detector records | `Moments: not in Elden Ring` | No change |
+| On | Valorant records, and its switch is off | `Moments: off for Valorant` | No change |
+
+1. The line is below the status line (`design/spec.md` section 4.3, item 1). It is disabled: it is information only.
+2. The menu gets no new item that takes a click. `Settings` opens the app.
+3. No state of the moments changes the icon, and fn8 shows no notification.
+4. A tooltip has 127 characters or fewer (`design/spec.md` section 4.1, rule 6). With a long name of a game, fn8 cuts the name, not the end of the text.
+
+### 20.10 Text, tooltips and names for a screen reader
+
+| Place | Text | Tooltip of the help glyph |
+|---|---|---|
+| Settings, section list | `Moments` | |
+| `Save moments` | | `fn8 saves a clip by itself when a moment happens in a supported game, and F8 works as before.` |
+| `Reads` | `Own recording only` | `fn8 looks only at its own recording, so it reads no game memory and puts nothing in the game.` |
+| `Kill` | | `A kill with no other kill of yours in the 4 s before or after it.` |
+| `Multi-kill` | | `2 or more kills with 4 s or less between them, in one clip that counts them.` |
+| `Ace` | | `You kill each of the 5 enemies in one round.` |
+| `Clutch` | | `You win a round as the last player of your team who is alive.` |
+| `Death` | | `Your own death, so that you can see how it happened.` |
+| `Cap` (row and meter) | `GB` | `Over the cap, fn8 deletes the oldest moments with no Recycle Bin, but never a clip that you kept.` |
+| `Sound` | | `fn8 plays the save sound when it saves a moment, at the volume of the section Save.` |
+| `Games` | `Ready`, `Watching`, `No detection`, `Not supported` | `fn8 finds moments only in these games, and each row shows if the detection works.` |
+| Library, tabs | `Clips`, `Moments` | |
+| Library, card | `Keep`, the labels, `Expires next` | |
+| Library, toolbar | `Expires next`, `Keep`, `Copy`, `selected` | |
+| Library, empty list | `No moments yet` | `fn8 saves a clip here when a moment happens in Valorant or Overwatch 2, and F8 saves to Clips.` |
+| Top bar | `Moments`, `No detection` (tags) | |
+| Editor | `Moments` (lane), `Keep`, `Kept`, `Ace`, `Clutch` (words of a mark) | |
+
+| Info bar | Mark | Data | Tooltip | Buttons | Where |
+|---|---|---|---|---|---|
+| `No detection` | Warning | The game and the time | `fn8 cannot find the kill banner of Valorant, so it saves no moments until an fn8 update, but F8 works.` | `Check update`, `Turn off` | Library (both lists), Settings > Moments |
+| `Clips expire` | Warning | The count and the size | `The list is larger than this cap, so fn8 deletes the oldest moments at the next save.` | `Undo` | Settings > Moments, below `Cap` |
+
+| Snackbar | Symbol | Text | Then |
+|---|---|---|---|
+| Keep of 1 clip | Check | `Kept` | Button `Undo` with the hint `Ctrl+Z` |
+| Keep of a selection | Check | `Kept` | The count (`3 clips`), then `Undo` |
+
+| Element | Name for a screen reader |
+|---|---|
+| Tabs of the library | `role="tablist"` with the name `Lists`. Each tab: its word and its count. |
+| Card with a moment | The label is in the name after the game: `Valorant, 3 kills, 30 seconds, 18.6 of 20 megabytes` |
+| Cap meter | `role="progressbar"` with the name `Moments` and the value in percent |
+| Button `Expires next` | Its text and its count, with `aria-pressed` |
+| Row of a game | `Valorant, watching`. The switch: `Moments in Valorant`, with `aria-checked`. |
+| Marks of the state of a game | `OK`, `Warning`, `Info` (section 3.5) |
+| Recorder status | The full text of section 20.6 |
+| Moments lane | `role="group"` with the name `Moments`. Each mark: `Kill at 0:19.0`. |
+| Help glyphs | `Help: ` and the name of the row |
+
+Each tooltip is 1 sentence of 20 words or fewer. Each label has 1 to 3 words. Each button has 1 or 2 words. The name of the game and the time in a text are data. The tooltip of `No detection` names the screen element that WP-AC1 selects for the game (`kill banner` is the example).
+
+### 20.11 Keys
+
+| Screen | Key | Action |
+|---|---|---|
+| Library | M | Shows the other list: `Clips` or `Moments`. Only while the tabs show. |
+| Library, list `Moments` | K | `Keep` for the card with the focus, or for the selection |
+| Library, list `Moments` | F | Nothing: the list has no favorites |
+| Editor, a clip of the list `Moments` | K | `Keep` |
+| Editor, a clip with marks | N, Shift+N | Next moment, previous moment |
+
+1. The Keys list of the library gets the rows `K Keep` and `M Clips/Moments`. In the list `Moments` it has no row `F Favorite`.
+2. The Keys list of the editor gets the rows `N Next moment`, `Shift+N Previous moment` and `K Keep`.
+3. No key is global. In a game, only F8 does something.
+4. The tabs of the library are 1 Tab stop before the game list. Left and Right change the tab.
+5. In Settings > Moments the Tab order is the order of the rows. The list `Games` is 1 Tab stop: Up and Down move, Space changes the switch (section 14.11).
+
+### 20.12 States with no color (additions to section 9)
+
+| State | Signal |
+|---|---|
+| A clip has a moment | A cell with uppercase bold text on the picture, at the left of the length |
+| A clip expires next | A dashed frame around the card, and a dashed cell `EXPIRES NEXT` on the picture |
+| The list that shows | The tab has bold text and a 2 px line below it |
+| fn8 watches the game | The tag `MOMENTS` in a frame, and a check mark with `Watching` in the row |
+| The detection stopped | The warning mark (exclamation mark on mid gray) with `NO DETECTION` or `No detection` |
+| A game with no detector | The `i` mark, `Not supported`, a name in the tertiary color, and a switch with no fill |
+| A kill, an ace, a clutch on the timeline | A solid diamond (with its word for an ace and a clutch) |
+| A death on the timeline | A diamond that is a frame |
+
+### 20.13 Defaults, and the reason for each
+
+| Setting | Default | Reason |
+|---|---|---|
+| `Save moments` | Off | Rule 1 of the brief. Players of other recorders got clips that they did not want. |
+| `Multi-kill`, `Ace`, `Clutch` | On | These are the moments that players ask for most (research, section 4: "clips specific highlights (ex. 3k's 4k's Aces)") |
+| `Kill`, `Death` | Off | The owner chose both moments, so both exist. But they are the most frequent moments: an estimate of 25 to 40 clips for a match with all 5 on, and 3 to 6 with the 3 others. The estimate is not measured. Question 3 of section 20.16 asks the owner. |
+| `Cap` | 5 GB | About 250 clips at the limit of 20 MB (100 clips at 50 MB). With all 5 moments on, that is an estimate of 6 to 10 matches, so the clips of one evening are still there on the next evenings. 5 GB is small next to a game: the complaints name 60 GB and 100 GB. |
+| `Sound` | Off | Rule 2 of the brief |
+| Each game with a detector | On | The user turned `Save moments` on for a reason |
+| Wait | 4 s | Rule 6 of the brief. It is not a setting. |
+| Room for `Expires next` | 5 clips | The user sees the mark before the clip is gone, also in a fight with many kills |
+| Key of `Keep` | K | The first letter. The key is free in the library and in the editor. |
+| Key of the lists | M | The first letter of `Moments`. The key is free in the library. (In the editor, M mutes the player.) |
+| Keys of the marks | N, Shift+N | `Next`. The keys are free in the editor. |
+
+### 20.14 Styles, symbols and checks
+
+1. The styles are at the end of `design/v2/components.css` (section "Moments"): tokens only, no radius, no color literal. No token is new.
+2. New classes: `.list-tabs`, `.list-tab` (the look of `.panel-tabs`), `.thumb-end`, `.thumb-moment`, `.thumb-expires`, `.clip-card.is-expiring`, `.moment-tag` (the look of `.kind-tag`), `.moment-hero`, `.moment-games`, `.moment-now`, `.moment-state`, `.timeline--moments`, `.tl-row--moments`, `.moment-mark`, `.moment-mark--end`, `.moment-line`. The cap meter is `.storage` with `.cap-meter`. A row of a game is `.game` with `.moment-game`.
+3. 2 symbols are new in `build.py`: `moment` (a solid diamond) and `moment-off` (a diamond that is a frame). Both have straight lines only.
+4. `.moment-tag` is a class of its own, because the buffer check of section 17.12 permits `.kind-tag` in the status only for the desktop.
+
+Checks (additions to section 12):
+
+| Check | Fails when |
+|---|---|
+| css | The rules of this section in `components.css` have a radius other than 0, a radius token or a color literal |
+| mockups: moments | The library does not have the 2 tabs `Clips` and `Moments` with 1 selected tab, or the selected tab and the list that shows disagree. A label is not `Kill`, `<2 or more> kills`, `Ace`, `Clutch` or `Death`, or the accessible name of its card does not have it. A card of the list `Moments` has no label, not exactly 1 `Keep` button, or a star. The cell `Expires next`, the dashed frame and the accessible name of a card disagree. `Expires next` is pressed, and the grid does not show exactly its count of clips with the frame. The bar, the value and the figure of the cap meter differ by more than 2%. A game has no state, a mark that is not the mark of its state, the symbol of Buffering while it does not record, or a switch that disagrees with its state. A game with no detector has a switch that takes a click. 2 games record at the same time. `Save moments` is off and the section shows a moment or a game, or it is on and the section does not show the 5 moments and a game. The sign of the moments shows while no game records, or the name of the status does not say it, or `NO DETECTION` has no warning mark. The moments lane has no name or a wrong count. A mark is not a button with its kind and its name, has a wrong word, is more than 2 px from its time, or has no line to the video. |
+
+The self-test has 180 cases (section 18.17 says 149). The 31 new cases: a color literal in the rules of this section, 4 good inputs that must pass (a page with each part, a list with `Expires next` pressed, a top bar with `NO DETECTION`, a section that is off) and 26 bad inputs, 1 or more for each line of the check above. `ui/scripts/design-check.ts` needs the same rule when a UI package builds the screens.
+
+### 20.15 Decisions that the integrator must know
+
+The names of the fields and the requests in this section are proposals. `crates/fn8-types` is read-only for this package. If WP-AC1 or the engine package uses a different name, that name is correct.
+
+What the screens need from the engine. The design works without each of them, with the limit that the row gives.
+
+| # | Need | Without it |
+|---|---|---|
+| 1 | The config group `moments`: `enabled`, `kill`, `multi_kill`, `ace`, `clutch`, `death`, `cap_bytes`, `sound`, `games_off` | No section `Moments` |
+| 2 | `Status` says the state of the moments: off, on with no game, watching, lost (with the time when it started) or no detector, for the game that records | The top bar, the rows and the tray cannot show `Watching` and `No detection`. Then the top complaint of players stays open. |
+| 3 | A test in the detector that says "lost": the game records, a match runs, and the screen elements are not where the detector expects them. It must not say "lost" in a menu or a lobby. | The UI shows `Watching` while fn8 finds nothing. WP-AC1 must say if this test is possible. |
+| 4 | Each clip stores: its label, the list (automatic or not), and each moment with its kind and its time in the clip | No label, no marks, no list |
+| 5 | A request that keeps a clip (the file moves out of the folder `Moments`) and its reverse for `Undo` | No `Keep` |
+| 6 | The cap: after each automatic save, the engine deletes the oldest clips of the list. It skips a clip that the editor or an export job has open. It tells the UI which clips are gone. | The list grows with no limit |
+| 7 | The list of the games with a detector, from the engine | The UI has a fixed list |
+| 8 | The tray: line 2 of the menu and the 2 tooltips of section 20.9, and no icon change at an automatic save | The tray shows nothing about the moments |
+
+More decisions:
+
+1. The rule of the group is in section 20.3. Case B (2 clips that share 21 s) and case D (an ace that is not whole) follow from the wait of 4 s and the fixed clip length. Question 2 of section 20.16 offers a wait of 8 s.
+2. `Kill` means a group with 1 kill, not "each kill". Thus the 5 switches and the 5 labels match one to one, and `Kill` on with `Multi-kill` on gives a clip for each kill, as the owner chose.
+3. `Keep` moves the clip to `Clips`. It does not make the clip a favorite. With a storage cap (section 5.3, off by default) a kept clip can go to the Recycle Bin as each old clip. Only a favorite is safe from the storage cap. If "keeps a clip for good" must also hold with a storage cap, `Keep` must also set the star.
+4. `Save` keeps the clip (section 20.5). If it did not, the cap would delete work of the user.
+5. An expired clip is deleted with no Recycle Bin (section 20.5, rule 3 of the cap). The engine needs a delete that is not the recycler of the library.
+6. An F8 clip that holds each moment of a group stops the automatic clip of that group (section 20.3). Without this rule, each F8 press after a kill gives 2 clips of the same seconds.
+7. An F8 clip gets a label and marks only while `Save moments` is on. With it off, fn8 does no detector work, so new clips have no label. Old labels stay.
+8. An automatic save does not copy to the clipboard, starts no subtitles job and plays no sound. A copy to the clipboard during a match would replace what the player copied.
+9. The window of fn8 shows a new card of the list `Moments` at once (section 20.8). The stricter variant: the list `Moments` and its count do not change while the game has the focus. This design does not propose it: it adds a state that the user cannot see, and the card shows nothing about the enemies.
+10. The folder `Moments` is inside the clip folder, so a move is a rename on the same drive. A change of the clip folder (Settings > Storage) does not move old clips (section 10.6). The same holds for the folder `Moments`.
+11. The label counts the kills of the group, not the kills of the round. The kill banner of Valorant shows the number of the kill in the round. WP-AC1 must say which count the detector can give. If only the count of the round is possible, the label changes its meaning, and the tooltip of `Multi-kill` must change.
+12. This design cannot show a detector that misses moments while it believes that it works. Only the measured miss rate of WP-AC1 answers that.
+13. The estimate of the clips for each match (section 20.13) is not measured. The default cap depends on it.
+14. Nobody used this design with a real detector or a real game. The mockups are static. The owner must accept the look.
+
+### 20.16 Questions for the owner
+
+| # | Question | In the mockups | The other answers |
+|---|---|---|---|
+| 1 | Is `Moments` the right word for the feature and its list? | `Moments` | `Highlights`. `Catches`. Your own word. |
+| 2 | How long does fn8 wait for the next kill of the same clip? Example: 2 kills with 9 s between them. | `4 s`: 2 clips `KILL` that share 21 s | `8 s`: 1 clip `2 KILLS`, and each clip ends 8 s after its last kill, not 4 s |
+| 3 | Which moments are on when you turn `Save moments` on? | `Multi-kill`, `Ace`, `Clutch` on. `Kill` and `Death` off. | `All 5 on`: about 25 to 40 clips for each match (estimate) |
+| 4 | The default cap of the list | `5 GB`: about 250 clips | `2 GB`: about 100 clips. `10 GB`: about 500 clips. |
+| 5 | What happens to a clip that expires? | Deleted, with no Recycle Bin | `Recycle Bin`: you can get it back, and the Recycle Bin grows with each match |
+| 6 | The main button on a card of the list `Moments` | `Keep` (`Copy` is Ctrl+C and in the `More` menu) | `Copy`, as on each other card (`Keep` is K and in the `More` menu) |
+| 7 | Are the keys right? | K keeps. M changes the list. N goes to the next moment. | Name another key for one of them |
+
+### 20.17 Not in this version
+
+| Left out | Reason |
+|---|---|
+| A clip for a round win or a match win | The owner did not choose it |
+| One clip for one fight with a length that follows the fight | The owner chose the clip length of the settings |
+| A setting for the wait, or for the seconds after a moment | Question 2 asks the owner for 1 value. A setting adds a row that few users need. |
+| A notification, a sound by default, an overlay, a counter of the kills | Rule 2 of the brief. Publishers forbid real-time help (research, section 7). |
+| A row `Later` for a game whose detector does not exist yet | The list shows what works now |
+| A count of the new clips since the last visit | The list is newest first, and the day headers show the last session at the top |
+| A star in the list `Moments` | `Keep` is the 1 way out of the list. 2 ways to protect a clip make the cap hard to explain. |
+| A filter of the list by the kind of the moment | The search finds a label (`ace`). The game list and the sort stay as they are. |
+| A move or a delete of a mark in the editor | A mark is a fact of the recording, not an edit |
+| A review screen after the match | The list `Moments` with its day headers is that review |
+| Moments in the first run | `Save moments` is off by default. The first run stays at 3 steps. |
+| An item `Moments on` in the tray menu | The brief: the state in one line. The switch is in the settings. |
+| Screens that only Overwatch 2 needs | Not in this package. The design uses no part that only Valorant has. |

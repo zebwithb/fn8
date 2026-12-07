@@ -72,6 +72,20 @@ Checks:
                 the figure agree. In the settings, the row Model has the button of its
                 state, and Auto subtitles is off and disabled until the model is ready. A
                 subtitles job of the queue names its target and has no size badge.
+              - moments (spec section 20): the library has the 2 tabs Clips and Moments, 1 of
+                them is selected, and the list that shows agrees. A label of a clip is Kill,
+                <2 or more> kills, Ace, Clutch or Death, and the accessible name of its card
+                has it. A card of the list Moments has a label, 1 Keep button and no star.
+                The cell Expires next, the dashed frame and the accessible name of a card
+                agree, and the button Expires next agrees with the cards while it is
+                pressed. The bar, the value and the figure of the cap meter agree. In the
+                settings, a game has a state, the mark of that state, the symbol of
+                Buffering only while it records, and a switch that is off and disabled if
+                it has no detector. With Save moments off, the section shows no moment and
+                no game. The sign of the moments in the recorder status shows only while a
+                game records, and the name of the status says it. The moments lane has a
+                name and a count, and each mark is a button with its kind, its name and its
+                word, at its time, with 1 line to the video.
 6. self-test  Each check above gets a bad input (for example a 2 px radius, a blue text
               color, a sentence of 9 words, a tooltip that is always visible, a symbol
               button with no aria-label) and must report it. A check that cannot fail is
@@ -1089,6 +1103,189 @@ PAGE_TEST = r"""([allowedCharacters, noOverflowX, noOverflowY, isSheet, width, h
     }
   }
 
+  // ---- Moments (spec section 20).
+  // The 2 lists of the library: the tabs Clips and Moments, 1 selected tab, and the list that shows agrees.
+  for (const tabs of document.body.querySelectorAll(".list-tabs")) {
+    const all = [...tabs.querySelectorAll('[role="tab"]')];
+    const selected = all.filter((tab) => tab.getAttribute("aria-selected") === "true");
+    const names = all.map((tab) => ownWords(tab).trim()).join(", ");
+    if (tabs.getAttribute("role") !== "tablist" || names !== "Clips, Moments" || selected.length !== 1) {
+      add(`moments: ${describe(tabs)}: the lists must be a tablist with the tabs Clips and Moments and 1 selected tab ('${names}', ${selected.length} selected)`);
+      continue;
+    }
+    const shows = ownWords(selected[0]).trim();
+    const main = document.body.querySelector(".library-main[data-list]");
+    if (main !== null && main.getAttribute("data-list") !== shows.toLowerCase()) {
+      add(`moments: ${describe(tabs)}: the tab ${shows} is selected, and the list '${main.getAttribute("data-list")}' shows`);
+    }
+  }
+
+  // The label of a clip with a moment: 1 of the 5 forms, and the accessible name of the card has it.
+  const MOMENT_LABEL = /^(Kill|([2-9]|[1-9]\d) kills|Ace|Clutch|Death)$/;
+  for (const cell of document.body.querySelectorAll(".thumb-moment")) {
+    const text = cell.textContent.trim();
+    const card = cell.closest(".clip-card");
+    if (!MOMENT_LABEL.test(text)) add(`moments: ${describe(cell)}: the label '${text}' is not Kill, <2 or more> kills, Ace, Clutch or Death`);
+    if (card === null || !nameOf(card).includes(`, ${text},`)) add(`moments: ${describe(cell)}: the accessible name of the card does not have the label '${text}'`);
+  }
+
+  // A card of the list Moments: a label, 1 Keep button, no star.
+  for (const card of document.body.querySelectorAll('.library-main[data-list="moments"] .clip-card')) {
+    const where = `${describe(card)} '${nameOf(card)}'`;
+    if (card.querySelector(".thumb-moment") === null) add(`moments: ${where}: a clip of the list Moments has no label`);
+    if (card.querySelectorAll(".card-foot .keep-btn").length !== 1) add(`moments: ${where}: a clip of the list Moments must have 1 Keep button`);
+    if (card.querySelector(".thumb-fav") !== null) add(`moments: ${where}: a clip of the list Moments has a star`);
+  }
+
+  // A clip that expires next: the cell, the dashed frame and the accessible name agree.
+  for (const card of document.body.querySelectorAll(".clip-card")) {
+    const cell = card.querySelector(".thumb-expires") !== null;
+    const frame = card.classList.contains("is-expiring") && getComputedStyle(card).borderTopStyle === "dashed";
+    const says = /, expires next\b/.test(nameOf(card));
+    if (cell !== frame || cell !== says) {
+      add(`moments: ${describe(card)} '${nameOf(card)}': the cell Expires next, the dashed frame and the accessible name do not agree`);
+    }
+  }
+  for (const button of document.body.querySelectorAll(".expires-btn")) {
+    const pressed = button.getAttribute("aria-pressed");
+    const figure = button.querySelector("[data-content]");
+    const count = figure === null ? NaN : Number(figure.textContent);
+    if (button.tagName !== "BUTTON" || (pressed !== "true" && pressed !== "false") || !(count >= 1)) {
+      add(`moments: ${describe(button)}: Expires next must be a button with a pressed state and a count of 1 or more (${pressed}, ${count})`);
+      continue;
+    }
+    const main = button.closest(".library-main");
+    if (main === null || pressed !== "true") continue;
+    const cards = [...main.querySelectorAll(".clip-card")];
+    const expiring = cards.filter((card) => card.classList.contains("is-expiring")).length;
+    if (cards.length !== count || expiring !== count) {
+      add(`moments: ${describe(button)}: Expires next is pressed with the count ${count}, and the list shows ${cards.length} clips, ${expiring} of them with the frame`);
+    }
+  }
+
+  // The cap meter: the bar, its value and the figure agree.
+  for (const meter of document.body.querySelectorAll(".cap-meter")) {
+    const bar = meter.querySelector("[role=progressbar]");
+    const fill = bar === null ? null : bar.querySelector(".progress-fill");
+    const data = meter.querySelector(":scope > [data-content]");
+    const figure = data === null ? null : data.textContent.trim().match(/^([\d.]+)\/([\d.]+) GB$/);
+    if (bar === null || fill === null || figure === null || nameOf(bar) === "") {
+      add(`moments: ${describe(meter)}: the cap meter must have a figure as '3.0/5 GB' and a progress bar with a name`);
+      continue;
+    }
+    const value = Number(bar.getAttribute("aria-valuenow"));
+    const shown = bar.clientWidth === 0 ? NaN : (fill.getBoundingClientRect().width / bar.clientWidth) * 100;
+    const used = (Number(figure[1]) / Number(figure[2])) * 100;
+    if (!(Math.abs(shown - value) <= 2) || !(Math.abs(used - value) <= 2)) {
+      add(`moments: ${describe(meter)}: the bar shows ${Math.round(shown)}%, its value is ${value}, and the figure is ${Math.round(used)}% of the cap`);
+    }
+  }
+
+  // Settings > Moments: the state of each game, its mark, the symbol of the game that records now, and its switch.
+  const DETECT_MARKS = { ready: "", watching: "OK", lost: "Warning", unsupported: "Info", off: "" };
+  for (const list of document.body.querySelectorAll(".moment-games")) {
+    let now = 0;
+    for (const game of list.querySelectorAll(".moment-game")) {
+      const detect = game.getAttribute("data-detect") || "";
+      const where = `${describe(game)} '${nameOf(game)}'`;
+      if (!(detect in DETECT_MARKS)) {
+        add(`moments: ${where}: the game has no state (data-detect: ready, watching, lost, unsupported or off)`);
+        continue;
+      }
+      const marks = [...game.querySelectorAll(".moment-state .mark")];
+      const shown = marks.length === 1 ? marks[0].getAttribute("aria-label") : marks.length === 0 ? "" : "2 marks";
+      if (shown !== DETECT_MARKS[detect]) add(`moments: ${where}: the mark does not show the state (${detect}, '${shown}')`);
+      const records = detect === "watching" || detect === "lost" || detect === "unsupported";
+      if ((game.querySelector(".moment-now svg") !== null) !== records) {
+        add(`moments: ${where}: only the game that records now has the symbol of Buffering (${detect})`);
+      }
+      if (records) now += 1;
+      const toggle = game.querySelector(".game-toggle");
+      if (toggle === null) continue; // the game check reports it
+      const on = toggle.getAttribute("aria-checked") === "true";
+      if (detect === "unsupported" && (on || !toggle.disabled)) add(`moments: ${where}: a game with no detector must have a switch that is off and disabled`);
+      if (detect !== "unsupported" && (on === (detect === "off") || toggle.disabled)) {
+        add(`moments: ${where}: the state is ${detect}, and the switch is ${toggle.disabled ? "disabled" : on ? "on" : "off"}`);
+      }
+    }
+    if (!isSheet && now > 1) add(`moments: ${describe(list)}: ${now} games record now, the limit is 1`);
+  }
+  for (const row of document.body.querySelectorAll(".setting[data-moments]")) {
+    const state = row.getAttribute("data-moments");
+    const input = row.querySelector('input[role="switch"]');
+    const group = row.parentElement;
+    const kinds = group === null ? 0 : group.querySelectorAll("[data-moment-kind]").length;
+    const games = group === null ? 0 : group.querySelectorAll(".moment-game").length;
+    if ((state !== "on" && state !== "off") || input === null || input.checked !== (state === "on")) {
+      add(`moments: ${describe(row)}: the row Save moments must have a state (data-moments: on or off) that agrees with its switch`);
+    } else if (state === "off" && kinds + games > 0) {
+      add(`moments: ${describe(row)}: Save moments is off, and the section shows ${kinds} moments and ${games} games`);
+    } else if (state === "on" && (kinds !== 5 || games === 0)) {
+      add(`moments: ${describe(row)}: Save moments is on, and the section shows ${kinds} moments (5 are necessary) and ${games} games`);
+    }
+  }
+
+  // The recorder status: the sign of the moments shows only while a game records, and the name of the status says it.
+  for (const tag of document.body.querySelectorAll(".status .moment-tag")) {
+    const status = tag.closest(".status");
+    const detect = tag.getAttribute("data-detect");
+    const full = nameOf(status);
+    const where = `${describe(status)} '${full}'`;
+    const marks = [...status.querySelectorAll(".mark")].map((mark) => mark.getAttribute("aria-label")).join(", ");
+    if (status.getAttribute("data-state") !== "buffering" || status.getAttribute("data-source") !== "game") {
+      add(`moments: ${where}: the sign of the moments shows only while a game records`);
+    }
+    if (detect === "watching") {
+      if (!/, moments on$/.test(full) || marks !== "") add(`moments: ${where}: the tag MOMENTS has no mark, and the name of the status ends with 'moments on'`);
+    } else if (detect === "lost") {
+      if (!/, no moment detection$/.test(full) || marks !== "Warning") {
+        add(`moments: ${where}: the tag NO DETECTION has the warning mark, and the name of the status ends with 'no moment detection'`);
+      }
+    } else {
+      add(`moments: ${where}: the sign of the moments has no state (data-detect: watching or lost)`);
+    }
+  }
+
+  // The moments lane: a name, a count, and each mark is a button with its kind, its name and its word, at its time.
+  const MARK_NAMES = { kill: "Kill", death: "Death", ace: "Ace", clutch: "Clutch" };
+  for (const lane of document.body.querySelectorAll(".tl-row--moments")) {
+    const where = describe(lane);
+    if (lane.getAttribute("role") !== "group" || !named(lane)) add(`moments: ${where}: the moments lane has no accessible name (role="group" with an aria-label)`);
+    const marks = [...lane.querySelectorAll(".moment-mark")];
+    const count = lane.querySelector(".tl-head [data-content]");
+    if (count === null || Number(count.textContent) !== marks.length) {
+      add(`moments: ${where}: the head shows ${count === null ? "no count" : count.textContent.trim()}, and the lane has ${marks.length} marks`);
+    }
+    const timeline = lane.closest(".timeline");
+    const seconds = timeline === null ? NaN : Number(getComputedStyle(timeline).getPropertyValue("--seconds"));
+    const body = lane.querySelector(".tl-body");
+    const lines = timeline === null ? 0 : timeline.querySelectorAll(".tl-over .moment-line").length;
+    if (lines !== marks.length) add(`moments: ${where}: the lane has ${marks.length} marks and ${lines} lines to the video`);
+    for (const mark of marks) {
+      const kind = mark.getAttribute("data-kind") || "";
+      const name = nameOf(mark);
+      const time = name.match(/^(\w+) at (\d+):(\d\d\.\d)$/);
+      if (mark.tagName !== "BUTTON" || !(kind in MARK_NAMES) || time === null || time[1] !== MARK_NAMES[kind]) {
+        add(`moments: ${where}: the mark '${name}' is not a button with a kind (data-kind) and a name as 'Kill at 0:19.0'`);
+        continue;
+      }
+      const word = ownWords(mark).trim();
+      if (word !== (kind === "ace" || kind === "clutch" ? MARK_NAMES[kind] : "")) {
+        add(`moments: ${where}: the mark '${name}' shows the word '${word}': only an ace and a clutch have their word`);
+      }
+      const icon = mark.querySelector("svg");
+      if (icon === null || body === null) {
+        add(`moments: ${where}: the mark '${name}' has no symbol`);
+        continue;
+      }
+      const frame = body.getBoundingClientRect();
+      const box = icon.getBoundingClientRect();
+      const want = frame.left + ((Number(time[2]) * 60 + Number(time[3])) / seconds) * frame.width;
+      const off = box.left + box.width / 2 - want;
+      if (!(Math.abs(off) <= 2)) add(`moments: ${where}: the mark '${name}' is not at its time (${Math.round(off)} px)`);
+    }
+  }
+
   // ---- The boxes of the game pictures and of the swatch fills, for the pixel check.
   const boxes = [...document.querySelectorAll(".footage")].map((footage) => {
     const box = footage.getBoundingClientRect();
@@ -1672,6 +1869,164 @@ PAGE_CASES: list[tuple[str, str, str | None]] = [
 ]
 
 
+# ---- Moments (spec section 20): the parts that pass the moments check. A case below changes one thing in them.
+
+NO_OVERFLOW_X += ", .list-tabs, .list-tab, .thumb-end, .moment-state, .moment-game, .cap-meter"
+
+KEEP_BUTTON = '<button class="btn keep-btn" type="button">Keep</button>'
+STAR_CELL = f'<button class="thumb-cell thumb-fav" type="button" aria-label="Favorite" aria-pressed="false">{SYMBOL}</button>'
+EXPIRES_CELL = '<span class="thumb-cell thumb-expires">Expires next</span>'
+
+
+def moment_card(label: str = "3 kills", name: str = "Valorant, 3 kills, 30 seconds, 18.6 of 20 megabytes", cls: str = "", cells: str = "", foot: str = KEEP_BUTTON) -> str:
+    """A card of the list Moments. `cells`: more cells on the picture. `foot`: the main button."""
+    return (
+        f'<article class="clip-card{cls}" tabindex="0" aria-label="{name}" style="width: 251px"><div class="thumb">'
+        f'<div class="footage footage--valorant"></div>{cells}<span class="thumb-end"><span class="thumb-cell thumb-moment">{label}</span>'
+        f'<span class="thumb-cell thumb-length" data-content>0:30</span></span></div><div class="card-foot">{BADGE_PLAIN}{foot}</div></article>'
+    )
+
+
+EXPIRING_CARD = moment_card(name="Valorant, 3 kills, 30 seconds, 18.6 of 20 megabytes, expires next", cls=" is-expiring", cells=EXPIRES_CELL)
+
+
+def cap_meter(width: int = 61, value: int = 61, figure: str = "3.0/5 GB") -> str:
+    return (
+        f'<div class="storage cap-meter"><span class="label">Cap</span><span data-content>{figure}</span>'
+        f'<div class="progress" role="progressbar" aria-label="Moments" aria-valuenow="{value}" aria-valuemin="0" aria-valuemax="100">'
+        f'<div class="progress-fill" style="width: {width}%"></div></div></div>'
+    )
+
+
+def moment_library(cards: str = "", tabs: tuple[str, str] = ("false", "true"), tool: str = "", meter: str = "") -> str:
+    """The library with the list Moments. `tabs`: aria-selected of the tabs Clips and Moments. `tool`: a toolbar."""
+    cells = "".join(
+        f'<button class="list-tab" type="button" role="tab" aria-selected="{state}">{name}<span class="nav-count" data-content>3</span></button>'
+        for name, state in zip(("Clips", "Moments"), tabs)
+    )
+    return (
+        f'<div class="library-body" style="flex: none; height: 280px"><aside class="sidebar"><div class="list-tabs" role="tablist" aria-label="Lists">{cells}</div>'
+        f'{meter or cap_meter()}</aside><section class="library-main" aria-label="Moments" data-list="moments">{tool}'
+        f'<div class="clip-scroll"><div class="clip-grid">{cards or moment_card()}</div></div></section></div>'
+    )
+
+
+def expires_toolbar(count: int = 1, pressed: str = "true") -> str:
+    return (
+        '<div class="toolbar" role="toolbar" aria-label="Moments">'
+        f'<button class="btn expires-btn" type="button" aria-pressed="{pressed}">Expires next<span data-content>{count}</span></button></div>'
+    )
+
+
+MOMENT_GAME = (
+    f'<li class="game moment-game" data-detect="watching" aria-label="Valorant, watching"><span class="moment-now">{SYMBOL}</span>'
+    f'<span class="game-name" data-content>Valorant</span><span class="moment-state"><span class="mark" role="img" aria-label="OK">{SYMBOL}</span>'
+    f'<span>Watching</span></span><button class="game-toggle" type="button" role="switch" aria-checked="true" aria-label="Moments in Valorant">{SWITCH_CELLS}</button></li>'
+)
+MOMENT_GAME_READY = (
+    '<li class="game moment-game" data-detect="ready" aria-label="Overwatch 2, ready"><span class="moment-now"></span>'
+    '<span class="game-name" data-content>Overwatch 2</span><span class="moment-state"><span>Ready</span></span>'
+    f'<button class="game-toggle" type="button" role="switch" aria-checked="true" aria-label="Moments in Overwatch 2">{SWITCH_CELLS}</button></li>'
+)
+MOMENT_KIND_ROWS = "".join(
+    f'<div class="setting" data-moment-kind><div class="setting-name"><span>{name}</span></div></div>' for name in ("Kill", "Multi-kill", "Ace", "Clutch", "Death")
+)
+
+
+def moments_section(state: str = "on", checked: str = " checked", kinds: str = MOMENT_KIND_ROWS, games: str = MOMENT_GAME + MOMENT_GAME_READY) -> str:
+    """Settings > Moments: the row Save moments, the rows of the moments, the list of the games."""
+    listing = f'<ul class="game-list moment-games" aria-label="Games with moments">{games}</ul>' if games else ""
+    return (
+        f'<section style="width: 640px"><div class="setting" data-moments="{state}"><div class="setting-name"><span>Save moments</span></div>'
+        f'<div class="setting-control"><label class="switch"><input class="visually-hidden" type="checkbox" role="switch" aria-label="Save moments"{checked}>'
+        f"{SWITCH_CELLS}</label></div></div>{kinds}{listing}</section>"
+    )
+
+
+MOMENT_SIGN = '<span class="moment-tag" data-detect="watching">Moments</span>'
+MOMENT_SIGN_LOST = f'<span class="mark mark--mid" role="img" aria-label="Warning">{SYMBOL}</span><span class="moment-tag" data-detect="lost">No detection</span>'
+
+
+def moment_status(state: str = RECORDS_GAME, full: str = "Buffering: Valorant, 30 s, 20 MB, moments on", sign: str = MOMENT_SIGN, checked: bool = True) -> str:
+    """A top bar of spec section 17 with the sign of the moments at the end of the recorder status."""
+    return (
+        f'<header class="topbar"><div class="status" id="status-m"{state} role="status" aria-label="{full}">{SYMBOL}<span data-content>30 s</span>{sign}</div>'
+        '<label class="switch" data-rest="auto" title="Stop for this game"><span>Buffer</span>'
+        f'<input class="visually-hidden" type="checkbox" role="switch" aria-label="Buffer" aria-describedby="status-m"{" checked" if checked else ""}>'
+        '<span class="switch-cells" aria-hidden="true"><span class="switch-cell switch-cell--off">Auto</span>'
+        '<span class="switch-cell switch-cell--on">On</span></span></label></header>'
+    )
+
+
+MOMENT_LINE = '<div class="moment-line" style="left: 50%"></div>'
+MARK_KILL = f'<button class="moment-mark" type="button" data-kind="kill" style="left: 50%" aria-label="Kill at 0:15.0">{SYMBOL}</button>'
+MARK_ACE = f'<button class="moment-mark" type="button" data-kind="ace" style="left: 80%" aria-label="Ace at 0:24.0">{SYMBOL}<span>Ace</span></button>'
+
+
+def moment_lane(marks: str = MARK_KILL + MARK_ACE, count: str = "2", lines: int = 2) -> str:
+    """A timeline with the moments lane only: a kill at 0:15.0 and an ace at 0:24.0 in a clip of 30 s."""
+    return (
+        '<div class="timeline timeline--moments" style="--seconds: 30; width: 696px">'
+        '<div class="tl-row tl-row--moments" role="group" aria-label="Moments"><div class="tl-head"><span class="label">Moments</span>'
+        f'<span class="tl-head-data" data-content>{count}</span></div><div class="tl-body">{marks}</div></div>'
+        f'<div class="tl-over">{MOMENT_LINE * lines}</div></div>'
+    )
+
+
+PAGE_CASES += [
+    (
+        "a good page with moments",
+        moment_library(moment_card() + EXPIRING_CARD) + moments_section() + moment_status() + moment_lane(),
+        None,
+    ),
+    ("a good list in which Expires next is pressed", moment_library(EXPIRING_CARD, tool=expires_toolbar()), None),
+    ("a good top bar with the tag NO DETECTION", moment_status(full="Buffering: Valorant, 30 s, 20 MB, no moment detection", sign=MOMENT_SIGN_LOST), None),
+    ("a good section Moments that is off", moments_section("off", "", "", ""), None),
+    ("a label of 1 kills", moment_library(moment_card("1 kills", "Valorant, 1 kills, 30 seconds, 18.6 of 20 megabytes")), "the label '1 kills' is not Kill"),
+    ("a card whose name does not have its label", moment_library(moment_card(name="Valorant, 30 seconds, 18.6 of 20 megabytes")), "does not have the label '3 kills'"),
+    ("a card of the list Moments with no Keep button", moment_library(moment_card(foot='<button class="btn" type="button">Copy</button>')), "must have 1 Keep button"),
+    ("a card of the list Moments with a star", moment_library(moment_card(cells=STAR_CELL)), "a clip of the list Moments has a star"),
+    ("the cell Expires next on a card with no dashed frame", moment_library(moment_card(cells=EXPIRES_CELL)), "the dashed frame and the accessible name do not agree"),
+    ("Expires next pressed with the count 2 for 1 clip", moment_library(EXPIRING_CARD, tool=expires_toolbar(2)), "Expires next is pressed with the count 2"),
+    ("2 selected tabs of the library", moment_library(tabs=("true", "true")), "2 selected"),
+    ("the tab Clips selected while the list Moments shows", moment_library(tabs=("true", "false")), "the tab Clips is selected, and the list 'moments' shows"),
+    ("a cap meter whose bar shows 20% for 61%", moment_library(meter=cap_meter(20)), "the bar shows 20%, its value is 61"),
+    ("a cap meter whose figure is 20% for 61%", moment_library(meter=cap_meter(figure="1.0/5 GB")), "the figure is 20% of the cap"),
+    (
+        "a game that fn8 watches with a warning mark",
+        moments_section(games=MOMENT_GAME.replace('aria-label="OK"', 'aria-label="Warning"')),
+        "the mark does not show the state (watching",
+    ),
+    (
+        "a game that does not record with the symbol of Buffering",
+        moments_section(games=MOMENT_GAME_READY.replace('<span class="moment-now"></span>', f'<span class="moment-now">{SYMBOL}</span>')),
+        "only the game that records now has the symbol of Buffering (ready)",
+    ),
+    (
+        "a game with no detector and a switch that takes a click",
+        moments_section(games=MOMENT_GAME.replace('data-detect="watching"', 'data-detect="unsupported"').replace('aria-label="OK"', 'aria-label="Info"')),
+        "a game with no detector must have a switch that is off and disabled",
+    ),
+    ("2 games that record now", moments_section(games=MOMENT_GAME + MOMENT_GAME.replace("Valorant", "Overwatch 2")), "2 games record now"),
+    ("Save moments off with the rows of the moments", moments_section("off", ""), "Save moments is off, and the section shows 5 moments and 2 games"),
+    ("Save moments on with 4 moments", moments_section(kinds=MOMENT_KIND_ROWS.split("</div></div>", 1)[1]), "the section shows 4 moments"),
+    ("Save moments with a switch that disagrees", moments_section("on", ""), "that agrees with its switch"),
+    (
+        "the tag MOMENTS while fn8 waits for a game",
+        moment_status(' data-state="auto"', "Auto. The buffer starts when a game has focus.", checked=False),
+        "the sign of the moments shows only while a game records",
+    ),
+    ("the tag NO DETECTION with no warning mark", moment_status(full="Buffering: Valorant, 30 s, 20 MB, no moment detection", sign=MOMENT_SIGN.replace("watching", "lost")), "the tag NO DETECTION has the warning mark"),
+    ("the tag MOMENTS with a status name that does not say it", moment_status(full="Buffering: Valorant, 30 s, 20 MB"), "the name of the status ends with 'moments on'"),
+    ("a moments lane with a wrong count", moment_lane(count="3"), "the head shows 3, and the lane has 2 marks"),
+    ("a moments lane with no accessible name", moment_lane().replace(' aria-label="Moments"', ""), "the moments lane has no accessible name"),
+    ("a mark with no kind", moment_lane(MARK_KILL.replace(' data-kind="kill"', "") + MARK_ACE), "is not a button with a kind"),
+    ("a mark at the wrong time", moment_lane(MARK_KILL.replace("left: 50%", "left: 20%") + MARK_ACE), "is not at its time"),
+    ("a kill with a word", moment_lane(MARK_KILL.replace("</button>", "<span>Kill</span></button>") + MARK_ACE), "only an ace and a clutch have their word"),
+    ("a moments lane with 1 line for 2 marks", moment_lane(lines=1), "the lane has 2 marks and 1 lines to the video"),
+]
+
+
 def write_ico(path: Path, images: dict[int, list[list[tuple[int, int, int, int]]]], maker) -> None:
     data = [maker.dib_image(images[size]) for size in images]
     directory = struct.pack("<HHH", 0, 1, len(images))
@@ -1743,6 +2098,13 @@ def self_test(browser, folder: Path) -> list[str]:
     expect(
         "a color literal in the rules of the subtitles in components.css",
         css_problems({**real, "components.css": components.replace(subtitles_rule, ".panel-tabs {\n  color: #ffe600;\n  display: flex;")}),
+        "color literal",
+    )
+    moments_rule = ".list-tabs {\n  display: flex;"
+    assert moments_rule in components, "the self-test did not find .list-tabs in components.css"
+    expect(
+        "a color literal in the rules of the moments in components.css",
+        css_problems({**real, "components.css": components.replace(moments_rule, ".list-tabs {\n  color: #3b82f6;\n  display: flex;")}),
         "color literal",
     )
     expect("a token with a hue", css_problems({**real, "tokens.css": tokens.replace("--stroke: #333333;", "--stroke: #333344;")}), "#333344, which has a hue")
