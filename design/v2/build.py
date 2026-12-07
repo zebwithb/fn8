@@ -67,6 +67,14 @@ ICONS = {
     "state-auto": "M1 1 H6 V3 H3 V6 H1 Z M10 1 H15 V6 H13 V3 H10 Z M13 10 H15 V15 H10 V13 H13 Z M1 10 H3 V13 H6 V15 H1 Z",
     # The edited version of a clip (section 16): a pencil, on a size badge and in the Copy button of the editor.
     "edit": "M11.5 1.5 L14.5 4.5 L13 6 L10 3 Z M9 4 L12 7 L5.5 13.5 L1.5 14.5 L2.5 10.5 Z",
+    # Speakers (section 22). A lane or a row that is folded, and one that is unfolded.
+    "fold": "M5 3 L11 8 L5 13 Z",
+    "unfold": "M3 5 H13 L8 11 Z",
+    # fn8 recognized a voice: 4 bars of a voice print.
+    "voice": "M1 6 H3 V10 H1 Z M5 2.5 H7 V13.5 H5 Z M9 5 H11 V11 H9 Z M13 7 H15 V9 H13 Z",
+    # The lines of a speaker show on the video: a picture with a line of text. And hidden: a picture with a slash.
+    "subs": "M1 2 H15 V14 H1 Z M3 4 V12 H13 V4 Z M5 8.5 H11 V10.5 H5 Z",
+    "subs-off": "M1 2 H15 V14 H1 Z M3 4 V12 H13 V4 Z M4.5 10.5 L10.5 4.5 L11.5 5.5 L5.5 11.5 Z",
 }
 
 
@@ -749,10 +757,21 @@ def volume_slider(name: str, gain: int) -> str:
     )
 
 
-def lane(kind: str, number: int, kept: list[tuple[float, float]], seconds: float, gain: int = 0, muted: bool = False) -> str:
-    """One sound lane. `kept` gives the parts that the export keeps: the peak readout is their highest level."""
+def lane(
+    kind: str,
+    number: int,
+    kept: list[tuple[float, float]],
+    seconds: float,
+    gain: int = 0,
+    muted: bool = False,
+    levels: list[tuple[float, float]] | None = None,
+) -> str:
+    """One sound lane. `kept` gives the parts that the export keeps: the peak readout is their highest level.
+
+    `levels`: the levels of a clip other than the default clip (section 22), else those of track_levels().
+    """
     name = TRACK_NAMES[kind]
-    levels = [(peak + gain, rms + gain) for peak, rms in track_levels(kind)]
+    levels = [(peak + gain, rms + gain) for peak, rms in (track_levels(kind) if levels is None else levels)]
     in_kept = [
         peak
         for index, (peak, _) in enumerate(levels)
@@ -799,6 +818,8 @@ def timeline(
     subs: tuple[tuple[float, float, str, str], ...] = (),
     subs_tag: str = "",
     highlights: tuple[tuple[float, str], ...] = (),
+    subs_slots: dict[int, str] | None = None,
+    levels: dict[str, list[tuple[float, float]]] | None = None,
 ) -> str:
     """The ruler, the text lane, the video and the sound lanes, with the marks of the edits.
 
@@ -806,6 +827,8 @@ def timeline(
     a speed other than 1x: (start, end, speed). `texts` are text items: (start, end, text, selected). `ghosts` are
     the whole-second ranges that Save copy uses. `subs` are the subtitle lines of section 18: (start, end, text,
     state), and `subs_tag` is the tag of their source (`Mix`). `highlights` are the highlights of section 20: (time, kind).
+    `subs_slots`: the lines that show at the same time as a different line (section 22): the number of a line and its
+    slot. `levels`: the levels of the sound lanes of a clip other than the default clip, by track.
     """
 
     def percent(value: float) -> str:
@@ -838,9 +861,9 @@ def timeline(
         )
         rows += f'<div class="tl-row tl-row--text"><div class="tl-head"><span class="label">Text</span>{ranges}</div><div class="tl-body">{bars}</div></div>'
     if subs:
-        rows += sub_lane(subs, subs_tag, seconds)
+        rows += sub_lane(subs, subs_tag, seconds, subs_slots)
     rows += f'<div class="tl-row tl-row--video"><div class="tl-head"><span class="label">Video</span></div><div class="tl-body filmstrip">{frames}</div></div>'
-    rows += "".join(lane(kind, number, kept, seconds, gain, muted) for number, (kind, gain, muted) in enumerate(tracks, 1))
+    rows += "".join(lane(kind, number, kept, seconds, gain, muted, (levels or {}).get(kind)) for number, (kind, gain, muted) in enumerate(tracks, 1))
 
     marks = "".join(f'<div class="tl-drop" style="{span(first, last)}"></div>' for first, last in dropped if last > first)
     marks += "".join(f'<div class="kept" style="{span(first, last)}"></div>' for first, last in kept)
@@ -961,12 +984,14 @@ def editor(
     more: str = "",
     panel_label: str = "Export",
     top: str = "",
+    mode: str = "Editor",
 ) -> str:
     """One editor screen. `length` is the length of the export. `stage` is what lies on the picture (crop, text).
 
     `queue`: the Queue button of the status bar. `status_html`: a recorder status other than the default.
     `copy`: the Copy button of the header in a state of section 16. `more`: the More button with its open menu.
     `panel_label`: the name of the right panel (section 18: the tab that shows). `top`: a top bar other than that of version 2.
+    `mode`: the word of the status bar (section 22: `Subtitles` in the workspace).
     """
     header = (
         '<header class="editor-header">'
@@ -989,7 +1014,7 @@ def editor(
     body = (
         (top or topbar("library", status_html=status_html))
         + f'<main class="screen"><div class="editor">{header}{main}<aside class="panel" aria-label="{panel_label}">{panel}</aside></div>{extra}'
-        + statusbar("Editor", data(file, "path"), queue=queue)
+        + statusbar(mode, data(file, "path"), queue=queue)
         + "</main>"
     )
     return page(title, body)
@@ -3395,10 +3420,18 @@ def sub_states(lines: list[tuple[float, float, str, str]], selected: int = 0, mu
     )
 
 
-def sub_lane(lines: tuple[tuple[float, float, str, str], ...], tag: str, seconds: float) -> str:
+def slot_class(slots: dict[int, str] | None, number: int) -> str:
+    """The class of a bar whose line shows at the same time as a line of a different speaker (section 22)."""
+    slot = (slots or {}).get(number, "")
+    return f" sub-bar--{slot}" if slot else ""
+
+
+def sub_lane(lines: tuple[tuple[float, float, str, str], ...], tag: str, seconds: float, slots: dict[int, str] | None = None) -> str:
     """The subtitle lane of the timeline: one bar for each line. The selected line has 2 ends that take a drag.
 
     A bar has no text: a line of 2 s is 24 px wide in a clip of 60 s. The list of the panel has the words.
+    `slots`: lines that show at the same time as a line of a different speaker (section 22). The bar of such a
+    line has half the height: the number of a line, and "upper" or "lower".
     """
 
     def percent(value: float) -> str:
@@ -3409,7 +3442,7 @@ def sub_lane(lines: tuple[tuple[float, float, str, str], ...], tag: str, seconds
         selected = state == "is-selected"
         note = ". Its track is muted." if state == "is-off" else ""
         bars += (
-            f'<button class="text-bar sub-bar{" " + state if state else ""}" type="button" style="left: {percent(first)}; width: {percent(last - first)}" '
+            f'<button class="text-bar sub-bar{" " + state if state else ""}{slot_class(slots, number)}" type="button" style="left: {percent(first)}; width: {percent(last - first)}" '
             f'aria-label="Line {number}: {escape(text)}" title="{clock(first)} to {clock(last)} · {escape(text)}{note}"{CURRENT if selected else ""}></button>'
         )
         if selected:
@@ -3438,12 +3471,14 @@ def video_subs(
     highlight: str = SUB_YELLOW,
     font: str = "",
     state: str = "",
+    attrs: str = "",
 ) -> str:
     """The subtitles on the picture. `words`: the words that show now. `now`: the current word (Word pop).
 
     `height`: the height of the picture in the mockup, in px: the text height is a part of it (SUB_SIZES).
     `left` and `top`: the center of the bottom edge of the block, in percent of the export picture.
     `state`: "is-selected" shows the frame, "is-dark" gives a dark text color its white edge.
+    `attrs`: more attributes (section 22: the slot and the speaker of a line).
     """
     pixels = round(SUB_SIZES[style][size] * height)
     top = SUB_DEFAULT_Y[style] if top is None else top
@@ -3454,7 +3489,7 @@ def video_subs(
     family = f"; font-family: '{font}', sans-serif" if font else ""
     return (
         f'<div class="video-subs{" " + state if state else ""}" data-style="{style}" data-size="{size}" role="group" tabindex="0" '
-        f'aria-label="Subtitles on the picture" title="Drag to move" data-content '
+        f'aria-label="Subtitles on the picture" title="Drag to move" data-content {attrs}'
         f'style="left: {left:g}%; top: {top:g}%; font-size: {pixels}px; --sub-color: {color}; --sub-highlight: {highlight}{family}">{inner}</div>'
     )
 
@@ -5698,6 +5733,1162 @@ PAGES.update(
         "buffer-no-video": ("Buffer: no video, error", "The restart did not help: the reason, Retry and PC check", buffer_no_video),
         "tray-menu": ("Tray: menu", "The new menu, each click, and one state in the tray and the window", tray_menu_sheet),
         "components-pc-check": ("Components: PC check and buffer health", "Each state of the rows, the list, the first run and the top bar", components_pc_check),
+    }
+)
+
+
+# ---------------------------------------------------------------- speakers (section 22, WP-D17)
+
+# The subtitles know who speaks. The Mic track is the owner. fn8 splits the one Discord track by voice into 6
+# speakers at most, so a clip has 7 speakers at most. The tab Subtitles of the right panel is a workspace: its
+# timeline has one lane for each speaker, and the video and the sound lanes fold to one thin row.
+# Each name, each word, each time and each color below is invented: build.py reads no sound and runs no model.
+# The user is Sam. The styles of this section are at the end of components.css.
+#
+# The color of a speaker is content of the video, as the colors of section 18: it shows on the picture and in the
+# swatches of the speaker. In the UI, a speaker is its number, its name and its lane, not a hue.
+
+TIP_SPEAKERS = "Each lane has the lines of one speaker, and the keys 1 to 7 move the selected line."
+TIP_SPEAKER_KEYS = "A key from 1 to 7 moves the selected line to that speaker, and New adds a speaker."
+TIP_SPEAKER = "fn8 keeps the voice of a speaker with a name on this PC, so the name comes back."
+TIP_SPEAKER_LIMIT = "fn8 found 9 voices, so the lines of the 2 shortest voices went to the nearest voice."
+TIP_NOT_SPLIT = "All Discord lines have one speaker, because fn8 did not split the voices of this clip yet."
+TIP_VOICE_MODEL = "The voice model is a file of 38 MB that finds who speaks, and fn8 downloads it after a click."
+TIP_VOICE_MODEL_READY = "The voice model runs on this PC, and Remove gives the disk space back."
+TIP_REMEMBER = "fn8 keeps a voice print for each speaker with a name on this PC, and no voice leaves it."
+TIP_VOICES = "A voice gives a speaker its name in the next clip, and Remove deletes its voice print."
+
+# The color of each speaker at the start, by its number. Each color is light, so the black edge of the text reads
+# on a game picture, and no color is the default highlight color (Yellow). check.py measures both.
+SPEAKER_COLORS = [
+    ("White", "#FFFFFF"),
+    ("Cyan", "#33E0FF"),
+    ("Green", "#5CFF5C"),
+    ("Pink", "#FF5CCD"),
+    ("Orange", "#FF9A3D"),
+    ("Violet", "#B8A1FF"),
+    ("Red", "#FF4D4D"),
+]
+SPEAKER_LIMIT = 7  # the owner and 6 Discord voices
+SLOT_STEP = 1.6  # the upper of 2 lines is this many text heights above the lower line
+
+# Heights in px. A folded speaker lane, an unfolded speaker lane, and the thin row of the video and the sound lanes.
+SPEAKER_LANE = 24
+SPEAKER_LANE_UNFOLDED = 44
+CLIP_ROW = 20
+# The room that the player and the timeline share in a window of 1280 x 800 (measured in editor.html: 352 + 232).
+EDITOR_ROOM = 584
+
+SOURCE_NAMES = {"mic": "Mic", "discord": "Discord", "mix": "Mix"}
+
+
+def speaker(number: int, name: str = "", source: str = "discord", recognized: bool = False, hidden: bool = False, color: str = "") -> dict:
+    """One speaker of a clip. `number`: 1 to 7, and its key. `source`: the track of its voice.
+
+    `recognized`: fn8 took the name from a voice that it remembers. `hidden`: its lines do not show on the video.
+    """
+    return {
+        "number": number,
+        "name": name or f"Speaker {number}",
+        "source": source,
+        "recognized": recognized,
+        "hidden": hidden,
+        "color": color or SPEAKER_COLORS[number - 1][1],
+    }
+
+
+# The clip `Team wipe` (Overwatch 2, 30 s): the owner and 6 Discord voices. A line: (start, end, text, speaker).
+# Lines of 2 speakers overlap 5 times. The lines of one speaker never overlap.
+TEAM_SPEAKERS = [
+    speaker(1, "You", "mic"),
+    speaker(2, "Mira", recognized=True),
+    speaker(3, "Jonas", recognized=True),
+    speaker(4),
+    speaker(5, "Kai"),
+    speaker(6),
+    speaker(7),
+]
+TEAM_LINES = [
+    (0.8, 2.0, "they are coming left", 2),
+    (2.4, 3.6, "I have ult ready", 3),
+    (3.9, 4.9, "wait for my call", 1),
+    (5.2, 6.3, "healer is behind us", 4),
+    (5.9, 7.0, "turn around, turn around", 5),
+    (7.6, 8.4, "go now", 1),
+    (8.6, 10.2, "pull them in, pull them in", 2),
+    (9.4, 10.6, "I am going in", 1),
+    (10.9, 11.8, "tank is one shot", 6),
+    (12.0, 12.8, "got one", 3),
+    (12.6, 13.6, "two down", 7),
+    (14.0, 15.1, "three, that is three", 2),
+    (15.4, 16.2, "one more on point", 5),
+    (16.5, 17.4, "four", 1),
+    (17.2, 18.6, "he got four, he got four", 4),
+    (19.0, 19.9, "last one is top", 6),
+    (20.3, 21.2, "got him", 1),
+    (21.4, 22.8, "team wipe, no way", 2),
+    (22.3, 23.4, "that was all of them", 3),
+    (24.0, 24.9, "nice pull", 7),
+    (25.4, 26.3, "clip that", 5),
+    (26.9, 27.8, "already did", 1),
+]
+TEAM_UNSURE = (11, 20)  # the lines whose speaker fn8 is not sure of
+TEAM_AT = 9.8  # the playhead: lines 7 and 8 show at the same time
+TEAM_LINE = 7
+TEAM = dict(
+    clip_title="Team wipe",
+    meta="Overwatch 2 · Sat 5 Dec, 21:14 · 0:30 · 1600 x 900 · 60 fps",
+    clip_badge=badge("18.6", "20 MB"),
+    scene="overwatch footage--hud",
+    file="Overwatch 2 2026-12-05 21-14-08.mp4",
+    length="30.0 s",
+    length_title="Selection: 0:00.0 to 0:30.0",
+)
+
+# The clip `Flick` of section 18: the split found 1 voice in the Discord track.
+FLICK_SPEAKERS = [speaker(1, "You", "mic"), speaker(2)]
+FLICK_SPOKEN = [(first, last, text, 1 if track == "mic" else 2) for first, last, text, track in FLICK_LINES]
+
+# The clip `Ninja defuse` (Valorant, 30 s) has a Game track and a Mic track, and no Discord track.
+SOLO_SPEAKERS = [speaker(1, "You", "mic")]
+SOLO_LINES = [
+    (2.1, 3.0, "one on site", 1),
+    (6.4, 7.6, "he does not hear me", 1),
+    (11.8, 12.6, "spike is down", 1),
+    (17.5, 18.9, "stick it, stick it", 1),
+    (24.2, 25.3, "ninja defuse, no way", 1),
+]
+SOLO = dict(
+    clip_title="Ninja defuse",
+    meta="Valorant · Thu 3 Dec, 22:40 · 0:30 · 1600 x 900 · 60 fps",
+    clip_badge=badge("17.9", "20 MB"),
+    scene="valorant footage--hud",
+    file="Valorant 2026-12-03 22-40-51.mp4",
+    length="30.0 s",
+    length_title="Selection: 0:00.0 to 0:30.0",
+)
+SOLO_TRACKS = [("game", 0, False), ("mic", 0, False)]
+
+# The old clip `Widow 4k` of section 18 has one Mix track. The split runs on it, and the voice of the owner is
+# one of its speakers: fn8 recognized it, so that speaker has the number 1 and the name `You`.
+WIDOW_SPEAKERS = [speaker(1, "You", "mix", recognized=True), speaker(2, source="mix"), speaker(3, source="mix")]
+WIDOW_SPOKEN = [(first, last, text, number) for (first, last, text, _), number in zip(WIDOW_LINES, (2, 3, 2, 1, 1, 1, 2, 1))]
+WIDOW = dict(
+    clip_title="Widow 4k",
+    meta="Overwatch 2 · Wed 2 Dec, 22:10 · 0:30 · 1600 x 900 · 60 fps",
+    clip_badge=badge("18.8", "20 MB"),
+    scene="overwatch footage--hud",
+    file="Overwatch 2 2026-12-02 22-10-17.mp4",
+    length="30.0 s",
+    length_title="Selection: 0:00.0 to 0:30.0",
+)
+MIX_TRACKS = [("mix", 0, False)]
+
+SPEAKER_KEYS = [("1-7", "Speaker") if item == ("1-4", "Target") else item for item in SUBTITLE_KEYS]
+SPEAKER_KEYS[SPEAKER_KEYS.index(("J", "Join lines")) + 1 : SPEAKER_KEYS.index(("J", "Join lines")) + 1] = [("H", "Hide speaker"), ("Shift+H", "Show only")]
+
+# The More menu of the list of the lines.
+SPEAKER_LINES_MENU = [("Split voices", "", ""), ("Reset style", "", ""), None, ("Remove subtitles", "", "")]
+
+# The voices that fn8 remembers: (name, clips with that voice, the day of the last clip).
+VOICES = [("You", 41, "Today"), ("Mira", 14, "Sat 5 Dec"), ("Jonas", 9, "Sat 5 Dec"), ("Kai", 1, "Sat 5 Dec"), ("Lena", 3, "Tue 1 Dec")]
+
+
+def spk_cell(number: int, state: str = "") -> str:
+    """The number of a speaker in a small frame: its mark in the UI, and its key. `state`: "is-unsure"."""
+    return f'<span class="spk-cell{" " + state if state else ""}" data-content>{number}</span>'
+
+
+def voice_mark(name: str) -> str:
+    """fn8 took the name of this speaker from a voice that it remembers."""
+    return f'<span class="voice-mark" role="img" aria-label="Recognized" title="fn8 recognized the voice of {escape(name)}">{ico("voice")}</span>'
+
+
+def by_number(speakers: list[dict], number: int) -> dict:
+    return next(who for who in speakers if who["number"] == number)
+
+
+def speech_levels(spans: list[tuple[float, float]], seconds: float, seed: str, level: float = -15.0) -> list[tuple[float, float]]:
+    """The peak level and the average level of a voice that speaks in `spans`. The same on each run."""
+    noise = random.Random(seed)
+    levels = []
+    for index in range(WAVE_COLUMNS):
+        at = (index + 0.5) / WAVE_COLUMNS * seconds
+        if not any(first <= at < last for first, last in spans) or noise.random() < 0.16:
+            levels.append((SILENCE, SILENCE))
+            continue
+        rms = level - noise.uniform(0, 9)
+        levels.append((min(rms + noise.uniform(5, 9), -1.0), rms))
+    return levels
+
+
+def speech_spans(lines: list[tuple], numbers: set[int]) -> list[tuple[float, float]]:
+    """The times in which the speakers `numbers` speak: a line ends 0.3 s after its last word."""
+    return [(first, max(first + 0.2, last - 0.3)) for first, last, _, number in lines if number in numbers]
+
+
+def clip_levels(speakers: list[dict], lines: list[tuple], seconds: float) -> dict[str, list[tuple[float, float]]]:
+    """The levels of the sound lanes of a clip, in line with its lines."""
+    levels = {"game": track_levels("game")}
+    for source in ("discord", "mic", "mix"):
+        numbers = {who["number"] for who in speakers if who["source"] == source}
+        if numbers:
+            levels[source] = speech_levels(speech_spans(lines, numbers), seconds, f"fn8 {source} {len(lines)}", -13.0 if source == "mic" else -17.0)
+    return levels
+
+
+def line_slots(speakers: list[dict], lines: list[tuple]) -> dict[int, str]:
+    """The slot of each line that shows at the same time as a different line: "lower" or "upper".
+
+    The rule of section 22.8: a line takes the lower slot if it is free, else the upper slot, and it stays there.
+    A line of a hidden speaker takes no slot. A line that shows alone is not in the result.
+    """
+    hidden = {who["number"] for who in speakers if who["hidden"]}
+    slots: dict[int, str] = {}
+    busy = {"lower": 0.0, "upper": 0.0}
+    for index, (first, last, _, number) in enumerate(lines, 1):
+        if number in hidden:
+            continue
+        slot = next((name for name in ("lower", "upper") if busy[name] <= first), "")
+        if slot:
+            slots[index] = slot
+            busy[slot] = last
+    together = {
+        index
+        for index in slots
+        for other in slots
+        if index != other and lines[index - 1][0] < lines[other - 1][1] and lines[other - 1][0] < lines[index - 1][1]
+    }
+    return {index: slot for index, slot in slots.items() if index in together}
+
+
+def speaker_lane(
+    who: dict,
+    lines: list[tuple],
+    seconds: float,
+    selected: int = 0,
+    current: bool = False,
+    unfolded: bool = False,
+    unsure: tuple[int, ...] = (),
+    rename: tuple[str, str] | None = None,
+    drag: tuple[int, int] | None = None,
+) -> str:
+    """The lane of one speaker: its head and one bar for each of its lines.
+
+    `selected`: the number of the selected line. `current`: the right panel shows this speaker. `unfolded`: the lane
+    is high and shows the voice below the bars. `rename`: the user types the name: the text before and after the
+    caret. `drag`: the user drags a line to a different lane: (the line, the speaker of the lane below the pointer).
+    """
+
+    def percent(value: float) -> str:
+        return f"{value / seconds * 100:.3f}%"
+
+    number, name, hidden = who["number"], escape(who["name"]), who["hidden"]
+    own = [(index, line) for index, line in enumerate(lines, 1) if line[3] == number]
+    bars = ""
+    for index, (first, last, text, _) in own:
+        chosen = index == selected
+        moving = drag is not None and drag[0] == index
+        state = (" is-selected" if chosen else "") + (" is-moving" if moving else "")
+        state += " is-off" if hidden else " is-unsure" if index in unsure else ""
+        note = ". This speaker is hidden." if hidden else ". fn8 is not sure of the speaker." if index in unsure else ""
+        bars += (
+            f'<button class="text-bar sub-bar{state}" type="button" data-line="{index}" style="left: {percent(first)}; width: {percent(last - first)}" '
+            f'aria-label="Line {index}: {escape(text)}" title="{clock(first)} to {clock(last)} · {escape(text)}{note}"{CURRENT if chosen else ""}></button>'
+        )
+        if chosen and not moving:
+            bars += "".join(
+                f'<div class="sub-end" role="slider" tabindex="0" aria-label="{label}" aria-valuemin="0" aria-valuemax="{seconds:g}" '
+                f'aria-valuenow="{value:g}" aria-valuetext="{clock(value)}" style="left: {percent(value)}"></div>'
+                for label, value in (("Line start", first), ("Line end", last))
+            )
+    if drag is not None and drag[1] == number:
+        first, last = lines[drag[0] - 1][:2]
+        bars += f'<div class="sub-drop" style="left: {percent(first)}; width: {percent(last - first)}"></div>'
+
+    fold_word = "Fold" if unfolded else "Unfold"
+    fold = (
+        f'<button class="fold-btn" type="button" aria-expanded="{"true" if unfolded else "false"}" aria-label="{fold_word} {name}" '
+        f'title="{fold_word}">{ico("unfold" if unfolded else "fold")}</button>'
+    )
+    if rename is None:
+        name_html = f'<button class="spk-name" type="button" title="{name}: Enter or a double-click changes the name" data-content>{name}</button>'
+    else:
+        name_html = (
+            f'<span class="spk-rename" role="textbox" tabindex="0" aria-label="Name of speaker {number}" data-content>'
+            f'{escape(rename[0])}<i class="caret"></i>{escape(rename[1])}</span>'
+        )
+    mark = voice_mark(who["name"]) if who["recognized"] and rename is None else ""
+    hide = (
+        f'<button class="spk-hide" type="button" aria-pressed="{"true" if hidden else "false"}" aria-label="Hide {name}" '
+        f'title="{"Show" if hidden else "Hide"} {name} on the video (H)">{ico("subs-off" if hidden else "subs")}</button>'
+    )
+    head = f'<div class="spk-row">{fold}{spk_cell(number)}{name_html}{mark}{hide}</div>'
+    wave = ""
+    if unfolded:
+        count = f"{len(own)} line" + ("" if len(own) == 1 else "s")
+        head += f'<div class="spk-row spk-row--data">{data(count)}{data(SOURCE_NAMES[who["source"]])}</div>'
+        levels = speech_levels(speech_spans(lines, {number}), seconds, f"fn8 speaker {number} {name}")
+        wave = (
+            f'<svg class="spk-wave" viewBox="0 0 {WAVE_COLUMNS} 100" preserveAspectRatio="none" role="img" aria-label="Voice of {name}">'
+            f'<path class="wave-peak" d="{wave_path([peak for peak, _ in levels])}"/>'
+            f'<path class="wave-rms" d="{wave_path([rms for _, rms in levels])}"/></svg>'
+        )
+    classes = (
+        (" is-unfolded" if unfolded else "")
+        + (" is-hidden" if hidden else "")
+        + (" is-current" if current else "")
+        + (" is-target" if drag is not None and drag[1] == number else "")
+    )
+    return (
+        f'<div class="tl-row tl-row--speaker{classes}" role="group" aria-label="Speaker {number}: {name}" data-speaker="{number}">'
+        f'<div class="tl-head spk-head">{head}</div><div class="tl-body">{bars}{wave}</div></div>'
+    )
+
+
+def workspace_lanes(speakers: list[dict], lines: list[tuple]) -> list[dict]:
+    """The speakers that have a lane: a speaker with no line has none."""
+    return [who for who in speakers if any(line[3] == who["number"] for line in lines)]
+
+
+def workspace_height(speakers: list[dict], lines: list[tuple], unfolded: tuple[int, ...], clip_unfolded: bool, tracks: list[tuple]) -> int:
+    """The height of the timeline of the workspace in px, with the times of the handles."""
+    lanes = sum(SPEAKER_LANE_UNFOLDED if who["number"] in unfolded else SPEAKER_LANE for who in workspace_lanes(speakers, lines))
+    clip = 56 + 44 * len(tracks) if clip_unfolded else CLIP_ROW
+    return 20 + lanes + clip + 24
+
+
+def speaker_timeline(
+    seconds: int,
+    scene: str,
+    speakers: list[dict],
+    lines: list[tuple],
+    playhead: float,
+    selected: int = 0,
+    chosen: int = 0,
+    unfolded: tuple[int, ...] = (),
+    clip_unfolded: bool = False,
+    tracks: list[tuple[str, int, bool]] | None = None,
+    unsure: tuple[int, ...] = (),
+    rename: tuple[int, str, str] | None = None,
+    drag: tuple[int, int] | None = None,
+    extra: str = "",
+) -> str:
+    """The timeline of the workspace Subtitles: the ruler, one lane for each speaker, then the video and the sound lanes.
+
+    `chosen`: the speaker that the user selected by its lane (no line is selected). `unfolded`: the speakers with a
+    high lane. `clip_unfolded`: the video and the sound lanes have their height of section 6, else they are 1 thin row.
+    `rename`: (speaker, text before the caret, text after it). `extra`: an open list at a lane (a mockup only).
+    """
+
+    def percent(value: float) -> str:
+        return f"{value / seconds * 100:.3f}%"
+
+    tracks = TRACKS if tracks is None else tracks
+    lanes = workspace_lanes(speakers, lines)
+    current = chosen or (lines[selected - 1][3] if selected else 0)
+    labels = "".join(f'<span style="left: {percent(tick)}" data-content>{tick // 60}:{tick % 60:02d}</span>' for tick in range(0, seconds, 10))
+    rows = (
+        f'<div class="tl-row tl-row--ruler"><div class="tl-head"><span class="label">Speakers</span>{help_tip("Speakers", TIP_SPEAKERS)}'
+        f'{data(str(len(lanes)), "tl-head-data")}</div><div class="tl-body ruler" aria-hidden="true">{labels}</div></div>'
+    )
+    top = 20
+    for who in lanes:
+        number = who["number"]
+        rows += speaker_lane(
+            who,
+            lines,
+            seconds,
+            selected,
+            number == current,
+            number in unfolded,
+            unsure,
+            rename[1:] if rename is not None and rename[0] == number else None,
+            drag,
+        )
+        top += SPEAKER_LANE_UNFOLDED if number in unfolded else SPEAKER_LANE
+    frames = f'<div class="frame"><div class="footage footage--{scene}"></div></div>' * 12
+    fold_word = "Fold" if clip_unfolded else "Unfold"
+    fold = (
+        f'<button class="fold-btn" type="button" aria-expanded="{"true" if clip_unfolded else "false"}" aria-label="{fold_word} video and sound" '
+        f'title="{fold_word} the video and the sound lanes">{ico("unfold" if clip_unfolded else "fold")}</button>'
+    )
+    count = f"{len(tracks)} track" + ("" if len(tracks) == 1 else "s")
+    rows += (
+        f'<div class="tl-row tl-row--video tl-row--clip" role="group" aria-label="Video and sound"><div class="tl-head">{fold}<span class="label">Video</span>'
+        f'{"" if clip_unfolded else data(count, "tl-head-data")}</div><div class="tl-body filmstrip">{frames}</div></div>'
+    )
+    if clip_unfolded:
+        levels = clip_levels(speakers, lines, seconds)
+        rows += "".join(lane(kind, number, [(0, seconds)], seconds, gain, muted, levels.get(kind)) for number, (kind, gain, muted) in enumerate(tracks, 1))
+    marks = (
+        '<div class="kept" style="left: 0.000%; width: 100.000%"></div>'
+        '<div class="selection" style="left: 0.000%; right: 0.000%">'
+        f'<div class="handle handle--start" role="slider" tabindex="0" aria-label="Clip start" aria-valuemin="0" aria-valuemax="{seconds}" '
+        f'aria-valuenow="0" aria-valuetext="{clock(0)}"></div>'
+        f'<div class="handle handle--end" role="slider" tabindex="0" aria-label="Clip end" aria-valuemin="0" aria-valuemax="{seconds}" '
+        f'aria-valuenow="{seconds:g}" aria-valuetext="{clock(seconds)}"></div>'
+        f'{data(clock(0), "handle-label handle-label--start")}{data(clock(seconds), "handle-label handle-label--end")}</div>'
+        f'<div class="playhead" style="left: {percent(playhead)}"></div>'
+    )
+    return (
+        f'<div class="timeline timeline--workspace" data-workspace="subtitles" data-clip-lanes="{"unfolded" if clip_unfolded else "folded"}" '
+        f'style="--seconds: {seconds}; --tl-top: {top}px">{rows}<div class="tl-over">{marks}</div>{extra}</div>'
+    )
+
+
+def line_tools(speakers: list[dict], lines: list[tuple], selected: int = 0, split: bool = False) -> str:
+    """The tools row of the workspace: the actions of the selected line, and the cells that move it to a speaker."""
+    line = lines[selected - 1] if selected else None
+    off = "" if line else " disabled"
+    later = line is not None and any(other[3] == line[3] and other[0] > line[0] for other in lines)
+    cut = button("Split", "Shift+Enter", attrs='title="Split this line at the caret (Shift+Enter)"' + ("" if line and split else " disabled"))
+    glue = button("Join", "J", attrs='title="Join with the next line of this speaker (J)"' + ("" if later else " disabled"))
+    remove = button("Remove", "X", attrs='title="Remove this line (X)"' + off)
+    cells = "".join(
+        f'<button class="segment" type="button" role="radio" aria-checked="{"true" if line and line[3] == who["number"] else "false"}" '
+        f'aria-label="Speaker {who["number"]}: {escape(who["name"])}" title="Move the line to {escape(who["name"])} ({who["number"]})"{off}>{who["number"]}</button>'
+        for who in speakers
+    )
+    free = next((number for number in range(1, SPEAKER_LIMIT + 1) if all(who["number"] != number for who in speakers)), 0)
+    new_title = f"Move the line to a new speaker ({free})" if free else "A clip has 7 speakers at most"
+    new = button("New", attrs=f'title="{new_title}"' + ("" if line and free else " disabled"))
+    span = data(f"{clock(line[0])} · {line[1] - line[0]:.1f} s", "sub-range") if line else ""
+    return (
+        '<div class="tools tools--lines" role="toolbar" aria-label="Line">'
+        + cut
+        + glue
+        + remove
+        + f'<div class="tool-group"><span class="label">Speaker</span>{help_tip("Speaker", TIP_SPEAKER_KEYS)}'
+        + f'<div class="segmented segmented--keys" role="radiogroup" aria-label="Speaker of this line">{cells}</div>{new}</div>'
+        + f'<div class="tools-end">{span}{button("Undo", "Ctrl+Z")}</div></div>'
+    )
+
+
+def speaker_style(style: str = "line", size: str = "M", font: str = SUB_FONT, highlight: str = SUB_YELLOW, position: str = "") -> str:
+    """The style of the subtitles of a clip with speakers: the rows of section 18.8 with no row Color.
+
+    The color of the text is the color of each speaker (speaker_block).
+    """
+
+    def row(name: str, control: str, tip: str = "", title: str = "") -> str:
+        title_html = f' title="{title}"' if title else ""
+        return (
+            f'<div class="sub-name"{title_html}><span class="label">{name}</span>{help_tip(name, tip, _sub_tip) if tip else ""}</div>'
+            f'<div class="sub-control">{control}</div>'
+        )
+
+    pop = style == "pop"
+    return (
+        f'<div class="sub-style" role="group" aria-label="Style" data-style="{style}">'
+        + row("Style", segmented(["Line", "Word pop"], "Word pop" if pop else "Line", "Style"), TIP_SUB_STYLE)
+        + row("Size", segmented(["S", "M", "L"], size, "Size"))
+        + row("Font", select(font, "Font"))
+        + row("Highlight", sub_palette("Highlight", highlight, disabled=not pop), title="The color of the current word in Word pop")
+        + row("Position", data(position or f"50% · {SUB_DEFAULT_Y[style]}%"), TIP_SUB_POSITION)
+        + "</div>"
+    )
+
+
+def speaker_palette(value: str) -> str:
+    """The 7 colors of the speakers and a hex field. `value`: the color of the speaker now."""
+    cells = "".join(
+        f'<button class="sub-swatch" type="button" role="radio" aria-checked="{"true" if color == value else "false"}" aria-label="{label}" '
+        f'title="{label} · {color}"><i style="background: {color}"></i></button>'
+        for label, color in SPEAKER_COLORS
+    )
+    return (
+        f'<div class="sub-colors" role="radiogroup" aria-label="Color" data-speaker-colors>{cells}</div>'
+        f'<input class="input sub-hex" type="text" value="{value}" maxlength="7" aria-label="Color as a hex value">'
+    )
+
+
+def speaker_block(who: dict, more: str = "") -> str:
+    """The speaker of the selection in the right panel: its number, its name, its color, and the voice that fn8 recognized."""
+    name = escape(who["name"])
+    voice = ""
+    if who["recognized"]:
+        wrong = f'<button class="btn" type="button" title="This voice is not {name}">Not {data(name)}</button>'
+        voice = f'<div class="panel-row spk-voice">{voice_mark(who["name"])}<span>Recognized</span>{wrong}</div>'
+    return (
+        f'<div class="spk-block" role="group" aria-label="Speaker" data-speaker="{who["number"]}">'
+        f'<div class="panel-row"><span class="label">Speaker</span>{help_tip("Speaker", TIP_SPEAKER, _sub_tip)}{spk_cell(who["number"])}'
+        f'<button class="spk-name" type="button" title="{name}: Enter or a double-click changes the name" data-content>{name}</button>'
+        f'<div class="spk-block-end">{more or icon_button("more", "More", attrs=OPENS_MENU)}</div></div>'
+        f'<div class="panel-row" title="The color of the lines of {name}"><span class="label">Color</span><div class="spk-block-end">{speaker_palette(who["color"])}</div></div>'
+        f"{voice}</div>"
+    )
+
+
+def filter_lines(lines: list[tuple], filter_by: int, unsure: tuple[int, ...]) -> list[int]:
+    """The numbers of the lines that the list shows. `filter_by`: 0 (all), -1 (unsure) or the number of a speaker."""
+    return [index for index, line in enumerate(lines, 1) if filter_by == 0 or (filter_by == -1 and index in unsure) or line[3] == filter_by]
+
+
+def filter_menu(speakers: list[dict], lines: list[tuple], filter_by: int, unsure: tuple[int, ...], active: int = 0) -> str:
+    """The list of the filter: All, Unsure, then each speaker that has a line, each with its count."""
+
+    def item(value: int, label: str) -> str:
+        checked = ' aria-checked="true"' if value == filter_by else ""
+        return (
+            f'<div class="menu-item{" is-active" if value == active else ""}" role="menuitemradio" tabindex="-1"{checked}>'
+            f'<span class="spk-item">{label}</span>{data(str(len(filter_lines(lines, value, unsure))), "hint")}</div>'
+        )
+
+    rows = item(0, "<span>All</span>") + (item(-1, "<span>Unsure</span>") if unsure else "") + '<div class="menu-separator" role="separator"></div>'
+    rows += "".join(item(who["number"], spk_cell(who["number"]) + data(escape(who["name"]))) for who in workspace_lanes(speakers, lines))
+    return f'<div class="menu menu--list" role="menu" aria-label="Lines of">{rows}</div>'
+
+
+def speaker_list(
+    speakers: list[dict],
+    lines: list[tuple],
+    selected: int = 0,
+    filter_by: int = 0,
+    unsure: tuple[int, ...] = (),
+    tag: str = "",
+    more: str = "",
+) -> str:
+    """The lines of a clip with speakers: each row has the start, the cell of its speaker and the words."""
+    shown = filter_lines(lines, filter_by, unsure)
+    hidden = {who["number"] for who in speakers if who["hidden"]}
+    rows = ""
+    for index in shown:
+        first, last, text, number = lines[index - 1]
+        chosen = index == selected
+        off = number in hidden
+        who = by_number(speakers, number)
+        doubt = index in unsure and not off
+        note = ". This speaker is hidden." if off else ". fn8 is not sure of the speaker." if doubt else ""
+        rows += (
+            f'<li class="sub-row{" is-off" if off else ""}" role="option" aria-selected="{"true" if chosen else "false"}" tabindex="{"0" if chosen else "-1"}" '
+            f'data-line="{index}" data-speaker="{number}" title="{clock(first)} to {clock(last)} · {escape(who["name"])}{note}">'
+            f'{data(clock(first), "sub-time")}{spk_cell(number, "is-unsure" if doubt else "")}{data(escape(text), "sub-text")}</li>'
+        )
+    count = str(len(lines)) if filter_by == 0 else f"{len(shown)}/{len(lines)}"
+    if filter_by > 0:
+        value = spk_cell(filter_by) + data(escape(by_number(speakers, filter_by)["name"]))
+    else:
+        value = "<span>Unsure</span>" if filter_by else "<span>All</span>"
+    filter_html = ""
+    if len(workspace_lanes(speakers, lines)) > 1:
+        filter_html = (
+            f'<button class="select spk-filter" type="button" aria-haspopup="listbox" aria-label="Lines of" data-filter="{filter_by}" '
+            f'title="Show the lines of one speaker"><span class="spk-item">{value}</span>{ico("down")}</button>'
+        )
+    tag_html = f'<span class="kind-tag" title="From the mixed sound">{tag}</span>' if tag else ""
+    tip = TIP_SUB_LINES_MIX if tag else TIP_SUB_LINES
+    return (
+        f'<div class="sub-head"><span class="label">Lines</span>{data(count, "sub-count")}{tag_html}{help_tip("Lines", tip, _sub_tip)}'
+        f'<div class="sub-head-end">{filter_html}{more or icon_button("more", "More", attrs=OPENS_MENU)}</div></div>'
+        f'<ul class="sub-list sub-list--speakers" role="listbox" aria-label="Lines">{rows}</ul>'
+    )
+
+
+def speaker_menu(who: dict, active: str = "") -> str:
+    """The More menu of a speaker. Merge into opens the list of the other speakers."""
+    name = escape(who["name"])
+
+    def item(label: str, end: str = "", popup: bool = False) -> str:
+        attrs = ' aria-haspopup="menu" aria-expanded="true"' if popup and label == active else ' aria-haspopup="menu"' if popup else ""
+        return f'<div class="menu-item{" is-active" if label == active else ""}" role="menuitem" tabindex="-1"{attrs}><span>{label}</span>{end}</div>'
+
+    return (
+        f'<div class="menu" role="menu" aria-label="Speaker {who["number"]}: {name}">'
+        + item("Rename", hint("Enter"))
+        + item("Show" if who["hidden"] else "Hide", hint("H"))
+        + item("Show only", hint("Shift+H"))
+        + '<div class="menu-separator" role="separator"></div>'
+        + item("Merge into", ico("fold"), popup=True)
+        + "</div>"
+    )
+
+
+def merge_menu(speakers: list[dict], lines: list[tuple], who: dict, active: int = 0) -> str:
+    """The list of Merge into: each other speaker with a lane. A key from 1 to 7 selects one."""
+    rows = "".join(
+        f'<div class="menu-item{" is-active" if other["number"] == active else ""}" role="menuitem" tabindex="-1" '
+        f'title="Give each line of {escape(who["name"])} to {escape(other["name"])}"><span class="spk-item">{spk_cell(other["number"])}'
+        f'{data(escape(other["name"]))}</span>{hint(str(other["number"]))}</div>'
+        for other in workspace_lanes(speakers, lines)
+        if other["number"] != who["number"]
+    )
+    return f'<div class="menu" role="menu" aria-label="Merge into">{rows}</div>'
+
+
+def name_menu(names: list[str], active: str = "") -> str:
+    """The voices that fn8 remembers and whose name starts with the typed letters, while the user types a name."""
+    rows = "".join(
+        f'<div class="menu-item{" is-active" if name == active else ""}" role="menuitem" tabindex="-1" title="This speaker is {escape(name)}">'
+        f'<span class="spk-item">{ico("voice")}{data(escape(name))}</span></div>'
+        for name in names
+    )
+    return f'<div class="menu" role="menu" aria-label="Voices">{rows}</div>'
+
+
+def pop_group(text: str, first: float, last: float, at: float, size: int = 3) -> tuple[list[str], int]:
+    """The group of Word pop at the time `at`, and the current word in it. The words share the time.
+
+    `size`: the words of a group: 3, or fewer if 3 words are wider than the picture (section 18.7).
+    """
+    words = text.split()
+    index = min(len(words) - 1, int((at - first) / (last - first) * len(words)))
+    start = index - index % size
+    return words[start : start + size], index - start
+
+
+def speaker_stage(
+    speakers: list[dict],
+    lines: list[tuple],
+    at: float,
+    height: int,
+    style: str = "line",
+    size: str = "M",
+    font: str = "",
+    selected: int = 0,
+    top: float | None = None,
+    highlight: str = SUB_YELLOW,
+    group: int = 3,
+) -> str:
+    """The subtitles on the picture at the time `at`: 1 line, or 2 lines of 2 speakers, each in the color of its speaker.
+
+    The lower slot is at the position of the style. The upper slot is SLOT_STEP text heights above it. If the
+    upper slot has no room above, it is below the lower slot. `group`: the words of a group of Word pop.
+    """
+    slots = line_slots(speakers, lines)
+    hidden = {who["number"] for who in speakers if who["hidden"]}
+    base = SUB_DEFAULT_Y[style] if top is None else top
+    step = SLOT_STEP * SUB_SIZES[style][size] * 100
+    blocks = ""
+    for index, (first, last, text, number) in enumerate(lines, 1):
+        if not first <= at < last or number in hidden:
+            continue
+        slot = slots.get(index, "")
+        words, now = pop_group(text, first, last, at, group) if style == "pop" else ([text], -1)
+        place = base if slot != "upper" else base - step if base - 2 * step > 0 else base + step
+        color = by_number(speakers, number)["color"]
+        blocks += video_subs(
+            words,
+            style,
+            size,
+            now,
+            height,
+            top=round(place, 2),
+            color=color,
+            # A group of 1 word has no second word to differ from: it keeps the color of its speaker.
+            highlight=color if len(words) == 1 else highlight,
+            font=font,
+            state="is-selected" if index == selected and style == "pop" else "",
+            attrs=f'data-slot="{slot or "single"}" data-speaker="{number}" data-line="{index}" ',
+        )
+    return blocks
+
+
+def split_job(percent: int, detail: str) -> str:
+    """The second part of a subtitles job in the panel: fn8 finds who speaks each line."""
+    return (
+        '<div class="size-meter sub-job" data-state="running" role="status" aria-live="polite"><span class="label">Splitting voices</span>'
+        f'<div class="size-meter-figure">{data(f"{percent}%")}</div>'
+        f'<div class="progress" role="progressbar" aria-valuenow="{percent}" aria-valuemin="0" aria-valuemax="100" aria-label="Subtitles progress">'
+        f'<div class="progress-fill" style="width: {percent}%"></div></div>'
+        f'<div class="size-meter-format">{data(detail)}</div></div>'
+    )
+
+
+def limit_bar() -> str:
+    """fn8 found more voices than a clip has speakers."""
+    return infobar("warning", "Speaker limit", "9 voices", TIP_SPEAKER_LIMIT, role="status", tip_cls=_sub_tip)
+
+
+def not_split_bar(model: bool = True) -> str:
+    """The lines of a clip that fn8 did not split by voice. `model`: the voice model is on the disk."""
+    if model:
+        return infobar("info", "Not split", tip=TIP_NOT_SPLIT, actions=button("Split voices"), role="status", tip_cls=_sub_tip)
+    return infobar("info", "Voice model", tip=TIP_VOICE_MODEL, actions=button("Download"), role="status", tip_cls=_sub_tip)
+
+
+def speakers_panel(
+    speakers: list[dict],
+    lines: list[tuple],
+    selected: int = 0,
+    chosen: int = 0,
+    style: str = "line",
+    font: str = SUB_FONT,
+    filter_by: int = 0,
+    unsure: tuple[int, ...] = (),
+    tag: str = "",
+    bar: str = "",
+    more: str = "",
+    block_more: str = "",
+) -> str:
+    """The tab Subtitles of a clip with speakers: the style, the speaker of the selection, the lines."""
+    current = chosen or (lines[selected - 1][3] if selected else 0)
+    block = speaker_block(by_number(speakers, current), block_more) if current else ""
+    return speaker_style(style, font=font) + block + bar + speaker_list(speakers, lines, selected, filter_by, unsure, tag, more)
+
+
+def speakers_editor(
+    title: str,
+    clip: dict,
+    speakers: list[dict],
+    lines: list[tuple],
+    at: float,
+    selected: int = 0,
+    chosen: int = 0,
+    style: str = "line",
+    font: str = SUB_FONT,
+    unfolded: tuple[int, ...] = (),
+    clip_unfolded: bool = False,
+    tracks: list[tuple[str, int, bool]] | None = None,
+    unsure: tuple[int, ...] = (),
+    rename: tuple[int, str, str] | None = None,
+    drag: tuple[int, int] | None = None,
+    filter_by: int = 0,
+    tag: str = "",
+    bar: str = "",
+    more: str = "",
+    block_more: str = "",
+    extra: str = "",
+    timeline_extra: str = "",
+) -> str:
+    """One editor screen in the workspace Subtitles. The picture shows the lines at the time `at`."""
+    tracks = TRACKS if tracks is None else tracks
+    picture = EDITOR_ROOM - workspace_height(speakers, lines, unfolded, clip_unfolded, tracks) - 2
+    return editor(
+        title,
+        time=f"<b>{clock(at)}</b> / 0:30.0",
+        line=speaker_timeline(30, clip["scene"].split()[0], speakers, lines, at, selected, chosen, unfolded, clip_unfolded, tracks, unsure, rename, drag, timeline_extra),
+        panel=panel_tabs("Subtitles") + speakers_panel(speakers, lines, selected, chosen, style, font, filter_by, unsure, tag, bar, more, block_more),
+        panel_label="Subtitles",
+        tool_row=line_tools(speakers, lines, selected),
+        stage=speaker_stage(speakers, lines, at, picture, style, font="" if font == SUB_FONT else font, selected=selected),
+        extra=extra,
+        queue=QUEUE_IDLE,
+        copy=copy_button("save"),
+        top=buffer_topbar("library", "auto"),
+        mode="Subtitles",
+        **clip,
+    )
+
+
+def editor_speakers() -> str:
+    """The workspace with 7 speakers. Mira and the owner speak at the same time: 2 lines show, each in its color."""
+    return speakers_editor("Editor, Subtitles workspace, 7 speakers", TEAM, TEAM_SPEAKERS, TEAM_LINES, TEAM_AT, TEAM_LINE, unsure=TEAM_UNSURE)
+
+
+def editor_speakers_2() -> str:
+    """2 speakers: the owner, and the 1 voice that the split found in the Discord track."""
+    return speakers_editor("Editor, Subtitles workspace, 2 speakers", FLICK, FLICK_SPEAKERS, FLICK_SPOKEN, FLICK_AT, FLICK_LINE)
+
+
+def editor_speakers_1() -> str:
+    """1 speaker: the clip has no Discord track, so each line is a line of the owner."""
+    return speakers_editor("Editor, Subtitles workspace, 1 speaker", SOLO, SOLO_SPEAKERS, SOLO_LINES, 6.9, 2, tracks=SOLO_TRACKS)
+
+
+def editor_speakers_rename() -> str:
+    """The user types a name in the lane of speaker 4. fn8 remembers a voice with that start, and it shows the name."""
+    names = f'<div class="mock-menu" style="top: 116px; left: 48px">{name_menu(["Lena"], "Lena")}</div>'
+    return speakers_editor(
+        "Editor, Subtitles workspace, a speaker name in edit",
+        TEAM,
+        TEAM_SPEAKERS,
+        TEAM_LINES,
+        5.6,
+        chosen=4,
+        unsure=TEAM_UNSURE,
+        rename=(4, "Le", ""),
+        timeline_extra=names,
+    )
+
+
+def editor_speakers_menu() -> str:
+    """The More menu of a speaker, and the list of Merge into: the split found the voice of Mira 2 times."""
+    who = by_number(TEAM_SPEAKERS, 7)
+    open_more = icon_button("more", "More", attrs=OPENS_MENU + ' aria-expanded="true"')
+    menus = (
+        f'<div class="mock-menu" style="top: 305px; right: 16px">{speaker_menu(who, "Merge into")}</div>'
+        f'<div class="mock-menu" style="top: 398px; right: 184px">{merge_menu(TEAM_SPEAKERS, TEAM_LINES, who, 2)}</div>'
+    )
+    return speakers_editor(
+        "Editor, Subtitles workspace, speaker menu and Merge into",
+        TEAM,
+        TEAM_SPEAKERS,
+        TEAM_LINES,
+        12.7,
+        chosen=7,
+        unsure=TEAM_UNSURE,
+        block_more=open_more,
+        extra=menus,
+    )
+
+
+def editor_speakers_move() -> str:
+    """The user drags line 20 from the lane of speaker 7 to the lane of Jonas. The key 3 does the same."""
+    return speakers_editor(
+        "Editor, Subtitles workspace, a line on its way to a different speaker",
+        TEAM,
+        TEAM_SPEAKERS,
+        TEAM_LINES,
+        24.3,
+        20,
+        unsure=TEAM_UNSURE,
+        drag=(20, 3),
+    )
+
+
+def editor_speakers_hidden() -> str:
+    """Show only on the owner: each other speaker is hidden, so the video has only the lines of the owner."""
+    speakers = [{**who, "hidden": who["number"] != 1} for who in TEAM_SPEAKERS]
+    return speakers_editor("Editor, Subtitles workspace, only the lines of the owner show", TEAM, speakers, TEAM_LINES, TEAM_AT, 8, unsure=TEAM_UNSURE)
+
+
+def editor_speakers_pop() -> str:
+    """2 lines at the same time in the style Word pop: 2 groups of words, each in the color of its speaker."""
+    return speakers_editor(
+        "Editor, Subtitles workspace, Word pop with 2 speakers at the same time",
+        TEAM,
+        TEAM_SPEAKERS,
+        TEAM_LINES,
+        TEAM_AT,
+        TEAM_LINE,
+        style="pop",
+        font="Impact",
+        unsure=TEAM_UNSURE,
+    )
+
+
+def editor_speakers_unfold() -> str:
+    """The lane of Mira is unfolded: the voice shows below the bars, so the user sees where a line must end."""
+    return speakers_editor(
+        "Editor, Subtitles workspace, an unfolded lane", TEAM, TEAM_SPEAKERS, TEAM_LINES, TEAM_AT, TEAM_LINE, unfolded=(2,), unsure=TEAM_UNSURE
+    )
+
+
+def editor_speakers_clip() -> str:
+    """The video and the sound lanes are unfolded in the workspace. The player keeps 184 px."""
+    return speakers_editor(
+        "Editor, Subtitles workspace, video and sound unfolded", TEAM, TEAM_SPEAKERS, TEAM_LINES, TEAM_AT, TEAM_LINE, clip_unfolded=True, unsure=TEAM_UNSURE
+    )
+
+
+def editor_speakers_filter() -> str:
+    """The list shows the lines of Mira only, and the list of the filter is open."""
+    choices = f'<div class="mock-menu" style="top: 417px; right: 50px">{filter_menu(TEAM_SPEAKERS, TEAM_LINES, 2, TEAM_UNSURE, 2)}</div>'
+    return speakers_editor(
+        "Editor, Subtitles workspace, the lines of one speaker", TEAM, TEAM_SPEAKERS, TEAM_LINES, TEAM_AT, TEAM_LINE, unsure=TEAM_UNSURE, filter_by=2, extra=choices
+    )
+
+
+def editor_speakers_limit() -> str:
+    """fn8 found 9 voices. A clip has 7 speakers at most, so 2 voices went to the nearest speaker, and their lines are not sure."""
+    return speakers_editor(
+        "Editor, Subtitles workspace, more than 7 voices",
+        TEAM,
+        TEAM_SPEAKERS,
+        TEAM_LINES,
+        24.3,
+        20,
+        unsure=(4, 11, 15, 20),
+        filter_by=-1,
+        bar=limit_bar(),
+    )
+
+
+def editor_speakers_mix() -> str:
+    """An old clip with one Mix track: the split runs on the mixed sound, and the owner is one of its speakers."""
+    return speakers_editor(
+        "Editor, Subtitles workspace, old clip with one Mix lane", WIDOW, WIDOW_SPEAKERS, WIDOW_SPOKEN, 11.3, 3, tracks=MIX_TRACKS, unsure=(2,), tag="Mix"
+    )
+
+
+def editor_speakers_not_split() -> str:
+    """Subtitles that an older fn8 version made: each Discord line has the speaker 2, and Split voices starts the voice split."""
+    return speakers_editor(
+        "Editor, Subtitles workspace, voices not split", FLICK, FLICK_SPEAKERS, FLICK_SPOKEN, FLICK_AT, FLICK_LINE, bar=not_split_bar()
+    )
+
+
+def editor_speakers_keys() -> str:
+    """The Keys list of the workspace: the keys 1 to 7 are the speakers."""
+    return speakers_editor(
+        "Editor, Subtitles workspace, keys", TEAM, TEAM_SPEAKERS, TEAM_LINES, TEAM_AT, TEAM_LINE, unsure=TEAM_UNSURE, extra=keys_list(SPEAKER_KEYS)
+    )
+
+
+def team_states(selected: int = 0) -> tuple[tuple[float, float, str, str], ...]:
+    """The lines of the clip `Team wipe` for the one subtitle lane of the tab Export."""
+    return tuple((first, last, text, "is-selected" if index == selected else "") for index, (first, last, text, _) in enumerate(TEAM_LINES, 1))
+
+
+def team_editor(title: str, panel: str, tab: str, lines: bool = True, queue: str = "") -> str:
+    """The clip `Team wipe` outside the workspace: the timeline of section 6 with one subtitle lane."""
+    words = speaker_stage(TEAM_SPEAKERS, TEAM_LINES, TEAM_AT, 330) if lines else ""
+    return editor(
+        title,
+        time=f"<b>{clock(TEAM_AT)}</b> / 0:30.0",
+        line=timeline(
+            30,
+            "overwatch",
+            0,
+            30,
+            TEAM_AT,
+            subs=team_states() if lines else (),
+            subs_slots=line_slots(TEAM_SPEAKERS, TEAM_LINES),
+            levels=clip_levels(TEAM_SPEAKERS, TEAM_LINES, 30),
+        ),
+        panel=panel_tabs(tab) + panel,
+        panel_label=tab,
+        tool_row=tools(undo=lines),
+        stage=words,
+        queue=queue or QUEUE_IDLE,
+        copy=copy_button("save" if lines else "original"),
+        top=buffer_topbar("library", "auto"),
+        **TEAM,
+    )
+
+
+def editor_speakers_export() -> str:
+    """The tab Export of the same clip: the user left the workspace with U. The timeline of section 6 is back."""
+    panel = version_targets(("18.6", "18.6", "18.6"), "20 MB") + size_meter("18.6", "20 MB", 93, "1600 x 900 · 60 fps · 30.0 s") + version_actions("save")
+    return team_editor("Editor, 7 speakers, Export tab", panel, "Export")
+
+
+def editor_speakers_running() -> str:
+    """The second part of the subtitles job: fn8 has the words and finds the speaker of each Discord line."""
+    panel = split_job(84, "24.1/30.0 s · Discord") + sub_actions(SUB_CANCEL)
+    return team_editor("Editor, subtitles, voice split in progress", panel, "Subtitles", lines=False, queue=queue_button(running=1, percent=84))
+
+
+# ---- Settings > Subtitles: the voice model and the voices that fn8 remembers.
+
+
+def voice_model_row(state: str = "ready", percent: int = 0) -> str:
+    """The row Voice model. `state`: "none", "downloading", "failed" (as "none": the info bar is below the row) or "ready"."""
+    if state == "downloading":
+        control = (
+            f'<div class="progress model-progress" role="progressbar" aria-label="Download progress" aria-valuenow="{percent}" aria-valuemin="0" aria-valuemax="100">'
+            f'<div class="progress-fill" style="width: {percent}%"></div></div>{data("13/38 MB")}{button("Cancel")}'
+        )
+    elif state == "ready":
+        control = mark("ok") + data("38 MB") + button("Remove")
+    else:
+        control = data("38 MB") + button("Download")
+    return sub_setting("Voice model", TIP_VOICE_MODEL_READY if state == "ready" else TIP_VOICE_MODEL, control, f'data-voice-model="{state}"')
+
+
+def voice_row(name: str, clips: int, day: str) -> str:
+    """One voice that fn8 remembers: the name, the count of its clips, the day of the last clip, and Remove."""
+    count = f"{clips} clip" + ("" if clips == 1 else "s")
+    return (
+        f'<li class="voice" aria-label="{escape(name)}, {count}">{ico("voice")}<span class="voice-name" data-content>{escape(name)}</span>'
+        f'{data(f"{count} · {day}", "voice-data")}{icon_button("cross", f"Remove {escape(name)}", cls="icon-btn--quiet voice-remove")}</li>'
+    )
+
+
+def voices_block(voices: list[tuple[str, int, str]], more: str = "", on: bool = True) -> str:
+    """The switch Remember voices, then the voices with their count. `more`: the More button with its open menu."""
+    rows = "".join(voice_row(*voice) for voice in voices)
+    listed = f'<ul class="voice-list" aria-label="Voices">{rows}</ul>' if voices else '<p class="voice-empty">No voices</p>'
+    more_html = (more or icon_button("more", "More", attrs=OPENS_MENU)) if voices else ""
+    return (
+        sub_setting("Remember voices", TIP_REMEMBER, switch("Remember voices", on), "data-remember-voices")
+        + f'<div class="voice-head" data-voices="{len(voices)}"><div class="setting-name"><span>Voices</span>{help_tip("Voices", TIP_VOICES)}'
+        + f'{data(str(len(voices)), "game-count")}</div><div class="voice-head-end">{more_html}</div></div>'
+        + listed
+    )
+
+
+def voices_view(title: str, rows: str, **more) -> str:
+    more.setdefault("queue", QUEUE_IDLE)
+    return settings("Subtitles", rows, title=title, fill=True, top=buffer_topbar("settings", "auto"), sections=PC_SECTIONS, **more)
+
+
+def settings_subtitles_voices() -> str:
+    """Settings > Subtitles with the voice model on the disk and 5 voices."""
+    return voices_view("Settings, Subtitles, voices", subtitle_rows("ready", auto=True) + voice_model_row() + voices_block(VOICES))
+
+
+def settings_subtitles_voices_empty() -> str:
+    """The speech model is on the disk, the voice model is not, and fn8 remembers no voice."""
+    return voices_view("Settings, Subtitles, no voice model and no voices", subtitle_rows("ready") + voice_model_row("none") + voices_block([]))
+
+
+def components_speakers() -> str:
+    """Each state of section 22 on one sheet."""
+    global _sub_tip
+    _sub_tip = ""
+    try:
+        return speakers_sheet()
+    finally:
+        _sub_tip = "help--end"
+
+
+def speakers_sheet() -> str:
+    """The content of the sheet. A tooltip opens to the right of its glyph."""
+
+    def picture(label: str, content: str, crop: bool = False) -> str:
+        return specimen(label, stage_specimen((crop_frame(0.5, "506 x 900") if crop else "") + content))
+
+    def lanes(label: str, content: str) -> str:
+        return row(specimen(label, content))
+
+    def panel_part(label: str, content: str) -> str:
+        return specimen(label, content, "specimen--panel")
+
+    def setting_part(label: str, content: str, room: int = 0) -> str:
+        return specimen(label, f'<div style="width: 520px; padding-bottom: {room}px">{content}</div>')
+
+    def tool_part(label: str, content: str) -> str:
+        return row(specimen(label, f'<div style="width: 928px">{content}</div>'))
+
+    def on(at: float = TEAM_AT, speakers: list[dict] | None = None, **more) -> str:
+        """The lines of the clip `Team wipe` on the small picture of a specimen: it is 178 px high."""
+        return speaker_stage(TEAM_SPEAKERS if speakers is None else speakers, TEAM_LINES, at, 178, **more)
+
+    def one(who: dict) -> str:
+        """One line in the color of one speaker."""
+        return video_subs(["pull them in, pull them in"], height=178, color=who["color"], attrs=f'data-slot="single" data-speaker="{who["number"]}" ')
+
+    def stage(speakers: list[dict] | None = None, **more) -> str:
+        return speaker_timeline(30, "overwatch", TEAM_SPEAKERS if speakers is None else speakers, TEAM_LINES, TEAM_AT, unsure=TEAM_UNSURE, **more)
+
+    only_owner = [{**who, "hidden": who["number"] != 1} for who in TEAM_SPEAKERS]
+    two_hidden = [{**who, "hidden": who["number"] in (4, 6)} for who in TEAM_SPEAKERS]
+    mira, four, owner = (by_number(TEAM_SPEAKERS, number) for number in (2, 4, 1))
+    summary = f'<div class="timeline timeline--subs" style="--seconds: 30">{sub_lane(team_states(TEAM_LINE), "", 30, line_slots(TEAM_SPEAKERS, TEAM_LINES))}</div>'
+    names = "".join(
+        f'<tr><td>{spk_cell(number)}</td><td data-doc>{label}</td><td><div class="inline-control"><div class="sub-colors" role="radiogroup" aria-label="Color of speaker {number}">'
+        f'<button class="sub-swatch" type="button" role="radio" aria-checked="true" aria-label="{label}" title="{label} · {color}"><i style="background: {color}"></i></button></div>'
+        f'{data(color)}</div></td></tr>'
+        for number, (label, color) in enumerate(SPEAKER_COLORS, 1)
+    )
+    color_head = "".join(doc("th", text) for text in ("Speaker", "Color at the start", "Value"))
+    body = (
+        doc("h1", "fn8 v2 components: speakers")
+        + doc(
+            "p",
+            "The subtitles know who speaks. The Mic track is the owner, and fn8 splits the Discord track by voice into 6 speakers at most. "
+            "In the UI, a speaker is its number, its name and its lane. The color of a speaker is content of the video: it shows on the picture and in a swatch. "
+            'Add "#light" to the address for the light theme.',
+            "sheet-lead",
+        )
+        + doc("h2", "The 7 colors: each speaker starts with the color of its number")
+        + f'<table class="sheet-table" style="max-width: 560px"><thead><tr>{color_head}</tr></thead><tbody>{names}</tbody></table>'
+        + doc("h2", "On the picture: one line in each of the 7 colors")
+        + row(*(picture(f"{number}: {label}", one(speaker(number))) for number, (label, _) in enumerate(SPEAKER_COLORS, 1)))
+        + doc("h2", "On the picture: 2 speakers at the same time")
+        + row(
+            picture("Line, M: Mira started first and has the lower slot, the owner has the upper slot", on()),
+            picture("Line, L", on(size="L")),
+            picture("Word pop, M: 2 groups of words, each with 1 current word", on(style="pop")),
+            picture("Word pop with the crop 9:16: 1 word fits", on(style="pop", size="S", group=1), crop=True),
+        )
+        + row(
+            picture("0.5 s later, the line of Mira is over: the line of the owner stays in the upper slot", on(10.3)),
+            picture("The block is at the top of the picture: the second line is below the first line", on(top=10)),
+            picture("Mira is hidden: the line of the owner shows alone, in the lower slot", on(speakers=[{**who, "hidden": who["number"] == 2} for who in TEAM_SPEAKERS])),
+            picture("No name is before a line: the color gives the speaker", on(17.3)),
+        )
+        + doc("h2", "Timeline of the workspace: one lane for each speaker, and the video and the sound lanes as 1 thin row")
+        + lanes("7 speakers, each lane folded: 232 px. Line 7 is selected, and lines 11 and 20 are not sure (a dashed bar).", stage(selected=TEAM_LINE))
+        + lanes("The lane of Mira is unfolded: the voice below the bars, the count of the lines and the track", stage(selected=TEAM_LINE, unfolded=(2,)))
+        + lanes("Speakers 4 and 6 are hidden: an inverse toggle, a gray name, dashed bars with no fill", stage(speakers=two_hidden))
+        + lanes("Show only on the owner", stage(speakers=only_owner))
+        + lanes("A drag of line 20 from speaker 7 to Jonas: the lane below the pointer has a frame", stage(selected=20, drag=(20, 3)))
+        + lanes("The user types a name in the lane of speaker 4", stage(chosen=4, rename=(4, "Le", "")))
+        + lanes("The video and the sound lanes are unfolded", stage(selected=TEAM_LINE, clip_unfolded=True))
+        + lanes("2 speakers", speaker_timeline(30, "valorant", FLICK_SPEAKERS, FLICK_SPOKEN, FLICK_AT, FLICK_LINE))
+        + lanes("1 speaker: a clip with a Game track and a Mic track", speaker_timeline(30, "valorant", SOLO_SPEAKERS, SOLO_LINES, 6.9, 2, tracks=SOLO_TRACKS))
+        + doc("h2", "Timeline of the tab Export: one subtitle lane. 2 lines at the same time have a bar of half the height.")
+        + lanes("The upper bar is the upper line on the picture", summary)
+        + doc("h2", "The tools row of the workspace: the actions of the selected line")
+        + tool_part("Line 7 of Mira is selected. The cells move the line: the keys 1 to 7.", line_tools(TEAM_SPEAKERS, TEAM_LINES, TEAM_LINE))
+        + tool_part("The caret is between 2 words: Split is on", line_tools(TEAM_SPEAKERS, TEAM_LINES, TEAM_LINE, split=True))
+        + tool_part("No line is selected", line_tools(TEAM_SPEAKERS, TEAM_LINES))
+        + tool_part("2 speakers: New makes speaker 3", line_tools(FLICK_SPEAKERS, FLICK_SPOKEN, FLICK_LINE))
+        + doc("h2", "The speaker of the selection, in the right panel")
+        + row(
+            panel_part("fn8 recognized the voice: the mark, Recognized, and Not Mira", speaker_block(mira)),
+            panel_part("A speaker with no name", speaker_block(four)),
+            panel_part("The owner: the voice of the Mic track", speaker_block(owner)),
+        )
+        + row(
+            panel_part("A color from the hex field: no swatch is checked", speaker_block({**four, "color": "#B0FF00"})),
+            specimen("More menu of a speaker", speaker_menu(four)),
+            specimen("Merge into: the other speakers", merge_menu(TEAM_SPEAKERS, TEAM_LINES, four, 2)),
+            specimen("The voices that start with the typed letters", name_menu(["Lena"], "Lena")),
+        )
+        + doc("h2", "The lines: each row has the cell of its speaker")
+        + row(
+            panel_part("All lines. A dashed cell: fn8 is not sure.", speaker_list(TEAM_SPEAKERS, TEAM_LINES, TEAM_LINE, unsure=TEAM_UNSURE)),
+            panel_part("The lines of Mira", speaker_list(TEAM_SPEAKERS, TEAM_LINES, TEAM_LINE, 2, TEAM_UNSURE)),
+            panel_part("The lines that are not sure", speaker_list(TEAM_SPEAKERS, TEAM_LINES, 11, -1, TEAM_UNSURE)),
+        )
+        + row(
+            panel_part("Speakers 4 and 6 are hidden: a line through the words", speaker_list(two_hidden, TEAM_LINES, TEAM_LINE, unsure=TEAM_UNSURE)),
+            panel_part("An old clip: the tag Mix", speaker_list(WIDOW_SPEAKERS, WIDOW_SPOKEN, 3, tag="Mix")),
+            specimen("The list of the filter", filter_menu(TEAM_SPEAKERS, TEAM_LINES, 0, TEAM_UNSURE, 2)),
+            specimen("More menu of the lines", menu(SPEAKER_LINES_MENU, aria="Subtitles")),
+        )
+        + doc("h2", "The job and the info bars of the panel")
+        + row(
+            panel_part("The second part of a subtitles job", split_job(84, "24.1/30.0 s · Discord") + sub_actions(SUB_CANCEL)),
+            panel_part("The second part on an old clip", split_job(84, "24.1/30.0 s · Mix") + sub_actions(SUB_CANCEL)),
+        )
+        + row(
+            panel_part("More than 7 voices", limit_bar()),
+            panel_part("Subtitles of an older fn8 version", not_split_bar()),
+            panel_part("The same, and the voice model is not on the disk", not_split_bar(model=False)),
+        )
+        + doc("h2", "Settings > Subtitles")
+        + row(
+            setting_part("The voice model is not on the disk", voice_model_row("none")),
+            setting_part("The download runs", voice_model_row("downloading", 35)),
+            setting_part("The download failed: the info bar of section 18", voice_model_row("failed") + sub_bar("download", "")),
+        )
+        + row(
+            setting_part("The voice model is on the disk", voice_model_row()),
+            setting_part("Remember voices is off: fn8 keeps the voices that it has, and it uses none", voices_block(VOICES[:2], on=False)),
+        )
+        + row(
+            setting_part("5 voices", voices_block(VOICES)),
+            setting_part("No voice", voices_block([])),
+            specimen("More menu of Voices", menu([("Remove all", "", "")], aria="Voices")),
+        )
+        + doc("h2", "Snackbars and keys")
+        + row(
+            specimen("Merge into, Undo for 8 s", snackbar("check", "Merged", actions=data("Speaker 7 · Mira") + button("Undo", "Ctrl+Z"))),
+            specimen("Remove of a voice, Undo for 8 s", snackbar("", "Voice removed", actions=data("Lena") + button("Undo", "Ctrl+Z"))),
+            specimen("Remove all, Undo for 8 s", snackbar("", "Voices removed", actions=data("5") + button("Undo", "Ctrl+Z"))),
+        )
+        + row(specimen("Keys: the workspace", keys_list(SPEAKER_KEYS)))
+    )
+    return page("Components: speakers", body, sheet=True)
+
+
+PAGES.update(
+    {
+        "editor-speakers": ("Editor: Subtitles workspace, 7 speakers", "One lane for each speaker, 2 lines at the same time on the picture", editor_speakers),
+        "editor-speakers-2": ("Editor: Subtitles workspace, 2 speakers", "The owner and 1 Discord voice", editor_speakers_2),
+        "editor-speakers-1": ("Editor: Subtitles workspace, 1 speaker", "A clip with no Discord track", editor_speakers_1),
+        "editor-speakers-rename": ("Editor: speakers, a name in edit", "The user types in the lane, and fn8 shows a voice that it remembers", editor_speakers_rename),
+        "editor-speakers-menu": ("Editor: speakers, More menu and Merge into", "2 speakers become 1", editor_speakers_menu),
+        "editor-speakers-move": ("Editor: speakers, a line to a different speaker", "A drag of a bar to a different lane, or a key from 1 to 7", editor_speakers_move),
+        "editor-speakers-hidden": ("Editor: speakers, Show only", "Only the lines of the owner show on the video", editor_speakers_hidden),
+        "editor-speakers-pop": ("Editor: speakers, Word pop", "2 groups of words at the same time", editor_speakers_pop),
+        "editor-speakers-unfold": ("Editor: speakers, an unfolded lane", "The voice shows below the bars", editor_speakers_unfold),
+        "editor-speakers-clip": ("Editor: speakers, video and sound unfolded", "The lanes of section 6 below the speaker lanes", editor_speakers_clip),
+        "editor-speakers-filter": ("Editor: speakers, the lines of one speaker", "The filter of the list and its open list", editor_speakers_filter),
+        "editor-speakers-limit": ("Editor: speakers, more than 7 voices", "The info bar Speaker limit and the lines that are not sure", editor_speakers_limit),
+        "editor-speakers-mix": ("Editor: speakers, old clip", "The split runs on the one Mix track", editor_speakers_mix),
+        "editor-speakers-not-split": ("Editor: speakers, voices not split", "Subtitles of an older version, and Split voices", editor_speakers_not_split),
+        "editor-speakers-keys": ("Editor: speakers, keys", "The Keys list of the workspace", editor_speakers_keys),
+        "editor-speakers-export": ("Editor: 7 speakers, Export tab", "Outside the workspace: one subtitle lane", editor_speakers_export),
+        "editor-speakers-running": ("Editor: speakers, voice split in progress", "The second part of the subtitles job", editor_speakers_running),
+        "settings-subtitles-voices": ("Settings: Subtitles, voices", "The voice model, Remember voices, and 5 voices", settings_subtitles_voices),
+        "settings-subtitles-voices-empty": ("Settings: Subtitles, no voices", "No voice model, no voice", settings_subtitles_voices_empty),
+        "components-speakers": ("Components: speakers", "Each state of the lanes, the picture, the tools row, the panel and the settings", components_speakers),
     }
 )
 

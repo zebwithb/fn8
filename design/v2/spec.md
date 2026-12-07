@@ -286,13 +286,15 @@ Version 2.1 (WP-D4, 2026-12-04) adds 5 edits and the sound lanes. The owner aske
 
 Section 18 adds the subtitles: the subtitle lane, the 2 tabs of the right panel (`Export` and `Subtitles`), and 16 editor mockups (section 18.2).
 
+Section 22 adds the speakers: while the tab `Subtitles` shows a clip with subtitles, the timeline has one lane for each speaker, the video and the sound lanes are 1 thin row, and the tools row has the actions of the selected line (the workspace `Subtitles`, 17 editor mockups, section 22.2).
+
 ### 6.1 Layout
 
 1. Header, 44 px: Back (arrow with the hint `Esc`), the title, one line of data (`Elden Ring · Thu 3 Dec, 23:05 · 1:00 · 1600 x 900 · 60 fps`), the size badge, `Copy` with the hint `Ctrl+C`, and `More`. The size badge and `Copy` show the version of the clip (section 16.5).
 2. `More` opens: `Favorite` (or `Unfavorite`), `Rename`, `Folder`, `Quick cut` (section 16.7), `Reset edits`, separator, `Delete`. These actions are not buttons in the header.
 3. Left, from top to bottom: the player, the transport row (28 px), the tools row (28 px), the timeline.
 4. Right, 320 px: the export panel. Section 18.4 gives this panel 2 tabs: `Export` and `Subtitles`.
-5. The timeline has a fixed height: 20 px for the ruler, 20 px for the text lane (only if the clip has a text item), 20 px for the subtitle lane (only if the clip has subtitles, section 18.6), 56 px for the video, 44 px for each sound lane, and 24 px for the times of the handles. The player gets the rest.
+5. The timeline has a fixed height: 20 px for the ruler, 20 px for the text lane (only if the clip has a text item), 20 px for the subtitle lane (only if the clip has subtitles, section 18.6), 56 px for the video, 44 px for each sound lane, and 24 px for the times of the handles. The player gets the rest. In the workspace `Subtitles` (section 22.5), each speaker has a lane of 24 px in the place of the subtitle lane, and the video and the sound lanes are 1 row of 20 px.
 
 The height of the player in a window of 1280 x 800 (measured in the mockups):
 
@@ -303,6 +305,9 @@ The height of the player in a window of 1280 x 800 (measured in the mockups):
 | 1 lane (`Mix`) | 144 px | 440 px |
 | 3 lanes and the subtitle lane | 252 px | 332 px |
 | 1 lane (`Mix`) and the subtitle lane | 164 px | 420 px |
+| Workspace `Subtitles`, 7 speakers | 232 px | 352 px |
+| Workspace `Subtitles`, 2 speakers | 112 px | 472 px |
+| Workspace `Subtitles`, 1 speaker | 88 px | 496 px |
 
 ### 6.2 Transport
 
@@ -337,6 +342,8 @@ The marks on the timeline:
 A click in a body moves the playhead. A drag of a handle changes the selection, as before.
 
 Section 20.7 adds the highlights lane: the first lane below the ruler, with one diamond for each highlight of the clip. It shows only for a clip with a highlight.
+
+Section 22.5 adds the speaker lanes of the workspace `Subtitles`, and the fold of a lane. In the tab `Export`, 2 lines that show at the same time have a bar of half the height in the subtitle lane (section 22.8, rule 10).
 
 ### 6.4 Targets
 
@@ -418,7 +425,7 @@ Rules:
 2. `Save as new` and `Quick cut` (before: `Export` and `Save copy`) make a new clip. The new clip has no edits. It has one sound track, so its editor shows one `Mix` lane.
 3. `Reset edits` in the `More` menu removes all edits of the clip. `Undo` brings them back.
 4. `Undo` (Ctrl+Z) takes back the last edit. Ctrl+Y does it again. The steps live until the user leaves the editor. `Undo` is disabled if there is no step.
-5. The tools row, from left to right: `Split`, `Remove`, `SPEED` with 4 segments, `CROP` with 2 segments, `Text`, and `Undo` at the right. `Split`, `Remove` and `SPEED` apply to the part at the playhead. `SPEED` and `Remove` show the state of that part.
+5. The tools row, from left to right: `Split`, `Remove`, `SPEED` with 4 segments, `CROP` with 2 segments, `Text`, and `Undo` at the right. `Split`, `Remove` and `SPEED` apply to the part at the playhead. `SPEED` and `Remove` show the state of that part. In the workspace `Subtitles`, the row has the actions of the selected line and `Undo` (section 22.7). The keys of this rule work there too.
 6. A tool is one action: a button or a key does the edit at once. There are no tool modes.
 7. While the user types in a text item or in a field, a letter key types a letter. The edit keys are off.
 8. The player shows the result of the edits: it skips a removed part, plays each part at its speed, shows the crop shades and the text items, and plays the mix of the lanes.
@@ -691,7 +698,7 @@ The key hints in the tools row: `S`, `X`, `[ ]`, `C`, `T`, `Ctrl+Z`.
 
 `aria-label` of the symbol buttons: `Library` (Back), `More`, `Play`, `Pause`, `Mute`, `Unmute`, `Mute Game`, `Mute Discord`, `Mute Mic`, `Mute Mix`, `Remove text`. A lane mute toggle keeps its label and changes `aria-pressed`.
 
-Section 16.11 gives the new text of the header, the targets, the buttons of the panel and the `More` menu. Section 18.14 gives the text of the subtitles.
+Section 16.11 gives the new text of the header, the targets, the buttons of the panel and the `More` menu. Section 18.14 gives the text of the subtitles. Section 22.13 gives the text of the speakers and of the workspace `Subtitles`.
 
 Other names for a screen reader:
 
@@ -876,6 +883,8 @@ No new key is a key of version 2. The keys of the `More` menu also stay free: F 
 The Keys list of the settings: Tab `Next`, Up/Down `Section`, Ctrl+1 `Library`.
 
 Section 18.15 adds 5 rows to the Keys list of the editor: U `Subtitles`, Up/Down `Line`, Enter `Edit line`, Shift+Enter `Split line`, J `Join lines`.
+
+Section 22.14 gives the Keys list of the workspace `Subtitles`: the row `1-7` `Speaker` replaces the row `1-4` `Target`, and the rows H `Hide speaker` and Shift+H `Show only` are new.
 
 ## 11. Decisions that the integrator must know
 
@@ -2378,6 +2387,8 @@ The owner answered the questions of 2026-12-06 (the words, the tray icon A, the 
 
 Status: built, 2026-12-07 (WP-U9 on the engine of WP-SB2). Approved by the owner, 2026-12-06 (form: look and the 16 words yes, the answers of section 18.19). After WP-SB1, the owner picked the model: "i think parakeet might be the best". Then the owner removed the language: "Remove the Language select (editor and Settings)", because Parakeet finds the language by itself and cannot take or report one. Section 18.21 lists what the build changed.
 
+Section 22 (several speakers, a design of 2026-12-07 that is not built) changes 8 parts of this section: rule 1 of section 18.3, the lane of section 18.6 while the tab `Subtitles` shows, the row `COLOR` of section 18.8, the place of the actions of a line (section 18.9), `Join`, the keys 1 to 4, need 3 of section 18.18, and 2 rows of section 18.20. Section 22.17 has the list. Until a package builds section 22, this section is what fn8 does.
+
 The owner said: "asr speech transcription locally hosted customisable subtitles". The owner then chose in a form (2026-12-06):
 
 1. Voices: the `Mic` and `Discord` tracks. No game voice lines. No speaker labels.
@@ -2482,7 +2493,7 @@ config.toml    subtitles.auto = false, ui.subtitle_style = the last style that t
 
 Rules:
 
-1. The lines are in the order of time, and they do not overlap. The picture shows 1 line at a time. When 2 people speak at the same time, the line that starts later waits for the end of the first line.
+1. The lines are in the order of time, and they do not overlap. The picture shows 1 line at a time. When 2 people speak at the same time, the line that starts later waits for the end of the first line. Section 22.8 changes this rule: only the lines of one speaker do not overlap, and the picture shows 2 lines when 2 speakers speak at the same time.
 2. The times are clip times, as for a text item (section 6.12, rule 12). A line in a removed part or outside the selection does not show. A line in a part at 0.5x shows for twice the time.
 3. fn8 transcribes the whole clip, also outside the selection. A later change of a handle needs no new job.
 4. fn8 keeps the transcript with the clip. `Reset edits` and `Remove subtitles` remove the subtitles from the edits, and the transcript stays. `Start` then brings the lines back at once, with no model run and with no edit of the words.
@@ -2538,7 +2549,7 @@ Rules:
 
 ### 18.6 The subtitle lane
 
-1. The lane is a row of the timeline, between the text lane and the video. It is 20 px high. It shows only if the clip has subtitles.
+1. The lane is a row of the timeline, between the text lane and the video. It is 20 px high. It shows only if the clip has subtitles. With section 22, this lane shows in the tab `Export` only: in the tab `Subtitles`, each speaker has a lane (section 22.5).
 2. Head: `SUBTITLES`, the tag `MIX` for an old clip, and the count of the lines at the right.
 3. Body: one bar for each line, from its start to its end. A bar has the look of the bar of a text item (section 6.12, rule 9).
 4. A bar has no text. A line of 2 s is 24 px wide in a clip of 60 s: that is room for 2 characters. The list of the panel has the words. The `title` of a bar has the time and the words: `0:09.0 to 0:10.8 · he is low, he is one shot`.
@@ -2572,7 +2583,7 @@ Rules:
 
 ### 18.8 The style
 
-The style is for each line of the clip. There is no style for one line. The 6 rows are at the top of the tab, each 28 px high: a label at the left (88 px), its control at the right.
+The style is for each line of the clip. There is no style for one line. The 6 rows are at the top of the tab, each 28 px high: a label at the left (88 px), its control at the right. With section 22, the row `COLOR` is a row of each speaker (section 22.9), and the style has the 5 other rows.
 
 | Row | Control | Values and default | Key | `aria` name | Data |
 |---|---|---|---|---|---|
@@ -2602,7 +2613,7 @@ Below the style, from top to bottom:
 1. The head of the list, 28 px: `LINES`, the count, the tag `MIX` for an old clip, a help glyph, then at the right `More`.
 2. The list (`.sub-list`, `role="listbox"`, name `Lines`): one row for each line, with its start (`0:09.0`) and its words. A row is 24 px high. A long line uses 2 or 3 rows of text. The list scrolls, and the panel does not. With 10 lines the list has room for 13 rows (measured: 314 px).
 3. The selected row has a 2 px bar at the left, a lighter fill and bold text (section 9).
-4. The actions of the selected line (`.sub-tools`, a toolbar with the name `Line`), only while a line is selected. Row 1: `LINE`, the start and the length (`0:09.0 · 1.8 s`), and `Remove` with the hint `X`. Row 2: `Split` with the hint `Shift+Enter`, and `Join` with the hint `J`.
+4. The actions of the selected line (`.sub-tools`, a toolbar with the name `Line`), only while a line is selected. Row 1: `LINE`, the start and the length (`0:09.0 · 1.8 s`), and `Remove` with the hint `X`. Row 2: `Split` with the hint `Shift+Enter`, and `Join` with the hint `J`. With section 22, these actions are in the tools row of the workspace (section 22.7), and the list gets their room. `Join` then joins the line with the next line of the same speaker.
 
 | Action | Pointer | Key | Result |
 |---|---|---|---|
@@ -2798,7 +2809,7 @@ More keys, not in the list:
 | Arrow keys, Shift+arrow keys | The focus is on the block on the picture | Moves the position by 1%, or by 10% |
 | Esc | | Ends the typing, then clears the selection, then goes back |
 
-1. No conflict: U, J, Up and Down were free in the editor. Enter with no selected line still does nothing. Shift+Enter is different from Ctrl+Enter (`Save`).
+1. No conflict: U, J, Up and Down were free in the editor. Enter with no selected line still does nothing. Shift+Enter is different from Ctrl+Enter (`Save`). With section 22, the keys 1 to 7 move the selected line to a speaker while the tab `Subtitles` shows, and the keys 1 to 4 select a target only while the tab `Export` shows (section 22.14).
 2. The keys S, I and O keep 1 meaning: the split and the handles of the clip. A line uses Shift+Enter and the ends of its bar.
 3. While a field or a line has the caret, U, J and X type a letter.
 4. The Tab order of the tab `Subtitles`: the 2 tabs, `STYLE` (help glyph, segments), `SIZE`, `FONT`, `COLOR` (swatches, field), `HIGHLIGHT`, the help glyph of `POSITION`, the help glyph of `LINES`, `More`, the list (1 Tab stop, then Up and Down), `Remove`, `Split`, `Join`. A control that is off is no Tab stop.
@@ -2852,7 +2863,7 @@ What the screens need from the engine. The design works without each of them, wi
 |---|---|---|
 | 1 | A start and an end for each word (WP-SB1 measures if each model gives them) | `Word pop` has no current word. Split at the caret puts the border at a part of the line by the number of characters. |
 | 2 | The track of each line (`mic`, `discord`, `mix`) | A line of a muted track still shows |
-| 3 | Lines that do not overlap, from the 2 voice tracks together | The picture needs a rule for 2 lines at the same time. This design has none. |
+| 3 | Lines that do not overlap, from the 2 voice tracks together | The picture needs a rule for 2 lines at the same time. This design has none. Section 22.8 has that rule, and section 22.18 changes this need: only the lines of one speaker do not overlap. |
 | 4 | The transcript stays with the clip, outside the edits | `Start` after `Remove subtitles` or `Reset edits` runs the model again |
 | 5 | A subtitles job is a job of the export queue, with the percent, Cancel and `Retry` | The tab `Subtitles` needs its own job list, and `Wait for game` does not apply |
 | 6 | The state of the model as 1 value for the app (none, downloading with the bytes, failed with a reason, ready with the size), and the download in the app process | The tab and the settings can show different states |
@@ -2890,14 +2901,14 @@ The owner answered all 5 in a form (2026-12-06), each as in the mockups. 1: yes.
 
 | Left out | Reason |
 |---|---|
-| Speaker labels, a color for each speaker | The owner: no speaker labels |
+| Speaker labels, a color for each speaker | The owner (2026-12-06): no speaker labels. The owner changed this on 2026-12-07: section 22 adds the speakers and a color for each. A name before a line stays out. |
 | A `.srt` file, soft subtitles | The owner: no `.srt` file. Discord shows no soft subtitles. |
 | Subtitles from the `Game` track | The owner: no game voice lines |
 | A style, a color or a position for one line | 1 style for the clip keeps the panel small. `Text` (T) makes one caption with its own place. |
 | A box behind the text, a shadow, an edge color, an animation, an uppercase switch, emoji | The 6 controls of the owner are in. Each of these is 1 more row. |
 | An action to add a line by hand | The edit list of the owner has none. `Text` (T) does it. |
 | A zoom of the timeline, words in the bars | The timeline always shows the whole clip (section 6.3). The list has the words. |
-| 2 lines at the same time | The picture shows 1 line (section 18.3, rule 1) |
+| 2 lines at the same time | The picture shows 1 line (section 18.3, rule 1). Section 22.8 adds 2 lines at the same time. |
 | A time for each word that the user sets | The times of a line are enough for both styles. fn8 keeps the word times of the model. |
 | A translation | The request is a transcription |
 | A search in the library for words that people said | It needs the transcript of each clip. It is possible later with `Auto subtitles`. |
@@ -2913,7 +2924,7 @@ The owner answered all 5 in a form (2026-12-06), each as in the mockups. 1: yes.
 2. The tab `Subtitles` reads the state from `subtitle_model` (and the event `subtitle_model`), the last subtitles job of the clip in the queue (`QueuedExport.kind`), the stored transcript (`clip_transcript`) and the edits. A job of the editor shows `Subtitles ready` only when the editor does not show its clip. After `transcribed { written: true }` for the open clip, the editor reads the stored edits again before its next write.
 3. The rules of the picture repeat the rules of the engine: a line of a muted track and a line in a removed part do not show, and the current word of `Word pop` is the last word that started. `bun test` checks them against the answers of the engine (`ui/src/lib/fixtures/subtitle_rules.json`, written by `crates/fn8-ui/tests/contract.rs`).
 4. Delete with a selected line removes the line, as X does. It never deletes the clip while a line is selected.
-5. A join of a `Mic` line and a `Discord` line keeps the track of the first line.
+5. A join of a `Mic` line and a `Discord` line keeps the track of the first line. With section 22, `Join` takes 2 lines of one speaker, so both lines have the same track.
 6. Checks: `bun test` (the rules of the screens and the key table), `bun run design-check` (each state of the mockups of this section next to its mockup, dark and light, with the subtitles rule and its self-test cases), `bun run timeline-check` (the subtitle lane), and `python design/v2/check.py`.
 
 ## 19. Log export: the rows `Last F8` and `Logs` of Settings > App (WP-D14)
@@ -4353,3 +4364,622 @@ The owner answered all 5 in a form (2026-12-07). 1: yes. 2: a line of step 1. 3:
 5. `Settings` of the tray (`--screen settings`, the address `#/settings`) and Ctrl+, open the section that was open last (`Clip` at first): the app keeps it in the local storage of the window.
 6. The mock (`bun run dev:mock`) has the scenarios `buffer-on`, `buffer-restarting`, `buffer-no-video`, `pc-check-clear`, `pc-check-running`, `pc-check-first`, `pc-check-failed`, `pc-check-long`, `first-run-pc` and `first-run-pc-clear`. `bun run design-check` renders each state next to its mockup.
 7. Not proven: nobody used the build with a real recorder, a real tray or a real PC check. The owner tests a package.
+
+## 22. Several speakers: the workspace `Subtitles`, a lane for each speaker, 2 lines at the same time (WP-D17)
+
+Status: a design, 2026-12-07. It is not built, and the owner has not seen these screens. WP-SB3 measures the voice split at the same time. The engine package and the package that builds the screens start after the yes of the owner. The names of the data in this section are a proposal: the names of the engine package are correct.
+
+The owner said (2026-12-07): "the subtitles track must include editing for multiple speakers. discord may have more than one (edge case in parties), up to 5 or 6 (considering overwatch) -> and own subs. the UI might get messy, so it would be useful if we optimize the 'workspace'".
+
+The owner then chose in a form (2026-12-07):
+
+1. Split: fn8 splits the voices by itself, then the owner fixes the wrong lines by hand.
+2. Names: `Speaker 1`, `Speaker 2` and so on. The owner can change each name. fn8 remembers a voice, so the name comes back in the next clip. The voice prints stay on this PC.
+3. On the video: a text color for each speaker (each color can change), a speaker can be hidden (for example to show only the lines of the owner), and 2 lines show when 2 people speak at the same time. No name is before a line.
+4. The workspace, 4 parts: a workspace `Subtitles` in which the timeline shows the speaker lanes, and the video and the sound lanes fold to one thin row. One lane for each speaker, and a speaker with no lines is hidden. Each lane folds and unfolds, and fn8 remembers the layout. The list of the lines has a filter for a speaker, and the keys 1 to 7 move a line to a speaker.
+5. This replaces the choice of 2026-12-06 "no speaker labels" (section 18.20).
+
+Facts: fn8 records Discord as 1 mixed track, and the microphone as its own track. Thus each line of the `Mic` track is a line of the owner, and fn8 must split the `Discord` track by voice. fn8 cannot read the names in Discord. A party in Overwatch 2 has 5 or 6 voices. Thus a clip has 7 speakers at most: the owner and 6 voices.
+
+If this section and sections 1 to 21 disagree, this section is correct. Section 22.17 lists each rule of sections 6, 10 and 18 that this section changes.
+
+The design in 10 lines:
+
+1. The tab `Subtitles` of the right panel is the workspace. The key U opens it and leaves it (section 18.4). There is no new screen and no new button for it.
+2. In the workspace, the timeline has one lane for each speaker, 24 px high. The video and the sound lanes are 1 thin row of 20 px. With 7 speakers the timeline is 232 px high: that is 20 px less than the timeline of section 18 with its 1 subtitle lane.
+3. A speaker is a number from 1 to 7, a name and a lane. The number is the key that moves a line to that speaker. The owner is speaker 1, with the name `You`.
+4. The tools row of the workspace has the actions of the selected line: `Split`, `Join`, `Remove`, and one cell for each speaker. Thus the panel has more room for the lines.
+5. The head of a lane has the number, the name (Enter changes it), a toggle that hides the speaker on the video, and a button that unfolds the lane. An unfolded lane shows the voice below its bars.
+6. The panel shows the speaker of the selection: the name, the color, and the mark of a voice that fn8 recognized, with the button `Not Mira`.
+7. The color of a speaker is the color of its lines on the video. It is content of the video: a hue shows on the picture and in the swatches of the speaker. Each lane, each list and each mark is gray.
+8. When 2 speakers speak at the same time, the picture shows 2 lines, one above the other. A line does not move while it shows.
+9. fn8 keeps a voice print for each speaker with a name, on this PC. Settings > Subtitles has the switch `Remember voices` and the list `Voices` with `Remove`.
+10. A line whose speaker fn8 is not sure of has a dashed bar and a dashed number. The filter `Unsure` shows these lines, so the owner can check them first.
+
+### 22.1 New words (the owner must say yes)
+
+| # | Word | Where | Meaning |
+|---|---|---|---|
+| 1 | `SPEAKERS`, `SPEAKER` | Head of the first row of the timeline, with the count. Label of the cells in the tools row. Label of the speaker in the panel. | A person who speaks in the clip |
+| 2 | `You` | Name of speaker 1 | The owner: the voice of the `Mic` track |
+| 3 | `Speaker 2` to `Speaker 7` | Name of a speaker with no name | The form of the owner: `Speaker 1, 2, ...` |
+| 4 | `New` | Button after the cells in the tools row | The selected line goes to a new speaker |
+| 5 | `Hide`, `Show`, `Show only` | `More` menu of a speaker. `Hide` is also the name of the toggle of a lane (`Hide Mira`). | The lines of the speaker do not show on the video. `Show only`: only this speaker shows. |
+| 6 | `Merge into`, `Merged` | `More` menu of a speaker, and the snackbar | 2 speakers become 1, because fn8 found one voice 2 times |
+| 7 | `Recognized`, `Not Mira` | Row of the speaker in the panel | fn8 took the name from a voice that it remembers. The button says that the name is wrong: it has the name of the speaker. |
+| 8 | `All`, `Unsure` | Filter of the list of the lines | Each line. The lines whose speaker fn8 is not sure of. |
+| 9 | `Split voices`, `Splitting voices`, `Not split` | `More` menu of the lines and button of an info bar. Label of the job. Title of the info bar. | fn8 finds the speaker of each line of the `Discord` track |
+| 10 | `Speaker limit` | Info bar | fn8 found more than 7 voices |
+| 11 | `Voice model` | Row of Settings > Subtitles, and an info bar | The file that finds who speaks |
+| 12 | `Remember voices`, `Voices`, `No voices`, `Remove all` | Settings > Subtitles | The switch, the list, the empty list, and the item of its `More` menu |
+| 13 | `Voice removed`, `Voices removed` | Snackbars | Section 22.13 |
+| 14 | `SUBTITLES` | Cell of the status bar in the workspace (section 3.4 has `EDITOR`) | The workspace is on |
+| 15 | `3 tracks` | Data in the thin row `VIDEO` | The sound lanes that the row folds |
+
+No word of sections 1 to 21 goes away. 2 words get a second use: `Hide` and `Show` did not exist, but `Split` now has 3 uses (the clip with S, a line with Shift+Enter, and `Split voices`). `Highlight` stays the row of the style (section 18.1).
+
+### 22.2 Mockups
+
+20 pages, each in dark and light (40 screenshots in `design/v2/screenshots/`). Each name, each word, each time and each color is invented: `build.py` reads no sound and runs no model. The user is Sam. The clip `Team wipe` (Overwatch 2, 30 s, 18.6 MB of 20 MB) has 22 lines of 7 speakers: `You`, `Mira` and `Jonas` (fn8 recognized both voices), `Speaker 4`, `Kai` (a name that the user typed in this clip), `Speaker 6` and `Speaker 7`. Lines of 2 speakers overlap 5 times. The playhead is at 0:09.8, in line 7 (`pull them in, pull them in`, Mira) and in line 8 (`I am going in`, the owner).
+
+| Mockup | Content |
+|---|---|
+| `editor-speakers.html` | The workspace with 7 speakers: 7 folded lanes, the thin row `VIDEO`, the tools row of the line, the speaker `Mira` in the panel, 2 lines on the picture |
+| `editor-speakers-2.html` | 2 speakers: the owner and the 1 voice that the split found in the `Discord` track (the clip `Flick` of section 18) |
+| `editor-speakers-1.html` | 1 speaker: a clip with a `Game` track and a `Mic` track. No filter, and the cells are `1` and `New`. |
+| `editor-speakers-rename.html` | The user types `Le` in the lane of speaker 4, and fn8 shows the voice `Lena` that it remembers |
+| `editor-speakers-menu.html` | The `More` menu of speaker 7, and the open list of `Merge into` with the pointer on `Mira` |
+| `editor-speakers-move.html` | A drag of line 20 from the lane of speaker 7 to the lane of Jonas: an outline at the old place, a frame around the lane, the bar in the lane |
+| `editor-speakers-hidden.html` | `Show only` on the owner: 6 hidden speakers with an inverse toggle and dashed bars, and the picture shows 1 line |
+| `editor-speakers-pop.html` | 2 lines at the same time in the style `Word pop`: 2 groups of words, each in the color of its speaker, each with 1 current word |
+| `editor-speakers-unfold.html` | The lane of Mira is unfolded: `4 lines`, `Discord`, and the voice below the bars. The timeline is 252 px high. |
+| `editor-speakers-clip.html` | The video and the sound lanes are unfolded in the workspace. The timeline is 400 px high, and the player keeps 184 px. |
+| `editor-speakers-filter.html` | The list shows the 4 lines of Mira (`4/22`), and the list of the filter is open |
+| `editor-speakers-limit.html` | fn8 found 9 voices: the info bar `Speaker limit`, 4 lines that are not sure, and the filter `Unsure` |
+| `editor-speakers-mix.html` | An old clip with one `Mix` track: 3 speakers, the tag `MIX`, and fn8 recognized the voice of the owner |
+| `editor-speakers-not-split.html` | Subtitles that an older fn8 version made: the info bar `Not split` with `Split voices` |
+| `editor-speakers-keys.html` | The Keys list of the workspace |
+| `editor-speakers-export.html` | The tab `Export` of the same clip: the timeline of section 6, and 5 pairs of bars of half the height in the subtitle lane |
+| `editor-speakers-running.html` | The second part of the subtitles job: `SPLITTING VOICES`, `84%`, `Cancel` |
+| `settings-subtitles-voices.html` | Settings > Subtitles: `Voice model` on the disk, `Remember voices` on, and 5 voices |
+| `settings-subtitles-voices-empty.html` | No voice model (`38 MB`, `Download`) and `No voices` |
+| `components-speakers.html` | A sheet with each state: the 7 colors, the picture with 2 lines in both styles, the lanes, the tools row, the speaker in the panel, the lists, the menus, the job, the info bars, the rows of the settings, the snackbars, the Keys list |
+
+The mockups of section 18 show the tab `Subtitles` before this section: no speakers, the row `COLOR` in the style, the actions of a line in the panel. `build.py` did not change their content: only `index.html` changed.
+
+### 22.3 Terms and the data
+
+| Term | Meaning |
+|---|---|
+| Speaker | A person who speaks in the clip. A clip has 7 speakers at most. |
+| Number | 1 to 7. The number of a speaker in this clip, and the key that moves a line to it. |
+| Speaker lane | The row of one speaker in the timeline of the workspace, with one bar for each of its lines |
+| Folded, unfolded | The 2 heights of a speaker lane (24 px, 44 px), and the 2 states of the video and the sound lanes in the workspace (1 thin row, or their heights of section 6) |
+| Slot | One of the 2 places for a line on the picture: the lower slot and the upper slot |
+| Voice split | The job that finds the speaker of each line of the `Discord` track (or of the `Mix` track of an old clip) |
+| Voice model | The files that the voice split needs. They are a second download, of about 38 MB (invented: WP-SB3 gives the size). |
+| Voice print | A list of numbers that the voice model makes from a voice. It is not sound, and nobody can play it. |
+| Voice | A name with its voice prints, which fn8 keeps on this PC. It gives a speaker its name in the next clip. |
+| Recognized | fn8 gave this speaker the name of a voice. The user did not type it. |
+| Unsure | fn8 is not sure of the speaker of this line |
+
+The data that the controls change (a proposal, in the form of section 18.3):
+
+```text
+Subtitles      { style, lines, speakers }       speakers: new. Old stored edits have none.
+Speaker        { number: 1..=7, name: Option<String>, color: "#RRGGBB", hidden: bool, source: mic | discord | mix,
+                 voice: Option<voice id>, recognized: bool, not_voices: [voice id] }
+SubtitleLine   { start_ms, end_ms, words, track, speaker: 1..=7, sure: bool }
+Transcript     { lines, tracks, speakers, voices_found }        voices_found: the count before the limit of 7
+SubtitleStyle  { kind, size, font, color, highlight, position }  color: only for stored edits with no speakers
+
+config.toml    subtitles.remember_voices = true
+               subtitles.own_name = "You"
+               ui.subtitles_workspace = { clip_lanes_unfolded = false, unfolded_speakers = [] }
+voices         %LOCALAPPDATA%\fn8\voices: for each voice an id, the name, the color, the voice prints,
+               the count of its clips and the day of the last clip. No sound.
+```
+
+Rules:
+
+1. The lines are in the order of time. The lines of one speaker do not overlap. Lines of 2 speakers can overlap (section 22.8).
+2. A line has 1 speaker. A line with the words of 2 people needs `Split` first (section 22.7, rule 6).
+3. The name of a speaker with no name is not in the data: fn8 makes `Speaker` and the number. The name of speaker 1 of a clip with a `Mic` track is `subtitles.own_name`.
+4. Each change of a speaker or of the speaker of a line is 1 step of `Undo` (section 6.8, rule 4). A fold and the filter of the list are no edits: they are no step of `Undo`.
+5. Stored edits with subtitles and no speakers (a clip of fn8 before this section) load with this rule: each `Mic` line gets speaker 1 (`You`), each `Discord` line gets speaker 2, each `Mix` line gets speaker 1 (`Speaker 1`), and each speaker gets the color `style.color` of the clip. Thus the picture of that clip does not change. Section 22.18 asks for a test of this.
+6. The hidden state and the color of a speaker are edits of the clip: the export uses them, and `Save` is inverse after a change.
+
+### 22.4 The workspace: how the user enters and leaves it, and what changes
+
+The workspace is the tab `Subtitles` of section 18.4 while the clip has subtitles. It has no control of its own.
+
+| Part of the editor | Tab `Export` (sections 6 and 18) | Tab `Subtitles`, the clip has subtitles (the workspace) |
+|---|---|---|
+| Subtitles in the timeline | 1 lane `SUBTITLES` of 20 px, with each line | 1 lane for each speaker, 24 px |
+| Video and sound lanes | 56 px, and 44 px for each track | 1 thin row of 20 px, until the user unfolds it |
+| Head of the first row | `TRACKS` | `SPEAKERS` and the count of the lanes |
+| Tools row | The tools of the clip (section 6.8) | The actions of the selected line (section 22.7) |
+| Right panel | Targets, predicted size, `Save` | Style, the speaker of the selection, the lines (section 22.12) |
+| Status bar | `EDITOR` | `SUBTITLES` |
+| Keys 1 to 7 | 1 to 4 select a target | 1 to 7 move the selected line to a speaker |
+
+1. Enter: the key U, or a click on the tab `Subtitles`. Leave: the key U, or a click on the tab `Export`. These are the rules of section 18.4. Esc does not leave the workspace: it keeps its 3 steps (section 18.9, rule 5).
+2. The workspace needs subtitles. While the tab `Subtitles` shows the model, a job, `No subtitles` or `No speech` (section 18.5), the timeline and the tools row stay as in the tab `Export`: there is nothing to fold for.
+3. The change is at once, with no animation (section 3.11). The playhead, the selected line and the steps of `Undo` stay.
+4. Nothing locks. Each key of the clip works in the workspace: Space, I, O, S, X, `[`, `]`, C, T, Ctrl+S, Ctrl+C. A split, a removed part, a speed band and the handles show in the thin row. Only the buttons of the clip tools are in the tab `Export`.
+5. A clip opens with the tab `Export` (section 18.4, rule 6). Question 6 of section 22.19 asks the owner.
+6. fn8 remembers the layout of the workspace in `ui.subtitles_workspace`: if the video and the sound lanes are unfolded, and the numbers of the unfolded speaker lanes. The next clip opens the workspace with that layout. At first, each lane is folded.
+7. The text lane (section 6.12) and the highlights lane (section 20.7) keep their place below the first row and their 20 px, if the clip has them.
+8. The player shows the subtitles in both tabs, as the export draws them.
+
+### 22.5 The speaker lanes
+
+The head of a speaker lane, from left to right (176 px, as each head of the timeline):
+
+| Part | Look | Pointer | Key | `aria` name | Data |
+|---|---|---|---|---|---|
+| Fold button (`.fold-btn`) | A triangle of 10 px: to the right (folded), down (unfolded) | A click folds or unfolds the lane | Enter, with the focus on it | `Unfold Mira`, `Fold Mira`, with `aria-expanded` | `ui.subtitles_workspace.unfolded_speakers` |
+| Number (`.spk-cell`) | The number in a frame of 16 px | | | Part of the name of the lane | `Speaker.number` |
+| Name (`.spk-name`) | Text, 12 characters, then `…`. Bold in the current lane. | A click selects the speaker. A double-click starts the typing. | Enter starts the typing (section 22.6) | The name. `title`: `Mira: Enter or a double-click changes the name` | `Speaker.name` |
+| Mark of a recognized voice (`.voice-mark`) | 4 bars of 12 px, only for a recognized voice | | | `Recognized`. `title`: `fn8 recognized the voice of Mira` | `Speaker.recognized` |
+| Hide toggle (`.spk-hide`) | A button of 24 x 20 px with a picture and a line of text. Hidden: inverse, and the picture has a slash. | A click hides or shows the speaker on the video | H | `Hide Mira`, with `aria-pressed`. `title`: `Hide Mira on the video (H)`, or `Show Mira on the video (H)` | `Speaker.hidden` |
+
+The lane is a group with the name `Speaker 2: Mira`. Its body has one bar for each line of the speaker. A bar has the look and the rules of section 18.6: no text, a `title` with the times and the words, a click selects the line, the selected bar has 2 ends that take a drag, and a drag of the bar moves the line in time.
+
+The heights in a window of 1280 x 800 (measured in the mockups):
+
+| Layout | Timeline | Player | Mockup |
+|---|---|---|---|
+| 7 speakers, each lane folded | 232 px | 352 px | `editor-speakers.html` |
+| 7 speakers, 1 lane unfolded | 252 px | 332 px | `editor-speakers-unfold.html` |
+| 7 speakers, each speaker lane unfolded (not a mockup: 20 + 7 x 44 + 20 + 24) | 372 px | 212 px | |
+| 7 speakers, the video and the sound lanes unfolded | 400 px | 184 px | `editor-speakers-clip.html` |
+| 3 speakers, 1 `Mix` track | 136 px | 448 px | `editor-speakers-mix.html` |
+| 2 speakers | 112 px | 472 px | `editor-speakers-2.html` |
+| 1 speaker | 88 px | 496 px | `editor-speakers-1.html` |
+| For comparison: the tab `Export` of the same clip (section 6.1) | 252 px | 332 px | `editor-speakers-export.html` |
+
+Rules:
+
+1. The lanes are in the order of the numbers, from the top. They are between the first row and the video, where the subtitle lane of section 18.6 is.
+2. A speaker has a lane only if it has a line. A speaker with no line has no lane and no row in the filter (the choice of the owner: "speakers with no lines are hidden").
+3. A folded lane is 24 px high: 1 row with the bars. It is the layout at first.
+4. An unfolded lane is 44 px high, as a sound lane. Its head gets a second row: the count of the lines and the track of the voice (`4 lines`, `Discord`). Its body shows the voice below the bars: the waveform of its track (section 6.13), only in the times in which this speaker speaks. Thus the user sees where a line must start and end.
+5. The limit for a calm screen: with each lane folded, the timeline of the workspace is not higher than 252 px, the timeline of section 6 with 3 sound lanes and the subtitle lane. 7 speakers need 232 px. `check.py` fails if a folded workspace is higher.
+6. The player keeps 160 px. If an unfold makes the player lower than that, fn8 folds the speaker lane that the user unfolded first, then the next, until the player has 160 px. In a window of 1280 x 800 this occurs only when the video and the sound lanes are unfolded and 2 or more speaker lanes are unfolded. `check.py` fails if a mockup of the workspace has a player lower than 160 px.
+7. The current lane is the lane of the speaker that the panel shows: the speaker of the selected line, or the speaker that the user selected with a click on its name. Its head has a 2 px bar at the left, a lighter fill and a bold name.
+8. The video and the sound lanes are 1 row at the bottom (`.tl-row--clip`): a fold button, `VIDEO`, the count of the sound lanes (`3 tracks`), and a filmstrip of 20 px. The handles are 20 px high. The times of the handles are below it, as before.
+9. A click on the fold button of that row unfolds the video (56 px) and each sound lane (44 px), with their controls of section 6.13. The button is then in the head of the video. This is 1 fold for the video and each track together. Question 4 asks the owner about a fold for each sound lane.
+10. A dropped range (section 6.3, rule 3) is dark on the video and on the sound lanes. It is not dark on a speaker lane, as in the text lane. The picture shows no line there.
+11. The playhead crosses each lane. A click in the body of a lane moves the playhead.
+12. The Tab order of the timeline: the help glyph of `SPEAKERS`, then for each lane the fold button, the name, the hide toggle and the bars (1 Tab stop for the lane, then Left and Right go to the bar before and after), then the fold button of `VIDEO`, then the handles.
+13. Widths (measured in `editor-speakers.html`): the name has 85 px, room for 12 characters. A longer name ends with `…`, and its `title` has the whole name.
+
+### 22.6 The speakers: number, name, new, merge, hide
+
+The numbers:
+
+1. Speaker 1 is the `Mic` track: the owner. Its name is `You`, until the owner changes it. Each line of the `Mic` track is a line of speaker 1.
+2. The voices of the `Discord` track get the numbers 2 to 7, in the order of their first line. A voice with no name has the name `Speaker` and its number: `Speaker 2`. Thus the number in the name is the key of the speaker. Question 2 asks the owner.
+3. An old clip with one `Mix` track has no speaker 1 from a track. Its voices get the numbers 1 to 7 in the order of their first line. If fn8 recognizes the voice of the owner, that speaker gets the number 1 and the name of the owner, and the mark of a recognized voice.
+4. A number stays with its speaker while the clip has that speaker. A merge and a speaker with no line leave a number free: the other numbers do not change, so a key keeps its speaker.
+
+| Action | Pointer | Key | Result | Data |
+|---|---|---|---|---|
+| Select a speaker | A click on the name in its lane | Tab to the name | The lane is the current lane, and the panel shows the speaker. No line is selected. | None |
+| Change the name | A double-click on the name, in the lane or in the panel. `Rename` of the `More` menu. | Enter, with the focus on the name | The name is a field with a dashed frame and a caret, as a line (section 18.9). Enter ends the typing. Esc keeps the old name. A click outside ends it. A name has 24 characters at most. An empty name gives `Speaker` and the number again. | `Speaker.name`. For speaker 1 of a clip with a `Mic` track: `subtitles.own_name`, so the name is the same in each clip. |
+| Take the name of a voice | While the user types: a list below the name with each voice whose name starts with the typed letters. A click takes one. | Down, then Enter | The speaker gets that name. fn8 adds the voice print of this speaker to that voice (section 22.10). | `Speaker.name`, `Speaker.voice` |
+| Add a speaker | `New` in the tools row, with a selected line | The key of the first free number | The selected line goes to a new speaker with the first free number, the name `Speaker` and that number, and the color of that number. `New` is disabled with no selected line and with 7 speakers. | `Subtitles.speakers`, `SubtitleLine.speaker` |
+| Merge 2 speakers | `Merge into` of the `More` menu opens the list of the other speakers. A click takes one. | In the open list: Up and Down, Enter, or the number of a speaker | Each line of this speaker goes to that speaker. This speaker goes away, and its number is free. The other speaker keeps its name, its color and its hidden state. The snackbar `Merged` has both names and `Undo` for 8 s. | `SubtitleLine.speaker`, `Subtitles.speakers` |
+| Hide a speaker | The hide toggle of its lane. `Hide` or `Show` of the `More` menu. | H: the speaker of the selected line, or the selected speaker | The lines of the speaker do not show on the picture and in the export. The toggle is inverse, the name and the number are gray, each bar is a dashed outline with no fill, and each row of the list is gray with a line through the words. | `Speaker.hidden` |
+| Show only 1 speaker | `Show only` of the `More` menu | Shift+H | Each other speaker is hidden. If each other speaker is hidden already, each speaker shows again. This is the way to "only the lines of the owner". | `Speaker.hidden` of each speaker |
+| Change the color | A swatch or the hex field in the panel (section 22.9) | Left and Right in the group, or a typed value | Each line of the speaker has the new color at once | `Speaker.color` |
+
+Rules:
+
+1. A merge can make 2 lines of one speaker overlap. Rule 4 of section 22.7 then applies.
+2. If the speaker that stays has a name and `Remember voices` is on, fn8 adds the voice print of the merged speaker to that voice. Thus fn8 finds that voice 1 time in the next clip.
+3. A speaker with no line keeps its number, its name and its color until the editor closes the clip. Its cell stays in the tools row, so a key still moves a line to it, and `Undo` works. Then fn8 removes it. fn8 never removes speaker 1 of a clip with a `Mic` track.
+4. A hidden speaker and a muted track (section 18.6, rule 10) both hide a line. A line shows only if its speaker shows and its track is not muted. The 2 states do not change each other.
+5. A hidden line takes no slot on the picture (section 22.8). With `Show only` on the owner, the lines of the owner never share the picture.
+6. The `More` menu of a speaker has 4 items: `Rename` (hint `Enter`), `Hide` or `Show` (hint `H`), `Show only` (hint `Shift+H`), a separator, `Merge into` (a triangle: it opens a list). The menu opens from `More` in the panel, and from a right-click on the head of a lane. `Merge into` is disabled if the clip has 1 speaker lane.
+7. There is no action that deletes a speaker. `Remove` (X) removes a line, and a speaker with no line has no lane.
+
+### 22.7 The lines: the tools row, and a line that goes to a different speaker
+
+The tools row of the workspace (`.tools--lines`, a toolbar with the name `Line`), from left to right. Each control is disabled while no line is selected, and `Undo` works as before.
+
+| Control | Key | Text | `title` | What it does | Data |
+|---|---|---|---|---|---|
+| `Split` | Shift+Enter | `Split` | `Split this line at the caret (Shift+Enter)` | The rule of section 18.9. Both lines keep the speaker. | `lines` |
+| `Join` | J | `Join` | `Join with the next line of this speaker (J)` | 1 line from the start of this line to the end of the next line of the same speaker. Disabled if the speaker has no later line. | `lines` |
+| `Remove` | X | `Remove` | `Remove this line (X)` | The rule of section 18.9 | `lines` |
+| `SPEAKER`, with a help glyph | 1 to 7 | One cell for each speaker of the clip, with its number. The cell of the speaker of the line is inverse. | `Move the line to Mira (2)` | The line goes to that speaker | `SubtitleLine.speaker` |
+| `New` | The first free number | `New` | `Move the line to a new speaker (3)`. With 7 speakers: `A clip has 7 speakers at most`. | Section 22.6 | `Subtitles.speakers` |
+| The start and the length of the line | | `0:08.6 · 1.6 s` | | Data. It changes during a drag of an end. | |
+| `Undo` | Ctrl+Z | `Undo` | | Section 6.8 | |
+
+The cells are a radio group with the name `Speaker of this line`. Each cell has the name `Speaker 2: Mira`. Widths (measured in `editor-speakers.html`): with 7 speakers the row uses 871 px of 928 px.
+
+A line goes to a different speaker in 3 ways:
+
+| Way | How | Result |
+|---|---|---|
+| Key | Select a line. Press 1 to 7. | The line goes to that speaker. The line stays selected, so Down goes to the next line. |
+| Cell | Select a line. Click a cell of the tools row. | The same |
+| Drag | Drag the bar of a line to a different lane | During the drag: the old place has a dashed outline, the lane below the pointer has a dashed frame and a lighter fill, and the bar shows there. After the drop: the same result. The times do not change. |
+
+Rules:
+
+1. A key from 1 to 7 does nothing with no selected line, with the number of the speaker that the line has (see rule 7), and with a free number that is not the first free number.
+2. A drag of a bar does 1 thing. While the pointer is in the lane of the bar, the drag moves the line in time (section 18.6, rule 8). When the pointer leaves the lane, the bar goes back to its times and changes the lane. Esc during a drag puts the bar back.
+3. With a filter for a speaker, a line that goes to a different speaker leaves the list. The next line of the list is then selected.
+4. The lines of one speaker do not overlap. If a line overlaps a line of its new speaker, the line that starts first ends at the start of the other line. If that leaves less than 0.5 s for it, the 2 lines become 1 line (the rule of `Join`).
+5. Each of these is 1 step of `Undo`.
+6. A line with the words of 2 people: put the caret between the 2 parts (or the playhead, section 18.9), press Shift+Enter, then press the key of the second speaker. The second line is selected after a split.
+7. A line that is not sure has a dashed bar in its lane and a dashed number in the list (`title`: `fn8 is not sure of the speaker.`). A move of the line makes it sure. The key of its own speaker also makes it sure: the user says that the speaker is right. Data: `SubtitleLine.sure`.
+8. Up and Down select the line before and after in the list, also across speakers. With a filter, they stay in the list of the filter.
+9. While the user types in a line or in a name, the keys 1 to 7, H, J and X type a character.
+
+### 22.8 Two lines at the same time on the picture
+
+The owner chose: 2 lines when 2 people speak at the same time, and no name before a line. Section 18.3, rule 1 said that the second line waits. The new rules:
+
+1. The picture shows 2 lines at most. Each line has the color of its speaker (section 22.9).
+2. The picture has 2 slots. The lower slot is at the position of the style (section 18.8: the center of the bottom edge of the block). The upper slot is 1.6 text heights above it.
+3. A line that starts while no other line shows takes the lower slot. A line that starts while 1 line shows takes the free slot. A line keeps its slot until it ends: no line moves while it shows (section 3.11).
+4. Thus the line that started first is the lower line, and the second speaker is above it. If the first line ends before the second line, the second line stays in the upper slot, and the next line takes the lower slot.
+5. If 2 lines start at the same time, the speaker with the lower number takes the lower slot.
+6. A third line that starts while 2 lines show waits for a free slot: this is the old rule of section 18.3, for the third speaker only. If less than 0.5 s of it is left then, it does not show. Its bar and its row stay, with the `title` `2 lines show at this time.`
+7. `Line`: a line that shares its time with a different line shows 1 row at a time, for its whole time. If it has more words than 1 row, the next row shows when its first word starts (the rule of section 18.7 for 2 rows). Thus the picture never has more than 2 rows of subtitles: the same room as 1 line with 2 rows.
+8. `Word pop`: each of the 2 lines shows its group of 1 to 3 words in its slot. The words of a group have the color of the speaker, and the current word has the highlight color. A group of 1 word (for example with the 9:16 crop) keeps the color of its speaker: it has no second word to differ from. Question 3 asks the owner.
+9. If the upper slot has no room above the lower slot, because the user put the block at the top of the picture, the upper slot is below the lower slot. Both slots stay inside the picture, or inside the crop frame.
+10. In the tab `Export`, the subtitle lane of section 18.6 shows each line. 2 lines at the same time have a bar of half the height: the upper bar is the line of the upper slot.
+11. A line of a hidden speaker, a line of a muted track and a line in a removed part take no slot.
+12. A drag of a line on the picture moves the position of the style: both slots move together. A click on a line of the picture selects that line.
+13. The 2 lines have the same style, size, font and width limit (90%). There is no name, no box and no mark before a line.
+14. The heights (the size `M`, as parts of the height of the export picture): 2 lines in `Line` use 14.3% (5.5% x 1.6 + 5.5%). 2 groups in `Word pop` use 28.6%.
+
+`editor-speakers.html` shows rules 2 and 4 in `Line`, `editor-speakers-pop.html` shows rule 8, `editor-speakers-hidden.html` shows rule 11, and the sheet shows rules 4, 8 and 9.
+
+### 22.9 The colors of the speakers
+
+Each speaker starts with the color of its number. The 7 colors, with the contrast against the black edge of the text (computed by `check.py`):
+
+| Number | Name | Value | Contrast against black |
+|---|---|---|---|
+| 1 | White | `#FFFFFF` | 21.0:1 |
+| 2 | Cyan | `#33E0FF` | 13.2:1 |
+| 3 | Green | `#5CFF5C` | 15.9:1 |
+| 4 | Pink | `#FF5CCD` | 7.7:1 |
+| 5 | Orange | `#FF9A3D` | 9.9:1 |
+| 6 | Violet | `#B8A1FF` | 9.6:1 |
+| 7 | Red | `#FF4D4D` | 6.4:1 |
+
+1. Why these 7: each color is light, so the black edge of section 18.7 (rule 3) reads on a dark and on a bright game picture. Each color has 4.5:1 or more against the edge. Each 2 colors differ by 40 or more (CIE76: the smallest difference is 44.5, between Orange and Red). No color is the default highlight color: each differs from Yellow `#FFE600` by 40 or more (the smallest is 52.1, Orange). `check.py` fails on each of these 3 limits.
+2. The owner is White: a clip with 1 speaker has the look of section 18. Red is the last color, because it has the lowest contrast of the 7. Each other place in the order is a choice of this design: nobody tested the order on a real clip.
+3. The color is a row of the speaker in the panel (section 22.12): `COLOR`, 7 swatches and a hex field. The swatches and the field have the rules of section 18.8 (rules 1 to 3): a swatch is a radio button of 16 x 20 px with the name of its color, and the hex field takes each other color.
+4. The row `COLOR` of the style (section 18.8) goes away, because each speaker has its row. The row `HIGHLIGHT` stays in the style: 1 highlight color for the clip. `style.color` stays in the data for stored edits with no speakers (section 22.3, rule 5).
+5. If the color of a speaker is the highlight color, the current word of that speaker in `Word pop` is white. If both are white, the current word has no mark.
+6. A dark color gets the white edge of section 18.7 (rule 3).
+7. A voice that fn8 remembers keeps its color: a recognized speaker gets the name and the color of its voice. A speaker with no voice gets the color of its number.
+8. The exemption of section 18.16 does not grow: a hue shows on the picture and in the fill of a swatch. A lane, a bar, a number, a row of the list and the mark of a voice are gray. In the UI, a speaker differs by its number, its name and its lane.
+
+### 22.10 The voices that fn8 remembers
+
+1. When the user gives a speaker a name and `Remember voices` is on, fn8 stores the voice print of that speaker with the name. This is a voice. The help glyph of `SPEAKER` in the panel says so. There is no snackbar.
+2. fn8 also keeps a voice of the owner, from the `Mic` track of each clip with subtitles. It is the first row of the list `Voices`, with the name of the owner. fn8 uses it to find the owner in an old clip with one `Mix` track.
+3. After a voice split, fn8 compares each speaker of the `Discord` track with each voice. A speaker that is near enough to a voice (WP-SB3 gives the limit) gets its name, its color and the mark of a recognized voice. Each other speaker is `Speaker` and its number.
+4. If 2 speakers of one clip are near the same voice, fn8 makes them 1 speaker.
+5. The mark shows in 2 places: 4 bars after the name in the lane, and the row `Recognized` with the button `Not Mira` in the panel. The mark says that the name came from fn8. A name that the user typed in this clip has no mark.
+6. `Not Mira`: the speaker gets the name `Speaker` and its number again, the mark goes away, fn8 does not add this voice print to the voice `Mira`, and fn8 does not give this speaker that name again in this clip. The voice `Mira` stays in the list. `Undo` takes the step back. The `title` of the button is `This voice is not Mira`.
+7. A new name for a recognized speaker does both: the old voice does not get this voice print, and the new name gets it.
+8. The voices are in `%LOCALAPPDATA%\fn8\voices` (a proposal). A voice has no sound. fn8 never sends a voice, the log export of section 19 does not take that folder, and no update changes it.
+
+Settings > Subtitles gets 2 rows and a list, below the row `Model`:
+
+| Row | Control | States | `aria` name | Data |
+|---|---|---|---|---|
+| `Voice model` | By state (`data-voice-model`), as the row `Model` of section 18.11. `none`: `38 MB` and `Download`. `downloading`: a progress bar of 160 px, `13/38 MB`, `Cancel`. `ready`: a check mark, `38 MB`, `Remove`. A failed download shows the info bar `Download failed` with `Retry` below the row (section 18.14). | 4 states | The progress bar: `Download progress` | The files of the voice model |
+| `Remember voices` | Switch `Off`, `On` | On by default (the choice of the owner in the form) | `Remember voices` | `subtitles.remember_voices` |
+| `Voices` | A head with the count and `More`, then the list: one row for each voice | A row: the mark of a voice, the name, `14 clips · Sat 5 Dec` (the clips with that voice, and the day of the last one), and a cross (`Remove Mira`). No voice: the list reads `No voices`, and the head has no `More`. | The list: `Voices`. A row: `Mira, 14 clips`. | The folder of the voices |
+
+1. With `Remember voices` off, fn8 stores no voice print and gives no name from a voice. The voices that it has stay in the list, until the user removes them.
+2. The cross of a row removes that voice. The snackbar `Voice removed` has the name and `Undo` for 8 s, and fn8 deletes the voice prints after that time. Each clip keeps the names of its speakers.
+3. `Remove all` in the `More` menu of `Voices` removes each voice, also the voice of the owner. The snackbar `Voices removed` has the count and `Undo` for 8 s.
+4. `Remove` of the row `Voice model` deletes the files of the voice model. Each clip keeps its speakers. A subtitles job then makes the lines with no voice split.
+5. The list scrolls, and the section does not (the rule of the index of section 14).
+6. The Tab order: `Auto subtitles`, `Model`, `Voice model`, `Remember voices`, the help glyph of `Voices`, `More`, the list (1 Tab stop, then Up and Down, and Del removes the voice of the row).
+
+### 22.11 The voice split: the job, and the states
+
+The voice split is the second part of a subtitles job (section 18.12). The first part makes the words and the lines. The second part finds the speaker of each line of the `Discord` track. It is 1 job of the queue with 1 progress bar: `Cancel`, `Retry`, `Wait for game` and the `Queue` button work as before.
+
+| State | When | What shows | Mockup |
+|---|---|---|---|
+| The split runs | The second part of the job | The tab `Subtitles` shows `SPLITTING VOICES`, the percent of the whole job, the progress bar, `24.1/30.0 s · Discord`, and `Cancel`. The timeline is that of the tab `Export`. | `editor-speakers-running.html` |
+| The split found 1 voice | 1 voice in the `Discord` track | 2 lanes: `You` and `Speaker 2`. No info bar: 1 voice is a normal result. If a second person spoke, the user selects a line of that person and presses 3 (or `New`). | `editor-speakers-2.html` |
+| No `Discord` track | The clip has a `Mic` track and no `Discord` track | The job has no second part. 1 lane: `You`. The list has no filter, and the tools row has the cells `1` and `New`. | `editor-speakers-1.html` |
+| The owner said nothing | No line of the `Mic` track | Speaker 1 has no lane. Its cell stays in the tools row. | |
+| More than 7 voices | The voice model found more voices than a clip has speakers | The rule below, and the info bar `Speaker limit` with the count (`9 voices`) | `editor-speakers-limit.html` |
+| An old clip | The clip has only the `Mix` track | The split runs on the mixed sound, with the game sound in it. The clip has 7 speakers at most, and the owner is one of them (section 22.6, rule 3). The job line reads `24.1/30.0 s · Mix`. The tag `MIX` and its tooltip stay (section 18.5). | `editor-speakers-mix.html` |
+| Subtitles of an older fn8 version | The stored edits have lines and no speakers | The rule of section 22.3 (rule 5): `You` and `Speaker 2`. The info bar `Not split` with the button `Split voices`. | `editor-speakers-not-split.html` |
+| No voice model | The speech model is on the disk, and the voice model is not | A subtitles job makes the lines with no second part. The info bar `Voice model` with `Download`. After the download, the voice split of this clip starts with no second click (the rule of section 18.5, rule 2). | `components-speakers.html` |
+| The split failed | The voice model stopped with an error | The lines stay, with `You` and `Speaker 2`. The info bar `Not split` shows, and `Split voices` is the retry. The queue shows the job as failed (section 18.12). | |
+
+Rules:
+
+1. The limit: fn8 asks for 6 voices at most in a `Discord` track, and for 7 in a `Mix` track. If the voice model finds more, the voices with the most speech stay. Each line of a different voice goes to the nearest voice that stays, and that line is not sure.
+2. The info bar `Speaker limit` shows while the clip has a line that is not sure from this rule. Thus it goes away when the user has checked each of these lines.
+3. `Split voices` in the `More` menu of the lines starts the voice split of this clip again, as a job of the queue. It gives each line of the `Discord` track (or of the `Mix` track) a speaker again. The lines of the `Mic` track, the words and the times do not change. `Undo` brings the speakers of before back. The item is disabled if the clip has no `Discord` track and no `Mix` track, and while a job of this clip waits or runs.
+4. `Auto subtitles` (section 18.12) also does the voice split, if the voice model is on the disk.
+5. `Start` of a clip with a stored transcript (section 18.3, rule 4) brings the lines back with their speakers, with no model run.
+6. The first download in the tab `Subtitles` (`Download`, section 18.5) gets the speech model and the voice model. The size of the block `MODEL` is the size of both. A user who has the speech model sees the info bar `Voice model` after the first job.
+7. The voice model runs in the app, on the processor, with the rules of section 18.10 (rule 8). A GPU path needs the yes of the owner first.
+8. The percent of the job does not go back when the second part starts. The label changes from `TRANSCRIBING` to `SPLITTING VOICES`.
+
+### 22.12 The right panel in the workspace
+
+From top to bottom (measured in `editor-speakers.html`: the panel is 688 px high and has no scroll bar):
+
+1. The 2 tabs (section 18.4).
+2. The style: the rows `STYLE`, `SIZE`, `FONT`, `HIGHLIGHT` and `POSITION` of section 18.8. 164 px.
+3. The speaker of the selection (`.spk-block`, a group with the name `Speaker`), below a line of 1 px. Row 1: `SPEAKER` with a help glyph, the number, the name (bold), and `More` at the right. Row 2: `COLOR`, 7 swatches and the hex field. Row 3, only for a recognized voice: the mark, `Recognized`, and the button `Not Mira`. 77 px, or 113 px with row 3. The block does not show while nothing is selected.
+4. An info bar, if the clip has one (`Speaker limit`, `Not split`, `Voice model`, or a bar of section 18.14). 36 px.
+5. The head of the list: `LINES`, the count, the tag `MIX` for an old clip, a help glyph, then at the right the filter and `More`.
+6. The list. It has the room that is left: 12 rows with a recognized speaker (303 px), 14 rows with no row 3. Section 18 had 13 rows with no speakers.
+
+The list:
+
+1. A row has the start, the number of its speaker in a frame, and the words. Its `title` has the times and the name: `0:08.6 to 0:10.2 · Mira`.
+2. The rows are in the order of time, also across speakers.
+3. The filter (`.spk-filter`, a select with the name `Lines of`): `All` (the default), `Unsure` (only if the clip has such a line), a separator, then each speaker with a lane: its number, its name and its count. The filter is not there for a clip with 1 speaker lane.
+4. With a filter, the count reads `4/22`, and the select shows the number and the name (`2 Mira`). The lanes and the picture do not change: the filter is for the list only.
+5. The filter stays until the user changes it or the editor closes the clip. A click on a bar of a line that the list does not show sets the filter to `All`.
+6. The `More` menu of the list has 3 items: `Split voices`, `Reset style`, a separator, `Remove subtitles`.
+7. The actions of a line are not in the panel: they are in the tools row (section 22.7).
+8. The Tab order of the panel: the 2 tabs, the rows of the style (section 18.15, rule 4, with no `COLOR`), the help glyph of `SPEAKER`, the name, `More`, the swatches and the hex field of `COLOR`, `Not Mira`, the help glyph of `LINES`, the filter, `More`, the list.
+
+### 22.13 Text, tooltips and names for a screen reader
+
+Each tooltip is 1 sentence of 20 words or fewer. The numbers are computed.
+
+| Place | Text | Tooltip of the help glyph |
+|---|---|---|
+| First row of the timeline | `SPEAKERS`, the count | `Each lane has the lines of one speaker, and the keys 1 to 7 move the selected line.` |
+| Lane, unfolded | `4 lines`, `Discord` (data) | |
+| Thin row | `VIDEO`, `3 tracks` | |
+| Tools row | `Split`, `Join`, `Remove`, `SPEAKER`, `1` to `7`, `New`, `Undo` | `A key from 1 to 7 moves the selected line to that speaker, and New adds a speaker.` |
+| Speaker in the panel | `SPEAKER`, the name, `COLOR` | `fn8 keeps the voice of a speaker with a name on this PC, so the name comes back.` |
+| Recognized voice | `Recognized`, `Not Mira` | |
+| `More` menu of a speaker | `Rename`, `Hide`, `Show`, `Show only`, `Merge into` | |
+| List | `LINES`, `All`, `Unsure` | The tooltips of section 18.14 |
+| `More` menu of the list | `Split voices`, `Reset style`, `Remove subtitles` | |
+| Job | `SPLITTING VOICES`, `Cancel` | |
+| Status bar | `SUBTITLES` | |
+
+Info bars (additions to section 10.5), each in the tab `Subtitles`:
+
+| Mark | Title | Data | Tooltip | Buttons |
+|---|---|---|---|---|
+| Warning | `Speaker limit` | `9 voices` | `fn8 found 9 voices, so the lines of the 2 shortest voices went to the nearest voice.` | |
+| Info | `Not split` | | `All Discord lines have one speaker, because fn8 did not split the voices of this clip yet.` | `Split voices` |
+| Info | `Voice model` | | `The voice model is a file of 38 MB that finds who speaks, and fn8 downloads it after a click.` | `Download` |
+
+Settings > Subtitles (additions to section 10.6):
+
+| Row | Other text | Tooltip |
+|---|---|---|
+| `Voice model` | `Download`, `Cancel`, `Remove` | With no voice model: the tooltip of the info bar `Voice model`. With the voice model: `The voice model runs on this PC, and Remove gives the disk space back.` |
+| `Remember voices` | `Off`, `On` | `fn8 keeps a voice print for each speaker with a name on this PC, and no voice leaves it.` |
+| `Voices` | `No voices`, `Remove all` | `A voice gives a speaker its name in the next clip, and Remove deletes its voice print.` |
+
+Snackbars (additions to section 10.4):
+
+| Event | Symbol | Text | Then |
+|---|---|---|---|
+| `Merge into` | Check | `Merged` | Both names (`Speaker 7 · Mira`) and the button `Undo` with the hint `Ctrl+Z`, for 8 s |
+| The cross of a voice | | `Voice removed` | The name and `Undo`, for 8 s |
+| `Remove all` | | `Voices removed` | The count and `Undo`, for 8 s |
+
+The `title` of a control with no help glyph:
+
+| Control | `title` |
+|---|---|
+| Fold button of a lane | `Unfold`, `Fold` |
+| Fold button of the row `VIDEO` | `Unfold the video and the sound lanes`, `Fold the video and the sound lanes` |
+| Name of a speaker | `Mira: Enter or a double-click changes the name` |
+| Mark of a recognized voice | `fn8 recognized the voice of Mira` |
+| Hide toggle | `Hide Mira on the video (H)`, `Show Mira on the video (H)` |
+| Bar of a line | The `title` of section 18.14. At the end, for a hidden speaker: `This speaker is hidden.` For a line that is not sure: `fn8 is not sure of the speaker.` |
+| Row of the list | `0:08.6 to 0:10.2 · Mira`, with the same end |
+| `Join` | `Join with the next line of this speaker (J)` |
+| Cell of the tools row | `Move the line to Mira (2)` |
+| `New` | `Move the line to a new speaker (3)`, or `A clip has 7 speakers at most` |
+| Row `COLOR` of a speaker | `The color of the lines of Mira` |
+| `Not Mira` | `This voice is not Mira` |
+| Filter | `Show the lines of one speaker` |
+| Item of `Merge into` | `Give each line of Speaker 7 to Mira` |
+| Voice in the list of the names | `This speaker is Lena` |
+
+Names for a screen reader:
+
+| Element | Name |
+|---|---|
+| Speaker lane (`role="group"`) | `Speaker 2: Mira` |
+| Fold button | `Unfold Mira`, `Fold Mira`, `Unfold video and sound`, `Fold video and sound`, each with `aria-expanded` |
+| Hide toggle | `Hide Mira`, with `aria-pressed` |
+| Mark of a recognized voice (`role="img"`) | `Recognized` |
+| Name while the user types (`role="textbox"`) | `Name of speaker 4` |
+| Voice of an unfolded lane (`role="img"`) | `Voice of Mira` |
+| Row of the video and the sound lanes (`role="group"`) | `Video and sound` |
+| Tools row (`role="toolbar"`) | `Line` |
+| Cells of the tools row (`role="radiogroup"`) | `Speaker of this line`. Each cell: `Speaker 2: Mira`. |
+| Speaker in the panel (`role="group"`) | `Speaker`. Its palette: `Color`. Its hex field: `Color as a hex value`. |
+| Help glyphs | `Help: Speakers`, `Help: Speaker`, `Help: Voice model`, `Help: Remember voices`, `Help: Voices`, and `Help: ` with the title of an info bar |
+| Filter | `Lines of` |
+| `More` menu of a speaker | `Speaker 7: Speaker 7`. The list of `Merge into`: `Merge into`. The list of the names: `Voices`. |
+| List of the voices in the settings | `Voices`. A row: `Mira, 14 clips`. Its cross: `Remove Mira`. |
+
+### 22.14 Keys
+
+The Keys list of the workspace (`editor-speakers-keys.html`) is the Keys list of section 18.15 with 3 changes: the row `1-7` `Speaker` replaces the row `1-4` `Target`, and 2 rows are new after the row of J.
+
+| Key | Text | What it does |
+|---|---|---|
+| U | `Subtitles` | Opens and leaves the workspace (section 22.4) |
+| 1-7 | `Speaker` | Moves the selected line to that speaker. The first free number makes a new speaker. |
+| H | `Hide speaker` | Hides or shows the speaker of the selected line, or the selected speaker |
+| Shift+H | `Show only` | Hides each other speaker. A second press shows each speaker. |
+
+More keys, not in the list:
+
+| Key | Where | What it does |
+|---|---|---|
+| Enter | The focus is on the name of a speaker | Starts the typing of the name, and ends it |
+| Esc | While the user types a name | Keeps the old name |
+| Down, Enter | While the user types a name, and fn8 shows a voice | Takes the name of that voice |
+| Enter | The focus is on a fold button | Folds or unfolds |
+| Up/Down, Enter, 1 to 7 | The open list of `Merge into` | Selects the speaker that gets the lines |
+| Left/Right | The focus is on a bar of a lane | The bar before and after in that lane |
+| Del | The focus is on a voice in the settings | Removes that voice |
+
+1. The keys 1 to 4 select a target only while the tab `Export` shows. While the tab `Subtitles` shows, they are speaker keys, also for a clip with no subtitles: then they do nothing. Thus a key never changes a target that the user does not see.
+2. Shift+1 to Shift+3 still mute a track (section 6.13). A muted track hides its lines (section 18.6, rule 10).
+3. H was free in the editor. In the library, H changes the list (section 20): a different screen.
+4. Enter has 1 meaning for the selection: it starts the typing, in a line (section 18.15) or in the name of a speaker.
+5. There is no key for the filter and no key for a fold. Both are rare, and each has a button.
+
+### 22.15 States with no color (additions to section 9)
+
+| State | Signal |
+|---|---|
+| The workspace is on | The tab `Subtitles` is bold with a 2 px line, the first row reads `SPEAKERS`, and the status bar reads `SUBTITLES` |
+| A speaker | Its number in a frame, its name, and its lane. No hue. |
+| The current lane | A 2 px bar at the left of the head, a lighter fill, a bold name |
+| A folded lane, an unfolded lane | A triangle to the right, a triangle down (and `aria-expanded`) |
+| A hidden speaker | The toggle is inverse and has a slash. The name and the number are gray. Each bar is a dashed outline with no fill. Each row of the list is gray with a line through the words. |
+| A recognized voice | 4 bars after the name. In the panel: the same mark and `Recognized`. |
+| A line that is not sure | Bar: a dashed frame, with its fill. List: a dashed frame around the number. |
+| The speaker of the selected line | The inverse cell in the tools row |
+| A drag to a different lane | Old place: a dashed outline. The lane below the pointer: a dashed frame and a lighter fill. |
+| The user types a name | A dashed frame and a caret |
+| 2 lines at the same time, in the tab `Export` | 2 bars of half the height, one above the other |
+| A filter is on | The count reads `4/22`, and the select shows the number and the name |
+| The color of a speaker now | A 2 px frame in the text color around its swatch (section 18.16) |
+
+On the picture, 2 speakers differ by their color only: that is the choice of the owner (a color for each speaker, and no name before a line).
+
+### 22.16 Styles, symbols and checks
+
+1. The styles are at the end of `design/v2/components.css` (section "Speakers"), with the rules of that file: tokens only, no radius, no color literal. The UI package copies them to `ui/src/styles/components.css`.
+2. The new classes: `.timeline--workspace`, `.tl-row--speaker`, `.tl-row--clip`, `.fold-btn`, `.spk-head`, `.spk-row`, `.spk-cell`, `.spk-name`, `.spk-rename`, `.voice-mark`, `.spk-hide`, `.spk-wave`, `.sub-drop`, `.sub-bar--upper`, `.sub-bar--lower`, `.tools--lines`, `.segmented--keys`, `.spk-block`, `.spk-block-end`, `.spk-voice`, `.spk-item`, `.spk-filter`, `.sub-list--speakers`, `.voice-head`, `.voice-head-end`, `.voice-list`, `.voice`, `.voice-name`, `.voice-data`, `.voice-remove`, `.voice-empty`. The states: `.is-unfolded`, `.is-hidden`, `.is-current` and `.is-target` on a lane, `.is-unsure` and `.is-moving` on a bar, `.is-unsure` on a number.
+3. No token is new, and `tokens.css` did not change. The 2 heights of the workspace are in `components.css`: `--speaker-lane-height` (24 px), and `--filmstrip-height` is 20 px while `data-clip-lanes="folded"`.
+4. 5 symbols are new in `build.py` (`ICONS`), each with straight lines only: `fold`, `unfold`, `voice` (4 bars), `subs` (a picture with a line of text), `subs-off` (a picture with a slash).
+5. The UI sets `--tl-top` on the timeline of the workspace: the top of the video row, below the speaker lanes. It sets the color of a line as `--sub-color` on its block on the picture (section 18.17, rule 4), and `data-slot` (`single`, `lower`, `upper`), `data-speaker` and `data-line` on that block.
+6. `data-workspace` and `data-clip-lanes` on the timeline, `data-speaker` on a lane and on the speaker of the panel, `data-line` on a bar and on a row, `data-filter` on the filter, `data-voice-model` on the row of the settings, and `aria-expanded` and `aria-pressed` on the 2 buttons of a lane are the only places for these states.
+7. `build.py`: `lane()` and `timeline()` have the parameter `levels`, `timeline()` and `sub_lane()` have the slots of the lines, `video_subs()` has `attrs`, and `editor()` has `mode`. The output of each older page is the same as before.
+
+Checks (additions to section 12):
+
+| Check | Fails when |
+|---|---|
+| contrast: speaker colors | The colors of the speakers are not 7. A color has less than 4.5:1 against black. 2 colors differ by less than 40 (CIE76). A color differs from the default highlight color by less than 40. |
+| css | The rules of this section in `components.css` have a radius other than 0, a radius token or a color literal |
+| mockups: overflow | Also for `.spk-row`, `.spk-block`, `.spk-voice`, `.voice-head` and `.voice`. `.tl-head`, `.tools` and `.panel` were in the check before. |
+| mockups: subtitles (changed) | In the one subtitle lane, 2 bars lie on each other. 2 bars at the same time with half the height pass. The rule that compares the list with the one lane does not run for a workspace: the rule below does. |
+| mockups: speakers | A workspace has no speaker lane or more than 7, or its head shows a different count. A lane has no name, is not in the order of the numbers, shows a different number, shows no name, has no fold button with the state of the lane, is not 24 px (folded) or 44 px (unfolded) high, has no hide toggle with a name and a state, has no line, or has 2 lines that overlap. The bars of a lane do not show the state of its hide toggle. More than 1 line is selected, or the ends do not belong to exactly 1 selected line. The row of the video has no fold button with its state, or it is folded with a sound lane or with more than 24 px. A folded workspace is higher than 252 px. The player of a workspace is lower than 160 px. A workspace shows while the tab `Export` is selected, or the status bar does not read `Subtitles`. A row of the list shows a speaker that is not the lane of its bar. A list with a filter has a line of a different speaker, or the list and the lanes have a different count of lines or a different selected line. The workspace has no tools row with a cell for each lane, the checked cell is not the speaker of the selected line, or a cell takes a click with no selected line. The panel shows a speaker that is not the current lane, without its number, or with a palette that does not have 7 colors. The picture does not show the lines at the playhead that are not hidden. A picture shows more than 2 lines, 2 lines in the same slot, 2 lines of one speaker, 2 lines that lie on each other, or a line with 2 rows next to a second line. The row `Voice model` does not have the 1 button of its state. The head of `Voices` shows a different count than the list, an empty list does not say so, or a voice has no name and no `Remove` button that names it. |
+
+The tolerance of each limit: 1 px for a height, and exact for a count.
+
+The self-test has 300 cases (252 before this section). The 48 new cases: the real colors of the speakers and 4 bad sets (a dark color, 2 colors that look alike, a color that is the highlight color, 6 colors), a color literal in the rules of this section, 4 good pages (an editor in the workspace with 2 speakers and the voices of the settings, 2 lines of 2 speakers on the picture, a hidden speaker, 2 bars of half the height in the one subtitle lane), and 38 bad inputs: 2 lines of one speaker that overlap, a lane with no line, 8 lanes, a wrong count of speakers, lanes in a wrong order, a head with a different number, a folded lane with the class of an unfolded lane, a folded lane of 40 px, a hide toggle with no state, a hidden speaker with solid bars, a selected line with no ends, a folded video row with a sound lane, a video row whose fold button has the wrong state, a folded workspace of 288 px, a player of 120 px, a workspace in the tab `Export`, a workspace with `EDITOR` in the status bar, a row with the number of a different speaker, a filter with a line of a different speaker, a list with 1 line for 2 lines, a different selected line in the list and in the lanes, no tools row, a checked cell of a different speaker, cells that take a click with no selected line, a panel with a different speaker, a palette of 6 colors, a picture with a line that is not at the playhead, a picture with a line of a hidden speaker, 3 lines on a picture, 2 lines in the same slot, 2 lines of one speaker, 2 lines that lie on each other, a line with 2 rows next to a second line, 2 full bars at the same time in the one subtitle lane, a row `Voice model` with a wrong button, a wrong count of voices, an empty list with no text, and a voice whose button does not name it. `ui/scripts/design-check.ts` needs the same rules when a package builds the screens.
+
+`check.py` reports 159 pages, 318 renders, 52 token pairs for each theme, and the colors of the speakers: 7 colors, 6.42:1 as the lowest contrast against the black edge, and 44.5 as the smallest difference. `tokens.css` did not change.
+
+### 22.17 What this section changes in sections 6, 10 and 18
+
+Each of these places has a sentence that points to this section. Until a package builds this section, sections 6 and 18 are what fn8 does.
+
+| Place | Before | With this section |
+|---|---|---|
+| Section 6 (start), 6.1 (rule 5 and the table), 6.3, 6.8 (rule 5) | The timeline and the tools row of the editor | A sentence for the workspace, and 3 rows of measured heights |
+| Section 10.3, 10.7 | The text of the editor and its Keys list | A pointer to sections 22.13 and 22.14 |
+| Section 18.3, rule 1 | No 2 lines overlap. The second line waits. | The lines of one speaker do not overlap. 2 speakers at the same time: 2 lines (section 22.8). Only a third line waits. |
+| Section 18.6 | The subtitle lane, in both tabs | In the tab `Subtitles`: the speaker lanes. In the tab `Export`: the same lane, with bars of half the height for 2 lines at the same time. |
+| Section 18.8 | 6 rows of the style, with `COLOR` | 5 rows. `COLOR` is a row of each speaker (section 22.9). |
+| Section 18.9, part 4 | The actions of the selected line at the bottom of the panel | The same actions in the tools row of the workspace. The list has their room. |
+| Section 18.9 and 18.21 (rule 5), `Join` | Joins with the next line | Joins with the next line of the same speaker |
+| Section 18.9, rule 7 | The `More` menu has 2 items | 3 items: `Split voices` is first |
+| Section 18.12 | A subtitles job makes the lines | It also splits the voices, if the voice model is on the disk |
+| Section 18.15 | The keys 1 to 4 select a target in both tabs | Only in the tab `Export`. In the tab `Subtitles`, 1 to 7 are the speakers. |
+| Section 18.18, need 3 | Lines that do not overlap | Lines of one speaker that do not overlap, and a slot for each line (section 22.18) |
+| Section 18.20 | Left out: speaker labels, a color for each speaker, 2 lines at the same time | Both are in. A name before a line stays out. |
+
+Nothing changes in the model, the download, the job states, `Auto subtitles` (lines only), the 2 styles, the sizes, the fonts, the position, `Save`, `Quick cut`, and the keys U, Up, Down, Enter, Shift+Enter, J and X.
+
+### 22.18 Decisions that the integrator must know
+
+What the screens need from the engine. The design works without each of them, with the limit that the row gives.
+
+| # | Need | Without it |
+|---|---|---|
+| 1 | The speaker of each line of the `Discord` track (and of a `Mix` track), 6 voices at most (7 in `Mix`), from a voice split on the processor | 2 speakers: `You` and `Speaker 2`. The user moves each line by hand. |
+| 2 | The lines of one speaker do not overlap. Lines of 2 speakers keep their real times. (This changes `merge_lines` of WP-SB2: the later line of a different track does not wait.) | No 2 lines at the same time |
+| 3 | A voice print for each speaker of a clip, and a distance between 2 voice prints with a limit (WP-SB3 measures both) | No voices: each clip starts with `Speaker 2` to `Speaker 7`. `Remember voices`, the mark and `Not Mira` have no use. |
+| 4 | A value for each line that says if the speaker is sure (for example the part of the words of the line that the speaker covers) | No dashed bar, and no filter `Unsure` |
+| 5 | The count of the voices before the limit of 7 | No info bar `Speaker limit` |
+| 6 | The times in which each speaker speaks, in the track | An unfolded lane shows the track only inside its bars |
+| 7 | The export draws 2 lines at the same time, each in the color of its speaker, in the 2 slots of section 22.8, and it draws no line of a hidden speaker | The export draws the lines as today, in 1 color, and the second line waits |
+| 8 | The voice model as a second state for the app (none, downloading with the bytes, failed, ready with the size), as the state of section 18.18 (need 6) | 1 download for both models, and a user with the speech model has no voice split until a new download |
+| 9 | `subtitles.remember_voices`, `subtitles.own_name` and `ui.subtitles_workspace` in the config (`crates/fn8-types`), and `speakers` in the stored edits | No memory of the layout and of the name of the owner |
+| 10 | The voice split as a part of the subtitles job of the queue, with 1 percent for both parts, and as a job of its own for `Split voices` | The tab cannot show `SPLITTING VOICES` |
+
+More decisions:
+
+1. Speaker 1 is the owner, and the voices of Discord start at `Speaker 2`. The form of the owner says `Speaker 1, 2, ...`. This design puts the number of the key in the name. Question 2 asks the owner.
+2. The tools row of the workspace has the actions of the line, and the buttons of the clip tools are in the tab `Export` only. Their keys work in both tabs. Question 5 asks the owner.
+3. The voice of the owner is a voice that fn8 keeps with no click, from the `Mic` track. It is a voice print of the owner only. `Remember voices` off stops it, and `Remove` deletes it.
+4. A voice print of a friend is data about a person. It stays on this PC, it has no sound, and the owner can remove each voice. No screen says this to the friend.
+5. The first write of speakers into the stored edits of an older clip must keep each other edit and the look of the clip. The package that builds it must prove that: load stored edits with subtitles in a color other than white, with cuts, a speed, a crop, a text item and track volumes, let the rule of section 22.3 (rule 5) write, load the clip again, and compare each value and the picture. This check does not exist yet.
+6. Nobody measured the voice split when this design was made. WP-SB3 gives the numbers. If the split is right for less than about 3 of 4 lines, the fix by hand is the main work, and the keys 1 to 7 and the filter carry it: the design does not depend on a good split.
+7. The 7 colors, the 1.6 text heights between the slots, the 24 px of a lane, the 160 px of the player, the 24 characters of a name and the 38 MB of the voice model are choices or invented values of this design. Nobody saw them on a real clip.
+8. A line that waits for a free slot (a third speaker at the same time) can be short or can go away. The export and the player must use the same rule, and a test must compare them, as `subtitle_rules.json` does for section 18.
+9. A subtitles job with a voice split takes longer and uses more memory than the job of section 18. The rule of the queue stays: no job starts while a game records, if `Wait for game` is on.
+10. The mockups are static. Nobody used this design with a real voice model, a real party, a real pointer or a real keyboard. The owner must accept the look.
+
+### 22.19 Questions for the owner
+
+Each question has the answer of the mockups first. The owner can answer with the letters.
+
+| # | Question | A: in the mockups | The other answers |
+|---|---|---|---|
+| 1 | Are the 15 words of section 22.1 good? | `SPEAKERS`, `You`, `Speaker 2`, `New`, `Hide`, `Show only`, `Merge into`, `Recognized`, `Not Mira`, `Unsure`, `Split voices`, `Speaker limit`, `Voice model`, `Remember voices`, `Voices` | `b`: a different word for one of them (say which) |
+| 2 | Which number does the owner have? | You are speaker 1 (key 1, the first lane), and the voices of Discord are `Speaker 2` to `Speaker 7`. The number in a name is its key. | `b`: the voices of Discord are `Speaker 1` to `Speaker 6` (keys 1 to 6), and you are the last lane with the key 7. `c`: you are the first lane with the key 1, and the voices are `Speaker 1` to `Speaker 6` with the keys 2 to 7 (the name and the key differ by 1). |
+| 3 | `Word pop` with speakers: which word has the color of the speaker? | The words have the color of the speaker, and the current word has the highlight color (yellow) | `b`: the words are white, and the current word has the color of the speaker. The row `HIGHLIGHT` then goes away. |
+| 4 | What folds in the timeline? | Each speaker lane folds alone. The video and the sound lanes fold together, as 1 thin row. | `b`: the video and each sound lane also fold alone, to a row of 20 px, in both tabs |
+| 5 | Where are the actions of a line (`Split`, `Join`, `Remove`, the cells 1 to 7)? | In the tools row, in the place of the clip tools. The list has 12 to 14 rows. | `b`: in the panel, as today, with the cells as a third row. The tools row keeps the clip tools, and the list has 8 rows. |
+| 6 | Which tab does a clip open with? | `Export`, as today. U opens the workspace. | `b`: the tab that you used last, so a second clip opens in the workspace |
+
+### 22.20 Not in this version
+
+| Left out | Reason |
+|---|---|
+| A name before a line on the video | The owner: no name before the line |
+| The names of Discord | fn8 cannot read them: it records the sound of Discord, and it puts nothing in Discord |
+| More than 7 speakers | The owner: 5 or 6 voices and the owner. The keys are 1 to 7. |
+| More than 2 lines at the same time | The owner chose 2 lines. A third line waits. |
+| A style, a size or a position for one speaker | 1 style for the clip keeps the panel small (section 18.20). A speaker has a color and a hidden state. |
+| A swatch or a hue in a lane or in the list | The rule of the look: a hue shows on the picture and in a swatch only |
+| Words in the bars, a zoom of the timeline | Section 18.20. The list has the words. |
+| A fold for each sound lane alone | 1 fold for the video and the sound lanes is 1 click. Question 4 asks the owner. |
+| A drag of a lane on a different lane to merge | A merge by a wrong drag is easy. `Merge into` is 2 clicks, and it has `Undo`. |
+| A new order of the lanes | The order is the order of the keys |
+| A key for each speaker to hide it, a key for the filter | H and Shift+H hide. Shift+1 to Shift+3 are the tracks. |
+| An action to add a line by hand | Section 18.20. `Text` (T) adds words that the model did not find. |
+| A question before `Merge into`, `Remove` of a voice and `Remove all` | Each has `Undo` for 8 s |
+| A list of the clips of a voice, a search for a person in the library | It needs the speakers of each clip in the index. It is possible later. |
+| The same name for 2 voices as 1 row | A second voice print with the same name goes to the same voice |
+| A voice split of the `Game` track | The owner: no game voice lines (section 18) |
+| A count of the speakers that the user gives before the split | The split finds the count. WP-SB3 measures if a given count is better. |
+| The voice model on the graphics card | A new GPU path needs the yes of the owner first (`docs/workplan/COMMON.md`, rule 2.10) |
+| An export of the voices to a different PC | The voice prints stay on this PC |
