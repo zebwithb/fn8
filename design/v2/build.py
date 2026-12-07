@@ -5301,6 +5301,461 @@ PAGES.update(
 )
 
 
+# ---------------------------------------------------------------- PC check, buffer health and tray menu (section 21, WP-D16)
+
+# fn8 looks at the PC for programs and settings that can stop or slow the clips. Settings > PC check and step 1
+# of the first run show each finding. The top bar shows a buffer that is on and gets no video. The tray menu is
+# new. Each program, each number and each time below is invented: build.py reads no process list, no registry
+# and no disk. The styles of this section are at the end of components.css.
+# This block adds its pages at its end, so that the older parts of this file do not change.
+
+# The settings with the section PC check, between Subtitles and App.
+PC_SECTIONS = {**{name: href for name, href in HIGHLIGHT_SECTIONS.items() if name != "App"}, "PC check": "settings-pc-check.html", "App": SECTIONS["App"]}
+
+PC_NAME_LIMIT = 22  # the characters of the name of a finding that a row shows
+PC_DETAIL_LIMIT = 30  # the characters of its detail
+PC_RUN_TIME = "21:30:04"
+
+TIP_PC_RUN = "fn8 checks this PC when it starts and when a game starts, and it uses no network."
+TIP_PC_FOUND = "fn8 looks for other recorders, key conflicts, overlays, sound mixers, PC limits and anti-cheat software."
+TIP_PC_FIRST_RUN = "These programs or settings can stop or slow clips, and Settings > PC check shows them again."
+TIP_PC_FAILED = "fn8 cannot read the list of the programs that run."
+TIP_NO_VIDEO = "Valorant gave no picture for 5 s and a restart did not help, so run the PC check."
+TITLE_PC_RUN = "Check this PC again now"
+
+# level: (symbol, class of the mark, word, title of its count). The order is the order of the list: the most severe level first.
+PC_LEVELS = {
+    "blocks": ("state-error", " mark--inv", "Blocks", "Clips fail until you fix this"),
+    "may-affect": ("bang", " mark--mid", "May affect", "This can cost FPS, sound or a clip"),
+    "info": ("info", "", "Info", "No action is necessary"),
+}
+
+# action: (word of the button, name for a screen reader, title). A finding has 1 button or none.
+PC_ACTIONS = {
+    "key": ("Change key", "Change save key", "Open Settings > Save and change the key"),
+    "windows": ("Open", "Open Windows settings", "Open Windows Settings > Gaming > Captures"),
+}
+
+# One finding: (level, name, detail, fix, action). The fix is the tooltip of the row.
+PC_FINDINGS = [
+    ("blocks", "Valorant", "Runs as administrator", "fn8 cannot see F8 in a game that runs as administrator, so start the game without administrator rights.", ""),
+    ("may-affect", "NVIDIA Instant Replay", "On · 1 encoder session", "Instant Replay records the same game, so turn it off in the NVIDIA app.", ""),
+    ("may-affect", "RivaTuner", "Overlay on", "RivaTuner draws in the game, so close it if a clip shows no picture.", ""),
+    ("may-affect", "F8", "Taken by another program", "A different program also acts on F8, so change the save key or free F8 there.", "key"),
+    ("may-affect", "Xbox Game Bar", "Background recording on", "Windows records in the background too, so turn it off in Settings > Gaming > Captures.", "windows"),
+    ("may-affect", "GPU driver", "14 months old · 551.23", "An old driver can make the encoder fail, so install the current NVIDIA driver.", ""),
+    ("info", "Vanguard", "Anti-cheat · runs", "fn8 reads no game memory and puts nothing in the game, so no action is necessary.", ""),
+]
+
+PC_DISK = ("blocks", "Disk", "0.4 GB free · C:", "The disk of the clip folder is almost full, so make room or change the folder in Settings > Storage.", "")
+# The findings of the first run: no game runs yet.
+PC_FINDINGS_FIRST_RUN = [PC_DISK, PC_FINDINGS[1], PC_FINDINGS[4], PC_FINDINGS[6]]
+PC_LONG = (
+    "may-affect",
+    "The Elder Scrolls V: Skyrim Special Edition",
+    "Exclusive fullscreen on monitor 2, 2560 x 1440",
+    "Exclusive fullscreen can stop the capture, so set the game to borderless mode.",
+    "",
+)
+
+
+def pc_mark(level: str, spoken: bool = True) -> str:
+    """The mark of a level. `spoken`: false where the word of the level is next to the mark."""
+    icon, cls, word, _ = PC_LEVELS[level]
+    name = f'role="img" aria-label="{word}"' if spoken else 'aria-hidden="true"'
+    return f'<span class="mark{cls}" {name}>{ico(icon)}</span>'
+
+
+def pc_text(text: str, limit: int, cls: str) -> str:
+    """The name or the detail of a finding. A longer text shows its first characters and "…": the title has the whole text."""
+    if len(text) <= limit:
+        return f'<span class="{cls}" title="{text}" data-content>{text}</span>'
+    short = text[: limit - 1] + "…"
+    return f'<span class="{cls}" title="{text}" data-content><span aria-hidden="true">{short}</span><span class="visually-hidden">{text}</span></span>'
+
+
+def pc_finding(level: str, name: str, detail: str, fix: str, action: str = "", tip_open: bool = False, buttons: bool = True) -> str:
+    """One finding: the mark of its level, the name, the detail, the fix as a tooltip, and 1 button or none."""
+    act = ""
+    if action and buttons:
+        word, spoken, title = PC_ACTIONS[action]
+        act = button(word, attrs=f'aria-label="{spoken}" title="{title}"')
+    return (
+        f'<li class="pc-finding" data-level="{level}">{pc_mark(level)}{pc_text(name, PC_NAME_LIMIT, "pc-name")}'
+        f'{pc_text(detail, PC_DETAIL_LIMIT, "pc-detail")}{help_tip(name, fix, "help--end", tip_open)}{act}</li>'
+    )
+
+
+def pc_sorted(findings: list[tuple]) -> list[tuple]:
+    """The most severe level first. Inside a level, the order of the engine stays."""
+    order = list(PC_LEVELS)
+    return sorted(findings, key=lambda finding: order.index(finding[0]))
+
+
+def pc_list(findings: list[tuple], open_fix: int = -1, buttons: bool = True) -> str:
+    rows = "".join(pc_finding(*finding, tip_open=index == open_fix, buttons=buttons) for index, finding in enumerate(pc_sorted(findings)))
+    return f'<ul class="pc-list" aria-label="Findings">{rows}</ul>'
+
+
+def pc_levels(findings: list[tuple]) -> str:
+    """The counts of the row Found: for each level its mark, its count and its word."""
+    cells = ""
+    for level, (_, _, word, title) in PC_LEVELS.items():
+        count = sum(1 for finding in findings if finding[0] == level)
+        cells += f'<span class="pc-level" data-level="{level}" data-count="{count}" title="{word}: {title}">{pc_mark(level, spoken=False)}{data(str(count))}<span>{word}</span></span>'
+    return f'<div class="pc-levels" role="group" aria-label="Findings by level">{cells}</div>'
+
+
+def pc_found(findings: list[tuple], state: str = "done", tip_open: bool = False, open_fix: int = -1) -> str:
+    """The row Found and the list below it. `state`: "done", or "first" while the first run of the check is in progress."""
+    counts = pc_levels(findings) if state == "done" else ""
+    head = f'<div class="game-head"><div class="setting-name"><span>Found</span>{help_tip("Found", TIP_PC_FOUND, is_open=tip_open)}</div>{counts}</div>'
+    if state == "first":
+        body = f'<div class="pc-empty" role="status">{mark("wait")}<span>Checking</span></div>'
+    elif not findings:
+        body = f'<div class="pc-empty" role="status">{mark("ok")}<span>Nothing found</span></div>'
+    else:
+        body = pc_list(findings, open_fix)
+    return f'<div class="pc-found" data-pc-found="{state}">{head}{body}</div>'
+
+
+def pc_run_row(state: str = "idle", time: str = PC_RUN_TIME, tip_open: bool = False) -> str:
+    """The row Last run. `state`: "idle", "running" (a later run: the last result stays) or "first" (no result yet)."""
+    busy = ' aria-busy="true" aria-disabled="true"' if state != "idle" else ""
+    when = data(time, "dim") if state != "first" else ""
+    control = when + button("Run" if state == "idle" else "Running", cls="pc-run", attrs=f'aria-label="Run PC check" title="{TITLE_PC_RUN}"{busy}')
+    return sub_setting("Last run", TIP_PC_RUN, control, f'data-pc-run="{state}"', tip_open=tip_open)
+
+
+def pc_failed_bar() -> str:
+    """The check did not run. The tooltip is the error text of the command: this one is invented."""
+    return infobar("error", "PC check failed", tip=TIP_PC_FAILED, actions=button("Retry"))
+
+
+def pc_rows(findings: list[tuple] | None = None, run: str = "idle", open_fix: int = -1, failed: bool = False) -> str:
+    findings = PC_FINDINGS if findings is None else findings
+    return pc_run_row(run) + (pc_failed_bar() if failed else "") + pc_found(findings, "first" if run == "first" else "done", open_fix=open_fix)
+
+
+def pc_view(title: str, **rows) -> str:
+    """Settings > PC check while a game records: the case of the owner (the buffer is on, and a clip fails)."""
+    return settings("PC check", pc_rows(**rows), title=title, top=buffer_topbar("settings", "game"), sections=PC_SECTIONS, queue=QUEUE_IDLE)
+
+
+def settings_pc_check() -> str:
+    """7 findings in 3 levels. The tooltip of the first finding is open: it has the fix."""
+    return pc_view("Settings, PC check", open_fix=0)
+
+
+def settings_pc_check_clear() -> str:
+    """The empty state: fn8 found nothing."""
+    return pc_view("Settings, PC check, nothing found", findings=[])
+
+
+def settings_pc_check_running() -> str:
+    """A run is in progress: the button reads Running, and the findings of the last run stay."""
+    return pc_view("Settings, PC check, run in progress", run="running")
+
+
+# ---- The first run: the line PC check of step 1.
+
+
+def pc_line(findings: list[tuple], state: str = "done") -> str:
+    """The line PC check of step 1, and the findings below it. Info findings do not show here.
+
+    `state`: "done", or "running" (the first run of the check: no result yet). The box shows the 5 most severe
+    findings: the count is that of each finding of the levels Blocks and May affect.
+    """
+    shown = [finding for finding in pc_sorted(findings) if finding[0] != "info"]
+    if state == "running":
+        line = mark("wait")
+    elif not shown:
+        line = mark("ok")
+    else:
+        line = pc_mark(shown[0][0])
+    line += '<span class="check-name">PC check</span>'
+    below = ""
+    if state == "done" and shown:
+        line += data(f"{len(shown)} found", "check-data") + help_tip("PC check", TIP_PC_FIRST_RUN, "help--end") + button("Run", attrs=f'aria-label="Run PC check" title="{TITLE_PC_RUN}"')
+        below = f'<li class="pc-sub">{pc_list(shown[:5], buttons=False)}</li>'
+    return f'<li class="check" data-pc-line="{state}">{line}</li>{below}'
+
+
+def first_run_pc(title: str, findings: list[tuple], state: str = "done") -> str:
+    content = '<ul class="checks">' + check_row("ok", "Recorder") + check_row("ok", "Encoder", "h264_nvenc 1600x900 60 fps 4.94 Mbps") + pc_line(findings, state) + "</ul>"
+    return first_run(title, 1, content, next_focus=True)
+
+
+def first_run_1_pc() -> str:
+    """Step 1 with 3 findings, 1 of them of the level Blocks. Next stays on."""
+    return first_run_pc("First run, step 1, PC check", PC_FINDINGS_FIRST_RUN)
+
+
+def first_run_1_pc_clear() -> str:
+    """Step 1 when the check found nothing: 3 check marks."""
+    return first_run_pc("First run, step 1, PC check, nothing found", [])
+
+
+# ---- The health of the buffer: the top bar while the buffer is on and gets no video.
+
+
+def health_status(health: str, status_id: str = "", game: str = "Valorant") -> str:
+    """The recorder status of section 21.7. `health`: "restarting" (no video for 5 s: fn8 restarts the buffer once)
+    or "stalled" (the restart did not help: the state Error)."""
+    id_html = f' id="{status_id}"' if status_id else ""
+    if health == "restarting":
+        full = f"No video from {game} for 5 s. fn8 restarts the buffer."
+        return (
+            f'<div class="status"{id_html} data-state="buffering" data-source="game" data-health="restarting" role="status" aria-label="{full}" title="{full}">'
+            f'{mark("wait")}<span>Restarting</span></div>'
+        )
+    full = f"Error: No video from {game}"
+    return (
+        f'<div class="status status--error"{id_html} data-state="error" data-health="stalled" role="status" aria-label="{full}" title="{full}">'
+        f'{ico("state-error")}{data("No video")}</div>'
+    )
+
+
+def health_topbar(active: str, health: str) -> str:
+    """The top bar of section 17 with the health of the buffer. Restarting: the switch stays on. Error: the switch is off."""
+    number = next(_status_numbers)
+    status_id = "buffer-status" if number == 1 else f"buffer-status-{number}"
+    switch_html = buffer_switch("game", True, status_id) if health == "restarting" else buffer_switch("off", True, status_id)
+    return topbar(active, status_html=health_status(health, status_id), switch_html=switch_html)
+
+
+def no_video_bar() -> str:
+    """The info bar of the library after a restart that did not help."""
+    return infobar("error", "No video", "Valorant · 21:44", TIP_NO_VIDEO, button("Retry", cls="btn--primary") + button("PC check"))
+
+
+def buffer_restarting() -> str:
+    """The buffer is on, and no video arrived for 5 s: fn8 restarts the buffer once."""
+    return library("Buffer: no video, fn8 restarts", top=health_topbar("library", "restarting"))
+
+
+def buffer_no_video() -> str:
+    """The restart did not help: the state Error with the reason, and the info bar with Retry and PC check."""
+    return library("Buffer: no video, error", top=health_topbar("library", "stalled"), bar=no_video_bar())
+
+
+# ---- The tray: the menu that Windows draws, and the state that the tray and the window share.
+
+TRAY_LINES = ("Off", "Auto", "On")
+
+# state: (name, icon, tooltip of the icon, line with the bullet, view of the top bar or health)
+TRAY_SYNC = [
+    ("Auto", "auto", "fn8: auto, waits for a game", "Auto", "auto"),
+    ("On, a game", "buffering", "fn8: buffering Valorant, 30 s, 20 MB", "On", "game"),
+    ("On, the desktop", "buffering", "fn8: buffering the desktop, 30 s, 20 MB", "On", "desktop"),
+    ("Off", "off", "fn8: off", "Off", "off"),
+    ("Saving", "saving", "fn8: saving clip", "On", "saving"),
+    ("No video: fn8 restarts the buffer", "buffering", "fn8: no video from Valorant, restarting", "On", "restarting"),
+    ("Error: the restart did not help", "error", "fn8: No video from Valorant", "Off", "stalled"),
+]
+
+# state: the result of a click on Off, on Auto and on On. "" is the line with the bullet. A text that starts with "Gray" is a line that takes no click.
+TRAY_CLICKS = [
+    ("Auto", ("Off: no game starts the buffer, until you select Auto or On (need 11)", "", "On: fn8 records the desktop now")),
+    ("On, a game", ("Off until this game closes. With Follow games off: until you select Auto or On.", "Gray: fn8 follows this game already", "")),
+    ("On, the desktop", ("Off: no game starts the buffer, until you select Auto or On (need 11)", "Auto: the recording stops, and the next game starts it", "")),
+    ("Off", ("", "Auto: the next game starts the buffer. A game that has focus starts it at once (need 12).", "On: fn8 records now")),
+]
+
+
+DIM = ' class="dim"'
+
+
+def tray_menu_native(checked: str, highlights_line: str = "", lines: tuple[str, ...] = TRAY_LINES, gray: tuple[str, ...] = ()) -> str:
+    """A picture of the tray menu of section 21.8. Windows draws the real menu, with its own font, colors and bullet.
+
+    `checked`: the line of the group Buffer with the bullet. `gray`: the lines of the group that take no click.
+    """
+    start = 'style="justify-content: flex-start; gap: 8px"'
+    cell = '<span style="flex: none; width: 8px; height: 8px{fill}"></span>'
+
+    def label(text: str, content: bool = False) -> str:
+        inner = data(text) if content else f"<span>{text}</span>"
+        return f'<div class="menu-item" role="menuitem" tabindex="-1" aria-disabled="true" {start}>{cell.format(fill="")}{inner}</div>'
+
+    def item(text: str) -> str:
+        return f'<div class="menu-item" role="menuitem" tabindex="-1" {start}>{cell.format(fill="")}<span>{text}</span></div>'
+
+    def radio(text: str) -> str:
+        on = text == checked
+        off = ' aria-disabled="true"' if text in gray else ""
+        fill = "; background: currentColor" if on else ""
+        return f'<div class="menu-item" role="menuitemradio" tabindex="-1" aria-checked="{"true" if on else "false"}"{off} {start}>{cell.format(fill=fill)}<span>{text}</span></div>'
+
+    separator = '<div class="menu-separator" role="separator"></div>'
+    # The check of the tray menu applies to the menu of this design. The other answers of question 4 are variants.
+    kind = "data-tray-menu" if lines == TRAY_LINES else "data-tray-variant"
+    return (
+        f'<div class="menu" role="menu" aria-label="Tray menu" {kind}="{checked.lower()}">{label("fn8")}{label(highlights_line, True) if highlights_line else ""}{separator}'
+        f'{item("Open fn8")}{separator}{label("Buffer")}{"".join(radio(line) for line in lines)}{separator}{item("Settings")}{item("Restart")}{item("Exit")}</div>'
+    )
+
+
+def tray_status(view: str) -> str:
+    """The recorder status of the top bar for one row of the table of section 21.9."""
+    if view in ("restarting", "stalled"):
+        return health_status(view)
+    if view == "saving":
+        return f'<div class="status" data-state="saving" role="status" aria-label="Saving clip" title="Saving clip">{ico("state-saving")}<span>Saving</span></div>'
+    state, source, icon, text, full = BUFFER_VIEWS[view]
+    source_html = f' data-source="{source}"' if source else ""
+    return f'<div class="status" data-state="{state}"{source_html} role="status" aria-label="{full}" title="{full}">{ico(icon)}{text}</div>'
+
+
+def tray_switch(view: str) -> str:
+    """The Buffer switch of the top bar for one row of the table of section 21.9, with Follow games on."""
+    return buffer_switch({"saving": "game", "restarting": "game", "stalled": "off"}.get(view, view))
+
+
+def tray_menu_sheet() -> str:
+    """The tray of section 21.8 and 21.9: the menu, the state that the tray and the window share, each click, and the 2 other answers of question 4."""
+
+    def swatches(icon: str) -> str:
+        return "".join(f'<span class="swatch swatch--{theme}"><img src="{tray_image(icon, 16)}" width="16" height="16" alt="{icon}, {theme} taskbar"></span>' for theme in ("dark", "light"))
+
+    sync_head = "".join(doc("th", text) for text in ("State", "Tray icon", "Tooltip of the icon", "Bullet of the menu", "Status of the top bar", "Switch of the top bar"))
+    sync_rows = "".join(
+        f'<tr><td data-doc><b>{name}</b></td><td><div class="inline-control">{swatches(icon)}</div></td><td class="dim" data-doc data-tray-tip>{tooltip}</td>'
+        f'<td data-doc>{bullet}</td><td><div style="display: flex">{tray_status(view)}</div></td><td>{tray_switch(view)}</td></tr>'
+        for name, icon, tooltip, bullet, view in TRAY_SYNC
+    )
+    click_head = "".join(doc("th", text) for text in ("State (the bullet)", "A click on Off", "A click on Auto", "A click on On"))
+    click_rows = "".join(
+        f"<tr><td data-doc><b>{name}</b></td>" + "".join(f'<td{"" if text else DIM} data-doc>{text or "The bullet"}</td>' for text in results) + "</tr>"
+        for name, results in TRAY_CLICKS
+    )
+    item_head = "".join(doc("th", text) for text in ("Item", "A click"))
+    item_rows = "".join(
+        f"<tr><td data-doc><b>{name}</b></td><td data-doc>{result}</td></tr>"
+        for name, result in (
+            ("fn8", "No click: the title. With Save highlights on, the line of the highlights is below it (section 20.9)."),
+            ("Open fn8", "Opens the window, or brings it to the front. A click on the icon and a double-click do the same."),
+            ("Buffer: Off, Auto, On", "The bullet is the state of the top bar. A click on a line asks for that state."),
+            ("Settings", "Opens the window on Settings. It opens no file."),
+            ("Restart", "Starts the recorder again. The window stays open, and the buffer starts empty."),
+            ("Exit", "Ends the recorder and the window. An export that runs finishes first."),
+        )
+    )
+    three_cells = (
+        f'<div style="width: 720px"><header class="topbar"><span class="brand">fn8</span><nav class="tabs" aria-label="Screens">'
+        f'<a class="tab" href="library.html" aria-current="page">Library</a><a class="tab" href="settings.html">Settings</a></nav>'
+        f'{tray_status("game")}<div class="inline-control" style="padding-right: 16px"><span>Buffer</span>{segmented(list(TRAY_LINES), "Auto", "Buffer")}</div></header></div>'
+    )
+    body = (
+        doc("h1", "fn8 v2 tray: the menu, and one state in the tray and the window")
+        + doc(
+            "p",
+            "The menu has the title fn8, Open fn8, the group Buffer with the lines Off, Auto and On, Settings, Restart and Exit. "
+            "The long status text is in the tooltip of the icon, so the menu is narrow. Windows draws the real menu: these pictures show its items, not its font.",
+            "sheet-lead",
+        )
+        + doc("h2", "The menu")
+        + row(
+            specimen("fn8 waits for a game", tray_menu_native("Auto")),
+            specimen("A game records: Auto is gray", tray_menu_native("On", gray=("Auto",))),
+            specimen("Off", tray_menu_native("Off")),
+            specimen("With Save highlights on: the line of section 20.9", tray_menu_native("On", "Highlights: watching Valorant", gray=("Auto",))),
+        )
+        + doc("h2", "Each item")
+        + f'<table class="sheet-table"><thead><tr>{item_head}</tr></thead><tbody>{item_rows}</tbody></table>'
+        + doc("h2", "One state in the tray and in the window")
+        + f'<table class="sheet-table" style="max-width: none"><thead><tr>{sync_head}</tr></thead><tbody>{sync_rows}</tbody></table>'
+        + doc("h2", "A click on a line of the group Buffer, with Follow games on")
+        + f'<table class="sheet-table"><thead><tr>{click_head}</tr></thead><tbody>{click_rows}</tbody></table>'
+        + doc("h2", "Question 4: the 2 other answers")
+        + row(
+            specimen("B: the window gets the same 3 cells. Off, Auto and On are values that you select in both places.", three_cells),
+        )
+        + row(
+            specimen("C: the tray shows the 2 cells of the window. Here fn8 waits for a game.", tray_menu_native("Auto", lines=("Auto", "On"))),
+            specimen("C: a game records", tray_menu_native("On", lines=("Auto", "On"))),
+            specimen("C: the user turned the buffer off", tray_menu_native("Off", lines=("Off", "On"))),
+        )
+    )
+    return page("Tray: menu", body, sheet=True)
+
+
+def components_pc_check() -> str:
+    """Each state of section 21 on one sheet."""
+
+    def rows(label: str, content: str, room: int = 0, width: int = 640) -> str:
+        return specimen(label, f'<div style="width: {width}px; padding-bottom: {room}px">{content}</div>')
+
+    def bar(label: str, content: str) -> str:
+        return row(specimen(label, f'<div style="width: 720px">{content}</div>'))
+
+    def first_run_box(label: str, findings: list[tuple], state: str = "done") -> str:
+        content = '<ul class="checks">' + check_row("ok", "Recorder") + check_row("ok", "Encoder", "h264_nvenc 1600x900 60 fps 4.94 Mbps") + pc_line(findings, state) + "</ul>"
+        return specimen(label, f'<div style="display: flex; width: 480px">{content}</div>')
+
+    levels = "".join(
+        f'<tr><td>{pc_mark(level)}</td><td data-doc><b>{word}</b></td><td data-doc>{meaning}</td></tr>'
+        for level, word, meaning in (
+            ("blocks", "Blocks", "fn8 cannot record, or cannot save a clip, until the user fixes it"),
+            ("may-affect", "May affect", "Clips work. The item can cost FPS, sound, quality or a clip."),
+            ("info", "Info", "A fact about the PC. No action is necessary."),
+        )
+    )
+    level_head = "".join(doc("th", text) for text in ("Mark", "Level", "Meaning"))
+    body = (
+        doc("h1", "fn8 v2 components: PC check and buffer health")
+        + doc(
+            "p",
+            "Settings > PC check lists what fn8 found on this PC: other recorders, key conflicts, overlays, sound mixers, PC limits and anti-cheat software. "
+            'Each finding has a level, a name, a short detail and a fix. Add "#light" to the address for the light theme.',
+            "sheet-lead",
+        )
+        + doc("h2", "The 3 levels: a symbol and a fill, no hue")
+        + f'<table class="sheet-table" style="max-width: 640px"><thead><tr>{level_head}</tr></thead><tbody>{levels}</tbody></table>'
+        + doc("h2", "The row Last run")
+        + row(rows("At rest: the time of the last run", pc_run_row()))
+        + row(rows("A run is in progress: Running has the width of Run", pc_run_row("running")))
+        + row(rows("The first run after the start of the app: no time yet", pc_run_row("first")))
+        + row(rows("The last run was on a different day", pc_run_row(time="Sun 6 Dec · 23:58:10")))
+        + row(rows("The tooltip", pc_run_row(tip_open=True), 56))
+        + doc("h2", "The row Found and the list")
+        + row(rows("7 findings: the most severe level first", pc_found(PC_FINDINGS)))
+        + row(rows("A long name and a long detail: 22 and 30 characters show, and the title has the whole text", pc_found([PC_LONG, PC_FINDINGS[6]])))
+        + row(rows("Nothing found", pc_found([])))
+        + row(rows("No result yet", pc_found([], "first")))
+        + row(rows("The tooltip of Found: what fn8 looks for", pc_found([], tip_open=True), 40))
+        + row(rows("The tooltip of a finding is its fix", pc_found([PC_FINDINGS[3], PC_FINDINGS[4]], open_fix=0), 24))
+        + row(rows("The check did not run: the tooltip is the error text", pc_failed_bar()))
+        + doc("h2", "First run, step 1: the line PC check")
+        + row(first_run_box("The check runs", [], "running"), first_run_box("Nothing found", []))
+        + row(
+            first_run_box("3 findings. Info findings do not show here, and Next stays on.", PC_FINDINGS_FIRST_RUN),
+            first_run_box("7 findings: the 5 most severe show, and Settings has each one", [PC_DISK] + PC_FINDINGS),
+        )
+        + doc("h2", "Buffer health: the top bar")
+        + bar("Video arrives: as before", buffer_topbar("library", "game"))
+        + bar("No video for 5 s: fn8 restarts the buffer once. The switch stays on.", health_topbar("library", "restarting"))
+        + bar("The restart did not help: the state Error with the reason. The switch is off.", health_topbar("library", "stalled"))
+        + row(rows("The info bar of the library in that state", no_video_bar(), 48, 720))
+    )
+    return page("Components: PC check and buffer health", body, sheet=True)
+
+
+PAGES.update(
+    {
+        "settings-pc-check": ("Settings: PC check", "7 findings in 3 levels, and the fix of the first one", settings_pc_check),
+        "settings-pc-check-clear": ("Settings: PC check, nothing found", "The empty state", settings_pc_check_clear),
+        "settings-pc-check-running": ("Settings: PC check, run in progress", "The button reads Running, and the last findings stay", settings_pc_check_running),
+        "first-run-1-pc": ("First run 1: PC check", "The line PC check with 3 findings, and Next stays on", first_run_1_pc),
+        "first-run-1-pc-clear": ("First run 1: PC check, nothing found", "3 check marks", first_run_1_pc_clear),
+        "buffer-restarting": ("Buffer: no video, fn8 restarts", "The buffer is on and gets no video", buffer_restarting),
+        "buffer-no-video": ("Buffer: no video, error", "The restart did not help: the reason, Retry and PC check", buffer_no_video),
+        "tray-menu": ("Tray: menu", "The new menu, each click, and one state in the tray and the window", tray_menu_sheet),
+        "components-pc-check": ("Components: PC check and buffer health", "Each state of the rows, the list, the first run and the top bar", components_pc_check),
+    }
+)
+
+
 def index() -> str:
     links = "".join(
         f'<a href="{name}.html" data-doc><span><b>{title}</b><br><span class="dim">{note}</span></span><span class="dim">{name}.html</span></a>'
