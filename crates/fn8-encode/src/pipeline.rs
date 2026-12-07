@@ -12,6 +12,7 @@ use fn8_types::Ticks;
 use fn8_types::media::{PacketSink, VideoStreamInfo};
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 
+use crate::tap::{RegionTap, TapRunner};
 use crate::{EncodeError, EncoderSettings, HwFrame, VideoEncoder};
 
 /// Counters of a running [`VideoPipeline`].
@@ -122,7 +123,28 @@ impl VideoPipeline {
         settings: &EncoderSettings,
         sink: Arc<dyn PacketSink>,
     ) -> Result<VideoPipeline, EncodeError> {
-        Self::start_source(device, Source::Capture { target, cursor }, settings, sink)
+        Self::start_source(
+            device,
+            Source::Capture { target, cursor },
+            settings,
+            sink,
+            None,
+        )
+    }
+
+    /// Like [`VideoPipeline::start`], with a [`RegionTap`]: while the tap is on, the video
+    /// thread copies its rectangle of a new frame 1 time in each tap interval and gives the
+    /// pictures to the receiver of the tap. The tap can be on or off at the start.
+    pub fn start_with_tap(
+        device: &GpuDevice,
+        target: CaptureTarget,
+        cursor: bool,
+        settings: &EncoderSettings,
+        sink: Arc<dyn PacketSink>,
+        tap: &RegionTap,
+    ) -> Result<VideoPipeline, EncodeError> {
+        let source = Source::Capture { target, cursor };
+        Self::start_source(device, source, settings, sink, Some(tap))
     }
 
     /// Like [`VideoPipeline::start`], but a [`SyntheticSource`] of `width` x `height` draws a
@@ -136,16 +158,31 @@ impl VideoPipeline {
         settings: &EncoderSettings,
         sink: Arc<dyn PacketSink>,
     ) -> Result<VideoPipeline, EncodeError> {
-        Self::start_source(
-            device,
-            Source::Synthetic {
-                width,
-                height,
-                mode,
-            },
-            settings,
-            sink,
-        )
+        let source = Source::Synthetic {
+            width,
+            height,
+            mode,
+        };
+        Self::start_source(device, source, settings, sink, None)
+    }
+
+    /// Like [`VideoPipeline::start_synthetic`], with a [`RegionTap`] (see
+    /// [`VideoPipeline::start_with_tap`]).
+    pub fn start_synthetic_with_tap(
+        device: &GpuDevice,
+        width: u32,
+        height: u32,
+        mode: SyntheticMode,
+        settings: &EncoderSettings,
+        sink: Arc<dyn PacketSink>,
+        tap: &RegionTap,
+    ) -> Result<VideoPipeline, EncodeError> {
+        let source = Source::Synthetic {
+            width,
+            height,
+            mode,
+        };
+        Self::start_source(device, source, settings, sink, Some(tap))
     }
 
     fn start_source(
@@ -153,6 +190,7 @@ impl VideoPipeline {
         source: Source,
         settings: &EncoderSettings,
         sink: Arc<dyn PacketSink>,
+        tap: Option<&RegionTap>,
     ) -> Result<VideoPipeline, EncodeError> {
         let stop = Arc::new(AtomicBool::new(false));
         let counters = Arc::new(Counters::default());
@@ -161,6 +199,7 @@ impl VideoPipeline {
         let settings = *settings;
         let thread_stop = Arc::clone(&stop);
         let thread_counters = Arc::clone(&counters);
+        let tap = tap.cloned();
         let thread = std::thread::Builder::new()
             .name("fn8-video".into())
             .spawn(move || {
@@ -169,7 +208,8 @@ impl VideoPipeline {
                     Ok(setup) => {
                         let _ = ready_tx
                             .send(Ok((setup.encoder.stream_info(), setup.encoder.open_time())));
-                        setup.run(&thread_stop, &thread_counters, sink.as_ref())
+                        let tap = tap.map(|tap| TapRunner::new(&device, &tap));
+                        setup.run(&thread_stop, &thread_counters, sink.as_ref(), tap)
                     }
                     Err(e) => {
                         let _ = ready_tx.send(Err(e));
@@ -419,6 +459,7 @@ impl Setup {
         stop: &AtomicBool,
         counters: &Counters,
         sink: &dyn PacketSink,
+        mut tap: Option<TapRunner>,
     ) -> Result<(), EncodeError> {
         let mut last: Option<HwFrame> = None;
         while !stop.load(Ordering::Acquire) {
@@ -436,22 +477,32 @@ impl Setup {
             let pts = tick.index as i64;
 
             if let Some(frame) = frame {
-                let mut hw = self.encoder.get_frame()?;
                 let (width, height) = frame.content_size();
+                // The tap goes first: the Flush of its copy then submits only the copy, not
+                // the blit of this tick.
+                if let Some(tap) = tap.as_mut() {
+                    tap.tick(tick.time, Some((frame.texture(), (width, height))));
+                }
+                let mut hw = self.encoder.get_frame()?;
                 self.converter
                     .blit(frame.texture(), width, height, hw.texture(), hw.index())?;
-                // The blit is queued; WGC may reuse the buffer now.
+                // The blit and the copy of the tap are queued; WGC may reuse the buffer now.
                 drop(frame);
                 let started = Instant::now();
                 self.encoder.encode(&mut hw, pts, tick.time, sink)?;
                 counters.add_encode_time(started.elapsed());
                 counters.encoded.fetch_add(1, Ordering::Relaxed);
                 last = Some(hw);
-            } else if let Some(hw) = last.as_mut() {
-                let started = Instant::now();
-                self.encoder.encode(hw, pts, tick.time, sink)?;
-                counters.add_encode_time(started.elapsed());
-                counters.repeated.fetch_add(1, Ordering::Relaxed);
+            } else {
+                if let Some(tap) = tap.as_mut() {
+                    tap.tick(tick.time, None);
+                }
+                if let Some(hw) = last.as_mut() {
+                    let started = Instant::now();
+                    self.encoder.encode(hw, pts, tick.time, sink)?;
+                    counters.add_encode_time(started.elapsed());
+                    counters.repeated.fetch_add(1, Ordering::Relaxed);
+                }
             }
             counters
                 .held
