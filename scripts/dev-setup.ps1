@@ -46,6 +46,14 @@ $RifeDir    = 'rife-ncnn-vulkan-20221029'
 $RifeUrl    = 'https://github.com/nihui/rife-ncnn-vulkan/releases/download/20221029/rife-ncnn-vulkan-20221029-windows.zip'
 $RifeSha256 = 'd8e4d772d26cd8006ef0ad0bc82eb191b53c68677d1ae2f42506d74cbbbea606'
 
+# sherpa-onnx (Apache-2.0) prebuilt Windows libraries for fn8-subtitles (WP-SB2): onnxruntime.dll and
+# sherpa-onnx-c-api.dll. The sherpa-onnx-sys build script would download this archive with no check;
+# .cargo\config.toml points SHERPA_ONNX_ARCHIVE_DIR at this pinned copy instead.
+$SherpaDir     = 'sherpa-onnx-2.0.3'
+$SherpaArchive = 'sherpa-onnx-v2.0.3-win-x64-shared-MT-Release-lib.tar.bz2'
+$SherpaUrl     = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/$SherpaArchive"
+$SherpaSha256  = '61a0b0371b54554c65068f994c83de482e78928fa9d0b7dfb7c35a451595e7fb'
+
 # SHA-256 of the files that the build and the runtime use, relative to %LOCALAPPDATA%\fn8-dev.
 $FileHashes = [ordered]@{
     "$FfmpegDir\bin\avcodec-62.dll"    = '20c9273f71fd94bb9b55b6f57493101c1bf211a02a4b987e77e4707d9eef0da0'
@@ -69,6 +77,7 @@ $FileHashes = [ordered]@{
     "$RifeDir\rife-v4.6\flownet.bin"   = 'f334ed2260149ce0188a6dcf049844e8b0cdd912e01cbcfb63553157d2508958'
     "$RifeDir\rife-v4.6\flownet.param" = '28df14d57a225725ee5386f52eba422488450d37c9f40800ed4f62e8ba846692'
     "$RifeDir\LICENSE-rife-ncnn-vulkan.txt" = 'de18cbedb0c3b0d1eeb9ccac3988cdf69c21fa89039cd97dd8846cb68f661f81'
+    "$SherpaDir\$SherpaArchive"        = $SherpaSha256
 }
 
 # Capabilities that fn8 needs from ffmpeg.exe (checked with the same DLLs that fn8 loads).
@@ -183,6 +192,13 @@ function Install-Rife {
     Remove-Item -LiteralPath $zip -Force
 }
 
+function Install-Sherpa {
+    $archive = Join-Path $Base "$SherpaDir\$SherpaArchive"
+    if ((Test-Path -LiteralPath $archive) -and (Get-Sha256 $archive) -eq $SherpaSha256) { return }
+    New-Item -ItemType Directory -Path (Join-Path $Base $SherpaDir) -Force | Out-Null
+    Save-Download $SherpaUrl $SherpaSha256 $archive
+}
+
 function Get-LinkedFiles {
     # Paths relative to $Base of every file that .dev must hold.
     $ff = Join-Path $Base $FfmpegDir
@@ -192,6 +208,7 @@ function Get-LinkedFiles {
     $files += Get-ChildItem -LiteralPath (Join-Path $ff 'include') -Recurse -File
     $files += Get-Item -LiteralPath (Join-Path $Base "$ClangDir\libclang.dll")
     $files += Get-ChildItem -LiteralPath (Join-Path $Base $RifeDir) -Recurse -File
+    $files += Get-Item -LiteralPath (Join-Path $Base "$SherpaDir\$SherpaArchive")
     $prefix = $Base.TrimEnd('\').Length + 1
     return @($files | ForEach-Object { $_.FullName.Substring($prefix) })
 }
@@ -230,7 +247,7 @@ function Sync-DevLinks {
     }
     # Remove tool folders of older pins. They hold only links or copies.
     foreach ($entry in @(Get-ChildItem -LiteralPath $DevDir -Force)) {
-        if ($entry.Name -ne $FfmpegDir -and $entry.Name -ne $ClangDir -and $entry.Name -ne $RifeDir) {
+        if (@($FfmpegDir, $ClangDir, $RifeDir, $SherpaDir) -notcontains $entry.Name) {
             if ($entry.PSIsContainer) { [IO.Directory]::Delete($entry.FullName, $true) } else { Remove-Item -LiteralPath $entry.FullName -Force }
         }
     }
@@ -280,7 +297,7 @@ function Test-RepoPins {
     # The repo files must name the same tool folders as this script.
     $config = Join-Path $RepoRoot '.cargo\config.toml'
     $runner = Join-Path $RepoRoot 'scripts\with-dev-path.cmd'
-    foreach ($pair in @(@($config, $FfmpegDir), @($config, $ClangDir), @($runner, $FfmpegDir))) {
+    foreach ($pair in @(@($config, $FfmpegDir), @($config, $ClangDir), @($config, $SherpaDir), @($runner, $FfmpegDir))) {
         if (-not (Test-Path -LiteralPath $pair[0])) { Write-Fail "missing $($pair[0])"; continue }
         if (-not (Select-String -LiteralPath $pair[0] -SimpleMatch $pair[1] -Quiet)) {
             Write-Fail "$($pair[0]) does not name $($pair[1])"
@@ -330,6 +347,7 @@ if (-not $Check) {
         Install-Ffmpeg
         Install-Libclang
         Install-Rife
+        Install-Sherpa
         Sync-DevLinks
     } finally {
         if ($owned) { $mutex.ReleaseMutex() }

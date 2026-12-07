@@ -16,6 +16,9 @@ FFMPEG_LIBS_DIR = { value = '.dev\ffmpeg-8.1.3-lgpl-shared-20261130\lib', relati
 FFMPEG_LINK_MODE = { value = 'dynamic', force = true }
 # Read by clang-sys (bindgen) to load libclang.dll at build time.
 LIBCLANG_PATH = { value = '.dev\libclang-18.1.1', relative = true, force = true }
+# Read by the sherpa-onnx-sys build script (fn8-subtitles): the archive pinned by SHA-256 in
+# scripts/dev-setup.ps1, so the build downloads nothing unchecked.
+SHERPA_ONNX_ARCHIVE_DIR = { value = '.dev\sherpa-onnx-2.0.3', relative = true, force = true }
 
 [target.x86_64-pc-windows-msvc]
 # cargo run/test/bench start the binary through this script. It puts the FFmpeg DLLs on PATH.
