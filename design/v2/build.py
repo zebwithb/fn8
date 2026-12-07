@@ -4431,7 +4431,10 @@ TIP_HIGHLIGHT_CAP = "Over the cap, the oldest clips go to the Recycle Bin: empty
 TIP_CAP_METER = "Over the cap, the oldest clips go to the Recycle Bin, but never a clip that you kept."
 TIP_HIGHLIGHT_SOUND = "fn8 plays the save sound when it saves a highlight, at the volume of the section Save."
 TIP_HIGHLIGHT_GAMES = "fn8 finds highlights only in these games, and each row shows if the detection works."
-TIP_HIGHLIGHT_LOST = "fn8 cannot find the kill banner of Valorant, so it saves no highlights until an fn8 update, but F8 works."
+# Step 1 of the detector has 2 tests, and neither is a game update (the brief of WP-AC8, decision 2):
+# the tooltip follows the reason (`status.highlights.lost.reason`). The mockups show `picture_shape`.
+TIP_HIGHLIGHT_LOST = "fn8 reads the kill feed only in a 16:9 picture, so it saves no highlights now, but F8 works."
+TIP_HIGHLIGHT_BLACK_BARS = "The picture has black bars, so fn8 cannot read the kill feed and saves no highlights, but F8 works."
 TIP_CAP_LOWER = "The list is over this cap, so the next save moves its oldest clips to the Recycle Bin."
 TIP_NO_HIGHLIGHTS = "fn8 saves a clip here when a highlight happens in Valorant or Overwatch 2, and F8 saves to Clips."
 
@@ -4501,7 +4504,7 @@ def highlights_topbar(active: str, game: str = "", highlights: str = "") -> str:
 DETECT = {
     "ready": ("", "Ready", "fn8 looks for highlights when {game} records"),
     "watching": ("ok", "Watching", "The detection works in {game} now"),
-    "lost": ("warning", "No detection", "fn8 cannot find the kill banner of {game}"),
+    "lost": ("warning", "No detection", "fn8 reads the kill feed of {game} only in a 16:9 picture"),
     "unsupported": ("info", "Not supported", "fn8 finds no highlights in {game}, and F8 still saves a clip"),
     "off": ("", "", "Highlights are off for {game}"),
 }
@@ -4583,14 +4586,15 @@ def highlights_view(title: str, rows: str, game: str = "", highlights: str = "")
 ALL_HIGHLIGHTS = {name: True for name in HIGHLIGHT_ROWS}
 
 
-def lost_bar(tip_cls: str = "") -> str:
-    """The info bar of a game whose detection stopped. Check update looks for a new fn8, Turn off turns the game off."""
+def lost_bar(tip_cls: str = "", tip: str = TIP_HIGHLIGHT_LOST) -> str:
+    """The info bar of a game whose detection stopped. Turn off turns the game off. Step 1 has no Check update:
+    no reason of the detector is a game update (the brief of WP-AC8, decision 2)."""
     return infobar(
         "warning",
         "No detection",
         "Valorant · 21:44",
-        TIP_HIGHLIGHT_LOST,
-        button("Check update", cls="btn--primary") + button("Turn off"),
+        tip,
+        button("Turn off"),
         role="status",
         tip_cls=tip_cls,
     )
@@ -5217,7 +5221,8 @@ def components_highlights() -> str:
             )
         )
         + row(
-            wide("Info bar: the detection stopped (library and settings)", lost_bar(), room=48),
+            wide("Info bar: the detection stopped (library and settings), the picture is not 16:9", lost_bar(), room=48),
+            wide("Info bar: the detection stopped, the picture has black bars", lost_bar(tip=TIP_HIGHLIGHT_BLACK_BARS), room=48),
             wide(
                 "Info bar: the new cap is below the size of the list (settings, below the row Cap)",
                 infobar("warning", "Clips expire", "12 clips · 228 MB", TIP_CAP_LOWER, button("Undo"), role="status"),

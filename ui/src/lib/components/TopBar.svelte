@@ -2,6 +2,7 @@
   import { app, errorText, refreshStatus, showSnack } from "../app.svelte";
   import { backend } from "../backend";
   import { bufferView, MODES } from "../buffer";
+  import { statusSign } from "../highlights";
   import type { BufferMode } from "../types";
   import Icon from "./Icon.svelte";
   import Mark from "./Mark.svelte";
@@ -14,6 +15,10 @@
   let { active }: { active: "library" | "settings" | "setup" } = $props();
 
   const view = $derived(app.status === undefined ? null : bufferView(app.status, app.config ?? null));
+  /** The tag of the highlights at the end of the status while a game records (design/v2/spec.md section 20.6). */
+  const sign = $derived(statusSign(app.status));
+  /** The name of the game that records: it gets "…" in a narrow top bar, the tag never does. */
+  const game = $derived(view?.source === "game" && view.state === "buffering" ? (app.status?.game ?? null) : null);
 
   async function setMode(mode: BufferMode) {
     if (mode === view?.mode) return;
@@ -59,8 +64,8 @@
         data-source={view.source}
         data-health={view.health}
         role="status"
-        aria-label={view.state === null && app.recorderRestarts ? "fn8 starts the recorder again." : view.full}
-        title={view.state === null && app.recorderRestarts ? "fn8 starts the recorder again." : view.full}
+        aria-label={view.state === null && app.recorderRestarts ? "fn8 starts the recorder again." : view.full + (sign?.suffix ?? "")}
+        title={view.state === null && app.recorderRestarts ? "fn8 starts the recorder again." : view.full + (sign?.suffix ?? "")}
       >
         {#if view.state === null && app.recorderRestarts}
           <!-- The recorder restarts (the tray item Restart, an update): no Start (spec section 21.7 rule 8). -->
@@ -71,7 +76,11 @@
         {:else}
           {#if view.icon}<Icon name={view.icon} />{:else}<Mark kind="wait" />{/if}
           {#if view.desktopTag}<span class="kind-tag">Desktop</span>{/if}
-          {#if view.data}<span data-content>{view.text}</span>{:else}<span>{view.text}</span>{/if}
+          {#if game !== null && view.text.startsWith(game)}
+            <span class="status-text" data-content><span class="status-game">{game}</span><span>{view.text.slice(game.length)}</span></span>
+          {:else if view.data}<span data-content>{view.text}</span>{:else}<span>{view.text}</span>{/if}
+          {#if sign?.detect === "lost"}<Mark kind="warning" />{/if}
+          {#if sign}<span class="highlight-tag" data-detect={sign.detect}>{sign.detect === "watching" ? "Highlights" : "No detection"}</span>{/if}
         {/if}
       </div>
       <div class="inline-control buffer-mode" data-mode={view.mode}>

@@ -20,6 +20,7 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use crate::backend::Backend;
 use crate::error::BackendError;
 use crate::export_queue::ExportQueue;
+use crate::highlights::{HighlightGame, HighlightsUsage};
 use crate::log_export::LogExportError;
 use crate::pc_check::{PcCheck, PcChecks, WindowsSettingsPage};
 use crate::types::{
@@ -227,6 +228,49 @@ pub fn start_drag(
 #[tauri::command(async)]
 pub fn open_folder(state: State<'_, AppState>, path: PathBuf) -> CommandResult<()> {
     text(state.backend().open_folder(&path))
+}
+
+/// The cap meter and `Expires next` of the list `Highlights`.
+#[tauri::command(async)]
+pub fn highlights_usage(state: State<'_, AppState>) -> CommandResult<HighlightsUsage> {
+    text(state.backend().highlights_usage())
+}
+
+/// `Keep` (K): the clip moves from the list `Highlights` to the list `Clips`. The card at its
+/// new path.
+#[tauri::command(async)]
+pub fn keep_clip(state: State<'_, AppState>, path: PathBuf) -> CommandResult<LibraryClip> {
+    text(state.backend().keep_clip(&path))
+}
+
+/// `Undo` of `Keep`: the clip goes back into the list `Highlights`. The card at its new path.
+#[tauri::command(async)]
+pub fn unkeep_clip(state: State<'_, AppState>, path: PathBuf) -> CommandResult<LibraryClip> {
+    text(state.backend().unkeep_clip(&path))
+}
+
+/// The user selected a clip: no newer clip replaces it. `clip not found`: the clip is gone.
+#[tauri::command(async)]
+pub fn touch_clip(state: State<'_, AppState>, path: PathBuf) -> CommandResult<()> {
+    text(state.backend().touch_clip(&path))
+}
+
+/// The editor opens a clip: touch it and hold its file until `release_clip`.
+#[tauri::command(async)]
+pub fn hold_clip(state: State<'_, AppState>, path: PathBuf) -> CommandResult<()> {
+    text(state.backend().hold_clip(&path))
+}
+
+/// The editor closed a clip: end its hold.
+#[tauri::command(async)]
+pub fn release_clip(state: State<'_, AppState>, path: PathBuf) {
+    state.backend().release_clip(&path);
+}
+
+/// The games with a detector and the kinds that each detector gives.
+#[tauri::command(async)]
+pub fn highlight_games(state: State<'_, AppState>) -> Vec<HighlightGame> {
+    state.backend().highlight_games()
 }
 
 /// Read the config.

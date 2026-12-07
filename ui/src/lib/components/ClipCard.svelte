@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
 
   import { duration, fileName, format, limitMb, mb, timeOfDay } from "../format";
+  import { cardLabel, isListed } from "../highlights";
   import type { ClipMeta } from "../types";
   import Highlight from "./Highlight.svelte";
   import Icon from "./Icon.svelte";
@@ -34,6 +35,8 @@
     ondragstart,
     onfocus,
     onkeydown,
+    expiring = false,
+    onkeep,
   }: {
     clip: ClipMeta;
     /** The limit of the clip, or `null` for a clip with no limit (Bitrate or Quality). */
@@ -61,13 +64,22 @@
     ondragstart: (event: DragEvent) => void;
     onfocus: () => void;
     onkeydown: (event: KeyboardEvent) => void;
+    /** A clip of the list Highlights that the cap takes when the next 5 clips arrive (design/v2/spec.md section 20.5). */
+    expiring?: boolean;
+    /** `Keep` of a clip of the list Highlights. */
+    onkeep?: () => void;
   } = $props();
 
   const over = $derived(limit !== null && clip.bytes > limit);
+  /** The label of a highlight (`3 kills`): a cell on the picture, and in the name after the game. */
+  const highlight = $derived(cardLabel(clip));
+  /** A clip of the list Highlights: no star, and `Keep` is the main button. */
+  const listed = $derived(isListed(clip));
   const label = $derived(
-    `${clip.title ? `${clip.title}, ` : ""}${clip.game}, ${Math.round(clip.duration_ms / 1000)} seconds, ` +
+    `${clip.title ? `${clip.title}, ` : ""}${clip.game}, ${highlight ? `${highlight}, ` : ""}${Math.round(clip.duration_ms / 1000)} seconds, ` +
       (limit === null ? `${mb(clip.bytes)} megabytes` : `${mb(clip.bytes)} of ${limitMb(limit)} megabytes${over ? ", over the limit" : ""}`) +
-      (clip.edited ? ", edited" : ""),
+      (clip.edited ? ", edited" : "") +
+      (expiring ? ", expires next" : ""),
   );
   /** The tooltip of the card: the file, its format and, for an edited version, the size of the original (spec section 16.8). */
   const cardTitle = $derived(
@@ -101,6 +113,7 @@
   class="clip-card"
   class:is-selected={selected}
   class:is-new={isNew}
+  class:is-expiring={expiring}
   role="option"
   tabindex={focusable ? 0 : -1}
   aria-label={label}
@@ -126,18 +139,21 @@
       />
       <span class="check-mark"><Icon name="check" /></span>
     </label>
-    <button
-      class="thumb-cell thumb-fav"
-      type="button"
-      tabindex={inner}
-      aria-label={favoriteLabel}
-      title="{favoriteLabel} (F)"
-      aria-pressed={clip.favorite}
-      onclick={(event) => {
-        event.stopPropagation();
-        onfavorite();
-      }}><Icon name={clip.favorite ? "star" : "star-off"} /></button
-    >
+    {#if expiring}<span class="thumb-cell thumb-expires">Expires next</span>{/if}
+    {#if !listed}
+      <button
+        class="thumb-cell thumb-fav"
+        type="button"
+        tabindex={inner}
+        aria-label={favoriteLabel}
+        title="{favoriteLabel} (F)"
+        aria-pressed={clip.favorite}
+        onclick={(event) => {
+          event.stopPropagation();
+          onfavorite();
+        }}><Icon name={clip.favorite ? "star" : "star-off"} /></button
+      >
+    {/if}
     <button
       class="thumb-cell thumb-more"
       type="button"
@@ -151,7 +167,13 @@
         onmore();
       }}><Icon name="more" /></button
     >
-    <span class="thumb-cell thumb-length" data-content>{duration(clip.duration_ms)}</span>
+    {#if highlight}
+      <span class="thumb-end"
+        ><span class="thumb-cell thumb-highlight">{highlight}</span><span class="thumb-cell thumb-length" data-content>{duration(clip.duration_ms)}</span></span
+      >
+    {:else}
+      <span class="thumb-cell thumb-length" data-content>{duration(clip.duration_ms)}</span>
+    {/if}
   </div>
   {#if menu}
     <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -207,7 +229,18 @@
       >
     {:else}
       <SizeBadge bytes={clip.bytes} {limit} edited={clip.edited !== null} />
-      {#if over}
+      {#if listed}
+        <button
+          class="btn keep-btn"
+          type="button"
+          tabindex={inner}
+          title="Keep (K)"
+          onclick={(event) => {
+            event.stopPropagation();
+            onkeep?.();
+          }}>Keep</button
+        >
+      {:else if over}
         <button
           class="btn btn--primary"
           type="button"

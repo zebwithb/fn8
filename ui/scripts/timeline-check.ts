@@ -13,6 +13,11 @@
 //    drag, and stops at the next line; a drag of the bar stops at the lines
 //    around it; the keys U, Enter, Shift+Enter, J and X work, and Ctrl+Z undoes
 //    each step. The handles of the clip do not move.
+// 5. The highlights lane (design/v2/spec.md section 20.7) of the clip `3 KILLS`
+//    of the mockups: 3 marks, each at its time within 2 px; a click on a mark
+//    moves the playhead to it; N and Shift+N go to the next and the previous
+//    mark; each line runs from the lane to the bottom edge of the video row.
+//    The handles of the clip do not move.
 //
 // The mock video is 8 s long, but the clips are 60 s and 30 s. The page gets a
 // video element with the clip length and no real seeking, so that the
@@ -27,6 +32,7 @@ const ROOT = resolve(import.meta.dir, "..");
 const TIME_LIMIT_MS = 120_000;
 const MALENIA = "#/editor/" + encodeURIComponent("C:\\Users\\Sam\\Videos\\fn8\\Elden Ring\\Elden Ring 2026-12-03 23-05-41.mp4");
 const CLUTCH = "#/editor/" + encodeURIComponent("C:\\Users\\Sam\\Videos\\fn8\\Valorant\\Valorant 2026-12-04 21-30-33.mp4");
+const THREE_KILLS = "#/editor/" + encodeURIComponent("C:\\Users\\Sam\\Videos\\fn8\\Highlights\\Valorant 2026-12-04 21-41-33.mp4");
 const DURATION_MS = 60_000;
 const FRAME_MS = 1000 / 60;
 
@@ -195,6 +201,52 @@ try {
   expect((await subs.getByRole("textbox", { name: /^Words of line/ }).count()) === 0, "Enter did not end the typing");
   expect(JSON.stringify(await clipHandles()) === JSON.stringify(handlesBefore), `the subtitle lane moved the clip handles: ${handlesBefore} to ${await clipHandles()}`);
   console.log(`subtitles: 10 bars, line 4 end Left -> 10700, drag -> 12300, move -> 8800, J/X/Undo/Shift+Enter/Enter ok`);
+  await subs.close();
+
+  // 5. The highlights lane of the clip `3 KILLS` (kills at 0:19.0, 0:22.4 and 0:26.0 of 0:30).
+  const marks = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await marks.addInitScript((durationS: number) => {
+    const times = new WeakMap<HTMLMediaElement, number>();
+    Object.defineProperty(HTMLMediaElement.prototype, "duration", { get: () => durationS });
+    Object.defineProperty(HTMLMediaElement.prototype, "currentTime", {
+      get(this: HTMLMediaElement) {
+        return times.get(this) ?? 0;
+      },
+      set(this: HTMLMediaElement, value: number) {
+        times.set(this, value);
+      },
+    });
+  }, 30);
+  await marks.goto(`${base}?theme=dark&mock=highlights${THREE_KILLS}`);
+  await marks.locator(".tl-row--highlights .highlight-mark").first().waitFor();
+  const markHandles = () => Promise.all(["Clip start", "Clip end"].map((name) => marks.getByRole("slider", { name }).getAttribute("aria-valuenow")));
+  const handlesFirst = await markHandles();
+  const markPlayhead = () => marks.locator(".playhead-grab").evaluate((element) => (parseFloat((element as HTMLElement).style.left) / 100) * 30_000);
+  const buttons = marks.locator(".highlight-mark");
+  const names = await buttons.evaluateAll((all) => all.map((mark) => mark.getAttribute("aria-label")));
+  expect(JSON.stringify(names) === JSON.stringify(["Kill at 0:19.0", "Kill at 0:22.4", "Kill at 0:26.0"]), `the marks are ${names.join(", ")}`);
+  const body = (await marks.locator(".tl-row--highlights .tl-body").boundingBox())!;
+  const video = (await marks.locator(".filmstrip").boundingBox())!;
+  const lines = marks.locator(".tl-over .highlight-line");
+  expect((await lines.count()) === 3, `${await lines.count()} lines to the video, expected 3`);
+  for (const [index, ms] of [19_000, 22_400, 26_000].entries()) {
+    const icon = (await buttons.nth(index).locator("svg").boundingBox())!;
+    const off = icon.x + icon.width / 2 - (body.x + (ms / 30_000) * body.width);
+    expect(Math.abs(off) <= 2, `the mark at ${ms} ms is ${off.toFixed(1)} px from its time, the limit is 2 px`);
+    const line = (await lines.nth(index).boundingBox())!;
+    expect(Math.abs(line.y + line.height - (video.y + video.height)) <= 2, `the line of the mark at ${ms} ms ends ${(line.y + line.height - video.y - video.height).toFixed(1)} px from the bottom of the video`);
+    expect(line.y <= body.y + body.height + 2, `the line of the mark at ${ms} ms starts below the lane`);
+  }
+  await buttons.nth(1).click();
+  expect(Math.abs((await markPlayhead()) - 22_400) <= FRAME_MS, `a click on the mark at 0:22.4 put the playhead at ${await markPlayhead()} ms`);
+  await marks.locator("body").evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await marks.keyboard.press("n");
+  expect(Math.abs((await markPlayhead()) - 26_000) <= FRAME_MS, `N from 0:22.4 put the playhead at ${await markPlayhead()} ms, expected 26000`);
+  await marks.keyboard.press("Shift+N");
+  await marks.keyboard.press("Shift+N");
+  expect(Math.abs((await markPlayhead()) - 19_000) <= FRAME_MS, `2 Shift+N from 0:26.0 put the playhead at ${await markPlayhead()} ms, expected 19000`);
+  expect(JSON.stringify(await markHandles()) === JSON.stringify(handlesFirst), `the highlights lane moved the clip handles: ${handlesFirst} to ${await markHandles()}`);
+  console.log(`highlights: 3 marks within 2 px, 3 lines to the video, click 0:22.4, N -> 0:26.0, Shift+N -> 0:19.0`);
 } finally {
   await browser.close();
   await server.close();

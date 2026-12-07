@@ -65,6 +65,17 @@
 //      busy button that disagrees with the state, a busy button that is
 //      disabled or looks like Open, a tooltip without the privacy rule; a row
 //      Last with no state, a word, a mark or a time that is not of its state;
+//    - highlights (design/v2/spec.md section 20.14, the rule "mockups:
+//      highlights" of design/v2/check.py): the 2 tabs of the lists and the
+//      list that shows, a tab that cuts off its text, a label that is not of
+//      the 5 forms or not in the name of its card, a card of the list without
+//      its label or 1 Keep button or with a star, Expires next (the cell, the
+//      dashed frame, the name, the pressed count), the cap meter (bar, value
+//      and figure within 2%), the state of each game with its mark, symbol
+//      and switch, Save highlights off with a kind or a game (or on with
+//      none), the tag of the status (only while a game records, its name and
+//      mark), a tag that is not whole, and the highlights lane (name, count,
+//      each mark a named button at its time with its word and its line);
 //    - console: a console error, a page error or a failed request.
 //    The words rule also fails on a source of a game (.game-source) of more
 //    than 3 words and on a button of more than 2 words (the one exception is the
@@ -77,6 +88,8 @@
 //
 // Run: bun run design-check. Nothing opens on the desktop: the browser is
 // headless and muted, and no state plays sound. Exit code 1 when a check fails.
+// DESIGN_CHECK_ONLY=<text> checks only the states whose name has the text, with
+// no self-test (for work on a few screens); the full run checks each state.
 
 import { mkdir, readFile, rm } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -90,7 +103,9 @@ const OUT_EDITOR = resolve(ROOT, "../scratch/u3/sheets");
 const DESIGN = resolve(ROOT, "../design/v2/screenshots");
 const WIDTH = 1280;
 const HEIGHT = 800;
-const TIME_LIMIT_MS = 1_200_000;
+const TIME_LIMIT_MS = 1_800_000;
+/** `DESIGN_CHECK_ONLY`: check only the states whose name has this text, with no self-test. */
+const ONLY = process.env.DESIGN_CHECK_ONLY ?? "";
 /** The fixed time of the mock data: Friday 4 December 2026, 22:00 in Amsterdam. */
 const NOW = new Date("2026-12-04T21:00:00Z");
 /** The new clip of the "over" mockup: 21:52:33. */
@@ -106,7 +121,7 @@ const NO_OVERFLOW_X =
   ".menu-item, .custom-fields, .keys-list, .badge-size, .btn, .icon-btn, .segmented, .switch, .tip, " +
   ".tools, .tool-group, .tl-head, .lane-row, .speed, .cut-tag, .video-text-tools, .panel-row, " +
   ".game-head, .game-head-end, .game, .exe, .clip-output, .size-meter-none, .statusbar-end, .queue, .queue-head, .queue-head-end, .job, .job-end, .job-target, " +
-  ".panel-tabs, .sub-style, .sub-control, .sub-head, .sub-row, .sub-tools";
+  ".panel-tabs, .sub-style, .sub-control, .sub-head, .sub-row, .sub-tools, .list-tabs, .list-tab, .thumb-end, .highlight-state, .highlight-game, .cap-meter";
 /** A label (the source of a game) has 3 words or fewer (design/v2/spec.md section 14.12). */
 const LABEL_LIMIT = 3;
 const WORD_LIMIT = 6;
@@ -863,6 +878,184 @@ function pageRules([noOverflowX, wordLimit, width, height, labelLimit, buttonNam
   for (const panel of document.querySelectorAll(".panel")) {
     if (visible(panel) && panel.scrollHeight > panel.clientHeight + 1) problems.add(`overflow: ${describe(panel)} content ${panel.scrollHeight} px high, box ${panel.clientHeight} px`);
   }
+
+  // ---- Highlights (design/v2/spec.md sections 20.12 and 20.14, the rule "mockups: highlights" of design/v2/check.py).
+  const add = (text: string) => problems.add(`highlights: ${text}`);
+  // The 2 lists of the library: the tabs Clips and Highlights, 1 selected tab, and the list that shows agrees.
+  for (const tabs of document.body.querySelectorAll(".list-tabs")) {
+    const all = [...tabs.querySelectorAll('[role="tab"]')];
+    const selected = all.filter((tab) => tab.getAttribute("aria-selected") === "true");
+    const names = all.map((tab) => ownWords(tab).trim()).join(", ");
+    if (tabs.getAttribute("role") !== "tablist" || names !== "Clips, Highlights" || selected.length !== 1) {
+      add(`${describe(tabs)}: the lists must be a tablist with the tabs Clips and Highlights and 1 selected tab ('${names}', ${selected.length} selected)`);
+      continue;
+    }
+    const shows = ownWords(selected[0]).trim();
+    const main = document.body.querySelector(".library-main");
+    if (main === null || main.getAttribute("data-list") !== shows.toLowerCase()) add(`${describe(tabs)}: the tab ${shows} is selected, and the list '${main?.getAttribute("data-list")}' shows`);
+  }
+  // A tab of the lists shows its whole text: the word and the count are inside the tab.
+  for (const tab of document.body.querySelectorAll(".list-tab")) {
+    const range = document.createRange();
+    range.selectNodeContents(tab);
+    const text = range.getBoundingClientRect();
+    const box = tab.getBoundingClientRect();
+    if (text.left < box.left - 0.5 || text.right > box.right + 0.5) add(`${describe(tab)} '${tab.textContent?.trim()}': the tab cuts off its text (${Math.round(text.width)} px in ${Math.round(box.width)} px)`);
+  }
+  // The label of a clip with a highlight: 1 of the 5 forms, and the accessible name of the card has it.
+  const HIGHLIGHT_LABEL = /^(Kill|([2-9]|[1-9]\d) kills|Ace|Clutch|Death)$/;
+  for (const cell of document.body.querySelectorAll(".thumb-highlight")) {
+    const text = (cell.textContent ?? "").trim();
+    const card = cell.closest(".clip-card");
+    if (!HIGHLIGHT_LABEL.test(text)) add(`${describe(cell)}: the label '${text}' is not Kill, <2 or more> kills, Ace, Clutch or Death`);
+    if (card === null || !nameOf(card).includes(`, ${text},`)) add(`${describe(cell)}: the accessible name of the card does not have the label '${text}'`);
+  }
+  // A card of the list Highlights: a label, 1 Keep button, no star.
+  for (const card of document.body.querySelectorAll('.library-main[data-list="highlights"] .clip-card')) {
+    const where = `${describe(card)} '${nameOf(card)}'`;
+    if (card.querySelector(".thumb-highlight") === null) add(`${where}: a clip of the list Highlights has no label`);
+    if (card.querySelectorAll(".card-foot .keep-btn").length !== 1) add(`${where}: a clip of the list Highlights must have 1 Keep button`);
+    if (card.querySelector(".thumb-fav") !== null) add(`${where}: a clip of the list Highlights has a star`);
+  }
+  // A clip that expires next: the cell, the dashed frame and the accessible name agree.
+  for (const card of document.body.querySelectorAll(".clip-card")) {
+    const cell = card.querySelector(".thumb-expires") !== null;
+    const frame = card.classList.contains("is-expiring") && getComputedStyle(card).borderTopStyle === "dashed";
+    const says = /, expires next\b/.test(nameOf(card));
+    if (cell !== frame || cell !== says) add(`${describe(card)} '${nameOf(card)}': the cell Expires next, the dashed frame and the accessible name do not agree`);
+  }
+  for (const button of document.body.querySelectorAll(".expires-btn")) {
+    const pressed = button.getAttribute("aria-pressed");
+    const figure = button.querySelector("[data-content]");
+    const count = figure === null ? NaN : Number(figure.textContent);
+    if (button.tagName !== "BUTTON" || (pressed !== "true" && pressed !== "false") || !(count >= 1)) {
+      add(`${describe(button)}: Expires next must be a button with a pressed state and a count of 1 or more (${pressed}, ${count})`);
+      continue;
+    }
+    const main = button.closest(".library-main");
+    if (main === null || pressed !== "true") continue;
+    const cards = [...main.querySelectorAll(".clip-card")];
+    const expiring = cards.filter((card) => card.classList.contains("is-expiring")).length;
+    if (cards.length !== count || expiring !== count) add(`${describe(button)}: Expires next is pressed with the count ${count}, and the list shows ${cards.length} clips, ${expiring} of them with the frame`);
+  }
+  // The cap meter: the bar, its value and the figure agree within 2%.
+  for (const meter of document.body.querySelectorAll(".cap-meter")) {
+    const bar = meter.querySelector("[role=progressbar]");
+    const fill = bar?.querySelector<HTMLElement>(".progress-fill") ?? null;
+    const data = meter.querySelector(":scope > [data-content]");
+    const figure = (data?.textContent ?? "").trim().match(/^([\d.]+)\/([\d.]+) GB$/);
+    if (bar === null || fill === null || figure === null || nameOf(bar) === "") {
+      add(`${describe(meter)}: the cap meter must have a figure as '3.0/10 GB' and a progress bar with a name`);
+      continue;
+    }
+    const value = Number(bar.getAttribute("aria-valuenow"));
+    const shown = bar.clientWidth === 0 ? NaN : (fill.getBoundingClientRect().width / bar.clientWidth) * 100;
+    const used = (Number(figure[1]) / Number(figure[2])) * 100;
+    if (!(Math.abs(shown - value) <= 2) || !(Math.abs(used - value) <= 2)) add(`${describe(meter)}: the bar shows ${Math.round(shown)}%, its value is ${value}, and the figure is ${Math.round(used)}% of the cap`);
+  }
+  // Settings > Highlights: the state of each game, its mark, the symbol of the game that records now, and its switch.
+  const DETECT_MARKS: Record<string, string> = { ready: "", watching: "OK", lost: "Warning", unsupported: "Info", off: "" };
+  for (const list of document.body.querySelectorAll(".highlight-games")) {
+    let now = 0;
+    for (const game of list.querySelectorAll(".highlight-game")) {
+      const detect = game.getAttribute("data-detect") ?? "";
+      const where = `${describe(game)} '${nameOf(game)}'`;
+      if (!(detect in DETECT_MARKS)) {
+        add(`${where}: the game has no state (data-detect: ready, watching, lost, unsupported or off)`);
+        continue;
+      }
+      const marks = [...game.querySelectorAll(".highlight-state .mark")];
+      const shown = marks.length === 1 ? marks[0].getAttribute("aria-label") : marks.length === 0 ? "" : "2 marks";
+      if (shown !== DETECT_MARKS[detect]) add(`${where}: the mark does not show the state (${detect}, '${shown}')`);
+      const records = detect === "watching" || detect === "lost" || detect === "unsupported";
+      if ((game.querySelector(".highlight-now svg") !== null) !== records) add(`${where}: only the game that records now has the symbol of Buffering (${detect})`);
+      if (records) now += 1;
+      const toggle = game.querySelector<HTMLButtonElement>(".game-toggle");
+      if (toggle === null) {
+        add(`${where}: the game has no switch`);
+        continue;
+      }
+      const on = toggle.getAttribute("aria-checked") === "true";
+      if (detect === "unsupported" && (on || !toggle.disabled)) add(`${where}: a game with no detector must have a switch that is off and disabled`);
+      if (detect !== "unsupported" && (on === (detect === "off") || toggle.disabled)) add(`${where}: the state is ${detect}, and the switch is ${toggle.disabled ? "disabled" : on ? "on" : "off"}`);
+    }
+    if (now > 1) add(`${describe(list)}: ${now} games record now, the limit is 1`);
+  }
+  // The row Save highlights: off shows no kind and no game; on shows the kinds of the detectors and the games.
+  for (const row of document.body.querySelectorAll(".setting[data-highlights]")) {
+    const state = row.getAttribute("data-highlights");
+    const input = row.querySelector<HTMLInputElement>('input[role="switch"]');
+    const group = row.parentElement;
+    const kinds = group?.querySelectorAll("[data-highlight-kind]").length ?? 0;
+    const games = group?.querySelectorAll(".highlight-game").length ?? 0;
+    if ((state !== "on" && state !== "off") || input === null || input.checked !== (state === "on")) {
+      add(`${describe(row)}: the row Save highlights must have a state (data-highlights: on or off) that agrees with its switch`);
+    } else if (state === "off" && kinds + games > 0) {
+      add(`${describe(row)}: Save highlights is off, and the section shows ${kinds} highlights and ${games} games`);
+    } else if (state === "on" && (kinds === 0 || games === 0)) {
+      add(`${describe(row)}: Save highlights is on, and the section shows ${kinds} highlights and ${games} games`);
+    }
+  }
+  // The recorder status: the sign of the highlights shows only while a game records, and the name of the status says it.
+  for (const tag of document.body.querySelectorAll(".status .highlight-tag")) {
+    const status = tag.closest(".status") as Element;
+    const detect = tag.getAttribute("data-detect");
+    const full = nameOf(status);
+    const where = `${describe(status)} '${full}'`;
+    const marks = [...status.querySelectorAll(".mark")].map((mark) => mark.getAttribute("aria-label")).join(", ");
+    if (status.getAttribute("data-state") !== "buffering" || status.getAttribute("data-source") !== "game") add(`${where}: the sign of the highlights shows only while a game records`);
+    if (detect === "watching") {
+      if (!/, highlights on$/.test(full) || marks !== "") add(`${where}: the tag HIGHLIGHTS has no mark, and the name of the status ends with 'highlights on'`);
+    } else if (detect === "lost") {
+      if (!/, no highlight detection$/.test(full) || marks !== "Warning") add(`${where}: the tag NO DETECTION has the warning mark, and the name of the status ends with 'no highlight detection'`);
+    } else add(`${where}: the sign of the highlights has no state (data-detect: watching or lost)`);
+  }
+  // A tag of the highlights (HIGHLIGHTS, NO DETECTION, 3 KILLS) is whole, and inside the recorder status.
+  for (const tag of document.body.querySelectorAll(".highlight-tag")) {
+    const range = document.createRange();
+    range.selectNodeContents(tag);
+    const text = range.getBoundingClientRect();
+    const box = tag.getBoundingClientRect();
+    const frame = tag.closest(".status")?.getBoundingClientRect() ?? box;
+    if (text.left < box.left - 0.5 || text.right > box.right + 0.5 || box.left < frame.left - 0.5 || box.right > frame.right + 0.5) {
+      add(`${describe(tag)} '${tag.textContent?.trim()}': the tag cuts off its text (${Math.round(text.width)} px in ${Math.round(box.width)} px)`);
+    }
+  }
+  // The highlights lane: a name, a count, and each mark is a button with its kind, its name and its word, at its time, with a line.
+  const MARK_NAMES: Record<string, string> = { kill: "Kill", death: "Death", ace: "Ace", clutch: "Clutch" };
+  for (const lane of document.body.querySelectorAll(".tl-row--highlights")) {
+    const where = describe(lane);
+    if (lane.getAttribute("role") !== "group" || nameOf(lane) === "") add(`${where}: the highlights lane has no accessible name (role="group" with an aria-label)`);
+    const marks = [...lane.querySelectorAll(".highlight-mark")];
+    const count = lane.querySelector(".tl-head [data-content]");
+    if (count === null || Number(count.textContent) !== marks.length) add(`${where}: the head shows ${count?.textContent?.trim() ?? "no count"}, and the lane has ${marks.length} marks`);
+    const timeline = lane.closest(".timeline");
+    const seconds = timeline === null ? NaN : Number(getComputedStyle(timeline).getPropertyValue("--seconds"));
+    const body = lane.querySelector(".tl-body");
+    const lines = timeline?.querySelectorAll(".tl-over .highlight-line").length ?? 0;
+    if (lines !== marks.length) add(`${where}: the lane has ${marks.length} marks and ${lines} lines to the video`);
+    for (const mark of marks) {
+      const kind = mark.getAttribute("data-kind") ?? "";
+      const name = nameOf(mark);
+      const time = name.match(/^(\w+) at (\d+):(\d\d\.\d)$/);
+      if (mark.tagName !== "BUTTON" || !(kind in MARK_NAMES) || time === null || time[1] !== MARK_NAMES[kind]) {
+        add(`${where}: the mark '${name}' is not a button with a kind (data-kind) and a name as 'Kill at 0:19.0'`);
+        continue;
+      }
+      const word = (mark.textContent ?? "").trim();
+      if (word !== (kind === "ace" || kind === "clutch" ? MARK_NAMES[kind] : "")) add(`${where}: the mark '${name}' shows the word '${word}': only an ace and a clutch have their word`);
+      const icon = mark.querySelector("svg");
+      if (icon === null || body === null) {
+        add(`${where}: the mark '${name}' has no symbol`);
+        continue;
+      }
+      const frame = body.getBoundingClientRect();
+      const box = icon.getBoundingClientRect();
+      const want = frame.left + ((Number(time[2]) * 60 + Number(time[3])) / seconds) * frame.width;
+      const off = box.left + box.width / 2 - want;
+      if (!(Math.abs(off) <= 2)) add(`${where}: the mark '${name}' is not at its time (${Math.round(off)} px)`);
+    }
+  }
   return [...problems];
 }
 
@@ -890,6 +1083,10 @@ const blur = (page: Page) => page.evaluate(() => (document.activeElement as HTML
 
 const CLUTCH_PATH = "C:\\Users\\Sam\\Videos\\fn8\\Valorant\\Valorant 2026-12-04 21-30-33.mp4";
 const CLUTCH = "#/editor/" + encodeURIComponent(CLUTCH_PATH);
+
+/** The clip `3 KILLS` of the mockups (21:41:33): the newest clip of the list of the scenario `highlights`. */
+const THREE_KILLS_PATH = "C:\\Users\\Sam\\Videos\\fn8\\Highlights\\Valorant 2026-12-04 21-41-33.mp4";
+const THREE_KILLS = "#/editor/" + encodeURIComponent(THREE_KILLS_PATH);
 
 /** Open the export queue with its key and wait for its list. */
 async function openQueue(page: Page) {
@@ -1696,6 +1893,8 @@ const STATES: State[] = [
   },
   // The subtitles (WP-U9, design/v2/spec.md section 18.2): the tab, the lane, the picture, the model, the job, the settings, the queue.
   ...SUBTITLE_STATES(),
+  // Highlights (WP-AC8, design/v2/spec.md section 20.2): the 13 mockups of the window and the rules of the states between them.
+  ...HIGHLIGHT_STATES(),
 ];
 
 /** `Export` of the row Logs, then the word Exporting (the scenario `logs-slow` keeps it). */
@@ -2010,6 +2209,226 @@ function SUBTITLE_STATES(): State[] {
   ];
 }
 
+/** The tab `Highlights` of the library, and the first card of the list. */
+async function highlightsTab(page: Page) {
+  await page.locator(".list-tab", { hasText: "Highlights" }).click();
+  await page.locator('.library-main[data-list="highlights"]').waitFor();
+  await page.locator('.library-main[data-list="highlights"] .clip-card, .library-main[data-list="highlights"] .empty').first().waitFor();
+}
+
+/** The list Highlights with `Expires next` pressed. */
+async function expiresNext(page: Page) {
+  await highlightsTab(page);
+  await page.locator(".expires-btn").click();
+  await page.locator('.expires-btn[aria-pressed="true"]').waitFor();
+}
+
+/** Settings > Highlights with the list of the games (or the 2 rows of a section that is off). */
+async function highlightsSection(page: Page) {
+  await page.locator(".setting[data-highlights]").waitFor();
+  if ((await page.locator('.setting[data-highlights="on"]').count()) > 0) await page.locator(".highlight-game").first().waitFor();
+}
+
+/** The editor of the clip `3 KILLS` with its highlights lane. */
+async function highlightsLane(page: Page) {
+  await page.locator(".tl-row--highlights .highlight-mark").first().waitFor();
+}
+
+/** A check of a state: throws with the text when it fails, so the run reports it. */
+function expectThat(ok: boolean, text: string) {
+  if (!ok) throw new Error(text);
+}
+
+function HIGHLIGHT_STATES(): State[] {
+  const SHEET = "components-highlights";
+  const audit = (page: Page) => page.evaluate(() => window.fn8Mock!.audit);
+  const tabCount = (page: Page, name: string) => page.locator(".list-tab", { hasText: name }).locator(".nav-count").textContent();
+  return [
+    { name: "settings-highlights", scenario: "highlights", hash: "#/settings/highlights", mockup: "settings-highlights", setup: highlightsSection },
+    {
+      name: "settings-highlights-off",
+      hash: "#/settings/highlights",
+      mockup: "settings-highlights-off",
+      setup: async (page) => {
+        await highlightsSection(page);
+        await page.getByRole("button", { name: "Help: Save highlights" }).focus();
+      },
+    },
+    {
+      name: "settings-highlights-first",
+      scenario: "highlights-first",
+      hash: "#/settings/highlights",
+      mockup: "settings-highlights-first",
+      setup: async (page) => {
+        await highlightsSection(page);
+        await page.getByRole("switch", { name: "Save highlights" }).click({ force: true });
+        await page.locator(".highlight-game").first().waitFor();
+        // Rule 3 of spec section 20.4: the first time, the tooltip of Reads opens by itself, with the focus on its glyph.
+        await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Help: Reads", null, { timeout: 2_000 });
+        const kinds = await page.locator("[data-highlight-kind]").count();
+        expectThat(kinds === 5, `the mock has the 5 kinds of the mockups, and the section shows ${kinds}`);
+      },
+    },
+    { name: "settings-highlights-unsupported", scenario: "highlights-unsupported", hash: "#/settings/highlights", mockup: "settings-highlights-unsupported", setup: highlightsSection },
+    { name: "settings-highlights-lost", scenario: "highlights-lost", hash: "#/settings/highlights", mockup: "settings-highlights-lost", setup: highlightsSection },
+    {
+      name: "settings-highlights-turn-off",
+      scenario: "highlights-lost",
+      hash: "#/settings/highlights",
+      mockup: SHEET,
+      setup: async (page) => {
+        await highlightsSection(page);
+        await page.getByRole("button", { name: "Turn off" }).click();
+        await page.locator('.highlight-game[data-detect="off"]').waitFor();
+        expectThat((await page.locator(".infobar", { hasText: "No detection" }).count()) === 0, "Turn off: the info bar No detection stays");
+        expectThat((await page.locator(".status .highlight-tag").count()) === 0, "Turn off: the tag of the status stays");
+      },
+    },
+    {
+      name: "settings-highlights-cap",
+      scenario: "highlights-full",
+      hash: "#/settings/highlights",
+      mockup: SHEET,
+      setup: async (page) => {
+        await highlightsSection(page);
+        const cap = page.getByRole("textbox", { name: "Cap in GB" });
+        await cap.fill("9");
+        await cap.press("Enter");
+        const bar = page.locator(".infobar", { hasText: "Clips expire" });
+        await bar.waitFor();
+        const detail = (await bar.locator(".infobar-data").textContent()) ?? "";
+        expectThat(/^\d+ clips · [\d.]+ MB$/.test(detail.trim()), `Clips expire shows '${detail}', not the count and the size`);
+        await bar.getByRole("button", { name: "Undo" }).click();
+        await bar.waitFor({ state: "detached" });
+        expectThat((await cap.inputValue()) === "10", "Undo of Clips expire does not write the old cap");
+      },
+    },
+    {
+      name: "library-highlights",
+      scenario: "highlights",
+      hash: "#/library",
+      mockup: "library-highlights",
+      setup: async (page) => {
+        await highlightsTab(page);
+        await page.locator(".clip-card").first().hover();
+      },
+    },
+    { name: "library-highlights-full", scenario: "highlights-full", hash: "#/library", mockup: "library-highlights-full", setup: expiresNext },
+    {
+      name: "library-highlights-select",
+      scenario: "highlights",
+      hash: "#/library",
+      mockup: "library-highlights-select",
+      setup: async (page) => {
+        await highlightsTab(page);
+        const cards = page.locator(".clip-card");
+        for (const index of [0, 1, 2]) await cards.nth(index).click({ modifiers: ["Control"] });
+        await page.mouse.move(0, HEIGHT - 1);
+        // Touched (spec section 20.3, rule 7): a selected clip of the list is safe from a replace.
+        const touched = (await audit(page)).touched;
+        const paths = await cards.evaluateAll((all) => all.slice(0, 3).map((card) => card.getAttribute("data-path")));
+        expectThat(paths.every((path) => path !== null && touched.includes(path)), `the 3 selected clips are not touched (${touched.length} touches)`);
+      },
+    },
+    {
+      name: "library-highlights-kept",
+      scenario: "highlights",
+      hash: "#/library",
+      mockup: "library-highlights-kept",
+      setup: async (page) => {
+        await highlightsTab(page);
+        await page.locator(".clip-card").first().focus();
+        await page.keyboard.press("k");
+        await page.locator(".snackbar", { hasText: "Kept" }).waitFor();
+        expectThat((await tabCount(page, "Highlights")) === "162", "K: the count of Highlights is not 1 lower");
+        await page.mouse.move(0, HEIGHT - 1);
+      },
+    },
+    { name: "library-highlights-empty", scenario: "highlights-empty", hash: "#/library", mockup: "library-highlights-empty", setup: highlightsTab },
+    {
+      name: "library-highlights-clips",
+      scenario: "highlights",
+      hash: "#/library",
+      mockup: "library-highlights-clips",
+      setup: async (page) => {
+        await highlightsTab(page);
+        await page.locator(".clip-card").first().focus();
+        await page.keyboard.press("k");
+        await page.locator(".snackbar", { hasText: "Kept" }).waitFor();
+        await page.keyboard.press("h");
+        await page.locator('.library-main[data-list="clips"]').waitFor();
+        await page.getByRole("button", { name: "Close" }).click();
+        await page.mouse.move(0, HEIGHT - 1);
+        const kept = page.locator(".clip-card", { has: page.locator(".thumb-highlight", { hasText: "3 kills" }) });
+        expectThat((await kept.count()) === 1 && (await kept.locator(".thumb-fav").count()) === 1, "the kept clip 3 KILLS is not a clip of Clips with its star");
+      },
+    },
+    { name: "library-highlights-lost", scenario: "highlights-lost", hash: "#/library", mockup: "library-highlights-lost", setup: highlightsTab },
+    {
+      name: "library-highlights-saved",
+      scenario: "highlights",
+      hash: "#/library",
+      mockup: SHEET,
+      setup: async (page) => {
+        await highlightsTab(page);
+        const replaced = await page.locator(".clip-card").first().getAttribute("data-path");
+        // The recorder saves a clip by itself, and the new clip replaces the newest card (spec section 20.3, rule 6).
+        const made = await page.evaluate((path) => window.fn8Mock!.saveHighlight({ kind: "kills", count: 4 }, 19_500_000, [path ?? ""]).path, replaced);
+        await page.locator(`.clip-card.is-new[data-path="${made.replaceAll("\\", "\\\\")}"]`).waitFor();
+        expectThat((await page.locator(`.clip-card[data-path="${(replaced ?? "").replaceAll("\\", "\\\\")}"]`).count()) === 0, "the replaced card stays");
+        expectThat((await tabCount(page, "Highlights")) === "163", "the count of the tab does not follow the replace");
+        expectThat((await page.locator(".snackbar").count()) === 0, "an automatic save shows a snackbar");
+      },
+    },
+    {
+      name: "library-no-highlights",
+      hash: "#/library",
+      setup: async (page) => {
+        // Save highlights off and an empty list: the library of section 5, no tab and no new word (spec section 20.5).
+        await page.locator(".clip-card").first().waitFor();
+        expectThat((await page.locator(".list-tabs, .thumb-highlight, .cap-meter, .expires-btn").count()) === 0, "the library shows a part of the highlights");
+        const text = await page.evaluate(() => document.body.innerText);
+        expectThat(!/highlight/i.test(text), "the library shows the word Highlights");
+      },
+    },
+    {
+      name: "editor-highlights",
+      scenario: "highlights",
+      hash: THREE_KILLS,
+      mockup: "editor-highlights",
+      long: true,
+      setup: async (page) => {
+        await highlightsLane(page);
+        await seekTo(page, 14_200);
+        // "In use": the editor holds the clip of the list while it shows it (spec section 20.5, the cap, rule 9).
+        expectThat((await audit(page)).held.includes(THREE_KILLS_PATH), "the editor does not hold the clip of the list");
+        await page.mouse.move(0, HEIGHT - 1);
+      },
+    },
+    {
+      name: "editor-highlights-kept",
+      scenario: "highlights",
+      hash: THREE_KILLS,
+      mockup: SHEET,
+      long: true,
+      setup: async (page) => {
+        await highlightsLane(page);
+        await seekTo(page, 14_200);
+        await page.keyboard.press("n");
+        const at = await page.locator(".transport-time b").textContent();
+        expectThat(at === "0:19.0", `N moves the playhead to ${at}, not to the kill at 0:19.0`);
+        await page.keyboard.press("Shift+N");
+        expectThat((await page.locator(".transport-time b").textContent()) === "0:19.0", "Shift+N before the first mark moves the playhead");
+        await page.keyboard.press("k");
+        await page.locator('.keep-btn[data-state="kept"]').waitFor();
+        const held = (await audit(page)).held;
+        expectThat(held.length === 1 && held[0].includes("\\Valorant\\"), `Keep in the editor: the editor holds ${held.join(", ")}, not the kept clip`);
+        await page.mouse.move(0, HEIGHT - 1);
+      },
+    },
+  ];
+}
+
 async function openState(browser: Browser, base: string, state: State, theme: Theme, errors: string[]): Promise<Page> {
   // The PC of the mockups has a screen of 2560 x 1440 (design/v2/spec.md section 15.2): the source of the output format.
   const context = await browser.newContext({
@@ -2254,8 +2673,47 @@ async function selfTest(browser: Browser, base: string): Promise<string[]> {
       ] as [string | undefined, string][]
     ).map(([scenario, inject]) => ({ rule: "logs", hash: "#/settings/app", scenario, prep: scenario === "logs-slow" ? startLogExport : undefined, inject })),
     { rule: "color", hash: "#/settings/app", inject: `document.querySelector(".log-export").style.color = "rgb(59, 130, 246)"` },
+    // The bad inputs of the highlights (design/v2/spec.md section 20.14), 1 or more for each line of the rule.
+    ...[
+      `document.querySelector('.list-tab[aria-selected="true"]').setAttribute("aria-selected", "false")`,
+      `document.querySelector(".library-main").setAttribute("data-list", "clips")`,
+      `document.querySelector(".thumb-highlight").textContent = "3 KILLZ"`,
+      `document.querySelector(".clip-card").setAttribute("aria-label", "Valorant, 30 seconds")`,
+      `document.querySelector(".card-foot .keep-btn").remove()`,
+      `document.querySelector(".thumb-select").after(Object.assign(document.createElement("button"), { className: "thumb-cell thumb-fav", ariaLabel: "Favorite" }))`,
+      `document.querySelector(".cap-meter .progress-fill").style.width = "90%"`,
+      `document.querySelector(".clip-card").classList.add("is-expiring")`,
+    ].map((inject) => ({ rule: "highlights", hash: "#/library", scenario: "highlights", prep: highlightsTab, inject })),
+    ...[
+      `document.querySelector(".thumb-expires").remove()`,
+      `document.querySelector(".expires-btn [data-content]").textContent = "4"`,
+    ].map((inject) => ({ rule: "highlights", hash: "#/library", scenario: "highlights-full", prep: expiresNext, inject })),
+    ...[
+      `document.querySelector('.highlight-game[data-detect="watching"]').setAttribute("data-detect", "ready")`,
+      `document.querySelector('.highlight-game[data-detect="watching"] .game-toggle').setAttribute("aria-checked", "false")`,
+      `document.querySelector('.highlight-game[data-detect="ready"] .highlight-now').append(document.querySelector(".status svg").cloneNode(true))`,
+      `document.querySelector('.setting[data-highlights="on"]').setAttribute("data-highlights", "off")`,
+      `document.querySelector(".status").setAttribute("aria-label", "Buffering: Valorant, 30 s, 20 MB")`,
+      `Object.assign(document.querySelector(".status .highlight-tag").style, { width: "40px", overflow: "hidden" })`,
+    ].map((inject) => ({ rule: "highlights", hash: "#/settings/highlights", scenario: "highlights", prep: highlightsSection, inject })),
+    { rule: "highlights", hash: "#/settings/highlights", scenario: "highlights-unsupported", prep: highlightsSection, inject: `document.querySelector('.highlight-game[data-detect="unsupported"] .game-toggle').disabled = false` },
+    { rule: "highlights", hash: "#/settings/highlights", scenario: "highlights-lost", prep: highlightsSection, inject: `document.querySelector(".status .mark").remove()` },
+    {
+      rule: "highlights",
+      hash: "#/settings/highlights",
+      prep: highlightsSection,
+      inject: `document.querySelector('.setting[data-highlights="off"]').after(Object.assign(document.createElement("div"), { className: "setting", innerHTML: "<span data-highlight-kind></span>" }))`,
+    },
+    ...[
+      `document.querySelector(".tl-row--highlights .tl-head-data").textContent = "9"`,
+      `document.querySelector(".tl-row--highlights").removeAttribute("aria-label")`,
+      `document.querySelector(".highlight-mark").style.left = "10%"`,
+      `document.querySelector(".highlight-line").remove()`,
+      `document.querySelector(".highlight-mark").setAttribute("aria-label", "Kill at 19 s")`,
+      `document.querySelector(".highlight-mark").append(Object.assign(document.createElement("span"), { textContent: "Kill" }))`,
+    ].map((inject) => ({ rule: "highlights", hash: THREE_KILLS, scenario: "highlights", prep: highlightsLane, inject })),
   ];
-  for (const { rule, inject, hash, scenario, queue, prep } of cases) {
+  for (const { rule, inject, hash, scenario, queue, prep } of ONLY ? [] : cases) {
     const errors: string[] = [];
     const page = await openState(browser, base, { name: `self-test ${rule}`, hash: hash ?? "#/settings/clip", scenario, long: prep !== undefined }, "dark", errors);
     if (hash === MALENIA) await page.locator(".wave-peak").first().waitFor();
@@ -2321,7 +2779,7 @@ const browser = await chromium.launch({ channel: "msedge", headless: true, args:
 let checked = 0;
 try {
   errors.push(...(await selfTest(browser, base)));
-  for (const state of STATES) {
+  for (const state of STATES.filter((s) => s.name.includes(ONLY))) {
     for (const theme of THEMES) {
       const pageErrors: string[] = [];
       const page = await openState(browser, base, state, theme, pageErrors);

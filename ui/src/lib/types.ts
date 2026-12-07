@@ -68,6 +68,54 @@ export interface HighlightsStatus {
   lost: LostDetection | null;
 }
 
+/** fn8_types::highlight::HighlightKind: one highlight. An ace is the kill that makes it. */
+export type HighlightKind = "kill" | "ace" | "clutch" | "death";
+
+/** fn8_types::highlight::HighlightMark: a mark of the highlights lane of the editor. */
+export interface HighlightMark {
+  kind: HighlightKind;
+  /** The time of the highlight from the start of the clip. */
+  at_ms: number;
+}
+
+/** fn8_types::highlight::HighlightLabel: the 1 label of a clip (`KILL`, `3 KILLS`, `ACE`, `CLUTCH`, `DEATH`). `count` is 2 or more. */
+export type HighlightLabel = { kind: "ace" } | { kind: "clutch" } | { kind: "kills"; count: number } | { kind: "kill" } | { kind: "death" };
+
+/** fn8_ui::ClipList: the 2 lists of the library (design/v2/spec.md section 20.5). */
+export type ClipList = "clips" | "highlights";
+
+/** fn8_ui::ClipHighlight: the highlight data of a card. */
+export interface ClipHighlight {
+  label: HighlightLabel | null;
+  marks: HighlightMark[];
+  /** The clip is in the list `Highlights`. */
+  listed: boolean;
+  /** The user moved the clip from the list `Highlights` to the list `Clips`. */
+  kept: boolean;
+}
+
+/** fn8_ui::HighlightsUsage: the cap meter and `Expires next` (the command `highlights_usage`). */
+export interface HighlightsUsage {
+  used_bytes: number;
+  /** The cap in effect, 1 GB to 100 GB. */
+  cap_bytes: number;
+  clip_count: number;
+  /** The clips that the cap takes when the next 5 clips arrive, oldest first. */
+  expiring: string[];
+  /** The count and the size of the clips over the cap now: the next save moves them to the Recycle Bin (the info bar `Clips expire`). */
+  over_count: number;
+  over_bytes: number;
+  /** `<clip folder>\Highlights`. */
+  folder: string;
+}
+
+/** fn8_ui::HighlightGame: a game with a detector and the kinds that it gives. */
+export interface HighlightGame {
+  /** The name as `Status.game`, for example `VALORANT`. */
+  game: string;
+  kinds: HighlightKind[];
+}
+
 /** fn8_types::ipc::KeyPress: one press of the save key, as the recorder saw it. */
 export interface KeyPress {
   /** The name of the save key, for example "F8". */
@@ -128,6 +176,8 @@ export interface ClipMeta {
   edited: EditedVersion | null;
   /** The target of the last export of the clip (Save or Save as new), or `null`. */
   last_target: ExportTarget | null;
+  /** The label, the marks and the list of a clip with highlight data; absent for each other clip. */
+  highlight?: ClipHighlight;
 }
 
 /** fn8_ui::FileFacts: the size, length, picture and limit of one file of a clip. */
@@ -330,6 +380,8 @@ export interface ClipFilter {
   /** Text in the title, the game or the file name. Not case-sensitive. */
   query: string | null;
   sort: ClipSort;
+  /** The list; absent: the clips of both lists (the editor and the queue find a clip by its path). */
+  list?: ClipList;
 }
 
 /** fn8_ui::StorageUsage */

@@ -39,6 +39,7 @@
   } from "../types";
   import { checkButton } from "../update_check";
   import GamesSection, { GAMES_KEYS } from "./GamesSection.svelte";
+  import HighlightsSection from "./HighlightsSection.svelte";
 
   // The settings (design/v2/spec.md section 7): one section at a time, one
   // row for each setting, a help glyph for each explanation. A change
@@ -47,8 +48,8 @@
   // `startChange`: the row Key opens in the state of `Change` (`Change key` of a PC check finding, spec section 21.4).
   let { section, startTest = false, startChange = false }: { section: string; startTest?: boolean; startChange?: boolean } = $props();
 
-  // `PC check` is between `Subtitles` and `App`: the 3 places of a diagnosis are together (spec section 21.4).
-  const SECTIONS = ["Clip", "Capture", "Audio", "Save", "Storage", "Games", "Subtitles", "PC check", "App"] as const;
+  // `Highlights` is between `Games` and `Subtitles` (spec section 20.4). `PC check` is between `Subtitles` and `App`: the 3 places of a diagnosis are together (spec section 21.4).
+  const SECTIONS = ["Clip", "Capture", "Audio", "Save", "Storage", "Games", "Highlights", "Subtitles", "PC check", "App"] as const;
   type Section = (typeof SECTIONS)[number];
   /** The address part of a section: `pc-check` for `PC check`. */
   const slug = (name: Section) => name.toLowerCase().replace(" ", "-");
@@ -882,6 +883,8 @@
           {@render row("Cap", c.storage.cap_bytes === null ? TIP_NO_CAP : TIP_CAP, cap)}
         {:else if current === "Games"}
           <GamesSection games={c.games} save={(games) => update((next) => (next.games = $state.snapshot(games)))} />
+        {:else if current === "Highlights"}
+          <HighlightsSection highlights={c.highlights} save={(highlights) => update((next) => (next.highlights = $state.snapshot(highlights)))} />
         {:else if current === "Subtitles"}
           {@const model = app.model}
           {@const ready = model?.state === "ready"}

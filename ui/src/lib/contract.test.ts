@@ -31,6 +31,7 @@ import programs from "./fixtures/programs.json";
 import statusFixture from "./fixtures/status.json";
 import storage from "./fixtures/storage.json";
 import subtitleRules from "./fixtures/subtitle_rules.json";
+import highlightsFixture from "./fixtures/highlights.json";
 import subtitlesFixture from "./fixtures/subtitles.json";
 import updateInfo from "./fixtures/update_info.json";
 import versions from "./fixtures/versions.json";
@@ -49,6 +50,11 @@ import type {
   ClipMeta,
   EditedVersion,
   FileFacts,
+  ClipHighlight,
+  HighlightGame,
+  HighlightLabel,
+  HighlightMark,
+  HighlightsUsage,
   Config,
   ConfirmConfig,
   DeletedClip,
@@ -293,6 +299,20 @@ const uiEvent: Check = (v, at) => {
 
 const fileFacts = object<FileFacts>({ bytes: uint, duration_ms: uint, width: uint, height: uint, fps: uint, limit_bytes: nullable(uint) });
 
+const highlightKind = oneOf("kill", "ace", "clutch", "death");
+const highlightLabel: Check = (v, at) => {
+  const kind = (v as { kind?: unknown } | null)?.kind;
+  if (kind === "kills") object<Extract<HighlightLabel, { kind: "kills" }>>({ kind: str, count: uint })(v, at);
+  else object<{ kind: string }>({ kind: oneOf("ace", "clutch", "kill", "death") })(v, at);
+};
+const highlightMark = object<HighlightMark>({ kind: highlightKind, at_ms: uint });
+const highlightGame = object<HighlightGame>({ game: str, kinds: array(highlightKind) });
+const highlightsStatus = object<HighlightsStatus>({
+  state: oneOf("off", "idle", "unsupported", "game_off", "watching", "lost"),
+  lost: nullable(object<LostDetection>({ game: str, since_ms: uint, reason: oneOf("picture_shape", "black_bars") })),
+});
+const highlightsConfig = object<HighlightsConfig>({ enabled: bool, kill: bool, multi_kill: bool, ace: bool, clutch: bool, death: bool, cap_bytes: uint, sound: bool, games_off: array(str) });
+
 const clipMeta = object<ClipMeta>({
   path: str,
   game: str,
@@ -310,6 +330,7 @@ const clipMeta = object<ClipMeta>({
   ),
   edited: nullable(object<EditedVersion>({ path: str, up_to_date: bool, original: fileFacts, target: nullable(exportTarget) })),
   last_target: nullable(exportTarget),
+  highlight: optional(object<ClipHighlight>({ label: nullable(highlightLabel), marks: array(highlightMark), listed: bool, kept: bool })),
 });
 
 const clipCopy: Check = (v, at) => {
@@ -377,6 +398,17 @@ type SubtitlesShapes = {
   events: UiEvent[];
   fonts: FontFamily[];
 };
+/** highlights.json: the shapes of the list Highlights (WP-AC8) and the answers of the engine for the rules of the screens. */
+export type HighlightsShapes = {
+  cards: ClipMeta[];
+  usage: HighlightsUsage;
+  expiry: { cap_bytes: number; room_bytes: number; expiring: string[] }[];
+  rooms: { limit_bytes: number; size_mode: "limit" | "bitrate" | "quality" | null; newest_bytes: number; room_bytes: number }[];
+  labels: { label: HighlightLabel; text: string }[];
+  games: { real: HighlightGame[]; mock: HighlightGame[] };
+  states: { config: HighlightsConfig; game: string | null; state: HighlightsStatus["state"] }[];
+  statuses: HighlightsStatus[];
+};
 
 const checks = {
   status,
@@ -433,6 +465,7 @@ const checks = {
     favorites_only: bool,
     query: nullable(str),
     sort: oneOf("newest", "oldest", "largest", "smallest"),
+    list: optional(oneOf("clips", "highlights")),
   }),
   events: array(uiEvent),
   app_info: object<AppInfo>({ version: str, sha: nullable(str), config_path: nullable(str) }),
@@ -472,6 +505,24 @@ const checks = {
     fonts: array(object<FontFamily>({ name: str, bold: bool })),
   }),
   subtitle_rules: array(object<RuleCase>({ name: str, edits: clipEdits, at_ms: uint, line: nullable(uint), current_word: nullable(uint) })),
+  highlights: object<HighlightsShapes>({
+    cards: array(clipMeta),
+    usage: object<HighlightsUsage>({ used_bytes: uint, cap_bytes: uint, clip_count: uint, expiring: array(str), over_count: uint, over_bytes: uint, folder: str }),
+    expiry: array(object<HighlightsShapes["expiry"][number]>({ cap_bytes: uint, room_bytes: uint, expiring: array(str) })),
+    rooms: array(
+      object<HighlightsShapes["rooms"][number]>({ limit_bytes: uint, size_mode: nullable(oneOf("limit", "bitrate", "quality")), newest_bytes: uint, room_bytes: uint }),
+    ),
+    labels: array(object<HighlightsShapes["labels"][number]>({ label: highlightLabel, text: str })),
+    games: object<HighlightsShapes["games"]>({ real: array(highlightGame), mock: array(highlightGame) }),
+    states: array(
+      object<HighlightsShapes["states"][number]>({
+        config: highlightsConfig,
+        game: nullable(str),
+        state: oneOf("off", "idle", "unsupported", "game_off", "watching", "lost"),
+      }),
+    ),
+    statuses: array(highlightsStatus),
+  }),
 };
 
 const fixtures: Record<keyof typeof checks, unknown> = {
@@ -499,6 +550,7 @@ const fixtures: Record<keyof typeof checks, unknown> = {
   versions,
   subtitles: subtitlesFixture,
   subtitle_rules: subtitleRules,
+  highlights: highlightsFixture,
 };
 
 describe("Rust fixtures parse with the TypeScript types", () => {

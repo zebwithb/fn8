@@ -3515,6 +3515,233 @@ button.job-name:hover {
   cursor: default;
 }
 
+/* ---------- Highlights: the clips that fn8 saves by itself (design/v2/spec.md section 20) ---------- */
+
+/* The 2 lists of the library, Clips and Highlights: 2 tabs that fill the top edge of the sidebar.
+   They have the look of the 2 tabs of the editor panel (.panel-tabs). The word Highlights is long,
+   so each tab gets the width of its text and half of the free room: counts of 4 digits fit in 208 px. */
+.list-tabs {
+  display: flex;
+  flex: none;
+  height: var(--toolbar-height);
+  border-bottom: var(--line) solid var(--stroke);
+}
+
+.list-tab {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: 0 var(--space-1);
+  border: 0;
+  border-bottom: var(--line-strong) solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font: var(--font-body);
+  white-space: nowrap;
+}
+
+.list-tab + .list-tab {
+  border-left: var(--line) solid var(--stroke);
+}
+
+.list-tab:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.list-tab[aria-selected="true"] {
+  border-bottom-color: var(--text);
+  color: var(--text);
+  font-weight: 700;
+}
+
+.list-tab .nav-count {
+  font-weight: 400;
+}
+
+/* The label of a clip with a highlight (3 KILLS, ACE): a cell on the picture, at the left of the length. */
+.thumb-end {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  gap: var(--line);
+}
+
+.thumb-end > .thumb-cell {
+  position: static;
+}
+
+.thumb-highlight,
+.thumb-expires {
+  padding: 0 6px;
+  font: var(--font-caption-strong);
+  letter-spacing: var(--label-spacing);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+/* A clip of the list Highlights that the cap moves to the Recycle Bin next: a dashed frame, and a dashed cell on the picture. */
+.thumb-expires {
+  top: 0;
+  right: 0;
+  border: var(--line) dashed var(--on-scrim);
+}
+
+.clip-card.is-expiring {
+  border-style: dashed;
+  border-color: var(--stroke-control);
+}
+
+/* The tag of a highlight outside a picture: the label of the clip in the editor header (3 KILLS), and the
+   state of the detection in the recorder status (HIGHLIGHTS, NO DETECTION). The look of .kind-tag. */
+.highlight-tag {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 16px;
+  padding: 0 var(--space-1);
+  border: var(--line) solid var(--stroke-control);
+  color: var(--text);
+  font: var(--font-caption-strong);
+  letter-spacing: var(--label-spacing);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+/* The warning mark of NO DETECTION in the recorder status keeps the color of its mark. */
+.status .mark .ico {
+  color: inherit;
+}
+
+/* The data of a recorder status with a tag of the highlights: the name of the game, then the length and
+   the limit. If the top bar has no room, this status takes the whole shrink, and the name of the game
+   gets "…": the brand and the tabs keep their width, and the status never cuts the tag. */
+.status:has(> .status-text) {
+  flex-shrink: 1000;
+}
+
+.status-text {
+  display: flex;
+  min-width: 0;
+}
+
+.status-text > span {
+  white-space: pre;
+}
+
+.status-text > .status-game {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The empty list Highlights: the symbol of a highlight, large. */
+.highlight-hero .ico {
+  width: 64px;
+  height: 64px;
+  color: var(--text-tertiary);
+}
+
+/* Settings > Highlights: the list of the games. A row is a row of the index (.game). The cell at the left
+   has the symbol of Buffering for the game that records now. The state is a mark and 1 or 2 words. */
+.highlight-games {
+  margin-right: calc(-1 * var(--scrollbar-size));
+}
+
+.highlight-now {
+  display: flex;
+  flex: none;
+  align-items: center;
+  width: var(--space-4);
+}
+
+.highlight-state {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  width: 160px;
+  color: var(--text-secondary);
+  font: var(--font-caption);
+  white-space: nowrap;
+}
+
+.highlight-game[data-detect="watching"] .highlight-state,
+.highlight-game[data-detect="lost"] .highlight-state {
+  color: var(--text);
+}
+
+/* The highlights lane of the timeline: a row below the ruler. One mark for each highlight in the clip. */
+.timeline--highlights {
+  --tl-top: calc(var(--ruler-height) + var(--lane-text-height));
+}
+
+.timeline--highlights.timeline--text,
+.timeline--highlights.timeline--subs {
+  --tl-top: calc(var(--ruler-height) + 2 * var(--lane-text-height));
+}
+
+.timeline--highlights.timeline--text.timeline--subs {
+  --tl-top: calc(var(--ruler-height) + 3 * var(--lane-text-height));
+}
+
+.tl-row--highlights {
+  height: var(--lane-text-height);
+}
+
+/* A mark: a diamond whose center is at the time of the highlight. A kill is solid, a death is a frame.
+   Ace and Clutch have their word next to the diamond. A click moves the playhead to the highlight. */
+.highlight-mark {
+  position: absolute;
+  top: 2px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 16px;
+  margin-left: -8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: var(--font-caption-strong);
+  letter-spacing: var(--label-spacing);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.highlight-mark .ico {
+  width: 16px;
+  height: 16px;
+}
+
+.highlight-mark:hover {
+  background: var(--inv);
+  color: var(--on-inv);
+}
+
+/* A highlight near the end of the clip: its word is at the left of the diamond. */
+.highlight-mark--end {
+  flex-direction: row-reverse;
+  margin-right: -8px;
+  margin-left: 0;
+}
+
+/* The line from a mark to the bottom edge of the video. It has 2 tones, so that it shows on each
+   picture, and it stops at the video: a split and the playhead cross the sound lanes. */
+.highlight-line {
+  position: absolute;
+  top: calc(var(--ruler-height) + var(--lane-text-height) - 2px);
+  width: 2px;
+  height: calc(var(--tl-top) - var(--ruler-height) - var(--lane-text-height) + var(--filmstrip-height) + 2px);
+  margin-left: -1px;
+  background: repeating-linear-gradient(180deg, var(--handle) 0, var(--handle) 3px, var(--on-handle) 3px, var(--on-handle) 6px);
+  pointer-events: none;
+}
+
 /* ---------- PC check, buffer health (design/v2/spec.md section 21, copied from design/v2/components.css) ---------- */
 
 /* The button Run of the row Last run. Its 2 words, Run and Running, get the same width,

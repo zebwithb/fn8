@@ -1,0 +1,571 @@
+{
+  "cards": [
+    {
+      "path": "C:\\Users\\Sam\\Videos\\fn8\\Highlights\\Valorant 2026-12-04 21-44-12.mp4",
+      "game": "Valorant",
+      "created_unix_ms": 1796417052000,
+      "duration_ms": 30000,
+      "bytes": 18900000,
+      "limit_bytes": 20000000,
+      "width": 1600,
+      "height": 900,
+      "fps": 60,
+      "favorite": false,
+      "title": null,
+      "tracks": [],
+      "edited": null,
+      "last_target": null,
+      "highlight": {
+        "label": {
+          "kind": "kills",
+          "count": 3
+        },
+        "marks": [
+          {
+            "kind": "kill",
+            "at_ms": 20000
+          },
+          {
+            "kind": "death",
+            "at_ms": 24500
+          },
+          {
+            "kind": "kill",
+            "at_ms": 26000
+          }
+        ],
+        "listed": true,
+        "kept": false
+      }
+    },
+    {
+      "path": "C:\\Users\\Sam\\Videos\\fn8\\Valorant\\Valorant 2026-12-04 21-41-33.mp4",
+      "game": "Valorant",
+      "created_unix_ms": 1796416893000,
+      "duration_ms": 30000,
+      "bytes": 18600000,
+      "limit_bytes": 20000000,
+      "width": 1600,
+      "height": 900,
+      "fps": 60,
+      "favorite": false,
+      "title": null,
+      "tracks": [],
+      "edited": null,
+      "last_target": null,
+      "highlight": {
+        "label": {
+          "kind": "kills",
+          "count": 3
+        },
+        "marks": [
+          {
+            "kind": "kill",
+            "at_ms": 19000
+          },
+          {
+            "kind": "kill",
+            "at_ms": 22400
+          },
+          {
+            "kind": "kill",
+            "at_ms": 26000
+          }
+        ],
+        "listed": false,
+        "kept": true
+      }
+    },
+    {
+      "path": "C:\\Users\\Sam\\Videos\\fn8\\Highlights\\Valorant 2026-12-04 21-30-33.mp4",
+      "game": "Valorant",
+      "created_unix_ms": 1796416233000,
+      "duration_ms": 30000,
+      "bytes": 19100000,
+      "limit_bytes": 20000000,
+      "width": 1600,
+      "height": 900,
+      "fps": 60,
+      "favorite": false,
+      "title": null,
+      "tracks": [],
+      "edited": null,
+      "last_target": null,
+      "highlight": {
+        "label": {
+          "kind": "ace"
+        },
+        "marks": [
+          {
+            "kind": "kill",
+            "at_ms": 9000
+          },
+          {
+            "kind": "kill",
+            "at_ms": 18000
+          },
+          {
+            "kind": "ace",
+            "at_ms": 26000
+          }
+        ],
+        "listed": true,
+        "kept": false
+      }
+    },
+    {
+      "path": "C:\\Users\\Sam\\Videos\\fn8\\Highlights\\Valorant 2026-12-04 21-22-33.mp4",
+      "game": "Valorant",
+      "created_unix_ms": 1796415753000,
+      "duration_ms": 30000,
+      "bytes": 18800000,
+      "limit_bytes": 20000000,
+      "width": 1600,
+      "height": 900,
+      "fps": 60,
+      "favorite": false,
+      "title": null,
+      "tracks": [],
+      "edited": null,
+      "last_target": null,
+      "highlight": {
+        "label": {
+          "kind": "clutch"
+        },
+        "marks": [
+          {
+            "kind": "clutch",
+            "at_ms": 26000
+          }
+        ],
+        "listed": true,
+        "kept": false
+      }
+    },
+    {
+      "path": "C:\\Users\\Sam\\Videos\\fn8\\Highlights\\Valorant 2026-12-04 21-15-33.mp4",
+      "game": "Valorant",
+      "created_unix_ms": 1796415333000,
+      "duration_ms": 30000,
+      "bytes": 18400000,
+      "limit_bytes": 20000000,
+      "width": 1600,
+      "height": 900,
+      "fps": 60,
+      "favorite": false,
+      "title": null,
+      "tracks": [],
+      "edited": null,
+      "last_target": null,
+      "highlight": {
+        "label": {
+          "kind": "kills",
+          "count": 2
+        },
+        "marks": [
+          {
+            "kind": "kill",
+            "at_ms": 17000
+          },
+          {
+            "kind": "kill",
+            "at_ms": 26000
+          }
+        ],
+        "listed": true,
+        "kept": false
+      }
+    },
+    {
+      "path": "C:\\Users\\Sam\\Videos\\fn8\\Highlights\\Valorant 2026-12-04 21-09-33.mp4",
+      "game": "Valorant",
+      "created_unix_ms": 1796414973000,
+      "duration_ms": 30000,
+      "bytes": 18000000,
+      "limit_bytes": 20000000,
+      "width": 1600,
+      "height": 900,
+      "fps": 60,
+      "favorite": false,
+      "title": null,
+      "tracks": [],
+      "edited": null,
+      "last_target": null,
+      "highlight": {
+        "label": {
+          "kind": "kill"
+        },
+        "marks": [
+          {
+            "kind": "kill",
+            "at_ms": 26000
+          }
+        ],
+        "listed": true,
+        "kept": false
+      }
+    },
+    {
+      "path": "C:\\Users\\Sam\\Videos\\fn8\\Highlights\\Valorant 2026-12-04 21-02-33.mp4",
+      "game": "Valorant",
+      "created_unix_ms": 1796414553000,
+      "duration_ms": 30000,
+      "bytes": 17700000,
+      "limit_bytes": 20000000,
+      "width": 1600,
+      "height": 900,
+      "fps": 60,
+      "favorite": false,
+      "title": null,
+      "tracks": [],
+      "edited": null,
+      "last_target": null,
+      "highlight": {
+        "label": {
+          "kind": "death"
+        },
+        "marks": [
+          {
+            "kind": "death",
+            "at_ms": 26000
+          }
+        ],
+        "listed": true,
+        "kept": false
+      }
+    },
+    {
+      "path": "C:\\Users\\Sam\\Videos\\fn8\\Valorant\\Valorant 2026-12-03 20-11-33.mp4",
+      "game": "Valorant",
+      "created_unix_ms": 1796325093000,
+      "duration_ms": 30000,
+      "bytes": 19400000,
+      "limit_bytes": 20000000,
+      "width": 1600,
+      "height": 900,
+      "fps": 60,
+      "favorite": false,
+      "title": null,
+      "tracks": [],
+      "edited": null,
+      "last_target": null,
+      "highlight": {
+        "label": {
+          "kind": "kills",
+          "count": 4
+        },
+        "marks": [
+          {
+            "kind": "kill",
+            "at_ms": 14000
+          },
+          {
+            "kind": "kill",
+            "at_ms": 18000
+          },
+          {
+            "kind": "kill",
+            "at_ms": 22000
+          },
+          {
+            "kind": "kill",
+            "at_ms": 26000
+          }
+        ],
+        "listed": false,
+        "kept": false
+      }
+    }
+  ],
+  "usage": {
+    "used_bytes": 110900000,
+    "cap_bytes": 1000000000,
+    "clip_count": 6,
+    "expiring": [
+      "C:\\Users\\Sam\\Videos\\fn8\\Highlights\\Valorant 2026-12-04 21-02-33.mp4",
+      "C:\\Users\\Sam\\Videos\\fn8\\Highlights\\Valorant 2026-12-04 21-09-33.mp4"
+    ],
+    "over_count": 0,
+    "over_bytes": 0,
+    "folder": "C:\\Users\\Sam\\Videos\\fn8\\Highlights"
+  },
+  "expiry": [
+    {
+      "cap_bytes": 10000000000,
+      "room_bytes": 100000000,
+      "expiring": []
+    },
+    {
+      "cap_bytes": 100000000,
+      "room_bytes": 100000000,
+      "expiring": [
+        "C:\\Users\\Sam\\Videos\\fn8\\Highlights\\Valorant 2026-12-04 21-02-33.mp4",
+        "C:\\Users\\Sam\\Videos\\fn8\\Highlights\\Valorant 2026-12-04 21-09-33.mp4",
+        "C:\\Users\\Sam\\Videos\\fn8\\Highlights\\Valorant 2026-12-04 21-15-33.mp4",
+        "C:\\Users\\Sam\\Videos\\fn8\\Highlights\\Valorant 2026-12-04 21-22-33.mp4",
+        "C:\\Users\\Sam\\Videos\\fn8\\Highlights\\Valorant 2026-12-04 21-30-33.mp4",
+        "C:\\Users\\Sam\\Videos\\fn8\\Highlights\\Valorant 2026-12-04 21-44-12.mp4"
+      ]
+    },
+    {
+      "cap_bytes": 130000000,
+      "room_bytes": 20000000,
+      "expiring": [
+        "C:\\Users\\Sam\\Videos\\fn8\\Highlights\\Valorant 2026-12-04 21-02-33.mp4"
+      ]
+    },
+    {
+      "cap_bytes": 100000000,
+      "room_bytes": 0,
+      "expiring": [
+        "C:\\Users\\Sam\\Videos\\fn8\\Highlights\\Valorant 2026-12-04 21-02-33.mp4"
+      ]
+    },
+    {
+      "cap_bytes": 1000000000,
+      "room_bytes": 1000000000,
+      "expiring": [
+        "C:\\Users\\Sam\\Videos\\fn8\\Highlights\\Valorant 2026-12-04 21-02-33.mp4",
+        "C:\\Users\\Sam\\Videos\\fn8\\Highlights\\Valorant 2026-12-04 21-09-33.mp4",
+        "C:\\Users\\Sam\\Videos\\fn8\\Highlights\\Valorant 2026-12-04 21-15-33.mp4",
+        "C:\\Users\\Sam\\Videos\\fn8\\Highlights\\Valorant 2026-12-04 21-22-33.mp4",
+        "C:\\Users\\Sam\\Videos\\fn8\\Highlights\\Valorant 2026-12-04 21-30-33.mp4",
+        "C:\\Users\\Sam\\Videos\\fn8\\Highlights\\Valorant 2026-12-04 21-44-12.mp4"
+      ]
+    }
+  ],
+  "rooms": [
+    {
+      "limit_bytes": 20000000,
+      "size_mode": null,
+      "newest_bytes": 18900000,
+      "room_bytes": 100000000
+    },
+    {
+      "limit_bytes": 50000000,
+      "size_mode": null,
+      "newest_bytes": 18900000,
+      "room_bytes": 250000000
+    },
+    {
+      "limit_bytes": 500000000,
+      "size_mode": "limit",
+      "newest_bytes": 18900000,
+      "room_bytes": 2500000000
+    },
+    {
+      "limit_bytes": 20000000,
+      "size_mode": "bitrate",
+      "newest_bytes": 31200000,
+      "room_bytes": 156000000
+    },
+    {
+      "limit_bytes": 20000000,
+      "size_mode": "quality",
+      "newest_bytes": 0,
+      "room_bytes": 0
+    }
+  ],
+  "labels": [
+    {
+      "label": {
+        "kind": "kill"
+      },
+      "text": "Kill"
+    },
+    {
+      "label": {
+        "kind": "kills",
+        "count": 2
+      },
+      "text": "2 kills"
+    },
+    {
+      "label": {
+        "kind": "kills",
+        "count": 5
+      },
+      "text": "5 kills"
+    },
+    {
+      "label": {
+        "kind": "kills",
+        "count": 12
+      },
+      "text": "12 kills"
+    },
+    {
+      "label": {
+        "kind": "ace"
+      },
+      "text": "Ace"
+    },
+    {
+      "label": {
+        "kind": "clutch"
+      },
+      "text": "Clutch"
+    },
+    {
+      "label": {
+        "kind": "death"
+      },
+      "text": "Death"
+    }
+  ],
+  "games": {
+    "real": [
+      {
+        "game": "VALORANT",
+        "kinds": [
+          "kill",
+          "death"
+        ]
+      }
+    ],
+    "mock": [
+      {
+        "game": "Valorant",
+        "kinds": [
+          "kill",
+          "ace",
+          "clutch",
+          "death"
+        ]
+      },
+      {
+        "game": "Overwatch 2",
+        "kinds": [
+          "kill",
+          "ace",
+          "clutch",
+          "death"
+        ]
+      }
+    ]
+  },
+  "states": [
+    {
+      "config": {
+        "enabled": false,
+        "kill": false,
+        "multi_kill": true,
+        "ace": true,
+        "clutch": true,
+        "death": false,
+        "cap_bytes": 10000000000,
+        "sound": false,
+        "games_off": []
+      },
+      "game": "VALORANT",
+      "state": "off"
+    },
+    {
+      "config": {
+        "enabled": true,
+        "kill": false,
+        "multi_kill": true,
+        "ace": true,
+        "clutch": true,
+        "death": false,
+        "cap_bytes": 10000000000,
+        "sound": false,
+        "games_off": []
+      },
+      "game": null,
+      "state": "idle"
+    },
+    {
+      "config": {
+        "enabled": true,
+        "kill": false,
+        "multi_kill": true,
+        "ace": true,
+        "clutch": true,
+        "death": false,
+        "cap_bytes": 10000000000,
+        "sound": false,
+        "games_off": []
+      },
+      "game": "ELDEN RING",
+      "state": "unsupported"
+    },
+    {
+      "config": {
+        "enabled": true,
+        "kill": false,
+        "multi_kill": true,
+        "ace": true,
+        "clutch": true,
+        "death": false,
+        "cap_bytes": 10000000000,
+        "sound": false,
+        "games_off": [
+          "Valorant"
+        ]
+      },
+      "game": "VALORANT",
+      "state": "game_off"
+    },
+    {
+      "config": {
+        "enabled": true,
+        "kill": false,
+        "multi_kill": true,
+        "ace": true,
+        "clutch": true,
+        "death": false,
+        "cap_bytes": 10000000000,
+        "sound": false,
+        "games_off": []
+      },
+      "game": "VALORANT",
+      "state": "watching"
+    },
+    {
+      "config": {
+        "enabled": true,
+        "kill": false,
+        "multi_kill": false,
+        "ace": true,
+        "clutch": true,
+        "death": false,
+        "cap_bytes": 10000000000,
+        "sound": false,
+        "games_off": []
+      },
+      "game": "VALORANT",
+      "state": "idle"
+    }
+  ],
+  "statuses": [
+    {
+      "state": "watching",
+      "lost": null
+    },
+    {
+      "state": "lost",
+      "lost": {
+        "game": "VALORANT",
+        "since_ms": 1796376240000,
+        "reason": "picture_shape"
+      }
+    },
+    {
+      "state": "lost",
+      "lost": {
+        "game": "VALORANT",
+        "since_ms": 1796376240000,
+        "reason": "black_bars"
+      }
+    },
+    {
+      "state": "idle",
+      "lost": {
+        "game": "VALORANT",
+        "since_ms": 1796376240000,
+        "reason": "picture_shape"
+      }
+    }
+  ]
+}

@@ -5,11 +5,14 @@
   import { app, claimJob, CONFIRM_MS, doneSnack, errorText, markReverted, runPcCheck, showSnack } from "../app.svelte";
   import { modeOf, noVideoView } from "../buffer";
   import { backend } from "../backend";
+  import CapMeter from "../components/CapMeter.svelte";
   import ClipCard from "../components/ClipCard.svelte";
   import Help from "../components/Help.svelte";
   import Icon from "../components/Icon.svelte";
   import InfoBar from "../components/InfoBar.svelte";
   import KeysList from "../components/KeysList.svelte";
+  import ListTabs from "../components/ListTabs.svelte";
+  import LostBar from "../components/LostBar.svelte";
   import Mark from "../components/Mark.svelte";
   import type { MenuItem } from "../components/Menu.svelte";
   import Select from "../components/Select.svelte";
@@ -18,7 +21,8 @@
   import { newEdits, validateEdits } from "../edits";
   import { followExport, originalOf } from "../exports";
   import { dayKey, dayLabel, limitMb, mb, storageText, timeOfDay, vkLabel } from "../format";
-  import type { BufferMode, ClipEdits, ClipFilter, ClipMeta, ClipSort, StorageUsage } from "../types";
+  import { emptyTip, isListed, tabsShown } from "../highlights";
+  import type { BufferMode, ClipEdits, ClipFilter, ClipList, ClipMeta, ClipSort, HighlightGame, HighlightsUsage, StorageUsage } from "../types";
   import { fitTarget } from "../versions";
 
   /** `Retry` of an error bar: asks for the mode that the user selected again (`On` after an `Off`), which restarts the buffer. */
@@ -30,20 +34,24 @@
   }
 
   // The library (design/v2/spec.md section 5): the game list, the storage,
-  // the toolbar or the selection toolbar, info bars and the clip grid.
+  // the toolbar or the selection toolbar, info bars and the clip grid. With Highlights
+  // (section 20.5): the 2 lists Clips and Highlights, the cap meter, Keep and Expires next.
 
   /** The grid changes this long after the last key in the search field. */
   const SEARCH_DELAY_MS = 150;
-  const KEYS: [string, string][] = [
+  /** The Keys list (spec sections 5 and 20.11): K and H with the 2 lists, and no F in the list Highlights. */
+  const keysOf = (list: ClipList, tabs: boolean): [string, string][] => [
     ["Enter", "Edit"],
     ["Space", "Select"],
+    ...(list === "highlights" ? [["K", "Keep"] as [string, string]] : []),
     ["Ctrl+C", "Copy"],
-    ["F", "Favorite"],
+    ...(list === "highlights" ? [] : [["F", "Favorite"] as [string, string]]),
     ["F2", "Rename"],
     ["Del", "Delete"],
     ["Ctrl+Z", "Undo"],
     ["Ctrl+A", "Select all"],
     ["/", "Search"],
+    ...(tabs ? [["H", "Clips/Highlights"] as [string, string]] : []),
     ["Q", "Queue"],
     ["Ctrl+,", "Settings"],
   ];
@@ -65,6 +73,16 @@
   let searchText = $state("");
   let query = $state("");
   let sort = $state<ClipSort>("newest");
+  /** The list that shows (UI state: the window opens on Clips). */
+  let list = $state<ClipList>("clips");
+  /** The cap meter and the clips that expire next; `null` until read. */
+  let usage = $state<HighlightsUsage | null>(null);
+  /** `Expires next` is pressed: the grid shows only these clips. */
+  let expiresOnly = $state(false);
+  /** The games with a detector, for the text of the empty list. */
+  let detectors = $state<HighlightGame[]>([]);
+  /** The new paths of the clips of the last `Keep`, for its `Undo`. */
+  let lastKept: string[] = [];
 
   const selected = new SvelteSet<string>();
   let anchor: string | null = null;
@@ -94,11 +112,16 @@
     return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   });
   const favoriteCount = $derived(all.filter((clip) => clip.favorite && (game === null || clip.game === game)).length);
+  /** The 2 tabs show while Save highlights is on or the list Highlights has a clip (spec section 20.5). */
+  const tabs = $derived(tabsShown(app.config?.highlights, usage?.clip_count ?? 0));
+  const expiring = $derived(new Set(list === "highlights" ? (usage?.expiring ?? []) : []));
+  /** The cards of the grid: with `Expires next` pressed, only the clips that expire next. */
+  const shown = $derived(expiresOnly ? clips.filter((clip) => expiring.has(clip.path)) : clips);
   const grouped = $derived(sort === "newest" || sort === "oldest");
   const groups = $derived.by(() => {
-    if (!grouped) return [{ key: "all", label: "", clips }];
+    if (!grouped) return [{ key: "all", label: "", clips: shown }];
     const result: { key: string; label: string; clips: ClipMeta[] }[] = [];
-    for (const clip of clips) {
+    for (const clip of shown) {
       const key = dayKey(clip.created_unix_ms);
       const last = result[result.length - 1];
       if (last?.key === key) last.clips.push(clip);
@@ -111,19 +134,21 @@
   const key = $derived(vkLabel(app.config?.hotkey.save_vk ?? 0x77));
 
   function filter(): ClipFilter {
-    return { game, favorites_only: favoritesOnly, query: query.trim() || null, sort };
+    return { game, favorites_only: favoritesOnly && list === "clips", query: query.trim() || null, sort, list };
   }
 
   async function refresh() {
     try {
-      const [found, everything, usage] = await Promise.all([
+      const [found, everything, usageNow, storageNow] = await Promise.all([
         backend.listClips(filter()),
-        backend.listClips({ game: null, favorites_only: false, query: null, sort: "newest" }),
+        backend.listClips({ game: null, favorites_only: false, query: null, sort: "newest", list }),
+        backend.highlightsUsage().catch(() => null),
         backend.storageUsage(),
       ]);
       clips = found;
       all = everything;
-      storage = usage;
+      usage = usageNow;
+      storage = storageNow;
       loaded = true;
       for (const path of [...selected]) if (!found.some((clip) => clip.path === path)) selected.delete(path);
       if (focusPath === null || !found.some((clip) => clip.path === focusPath)) focusPath = found[0]?.path ?? null;
@@ -135,7 +160,7 @@
 
   // The grid follows the filter. The search text applies 150 ms after the last key.
   $effect(() => {
-    void [game, favoritesOnly, query, sort];
+    void [game, favoritesOnly, query, sort, list];
     void refresh();
   });
   $effect(() => {
@@ -143,6 +168,73 @@
     const timer = setTimeout(() => (query = text), SEARCH_DELAY_MS);
     return () => clearTimeout(timer);
   });
+  // With Save highlights off and an empty list, the library is the library of section 5.
+  $effect(() => {
+    if (!tabs && list === "highlights") showList("clips");
+  });
+  $effect(() => {
+    if (expiresOnly && expiring.size === 0) expiresOnly = false;
+  });
+
+  /** H, or a tab: the other list shows, with all its games. */
+  function showList(next: ClipList) {
+    if (next === list) return;
+    list = next;
+    game = null;
+    expiresOnly = false;
+    selected.clear();
+    focusPath = null;
+  }
+
+  /**
+   * Touched (spec section 20.3, rule 7): a selected clip of the list is safe from a replace. A
+   * clip that the recorder deleted at the same moment gives `clip not found`: its card goes.
+   */
+  function touch(clip: ClipMeta) {
+    if (isListed(clip)) void backend.touchClip(clip.path).catch(() => refresh());
+  }
+
+  /** `Keep` (K): the clips move to the list Clips; the snackbar `Kept` has `Undo` (spec section 20.5). */
+  async function keep(targets: ClipMeta[]) {
+    const listed = targets.filter(isListed);
+    if (listed.length === 0) return;
+    const flat = shown.map((clip) => clip.path);
+    const last = Math.max(...listed.map((clip) => flat.indexOf(clip.path)));
+    const next = shown.slice(last + 1).find((clip) => !listed.includes(clip)) ?? shown.find((clip) => !listed.includes(clip));
+    const kept: string[] = [];
+    for (const clip of listed) {
+      try {
+        kept.push((await backend.keepClip(clip.path)).path);
+        selected.delete(clip.path);
+      } catch (err) {
+        console.warn(errorText(err));
+      }
+    }
+    focusPath = next?.path ?? null;
+    await refresh();
+    if (kept.length === 0) {
+      showSnack({ icon: "cross", text: "Failed" });
+      return;
+    }
+    lastKept = kept;
+    showSnack({ icon: "check", text: "Kept", detail: kept.length > 1 ? `${kept.length} clips` : undefined, undo: true, action: { label: "Undo", hint: "Ctrl+Z", run: unkeep } });
+    await focusCard(focusPath);
+  }
+
+  /** `Undo` of `Keep`: the clips are in the list Highlights again, at their old places. */
+  async function unkeep() {
+    const back = lastKept;
+    lastKept = [];
+    for (const path of back) {
+      try {
+        await backend.unkeepClip(path);
+      } catch {
+        showSnack({ icon: "cross", text: "Failed" });
+      }
+    }
+    if (app.snack?.text === "Kept") app.snack = null;
+    await refresh();
+  }
 
   function flash(set: SvelteSet<string>, path: string) {
     set.add(path);
@@ -330,6 +422,19 @@
   }
 
   function menuFor(clip: ClipMeta): (MenuItem | null)[] {
+    // A clip of the list Highlights (spec section 20.5): Keep first, no star.
+    if (isListed(clip)) {
+      return [
+        { label: "Keep", hint: "K", run: () => keep([clip]) },
+        { label: "Copy", hint: "Ctrl+C", run: () => copy([clip.path]) },
+        { label: "Edit", hint: "Enter", run: () => edit(clip) },
+        { label: "Select", hint: "Space", run: () => toggle(clip) },
+        { label: "Rename", hint: "F2", run: () => (renamingPath = clip.path) },
+        { label: "Folder", run: () => void backend.openFolder(clip.path) },
+        null,
+        { label: "Delete", hint: "Del", run: () => remove([clip]) },
+      ];
+    }
     const items: (MenuItem | null)[] = [
       { label: "Copy", hint: "Ctrl+C", run: () => copy([clip.path]) },
       { label: "Edit", hint: "Enter", run: () => edit(clip) },
@@ -361,15 +466,21 @@
 
   function toggle(clip: ClipMeta) {
     if (selected.has(clip.path)) selected.delete(clip.path);
-    else selected.add(clip.path);
+    else {
+      selected.add(clip.path);
+      touch(clip);
+    }
     anchor = clip.path;
   }
 
   function selectRange(to: ClipMeta) {
-    const flat = clips.map((clip) => clip.path);
+    const flat = shown.map((clip) => clip.path);
     const from = anchor === null ? flat.indexOf(to.path) : flat.indexOf(anchor);
     const at = flat.indexOf(to.path);
-    for (const path of flat.slice(Math.min(from, at), Math.max(from, at) + 1)) selected.add(path);
+    for (const clip of shown.slice(Math.min(from, at), Math.max(from, at) + 1)) {
+      if (!selected.has(clip.path)) touch(clip);
+      selected.add(clip.path);
+    }
   }
 
   function activate(clip: ClipMeta, event: MouseEvent) {
@@ -406,7 +517,7 @@
 
   function onGridKey(event: KeyboardEvent, clip: ClipMeta) {
     if (renamingPath !== null || event.target !== event.currentTarget) return;
-    const flat = clips;
+    const flat = shown;
     const at = flat.indexOf(clip);
     const ctrl = event.ctrlKey || event.metaKey;
     const moves: Record<string, number> = {
@@ -427,7 +538,8 @@
     } else if (event.key === "Enter") edit(clip);
     else if (event.key === " ") toggle(clip);
     else if (ctrl && event.key.toLowerCase() === "c") void copy(selected.size > 0 ? selection.map((c) => c.path) : [clip.path]);
-    else if (!ctrl && event.key.toLowerCase() === "f") void favorite(selected.size > 0 ? selection : [clip]);
+    else if (!ctrl && event.key.toLowerCase() === "k" && list === "highlights") void keep(selected.size > 0 ? selection : [clip]);
+    else if (!ctrl && event.key.toLowerCase() === "f" && list === "clips") void favorite(selected.size > 0 ? selection : [clip]);
     else if (event.key === "F2") renamingPath = clip.path;
     else if (event.key === "Delete") void remove(selected.size > 0 ? selection : [clip]);
     else if ((event.shiftKey && event.key === "F10") || event.key === "ContextMenu") menuPath = clip.path;
@@ -441,9 +553,18 @@
     const typing = event.target instanceof HTMLInputElement && event.target.type === "text";
     const ctrl = event.ctrlKey || event.metaKey;
     if (ctrl && event.key.toLowerCase() === "a" && !typing) {
-      for (const clip of clips) selected.add(clip.path);
+      for (const clip of shown) {
+        if (!selected.has(clip.path)) touch(clip);
+        selected.add(clip.path);
+      }
+    } else if (ctrl && event.key.toLowerCase() === "z" && !typing && lastKept.length > 0 && app.snack?.text === "Kept") {
+      void unkeep();
     } else if (ctrl && event.key.toLowerCase() === "z" && !typing && lastDeleted.length > 0) {
       void undo();
+    } else if (!ctrl && !event.altKey && event.key.toLowerCase() === "h" && !typing && tabs) {
+      showList(list === "clips" ? "highlights" : "clips");
+    } else if (!ctrl && !event.altKey && event.key.toLowerCase() === "k" && !typing && list === "highlights" && selected.size > 0) {
+      void keep(selection);
     } else if ((event.key === "/" && !typing) || (ctrl && event.key.toLowerCase() === "f")) {
       search?.focus();
     } else if (event.key === "Escape" && !typing && selected.size > 0) {
@@ -490,10 +611,16 @@
         flash(newPaths, event.path);
         const clip = all.find((c) => c.path === event.path);
         if (clip && isOver(clip)) overNotice = clip;
+      } else if (event.type === "highlight_saved") {
+        // No snackbar and no sound (spec section 20.8): the new card is the sign. A replaced card
+        // goes away, and the counts and the meter follow.
+        await refresh();
+        flash(newPaths, event.path);
       } else if (event.type === "recorder_error") {
         saveError = event.message;
       }
     });
+    void backend.highlightGames().then((found) => (detectors = found));
     window.addEventListener("keydown", onWindowKey);
     return () => {
       stop();
@@ -503,7 +630,10 @@
 </script>
 
 <div class="library-body">
-  <aside class="sidebar" aria-label="Games">
+  <aside class="sidebar" aria-label={tabs ? "Lists and games" : "Games"}>
+    {#if tabs}
+      <ListTabs {list} counts={{ clips: storage?.clip_count ?? 0, highlights: usage?.clip_count ?? 0 }} onselect={showList} />
+    {/if}
     <nav class="sidebar-section">
       <span class="label">Games</span>
       <ul bind:this={gameList}>
@@ -537,7 +667,9 @@
         {/each}
       </ul>
     </nav>
-    {#if storage}
+    {#if list === "highlights" && usage}
+      <CapMeter {usage} />
+    {:else if storage}
       <div class="storage">
         <span class="label">Storage<Help subject="Storage" text={storage.cap_bytes === null ? TIP_NO_CAP : TIP_CAP} up /></span>
         <span data-content>{storageText(storage.used_bytes, storage.cap_bytes)}</span>
@@ -551,8 +683,14 @@
     {/if}
   </aside>
 
-  <section class="library-main" aria-label="Clips">
-    {#if loaded && all.length === 0}
+  <section class="library-main" aria-label={list === "highlights" ? "Highlights" : "Clips"} data-list={tabs ? list : undefined}>
+    {#if loaded && all.length === 0 && list === "highlights"}
+      <div class="empty">
+        <span class="highlight-hero"><Icon name="highlight" /></span>
+        <p class="empty-line">No highlights yet<Help subject="No highlights yet" text={emptyTip(detectors)} /></p>
+      </div>
+      <LostBar />
+    {:else if loaded && all.length === 0}
       <div class="empty">
         <span class="keycap keycap--hero" data-content>{key}</span>
         <p class="empty-line">
@@ -561,7 +699,22 @@
         <button class="btn" type="button" onclick={() => (location.hash = "#/settings/save/test")}>Test {key}</button>
       </div>
     {:else}
-      {#if selected.size > 0}
+      {#if selected.size > 0 && list === "highlights"}
+        <div class="toolbar toolbar--selection" role="toolbar" aria-label="Selected clips">
+          <span class="selection-count"><span data-content>{selection.length}</span>selected</span>
+          <span class="toolbar-count" data-content>{mb(selection.reduce((sum, clip) => sum + clip.bytes, 0))} MB</span>
+          <button class="btn btn--primary" type="button" onclick={() => keep(selection)}>Keep<span class="hint">K</span></button>
+          <button class="btn" type="button" onclick={() => copy(selection.map((clip) => clip.path))}>Copy<span class="hint">Ctrl+C</span></button>
+          <button class="icon-btn" type="button" aria-label="Delete" title="Delete (Del)" onclick={() => remove(selection)}
+            ><Icon name="bin" /><span class="hint">Del</span></button
+          >
+          <div class="toolbar-end">
+            <button class="icon-btn icon-btn--quiet" type="button" aria-label="Clear selection" title="Clear selection (Esc)" onclick={() => selected.clear()}
+              ><Icon name="cross" /><span class="hint">Esc</span></button
+            >
+          </div>
+        </div>
+      {:else if selected.size > 0}
         {@const allFavorite = selection.every((clip) => clip.favorite)}
         <div class="toolbar toolbar--selection" role="toolbar" aria-label="Selected clips">
           <span class="selection-count"><span data-content>{selection.length}</span>selected</span>
@@ -596,22 +749,35 @@
           </div>
         </div>
       {:else}
-        <div class="toolbar" role="toolbar" aria-label="Clips">
+        <div class="toolbar" role="toolbar" aria-label={list === "highlights" ? "Highlights" : "Clips"}>
           <label class="search">
             <span class="kbd">/</span>
-            <input type="text" placeholder="Search" aria-label="Search clips" bind:value={searchText} bind:this={search} onkeydown={onSearchKey} />
+            <input
+              type="text"
+              placeholder="Search"
+              aria-label={list === "highlights" ? "Search highlights" : "Search clips"}
+              bind:value={searchText}
+              bind:this={search}
+              onkeydown={onSearchKey}
+            />
           </label>
           <Select options={SORTS} value={sort} aria="Sort" onchange={(value) => (sort = value)} />
-          <button
-            class="btn"
-            type="button"
-            aria-pressed={favoritesOnly}
-            aria-label="Favorites only"
-            title="Favorites only"
-            onclick={() => (favoritesOnly = !favoritesOnly)}><Icon name={favoritesOnly ? "star" : "star-off"} /><span data-content>{favoriteCount}</span></button
-          >
-          {#if query.trim()}
-            <div class="toolbar-end"><span class="toolbar-count" data-content>{clips.length}/{all.length}</span></div>
+          {#if list === "clips"}
+            <button
+              class="btn"
+              type="button"
+              aria-pressed={favoritesOnly}
+              aria-label="Favorites only"
+              title="Favorites only"
+              onclick={() => (favoritesOnly = !favoritesOnly)}><Icon name={favoritesOnly ? "star" : "star-off"} /><span data-content>{favoriteCount}</span></button
+            >
+          {:else if expiring.size > 0}
+            <button class="btn expires-btn" type="button" aria-pressed={expiresOnly} title="Only the clips that expire next" onclick={() => (expiresOnly = !expiresOnly)}
+              >Expires next<span data-content>{expiring.size}</span></button
+            >
+          {/if}
+          {#if query.trim() || expiresOnly}
+            <div class="toolbar-end"><span class="toolbar-count" data-content>{shown.length}/{all.length}</span></div>
           {/if}
         </div>
       {/if}
@@ -665,10 +831,11 @@
           {/snippet}
         </InfoBar>
       {/if}
+      <LostBar />
       <UpdateBar />
 
       <div class="clip-scroll" bind:this={scroller}>
-        {#if loaded && clips.length === 0}
+        {#if loaded && shown.length === 0}
           <p class="no-match"><Mark kind="info" />No match<button class="btn" type="button" onclick={clearFilters}>Clear</button></p>
         {/if}
         {#each groups as group (group.key)}
@@ -690,6 +857,7 @@
                 limit={clip.limit_bytes}
                 {query}
                 selected={selected.has(clip.path)}
+                expiring={expiring.has(clip.path)}
                 isNew={newPaths.has(clip.path)}
                 copied={copiedPath === clip.path}
                 fit={fitOf(clip)}
@@ -704,6 +872,7 @@
                   if (!chosen) void focusCard(clip.path);
                 }}
                 oncopy={() => copy([clip.path])}
+                onkeep={() => keep([clip])}
                 onfit={() => fit([clip])}
                 oncancelfit={() => cancelFit(clip)}
                 onrename={(title) => rename(clip, title)}
@@ -718,9 +887,12 @@
     {/if}
   </section>
 </div>
-{#if app.keysOpen}<KeysList items={KEYS} />{/if}
+{#if app.keysOpen}<KeysList items={keysOf(list, tabs)} />{/if}
 <StatusBar mode={selected.size > 0 ? "Select" : "Library"}>
-  {#if storage}
+  {#if list === "highlights" && usage}
+    {@const folder = usage.folder}
+    <button class="link path" type="button" aria-label="Open folder" title="Open folder" data-content onclick={() => backend.openFolder(folder)}>{folder}</button>
+  {:else if storage}
     <button class="link path" type="button" aria-label="Open folder" title="Open folder" data-content onclick={() => storage && backend.openFolder(storage.clip_folder)}
       >{storage.clip_folder}</button
     >

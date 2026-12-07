@@ -147,6 +147,22 @@
 //!   section `PC check` to `summary.txt` and `pc_check.json` to the zip. The button `Open` of
 //!   a finding calls `open_windows_settings(page)` with a [`WindowsSettingsPage`] (a fixed
 //!   list: `gaming_captures`).
+//! - Highlights (WP-AC8, `design/v2/spec.md` section 20; the list of `fn8_library`, section
+//!   "The list Highlights"): [`highlights`]. A card has [`LibraryClip::highlight`]
+//!   ([`ClipHighlight`]: `label`, `marks`, `listed`, `kept`) when its clip has highlight data;
+//!   [`ClipFilter::list`] ([`ClipList`] `clips` or `highlights`; absent: both lists) picks
+//!   the list, and the search also finds the label. [`StorageUsage`] counts only the list
+//!   `Clips`. The commands: `highlights_usage` → [`HighlightsUsage`] `{ used_bytes,
+//!   cap_bytes, clip_count, expiring, over_count, over_bytes, folder }` (the cap meter,
+//!   `Expires next` with the room of 5 clips of [`highlights::expires_room`], and the info
+//!   bar `Clips expire`), `keep_clip(path)` and `unkeep_clip(path)`
+//!   (the card at its new path), `touch_clip(path)` (a selected clip; `clip not found` when
+//!   the recorder deleted it), `hold_clip(path)` and `release_clip(path)` (the editor: touch,
+//!   then "In use", [`highlights::ClipHolds`]: a handle without delete sharing, so the cap of
+//!   the recorder takes the next oldest clip) and `highlight_games` ([`HighlightGame`] `{
+//!   game, kinds }` of `fn8_highlights::games`). A copy and a drag-out touch each clip first;
+//!   an export job and a subtitles job touch and hold their clip while they read it; `Keep`,
+//!   rename and delete release the hold for their own move and hold the new path again.
 //!
 //! The frontend lives in `ui/`. `ui/src/lib/types.ts` mirrors the JSON of
 //! these types, and `tests/contract.rs` writes the fixtures that its tests read.
@@ -165,6 +181,7 @@ pub mod error;
 pub mod export_queue;
 pub mod games;
 pub mod gpus;
+pub mod highlights;
 pub mod log_export;
 pub mod pc_check;
 pub mod pc_facts;
@@ -187,6 +204,7 @@ pub use close_rule::{CloseAction, CloseRule};
 pub use commands::AppState;
 pub use error::BackendError;
 pub use export_queue::{ExportQueue, ExportTask, SubtitlesTask};
+pub use highlights::{ClipHighlight, ClipList, HighlightGame, HighlightsUsage};
 pub use log_export::LogExportError;
 pub use pc_check::{FindingGroup, FindingLevel, PcCheck, PcChecks, PcFinding, WindowsSettingsPage};
 pub use real::{RealBackend, RealPaths, RecycleBin};
@@ -366,6 +384,13 @@ pub fn run_with_backend(
             commands::revert_to_original,
             commands::start_drag,
             commands::open_folder,
+            commands::highlights_usage,
+            commands::keep_clip,
+            commands::unkeep_clip,
+            commands::touch_clip,
+            commands::hold_clip,
+            commands::release_clip,
+            commands::highlight_games,
             commands::read_config,
             commands::write_config,
             commands::predict_export,
