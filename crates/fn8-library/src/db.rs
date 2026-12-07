@@ -14,15 +14,18 @@ use fn8_types::tracks::{TrackId, TrackInfo, tracks_path};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, TransactionBehavior, params};
 
 use crate::edited::{ClipRecord, EditedVersion, Render, edited_path, is_edited_path};
+use crate::highlights::{
+    MemoryRow, forget_memory, recall_memory, remember_highlights, restore_highlights,
+};
 use crate::mp4::{read_mp4_info, read_track_list};
-use crate::naming::sanitize_name;
+use crate::naming::{HIGHLIGHTS_FOLDER, game_of_file_name, game_of_folder, sanitize_name};
 use crate::recycler::Recycler;
 
 /// SQLite busy timeout configured on every connection (2 seconds).
 pub const BUSY_TIMEOUT_MS: u64 = 2_000;
 
 /// Highest database schema version understood by this crate.
-pub const LATEST_SCHEMA_VERSION: u32 = 5;
+pub const LATEST_SCHEMA_VERSION: u32 = 6;
 
 /// Ordered, numbered SQL migrations applied inside an `IMMEDIATE` transaction.
 ///
@@ -41,6 +44,13 @@ pub const LATEST_SCHEMA_VERSION: u32 = 5;
 /// `NULL`: no subtitles job ended), outside the edits, and `auto_subtitles` (1: F8 saved the
 /// clip while `Auto subtitles` was on, so it gets an automatic subtitles job until it has a
 /// transcript).
+///
+/// Version 6 (WP-AC6): the list `Highlights` (`crate::highlights`). `listed` (1: the clip is
+/// in the list), `kept` (1: the user moved the clip from the list to `Clips`), `touched` (1:
+/// the user or a job used the clip, so no clip replaces it; it never goes back to 0),
+/// `highlight_label` (`fn8_types::highlight::HighlightLabel` as JSON) and `highlight_marks`
+/// (a JSON array of `HighlightMark`). The table `highlight_memory` keeps the label and the
+/// marks of a clip that went to the recycler, so that a restore brings them back.
 const MIGRATIONS: &[(u32, &str)] = &[
     (
         1,
@@ -100,6 +110,25 @@ const MIGRATIONS: &[(u32, &str)] = &[
     ALTER TABLE clips ADD COLUMN auto_subtitles INTEGER NOT NULL DEFAULT 0;
     "#,
     ),
+    (
+        6,
+        r#"
+    ALTER TABLE clips ADD COLUMN listed INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE clips ADD COLUMN kept INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE clips ADD COLUMN touched INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE clips ADD COLUMN highlight_label TEXT;
+    ALTER TABLE clips ADD COLUMN highlight_marks TEXT;
+    CREATE INDEX IF NOT EXISTS idx_clips_listed_created
+        ON clips (listed, created_unix_ms ASC);
+    CREATE TABLE IF NOT EXISTS highlight_memory (
+        path TEXT PRIMARY KEY NOT NULL,
+        game TEXT NOT NULL,
+        created_unix_ms INTEGER NOT NULL,
+        highlight_label TEXT,
+        highlight_marks TEXT
+    );
+    "#,
+    ),
 ];
 
 /// Errors returned by [`Library`] operations.
@@ -128,9 +157,19 @@ pub enum LibraryError {
     /// The internal connection mutex was poisoned by a panic on another thread.
     #[error("library database lock poisoned")]
     LockPoisoned,
-    /// The stored edits of a clip are not valid JSON for this build.
+    /// The stored edits, label or marks of a clip are not valid JSON for this build.
     #[error("the stored edits do not read: {0}")]
     Edits(#[from] serde_json::Error),
+    /// The request needs a clip of the list `Highlights`, and this clip is not in it.
+    #[error("the clip is not in the list Highlights: {0}")]
+    NotListed(PathBuf),
+    /// `Library::unkeep` needs a kept clip, and this clip is not one.
+    #[error("the clip is not a kept clip: {0}")]
+    NotKept(PathBuf),
+    /// A clip of the list `Highlights` must be a file directly in the folder `Highlights` of
+    /// the clip folder.
+    #[error("the clip is not in the folder Highlights: {0}")]
+    OutsideHighlights(PathBuf),
 }
 
 /// Filter options for [`Library::list`].
@@ -225,52 +264,18 @@ impl Library {
     ///
     /// The row keeps `meta.tracks` only while the tracks file of the clip
     /// (`fn8_types::tracks::tracks_path`) is on the disk, and counts its size.
+    ///
+    /// The list `Highlights` (WP-AC6): a clip directly in the folder `Highlights` (for
+    /// example the `Undo` of a delete) is in the list, and touched. A clip whose path is in the
+    /// memory of a recycled clip gets its label and its marks back.
     pub fn add(&self, meta: &ClipMeta) -> Result<(), LibraryError> {
-        let tracks_bytes = tracks_file_bytes(&meta.path);
-        let tracks = if tracks_bytes > 0 {
-            encode_tracks(&meta.tracks)
-        } else {
-            String::new()
-        };
-        let conn = self.lock_conn()?;
-        let path_key = path_to_string(&meta.path);
-        conn.execute(
-            r#"
-            INSERT INTO clips (
-                path, game, created_unix_ms, duration_ms, bytes,
-                limit_bytes, width, height, fps, favorite, title, tracks, tracks_bytes
-            )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
-            ON CONFLICT(path) DO UPDATE SET
-                game = excluded.game,
-                created_unix_ms = excluded.created_unix_ms,
-                duration_ms = excluded.duration_ms,
-                bytes = excluded.bytes,
-                limit_bytes = excluded.limit_bytes,
-                width = excluded.width,
-                height = excluded.height,
-                fps = excluded.fps,
-                favorite = excluded.favorite,
-                title = excluded.title,
-                tracks = excluded.tracks,
-                tracks_bytes = excluded.tracks_bytes
-            "#,
-            params![
-                path_key,
-                &meta.game,
-                meta.created_unix_ms,
-                i64::from(meta.duration_ms),
-                u64_to_i64(meta.bytes),
-                meta.limit_bytes.map(u64_to_i64),
-                i64::from(meta.width),
-                i64::from(meta.height),
-                i64::from(meta.fps),
-                i64::from(meta.favorite),
-                meta.title.as_deref(),
-                tracks,
-                u64_to_i64(tracks_bytes),
-            ],
-        )?;
+        let tracks = TracksColumns::of(meta);
+        let in_list = meta.path.parent() == Some(self.clip_root.join(HIGHLIGHTS_FOLDER).as_path());
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        upsert_clip(&tx, meta, &tracks)?;
+        restore_highlights(&tx, &path_to_string(&meta.path), in_list)?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -315,7 +320,7 @@ impl Library {
         let text = edits.map(serde_json::to_string).transpose()?;
         let conn = self.lock_conn()?;
         let updated = conn.execute(
-            "UPDATE clips SET edits = ?1 WHERE path = ?2",
+            "UPDATE clips SET edits = ?1, touched = 1 WHERE path = ?2",
             params![text, path_to_string(path)],
         )?;
         if updated == 0 {
@@ -438,7 +443,7 @@ impl Library {
     pub fn set_export_target(&self, path: &Path, target: Option<&str>) -> Result<(), LibraryError> {
         let conn = self.lock_conn()?;
         let updated = conn.execute(
-            "UPDATE clips SET export_target = ?1 WHERE path = ?2",
+            "UPDATE clips SET export_target = ?1, touched = 1 WHERE path = ?2",
             params![target, path_to_string(path)],
         )?;
         if updated == 0 {
@@ -472,7 +477,7 @@ impl Library {
         let text = transcript.map(serde_json::to_string).transpose()?;
         let conn = self.lock_conn()?;
         let updated = conn.execute(
-            "UPDATE clips SET transcript = ?1 WHERE path = ?2",
+            "UPDATE clips SET transcript = ?1, touched = 1 WHERE path = ?2",
             params![text, path_to_string(path)],
         )?;
         if updated == 0 {
@@ -552,7 +557,7 @@ impl Library {
             r#"
             UPDATE clips SET edited_edits = ?1, edited_bytes = ?2, edited_duration_ms = ?3,
                 edited_width = ?4, edited_height = ?5, edited_fps = ?6, edited_limit_bytes = ?7,
-                edited_target = ?8
+                edited_target = ?8, touched = 1
             WHERE path = ?9
             "#,
             params![
@@ -683,7 +688,7 @@ impl Library {
         let conn = self.lock_conn()?;
         let path_key = path_to_string(path);
         let updated = conn.execute(
-            "UPDATE clips SET title = ?1 WHERE path = ?2",
+            "UPDATE clips SET title = ?1, touched = 1 WHERE path = ?2",
             params![title, path_key],
         )?;
         if updated == 0 {
@@ -786,7 +791,7 @@ impl Library {
 
         let update_res = tx
             .execute(
-                "UPDATE clips SET path = ?1 WHERE path = ?2",
+                "UPDATE clips SET path = ?1, touched = 1 WHERE path = ?2",
                 params![&new_key, &old_key],
             )
             .and_then(|_| tx.commit());
@@ -812,9 +817,14 @@ impl Library {
     /// - Forgets the edited version of an indexed clip when its file
     ///   (`<clip name>.edit.mp4`) went away, and counts its size again when it changed. A file
     ///   whose name ends with `.edit.mp4` is never added as a clip.
-    /// - Removes index rows whose files no longer exist on disk.
+    /// - Removes index rows whose files no longer exist on disk. The label and the marks of
+    ///   such a clip go to the memory of `crate::highlights` first.
     /// - Skips unreadable or malformed MP4 files and reports them in [`ScanReport::failed`].
     ///   A broken tracks file is reported there too; its clip stays, without tracks.
+    /// - A new file directly in the folder `Highlights` (any letter case) is a clip of the
+    ///   list `Highlights`, with the game of its file name, and it is touched (no clip
+    ///   replaces it). A new file whose path is in the memory gets its game, its time, its
+    ///   label and its marks back. The folder `Highlights` is never a game.
     pub fn scan(&self) -> Result<ScanReport, LibraryError> {
         let indexed: Vec<(String, u64, Option<u64>)> = {
             let conn = self.lock_conn()?;
@@ -865,7 +875,7 @@ impl Library {
         let mut discovered_mp4s: Vec<PathBuf> = Vec::new();
         collect_mp4_files(&self.clip_root, &mut discovered_mp4s, &mut report.failed);
 
-        let mut new_clips: Vec<(ClipMeta, u64)> = Vec::new();
+        let mut new_clips: Vec<NewClip> = Vec::new();
         for file_path in discovered_mp4s {
             let key = path_to_string(&file_path);
             if existing_set.contains(&key) {
@@ -901,10 +911,10 @@ impl Library {
                 .map(system_time_to_unix_ms)
                 .unwrap_or(0);
 
-            let game = infer_game_name(&self.clip_root, &file_path);
+            let (game, listed) = classify(&self.clip_root, &file_path);
             let (tracks, tracks_bytes) = read_tracks_file(&file_path, &mut report.failed);
-            new_clips.push((
-                ClipMeta {
+            new_clips.push(NewClip {
+                meta: ClipMeta {
                     path: file_path,
                     game,
                     created_unix_ms,
@@ -919,7 +929,8 @@ impl Library {
                     tracks,
                 },
                 tracks_bytes,
-            ));
+                listed,
+            });
         }
 
         {
@@ -927,6 +938,7 @@ impl Library {
             let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
             for missing in missing_paths {
+                remember_highlights(&tx, &missing)?;
                 let deleted = tx.execute("DELETE FROM clips WHERE path = ?1", params![&missing])?;
                 if deleted > 0 {
                     report.removed.push(PathBuf::from(missing));
@@ -958,15 +970,38 @@ impl Library {
                 };
             }
 
-            for (clip, tracks_bytes) in new_clips {
+            for NewClip {
+                meta: mut clip,
+                tracks_bytes,
+                listed,
+            } in new_clips
+            {
                 let key = path_to_string(&clip.path);
+                // A clip that went to the recycler and came back gets its label, its marks,
+                // its game and its time again.
+                let memory = recall_memory(&tx, &key)?;
+                let (label, marks) = match memory {
+                    Some(MemoryRow {
+                        game,
+                        created_unix_ms,
+                        label,
+                        marks,
+                    }) => {
+                        clip.game = game;
+                        clip.created_unix_ms = created_unix_ms;
+                        (label, marks)
+                    }
+                    None => (None, None),
+                };
                 let inserted = tx.execute(
                     r#"
                     INSERT OR IGNORE INTO clips (
                         path, game, created_unix_ms, duration_ms, bytes,
-                        limit_bytes, width, height, fps, favorite, title, tracks, tracks_bytes
+                        limit_bytes, width, height, fps, favorite, title, tracks, tracks_bytes,
+                        listed, touched, highlight_label, highlight_marks
                     )
-                    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14,
+                        ?15, ?16)
                     "#,
                     params![
                         key,
@@ -982,9 +1017,13 @@ impl Library {
                         clip.title.as_deref(),
                         encode_tracks(&clip.tracks),
                         u64_to_i64(tracks_bytes),
+                        i64::from(listed),
+                        label,
+                        marks,
                     ],
                 )?;
                 if inserted > 0 {
+                    forget_memory(&tx, &key)?;
                     report.added.push(clip.path);
                 }
             }
@@ -999,20 +1038,22 @@ impl Library {
         Ok(report)
     }
 
-    /// Returns the total size in bytes of all clips currently in the index, with their
-    /// tracks files and edited versions.
+    /// Returns the total size in bytes of the clips of the list `Clips` (each clip that is not
+    /// in the list `Highlights`), with their tracks files and edited versions.
     pub fn total_bytes(&self) -> Result<u64, LibraryError> {
         let conn = self.lock_conn()?;
         let sum: i64 = conn.query_row(
-            "SELECT COALESCE(SUM(bytes + tracks_bytes + edited_bytes), 0) FROM clips",
+            "SELECT COALESCE(SUM(bytes + tracks_bytes + edited_bytes), 0) FROM clips \
+             WHERE listed = 0",
             [],
             |row| row.get(0),
         )?;
         Ok(u64::try_from(sum).unwrap_or(0))
     }
 
-    /// Enforces a storage size cap by sending the oldest non-favorite clips (with their
-    /// tracks files and edited versions) to `recycler`.
+    /// Enforces a storage size cap on the list `Clips` by sending its oldest non-favorite
+    /// clips (with their tracks files and edited versions) to `recycler`. It never counts or
+    /// takes a clip of the list `Highlights` (`Library::enforce_highlights_cap` does).
     ///
     /// Stops once the total indexed size is at or below `cap_bytes` or no non-favorite
     /// clips remain. Favorite clips are never passed to `recycler`.
@@ -1024,7 +1065,8 @@ impl Library {
         let (mut total, candidates): (u64, Vec<(PathBuf, u64)>) = {
             let conn = self.lock_conn()?;
             let sum: i64 = conn.query_row(
-                "SELECT COALESCE(SUM(bytes + tracks_bytes + edited_bytes), 0) FROM clips",
+                "SELECT COALESCE(SUM(bytes + tracks_bytes + edited_bytes), 0) FROM clips \
+                 WHERE listed = 0",
                 [],
                 |row| row.get(0),
             )?;
@@ -1037,7 +1079,7 @@ impl Library {
                 r#"
                 SELECT path, bytes + tracks_bytes + edited_bytes
                 FROM clips
-                WHERE favorite = 0
+                WHERE favorite = 0 AND listed = 0
                 ORDER BY created_unix_ms ASC, path ASC
                 "#,
             )?;
@@ -1061,15 +1103,7 @@ impl Library {
             }
 
             recycle_clip(&path, recycler)?;
-
-            {
-                let conn = self.lock_conn()?;
-                let key = path_to_string(&path);
-                conn.execute(
-                    "DELETE FROM clips WHERE path = ?1 AND favorite = 0",
-                    params![key],
-                )?;
-            }
+            self.forget_recycled(&path_to_string(&path), "favorite = 0 AND listed = 0")?;
 
             total = total.saturating_sub(bytes);
             removed.push(path);
@@ -1079,7 +1113,8 @@ impl Library {
     }
 
     /// Removes a single clip from the library by sending its file (with its tracks file and
-    /// its edited version) to `recycler` and deleting its index row.
+    /// its edited version) to `recycler` and deleting its index row. The label and the marks
+    /// of the clip go to the memory of `crate::highlights`, so that a restore brings them back.
     ///
     /// Never deletes the file permanently.
     pub fn remove(&self, path: &Path, recycler: &dyn Recycler) -> Result<(), LibraryError> {
@@ -1098,13 +1133,29 @@ impl Library {
         }
 
         recycle_clip(path, recycler)?;
+        self.forget_recycled(&key, "1")
+    }
 
-        let conn = self.lock_conn()?;
-        conn.execute("DELETE FROM clips WHERE path = ?1", params![&key])?;
+    /// Deletes the row of the clip at `key` after its files went to a recycler, if the SQL
+    /// `condition` holds for the row. Its label and its marks go to the memory first, in the
+    /// same transaction.
+    fn forget_recycled(&self, key: &str, condition: &str) -> Result<(), LibraryError> {
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let holds: bool = tx.query_row(
+            &format!("SELECT EXISTS(SELECT 1 FROM clips WHERE path = ?1 AND {condition})"),
+            params![key],
+            |row| row.get(0),
+        )?;
+        if holds {
+            remember_highlights(&tx, key)?;
+            tx.execute("DELETE FROM clips WHERE path = ?1", params![key])?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
-    fn lock_conn(&self) -> Result<std::sync::MutexGuard<'_, Connection>, LibraryError> {
+    pub(crate) fn lock_conn(&self) -> Result<std::sync::MutexGuard<'_, Connection>, LibraryError> {
         self.conn.lock().map_err(|_| LibraryError::LockPoisoned)
     }
 }
@@ -1119,6 +1170,81 @@ fn recycle_clip(path: &Path, recycler: &dyn Recycler) -> io::Result<()> {
         }
     }
     recycler.recycle(path)
+}
+
+/// The tracks columns of a new row: the tracks of `meta` and the size of its tracks file, or
+/// none when the file is not on the disk.
+pub(crate) struct TracksColumns {
+    tracks: String,
+    bytes: u64,
+}
+
+impl TracksColumns {
+    /// Reads the size of the tracks file of `meta` (outside the lock of the index).
+    pub(crate) fn of(meta: &ClipMeta) -> Self {
+        let bytes = tracks_file_bytes(&meta.path);
+        let tracks = if bytes > 0 {
+            encode_tracks(&meta.tracks)
+        } else {
+            String::new()
+        };
+        Self { tracks, bytes }
+    }
+}
+
+/// Inserts the row of `meta`, or updates the columns of `meta` in its row. The other columns
+/// (edits, versions, transcript, the list `Highlights`) do not change.
+pub(crate) fn upsert_clip(
+    conn: &Connection,
+    meta: &ClipMeta,
+    tracks: &TracksColumns,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        r#"
+        INSERT INTO clips (
+            path, game, created_unix_ms, duration_ms, bytes,
+            limit_bytes, width, height, fps, favorite, title, tracks, tracks_bytes
+        )
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+        ON CONFLICT(path) DO UPDATE SET
+            game = excluded.game,
+            created_unix_ms = excluded.created_unix_ms,
+            duration_ms = excluded.duration_ms,
+            bytes = excluded.bytes,
+            limit_bytes = excluded.limit_bytes,
+            width = excluded.width,
+            height = excluded.height,
+            fps = excluded.fps,
+            favorite = excluded.favorite,
+            title = excluded.title,
+            tracks = excluded.tracks,
+            tracks_bytes = excluded.tracks_bytes
+        "#,
+        params![
+            path_to_string(&meta.path),
+            &meta.game,
+            meta.created_unix_ms,
+            i64::from(meta.duration_ms),
+            u64_to_i64(meta.bytes),
+            meta.limit_bytes.map(u64_to_i64),
+            i64::from(meta.width),
+            i64::from(meta.height),
+            i64::from(meta.fps),
+            i64::from(meta.favorite),
+            meta.title.as_deref(),
+            &tracks.tracks,
+            u64_to_i64(tracks.bytes),
+        ],
+    )?;
+    Ok(())
+}
+
+/// A file that [`Library::scan`] adds.
+struct NewClip {
+    meta: ClipMeta,
+    tracks_bytes: u64,
+    /// The file is directly in the folder `Highlights`.
+    listed: bool,
 }
 
 /// The size of the tracks file of the clip at `clip`, or 0 when there is none.
@@ -1414,23 +1540,30 @@ fn is_mp4_path(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("mp4"))
 }
 
-fn infer_game_name(clip_root: &Path, file_path: &Path) -> String {
+/// The game of a new file that the scan finds, and whether the file is in the list
+/// `Highlights` (directly in the folder `Highlights` of `clip_root`). The folder `Highlights`
+/// is never a game: a file in it gets the game of its file name.
+fn classify(clip_root: &Path, file_path: &Path) -> (String, bool) {
     if let Ok(rel) = file_path.strip_prefix(clip_root) {
         let mut components = rel.components();
-        if let Some(Component::Normal(first)) = components.next()
-            && components.next().is_some()
-        {
-            return first.to_string_lossy().into_owned();
+        if let Some(Component::Normal(first)) = components.next() {
+            let depth = 1 + components.count();
+            if depth >= 2 {
+                return match game_of_folder(&first.to_string_lossy()) {
+                    Some(game) => (game, false),
+                    None => (game_of_file_name(file_path), depth == 2),
+                };
+            }
         }
     }
-    "Unknown".to_owned()
+    ("Unknown".to_owned(), false)
 }
 
-fn path_to_string(path: &Path) -> String {
+pub(crate) fn path_to_string(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-fn u64_to_i64(value: u64) -> i64 {
+pub(crate) fn u64_to_i64(value: u64) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
 }
 
@@ -1887,7 +2020,7 @@ mod tests {
         let copy = dir.path().join("library-copy.db");
         fs::copy(&db_path, &copy).unwrap();
         let lib = Library::open(&copy, &clip_root).unwrap();
-        assert_eq!(lib.schema_version().unwrap(), 5);
+        assert_eq!(lib.schema_version().unwrap(), LATEST_SCHEMA_VERSION);
         let before = lib.record(&clip).unwrap().unwrap();
         assert!(before.meta.favorite);
         assert_eq!(before.meta.title.as_deref(), Some("Flick on Ascent"));
@@ -1930,5 +2063,148 @@ mod tests {
         // `Remove subtitles` removes them from the edits; the transcript stays.
         lib.set_edits(&clip, Some(&edits)).unwrap();
         assert_eq!(lib.transcript(&clip).unwrap(), Some(transcript));
+    }
+
+    /// Acceptance 3 of WP-AC6 on a copy of a schema 5 library with a value that is not the
+    /// default in each column: it opens as schema 6 with each old value the same, no clip is in
+    /// the list `Highlights`, and the first writes of the feature (a touch, a label, the cap)
+    /// keep each old value.
+    #[test]
+    fn schema_5_rows_survive_the_highlights_migration_and_the_first_highlights_write() {
+        use crate::highlights::ClipHighlights;
+        use fn8_types::edit::{SubtitleLine, SubtitleWord, TextItem, TextSize, VoiceTrack};
+        use fn8_types::highlight::{HighlightKind, HighlightLabel, HighlightMark};
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("library.db");
+        let clip_root = dir.path().join("clips");
+        let clip = clip_root
+            .join("Valorant")
+            .join("Valorant 2026-12-06 21-30-33.mp4");
+        fs::create_dir_all(clip.parent().unwrap()).unwrap();
+        fs::write(&clip, b"old clip").unwrap();
+        fs::write(tracks_path(&clip), b"four tracks").unwrap();
+        fs::write(edited_path(&clip), b"edited version").unwrap();
+        let mut edits = ClipEdits::new(30_000);
+        edits.start_ms = 4_000;
+        edits.crop_9x16 = Some(0.3);
+        edits.texts.push(TextItem {
+            start_ms: 5_000,
+            end_ms: 7_000,
+            text: "CLUTCH".into(),
+            x: 0.5,
+            y: 0.75,
+            size: TextSize::M,
+        });
+        let edits_json = serde_json::to_string(&edits).unwrap();
+        let transcript = Transcript {
+            lines: vec![SubtitleLine {
+                start_ms: 9_000,
+                end_ms: 10_000,
+                words: vec![SubtitleWord {
+                    text: "nice".into(),
+                    start_ms: 9_000,
+                    end_ms: 9_400,
+                }],
+                track: VoiceTrack::Mic,
+            }],
+            tracks: vec![VoiceTrack::Mic],
+        };
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE schema_version (version INTEGER PRIMARY KEY, \
+                 applied_unix_ms INTEGER NOT NULL);",
+            )
+            .unwrap();
+            for (version, sql) in &MIGRATIONS[..5] {
+                conn.execute_batch(sql).unwrap();
+                conn.execute(
+                    "INSERT INTO schema_version VALUES (?1, 0)",
+                    params![i64::from(*version)],
+                )
+                .unwrap();
+            }
+            conn.execute(
+                "INSERT INTO clips (path, game, created_unix_ms, duration_ms, bytes, \
+                 limit_bytes, width, height, fps, favorite, title, tracks, tracks_bytes, edits, \
+                 edited_edits, edited_bytes, edited_duration_ms, edited_width, edited_height, \
+                 edited_fps, edited_limit_bytes, edited_target, export_target, transcript, \
+                 auto_subtitles) VALUES (?1, 'Valorant', 1796592633000, 30000, 8, 20000000, \
+                 1600, 900, 60, 1, 'Sam clutch on Lotus', 'Game:2,Discord:2,Mic:1', 11, ?2, ?2, \
+                 14, 26000, 1280, 720, 60, 20000000, '{\"kind\":\"fit_20mb\"}', \
+                 '{\"kind\":\"fit_50mb\"}', ?3, 1)",
+                params![
+                    path_to_string(&clip),
+                    edits_json,
+                    serde_json::to_string(&transcript).unwrap()
+                ],
+            )
+            .unwrap();
+        }
+        // The test works on a copy of that index, as the integrator does with the real one.
+        let copy = dir.path().join("library-copy.db");
+        fs::copy(&db_path, &copy).unwrap();
+        let lib = Library::open(&copy, &clip_root).unwrap();
+        assert_eq!(lib.schema_version().unwrap(), 6);
+        let before = lib.record(&clip).unwrap().unwrap();
+        assert!(before.meta.favorite);
+        assert_eq!(before.meta.title.as_deref(), Some("Sam clutch on Lotus"));
+        assert_eq!(before.meta.tracks.len(), 3);
+        assert_eq!(before.edits, Some(edits.clone()));
+        let edited = before.edited.clone().unwrap();
+        assert_eq!((edited.bytes, edited.render.width), (14, 1280));
+        assert_eq!(
+            edited.render.target.as_deref(),
+            Some(r#"{"kind":"fit_20mb"}"#)
+        );
+        assert_eq!(
+            before.export_target.as_deref(),
+            Some(r#"{"kind":"fit_50mb"}"#)
+        );
+        assert_eq!(lib.transcript(&clip).unwrap(), Some(transcript.clone()));
+        // The mark of an automatic subtitles job stays (a transcript exists, so no job).
+        let conn = lib.lock_conn().unwrap();
+        let auto_subtitles: bool = conn
+            .query_row("SELECT auto_subtitles FROM clips", [], |row| row.get(0))
+            .unwrap();
+        drop(conn);
+        assert!(auto_subtitles);
+        // No clip is in the list after the migration.
+        assert_eq!(
+            lib.highlights(&clip).unwrap(),
+            Some(ClipHighlights::default())
+        );
+        assert!(lib.all_highlights().unwrap().is_empty());
+        assert_eq!(lib.highlights_bytes().unwrap(), 0);
+        assert_eq!(lib.total_bytes().unwrap(), 8 + 11 + 14);
+
+        // The first writes of the feature: the recorder gives the F8 clip a label, the app
+        // touches it, the cap of the list runs.
+        let marks = [HighlightMark {
+            kind: HighlightKind::Kill,
+            at_ms: 26_000,
+        }];
+        lib.set_highlights(&clip, Some(HighlightLabel::Kill), &marks)
+            .unwrap();
+        lib.touch(&clip).unwrap();
+        let recycler = BinRecycler(dir.path().join("bin"));
+        assert!(lib.enforce_highlights_cap(0, &recycler).unwrap().is_empty());
+        drop(lib);
+
+        let lib = Library::open(&copy, &clip_root).unwrap();
+        assert_eq!(lib.record(&clip).unwrap().unwrap(), before);
+        assert_eq!(lib.transcript(&clip).unwrap(), Some(transcript));
+        assert_eq!(
+            lib.highlights(&clip).unwrap(),
+            Some(ClipHighlights {
+                label: Some(HighlightLabel::Kill),
+                marks: marks.to_vec(),
+                listed: false,
+                kept: false,
+                touched: true,
+            })
+        );
+        assert!(clip.is_file() && edited_path(&clip).is_file());
     }
 }
