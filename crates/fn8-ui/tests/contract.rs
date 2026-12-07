@@ -31,7 +31,7 @@ use fn8_ui::{
     AppInfo, Backend, BackendError, ClipCopy, ClipFilter, ClipSort, DeletedClip, ExportOutput,
     ExportPrediction, ExportPredictionRequest, ExportRequest, ExportState, ExportTarget,
     ExportTask, GameProgram, GameScan, GpuInfo, HotkeyTestResult, InputDevice, JobKind,
-    LibraryClip, LogExport, LogExportError, MockBackend, QueuedExport, RunningProgram,
+    LibraryClip, LogExport, LogExportError, MockBackend, PcCheck, QueuedExport, RunningProgram,
     StorageUsage, SubtitlesRequest, SubtitlesStart, SubtitlesTask, TrackAudio, UiEvent, UpdateInfo,
     predict_export_budget,
 };
@@ -463,6 +463,28 @@ fn log_exports() -> LogExportsFixture {
                 message: "cannot read the logs: The process cannot access the file because it is being used by another process. (os error 32)".into(),
             },
         ],
+    }
+}
+
+/// The PC check (WP-PC1): the answer of `pc_check` and `last_pc_check` with a finding in each
+/// level and each group (`fn8_ui::pc_check::sample_pc_check`, invented facts), and the event
+/// `pc_check` of a run with no finding.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct PcCheckFixture {
+    check: PcCheck,
+    event: UiEvent,
+}
+
+fn pc_check() -> PcCheckFixture {
+    let check = fn8_ui::pc_check::sample_pc_check();
+    PcCheckFixture {
+        event: UiEvent::PcCheck {
+            check: PcCheck {
+                at_ms: check.at_ms,
+                findings: Vec::new(),
+            },
+        },
+        check,
     }
 }
 
@@ -1185,6 +1207,7 @@ fn fixtures_match_the_rust_types() {
         check_fixture("input_devices.json", &input_devices),
         check_fixture("export_errors.json", &export_errors()),
         check_fixture("log_exports.json", &log_exports()),
+        check_fixture("pc_check.json", &pc_check()),
         check_fixture("export_jobs.json", &export_jobs(&clips)),
         check_fixture("game_scan.json", &sample_game_scan()),
         check_fixture("game_programs.json", &sample_game_programs()),
