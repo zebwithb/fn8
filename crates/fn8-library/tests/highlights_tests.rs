@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use fn8_library::{
     ClipFilter, ClipHighlights, HIGHLIGHT_MEMORY_LIMIT, HIGHLIGHTS_FOLDER, Library, LibraryError,
