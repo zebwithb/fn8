@@ -6,7 +6,7 @@ use std::path::Path;
 
 use fn8_types::config::{
     AdvancedConfig, AudioConfig, CaptureConfig, ClipConfig, Config, ConfirmConfig, GamesConfig,
-    HotkeyConfig, StorageConfig, SubtitlesConfig, UiConfig, UpdatesConfig,
+    HighlightsConfig, HotkeyConfig, StorageConfig, SubtitlesConfig, UiConfig, UpdatesConfig,
 };
 use serde::Serialize;
 use toml_edit::{DocumentMut, Item, Table, TableLike, Value};
@@ -41,6 +41,7 @@ pub fn update_config_toml(existing_toml: &str, config: &Config) -> Result<String
         updates,
         advanced,
         subtitles,
+        highlights,
         start_with_windows,
     } = config;
     let root = doc.as_table_mut();
@@ -154,6 +155,28 @@ pub fn update_config_toml(existing_toml: &str, config: &Config) -> Result<String
     set(t, "auto", Some(edit_value(auto)?));
     // `subtitles.language` of earlier builds: Parakeet finds the language by itself.
     set(t, "language", None);
+
+    let HighlightsConfig {
+        enabled,
+        kill,
+        multi_kill,
+        ace,
+        clutch,
+        death,
+        cap_bytes,
+        sound,
+        games_off,
+    } = highlights;
+    let t = section(root, "highlights");
+    set(t, "enabled", Some(edit_value(enabled)?));
+    set(t, "kill", Some(edit_value(kill)?));
+    set(t, "multi_kill", Some(edit_value(multi_kill)?));
+    set(t, "ace", Some(edit_value(ace)?));
+    set(t, "clutch", Some(edit_value(clutch)?));
+    set(t, "death", Some(edit_value(death)?));
+    set(t, "cap_bytes", Some(edit_value(cap_bytes)?));
+    set(t, "sound", Some(edit_value(sound)?));
+    set(t, "games_off", Some(edit_value(games_off)?));
 
     let UpdatesConfig { check_online } = updates;
     let t = section(root, "updates");
@@ -377,6 +400,17 @@ answer = 42
                 gpu: Some("Example GPU".into()),
             },
             subtitles: SubtitlesConfig { auto: true },
+            highlights: HighlightsConfig {
+                enabled: true,
+                kill: true,
+                multi_kill: false,
+                ace: false,
+                clutch: false,
+                death: true,
+                cap_bytes: 25_000_000_000,
+                sound: true,
+                games_off: vec!["VALORANT".into()],
+            },
             start_with_windows: true,
         }
     }
@@ -410,8 +444,13 @@ answer = 42
         config.storage.folder = None;
         config.storage.cap_bytes = None;
         let text = update_config_toml(USER_FILE, &config).unwrap();
-        assert!(!text.contains("folder ="), "{text}");
-        assert!(!text.contains("cap_bytes"), "{text}");
+        // Only the keys of `[storage]` go: `highlights.cap_bytes` stays.
+        let doc: toml::Value = toml::from_str(&text).unwrap();
+        let storage = doc.get("storage").and_then(toml::Value::as_table);
+        assert!(
+            storage.is_none_or(|t| !t.contains_key("folder") && !t.contains_key("cap_bytes")),
+            "{text}"
+        );
         assert_eq!(parse_config(&text).unwrap(), config);
     }
 

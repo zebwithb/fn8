@@ -24,6 +24,7 @@ use fn8_shell::{BufferMode, Sounds, Tray, TrayCommand, copy_file_to_clipboard};
 use fn8_types::Ticks;
 use fn8_types::config::{AudioSource, CaptureMode, GamesConfig};
 use fn8_types::events::{GameEvent, InputEvent, RecorderState};
+use fn8_types::highlight::HighlightsStatus;
 use fn8_types::ipc::{BufferHealth, Event, PressResult, Request, Screen, Status};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
@@ -1277,6 +1278,7 @@ impl LiveController {
             buffer_restarts: self.buffer_restarts,
             buffer_mode: self.games.mode(),
             version: self.version.clone(),
+            highlights: HighlightsStatus::default(),
         }
     }
 

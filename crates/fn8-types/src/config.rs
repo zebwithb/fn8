@@ -32,6 +32,7 @@ pub struct Config {
     pub updates: UpdatesConfig,
     pub advanced: AdvancedConfig,
     pub subtitles: SubtitlesConfig,
+    pub highlights: HighlightsConfig,
     pub start_with_windows: bool,
 }
 
@@ -411,6 +412,78 @@ pub struct SubtitlesConfig {
     pub auto: bool,
 }
 
+/// The cap of the list `Highlights` at the start: 10 GB (the owner, 2026-12-07: "10 GB: about
+/// 500 clips"). 1 GB = 1,000,000,000 bytes.
+pub const HIGHLIGHTS_DEFAULT_CAP_BYTES: u64 = 10_000_000_000;
+/// The lowest cap of the list `Highlights`: 1 GB.
+pub const HIGHLIGHTS_MIN_CAP_BYTES: u64 = 1_000_000_000;
+/// The highest cap of the list `Highlights`: 100 GB.
+pub const HIGHLIGHTS_MAX_CAP_BYTES: u64 = 100_000_000_000;
+
+/// Highlights: the clips that fn8 saves by itself (`design/v2/spec.md` section 20.4). The
+/// recorder reads each field. The owner (2026-12-07) chose the defaults: "Multi-kill, Ace,
+/// Clutch. Kill and Death stay off until you turn them on (2 clicks)."
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HighlightsConfig {
+    /// `Save highlights`: fn8 looks for highlights in the game that records, and saves a clip
+    /// of each into the list `Highlights`. Off by default: fn8 does no detector work.
+    pub enabled: bool,
+    /// `Kill`: each kill of the player is in a clip. Off by default.
+    pub kill: bool,
+    /// `Multi-kill`: the kills in the length of 1 clip are in 1 clip that counts them, and a
+    /// newer clip replaces an older clip with the same kills. On by default.
+    pub multi_kill: bool,
+    /// `Ace`. On by default. The detector of step 1 gives no ace: until step 2 the switch
+    /// changes nothing, and an ace in one clip has the label `5 kills`.
+    pub ace: bool,
+    /// `Clutch`. On by default. The detector of step 1 gives no clutch: until step 2 the
+    /// switch changes nothing.
+    pub clutch: bool,
+    /// `Death`: the death of the player. Off by default.
+    pub death: bool,
+    /// `Cap`: the size limit of the list `Highlights` in bytes. Over it, the oldest clips of
+    /// the list go to the Recycle Bin. Read it through [`HighlightsConfig::cap`].
+    pub cap_bytes: u64,
+    /// `Sound`: an automatic save plays the save sound. Off by default.
+    pub sound: bool,
+    /// The games with a detector that the user turned off: the names as in `Status.game`, for
+    /// example `VALORANT`. Read it through [`HighlightsConfig::game_is_off`].
+    pub games_off: Vec<String>,
+}
+
+impl Default for HighlightsConfig {
+    fn default() -> Self {
+        HighlightsConfig {
+            enabled: false,
+            kill: false,
+            multi_kill: true,
+            ace: true,
+            clutch: true,
+            death: false,
+            cap_bytes: HIGHLIGHTS_DEFAULT_CAP_BYTES,
+            sound: false,
+            games_off: Vec::new(),
+        }
+    }
+}
+
+impl HighlightsConfig {
+    /// The cap in effect: `cap_bytes` inside 1 GB to 100 GB. A file that a person edited can
+    /// hold 0, and fn8 must not move each clip of the list to the Recycle Bin for it.
+    pub fn cap(&self) -> u64 {
+        self.cap_bytes
+            .clamp(HIGHLIGHTS_MIN_CAP_BYTES, HIGHLIGHTS_MAX_CAP_BYTES)
+    }
+
+    /// True if the user turned `game` off. The compare ignores case.
+    pub fn game_is_off(&self, game: &str) -> bool {
+        self.games_off
+            .iter()
+            .any(|off| off.eq_ignore_ascii_case(game))
+    }
+}
+
 /// The update check of the app (WP-UP3). Only `fn8-ui.exe` reads it; the recorder never
 /// touches the network.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -606,6 +679,34 @@ mod tests {
         assert!(c.subtitles.auto);
         assert_eq!(c.clip.seconds, 45);
         assert!(!toml::to_string(&c).unwrap().contains("language"));
+    }
+
+    /// Highlights: an old file keeps each of its values and gets the defaults of the owner,
+    /// and the cap in effect stays inside 1 GB to 100 GB.
+    #[test]
+    fn highlights_defaults_and_the_cap_in_effect() {
+        let old = "[clip]\nseconds = 45\n[subtitles]\nauto = true\n";
+        let c: Config = toml::from_str(old).unwrap();
+        assert_eq!((c.clip.seconds, c.subtitles.auto), (45, true));
+        let h = &c.highlights;
+        assert!(!h.enabled && !h.kill && !h.death && !h.sound);
+        assert!(h.multi_kill && h.ace && h.clutch);
+        assert_eq!(h.cap(), 10_000_000_000);
+        assert!(h.games_off.is_empty());
+
+        let text = "[highlights]\nenabled = true\ncap_bytes = 0\ngames_off = [\"Valorant\"]\n";
+        let edited: Config = toml::from_str(text).unwrap();
+        assert!(edited.highlights.enabled && edited.highlights.multi_kill);
+        assert_eq!(edited.highlights.cap(), HIGHLIGHTS_MIN_CAP_BYTES);
+        assert!(edited.highlights.game_is_off("VALORANT"));
+        assert!(!edited.highlights.game_is_off("Overwatch 2"));
+        let huge = HighlightsConfig {
+            cap_bytes: u64::MAX,
+            ..HighlightsConfig::default()
+        };
+        assert_eq!(huge.cap(), HIGHLIGHTS_MAX_CAP_BYTES);
+        let round: Config = toml::from_str(&toml::to_string(&edited).unwrap()).unwrap();
+        assert_eq!(round, edited);
     }
 
     /// Advanced off gives the normal behavior back, whatever the hidden values are.

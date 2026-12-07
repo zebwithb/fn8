@@ -327,6 +327,18 @@ pub enum UiEvent {
         /// Its size in bytes.
         bytes: u64,
     },
+    /// The recorder saved a clip by itself into the list `Highlights` (`design/v2/spec.md`
+    /// section 20). The app starts no subtitles job for it (section 20.15, decision 8).
+    HighlightSaved {
+        /// The new clip file.
+        path: PathBuf,
+        /// Its size in bytes.
+        bytes: u64,
+        /// The older clips of the list that the new clip replaced: fn8 deleted them for good.
+        replaced: Vec<PathBuf>,
+        /// The count of the oldest clips of the list that went to the Recycle Bin for the cap.
+        expired: u32,
+    },
     /// The recorder reported an error.
     RecorderError {
         /// The error text of the recorder.

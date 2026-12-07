@@ -4,6 +4,7 @@
 use std::collections::VecDeque;
 
 use fn8_types::Ticks;
+use fn8_types::config::HighlightsConfig;
 use fn8_types::highlight::{HighlightKind, HighlightLabel, HighlightMark};
 
 use crate::Highlight;
@@ -87,6 +88,19 @@ impl Switches {
             Some(HighlightLabel::Death)
         } else {
             None
+        }
+    }
+}
+
+impl From<&HighlightsConfig> for Switches {
+    /// The 5 switches of the settings.
+    fn from(config: &HighlightsConfig) -> Self {
+        Self {
+            kill: config.kill,
+            multi_kill: config.multi_kill,
+            ace: config.ace,
+            clutch: config.clutch,
+            death: config.death,
         }
     }
 }

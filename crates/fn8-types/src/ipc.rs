@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::BufferMode;
 use crate::events::RecorderState;
+use crate::highlight::HighlightsStatus;
 
 /// Base name of the pipe. The transport adds the user name, so each Windows user has one pipe.
 pub const PIPE_BASE_NAME: &str = "fn8";
@@ -52,6 +53,22 @@ pub enum Event {
     ClipSaved {
         path: PathBuf,
         bytes: u64,
+    },
+    /// fn8 saved a clip by itself into the list `Highlights` (`design/v2/spec.md` section 20).
+    /// The recorder sends no `ClipSaved` for it: the app starts no subtitles job, and the save
+    /// copies nothing to the clipboard (section 20.15, decision 8). An app of an older version
+    /// logs the line and ignores it.
+    HighlightSaved {
+        path: PathBuf,
+        bytes: u64,
+        /// The older clips of the list that the new clip replaced: fn8 deleted them for good
+        /// (section 20.3, rule 6).
+        #[serde(default)]
+        replaced: Vec<PathBuf>,
+        /// The count of the oldest clips of the list that went to the Recycle Bin for the cap
+        /// (section 20.5). A count and no paths: a line of the pipe has a size limit.
+        #[serde(default)]
+        expired: u32,
     },
     HotkeyPressed,
     Error {
@@ -144,6 +161,10 @@ pub struct Status {
     /// version again. A recorder of an older version sends no such field: it reads as "".
     #[serde(default)]
     pub version: String,
+    /// What the highlights do for the game that records (`design/v2/spec.md` section 20.6).
+    /// A recorder of an older version sends no such field: it reads as `off`.
+    #[serde(default)]
+    pub highlights: HighlightsStatus,
 }
 
 /// One press of the save key, as the recorder saw it (`docs/workplan/WP-LG1.md`).
@@ -392,6 +413,64 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&Event::Exit).unwrap(),
             r#"{"type":"exit"}"#
+        );
+    }
+
+    /// Highlights: the state in the status, and the event of an automatic save. An app reads
+    /// the status of an older recorder, and an older app reads the new status.
+    #[test]
+    fn highlights_go_over_the_pipe() {
+        use crate::highlight::DetectionState;
+
+        let old = r#"{"state":"buffering","game":"VALORANT","clip_seconds":30,"limit_bytes":20000000,"encoder":"","error":null}"#;
+        let status: Status = serde_json::from_str(old).unwrap();
+        assert_eq!(status.highlights, HighlightsStatus::default());
+
+        let new = Status {
+            state: RecorderState::Buffering,
+            game: Some("VALORANT".into()),
+            highlights: HighlightsStatus {
+                state: DetectionState::Watching,
+                lost: None,
+            },
+            ..Status::default()
+        };
+        let text = serde_json::to_string(&Event::Status(new.clone())).unwrap();
+        assert!(
+            text.contains(r#""highlights":{"state":"watching","lost":null}"#),
+            "{text}"
+        );
+        assert_eq!(
+            serde_json::from_str::<Event>(&text).unwrap(),
+            Event::Status(new)
+        );
+        let old: OldStatus =
+            serde_json::from_str(text.replacen(r#""type":"status","#, "", 1).as_str()).unwrap();
+        assert_eq!(old.game.as_deref(), Some("VALORANT"));
+
+        let saved = Event::HighlightSaved {
+            path: r"C:\Users\Sam\Videos\fn8\Highlights\VALORANT 1.mp4".into(),
+            bytes: 18_900_000,
+            replaced: vec![r"C:\Users\Sam\Videos\fn8\Highlights\VALORANT 0.mp4".into()],
+            expired: 2,
+        };
+        let text = serde_json::to_string(&saved).unwrap();
+        assert!(
+            text.starts_with(r#"{"type":"highlight_saved","path":"#),
+            "{text}"
+        );
+        assert!(text.ends_with(r#""expired":2}"#), "{text}");
+        assert_eq!(serde_json::from_str::<Event>(&text).unwrap(), saved);
+        // The list and the count have defaults.
+        let short = r#"{"type":"highlight_saved","path":"a.mp4","bytes":1}"#;
+        assert_eq!(
+            serde_json::from_str::<Event>(short).unwrap(),
+            Event::HighlightSaved {
+                path: "a.mp4".into(),
+                bytes: 1,
+                replaced: Vec::new(),
+                expired: 0,
+            }
         );
     }
 }

@@ -61,9 +61,12 @@ import type {
   Resolution,
   GameScan,
   GamesConfig,
+  HighlightsConfig,
+  HighlightsStatus,
   HotkeyConfig,
   HotkeyTestResult,
   KeyPress,
+  LostDetection,
   LogExport,
   LogExportError,
   PcCheck,
@@ -250,6 +253,10 @@ const status = object<Status>({
   buffer_restarts: uint,
   buffer_mode: oneOf("off", "auto", "on"),
   version: str,
+  highlights: object<HighlightsStatus>({
+    state: oneOf("off", "idle", "unsupported", "game_off", "watching", "lost"),
+    lost: nullable(object<LostDetection>({ game: str, since_ms: uint, reason: oneOf("picture_shape", "black_bars") })),
+  }),
 });
 
 const pcCheck = object<PcCheck>({
@@ -271,6 +278,7 @@ const uiEvent: Check = (v, at) => {
   const shapes: Record<UiEvent["type"], Check> = {
     status: object<Extract<UiEvent, { type: "status" }>>({ type: str, status: nullable(status) }),
     clip_saved: object<Extract<UiEvent, { type: "clip_saved" }>>({ type: str, path: str, bytes: uint }),
+    highlight_saved: object<Extract<UiEvent, { type: "highlight_saved" }>>({ type: str, path: str, bytes: uint, replaced: array(str), expired: uint }),
     recorder_error: object<Extract<UiEvent, { type: "recorder_error" }>>({ type: str, message: str }),
     exports: object<Extract<UiEvent, { type: "exports" }>>({ type: str, jobs: array(queuedExport) }),
     update_progress: object<Extract<UiEvent, { type: "update_progress" }>>({ type: str, done_bytes: uint, total_bytes: uint }),
@@ -384,6 +392,7 @@ const checks = {
     updates: object<UpdatesConfig>({ check_online: bool }),
     advanced: advancedConfig,
     subtitles: object<SubtitlesConfig>({ auto: bool }),
+    highlights: object<HighlightsConfig>({ enabled: bool, kill: bool, multi_kill: bool, ace: bool, clutch: bool, death: bool, cap_bytes: uint, sound: bool, games_off: array(str) }),
     start_with_windows: bool,
   }),
   storage: object<StorageUsage>({ used_bytes: uint, cap_bytes: nullable(uint), clip_count: uint, clip_folder: str }),

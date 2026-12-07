@@ -1241,6 +1241,7 @@ pub fn sample_status() -> Status {
         buffer_restarts: 0,
         buffer_mode: BufferMode::Auto,
         version: "0.1.240".into(),
+        highlights: fn8_types::highlight::HighlightsStatus::default(),
     }
 }
 

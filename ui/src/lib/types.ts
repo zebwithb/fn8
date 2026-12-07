@@ -31,6 +31,8 @@ export interface Status {
   buffer_mode?: BufferMode;
   /** The version of the running recorder, for example "0.1.240"; an older recorder sends no field. */
   version?: string;
+  /** What the highlights do for the game that records (design/v2/spec.md section 20.6); an older recorder sends no field, and fn8-ui gives `off`. */
+  highlights: HighlightsStatus;
 }
 
 /** fn8_types::config::BufferMode: `Off`, `Auto` or `On` (design/v2/spec.md section 21.8). */
@@ -43,6 +45,28 @@ export type BufferHealth =
   | { kind: "ok" }
   | { kind: "restarting"; reason: string }
   | { kind: "failed"; reason: string };
+
+/** fn8_types::highlight::DetectionState: what the highlights do for the game that records. `idle`: `Save highlights` is on, and fn8 watches nothing now (no game records, or no kind of the game has its switch on). `lost`: the detector cannot read the picture (`No detection`). */
+export type DetectionState = "off" | "idle" | "unsupported" | "game_off" | "watching" | "lost";
+
+/** fn8_types::highlight::LostReason: the picture of the game is not 16:9, or it has black bars at its sides. */
+export type LostReason = "picture_shape" | "black_bars";
+
+/** fn8_types::highlight::LostDetection: the data of the info bar `No detection`. */
+export interface LostDetection {
+  /** The name of the game, as in `Status.game`. */
+  game: string;
+  /** When the detection stopped: milliseconds since 1970-01-01 00:00 UTC. */
+  since_ms: number;
+  reason: LostReason;
+}
+
+/** fn8_types::highlight::HighlightsStatus: the highlights part of the status. */
+export interface HighlightsStatus {
+  state: DetectionState;
+  /** The last detection that stopped and did not start again. It stays after the game closes. `null` when the detection works again, after the user turns the game or `Save highlights` off, and after a start of the recorder. */
+  lost: LostDetection | null;
+}
 
 /** fn8_types::ipc::KeyPress: one press of the save key, as the recorder saw it. */
 export interface KeyPress {
@@ -238,6 +262,28 @@ export interface SubtitlesConfig {
   auto: boolean;
 }
 
+/** fn8_types::config::HighlightsConfig (Settings > Highlights, design/v2/spec.md section 20.4). The recorder reads it. */
+export interface HighlightsConfig {
+  /** `Save highlights`. Off by default. */
+  enabled: boolean;
+  /** `Kill`: each kill of the player is in a clip. Off by default. */
+  kill: boolean;
+  /** `Multi-kill`. On by default. */
+  multi_kill: boolean;
+  /** `Ace`. On by default; the detector of step 1 gives no ace. */
+  ace: boolean;
+  /** `Clutch`. On by default; the detector of step 1 gives no clutch. */
+  clutch: boolean;
+  /** `Death`. Off by default. */
+  death: boolean;
+  /** `Cap`: the size limit of the list `Highlights` in bytes, 1 GB to 100 GB (1 GB = 1,000,000,000 bytes). 10 GB by default. */
+  cap_bytes: number;
+  /** `Sound`: an automatic save plays the save sound. Off by default. */
+  sound: boolean;
+  /** The games with a detector that the user turned off: the names as in `Status.game`. The compare ignores case. */
+  games_off: string[];
+}
+
 /** fn8_types::config::UpdatesConfig. Only fn8-ui reads it. */
 export interface UpdatesConfig {
   /** Look for new releases on GitHub at the start and once an hour. Off: no network; `Check` still works. */
@@ -272,6 +318,7 @@ export interface Config {
   updates: UpdatesConfig;
   advanced: AdvancedConfig;
   subtitles: SubtitlesConfig;
+  highlights: HighlightsConfig;
   start_with_windows: boolean;
 }
 
@@ -579,6 +626,8 @@ export interface GpuInfo {
 export type UiEvent =
   | { type: "status"; status: Status | null }
   | { type: "clip_saved"; path: string; bytes: number }
+  /** fn8 saved a clip by itself into the list `Highlights`. `replaced`: the older clips of the list that it replaced (deleted for good). `expired`: the count of the clips that went to the Recycle Bin for the cap. */
+  | { type: "highlight_saved"; path: string; bytes: number; replaced: string[]; expired: number }
   | { type: "recorder_error"; message: string }
   /** The export queue changed: the full list, oldest first. */
   | { type: "exports"; jobs: QueuedExport[] }

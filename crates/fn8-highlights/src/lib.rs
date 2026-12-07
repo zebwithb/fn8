@@ -50,6 +50,12 @@
 //!   knows (`Status.game`, for example `VALORANT`), with the kinds that it gives now.
 //! - [`is_16_by_9`]`(width, height)`: test A of "No detection" (tolerance
 //!   [`ASPECT_TOLERANCE`]). Test B (black bars) runs inside the detector.
+//! - [`games`]: each game with a detector, for the list `Games` of Settings > Highlights.
+//!   [`GameDetector::has_work`]: a kind that the detector gives has its switch on.
+//! - [`watch_state`]`(config, game)`: the `DetectionState` of `Status.highlights` for the
+//!   settings (`fn8_types::config::HighlightsConfig`) and the game that records. The recorder
+//!   gives `Lost` in the place of `Watching` while a test of "No detection" fails.
+//!   `Switches::from(&config)` gives the 5 switches.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -73,7 +79,7 @@ mod synthetic;
 pub use bars::BlackBarRule;
 pub use clips::{ClipPlan, ClipPlanner, LEAD, ListedClip, Switches, WAIT, replaced};
 pub use detector::KillFeedDetector;
-pub use games::{GameDetector, detector_for};
+pub use games::{GameDetector, detector_for, games, watch_state};
 pub use picture::{FeedPicture, PictureError};
 pub use region::{
     ASPECT_TOLERANCE, FEED_REGION, FeedRegion, PixelRect, SAMPLE_INTERVAL, is_16_by_9,

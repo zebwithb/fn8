@@ -993,6 +993,17 @@ fn read_events(
                 });
             }
             Ok(Some(Event::ClipSaved { path, bytes })) => emit(UiEvent::ClipSaved { path, bytes }),
+            Ok(Some(Event::HighlightSaved {
+                path,
+                bytes,
+                replaced,
+                expired,
+            })) => emit(UiEvent::HighlightSaved {
+                path,
+                bytes,
+                replaced,
+                expired,
+            }),
             Ok(Some(Event::HotkeyPressed)) => {
                 lock(mutex).hotkey_presses += 1;
                 changed.notify_all();
@@ -1481,6 +1492,7 @@ mod tests {
                 buffer_restarts: 0,
                 buffer_mode: fn8_types::config::BufferMode::Auto,
                 version: String::new(),
+                highlights: fn8_types::highlight::HighlightsStatus::default(),
             };
             while let Some(request) = conn.recv().unwrap() {
                 match request {

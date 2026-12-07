@@ -23,6 +23,7 @@ use fn8_types::edit::{
     TextSize, TrackMix, Transcript, VoiceTrack,
 };
 use fn8_types::events::RecorderState;
+use fn8_types::highlight::{DetectionState, HighlightsStatus, LostDetection, LostReason};
 use fn8_types::ipc::Status;
 use fn8_types::tracks::TrackId;
 use fn8_ui::backend::{default_mock_clip_folder, sample_clips, sample_status};
@@ -998,6 +999,15 @@ fn old_settings_survive_the_advanced_settings() {
             "capture.auto_buffer",
             "capture.desktop",
             "clip.resolution",
+            "highlights.ace",
+            "highlights.cap_bytes",
+            "highlights.clutch",
+            "highlights.death",
+            "highlights.enabled",
+            "highlights.games_off",
+            "highlights.kill",
+            "highlights.multi_kill",
+            "highlights.sound",
             "subtitles.auto",
             "ui.wait_for_game",
         ],
@@ -1078,6 +1088,7 @@ fn fixtures_match_the_rust_types() {
         query: Some("clutch".into()),
         sort: ClipSort::Largest,
     };
+    let highlights = default_mock_clip_folder().join("Highlights");
     let events = vec![
         UiEvent::Status {
             status: Some(Status {
@@ -1140,6 +1151,28 @@ fn fixtures_match_the_rust_types() {
         UiEvent::UpdateProgress {
             done_bytes: 12_400_000,
             total_bytes: 31_800_000,
+        },
+        // Highlights: the picture of the game is 4:3, so fn8 cannot read the kill feed.
+        UiEvent::Status {
+            status: Some(Status {
+                highlights: HighlightsStatus {
+                    state: DetectionState::Lost,
+                    lost: Some(LostDetection {
+                        game: "Valorant".into(),
+                        since_ms: 1_796_676_240_000,
+                        reason: LostReason::PictureShape,
+                    }),
+                },
+                ..status.clone()
+            }),
+        },
+        // Highlights: fn8 saved a clip by itself. The clip replaced 1 older clip of the list,
+        // and 2 clips went to the Recycle Bin for the cap.
+        UiEvent::HighlightSaved {
+            path: highlights.join("Valorant 2026-12-07 21-44-12.mp4"),
+            bytes: 18_900_000,
+            replaced: vec![highlights.join("Valorant 2026-12-07 21-44-03.mp4")],
+            expired: 2,
         },
     ];
     let info = AppInfo {

@@ -64,5 +64,16 @@
   "subtitles": {
     "auto": false
   },
+  "highlights": {
+    "enabled": false,
+    "kill": false,
+    "multi_kill": true,
+    "ace": true,
+    "clutch": true,
+    "death": false,
+    "cap_bytes": 10000000000,
+    "sound": false,
+    "games_off": []
+  },
   "start_with_windows": false
 }
