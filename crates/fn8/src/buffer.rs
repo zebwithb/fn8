@@ -60,6 +60,26 @@ impl Previous {
         &self.ring
     }
 
+    /// The separate tracks of the old source.
+    pub fn tracks(&self) -> &Arc<TrackRing> {
+        &self.tracks
+    }
+
+    /// The clip folder name of the old source.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The size limit of the old source, or `None`.
+    pub fn limit_bytes(&self) -> Option<u64> {
+        self.limit_bytes
+    }
+
+    /// The time when the old recorder stopped: its ring gets no packet after it.
+    pub fn ended(&self) -> Ticks {
+        self.ended
+    }
+
     /// True when the ring of `live`, the recorder of the new source, holds enough video:
     /// saves no longer need the old ring.
     pub fn done(&self, live: &Recorder) -> bool {

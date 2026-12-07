@@ -1,7 +1,12 @@
 //! One save: ring to MP4 under the size limit, then the library index. After the save line,
 //! the separate tracks file next to the clip (WP-A4).
+//!
+//! A save has 2 steps: [`cut_clip`] takes the packets of the clip from the rings (the lock
+//! of a ring is held only while it clones `Arc`s), and [`write_clip`] writes the MP4. An F8
+//! save does both at once ([`save_clip`]). An automatic save of the highlights (WP-AC7) cuts
+//! its packets when its plan arrives, and writes them later on the save thread.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::Context;
@@ -14,6 +19,7 @@ use fn8_media::{
 use fn8_ring::PacketRing;
 use fn8_types::Ticks;
 use fn8_types::clip::ClipMeta;
+use fn8_types::media::ClipPackets;
 use fn8_types::tracks::tracks_path;
 
 use crate::win::local_stamp;
@@ -65,6 +71,9 @@ pub struct SavedClip {
     pub limit_bytes: Option<u64>,
     /// Video duration.
     pub duration: Ticks,
+    /// The QPC time of the first video frame of the MP4 (after the GOPs that the size check
+    /// dropped): the time zero of the clip, of its tracks and of its highlight marks.
+    pub start: Ticks,
     /// Oldest GOPs removed to fit the limit.
     pub gops_dropped: u32,
     /// The file is still larger than the limit.
@@ -177,11 +186,68 @@ pub fn save_stopped_clip(
     target: &SaveTarget,
     press: Ticks,
 ) -> anyhow::Result<SavedClip> {
-    let mut clip = ring
-        .clip(press, Ticks::from_secs(i64::from(target.seconds)))
-        .map_err(NoClip)?;
+    let cut = cut_clip(
+        ring,
+        tracks,
+        press,
+        Ticks::from_secs(i64::from(target.seconds)),
+    )?;
+    let path = clip_path(&target.out_dir, &target.game_name, local_stamp());
+    let (saved, meta) = write_clip(cut, &path, target, press)?;
+    library
+        .add(&meta)
+        .context("the clip is saved, but the library index failed")?;
+    Ok(saved)
+}
+
+/// The packets of one clip, taken from the rings: the video and the mixed audio, and the
+/// separate tracks for the same time.
+#[derive(Debug)]
+pub struct CutClip {
+    clip: ClipPackets,
+    tracks: ClipTracks,
+}
+
+impl CutClip {
+    /// The QPC time of the first video frame (a keyframe).
+    pub fn start(&self) -> Ticks {
+        self.clip.video[0].time
+    }
+
+    /// The QPC time of the last video frame.
+    pub fn end(&self) -> Ticks {
+        self.clip.video[self.clip.video.len() - 1].time
+    }
+}
+
+/// The packets of the `length` before `end` from `ring` and `tracks`: video from the first
+/// keyframe at `end - length` or later to the last packet at `end` or earlier
+/// (`PacketRing::clip`). [`NoClip`] when the ring has no keyframe in that time.
+pub fn cut_clip(
+    ring: &PacketRing,
+    tracks: &TrackRing,
+    end: Ticks,
+    length: Ticks,
+) -> anyhow::Result<CutClip> {
+    let clip = ring.clip(end, length).map_err(NoClip)?;
+    let tracks = tracks.clip(clip.video[0].time, end);
+    Ok(CutClip { clip, tracks })
+}
+
+/// Writes `cut` as the MP4 `path` under the size limit of `target` (the oldest GOPs go
+/// first), after the loudness step when `target.normalize` is set. Returns the clip and the
+/// row for the index; it writes no row. The save time counts from `since`.
+pub fn write_clip(
+    cut: CutClip,
+    path: &Path,
+    target: &SaveTarget,
+    since: Ticks,
+) -> anyhow::Result<(SavedClip, ClipMeta)> {
+    let CutClip {
+        mut clip,
+        tracks: track_audio,
+    } = cut;
     let video = clip.info.video.clone();
-    let track_audio = tracks.clip(clip.video[0].time, press);
     // The time zero of each possible MP4: the first video frame after 0, 1, 2 ... dropped GOPs.
     let keyframes: Vec<Ticks> = clip
         .video
@@ -198,14 +264,13 @@ pub fn save_stopped_clip(
         None
     };
     let audio_packets = clip.audio.len();
-    let path = clip_path(&target.out_dir, &target.game_name, local_stamp());
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)
             .with_context(|| format!("cannot make the folder {}", dir.display()))?;
     }
-    let outcome = save_within_limit(clip, &path, target.limit_bytes.unwrap_or(u64::MAX))
+    let outcome = save_within_limit(clip, path, target.limit_bytes.unwrap_or(u64::MAX))
         .with_context(|| format!("cannot write {}", path.display()))?;
-    let save_time = Duration::from_nanos((qpc_now() - press).0.max(0) as u64 * 100);
+    let save_time = Duration::from_nanos((qpc_now() - since).0.max(0) as u64 * 100);
     let created_unix_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as i64);
@@ -214,27 +279,27 @@ pub fn save_stopped_clip(
     } else {
         0
     };
-    library
-        .add(&ClipMeta {
-            path: path.clone(),
-            game: target.game_name.clone(),
-            created_unix_ms,
-            duration_ms: outcome.duration.as_millis().clamp(0, i64::from(u32::MAX)) as u32,
-            bytes: outcome.bytes,
-            limit_bytes: target.limit_bytes,
-            width: video.width,
-            height: video.height,
-            fps,
-            favorite: false,
-            title: None,
-            tracks: Vec::new(),
-        })
-        .context("the clip is saved, but the library index failed")?;
-    Ok(SavedClip {
-        path,
+    let meta = ClipMeta {
+        path: path.to_path_buf(),
+        game: target.game_name.clone(),
+        created_unix_ms,
+        duration_ms: outcome.duration.as_millis().clamp(0, i64::from(u32::MAX)) as u32,
+        bytes: outcome.bytes,
+        limit_bytes: target.limit_bytes,
+        width: video.width,
+        height: video.height,
+        fps,
+        favorite: false,
+        title: None,
+        tracks: Vec::new(),
+    };
+    let start = keyframes[(outcome.gops_dropped as usize).min(keyframes.len() - 1)];
+    let saved = SavedClip {
+        path: path.to_path_buf(),
         bytes: outcome.bytes,
         limit_bytes: target.limit_bytes,
         duration: outcome.duration,
+        start,
         gops_dropped: outcome.gops_dropped,
         over_limit: outcome.over_limit,
         audio_packets,
@@ -242,14 +307,15 @@ pub fn save_stopped_clip(
         save_time,
         tracks: (!track_audio.tracks.is_empty()).then(|| PendingTracks {
             audio: track_audio,
-            origin: keyframes[outcome.gops_dropped as usize],
+            origin: start,
             gain_db: loudness.filter(|r| r.applied).map_or(0.0, |r| r.gain_db),
         }),
-    })
+    };
+    Ok((saved, meta))
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -266,6 +332,7 @@ mod tests {
             bytes: 18_420_000,
             limit_bytes: Some(20_000_000),
             duration: Ticks::from_millis(29_980),
+            start: Ticks::ZERO,
             gops_dropped: 0,
             over_limit: false,
             audio_packets: 1400,
@@ -303,7 +370,9 @@ mod tests {
     }
 
     /// A ring with a clip of `seconds` and a track ring with the same audio as the `Game` track.
-    fn make_quiet_ring_clip(seconds: u32) -> (PacketRing, TrackRing, Ticks) {
+    /// The video is 320x240 at 30 fps from the software H.264 encoder of Windows (no GPU), with
+    /// a keyframe each second; the last packet is 1 s before now.
+    pub(crate) fn make_quiet_ring_clip(seconds: u32) -> (PacketRing, TrackRing, Ticks) {
         use fn8_media::{AacEncoder, DEFAULT_AAC_BITRATE};
         use fn8_types::media::{
             AudioChunk, Packet, PacketSink, Rational, StreamInfo, StreamKind, VideoCodec,

@@ -1,0 +1,1052 @@
+//! The detection thread (`fn8-highlights`): it owns the kill feed detector and the clip rule,
+//! takes the samples of the region tap, and gives the plans of the automatic clips to the
+//! main loop (WP-AC7, part 1).
+//!
+//! [`Worker`] is the pure core: each sample, command and quiet moment gives zero or more
+//! [`Note`]s. [`run`] is the loop of the thread over any [`Samples`] source (the tap of the
+//! recorder, or the pictures of a test), and [`HighlightThread`] starts it.
+
+use std::sync::Arc;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use anyhow::Context;
+use crossbeam_channel::{Receiver, Sender};
+use fn8_encode::{TapPicture, TapReceiver, TapSample};
+use fn8_highlights::{ClipPlan, ClipPlanner, FeedPicture, Highlight, KillFeedDetector, Switches};
+use fn8_types::Ticks;
+
+use crate::highlights::state::Work;
+
+/// After this time with no sample in an active work, the detector forgets its rows (a stall
+/// of the video: the next rows are new rows).
+pub const QUIET_RESET: Duration = Duration::from_secs(2);
+/// A described F8 clip waits at most this long for the rows that the detector did not
+/// confirm yet (a row needs 1.5 to 2.0 s).
+pub const DESCRIBE_WAIT: Duration = Duration::from_secs(3);
+/// The longest wait of the thread for a sample before it reads its commands again.
+const POLL: Duration = Duration::from_millis(50);
+
+/// A command of the main loop for the detection thread.
+#[derive(Debug)]
+pub enum Command {
+    /// The work for the state now.
+    Work(Work),
+    /// The switches of the settings and the clip length (`clip.seconds`).
+    Rule {
+        /// The 5 switches of Settings > Highlights.
+        switches: Switches,
+        /// The clip length.
+        length: Ticks,
+    },
+    /// An F8 save of the clip that ends at this capture time (the press).
+    ManualSave(Ticks),
+    /// The label and the highlights of the F8 clip from `start` to `end`: a
+    /// [`Note::Described`] with the same `id` comes when the detector confirmed the rows up
+    /// to `end`, at the latest after [`DESCRIBE_WAIT`].
+    Describe {
+        /// The number that the answer carries.
+        id: u64,
+        /// The first video frame of the clip.
+        start: Ticks,
+        /// The end of the clip.
+        end: Ticks,
+    },
+    /// The buffer stops or changes: the plans of the open groups go to `reply`, then the
+    /// detector and the clip rule forget everything.
+    Flush(Sender<Vec<ClipPlan>>),
+    /// The thread ends.
+    Stop,
+}
+
+/// What the detection thread tells the main loop, and the facts that the log needs.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Note {
+    /// A clip to save into the list `Highlights`. `epoch` counts the flushes before it, so the
+    /// main loop finds the ring of the buffer that recorded it.
+    Plan {
+        /// The plan of the clip rule.
+        plan: ClipPlan,
+        /// The count of the flushes before the plan.
+        epoch: u64,
+    },
+    /// The detector found a highlight. `dropped`: the state is `Lost`, so no clip comes.
+    Highlight {
+        /// The highlight.
+        highlight: Highlight,
+        /// The thread drops it.
+        dropped: bool,
+    },
+    /// A picture of `width` x `height` of the region of frames of a new size, or the first
+    /// picture after a start or a size that the tap did not read. `epoch`: as in
+    /// [`Note::Plan`], so a fact of an old buffer does not change the state of a new one.
+    Region {
+        /// The width of the picture.
+        width: u32,
+        /// The height of the picture.
+        height: u32,
+        /// The count of the flushes before it.
+        epoch: u64,
+    },
+    /// The tap reads no rectangle for frames of this size (they are not 16:9).
+    NoRegion {
+        /// The content width of the frames.
+        width: u32,
+        /// The content height of the frames.
+        height: u32,
+        /// The count of the flushes before it.
+        epoch: u64,
+    },
+    /// The black bar test of the detector changed.
+    Bars {
+        /// True while the test fires.
+        bars: bool,
+        /// The count of the flushes before it.
+        epoch: u64,
+    },
+    /// No sample for [`QUIET_RESET`]: the detector forgot its rows.
+    Quiet,
+    /// The answer to [`Command::Describe`]: the label and the highlights of the clip, or
+    /// `None` when it shows no highlight whose switch is on.
+    Described {
+        /// The number of the request.
+        id: u64,
+        /// The plan with the label and the highlights.
+        plan: Option<ClipPlan>,
+    },
+}
+
+/// An F8 clip that waits for its description.
+#[derive(Debug)]
+struct Waiting {
+    id: u64,
+    start: Ticks,
+    end: Ticks,
+    until: Instant,
+}
+
+/// The core of the detection thread: the detector, the clip rule and the state of the work.
+#[derive(Debug)]
+pub struct Worker {
+    detector: KillFeedDetector,
+    planner: ClipPlanner,
+    switches: Switches,
+    length: Ticks,
+    work: Work,
+    /// The size of the last picture, `None` after a start, a reset or a `NoRegion`.
+    size: Option<(u32, u32)>,
+    /// The last result of the black bar test.
+    bars: bool,
+    /// The time of the last sample in an active work.
+    last_sample: Option<Instant>,
+    /// The count of the flushes.
+    epoch: u64,
+    waiting: Vec<Waiting>,
+}
+
+impl Worker {
+    /// A worker that sleeps, with the switches and the clip length of the settings.
+    pub fn new(switches: Switches, length: Ticks) -> Worker {
+        Worker {
+            detector: KillFeedDetector::default(),
+            planner: ClipPlanner::new(switches, length),
+            switches,
+            length,
+            work: Work::Sleep,
+            size: None,
+            bars: false,
+            last_sample: None,
+            epoch: 0,
+            waiting: Vec::new(),
+        }
+    }
+
+    /// The work now.
+    pub fn work(&self) -> Work {
+        self.work
+    }
+
+    /// Handles one command (not [`Command::Stop`], which ends the loop).
+    pub fn command(&mut self, command: Command, now: Instant, notes: &mut Vec<Note>) {
+        match command {
+            Command::Work(work) => self.set_work(work, now, notes),
+            Command::Rule { switches, length } => {
+                self.switches = switches;
+                if length == self.length {
+                    self.planner.set_switches(switches);
+                } else {
+                    self.length = length;
+                    self.planner = ClipPlanner::new(switches, length);
+                }
+            }
+            Command::ManualSave(press) => {
+                if self.work == Work::Watch {
+                    self.planner.manual_save(press);
+                }
+            }
+            Command::Describe { id, start, end } => {
+                self.waiting.push(Waiting {
+                    id,
+                    start,
+                    end,
+                    until: now + DESCRIBE_WAIT,
+                });
+                self.answer(now, notes);
+            }
+            Command::Flush(reply) => {
+                let plans = self.flush(notes);
+                // A main loop that waited no more gets the plans as notes: it saves them from
+                // the ring of the old buffer, or writes why it cannot.
+                if let Err(unsent) = reply.send(plans) {
+                    for plan in unsent.into_inner() {
+                        notes.push(Note::Plan {
+                            plan,
+                            epoch: self.epoch - 1,
+                        });
+                    }
+                }
+            }
+            Command::Stop => {}
+        }
+    }
+
+    /// The plans of the open groups (only while watching), then a reset of the detector and
+    /// the clip rule. Each waiting F8 clip gets its answer first.
+    fn flush(&mut self, notes: &mut Vec<Note>) -> Vec<ClipPlan> {
+        self.answer_all(notes);
+        let mut plans = Vec::new();
+        if self.work == Work::Watch {
+            while let Some(plan) = self.planner.poll(Ticks(i64::MAX)) {
+                plans.push(plan);
+            }
+        }
+        self.reset_all(notes);
+        self.epoch += 1;
+        self.last_sample = None;
+        plans
+    }
+
+    fn reset_all(&mut self, notes: &mut Vec<Note>) {
+        self.detector.reset();
+        self.planner.reset();
+        self.size = None;
+        self.clear_bars(notes);
+    }
+
+    fn set_work(&mut self, work: Work, now: Instant, notes: &mut Vec<Note>) {
+        if work == self.work {
+            return;
+        }
+        let before = self.work;
+        self.work = work;
+        self.last_sample = None;
+        match work {
+            Work::Sleep => {
+                self.answer_all(notes);
+                self.reset_all(notes);
+            }
+            // The black bar test goes on with the same pictures; the clip rule starts empty.
+            Work::Watch if before == Work::Bars => self.planner.reset(),
+            Work::Watch | Work::Shape => {
+                self.detector.reset();
+                self.planner.reset();
+                self.clear_bars(notes);
+            }
+            Work::Bars => self.planner.reset(),
+        }
+        self.answer(now, notes);
+    }
+
+    /// One picture of the region (a new picture, or the last one again for a `Repeat`).
+    pub fn picture(&mut self, picture: &FeedPicture, now: Instant, notes: &mut Vec<Note>) {
+        if self.work == Work::Sleep {
+            return;
+        }
+        self.last_sample = Some(now);
+        let size = (picture.width, picture.height);
+        if self.size != Some(size) {
+            if self.size.is_some() {
+                self.detector.reset();
+                self.clear_bars(notes);
+            }
+            self.size = Some(size);
+            notes.push(Note::Region {
+                width: size.0,
+                height: size.1,
+                epoch: self.epoch,
+            });
+        }
+        if self.work == Work::Shape {
+            return;
+        }
+        // A picture that the detector cannot read gives no highlight: the rows stay, and the
+        // next sample counts.
+        let found = self.detector.sample(picture).unwrap_or_default();
+        let watching = self.work == Work::Watch;
+        for highlight in found {
+            notes.push(Note::Highlight {
+                highlight,
+                dropped: !watching,
+            });
+            if watching {
+                self.planner.push(highlight);
+            }
+        }
+        let bars = self.detector.no_detection();
+        if bars != self.bars {
+            self.bars = bars;
+            notes.push(Note::Bars {
+                bars,
+                epoch: self.epoch,
+            });
+        }
+        if watching {
+            let complete = self.detector.complete_before();
+            while let Some(plan) = self.planner.poll(complete) {
+                notes.push(Note::Plan {
+                    plan,
+                    epoch: self.epoch,
+                });
+            }
+        } else {
+            self.planner.reset();
+        }
+        self.answer(now, notes);
+    }
+
+    /// The tap reads no rectangle for frames of `width` x `height`.
+    pub fn no_region(&mut self, width: u32, height: u32, now: Instant, notes: &mut Vec<Note>) {
+        if self.work == Work::Sleep {
+            return;
+        }
+        self.last_sample = Some(now);
+        self.detector.reset();
+        self.size = None;
+        self.clear_bars(notes);
+        notes.push(Note::NoRegion {
+            width,
+            height,
+            epoch: self.epoch,
+        });
+    }
+
+    /// The detector forgot its black bar window: the test no longer fires.
+    fn clear_bars(&mut self, notes: &mut Vec<Note>) {
+        if std::mem::take(&mut self.bars) {
+            notes.push(Note::Bars {
+                bars: false,
+                epoch: self.epoch,
+            });
+        }
+    }
+
+    /// No sample came: after [`QUIET_RESET`] in an active work the detector forgets its rows
+    /// (the clip rule keeps its open group: the ring goes on). Late F8 clips get their
+    /// answer.
+    pub fn quiet(&mut self, now: Instant, notes: &mut Vec<Note>) {
+        if matches!(self.work, Work::Watch | Work::Bars)
+            && self
+                .last_sample
+                .is_some_and(|at| now.saturating_duration_since(at) >= QUIET_RESET)
+        {
+            self.last_sample = None;
+            self.detector.reset();
+            self.size = None;
+            self.clear_bars(notes);
+            notes.push(Note::Quiet);
+        }
+        self.answer(now, notes);
+    }
+
+    /// Answers each waiting F8 clip whose rows are all confirmed, or whose wait is over.
+    fn answer(&mut self, now: Instant, notes: &mut Vec<Note>) {
+        if self.waiting.is_empty() {
+            return;
+        }
+        let complete = self.detector.complete_before();
+        let watching = self.work == Work::Watch;
+        let mut i = 0;
+        while i < self.waiting.len() {
+            let waiting = &self.waiting[i];
+            if !watching || complete > waiting.end || now >= waiting.until {
+                let waiting = self.waiting.swap_remove(i);
+                notes.push(self.described(&waiting));
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    fn answer_all(&mut self, notes: &mut Vec<Note>) {
+        for waiting in std::mem::take(&mut self.waiting) {
+            notes.push(self.described(&waiting));
+        }
+    }
+
+    fn described(&self, waiting: &Waiting) -> Note {
+        Note::Described {
+            id: waiting.id,
+            plan: self.planner.describe(waiting.start, waiting.end),
+        }
+    }
+}
+
+/// One sample of a region tap, with the picture type of the source.
+#[derive(Debug)]
+pub enum Sample<P> {
+    /// A new picture.
+    Picture(P),
+    /// The last picture again at this time (a still screen).
+    Repeat(Ticks),
+    /// No rectangle for frames of this size.
+    NoRegion {
+        /// The content width of the frames.
+        width: u32,
+        /// The content height of the frames.
+        height: u32,
+    },
+}
+
+/// A picture of the region that the thread keeps until the next picture comes.
+pub trait RegionImage: Send {
+    /// The picture as the detector reads it, with the capture time `at`.
+    fn feed(&self, at: Ticks) -> FeedPicture<'_>;
+    /// The capture time of the picture.
+    fn time(&self) -> Ticks;
+}
+
+/// Where the thread takes its samples: the region tap, or the pictures of a test.
+pub trait Samples: Send {
+    /// The picture type.
+    type Image: RegionImage;
+    /// The next sample, or `None` after `timeout`.
+    fn recv(&mut self, timeout: Duration) -> Option<Sample<Self::Image>>;
+}
+
+impl RegionImage for TapPicture {
+    fn feed(&self, at: Ticks) -> FeedPicture<'_> {
+        FeedPicture {
+            bgra: &self.bgra,
+            width: self.width,
+            height: self.height,
+            stride: self.stride,
+            at,
+        }
+    }
+
+    fn time(&self) -> Ticks {
+        self.time
+    }
+}
+
+impl Samples for TapReceiver {
+    type Image = TapPicture;
+
+    fn recv(&mut self, timeout: Duration) -> Option<Sample<TapPicture>> {
+        Some(match self.recv_timeout(timeout)? {
+            TapSample::Picture(picture) => Sample::Picture(picture),
+            TapSample::Repeat { time } => Sample::Repeat(time),
+            TapSample::NoRegion { width, height, .. } => Sample::NoRegion { width, height },
+        })
+    }
+}
+
+/// The loop of the detection thread. It reads its commands, then waits at most 50 ms for a
+/// sample, while its work is not [`Work::Sleep`]; in `Sleep` it waits only for a command and
+/// reads no sample. It keeps the last picture until the next one comes, so the tap works
+/// with 2 buffers. Each note goes to `notify`. It returns at [`Command::Stop`] or when the
+/// command channel closes, with its busy time: the wall time of its work, not of its waits.
+pub fn run<S: Samples>(
+    mut source: S,
+    commands: &Receiver<Command>,
+    mut worker: Worker,
+    notify: &dyn Fn(Note),
+) -> Duration {
+    let mut last: Option<S::Image> = None;
+    let mut notes = Vec::new();
+    let mut busy = Duration::ZERO;
+    loop {
+        let command = if worker.work() == Work::Sleep {
+            last = None;
+            match commands.recv() {
+                Ok(command) => Some(command),
+                Err(_) => return busy,
+            }
+        } else {
+            match commands.try_recv() {
+                Ok(command) => Some(command),
+                Err(crossbeam_channel::TryRecvError::Empty) => None,
+                Err(crossbeam_channel::TryRecvError::Disconnected) => return busy,
+            }
+        };
+        let started;
+        if let Some(command) = command {
+            if matches!(command, Command::Stop) {
+                return busy;
+            }
+            started = Instant::now();
+            worker.command(command, started, &mut notes);
+        } else {
+            let sample = source.recv(POLL);
+            started = Instant::now();
+            match sample {
+                Some(Sample::Picture(picture)) => {
+                    let image = last.insert(picture);
+                    worker.picture(&image.feed(image.time()), started, &mut notes);
+                }
+                Some(Sample::Repeat(time)) => match &last {
+                    Some(image) => worker.picture(&image.feed(time), started, &mut notes),
+                    None => worker.quiet(started, &mut notes),
+                },
+                Some(Sample::NoRegion { width, height }) => {
+                    last = None;
+                    worker.no_region(width, height, started, &mut notes);
+                }
+                None => worker.quiet(started, &mut notes),
+            }
+        }
+        for note in notes.drain(..) {
+            notify(note);
+        }
+        busy += started.elapsed();
+    }
+}
+
+/// What the detection thread cost, at its end.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ThreadCost {
+    /// The CPU time of the thread (user and kernel) that Windows counted. Windows counts it
+    /// at its clock ticks (15.6 ms), so short work between 2 ticks can count as 0.
+    pub cpu: Duration,
+    /// The wall time of the work of the thread, from each sample or command to its last
+    /// note: an upper bound of its CPU time (a waiting thread counts too).
+    pub busy: Duration,
+}
+
+/// The detection thread of the recorder.
+pub struct HighlightThread {
+    commands: Sender<Command>,
+    thread: Option<JoinHandle<ThreadCost>>,
+}
+
+impl HighlightThread {
+    /// Starts the thread `fn8-highlights` with a priority below normal. It sleeps until a
+    /// [`Command::Work`] wakes it. `notify` gets each [`Note`] on the thread.
+    pub fn start<S: Samples + 'static>(
+        source: S,
+        switches: Switches,
+        length: Ticks,
+        notify: Arc<dyn Fn(Note) + Send + Sync>,
+    ) -> anyhow::Result<HighlightThread> {
+        let (commands, receiver) = crossbeam_channel::unbounded();
+        let thread = std::thread::Builder::new()
+            .name("fn8-highlights".into())
+            .spawn(move || {
+                below_normal_priority();
+                let busy = run(
+                    source,
+                    &receiver,
+                    Worker::new(switches, length),
+                    notify.as_ref(),
+                );
+                ThreadCost {
+                    cpu: thread_cpu_time(),
+                    busy,
+                }
+            })
+            .context("cannot start the highlights thread")?;
+        Ok(HighlightThread {
+            commands,
+            thread: Some(thread),
+        })
+    }
+
+    /// Sends `command` to the thread.
+    pub fn send(&self, command: Command) {
+        let _ = self.commands.send(command);
+    }
+
+    /// The plans of the open groups, then the detector and the clip rule forget everything.
+    /// Waits at most `timeout` for the answer; `None` when it did not come (the plans then
+    /// come later as [`Note::Plan`] with the old epoch).
+    pub fn flush(&self, timeout: Duration) -> Option<Vec<ClipPlan>> {
+        let (reply, answer) = crossbeam_channel::bounded(1);
+        self.commands.send(Command::Flush(reply)).ok()?;
+        answer.recv_timeout(timeout).ok()
+    }
+
+    /// Ends the thread and returns its cost.
+    pub fn stop(mut self) -> ThreadCost {
+        let _ = self.commands.send(Command::Stop);
+        self.thread
+            .take()
+            .and_then(|thread| thread.join().ok())
+            .unwrap_or_default()
+    }
+}
+
+impl Drop for HighlightThread {
+    fn drop(&mut self) {
+        let _ = self.commands.send(Command::Stop);
+    }
+}
+
+/// Lowers the priority of the calling thread to below normal (CPU only).
+fn below_normal_priority() {
+    use windows::Win32::System::Threading::{
+        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+    };
+    // SAFETY: changes the priority of the calling thread only; the pseudo handle is valid.
+    if let Err(e) = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) } {
+        tracing::warn!("the highlights thread keeps its priority: {e}");
+    }
+}
+
+/// The CPU time (user and kernel) of the calling thread.
+pub fn thread_cpu_time() -> Duration {
+    use windows::Win32::Foundation::FILETIME;
+    use windows::Win32::System::Threading::{GetCurrentThread, GetThreadTimes};
+    let mut times = [FILETIME::default(); 4];
+    let [creation, exit, kernel, user] = &mut times;
+    // SAFETY: the pseudo handle of the calling thread is valid; the 4 out pointers point to
+    // local `FILETIME` values.
+    let ok = unsafe { GetThreadTimes(GetCurrentThread(), creation, exit, kernel, user) };
+    if ok.is_err() {
+        return Duration::ZERO;
+    }
+    let ticks = |t: &FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
+    Duration::from_nanos((ticks(kernel) + ticks(user)).saturating_mul(100))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use fn8_highlights::synthetic::Canvas;
+    use fn8_highlights::{KillFeedRule, SAMPLE_INTERVAL, WAIT};
+    use fn8_types::highlight::{HighlightKind, HighlightLabel};
+
+    use super::*;
+
+    fn secs(s: f64) -> Ticks {
+        Ticks((s * Ticks::PER_SECOND as f64).round() as i64)
+    }
+
+    fn kill_on() -> Switches {
+        Switches {
+            kill: true,
+            ..Switches::default()
+        }
+    }
+
+    /// The pictures of a kill feed: an own kill row at row place 0 from 10.0 s to 15.0 s, and
+    /// one at row place 1 from 19.0 s to 24.0 s (9 s apart), as the samples of 2 each second.
+    fn two_kills(at: f64) -> Canvas {
+        let mut canvas = Canvas::new(410, 252);
+        if (10.0..15.0).contains(&at) {
+            canvas.kill_row(0);
+        }
+        if (19.0..24.0).contains(&at) {
+            canvas.kill_row(1);
+        }
+        canvas
+    }
+
+    /// The sample times from `from` to `to` (not included), 2 each second.
+    fn times(from: f64, to: f64) -> Vec<f64> {
+        let step = SAMPLE_INTERVAL.as_secs_f64();
+        (0..)
+            .map(|i| from + f64::from(i) * step)
+            .take_while(|&t| t < to)
+            .collect()
+    }
+
+    /// Feeds `pictures` at their times to `worker` and gives each note with the time of its
+    /// sample.
+    fn feed(
+        worker: &mut Worker,
+        samples: &[f64],
+        picture: impl Fn(f64) -> Canvas,
+    ) -> Vec<(f64, Note)> {
+        let now = Instant::now();
+        let mut out = Vec::new();
+        for &t in samples {
+            let canvas = picture(t);
+            let mut notes = Vec::new();
+            worker.picture(&canvas.picture(secs(t)), now, &mut notes);
+            out.extend(notes.into_iter().map(|n| (t, n)));
+        }
+        out
+    }
+
+    fn plans(notes: &[(f64, Note)]) -> Vec<(f64, ClipPlan)> {
+        notes
+            .iter()
+            .filter_map(|(t, note)| match note {
+                Note::Plan { plan, .. } => Some((*t, plan.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn highlights(notes: &[(f64, Note)]) -> Vec<(f64, Highlight, bool)> {
+        notes
+            .iter()
+            .filter_map(|(t, note)| match note {
+                Note::Highlight { highlight, dropped } => Some((*t, *highlight, *dropped)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn watching(switches: Switches) -> Worker {
+        let mut worker = Worker::new(switches, Ticks::from_secs(30));
+        worker.set_work(Work::Watch, Instant::now(), &mut Vec::new());
+        worker
+    }
+
+    /// The time of the sample that confirms a row whose first sample is at `first`: the
+    /// sample number `hold` of the rule.
+    fn confirmed(first: f64) -> f64 {
+        let hold = KillFeedRule::default().hold.max(2);
+        first + f64::from(hold - 1) * SAMPLE_INTERVAL.as_secs_f64()
+    }
+
+    /// The first sample at or after the end of the wait of a highlight at `at` (no row
+    /// waits): its time is the last sample, so `complete_before` passes the end.
+    fn after_wait(at: f64) -> f64 {
+        let end = at + WAIT.as_secs_f64();
+        times(0.0, 100.0)
+            .into_iter()
+            .find(|&t| t >= end - 1e-9 && t >= confirmed(at))
+            .unwrap()
+    }
+
+    /// WP-AC7, test 1: 2 kills with 9 s between them give the plans `KILL` and `2 KILLS`, at
+    /// the times of the rule, and each highlight has the time of the first sample of its row.
+    #[test]
+    fn two_kills_9_s_apart_give_kill_then_2_kills_at_the_times_of_the_rule() {
+        let mut worker = watching(kill_on());
+        let notes = feed(&mut worker, &times(0.0, 40.0), two_kills);
+        let found = highlights(&notes);
+        assert_eq!(found.len(), 2, "{found:?}");
+        let (a, b) = (found[0].1, found[1].1);
+        assert_eq!((a.kind, a.at), (HighlightKind::Kill, secs(10.0)));
+        assert_eq!((b.kind, b.at), (HighlightKind::Kill, secs(19.0)));
+        assert_eq!(found[0].0, confirmed(10.0));
+        assert_eq!(found[1].0, confirmed(19.0));
+        assert!(!found[0].2 && !found[1].2);
+
+        let plans = plans(&notes);
+        assert_eq!(plans.len(), 2, "{plans:?}");
+        let (t1, kill) = &plans[0];
+        assert_eq!(*t1, after_wait(10.0));
+        assert_eq!(kill.label, HighlightLabel::Kill);
+        assert_eq!(kill.end, secs(10.0) + WAIT);
+        assert_eq!(kill.start, kill.end - Ticks::from_secs(30));
+        let (t2, two) = &plans[1];
+        assert_eq!(*t2, after_wait(19.0));
+        assert_eq!(two.label, HighlightLabel::Kills { count: 2 });
+        assert_eq!(two.end, secs(19.0) + WAIT);
+        assert_eq!(two.highlights, vec![a, b]);
+        assert!(notes.iter().all(|(_, n)| match n {
+            Note::Plan { epoch, .. } => *epoch == 0,
+            _ => true,
+        }));
+    }
+
+    /// WP-AC7, test 1: new switches apply to the groups that are not closed. With the default
+    /// switches (`Kill` off), a lone kill gives no clip and 2 kills give `2 KILLS`.
+    #[test]
+    fn new_switches_apply() {
+        let mut worker = watching(kill_on());
+        let mut notes = Vec::new();
+        worker.command(
+            Command::Rule {
+                switches: Switches::default(),
+                length: Ticks::from_secs(30),
+            },
+            Instant::now(),
+            &mut notes,
+        );
+        let notes = feed(&mut worker, &times(0.0, 40.0), two_kills);
+        let plans = plans(&notes);
+        assert_eq!(plans.len(), 1, "{plans:?}");
+        assert_eq!(plans[0].1.label, HighlightLabel::Kills { count: 2 });
+    }
+
+    /// WP-AC7, test 1: while the state is `Lost` (black bars) the thread drops each highlight
+    /// and gives no plan; in `Sleep` and in `Shape` it does no detector work.
+    #[test]
+    fn no_plan_while_lost_and_no_work_while_asleep() {
+        let mut worker = watching(kill_on());
+        worker.set_work(Work::Bars, Instant::now(), &mut Vec::new());
+        let notes = feed(&mut worker, &times(0.0, 40.0), two_kills);
+        let found = highlights(&notes);
+        assert_eq!(found.len(), 2);
+        assert!(found.iter().all(|(_, _, dropped)| *dropped));
+        assert!(plans(&notes).is_empty());
+        // Back to watching: the dropped highlights stay out of later clips.
+        worker.set_work(Work::Watch, Instant::now(), &mut Vec::new());
+        let later = feed(&mut worker, &times(40.0, 60.0), |_| Canvas::new(410, 252));
+        assert!(plans(&later).is_empty());
+
+        for work in [Work::Sleep, Work::Shape] {
+            let mut worker = watching(kill_on());
+            worker.set_work(work, Instant::now(), &mut Vec::new());
+            let notes = feed(&mut worker, &times(0.0, 40.0), two_kills);
+            assert!(highlights(&notes).is_empty(), "{work:?}");
+            assert!(plans(&notes).is_empty(), "{work:?}");
+            let regions = notes
+                .iter()
+                .filter(|(_, n)| matches!(n, Note::Region { .. }))
+                .count();
+            assert_eq!(regions, usize::from(work == Work::Shape), "{work:?}");
+        }
+    }
+
+    /// WP-AC7, test 1: a flush gives the plan of the open group, and the detector forgets
+    /// the rows: a row that shows across the flush counts from the first sample after it.
+    #[test]
+    fn a_flush_gives_the_open_group_and_forgets_the_rows() {
+        let mut worker = watching(kill_on());
+        // The kill is confirmed, its wait is open.
+        let notes = feed(&mut worker, &times(0.0, 12.0), two_kills);
+        assert_eq!(highlights(&notes).len(), 1);
+        let (reply, answer) = crossbeam_channel::bounded(1);
+        let mut flushed = Vec::new();
+        worker.command(Command::Flush(reply), Instant::now(), &mut flushed);
+        let open = answer.try_recv().unwrap();
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].end, secs(10.0) + WAIT);
+
+        // The second row shows from 19.0 s; the flush comes at 20.0 s.
+        let mut worker = watching(kill_on());
+        feed(&mut worker, &times(18.0, 20.0), two_kills);
+        let (reply, _answer) = crossbeam_channel::bounded(1);
+        worker.command(Command::Flush(reply), Instant::now(), &mut Vec::new());
+        let notes = feed(&mut worker, &times(20.0, 24.0), two_kills);
+        let found = highlights(&notes);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].1.at, secs(20.0));
+        // Notes after the flush carry the next epoch.
+        let later = feed(&mut worker, &times(24.0, 40.0), two_kills);
+        assert!(later.iter().all(|(_, n)| match n {
+            Note::Plan { epoch, .. } => *epoch == 1,
+            _ => true,
+        }));
+        assert_eq!(plans(&later).len(), 1);
+    }
+
+    /// An F8 clip that holds each highlight of a group stops its automatic clip, and the F8
+    /// clip gets the label and the highlights of its seconds once the rows are confirmed.
+    #[test]
+    fn an_f8_clip_gets_the_label_and_stops_the_automatic_clip() {
+        let mut worker = watching(kill_on());
+        let now = Instant::now();
+        feed(&mut worker, &times(0.0, 11.0), two_kills);
+        let mut notes = Vec::new();
+        let press = secs(11.0);
+        worker.command(Command::ManualSave(press), now, &mut notes);
+        worker.command(
+            Command::Describe {
+                id: 7,
+                start: press - Ticks::from_secs(30),
+                end: press,
+            },
+            now,
+            &mut notes,
+        );
+        // The row of 10.0 s is not confirmed yet at 11.0 s: no answer.
+        assert!(notes.is_empty(), "{notes:?}");
+        let later = feed(&mut worker, &times(11.0, 18.0), two_kills);
+        let described: Vec<&Note> = later
+            .iter()
+            .map(|(_, n)| n)
+            .filter(|n| matches!(n, Note::Described { .. }))
+            .collect();
+        let [
+            Note::Described {
+                id: 7,
+                plan: Some(plan),
+            },
+        ] = described.as_slice()
+        else {
+            panic!("{later:?}");
+        };
+        assert_eq!(plan.label, HighlightLabel::Kill);
+        assert_eq!(plan.marks()[0].at_ms, 29_000);
+        assert!(plans(&later).is_empty(), "the F8 clip holds the kill");
+    }
+
+    /// One sample of the test source.
+    struct TestImage {
+        canvas: Arc<Canvas>,
+        time: Ticks,
+    }
+
+    impl RegionImage for TestImage {
+        fn feed(&self, at: Ticks) -> FeedPicture<'_> {
+            self.canvas.picture(at)
+        }
+
+        fn time(&self) -> Ticks {
+            self.time
+        }
+    }
+
+    /// A source of samples that a test sends, and that counts the calls of `recv`.
+    struct TestSource {
+        samples: Receiver<Sample<TestImage>>,
+        calls: Arc<Mutex<u32>>,
+    }
+
+    impl Samples for TestSource {
+        type Image = TestImage;
+
+        fn recv(&mut self, timeout: Duration) -> Option<Sample<TestImage>> {
+            *self.calls.lock().unwrap() += 1;
+            self.samples.recv_timeout(timeout).ok()
+        }
+    }
+
+    /// WP-AC7, test 1, the loop of the thread: it reads no sample while it sleeps; a
+    /// `Repeat` samples the last picture again with the new time, so a still screen ends a
+    /// wait in time; the notes reach the main loop.
+    #[test]
+    fn the_thread_sleeps_and_a_repeat_ends_a_wait_on_a_still_picture() {
+        let (samples_tx, samples) = crossbeam_channel::unbounded();
+        let calls = Arc::new(Mutex::new(0));
+        let (notes_tx, notes) = crossbeam_channel::unbounded();
+        let thread = HighlightThread::start(
+            TestSource {
+                samples,
+                calls: Arc::clone(&calls),
+            },
+            kill_on(),
+            Ticks::from_secs(30),
+            Arc::new(move |note| {
+                let _ = notes_tx.send(note);
+            }),
+        )
+        .unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(
+            *calls.lock().unwrap(),
+            0,
+            "a sleeping thread reads no sample"
+        );
+
+        thread.send(Command::Work(Work::Watch));
+        // A kill row that stays on a still screen: 1 picture, then only `Repeat` samples.
+        let mut still = Canvas::new(410, 252);
+        still.kill_row(2);
+        samples_tx
+            .send(Sample::Picture(TestImage {
+                canvas: Arc::new(still),
+                time: secs(10.0),
+            }))
+            .unwrap();
+        for t in times(10.5, 16.0) {
+            samples_tx.send(Sample::Repeat(secs(t))).unwrap();
+        }
+        let mut got = Vec::new();
+        while let Ok(note) = notes.recv_timeout(Duration::from_secs(5)) {
+            let plan = matches!(note, Note::Plan { .. });
+            got.push(note);
+            if plan {
+                break;
+            }
+        }
+        let plan = got
+            .iter()
+            .find_map(|n| match n {
+                Note::Plan { plan, .. } => Some(plan.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no plan: {got:?}"));
+        assert_eq!(plan.end, secs(10.0) + WAIT);
+        assert_eq!(plan.label, HighlightLabel::Kill);
+
+        // A flush answers at once, also while the thread waits for samples.
+        let started = Instant::now();
+        assert_eq!(thread.flush(Duration::from_secs(2)), Some(Vec::new()));
+        assert!(started.elapsed() < Duration::from_millis(500));
+        thread.stop();
+    }
+
+    /// WP-AC7, part 1.7: with 2 pictures of 819x504 each second for 60 s (the kill feed
+    /// region at 1440p, with rows that come and go), the CPU time of the thread is 0.5% of one
+    /// core or less. Run in a release build: `scripts\low.cmd cargo test -p fn8 --release
+    /// --lib -- --ignored cost_`.
+    #[test]
+    #[ignore = "cost: 60 s of real time, a release build"]
+    fn cost_the_thread_uses_half_a_percent_of_one_core_or_less() {
+        const SECONDS: u64 = 60;
+        const LIMIT: f64 = 0.005;
+        let (samples_tx, samples) = crossbeam_channel::bounded(1);
+        let calls = Arc::new(Mutex::new(0));
+        let (notes_tx, notes) = crossbeam_channel::unbounded();
+        let thread = HighlightThread::start(
+            TestSource {
+                samples,
+                calls: Arc::clone(&calls),
+            },
+            Switches::default(),
+            Ticks::from_secs(30),
+            Arc::new(move |note| {
+                let _ = notes_tx.send(note);
+            }),
+        )
+        .unwrap();
+        thread.send(Command::Work(Work::Watch));
+        // 4 pictures with other rows, so the detector does its full work in each sample.
+        let pictures: Vec<Arc<Canvas>> = (0..4u32)
+            .map(|i| {
+                let mut canvas = Canvas::new(819, 504);
+                canvas.other_row(i % 3);
+                if i % 2 == 0 {
+                    canvas.kill_row(4);
+                }
+                Arc::new(canvas)
+            })
+            .collect();
+        let interval = Duration::from_millis(500);
+        let start = Instant::now();
+        let count = SECONDS * 2;
+        for i in 0..count {
+            let due = start + interval * i as u32;
+            std::thread::sleep(due.saturating_duration_since(Instant::now()));
+            samples_tx
+                .send(Sample::Picture(TestImage {
+                    canvas: Arc::clone(&pictures[(i / 8 % 4) as usize]),
+                    time: secs(i as f64 / 2.0),
+                }))
+                .unwrap();
+        }
+        std::thread::sleep(interval);
+        let cost = thread.stop();
+        let wall = start.elapsed();
+        // The larger of the CPU time that Windows counted (at its clock ticks) and the busy
+        // wall time of the work (an upper bound of the CPU time).
+        let used = cost.cpu.max(cost.busy);
+        let share = used.as_secs_f64() / wall.as_secs_f64();
+        let found = notes
+            .try_iter()
+            .filter(|n| matches!(n, Note::Highlight { .. }))
+            .count();
+        println!(
+            "{count} samples of 819x504 in {wall:?}: thread CPU {:?}, busy {:?}; the larger is {:.3}% of one core; {found} highlights",
+            cost.cpu,
+            cost.busy,
+            share * 100.0
+        );
+        assert!(found > 0, "the detector worked");
+        assert!(
+            share <= LIMIT,
+            "the thread used {:.3}% of one core, limit {:.1}%",
+            share * 100.0,
+            LIMIT * 100.0
+        );
+    }
+}

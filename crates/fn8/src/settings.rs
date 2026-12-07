@@ -6,7 +6,7 @@ use std::time::Duration;
 use anyhow::Context;
 use fn8_types::config::{
     AudioConfig, AudioSource, BufferMode, CaptureMode, ClipEncode, Config, EncodeProfile,
-    GamesConfig, SizeRule,
+    GamesConfig, HighlightsConfig, SizeRule,
 };
 use toml_edit::{DocumentMut, Item, Table, value};
 
@@ -60,10 +60,20 @@ pub struct RunSettings {
     pub library_db: PathBuf,
     /// Test pattern and test tone instead of the screen and the audio.
     pub synthetic: bool,
+    /// With `synthetic`: the test pattern is the kill feed of the synthetic video, and the
+    /// buffer counts as the game `VALORANT` for the highlights (`--kill-feed`).
+    pub kill_feed: bool,
+    /// With `synthetic`: the size of the synthetic video (`--synthetic-size`).
+    pub synthetic_size: Option<(u32, u32)>,
     /// Save one clip this long after the buffer started (`--save-after`).
     pub save_after: Option<Duration>,
     /// Stop this long after the buffer started (`--run-for`).
     pub run_for: Option<Duration>,
+    /// Settings > Highlights (`[highlights]`). A reload applies them at once: no new
+    /// recorder ([`ReloadPlan::between`] does not read them).
+    pub highlights: HighlightsConfig,
+    /// An automatic save plays the save sound: `highlights.sound`, and no `--no-sound`.
+    pub highlight_sound: bool,
 }
 
 /// `%APPDATA%\fn8\config.toml`, or `None` if `APPDATA` is not set.
@@ -190,8 +200,12 @@ pub fn resolve(
         out_dir: absolute(&out_dir),
         library_db: absolute(&library_db),
         synthetic: args.synthetic,
+        kill_feed: args.kill_feed,
+        synthetic_size: args.synthetic_size,
         save_after: args.save_after,
         run_for: args.run_for,
+        highlight_sound: config.highlights.sound && !args.no_sound,
+        highlights: config.highlights.clone(),
     })
 }
 
@@ -575,6 +589,46 @@ mod tests {
         config.storage.folder = Some(PathBuf::from(r"D:\clips"));
         let plan = ReloadPlan::between(&old, &settings(&config));
         assert!(plan.save_key && plan.reopen_library && !plan.rebuild);
+    }
+
+    /// WP-AC7, test 6: a change of each field of `[highlights]` makes no new recorder, no
+    /// audio restart, no new library and no new save key. The settings take the new values.
+    #[test]
+    fn a_change_of_each_field_of_highlights_makes_no_new_recorder() {
+        let old_config = Config::default();
+        let old = settings(&old_config);
+        let changes: [fn(&mut Config); 9] = [
+            |c| c.highlights.enabled = true,
+            |c| c.highlights.kill = true,
+            |c| c.highlights.multi_kill = false,
+            |c| c.highlights.ace = false,
+            |c| c.highlights.clutch = false,
+            |c| c.highlights.death = true,
+            |c| c.highlights.cap_bytes = 2_000_000_000,
+            |c| c.highlights.sound = true,
+            |c| c.highlights.games_off = vec!["VALORANT".into()],
+        ];
+        for change in changes {
+            let mut config = old_config.clone();
+            change(&mut config);
+            let new = settings(&config);
+            assert_ne!(new.highlights, old.highlights);
+            assert_eq!(
+                ReloadPlan::between(&old, &new),
+                ReloadPlan::default(),
+                "{:?}",
+                config.highlights
+            );
+        }
+        // The sound of an automatic save follows `--no-sound` too.
+        let mut config = old_config.clone();
+        config.highlights.sound = true;
+        assert!(settings(&config).highlight_sound);
+        let quiet = Args {
+            no_sound: true,
+            ..Args::default()
+        };
+        assert!(!resolve(&config, &quiet, env, same).unwrap().highlight_sound);
     }
 
     /// WP-R3, the first write of the mode into an older config: a config of an earlier build

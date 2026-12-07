@@ -37,6 +37,7 @@ fn8-input.workspace = true
 fn8-ipc.workspace = true
 fn8-shell.workspace = true
 fn8-library.workspace = true
+fn8-highlights.workspace = true
 rsmpeg.workspace = true
 wasapi.workspace = true
 crossbeam-channel.workspace = true
@@ -61,6 +62,12 @@ features = [
 
 [dev-dependencies]
 tempfile.workspace = true
+# The synthetic kill feed pictures of the detector, for the tests of the highlights (WP-AC7).
+fn8-highlights = { workspace = true, features = ["synthetic"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+# The live test of the Recycle Bin call of the cap lists and purges its one item.
+trash.workspace = true
 
 [lints]
 workspace = true

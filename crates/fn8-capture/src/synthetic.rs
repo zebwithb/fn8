@@ -1,3 +1,4 @@
+use fn8_types::highlight::HighlightKind;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_SUBRESOURCE_DATA,
@@ -23,6 +24,91 @@ pub enum SyntheticMode {
     /// `Pattern`. Each keyframe carries the full detail and the other frames little, so the
     /// file size follows the encoder quality without reaching a bitrate cap.
     Detail,
+    /// A kill feed of Valorant in its region of the frame (x 0.68 to 1.00, y 0.07 to 0.42),
+    /// on a flat background, under the moving square and the frame counter of `Pattern`. The
+    /// rows follow [`SyntheticSource::KILL_FEED_SCRIPT`] by the frame number, so a test of the
+    /// highlights needs no game and no injection. The rows have the sizes and the colours of
+    /// `fn8_highlights::synthetic::Canvas` (WP-AC7). The right edge of the frame is not
+    /// black, so the black bar test of the detector does not fire.
+    KillFeed,
+}
+
+/// The kill feed region of [`SyntheticMode::KillFeed`] in fractions of the frame (x, y, width,
+/// height): the values of `fn8_highlights::FEED_REGION`.
+const FEED: [f64; 4] = [0.68, 0.07, 0.32, 0.35];
+/// The grid of the rows: the picture of the rule of `fn8_highlights` (410x252).
+const GRID: (i32, i32) = (410, 252);
+
+/// The colours of the kill feed rows, as RGB bytes (the BGR values of
+/// `fn8_highlights::synthetic`).
+const DARK_ROW: [u8; 3] = [34, 36, 40];
+const PALE_YELLOW: [u8; 3] = [240, 230, 140];
+const ALLY: [u8; 3] = [40, 200, 180];
+const ENEMY: [u8; 3] = [220, 60, 60];
+const WHITE: [u8; 3] = [255, 255, 255];
+/// The portrait colour, and the background of the whole frame.
+const PORTRAIT: [u8; 3] = [130, 110, 90];
+
+/// A rectangle of the frame (left, top, right, bottom in pixels) and its RGB colour.
+pub type KillFeedFill = ([i32; 4], [u8; 3]);
+
+/// One row of [`SyntheticSource::KILL_FEED_SCRIPT`]: the first frame and the frame after the
+/// last frame inside one period, the row place (0 to 5 from the top), and the kind: `Kill` (an
+/// own kill row), `Death` (an own death row), or `None` (a row of other players).
+pub type KillFeedRow = (u64, u64, u32, Option<HighlightKind>);
+
+/// The kill feed region of a frame and the scale of the grid of the rows in it.
+struct FeedGrid {
+    /// Left, top, width and height of the region in pixels
+    /// (`fn8_highlights::FeedRegion::pixels`: each value rounded down).
+    region: [u32; 4],
+    scale: (f64, f64),
+}
+
+impl FeedGrid {
+    fn new(width: u32, height: u32) -> FeedGrid {
+        let part = |size: u32, fraction: f64| (f64::from(size) * fraction + 1e-6).floor() as u32;
+        let region = [
+            part(width, FEED[0]),
+            part(height, FEED[1]),
+            part(width, FEED[2]),
+            part(height, FEED[3]),
+        ];
+        FeedGrid {
+            region,
+            scale: (
+                f64::from(region[2]) / f64::from(GRID.0),
+                f64::from(region[3]) / f64::from(GRID.1),
+            ),
+        }
+    }
+
+    /// Adds the rectangle (x0, y0, x1, y1) of the grid with an RGB colour. The corners scale
+    /// and round as in `fn8_highlights::synthetic::Canvas::fill`, and parts outside the
+    /// region are cut.
+    fn fill(&self, fills: &mut Vec<KillFeedFill>, [x0, y0, x1, y1]: [i32; 4], rgb: [u8; 3]) {
+        let px = |v: i32, scale: f64, max: u32| {
+            ((f64::from(v) * scale).round() as i64).clamp(0, i64::from(max)) as i32
+        };
+        let (x0, x1) = (
+            px(x0, self.scale.0, self.region[2]),
+            px(x1, self.scale.0, self.region[2]),
+        );
+        let (y0, y1) = (
+            px(y0, self.scale.1, self.region[3]),
+            px(y1, self.scale.1, self.region[3]),
+        );
+        if x1 > x0 && y1 > y0 {
+            let (left, top) = (self.region[0] as i32, self.region[1] as i32);
+            fills.push(([left + x0, top + y0, left + x1, top + y1], rgb));
+        }
+    }
+
+    /// A box 38 wide and 24 high with lines of 2 pixels in `frame`, and a portrait inside.
+    fn own_mark(&self, fills: &mut Vec<KillFeedFill>, x: i32, y: i32, frame: [u8; 3]) {
+        self.fill(fills, [x, y, x + 38, y + 24], frame);
+        self.fill(fills, [x + 2, y + 2, x + 36, y + 22], PORTRAIT);
+    }
 }
 
 /// Draws test frames into BGRA textures on a [`GpuDevice`]. It needs no window and no screen.
@@ -37,6 +123,8 @@ pub struct SyntheticSource {
     noise: Vec<u64>,
     /// The still noise picture of [`SyntheticMode::Detail`].
     still: Option<ID3D11Texture2D>,
+    /// The fills of the frame of [`SyntheticMode::KillFeed`], kept between frames.
+    fills: Vec<KillFeedFill>,
 }
 
 impl SyntheticSource {
@@ -101,6 +189,7 @@ impl SyntheticSource {
             rng: 0x9E37_79B9_7F4A_7C15,
             noise: Vec::new(),
             still: None,
+            fills: Vec::new(),
         };
         match mode {
             SyntheticMode::Noise => source.noise = vec![0u64; width as usize * height as usize / 2],
@@ -129,7 +218,7 @@ impl SyntheticSource {
                 ))?);
                 source.noise = Vec::new();
             }
-            SyntheticMode::Pattern => {}
+            SyntheticMode::Pattern | SyntheticMode::KillFeed => {}
         }
         Ok(source)
     }
@@ -152,9 +241,86 @@ impl SyntheticSource {
             SyntheticMode::Pattern => self.draw_pattern(slot),
             SyntheticMode::Noise => self.draw_noise(slot),
             SyntheticMode::Detail => self.draw_detail(slot),
+            SyntheticMode::KillFeed => self.draw_kill_feed(slot),
         }
         self.frame += 1;
         &self.textures[slot].0
+    }
+
+    /// The script of [`SyntheticMode::KillFeed`]: it repeats each [`Self::KILL_FEED_PERIOD`]
+    /// frames. The frame numbers hold for [`Self::KILL_FEED_FPS`] frames each second: 2 own
+    /// kills 9 s apart (7.0 s and 16.0 s), a row of other players (9.0 s) and an own death
+    /// (18.0 s) in each period of 24 s. Each row shows for 5 s, as in the game. The first own
+    /// kill comes 7 s after the start, so that a clip of the second kill starts 5 s or more
+    /// before the first kill and replaces the clip of the first kill.
+    pub const KILL_FEED_SCRIPT: &'static [KillFeedRow] = &[
+        (420, 720, 0, Some(HighlightKind::Kill)),
+        (540, 840, 1, None),
+        (960, 1260, 0, Some(HighlightKind::Kill)),
+        (1080, 1380, 1, Some(HighlightKind::Death)),
+    ];
+
+    /// The frames of one period of [`Self::KILL_FEED_SCRIPT`] (24 s).
+    pub const KILL_FEED_PERIOD: u64 = 1440;
+
+    /// The frame rate for which the frame numbers of [`Self::KILL_FEED_SCRIPT`] give their
+    /// times. The source draws one frame for each tick of the pipeline.
+    pub const KILL_FEED_FPS: u32 = 60;
+
+    /// The fills of frame `frame` of [`SyntheticMode::KillFeed`] at `width` x `height` into
+    /// `fills` (cleared first), in the order of drawing: the background, then the parts of
+    /// each row that shows. The rows are the rectangles of `fn8_highlights::synthetic::Canvas`
+    /// in the kill feed region.
+    pub fn kill_feed_fills(width: u32, height: u32, frame: u64, fills: &mut Vec<KillFeedFill>) {
+        fills.clear();
+        fills.push(([0, 0, width as i32, height as i32], PORTRAIT));
+        let grid = FeedGrid::new(width, height);
+        let at = frame % Self::KILL_FEED_PERIOD;
+        for &(from, to, slot, kind) in Self::KILL_FEED_SCRIPT {
+            if !(from..to).contains(&at) {
+                continue;
+            }
+            let y = 11 + 27 * slot as i32;
+            grid.fill(fills, [120, y, 410, y + 24], DARK_ROW);
+            match kind {
+                Some(HighlightKind::Death) => {
+                    grid.fill(fills, [120, y, 200, y + 24], ENEMY);
+                    grid.fill(fills, [240, y, 352, y + 24], ALLY);
+                    grid.own_mark(fills, 352, y, PALE_YELLOW);
+                }
+                Some(_) => {
+                    grid.own_mark(fills, 135, y, PALE_YELLOW);
+                    grid.fill(fills, [175, y, 260, y + 24], ALLY);
+                    grid.fill(fills, [300, y, 410, y + 24], ENEMY);
+                    grid.fill(fills, [370, y + 2, 406, y + 22], PORTRAIT);
+                }
+                None => {
+                    grid.own_mark(fills, 135, y, WHITE);
+                    grid.fill(fills, [175, y, 260, y + 24], ALLY);
+                    grid.fill(fills, [300, y, 410, y + 24], ENEMY);
+                    grid.own_mark(fills, 352, y, ENEMY);
+                }
+            }
+        }
+    }
+
+    /// The kill feed of the frame, then the moving square and the frame counter.
+    fn draw_kill_feed(&mut self, slot: usize) {
+        Self::kill_feed_fills(self.width, self.height, self.frame, &mut self.fills);
+        let rtv = &self.textures[slot].1;
+        for &([left, top, right, bottom], rgb) in &self.fills {
+            let color = rgb.map(|c| f32::from(c) / 255.0);
+            // SAFETY: `rtv` is a render target view of this device; each rect is inside the
+            // texture (the fills are clamped to the frame).
+            unsafe {
+                self.context.ClearView(
+                    rtv,
+                    &[color[0], color[1], color[2], 1.0],
+                    Some(&[rect(left, top, right, bottom)]),
+                );
+            }
+        }
+        self.draw_marks(rtv);
     }
 
     fn draw_pattern(&self, slot: usize) {

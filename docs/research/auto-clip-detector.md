@@ -4,6 +4,8 @@ Date: 2026-12-07. Research only. No product code changed.
 
 Round 2 (WP-AC4, sections 12 to 25) measures ace, clutch, round boundaries, `No detection` and a changed kill and death rule on a larger set.
 
+Round 3 (WP-AC12, sections 27 to 37) labels full matches, changes the kill and death rule for the causes of section 26, and measures a moved kill feed. Section 38 is the review of round 3 by the integrator, with the decisions for the port.
+
 Question: can fn8 find the moments that the owner chose (kill, multi-kill, ace, clutch, death) in its own recording, with no program part in the game, at a low cost?
 
 Short answer:
@@ -556,3 +558,331 @@ The integrator ran `eval.py` again, looked at the sheet with the misses and the 
    2. The rule is not good enough for a full match. Round 3 (WP-AC12) labels full matches. It changes the rule for the causes of point 4 and for a move of the kill feed. Its limits are rows on full matches, and 0 clips with a wrong count from a second event.
    3. `Ace` and `Clutch` stay in step 2 and are not ready: the round starts and the round ends fail, `Ace` finds 78.6%, and a missed own death gives a false `Clutch`. The design definition of `Clutch` stays, because its rule reads no text. The 4 of 21 cases in which the game shows another banner go to the owner before step 2.
    4. While the app shows `No detection`, fn8 saves no highlight: the rule gives kill events in a 4:3 picture with black bars (section 21).
+
+# Round 3 (WP-AC12)
+
+Date: 2026-12-07. Research only. No product code changed. Sections 1 to 26 stay as they are. Round 3 answers the review of section 26: the rule of round 2 gives second events and false events in a full match. The rule of round 3 is the file `scratch/ac12/rules3.py` (private). A later package ports it. Each number of this round is a proxy (public videos), if the text does not say "private test clips".
+
+## 27. Short answers
+
+1. Full matches with labels: 3 new ones. f01 (the match of the review, 19.8 minutes: 11 kills, 8 deaths) is in the tune part. 2 new public matches (f02 and f03, 36.8 minutes: 24 kills, 21 deaths) are in the report part, with v2 and v3 of round 1. The report part has 4 full matches: 1.03 hours, 60 kills, 36 deaths, 15.3 minutes in which the player is dead and watches.
+2. The rule has 3 new tests in the kill feed region, and a changed tracker. The side (kill or death) comes from the order of the 2 colour plates beside the box, not from the x of the box. The own mark is the yellow arrow at the own end of the row, not the strength of the box. The tracker knows a row by the place where its 2 plates meet.
+3. Report part, full matches: 59 of 60 kills found (98.3%), 31 of 36 deaths found (86.1%), 2 false kills, 0 false deaths, 0 second events. The rule of round 2 on the same matches: 56 of 60 kills, 27 of 36 deaths, 5 false kills, 7 false deaths, 2 second events.
+4. 6 rows of the targets fail (section 35). False kills: 1.94 for each hour (limit 1). 1 of the 2 false kills is a real kill whose event is 1.0 s late. The other is the row of a teammate on an orange wall: it also fails the row "events from a row of a teammate", and it gives 1 clip `2 KILLS` that shows 1 kill (limit 0). Deaths found: 86.1% (limit 95%): all 5 missed deaths are in 1 match (f03), and each has a weak box. The moved kill feed and the stretched picture are in point 5.
+5. A moved kill feed: with a move of 3% to the left the events stay the same. The other moves lose events, and the new layout test shows `No detection` 9.5 to 28.0 s after the first row in 3 of 4 matches, but 41.5 to 107.5 s in the fourth match. So this target fails. No move makes a death come out as a kill. A stretched picture gives the same events, with 1 event late.
+6. The rule reads only the kill feed region (x 0.68 to 1.00, y 0.07 to 0.42). It needs no new yes of the owner.
+7. After the final run I looked at the misses. The rows of the 5 missed deaths are under the box score of 0.30 in most samples, and they have a clear arrow where the box passes. A lower box limit finds 3 more of them (section 36). This is not a result of the report part: a new match must confirm it.
+
+## 28. Test set of round 3
+
+| Match | Part | Minutes | Kills | Deaths | Dead and watches (minutes) | Notes |
+|---|---|---|---|---|---|---|
+| v1 (round 1) | tune | 15.1 | 32 | 9 | 2.0 | |
+| f01 (round 2, labelled now) | tune | 19.8 | 11 | 8 | 2.0 | The match of the review (section 26) |
+| v2 (round 1) | report | 12.0 | 20 | 9 | 1.9 | |
+| v3 (round 1) | report | 13.0 | 16 | 6 | 1.2 | |
+| f02 (new) | report | 18.5 | 18 | 14 | 7.4 | The uploader cut parts of the buy phases. A performance graph of the game (`Packet Loss`) covers a part of row places 4 and 5. |
+| f03 (new) | report | 18.4 | 6 | 7 | 4.8 | The own name has 2 letters |
+
+1. Parts. Tune part: v1, f01, the tune clips of round 2 and 3 private test clips (21 clips, 0.72 hours, 106 kills, 20 deaths). Report part: v2, v3, f02, f03, the report clips of round 2 and 2 private test clips. I decided this before the first run of a detector on f02 and f03.
+2. New downloads: 2 public videos, 1080p, 60 frames each second, 36.8 minutes, 1.30 GB (limits 50 minutes and 3 GB). No sound. The videos are deleted. The brief asks for matches with a kill feed that nothing covers. The graph of f02 showed only after the download. I kept f02, because the graph is a part of the game and a third match did not fit in the 50 minutes.
+3. Labels: by eye. The kill feed (6 row places) every 2 s for all minutes of f01, f02 and f03: 1,700 tiles. A kill or death time is the first tile with the complete row. For each death, the small full frame and the round banner region every 3 s give the end of the round: the player is "dead and watches" from the death to the round result banner.
+4. A label check with low limits, after the rule was fixed: each sample with a box score of 0.25 or more, an arrow of 0.10 or more and text at the row place, outside the label windows. f02 had 18 such groups, f01 had 1 and f03 had 0. I looked at each of them on a strip: no own row. No label changed.
+5. One label of round 2 changed, in the tune part: 1 clip has a second own kill row at row place 5, half under a graph of the game. The labels of round 2 did not have it.
+6. Matching: as in rounds 1 and 2. An event counts for a label of the 2 s grid if its time is from 2.6 s before to 0.6 s after the label. An event outside this window is 1 miss and 1 false event.
+7. What I looked at, and when. Before the rule was fixed: the colours of the own rows in 4 clips of the report part of round 2 (the look of a row, no result). After the rule was fixed and before the final run: the 18 strips of point 4. After the final run: the sheet with the misses and the false events, and the numbers of their samples. The rule did not change after the final run. `rules3.py` has the same content as at the time of the final run.
+8. The evaluation file changed after the final run, in 3 places that do not change the rule or its events: a count of the false events that are a real event at the wrong time, the count of "false kills at a death" with no move as the base of the moved rows, and the stretched picture (section 32: the first build used a wrong bar width, and 2 of the 3 clips had no complete kill labels).
+
+## 29. The causes of section 26, and the change for each
+
+Each cause of section 26, point 4, with what I found in the pictures and the change.
+
+| # | Cause (section 26) | What the pictures show | Change |
+|---|---|---|---|
+| 1 | The strong box test passes with no colour and no side support | The own row has a thin yellow line around the whole row. A box of 41 px gets a score of about 0.5 at each place along these lines, with 2 of its 4 sides. And a half-transparent teal plate over an orange or pale wall is "yellow" for the yellow map of round 1. So a strong box alone is not an own portrait. | The strong test, the side test and the ally fraction are removed. The own mark is the arrow (step 3 of section 30), with a strict yellow map. |
+| 2 | The player card of the COMBAT REPORT panel | The card has a yellow frame and no colour plates beside it | The colour test (step 2): a row has an ally plate and an enemy plate beside the box |
+| 3 | A track of 1 or 2 samples takes an own row that moves up | 2 sources. A box 5 px off its row place uses the top line of the own row below as its bottom side (a ghost between 2 rows). And the row of a teammate above passes for 1 or 2 samples. | The row top can be 1 px above to 3 px below its place (was 5 px each way). A track takes a row only if the 2 plates meet at the same x (1 px). A new row comes only below the rows that show. A row can move up by 2 or more places. |
+| 4 | The row of a teammate in front of a pale wall passes the full kill test for 2 samples | The row passes the box test and the side test, because the wall is yellow on all 4 sides of the portrait | The arrow test compares the arrow with the gaps above and below the row: on a pale wall the difference is 0. And a row needs 4 samples, 2 of them with the arrow. |
+| 5 | Second events of one death, and "at most 1 death event in N seconds" | The second events came from the panel card (cause 2) and from the tracker (cause 3) | With changes 2 and 3 the tune part has 0 second events. The test with 10 s changes nothing. With 30 s it loses 2 of 20 deaths. Not added. |
+| 6 | The second kill test passes the row of a teammate in 3 samples | In f01 this row has the small portrait of the player at its left end, as a helper, and yellow lines at its top and bottom. It has no arrow at the portrait of the killer. | The second kill test is removed. A box with the colours and no arrow is a weak sample: it keeps a row alive, but it cannot make an event. |
+
+The changes, one after the other, on the tune part (0.72 hours) and on its 2 full matches (v1 and f01, 0.58 hours). A second event is a false event from the window of a label up to 8 s after it, for a label that has an event.
+
+| Rule | Kills found | False kills | Deaths found | False deaths | Full matches: kills | False kills | Deaths | False deaths | Second events |
+|---|---|---|---|---|---|---|---|---|---|
+| Round 2 rule | 97/106 | 4 | 18/20 | 4 | 42/43 | 3 | 17/17 | 4 | 4 |
+| 1. With the row top 1 px above to 3 px below | 96/106 | 4 | 17/20 | 2 | 42/43 | 2 | 16/17 | 2 | 2 |
+| 2. With the colours beside the box (not the ally fraction and the fixed x) | 90/106 | 8 | 17/20 | 1 | 42/43 | 3 | 16/17 | 1 | 3 |
+| 3. With the arrow and the weak samples (not the strong box, the side test and the second kill test) | 97/106 | 8 | 18/20 | 1 | 43/43 | 3 | 17/17 | 1 | 4 |
+| 4. With the plate boundary in the tracker | 101/106 | 2 | 18/20 | 1 | 43/43 | 1 | 17/17 | 1 | 2 |
+| 5. With "a new row only below", the 4 passes and a move up of any size | 101/106 | 0 | 18/20 | 0 | 43/43 | 0 | 17/17 | 0 | 0 |
+| 6. With a box score of 0.30: the rule of round 3 | 103/106 | 0 | 19/20 | 1 | 43/43 | 0 | 17/17 | 0 | 0 |
+
+Only step 1 is a change that I measured alone on the rule of round 2. Steps 2 to 5 build on each other: the plate boundary needs the colours, and the weak samples need the arrow. The rule of round 3 with one change taken out:
+
+| Rule of round 3, but | Kills found | False kills | Deaths found | False deaths | Second events (full matches) |
+|---|---|---|---|---|---|
+| (no change) | 103/106 | 0 | 19/20 | 1 | 0 |
+| the box tests of round 2 in place of the arrow | 95/106 | 1 | 17/20 | 2 | 0 |
+| an event needs no sample with the arrow | 103/106 | 5 | 19/20 | 6 | 2 |
+| each of the 4 samples needs the arrow | 101/106 | 0 | 19/20 | 1 | 0 |
+| no weak samples | 100/106 | 0 | 19/20 | 1 | 0 |
+| no plate boundary in the tracker | 101/106 | 1 | 19/20 | 1 | 1 |
+| plate boundary within 2 px (not 1 px) | 101/106 | 0 | 19/20 | 1 | 0 |
+| no test of the order of the plates | 102/106 | 1 | 19/20 | 1 | 0 |
+| colour limits +50 and -80 (not +30 and -40) | 103/106 | 0 | 18/20 | 2 | 0 |
+| colour limits +20 and -25 | 98/106 | 3 | 19/20 | 1 | 0 |
+| arrow limits 0.30 and 0.35 (not 0.20 and 0.25) | 100/106 | 0 | 19/20 | 1 | 0 |
+| arrow limits 0.10 and 0.15 | 103/106 | 1 | 19/20 | 1 | 0 |
+| hold of 3 samples | 104/106 | 1 | 19/20 | 1 | 0 |
+| hold of 5 samples | 98/106 | 0 | 19/20 | 1 | 0 |
+| at most 1 death event in 10 s | 103/106 | 0 | 19/20 | 1 | 0 |
+| at most 1 death event in 30 s | 103/106 | 0 | 17/20 | 1 | 0 |
+
+"A new row only below" and the 4 passes change no count of the tune part when the plate boundary is in the tracker. They stay in the rule: without the plate boundary they remove the second events of f01, and 2 rows can have the same plate boundary (the 2 kill rows of f01 at 82 s and 84 s differ by 2 px). The 1 false death of the last table is a real death of a short clip whose event is 1.0 s late.
+
+## 30. The rule of round 3
+
+Input, as before: the kill feed region x 0.68 to 1.00, y 0.07 to 0.42, scaled to 410 x 252 px, full colour, 2 samples each second. Pixel numbers are for this crop. "Green minus red" is the green value minus the red value of a pixel (8 bit): it is positive on the ally plate (teal) and negative on the enemy plate (red).
+
+1. The box (round 1, 2 numbers changed). In each of the first 6 row places (row top at y 11 + 27 k), find the best hollow pale-yellow box, 38 or 41 px wide and 24 px high, apart for box centres at x 0.93 or less and for box centres right of x 0.93. The top of the box can be 1 px above to 3 px below the row top. A box with a score of 0.30 or more goes on.
+2. The colours. In the 18 middle lines of the row, take windows of 24 px, every 4 px, from the box outwards up to 300 px, on each side. On each side, find the window with the highest mean of green minus red (the ally window) and the window with the lowest mean (the enemy window).
+   1. The box is a kill box if, to its right, the ally window has +30 or more, the enemy window has -40 or less, and the ally window is nearer to the box than the enemy window.
+   2. The box is a death box if the same is true to its left.
+   3. A box that is both is a row with the own mark at both ends (a self-revive row): neither a kill nor a death.
+3. The arrow. The own mark has a filled yellow arrow, about 12 px wide, at the own end of the row. With the strict yellow map (b* from 20, not from 6): for each column, the mean yellow of lines 5 to 18 below the box top, minus the higher yellow of 2 gap lines (the line 2 px above the box top and the line 26 px below it). The arrow value is the highest mean of 8 columns in a row. The first of the 8 columns is, for a kill box, from 50 px left to 50 px right of the left box edge. For a death box it is from 24 px left to 12 px right of the right box edge. A kill box with an arrow value of 0.20 or more is a strong sample. A death box needs 0.25. A box with the colours and no arrow is a weak sample.
+4. The plate boundary. Smooth the column means of green minus red with 9 px. Between the ally window and the enemy window, the first column under the middle of their 2 values is the plate boundary. A row keeps this x for its whole life, also when it moves up.
+5. One box for each row: boxes closer than 16 px in y keep only the box with the higher score (round 1).
+6. The tracker. A track has: y, plate boundary, side, first time, last time, count of samples, count of strong samples, confirmed or not. For each sample:
+   1. A track and a box can match if they have the same side, their plate boundaries differ by 1 px or less, and the track was seen in the sample before or its first sample is 5.0 s old or less.
+   2. Match in 4 passes: confirmed tracks with a box at their place (6 px or less), confirmed tracks with a box above their place (any distance), then the same 2 passes for tracks that are not confirmed. In each pass, the nearest pairs match first.
+   3. A box with no track starts a new track, but not if it is more than 6 px above a row that the tracker saw in the sample before: a new row comes only below the rows that show.
+   4. A track with 4 samples, of which 2 or more are strong, is confirmed and gives 1 event. The time of the event is the first sample of the track. Kill box: `Kill`. Death box: `Death`.
+   5. A track that is not confirmed ends 1.5 s after its last sample. A confirmed track ends 1.5 s after its last sample, but not before its first sample + 5.0 s.
+7. The layout test (test F of `No detection`), section 32.
+
+Each changed number: old value, new value, reason.
+
+| # | Item | Old value (round 2) | New value | Reason |
+|---|---|---|---|---|
+| 1 | Top of the box against the row top | 5 px above to 5 px below | 1 px above to 3 px below | A box 5 px off is between 2 rows: it gave second events. The own rows of the tune part are 0 to 2 px below the row top in 95% of the samples. |
+| 2 | Box score | 0.36 with other tests, or 0.50 alone | 0.30, and the box alone is never enough | The arrow is the own-mark test. Tune part: 2 more kills and 1 more death, no more false events. |
+| 3 | Strong box (0.50, no other test) | In the rule | Removed | Cause 1 of section 29 |
+| 4 | Side test (weakest side 0.20 for a kill, 0.35 for a death) | In the rule | Removed | The frame of the own portrait has a slanted side and the arrow, and the box can sit at another place along the yellow lines of the row: 25% of the own kill samples have a weakest side under 0.26, and 10% have 0 |
+| 5 | Ally colour fraction (0.20 kill, 0.50 death, and the second kill test: score 0.42 with 0.80) | In the rule | Removed. New: ally window +30 or more, enemy window -40 or less, ally window nearer to the box | The plate beside the own portrait is half transparent for its first part, so the ally fraction of 28 px was 0 in many clips. The sequence "ally plate, then enemy plate" is true for each own row of the tune part (929 of 956 kill samples with limits of +60 and -90). |
+| 6 | Side of the box | Kill: box centre at x 0.93 or less. Death: box centre at x 0.955 to 0.985. | From the order of the plates (step 2) | A moved kill feed changed deaths into kills (section 20) |
+| 7 | Own-mark test | Strong box, side test | The arrow: 0.20 (kill), 0.25 (death), strict yellow map with b* from 20 | Own kill samples of the tune part: 95% have 0.25 or more. Boxes outside the label windows: 0.04 at most. |
+| 8 | Samples for an event | 4 samples | 4 samples, 2 or more with the arrow | A row under the COMBAT REPORT panel or a screen effect loses the arrow for some samples |
+| 9 | Same row in the tracker | Same place or up to 34 px above | Same plate boundary (1 px), same place or any distance above | Cause 3 of section 29 |
+| 10 | New row | At each place with no track | Only below the rows that show | Cause 3 |
+| 11 | A lost row that comes back | Same row for 4.0 s, at the same place or 1 row above | A confirmed track stays until its first sample + 5.0 s | The plate boundary makes the place rule of round 1 unnecessary |
+| 12 | Layout test | None | Test F (section 32) | A moved kill feed |
+
+Not changed: 2 samples each second, the first 6 row places, the yellow map of the box (b* from 6), the hold of 4 samples, the row life of 5.0 s, the wait of 1.5 s for a row that is not seen, the rule for a row with the own mark at both ends, 1 box for each row.
+
+New picture features for the port (all in the kill feed region):
+
+1. The strict yellow map: the map of round 1 with b* from 20 to 38 (round 1: 6 to 24).
+2. Green minus red, and its integral image. The windows of step 2 (up to about 140 windows for one box).
+3. The plate boundary (step 4).
+4. The arrow value (step 3).
+5. For the layout test: the row run of each of the first 3 row places, and the text measure of round 2 (`text_row`) at these places.
+
+Numbers that sit near a limit on compressed video. The live recorder reads pictures with no compression, so the port must check them on a real recording:
+
+1. The box score of 0.30. The yellow lines of the own mark are 2 px thin. A video codec makes them soft. Live pictures can give higher scores.
+2. The colour limits +30 and -40, and the arrow limits 0.20 and 0.25 with b* from 20. A video codec lowers the colour of small parts. Live values can be higher. The tune part has a wide margin on both sides of the arrow limits (0.10 to 0.30 give 100 to 103 of 106 kills).
+3. The plate boundary within 1 px. On the videos 98.2% of the samples of a row differ by 1 px or less from the sample before. The scaler of the live recorder can give another spread.
+4. The row top (1 px above to 3 px below) and the row end of the layout test (x 388 to 404). They depend on how the recorder rounds the region to 410 x 252 px.
+
+## 31. Results on the report part
+
+`eval.py` ran 1 time on the report part with the fixed rule. Full matches (1.03 hours):
+
+| Match | Kills found | False kills | Deaths found | False deaths | Round 2 rule: kills, false | Round 2 rule: deaths, false |
+|---|---|---|---|---|---|---|
+| v2 | 20/20 | 1 | 9/9 | 0 | 20/20, 0 | 7/9, 1 |
+| v3 | 16/16 | 0 | 6/6 | 0 | 16/16, 1 | 6/6, 0 |
+| f02 (new) | 18/18 | 0 | 14/14 | 0 | 17/18, 3 | 14/14, 6 |
+| f03 (new) | 5/6 | 1 | 2/7 | 0 | 3/6, 1 | 0/7, 0 |
+| All 4 | 59/60 = 98.3% | 2 = 1.94 for each hour | 31/36 = 86.1% | 0 | 56/60, 5 | 27/36, 7 |
+
+1. Second events: 0 (round 2 rule: 2).
+2. The 2 false kills, by eye on the sheet with the misses (private):
+   1. f03: a real kill. The box score of its row is under 0.30 in the first 2 samples, so the event is 1.0 s after the first tile with the row. The matching counts 1 miss and 1 false kill.
+   2. v2: the row of a teammate at the first row place, in front of an orange wall, for 3 s. 2 of its 6 samples have an arrow value of 0.26 and 0.38. The round 2 rule has no event at this row. It has a false kill in v3 that the rule of round 3 does not have.
+3. The 5 missed deaths are all in f03. Their rows reach the box score of 0.30 in 0 to 2 samples, and a row needs 4. The samples that reach it have a clear arrow (0.72 to 1.00) and, in 4 of the 5 rows, the colours in their limits. The 2 found deaths of f03 have box scores of 0.32 to 0.38. A likely cause, by eye and not measured: in f03 the plate of the own name is short (2 letters) and tinted yellow up to the portrait, so the frame of the portrait is weak against its inside. The rule of round 2 finds 0 of the 7 deaths.
+4. Rows of a teammate. While the player is dead and watches (15.3 minutes in the report part, 20.4 minutes in all data): 0 kill events from a row of a teammate. While the player lives: the 1 false kill of v2. The target is 0, so it fails by 1 event.
+5. Multi-kill clips with the default switches (the clip rule of the design, section 20.3, on the labels and on the kill events): 22 clips by the labels. The rule gives each of the 22 with the right count. It gives 1 more clip: `2 KILLS` in v2, with the false kill and 1 real kill 22 s later. The round 2 rule: 18 right, 2 too low, 1 too high, 1 missing, 1 clip with no real multi-kill.
+6. The report part of round 2 (v2, v3, 16 short clips and 2 private test clips, 0.64 hours): 103 of 107 kills, 2 false kills, 17 of 17 deaths, 0 false deaths. Section 24 has 98 of 107, 3, 15 of 17 and 1. Not worse in each number.
+7. Private test clips (5 clips, 2.5 minutes): 8 of 8 kills, 1 of 1 death, 0 false events. Not enough data. No new private test clip came during this work.
+8. Another sample phase: with samples 0.2 s later, the 4 full matches give 60 of 60 kills, 30 of 36 deaths, 1 false kill and 1 false death (a death event 0.7 s after its label).
+9. Time: the event time is 0.5 s before the label in the median (1.5 s before to 0.5 s after: the labels are on a 2 s grid). The rule knows an event 1.5 s after its time, as in round 2.
+10. Other material of round 2, no labels: replays of the game (5 clips, 3.8 minutes): 0 events. Agent select: 0 events. Deathmatch (3 minutes): 15 kill events and 10 death events (round 2: 16 and 9).
+
+## 32. A moved kill feed, a stretched picture, and the layout test
+
+The side of a box now comes from the order of the plates (step 2 of section 30). So a death row cannot be a kill row at another x: to the right of the own portrait of a death row there is no plate.
+
+The layout test (test F). Rows of any player are right-aligned: a row ends at x 394 to 397 of the crop.
+
+1. For each of the first 3 row places: a column is "row" if the mean colour of the 16 middle lines of the row differs from the mean colour of the 2 gap lines (above and below the row) by more than 36 (sum over blue, green and red). Fill holes of 6 columns or less. Take the longest run.
+2. A row place shows a row if the run is 100 px or longer, 85% or more of its columns are "row" before the fill, and the text measure of round 2 is 0.04 or more.
+3. A sample is good if one of these rows ends at x 388 to 404. A sample is bad if it shows a row and no row ends there.
+4. `No detection`: the last 60 s have 20 or more samples with a row, and 10% or less of them are good.
+
+One row is not enough for the test: a dark portrait in front of a dark wall ends the run 40 px early (seen in f01 for 5 s). 20 samples need the rows of 2 kills or more.
+
+The moves were made on the kill feed crop: the content moves by 38 px (3% of the frame) or 128 px (10%), and the free columns get the game picture from half a crop lower. Report part, 4 full matches. "After the first row": from the first of 5 samples in a row that show a row, to the first sample with `No detection`.
+
+| Move | Kills found, false | Deaths found, false | False kills at a death | `No detection` after the first row (v2, v3, f02, f03) | Result |
+|---|---|---|---|---|---|
+| None | 59/60, 2 | 31/36, 0 | 1 | no alarm | |
+| 3% to the left | 59/60, 2 | 31/36, 0 | 1 | 23.0 s, 67.5 s, 9.5 s, 15.5 s | The same events as with no move: pass |
+| 10% to the left | 48/60, 2 | 29/36, 2 | 1 | 28.0 s, 41.5 s, 12.0 s, 15.0 s | Fail: v3 is over 30 s |
+| 3% to the right | 57/60, 2 | 3/36, 0 | 1 | 22.5 s, 107.5 s, 9.5 s, 15.5 s | Fail: v3 is over 30 s |
+| 10% to the right | 0/60, 0 | 0/36, 0 | 0 | 22.5 s, 46.0 s, 11.5 s, 19.5 s | Fail: v3 is over 30 s |
+
+1. The 1 "false kill at a death" is the late kill of f03, 1 s before a death of the player. It is there with no move too. No move changes a death into a kill. The round 2 rule had 12 death labels with a kill event at a move of 10% (section 26, point 6).
+2. With a move of 10% to the left, the left end of a long row is outside the region, so 11 kills are lost. With a move to the right, the own portrait of a death row is outside the frame.
+3. v3 is slow because 5 of its first 48 samples with a row are good by chance (the run ends in the usual range). With the 10% limit the alarm must wait until these samples are 60 s old. I did not change the limit after this look.
+4. Tune part (v1 and f01): the alarm comes 4.5 to 19.5 s after the first row for each move. With the move of 3% to the right, the tune part has 1 false death at the time of a kill.
+5. False alarms of the layout test: 0 in 118.8 minutes (all labelled clips and full matches), and 0 in 15.0 minutes of menus, agent select, replays of the game, edited clips and other game modes.
+6. Tests B, D and E of round 2 on the 2 new matches (36.8 minutes): 0 alarms. The longest run of detected rounds with no own event is 2 (the limit of test D is 5).
+
+The stretched picture. The 3 clips of round 2 with black bars have a game picture of 1.45:1 (bars of 9.2% on each side), not 4:3. I cut the bars and scaled the picture to 16:9: the kill feed is then 1.22 times wider. A real 4:3 picture (factor 1.33) is not in the set. The left 52 px of the stretched region come from the small full frame and are soft. I labelled the kills of the 3 clips by eye on a 1 s grid after the final run: 14 kills, 0 deaths.
+
+| Picture | Kills found | False kills | `No detection` |
+|---|---|---|---|
+| Stretched | 13/14 | 1 | no alarm: the rows end at x 393 to 394 |
+| The clips as they are (black bars: the kill feed is about 9% to the left) | 14/14 | 0 | 9.5 s, 12.5 s and 27.0 s after the start of the clip (test F). Test B of round 1 fires at 10 s. |
+
+The 1 miss and the 1 false kill of the stretched picture are 1 kill whose event is 1.5 s late: a menu covers the kill feed for 1 sample. So the events of a picture that is stretched by 1.22 are right in 13 of 14 cases, and no test fires. This row fails its target by the count of the late event. The clips have no death of the player, so "a death as a kill" is not measured for a stretched picture.
+
+## 33. A death under a screen effect
+
+The full matches have 4 cases:
+
+1. f01, 398 s: the COMBAT REPORT panel lies over the death row for 2.5 s. The row is faint. The round 2 rule gave 3 events (the card of the panel, and 2 for the row). The rule of round 3 gives 1 event at the first tile. For this the colour limits are +30 and -40: with +50 and -80 the event is 2.5 s late.
+2. f02, 980 s: a red and green screen effect over the kill feed for 1 s. 1 event, 0.5 s after the label.
+3. v2: the 2 deaths that round 1 and round 2 missed (a soft picture, and a row under a white flash). Both found.
+4. f03, 1000 s: the death row comes during a white flash. Missed. But the cause is the box score of f03 (section 31, point 3), which is low also with no flash.
+
+The longer wait for a row under a flash (section 25, point 1) is not needed for these cases: a wait of 2.0 s or 2.5 s in place of 1.5 s changes no count of the tune part.
+
+## 34. Cost
+
+The rule reads only the kill feed region: 410 x 252 px BGRA, 2 times each second, 0.83 MB/s. This is the region of the owner's yes. The layout test uses the same pixels.
+
+Time for one sample of f01 (400 samples, numpy and OpenCV, 1 thread):
+
+| Part | Time |
+|---|---|
+| Box search of round 1 (yellow map, 2 box maps), with the smaller search range | 13.2 ms (round 1: 18.3 ms) |
+| New: strict yellow map, green minus red and its integral image | 1.0 ms |
+| New: colour windows, plate boundary and arrow for one box with a score of 0.30 or more | 0.5 ms for each box. A match has 0.47 such boxes for each sample (12 at most). |
+| New: row runs and text measure of 3 row places (layout test) | 2.0 ms |
+| Classify and tracker | 0.1 ms |
+| All new picture features, for a sample with 2 boxes | 4.0 ms |
+
+The limit of the Rust detector is 2 ms for one sample. The prototype is over it. These are numpy times: the box search alone is 13 ms here. The port must measure its own time. The new parts are small against the box search: 2 integral images, sums over windows, and 3 row profiles.
+
+## 35. Targets (eval.py)
+
+`scratch/ac12/eval.py` (private) prints these rows and exits with 1. "proxy" = measured on public videos.
+
+| Target (report part) | Result | Limit | Status |
+|---|---|---|---|
+| `Kill`: found, full matches | 59/60 = 98.3% | 95% or more | pass (proxy) |
+| `Kill`: false, full matches | 2 in 1.03 h = 1.94 for each hour | 1 or fewer for each hour | fail (proxy) |
+| `Death`: found, full matches | 31/36 = 86.1% | 95% or more | fail (proxy) |
+| `Death`: false, full matches | 0 in 1.03 h | 1 or fewer for each hour | pass (proxy) |
+| Second events for one kill or one death, full matches | 0 | 0 | pass (proxy) |
+| Events from a row of a teammate, full matches | 1 while the player lives, 0 in 15.3 minutes of watching | 0, with 10 minutes or more of watching | fail (proxy) |
+| Multi-kill clips with the default switches, full matches | 22 of 22 exist, 22 with the right count, 1 clip with no real multi-kill | 95%, 90%, 0 | fail (proxy) |
+| The report part of round 2 | 103/107 kills, 2 false, 17/17 deaths, 0 false | not worse than 98/107, 3, 15/17, 1 | pass (proxy) |
+| Kill feed moved 3% to the left | the same events as with no move | right events, or `No detection` in 30 s or less. 0 deaths as kills. | pass (proxy) |
+| Kill feed moved 10% to the left, 3% and 10% to the right | events lost. `No detection` after 9.5 to 28.0 s in 3 matches, after 41.5 to 107.5 s in v3. 0 deaths as kills. | the same | fail (proxy) |
+| Stretched picture (factor 1.22) | 13/14 kills, 1 event 1.5 s late, no `No detection`. No death in the clips. | the same | fail (proxy). Factor 1.33 and deaths: not measured. |
+| `No detection`: false alarms, all match minutes | 0 (test F: 118.8 minutes. Tests B, D, E on the new matches: 36.8 minutes) | 0 | pass (proxy) |
+| Time of the new picture features for one sample | 4.0 ms with 2 boxes (numpy, 1 thread) | give the number | measured on the prototype |
+| Private test clips only | 8/8 kills, 1/1 death, 0 false | 95% | not enough data |
+
+## 36. After the look at the misses: a lower box limit (not a result of the report part)
+
+After the final run I looked at the 5 missed deaths of f03 (section 31, point 3). Then I ran the rule with a lower box score and stricter arrow tests on all parts. This run is not a clean result for the report part, because I chose the variants after the look. A new full match must confirm it before a port uses it.
+
+Each cell: kills found (false kills), deaths found (false deaths).
+
+| Variant | Tune part | Report part, full matches | Report part of round 2 |
+|---|---|---|---|
+| Rule of round 3 (box 0.30) | 103/106 (0), 19/20 (1) | 59/60 (2), 31/36 (0) | 103/107 (2), 17/17 (0) |
+| Box 0.25 | 103/106 (1), 20/20 (0) | 60/60 (3), 32/36 (2) | 104/107 (2), 17/17 (0) |
+| Box 0.20 | 104/106 (0), 20/20 (0) | 60/60 (5), 34/36 (1) | 104/107 (4), 17/17 (0) |
+| Box 0.20, arrow 0.30 and 0.35 | 101/106 (0), 20/20 (0) | 60/60 (1), 34/36 (1) | 103/107 (0), 17/17 (0) |
+| Box 0.20, 3 of the 4 samples with the arrow | 102/106 (0), 20/20 (0) | 60/60 (1), 34/36 (1) | 104/107 (1), 17/17 (0) |
+| Box 0.30, arrow 0.30 and 0.35 | 100/106 (0), 19/20 (1) | 59/60 (1), 31/36 (0) | 102/107 (1), 17/17 (0) |
+
+What it says: the box is the weak part now. With a box limit of 0.20 the rule finds 34 of 36 deaths, and a stricter arrow test keeps the false kills at 1. The next step is a rule that starts from the arrow and the plates, with the box only for the place of the row.
+
+## 37. Open points, and what the first match of the owner must show
+
+Open points:
+
+1. `Death`: found fails (86.1%). The cause is the box score in 1 match. Section 36 gives a candidate change. Not confirmed on new data.
+2. `Kill`: false fails (1.94 for each hour). 1 false kill is a timing case. 1 is the row of a teammate on an orange wall: a half-transparent teal plate over orange passes the strict yellow map in 2 samples. It gives 1 wrong clip `2 KILLS` in 1.03 hours.
+3. The layout test needs 20 samples with a row and tolerates 10% good samples. It is over 30 s in 1 of 4 matches. A limit of 20% good samples, or a shorter memory, is not measured.
+4. A stretched picture (factor 1.22) gives right events and no alarm. A 4:3 picture stretched to 16:9 (factor 1.33) and a death in a stretched picture are not measured. The box widths of 38 and 41 px are for a picture that is not stretched.
+5. A performance graph of the game over row places 4 and 5 (f02): the rule found each kill and each death of f02. A row that is only at these places for its whole life is not in the set.
+6. Not measured: a colour-blind mode (the colour test needs the teal and the red of the plates), a resolution over 1080p in round 3, Swiftplay and Spike Rush with labels.
+7. Deathmatch gives events (15 kills and 10 deaths in 3 minutes). The measurement used standard matches. The engine needs a rule for other modes.
+8. `Ace`, `Clutch` and round boundaries were not in this round.
+
+What the first match of the owner with the feature must show, because no public video can show it:
+
+1. The numbers of section 30 that sit near a limit, on pictures with no compression: the box score, the colour windows, the arrow value, the spread of the plate boundary and the row end. The engine should log these numbers for each event of the first matches.
+2. The count of `Kill` and `Death` events against the scoreboard of the match. The scoreboard gives the kills and the deaths of the player with no label work.
+3. The own settings: the length of the own name (a short name gives a short own plate in a death row), a colour-blind mode, the resolution and the HUD scale.
+4. A row in which the player is the helper (an assist) gives no event.
+5. `No detection` stays off for a whole match, and the layout test sees rows end at x 394 to 397 with the scaler of the recorder.
+6. The time of the detector in Rust for one sample (limit 2 ms), and the FPS cost of the read of the region.
+
+## 38. Review of round 3 by the integrator (2026-12-07)
+
+The integrator ran `eval.py` again, computed features again from the region videos, looked at the sheet with the misses, and checked labels with a scan of his own. Each number is a proxy (public videos), if the text does not say "private test clips".
+
+1. What the checks say.
+   1. `eval.py` again: exit code 1 and the same 30 lines as the delegate reports.
+   2. The rule file is equal to its copy from before the final run. The file times put its last change before the first output of the final run.
+   3. The features of 2 matches of the report part (f03 and v2: 3,648 samples), computed again from the region videos with the rule file: 0 differences to the stored features.
+   4. A copy of the tracker that records each row gives the same events as the rule on the 6 full matches.
+   5. Labels. A scan that does not use the box (the arrow value of section 30 at the 2 ends of each row of any player, 0.5 or more, all 6 row places) finds 19 of 19 labels of f01, 13 of 13 of f03 and 26 of 32 of f02. Outside the label windows it gives 21 groups of 2 or more samples. I looked at each group: 0 own rows (walls, objects of the game, rows of other players, the card of the killer). By eye on strips: the 6 labels of f02 that the scan did not find, all 13 labels of f03, and the new kill label of f01 (398 s) are real own rows. The scan cannot see an own row with an arrow value under 0.5 in each sample.
+   6. A correction of section 26: f01 has 11 kills, not 10. The kill at 398 s is under the COMBAT REPORT panel. The review of round 2 looked only at the events of the rule.
+
+2. The rule of round 3 is better than the rule of the crate in each number of the report part (section 31): 59 of 60 kills against 56, 2 false kills against 5, 31 of 36 deaths against 27, 0 false deaths against 7, 0 second events against 2, 22 of 22 multi-kill clips with the right count against 18. The rule was fixed before its final run. **Decision: a package ports the rule of round 3 with the numbers of section 30 (WP-AC13).**
+
+3. What the 2 false kills mean for the product.
+   1. The false kill of f03 is a real kill with an event 1.0 s late. The clip rule waits 4 s, so the clip is right. For the product the count is 60 of 60 kills.
+   2. The false kill of v2 (the row of a teammate on an orange wall) is a fault: 1 wrong clip `2 KILLS` in 1.03 hours with the default switches. The rule of the crate gives 1 such clip in the same hours, 3 clips with a wrong count and 1 missing clip.
+
+4. The deaths of f03. The 5 missed deaths are real own death rows with a clear outline and a clear arrow. In f03 the game shows a label of 2 letters in the place of the own name. By my reading this is a privacy setting of the game, so it is not a rare case (not verified). The box is the weak part, as section 36 says. The lower box limit of section 36 is not a clean result. **Decision: the port does not use it for clips. Round 4 (WP-AC14) confirms it on new matches. The port runs it beside the rule on the same pictures and gives its events to the log only (point 8).** f02 and f03 are not a clean report part for a later round: the delegate and I looked at their misses.
+
+5. A limit that the recorder needs, and that round 3 does not have. The recorder closes a clip when no earlier event can still come. In the rule of round 3 a row with no event can live long: 169 such rows in the 6 full matches (1.61 hours), 10 of them for more than 3 s, the longest for 4.5 s, and each stays 1.5 s more in the tracker. For this time the recorder cannot close a clip. Its buffer keeps 5 s more than the clip length, so a clip can lose its first second. Each of the 153 events of the full matches is confirmed 1.5 s (149 events) or 2.0 s (4 events) after the first sample of its row. **Decision: a row gives an event only if it is confirmed 3.0 s or less after its first sample.** Measured with this limit: no change in the 6 full matches and in the tune part. All report data: 125 of 131 kills (126 with no limit: 1 kill of a short clip is confirmed later). A limit of 4.0 s changes no count, but it leaves too little of the 5 s. I chose 3.0 s with a look at both parts, so it is not a clean number. It can only remove events.
+
+6. The layout test (test F). It fails the limit of 30 s in 1 of 4 matches. For the product the time is not the risk: with a moved kill feed the rule loses events, and no death is a kill. The risk is a false alarm, because `No detection` stops Highlights. 0 false alarms in 118.8 minutes is a proxy. **Decision: the port computes the test. The recorder writes it to the log and does not show `No detection` for it, until matches of the owner show 0 false alarms. Then the contract gets a third reason and the app gets a third tooltip.**
+
+7. Not measured, and a risk for players with other settings than the test set:
+   1. The game has a setting for the enemy colour (4 values). If it changes the colour of the enemy plate in the kill feed, the colour test of round 3 finds no own row for some values, and no test says so (not verified: round 4 finds it out). The rule of the crate has no test of the enemy colour.
+   2. A 4:3 picture stretched to 16:9 (factor 1.33): the box has another width, and the layout test does not fire for a stretched picture (section 32).
+   3. Deathmatch: 25 events in 3 minutes. With the default switches this gives many clips. No rule exists yet. This is a design question for later, not a part of the port.
+
+8. What the port adds for the first matches of the owner (section 37 asks for it):
+   1. For each event: the count of its samples, the count with the arrow, the smallest and the largest box score, arrow value and colour values of its row, and the spread of its plate boundary.
+   2. A second set of numbers (box 0.20, 3 of the 4 samples with the arrow) on the same pictures. Its events go to the log only. They never make a clip.
+   3. The state of the layout test.
+
+   In a test match the owner presses F8 after each kill and each death. The log then holds the F8 times, the events of the rule and the events of the second set: a measurement on pictures with no compression, with no label work.
+
+9. A changed sentence of section 37, point 7: the owner did not choose standard matches. The measurement used them.
+
+10. Round 4 (WP-AC14), research only: new full matches for the rule of round 3 and for the second set of numbers (both fixed before the run), the enemy colour setting, a short own name, a picture stretched by 1.33 with deaths, and a source above 1080p.
