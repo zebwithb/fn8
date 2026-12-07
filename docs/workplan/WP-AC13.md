@@ -75,6 +75,30 @@ Cost and checks:
 
 Read-only: everything else. This includes `crates/fn8-types`, `crates/fn8` and `crates/fn8-capture`.
 
+## Addition of 2026-12-07 (WP-AC7 is on master, merge `b2a1fe6`): the recorder follows your rule
+
+The recorder package is merged. 2 tests of `crates/fn8/src/highlights.rs` tie its synthetic test video to your `Canvas`: `the_kill_feed_of_the_synthetic_video_is_the_canvas_of_the_detector` (the rectangles of `fn8_capture::SyntheticSource::kill_feed_fills` are equal to `kill_row`, `death_row` and `other_row`, pixel for pixel, at 1080p and 1440p) and `the_detector_finds_the_rows_of_the_script_at_their_times`. They fail when your `Canvas` changes. So this package now also brings the recorder to the new rule. Merge `master` into your branch 1 time, when it suits your work.
+
+More files of yours after that merge:
+
+- `crates/fn8-capture/src/synthetic.rs`: only `kill_feed_fills`, its helpers and its colours.
+- `crates/fn8/src/highlights.rs`, `crates/fn8/src/highlights/worker.rs` and `crates/fn8/src/app.rs`: only what the 4 points below need.
+
+What to build:
+
+1. `kill_feed_fills` draws the rows of your `Canvas` (rectangles only: the GPU side draws them with `ClearView`). The 2 tests pass again.
+2. The log of the recorder (section 38, point 8). Today a highlight gives the line `Highlight: Kill 1.6 s ago.` Each highlight line gets the numbers of its row at its end (the `Display` of addition 3 of this brief).
+3. Each highlight of the second set gives 1 log line that says that it is of the second set and makes no clip. It gives no plan, no clip, no event for the app, and it does not change `complete_before`.
+4. The layout test: 1 log line when it starts to fire and 1 when it stops, each with the words "log only". It does not change `Status.highlights`. And 1 line with the totals of the detector when the watch of a game ends (a flush) and when fn8 stops.
+
+Tests and checks for the addition:
+
+1. Unit tests in `worker.rs`, as the tests there: a highlight of the second set gives its note and no plan. A change of the layout test gives its note and no change of the work. The totals come at a flush.
+2. `cargo fmt`, `cargo clippy --all-targets -- -D warnings` and `cargo test` for `fn8`, `fn8-capture` and `fn8-shell`.
+3. The GPU test of the recorder 1 time: `cargo test -p fn8 --test highlights -- --ignored gpu_two_kills gpu_a_picture --test-threads=1 --nocapture`. It uses the GPU calls that run today (`ClearView` rectangles and the region tap), with no window. Before it, the log of the installed fn8 must say that fn8 waits for a game. After it, the System log must have no `nvlddmkm` event. If a buffer of the owner runs, do not start the test: say so in your report.
+
+Nothing else changes: the port, the public API, the private parity, the cost limit, and the clip rule stay as this brief says. Name this addition in your final message.
+
 ## Rules
 
 1. COMMON.md applies. The crate keeps `#![forbid(unsafe_code)]`, no GPU code, no Windows call, no file access outside tests, no thread, and it gets no new dependency.
@@ -84,4 +108,4 @@ Read-only: everything else. This includes `crates/fn8-types`, `crates/fn8` and `
 
 ## Not in this package
 
-A new rule or a new number that round 3 did not measure, other than the 3 additions. The second set as the rule of the clips. A third reason of `No detection` in the contract. `Ace`, `Clutch` and round boundaries. The recorder. The screens.
+A new rule or a new number that round 3 did not measure, other than the 3 additions. The second set as the rule of the clips. A third reason of `No detection` in the contract. `Ace`, `Clutch` and round boundaries. The recorder, other than the addition of 2026-12-07. The screens.
