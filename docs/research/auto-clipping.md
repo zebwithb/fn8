@@ -4,6 +4,8 @@ Date: 2026-12-07. Research only. No code changed.
 
 After this research the owner decided the feature (2026-12-07). The design is `design/v2/spec.md` section 20 (`Highlights`). Section 8 below is the proposal of that time. The design changed 1 point of it: a clip always has the clip length of the settings, and a newer clip replaces an older clip that shows the same kills.
 
+Sections 11 and 12 (added 2026-12-07) are about Overwatch 2: how other recorders find its highlights, and a first look on 1 private test clip.
+
 Question: a recorder saves a clip by itself when something good happens in the game. How do other recorders do this, where do they fail, and what can fn8 do better?
 
 Method: 4 research agents (Claude Opus 5.5, low effort) read public sources. The integrator checked 38 claims against their sources (section 9) and ran a first look on test clips (section 6). The 2 games in detail are Valorant and Overwatch 2.
@@ -127,3 +129,54 @@ Not verified:
 - Valorant kill banners and sounds: https://wiki.playvalorant.com/en-us/Kill_Banners
 - Open-source tool with stated limits: https://github.com/nakuljadeja08/valorant-highlights
 - Players: https://old.reddit.com/comments/1vh6fsm/_/p24y8vn , https://old.reddit.com/comments/1vgnubh/_/p2145rh , https://old.reddit.com/comments/1vs48g9/_/p8uqvmh , https://old.reddit.com/comments/1x1mskj , https://old.reddit.com/comments/1fz1iai/_/lr0xlgd , https://old.reddit.com/comments/1wrub3j , https://old.reddit.com/comments/1vdnqm5/_/p9qjuil , https://old.reddit.com/comments/10ino06/_/j5icogy , https://old.reddit.com/comments/1x61z0q
+
+## 11. Overwatch 2: how other recorders find the highlights (added 2026-12-07)
+
+The integrator read 12 public pages on 2026-12-07. Each quote is from the page that its line names. No source code of another recorder was opened.
+
+1. **The game saves highlights itself.**
+   - Patch notes of the publisher (July 2017): the game makes "Today’s Top 5" by itself, a key can "capture 12 seconds of your own gameplay", the game keeps "up to 36 recently-captured highlights", and the player exports a highlight "as a video file".
+   - The game shows 1 `Play of the Game` for each match. Medal: "Play of the Game shows one highlight per match, and it is usually not yours."
+   - Not checked: the same numbers in the game of today.
+2. **A client program gets the events from the game. The method is not public.**
+   - Overwolf GEP has the events `match_start`, `match_end`, `round_start`, `round_end`, `respawn`, `elimination` ("Elimination is performed."), `death` and `assist`. It has no event for a final blow and none for the Play of the Game. Its roster data gives the damage of each player with 2 decimals (the example of the page: 5318.73). The scoreboard of the game shows whole numbers, so this data does not come from the picture (an inference).
+   - Outplayed runs on Overwolf: "In Highlights mode, Outplayed can automatically capture supported moments such as eliminations, assists, victories and deaths." "Capture runs on the Overwolf client while you play."
+   - A weak point of this way: a user request of 2023-01-04 with 497 votes says "not sure if the API changed for Overwatch 2, but the app does not allow for highlights for kills or assist anymore." The answer of 2023-07-19: "Released in version 104.0.4430". So Outplayed had no kill highlights in this game for 6 months or more.
+   - Medal lists these events for the game: Manual Highlight, Top5, Play of the Game, Final Blow, Elimination, Assist, Death. "Medal listens to the game’s own match data or replay system". "Streamer Mode hides the match information Medal uses to catch events, and most supported games also need their own replay system turned on because Medal builds on it."
+3. **A program reads the picture on the PC.**
+   - Segra (beta for this game; from its documents): "Overwatch integration reads the screen." "Segra reads the notices below the crosshair by color, so it works with any game language". "Red elimination notices create kill or assist bookmarks. `ELIMINATED X'S TURRET` and other deployable eliminations are ignored". "To tell a kill from an assist, Segra uses OCR to compare the kill feed with your player name under the health bar. If your name can't be read, the event is bookmarked as a kill". "The grey `YOU WERE ELIMINATED BY` or `YOU HAVE DIED` notice creates a death bookmark. If no death notice was seen, the kill cam bar at the top of the screen is used instead". "Nothing is counted during the kill cam, while spectating, or during Play of the Game". "Kills and assists only work with color blind mode turned off."
+   - SteelSeries Moments ("Early Access" for this game) clips these events: "Play of the game", "Team Kill" ("Any time your team kills the entire team in a short time span"), "Multikill" ("Any time you earn 2 or more eliminations in a rapid succession.") and "Elimination". It needs a picture of 1920x1080, 2560x1440, 3840x2160, 1600x900 or 1366x768 ("Ratio 16:9"), "Default Color Settings", the language English, and no HDR of Windows 11. Limits of this kind fit a program that reads the picture (an inference).
+4. **A service reads a stream in the cloud.** Eklipse says that it finds "team wipes, clutch plays, or epic POTGs" in a stream of the game.
+5. NVIDIA Highlights does not have the game: a blog that counts the list of NVIDIA (45 games on 2026-11-12) says that Overwatch is not on it.
+6. No product gives an accuracy number or a cost number for this game.
+
+What fn8 takes from this:
+
+1. Only way 3 fits the rules of fn8: no program part in the game, no client program, no upload, the own recording only. It is the way of the Valorant detector.
+2. The game has 2 signs for a kill: the notice below the crosshair and the kill feed. The notice also shows for a kill that another player finished.
+3. The limits that the 2 picture readers state are a test list: the colour settings of the game, the language, the size and the shape of the picture, HDR, an object such as a turret, the kill cam, the view of a teammate, the Play of the Game.
+4. The kinds are not the kinds of Valorant. The game gives an `Elimination` to each player who did damage to the target, and the last hit is a `Final Blow`. Other recorders also clip `Play of the Game`, `Team Kill` and `Multikill`.
+5. A text reader for the name of the player is a weak point ("If your name can't be read, the event is bookmarked as a kill"). fn8 has no text reader.
+
+Sources of this section:
+
+- The publisher: https://overwatch.blizzard.com/en-us/news/patch-notes/live/2017/07/
+- Overwolf GEP: https://dev.overwolf.com/ow-native/live-game-data-gep/supported-games/overwatch/
+- Outplayed: https://outplayed.tv/games/overwatch , https://ideas.outplayed.tv/ideas/OP-I-9072
+- Medal: https://medal.tv/auto-clipping , https://medal.tv/developer/overwatch-2
+- Segra: https://docs.segra.tv/configuration/game-integration
+- SteelSeries: https://support.steelseries.com/hc/en-us/articles/10454576566029-Auto-clip-Overwatch-2-with-SteelSeries-Moments
+- Eklipse: https://eklipse.gg/use-case/overwatch2-highlights/
+- The count of the list of NVIDIA: https://clip.dor.gg/en/blog/nvidia-highlights-supported-games
+
+## 12. Overwatch 2: first look on 1 private test clip (added 2026-12-07)
+
+Data: 1 private test clip of the practice range (29 s, 1600 x 900, 60 frames each second, AV1 at 5.0 Mbit/s). The integrator read it at 2 samples each second, by eye, and took the places of the signs with plain colour masks. No detector ran. The clip has no other player: it shows where the signs are, and it does not show how good a rule is.
+
+1. The clip has 8 kills of the player: 2 single kills, then 6 kills that the game counts from `DOUBLE KILL` to `SEXTUPLE KILL`.
+2. **The notice below the crosshair.** One red box for each kill, with an icon, the name of the target and a number. The box is in the middle of the width (x 0.50). It is 0.09 to 0.12 of the width wide (the width follows the name) and 0.027 of the height high. Its top is at y 0.70. For 2 or more kills in a short time the game writes a line above the boxes: then the first box is at y 0.74, and the next box is at y 0.78. A box stays 2.0 to 2.5 s (4 to 6 samples).
+3. **The kill feed at the top right.** One row for each kill: a blue plate with the name and the hero icon of the killer, an icon of the weapon or the ability, an arrow, and a red plate with the hero icon and the name of the target. The right end of a row is at x 0.98 to 0.99. The left end of the blue plate is at x 0.75 or more in this clip. A row is 0.033 of the height high, the rows are 0.038 of the height apart, and the first row is at y 0.03. A new row comes at the top. A row stays about 6.5 s (13 samples). The clip shows 4 rows at most.
+4. **The name of the player.** The HUD at the bottom left shows a portrait of the hero of the player, and the name of the player on a plate below the health bar (about x 0.09 to 0.21, y 0.88 to 0.93). A kill feed row shows the same name beside the hero icon. The 2 names have about the same size (a letter is 10 to 11 px high at 900p). The name at the bottom left is tilted by some degrees. The portrait at the bottom left and the hero icon of the kill feed are different pictures of the hero.
+5. Each row of this clip is a row of the player. So the clip does not show which part of a row is the mark of the own row. A bright streak at the left end of the blue plate is in each row of the clip.
+6. With a fast move of the camera, the codec blurs both signs in single samples. The live recorder reads pictures with no compression.
+7. Not in the clip: a death, an assist, a teammate, an enemy player, a real fight, the kill cam, the Play of the Game.
