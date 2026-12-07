@@ -24,6 +24,8 @@ import type {
   GameProgram,
   GameScan,
   GpuInfo,
+  HighlightGame,
+  HighlightsUsage,
   HotkeyTestResult,
   InputDevice,
   LevelColumn,
@@ -72,6 +74,19 @@ export interface Backend {
   /** Starts the OS drag-out. Call it from `dragstart`. */
   startDrag(paths: string[]): Promise<void>;
   openFolder(path: string): Promise<void>;
+  /** The cap meter and `Expires next` of the list `Highlights`. */
+  highlightsUsage(): Promise<HighlightsUsage>;
+  /** `Keep` (K): the clip moves to the list `Clips`. The card at its new path. Works while the editor holds the clip. */
+  keepClip(path: string): Promise<ClipMeta>;
+  /** `Undo` of `Keep`: the clip goes back into the list `Highlights`. The card at its new path. */
+  unkeepClip(path: string): Promise<ClipMeta>;
+  /** The user selected a clip: no newer clip replaces it. Rejects with `clip not found` when the recorder deleted it. */
+  touchClip(path: string): Promise<void>;
+  /** The editor opens a clip: touch it, then hold its file ("In use") until `releaseClip`. Call it before the video loads. */
+  holdClip(path: string): Promise<void>;
+  releaseClip(path: string): Promise<void>;
+  /** The games with a detector and their kinds: the rows of Settings > Highlights follow them. */
+  highlightGames(): Promise<HighlightGame[]>;
   readConfig(): Promise<Config>;
   writeConfig(config: Config): Promise<Config>;
   predictExport(request: ExportPredictionRequest): Promise<ExportPrediction>;
@@ -189,6 +204,13 @@ const tauriBackend: Backend = {
   revertToOriginal: (path) => invoke("revert_to_original", { path }),
   startDrag: (paths) => invoke("start_drag", { paths }),
   openFolder: (path) => invoke("open_folder", { path }),
+  highlightsUsage: () => invoke("highlights_usage"),
+  keepClip: (path) => invoke("keep_clip", { path }),
+  unkeepClip: (path) => invoke("unkeep_clip", { path }),
+  touchClip: (path) => invoke("touch_clip", { path }),
+  holdClip: (path) => invoke("hold_clip", { path }),
+  releaseClip: (path) => invoke("release_clip", { path }),
+  highlightGames: () => invoke("highlight_games"),
   readConfig: () => invoke("read_config"),
   writeConfig: (config) => invoke("write_config", { config }),
   predictExport: (request) => invoke("predict_export", { request }),

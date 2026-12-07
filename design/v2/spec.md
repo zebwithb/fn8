@@ -3362,7 +3362,7 @@ Each word has one example with invented numbers.
 | 15 | `No detection` | State of a game. Tag of the top bar. Title of an info bar. | fn8 records the game and cannot find its screen elements. It saves no clip by itself. | A Valorant update moves the kill banner. fn8 shows `NO DETECTION`. You still clip with F8. |
 | 16 | `Not supported` | State of a game | The game that records has no detector | You play Elden Ring: its row shows `Not supported`, and its switch is off. |
 | 17 | The tag `HIGHLIGHTS` | The end of the recorder status in the top bar | fn8 looks for highlights in the game that records now | The top bar shows `Valorant · 30 s · 20 MB` and then `HIGHLIGHTS` in a frame. |
-| 18 | `Check update`, `Turn off` | Buttons of the info bar `No detection` | Look for a new fn8 now. Stop the highlights for this game. | After `Turn off`, the row `Valorant` is off, and the info bar goes away. |
+| 18 | `Turn off` | Button of the info bar `No detection` | Stop the highlights for this game. Step 1 has no button `Check update` (section 20.6). | After `Turn off`, the row `Valorant` is off, and the info bar goes away. |
 | 19 | `Sound` | Row of Settings > Highlights, a switch | fn8 plays the save sound when it saves a clip by itself | Off: you hear nothing at a kill. On: the save sound plays 4 s after the kill. |
 | 20 | `Games` | Head of the list in Settings > Highlights | The games in which fn8 finds highlights | `Valorant` and `Overwatch 2`, each with a switch |
 | 21 | `Next highlight`, `Previous highlight` | Keys list of the editor (N, Shift+N) | The playhead goes to the next or the previous diamond | The playhead is at 0:14. N moves it to the kill at 0:19. |
@@ -3391,7 +3391,7 @@ No word of sections 1 to 19 goes away. `Sound` and `Cap` are words of the sectio
 | `library-highlights-kept.html` | After K on the newest clip: the card is gone, the counts of the tabs changed, and the snackbar `Kept` has `Undo` |
 | `library-highlights-empty.html` | fn8 watches Valorant, and the list has no clip: the diamond, `No highlights yet` and a help glyph |
 | `library-highlights-clips.html` | The list `Clips`: the kept clip `3 KILLS` is a clip as each other, with `Copy` and the star. 3 older clips have a label too. |
-| `library-highlights-lost.html` | The info bar `No detection` above the grid, with `Check update` and `Turn off` |
+| `library-highlights-lost.html` | The info bar `No detection` above the grid, with `Turn off` (step 1: the picture of the game is not 16:9) |
 | `editor-highlights.html` | The clip `3 KILLS` in the editor: the highlights lane with 3 diamonds, a line from each diamond through the video, the label and `Keep` in the header |
 | `tray-highlights.html` | A sheet: the line of the tray menu and the tooltip in each state, and the signs of a save |
 | `components-highlights.html` | A sheet: the rule of the clips in 9 pictures (6 cases and 3 edge cases), each state of the card, the tabs (also with counts of 4 digits), the cap meter, the toolbars, the snackbars, the card menu, the Keys lists, the 5 top bars (1 with a long name of a game), the 5 states of a game, the 2 info bars, the lane with each kind of mark, the 2 symbols |
@@ -3500,6 +3500,7 @@ Rules:
 6. The count at the right of `Games` is the count of the games with a detector. The row of a game with no detector is not in the count.
 7. A switch of a game that is off stops the detector for that game only. F8 and the buffer do not change.
 8. The 5 switches of the kinds have no disabled state. With each of them off, fn8 saves no clip by itself, and the detector does no work.
+9. The rows of the kinds follow the detectors (decision of the integrator, brief of WP-AC8, decision 1). A row shows only if the detector of a game gives that kind: a kill gives `Kill` and `Multi-kill`, a death gives `Death`, an ace gives `Ace`, a clutch gives `Clutch`. Step 1 has Valorant with kills and deaths, so the app shows 3 rows. The mockups show the 5 rows of the 2 games of the design. A kind with no row keeps its value in the settings. The check of the UI fails when `Save highlights` is on and the section shows no kind or no game.
 
 ### 20.5 Library: the 2 lists
 
@@ -3583,8 +3584,8 @@ The top bar:
 
 The info bar `No detection`:
 
-1. Mark: warning. Title: `No detection`. Data: the game and the time when the detection stopped (`Valorant · 21:44`). A help glyph. Buttons: `Check update` (inverse) and `Turn off`.
-2. `Check update` does the same as `Check` of Settings > App > `Version` and shows that section. A game update that moves the screen elements needs a new fn8.
+1. Mark: warning. Title: `No detection`. Data: the game and the time when the detection stopped (`Valorant · 21:44`). A help glyph. Button: `Turn off`.
+2. Step 1 of the detector has 2 tests (`status.highlights.lost.reason`), and neither is a game update (decision of the integrator, brief of WP-AC8, decision 2). So the bar has no button `Check update`, and its tooltip follows the reason: `picture_shape` (the picture of the game is not 16:9) or `black_bars` (a 4:3 picture in a 16:9 frame). Section 20.10 gives both texts. The tooltip of the row of the game (`title`) follows the reason in the same way.
 3. `Turn off` turns the switch of that game off in Settings > Highlights. The bar goes away.
 4. The bar stays after the game closes. It goes away when the detection works again, after `Turn off`, or after an fn8 update.
 5. The state is not an error: F8 and the buffer work. So the mark is the warning mark, and the tray keeps the icon of Buffering.
@@ -3668,7 +3669,8 @@ The tray belongs to `fn8.exe`. The icons, the clicks and the items of the menu s
 
 | Info bar | Mark | Data | Tooltip | Buttons | Where |
 |---|---|---|---|---|---|
-| `No detection` | Warning | The game and the time | `fn8 cannot find the kill banner of Valorant, so it saves no highlights until an fn8 update, but F8 works.` | `Check update`, `Turn off` | Library (both lists), Settings > Highlights |
+| `No detection`, the picture is not 16:9 (`picture_shape`) | Warning | The game and the time | `fn8 reads the kill feed only in a 16:9 picture, so it saves no highlights now, but F8 works.` | `Turn off` | Library (both lists), Settings > Highlights |
+| `No detection`, black bars (`black_bars`) | Warning | The game and the time | `The picture has black bars, so fn8 cannot read the kill feed and saves no highlights, but F8 works.` | `Turn off` | Library (both lists), Settings > Highlights |
 | `Clips expire` | Warning | The count and the size | `The list is over this cap, so the next save moves its oldest clips to the Recycle Bin.` | `Undo` | Settings > Highlights, below `Cap` |
 
 | Snackbar | Symbol | Text | Then |
@@ -3688,7 +3690,7 @@ The tray belongs to `fn8.exe`. The icons, the clicks and the items of the menu s
 | Highlights lane | `role="group"` with the name `Highlights`. Each mark: `Kill at 0:19.0`. |
 | Help glyphs | `Help: ` and the name of the row |
 
-Each tooltip is 1 sentence of 20 words or fewer. Each label has 1 to 3 words. Each button has 1 or 2 words. The name of the game and the time in a text are data. The tooltip of `No detection` names the screen element that WP-AC1 selects for the game (`kill banner` is the example).
+Each tooltip is 1 sentence of 20 words or fewer. Each label has 1 to 3 words. Each button has 1 or 2 words. The name of the game and the time in a text are data. The 2 tooltips of `No detection` follow the 2 tests of step 1 of the detector (section 20.6). The row of the game has the short form as its `title`: `fn8 reads the kill feed of Valorant only in a 16:9 picture`, or `The picture of Valorant has black bars`.
 
 ### 20.11 Keys
 

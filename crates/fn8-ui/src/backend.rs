@@ -19,6 +19,7 @@ use crate::clipboard::{FileClipboard, swap_original};
 use crate::config_store::{parse_config, read_config_file, update_config_toml, write_config_file};
 use crate::error::BackendError;
 use crate::export_queue::{ExportTask, SubtitlesTask};
+use crate::highlights::{HighlightGame, HighlightsUsage};
 use crate::types::{
     ClipFilter, DeletedClip, ExportOutput, ExportPrediction, ExportPredictionRequest,
     ExportRequest, ExportTarget, GpuInfo, HotkeyTestResult, InputDevice, LibraryClip, StorageUsage,
@@ -155,6 +156,35 @@ pub trait Backend: Send + Sync {
     /// Show `path` in File Explorer: a folder opens, a file opens its folder
     /// with the file selected.
     fn open_folder(&self, path: &Path) -> Result<(), BackendError>;
+
+    /// The cap meter and `Expires next` of the list `Highlights` (`design/v2/spec.md` section
+    /// 20.5).
+    fn highlights_usage(&self) -> Result<HighlightsUsage, BackendError>;
+
+    /// `Keep` (K): the clip of the list `Highlights` at `path` moves to the list `Clips`
+    /// (`fn8_library::Library::keep`). Returns the card at its new path. Works while the
+    /// editor or a job holds the file ([`crate::highlights::ClipHolds`]).
+    fn keep_clip(&self, path: &Path) -> Result<LibraryClip, BackendError>;
+
+    /// `Undo` of `Keep`: the kept clip at `path` goes back into the list `Highlights`
+    /// (`fn8_library::Library::unkeep`). Returns the card at its new path.
+    fn unkeep_clip(&self, path: &Path) -> Result<LibraryClip, BackendError>;
+
+    /// The user selected the clip at `path` (spec section 20.3, rule 7): no newer clip
+    /// replaces it from now on. [`BackendError::NotFound`]: the clip is gone (the recorder
+    /// replaced or expired it), so its card goes away.
+    fn touch_clip(&self, path: &Path) -> Result<(), BackendError>;
+
+    /// The editor opens the clip at `path`: touch it, then hold its file so that the cap and
+    /// the replace cannot move it while the editor shows it. Before the editor reads the file.
+    fn hold_clip(&self, path: &Path) -> Result<(), BackendError>;
+
+    /// The editor closed the clip at `path`: end its hold.
+    fn release_clip(&self, path: &Path);
+
+    /// The games with a detector and their kinds: the rows of Settings > Highlights follow
+    /// them.
+    fn highlight_games(&self) -> Vec<HighlightGame>;
 
     /// Read the user configuration.
     fn read_config(&self) -> Result<Config, BackendError>;
@@ -318,6 +348,10 @@ pub struct MockAuditLog {
     pub opened_folders: Vec<PathBuf>,
     /// Number of times `save_now` was invoked.
     pub save_now_count: usize,
+    /// Paths passed to `touch_clip` and `hold_clip`, in order.
+    pub touched_paths: Vec<PathBuf>,
+    /// The paths that the editor holds now (`hold_clip` without its `release_clip`).
+    pub held_paths: Vec<PathBuf>,
 }
 
 #[derive(Debug)]
@@ -694,6 +728,65 @@ impl Backend for MockBackend {
         let mut state = self.state.lock().expect("mock backend mutex poisoned");
         state.audit.opened_folders.push(path.to_path_buf());
         Ok(())
+    }
+
+    /// The sample clips are F8 clips: the list `Highlights` of the mock is empty.
+    fn highlights_usage(&self) -> Result<HighlightsUsage, BackendError> {
+        let config = self.read_config()?;
+        let state = self.state.lock().expect("mock backend mutex poisoned");
+        let root = config
+            .storage
+            .folder
+            .unwrap_or_else(|| state.clip_folder.clone());
+        Ok(HighlightsUsage {
+            used_bytes: 0,
+            cap_bytes: config.highlights.cap(),
+            clip_count: 0,
+            expiring: Vec::new(),
+            over_count: 0,
+            over_bytes: 0,
+            folder: root.join(fn8_library::HIGHLIGHTS_FOLDER),
+        })
+    }
+
+    /// No sample clip is in the list `Highlights`: `NotListed`, as the library answers.
+    fn keep_clip(&self, path: &Path) -> Result<LibraryClip, BackendError> {
+        let state = self.state.lock().expect("mock backend mutex poisoned");
+        state.clip(path)?;
+        Err(fn8_library::LibraryError::NotListed(path.to_path_buf()).into())
+    }
+
+    /// No sample clip was kept: `NotKept`, as the library answers.
+    fn unkeep_clip(&self, path: &Path) -> Result<LibraryClip, BackendError> {
+        let state = self.state.lock().expect("mock backend mutex poisoned");
+        state.clip(path)?;
+        Err(fn8_library::LibraryError::NotKept(path.to_path_buf()).into())
+    }
+
+    fn touch_clip(&self, path: &Path) -> Result<(), BackendError> {
+        let mut state = self.state.lock().expect("mock backend mutex poisoned");
+        state.clip(path)?;
+        state.audit.touched_paths.push(path.to_path_buf());
+        Ok(())
+    }
+
+    fn hold_clip(&self, path: &Path) -> Result<(), BackendError> {
+        let mut state = self.state.lock().expect("mock backend mutex poisoned");
+        state.clip(path)?;
+        state.audit.touched_paths.push(path.to_path_buf());
+        state.audit.held_paths.push(path.to_path_buf());
+        Ok(())
+    }
+
+    fn release_clip(&self, path: &Path) {
+        let mut state = self.state.lock().expect("mock backend mutex poisoned");
+        if let Some(at) = state.audit.held_paths.iter().position(|p| p == path) {
+            state.audit.held_paths.remove(at);
+        }
+    }
+
+    fn highlight_games(&self) -> Vec<HighlightGame> {
+        mock_highlight_games()
     }
 
     fn read_config(&self) -> Result<Config, BackendError> {
@@ -1211,6 +1304,26 @@ fn sanitize_stem(raw: &str) -> Result<String, BackendError> {
 /// Clip folder of the sample data. It does not exist on disk.
 pub fn default_mock_clip_folder() -> PathBuf {
     PathBuf::from(r"C:\Users\Sam\Videos\fn8")
+}
+
+/// The games with a detector of the mock and of the mockups of `design/v2/spec.md` section
+/// 20: Valorant and Overwatch 2, each with each kind. The real list of this build is
+/// [`crate::highlights::detector_games`] (step 1: Valorant with kills and deaths).
+pub fn mock_highlight_games() -> Vec<HighlightGame> {
+    use fn8_types::highlight::HighlightKind;
+    let kinds = vec![
+        HighlightKind::Kill,
+        HighlightKind::Ace,
+        HighlightKind::Clutch,
+        HighlightKind::Death,
+    ];
+    ["Valorant", "Overwatch 2"]
+        .into_iter()
+        .map(|game| HighlightGame {
+            game: game.into(),
+            kinds: kinds.clone(),
+        })
+        .collect()
 }
 
 /// Canonical sample recorder [`Status`] used by [`MockBackend`] and contract fixtures.

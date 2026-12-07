@@ -59,6 +59,7 @@
   } from "../edits";
   import { followExport, originalOf } from "../exports";
   import { approxTime, clock, dateText, duration, exportFailure, fileName, format, limitMb, mb, seconds, timeOfDay } from "../format";
+  import { cardLabel, isListed } from "../highlights";
   import { Player, type PlayerLanes } from "../player";
   import type {
     ClipEdits,
@@ -120,6 +121,11 @@
   let card = $state<ClipMeta | null>(null);
   let clip = $state<ClipMeta | null>(null);
   let missing = $state(false);
+  /** The clip of the list Highlights that this editor holds ("In use", design/v2/spec.md section 20.5): `releaseClip` at the close. */
+  let heldPath: string | null = null;
+  let closed = false;
+  /** `Keep` of the header was clicked: the button shows `Kept` (spec section 20.7, rule 7). */
+  let keptHere = $state(false);
   /** Each edit makes a new value (src/lib/edits.ts), so the value needs no deep state. */
   let edits = $state.raw<ClipEdits>(newEdits(1));
   /** False until the stored edits are loaded: nothing is stored before. */
@@ -757,6 +763,35 @@
   }
 
   /**
+   * `Keep` (K, spec sections 20.5 and 20.7): the clip moves to the list Clips. The editor keeps
+   * its hold on the new path, and the address follows the clip without a new editor.
+   */
+  async function keepNow(): Promise<boolean> {
+    if (!clip || !card || !isListed(card)) return true;
+    try {
+      await flushEdits();
+      const kept = await backend.keepClip(clip.path);
+      card = kept;
+      clip = originalOf(kept);
+      if (heldPath !== null) heldPath = kept.path;
+      keptHere = true;
+      window.history.replaceState(window.history.state, "", `#/editor/${encodeURIComponent(kept.path)}`);
+      return true;
+    } catch (err) {
+      showSnack({ icon: "cross", text: "Failed" });
+      console.warn(errorText(err));
+      return false;
+    }
+  }
+
+  /** N and Shift+N: the playhead goes to the next or the previous highlight. */
+  function jumpMark(step: 1 | -1) {
+    const times = (card?.highlight?.marks ?? []).map((mark) => mark.at_ms).sort((a, b) => a - b);
+    const next = step > 0 ? times.find((ms) => ms > playheadMs + 1) : times.findLast((ms) => ms < playheadMs - 1);
+    if (next !== undefined) seek(next);
+  }
+
+  /**
    * `Save` (Ctrl+S, design/v2/spec.md section 16.4): a job that renders the edits for the
    * selected target into the edited version of the clip. It copies nothing (the owner's
    * answer 2). With no edit and a target that gives the clip as it is, it does what Original
@@ -764,6 +799,8 @@
    */
   async function save() {
     if (mainState !== "save") return;
+    // A Save keeps a clip of the list Highlights: it has work of the user (spec section 20.5).
+    if (!(await keepNow())) return;
     if (!edited && (kind === "original" || alreadyFits)) return revert();
     try {
       await queueSave(false);
@@ -1005,6 +1042,8 @@
     else if (lower === "m") muted = !muted;
     else if (["1", "2", "3", "4"].includes(key)) kind = TARGETS[Number(key) - 1].kind;
     else if (lower === "f") void setFavorite();
+    else if (lower === "n") jumpMark(event.shiftKey ? -1 : 1);
+    else if (lower === "k" && card && isListed(card)) void keepNow();
     else if (key === "F2") renaming = true;
     else if (key === "Delete" && (selectedText !== null || selectedLine !== null)) removeTool();
     else if (key === "Delete") void remove();
@@ -1019,6 +1058,21 @@
       if (!listed) {
         missing = true;
         return;
+      }
+      // A clip of the list Highlights: touched and held before the editor reads its file, so
+      // that the recorder neither replaces it nor moves it to the Recycle Bin (spec 20.3 rule 7, 20.5).
+      if (isListed(listed)) {
+        try {
+          await backend.holdClip(listed.path);
+        } catch {
+          missing = true;
+          return;
+        }
+        heldPath = listed.path;
+        if (closed) {
+          void backend.releaseClip(listed.path);
+          return;
+        }
       }
       // The editor edits the original; the card shows the current version.
       const found = originalOf(listed);
@@ -1081,6 +1135,8 @@
       .catch((err) => console.warn(errorText(err)));
     window.addEventListener("keydown", onWindowKey);
     return () => {
+      closed = true;
+      if (heldPath !== null) void backend.releaseClip(heldPath);
       window.removeEventListener("keydown", onWindowKey);
       clearTimeout(saveTimer);
       clearTimeout(newTimer);
@@ -1241,10 +1297,16 @@
           {c.game} · {dateText(c.created_unix_ms)}, {timeOfDay(c.created_unix_ms)} · {duration(c.duration_ms)} · {format(c.width, c.height, c.fps)}
         </p>
       </div>
+      {#if card && cardLabel(card)}<span class="highlight-tag">{cardLabel(card)}</span>{/if}
       {#if card?.edited}
         <SizeBadge bytes={card.bytes} limit={card.limit_bytes} edited title="Edited version. Original: {mb(c.bytes)} MB." />
       {:else}
         <SizeBadge bytes={c.bytes} limit={clipLimit} />
+      {/if}
+      {#if keptHere}
+        <button class="btn keep-btn" type="button" data-state="kept" aria-disabled="true"><span class="btn-state"><Icon name="check" />Kept</span></button>
+      {:else if card && isListed(card)}
+        <button class="btn keep-btn" type="button" data-state="keep" title="Keep this clip (K)" onclick={() => void keepNow()}>Keep<span class="hint">K</span></button>
       {/if}
       {#if copyJob}
         {@const waitText = copyJob.state.kind === "running" ? `${percentOf(copyJob)}%` : "queued"}
@@ -1526,6 +1588,8 @@
         }}
         onsubtime={(index, mode, ms) => commit(moveLineTime(edits, index, mode, ms, c.duration_ms), `line-time-${index}`)}
         oncolumns={(n) => (columns = n)}
+        marks={card?.highlight?.marks ?? []}
+        onmark={seek}
       />
     </section>
 
@@ -1758,7 +1822,8 @@
     </aside>
   </div>
   {#if app.keysOpen}<KeysList items={EDITOR_KEYS} />{/if}
-  <StatusBar mode="Editor"><span class="path" data-content>{fileName(c.path)}</span></StatusBar>
+  <!-- A clip of the list Highlights shows its folder (design/v2/spec.md section 20.7, rule 8). -->
+  <StatusBar mode="Editor"><span class="path" data-content>{card && isListed(card) ? "Highlights\\" : ""}{fileName(c.path)}</span></StatusBar>
 {:else}
   <div class="empty">
     {#if missing}

@@ -40,6 +40,10 @@ export const ICONS = {
   "state-buffering": "M1 1 H15 V15 H1 Z M3 3 V13 H13 V3 Z M5 5 H11 V11 H5 Z",
   "state-saving": "M1 1 H15 V15 H1 Z M7 4 V8 H4 L8 12 L12 8 H9 V4 Z",
   "state-error": "M8 1 L15.5 14.5 H0.5 Z M7 6 V10 H9 V6 Z M7 11.5 V13.5 H9 V11.5 Z",
+  /** A highlight: a kill, an ace, a clutch (design/v2/build.py `highlight`): a solid diamond. */
+  highlight: "M8 1.5 L14.5 8 L8 14.5 L1.5 8 Z",
+  /** A death of the player (design/v2/build.py `highlight-off`): a diamond that is a frame. */
+  "highlight-off": "M8 1.5 L14.5 8 L8 14.5 L1.5 8 Z M8 4.5 L4.5 8 L8 11.5 L11.5 8 Z",
 } as const;
 
 export type IconName = keyof typeof ICONS;

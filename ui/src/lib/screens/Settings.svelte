@@ -37,6 +37,7 @@
   } from "../types";
   import { checkButton } from "../update_check";
   import GamesSection, { GAMES_KEYS } from "./GamesSection.svelte";
+  import HighlightsSection from "./HighlightsSection.svelte";
 
   // The settings (design/v2/spec.md section 7): one section at a time, one
   // row for each setting, a help glyph for each explanation. A change
@@ -44,7 +45,7 @@
 
   let { section, startTest = false }: { section: string; startTest?: boolean } = $props();
 
-  const SECTIONS = ["Clip", "Capture", "Audio", "Save", "Storage", "Games", "Subtitles", "App"] as const;
+  const SECTIONS = ["Clip", "Capture", "Audio", "Save", "Storage", "Games", "Highlights", "Subtitles", "App"] as const;
   type Section = (typeof SECTIONS)[number];
   const KEYS: [string, string][] = [
     ["Tab", "Next"],
@@ -875,6 +876,8 @@
           {@render row("Cap", c.storage.cap_bytes === null ? TIP_NO_CAP : TIP_CAP, cap)}
         {:else if current === "Games"}
           <GamesSection games={c.games} save={(games) => update((next) => (next.games = $state.snapshot(games)))} />
+        {:else if current === "Highlights"}
+          <HighlightsSection highlights={c.highlights} save={(highlights) => update((next) => (next.highlights = $state.snapshot(highlights)))} />
         {:else if current === "Subtitles"}
           {@const model = app.model}
           {@const ready = model?.state === "ready"}

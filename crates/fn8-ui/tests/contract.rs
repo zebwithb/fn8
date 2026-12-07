@@ -9,6 +9,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use fn8_export::FontFamily;
 use fn8_games::{Game, GameIndex, IndexFile, PcFolders, Source, can_be_library, paths};
@@ -16,25 +17,30 @@ use fn8_subtitles::{DownloadFailure, ModelState};
 use fn8_types::budget::Resolution;
 use fn8_types::clip::ClipMeta;
 use fn8_types::config::{
-    AdvancedConfig, Config, EncodeProfile, EncoderSpeed, GamesConfig, SizeMode,
+    AdvancedConfig, Config, EncodeProfile, EncoderSpeed, GamesConfig, HighlightsConfig, SizeMode,
 };
 use fn8_types::edit::{
     ClipEdits, Part, Speed, SubtitleKind, SubtitlePosition, SubtitleSize, SubtitleStyle, TextItem,
     TextSize, TrackMix, Transcript, VoiceTrack,
 };
 use fn8_types::events::RecorderState;
-use fn8_types::highlight::{DetectionState, HighlightsStatus, LostDetection, LostReason};
+use fn8_types::highlight::{
+    DetectionState, HighlightLabel, HighlightsStatus, LostDetection, LostReason,
+};
 use fn8_types::ipc::Status;
 use fn8_types::tracks::TrackId;
-use fn8_ui::backend::{default_mock_clip_folder, sample_clips, sample_status};
+use fn8_ui::backend::{
+    default_mock_clip_folder, mock_highlight_games, sample_clips, sample_status,
+};
 use fn8_ui::config_store::{parse_config, read_config_file, write_config_file};
+use fn8_ui::highlights::expires_room;
 use fn8_ui::{
-    AppInfo, Backend, BackendError, ClipCopy, ClipFilter, ClipSort, DeletedClip, ExportOutput,
-    ExportPrediction, ExportPredictionRequest, ExportRequest, ExportState, ExportTarget,
-    ExportTask, GameProgram, GameScan, GpuInfo, HotkeyTestResult, InputDevice, JobKind,
-    LibraryClip, LogExport, LogExportError, MockBackend, PcCheck, QueuedExport, RunningProgram,
-    StorageUsage, SubtitlesRequest, SubtitlesStart, SubtitlesTask, TrackAudio, UiEvent, UpdateInfo,
-    predict_export_budget,
+    AppInfo, Backend, BackendError, ClipCopy, ClipFilter, ClipList, ClipSort, DeletedClip,
+    ExportOutput, ExportPrediction, ExportPredictionRequest, ExportRequest, ExportState,
+    ExportTarget, ExportTask, GameProgram, GameScan, GpuInfo, HighlightGame, HighlightsUsage,
+    HotkeyTestResult, InputDevice, JobKind, LibraryClip, LogExport, LogExportError, MockBackend,
+    PcCheck, QueuedExport, RealBackend, RealPaths, RunningProgram, StorageUsage, SubtitlesRequest,
+    SubtitlesStart, SubtitlesTask, TrackAudio, UiEvent, UpdateInfo, predict_export_budget,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -1087,6 +1093,7 @@ fn fixtures_match_the_rust_types() {
         favorites_only: true,
         query: Some("clutch".into()),
         sort: ClipSort::Largest,
+        list: Some(ClipList::Highlights),
     };
     let highlights = default_mock_clip_folder().join("Highlights");
     let events = vec![
@@ -1275,6 +1282,7 @@ fn fixtures_match_the_rust_types() {
         check_fixture("versions.json", &versions()),
         check_fixture("subtitles.json", &subtitles_fixture(&backend, &clips)),
         check_fixture("subtitle_rules.json", &subtitle_rules(&backend, &clips)),
+        check_fixture("highlights.json", &highlights_fixture()),
     ]
     .into_iter()
     .filter_map(Result::err)
@@ -1607,5 +1615,327 @@ fn check_track_audio() -> Result<(), String> {
         Ok(actual) if actual == expected => Ok(()),
         Ok(_) => Err("track_audio.bin is out of date".into()),
         Err(err) => Err(format!("track_audio.bin: {err}")),
+    }
+}
+
+/// The highlights of the list `Highlights` (WP-AC8) for `ui/src/lib/types.ts` and the rules of
+/// the screens that repeat an engine rule (`ui/src/lib/highlights.test.ts`).
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct HighlightsFixture {
+    /// Cards of a real library: each label in the list `Highlights`, a kept clip and an F8
+    /// clip with a label in the list `Clips`. Newest first.
+    cards: Vec<LibraryClip>,
+    /// `highlights_usage` of the real backend with a room that marks the 2 oldest clips.
+    usage: HighlightsUsage,
+    /// `Library::expiring_highlights` for the list of `cards`.
+    expiry: Vec<ExpiryCase>,
+    /// `expires_room` for a limit and for no limit.
+    rooms: Vec<RoomCase>,
+    /// `HighlightLabel::text` of each label.
+    labels: Vec<LabelCase>,
+    /// The games with a detector of this build, and of the mock.
+    games: GameLists,
+    /// `fn8_highlights::watch_state` for each state of the highlights.
+    states: Vec<StateCase>,
+    /// A status in each state, and the info bar `No detection` with each reason.
+    statuses: Vec<HighlightsStatus>,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct ExpiryCase {
+    cap_bytes: u64,
+    room_bytes: u64,
+    /// The clips that expire next, oldest first.
+    expiring: Vec<PathBuf>,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct RoomCase {
+    /// `clip.limit_bytes`.
+    limit_bytes: u64,
+    /// `advanced.size_mode` with Advanced on, or `None` for Advanced off.
+    size_mode: Option<SizeMode>,
+    /// The size of the newest clip of the list.
+    newest_bytes: u64,
+    room_bytes: u64,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct LabelCase {
+    label: HighlightLabel,
+    text: String,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct GameLists {
+    real: Vec<HighlightGame>,
+    mock: Vec<HighlightGame>,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct StateCase {
+    config: HighlightsConfig,
+    /// The game that records, as `Status.game`.
+    game: Option<String>,
+    state: DetectionState,
+}
+
+/// The clip folder of the samples, in the place of the temp folder of the test.
+fn invented_paths<T: Serialize + DeserializeOwned>(value: &T, temp: &Path) -> T {
+    let json = serde_json::to_string(value).unwrap();
+    let escape = |path: &Path| {
+        let quoted = serde_json::to_string(&path.display().to_string()).unwrap();
+        quoted[1..quoted.len() - 1].to_string()
+    };
+    let json = json.replace(&escape(temp), &escape(&default_mock_clip_folder()));
+    serde_json::from_str(&json).unwrap()
+}
+
+fn highlights_fixture() -> HighlightsFixture {
+    use fn8_types::highlight::{HighlightKind::*, HighlightMark};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("clips");
+    let paths = RealPaths {
+        config: dir.path().join("config.toml"),
+        library_db: dir.path().join("library.db"),
+        default_clip_folder: root.clone(),
+        pipe: format!("fn8-ui-contract-{}", std::process::id()),
+    };
+    let library = fn8_library::Library::open(&paths.library_db, &root).unwrap();
+    let folder = library.highlights_folder();
+    fs::create_dir_all(&folder).unwrap();
+    let mark = |kind, at_ms| HighlightMark { kind, at_ms };
+    // 4 December 2026, 21:02:33 to 21:44:12 in Amsterdam, oldest first.
+    let list = [
+        (
+            "21-02-33",
+            17_700_000,
+            HighlightLabel::Death,
+            vec![mark(Death, 26_000)],
+        ),
+        (
+            "21-09-33",
+            18_000_000,
+            HighlightLabel::Kill,
+            vec![mark(Kill, 26_000)],
+        ),
+        (
+            "21-15-33",
+            18_400_000,
+            HighlightLabel::Kills { count: 2 },
+            vec![mark(Kill, 17_000), mark(Kill, 26_000)],
+        ),
+        (
+            "21-22-33",
+            18_800_000,
+            HighlightLabel::Clutch,
+            vec![mark(Clutch, 26_000)],
+        ),
+        (
+            "21-30-33",
+            19_100_000,
+            HighlightLabel::Ace,
+            vec![mark(Kill, 9_000), mark(Kill, 18_000), mark(Ace, 26_000)],
+        ),
+        (
+            "21-41-33",
+            18_600_000,
+            HighlightLabel::Kills { count: 3 },
+            vec![mark(Kill, 19_000), mark(Kill, 22_400), mark(Kill, 26_000)],
+        ),
+        (
+            "21-44-12",
+            18_900_000,
+            HighlightLabel::Kills { count: 3 },
+            vec![mark(Kill, 20_000), mark(Death, 24_500), mark(Kill, 26_000)],
+        ),
+    ];
+    // `day` 4 is 4 December 2026; `time` is the time in Amsterdam (UTC+1) of the file name.
+    let meta = |path: PathBuf, day: i64, time: &str, bytes: u64| {
+        let [hours, minutes, seconds] =
+            [0, 1, 2].map(|at| time.split('-').nth(at).unwrap().parse::<i64>().unwrap());
+        let seconds = (day - 4) * 86_400 + (hours - 1) * 3_600 + minutes * 60 + seconds;
+        ClipMeta {
+            path,
+            game: "Valorant".into(),
+            created_unix_ms: 1_796_342_400_000 + seconds * 1_000,
+            duration_ms: 30_000,
+            bytes,
+            limit_bytes: Some(20_000_000),
+            width: 1600,
+            height: 900,
+            fps: 60,
+            favorite: false,
+            title: None,
+            tracks: Vec::new(),
+        }
+    };
+    for (time, bytes, label, marks) in &list {
+        let path = folder.join(format!("Valorant 2026-12-04 {time}.mp4"));
+        fs::write(&path, b"clip").unwrap();
+        library
+            .add_highlight(&meta(path, 4, time, *bytes), *label, marks)
+            .unwrap();
+    }
+    // An F8 clip of the day before with a label: a clip of the list `Clips`.
+    let f8 = root
+        .join("Valorant")
+        .join("Valorant 2026-12-03 20-11-33.mp4");
+    fs::create_dir_all(f8.parent().unwrap()).unwrap();
+    fs::write(&f8, b"clip").unwrap();
+    library
+        .add(&meta(f8.clone(), 3, "20-11-33", 19_400_000))
+        .unwrap();
+    let four = (0..4)
+        .map(|k| mark(Kill, 14_000 + k * 4_000))
+        .collect::<Vec<_>>();
+    library
+        .set_highlights(&f8, Some(HighlightLabel::Kills { count: 4 }), &four)
+        .unwrap();
+
+    // The room of 5 clips that marks the 2 oldest clips under a cap of 1 GB: Advanced on, a
+    // limit of 183.88 MB.
+    let backend = RealBackend::new(paths, Arc::new(fn8_ui::RecordingRecycler::new())).unwrap();
+    let mut config = Config::default();
+    config.highlights.cap_bytes = 1_000_000_000;
+    config.advanced.enabled = true;
+    config.clip.limit_bytes = 183_880_000;
+    backend.write_config(&config).unwrap();
+    let kept = backend
+        .keep_clip(&folder.join("Valorant 2026-12-04 21-41-33.mp4"))
+        .unwrap();
+    assert!(kept.highlight.as_ref().is_some_and(|h| h.kept));
+    let cards = backend.list_clips(&ClipFilter::default()).unwrap();
+    let usage = backend.highlights_usage().unwrap();
+    assert_eq!(usage.expiring.len(), 2);
+    assert_eq!(usage.clip_count, 6);
+
+    let expiry = [
+        (10_000_000_000, 100_000_000),
+        (100_000_000, 100_000_000),
+        (130_000_000, 20_000_000),
+        // The clips over the cap now (the info bar `Clips expire`): no room.
+        (100_000_000, 0),
+        (1_000_000_000, 1_000_000_000),
+    ]
+    .into_iter()
+    .map(|(cap_bytes, room_bytes)| ExpiryCase {
+        cap_bytes,
+        room_bytes,
+        expiring: library.expiring_highlights(cap_bytes, room_bytes).unwrap(),
+    })
+    .collect();
+
+    let rooms = [
+        (20_000_000, None, 18_900_000),
+        (50_000_000, None, 18_900_000),
+        (500_000_000, Some(SizeMode::Limit), 18_900_000),
+        (20_000_000, Some(SizeMode::Bitrate), 31_200_000),
+        (20_000_000, Some(SizeMode::Quality), 0),
+    ]
+    .into_iter()
+    .map(|(limit_bytes, size_mode, newest_bytes)| {
+        let mut config = Config::default();
+        config.clip.limit_bytes = limit_bytes;
+        if let Some(mode) = size_mode {
+            config.advanced.enabled = true;
+            config.advanced.size_mode = mode;
+        }
+        RoomCase {
+            limit_bytes,
+            size_mode,
+            newest_bytes,
+            room_bytes: expires_room(&config, newest_bytes),
+        }
+    })
+    .collect();
+
+    let labels = [
+        HighlightLabel::Kill,
+        HighlightLabel::Kills { count: 2 },
+        HighlightLabel::Kills { count: 5 },
+        HighlightLabel::Kills { count: 12 },
+        HighlightLabel::Ace,
+        HighlightLabel::Clutch,
+        HighlightLabel::Death,
+    ]
+    .into_iter()
+    .map(|label| LabelCase {
+        label,
+        text: label.text(),
+    })
+    .collect();
+
+    let on = HighlightsConfig {
+        enabled: true,
+        ..HighlightsConfig::default()
+    };
+    let states = [
+        (HighlightsConfig::default(), Some("VALORANT")),
+        (on.clone(), None),
+        (on.clone(), Some("ELDEN RING")),
+        (
+            HighlightsConfig {
+                games_off: vec!["Valorant".into()],
+                ..on.clone()
+            },
+            Some("VALORANT"),
+        ),
+        (on.clone(), Some("VALORANT")),
+        // No kind of the detector of step 1 (kills and deaths) has its switch on.
+        (
+            HighlightsConfig {
+                multi_kill: false,
+                ..on.clone()
+            },
+            Some("VALORANT"),
+        ),
+    ]
+    .into_iter()
+    .map(|(config, game)| StateCase {
+        state: fn8_highlights::watch_state(&config, game),
+        game: game.map(str::to_string),
+        config,
+    })
+    .collect();
+
+    let lost = |reason| LostDetection {
+        game: "VALORANT".into(),
+        since_ms: 1_796_376_240_000,
+        reason,
+    };
+    let statuses = vec![
+        HighlightsStatus {
+            state: DetectionState::Watching,
+            lost: None,
+        },
+        HighlightsStatus {
+            state: DetectionState::Lost,
+            lost: Some(lost(LostReason::PictureShape)),
+        },
+        HighlightsStatus {
+            state: DetectionState::Lost,
+            lost: Some(lost(LostReason::BlackBars)),
+        },
+        // The game closed: the info bar stays (spec 20.6, info bar, rule 4).
+        HighlightsStatus {
+            state: DetectionState::Idle,
+            lost: Some(lost(LostReason::PictureShape)),
+        },
+    ];
+
+    HighlightsFixture {
+        cards: invented_paths(&cards, &root),
+        usage: invented_paths(&usage, &root),
+        expiry: invented_paths(&expiry, &root),
+        rooms,
+        labels,
+        games: GameLists {
+            real: fn8_ui::highlights::detector_games(),
+            mock: mock_highlight_games(),
+        },
+        states,
+        statuses,
     }
 }

@@ -23,7 +23,7 @@
   import { keptSegments, speedParts, splitsOf, SPEED_FACTOR } from "../edits";
   import { clock, seconds } from "../format";
   import { lineText, MIN_LINE_MS, trackMuted } from "../subtitles";
-  import type { ClipEdits, Segment } from "../types";
+  import type { ClipEdits, HighlightMark, Segment } from "../types";
   import { COLUMN_PX, dbText, gainText, wavePath } from "../waveform";
   import GainSlider from "./GainSlider.svelte";
   import Help from "./Help.svelte";
@@ -66,6 +66,8 @@
     onsubedit,
     onsubtime,
     oncolumns,
+    marks = [],
+    onmark,
   }: {
     durationMs: number;
     fps: number;
@@ -102,6 +104,10 @@
     /** A drag in the subtitle lane, or a key on an end of the selected bar: the new start, end, or start of the whole line. */
     onsubtime: (index: number, mode: "start" | "end" | "move", ms: number) => void;
     oncolumns: (columns: number) => void;
+    /** The highlights of the clip (design/v2/spec.md section 20.7): the lane `Highlights`, one diamond for each. */
+    marks?: HighlightMark[];
+    /** A click on a mark: the playhead goes to the highlight. */
+    onmark?: (ms: number) => void;
   } = $props();
 
   let over = $state<HTMLElement | null>(null);
@@ -310,7 +316,13 @@
 
 <svelte:window {onpointermove} {onpointerup} />
 
-<div class="timeline" class:timeline--text={edits.texts.length > 0} class:timeline--subs={lines.length > 0} style:--seconds={totalSeconds}>
+<div
+  class="timeline"
+  class:timeline--highlights={marks.length > 0}
+  class:timeline--text={edits.texts.length > 0}
+  class:timeline--subs={lines.length > 0}
+  style:--seconds={totalSeconds}
+>
   <div class="tl-row tl-row--ruler">
     <div class="tl-head">
       <span class="label">Tracks</span>
@@ -327,6 +339,30 @@
       {/each}
     </div>
   </div>
+  {#if marks.length > 0}
+    <div class="tl-row tl-row--highlights" role="group" aria-label="Highlights">
+      <div class="tl-head"><span class="label">Highlights</span><span class="tl-head-data" data-content>{marks.length}</span></div>
+      <div class="tl-body">
+        {#each marks as mark (mark.at_ms + mark.kind)}
+          {@const name = `${mark.kind[0].toUpperCase()}${mark.kind.slice(1)}`}
+          {@const word = mark.kind === "ace" || mark.kind === "clutch"}
+          {@const end = word && (durationMs - mark.at_ms) / durationMs < 0.12}
+          <button
+            class="highlight-mark"
+            class:highlight-mark--end={end}
+            type="button"
+            data-kind={mark.kind}
+            style:left={end ? undefined : percent(mark.at_ms)}
+            style:right={end ? percent(durationMs - mark.at_ms) : undefined}
+            aria-label="{name} at {clock(mark.at_ms)}"
+            title="{name} · {clock(mark.at_ms)}"
+            onclick={() => onmark?.(mark.at_ms)}
+            ><Icon name={mark.kind === "death" ? "highlight-off" : "highlight"} />{#if word}<span>{name}</span>{/if}</button
+          >
+        {/each}
+      </div>
+    </div>
+  {/if}
   {#if edits.texts.length > 0}
     <div class="tl-row tl-row--text">
       <div class="tl-head">
@@ -462,6 +498,9 @@
     </div>
   {/each}
   <div class="tl-over" bind:this={over}>
+    {#each marks as mark (mark.at_ms + mark.kind)}
+      <div class="highlight-line" style:left={percent(mark.at_ms)}></div>
+    {/each}
     {#each drops as drop (drop.start_ms)}
       <div class="tl-drop" style:left={percent(drop.start_ms)} style:width={percent(drop.end_ms - drop.start_ms)}></div>
     {/each}

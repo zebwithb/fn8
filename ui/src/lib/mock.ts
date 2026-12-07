@@ -23,9 +23,23 @@ import updateInfoFixture from "./fixtures/update_info.json";
 import { codeToVk, fileStem, folderOf, mbps, vkLabel } from "./format";
 import { entryFits, normalize, scanGameOf } from "./games";
 import { type MockGame, MockGames } from "./mock_games";
+import {
+  capVictims,
+  expiringClips,
+  type HighlightScenario,
+  highlightsStatus,
+  labelClips,
+  listedClip,
+  listOldestFirst,
+  MOCK_HIGHLIGHT_GAMES,
+  MOCK_LOST,
+  seedConfig,
+  seedList,
+} from "./mock_highlights";
+import { cardLabel, expiresRoom, gameIsOff } from "./highlights";
 import { MOCK_FONTS, MODEL_DISK_BYTES, MODEL_DOWNLOAD_BYTES, mockTranscript } from "./mock_subtitles";
 import { DEFAULT_STYLE, voicesOf } from "./subtitles";
-import type { FontFamily, GameProgram, GameScan, GameSource, JobKind, ModelState, ScanGame, SubtitlesRequest, SubtitlesStart, SubtitleStyle, Transcript } from "./types";
+import type { FontFamily, GameProgram, GameScan, GameSource, HighlightGame, HighlightLabel, HighlightsUsage, JobKind, LostDetection, ModelState, ScanGame, SubtitlesRequest, SubtitlesStart, SubtitleStyle, Transcript } from "./types";
 import { fitTarget, stableJson } from "./versions";
 import type {
   AppInfo,
@@ -149,6 +163,16 @@ export const SCENARIOS = [
   "press-no-frames",
   "press-test",
   "press-other-day",
+  // Highlights (design/v2/screens/settings-highlights*.html, library-highlights*.html, editor-highlights.html).
+  // `highlights`: on with the 5 kinds, Valorant records, 163 clips of 3.0 GB. `highlights-full`: 536 clips of 10 GB
+  // with 3 that expire next. `highlights-empty`: no clip yet. `highlights-first`: off, the defaults, no game.
+  // `highlights-unsupported`: Elden Ring records. `highlights-lost`: the detection of Valorant stopped (4:3 picture).
+  "highlights",
+  "highlights-full",
+  "highlights-empty",
+  "highlights-first",
+  "highlights-unsupported",
+  "highlights-lost",
 ] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
@@ -239,6 +263,10 @@ export interface MockAuditLog {
   onlineChecks: number;
   /** Calls of `exportLogs`. */
   logExports: number;
+  /** Each touch of a clip: `touchClip`, `holdClip`, a copy, a drag-out, a rename (spec section 20.3, rule 7). */
+  touched: string[];
+  /** The clips that the editor holds now ("In use"). */
+  held: string[];
 }
 
 /** A job of the mock export queue, with the snapshot of the config of its add. A subtitles job has the request of no export (`fit_20mb`, no copy). */
@@ -296,6 +324,8 @@ export class MockBackend implements Backend {
     updateChecks: 0,
     onlineChecks: 0,
     logExports: 0,
+    touched: [],
+    held: [],
   };
   private state: Status | null = structuredClone(statusFixture) as Status;
   /** The game rules of the mock recorder: what the buffer records (WP-G3). */
@@ -345,6 +375,10 @@ export class MockBackend implements Backend {
   private stopModelDownload: (() => void) | null = null;
   /** The length of the mock model download in milliseconds. The tests make it shorter. */
   modelDownloadMs = MODEL_DOWNLOAD_MS;
+  /** The detection that stopped (`highlights-lost`), until the user turns the game or the highlights off. */
+  private lost: LostDetection | null = null;
+  /** The games with a detector (fn8_ui::backend::mock_highlight_games). */
+  private detectors: HighlightGame[] = MOCK_HIGHLIGHT_GAMES;
 
   /** `scenario`: a name of `SCENARIOS`. `theme`: the `ui.theme` of the mock config. */
   constructor(scenario: string | null = null, theme: string | null = null) {
@@ -406,8 +440,21 @@ export class MockBackend implements Backend {
         this.launcherGames = [];
         this.config.games = { ...this.config.games, allow: [], deny: [], folders: [] };
         break;
+      case "highlights-first":
+        this.state = { ...(this.state as Status), state: "off", game: null, game_path: null };
+        break;
+      case "highlights-unsupported":
+        this.state = { ...(this.state as Status), game: "Elden Ring", game_path: "D:\\SteamLibrary\\steamapps\\common\\ELDEN RING\\Game\\eldenring.exe" };
+        break;
       default:
         break;
+    }
+    if (this.scenario.startsWith("highlights")) {
+      const scenario = this.scenario as HighlightScenario;
+      seedConfig(scenario, this.config.highlights);
+      labelClips(this.clips);
+      this.clips.push(...seedList(scenario, this.clipFolder()));
+      if (scenario === "highlights-lost") this.lost = MOCK_LOST;
     }
     // The rules of WP-G3: the game of the status has focus. The scenarios of design/v2/spec.md section 17 change the rules or press Off.
     if (this.scenario === "desktop") this.config.capture.desktop = true;
@@ -843,6 +890,7 @@ export class MockBackend implements Backend {
       game_path: game?.path ?? null,
       watching: wanted === null && this.games.enabled && this.scenario !== "buffer-off",
     };
+    this.state.highlights = highlightsStatus(this.config.highlights, this.state.game, this.lost, this.detectors);
   }
 
   async saveNow(): Promise<void> {
@@ -895,24 +943,130 @@ export class MockBackend implements Backend {
     };
     return this.clips
       .map((c) => this.card(c))
+      .filter((c) => filter.list === undefined || (c.highlight?.listed ? "highlights" : "clips") === filter.list)
       .filter((c) => !filter.favorites_only || c.favorite)
       .filter((c) => game === null || c.game.toLowerCase() === game)
       .filter(
         (c) =>
           query === null ||
-          [c.game, c.title ?? "", c.path.split(/[\\/]/).pop() ?? ""].some((s) => s.toLowerCase().includes(query)),
+          [c.game, c.title ?? "", c.path.split(/[\\/]/).pop() ?? "", cardLabel(c) ?? ""].some((s) => s.toLowerCase().includes(query)),
       )
       .sort(order[filter.sort]);
   }
 
+  /** The storage of the list `Clips`: the list `Highlights` has its own cap. */
   async storageUsage(): Promise<StorageUsage> {
+    const clips = this.clips.filter((c) => !c.highlight?.listed);
     return {
       // Both files of each clip: the original and its edited version.
-      used_bytes: this.clips.reduce((sum, c) => sum + c.bytes + (this.versions.get(c.path)?.facts.bytes ?? 0), 0),
+      used_bytes: clips.reduce((sum, c) => sum + c.bytes + (this.versions.get(c.path)?.facts.bytes ?? 0), 0),
       cap_bytes: this.config.storage.cap_bytes,
-      clip_count: this.clips.length,
+      clip_count: clips.length,
       clip_folder: this.clipFolder(),
     };
+  }
+
+  /** The cap meter and `Expires next` (fn8_ui RealBackend::highlights_usage). */
+  async highlightsUsage(): Promise<HighlightsUsage> {
+    const list = listOldestFirst(this.clips);
+    const cap = Math.min(Math.max(this.config.highlights.cap_bytes, 1_000_000_000), 100_000_000_000);
+    const room = expiresRoom(this.config, list[list.length - 1]?.bytes ?? 0);
+    const over = new Set(expiringClips(this.clips, cap, 0));
+    return {
+      used_bytes: list.reduce((sum, c) => sum + c.bytes + (this.versions.get(c.path)?.facts.bytes ?? 0), 0),
+      cap_bytes: cap,
+      clip_count: list.length,
+      expiring: expiringClips(this.clips, cap, room),
+      over_count: over.size,
+      over_bytes: list.filter((c) => over.has(c.path)).reduce((sum, c) => sum + c.bytes, 0),
+      folder: `${this.clipFolder()}\\Highlights`,
+    };
+  }
+
+  /** `Keep`: the clip moves to `<clip folder>\<Game>\` with its name (` (2)` when the name is taken), as fn8_library::Library::keep. */
+  async keepClip(path: string): Promise<ClipMeta> {
+    const clip = this.find(path);
+    if (!clip.highlight?.listed) throw new Error(`library error: the clip is not in the list Highlights: ${path}`);
+    this.touch(path);
+    this.moveClip(clip, this.freePath(`${this.clipFolder()}\\${clip.game}`, path));
+    clip.highlight = { ...clip.highlight, listed: false, kept: true };
+    return this.card(clip);
+  }
+
+  /** `Undo` of `Keep`: the clip goes back into `<clip folder>\Highlights`. */
+  async unkeepClip(path: string): Promise<ClipMeta> {
+    const clip = this.find(path);
+    if (!clip.highlight?.kept) throw new Error(`library error: the clip is not a kept clip: ${path}`);
+    this.moveClip(clip, this.freePath(`${this.clipFolder()}\\Highlights`, path));
+    clip.highlight = { ...clip.highlight, listed: true, kept: false };
+    return this.card(clip);
+  }
+
+  async touchClip(path: string): Promise<void> {
+    this.touch(path);
+  }
+
+  async holdClip(path: string): Promise<void> {
+    this.touch(path);
+    this.audit.held.push(path);
+  }
+
+  async releaseClip(path: string): Promise<void> {
+    const at = this.audit.held.indexOf(path);
+    if (at >= 0) this.audit.held.splice(at, 1);
+  }
+
+  async highlightGames(): Promise<HighlightGame[]> {
+    return structuredClone(this.detectors);
+  }
+
+  /** fn8_library::Library::touch: `clip not found` for a clip that is gone. */
+  private touch(path: string) {
+    this.find(path);
+    this.audit.touched.push(path);
+  }
+
+  /** The path in `folder` with the name of `path`, or ` (2)`, ` (3)` … when it is taken. */
+  private freePath(folder: string, path: string): string {
+    const stem = fileStem(path);
+    for (let n = 1; ; n += 1) {
+      const candidate = `${folder}\\${stem}${n === 1 ? "" : ` (${n})`}.mp4`;
+      if (!this.clips.some((c) => c.path === candidate)) return candidate;
+    }
+  }
+
+  /** The clip gets `newPath`; its edits, edited version, target and holds follow it. */
+  private moveClip(clip: ClipMeta, newPath: string) {
+    const path = clip.path;
+    const move = <T>(map: Map<string, T>, change: (value: T) => T = (value) => value) => {
+      const value = map.get(path);
+      if (value === undefined) return;
+      map.delete(path);
+      map.set(newPath, change(value));
+    };
+    move(this.edits);
+    move(this.versions, (version) => ({ ...version, path: editedPath(newPath) }));
+    move(this.targets);
+    this.audit.held = this.audit.held.map((held) => (held === path ? newPath : held));
+    clip.path = newPath;
+  }
+
+  /**
+   * Test helper, the recorder of WP-AC7: fn8 saves a clip by itself now, the clip replaces the
+   * clips of `replaces` (deleted for good, never a touched or held clip), and the cap moves the
+   * oldest clips that are not held to the Recycle Bin. Then the event `highlight_saved`.
+   */
+  saveHighlight(label: HighlightLabel, bytes: number, replaces: string[] = []): ClipMeta {
+    const clip = listedClip(this.clipFolder(), Date.now(), this.state?.game ?? "Valorant", label, bytes);
+    this.clips.push(clip);
+    const replaced = replaces.filter((path) => !this.audit.touched.includes(path) && !this.audit.held.includes(path));
+    this.clips = this.clips.filter((c) => !replaced.includes(c.path));
+    const cap = Math.min(Math.max(this.config.highlights.cap_bytes, 1_000_000_000), 100_000_000_000);
+    const expired = capVictims(this.clips, cap, (path) => this.audit.held.includes(path));
+    this.audit.recycled.push(...expired);
+    this.clips = this.clips.filter((c) => !expired.includes(c.path));
+    this.emit({ type: "highlight_saved", path: clip.path, bytes, replaced, expired: expired.length });
+    return this.card(clip);
   }
 
   async setFavorite(path: string, favorite: boolean): Promise<ClipMeta> {
@@ -921,8 +1075,10 @@ export class MockBackend implements Backend {
     return this.card(clip);
   }
 
+  /** A new title touches the clip (fn8_library::Library::set_title, spec section 20.3 rule 7). */
   async setTitle(path: string, title: string | null): Promise<ClipMeta> {
     const clip = this.find(path);
+    this.touch(path);
     clip.title = title?.trim() || null;
     return this.card(clip);
   }
@@ -940,17 +1096,9 @@ export class MockBackend implements Backend {
     if (newPath !== path && this.clips.some((c) => c.path === newPath)) {
       throw new Error(`invalid input: a clip already exists at ${newPath}`);
     }
-    // The edits, the edited version and the target follow the clip.
-    const move = <T>(map: Map<string, T>, change: (value: T) => T = (value) => value) => {
-      const value = map.get(path);
-      if (value === undefined) return;
-      map.delete(path);
-      map.set(newPath, change(value));
-    };
-    move(this.edits);
-    move(this.versions, (version) => ({ ...version, path: editedPath(newPath) }));
-    move(this.targets);
-    clip.path = newPath;
+    // The edits, the edited version and the target follow the clip; a rename touches it.
+    this.touch(path);
+    this.moveClip(clip, newPath);
     return this.card(clip);
   }
 
@@ -976,7 +1124,9 @@ export class MockBackend implements Backend {
     return this.card(clip);
   }
 
+  /** A copy touches each clip first (spec section 20.3, rule 7). */
   async copyToClipboard(paths: string[]): Promise<void> {
+    paths.forEach((path) => this.touch(path));
     this.writeClipboard(this.currentFiles(paths));
   }
 
@@ -1027,6 +1177,7 @@ export class MockBackend implements Backend {
   }
 
   async startDrag(paths: string[]): Promise<void> {
+    paths.forEach((path) => this.touch(path));
     this.audit.dragged.push(this.currentFiles(paths));
   }
 
@@ -1046,6 +1197,8 @@ export class MockBackend implements Backend {
    */
   async writeConfig(config: Config): Promise<Config> {
     this.config = structuredClone(config);
+    // The recorder forgets a stopped detection when the user turns the game or the highlights off.
+    if (this.lost && (!config.highlights.enabled || gameIsOff(config.highlights, this.lost.game))) this.lost = null;
     this.games.setRules({ auto_buffer: config.capture.auto_buffer, desktop: config.capture.desktop });
     this.games.recheck();
     if (this.state !== null) {

@@ -29,6 +29,9 @@ use crate::backend::{Backend, EventSink, Recycler};
 use crate::config_store::{read_config_file, write_config_file};
 use crate::error::BackendError;
 use crate::export_queue::{ExportTask, SubtitlesTask};
+use crate::highlights::{
+    ClipHighlight, ClipHolds, HighlightGame, HighlightsUsage, detector_games, expires_room,
+};
 use crate::types::{
     ClipFilter, DeletedClip, ExportOutput, ExportRequest, ExportTarget, GpuInfo, HotkeyTestResult,
     InputDevice, LibraryClip, StorageUsage, TrackAudio, UiEvent, vk_to_label,
@@ -105,6 +108,11 @@ pub struct RealBackend {
     models: Arc<ModelManager>,
     /// The loaded speech model while subtitles jobs run (about 0.9 GB of RAM).
     engine: Mutex<Option<Arc<Engine>>>,
+    /// The clip files that the editor and the jobs read now: "In use" (WP-AC8).
+    holds: ClipHolds,
+    /// Puts files on the clipboard: [`crate::clipboard::copy_files`]. The tests of this
+    /// module put a function here that leaves the clipboard of the PC alone.
+    copy_files: fn(&[PathBuf]) -> Result<(), BackendError>,
 }
 
 impl RealBackend {
@@ -133,6 +141,8 @@ impl RealBackend {
             deleted_transcripts: Mutex::new(HashMap::new()),
             models: Arc::new(ModelManager::new(ModelStore::new(models_dir))),
             engine: Mutex::new(None),
+            holds: ClipHolds::default(),
+            copy_files: crate::clipboard::copy_files,
         })
     }
 
@@ -171,9 +181,18 @@ impl RealBackend {
             .ok_or_else(|| BackendError::NotFound(path.display().to_string()))
     }
 
-    /// The card of the clip at `path`.
+    /// The card of the clip at `path`, with its highlight data.
     fn card(&self, library: &Library, path: &Path) -> Result<LibraryClip, BackendError> {
-        Ok(LibraryClip::from_record(&self.record(library, path)?))
+        let card = LibraryClip::from_record(&self.record(library, path)?);
+        Ok(card.with_highlight(highlight_of(library.highlights(path)?)))
+    }
+
+    /// Touch each clip of `paths` before the app reads its file (spec 20.3, rule 7): a clip
+    /// that the recorder deleted at the same moment gives `NotFound`.
+    fn touch_all(&self, library: &Library, paths: &[PathBuf]) -> Result<(), BackendError> {
+        paths
+            .iter()
+            .try_for_each(|path| library.touch(path).map_err(not_found))
     }
 
     /// The current version file of each clip of `paths` (copy, drag-out).
@@ -292,6 +311,21 @@ impl fn8_library::Recycler for LibraryRecycler<'_> {
     }
 }
 
+/// The highlight data of a card: only for a clip of the list, a kept clip, or a clip with a
+/// label or marks (an F8 clip with no label has the default values).
+fn highlight_of(data: Option<fn8_library::ClipHighlights>) -> Option<ClipHighlight> {
+    data.filter(|h| h.listed || h.kept || h.label.is_some() || !h.marks.is_empty())
+        .map(ClipHighlight::from)
+}
+
+/// A clip that is gone gives [`BackendError::NotFound`]: the window then removes its card.
+fn not_found(err: LibraryError) -> BackendError {
+    match err {
+        LibraryError::NotFound(path) => BackendError::NotFound(path.display().to_string()),
+        other => other.into(),
+    }
+}
+
 impl Backend for RealBackend {
     fn status(&self) -> Result<Option<Status>, BackendError> {
         self.recorder.status()
@@ -337,7 +371,7 @@ impl Backend for RealBackend {
 
     fn list_clips(&self, filter: &ClipFilter) -> Result<Vec<LibraryClip>, BackendError> {
         let library = self.library()?;
-        let all = match library.records() {
+        let all: Vec<LibraryClip> = match library.records() {
             Ok(records) => records.iter().map(LibraryClip::from_record).collect(),
             // Stored edits that this build cannot read must not hide the library.
             Err(LibraryError::Edits(err)) => {
@@ -350,6 +384,15 @@ impl Backend for RealBackend {
             }
             Err(err) => return Err(err.into()),
         };
+        let mut highlights: HashMap<PathBuf, fn8_library::ClipHighlights> =
+            library.all_highlights()?.into_iter().collect();
+        let all = all
+            .into_iter()
+            .map(|card| {
+                let data = highlights.remove(&card.meta.path);
+                card.with_highlight(highlight_of(data))
+            })
+            .collect();
         Ok(filter.apply(all))
     }
 
@@ -358,13 +401,21 @@ impl Backend for RealBackend {
         self.card(&library, path)
     }
 
+    /// The storage of the list `Clips`: the list `Highlights` has its own cap
+    /// ([`Backend::highlights_usage`]).
     fn storage_usage(&self) -> Result<StorageUsage, BackendError> {
         let config = self.read_config()?;
         let library = self.library()?;
+        let listed = library
+            .all_highlights()?
+            .iter()
+            .filter(|(_, data)| data.listed)
+            .count();
+        let all = library.list(&fn8_library::ClipFilter::default())?.len();
         Ok(StorageUsage {
             used_bytes: library.total_bytes()?,
             cap_bytes: config.storage.cap_bytes,
-            clip_count: library.list(&fn8_library::ClipFilter::default())?.len(),
+            clip_count: all.saturating_sub(listed),
             clip_folder: library.clip_root().to_path_buf(),
         })
     }
@@ -386,12 +437,15 @@ impl Backend for RealBackend {
 
     fn rename_clip(&self, path: &Path, new_stem: &str) -> Result<LibraryClip, BackendError> {
         let library = self.library()?;
-        let new_path = library
-            .rename_file(path, new_stem)
-            .map_err(|err| match err {
-                LibraryError::InvalidName(text) => BackendError::InvalidInput(text),
-                other => other.into(),
-            })?;
+        // The rename touches the clip in the index (spec 20.3, rule 7); the editor may hold it.
+        let suspended = self.holds.suspend(path);
+        let renamed = library.rename_file(path, new_stem);
+        self.holds
+            .resume(renamed.as_deref().unwrap_or(path), suspended);
+        let new_path = renamed.map_err(|err| match err {
+            LibraryError::InvalidName(text) => BackendError::InvalidInput(text),
+            other => not_found(other),
+        })?;
         self.card(&library, &new_path)
     }
 
@@ -413,12 +467,14 @@ impl Backend for RealBackend {
         };
         // The transcript stays with the clip through Undo (it is not in the record).
         let transcript = library.transcript(path).ok().flatten();
-        library
-            .remove(path, &LibraryRecycler(self.recycler.as_ref()))
-            .map_err(|err| match err {
-                LibraryError::Io(io) => BackendError::Recycle(io.to_string()),
-                other => other.into(),
-            })?;
+        let suspended = self.holds.suspend(path);
+        let removed = library.remove(path, &LibraryRecycler(self.recycler.as_ref()));
+        // A clip that did not go keeps its hold; a clip in the Recycle Bin has no file here.
+        self.holds.resume(path, suspended);
+        removed.map_err(|err| match err {
+            LibraryError::Io(io) => BackendError::Recycle(io.to_string()),
+            other => other.into(),
+        })?;
         let clip = LibraryClip::from_record(&record);
         lock(&self.deleted).insert(path.to_path_buf(), record);
         if let Some(transcript) = transcript {
@@ -470,16 +526,95 @@ impl Backend for RealBackend {
         self.card(&library, path)
     }
 
+    /// Touches each clip first (spec 20.3, rule 7), so a replace cannot delete it.
     fn copy_to_clipboard(&self, paths: &[PathBuf]) -> Result<(), BackendError> {
-        crate::clipboard::copy_files(&self.current_files(paths)?)
+        let library = self.library()?;
+        self.touch_all(&library, paths)?;
+        (self.copy_files)(&self.current_files(paths)?)
     }
 
+    /// A drag-out copies the files too: it touches each clip first.
     fn start_drag(&self, paths: &[PathBuf]) -> Result<Vec<PathBuf>, BackendError> {
+        let library = self.library()?;
+        self.touch_all(&library, paths)?;
         self.current_files(paths)
     }
 
     fn open_folder(&self, path: &Path) -> Result<(), BackendError> {
         crate::system::show_in_explorer(path)
+    }
+
+    fn highlights_usage(&self) -> Result<HighlightsUsage, BackendError> {
+        let config = self.read_config()?;
+        let library = self.library()?;
+        let listed: Vec<PathBuf> = library
+            .all_highlights()?
+            .into_iter()
+            .filter(|(_, data)| data.listed)
+            .map(|(path, _)| path)
+            .collect();
+        // `all_highlights` is newest first: the first clip of the list is the newest.
+        let newest_bytes = match listed.first() {
+            Some(path) => library.get(path)?.map_or(0, |meta| meta.bytes),
+            None => 0,
+        };
+        let cap_bytes = config.highlights.cap();
+        // The clips over the cap now: the next save moves them to the Recycle Bin.
+        let over = library.expiring_highlights(cap_bytes, 0)?;
+        let mut over_bytes = 0;
+        for path in &over {
+            over_bytes += library.get(path)?.map_or(0, |meta| meta.bytes);
+        }
+        Ok(HighlightsUsage {
+            used_bytes: library.highlights_bytes()?,
+            cap_bytes,
+            clip_count: listed.len(),
+            expiring: library
+                .expiring_highlights(cap_bytes, expires_room(&config, newest_bytes))?,
+            over_count: over.len(),
+            over_bytes,
+            folder: library.highlights_folder(),
+        })
+    }
+
+    fn keep_clip(&self, path: &Path) -> Result<LibraryClip, BackendError> {
+        let library = self.library()?;
+        let suspended = self.holds.suspend(path);
+        let kept = library.keep(path);
+        self.holds
+            .resume(kept.as_deref().unwrap_or(path), suspended);
+        let new_path = kept.map_err(not_found)?;
+        self.card(&library, &new_path)
+    }
+
+    fn unkeep_clip(&self, path: &Path) -> Result<LibraryClip, BackendError> {
+        let library = self.library()?;
+        let suspended = self.holds.suspend(path);
+        let back = library.unkeep(path);
+        self.holds
+            .resume(back.as_deref().unwrap_or(path), suspended);
+        let new_path = back.map_err(not_found)?;
+        self.card(&library, &new_path)
+    }
+
+    fn touch_clip(&self, path: &Path) -> Result<(), BackendError> {
+        self.library()?.touch(path).map_err(not_found)
+    }
+
+    fn hold_clip(&self, path: &Path) -> Result<(), BackendError> {
+        self.touch_clip(path)?;
+        self.holds.hold(path).map_err(|err| match err.kind() {
+            io::ErrorKind::NotFound => BackendError::NotFound(path.display().to_string()),
+            _ => BackendError::Io(err),
+        })
+    }
+
+    fn release_clip(&self, path: &Path) {
+        self.holds.release(path);
+    }
+
+    fn highlight_games(&self) -> Vec<HighlightGame> {
+        detector_games()
     }
 
     fn read_config(&self) -> Result<Config, BackendError> {
@@ -516,6 +651,9 @@ impl Backend for RealBackend {
         let request = &task.request;
         // The clip can be gone since the add: check again.
         let (library, source) = self.export_source(request)?;
+        // "In use" (spec 20.5, the cap, rule 9): touched and held while the job reads it.
+        library.touch(&source.path).map_err(not_found)?;
+        let _held = self.holds.guard(&source.path)?;
         let (target, settings) = request
             .target
             .to_export(&ExportSettings::from(&task.settings.clip_encode()));
@@ -746,6 +884,9 @@ impl Backend for RealBackend {
         cancel: &AtomicBool,
     ) -> Result<Transcript, BackendError> {
         let clip = Backend::clip(self, &task.clip_path)?;
+        // "In use" (spec 20.5, the cap, rule 9): touched and held while the job reads it.
+        self.touch_clip(&clip.meta.path)?;
+        let _held = self.holds.guard(&clip.meta.path)?;
         let engine = {
             let mut engine = lock(&self.engine);
             match engine.as_ref() {
@@ -1101,7 +1242,9 @@ mod tests {
 
     use super::*;
     use crate::export_queue::ExportQueue;
+    use crate::highlights::ClipList;
     use crate::types::{ClipSort, ExportState, ExportTarget, QueuedExport};
+    use fn8_types::highlight::{HighlightKind, HighlightLabel, HighlightMark};
 
     /// A fake Recycle Bin: a folder in the test directory.
     struct FolderRecycler {
@@ -1284,6 +1427,7 @@ mod tests {
             query: Some("ace".into()),
             sort: ClipSort::Smallest,
             favorites_only: false,
+            list: None,
         });
         assert_eq!(both, ["Valorant 1"]);
     }
@@ -2072,5 +2216,245 @@ mod tests {
         assert!(recorder_needs_restart("0.1.240", ""));
         // A test binary is no installed app: it never starts a recorder.
         assert_eq!(*APP_VERSION, None);
+    }
+
+    /// The recorder side of the list `Highlights` (WP-AC7 is not merged yet): a clip that fn8
+    /// saved by itself into `<clip folder>\Highlights`, `bytes` long, through the library of
+    /// the recorder process.
+    fn save_highlight(
+        fixture: &Fixture,
+        name: &str,
+        minute: i64,
+        label: HighlightLabel,
+        marks: &[HighlightMark],
+    ) -> PathBuf {
+        const BYTES: u64 = 1_000;
+        let library = recorder_library(fixture);
+        let folder = library.highlights_folder();
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join(format!("{name}.mp4"));
+        fs::write(&path, vec![0u8; BYTES as usize]).unwrap();
+        let meta = ClipMeta {
+            path: path.clone(),
+            game: "Valorant".into(),
+            created_unix_ms: 1_796_500_000_000 + minute * 60_000,
+            duration_ms: 30_000,
+            bytes: BYTES,
+            limit_bytes: Some(20_000_000),
+            width: 1600,
+            height: 900,
+            fps: 60,
+            favorite: false,
+            title: None,
+            tracks: Vec::new(),
+        };
+        library.add_highlight(&meta, label, marks).unwrap();
+        path
+    }
+
+    /// The library as the recorder (`fn8.exe`, another process) opens it: the same index.
+    fn recorder_library(fixture: &Fixture) -> Library {
+        Library::open(
+            &fixture.paths.library_db,
+            &fixture.paths.default_clip_folder,
+        )
+        .unwrap()
+    }
+
+    fn kill_at(at_ms: u32) -> HighlightMark {
+        HighlightMark {
+            kind: HighlightKind::Kill,
+            at_ms,
+        }
+    }
+
+    fn listed(backend: &RealBackend) -> Vec<String> {
+        names(
+            &backend
+                .list_clips(&ClipFilter {
+                    list: Some(ClipList::Highlights),
+                    ..ClipFilter::default()
+                })
+                .unwrap(),
+        )
+    }
+
+    /// Acceptance 4 of WP-AC8: `Keep` and its `Undo` move the files, change the counts of the
+    /// 2 lists, and keep the label and the marks.
+    #[test]
+    fn keep_and_undo_move_the_file_and_change_the_counts_of_the_2_lists() {
+        let fixture = Fixture::new();
+        let marks = [kill_at(19_000), kill_at(22_400), kill_at(26_000)];
+        let three = save_highlight(
+            &fixture,
+            "Valorant 3 kills",
+            2,
+            HighlightLabel::Kills { count: 3 },
+            &marks,
+        );
+        save_highlight(
+            &fixture,
+            "Valorant death",
+            1,
+            HighlightLabel::Death,
+            &[HighlightMark {
+                kind: HighlightKind::Death,
+                at_ms: 26_000,
+            }],
+        );
+        let backend = fixture.backend();
+        let counts = |backend: &RealBackend| {
+            (
+                backend.storage_usage().unwrap().clip_count,
+                backend.highlights_usage().unwrap().clip_count,
+            )
+        };
+        assert_eq!(counts(&backend), (4, 2));
+        assert_eq!(listed(&backend), ["Valorant 3 kills", "Valorant death"]);
+        assert_eq!(
+            backend.highlights_usage().unwrap().used_bytes,
+            2_000,
+            "the meter counts the list"
+        );
+        assert_eq!(backend.storage_usage().unwrap().used_bytes, 98_800_000);
+
+        let kept = backend.keep_clip(&three).unwrap();
+        let clips = fixture.paths.default_clip_folder.join("Valorant");
+        assert_eq!(kept.path, clips.join("Valorant 3 kills.mp4"));
+        assert!(kept.path.is_file() && !three.exists(), "the file moved");
+        let expected = ClipHighlight {
+            label: Some(HighlightLabel::Kills { count: 3 }),
+            marks: marks.to_vec(),
+            listed: false,
+            kept: true,
+        };
+        assert_eq!(kept.highlight.as_ref(), Some(&expected));
+        assert_eq!(counts(&backend), (5, 1));
+        assert_eq!(listed(&backend), ["Valorant death"]);
+        // The search finds the label in the list `Clips`.
+        let found = backend
+            .list_clips(&ClipFilter {
+                query: Some("3 KILLS".into()),
+                list: Some(ClipList::Clips),
+                ..ClipFilter::default()
+            })
+            .unwrap();
+        assert_eq!(names(&found), ["Valorant 3 kills"]);
+
+        let back = backend.unkeep_clip(&kept.path).unwrap();
+        assert_eq!(back.path, three);
+        assert!(
+            three.is_file() && !kept.path.exists(),
+            "the file moved back"
+        );
+        assert_eq!(
+            back.highlight,
+            Some(ClipHighlight {
+                listed: true,
+                kept: false,
+                ..expected
+            })
+        );
+        assert_eq!(counts(&backend), (4, 2));
+        assert_eq!(listed(&backend), ["Valorant 3 kills", "Valorant death"]);
+    }
+
+    /// Acceptance 4 of WP-AC8: each of the 4 actions of "Touched" (spec 20.3, rule 7) sets the
+    /// flag in the index: open in the editor, copy, rename, select. A listed clip that the user
+    /// did not use stays untouched.
+    #[test]
+    fn open_copy_rename_and_select_each_touch_the_clip() {
+        let fixture = Fixture::new();
+        let [opened, copied, renamed, selected, unused] =
+            ["opened", "copied", "renamed", "selected", "unused"].map(|name| {
+                save_highlight(&fixture, name, 1, HighlightLabel::Kill, &[kill_at(26_000)])
+            });
+        let mut backend = fixture.backend();
+        // No write to the clipboard of the PC.
+        backend.copy_files = |_| Ok(());
+        backend.hold_clip(&opened).unwrap();
+        backend.release_clip(&opened);
+        backend
+            .copy_to_clipboard(std::slice::from_ref(&copied))
+            .unwrap();
+        let renamed = backend.rename_clip(&renamed, "my kill").unwrap().meta.path;
+        backend.touch_clip(&selected).unwrap();
+
+        let recorder = recorder_library(&fixture);
+        let touched = |path: &Path| recorder.highlights(path).unwrap().unwrap().touched;
+        for path in [&opened, &copied, &renamed, &selected] {
+            assert!(touched(path), "{} is touched", path.display());
+        }
+        assert!(!touched(&unused));
+        // A newer clip of the recorder replaces the clip that the user did not use, and the
+        // user selects that card at the same moment: the card goes away.
+        let newer = save_highlight(
+            &fixture,
+            "newer",
+            2,
+            HighlightLabel::Kill,
+            &[kill_at(20_000)],
+        );
+        let deleted = recorder
+            .replace_highlights(&newer, std::slice::from_ref(&unused))
+            .unwrap();
+        assert_eq!(deleted, [unused.clone()]);
+        assert!(matches!(
+            backend.touch_clip(&unused),
+            Err(BackendError::NotFound(_))
+        ));
+        // A touched clip is never replaced.
+        let kept = recorder
+            .replace_highlights(&newer, std::slice::from_ref(&selected))
+            .unwrap();
+        assert!(kept.is_empty() && selected.is_file());
+    }
+
+    /// Acceptance 4 of WP-AC8, "In use" (spec 20.5, the cap, rule 9): while the editor holds a
+    /// clip, the cap of the recorder (a recycler that moves the file) skips it and takes the
+    /// next oldest clip. After the editor closes, the clip can go. `Keep` works while the
+    /// editor shows the clip.
+    #[test]
+    fn the_cap_skips_the_clip_of_the_editor_and_keep_still_works() {
+        let fixture = Fixture::new();
+        let [oldest, second, newest] =
+            [("oldest", 1), ("second", 2), ("newest", 3)].map(|(name, minute)| {
+                save_highlight(
+                    &fixture,
+                    name,
+                    minute,
+                    HighlightLabel::Kill,
+                    &[kill_at(26_000)],
+                )
+            });
+        let backend = fixture.backend();
+        let recorder = recorder_library(&fixture);
+        let bin = LibraryRecycler(fixture.recycler.as_ref());
+
+        backend.hold_clip(&oldest).unwrap();
+        let gone = recorder.enforce_highlights_cap(2_000, &bin).unwrap();
+        assert_eq!(gone, [second.clone()], "the next oldest clip went");
+        assert!(oldest.is_file());
+        assert!(fixture.recycler.binned(&second).is_file());
+        assert_eq!(listed(&backend), ["newest", "oldest"]);
+
+        backend.release_clip(&oldest);
+        let gone = recorder.enforce_highlights_cap(1_000, &bin).unwrap();
+        assert_eq!(
+            gone,
+            [oldest.clone()],
+            "after the editor closed, the clip can go"
+        );
+        assert_eq!(listed(&backend), ["newest"]);
+
+        backend.hold_clip(&newest).unwrap();
+        let kept = backend.keep_clip(&newest).unwrap().meta.path;
+        assert!(kept.is_file() && !newest.exists());
+        assert!(
+            fs::rename(&kept, fixture.dir.path().join("moved.mp4")).is_err(),
+            "the editor still holds the kept clip"
+        );
+        backend.release_clip(&newest);
+        fs::rename(&kept, fixture.dir.path().join("moved.mp4")).unwrap();
     }
 }

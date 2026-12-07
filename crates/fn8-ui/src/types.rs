@@ -16,6 +16,7 @@ use fn8_types::ipc::{Screen, Status};
 use serde::{Deserialize, Serialize};
 
 use crate::error::BackendError;
+use crate::highlights::{ClipHighlight, ClipList};
 use crate::pc_check::PcCheck;
 
 /// Sort order of the clip list.
@@ -41,11 +42,15 @@ pub struct ClipFilter {
     pub game: Option<String>,
     /// When true, return only clips marked as favorites.
     pub favorites_only: bool,
-    /// Optional substring query matched against title, file name, and game.
-    /// Not case-sensitive.
+    /// Optional substring query matched against title, file name, game and the label of a
+    /// highlight (`ace` finds each clip `ACE`). Not case-sensitive.
     pub query: Option<String>,
     /// Order of the result.
     pub sort: ClipSort,
+    /// The list of the clips (`design/v2/spec.md` section 20.5). `None`: the clips of both
+    /// lists (the editor and the queue find a clip by its path).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub list: Option<ClipList>,
 }
 
 impl ClipFilter {
@@ -65,6 +70,7 @@ impl ClipFilter {
         let query = normalize(&self.query);
         let mut clips: Vec<LibraryClip> = clips
             .into_iter()
+            .filter(|clip| self.list.is_none_or(|list| clip.list() == list))
             .filter(|clip| !self.favorites_only || clip.favorite)
             .filter(|clip| game.as_ref().is_none_or(|g| clip.game.to_lowercase() == *g))
             .filter(|clip| {
@@ -74,12 +80,18 @@ impl ClipFilter {
                     .file_name()
                     .map(|n| n.to_string_lossy().to_lowercase())
                     .unwrap_or_default();
+                let label = clip
+                    .highlight
+                    .as_ref()
+                    .and_then(|h| h.label)
+                    .map(|label| label.text().to_lowercase());
                 clip.game.to_lowercase().contains(query)
                     || file.contains(query)
                     || clip
                         .title
                         .as_deref()
                         .is_some_and(|t| t.to_lowercase().contains(query))
+                    || label.is_some_and(|l| l.contains(query))
             })
             .collect();
         let newest_first = |a: &LibraryClip, b: &LibraryClip| {
@@ -148,8 +160,8 @@ pub struct EditedVersion {
 }
 
 /// One clip of the library as its card shows it (WP-L2): one card for the original and its
-/// edited version. The JSON is the JSON of [`ClipMeta`] with the fields `edited` and
-/// `last_target`.
+/// edited version. The JSON is the JSON of [`ClipMeta`] with the fields `edited`,
+/// `last_target` and, for a clip with highlight data, `highlight`.
 ///
 /// `path` is the original, the ID of the clip in every command. The size, length, picture,
 /// frame rate and limit are the facts of the current version: the edited version when it
@@ -165,6 +177,10 @@ pub struct LibraryClip {
     /// The target of the last export of the clip (Save or Save as new), if any. The target of
     /// the edited version is [`EditedVersion::target`].
     pub last_target: Option<ExportTarget>,
+    /// The label, the marks and the list of a clip with highlight data (WP-AC8). Absent for
+    /// each other clip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub highlight: Option<ClipHighlight>,
 }
 
 impl Deref for LibraryClip {
@@ -176,12 +192,13 @@ impl Deref for LibraryClip {
 }
 
 impl From<ClipMeta> for LibraryClip {
-    /// A clip with no edited version and no export yet.
+    /// A clip with no edited version, no export yet and no highlight data.
     fn from(meta: ClipMeta) -> Self {
         Self {
             meta,
             edited: None,
             last_target: None,
+            highlight: None,
         }
     }
 }
@@ -200,6 +217,7 @@ impl LibraryClip {
                 meta,
                 edited: None,
                 last_target,
+                highlight: None,
             };
         };
         let original = FileFacts::of(&meta);
@@ -225,6 +243,7 @@ impl LibraryClip {
                     .and_then(|text| serde_json::from_str(text).ok()),
             }),
             last_target,
+            highlight: None,
         }
     }
 
@@ -241,6 +260,19 @@ impl LibraryClip {
             record.edited.as_ref(),
             last_target,
         )
+    }
+
+    /// The card with the highlight data `highlight` of its clip.
+    pub fn with_highlight(self, highlight: Option<ClipHighlight>) -> Self {
+        Self { highlight, ..self }
+    }
+
+    /// The list of the clip: `Highlights` while it is in the list `Highlights`.
+    pub fn list(&self) -> ClipList {
+        match &self.highlight {
+            Some(highlight) if highlight.listed => ClipList::Highlights,
+            _ => ClipList::Clips,
+        }
     }
 
     /// The facts of the original file.

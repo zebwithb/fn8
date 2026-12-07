@@ -1,5 +1,5 @@
-// The Keys list of the editor (design/v2/spec.md sections 6, 15.10, 16.12 and 18.15): one row
-// for each key and what it does. The keys of the subtitles follow the row of T.
+// The Keys list of the editor (design/v2/spec.md sections 6, 15.10, 16.12, 18.15 and 20.11): one
+// row for each key and what it does. The keys of the subtitles follow the row of T.
 
 /** The rows of the Keys list of the editor, in their order. */
 export const EDITOR_KEYS: [string, string][] = [
@@ -19,6 +19,9 @@ export const EDITOR_KEYS: [string, string][] = [
   ["J", "Join lines"],
   ["Shift+1-3", "Mute track"],
   ["M", "Mute player"],
+  ["N", "Next highlight"],
+  ["Shift+N", "Previous highlight"],
+  ["K", "Keep"],
   ["Ctrl+Z", "Undo"],
   ["Ctrl+Y", "Redo"],
   ["1-4", "Target"],
