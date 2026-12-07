@@ -132,6 +132,17 @@
 //!   clipboard does not take it; a failed export leaves no part of a zip and does not touch
 //!   the clipboard; it works while the recorder does not run). The summary reads
 //!   `Status::last_press` (`fn8_types::ipc::KeyPress`) for the last press of the save key.
+//! - PC check (WP-PC1, Settings > `PC check`, the first run, the log export): [`pc_check`]
+//!   looks for software and PC state that can conflict with fn8, in 5 groups (other
+//!   recorders, the save key, overlays and audio mixers, the PC state, anti-cheat), from local
+//!   facts only. The commands: `pc_check` → [`PcCheck`] `{ at_ms, findings }` (runs a check,
+//!   within 2 s) and `last_pc_check` (the last [`PcCheck`] or `null`). A [`PcFinding`] is `{
+//!   id, group, level, name, detail, fix }`; [`FindingLevel`] `blocks | may_affect | info`
+//!   (the list is in this order), [`FindingGroup`] `recorders | hotkey | overlays | pc_state |
+//!   anti_cheat`, `fix` is `null` when no action is needed. Each run ends with
+//!   [`UiEvent::PcCheck`] `{ check }` (JSON type `pc_check`). The app runs a check at its start
+//!   and when the recorder status names a new game. The log export runs one and adds the
+//!   section `PC check` to `summary.txt` and `pc_check.json` to the zip.
 //!
 //! The frontend lives in `ui/`. `ui/src/lib/types.ts` mirrors the JSON of
 //! these types, and `tests/contract.rs` writes the fixtures that its tests read.
@@ -151,6 +162,7 @@ pub mod export_queue;
 pub mod games;
 pub mod gpus;
 pub mod log_export;
+pub mod pc_check;
 pub mod pc_facts;
 pub mod real;
 mod shell_icons;
@@ -172,6 +184,7 @@ pub use commands::AppState;
 pub use error::BackendError;
 pub use export_queue::{ExportQueue, ExportTask, SubtitlesTask};
 pub use log_export::LogExportError;
+pub use pc_check::{FindingGroup, FindingLevel, PcCheck, PcChecks, PcFinding};
 pub use real::{RealBackend, RealPaths, RecycleBin};
 pub use single_instance::{SingleInstanceGuard, UI_INSTANCE_MUTEX, focus_running_window};
 pub use types::{
@@ -224,6 +237,7 @@ pub fn run_with_backend(
     let app = tauri::Builder::default()
         .manage(app_state)
         .manage(CloseRule::default())
+        .manage(PcChecks::default())
         .setup(move |app| {
             let folder = backend.storage_usage()?.clip_folder;
             app.asset_protocol_scope().allow_directory(&folder, true)?;
@@ -238,7 +252,12 @@ pub fn run_with_backend(
                         handle.exit(0);
                     }
                     // A new recorder state: `Wait for game` can let a job start.
-                    UiEvent::Status { .. } => handle.state::<AppState>().exports().wake(),
+                    UiEvent::Status { status } => {
+                        handle.state::<AppState>().exports().wake();
+                        if handle.state::<PcChecks>().new_game(status.as_ref()) {
+                            pc_check::run_in_background(handle.clone());
+                        }
+                    }
                     // `Auto subtitles` after a save with F8.
                     UiEvent::ClipSaved { path, .. } => {
                         if let Err(err) = handle.state::<AppState>().exports().clip_saved(path) {
@@ -269,6 +288,7 @@ pub fn run_with_backend(
             if let Err(err) = app.state::<AppState>().exports().resume_auto_subtitles() {
                 tracing::warn!("cannot add the automatic subtitles jobs: {err}");
             }
+            pc_check::run_in_background(app.handle().clone());
 
             if let Some(window) = app.get_webview_window("main") {
                 let dark = match backend.read_config().map(|c| c.ui.theme) {
@@ -372,6 +392,8 @@ pub fn run_with_backend(
             commands::export_logs,
             commands::play_save_sound,
             commands::running_programs,
+            commands::pc_check,
+            commands::last_pc_check,
             commands::scan_games,
             commands::game_programs,
             commands::check_game_folder,

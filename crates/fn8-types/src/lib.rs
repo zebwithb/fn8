@@ -12,6 +12,7 @@ pub mod clip;
 pub mod config;
 pub mod edit;
 pub mod events;
+pub mod highlight;
 pub mod ipc;
 pub mod logs;
 pub mod media;

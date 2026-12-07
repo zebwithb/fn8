@@ -373,7 +373,8 @@ NO_OVERFLOW_X = (
     ".menu-item, .custom-fields, .keys-list, .badge-size, .btn, .icon-btn, .segmented, .switch, .tip, "
     ".game-head, .game-head-end, .game, .exe, "
     ".clip-output, .panel-row, .size-meter-none, .statusbar-end, .queue, .queue-head, .queue-head-end, .job, .job-end, .job-target, "
-    ".panel-tabs, .sub-style, .sub-control, .sub-head, .sub-row, .sub-tools"
+    ".panel-tabs, .sub-style, .sub-control, .sub-head, .sub-row, .sub-tools, "
+    ".pc-finding, .pc-name, .pc-detail, .pc-levels, .pc-empty"
 )
 # Containers whose content must not be higher than the container.
 NO_OVERFLOW_Y = ".topbar, .statusbar, .toolbar, .panel, .sidebar, .settings-pane, .firstrun-body, .editor-header, .transport, .tools, .tl-head, .game, .queue-head, .job"
@@ -1403,6 +1404,171 @@ PAGE_TEST = r"""([allowedCharacters, noOverflowX, noOverflowY, isSheet, width, h
     }
   }
 
+  // ---- PC check, buffer health and tray menu (spec section 21).
+  // level: [the word and the name of the mark, the class of the mark]. The order is the order of a list.
+  const PC_LEVELS = { "blocks": ["Blocks", "mark--inv"], "may-affect": ["May affect", "mark--mid"], "info": ["Info", ""] };
+  const PC_ORDER = Object.keys(PC_LEVELS);
+  const PC_LIMITS = { ".pc-name": 22, ".pc-detail": 30 };
+  // A finding: a level and its mark, a name and a detail that follow the rule of the length, 1 help glyph with the fix, 1 button or none.
+  for (const row of document.body.querySelectorAll(".pc-finding")) {
+    const level = row.getAttribute("data-level") || "";
+    const title = row.querySelector(":scope > .pc-name");
+    const where = `${describe(row)} '${title === null ? "" : title.getAttribute("title") || title.textContent.trim()}'`;
+    if (!(level in PC_LEVELS)) {
+      add(`pc check: ${where}: the finding has no level (data-level: ${PC_ORDER.join(", ")})`);
+      continue;
+    }
+    const [word, markClass] = PC_LEVELS[level];
+    const marks = [...row.querySelectorAll(":scope > .mark")];
+    if (marks.length !== 1 || marks[0].getAttribute("aria-label") !== word || ["mark--inv", "mark--mid"].some((name) => marks[0].classList.contains(name) !== (name === markClass))) {
+      add(`pc check: ${where}: the mark does not show the level '${word}'`);
+    }
+    for (const [selector, limit] of Object.entries(PC_LIMITS)) {
+      const cell = row.querySelector(`:scope > ${selector}`);
+      if (cell === null) {
+        add(`pc check: ${where}: the finding has no ${selector}`);
+        continue;
+      }
+      const full = cell.getAttribute("title") || "";
+      const shown = (cell.querySelector('[aria-hidden="true"]') || cell).textContent;
+      const spoken = cell.querySelector(".visually-hidden");
+      const expected = full.length <= limit ? full : full.slice(0, limit - 1) + "…";
+      if (full === "") add(`pc check: ${where}: ${selector} has no title with the whole text`);
+      else if (shown.length > limit) add(`pc check: ${where}: ${selector} shows ${shown.length} characters, the limit is ${limit}`);
+      else if (shown !== expected) add(`pc check: ${where}: ${selector} shows '${shown}', and the rule gives '${expected}'`);
+      if (full !== "" && shown !== full && (spoken === null || spoken.textContent !== full)) add(`pc check: ${where}: ${selector} has no whole text for a screen reader`);
+    }
+    const glyphs = row.querySelectorAll(":scope > .help > .help-glyph").length;
+    if (glyphs !== 1) add(`pc check: ${where}: a finding has 1 help glyph with its fix (${glyphs})`);
+    const buttons = [...row.querySelectorAll(":scope > .btn")];
+    if (buttons.length > 1) add(`pc check: ${where}: a finding has 1 button or none (${buttons.length})`);
+    for (const button of buttons) {
+      if ((button.getAttribute("aria-label") || "").trim() === "") add(`pc check: ${where}: the button '${button.textContent.trim()}' has no name that says what it opens (aria-label)`);
+    }
+  }
+  // A list: a name, 1 finding or more, and the most severe level first.
+  for (const list of document.body.querySelectorAll(".pc-list")) {
+    const levels = [...list.querySelectorAll(":scope > .pc-finding")].map((row) => PC_ORDER.indexOf(row.getAttribute("data-level")));
+    if (!named(list)) add(`pc check: ${describe(list)}: the list of the findings has no accessible name`);
+    if (levels.length === 0) add(`pc check: ${describe(list)}: a list with no finding does not show`);
+    if (levels.some((level, index) => index > 0 && level < levels[index - 1])) add(`pc check: ${describe(list)}: the list does not have the most severe level first`);
+  }
+  // The row Found: 1 count for each level, equal to the list. With no finding the place of the list says so.
+  for (const found of document.body.querySelectorAll("[data-pc-found]")) {
+    const state = found.getAttribute("data-pc-found");
+    const where = `${describe(found)} '${state}'`;
+    const rows = [...found.querySelectorAll(".pc-finding")];
+    const cells = [...found.querySelectorAll(".pc-level")];
+    const empty = [...found.querySelectorAll(".pc-empty")].map((element) => ownWords(element).trim());
+    if (state === "first") {
+      if (cells.length !== 0 || rows.length !== 0 || empty.join() !== "Checking") add(`pc check: ${where}: before the first result, the row shows no count and no finding, and the list reads Checking`);
+      continue;
+    }
+    if (state !== "done") {
+      add(`pc check: ${where}: the row Found has no state (data-pc-found: done or first)`);
+      continue;
+    }
+    if (cells.map((cell) => cell.getAttribute("data-level")).join() !== PC_ORDER.join()) {
+      add(`pc check: ${where}: the row Found has 1 count for each level, in the order ${PC_ORDER.join(", ")}`);
+      continue;
+    }
+    for (const cell of cells) {
+      const [word] = PC_LEVELS[cell.getAttribute("data-level")];
+      const count = rows.filter((row) => row.getAttribute("data-level") === cell.getAttribute("data-level")).length;
+      const shown = cell.querySelector("[data-content]");
+      if (shown === null || shown.textContent.trim() !== String(count) || cell.getAttribute("data-count") !== String(count)) {
+        add(`pc check: ${where}: the count of ${word} is ${shown === null ? "missing" : shown.textContent.trim()}, and the list has ${count}`);
+      }
+      if (ownWords(cell).trim() !== word) add(`pc check: ${where}: the count of the level ${word} has the word '${ownWords(cell).trim()}'`);
+    }
+    if (empty.length > 1 || (rows.length === 0) !== (empty.join() === "Nothing found")) {
+      add(`pc check: ${where}: the list reads Nothing found only when it has no finding (${rows.length} findings, '${empty.join("', '")}')`);
+    }
+  }
+  // The row Last run: a state, the button Run that is busy only during a run, 1 time after the first result, and a tooltip that names the network.
+  for (const row of document.body.querySelectorAll("[data-pc-run]")) {
+    const state = row.getAttribute("data-pc-run") || "";
+    const where = `${describe(row)} '${state}'`;
+    const buttons = [...row.querySelectorAll("button.pc-run")];
+    if (!["idle", "running", "first"].includes(state) || buttons.length !== 1) {
+      add(`pc check: ${where}: the row Last run has a state (data-pc-run: idle, running or first) and 1 button Run`);
+      continue;
+    }
+    const button = buttons[0];
+    const word = button.textContent.trim();
+    const busy = button.getAttribute("aria-busy") === "true";
+    if (button.getAttribute("aria-label") !== "Run PC check") add(`pc check: ${where}: the button Run has the name 'Run PC check' ('${button.getAttribute("aria-label") || ""}')`);
+    if (busy !== (state !== "idle") || word !== (busy ? "Running" : "Run")) {
+      add(`pc check: ${where}: the button reads Running and is busy only while a run is in progress ('${word}', busy: ${busy})`);
+    }
+    if (busy && (button.disabled || button.getAttribute("aria-disabled") !== "true")) add(`pc check: ${where}: a busy button keeps the focus: aria-disabled, not disabled`);
+    const times = [...row.querySelectorAll(".setting-control [data-content]")].map((time) => time.textContent.trim());
+    if (times.length !== (state === "first" ? 0 : 1) || times.some((time) => !PRESS_TIME.test(time))) {
+      add(`pc check: ${where}: the row shows 1 time of the form 21:30:04, and none before the first result ('${times.join("', '")}')`);
+    }
+    const tip = row.querySelector('.setting-name [role="tooltip"]');
+    if (tip === null || !tip.textContent.includes("no network")) add(`pc check: ${where}: the tooltip must say that the check uses no network`);
+  }
+  // First run: the line PC check has the mark of its most severe finding, the count, no Info finding and no button in a finding. Next stays on.
+  for (const line of document.body.querySelectorAll("[data-pc-line]")) {
+    const state = line.getAttribute("data-pc-line");
+    const where = `${describe(line)} '${state}'`;
+    const next = line.nextElementSibling;
+    const rows = next !== null && next.matches(".pc-sub") ? [...next.querySelectorAll(".pc-finding")] : [];
+    const mark = line.querySelector(":scope > .mark");
+    const name = mark === null ? "" : mark.getAttribute("aria-label") || "";
+    if (rows.some((row) => row.getAttribute("data-level") === "info")) add(`pc check: ${where}: the first run shows no finding of the level Info`);
+    if (rows.some((row) => row.querySelector(".btn") !== null)) add(`pc check: ${where}: a finding of the first run has no button`);
+    const first = rows.length === 0 ? "" : rows[0].getAttribute("data-level");
+    const want = state === "running" ? "Waiting" : rows.length === 0 ? "OK" : first in PC_LEVELS ? PC_LEVELS[first][0] : "";
+    if (name !== want) add(`pc check: ${where}: the mark of the line PC check is '${want}' ('${name}')`);
+    const count = line.querySelector("[data-content]");
+    const number = count === null ? NaN : Number((count.textContent.trim().match(/^(\d+) found$/) || [])[1]);
+    if (rows.length > 5) add(`pc check: ${where}: the first run shows 5 findings at most (${rows.length})`);
+    if (rows.length > 0 && number !== rows.length && !(rows.length === 5 && number > 5)) add(`pc check: ${where}: the line shows the count of its findings (${rows.length} found)`);
+    const failed = document.querySelector('.check > .mark[aria-label="Failed"]') !== null;
+    if (!failed && [...document.querySelectorAll(".firstrun-foot .btn--primary")].some((button) => button.disabled)) {
+      add(`pc check: ${where}: a finding does not stop the first run: Next stays on`);
+    }
+  }
+  // Buffer health: the recorder status while the buffer is on and gets no video, and after a restart that did not help.
+  for (const status of document.body.querySelectorAll(".status")) {
+    const health = status.getAttribute("data-health");
+    const word = ownWords(status).trim();
+    const waits = status.querySelector(".mark--wait") !== null;
+    const full = nameOf(status);
+    const where = `${describe(status)} '${full}'`;
+    if (health === null) {
+      if (waits || word === "Restarting") add(`pc check: ${where}: a status that says Restarting has data-health="restarting"`);
+    } else if (health === "restarting") {
+      if (status.getAttribute("data-state") !== "buffering" || !waits || word !== "Restarting" || !/no video/i.test(full) || !/restart/i.test(full)) {
+        add(`pc check: ${where}: a buffer that restarts has the state buffering, the waiting mark, the word Restarting, and a name that says no video and restarts`);
+      }
+    } else if (health === "stalled") {
+      if (status.getAttribute("data-state") !== "error" || !status.classList.contains("status--error") || !/^Error: /.test(full)) {
+        add(`pc check: ${where}: a buffer whose restart did not help has the state error and a name that starts with Error`);
+      }
+    } else {
+      add(`pc check: ${where}: data-health is restarting or stalled ('${health}')`);
+    }
+  }
+  // The tray menu: the items of section 21.8 in their order, the line of the highlights as line 2, and 1 bullet at the state of the menu.
+  const TRAY_ITEMS = ["fn8", "Open fn8", "Buffer", "Off", "Auto", "On", "Settings", "Restart", "Exit"];
+  for (const menu of document.body.querySelectorAll("[data-tray-menu]")) {
+    const state = menu.getAttribute("data-tray-menu");
+    const where = `${describe(menu)} '${state}'`;
+    const texts = [...menu.querySelectorAll(".menu-item")].map((item) => item.textContent.trim());
+    const fixed = texts.filter((text) => !text.startsWith("Highlights:"));
+    if (fixed.join("|") !== TRAY_ITEMS.join("|")) add(`pc check: ${where}: the tray menu has the items ${TRAY_ITEMS.join(", ")} ('${fixed.join("', '")}')`);
+    if (texts.some((text, index) => text.startsWith("Highlights:") && index !== 1)) add(`pc check: ${where}: the line of the highlights is line 2 of the tray menu`);
+    const radios = [...menu.querySelectorAll('[role="menuitemradio"]')];
+    const checked = radios.filter((radio) => radio.getAttribute("aria-checked") === "true");
+    if (radios.length !== 3 || checked.length !== 1 || checked[0].textContent.trim().toLowerCase() !== state) {
+      add(`pc check: ${where}: the group Buffer has 3 lines and 1 bullet, at the state of the menu (${checked.length} bullets)`);
+    }
+    if (checked.some((radio) => radio.getAttribute("aria-disabled") === "true")) add(`pc check: ${where}: the line with the bullet is not gray`);
+  }
+
   // ---- The boxes of the game pictures and of the swatch fills, for the pixel check.
   const boxes = [...document.querySelectorAll(".footage")].map((footage) => {
     const box = footage.getBoundingClientRect();
@@ -2226,6 +2392,185 @@ PAGE_CASES += [
     ),
 ]
 
+# PC check, buffer health and tray menu (spec section 21): parts that pass the check. A case below changes one thing in them.
+PC_MARKS = {"blocks": ("Blocks", " mark--inv"), "may-affect": ("May affect", " mark--mid"), "info": ("Info", "")}
+PC_LONG_DETAIL = "Exclusive fullscreen on monitor 2, 2560 x 1440"
+PC_CUT_DETAIL = PC_LONG_DETAIL[:29] + "…"  # the rule of section 21.4: the first 29 characters of a detail of more than 30
+PC_BUSY = ' aria-busy="true" aria-disabled="true"'
+PC_WAIT = f'<span class="mark mark--wait" role="img" aria-label="Waiting">{SYMBOL}</span>'
+PC_OPEN = '<button class="btn" type="button" aria-label="Open Windows settings">Open</button>'
+
+
+def pc_fix(key: str) -> str:
+    """The help glyph of a finding. `key` makes the id of its tooltip."""
+    return (
+        f'<span class="help help--end"><button class="help-glyph" type="button" aria-label="Help: {key}" aria-describedby="tip-pc-{key}">?</button>'
+        f'<span class="tip" role="tooltip" id="tip-pc-{key}">Turn it off in the settings of that program.</span></span>'
+    )
+
+
+def pc_text(cls: str, shown: str, title: str | None = None, spoken: bool = True) -> str:
+    """The name or the detail of a finding. `title`: the whole text, if the row shows a shorter one."""
+    title = shown if title is None else title
+    if shown == title:
+        return f'<span class="{cls}" title="{title}" data-content>{shown}</span>'
+    hidden = f'<span class="visually-hidden">{title}</span>' if spoken else ""
+    return f'<span class="{cls}" title="{title}" data-content><span aria-hidden="true">{shown}</span>{hidden}</span>'
+
+
+def pc_row(key: str = "a", level: str = "blocks", mark: str = "", name: str = "", detail: str = "", fix: str | None = None, buttons: str = "") -> str:
+    """One finding of the level Blocks that passes the check. `mark`: the level whose mark the row shows."""
+    word, cls = PC_MARKS[mark or level]
+    return (
+        f'<li class="pc-finding" data-level="{level}"><span class="mark{cls}" role="img" aria-label="{word}">{SYMBOL}</span>'
+        f'{name or pc_text("pc-name", "Valorant")}{detail or pc_text("pc-detail", "Runs as administrator")}{pc_fix(key) if fix is None else fix}{buttons}</li>'
+    )
+
+
+PC_ROW_INFO = pc_row("b", "info", name=pc_text("pc-name", "Vanguard"), detail=pc_text("pc-detail", "Anti-cheat"))
+
+
+def pc_found(rows: str = "", counts: tuple[int, int, int] = (0, 0, 0), state: str = "done", empty: str = "") -> str:
+    """The row Found with its list. `counts`: the counts that the row shows for Blocks, May affect and Info."""
+    cells = ""
+    if state == "done":
+        for (level, (word, cls)), count in zip(PC_MARKS.items(), counts):
+            cells += (
+                f'<span class="pc-level" data-level="{level}" data-count="{count}"><span class="mark{cls}" aria-hidden="true">{SYMBOL}</span>'
+                f"<span data-content>{count}</span><span>{word}</span></span>"
+            )
+    body = f'<ul class="pc-list" aria-label="Findings">{rows}</ul>' if rows else ""
+    empty_html = f'<div class="pc-empty" role="status">{SYMBOL}<span>{empty}</span></div>' if empty else ""
+    return (
+        f'<div class="pc-found" style="width: 640px" data-pc-found="{state}"><div class="game-head"><div class="setting-name"><span>Found</span></div>'
+        f'<div class="pc-levels">{cells}</div></div>{body}{empty_html}</div>'
+    )
+
+
+def pc_run(state: str = "idle", word: str = "Run", busy: str = "", time: str = "21:30:04", tip: str = "fn8 checks this PC with no network.") -> str:
+    """The row Last run at rest."""
+    time_html = f"<span data-content>{time}</span>" if time else ""
+    return (
+        f'<div class="setting" style="width: 640px" data-pc-run="{state}"><div class="setting-name"><span>Last run</span><span class="help">'
+        f'<button class="help-glyph" type="button" aria-label="Help: Last run" aria-describedby="tip-pc-run-{state}">?</button>'
+        f'<span class="tip" role="tooltip" id="tip-pc-run-{state}">{tip}</span></span></div>'
+        f'<div class="setting-control">{time_html}<button class="btn pc-run" type="button" aria-label="Run PC check"{busy}>{word}</button></div></div>'
+    )
+
+
+def pc_line(rows: str = "", state: str = "done", mark: str = "Blocks", count: str = "1 found", foot: str = "") -> str:
+    """The line PC check of the first run with its findings."""
+    sub = f'<li class="pc-sub"><ul class="pc-list" aria-label="Findings">{rows}</ul></li>' if rows else ""
+    count_html = f'<span class="check-data" data-content>{count}</span>' if count else ""
+    return (
+        f'<ul class="checks" style="width: 480px"><li class="check" data-pc-line="{state}"><span class="mark" role="img" aria-label="{mark}">{SYMBOL}</span>'
+        f'<span class="check-name">PC check</span>{count_html}</li>{sub}</ul>{foot}'
+    )
+
+
+def health_bar(
+    attrs: str = ' data-state="buffering" data-source="game" data-health="restarting"',
+    inner: str = PC_WAIT + "<span>Restarting</span>",
+    full: str = "No video from Valorant for 5 s. fn8 restarts the buffer.",
+    checked: bool = True,
+    cls: str = "",
+) -> str:
+    """A top bar whose buffer is on and gets no video: fn8 restarts the buffer."""
+    return (
+        f'<header class="topbar"><div class="status{cls}" id="status-h"{attrs} role="status" aria-label="{full}">{inner}</div>'
+        '<label class="switch" data-rest="auto" title="Stop for this game"><span>Buffer</span>'
+        f'<input class="visually-hidden" type="checkbox" role="switch" aria-label="Buffer" aria-describedby="status-h"{" checked" if checked else ""}>'
+        '<span class="switch-cells" aria-hidden="true"><span class="switch-cell switch-cell--off">Auto</span>'
+        '<span class="switch-cell switch-cell--on">On</span></span></label></header>'
+    )
+
+
+def tray_menu(state: str = "auto", bullets: tuple[str, ...] = ("Auto",), last: str = "Exit", second: str = "", end: str = "") -> str:
+    """The tray menu while fn8 waits for a game. `second`: a line below the title. `end`: a line after the last item."""
+
+    def line(text: str, attrs: str = 'role="menuitem"') -> str:
+        return f'<div class="menu-item" {attrs} tabindex="-1"><span data-content>{text}</span></div>'
+
+    gray = 'role="menuitem" aria-disabled="true"'
+    radios = "".join(line(text, f'role="menuitemradio" aria-checked="{"true" if text in bullets else "false"}"') for text in ("Off", "Auto", "On"))
+    return (
+        f'<div class="menu" role="menu" aria-label="Tray menu" data-tray-menu="{state}">{line("fn8", gray)}{line(second, gray) if second else ""}{line("Open fn8")}'
+        f'{line("Buffer", gray)}{radios}{line("Settings")}{line("Restart")}{line(last)}{line(end, gray) if end else ""}</div>'
+    )
+
+
+PAGE_CASES += [
+    (
+        "a good page with a PC check, a buffer that restarts and a tray menu",
+        pc_run() + pc_found(pc_row() + PC_ROW_INFO, (1, 0, 1)) + pc_line(pc_row("c")) + health_bar() + tray_menu(second="Highlights: watching Valorant"),
+        None,
+    ),
+    ("a good PC check with nothing found", pc_run("running", "Running", PC_BUSY) + pc_found(empty="Nothing found") + pc_line(mark="OK", count=""), None),
+    ("a good PC check before its first result", pc_run("first", "Running", PC_BUSY, "") + pc_found(state="first", empty="Checking") + pc_line(state="running", mark="Waiting", count=""), None),
+    (
+        "a good finding with a long detail and a button",
+        pc_found(pc_row(detail=pc_text("pc-detail", PC_CUT_DETAIL, PC_LONG_DETAIL), buttons=PC_OPEN), (1, 0, 0)),
+        None,
+    ),
+    ("a finding with a name of 23 characters", pc_found(pc_row(name=pc_text("pc-name", "A" * 23)), (1, 0, 0)), ".pc-name shows 23 characters, the limit is 22"),
+    (
+        "a long detail that is cut 1 character early",
+        pc_found(pc_row(detail=pc_text("pc-detail", PC_LONG_DETAIL[:28] + "…", PC_LONG_DETAIL)), (1, 0, 0)),
+        f"and the rule gives '{PC_CUT_DETAIL}'",
+    ),
+    (
+        "a short detail with no whole text for a screen reader",
+        pc_found(pc_row(detail=pc_text("pc-detail", PC_CUT_DETAIL, PC_LONG_DETAIL, spoken=False)), (1, 0, 0)),
+        ".pc-detail has no whole text for a screen reader",
+    ),
+    ("a name with no title", pc_found(pc_row(name='<span class="pc-name" data-content>Valorant</span>'), (1, 0, 0)), ".pc-name has no title with the whole text"),
+    (
+        "a detail that the row cuts off",
+        f'<div style="width: 300px">{pc_found(pc_row(detail=pc_text("pc-detail", "Background recording is on now")), (1, 0, 0)).replace("width: 640px", "width: 300px")}</div>',
+        'overflow: <span class="pc-detail">',
+    ),
+    ("a finding of the level Blocks with the mark of May affect", pc_found(pc_row(mark="may-affect"), (1, 0, 0)), "the mark does not show the level 'Blocks'"),
+    ("a finding with an unknown level", pc_found(pc_row().replace('data-level="blocks"', 'data-level="error"'), (0, 0, 0)), "the finding has no level"),
+    ("a list with an Info finding above a Blocks finding", pc_found(PC_ROW_INFO + pc_row(), (1, 0, 1)), "the list does not have the most severe level first"),
+    ("a row Found whose count is not that of the list", pc_found(pc_row(), (2, 0, 0)), "the count of Blocks is 2, and the list has 1"),
+    ("a list that reads Nothing found with 1 finding", pc_found(pc_row(), (1, 0, 0), empty="Nothing found"), "the list reads Nothing found only when it has no finding"),
+    ("a row Found with no finding and no text", pc_found(), "the list reads Nothing found only when it has no finding"),
+    ("a row Found with a finding before the first result", pc_found(pc_row(), state="first", empty="Checking"), "before the first result"),
+    ("a finding with 2 buttons", pc_found(pc_row(buttons=PC_OPEN * 2), (1, 0, 0)), "a finding has 1 button or none (2)"),
+    ("a button of a finding with no name", pc_found(pc_row(buttons='<button class="btn" type="button">Open</button>'), (1, 0, 0)), "has no name that says what it opens"),
+    ("a finding with no fix", pc_found(pc_row(fix=""), (1, 0, 0)), "a finding has 1 help glyph with its fix (0)"),
+    ("a button Running while no run is in progress", pc_run(word="Running"), "the button reads Running and is busy only while a run is in progress"),
+    ("a busy button Run that is disabled", pc_run("running", "Running", ' aria-busy="true" disabled'), "a busy button keeps the focus"),
+    ("a time before the first result", pc_run("first", "Running", PC_BUSY), "and none before the first result"),
+    ("a row Last run with a time and no seconds", pc_run(time="21:30"), "the row shows 1 time of the form 21:30:04"),
+    ("a row Last run whose tooltip does not name the network", pc_run(tip="fn8 checks this PC."), "the tooltip must say that the check uses no network"),
+    ("a row Last run with an unknown state", pc_run("done"), "the row Last run has a state"),
+    ("an Info finding in the first run", pc_line(PC_ROW_INFO, mark="Info"), "the first run shows no finding of the level Info"),
+    ("a line PC check with a check mark above a Blocks finding", pc_line(pc_row("c"), mark="OK"), "the mark of the line PC check is 'Blocks' ('OK')"),
+    ("a line PC check with a wrong count", pc_line(pc_row("c"), count="2 found"), "the line shows the count of its findings (1 found)"),
+    ("a good line PC check with 5 of 7 findings", pc_line("".join(pc_row(key) for key in "cdefg"), count="7 found"), None),
+    ("a line PC check with 6 findings below it", pc_line("".join(pc_row(key) for key in "cdefgh"), count="6 found"), "the first run shows 5 findings at most (6)"),
+    ("a finding of the first run with a button", pc_line(pc_row("c", buttons=PC_OPEN)), "a finding of the first run has no button"),
+    (
+        "a finding that turns Next off in the first run",
+        pc_line(pc_row("c"), foot='<div class="firstrun-foot"><button class="btn btn--primary" type="button" disabled>Next</button></div>'),
+        "a finding does not stop the first run",
+    ),
+    ("a status that reads Restarting with no health", health_bar(' data-state="buffering" data-source="game"'), 'a status that says Restarting has data-health="restarting"'),
+    ("a buffer that restarts with a switch that is off", health_bar(checked=False), "the switch is off, and the state is buffering"),
+    ("a buffer that restarts with the name of a good buffer", health_bar(full="Buffering: Valorant, 30 s, 20 MB"), "a buffer that restarts has the state buffering"),
+    (
+        "a restart that did not help with the state buffering",
+        health_bar(' data-state="buffering" data-source="game" data-health="stalled"', SYMBOL + "<span data-content>No video</span>", "Error: No video from Valorant", cls=" status--error"),
+        "a buffer whose restart did not help has the state error",
+    ),
+    ("a status with an unknown health", health_bar(' data-state="buffering" data-source="game" data-health="slow"'), "data-health is restarting or stalled ('slow')"),
+    ("a tray menu with the item Quit fn8", tray_menu(last="Quit fn8"), "the tray menu has the items fn8, Open fn8, Buffer, Off, Auto, On, Settings, Restart, Exit"),
+    ("a tray menu with 2 bullets", tray_menu(bullets=("Auto", "On")), "the group Buffer has 3 lines and 1 bullet, at the state of the menu (2 bullets)"),
+    ("a tray menu whose bullet is not at its state", tray_menu("on"), "the group Buffer has 3 lines and 1 bullet, at the state of the menu (1 bullets)"),
+    ("a tray menu with the line of the highlights at its end", tray_menu(end="Highlights: on"), "the line of the highlights is line 2 of the tray menu"),
+]
+
 
 def write_ico(path: Path, images: dict[int, list[list[tuple[int, int, int, int]]]], maker) -> None:
     data = [maker.dib_image(images[size]) for size in images]
@@ -2312,6 +2657,13 @@ def self_test(browser, folder: Path) -> list[str]:
     expect(
         "a color literal in the rules of the highlights in components.css",
         css_problems({**real, "components.css": components.replace(highlights_rule, ".list-tabs {\n  color: #3b82f6;\n  display: flex;")}),
+        "color literal",
+    )
+    pc_rule = ".pc-run {\n  min-width:"
+    assert pc_rule in components, "the self-test did not find .pc-run in components.css"
+    expect(
+        "a color literal in the rules of the PC check in components.css",
+        css_problems({**real, "components.css": components.replace(pc_rule, ".pc-run {\n  color: #3b82f6;\n  min-width:")}),
         "color literal",
     )
     expect("a token with a hue", css_problems({**real, "tokens.css": tokens.replace("--stroke: #333333;", "--stroke: #333344;")}), "#333344, which has a hue")

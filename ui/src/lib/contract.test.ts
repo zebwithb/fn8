@@ -24,6 +24,7 @@ import gamePrograms from "./fixtures/game_programs.json";
 import gameScan from "./fixtures/game_scan.json";
 import hotkey from "./fixtures/hotkey.json";
 import logExports from "./fixtures/log_exports.json";
+import pcCheckFixture from "./fixtures/pc_check.json";
 import predictions from "./fixtures/predictions.json";
 import programs from "./fixtures/programs.json";
 import statusFixture from "./fixtures/status.json";
@@ -65,6 +66,8 @@ import type {
   KeyPress,
   LogExport,
   LogExportError,
+  PcCheck,
+  PcFinding,
   OutputFormat,
   Part,
   PressResult,
@@ -247,6 +250,20 @@ const status = object<Status>({
   version: str,
 });
 
+const pcCheck = object<PcCheck>({
+  at_ms: uint,
+  findings: array(
+    object<PcFinding>({
+      id: str,
+      group: oneOf("recorders", "hotkey", "overlays", "pc_state", "anti_cheat"),
+      level: oneOf("blocks", "may_affect", "info"),
+      name: str,
+      detail: str,
+      fix: nullable(str),
+    }),
+  ),
+});
+
 const uiEvent: Check = (v, at) => {
   const type = (v as { type?: unknown } | null)?.type;
   const shapes: Record<UiEvent["type"], Check> = {
@@ -256,6 +273,7 @@ const uiEvent: Check = (v, at) => {
     exports: object<Extract<UiEvent, { type: "exports" }>>({ type: str, jobs: array(queuedExport) }),
     update_progress: object<Extract<UiEvent, { type: "update_progress" }>>({ type: str, done_bytes: uint, total_bytes: uint }),
     subtitle_model: object<Extract<UiEvent, { type: "subtitle_model" }>>({ type: str, model: (m, path) => modelState(m, path) }),
+    pc_check: object<Extract<UiEvent, { type: "pc_check" }>>({ type: str, check: pcCheck }),
   };
   const check = shapes[type as UiEvent["type"]];
   if (!check) fail(`${at}.type`, Object.keys(shapes).join(" | "), type);
@@ -415,6 +433,7 @@ const checks = {
   game_programs: array(object<GameProgram>({ exe: str, path: str })),
   edits: clipEdits,
   export_errors: array(str),
+  pc_check: object<{ check: PcCheck; event: UiEvent }>({ check: pcCheck, event: uiEvent }),
   log_exports: object<{ folder: string; exports: LogExport[]; errors: LogExportError[] }>({
     folder: str,
     exports: array(object<LogExport>({ path: str, bytes: uint, copied: bool })),
@@ -458,6 +477,7 @@ const fixtures: Record<keyof typeof checks, unknown> = {
   edits: editsFixture,
   export_errors: exportErrors,
   log_exports: logExports,
+  pc_check: pcCheckFixture,
   export_jobs: exportJobs,
   gpus,
   versions,
@@ -490,6 +510,14 @@ describe("Rust fixtures parse with the TypeScript types", () => {
     expect(() => checks.log_exports({ ...logExports, errors: [{ kind: "disk_full", message: "x" }] }, "log_exports")).toThrow("log_exports.errors[0] keys");
     expect(() => checks.log_exports({ ...logExports, errors: [{ kind: "full" }] }, "log_exports")).toThrow("log_exports.errors[0].kind");
     expect(() => checks.log_exports({ ...logExports, exports: [{ path: "a.zip", bytes: 1 }] }, "log_exports")).toThrow("log_exports.exports[0] keys");
+    // The PC check: each level and each group, most severe first, and exact keys.
+    const findings = pcCheckFixture.check.findings;
+    expect(new Set(findings.map((f) => f.level))).toEqual(new Set(["blocks", "may_affect", "info"]));
+    expect(new Set(findings.map((f) => f.group)).size).toBe(5);
+    const order = ["blocks", "may_affect", "info"];
+    expect(findings.map((f) => order.indexOf(f.level))).toEqual(findings.map((f) => order.indexOf(f.level)).sort());
+    expect(() => checks.pc_check({ ...pcCheckFixture, check: { ...pcCheckFixture.check, findings: [{ ...findings[0], fix: undefined }] } }, "pc_check")).toThrow("pc_check.check.findings[0].fix");
+    expect(() => checks.pc_check({ ...pcCheckFixture, check: { ...pcCheckFixture.check, findings: [{ ...findings[0], level: "warning" }] } }, "pc_check")).toThrow("pc_check.check.findings[0].level");
   });
 
   test("the edits follow the rules of ClipEdits::validate in TypeScript too", () => {

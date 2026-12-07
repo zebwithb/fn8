@@ -1,0 +1,102 @@
+{
+  "check": {
+    "at_ms": 1796675400000,
+    "findings": [
+      {
+        "id": "game_elevated",
+        "group": "hotkey",
+        "level": "blocks",
+        "name": "VALORANT",
+        "detail": "VALORANT runs as administrator (VALORANT-Win64-Shipping.exe), and fn8 does not. Windows then keeps F8 from fn8.",
+        "fix": "Start VALORANT without administrator rights, or start fn8 as administrator."
+      },
+      {
+        "id": "medal",
+        "group": "recorders",
+        "level": "may_affect",
+        "name": "Medal",
+        "detail": "Medal runs (Medal.exe). It keeps its own clip buffer: a second encoder session, GPU time and a second clip key.",
+        "fix": "Close Medal, or turn off its clip recording."
+      },
+      {
+        "id": "rivatuner",
+        "group": "overlays",
+        "level": "may_affect",
+        "name": "RivaTuner",
+        "detail": "RivaTuner Statistics Server runs (RTSS.exe). It hooks each game to draw an overlay or limit FPS. This costs FPS and can stop the capture.",
+        "fix": "Close RivaTuner, or set its Application detection level to None."
+      },
+      {
+        "id": "obs",
+        "group": "recorders",
+        "level": "may_affect",
+        "name": "OBS",
+        "detail": "OBS runs (obs64.exe), and an OBS profile has the replay buffer on (RecRB=true). A running replay buffer uses a second encoder session.",
+        "fix": "Stop the replay buffer and the recording of OBS while you play."
+      },
+      {
+        "id": "xbox_game_bar",
+        "group": "recorders",
+        "level": "may_affect",
+        "name": "Xbox Game Bar",
+        "detail": "Xbox Game Bar records in the background (GameDVR HistoricalCaptureEnabled = 1): a second encoder session and GPU time.",
+        "fix": "Turn off Settings > Gaming > Captures > Record what happened."
+      },
+      {
+        "id": "driver_age",
+        "group": "pc_state",
+        "level": "may_affect",
+        "name": "NVIDIA GeForce RTX 4070",
+        "detail": "Driver 32.0.15.6094 is from 2024-09-10: 818 days old. An old driver can lack encoder and capture fixes.",
+        "fix": "Install the newest driver of your graphics card."
+      },
+      {
+        "id": "disk_space",
+        "group": "pc_state",
+        "level": "may_affect",
+        "name": "Disk space",
+        "detail": "3.2 GB free on the disk of the clip folder (C:\\Users\\Sam\\Videos\\fn8). A clip needs up to 50 MB, and an export needs more.",
+        "fix": "Free space on this disk, or choose another clip folder."
+      },
+      {
+        "id": "discord_overlay",
+        "group": "overlays",
+        "level": "info",
+        "name": "Discord overlay",
+        "detail": "Discord runs (Discord.exe). Its in-game overlay draws into the game and costs some FPS. fn8 cannot read whether it is on.",
+        "fix": "Turn off Discord > Settings > Game Overlay if you do not use it."
+      },
+      {
+        "id": "vanguard",
+        "group": "anti_cheat",
+        "level": "info",
+        "name": "Riot Vanguard",
+        "detail": "vgc.exe runs. Information only: fn8 does not inject code into games.",
+        "fix": null
+      },
+      {
+        "id": "encoder",
+        "group": "pc_state",
+        "level": "info",
+        "name": "Video encoder",
+        "detail": "NVENC H.264 and AV1 on NVIDIA GeForce RTX 4070. The recorder uses h264_nvenc 1600x900 60 fps 4.94 Mbps.",
+        "fix": null
+      },
+      {
+        "id": "power_plan",
+        "group": "pc_state",
+        "level": "info",
+        "name": "Power plan",
+        "detail": "The power plan is Balanced.",
+        "fix": null
+      }
+    ]
+  },
+  "event": {
+    "type": "pc_check",
+    "check": {
+      "at_ms": 1796675400000,
+      "findings": []
+    }
+  }
+}

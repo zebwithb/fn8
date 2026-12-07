@@ -16,6 +16,7 @@ use fn8_types::ipc::{Screen, Status};
 use serde::{Deserialize, Serialize};
 
 use crate::error::BackendError;
+use crate::pc_check::PcCheck;
 
 /// Sort order of the clip list.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -348,6 +349,12 @@ pub enum UiEvent {
     SubtitleModel {
         /// The new state.
         model: ModelState,
+    },
+    /// A run of the PC check ended (`crate::pc_check`): at the start of the app, at a game
+    /// start, and after the commands `pc_check` and `export_logs`.
+    PcCheck {
+        /// The result of the run.
+        check: PcCheck,
     },
     /// The tray of the recorder asks to show the window (`Open fn8`, `Settings`, a click on
     /// the icon), on `screen` when it names one. The app process handles it
