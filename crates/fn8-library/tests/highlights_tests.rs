@@ -8,9 +8,10 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc;
 use std::sync::{Arc, Barrier};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use fn8_library::{
     ClipFilter, ClipHighlights, HIGHLIGHT_MEMORY_LIMIT, HIGHLIGHTS_FOLDER, Library, LibraryError,
@@ -1147,6 +1148,213 @@ fn the_recorder_and_the_app_work_on_one_index_at_the_same_time() {
         report.added.is_empty() && report.removed.is_empty(),
         "{report:?}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// WP-AC10: the cap holds no lock of the index while a file moves
+// ---------------------------------------------------------------------------
+
+/// A recycler of a slow Recycle Bin (an antivirus, a slow disk): each move takes 2 s.
+/// `in_move` is true while a move runs.
+struct SlowRecycler {
+    bin: BinRecycler,
+    in_move: Arc<AtomicBool>,
+}
+
+impl Recycler for SlowRecycler {
+    fn recycle(&self, path: &Path) -> io::Result<()> {
+        self.in_move.store(true, Ordering::SeqCst);
+        thread::sleep(Duration::from_secs(2));
+        let result = self.bin.recycle(path);
+        self.in_move.store(false, Ordering::SeqCst);
+        result
+    }
+}
+
+#[test]
+fn an_f8_save_and_a_touch_never_wait_for_a_move_of_the_cap() {
+    let env = env();
+    let list: Vec<PathBuf> = (1..=4)
+        .map(|n| env.listed_sized("Valorant", n, HighlightLabel::Kill, &[kill(1)], Some(MB10)))
+        .collect();
+    let app = env.second_library();
+    let in_move = Arc::new(AtomicBool::new(false));
+    let limit = Duration::from_millis(200);
+
+    thread::scope(|scope| {
+        let cap = {
+            let (lib, in_move, bin) = (&env.lib, Arc::clone(&in_move), env.dir.path().join("bin"));
+            scope.spawn(move || {
+                let recycler = SlowRecycler {
+                    bin: BinRecycler::new(bin),
+                    in_move,
+                };
+                // 3 clips over the cap: 3 moves of 2 s.
+                lib.enforce_highlights_cap(MB10, &recycler).unwrap()
+            })
+        };
+        let started = Instant::now();
+        while !in_move.load(Ordering::SeqCst) {
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "the cap did not move"
+            );
+            thread::sleep(Duration::from_millis(1));
+        }
+        for round in 0..5u32 {
+            // An F8 save of the recorder on the same `Library`.
+            let path = clip_path(&env.root, "Valorant", stamp(100 + round));
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, mp4_bytes()).unwrap();
+            let meta = meta(&path, "Valorant", 100 + round, file_len(&path));
+            let at = Instant::now();
+            env.lib.add(&meta).unwrap();
+            let add = at.elapsed();
+            // A touch of the app on a second `Library` of the same index.
+            let at = Instant::now();
+            app.touch(&list[3]).unwrap();
+            let touch = at.elapsed();
+            assert!(
+                in_move.load(Ordering::SeqCst),
+                "round {round}: the move still runs"
+            );
+            assert!(add <= limit, "round {round}: add waited {add:?}");
+            assert!(touch <= limit, "round {round}: touch waited {touch:?}");
+            eprintln!("round {round}: add {add:?}, touch {touch:?}, during a move of 2 s");
+        }
+        let removed = cap.join().unwrap();
+        assert_eq!(removed, list[..3].to_vec());
+    });
+    assert_eq!(env.lib.highlights_bytes().unwrap(), MB10);
+    assert!(list[3].is_file() && env.data(&list[3]).touched);
+    assert_eq!(env.lib.list(&ClipFilter::default()).unwrap().len(), 6);
+}
+
+/// A recycler that lets the app press `Keep` on `target` right before it tries the move.
+struct KeepFirstRecycler {
+    bin: BinRecycler,
+    app: Library,
+    target: PathBuf,
+    kept: RefCell<Option<Result<PathBuf, LibraryError>>>,
+}
+
+impl Recycler for KeepFirstRecycler {
+    fn recycle(&self, path: &Path) -> io::Result<()> {
+        if path == self.target {
+            *self.kept.borrow_mut() = Some(self.app.keep(path));
+        }
+        self.bin.recycle(path)
+    }
+}
+
+#[test]
+fn a_keep_that_moves_the_file_first_wins_over_the_cap() {
+    let env = env();
+    let marks = [kill(1_000), kill(9_000)];
+    let list: Vec<PathBuf> = (1..=3)
+        .map(|n| env.listed_sized("Valorant", n, two_kills(), &marks, Some(MB10)))
+        .collect();
+    fs::write(tracks_path(&list[0]), b"tracks").unwrap();
+    let recycler = KeepFirstRecycler {
+        bin: env.bin(),
+        app: env.second_library(),
+        target: list[0].clone(),
+        kept: RefCell::new(None),
+    };
+
+    let removed = env.lib.enforce_highlights_cap(MB10, &recycler).unwrap();
+
+    let kept = recycler
+        .kept
+        .borrow_mut()
+        .take()
+        .expect("the recycler pressed Keep")
+        .expect("Keep wins");
+    // The kept clip is not in the result, and the next oldest clip went in its place.
+    assert_eq!(removed, vec![list[1].clone()]);
+    assert_eq!(recycler.bin.recycled(), vec![list[1].clone()]);
+    assert_eq!(
+        kept,
+        env.root.join("Valorant").join(list[0].file_name().unwrap())
+    );
+    assert!(kept.is_file() && tracks_path(&kept).is_file());
+    assert!(!list[0].exists() && !tracks_path(&list[0]).exists());
+    let data = env.data(&kept);
+    assert!(data.kept && !data.listed);
+    assert_eq!(data.label, Some(two_kills()));
+    assert_eq!(data.marks, marks.to_vec());
+    assert!(env.lib.get(&list[0]).unwrap().is_none());
+    assert_eq!(env.lib.total_bytes().unwrap(), MB10);
+    assert_eq!(listed_paths(&env.lib), vec![list[2].clone()]);
+}
+
+/// A recycler that signals after it moved `target`, then waits for the test before it
+/// returns: the row of the clip is still in the index during the wait.
+struct SignalRecycler {
+    bin: BinRecycler,
+    target: PathBuf,
+    moved: mpsc::Sender<()>,
+    resume: mpsc::Receiver<()>,
+}
+
+impl Recycler for SignalRecycler {
+    fn recycle(&self, path: &Path) -> io::Result<()> {
+        self.bin.recycle(path)?;
+        if path == self.target {
+            self.moved.send(()).unwrap();
+            self.resume.recv().unwrap();
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn a_keep_after_the_cap_moved_the_file_gives_an_error_and_moves_nothing() {
+    let env = env();
+    let list: Vec<PathBuf> = (1..=2)
+        .map(|n| env.listed_sized("Valorant", n, HighlightLabel::Kill, &[kill(1)], Some(MB10)))
+        .collect();
+    fs::write(tracks_path(&list[0]), b"tracks").unwrap();
+    let app = env.second_library();
+    let (moved_tx, moved_rx) = mpsc::channel();
+    let (resume_tx, resume_rx) = mpsc::channel();
+
+    thread::scope(|scope| {
+        // Owned by the closure: a failed assert drops it, so the cap thread ends too.
+        let resume_tx = resume_tx;
+        let cap = {
+            let (lib, bin, target) = (&env.lib, env.dir.path().join("bin"), list[0].clone());
+            scope.spawn(move || {
+                let recycler = SignalRecycler {
+                    bin: BinRecycler::new(bin),
+                    target,
+                    moved: moved_tx,
+                    resume: resume_rx,
+                };
+                lib.enforce_highlights_cap(MB10, &recycler).unwrap()
+            })
+        };
+        moved_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the cap moved the clip");
+        // The row is still in the index: the cap removes it after the move.
+        assert!(app.highlights(&list[0]).unwrap().unwrap().listed);
+        let result = app.keep(&list[0]);
+        assert!(
+            matches!(&result, Err(LibraryError::NotFound(p)) if *p == list[0]),
+            "{result:?}"
+        );
+        let game_folder = env.root.join("Valorant");
+        let files = fs::read_dir(&game_folder).map_or(0, Iterator::count);
+        assert_eq!(files, 0, "Keep moved nothing to the game folder");
+        resume_tx.send(()).unwrap();
+        assert_eq!(cap.join().unwrap(), vec![list[0].clone()]);
+    });
+    assert!(env.lib.get(&list[0]).unwrap().is_none());
+    assert!(app.highlights(&list[0]).unwrap().is_none());
+    assert!(!list[0].exists() && !tracks_path(&list[0]).exists());
+    assert_eq!(listed_paths(&env.lib), vec![list[1].clone()]);
+    assert_eq!(env.lib.highlights_bytes().unwrap(), MB10);
 }
 
 // ---------------------------------------------------------------------------

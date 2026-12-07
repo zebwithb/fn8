@@ -44,8 +44,10 @@
 //! The oldest automatic clips expire. One key keeps a clip for good." Two programs use it at
 //! the same time: the recorder adds, replaces and applies the cap (also while the app is
 //! closed); the app reads, keeps and touches. Each write that checks a rule and changes a row
-//! is one `IMMEDIATE` transaction (WAL, busy timeout [`BUSY_TIMEOUT_MS`]). No function scans
-//! the folder except [`Library::scan`].
+//! is one `IMMEDIATE` transaction (WAL, busy timeout [`BUSY_TIMEOUT_MS`]). The cap holds no
+//! lock of the index while a file moves to the recycler, so an F8 save never waits for it:
+//! the file system is the judge between the cap and a `Keep` (whoever moves the file first
+//! wins). No function scans the folder except [`Library::scan`].
 //!
 //! The API:
 //!
