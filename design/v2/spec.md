@@ -150,7 +150,7 @@ One line of 36 px: a mark, a title of 1 to 3 words, data (optional), a help glyp
 
 ## 4. Tray
 
-The menu, the clicks and the tooltips of `design/spec.md` section 4 stay. The 4 icons are new. They keep the file names.
+The icons and the tooltips of `design/spec.md` section 4 stay. The menu and the clicks on the icon are those of section 21.8 (a proposal): they replace sections 4.2 and 4.3 of `design/spec.md`. The 4 icons are new. They keep the file names.
 
 | State | File | Shape |
 |---|---|---|
@@ -165,6 +165,7 @@ The menu, the clicks and the tooltips of `design/spec.md` section 4 stay. The 4 
 4. `design/icons/` (WP-D1) still has the old drawings. They are history.
 5. Section 17.7 proposes a 5th icon, for the state `Auto`. It is a proposal: fn8 has no file for it.
 6. Section 20.9 adds 1 line to the menu and 2 tooltips for the highlights. It adds no icon, and no state of the highlights changes the icon.
+7. Section 21.8 gives the menu (9 items, no status text), the clicks on the icon, and 2 tooltips for a buffer that is on and gets no video. Section 21.9 gives the state that the tray and the window share. It adds no icon.
 
 ## 5. Library
 
@@ -516,9 +517,11 @@ A clip that fn8 saved before the separate tracks has only the mixed sound. A cli
 
 Mockups: `settings.html` (Clip), `settings-capture.html`, `settings-audio.html`, `settings-save.html`, `settings-storage.html`, `settings-games.html` and 11 more pages for Games (section 14.1), `settings-app.html`, 10 pages for `Resolution` and `Advanced` in the section Clip (section 15.2), 3 pages for the section Capture with its 2 new rows (section 17.2), 4 pages for the new section Subtitles (section 18.2), and 5 pages for the section App with its 2 new rows (section 19.2). `settings.html` shows the section Clip of version 2: the 10 new pages show it as it is now. `settings-capture.html` shows the section Capture of version 2. `settings-app.html` shows the section App of version 2: the 5 new pages show it as it is now, with the rows `Version` and `Online check`.
 
+Section 21.2 adds 3 pages for the new section `PC check`.
+
 ### 7.1 Layout
 
-1. Left: the list of 9 sections, 208 px (section 18.11 adds `Subtitles` between `Games` and `App`, and section 20.4 adds `Highlights` between `Games` and `Subtitles`). A click shows that section. The pane shows one section at a time (it was one long page).
+1. Left: the list of 9 sections, 208 px (section 18.11 adds `Subtitles` between `Games` and `App`, and section 20.4 adds `Highlights` between `Games` and `Subtitles`). Section 21.4 proposes a 10th section, `PC check`, between `Subtitles` and `App`. A click shows that section. The pane shows one section at a time (it was one long page).
 2. Right: the section name and its rows, 640 px wide at most.
 3. One row of 44 px for each setting: the name (1 to 3 words), a help glyph, and the control at the right. There is no description line.
 4. A switch has 2 cells, `Off` and `On`. The word next to the switch is gone.
@@ -565,6 +568,8 @@ Section 10.6 gives the tooltip of each row.
 | Subtitles | `Auto subtitles` | Switch. Disabled until the speech model is on the disk (section 18.11). | `subtitles.auto` (new) |
 | Subtitles | `Model` | Data: the size. Then `Download`, or a progress bar and `Cancel`, or a check mark and `Remove` (section 18.10). | The model file. No config field. |
 | Subtitles | `Language` | Select: `Auto`, then each language of the model by name | `subtitles.language` (new) |
+| PC check (proposal, section 21.4) | `Last run` | Data: the time of the last run. Then `Run`. During a run: `Running`. | `PcCheck.at_ms` (the command of WP-PC1). No config field. |
+| PC check (proposal) | `Found` | The count of each level: `Blocks`, `May affect`, `Info`. Below it: one line for each finding, with the mark of its level, the name, the detail, a help glyph with the fix, and 1 button or none. With no finding: `Nothing found`. | `PcCheck.findings`. No config field. |
 | App | `Startup` | Switch | `start_with_windows` |
 | App | `Theme` | Select: `Dark`, `Light`, `System` | `ui.theme` |
 | App | `Config` | The path of `config.toml`, and `Open` | |
@@ -585,7 +590,7 @@ More rules:
 
 ## 8. First run
 
-Mockups: `first-run-1.html`, `first-run-1-failed.html`, `first-run-2.html`, `first-run-3.html`, `first-run-3-done.html`.
+Mockups: `first-run-1.html`, `first-run-1-failed.html`, `first-run-2.html`, `first-run-3.html`, `first-run-3-done.html`. Section 21.2 adds `first-run-1-pc.html` and `first-run-1-pc-clear.html`.
 
 1. The step list has 3 steps: `Encoder`, `Limit`, `Key`. A done step has a check mark. The current step has an inverse number, bold text and a help glyph. The help glyph holds the explanation of the step.
 2. A step has no title and no text below the step list. The content is in the center, 480 px wide.
@@ -596,6 +601,7 @@ Mockups: `first-run-1.html`, `first-run-1-failed.html`, `first-run-2.html`, `fir
 | 1, check passed | 2 lines: a check mark and `Recorder`. A check mark, `Encoder` and `Status.encoder`. |
 | 1, check runs | Each line has the waiting mark (3 squares, dashed frame). |
 | 1, check failed | The `Encoder` line has an inverse cross, `Status.error`, a help glyph and `Retry`. `Next` is disabled. |
+| 1, with the PC check (a proposal, section 21.5) | A third line: `PC check`. With findings it has the mark of the most severe finding, the count, a help glyph and `Run`, and the findings show below it. No finding turns `Next` off. |
 | 2 | 2 choices. `20 MB`, `Discord free`, `1600 x 900 · 60 fps`. `50 MB`, `Nitro Basic`, `1920 x 1080 · 60 fps`. The selected choice has a frame. |
 | 3, waiting | The large `F8` key with a dashed frame. Below: the waiting mark and `Press F8`. `Finish` is disabled. |
 | 3, received | The large key is inverse. Below: a check mark and `Received`. Then one row: the volume slider, the number, Play (symbol), `Change key`. |
@@ -763,6 +769,8 @@ Section 18.14 adds the info bars of the subtitles: `Download failed`, `Subtitles
 
 Section 20.10 adds the info bars of the highlights: `No detection` and `Clips expire`.
 
+Section 21.4 adds the info bar `PC check failed` of Settings > `PC check`. Section 21.7 adds the info bar of a buffer that gets no video: the title is `Status.error` (for example `No video`), with `Retry` and `PC check`.
+
 ### 10.6 Settings
 
 | Section | Row | Other text | Tooltip |
@@ -810,7 +818,7 @@ Section 20.10 adds the info bars of the highlights: `No detection` and `Clips ex
 | App | `Version` | `Check failed` | The error of the check. |
 | App | `Online check` | | `Looks for new fn8 releases on GitHub.` |
 
-Section names: `Clip`, `Capture`, `Audio`, `Save`, `Storage`, `Games`, `Highlights`, `Subtitles`, `App`. Section 18.14 gives the text of the section `Subtitles`, and section 20.10 the text of the section `Highlights`.
+Section names: `Clip`, `Capture`, `Audio`, `Save`, `Storage`, `Games`, `Highlights`, `Subtitles`, `App`. Section 18.14 gives the text of the section `Subtitles`, and section 20.10 the text of the section `Highlights`. Section 21.10 gives the text of the proposed section `PC check`.
 
 `aria-label` of the symbol buttons: `Play sound`, `Remove ` and the folder or the program name. Section 14.10 gives each other name of the section Games for a screen reader.
 
@@ -820,6 +828,7 @@ Section names: `Clip`, `Capture`, `Audio`, `Save`, `Storage`, `Games`, `Highligh
 |---|---|---|
 | Step 1 | `Encoder`, `Recorder`, `Retry` | `fn8 records with the encoder of your graphics card, which keeps the FPS cost low.` |
 | Step 1, failed line | | `fn8 needs an NVIDIA graphics card (GTX 900 series or newer) and a current driver.` |
+| Step 1, the line `PC check` (a proposal, section 21.5) | `PC check`, `Run`, `3 found` | `These programs or settings can stop or slow clips, and Settings > PC check shows them again.` |
 | Step 2 | `Limit`, `Discord free`, `Nitro Basic` | `fn8 makes each clip fit this limit, and you can change it in Settings.` |
 | Step 3 | `Key`, `Press F8`, `Received`, `Change key` | `In a game, F8 saves the last 30 s, so press F8 now to test it.` |
 | Buttons | `Skip`, `Back`, `Next`, `Finish` | |
@@ -3839,3 +3848,545 @@ Questions 8 to 10 come from the weak results of section 20.3. Each has one examp
 | A list of the replaced clips, or `Undo` for a replace | The new clip shows each highlight of the replaced clip |
 | A view of the Recycle Bin in fn8, or a button that empties it | Windows has both |
 | A second cap for the Recycle Bin | The owner chose the Recycle Bin with the fact that it grows with each match |
+
+## 21. The PC check, the buffer health and the tray menu (WP-D16)
+
+Status: a proposal, 2026-12-07. The owner did not see these screens. WP-PC1 builds the engine of the PC check, and WP-R3 builds the health of the buffer and the tray menu, at the same time as this design. No UI package builds these screens before the owner says yes.
+
+The owner said: "making sure that the PC that function 8 is running on ensures that every software that is running or might be conflicting is informed to the user in some parts. So I can also check why my version is running and why my friend's one is not running well. Turning the buffer on and off also sometimes works, sometimes doesn't". And in a form: "It's just that the clipping is failing, I think we need to make sure that it is running. So maybe having some checks on that or validation ... Best would be to just have the tray icon open up the UI and that they're perfectly synced together ... right now the menu on the tray icon is like incredibly wide. I don't know why the title can only just be function eight".
+
+The owner then chose in a form (2026-12-07):
+
+1. The PC check looks for 5 groups: other recorders, a save key that a different program takes or a game that runs as administrator, overlays and sound mixers, the state of the PC, and anti-cheat software (information only).
+2. Where: Settings (a section `PC check` with a list and `Run`), the first run, and the summary of the log export. No warning mark in the top bar.
+3. When: at the start of the app and when a game starts.
+4. The tray menu: the title `fn8` only, `Open fn8`, `Buffer` with `Off`, `Auto` and `On` in sync with the window, `Settings` opens the window, `Restart`, `Exit`.
+
+If this section and sections 1 to 20 disagree, this section is correct.
+
+The design in 9 lines:
+
+1. Settings gets the section `PC check`: the row `Last run` with the button `Run`, the row `Found` with a count for each of the 3 levels, and the list of the findings.
+2. A finding is 1 line: the mark of its level, the name, a detail of 30 characters or fewer, a help glyph with the fix, and 1 button or none.
+3. The 3 levels are `Blocks`, `May affect` and `Info`. They differ by symbol and fill: an inverse triangle, an exclamation mark on mid gray, and an `i` in a frame. No hue.
+4. The first run shows the check as the line `PC check` of step 1, with the findings below it. No finding stops `Next`.
+5. A finding shows in these 2 places and in the log export. The top bar, the tray and the section list get no mark, no sound and no notification.
+6. While the buffer is on and gets no video, the status of the top bar shows the waiting mark and `Restarting`, and the switch stays on `On`.
+7. If the restart does not help, the status is the state Error with the reason (`No video`), and the library shows an info bar with `Retry` and `PC check`.
+8. The tray menu has 9 items and no status text: `fn8`, `Open fn8`, `Buffer` with `Off`, `Auto` and `On`, `Settings`, `Restart`, `Exit`. The long text is in the tooltip of the icon.
+9. The tray and the window show one state. One table (section 21.9) gives the icon, the tooltip, the bullet, the status and the switch for each state.
+
+### 21.1 New words (the owner must say yes)
+
+| # | Word | Where | Meaning |
+|---|---|---|---|
+| 1 | `PC check` | A section of Settings. A line of step 1 of the first run. A button of the info bar `No video`. | fn8 looks at this PC for programs and settings that can stop or slow the clips |
+| 2 | `Last run`, `Run`, `Running` | The first row of the section, and its button | The time of the last check. `Run` starts a check now. `Running` shows while the check runs. |
+| 3 | `Found` | The row above the list | What the last run found: one count for each level |
+| 4 | `Blocks` | A level: the inverse triangle | fn8 cannot record, or cannot save a clip, until you fix this |
+| 5 | `May affect` | A level: the exclamation mark on mid gray | Clips work. The item can cost FPS, sound, quality or a clip. |
+| 6 | `Info` | A level: the `i` in a frame | A fact about this PC. No action is necessary. |
+| 7 | `Nothing found`, `Checking` | The place of the list while it has no row | The last run found nothing. Or the first run of the check is in progress. |
+| 8 | `3 found` | The line `PC check` of the first run | The count of the findings of the levels `Blocks` and `May affect` |
+| 9 | `PC check failed` | An info bar of the section | The check did not run |
+| 10 | `Restarting` | The status of the top bar | The buffer is on, no video arrived for 5 s, and fn8 restarts the buffer |
+| 11 | `No video` | The status of the top bar in the state Error, and the title of an info bar | The restart did not help. The text is `Status.error` of the recorder: `No video` is the text of the mockups. |
+| 12 | `Open fn8`, `Restart`, `Exit` | Items of the tray menu | Open the window. Start the recorder again. End the recorder and the window. |
+| 13 | `Buffer` with `Off`, `Auto`, `On` | A group of 3 lines in the tray menu | The words of section 17 in a new place |
+
+Words of sections 1 to 20 with a new place: `Open`, `Change key`, `Retry`, `Settings`.
+
+Words that go away: `Save clip`, `Buffer on`, `Open library`, `Quit fn8` and the status line of the tray menu.
+
+Text that comes from the engine is data: the name, the detail and the fix of each finding. The mockups show invented text for them.
+
+### 21.2 Mockups
+
+9 pages, each in dark and light (18 screenshots in `design/v2/screenshots/`). Each program, each number, each time and each path is invented: `build.py` reads no process list, no registry and no disk. The games and the programs are names that everybody knows.
+
+| Mockup | Content |
+|---|---|
+| `settings-pc-check.html` | The section with 7 findings: 1 `Blocks`, 5 `May affect`, 1 `Info`. The tooltip of the first finding is open: it has the fix. A game records. |
+| `settings-pc-check-clear.html` | The empty state: each count is 0, and the place of the list reads `Nothing found` |
+| `settings-pc-check-running.html` | A run is in progress: the button reads `Running`, and the findings of the last run stay |
+| `first-run-1-pc.html` | Step 1 of the first run with the line `PC check`: 3 findings, 1 of them `Blocks`. `Next` is on. |
+| `first-run-1-pc-clear.html` | Step 1 when the check found nothing: 3 check marks |
+| `buffer-restarting.html` | The library while the buffer is on and gets no video: `Restarting`, and the cell `On` is inverse |
+| `buffer-no-video.html` | The restart did not help: the state Error with `No video`, the switch is off, and the info bar has `Retry` and `PC check` |
+| `tray-menu.html` | A sheet: the menu in 4 states, each item, the table of section 21.9 with the real icons, each click on the group `Buffer`, and the 2 other answers of question 4 |
+| `components-pc-check.html` | A sheet: the 3 levels, the row `Last run` in 4 states, the row `Found` with a list, with a long name and a long detail, with nothing found and before the first result, the tooltips, the info bar `PC check failed`, the line of the first run in 4 states (also with 7 findings: 5 show), the 3 top bars of the health, and the info bar `No video` |
+
+`first-run-1.html` and `first-run-1-failed.html` did not change: they show step 1 of version 2, with 2 lines.
+
+### 21.3 Terms, and the data of a finding
+
+| Term | Meaning |
+|---|---|
+| Run | One pass of the PC check. fn8 starts a run at the start of the app and when a game starts. The user starts a run with `Run`. |
+| Finding | One program, setting or fact that a run found |
+| Level | How much a finding matters: `Blocks`, `May affect` or `Info` |
+| Fix | One action that removes the finding, as 1 sentence |
+
+The data is that of the brief of WP-PC1: the command `pc_check` gives `PcCheck { at_ms, findings }`, and a finding is `{ id, group, level, name, detail, fix }`. If WP-PC1 uses a different name, the name of WP-PC1 is correct.
+
+| Field | Where it shows |
+|---|---|
+| `at_ms` | The time of the row `Last run` |
+| `level`: `blocks`, `may_affect`, `info` | The mark of the line, the order of the list, the counts of the row `Found` |
+| `name` | The name of the line: 22 characters or fewer |
+| `detail` | The detail of the line: 30 characters or fewer |
+| `fix` | The tooltip of the help glyph of the line |
+| `id` | The button of the line (section 21.4). The first run uses it to hide the finding of the encoder (section 21.5). |
+| `group` | Not on the screen. The name of the program says what it is. |
+
+The order of a list: the level first (`Blocks`, `May affect`, `Info`). Inside a level, the order of the engine stays.
+
+### 21.4 Settings > `PC check`
+
+The section list has 10 sections. `PC check` is between `Subtitles` and `App`: the section App has the rows `Last F8` and `Logs`, so the 3 places for a diagnosis are together.
+
+The section has 2 rows and the list, in this order.
+
+**The row `Last run`.** From left to right:
+
+| Part | Text | Name for a screen reader | `title` |
+|---|---|---|---|
+| Name | `Last run` | | |
+| Help glyph | `?` | `Help: Last run` | |
+| Time | The time of the last run (data), in the form of section 19.9: `21:30:04`, and `Sun 6 Dec · 23:58:10` for a different day | | |
+| Button | `Run`. During a run: `Running`. | `Run PC check` | `Check this PC again now` |
+
+The tooltip of the help glyph: `fn8 checks this PC when it starts and when a game starts, and it uses no network.`
+
+| State | `data-pc-run` on the row | Time | Button |
+|---|---|---|---|
+| At rest | `idle` | The last run | `Run` |
+| A run is in progress, and an older result exists | `running` | The last run | `Running`, with `aria-busy="true"` and `aria-disabled="true"`. A frame in the text color and the fill of a selected item. |
+| The first run after the start of the app is in progress | `first` | None | `Running`, as above |
+
+1. One run is in progress at a time. A click on `Running` does nothing.
+2. `Run` and `Running` have the same width (80 px), so the time does not move when the word changes.
+3. The button is not `disabled` during a run, because a disabled button loses the keyboard focus (as `Exporting`, section 19.4).
+4. A run has no progress bar and no `Cancel`: it ends in 2 s or less (acceptance 2 of WP-PC1).
+5. A run that fn8 starts by itself changes the section in the same way: the button reads `Running`, then the time and the list change. No snackbar, no sound and no notification show a result.
+6. `Run` works while the recorder does not run and while a game records. The check uses no graphics card and no network.
+
+**The row `Found`.** The name, a help glyph, and at the right 3 cells: one for each level, with the mark of the level, the count (data) and the word.
+
+1. The 3 cells show at all times, in the order `Blocks`, `May affect`, `Info`. A level with the count 0 has the tertiary text color, and its mark is an empty frame with a gray symbol.
+2. The words are the legend of the marks: no screen shows a mark of a level with no word for it.
+3. The `title` of a cell gives the meaning: `Blocks: Clips fail until you fix this`, `May affect: This can cost FPS, sound or a clip`, `Info: No action is necessary`.
+4. The tooltip of the help glyph says what fn8 looks for: `fn8 looks for other recorders, key conflicts, overlays, sound mixers, PC limits and anti-cheat software.`
+5. Before the first result (`data-pc-found="first"`), the row shows no cell.
+6. The cells are not buttons, and the list has no filter.
+
+**The list.** One line of 36 px for each finding. From left to right:
+
+| Part | Content | Rule |
+|---|---|---|
+| Mark | The mark of the level. Its name for a screen reader is the word of the level. | `Blocks`: inverse, a triangle. `May affect`: mid gray, an exclamation mark. `Info`: a frame, an `i`. |
+| Name | `name` (data), in a column of 168 px. A finding of the level `Blocks` has a bold name. | 22 characters or fewer show whole. A longer name shows its first 21 characters and `…`. |
+| Detail | `detail` (data), in the secondary text color, 12 px | 30 characters or fewer show whole. A longer detail shows its first 29 characters and `…`. |
+| Help glyph | `?`, with the name `Help: ` and the name of the finding | The tooltip is `fix`. It opens below the glyph, right edges aligned (`help--end`). |
+| Button | 1 button or none (the table below) | The button is after the help glyph in the Tab order |
+
+1. When the line shows a short text, the `title` of the cell has the whole text, a screen reader gets the whole text as hidden text, and the short text is `aria-hidden` (as the path of section 19.4).
+2. The line never cuts a text. Its widest content is 22 characters, 30 characters, the help glyph and a button of 96 px: that fits 640 px. It also fits the 480 px of the first run, where a line has no button.
+3. The line has the hover fill of a row of the index. A click on the line does nothing: the help glyph and the button are its 2 controls.
+4. The list does not scroll by itself. With many findings the pane scrolls, as in each other section. Thus no tooltip is cut.
+5. A finding that a later run does not find goes away. The list has no history.
+6. The list is not a live region. The row `Found` is not one either: a run by itself must not read text to the user in a game.
+
+The buttons (a proposal). The app selects the button from the `id` of the finding:
+
+| Finding | Button | Name for a screen reader | A click |
+|---|---|---|---|
+| A different program takes the save key | `Change key` | `Change save key` | Opens Settings > Save with the row `Key` in the state of `Change` (section 7.2, rule 5) |
+| Windows records in the background (Xbox Game Bar) | `Open` | `Open Windows settings` | Opens Windows Settings > Gaming > Captures (`ms-settings:gaming-gamedvr`). The `title` names the page. |
+| Each other finding | None | | |
+
+fn8 changes nothing outside fn8: no button closes a program, and no button changes a setting of Windows or of a different program. A button opens the place where the user makes the change.
+
+**The place of the list with no finding.** One line of 44 px:
+
+| State | Mark | Text |
+|---|---|---|
+| The last run found nothing | Check | `Nothing found` |
+| The first run after the start of the app is in progress | Waiting (3 squares, dashed frame) | `Checking` |
+
+**A run that fails.** An info bar shows between the row `Last run` and the row `Found`: the error mark, the title `PC check failed`, a help glyph with the error text of the command, and `Retry`. The bar has `role="alert"`. The list keeps the result of the last good run. `Retry` and `Run` start a run, and the bar goes away then.
+
+**Markup.**
+
+```html
+<div class="setting" data-pc-run="idle">
+  <div class="setting-name"><span>Last run</span><!-- the help glyph of section 3.6 --></div>
+  <div class="setting-control">
+    <span class="dim" data-content>21:30:04</span>
+    <button class="btn pc-run" type="button" aria-label="Run PC check" title="Check this PC again now">Run</button>
+  </div>
+</div>
+<div class="pc-found" data-pc-found="done">
+  <div class="game-head">
+    <div class="setting-name"><span>Found</span><!-- the help glyph --></div>
+    <div class="pc-levels" role="group" aria-label="Findings by level">
+      <span class="pc-level" data-level="blocks" data-count="1" title="Blocks: Clips fail until you fix this">
+        <span class="mark mark--inv" aria-hidden="true">…</span><span data-content>1</span><span>Blocks</span>
+      </span>
+      <!-- data-level="may-affect" with .mark--mid, then data-level="info" with .mark -->
+    </div>
+  </div>
+  <ul class="pc-list" aria-label="Findings">
+    <li class="pc-finding" data-level="may-affect">
+      <span class="mark mark--mid" role="img" aria-label="May affect">…</span>
+      <span class="pc-name" title="Xbox Game Bar" data-content>Xbox Game Bar</span>
+      <span class="pc-detail" title="Background recording on" data-content>Background recording on</span>
+      <!-- the help glyph, with the class help--end: the tooltip is the fix -->
+      <button class="btn" type="button" aria-label="Open Windows settings" title="Open Windows Settings > Gaming > Captures">Open</button>
+    </li>
+  </ul>
+</div>
+```
+
+### 21.5 First run: the line `PC check` of step 1
+
+Step 1 (`Encoder`) is the step of the checks. It gets a third line, below `Recorder` and `Encoder`. The step list keeps 3 steps, and the status bar keeps `1/3`.
+
+| State | `data-pc-line` | Mark of the line | Data | Then |
+|---|---|---|---|---|
+| The check runs for the first time | `running` | Waiting | | |
+| No finding of the levels `Blocks` and `May affect` | `done` | Check | | The line looks as the line `Recorder` |
+| 1 finding or more of those levels | `done` | The mark of the most severe finding | The count: `3 found` | A help glyph, the button `Run`, and the findings below the line |
+
+1. The findings are the lines of section 21.4, in the box of the checks. A line has no button here: the tooltip gives the fix, and Settings > `PC check` has the buttons.
+2. A finding of the level `Info` does not show here. Settings shows each finding.
+3. The finding of the encoder does not show here: the line `Encoder` of the same step has it, with `Retry`.
+4. **No finding stops the first run.** `Next` stays on, also with a finding of the level `Blocks`. Reason: the user fixes most findings outside fn8 or in a later step (the key in step 3, the folder in the settings), and a setup that does not continue gives the user no clips at all. Only the failed line `Encoder` turns `Next` off, as before. Question 3 asks the owner.
+5. The help glyph of the line: `These programs or settings can stop or slow clips, and Settings > PC check shows them again.`
+6. `Run` starts the check again, for a user who fixed a finding. During that run the line has the waiting mark, and the count and the findings stay.
+7. The box shows the 5 most severe findings. The count is that of each finding of the 2 levels (`7 found`), and Settings > `PC check` shows each one. The box does not scroll, so no tooltip is cut.
+8. `Skip` and `Finish` do not change. fn8 runs the check again at the start of the app, so a finding is in Settings after the first run.
+
+### 21.6 The log export
+
+The log export gets no screen and no new control. The row `Logs` and its tooltip (section 19.4) do not change.
+
+WP-PC1 adds the section `PC check` to `summary.txt` and the file `pc_check.json` to the zip. The design asks for 2 things there (needs 13 and 14 of section 21.14): the summary uses the 3 words of the levels (`Blocks`, `May affect`, `Info`) and the order of the list, so that the summary of a friend reads as the screen of the owner. And the summary gives the count of the restarts of the buffer.
+
+### 21.7 Buffer health: a buffer that is on and gets no video
+
+WP-R3 adds a watchdog to the recorder: while the state is Buffering, it checks that video arrives. After 5 s with no video it restarts the buffer one time. If that does not help, the recorder goes to the state Error with a reason. The health is a part of `Status`. The names below are a proposal: the names of WP-R3 are correct.
+
+| What the recorder reports | `data-state`, `data-health` on the status | Symbol | Text on the screen | `aria-label` and `title` | The `Buffer` switch |
+|---|---|---|---|---|---|
+| The buffer is on, and video arrives | `buffering`, no `data-health` | Frame with a square | `Valorant · 30 s · 20 MB` (no change) | `Buffering: Valorant, 30 s, 20 MB` (no change) | `On` |
+| The buffer is on, no video arrived for 5 s, and fn8 restarts the buffer | `buffering`, `restarting` | The waiting mark: 3 squares in a dashed frame | `Restarting` | `No video from Valorant for 5 s. fn8 restarts the buffer.` | Stays `On`. The first cell follows rule 1 of section 17.4. |
+| The restart gave video | `buffering`, no `data-health` | Frame with a square | As the first row | As the first row | `On` |
+| The restart did not help | `error`, `stalled` | Triangle | `Status.error` in bold, for example `No video` | `Error: No video from Valorant` | Off. The first cell follows rule 2 of section 17.4. |
+
+Rules:
+
+1. `Restarting` is the state "buffer on but not recording". The switch says `On`, because that is what the user asked for, and the status says what fn8 does about it. The 2 parts disagree on purpose, and only in this state.
+2. The waiting mark is the mark of each state in progress (section 3.5). The status has no frame with a square then, so no part of the top bar says that fn8 records.
+3. The app shows each `Status` at once and keeps no timer. The recorder decides when 5 s are over and how long a restart can take.
+4. A restart that helps shows no other sign: no snackbar, no info bar and no sound. The buffer starts empty then, and the log has the restart.
+5. A press of the save key during `Restarting` gives the result that the row `Last F8` shows (section 19.7). The top bar does not change.
+6. The desktop: `No video from the desktop for 5 s. fn8 restarts the buffer.` The text on the screen is the same.
+7. The status has `role="status"`, so a screen reader reads `No video from Valorant for 5 s. fn8 restarts the buffer.` one time.
+8. The same status shows for each restart of the buffer that fn8 starts by itself. If the app knows that the recorder program restarts (the item `Restart` of the tray, or the restart after an update of WP-R3), it shows `Restarting` in the place of `Not running` and `Start`.
+
+**The state Error after a restart that did not help.** The top bar is the state Error of section 3.3. The library shows this info bar (an addition to section 10.5):
+
+| Mark | Title | Data | Tooltip | Buttons |
+|---|---|---|---|---|
+| Error | `Status.error`, for example `No video` | The game and the time: `Valorant · 21:44` | `Valorant gave no picture for 5 s and a restart did not help, so run the PC check.` | `Retry` (primary), `PC check` |
+
+1. `Retry` sends `Request::SetBuffer { on: true }`, as a click on the switch does.
+2. `PC check` opens Settings > `PC check` and starts a run. It takes the place of `Details` of the general error bar: the findings are the details that help here.
+3. The bar goes away when the recorder leaves the state Error.
+4. The recorder plays the error sound one time when the state Error starts, as for each error (`design/spec.md` section 4.1). A restart plays no sound.
+5. If `Status` does not say that the error came from the watchdog, the library shows the general error bar with `Retry` and `Details`.
+
+**Markup.**
+
+```html
+<div class="status" id="buffer-status" data-state="buffering" data-source="game" data-health="restarting" role="status"
+     aria-label="No video from Valorant for 5 s. fn8 restarts the buffer." title="No video from Valorant for 5 s. fn8 restarts the buffer.">
+  <span class="mark mark--wait" role="img" aria-label="Waiting">…</span><span>Restarting</span>
+</div>
+```
+
+### 21.8 Tray: the menu, the clicks and the tooltips
+
+The tray belongs to `fn8.exe`, and Windows draws its menu: the font, the colors and the bullet are those of Windows. `tray-menu.html` shows the items in the style of the app. This section replaces sections 4.2 and 4.3 of `design/spec.md` and the menu rows of section 17.7.
+
+**Clicks on the icon.**
+
+| Input | Result |
+|---|---|
+| Click | `Open fn8` |
+| Double-click | `Open fn8` |
+| Right-click | Opens the menu |
+
+No click on the icon changes the buffer.
+
+**The menu.**
+
+| Order | Item | Kind | A click |
+|---|---|---|---|
+| 1 | `fn8` | The title. Gray. | None |
+| 2 | The line of the highlights (section 20.9). Only while `Save highlights` is on. | Gray | None |
+| 3 | Separator | | |
+| 4 | `Open fn8` | The default item: Windows draws it bold | Starts `fn8-ui.exe`, or brings its window to the front. A window that was open shows the screen that it had. A new window opens on the library. |
+| 5 | Separator | | |
+| 6 | `Buffer` | The name of the group. Gray. | None |
+| 7 | `Off` | A radio item | The table of the clicks, below |
+| 8 | `Auto` | A radio item | |
+| 9 | `On` | A radio item | |
+| 10 | Separator | | |
+| 11 | `Settings` | | Opens the window on Settings, on the section that was open last (`Clip` at first). It opens no file. |
+| 12 | `Restart` | | Starts the recorder again. The window stays open. The buffer starts empty, in the state of a new start of fn8. No question. |
+| 13 | `Exit` | | Ends the recorder and the window. No question. If the export queue has a job, the window follows rule 9 of section 15.8: it hides, the queue finishes, then the app ends. |
+
+1. The menu has no status text. The widest item of the 9 has 8 characters (`Open fn8`, `Settings`), so the menu is as narrow as Windows permits. The state is in the icon and in its tooltip.
+2. With `Save highlights` on, the line of the highlights is the widest item: `Highlights: no detection in Valorant` has 36 characters. Section 20.9 owns that line. A short form (`Highlights: Valorant`) is a point for the build of the highlights.
+3. `Save clip` is gone: the save key does it, and the owner's list does not have it. `Open library` is `Open fn8` now.
+4. The menu shows no error text. In the state Error the icon and the tooltip show it, and `Restart` is the action.
+
+**The group `Buffer`.**
+
+1. The bullet is at the state of the top bar: `Off`, `Auto` or `On` (section 17.3, and the table of section 21.9). It is not a setting that the tray keeps.
+2. A click on a line asks for that state. It sends a request to the recorder, and the menu closes. The next menu shows the state of the `Status` then.
+3. A line that fn8 cannot go to now is gray. The line with the bullet takes no click.
+
+The clicks, with `Follow games` on (the default):
+
+| State (the bullet) | A click on `Off` | A click on `Auto` | A click on `On` |
+|---|---|---|---|
+| `Auto` | `Off`: no game starts the buffer, until the user selects `Auto` or `On` (need 11) | The bullet | `SetBuffer { on: true }`. `On`: fn8 records the desktop now. |
+| `On`, a game | `SetBuffer { on: false }`. `Off` until this game closes, then `Auto` (section 17.4). | Gray: fn8 follows this game already | The bullet |
+| `On`, the desktop | `Off`: no game starts the buffer, until the user selects `Auto` or `On` (need 11) | `SetBuffer { on: false }`. `Auto`: the recording stops, and the next game starts it. | The bullet |
+| `Off` | The bullet | `Auto`: the next game starts the buffer, and a game that has focus starts it at once (need 12) | `SetBuffer { on: true }`. `On`: fn8 records now. |
+
+With `Follow games` off, an `Off` stays in each case: a click on `Off` while a game or the desktop records sends `SetBuffer { on: false }` and gives `Off` (section 17.4). A click on `Auto` while the desktop records needs the request of need 12 then.
+
+4. Of the 8 clicks, 4 use the request that the recorder has today, 3 need a new request (needs 11 and 12 of section 21.14), and 1 line is gray. Without the new requests those 3 lines are gray in those states. The menu then has 1 line that takes a click in each state: the same click as the switch of the window.
+5. The window keeps its switch with 2 cells (section 17, approved 2026-12-06). So the tray can ask for a state that the window cannot ask for in 1 click: `Off` while fn8 waits for a game. Question 4 gives the 2 other answers: the same 3 cells in the window, or the 2 cells of the window in the tray.
+6. In the states Saving and `Restarting` the bullet is at `On`. In the state Error it follows rule 2 of section 17.4, as the first cell of the switch does.
+
+**The tooltips of the icon.** Additions to `design/spec.md` section 4.1 and to section 17.7. Each tooltip has 127 characters or fewer, and fn8 cuts the name of the game, not the end of the text.
+
+| State | Icon | Tooltip |
+|---|---|---|
+| `Auto` | Auto | `fn8: auto, waits for a game` (no change) |
+| `On`, a game | Buffering | `fn8: buffering Valorant, 30 s, 20 MB` (no change). Section 20.9 adds the state of the highlights. |
+| `On`, the desktop | Buffering | `fn8: buffering the desktop, 30 s, 20 MB` (no change) |
+| `Off` | Off | `fn8: off` (no change) |
+| Saving | Saving, for 1 s | `fn8: saving clip` (no change) |
+| No video, fn8 restarts the buffer | Buffering | `fn8: no video from Valorant, restarting` |
+| Error after a restart that did not help | Error | `fn8: ` and `Status.error` with the game, for example `fn8: No video from Valorant` |
+
+1. No icon is new. During `Restarting` the icon of Buffering stays: the restart is short, and an icon that changes 2 times in a few seconds is a flash. Only the tooltip changes.
+2. The icon of Error shows from the moment that the restart did not help.
+
+### 21.9 One state in the tray and in the window
+
+The owner: "perfectly synced together". The tray and the window read the same `Status`, and neither keeps a state of its own. This table is the contract. `tray-menu.html` shows it with the real icons.
+
+| `Status` | Tray icon | Bullet of the menu | Status of the top bar | `Buffer` switch (with `Follow games` on) |
+|---|---|---|---|---|
+| `off`, `watching` is true | Auto | `Auto` | 4 corners, `Auto` | `[Auto] On` |
+| `buffering`, a game | Buffering | `On` | Frame with a square, `Valorant · 30 s · 20 MB` | `Auto [On]` |
+| `buffering`, the desktop | Buffering | `On` | Frame with a square, the tag `Desktop`, `30 s · 20 MB` | `Auto [On]` |
+| `off`, `watching` is false | Off | `Off` | Empty frame, `Off` | `[Off] On` |
+| `saving` | Saving | `On` | Square with an arrow, `Saving` | `Auto [On]` |
+| `buffering`, the buffer restarts | Buffering | `On` | Waiting mark, `Restarting` | `Auto [On]` |
+| `error` | Error | `Off` or `Auto` (rule 2 of section 17.4) | Triangle, `Status.error` | `[Off] On` or `[Auto] On` |
+
+The brackets show the inverse cell. The tooltips are those of section 21.8.
+
+1. A change that starts in one place shows in the other place in 1 s or less. The window gets the event `status`. The tray builds its menu from the current `Status` each time that it opens, and it sets its icon at each change.
+2. The window does not guess the next state after a click (section 17.4, rule 6), and the tray does not either: both wait for the `Status`.
+3. A request that changes nothing must not look as a change. The recorder answers with the `Status` that is true then, and it logs the reason (item 3 of WP-R3).
+4. A test for the build: the menu model of the tray and the top bar of the window get the same `Status` fixtures, and each fixture must give its row of this table in both.
+
+### 21.10 Text, tooltips and names for a screen reader
+
+| Place | Text |
+|---|---|
+| Section list | `PC check` |
+| Row `Last run` | `Last run`, `Run`, `Running` |
+| Row `Found` | `Found`, `Blocks`, `May affect`, `Info` |
+| The place of the list | `Nothing found`, `Checking` |
+| Buttons of a finding | `Change key`, `Open` |
+| Info bar of the section | `PC check failed`, `Retry` |
+| First run, step 1 | `PC check`, `Run`, and the count as data: `3 found` |
+| Top bar | `Restarting` |
+| Info bar of the library | `Status.error` (for example `No video`), `Retry`, `PC check` |
+| Tray menu | `fn8`, `Open fn8`, `Buffer`, `Off`, `Auto`, `On`, `Settings`, `Restart`, `Exit` |
+
+| Tooltip | Text |
+|---|---|
+| `Last run` | `fn8 checks this PC when it starts and when a game starts, and it uses no network.` |
+| `Found` | `fn8 looks for other recorders, key conflicts, overlays, sound mixers, PC limits and anti-cheat software.` |
+| A finding | The `fix` of the engine: 1 sentence of 20 words or fewer. The mockups show 9 invented examples. |
+| `PC check failed` | The error text of the command |
+| The line `PC check` of the first run | `These programs or settings can stop or slow clips, and Settings > PC check shows them again.` |
+| The info bar `No video` | `Valorant gave no picture for 5 s and a restart did not help, so run the PC check.` The name is that of the game, or `The desktop`. |
+
+| Element | Name or attribute |
+|---|---|
+| Help glyphs | `Help: Last run`, `Help: Found`, `Help: PC check`, and `Help: ` with the name of a finding or the title of an info bar |
+| `Run`, `Running` | `Run PC check`. During a run: `aria-busy="true"` and `aria-disabled="true"`. |
+| The counts of the row `Found` | A group with the name `Findings by level`. Each cell reads its count and its word. The marks are `aria-hidden` there. |
+| The list | A list with the name `Findings` |
+| The mark of a finding | `Blocks`, `May affect` or `Info` |
+| A short name or detail | The whole text as hidden text, and in the `title` |
+| `Change key`, `Open` | `Change save key`, `Open Windows settings` |
+| The status `Restarting` | `No video from Valorant for 5 s. fn8 restarts the buffer.` |
+| The lines of the group `Buffer` in the tray | Radio items of the menu of Windows: a screen reader reads the word and if it has the bullet |
+
+Each tooltip is 1 sentence of 20 words or fewer. Each label has 1 or 2 words. Each visible text that is not data has 2 words or fewer.
+
+Formats (additions to section 3.7):
+
+| Value | Rule | Example |
+|---|---|---|
+| Name of a finding | 22 characters or fewer: whole. Longer: the first 21 characters and `…`. | `The Elder Scrolls V: …` |
+| Detail of a finding | 30 characters or fewer: whole. Longer: the first 29 characters and `…`. | `Exclusive fullscreen on monit…` |
+| Time of a run | The form of the time of a press (section 19.9) | `21:30:04`, `Sun 6 Dec · 23:58:10` |
+| Count of the first run | The number and `found` | `3 found` |
+
+### 21.11 Keys
+
+1. No key is new. A run is a rare action, and the Keys list of the settings does not change.
+2. The Tab order of the section: the help glyph of `Last run`, `Run`, the help glyph of `Found`, then for each finding its help glyph and its button.
+3. Step 1 of the first run: the help glyph of the line `PC check`, `Run`, the help glyph of each finding, then `Skip` and `Next`. Enter still presses `Next`.
+4. The tray menu has the keys of each menu of Windows: the arrow keys, Enter and Esc.
+
+### 21.12 States with no color (additions to section 9)
+
+| State | Signal |
+|---|---|
+| A finding of the level `Blocks` | The inverse mark with a triangle, and a bold name |
+| A finding of the level `May affect` | The mid gray mark with an exclamation mark |
+| A finding of the level `Info` | The mark with a frame and an `i` |
+| A level with no finding | The count 0, the tertiary text color, and an empty frame as the mark |
+| A run is in progress | The word `Running`, a frame in the text color, the lighter fill |
+| Nothing found | The check mark and `Nothing found` |
+| The buffer is on and gets no video | The waiting mark (a dashed frame) and `Restarting`, next to the inverse cell `On` |
+| The restart did not help | The triangle, the reason in bold, and the info bar with a frame in the text color |
+| The state of the tray menu | The bullet, and the icon |
+
+### 21.13 Styles and checks
+
+1. The styles are at the end of `design/v2/components.css` (section "PC check, buffer health"): 17 rules, tokens only, no radius, no color literal. The UI package copies them to `ui/src/styles/components.css`.
+2. The new classes: `.pc-run`, `.pc-levels`, `.pc-level`, `.pc-finding`, `.pc-name`, `.pc-detail`, `.pc-empty`, `.pc-sub`. The row `Found` uses `.game-head` of the index.
+3. No token and no symbol is new. `tokens.css` did not change. The 3 marks of the levels are the marks of the info bars (section 3.9).
+4. `data-pc-run`, `data-pc-found`, `data-level`, `data-pc-line` and `data-health` are the only places for these states.
+5. The picture of the tray menu on the sheet uses `.menu` and inline styles: the tray menu is not a part of `components.css`.
+6. `build.py`: the new functions are in one block at its end. The output of each older page is the same as before.
+
+Checks (additions to section 12):
+
+| Check | Fails when |
+|---|---|
+| css | The rules of this section in `components.css` have a radius other than 0, a radius token or a color literal |
+| mockups: overflow | A line of a finding, its name, its detail, the counts of the row `Found` or the place of an empty list cuts off its content |
+| mockups: pc check | A finding has no level, a mark that is not that of its level, more than 1 button, a button with no name, or not exactly 1 help glyph. A name shows more than 22 characters or a detail more than 30, is not the output of the rule of section 21.4 for its `title`, or has no `title`. A short text has no whole text for a screen reader. A list has no name, has no finding, or does not have the most severe level first. The row `Found` does not have 1 count for each level in their order, a count is not that of its list, or a cell has the wrong word. The place of the list reads `Nothing found` with a finding, or reads nothing with no finding. Before the first result the row shows a count or a finding, or the place does not read `Checking`. The row `Last run` has no state, not exactly 1 button `Run` with the name `Run PC check`, a button that reads `Running` or is busy while no run is in progress, a busy button that is `disabled`, a time before the first result, no time after it, a time in a different form, or a tooltip that does not say `no network`. The line `PC check` of the first run does not have the mark of its most severe finding, has a wrong count, shows more than 5 findings, shows a finding of the level `Info` or a finding with a button, or `Next` is off while no line failed. A status reads `Restarting` or has the waiting mark with no `data-health`. A status with `data-health="restarting"` does not have the state buffering, the waiting mark, the word `Restarting`, and a name that says `no video` and `restarts`. A status with `data-health="stalled"` does not have the state error and a name that starts with `Error: `. The tray menu does not have its 9 items in their order, has the line of the highlights in a place other than line 2, does not have 3 lines in the group `Buffer`, has more or fewer than 1 bullet, has the bullet at a line other than its state, or has a gray line with the bullet. |
+
+The checks `mockups: buffer` (section 17.12) and the limit of 127 characters for a tooltip of the tray (section 20.14) apply to the new pages with no change.
+
+The self-test has 248 cases (section 20.14 says 206). The 42 new cases: a color literal in the rules of this section, 5 good inputs that must pass (a page with each part, a check with nothing found, a check before its first result, a finding with a long detail and a button, a first run that shows 5 of 7 findings) and 36 bad inputs, 1 or more for each part of the check above. `ui/scripts/design-check.ts` needs the same rule when a UI package builds the screens.
+
+`check.py` reports 140 pages and 280 renders.
+
+### 21.14 Decisions that the integrator must know
+
+The names in this section are those of the briefs of WP-PC1 (`pc_check`, `PcCheck`, the event `pc_check`, the fields of a finding) and of WP-R3 (the health in `Status`, the tray commands). If a package uses a different name, the name of the package is correct.
+
+| Control | Command or request (proposal) | Returns |
+|---|---|---|
+| The section when it opens, the line of the first run | `pc_check`, or the result that the app has from the last event `pc_check` | `at_ms` and the findings |
+| `Run`, `Retry` of the section, `PC check` of the info bar | `pc_check` | The same |
+| `Change key` | No command: the app opens Settings > Save | |
+| `Open` of a finding | A command that opens one fixed address of the Windows settings (new) | Nothing |
+| The status `Restarting`, the info bar `No video` | No command: the health in `Status` (the command `get_status` and the event `status`) | |
+| `Retry` of the info bar, the lines `Off`, `Auto`, `On` of the tray | `Request::SetBuffer`, and the requests of needs 11 and 12 | The `Status` after the request |
+
+What the screens need from the engines. The design works without each of them, with the limit that the row gives.
+
+| # | Need | Package | Without it |
+|---|---|---|---|
+| 1 | `name` is the name that the user knows (`OBS`, `Xbox Game Bar`, the name of the game), not the name of a file, and has 22 characters or fewer | WP-PC1 | The line shows 21 characters and `…` |
+| 2 | `detail` has 30 characters or fewer and is not a sentence: a fact, a middle dot, a number (`On · 1 encoder session`) | WP-PC1 | The line shows 29 characters and `…`, and the user reads the whole text in the `title` |
+| 3 | `fix` is 1 sentence of 20 words or fewer with 1 action | WP-PC1 | A long tooltip. The tooltip is 280 px wide, so 3 sentences cover 4 lines of the list. |
+| 4 | `level` is `blocks` only if fn8 cannot record or cannot save a clip while the finding is there | WP-PC1 | The inverse mark shows for a finding that costs nothing, and the user stops reading it |
+| 5 | `id` is the same for the same kind of finding in each run, and the list of the ids is in the report of WP-PC1 | WP-PC1 | No button in a line. The first run shows the finding of the encoder below the line `Encoder` too. |
+| 6 | A run ends in 2 s or less (acceptance 2 of WP-PC1) | WP-PC1 | The button needs a progress bar and `Cancel`. This design has none. |
+| 7 | The event `pc_check` comes after each run that fn8 starts by itself, with the result | WP-PC1 | The open section shows the old result until a click on `Run` |
+| 8 | A run that fails gives an error with a text | WP-PC1 | The info bar has no tooltip |
+| 9 | `Status` says that the buffer restarts, from the moment that the watchdog sees no video until the restart gives video or fails | WP-R3 | The top bar shows `Valorant · 30 s · 20 MB` while nothing records. That is the case of the owner. |
+| 10 | After a restart that did not help, `Status.error` is a reason of 24 characters or fewer (`No video`), and `Status` says that the error came from the watchdog | WP-R3 | A long reason pushes the tabs. The library shows the general error bar with `Details` and no `PC check`. |
+| 11 | A request for an `Off` that fn8 can go to from `Auto` and from the desktop: no game starts the buffer until the user selects `Auto` or `On` | WP-R3 | The line `Off` of the tray is gray in the states `Auto` and `On` with the desktop |
+| 12 | A request for `Auto` from `Off`: fn8 follows the games again at once | WP-R3 | The line `Auto` of the tray is gray in the state `Off` |
+| 13 | `summary.txt` of the log export uses the words `Blocks`, `May affect` and `Info` and the order of the list | WP-PC1 | The summary of a friend and the screen of the owner use different words for the same finding |
+| 14 | `summary.txt` gives the count of the restarts of the buffer since the recorder started | WP-R3 | A buffer that restarts each minute looks good on each screen |
+| 15 | The tooltips of section 21.8, and no icon change during a restart of the buffer | WP-R3 | The tray says `buffering` while nothing records |
+
+More decisions:
+
+1. **The tray has 3 lines and the window has 2 cells.** Both are choices of the owner: the 2 cells on 2026-12-06 (section 17.14, question 2), the 3 lines on 2026-12-07. They show the same state at all times (section 21.9). They do not offer the same clicks: needs 11 and 12 give the tray 3 clicks that the window does not have. Answer B of question 4 makes them one control: `Off`, `Auto` and `On` are then values that the user selects in both places, the first cell of the switch never changes its word, and the row `Follow games` has no job. B needs the same new requests as needs 11 and 12, a change of the built top bar switch, and a change of section 17. This design recommends B if the owner accepts that cost, because one control with one meaning is what "perfectly synced" asks for. WP-R3 builds the tray now, so the answer to question 4 is the first thing to get.
+2. Section 17.15 left out the 3 cells because the engine had 1 request. Needs 11 and 12 are that request.
+3. A click on the tray icon opens the window now (item 7 of WP-R3). `design/spec.md` section 4.2 opened the menu with a click.
+4. The level of a finding is a decision of WP-PC1. The mockups show a game that runs as administrator as `Blocks` and a key that a different program takes as `May affect`: fn8 still sees the key through Raw Input, and the other program acts on it too.
+5. The older info bars `F8 clash` and `No key` of Settings > Save (section 10.5) say what 2 findings say. They stay: they show after an action of the user in that section. The UI package can take their data from the PC check.
+6. The first run shows the check of the start of the app. No game runs then, so the findings about a game (administrator, fullscreen mode) do not show there.
+7. The owner did not choose a mark in the top bar. So a finding of the level `Blocks` that comes when a game starts shows only in Settings > `PC check`, and the row `Last F8` shows its effect. The info bar `No video` is the 1 place that sends the user to the PC check.
+8. The tooltip of the info bar `No video` names the PC check as the next step. Nobody measured how often a finding explains a buffer with no video.
+9. The `Open` button of a finding opens a window of Windows. That is a click of the user, not an action of fn8 by itself.
+10. The names, the details and the fixes of the mockups are invented. The numbers (22 and 30 characters) come from the widths of the 2 places, not from real findings.
+11. Section 4 of this document changes: the menu and the clicks are those of section 21.8. WP-R3 changes the same lines for the build. If the 2 texts differ, the integrator decides.
+12. Nobody used this design with a real check, a real recorder or a real tray. The mockups are static. The owner must accept the look.
+
+### 21.15 The shortest paths
+
+| Task | Steps |
+|---|---|
+| See what can stop the clips on this PC | `Settings`, `PC check`. 0 more clicks. |
+| Check again after a fix | `Settings`, `PC check`, `Run` |
+| Compare with the PC of a friend | Both: `Settings`, `App`, `Export`. The summary of each zip has the section `PC check`. |
+| Know if the buffer records now | The status of the top bar, or the tooltip of the tray icon. 0 clicks. |
+| Start a buffer that gets no video | `Retry` in the info bar, or `Restart` in the tray menu |
+| Turn the buffer off from the tray | Right-click on the icon, `Off` |
+| Open the settings from the tray | Right-click on the icon, `Settings` |
+
+### 21.16 Questions for the owner
+
+| # | Question | In the mockups | The other answers |
+|---|---|---|---|
+| 1 | Are the 13 words of section 21.1 good? | `PC check`, `Last run`, `Run`, `Found`, `Blocks`, `May affect`, `Info`, `Nothing found`, `Restarting`, `No video`, `Open fn8`, `Restart`, `Exit` | A different word for one of them |
+| 2 | Where does the PC check show in the first run? | A: a line of step 1, with the findings below it. No more clicks. | `b`: a step of its own (4 steps: `Encoder`, `PC`, `Limit`, `Key`) |
+| 3 | What does a `Blocks` finding do in the first run? | A: it shows, and `Next` stays on | `b`: `Next` is off until a run finds no `Blocks` finding. `Skip` still works. |
+| 4 | The tray has `Off`, `Auto`, `On`. The window has 2 cells. Which do you want? | A: as they are. Both show the same state. In some states a line of the tray is gray. | `b`: the window gets the same 3 cells, and you select `Off`, `Auto` or `On` in both places (the row `Follow games` goes away). `c`: the tray shows the 2 cells of the window. |
+| 5 | How does the list show the findings? | A: one list, the most severe finding first | `b`: 5 groups with a head for each (`Recorders`, `Key`, `Overlays`, `PC`, `Anti-cheat`), and a check mark for a group with no finding |
+
+### 21.17 Not in this version
+
+| Left out | Reason |
+|---|---|
+| A mark for a finding in the top bar, in the section list or on the tray icon | The owner did not choose the mark in the top bar |
+| A notification, a snackbar or a sound when a run finds something | Nothing visible or audible while a game runs. The user opens the section. |
+| A button that closes a program or changes a setting of Windows | fn8 changes nothing outside fn8. A button opens the place. |
+| `Ignore` for a finding | Each choice is 1 more control and a list to keep. A finding of the level `Info` asks for no action. |
+| The group of a finding on the screen, or a filter | The name says what the program is. Question 5 asks the owner. |
+| A history of the runs | The log export has the result of the last run |
+| A progress bar and `Cancel` for a run | A run ends in 2 s or less |
+| A key for `Run` | A rare action |
+| A screen for the summary of the log export | The owner chose the engine only |
+| The PC check as a step of its own in the first run | A step with nothing found is a click with no value. Question 2 asks the owner. |
+| A count of the restarts on a screen | The log summary has it (need 14). A screen shows what is true now. |
+| An icon of its own for `Restarting` in the tray | 5 icons are enough. The restart is short. |
+| The item `Save clip` in the tray menu | The save key does it. The list of the owner does not have it. |
+| A status line or an error line in the tray menu | The owner: the menu is too wide. The tooltip has the text. |
+| A question before `Restart` and `Exit` | One click in an open menu is a clear choice. `Restart` costs the buffer of 30 s. |
