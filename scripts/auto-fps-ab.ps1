@@ -6,9 +6,13 @@
   Modes:
     1. Run (default): waits until the PC is idle, then runs the A/B test.
        A = fn8-bench alone. B = fn8-bench while the M0 spike captures the screen (live mode).
-       Order per load (heavy, then light): A B A B A B. Then 2 exclusive fullscreen runs with
-       the spike (native mode, then 1920x1080). Enforces the PLAN section 7 limits on the heavy
-       load. Writes JSON files and summary.md to scratch\auto-perf\<date-time>\.
+       C = fn8-bench while fn8.exe records the synthetic kill feed with the highlights on
+       (--synthetic --kill-feed, highlights.enabled and Kill on in a temp config: an
+       automatic save about each 12 s; no screen capture). Order per load (heavy, then
+       light): A B C A B C A B C. Then 2 exclusive fullscreen runs with the spike (native
+       mode, then 1920x1080). Enforces the PLAN section 7 limits on the heavy load (A against
+       B); the leg C has no limit, the summary reports it. Writes JSON files and summary.md to
+       scratch\auto-perf\<date-time>\.
     2. -SelfTest: runs the compare and limit logic on scripts\auto-fps-fixtures\ and exits 1
        on a wrong result.
     3. -WhatIf: prints the plan and starts nothing.
@@ -34,6 +38,9 @@
 
 .EXAMPLE
   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\auto-fps-ab.ps1 -WaitIdleMinutes 5 -MaxWaitHours 8
+
+.EXAMPLE
+  powershell -NoProfile -ExecutionPolicy Bypass -File scripts\auto-fps-ab.ps1 -Fn8Exe <folder of the package>\fn8.exe
 #>
 [CmdletBinding(SupportsShouldProcess = $true, DefaultParameterSetName = 'Run')]
 param(
@@ -59,6 +66,11 @@ param(
 
     [Parameter(ParameterSetName = 'Run')]
     [string]$Out = '',
+
+    # The fn8.exe of the leg C (default: target\release\fn8.exe). A packaged fn8.exe works:
+    # the leg needs no file of the repository.
+    [Parameter(ParameterSetName = 'Run')]
+    [string]$Fn8Exe = '',
 
     [Parameter(Mandatory = $true, ParameterSetName = 'SelfTest')]
     [switch]$SelfTest
@@ -170,9 +182,10 @@ function Get-JsonProperty {
 }
 
 function Measure-SpikeSamples {
-    # Mean CPU and peak working set of the spike over the samples taken while the bench ran.
-    param([string]$Folder, [string]$Load)
-    $files = @(Get-RunFiles -Folder $Folder -Load $Load -Side 'B' -Suffix 'samples.json')
+    # Mean CPU and peak working set of the recorder of a side (B: the spike, C: fn8.exe with
+    # the highlights) over the samples taken while the bench ran.
+    param([string]$Folder, [string]$Load, [string]$Side = 'B')
+    $files = @(Get-RunFiles -Folder $Folder -Load $Load -Side $Side -Suffix 'samples.json')
     if ($files.Count -eq 0) { return $null }
     $count = 0
     $cpuSum = 0.0
@@ -229,7 +242,7 @@ function Invoke-AbCompare {
         $a = Measure-Side -Folder $Folder -Load $load -Side 'A'
         $b = Measure-Side -Folder $Folder -Load $load -Side 'B'
         $spike = Measure-SpikeSamples -Folder $Folder -Load $load
-        $entry = [ordered]@{ A = $a; B = $b; Spike = $spike; FpsCostPct = $null; Low1CostPct = $null; Ci = $null }
+        $entry = [ordered]@{ A = $a; B = $b; Spike = $spike; FpsCostPct = $null; Low1CostPct = $null; Ci = $null; C = $null; Fn8 = $null; CFpsCostPct = $null; CLow1CostPct = $null; CSaves = $null }
         if ($null -eq $a) { $reasons.Add("MISSING_DATA_$($load.ToUpperInvariant())_A"); $details.Add("No $load-A-*.frames.json in '$Folder'.") }
         if ($null -eq $b) { $reasons.Add("MISSING_DATA_$($load.ToUpperInvariant())_B"); $details.Add("No $load-B-*.frames.json in '$Folder'.") }
         if ($null -eq $spike) { $reasons.Add("MISSING_SPIKE_SAMPLES_$($load.ToUpperInvariant())"); $details.Add("No spike samples taken while the $load bench ran.") }
@@ -237,6 +250,22 @@ function Invoke-AbCompare {
             $entry.FpsCostPct = (($a.Total.AvgFps - $b.Total.AvgFps) / $a.Total.AvgFps) * 100.0
             $entry.Low1CostPct = (($a.Total.Low1Fps - $b.Total.Low1Fps) / $a.Total.Low1Fps) * 100.0
             $entry.Ci = Measure-RoundCostCi -A $a -B $b
+        }
+        # Leg C (fn8.exe with the highlights): optional, no limit. A folder of an older run
+        # has no C files.
+        $c = Measure-Side -Folder $Folder -Load $load -Side 'C'
+        if ($null -ne $c) {
+            $entry.C = $c
+            $entry.Fn8 = Measure-SpikeSamples -Folder $Folder -Load $load -Side 'C'
+            if ($null -ne $a) {
+                $entry.CFpsCostPct = (($a.Total.AvgFps - $c.Total.AvgFps) / $a.Total.AvgFps) * 100.0
+                $entry.CLow1CostPct = (($a.Total.Low1Fps - $c.Total.Low1Fps) / $a.Total.Low1Fps) * 100.0
+            }
+            $saves = 0
+            foreach ($f in @(Get-RunFiles -Folder $Folder -Load $load -Side 'C' -Suffix 'fn8.json')) {
+                $saves += [int](Get-JsonProperty (Get-Content -LiteralPath $f.FullName -Raw | ConvertFrom-Json) 'highlight_saves')
+            }
+            $entry.CSaves = $saves
         }
         $loads[$load] = [PSCustomObject]$entry
     }
@@ -294,7 +323,7 @@ function Format-Compare {
     $lines = New-Object 'System.Collections.Generic.List[string]'
     foreach ($load in @('heavy', 'light')) {
         $e = $Result.Loads[$load]
-        foreach ($side in @('A', 'B')) {
+        foreach ($side in @('A', 'B', 'C')) {
             $s = $e.$side
             if ($null -ne $s) {
                 $lines.Add(("  {0,-5} {1}  frames={2,7}  avg={3,8} FPS  1%low={4,8} FPS" -f $load, $side, $s.Total.Frames, (F $s.Total.AvgFps), (F $s.Total.Low1Fps)))
@@ -308,6 +337,12 @@ function Format-Compare {
         }
         if ($null -ne $e.Spike) {
             $lines.Add(("  {0,-5} spike: cpu mean {1}% (max {2}%)  working set peak {3} MB  samples {4}" -f $load, (F $e.Spike.MeanCpuPct), (F $e.Spike.MaxCpuPct), (F $e.Spike.MaxWorkingSetMB 1), $e.Spike.Samples))
+        }
+        if ($null -ne $e.CFpsCostPct) {
+            $lines.Add(("  {0,-5} C (fn8 with highlights) cost: avg {1}%  1% low {2}%  automatic saves {3}" -f $load, (F $e.CFpsCostPct), (F $e.CLow1CostPct), $e.CSaves))
+        }
+        if ($null -ne $e.Fn8) {
+            $lines.Add(("  {0,-5} fn8: cpu mean {1}% (max {2}%)  working set peak {3} MB  samples {4}" -f $load, (F $e.Fn8.MeanCpuPct), (F $e.Fn8.MaxCpuPct), (F $e.Fn8.MaxWorkingSetMB 1), $e.Fn8.Samples))
         }
     }
     $lines.Add("  NVIDIA Instant Replay: $($Result.InstantReplay)")
@@ -521,10 +556,27 @@ function Wait-ForIdle {
 
 function Get-Binaries {
     $release = Join-Path $script:RepoRoot 'target\release'
+    $fn8 = $(if ([string]::IsNullOrWhiteSpace($Fn8Exe)) { Join-Path $release 'fn8.exe' } else { $Fn8Exe })
     return [PSCustomObject]@{
         Bench = Join-Path $release 'fn8-bench.exe'
         Spike = Join-Path $release 'examples\spike.exe'
+        Fn8   = $fn8
     }
+}
+
+# The config of fn8.exe in the leg C: the highlights on, with Kill on, so that the kill feed of
+# the synthetic video gives an automatic save about each 12 s.
+$script:Fn8Config = "[highlights]`nenabled = true`nkill = true`n"
+
+function Get-Fn8Arguments {
+    # The flags of fn8.exe in the leg C: the synthetic kill feed (no screen capture), no tray,
+    # no pipe, no sound, no clipboard, no microphone, an own lock name, and its clips and
+    # index in the folder of the step.
+    param([string]$Folder, [int]$Seconds)
+    return @('--synthetic', '--kill-feed', '--console', '--no-tray', '--no-ipc',
+        '--pipe', "fn8-fps-ab-$PID", '--no-sound', '--no-clipboard', '--mic', 'off',
+        '--normalize', 'off', '--run-for', [string]$Seconds,
+        '--out-dir', (Join-Path $Folder 'clips'), '--library-db', (Join-Path $Folder 'library.db'))
 }
 
 function Write-Json {
@@ -594,12 +646,14 @@ function Read-Sample {
 }
 
 function Invoke-Step {
-    # One bench run, with the spike when -WithSpike. Returns the bench exit code.
+    # One bench run, with the spike when -WithSpike, or with fn8.exe and the highlights when
+    # -WithFn8 (leg C). Returns the bench exit code.
     param(
         [string]$Name,
         [string[]]$BenchArgs,
         [int]$BenchSeconds,
-        [switch]$WithSpike
+        [switch]$WithSpike,
+        [switch]$WithFn8
     )
     Assert-OwnerAway
     $bin = Get-Binaries
@@ -607,29 +661,46 @@ function Invoke-Step {
     $framesJson = Join-Path $script:OutDir "$Name.frames.json"
     $allBenchArgs = @($BenchArgs) + @('--out', $benchJson, '--frame-times', $framesJson)
     $spike = $null
+    $recorderName = $(if ($WithFn8) { 'fn8' } else { 'spike' })
     $samples = New-Object 'System.Collections.Generic.List[object]'
     $sampleState = @{ Start = Get-Date; LastTime = $null; LastCpu = 0.0 }
     $cores = [Environment]::ProcessorCount
     $mp4 = Join-Path $script:TempDir "$Name.mp4"
 
-    Write-Host ("[{0}] {1}: fn8-bench {2}{3}" -f (Get-Date -Format 'HH:mm:ss'), $Name, ($BenchArgs -join ' '), $(if ($WithSpike) { ' + spike' } else { '' }))
+    Write-Host ("[{0}] {1}: fn8-bench {2}{3}" -f (Get-Date -Format 'HH:mm:ss'), $Name, ($BenchArgs -join ' '), $(if ($WithSpike) { ' + spike' } elseif ($WithFn8) { ' + fn8 --kill-feed (highlights on)' } else { '' }))
     try {
+        $recorderSeconds = $script:SpikeLeadSeconds + $script:BenchStartSeconds + $BenchSeconds + $script:SpikeTailSeconds
         if ($WithSpike) {
-            $spikeSeconds = $script:SpikeLeadSeconds + $script:BenchStartSeconds + $BenchSeconds + $script:SpikeTailSeconds
             $env:FN8_ALLOW_LIVE_CAPTURE = '1'
             try {
                 $spike = Start-Hidden -FilePath $bin.Spike -LogBase (Join-Path $script:TempDir "$Name.spike") -Arguments @(
-                    '--seconds', [string]$spikeSeconds, '--out', $mp4, '--stats-json', (Join-Path $script:OutDir "$Name.spike.json"))
+                    '--seconds', [string]$recorderSeconds, '--out', $mp4, '--stats-json', (Join-Path $script:OutDir "$Name.spike.json"))
             } finally {
                 Remove-Item Env:\FN8_ALLOW_LIVE_CAPTURE -ErrorAction SilentlyContinue
             }
+        } elseif ($WithFn8) {
+            # Its own APPDATA with the config of the leg: the settings of the owner stay as
+            # they are. Its clips go to the temp folder, which the script deletes.
+            $fn8Dir = Join-Path $script:TempDir "$Name.fn8-run"
+            $appData = Join-Path $fn8Dir 'appdata'
+            New-Item -ItemType Directory -Path (Join-Path $appData 'fn8') -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $appData 'fn8\config.toml') -Value $script:Fn8Config -Encoding ASCII -NoNewline
+            $savedAppData = $env:APPDATA
+            $env:APPDATA = $appData
+            try {
+                $spike = Start-Hidden -FilePath $bin.Fn8 -LogBase (Join-Path $script:TempDir "$Name.fn8") -Arguments (Get-Fn8Arguments -Folder $fn8Dir -Seconds $recorderSeconds)
+            } finally {
+                $env:APPDATA = $savedAppData
+            }
+        }
+        if ($null -ne $spike) {
             $leadEnd = (Get-Date).AddSeconds($script:SpikeLeadSeconds)
             $null = Read-Sample -Process $spike -State $sampleState -Phase 'lead' -Cores $cores
             while ((Get-Date) -lt $leadEnd) {
                 Start-Sleep -Seconds 1
                 $samples.Add((Read-Sample -Process $spike -State $sampleState -Phase 'lead' -Cores $cores))
                 Assert-OwnerAway
-                if ($spike.HasExited) { throw "The spike stopped before the bench started (exit $($spike.ExitCode))." }
+                if ($spike.HasExited) { throw "The $recorderName stopped before the bench started (exit $($spike.ExitCode))." }
             }
         }
 
@@ -657,13 +728,20 @@ function Invoke-Step {
                     $samples.Add((Read-Sample -Process $spike -State $sampleState -Phase 'tail' -Cores $cores))
                     if ((Get-Date) -gt $spikeDeadline) {
                         Stop-Started $spike
-                        throw 'The spike did not end in time.'
+                        throw "The $recorderName did not end in time."
                     }
                 }
                 if ($spike.ExitCode -ne 0) {
-                    Write-Host "  spike exit code $($spike.ExitCode). Log tail:" -ForegroundColor Red
-                    Show-LogTail -LogBase (Join-Path $script:TempDir "$Name.spike")
-                    throw "The spike failed in $Name."
+                    Write-Host "  $recorderName exit code $($spike.ExitCode). Log tail:" -ForegroundColor Red
+                    Show-LogTail -LogBase (Join-Path $script:TempDir "$Name.$recorderName")
+                    throw "The $recorderName failed in $Name."
+                }
+                if ($WithFn8) {
+                    # The automatic saves of the leg: the lines of fn8.exe.
+                    $out = Join-Path $script:TempDir "$Name.fn8.out.txt"
+                    $saves = @(Select-String -LiteralPath $out -SimpleMatch 'Highlight saved:' -ErrorAction SilentlyContinue).Count
+                    Write-Json -Value ([ordered]@{ highlight_saves = $saves }) -Path (Join-Path $script:OutDir "$Name.fn8.json")
+                    Write-Host "  fn8: $saves automatic saves."
                 }
             }
             # ToArray, not @(): @() on a list of ordered dictionaries fails in PowerShell 5.1.
@@ -740,7 +818,7 @@ function Write-Summary {
     $md.Add('|---|---|---|---|---|')
     foreach ($load in @('heavy', 'light')) {
         $e = $Compare.Loads[$load]
-        foreach ($side in @('A', 'B')) {
+        foreach ($side in @('A', 'B', 'C')) {
             $s = $e.$side
             if ($null -ne $s) { $md.Add("| $load | $side | $($s.Total.Frames) | $(F $s.Total.AvgFps) | $(F $s.Total.Low1Fps) |") }
         }
@@ -753,12 +831,30 @@ function Write-Summary {
         $md.Add("$lineLight.")
         $md.Add('')
     }
+    $withC = @('heavy', 'light') | Where-Object { $null -ne $Compare.Loads[$_].C }
+    if (@($withC).Count -gt 0) {
+        $md.Add('## Leg C: fn8 with the highlights (no limit)')
+        $md.Add('')
+        $md.Add('fn8.exe records the synthetic kill feed (`--synthetic --kill-feed`, no screen capture) with `highlights.enabled` and Kill on: the region tap, the detector and an automatic save about each 12 s.')
+        $md.Add('')
+        $md.Add('| Load | FPS cost (A to C) | 1% low cost | fn8 CPU, mean, % of all cores | fn8 working set, peak | Automatic saves |')
+        $md.Add('|---|---|---|---|---|---|')
+        foreach ($load in $withC) {
+            $e = $Compare.Loads[$load]
+            $cCpu = $(if ($null -ne $e.Fn8) { (F $e.Fn8.MeanCpuPct) + '%' } else { 'no data' })
+            $cWs = $(if ($null -ne $e.Fn8) { (F $e.Fn8.MaxWorkingSetMB 1) + ' MB' } else { 'no data' })
+            $cCost = $(if ($null -ne $e.CFpsCostPct) { (F $e.CFpsCostPct) + '%' } else { 'no data' })
+            $cLow = $(if ($null -ne $e.CLow1CostPct) { (F $e.CLow1CostPct) + '%' } else { 'no data' })
+            $md.Add("| $load | $cCost | $cLow | $cCpu | $cWs | $($e.CSaves) |")
+        }
+        $md.Add('')
+    }
     $md.Add('## Rounds')
     $md.Add('')
     $md.Add('| Run | Frames | Average FPS | 1% low FPS |')
     $md.Add('|---|---|---|---|')
     foreach ($load in @('heavy', 'light')) {
-        foreach ($side in @('A', 'B')) {
+        foreach ($side in @('A', 'B', 'C')) {
             $s = $Compare.Loads[$load].$side
             if ($null -eq $s) { continue }
             foreach ($r in $s.Rounds) { $md.Add("| $($r.File -replace '\.frames\.json$', '') | $($r.Frames) | $(F $r.AvgFps) | $(F $r.Low1Fps) |") }
@@ -785,7 +881,7 @@ function Write-Summary {
     $md.Add('## Setup')
     $md.Add('')
     $md.Add("1. Heavy loop count: $($Meta.loops) (calibrated once for $($Meta.target_fps) FPS).")
-    $md.Add("2. Rounds: $($Meta.rounds) of $($Meta.seconds) s after $($Meta.warmup) s warmup, order A B A B A B per load.")
+    $md.Add("2. Rounds: $($Meta.rounds) of $($Meta.seconds) s after $($Meta.warmup) s warmup, order A B C A B C per load.")
     $md.Add("3. NVIDIA Instant Replay: $($Meta.instant_replay.state).")
     foreach ($ev in $Meta.instant_replay.evidence) { $md.Add("   - $ev") }
     $md.Add("4. CPU load before the start: $(F $Meta.idle_cpu_pct 1)% over $($script:CpuWindowSeconds) s.")
@@ -802,7 +898,7 @@ function Invoke-RunMode {
     } else {
         $outDir = Join-Path (Get-Location).Path $Out
     }
-    $missing = @($bin.Bench, $bin.Spike | Where-Object { -not (Test-Path -LiteralPath $_ -PathType Leaf) })
+    $missing = @($bin.Bench, $bin.Spike, $bin.Fn8 | Where-Object { -not (Test-Path -LiteralPath $_ -PathType Leaf) })
     $abSeconds = $Warmup + $Seconds
     $calibrated = '<loops from calibration>'
     $heavyArgs = "--present borderless --load heavy --loops $calibrated --warmup $Warmup --seconds $Seconds"
@@ -813,6 +909,7 @@ function Invoke-RunMode {
         Write-Host '--- auto-fps-ab.ps1 plan (WhatIf) ---'
         Write-Host "fn8-bench:   $($bin.Bench) $(if (Test-Path -LiteralPath $bin.Bench) { '(found)' } else { '(MISSING)' })"
         Write-Host "spike:       $($bin.Spike) $(if (Test-Path -LiteralPath $bin.Spike) { '(found)' } else { '(MISSING)' })"
+        Write-Host "fn8:         $($bin.Fn8) $(if (Test-Path -LiteralPath $bin.Fn8) { '(found)' } else { '(MISSING)' })"
         Write-Host "Output:      $outDir"
         Write-Host "Wait:        $WaitIdleMinutes min without input, no cargo/rustc, CPU <= $(F $script:MaxCpuLoadPct 0)% over $($script:CpuWindowSeconds) s; give up after $MaxWaitHours h"
         Write-Host "Instant Replay: $($ir.state)"
@@ -824,6 +921,8 @@ function Invoke-RunMode {
             for ($r = 1; $r -le $Rounds; $r++) {
                 Write-Host "$n. $load-A-${r}: fn8-bench $stepArgs"; $n++
                 Write-Host "$n. $load-B-${r}: spike --seconds $($script:SpikeLeadSeconds + $script:BenchStartSeconds + $abSeconds + $script:SpikeTailSeconds) (FN8_ALLOW_LIVE_CAPTURE=1), then $($script:SpikeLeadSeconds) s later fn8-bench $stepArgs"; $n++
+                $fn8Args = (Get-Fn8Arguments -Folder '<temp>' -Seconds ($script:SpikeLeadSeconds + $script:BenchStartSeconds + $abSeconds + $script:SpikeTailSeconds)) -join ' '
+                Write-Host "$n. $load-C-${r}: fn8 $fn8Args (APPDATA=<temp>, config: highlights.enabled, kill), then $($script:SpikeLeadSeconds) s later fn8-bench $stepArgs"; $n++
             }
         }
         Write-Host "$n. exclusive-native: spike + fn8-bench --present exclusive --load heavy --loops $calibrated --warmup $($script:ExclusiveWarmup) --seconds $($script:ExclusiveSeconds); then fn8-bench --restore-display"; $n++
@@ -839,6 +938,7 @@ function Invoke-RunMode {
         Write-Host 'Build them first (this script builds nothing):'
         Write-Host '  cargo build --release -p fn8-bench'
         Write-Host '  cargo build --release -p fn8-encode --example spike'
+        Write-Host '  cargo build --release -p fn8 (or give -Fn8Exe <packaged fn8.exe>)'
         return 2
     }
 
@@ -888,10 +988,10 @@ function Invoke-RunMode {
             $benchArgs = @('--present', 'borderless', '--load', $load, '--warmup', [string]$Warmup, '--seconds', [string]$Seconds)
             if ($load -eq 'heavy') { $benchArgs += @('--loops', [string]$loops) }
             for ($r = 1; $r -le $Rounds; $r++) {
-                foreach ($side in @('A', 'B')) {
+                foreach ($side in @('A', 'B', 'C')) {
                     Start-Sleep -Seconds $script:PauseSeconds
                     $name = "$load-$side-$r"
-                    $code = Invoke-Step -Name $name -BenchArgs $benchArgs -BenchSeconds $abSeconds -WithSpike:($side -eq 'B')
+                    $code = Invoke-Step -Name $name -BenchArgs $benchArgs -BenchSeconds $abSeconds -WithSpike:($side -eq 'B') -WithFn8:($side -eq 'C')
                     Test-StepCode -Code $code -Name $name
                 }
             }

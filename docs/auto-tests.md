@@ -1,6 +1,6 @@
 # Automatic FPS test
 
-This test measures the FPS cost of fn8 on the owner PC without a real game. A synthetic game (`fn8-bench`) draws frames. The M0 spike records the screen. The script `scripts/auto-fps-ab.ps1` compares the frame rate with and without the spike.
+This test measures the FPS cost of fn8 on the owner PC without a real game. A synthetic game (`fn8-bench`) draws frames. The M0 spike records the screen. `fn8.exe` records the synthetic kill feed with the highlights on (section 9). The script `scripts/auto-fps-ab.ps1` compares the frame rate without a recorder, with the spike, and with fn8 and the highlights.
 
 ## 1. What the test does
 
@@ -10,9 +10,10 @@ This test measures the FPS cost of fn8 on the owner PC without a real game. A sy
    - Total CPU load of 10% or less over 60 s.
    - It stops waiting after 8 hours (`-MaxWaitHours`). Then it runs nothing and exits with code 2.
 2. The script calibrates the heavy load once. `fn8-bench` finds the shader loop count that gives about 144 FPS. All heavy runs use this loop count.
-3. The script runs 2 loads. Each load has 5 rounds (`-Rounds`, 3 to 10) in the order A B A B, one A and one B per round:
+3. The script runs 2 loads. Each load has 5 rounds (`-Rounds`, 3 to 10) in the order A B C, one A, one B and one C per round:
    - A: `fn8-bench` alone.
    - B: the spike records the screen. It starts 3 s before `fn8-bench` and stops after it.
+   - C: `fn8.exe` records the synthetic kill feed with the highlights on (section 9). It starts 3 s before `fn8-bench` and stops after it. It reads no screen: this leg measures the cost of the encoder, the region tap, the detector and the automatic saves next to the game.
    - `heavy`: a full-screen shader that limits the frame rate on the GPU, like a demanding game.
    - `light`: a trivial shader with no frame cap, like an esports game.
    - Each run has a 5 s warmup and 45 s of measurement (`-Seconds`).
@@ -34,7 +35,7 @@ The script applies the limits of `docs/PLAN.md` section 7 to the heavy load:
 | Spike CPU, mean while `fn8-bench` runs | 1.0% of all cores or less |
 | Spike working set, peak while `fn8-bench` runs | 150 MB or less (1 MB = 1,000,000 bytes) |
 
-The light load and the exclusive checks have no limits. The script reports their numbers.
+The light load, the leg C and the exclusive checks have no limits. The script reports their numbers: for the leg C, the FPS cost and the 1% low cost from A to C, the mean CPU and the peak working set of `fn8.exe`, and the count of its automatic saves.
 
 Average FPS and 1% low have the same definitions as in `scripts/perf-ab.ps1`. The script pools the frame times of all rounds of one side. Average FPS = 1000 / mean frame time in ms. 1% low = 1000 / the 99th percentile frame time (the sorted value at index `min(n - 1, floor(0.99 * n))`).
 
@@ -80,7 +81,10 @@ An exclusive fullscreen run can change the display mode. `fn8-bench` restores it
    ```text
    cargo build --release -p fn8-bench
    cargo build --release -p fn8-encode --example spike
+   cargo build --release -p fn8
    ```
+
+   For the leg C the script uses `target\release\fn8.exe`. `-Fn8Exe <path>` gives another `fn8.exe`, for example the one of a package: the leg needs no file of the repository.
 
 2. Check the logic on the fixtures. This starts no program:
 
@@ -102,7 +106,7 @@ An exclusive fullscreen run can change the display mode. `fn8-bench` restores it
 
 5. Read `scratch\auto-perf\<date-time>\summary.md`.
 
-The full run takes about 20 minutes after the PC becomes idle. This is the sum of the run lengths: 1 calibration, 20 A and B runs of 52 to 58 s, 2 exclusive runs, and pauses. Each B run records the screen for about 58 s. The owner must allow this before the integrator starts it.
+The full run takes about 30 minutes after the PC becomes idle. This is the sum of the run lengths: 1 calibration, 30 A, B and C runs of 52 to 58 s, 2 exclusive runs, and pauses. Each B run records the screen for about 58 s. Each C run records the synthetic video, not the screen. The owner must allow this before the integrator starts it.
 
 Exit codes of the script:
 
@@ -129,3 +133,23 @@ The folder also has one `.bench.json` (report), `.frames.json` (all frame times 
 1. The spike keeps every packet in memory until it writes the MP4. A 73 s B run holds about 45 MB of packets. The recorder keeps only its ring buffer. Thus the working set of the spike is higher than the working set of the recorder will be.
 2. `fn8-bench` is not a real game. The owner tests in `docs/PLAN.md` section 7 (`scripts/perf-ab.ps1` in real games) stay necessary.
 3. `--present offscreen` is for development only. It does not change the screen, so it does not measure the capture cost.
+
+## 9. The test flag of the highlights (`--kill-feed`)
+
+`fn8.exe --synthetic --kill-feed` saves automatic clips with no game and with no injection (WP-AC7). The integrator uses it to check a package before the owner plays.
+
+1. The synthetic video shows a kill feed of Valorant in its region of the frame (x 0.68 to 1.00, y 0.07 to 0.42). The source draws it with `ClearView` and rectangles only, the call that the test pattern uses: no other GPU call. The rows have the sizes and the colors of the synthetic pictures of the detector (`fn8_highlights::synthetic::Canvas`).
+2. The rows follow a fixed script by the frame number (`fn8_capture::SyntheticSource::KILL_FEED_SCRIPT`), each 24 s at 60 frames each second: an own kill at 7.0 s, a row of other players at 9.0 s, an own kill at 16.0 s (9 s after the first) and an own death at 18.0 s. Each row shows for 5 s.
+3. The buffer counts as the game `VALORANT` for the highlights: `Status.game`, the state, the tray and the clip names.
+4. With `highlights.enabled = true` in the config, the region tap reads the kill feed from the GPU 2 times each second, the detector finds the rows, the clip rule gives the plans, and fn8 saves the clips into `Highlights\` of the clip folder. With `kill = true`, each period gives a clip `KILL` and a clip `2 KILLS` (or more kills) that replaces it: an automatic save about each 12 s. With the default switches (`Kill` off), the second kill gives a clip `2 KILLS`.
+5. `--synthetic-size <w>x<h>` sets the size of the synthetic video (default 1920x1080). A size that is not 16:9, for example 1440x1080, gives the state `lost` with the reason `picture_shape`, and no clip.
+6. A run of the integrator, with no window, no tray, no sound, no clipboard and no microphone, its own lock name, and its config, clips and index in a temp folder:
+
+   ```text
+   set APPDATA=<temp folder>
+   (a file <temp folder>\fn8\config.toml with the lines: [highlights], enabled = true, kill = true)
+   fn8.exe --synthetic --kill-feed --console --no-tray --no-ipc --pipe fn8-check --no-sound --no-clipboard --mic off --run-for 60 --out-dir <temp folder>\clips --library-db <temp folder>\library.db
+   ```
+
+7. The lines of the run show each step: `Highlights: watching VALORANT.`, `Highlights: fn8 reads the kill feed at 614x378 (1305, 75) of the 1920x1080 picture.`, `Highlight: Kill 1.6 s ago.`, `Highlight clip 2 kills: ...`, `Highlight saved: VALORANT ... | 2 kills | 1 replaced | 0 expired`.
+8. The tests of `crates/fn8/tests/highlights.rs` (`gpu_` tests) run this flag end to end, and the third leg of `scripts/auto-fps-ab.ps1` runs it next to `fn8-bench`.

@@ -17,9 +17,9 @@ Usage:
   fn8 [--game <exe name>] [--capture window|monitor] [--mic on|off] [--discord on|off]
       [--normalize on|off] [--seconds N] [--limit-mb N] [--out-dir <path>]
       [--library-db <path>] [--no-sound] [--no-clipboard] [--no-tray]
-      [--synthetic] [--capture-foreground] [--save-after <s>] [--run-for <s>]
-      [--pipe <name>] [--no-ipc] [--test-fault <kind>@<s>] [--test-vendor <id>] [--console]
-      [--after <pid>]
+      [--synthetic] [--synthetic-size <w>x<h>] [--kill-feed] [--capture-foreground]
+      [--save-after <s>] [--run-for <s>] [--pipe <name>] [--no-ipc]
+      [--test-fault <kind>@<s>] [--test-vendor <id>] [--console] [--after <pid>]
   fn8 --self-test
 
 Flags:
@@ -42,6 +42,17 @@ Flags:
   --no-clipboard      Do not put the saved clip on the clipboard.
   --no-tray           Do not show the system tray icon.
   --synthetic         Record a test pattern and a test tone instead of the screen and the audio.
+  --synthetic-size <w>x<h>
+                      With --synthetic only: the size of the test pattern (default 1920x1080;
+                      even numbers, 32 or more), for example 2560x1440 (tests).
+  --kill-feed         With --synthetic only: the test pattern shows a kill feed of Valorant
+                      on a fixed script (2 own kills 9 s apart, a row of other players and
+                      an own death, each 24 s), and the buffer counts as the game VALORANT
+                      for the highlights. With highlights.enabled = true in the config, fn8
+                      saves automatic clips with no game: the region tap reads the kill feed
+                      from the GPU, the detector finds the rows, and fn8 saves the clips into
+                      the folder Highlights of the clip folder (tests of the highlights, and
+                      the third leg of scripts\\auto-fps-ab.ps1).
   --capture-foreground
                       Record the window that has focus when fn8 starts, also if it is no game
                       (tests).
@@ -121,6 +132,11 @@ pub struct Args {
     pub no_tray: bool,
     /// `--synthetic`: test pattern and test tone instead of the screen and the audio.
     pub synthetic: bool,
+    /// `--synthetic-size`: the size of the test pattern.
+    pub synthetic_size: Option<(u32, u32)>,
+    /// `--kill-feed`: the test pattern is a kill feed, and the buffer counts as `VALORANT`
+    /// for the highlights.
+    pub kill_feed: bool,
     /// `--mic on|off`: mix the microphone into the clip.
     pub mic: Option<bool>,
     /// `--discord on|off`: mix Discord voice chat into the clip.
@@ -197,6 +213,8 @@ where
             "--no-clipboard" => parsed.no_clipboard = true,
             "--no-tray" => parsed.no_tray = true,
             "--synthetic" => parsed.synthetic = true,
+            "--synthetic-size" => parsed.synthetic_size = Some(size(&value("--synthetic-size")?)?),
+            "--kill-feed" => parsed.kill_feed = true,
             "--mic" => parsed.mic = Some(on_off(&value("--mic")?, "--mic")?),
             "--discord" => parsed.discord = Some(on_off(&value("--discord")?, "--discord")?),
             "--normalize" => {
@@ -245,6 +263,12 @@ where
     }
     if parsed.test_vendor.is_some() && !parsed.synthetic {
         return Err("--test-vendor needs --synthetic".into());
+    }
+    if parsed.kill_feed && !parsed.synthetic {
+        return Err("--kill-feed needs --synthetic".into());
+    }
+    if parsed.synthetic_size.is_some() && !parsed.synthetic {
+        return Err("--synthetic-size needs --synthetic".into());
     }
     Ok(parsed)
 }
@@ -296,6 +320,22 @@ fn number<T: std::str::FromStr>(text: &str, name: &str) -> Result<T, String> {
     text.trim()
         .parse()
         .map_err(|_| format!("{name} needs a whole number, not {text}"))
+}
+
+/// `<w>x<h>`: both even, 32 to 8192.
+fn size(text: &str) -> Result<(u32, u32), String> {
+    let bad =
+        || format!("--synthetic-size needs <width>x<height>, for example 2560x1440, not {text}");
+    let (w, h) = text.trim().split_once(['x', 'X']).ok_or_else(bad)?;
+    let w: u32 = w.parse().map_err(|_| bad())?;
+    let h: u32 = h.parse().map_err(|_| bad())?;
+    let fits = |v: u32| (32..=8192).contains(&v) && v.is_multiple_of(2);
+    if !fits(w) || !fits(h) {
+        return Err(format!(
+            "--synthetic-size needs even sizes from 32 to 8192, not {text}"
+        ));
+    }
+    Ok((w, h))
 }
 
 fn seconds(text: &str, name: &str) -> Result<Duration, String> {
@@ -428,6 +468,32 @@ mod tests {
         );
         assert!(parse("--test-vendor 0x8086").is_err());
         assert!(parse("--synthetic --test-vendor intel").is_err());
+    }
+
+    /// WP-AC7: the test flag of the highlights and the size of the test pattern need
+    /// `--synthetic`.
+    #[test]
+    fn kill_feed_and_synthetic_size_parse() {
+        let args = parse("--synthetic --kill-feed --synthetic-size 2560x1440").unwrap();
+        assert!(args.kill_feed);
+        assert_eq!(args.synthetic_size, Some((2560, 1440)));
+        assert_eq!(
+            parse("--synthetic --synthetic-size 1440X1080")
+                .unwrap()
+                .synthetic_size,
+            Some((1440, 1080))
+        );
+        assert!(!parse("--synthetic").unwrap().kill_feed);
+        for line in [
+            "--kill-feed",
+            "--synthetic-size 1920x1080",
+            "--synthetic --synthetic-size 1921x1080",
+            "--synthetic --synthetic-size 16x16",
+            "--synthetic --synthetic-size 1920",
+            "--synthetic --synthetic-size big",
+        ] {
+            assert!(parse(line).is_err(), "{line} was accepted");
+        }
     }
 
     #[test]

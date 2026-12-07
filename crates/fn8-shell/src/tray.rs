@@ -2,8 +2,10 @@
 //!
 //! The menu is [`MENU`] (`design/v2/spec.md` section 21.8): the title `fn8`, `Open fn8` (the
 //! default item, bold), the group `Buffer` with the radio items `Off`, `Auto` and `On`,
-//! `Settings`, `Restart` and `Exit`. A left click and a double click on the icon send
-//! [`TrayCommand::OpenApp`]; a right click opens the menu.
+//! `Settings`, `Restart` and `Exit`. While `Save highlights` is on, the gray line of the
+//! highlights ([`MenuLine::Highlights`], section 20.9) is line 2, below the title
+//! ([`menu_lines`], [`Tray::set_highlights_line`]). A left click and a double click on the icon
+//! send [`TrayCommand::OpenApp`]; a right click opens the menu.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -86,6 +88,10 @@ pub enum TrayCommand {
 pub enum MenuLine {
     /// A line that takes no click.
     Label(&'static str),
+    /// The line of the highlights (`design/v2/spec.md` section 20.9): gray, no click. The
+    /// recorder sets its text ([`Tray::set_highlights_line`]). It is line 2, below the title,
+    /// only while `Save highlights` is on ([`menu_lines`]).
+    Highlights,
     /// A separator line.
     Separator,
     /// An item that sends its command.
@@ -151,6 +157,45 @@ pub const MENU: [MenuLine; 12] = [
         command: TrayCommand::Exit,
     },
 ];
+
+/// The lines of the menu, top first: [`MENU`], with the line of the highlights below the
+/// title when `highlights` is true (`Save highlights` is on).
+pub fn menu_lines(highlights: bool) -> Vec<MenuLine> {
+    let mut lines = MENU.to_vec();
+    if highlights {
+        lines.insert(1, MenuLine::Highlights);
+    }
+    lines
+}
+
+/// The kinds of the items of `lines` that Windows gets by position: the positions of the
+/// radio items (the group `Buffer`) and the position of the default item (`Open fn8`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MenuStyles {
+    /// The positions of the radio items.
+    pub radio: Vec<u32>,
+    /// The position of the default item, which Windows draws bold.
+    pub default: Option<u32>,
+}
+
+/// The positions of the radio items and of the default item in `lines`.
+pub fn menu_styles(lines: &[MenuLine]) -> MenuStyles {
+    let mut styles = MenuStyles {
+        radio: Vec::new(),
+        default: None,
+    };
+    for (position, line) in lines.iter().enumerate() {
+        match line {
+            MenuLine::Mode { .. } => styles.radio.push(position as u32),
+            MenuLine::Item {
+                command: TrayCommand::OpenApp,
+                ..
+            } => styles.default = Some(position as u32),
+            _ => {}
+        }
+    }
+    styles
+}
 
 /// One image directory entry parsed from a Windows `.ico` file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -299,34 +344,27 @@ pub(crate) const fn default_status_text(state: RecorderState) -> &'static str {
 
 /// Gives the menu of Windows the kinds of section 21.8 that `muda` has no word for: the items
 /// of the group `Buffer` are radio items (a bullet, not a check mark), and `Open fn8` is the
-/// default item (Windows draws it bold). The positions are those of [`MENU`].
-fn style_menu(hmenu: HMENU) {
-    for (position, line) in MENU.iter().enumerate() {
-        let position = position as u32;
-        match line {
-            MenuLine::Mode { .. } => {
-                let info = MENUITEMINFOW {
-                    cbSize: size_of::<MENUITEMINFOW>() as u32,
-                    fMask: MIIM_FTYPE,
-                    fType: MFT_RADIOCHECK,
-                    ..Default::default()
-                };
-                // SAFETY: `hmenu` is the popup menu of `muda` that this thread made; `info`
-                // lives for the call and sets only the type of the item at `position`.
-                if let Err(err) = unsafe { SetMenuItemInfoW(hmenu, position, true, &info) } {
-                    tracing::warn!(%err, position, "cannot make the tray item a radio item");
-                }
-            }
-            MenuLine::Item {
-                command: TrayCommand::OpenApp,
-                ..
-            } => {
-                // SAFETY: `hmenu` is the popup menu of `muda` on this thread; 1 = by position.
-                if let Err(err) = unsafe { SetMenuDefaultItem(hmenu, position, 1) } {
-                    tracing::warn!(%err, "cannot make Open fn8 the default tray item");
-                }
-            }
-            _ => {}
+/// default item (Windows draws it bold). The positions are those of `lines`, the lines that
+/// the menu has now ([`menu_lines`]).
+fn style_menu(hmenu: HMENU, lines: &[MenuLine]) {
+    let styles = menu_styles(lines);
+    for position in styles.radio {
+        let info = MENUITEMINFOW {
+            cbSize: size_of::<MENUITEMINFOW>() as u32,
+            fMask: MIIM_FTYPE,
+            fType: MFT_RADIOCHECK,
+            ..Default::default()
+        };
+        // SAFETY: `hmenu` is the popup menu of `muda` that this thread made; `info` lives for
+        // the call and sets only the type of the item at `position`.
+        if let Err(err) = unsafe { SetMenuItemInfoW(hmenu, position, true, &info) } {
+            tracing::warn!(%err, position, "cannot make the tray item a radio item");
+        }
+    }
+    if let Some(position) = styles.default {
+        // SAFETY: `hmenu` is the popup menu of `muda` on this thread; 1 = by position.
+        if let Err(err) = unsafe { SetMenuDefaultItem(hmenu, position, 1) } {
+            tracing::warn!(%err, "cannot make Open fn8 the default tray item");
         }
     }
 }
@@ -403,6 +441,10 @@ struct TrayState {
     current_state: RecorderState,
     /// The steady `Off` is the state `Auto`: fn8 waits for a game.
     auto: bool,
+    /// The menu, to add and remove the line of the highlights.
+    menu: Menu,
+    /// The line of the highlights while it shows.
+    highlights: Option<MenuItem>,
 }
 
 impl TrayState {
@@ -521,6 +563,8 @@ impl Tray {
         for line in MENU {
             match line {
                 MenuLine::Label(text) => menu.append(&MenuItem::new(text, false, None))?,
+                // Never in `MENU`: `Tray::set_highlights_line` adds it.
+                MenuLine::Highlights => {}
                 MenuLine::Separator => menu.append(&PredefinedMenuItem::separator())?,
                 MenuLine::Item { id, text, .. } => {
                     menu.append(&MenuItem::with_id(id, text, true, None))?;
@@ -532,12 +576,12 @@ impl Tray {
                 }
             }
         }
-        style_menu(HMENU(menu.hpopupmenu() as *mut std::ffi::c_void));
+        style_menu(HMENU(menu.hpopupmenu() as *mut std::ffi::c_void), &MENU);
 
         let tray_icon = TrayIconBuilder::new()
             .with_icon(decoded.for_state(RecorderState::Off, false))
             .with_tooltip(default_status_text(RecorderState::Off))
-            .with_menu(Box::new(menu))
+            .with_menu(Box::new(menu.clone()))
             .with_menu_on_left_click(false)
             .build()?;
 
@@ -547,6 +591,8 @@ impl Tray {
             modes,
             current_state: RecorderState::Off,
             auto: false,
+            menu,
+            highlights: None,
         }));
 
         let (timer_hwnd, timer_ctx_ptr) = create_timer_window(&state)?;
@@ -604,6 +650,45 @@ impl Tray {
     pub fn set_buffer_mode(&self, mode: BufferMode) {
         for (item_mode, item) in &self.state.borrow().modes {
             item.set_checked(*item_mode == mode);
+        }
+    }
+
+    /// Shows `text` as the line of the highlights (line 2 of the menu, gray, no click), or
+    /// removes the line for `None` (`Save highlights` is off). The radio items and the default
+    /// item get their kinds again at their new positions.
+    pub fn set_highlights_line(&self, text: Option<&str>) {
+        let mut guard = self.state.borrow_mut();
+        let inner = &mut *guard;
+        let changed = match (text, &inner.highlights) {
+            (Some(text), Some(line)) => {
+                line.set_text(text);
+                false
+            }
+            (Some(text), None) => {
+                let line = MenuItem::new(text, false, None);
+                if let Err(err) = inner.menu.insert(&line, 1) {
+                    tracing::warn!(%err, "cannot add the line of the highlights to the tray menu");
+                    return;
+                }
+                inner.highlights = Some(line);
+                true
+            }
+            (None, Some(line)) => {
+                if let Err(err) = inner.menu.remove(line) {
+                    tracing::warn!(%err, "cannot remove the line of the highlights");
+                    return;
+                }
+                inner.highlights = None;
+                true
+            }
+            (None, None) => false,
+        };
+        if changed {
+            let lines = menu_lines(inner.highlights.is_some());
+            style_menu(
+                HMENU(inner.menu.hpopupmenu() as *mut std::ffi::c_void),
+                &lines,
+            );
         }
     }
 
@@ -748,7 +833,7 @@ mod tests {
                 MenuLine::Label(text)
                 | MenuLine::Item { text, .. }
                 | MenuLine::Mode { text, .. } => Some(text),
-                MenuLine::Separator => None,
+                MenuLine::Separator | MenuLine::Highlights => None,
             })
             .collect();
         assert_eq!(
@@ -783,6 +868,39 @@ mod tests {
         );
         assert_eq!(menu_id_to_command("fn8"), None);
         assert_eq!(menu_id_to_command("unknown"), None);
+    }
+
+    /// WP-AC7 (spec 21.8, row 2): the line of the highlights is line 2, below the title,
+    /// only while `Save highlights` is on. Windows gets the kinds of the items by position,
+    /// so the radio items and the default item move 1 place down with the line.
+    #[test]
+    fn the_line_of_the_highlights_is_line_2_and_the_kinds_follow_it() {
+        let off = menu_lines(false);
+        assert_eq!(off, MENU.to_vec());
+        assert!(!off.contains(&MenuLine::Highlights));
+        let styles = menu_styles(&off);
+        assert_eq!(styles.default, Some(2));
+        assert_eq!(styles.radio, [5, 6, 7]);
+        assert_eq!(off[2], MENU[2]);
+
+        let on = menu_lines(true);
+        assert_eq!(on.len(), MENU.len() + 1);
+        assert_eq!(on[0], MenuLine::Label(MENU_TITLE));
+        assert_eq!(on[1], MenuLine::Highlights);
+        assert_eq!(on[2..], MENU[1..]);
+        let styles = menu_styles(&on);
+        assert_eq!(styles.default, Some(3));
+        assert!(matches!(
+            on[3],
+            MenuLine::Item {
+                command: TrayCommand::OpenApp,
+                ..
+            }
+        ));
+        assert_eq!(styles.radio, [6, 7, 8]);
+        for position in styles.radio {
+            assert!(matches!(on[position as usize], MenuLine::Mode { .. }));
+        }
     }
 
     /// A left click (on release) and a double click on the icon open the app. A right click

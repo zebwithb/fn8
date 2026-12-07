@@ -10,6 +10,7 @@ use std::process::{Command, Stdio};
 use anyhow::Context;
 use fn8_shell::{BufferMode, Tray, TrayCommand, TrayIcons};
 use fn8_types::events::RecorderState;
+use fn8_types::highlight::DetectionState;
 use fn8_types::ipc::Screen;
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
@@ -94,6 +95,9 @@ pub enum TooltipKind<'a> {
         label: &'a str,
         /// Human-readable audio description (from `Recorder::audio_label`).
         audio_label: &'a str,
+        /// The state of the highlights while a game with a detector records: the end of the
+        /// tooltip (`design/v2/spec.md` section 20.9).
+        highlights: Option<HighlightTip>,
     },
     /// Saving a clip.
     Saving,
@@ -178,20 +182,26 @@ pub fn format_tooltip(ctx: &TooltipContext, kind: &TooltipKind<'_>) -> String {
                 if what.is_empty() { "a game" } else { what }
             )
         }
-        TooltipKind::Buffering { label, audio_label } => {
+        TooltipKind::Buffering {
+            label,
+            audio_label,
+            highlights,
+        } => {
             let mb = ctx.limit_bytes.map_or_else(
                 || "no limit".to_string(),
                 |l| format!("{} MB", format_limit_mb(l)),
             );
-            if audio_label.trim().is_empty() {
-                format!("fn8: buffering {} | {} s, {mb}", label.trim(), ctx.seconds)
-            } else {
-                format!(
-                    "fn8: buffering {} | {} s, {mb} | {}",
+            let data = format!(" | {} s, {mb}", ctx.seconds);
+            match highlights {
+                None if audio_label.trim().is_empty() => {
+                    format!("fn8: buffering {}{data}", label.trim())
+                }
+                None => format!(
+                    "fn8: buffering {}{data} | {}",
                     label.trim(),
-                    ctx.seconds,
                     audio_label.trim()
-                )
+                ),
+                Some(tip) => return buffering_with_end(label, &data, audio_label, tip.end()),
             }
         }
         TooltipKind::Saving => "fn8: saving clip".to_string(),
@@ -235,6 +245,118 @@ fn fit_name(before: &str, name: &str, after: &str) -> String {
         used += ch.len_utf16();
     }
     format!("{before}{}…{after}", cut.trim_end())
+}
+
+/// What the tooltip of a game that records says about the highlights (section 20.9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HighlightTip {
+    /// fn8 watches the game: the tooltip ends with `, highlights on`.
+    On,
+    /// The detection stopped: the tooltip ends with `, no highlight detection`.
+    NoDetection,
+}
+
+impl HighlightTip {
+    /// The tip of the state of the highlights while the buffer records a game, or `None`.
+    pub fn of(state: DetectionState) -> Option<HighlightTip> {
+        match state {
+            DetectionState::Watching => Some(HighlightTip::On),
+            DetectionState::Lost => Some(HighlightTip::NoDetection),
+            _ => None,
+        }
+    }
+
+    /// The end of the tooltip.
+    pub fn end(self) -> &'static str {
+        match self {
+            HighlightTip::On => ", highlights on",
+            HighlightTip::NoDetection => ", no highlight detection",
+        }
+    }
+}
+
+/// `text` cut to at most `room` UTF-16 code units: a cut text ends with `…`.
+fn cut_text(text: &str, room: usize) -> String {
+    if text.encode_utf16().count() <= room {
+        return text.to_owned();
+    }
+    let mut cut = String::new();
+    let mut used = 0;
+    for ch in text.chars() {
+        if used + ch.len_utf16() > room.saturating_sub(1) {
+            break;
+        }
+        cut.push(ch);
+        used += ch.len_utf16();
+    }
+    if room > 0 {
+        cut = cut.trim_end().to_owned();
+        cut.push('…');
+    }
+    cut
+}
+
+/// The tooltip of a buffer with the end of the highlights: `fn8: buffering <label> | 30 s,
+/// 20 MB | <audio><end>` in at most [`MAX_TOOLTIP_UTF16`] UTF-16 code units. The end is
+/// never cut: the audio part is cut first, then the name of the game (section 20.9, rule 4).
+fn buffering_with_end(label: &str, data: &str, audio: &str, end: &str) -> String {
+    const BEFORE: &str = "fn8: buffering ";
+    const SEP: &str = " | ";
+    let label = label.trim();
+    let audio = audio.trim();
+    let len = |text: &str| text.encode_utf16().count();
+    let fixed = len(BEFORE) + len(data) + len(end);
+    let room = MAX_TOOLTIP_UTF16.saturating_sub(fixed);
+    if audio.is_empty() || len(label) + len(SEP) + len(audio) <= room {
+        let audio_part = if audio.is_empty() {
+            String::new()
+        } else {
+            format!("{SEP}{audio}")
+        };
+        if len(label) + len(&audio_part) <= room {
+            return format!("{BEFORE}{label}{data}{audio_part}{end}");
+        }
+    }
+    // The name keeps up to 24 characters before the audio part is cut.
+    let label_room = len(label).min(HIGHLIGHT_NAME_CHARS).min(room);
+    let audio_room = room.saturating_sub(label_room + len(SEP));
+    if !audio.is_empty() && audio_room >= 2 {
+        let audio = cut_text(audio, audio_room);
+        let label = cut_text(label, room - len(SEP) - len(&audio));
+        return format!("{BEFORE}{label}{data}{SEP}{audio}{end}");
+    }
+    format!("{BEFORE}{}{data}{end}", cut_text(label, room))
+}
+
+/// A name of a game in the line of the highlights of the menu keeps this many characters; a
+/// longer name is cut with `…` (WP-AC7, part 6.1).
+pub const HIGHLIGHT_NAME_CHARS: usize = 24;
+
+/// `name` in at most [`HIGHLIGHT_NAME_CHARS`] characters: a longer name ends with `…`.
+fn short_name(name: &str) -> String {
+    let name = name.trim();
+    if name.chars().count() <= HIGHLIGHT_NAME_CHARS {
+        return name.to_owned();
+    }
+    let mut short: String = name.chars().take(HIGHLIGHT_NAME_CHARS - 1).collect();
+    short = short.trim_end().to_owned();
+    short.push('…');
+    short
+}
+
+/// Line 2 of the tray menu (`design/v2/spec.md` section 20.9 and 21.8): gray, no click,
+/// only while `Save highlights` is on (`None` for the state `Off`). `game`: the game that
+/// records.
+pub fn highlights_line(state: DetectionState, game: Option<&str>) -> Option<String> {
+    let name = short_name(game.unwrap_or("the game"));
+    match state {
+        DetectionState::Off => None,
+        DetectionState::Idle => Some("Highlights: on".to_owned()),
+        DetectionState::Watching => Some(format!("Highlights: watching {name}")),
+        DetectionState::Lost => Some(format!("Highlights: no detection in {name}")),
+        DetectionState::Unsupported => Some(format!("Highlights: not in {name}")),
+        DetectionState::GameOff => Some(format!("Highlights: off for {name}")),
+    }
 }
 
 /// What a started buffer records, for the tooltip.
@@ -303,6 +425,8 @@ pub enum TrayEffect {
     },
     /// Flash the saving icon for ~1 second, then restore the current icon state.
     Flash,
+    /// Show line 2 of the menu with this text, or remove it (`None`).
+    HighlightsLine(Option<String>),
 }
 
 /// Pure state machine driving the system tray icon and tooltip.
@@ -319,6 +443,10 @@ pub struct TrayStateMachine {
     off_notice_active: bool,
     /// The reason of the last save or video error.
     error: String,
+    /// The end of the tooltip of the buffer of a game: the state of the highlights.
+    highlights: Option<HighlightTip>,
+    /// Line 2 of the menu.
+    highlights_line: Option<String>,
 }
 
 impl TrayStateMachine {
@@ -335,6 +463,8 @@ impl TrayStateMachine {
             buffer_running: false,
             off_notice_active: false,
             error: String::new(),
+            highlights: None,
+            highlights_line: None,
         }
     }
 
@@ -342,6 +472,26 @@ impl TrayStateMachine {
     pub fn set_context(&mut self, context: TooltipContext) -> Vec<TrayEffect> {
         self.context = context;
         self.refresh_buffering()
+    }
+
+    /// The state of the highlights: line 2 of the menu (`None`: no line) and the end of the
+    /// tooltip of the buffer (`None`: no end). No state of the highlights changes the icon
+    /// (`design/v2/spec.md` section 20.9, rule 3).
+    pub fn set_highlights(
+        &mut self,
+        line: Option<String>,
+        tip: Option<HighlightTip>,
+    ) -> Vec<TrayEffect> {
+        let mut effects = Vec::new();
+        if line != self.highlights_line {
+            self.highlights_line = line.clone();
+            effects.push(TrayEffect::HighlightsLine(line));
+        }
+        if tip != self.highlights {
+            self.highlights = tip;
+            effects.extend(self.refresh_buffering());
+        }
+        effects
     }
 
     /// The reason of the error while the state is `Error` because of a save or video error,
@@ -505,6 +655,7 @@ impl TrayStateMachine {
             &TooltipKind::Buffering {
                 label: &self.label,
                 audio_label: &self.audio_label,
+                highlights: self.highlights,
             },
         )
     }
@@ -541,6 +692,7 @@ pub fn apply_effects(tray: Option<&Tray>, effects: &[TrayEffect]) {
                 tooltip,
             } => tray.set_state(*state, *icon == TrayIcon::Auto, tooltip),
             TrayEffect::Flash => tray.flash(),
+            TrayEffect::HighlightsLine(line) => tray.set_highlights_line(line.as_deref()),
         }
     }
 }
@@ -957,7 +1109,8 @@ mod tests {
                 &c,
                 &TooltipKind::Buffering {
                     label: "Overwatch (window)",
-                    audio_label: "game audio + Discord voice + microphone"
+                    audio_label: "game audio + Discord voice + microphone",
+                    highlights: None,
                 }
             ),
             "fn8: buffering Overwatch (window) | 30 s, 20 MB | game audio + Discord voice + microphone"
@@ -967,7 +1120,8 @@ mod tests {
                 &c,
                 &TooltipKind::Buffering {
                     label: "Overwatch (window)",
-                    audio_label: ""
+                    audio_label: "",
+                    highlights: None,
                 }
             ),
             "fn8: buffering Overwatch (window) | 30 s, 20 MB"
@@ -1094,5 +1248,125 @@ mod tests {
         let tip = format_tooltip(&ctx(), &TooltipKind::Restarting { source: &long });
         assert_eq!(tip.encode_utf16().count(), MAX_TOOLTIP_UTF16);
         assert!(tip.ends_with("…, restarting"), "{tip}");
+    }
+
+    /// WP-AC7, test 5: the 5 lines of the highlights (spec 20.9), the cut of a long name, no
+    /// line with `Save highlights` off.
+    #[test]
+    fn the_line_of_the_highlights_has_5_texts_and_cuts_a_long_name() {
+        let game = Some("VALORANT");
+        assert_eq!(highlights_line(DetectionState::Off, game), None);
+        assert_eq!(
+            highlights_line(DetectionState::Idle, None).as_deref(),
+            Some("Highlights: on")
+        );
+        assert_eq!(
+            highlights_line(DetectionState::Watching, game).as_deref(),
+            Some("Highlights: watching VALORANT")
+        );
+        assert_eq!(
+            highlights_line(DetectionState::Lost, game).as_deref(),
+            Some("Highlights: no detection in VALORANT")
+        );
+        assert_eq!(
+            highlights_line(DetectionState::Unsupported, Some("Elden Ring")).as_deref(),
+            Some("Highlights: not in Elden Ring")
+        );
+        assert_eq!(
+            highlights_line(DetectionState::GameOff, game).as_deref(),
+            Some("Highlights: off for VALORANT")
+        );
+        // 24 characters stay whole; 25 are cut to 24 with `…`.
+        let exact = "A".repeat(HIGHLIGHT_NAME_CHARS);
+        assert_eq!(
+            highlights_line(DetectionState::Watching, Some(&exact)).unwrap(),
+            format!("Highlights: watching {exact}")
+        );
+        let long = "The Legend of a Very Long Game Name";
+        let line = highlights_line(DetectionState::Lost, Some(long)).unwrap();
+        assert_eq!(line, "Highlights: no detection in The Legend of a Very Lo…");
+        let name = line.trim_start_matches("Highlights: no detection in ");
+        assert_eq!(name.chars().count(), HIGHLIGHT_NAME_CHARS);
+    }
+
+    /// WP-AC7, test 5: the 2 tooltips of a game that records end with the state of the
+    /// highlights and stay inside 127 characters: the name and the audio are cut, never the
+    /// end. No state of the highlights changes the icon.
+    #[test]
+    fn the_tooltips_of_the_highlights_keep_their_end_inside_127_characters() {
+        let c = ctx();
+        let tip = |label: &str, audio: &str, tip| {
+            format_tooltip(
+                &c,
+                &TooltipKind::Buffering {
+                    label,
+                    audio_label: audio,
+                    highlights: Some(tip),
+                },
+            )
+        };
+        assert_eq!(
+            tip("VALORANT (window)", "game audio", HighlightTip::On),
+            "fn8: buffering VALORANT (window) | 30 s, 20 MB | game audio, highlights on"
+        );
+        assert_eq!(
+            tip("VALORANT (window)", "", HighlightTip::NoDetection),
+            "fn8: buffering VALORANT (window) | 30 s, 20 MB, no highlight detection"
+        );
+        let long_name = "N".repeat(200);
+        let long_audio =
+            "game audio + Discord voice (Discord.exe) + music (Spotify.exe) + microphone";
+        for (label, audio) in [
+            (long_name.as_str(), long_audio),
+            (long_name.as_str(), ""),
+            ("VALORANT (window)", &*"a".repeat(300)),
+        ] {
+            for (which, end) in [
+                (HighlightTip::On, ", highlights on"),
+                (HighlightTip::NoDetection, ", no highlight detection"),
+            ] {
+                let text = tip(label, audio, which);
+                assert!(text.encode_utf16().count() <= MAX_TOOLTIP_UTF16, "{text}");
+                assert!(text.ends_with(end), "{text}");
+                assert!(text.starts_with("fn8: buffering "), "{text}");
+                assert!(text.contains(" | 30 s, 20 MB"), "{text}");
+            }
+        }
+        // A short name stays whole when the audio is cut.
+        let text = tip("VALORANT (window)", &"a".repeat(300), HighlightTip::On);
+        assert!(
+            text.starts_with("fn8: buffering VALORANT (window) | "),
+            "{text}"
+        );
+
+        // The state machine: the line and the end change, the icon does not.
+        let mut sm = TrayStateMachine::new(c.clone());
+        sm.on_event(TrayEvent::BufferStarted(status("VALORANT (window)", "")));
+        let icon = sm.icon();
+        let fx = sm.set_highlights(
+            highlights_line(DetectionState::Watching, Some("VALORANT")),
+            HighlightTip::of(DetectionState::Watching),
+        );
+        assert_eq!(
+            fx[0],
+            TrayEffect::HighlightsLine(Some("Highlights: watching VALORANT".into()))
+        );
+        assert_eq!(
+            sm.tooltip(),
+            "fn8: buffering VALORANT (window) | 30 s, 20 MB, highlights on"
+        );
+        assert_eq!(sm.icon(), icon);
+        assert!(
+            sm.set_highlights(
+                highlights_line(DetectionState::Watching, Some("VALORANT")),
+                HighlightTip::of(DetectionState::Watching),
+            )
+            .is_empty()
+        );
+        sm.set_highlights(None, None);
+        assert_eq!(
+            sm.tooltip(),
+            "fn8: buffering VALORANT (window) | 30 s, 20 MB"
+        );
     }
 }

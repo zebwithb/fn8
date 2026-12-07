@@ -15,7 +15,11 @@
 //!   items `Off`, `Auto` and `On` (`BufferMode`, the one of `fn8_types::config`), `Settings`,
 //!   `Restart`, `Exit`. `TrayCommand::{OpenApp, SetBuffer(BufferMode), OpenSettings, Restart,
 //!   Exit}`. A left click and a double click on the icon send `OpenApp`; a right click opens
-//!   the menu.
+//!   the menu. Line 2 of the menu (WP-AC7, spec 20.9): `set_highlights_line(&self,
+//!   Option<&str>)` shows the gray line of the highlights below the title, or removes it
+//!   (`None`: `Save highlights` is off); `tray::menu_lines(highlights)` and
+//!   `tray::menu_styles(&lines)` give the lines and the positions of the radio items and the
+//!   default item in both states.
 //! - `Sounds::new(saved_wav: &'static [u8], error_wav: &'static [u8])`, `play_saved(volume)`,
 //!   `play_error(volume)`: asynchronous, never blocks the caller. Volume 0 to 100 scales the samples.
 //! - `copy_file_to_clipboard(path: &Path) -> Result<(), ShellError>`: `CF_HDROP` plus

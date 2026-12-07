@@ -13,7 +13,8 @@ use fn8_audio::{
 };
 use fn8_capture::{CaptureTarget, GpuDevice, SyntheticMode, qpc_now};
 use fn8_encode::{
-    EncodeError, EncoderFamily, EncoderSettings, PipelineStats, RateControl, VideoPipeline,
+    EncodeError, EncoderFamily, EncoderSettings, PipelineStats, RateControl, RegionTap,
+    VideoPipeline,
 };
 use fn8_media::{AacEncoder, AacSink, TrackRing};
 use fn8_ring::PacketRing;
@@ -525,9 +526,16 @@ pub struct Recorder {
     /// Why the profile wanted AV1 and the video runs H.264, or `None`.
     no_av1: Option<String>,
     no_frame: NoFrameWatch,
+    /// The region tap of the highlights: each video pipeline of this recorder gets it.
+    tap: Option<RegionTap>,
 }
 
 impl Recorder {
+    /// [`Recorder::start_with_tap`] with no region tap and no margin of the ring.
+    pub fn start(config: RecorderConfig) -> anyhow::Result<Recorder> {
+        Self::start_with_tap(config, None, Ticks::ZERO)
+    }
+
     /// Opens the GPU device and the encoder, and starts video and audio. Audio that fails
     /// to start is logged and the clips have no audio track.
     ///
@@ -537,12 +545,24 @@ impl Recorder {
     ///
     /// A window capture that does not start falls back to the monitor of the window
     /// ([`Recorder::fallback`] tells why).
-    pub fn start(mut config: RecorderConfig) -> anyhow::Result<Recorder> {
+    ///
+    /// `tap`: the region tap of the highlights. Each video pipeline of this recorder (also
+    /// after a restart or a switch to the monitor) starts with it; it stays off until the
+    /// caller turns it on. `ring_margin`: the ring keeps this much video more than the clip
+    /// length, so that an automatic clip that the detector confirms a few seconds after its
+    /// end still has its first seconds.
+    pub fn start_with_tap(
+        mut config: RecorderConfig,
+        tap: Option<&RegionTap>,
+        ring_margin: Ticks,
+    ) -> anyhow::Result<Recorder> {
         let (device, gpu_note) = open_device(config.encode.gpu.as_deref(), false)?;
         let vendor = config.fault_vendor.unwrap_or_else(|| device.vendor_id());
         let family = EncoderFamily::for_vendor(vendor).ok_or_else(|| no_video_encoder(&device))?;
         let rate = VideoRate::new(config.encode.size, config.seconds, config.audio_bitrate())?;
-        let ring = Arc::new(PacketRing::new(Ticks::from_secs(i64::from(config.seconds))));
+        let ring = Arc::new(PacketRing::new(
+            Ticks::from_secs(i64::from(config.seconds)) + ring_margin,
+        ));
         let track_ring = Arc::new(TrackRing::new(
             Ticks::from_secs(i64::from(config.seconds)) + TRACK_RING_MARGIN,
         ));
@@ -562,6 +582,7 @@ impl Recorder {
             config: &config,
             family,
             rate,
+            tap,
         };
         let opened = match plan.open(config.video, true, &video_sink) {
             Ok(opened) => opened,
@@ -618,6 +639,7 @@ impl Recorder {
             fallback,
             no_av1,
             no_frame: NoFrameWatch::new(now),
+            tap: tap.cloned(),
         };
         recorder.start_audio();
         Ok(recorder)
@@ -848,6 +870,7 @@ impl Recorder {
             self.config.video,
             &self.settings,
             &self.video_sink,
+            self.tap.as_ref(),
         )?;
         self.video_info = video.stream_info().clone();
         self.video = Some(video);
@@ -875,6 +898,7 @@ impl Recorder {
             config: &self.config,
             family: self.family,
             rate: self.rate,
+            tap: self.tap.as_ref(),
         };
         match plan.open(self.config.video, self.no_av1.is_none(), &self.video_sink) {
             Ok(OpenedVideo {
@@ -1162,12 +1186,13 @@ struct OpenedVideo {
 }
 
 /// What [`VideoPlan::open`] needs besides the input: the device, the settings, the encoder
-/// family and the video rate.
+/// family, the video rate and the region tap.
 struct VideoPlan<'a> {
     device: &'a GpuDevice,
     config: &'a RecorderConfig,
     family: EncoderFamily,
     rate: VideoRate,
+    tap: Option<&'a RegionTap>,
 }
 
 impl VideoPlan<'_> {
@@ -1222,7 +1247,7 @@ impl VideoPlan<'_> {
                     wanted.encoder_name()
                 ))
             } else {
-                start_video(self.device, input, &wanted, sink)
+                start_video(self.device, input, &wanted, sink, self.tap)
             };
             match started {
                 Ok(video) => {
@@ -1241,7 +1266,7 @@ impl VideoPlan<'_> {
             }
         }
         let settings = settings_for(false);
-        let video = start_video(self.device, input, &settings, sink).map_err(|e| {
+        let video = start_video(self.device, input, &settings, sink, self.tap).map_err(|e| {
             if encoder_failed(&e) {
                 tracing::warn!("{} does not open: {e:#}", settings.encoder_name());
                 no_video_encoder(self.device)
@@ -1275,18 +1300,27 @@ fn start_video(
     input: VideoInput,
     settings: &EncoderSettings,
     sink: &Arc<dyn PacketSink>,
+    tap: Option<&RegionTap>,
 ) -> anyhow::Result<VideoPipeline> {
     let sink = Arc::clone(sink);
-    let pipeline = match input {
-        VideoInput::Capture { target, cursor } => {
+    let pipeline = match (input, tap) {
+        (VideoInput::Capture { target, cursor }, None) => {
             VideoPipeline::start(device, target, cursor, settings, sink)
         }
-        VideoInput::Synthetic { mode, size } => {
+        (VideoInput::Capture { target, cursor }, Some(tap)) => {
+            VideoPipeline::start_with_tap(device, target, cursor, settings, sink, tap)
+        }
+        (VideoInput::Synthetic { mode, size }, tap) => {
             let (width, height) = match mode {
-                SyntheticMode::Pattern | SyntheticMode::Detail => size,
+                SyntheticMode::Pattern | SyntheticMode::Detail | SyntheticMode::KillFeed => size,
                 SyntheticMode::Noise => (size.0 / 2, size.1 / 2),
             };
-            VideoPipeline::start_synthetic(device, width, height, mode, settings, sink)
+            match tap {
+                Some(tap) => VideoPipeline::start_synthetic_with_tap(
+                    device, width, height, mode, settings, sink, tap,
+                ),
+                None => VideoPipeline::start_synthetic(device, width, height, mode, settings, sink),
+            }
         }
     };
     pipeline.context("the video pipeline does not start (capture or encoder)")
