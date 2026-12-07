@@ -3518,10 +3518,11 @@ button.job-name:hover {
   cursor: default;
 }
 
-/* ---------- Moments: the clips that fn8 saves by itself (spec section 20) ---------- */
+/* ---------- Highlights: the clips that fn8 saves by itself (spec section 20) ---------- */
 
-/* The 2 lists of the library, Clips and Moments: 2 tabs that fill the top edge of the sidebar.
-   They have the look of the 2 tabs of the editor panel (.panel-tabs). */
+/* The 2 lists of the library, Clips and Highlights: 2 tabs that fill the top edge of the sidebar.
+   They have the look of the 2 tabs of the editor panel (.panel-tabs). The word Highlights is long,
+   so each tab gets the width of its text and half of the free room: counts of 4 digits fit in 208 px. */
 .list-tabs {
   display: flex;
   flex: none;
@@ -3531,12 +3532,12 @@ button.job-name:hover {
 
 .list-tab {
   display: flex;
-  flex: 1;
+  flex: 1 1 auto;
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
   min-width: 0;
-  padding: 0;
+  padding: 0 var(--space-1);
   border: 0;
   border-bottom: var(--line-strong) solid transparent;
   background: transparent;
@@ -3564,7 +3565,7 @@ button.job-name:hover {
   font-weight: 400;
 }
 
-/* The label of a clip with a moment (3 KILLS, ACE): a cell on the picture, at the left of the length. */
+/* The label of a clip with a highlight (3 KILLS, ACE): a cell on the picture, at the left of the length. */
 .thumb-end {
   position: absolute;
   right: 0;
@@ -3577,7 +3578,7 @@ button.job-name:hover {
   position: static;
 }
 
-.thumb-moment,
+.thumb-highlight,
 .thumb-expires {
   padding: 0 6px;
   font: var(--font-caption-strong);
@@ -3586,7 +3587,7 @@ button.job-name:hover {
   white-space: nowrap;
 }
 
-/* A clip of the list Moments that the cap deletes next: a dashed frame, and a dashed cell on the picture. */
+/* A clip of the list Highlights that the cap moves to the Recycle Bin next: a dashed frame, and a dashed cell on the picture. */
 .thumb-expires {
   top: 0;
   right: 0;
@@ -3598,9 +3599,9 @@ button.job-name:hover {
   border-color: var(--stroke-control);
 }
 
-/* The tag of a moment outside a picture: the label of the clip in the editor header (3 KILLS), and the
-   state of the detection in the recorder status (MOMENTS, NO DETECTION). The look of .kind-tag. */
-.moment-tag {
+/* The tag of a highlight outside a picture: the label of the clip in the editor header (3 KILLS), and the
+   state of the detection in the recorder status (HIGHLIGHTS, NO DETECTION). The look of .kind-tag. */
+.highlight-tag {
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -3619,27 +3620,49 @@ button.job-name:hover {
   color: inherit;
 }
 
-/* The empty list Moments: the symbol of a moment, large. */
-.moment-hero .ico {
+/* The data of a recorder status with a tag of the highlights: the name of the game, then the length and
+   the limit. If the top bar has no room, this status takes the whole shrink, and the name of the game
+   gets "…": the brand and the tabs keep their width, and the status never cuts the tag. */
+.status:has(> .status-text) {
+  flex-shrink: 1000;
+}
+
+.status-text {
+  display: flex;
+  min-width: 0;
+}
+
+.status-text > span {
+  white-space: pre;
+}
+
+.status-text > .status-game {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The empty list Highlights: the symbol of a highlight, large. */
+.highlight-hero .ico {
   width: 64px;
   height: 64px;
   color: var(--text-tertiary);
 }
 
-/* Settings > Moments: the list of the games. A row is a row of the index (.game). The cell at the left
+/* Settings > Highlights: the list of the games. A row is a row of the index (.game). The cell at the left
    has the symbol of Buffering for the game that records now. The state is a mark and 1 or 2 words. */
-.moment-games {
+.highlight-games {
   margin-right: calc(-1 * var(--scrollbar-size));
 }
 
-.moment-now {
+.highlight-now {
   display: flex;
   flex: none;
   align-items: center;
   width: var(--space-4);
 }
 
-.moment-state {
+.highlight-state {
   display: flex;
   flex: none;
   align-items: center;
@@ -3650,32 +3673,32 @@ button.job-name:hover {
   white-space: nowrap;
 }
 
-.moment-game[data-detect="watching"] .moment-state,
-.moment-game[data-detect="lost"] .moment-state {
+.highlight-game[data-detect="watching"] .highlight-state,
+.highlight-game[data-detect="lost"] .highlight-state {
   color: var(--text);
 }
 
-/* The moments lane of the timeline: a row below the ruler. One mark for each moment in the clip. */
-.timeline--moments {
+/* The highlights lane of the timeline: a row below the ruler. One mark for each highlight in the clip. */
+.timeline--highlights {
   --tl-top: calc(var(--ruler-height) + var(--lane-text-height));
 }
 
-.timeline--moments.timeline--text,
-.timeline--moments.timeline--subs {
+.timeline--highlights.timeline--text,
+.timeline--highlights.timeline--subs {
   --tl-top: calc(var(--ruler-height) + 2 * var(--lane-text-height));
 }
 
-.timeline--moments.timeline--text.timeline--subs {
+.timeline--highlights.timeline--text.timeline--subs {
   --tl-top: calc(var(--ruler-height) + 3 * var(--lane-text-height));
 }
 
-.tl-row--moments {
+.tl-row--highlights {
   height: var(--lane-text-height);
 }
 
-/* A mark: a diamond whose center is at the time of the moment. A kill is solid, a death is a frame.
-   Ace and Clutch have their word next to the diamond. A click moves the playhead to the moment. */
-.moment-mark {
+/* A mark: a diamond whose center is at the time of the highlight. A kill is solid, a death is a frame.
+   Ace and Clutch have their word next to the diamond. A click moves the playhead to the highlight. */
+.highlight-mark {
   position: absolute;
   top: 2px;
   display: flex;
@@ -3693,18 +3716,18 @@ button.job-name:hover {
   white-space: nowrap;
 }
 
-.moment-mark .ico {
+.highlight-mark .ico {
   width: 16px;
   height: 16px;
 }
 
-.moment-mark:hover {
+.highlight-mark:hover {
   background: var(--inv);
   color: var(--on-inv);
 }
 
-/* A moment near the end of the clip: its word is at the left of the diamond. */
-.moment-mark--end {
+/* A highlight near the end of the clip: its word is at the left of the diamond. */
+.highlight-mark--end {
   flex-direction: row-reverse;
   margin-right: -8px;
   margin-left: 0;
@@ -3712,7 +3735,7 @@ button.job-name:hover {
 
 /* The line from a mark to the bottom edge of the video. It has 2 tones, so that it shows on each
    picture, and it stops at the video: a split and the playhead cross the sound lanes. */
-.moment-line {
+.highlight-line {
   position: absolute;
   top: calc(var(--ruler-height) + var(--lane-text-height) - 2px);
   width: 2px;
