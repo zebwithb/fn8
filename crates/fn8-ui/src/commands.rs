@@ -21,6 +21,7 @@ use crate::backend::Backend;
 use crate::error::BackendError;
 use crate::export_queue::ExportQueue;
 use crate::log_export::LogExportError;
+use crate::pc_check::{PcCheck, PcChecks};
 use crate::types::{
     AppInfo, ClipCopy, ClipFilter, DeletedClip, ExportPrediction, ExportPredictionRequest,
     ExportRequest, ExportTarget, GameProgram, GameScan, GpuInfo, HotkeyTestResult, InputDevice,
@@ -605,6 +606,34 @@ pub fn play_save_sound(volume: u8) {
 #[tauri::command(async)]
 pub fn running_programs() -> CommandResult<Vec<RunningProgram>> {
     text(crate::system::running_programs())
+}
+
+/// `Run` of Settings > `PC check`: runs the PC check (`crate::pc_check`, within 2 s; after the
+/// run that runs now), keeps it as the last result, sends the event `pc_check` and returns it.
+#[tauri::command(async)]
+pub fn pc_check(app: AppHandle, state: State<'_, AppState>) -> PcCheck {
+    run_pc_check(&app, &state)
+}
+
+/// The result of the last PC check (the run at the start of the app, at a game start, or of
+/// `pc_check`), or `null` before the first run ends.
+#[tauri::command(async)]
+pub fn last_pc_check(checks: State<'_, PcChecks>) -> Option<PcCheck> {
+    checks.last()
+}
+
+/// Runs the PC check, keeps it and sends the event `pc_check`.
+fn run_pc_check(app: &AppHandle, state: &AppState) -> PcCheck {
+    let check = app.state::<PcChecks>().run(state.backend());
+    if let Err(err) = app.emit(
+        UI_EVENT,
+        UiEvent::PcCheck {
+            check: check.clone(),
+        },
+    ) {
+        tracing::warn!("cannot send the PC check to the window: {err}");
+    }
+    check
 }
 
 /// The scan for the index of Settings > Games: the installed games and the missing folders of

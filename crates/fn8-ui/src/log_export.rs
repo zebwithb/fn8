@@ -1064,8 +1064,13 @@ mod tests {
         assert!(section[0].starts_with("Run at 21:30, "), "{summary}");
         assert!(section[1].starts_with("- [blocks] "), "{summary}");
         assert!(
-            entry("summary.txt")
-                .contains("Last F8 press: 21:30, buffer on, clip saved (18.42 MB).")
+            section.last().unwrap().starts_with("- [info] "),
+            "{summary}"
+        );
+        assert!(
+            summary
+                .contains(r"GB free on the disk of the clip folder (C:\Users\<user>\Videos\fn8)."),
+            "{summary}"
         );
         let check: Option<PcCheck> = serde_json::from_str(&entry("pc_check.json")).unwrap();
         assert_eq!(
@@ -1109,6 +1114,10 @@ mod tests {
                 "{summary}"
             );
             assert!(summary.contains("Settings file: not found"), "{summary}");
+            assert!(
+                summary.contains("PC check:\n- The check did not run.\n"),
+                "{summary}"
+            );
             std::fs::remove_file(path).unwrap();
         }
     }
