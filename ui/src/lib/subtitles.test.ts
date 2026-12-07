@@ -1,13 +1,16 @@
-// The rules of the tab `Subtitles` (WP-U9). The rules that repeat a rule of the engine (a muted
-// track hides its lines, a line in a removed part hides, the current word of Word pop) read the
-// answers of the engine from subtitle_rules.json, which crates/fn8-ui/tests/contract.rs writes.
+// The rules of the tab `Subtitles` (WP-U9, WP-U12). The rules that repeat a rule of the engine (a
+// muted track hides its lines, a line in a removed part hides, the current word of Word pop) read
+// the answers of the engine from subtitle_rules.json, which crates/fn8-ui/tests/contract.rs writes.
 
 import { describe, expect, test } from "bun:test";
 
 import { newEdits, validateEdits } from "./edits";
 import { MockBackend } from "./mock";
+import { mockVoiceBook } from "./mock_speakers";
 import subtitleRules from "./fixtures/subtitle_rules.json";
+import { applySpeakerChange, shownAt } from "./speakers";
 import {
+  canSplitAt,
   currentWord,
   DEFAULT_STYLE,
   isDark,
@@ -20,8 +23,6 @@ import {
   removeLine,
   setStyle,
   setWords,
-  shownLineAt,
-  splitLine,
   splitWordAt,
   withSubtitles,
 } from "./subtitles";
@@ -40,7 +41,7 @@ describe("the picture shows what the export draws (the answers of the engine)", 
 
   for (const c of cases) {
     test(c.name, () => {
-      expect(shownLineAt(c.edits, c.at_ms)).toBe(c.line);
+      expect<number | null>(shownAt(c.edits, c.at_ms)[0]?.line ?? null).toEqual(c.line);
       const line = c.line === null ? null : c.edits.subtitles!.lines[c.line];
       const pop = c.edits.subtitles!.style.kind === "pop";
       expect(line && pop ? currentWord(line, c.at_ms) : null).toBe(c.current_word);
@@ -59,7 +60,7 @@ const base = (lines: SubtitleLine[]) => withSubtitles(newEdits(DURATION, ["game"
 const subs = (edits: ClipEdits | null) => edits?.subtitles?.lines ?? [];
 
 describe("the actions of a line (section 18.9)", () => {
-  const edits = base([line("he is low he is one shot", 9_000), line("last one on site", 12_300, "discord")]);
+  const edits = base([line("he is low he is one shot", 9_000), line("last one on site", 12_300)]);
 
   test("a changed word gets the time of the old word, unchanged words keep theirs", () => {
     const next = setWords(edits, 0, "he is low he is one shot now");
@@ -88,15 +89,17 @@ describe("the actions of a line (section 18.9)", () => {
   });
 
   test("Split cuts at the start of a word and needs 0.5 s on each side", () => {
-    const next = splitLine(edits, 0, 3)!;
-    const [a, b] = subs(next);
+    const split = applySpeakerChange(edits, { kind: "split_line", line: 0, word: 3 }, mockVoiceBook([], null, false, () => {}));
+    const [a, b] = subs(split.edits);
+    expect(split.line).toBe(1);
     expect(lineText(a)).toBe("he is low");
     expect(lineText(b)).toBe("he is one shot");
     expect(a.end_ms).toBe(b.start_ms);
     expect(b.start_ms).toBe(9_900);
-    expect(validateEdits(next, DURATION)).toBeNull();
-    expect(splitLine(edits, 0, 1)).toBeNull();
-    expect(splitLine(edits, 0, 0)).toBeNull();
+    expect(validateEdits(split.edits, DURATION)).toBeNull();
+    expect(canSplitAt(subs(edits)[0], 3)).toBe(true);
+    expect(canSplitAt(subs(edits)[0], 1)).toBe(false);
+    expect(canSplitAt(subs(edits)[0], 0)).toBe(false);
     expect(splitWordAt(subs(edits)[0], 9_950)).toBe(4);
     expect(splitWordAt(subs(edits)[0], 8_000)).toBeNull();
   });
@@ -116,16 +119,16 @@ describe("the actions of a line (section 18.9)", () => {
     expect("subtitles" in none).toBe(false);
   });
 
-  test("the ends stop at the next line and at 0.5 s, and the words scale", () => {
+  test("the ends stop at the next line of the speaker and at 0.5 s, and the words scale", () => {
     const [first, second] = subs(edits);
-    expect(subs(moveLineTime(edits, 0, "end", 20_000, DURATION))[0].end_ms).toBe(second.start_ms);
-    expect(subs(moveLineTime(edits, 1, "start", 0, DURATION))[1].start_ms).toBe(first.end_ms);
-    expect(subs(moveLineTime(edits, 0, "start", 20_000, DURATION))[0].start_ms).toBe(first.end_ms - 500);
-    const moved = moveLineTime(edits, 0, "move", 0, DURATION);
+    expect(subs(moveLineTime(edits, 0, "end", 20_000, DURATION).edits)[0].end_ms).toBe(second.start_ms);
+    expect(subs(moveLineTime(edits, 1, "start", 0, DURATION).edits)[1].start_ms).toBe(first.end_ms);
+    expect(subs(moveLineTime(edits, 0, "start", 20_000, DURATION).edits)[0].start_ms).toBe(first.end_ms - 500);
+    const moved = moveLineTime(edits, 0, "move", 0, DURATION).edits;
     expect(subs(moved)[0].start_ms).toBe(0);
     expect(subs(moved)[0].words[0].start_ms).toBe(0);
     // 2350 ms to 2820 ms: each word time grows by 1.2.
-    const longer = moveLineTime(edits, 0, "end", first.end_ms + 470, DURATION);
+    const longer = moveLineTime(edits, 0, "end", first.end_ms + 470, DURATION).edits;
     expect(validateEdits(longer, DURATION)).toBeNull();
     expect(subs(longer)[0].words[1].start_ms - subs(longer)[0].start_ms).toBe(360);
   });

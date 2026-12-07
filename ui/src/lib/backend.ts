@@ -37,11 +37,14 @@ import type {
   Status,
   BufferMode,
   StorageUsage,
+  SpeakerChange,
+  SpeakerEdit,
   SubtitlesRequest,
   SubtitlesStart,
   TrackAudio,
   TrackId,
   Transcript,
+  VoiceInfo,
   UiEvent,
   UpdateInfo,
   WindowsSettingsPage,
@@ -126,6 +129,28 @@ export interface Backend {
   clipTranscript(path: string): Promise<Transcript | null>;
   /** The font families of Windows, A to Z, for the select `Font`. */
   fontFamilies(): Promise<FontFamily[]>;
+  /** The voice model of the voice split (WP-SB4): none, downloading, failed or ready. Each change also sends the event `voice_model`. */
+  voiceModel(): Promise<ModelState>;
+  /** `Download` and `Retry` of the voice model. */
+  downloadVoiceModel(): Promise<ModelState>;
+  /** `Cancel` of the voice model download. */
+  cancelVoiceModelDownload(): Promise<void>;
+  /** `Remove` of the voice model (Settings > Subtitles): it goes away, its files after 8 s. */
+  removeVoiceModel(): Promise<ModelState>;
+  /** `Undo` of `Remove` of the voice model within 8 s. */
+  undoRemoveVoiceModel(): Promise<ModelState>;
+  /** `Split voices`: the voice split of the clip again, as a job of the queue (kind `split_voices`). Returns the job ID. */
+  splitVoices(request: SubtitlesRequest): Promise<number>;
+  /** One change of the speakers: the new edits and the line to select. It stores nothing: the editor stores the edits as 1 step of `Undo`. */
+  editSpeakers(path: string, edits: ClipEdits, change: SpeakerChange): Promise<SpeakerEdit>;
+  /** The list `Voices`: the owner first, then A to Z. No voice prints. */
+  listVoices(): Promise<VoiceInfo[]>;
+  /** The cross of a voice: the voice and its prints go away; `undoRemoveVoices` within 8 s. Returns the count. */
+  removeVoice(id: string): Promise<number>;
+  /** `Remove all` of the list `Voices`, also the voice of the owner. Returns the count. */
+  removeAllVoices(): Promise<number>;
+  /** `Undo` of the last `Remove` or `Remove all` of voices within 8 s. Returns the count of voices that came back. */
+  undoRemoveVoices(): Promise<number>;
   /** The stored edits of a clip, or `null` (design/v2/spec.md section 6.8 rule 1). */
   getClipEdits(path: string): Promise<ClipEdits | null>;
   /** Store the edits of a clip; `null` removes them. */
@@ -240,6 +265,17 @@ const tauriBackend: Backend = {
   startSubtitles: (request) => invoke("start_subtitles", { request }),
   clipTranscript: (path) => invoke("clip_transcript", { path }),
   fontFamilies: () => invoke("font_families"),
+  voiceModel: () => invoke("voice_model"),
+  downloadVoiceModel: () => invoke("download_voice_model"),
+  cancelVoiceModelDownload: () => invoke("cancel_voice_model_download"),
+  removeVoiceModel: () => invoke("remove_voice_model"),
+  undoRemoveVoiceModel: () => invoke("undo_remove_voice_model"),
+  splitVoices: (request) => invoke("split_voices", { request }),
+  editSpeakers: (path, edits, change) => invoke("edit_speakers", { path, edits, change }),
+  listVoices: () => invoke("list_voices"),
+  removeVoice: (id) => invoke("remove_voice", { id }),
+  removeAllVoices: () => invoke("remove_all_voices"),
+  undoRemoveVoices: () => invoke("undo_remove_voices"),
   getClipEdits: (path) => invoke("get_clip_edits", { path }),
   setClipEdits: (path, edits) => invoke("set_clip_edits", { path, edits }),
   trackLevels: (path, track, columns) => invoke("track_levels", { path, track, columns }),

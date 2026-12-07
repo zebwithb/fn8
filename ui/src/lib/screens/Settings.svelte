@@ -40,6 +40,7 @@
   import { checkButton } from "../update_check";
   import GamesSection, { GAMES_KEYS } from "./GamesSection.svelte";
   import HighlightsSection from "./HighlightsSection.svelte";
+  import VoicesSection from "./VoicesSection.svelte";
 
   // The settings (design/v2/spec.md section 7): one section at a time, one
   // row for each setting, a help glyph for each explanation. A change
@@ -532,7 +533,7 @@
   <div class="settings-pane" class:settings-pane--fill={current === "Games"}>
     {#if config}
       {@const c = config}
-      <section class="settings-group" class:settings-group--fill={current === "Games"} aria-label={current}>
+      <section class="settings-group" class:settings-group--fill={current === "Games" || current === "Subtitles"} aria-label={current}>
         <h2 class="day-header"><span class="label">{current}</span></h2>
         {#if notSaved}
           <InfoBar kind="error" title="Settings not saved" detail={info?.config_path ?? ""} tip="fn8 cannot write the settings file." />
@@ -932,6 +933,7 @@
               </InfoBar>
             {/if}
           {/if}
+          <VoicesSection remember={c.subtitles.remember_voices ?? true} onremember={(on) => update((next) => (next.subtitles.remember_voices = on))} />
         {:else if current === "PC check"}
           <!-- design/v2/spec.md section 21.4: the row Last run, the info bar of a failed run, the row Found and the list. -->
           {@const check = app.pc.check}

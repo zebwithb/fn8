@@ -44,6 +44,16 @@ export const ICONS = {
   highlight: "M8 1.5 L14.5 8 L8 14.5 L1.5 8 Z",
   /** A death of the player (design/v2/build.py `highlight-off`): a diamond that is a frame. */
   "highlight-off": "M8 1.5 L14.5 8 L8 14.5 L1.5 8 Z M8 4.5 L4.5 8 L8 11.5 L11.5 8 Z",
+  /** A folded lane (design/v2/build.py `fold`): a triangle to the right. */
+  fold: "M5 3 L11 8 L5 13 Z",
+  /** An unfolded lane: a triangle down. */
+  unfold: "M3 5 H13 L8 11 Z",
+  /** A voice that fn8 recognized: 4 bars. */
+  voice: "M1 6 H3 V10 H1 Z M5 2.5 H7 V13.5 H5 Z M9 5 H11 V11 H9 Z M13 7 H15 V9 H13 Z",
+  /** The lines of a speaker show on the video: a picture with a line of text. */
+  subs: "M1 2 H15 V14 H1 Z M3 4 V12 H13 V4 Z M5 8.5 H11 V10.5 H5 Z",
+  /** A hidden speaker: the picture with a slash. */
+  "subs-off": "M1 2 H15 V14 H1 Z M3 4 V12 H13 V4 Z M4.5 10.5 L10.5 4.5 L11.5 5.5 L5.5 11.5 Z",
 } as const;
 
 export type IconName = keyof typeof ICONS;

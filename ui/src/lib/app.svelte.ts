@@ -67,6 +67,8 @@ export const app = $state({
   download: null as DownloadState | null,
   /** The speech model of the subtitles (the event `subtitle_model`), or `null` until it is known. */
   model: null as ModelState | null,
+  /** The voice model of the voice split (the event `voice_model`), or `null` until it is known. */
+  voiceModel: null as ModelState | null,
   /** The time at which the recorder went to the error state, for the info bar `No video`, or `null`. */
   errorAt: null as number | null,
   /** The recorder left with no `Exit`: a new recorder starts (spec section 21.7 rule 8). */
@@ -228,14 +230,21 @@ export function watchExports(): () => void {
   return stop;
 }
 
-/** Keep `app.model` current while the window is open: the editor and the settings show the same state (spec section 18.10 rule 3). */
+/** Keep `app.model` and `app.voiceModel` current while the window is open: the editor and the settings show the same state (spec sections 18.10 rule 3 and 22.11). */
 export function watchModel(): () => void {
   const stop = backend.onEvent((event) => {
     if (event.type === "subtitle_model") app.model = event.model;
+    else if (event.type === "voice_model") app.voiceModel = event.model;
   });
   void backend.subtitleModel().then(
     (model) => {
       app.model = model;
+    },
+    (err) => console.warn(errorText(err)),
+  );
+  void backend.voiceModel().then(
+    (model) => {
+      app.voiceModel = model;
     },
     (err) => console.warn(errorText(err)),
   );

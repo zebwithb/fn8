@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  import type { LevelColumn } from "../types";
+  import type { LevelColumn, VoiceInfo, VoiceTrack } from "../types";
 
   /** One sound lane as the timeline shows it (design/v2/spec.md section 6.13). */
   export interface LaneView {
@@ -15,6 +15,51 @@
     /** The peak level of the kept parts before the lane volume, or `null`. */
     peakDb: number | null;
   }
+
+  /** One speaker lane of the workspace `Subtitles` (design/v2/spec.md section 22.5). */
+  export interface SpeakerLaneView {
+    number: number;
+    /** The name that shows: the name, `You`, or `Speaker 4`. */
+    label: string;
+    recognized: boolean;
+    hidden: boolean;
+    unfolded: boolean;
+    /** The track of the voice: `4 lines`, `Discord` in an unfolded lane. */
+    source: VoiceTrack;
+    /** The voices that the speaker is not (`Not Mira`). */
+    refused: string[];
+    /** The waveform of its track in the times in which this speaker speaks, or `null` while fn8 reads it. */
+    voice: LevelColumn[] | null;
+  }
+
+  /** The workspace `Subtitles` in the timeline: one lane for each speaker, and the video and the sound lanes as 1 thin row. */
+  export interface WorkspaceView {
+    lanes: SpeakerLaneView[];
+    /** The speaker that the panel shows. */
+    current: number | null;
+    /** The video and the sound lanes are unfolded. */
+    clipUnfolded: boolean;
+    /** The speaker whose name the user types in its lane, or `null`. */
+    renaming: number | null;
+    /** The voices that fn8 remembers, for the list below a name. */
+    voices: VoiceInfo[];
+  }
+
+  /** The callbacks of the workspace. */
+  export interface WorkspaceActions {
+    onfold: (speaker: number) => void;
+    onfoldclip: () => void;
+    onhide: (speaker: number) => void;
+    /** A click on the name: the speaker is the current speaker, and no line is selected. */
+    onspeaker: (speaker: number) => void;
+    onrename: (speaker: number) => void;
+    /** The end of the typing of a name: the name, or `null` for Esc; `voice`: a voice of the list. */
+    onrenameend: (speaker: number, name: string | null, voice?: string) => void;
+    /** A right-click on the head of a lane: the `More` menu of the speaker. */
+    onmenu: (speaker: number) => void;
+    /** A drag of a bar to a different lane: the line goes to that speaker. */
+    onmoveline: (index: number, speaker: number) => void;
+  }
 </script>
 
 <script lang="ts">
@@ -22,18 +67,21 @@
 
   import { keptSegments, speedParts, splitsOf, SPEED_FACTOR } from "../edits";
   import { clock, seconds } from "../format";
+  import { lineSpeaker, nextOfSpeaker, placedLines, previousOfSpeaker } from "../speakers";
   import { lineText, MIN_LINE_MS, trackMuted } from "../subtitles";
   import type { ClipEdits, HighlightMark, Segment } from "../types";
   import { COLUMN_PX, dbText, gainText, wavePath } from "../waveform";
   import GainSlider from "./GainSlider.svelte";
   import Help from "./Help.svelte";
   import Icon from "./Icon.svelte";
+  import SpeakerName from "./SpeakerName.svelte";
 
-  // The timeline of the editor (design/v2/spec.md sections 6.3, 6.9 to 6.13 and 18.6): a
-  // stack of rows with a head and a body on one time axis. The ruler, the text
-  // lane (only with a text item), the subtitle lane (only with subtitles), the filmstrip, and
-  // one lane for each sound track. The marks that cross the rows (the selection, the splits,
-  // the removed parts, the speed bands, the playhead) lie in `.tl-over`.
+  // The timeline of the editor (design/v2/spec.md sections 6.3, 6.9 to 6.13, 18.6 and 22.5): a
+  // stack of rows with a head and a body on one time axis. The ruler, the text lane (only with
+  // a text item), the subtitle lane (only with subtitles), the filmstrip, and one lane for each
+  // sound track. In the workspace `Subtitles`, one lane for each speaker replaces the subtitle
+  // lane, and the video and the sound lanes fold to 1 thin row. The marks that cross the rows
+  // (the selection, the splits, the removed parts, the speed bands, the playhead) lie in `.tl-over`.
 
   /** The shortest selection. */
   const MIN_LENGTH_MS = 1_000;
@@ -68,6 +116,8 @@
     oncolumns,
     marks = [],
     onmark,
+    workspace = null,
+    actions,
   }: {
     durationMs: number;
     fps: number;
@@ -101,13 +151,16 @@
     onsubline: (index: number) => void;
     /** A double-click on a subtitle bar starts the typing in its line. */
     onsubedit: (index: number) => void;
-    /** A drag in the subtitle lane, or a key on an end of the selected bar: the new start, end, or start of the whole line. */
-    onsubtime: (index: number, mode: "start" | "end" | "move", ms: number) => void;
+    /** A drag in a subtitle lane, or a key on an end of the selected bar: the new start, end, or start of the whole line. Returns the new place of the line. */
+    onsubtime: (index: number, mode: "start" | "end" | "move", ms: number) => number;
     oncolumns: (columns: number) => void;
     /** The highlights of the clip (design/v2/spec.md section 20.7): the lane `Highlights`, one diamond for each. */
     marks?: HighlightMark[];
     /** A click on a mark: the playhead goes to the highlight. */
     onmark?: (ms: number) => void;
+    /** The workspace `Subtitles` (section 22.4), or `null`: the timeline of the tab `Export`. */
+    workspace?: WorkspaceView | null;
+    actions?: WorkspaceActions;
   } = $props();
 
   let over = $state<HTMLElement | null>(null);
@@ -117,8 +170,10 @@
     | { kind: "start" | "end" | "playhead" }
     | { kind: "split"; at: number; x: number; moved: boolean }
     | { kind: "text"; index: number; mode: "start" | "end" | "move"; offsetMs: number }
-    | { kind: "sub"; index: number; mode: "start" | "end" | "move"; offsetMs: number };
+    | { kind: "sub"; index: number; mode: "start" | "end" | "move"; offsetMs: number; from: number; startMs: number };
   let drag: Drag | null = null;
+  /** A drag of a bar to a different lane (section 22.7): the line and the speaker of the lane below the pointer. */
+  let moving = $state<{ index: number; target: number } | null>(null);
   /** Pointer x minus playhead x when the playhead itself is grabbed, so the playhead does not jump under the pointer. */
   let grabOffsetPx = 0;
 
@@ -148,6 +203,12 @@
   const textItem = $derived(selectedText === null ? null : (edits.texts[selectedText] ?? null));
   const lines = $derived(edits.subtitles?.lines ?? []);
   const subLine = $derived(selectedLine === null ? null : (lines[selectedLine] ?? null));
+  /** The slot of each line that shares its time with a line of a different speaker: the bar of half the height in the one subtitle lane (section 22.8 rule 10). */
+  const slots = $derived(new Map(placedLines(edits).flatMap((p) => (p.shared ? [[p.line, p.slot] as const] : []))));
+  /** The top of the video row in px: the ruler, the highlights lane, the text lane and the speaker lanes. */
+  const workspaceTop = $derived(
+    workspace ? 20 + (marks.length > 0 ? 20 : 0) + (edits.texts.length > 0 ? 20 : 0) + workspace.lanes.reduce((sum, lane) => sum + (lane.unfolded ? 44 : 24), 0) : 0,
+  );
 
   /** The clip time at a pointer position: frame steps, and the magnet to whole seconds. */
   function msAt(clientX: number, magnet: boolean): number {
@@ -214,7 +275,7 @@
     if (mode === "move") onsubline(index);
     else (event.currentTarget as HTMLElement).focus();
     const line = lines[index];
-    drag = { kind: "sub", index, mode, offsetMs: mode === "move" ? msAt(event.clientX, false) - line.start_ms : 0 };
+    drag = { kind: "sub", index, mode, offsetMs: mode === "move" ? msAt(event.clientX, false) - line.start_ms : 0, from: lineSpeaker(line), startMs: line.start_ms };
   }
 
   /** Left and Right move an end of the selected line by 0.1 s, Shift by 1.0 s (spec section 18.6 rule 7). */
@@ -224,6 +285,28 @@
     event.stopPropagation();
     const step = (event.shiftKey ? 1000 : 100) * (event.key === "ArrowRight" ? 1 : -1);
     onsubtime(selectedLine, which, (which === "start" ? subLine.start_ms : subLine.end_ms) + step);
+  }
+
+  /** The speaker of the lane below the pointer, or `null` outside the speaker lanes. */
+  function laneAt(clientX: number, clientY: number): number | null {
+    const row = document.elementFromPoint(clientX, clientY)?.closest<HTMLElement>(".tl-row--speaker");
+    return row ? Number(row.dataset.speaker) : null;
+  }
+
+  /**
+   * A drag of a bar does 1 thing (section 22.7 rule 2): while the pointer is in the lane of the
+   * bar, it moves the line in time; when the pointer leaves the lane, the bar goes back to its
+   * times and the lane below the pointer gets it at the drop.
+   */
+  function dragLine(sub: Extract<Drag, { kind: "sub" }>, event: PointerEvent) {
+    const lane = workspace && sub.mode === "move" ? laneAt(event.clientX, event.clientY) : null;
+    if (lane !== null && lane !== sub.from) {
+      if (moving === null) sub.index = onsubtime(sub.index, "move", sub.startMs);
+      moving = { index: sub.index, target: lane };
+      return;
+    }
+    moving = null;
+    sub.index = onsubtime(sub.index, sub.mode, msAt(event.clientX, false) - sub.offsetMs);
   }
 
   function onpointermove(event: PointerEvent) {
@@ -239,7 +322,7 @@
       return;
     }
     if (drag.kind === "sub") {
-      onsubtime(drag.index, drag.mode, msAt(event.clientX, false) - drag.offsetMs);
+      dragLine(drag, event);
       return;
     }
     const ms = msAt(event.clientX - grabOffsetPx, drag.kind !== "playhead" && !event.altKey);
@@ -248,10 +331,40 @@
     else onseek(ms, false);
   }
 
+  /** Esc during a drag of a bar to a different lane puts the bar back. */
+  function onkeydown(event: KeyboardEvent) {
+    if (event.key !== "Escape" || moving === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    moving = null;
+    drag = null;
+  }
+
   function onpointerup() {
     // A click on a split line (no drag) seeks to it.
     if (drag?.kind === "split" && !drag.moved) onseek(drag.at, false);
+    // A drop in a different lane: the line goes to that speaker.
+    if (drag?.kind === "sub" && moving !== null) actions?.onmoveline(moving.index, moving.target);
+    moving = null;
     drag = null;
+  }
+
+  /** Left and Right on a bar of a speaker lane: the bar before and after in that lane (section 22.5 rule 12). */
+  function onBarKey(event: KeyboardEvent, index: number) {
+    if (event.key === "Enter" && !event.shiftKey) {
+      // Enter on a bar starts the typing in its line (spec section 18.9); Shift+Enter is the split of the window.
+      event.preventDefault();
+      event.stopPropagation();
+      onsubedit(index);
+      return;
+    }
+    if (!workspace || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const next = event.key === "ArrowRight" ? nextOfSpeaker(edits.subtitles, index) : previousOfSpeaker(edits.subtitles, index);
+    if (next === null) return;
+    onsubline(next);
+    over?.parentElement?.querySelector<HTMLElement>(`.tl-row--speaker .sub-bar[data-line="${next + 1}"]`)?.focus();
   }
 
   function onHandleKey(event: KeyboardEvent, which: "start" | "end") {
@@ -314,24 +427,55 @@
   });
 </script>
 
-<svelte:window {onpointermove} {onpointerup} />
+<svelte:window {onpointermove} {onpointerup} onkeydowncapture={onkeydown} />
+
+{#snippet lineEnds(index: number, line: (typeof lines)[number])}
+  {@const before = previousOfSpeaker(edits.subtitles, index)}
+  {@const after = nextOfSpeaker(edits.subtitles, index)}
+  {#each ["start", "end"] as const as which (which)}
+    {@const ms = which === "start" ? line.start_ms : line.end_ms}
+    <div
+      class="sub-end"
+      role="slider"
+      tabindex="0"
+      aria-label={which === "start" ? "Line start" : "Line end"}
+      aria-valuemin={which === "start" ? (before === null ? 0 : lines[before].end_ms) / 1000 : (line.start_ms + MIN_LINE_MS) / 1000}
+      aria-valuemax={which === "start" ? (line.end_ms - MIN_LINE_MS) / 1000 : (after === null ? durationMs : lines[after].start_ms) / 1000}
+      aria-valuenow={ms / 1000}
+      aria-valuetext={clock(ms)}
+      style:left={percent(ms)}
+      onpointerdown={(event) => grabLine(event, index, which)}
+      onkeydown={(event) => onLineEndKey(event, which)}
+    ></div>
+  {/each}
+{/snippet}
 
 <div
   class="timeline"
   class:timeline--highlights={marks.length > 0}
   class:timeline--text={edits.texts.length > 0}
-  class:timeline--subs={lines.length > 0}
+  class:timeline--subs={lines.length > 0 && !workspace}
+  class:timeline--workspace={workspace !== null}
+  data-workspace={workspace ? "subtitles" : undefined}
+  data-clip-lanes={workspace ? (workspace.clipUnfolded ? "unfolded" : "folded") : undefined}
   style:--seconds={totalSeconds}
+  style:--tl-top={workspace ? `${workspaceTop}px` : undefined}
 >
   <div class="tl-row tl-row--ruler">
     <div class="tl-head">
-      <span class="label">Tracks</span>
-      <Help
-        subject="Tracks"
-        text={oldClip
-          ? "This clip has only the mixed sound, because an older fn8 version saved it."
-          : "Each lane shows one sound track, with its volume and its peak level in dB."}
-      />
+      {#if workspace}
+        <span class="label">Speakers</span>
+        <Help subject="Speakers" text="Each lane has the lines of one speaker, and the keys 1 to 7 move the selected line." />
+        <span class="tl-head-data" data-content>{workspace.lanes.length}</span>
+      {:else}
+        <span class="label">Tracks</span>
+        <Help
+          subject="Tracks"
+          text={oldClip
+            ? "This clip has only the mixed sound, because an older fn8 version saved it."
+            : "Each lane shows one sound track, with its volume and its peak level in dB."}
+        />
+      {/if}
     </div>
     <div class="tl-body ruler" aria-hidden="true" onpointerdown={(event) => grab(event, "playhead")}>
       {#each labels as tick (tick)}
@@ -396,7 +540,118 @@
       </div>
     </div>
   {/if}
-  {#if lines.length > 0}
+  {#if workspace}
+    {#each workspace.lanes as lane (lane.number)}
+      {@const own = lines.flatMap((line, index) => (lineSpeaker(line) === lane.number ? [index] : []))}
+      {@const focusBar = own.includes(selectedLine ?? -1) ? selectedLine : own[0]}
+      {@const wave = lane.voice?.map(([peak]) => peak) ?? []}
+      {@const waveRms = lane.voice?.map(([, average]) => average) ?? []}
+      <div
+        class="tl-row tl-row--speaker"
+        class:is-unfolded={lane.unfolded}
+        class:is-hidden={lane.hidden}
+        class:is-current={workspace.current === lane.number}
+        class:is-target={moving?.target === lane.number}
+        role="group"
+        aria-label="Speaker {lane.number}: {lane.label}"
+        data-speaker={lane.number}
+      >
+        <!-- svelte-ignore a11y_no_static_element_interactions -- a right-click opens the More menu of the speaker; the panel has the same menu -->
+        <div
+          class="tl-head spk-head"
+          oncontextmenu={(event) => {
+            event.preventDefault();
+            actions?.onmenu(lane.number);
+          }}
+        >
+          <div class="spk-row">
+            <button
+              class="fold-btn"
+              type="button"
+              aria-expanded={lane.unfolded}
+              aria-label="{lane.unfolded ? 'Fold' : 'Unfold'} {lane.label}"
+              title={lane.unfolded ? "Fold" : "Unfold"}
+              onclick={() => actions?.onfold(lane.number)}><Icon name={lane.unfolded ? "unfold" : "fold"} /></button
+            >
+            <span class="spk-cell" data-content>{lane.number}</span>
+            <SpeakerName
+              number={lane.number}
+              label={lane.label}
+              typing={workspace.renaming === lane.number}
+              voices={workspace.voices}
+              refused={lane.refused}
+              onselect={() => actions?.onspeaker(lane.number)}
+              onstart={() => actions?.onrename(lane.number)}
+              onend={(name) => actions?.onrenameend(lane.number, name)}
+              ontake={(voice) => actions?.onrenameend(lane.number, null, voice)}
+            />
+            {#if lane.recognized && workspace.renaming !== lane.number}
+              <span class="voice-mark" role="img" aria-label="Recognized" title="fn8 recognized the voice of {lane.label}"><Icon name="voice" /></span>
+            {/if}
+            <button
+              class="spk-hide"
+              type="button"
+              aria-pressed={lane.hidden}
+              aria-label="Hide {lane.label}"
+              title="{lane.hidden ? 'Show' : 'Hide'} {lane.label} on the video (H)"
+              onclick={() => actions?.onhide(lane.number)}><Icon name={lane.hidden ? "subs-off" : "subs"} /></button
+            >
+          </div>
+          {#if lane.unfolded}
+            <div class="spk-row spk-row--data">
+              <span data-content>{own.length} {own.length === 1 ? "line" : "lines"}</span><span data-content>{{ mic: "Mic", discord: "Discord", mix: "Mix" }[lane.source]}</span>
+            </div>
+          {/if}
+        </div>
+        <!-- svelte-ignore a11y_no_static_element_interactions -- a click in a body moves the playhead; the keys move it too -->
+        <div class="tl-body" onpointerdown={(event) => grab(event, "playhead")}>
+          {#each own as index (index)}
+            {@const line = lines[index]}
+            {@const off = lane.hidden || trackMuted(edits, line.track)}
+            {@const doubt = line.unsure !== undefined && !off}
+            <button
+              class="text-bar sub-bar"
+              class:is-selected={selectedLine === index}
+              class:is-off={off}
+              class:is-unsure={doubt}
+              class:is-moving={moving?.index === index}
+              type="button"
+              tabindex={focusBar === index ? 0 : -1}
+              data-line={index + 1}
+              style:left={percent(line.start_ms)}
+              style:width={percent(line.end_ms - line.start_ms)}
+              aria-label="Line {index + 1}: {lineText(line)}"
+              title="{clock(line.start_ms)} to {clock(line.end_ms)} · {lineText(line)}{lane.hidden
+                ? '. This speaker is hidden.'
+                : trackMuted(edits, line.track)
+                  ? '. Its track is muted.'
+                  : doubt
+                    ? '. fn8 is not sure of the speaker.'
+                    : ''}"
+              aria-current={selectedLine === index}
+              onpointerdown={(event) => grabLine(event, index, "move")}
+              ondblclick={() => onsubedit(index)}
+              onkeydown={(event) => onBarKey(event, index)}
+            ></button>
+          {/each}
+          {#if subLine && selectedLine !== null && own.includes(selectedLine) && moving?.index !== selectedLine}
+            {@render lineEnds(selectedLine, subLine)}
+          {/if}
+          {#if moving !== null && moving.target === lane.number && lines[moving.index]}
+            <div class="sub-drop" style:left={percent(lines[moving.index].start_ms)} style:width={percent(lines[moving.index].end_ms - lines[moving.index].start_ms)}></div>
+          {/if}
+          {#if lane.unfolded}
+            <svg class="spk-wave" viewBox="0 0 {Math.max(wave.length, 1)} 100" preserveAspectRatio="none" role="img" aria-label="Voice of {lane.label}">
+              {#if wave.length > 0}
+                <path class="wave-peak" d={wavePath(wave)} />
+                <path class="wave-rms" d={wavePath(waveRms)} />
+              {/if}
+            </svg>
+          {/if}
+        </div>
+      </div>
+    {/each}
+  {:else if lines.length > 0}
     <div class="tl-row tl-row--subs" role="group" aria-label="Subtitles">
       <div class="tl-head">
         <span class="label">Subtitles</span>
@@ -406,58 +661,55 @@
       <div class="tl-body">
         {#each lines as line, index (index)}
           {@const off = trackMuted(edits, line.track)}
+          {@const slot = slots.get(index)}
           <button
             class="text-bar sub-bar"
             class:is-selected={selectedLine === index}
             class:is-off={off}
+            class:sub-bar--upper={slot === "upper"}
+            class:sub-bar--lower={slot === "lower"}
             type="button"
+            data-line={index + 1}
             style:left={percent(line.start_ms)}
             style:width={percent(line.end_ms - line.start_ms)}
             aria-label="Line {index + 1}: {lineText(line)}"
-            title="{clock(line.start_ms)} to {clock(line.end_ms)} · {lineText(line)}{off ? ' · Its track is muted.' : ''}"
+            title="{clock(line.start_ms)} to {clock(line.end_ms)} · {lineText(line)}{off ? '. Its track is muted.' : ''}"
             aria-current={selectedLine === index}
             onpointerdown={(event) => grabLine(event, index, "move")}
             ondblclick={() => onsubedit(index)}
-            onkeydown={(event) => {
-              // Enter on a bar starts the typing in its line (spec section 18.9); Shift+Enter is the split of the window.
-              if (event.key !== "Enter" || event.shiftKey) return;
-              event.preventDefault();
-              event.stopPropagation();
-              onsubedit(index);
-            }}
+            onkeydown={(event) => onBarKey(event, index)}
           ></button>
         {/each}
         {#if subLine && selectedLine !== null}
-          {@const index = selectedLine}
-          {#each ["start", "end"] as const as which (which)}
-            {@const ms = which === "start" ? subLine.start_ms : subLine.end_ms}
-            <div
-              class="sub-end"
-              role="slider"
-              tabindex="0"
-              aria-label={which === "start" ? "Line start" : "Line end"}
-              aria-valuemin={which === "start" ? (lines[index - 1]?.end_ms ?? 0) / 1000 : (subLine.start_ms + MIN_LINE_MS) / 1000}
-              aria-valuemax={which === "start" ? (subLine.end_ms - MIN_LINE_MS) / 1000 : (lines[index + 1]?.start_ms ?? durationMs) / 1000}
-              aria-valuenow={ms / 1000}
-              aria-valuetext={clock(ms)}
-              style:left={percent(ms)}
-              onpointerdown={(event) => grabLine(event, index, which)}
-              onkeydown={(event) => onLineEndKey(event, which)}
-            ></div>
-          {/each}
+          {@render lineEnds(selectedLine, subLine)}
         {/if}
       </div>
     </div>
   {/if}
-  <div class="tl-row tl-row--video">
-    <div class="tl-head"><span class="label">Video</span></div>
+  <div class="tl-row tl-row--video" class:tl-row--clip={workspace !== null} role={workspace ? "group" : undefined} aria-label={workspace ? "Video and sound" : undefined}>
+    <div class="tl-head">
+      {#if workspace}
+        <button
+          class="fold-btn"
+          type="button"
+          aria-expanded={workspace.clipUnfolded}
+          aria-label="{workspace.clipUnfolded ? 'Fold' : 'Unfold'} video and sound"
+          title="{workspace.clipUnfolded ? 'Fold' : 'Unfold'} the video and the sound lanes"
+          onclick={() => actions?.onfoldclip()}><Icon name={workspace.clipUnfolded ? "unfold" : "fold"} /></button
+        >
+      {/if}
+      <span class="label">Video</span>
+      {#if workspace && !workspace.clipUnfolded}
+        <span class="tl-head-data" data-content>{lanes.length} {lanes.length === 1 ? "track" : "tracks"}</span>
+      {/if}
+    </div>
     <div class="tl-body filmstrip" aria-hidden="true" bind:this={strip} onpointerdown={(event) => grab(event, "playhead")}>
       {#each Array.from({ length: FRAMES }, (_, index) => index) as index (index)}
         <div class="frame"><canvas bind:this={canvases[index]}></canvas></div>
       {/each}
     </div>
   </div>
-  {#each lanes as lane, index (lane.name)}
+  {#each !workspace || workspace.clipUnfolded ? lanes : [] as lane, index (lane.name)}
     {@const peaks = lane.levels?.map(([peak]) => peak + lane.gainDb) ?? []}
     {@const rms = lane.levels?.map(([, average]) => average + lane.gainDb) ?? []}
     <div class="tl-row lane" role="group" aria-label="{lane.name} track">

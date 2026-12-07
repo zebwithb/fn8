@@ -1,11 +1,15 @@
 <script lang="ts">
-  import { blockPosition, currentWord, isDark, pieceAt, pieces, placeBlock, shownLineAt, SUB_HEIGHT, WIDTH_LIMIT } from "../subtitles";
+  import { lineSpeaker, placedLines, shownAt, SLOT_GAP_EM } from "../speakers";
+  import { blockPosition, isDark, pieceAt, pieces, placeBlock, SUB_HEIGHT, WIDTH_LIMIT } from "../subtitles";
   import type { ClipEdits, SubtitlePosition } from "../types";
 
-  // The subtitles on the picture (design/v2/spec.md section 18.7): the line at the playhead as
-  // the export draws it. `Line`: 1 or 2 rows; `Word pop`: a group of 1 to 3 words with the
-  // current word in the highlight color. A click selects the line, a double-click starts the
-  // typing, a drag or the arrow keys move the position. The colors are content of the video.
+  // The subtitles on the picture (design/v2/spec.md sections 18.7 and 22.8): the lines at the
+  // playhead as the export draws them, 2 at most, each in its slot and in the color of its
+  // speaker. The lower slot is at the position of the style, the upper slot 1.6 text heights
+  // above it (below it when the block has no room above). `Line`: 1 or 2 rows (1 row for a line
+  // that shares its time); `Word pop`: a group of 1 to 3 words with the current word in the
+  // highlight color. A click selects the line, a double-click starts the typing, a drag or the
+  // arrow keys move the position of both slots. The colors are content of the video.
 
   let {
     edits,
@@ -32,28 +36,41 @@
     onposition: (position: SubtitlePosition, key: string) => void;
   } = $props();
 
-  const style = $derived(edits.subtitles?.style);
-  const index = $derived(edits.subtitles ? shownLineAt(edits, playheadMs) : null);
+  const subtitles = $derived(edits.subtitles);
+  const style = $derived(subtitles?.style);
   const canvas = document.createElement("canvas");
-  const line = $derived(index === null ? null : (edits.subtitles?.lines[index] ?? null));
+  const shown = $derived(subtitles ? shownAt(edits, playheadMs) : []);
+  /** The placed lines have 2 or more speakers: a group of 1 word in Word pop keeps the color of its speaker (section 22.8 rule 8). */
+  const several = $derived(subtitles ? new Set(placedLines(edits).map((p) => lineSpeaker(subtitles.lines[p.line]))).size > 1 : false);
   const font = $derived(previewFont ?? style?.font ?? "");
   const emPx = $derived(style ? SUB_HEIGHT[style.kind][style.size] * pictureH : 0);
   const exportW = $derived(frame ? frame.width * pictureW : pictureW);
   const family = $derived(`"${font}", "Cascadia Mono", monospace`);
-
-  /** The rows of the piece at the playhead, measured with the font of the style. */
-  const rows = $derived.by((): number[][] => {
-    if (!line || !style || emPx <= 0) return [];
-    const context = canvas.getContext("2d");
-    if (!context) return [line.words.map((_, i) => i)];
-    context.font = `700 ${emPx}px ${family}`;
-    const space = context.measureText(" ").width;
-    const list = pieces(style.kind, line.words.length, (i) => context.measureText(line.words[i].text).width, space, WIDTH_LIMIT * exportW);
-    return pieceAt(line, list, playheadMs);
-  });
-  const now = $derived(line && style?.kind === "pop" ? currentWord(line, playheadMs) : -1);
   const position = $derived(style ? blockPosition(style) : { x: 0.5, y: 0.5 });
   const left = $derived((frame ? frame.left + position.x * frame.width : position.x) * 100);
+
+  /** Each line at the playhead with the rows of its piece, measured with the font of the style, and its place. */
+  const blocks = $derived.by(() => {
+    if (!subtitles || !style || emPx <= 0) return [];
+    const context = canvas.getContext("2d");
+    if (context) context.font = `700 ${emPx}px ${family}`;
+    const width = (text: string) => context?.measureText(text).width ?? text.length * emPx * 0.6;
+    const space = width(" ");
+    const gap = SLOT_GAP_EM * emPx;
+    const bottom = position.y * pictureH;
+    return shown.map((placed) => {
+      const line = subtitles.lines[placed.line];
+      const list = pieces(style.kind, line.words.length, (i) => width(line.words[i].text), space, WIDTH_LIMIT * exportW, placed.shared ? 1 : 2);
+      const rows = pieceAt(line, list, playheadMs);
+      const words = rows.flat();
+      // A group of 1 word with 2 or more speakers keeps the color of its speaker: it has no second word to differ from.
+      const highlight = several && words.length === 1 ? placed.color : (placed.word_color ?? style.highlight);
+      const now = style.kind === "pop" && placed.current_word !== null ? placed.current_word : -1;
+      const high = rows.length * 1.2 * emPx;
+      const top = placed.slot === "lower" ? bottom : bottom - gap - high >= 0 ? bottom - gap : bottom + gap;
+      return { placed, line, rows, now, highlight, top: (top / pictureH) * 100, slot: placed.shared ? placed.slot : "single" };
+    });
+  });
 
   let drag = $state<{ x: number; y: number; start: SubtitlePosition } | null>(null);
 
@@ -75,38 +92,44 @@
 
 <svelte:window {onpointermove} onpointerup={() => (drag = null)} />
 
-{#if line && style && index !== null}
-  {@const lineIndex = index}
-  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-  <div
-    class="video-subs"
-    class:is-selected={drag !== null}
-    class:is-dark={isDark(style.color)}
-    data-style={style.kind}
-    data-size={style.size.toUpperCase()}
-    role="group"
-    tabindex="0"
-    aria-label="Subtitles on the picture"
-    title="Drag to move"
-    data-content
-    style:left="{left}%"
-    style:top="{position.y * 100}%"
-    style:font-size="{emPx}px"
-    style:font-family={family}
-    style:max-width="{WIDTH_LIMIT * exportW}px"
-    style:--sub-color={style.color}
-    style:--sub-highlight={style.highlight}
-    onpointerdown={(event) => {
-      if (event.button !== 0) return;
-      event.preventDefault();
-      event.stopPropagation();
-      (event.currentTarget as HTMLElement).focus();
-      onselect(lineIndex);
-      drag = { x: event.clientX, y: event.clientY, start: position };
-    }}
-    ondblclick={() => onedit(lineIndex)}
-    {onkeydown}
-  >
-    {#each rows as row, r (r)}{#if r > 0}<br />{/if}{#each row as w, i (w)}{#if i > 0}{" "}{/if}<span class:is-now={w === now}>{line.words[w].text}</span>{/each}{/each}
-  </div>
+{#if style}
+  {#each blocks as block (block.placed.line)}
+    {@const index = block.placed.line}
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+    <div
+      class="video-subs"
+      class:is-selected={drag !== null}
+      class:is-dark={isDark(block.placed.color)}
+      data-style={style.kind}
+      data-size={style.size.toUpperCase()}
+      data-slot={block.slot}
+      data-speaker={lineSpeaker(block.line)}
+      data-line={index + 1}
+      role="group"
+      tabindex="0"
+      aria-label="Subtitles on the picture"
+      title="Drag to move"
+      data-content
+      style:left="{left}%"
+      style:top="{block.top}%"
+      style:font-size="{emPx}px"
+      style:font-family={family}
+      style:max-width="{WIDTH_LIMIT * exportW}px"
+      style:--sub-color={block.placed.color}
+      style:--sub-highlight={block.highlight}
+      onpointerdown={(event) => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        event.stopPropagation();
+        (event.currentTarget as HTMLElement).focus();
+        onselect(index);
+        drag = { x: event.clientX, y: event.clientY, start: position };
+      }}
+      ondblclick={() => onedit(index)}
+      {onkeydown}
+    >
+      {#each block.rows as row, r (r)}{#if r > 0}<br />{/if}{#each row as w, i (w)}{#if i > 0}{" "}{/if}<span class:is-now={w === block.now}>{block.line.words[w].text}</span
+          >{/each}{/each}
+    </div>
+  {/each}
 {/if}

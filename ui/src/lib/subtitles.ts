@@ -1,10 +1,10 @@
-// The subtitles of one clip in the editor (design/v2/spec.md section 18, WP-U9): the rules of
-// the picture that repeat a rule of the engine (fn8_types::edit::ClipEdits::shown_lines, the
-// state of fn8_export text.rs), and the operations of the tab `Subtitles`. Each operation
-// returns new edits, or the same object when nothing changes, so each change is 1 step of
-// `Undo` (section 18.3 rule 8). All times are clip times in ms.
+// The subtitles of one clip in the editor (design/v2/spec.md sections 18 and 22, WP-U9 and
+// WP-U12): the rules of the picture that repeat a rule of the engine (the state of fn8_export
+// text.rs; the 2 slots are in speakers.ts), and the operations of the tab `Subtitles`. Each
+// operation returns new edits, or the same object when nothing changes, so each change is 1
+// step of `Undo` (section 18.3 rule 8). All times are clip times in ms.
 
-import { isKept } from "./edits";
+import { lineSpeaker, MAX_SPEAKER_NAME, MAX_SPEAKERS, nextOfSpeaker, previousOfSpeaker, speakersOf } from "./speakers";
 import type { ClipEdits, ClipMeta, ModelState, SubtitleKind, SubtitleLine, SubtitlePosition, Subtitles, SubtitleSize, SubtitleStyle, SubtitleWord, VoiceTrack } from "./types";
 
 /** The shortest line (fn8_types::edit::MIN_LINE_MS). */
@@ -71,17 +71,6 @@ export function voicesOf(clip: ClipMeta): VoiceTrack[] {
 }
 
 /**
- * The index of the line that the picture shows at clip time `ms`, or `null`: a line of a track
- * that is not muted (section 18.6 rule 10), at a time that the export keeps (section 18.3 rule 2).
- */
-export function shownLineAt(edits: ClipEdits, ms: number): number | null {
-  const lines = edits.subtitles?.lines ?? [];
-  if (!isKept(edits, ms)) return null;
-  const index = lines.findIndex((l) => ms >= l.start_ms && ms < l.end_ms && !trackMuted(edits, l.track));
-  return index < 0 ? null : index;
-}
-
-/**
  * The current word of `line` at `ms` (fn8_export text.rs `state_at`): the last word that started
  * at or before `ms`, else the first word. Between 2 words, the word before stays (section 18.7 rule 2).
  */
@@ -95,10 +84,11 @@ export function currentWord(line: SubtitleLine, ms: number): number {
 
 /**
  * The pieces of a line (fn8_export text.rs `pieces`): for `line` the rows (each at most
- * `maxWidth` wide) 2 at a time, for `pop` groups of up to 3 words that fit `maxWidth`. A piece is
- * a list of rows, each a list of word indexes. `width(i)` is the width of word `i`.
+ * `maxWidth` wide) `rowsAtOnce` at a time (2, or 1 for a line that shares its time with a
+ * different line, section 22.8 rule 7), for `pop` groups of up to 3 words that fit `maxWidth`. A
+ * piece is a list of rows, each a list of word indexes. `width(i)` is the width of word `i`.
  */
-export function pieces(kind: SubtitleKind, count: number, width: (index: number) => number, space: number, maxWidth: number): number[][][] {
+export function pieces(kind: SubtitleKind, count: number, width: (index: number) => number, space: number, maxWidth: number, rowsAtOnce = 2): number[][][] {
   const groups: number[][][] = [];
   if (kind === "line") {
     const rows: number[][] = [];
@@ -113,7 +103,7 @@ export function pieces(kind: SubtitleKind, count: number, width: (index: number)
         rowWidth = width(w);
       }
     }
-    for (let i = 0; i < rows.length; i += 2) groups.push(rows.slice(i, i + 2));
+    for (let i = 0; i < rows.length; i += rowsAtOnce) groups.push(rows.slice(i, i + rowsAtOnce));
     return groups;
   }
   let group: number[] = [];
@@ -139,13 +129,16 @@ export function pieceAt(line: SubtitleLine, list: number[][][], ms: number): num
   return list[at] ?? [];
 }
 
-/** fn8_types::edit::validate_lines and the style rules of ClipEdits::validate: the Rust text of the first broken rule, or `null`. */
+/** fn8_types::edit::validate_lines, validate_speakers and the style rules of ClipEdits::validate: the Rust text of the first broken rule, or `null`. */
 export function validateSubtitles(subtitles: Subtitles, durationMs: number): string | null {
-  let previousEnd = 0;
+  let previousStart = 0;
+  const speakerEnd = new Array<number>(MAX_SPEAKERS).fill(0);
   for (const [index, line] of subtitles.lines.entries()) {
     const fail = (reason: string) => `subtitle line ${index}: ${reason}`;
     if (line.end_ms > durationMs || line.end_ms < line.start_ms + MIN_LINE_MS) return fail("its time is outside the clip or shorter than 0.5 s");
-    if (line.start_ms < previousEnd) return fail("it overlaps the line before it");
+    if (line.start_ms < previousStart) return fail("it starts before the line before it");
+    const speaker = lineSpeaker(line);
+    if (line.start_ms < speakerEnd[speaker - 1]) return fail("it overlaps a line of its speaker");
     if (line.words.length === 0) return fail("it has no words");
     let wordStart = line.start_ms;
     for (const word of line.words) {
@@ -153,9 +146,21 @@ export function validateSubtitles(subtitles: Subtitles, durationMs: number): str
       if (word.start_ms < wordStart || word.end_ms < word.start_ms || word.end_ms > line.end_ms) return fail("a word is outside its line or before the word before it");
       wordStart = word.start_ms;
     }
-    previousEnd = line.end_ms;
+    speakerEnd[speaker - 1] = line.end_ms;
+    previousStart = line.start_ms;
   }
   if (subtitles.lines.length === 0) return "the subtitle style: subtitles without lines";
+  let previous = 0;
+  for (const speaker of speakersOf(subtitles)) {
+    if (!(speaker.number >= 1 && speaker.number <= MAX_SPEAKERS) || speaker.number <= previous) return "a speaker: the numbers are not 1 to 7 in order";
+    if (!isHex(speaker.color)) return "a speaker: a color is not #RRGGBB";
+    const name = speaker.name;
+    if (name !== undefined && (name.trim() === "" || name.trim() !== name || [...name].length > MAX_SPEAKER_NAME)) return "a speaker: a name is empty or longer than 24";
+    previous = speaker.number;
+  }
+  const numbers = speakersOf(subtitles).map((s) => s.number);
+  const orphan = subtitles.lines.findIndex((line) => numbers.length > 0 && !numbers.includes(lineSpeaker(line)));
+  if (orphan >= 0) return `subtitle line ${orphan}: its speaker is not in the list`;
   const style = subtitles.style;
   if (!isHex(style.color) || !isHex(style.highlight)) return "the subtitle style: a color is not #RRGGBB";
   if (style.font.trim() === "") return "the subtitle style: no font";
@@ -263,36 +268,34 @@ function retime(line: SubtitleLine, texts: string[]): SubtitleWord[] {
   return words;
 }
 
-/**
- * Split line `index` before word `at` (section 18.9): the words from `at` go to a new line that
- * starts when its first word starts, and the line ends there. `null` when a line would be
- * shorter than 0.5 s or have no word.
- */
-export function splitLine(edits: ClipEdits, index: number, at: number): ClipEdits | null {
-  const lines = edits.subtitles?.lines;
-  const line = lines?.[index];
-  if (!lines || !line || at <= 0 || at >= line.words.length) return null;
-  const cut = line.words[at].start_ms;
-  if (cut - line.start_ms < MIN_LINE_MS || line.end_ms - cut < MIN_LINE_MS) return null;
-  const first = { ...line, end_ms: cut, words: line.words.slice(0, at).map((w) => ({ ...w, end_ms: Math.min(w.end_ms, cut) })) };
-  const second = { ...line, start_ms: cut, words: line.words.slice(at) };
-  return withLines(edits, [...lines.slice(0, index), first, second, ...lines.slice(index + 1)]);
-}
-
 /** The word of line `index` before which a split at the playhead `ms` cuts: the playhead is between 2 words. `null` else. */
 export function splitWordAt(line: SubtitleLine, ms: number): number | null {
   const at = line.words.findIndex((w) => w.start_ms > ms);
   return at > 0 && ms >= line.start_ms ? at : null;
 }
 
-/** Join line `index` with the line after it (J): 1 line from the start of the first to the end of the second. `null` for the last line. */
+/** True when a split before word `at` leaves 0.5 s of the line on each side (fn8_subtitles::speakers::split_line). */
+export function canSplitAt(line: SubtitleLine, at: number | null): boolean {
+  if (at === null || at <= 0 || at >= line.words.length) return false;
+  const cut = line.words[at].start_ms;
+  return cut - line.start_ms >= MIN_LINE_MS && line.end_ms - cut >= MIN_LINE_MS;
+}
+
+/**
+ * Join line `index` with the next line of its speaker (J, section 22.7): 1 line from the start of
+ * the first to the end of the second. `null` when the speaker has no later line.
+ */
 export function joinLines(edits: ClipEdits, index: number): ClipEdits | null {
   const lines = edits.subtitles?.lines;
   const line = lines?.[index];
-  const next = lines?.[index + 1];
-  if (!lines || !line || !next) return null;
+  const at = nextOfSpeaker(edits.subtitles, index);
+  if (!lines || !line || at === null) return null;
+  const next = lines[at];
   const joined = { ...line, end_ms: next.end_ms, words: [...line.words, ...next.words] };
-  return withLines(edits, [...lines.slice(0, index), joined, ...lines.slice(index + 2)]);
+  return withLines(
+    edits,
+    lines.flatMap((l, i) => (i === index ? [joined] : i === at ? [] : [l])),
+  );
 }
 
 /** Remove line `index` (X). The last line removes the subtitles. */
@@ -306,16 +309,19 @@ export function removeLine(edits: ClipEdits, index: number): ClipEdits {
 }
 
 /**
- * A drag in the subtitle lane, or a key on an end of the selected bar (section 18.6 rules 7 to 9):
+ * A drag in a subtitle lane, or a key on an end of the selected bar (section 18.6 rules 7 to 9):
  * `start` moves the start, `end` the end, `move` the whole line to start at `ms`. The line stops
- * at the lines before and after it, and at 0.5 s; its words scale to the new length.
+ * at the lines of its speaker before and after it, and at 0.5 s; its words scale to the new
+ * length. The lines stay in the order of their start: `index` is the new place of the line.
  */
-export function moveLineTime(edits: ClipEdits, index: number, mode: "start" | "end" | "move", ms: number, durationMs: number): ClipEdits {
+export function moveLineTime(edits: ClipEdits, index: number, mode: "start" | "end" | "move", ms: number, durationMs: number): { edits: ClipEdits; index: number } {
   const lines = edits.subtitles?.lines;
   const line = lines?.[index];
-  if (!lines || !line) return edits;
-  const low = lines[index - 1]?.end_ms ?? 0;
-  const high = lines[index + 1]?.start_ms ?? durationMs;
+  if (!lines || !line) return { edits, index };
+  const before = previousOfSpeaker(edits.subtitles, index);
+  const after = nextOfSpeaker(edits.subtitles, index);
+  const low = before === null ? 0 : lines[before].end_ms;
+  const high = after === null ? durationMs : lines[after].start_ms;
   const length = line.end_ms - line.start_ms;
   let start = line.start_ms;
   let end = line.end_ms;
@@ -325,13 +331,12 @@ export function moveLineTime(edits: ClipEdits, index: number, mode: "start" | "e
     start = Math.min(Math.max(Math.round(ms), low), high - length);
     end = start + length;
   }
-  if (start === line.start_ms && end === line.end_ms) return edits;
+  if (start === line.start_ms && end === line.end_ms) return { edits, index };
   const scale = (t: number) => Math.round(start + ((t - line.start_ms) * (end - start)) / length);
   const words = line.words.map((w) => ({ ...w, start_ms: Math.min(scale(w.start_ms), end), end_ms: Math.min(scale(w.end_ms), end) }));
-  return withLines(
-    edits,
-    lines.map((l, i) => (i === index ? { ...l, start_ms: start, end_ms: end, words } : l)),
-  );
+  const moved = { ...line, start_ms: start, end_ms: end, words };
+  const order = lines.map((l, i) => (i === index ? moved : l)).sort((a, b) => a.start_ms - b.start_ms || lineSpeaker(a) - lineSpeaker(b));
+  return { edits: withLines(edits, order), index: order.indexOf(moved) };
 }
 
 /** The bytes of the model state for a progress bar or a size: done and total of a download, or the size on the disk. */

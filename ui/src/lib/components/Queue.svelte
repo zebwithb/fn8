@@ -62,8 +62,8 @@
     return job.state.kind === "running" ? `${base}, ${percentOf(job)}%` : base;
   }
 
-  /** The target text of a subtitles job (spec section 18.12). */
-  const subtitlesTarget = (job: QueuedExport) => (job.kind === "auto_subtitles" ? "Auto subtitles" : "Subtitles");
+  /** The target text of a subtitles job (spec sections 18.12 and 22.11). */
+  const subtitlesTarget = (job: QueuedExport) => (job.kind === "auto_subtitles" ? "Auto subtitles" : job.kind === "split_voices" ? "Split voices" : "Subtitles");
 
   async function setWait(on: boolean) {
     if (!app.config) return;

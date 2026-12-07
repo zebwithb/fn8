@@ -5753,7 +5753,10 @@ TIP_SPEAKER_KEYS = "A key from 1 to 7 moves the selected line to that speaker, a
 TIP_SPEAKER = "fn8 keeps the voice of a speaker with a name on this PC, so the name comes back."
 TIP_SPEAKER_LIMIT = "fn8 found 9 voices, so the lines of the 2 shortest voices went to the nearest voice."
 TIP_NOT_SPLIT = "All Discord lines have one speaker, because fn8 did not split the voices of this clip yet."
-TIP_VOICE_MODEL = "The voice model is a file of 38 MB that finds who speaks, and fn8 downloads it after a click."
+# The voice model of the engine (WP-SB4, measured): 36.6 MB to download, 35.6 MB on the disk.
+VOICE_MODEL_DOWNLOAD = "36.6"
+VOICE_MODEL_DISK = "35.6"
+TIP_VOICE_MODEL = f"The voice model is a file of {VOICE_MODEL_DOWNLOAD} MB that finds who speaks, and fn8 downloads it after a click."
 TIP_VOICE_MODEL_READY = "The voice model runs on this PC, and Remove gives the disk space back."
 TIP_REMEMBER = "fn8 keeps a voice print for each speaker with a name on this PC, and no voice leaves it."
 TIP_VOICES = "A voice gives a speaker its name in the next clip, and Remove deletes its voice print."
@@ -6184,38 +6187,123 @@ def speaker_style(style: str = "line", size: str = "M", font: str = SUB_FONT, hi
         + row("Style", segmented(["Line", "Word pop"], "Word pop" if pop else "Line", "Style"), TIP_SUB_STYLE)
         + row("Size", segmented(["S", "M", "L"], size, "Size"))
         + row("Font", select(font, "Font"))
-        + row("Highlight", sub_palette("Highlight", highlight, disabled=not pop), title="The color of the current word in Word pop")
+        + row("Highlight", color_control("Highlight", SUB_COLORS, highlight, disabled=not pop), title="The color of the current word in Word pop")
         + row("Position", data(position or f"50% · {SUB_DEFAULT_Y[style]}%"), TIP_SUB_POSITION)
         + "</div>"
     )
 
 
-def speaker_palette(value: str) -> str:
-    """The 7 colors of the speakers and a hex field. `value`: the color of the speaker now."""
+# The color wheel of a color control (section 22.19, question 3): 24 hues of 15 degrees and 6 rings of lightness with full
+# saturation, White in the middle. Each cell has straight edges. The UI has the same wheel (ui/src/lib/wheel.ts).
+WHEEL_HUES = 24
+WHEEL_RINGS = [90, 80, 70, 60, 50, 40]
+WHEEL_MIDDLE = 0.16
+
+
+def hsl_hex(hue: float, saturation: float, lightness: float) -> str:
+    """`#RRGGBB` of a hue in degrees, a saturation and a lightness from 0 to 1."""
+    a = saturation * min(lightness, 1 - lightness)
+
+    def part(n: int) -> str:
+        k = (n + hue / 30) % 12
+        value = lightness - a * max(-1, min(k - 3, 9 - k, 1))
+        return f"{math.floor(value * 255 + 0.5):02X}"
+
+    return f"#{part(0)}{part(8)}{part(4)}"
+
+
+def wheel_color(hue: int, ring: int) -> str:
+    """The color of a cell of the wheel. `ring` -1: the white middle."""
+    return "#FFFFFF" if ring < 0 else hsl_hex(hue * 360 / WHEEL_HUES, 1, WHEEL_RINGS[ring] / 100)
+
+
+def wheel_path(hue: int, ring: int) -> str:
+    """The shape of a cell in a box of 100 x 100: straight lines only."""
+
+    def point(radius: float, angle: float) -> str:
+        rad = math.radians(angle)
+        return f"{50 + 50 * radius * math.sin(rad):.2f} {50 - 50 * radius * math.cos(rad):.2f}"
+
+    step = 360 / WHEEL_HUES
+    if ring < 0:
+        return "M" + "L".join(point(WHEEL_MIDDLE, (index - 0.5) * step) for index in range(WHEEL_HUES)) + "Z"
+    width = (1 - WHEEL_MIDDLE) / len(WHEEL_RINGS)
+    inner, outer = WHEEL_MIDDLE + width * ring, WHEEL_MIDDLE + width * (ring + 1)
+    first, last = (hue - 0.5) * step, (hue + 0.5) * step
+    return f"M{point(inner, first)}L{point(outer, first)}L{point(outer, last)}L{point(inner, last)}Z"
+
+
+# Each cell of the wheel: the white middle, then each ring from the middle out.
+WHEEL_CELLS = [(0, -1)] + [(hue, ring) for ring in range(len(WHEEL_RINGS)) for hue in range(WHEEL_HUES)]
+# The color of the wheel in the mockup editor-speakers-wheel: the hue 195 in the ring of 80% lightness.
+WHEEL_SAMPLE = wheel_color(13, 1)
+
+
+def wheel_pop(name: str, value: str) -> str:
+    """The popover of the wheel: the cells, the frame of the color now, the preview square, the value and Done.
+
+    Only the cells and the preview square have a hue: they are content of the video, as the fill of a swatch.
+    """
+    cell = next((cell for cell in WHEEL_CELLS if wheel_color(*cell) == value), None)
+    paths = "".join(f'<path class="wheel-cell" d="{wheel_path(hue, ring)}" style="fill: {wheel_color(hue, ring)}"/>' for hue, ring in WHEEL_CELLS)
+    now = f'<path class="wheel-now" d="{wheel_path(*cell)}"/>' if cell else ""
+    focus = cell or (0, len(WHEEL_RINGS) - 1)
+    done = button("Done", attrs='title="Close the wheel (Enter)"')
+    text = "White" if focus[1] < 0 else f"Hue {focus[0] * 360 // WHEEL_HUES} · {WHEEL_RINGS[focus[1]]}%"
+    return (
+        f'<div class="wheel-pop" role="dialog" aria-label="Wheel: {escape(name)}" tabindex="-1">'
+        f'<svg class="wheel-face" viewBox="0 0 100 100" role="slider" tabindex="0" aria-label="Hue and lightness" aria-valuemin="0" aria-valuemax="345" '
+        f'aria-valuenow="{focus[0] * 15}" aria-valuetext="{text}">{paths}{now}</svg>'
+        f'<div class="wheel-side"><span class="wheel-preview" role="img" aria-label="Preview" style="background-color: {value}"></span>'
+        f'{data(value, "wheel-value")}{data(text, "wheel-value") if cell else ""}{done}</div></div>'
+    )
+
+
+def wheel_button(disabled: bool = False, pop: str = "") -> str:
+    """The button Wheel at the end of the swatches. `pop`: the open popover of the wheel."""
+    expanded = "true" if pop else "false"
+    off = " disabled" if disabled else ""
+    return (
+        f'<span class="menu-anchor"><button class="btn wheel-btn" type="button" aria-haspopup="dialog" aria-expanded="{expanded}" '
+        f'title="Any color on a wheel"{off}>Wheel</button>{pop}</span>'
+    )
+
+
+def color_control(name: str, colors: list[tuple[str, str]], value: str, disabled: bool = False, speakers: bool = False, pop: str = "") -> str:
+    """A color control of section 22 (the color of a speaker, Highlight): the swatches and the button Wheel in 1 row,
+    and the hex field below them. A swatch is checked if it has the color now. `pop`: the open popover of the wheel.
+    """
+    off = " disabled" if disabled else ""
     cells = "".join(
         f'<button class="sub-swatch" type="button" role="radio" aria-checked="{"true" if color == value else "false"}" aria-label="{label}" '
-        f'title="{label} · {color}"><i style="background: {color}"></i></button>'
-        for label, color in SPEAKER_COLORS
+        f'title="{label} · {color}"{off}><i style="background: {color}"></i></button>'
+        for label, color in colors
     )
+    group = (' aria-disabled="true"' if disabled else "") + (" data-speaker-colors" if speakers else "")
     return (
-        f'<div class="sub-colors" role="radiogroup" aria-label="Color" data-speaker-colors>{cells}</div>'
-        f'<input class="input sub-hex" type="text" value="{value}" maxlength="7" aria-label="Color as a hex value">'
+        f'<div class="color-control"><div class="sub-colors" role="radiogroup" aria-label="{name}"{group}>{cells}</div>{wheel_button(disabled, pop)}'
+        f'<input class="input sub-hex" type="text" value="{value}" maxlength="7" aria-label="{name} as a hex value"{off}></div>'
     )
 
 
-def speaker_block(who: dict, more: str = "") -> str:
-    """The speaker of the selection in the right panel: its number, its name, its color, and the voice that fn8 recognized."""
+def speaker_block(who: dict, more: str = "", wheel: bool = False) -> str:
+    """The speaker of the selection in the right panel: its number, its name, its color, and the voice that fn8 recognized.
+
+    `wheel`: the popover of the wheel of its color is open.
+    """
     name = escape(who["name"])
     voice = ""
     if who["recognized"]:
         wrong = f'<button class="btn" type="button" title="This voice is not {name}">Not {data(name)}</button>'
         voice = f'<div class="panel-row spk-voice">{voice_mark(who["name"])}<span>Recognized</span>{wrong}</div>'
+    pop = wheel_pop(f"Color of {who['name']}", who["color"]) if wheel else ""
+    palette = color_control("Color", SPEAKER_COLORS, who["color"], speakers=True, pop=pop)
     return (
         f'<div class="spk-block" role="group" aria-label="Speaker" data-speaker="{who["number"]}">'
         f'<div class="panel-row"><span class="label">Speaker</span>{help_tip("Speaker", TIP_SPEAKER, _sub_tip)}{spk_cell(who["number"])}'
         f'<button class="spk-name" type="button" title="{name}: Enter or a double-click changes the name" data-content>{name}</button>'
         f'<div class="spk-block-end">{more or icon_button("more", "More", attrs=OPENS_MENU)}</div></div>'
-        f'<div class="panel-row" title="The color of the lines of {name}"><span class="label">Color</span><div class="spk-block-end">{speaker_palette(who["color"])}</div></div>'
+        f'<div class="panel-row" title="The color of the lines of {name}"><span class="label">Color</span><div class="spk-block-end">{palette}</div></div>'
         f"{voice}</div>"
     )
 
@@ -6420,10 +6508,14 @@ def speakers_panel(
     bar: str = "",
     more: str = "",
     block_more: str = "",
+    wheel: bool = False,
 ) -> str:
-    """The tab Subtitles of a clip with speakers: the style, the speaker of the selection, the lines."""
+    """The tab Subtitles of a clip with speakers: the style, the speaker of the selection, the lines.
+
+    `wheel`: the popover of the wheel of the color of the speaker is open.
+    """
     current = chosen or (lines[selected - 1][3] if selected else 0)
-    block = speaker_block(by_number(speakers, current), block_more) if current else ""
+    block = speaker_block(by_number(speakers, current), block_more, wheel) if current else ""
     return speaker_style(style, font=font) + block + bar + speaker_list(speakers, lines, selected, filter_by, unsure, tag, more)
 
 
@@ -6450,6 +6542,7 @@ def speakers_editor(
     block_more: str = "",
     extra: str = "",
     timeline_extra: str = "",
+    wheel: bool = False,
 ) -> str:
     """One editor screen in the workspace Subtitles. The picture shows the lines at the time `at`."""
     tracks = TRACKS if tracks is None else tracks
@@ -6458,7 +6551,7 @@ def speakers_editor(
         title,
         time=f"<b>{clock(at)}</b> / 0:30.0",
         line=speaker_timeline(30, clip["scene"].split()[0], speakers, lines, at, selected, chosen, unfolded, clip_unfolded, tracks, unsure, rename, drag, timeline_extra),
-        panel=panel_tabs("Subtitles") + speakers_panel(speakers, lines, selected, chosen, style, font, filter_by, unsure, tag, bar, more, block_more),
+        panel=panel_tabs("Subtitles") + speakers_panel(speakers, lines, selected, chosen, style, font, filter_by, unsure, tag, bar, more, block_more, wheel),
         panel_label="Subtitles",
         tool_row=line_tools(speakers, lines, selected),
         stage=speaker_stage(speakers, lines, at, picture, style, font="" if font == SUB_FONT else font, selected=selected),
@@ -6474,6 +6567,15 @@ def speakers_editor(
 def editor_speakers() -> str:
     """The workspace with 7 speakers. Mira and the owner speak at the same time: 2 lines show, each in its color."""
     return speakers_editor("Editor, Subtitles workspace, 7 speakers", TEAM, TEAM_SPEAKERS, TEAM_LINES, TEAM_AT, TEAM_LINE, unsure=TEAM_UNSURE)
+
+
+def editor_speakers_wheel() -> str:
+    """The color wheel of a speaker: Mira has a color of the wheel, and the popover shows the wheel, the preview and the value.
+
+    Only the cells of the wheel and the preview square show a hue; the frame, the words and Done are gray.
+    """
+    speakers = [{**who, "color": WHEEL_SAMPLE} if who["number"] == 2 else who for who in TEAM_SPEAKERS]
+    return speakers_editor("Editor, Subtitles workspace, the color wheel", TEAM, speakers, TEAM_LINES, TEAM_AT, TEAM_LINE, unsure=TEAM_UNSURE, wheel=True)
 
 
 def editor_speakers_2() -> str:
@@ -6668,12 +6770,12 @@ def voice_model_row(state: str = "ready", percent: int = 0) -> str:
     if state == "downloading":
         control = (
             f'<div class="progress model-progress" role="progressbar" aria-label="Download progress" aria-valuenow="{percent}" aria-valuemin="0" aria-valuemax="100">'
-            f'<div class="progress-fill" style="width: {percent}%"></div></div>{data("13/38 MB")}{button("Cancel")}'
+            f'<div class="progress-fill" style="width: {percent}%"></div></div>{data(f"13.0/{VOICE_MODEL_DOWNLOAD} MB")}{button("Cancel")}'
         )
     elif state == "ready":
-        control = mark("ok") + data("38 MB") + button("Remove")
+        control = mark("ok") + data(f"{VOICE_MODEL_DISK} MB") + button("Remove")
     else:
-        control = data("38 MB") + button("Download")
+        control = data(f"{VOICE_MODEL_DOWNLOAD} MB") + button("Download")
     return sub_setting("Voice model", TIP_VOICE_MODEL_READY if state == "ready" else TIP_VOICE_MODEL, control, f'data-voice-model="{state}"')
 
 
@@ -6886,6 +6988,7 @@ PAGES.update(
         "editor-speakers-keys": ("Editor: speakers, keys", "The Keys list of the workspace", editor_speakers_keys),
         "editor-speakers-export": ("Editor: 7 speakers, Export tab", "Outside the workspace: one subtitle lane", editor_speakers_export),
         "editor-speakers-running": ("Editor: speakers, voice split in progress", "The second part of the subtitles job", editor_speakers_running),
+        "editor-speakers-wheel": ("Editor: speakers, the color wheel", "Any color for a speaker: the wheel in a popover", editor_speakers_wheel),
         "settings-subtitles-voices": ("Settings: Subtitles, voices", "The voice model, Remember voices, and 5 voices", settings_subtitles_voices),
         "settings-subtitles-voices-empty": ("Settings: Subtitles, no voices", "No voice model, no voice", settings_subtitles_voices_empty),
         "components-speakers": ("Components: speakers", "Each state of the lanes, the picture, the tools row, the panel and the settings", components_speakers),

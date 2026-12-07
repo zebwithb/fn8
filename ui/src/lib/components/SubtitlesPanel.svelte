@@ -6,45 +6,47 @@
 <script lang="ts">
   import { tick } from "svelte";
 
-  import { clock, gb, seconds } from "../format";
-  import {
-    blockPosition,
-    DEFAULT_FONT,
-    downloadPercent,
-    FAILED_TIPS,
-    isHex,
-    lineText,
-    modelBytes,
-    PALETTE,
-    splitWordAt,
-    SUBTITLES_FAILED,
-    trackMuted,
-  } from "../subtitles";
-  import type { ClipEdits, FontFamily, ModelState, QueuedExport, SubtitleKind, SubtitleSize, SubtitleStyle, VoiceTrack } from "../types";
+  import { clock, gb } from "../format";
+  import { filteredLines, isOwner, laneSpeakers, type LineFilter, lineSpeaker, nextOfSpeaker, overLimit, previousOfSpeaker, SPEAKER_COLORS, speakerLabel, speakerOf } from "../speakers";
+  import { blockPosition, DEFAULT_FONT, downloadPercent, FAILED_TIPS, lineText, modelBytes, PALETTE, SUBTITLES_FAILED, trackMuted } from "../subtitles";
+  import type { ClipEdits, FontFamily, ModelState, QueuedExport, SpeakerChange, SubtitleKind, SubtitleSize, SubtitleStyle, VoiceInfo, VoiceTrack } from "../types";
+  import ColorControl from "./ColorControl.svelte";
   import Help from "./Help.svelte";
   import Icon from "./Icon.svelte";
   import InfoBar from "./InfoBar.svelte";
   import Mark from "./Mark.svelte";
-  import Menu from "./Menu.svelte";
+  import Menu, { type MenuItem } from "./Menu.svelte";
   import Segmented from "./Segmented.svelte";
   import Select from "./Select.svelte";
+  import SpeakerName from "./SpeakerName.svelte";
 
-  // The tab `Subtitles` of the right panel of the editor (design/v2/spec.md sections 18.5,
-  // 18.8 and 18.9): one state at a time. The model (download), the job (progress), or the
-  // style and the lines. The editor owns the edits: each control calls back with the change.
+  // The tab `Subtitles` of the right panel of the editor (design/v2/spec.md sections 18.5, 18.8,
+  // 18.9 and 22.12): one state at a time. The model (download), the job (progress), or the
+  // workspace: the style, the speaker of the selection, an info bar, and the lines. The actions
+  // of a line are in the tools row of the editor (section 22.7). The editor owns the edits: each
+  // control calls back with the change.
 
   let {
     view,
     edits,
     model,
+    voiceModel,
     job,
     voices,
     oldClip,
     selected,
     editing,
-    playheadMs,
     fonts,
     gameRecords,
+    ownName,
+    current,
+    filter,
+    knownVoices,
+    renaming,
+    notSplit,
+    voicesFound,
+    canSplitVoices,
+    menuOpen,
     onstart,
     ondownload,
     oncanceldownload,
@@ -54,15 +56,25 @@
     onselect,
     ontyping,
     onwords,
+    oncaret,
     onsplit,
     onjoin,
-    onremove,
     onresetstyle,
     onremovesubtitles,
+    onfilter,
+    onspeaker,
+    onrename,
+    onrenameend,
+    onsplitvoices,
+    ondownloadvoice,
+    oncancelvoice,
+    onmenu,
   }: {
     view: SubtitlesState;
     edits: ClipEdits;
     model: ModelState | null;
+    /** The voice model (section 22.11): the info bar `Voice model` shows its state. */
+    voiceModel: ModelState | null;
     /** The last subtitles job of this clip. */
     job: QueuedExport | undefined;
     /** The voice tracks of the clip: `Mic` and `Discord`, or `Mix`. */
@@ -70,10 +82,26 @@
     oldClip: boolean;
     selected: number | null;
     editing: boolean;
-    playheadMs: number;
     fonts: FontFamily[];
     /** A game records and a job of the editor runs: the info bar `Game running`. */
     gameRecords: boolean;
+    /** `subtitles.own_name`: the name of speaker 1 of the `Mic` track. */
+    ownName: string;
+    /** The speaker that the panel shows: the speaker of the selected line, or the speaker that the user selected by its name. */
+    current: number | null;
+    filter: LineFilter;
+    /** The voices that fn8 remembers, for the list below a name that the user types. */
+    knownVoices: VoiceInfo[];
+    /** The user types the name of the current speaker in the panel. */
+    renaming: boolean;
+    /** The clip has lines of a `Discord` or `Mix` track and no voice split (section 22.11). */
+    notSplit: boolean;
+    /** The voices of the last split before the limit (`Speaker limit`). */
+    voicesFound: number;
+    /** `Split voices` can start: the clip has a `Discord` or `Mix` track, and no job of the clip waits or runs. */
+    canSplitVoices: boolean;
+    /** The `More` menu of the speaker is open (also from a right-click on its lane). */
+    menuOpen: boolean;
     onstart: () => void;
     ondownload: () => void;
     oncanceldownload: () => void;
@@ -87,19 +115,39 @@
     ontyping: (on: boolean) => void;
     /** The words of the selected line while the user types. */
     onwords: (text: string) => void;
-    /** Split the selected line before word `at` (`null`: at the playhead). */
-    onsplit: (at: number | null) => void;
-    /** Join line `index` with the line after it. */
+    /** The count of the words before the caret while the user types: the place of `Split` of the tools row. */
+    oncaret: (word: number) => void;
+    /** Split the selected line before word `at` (Shift+Enter while the user types). */
+    onsplit: (at: number) => void;
+    /** Join line `index` with the next line of its speaker. */
     onjoin: (index: number) => void;
-    onremove: () => void;
     onresetstyle: () => void;
     onremovesubtitles: () => void;
+    onfilter: (filter: LineFilter) => void;
+    /** A change of the speakers: 1 step of `Undo`. `key`: changes with the same key in a short time make 1 step. */
+    onspeaker: (change: SpeakerChange, key?: string) => void;
+    /** Start the typing of the name of the current speaker in the panel. */
+    onrename: () => void;
+    /** The end of the typing of a name: the name, or `null` for Esc; `voice`: a voice of the list. */
+    onrenameend: (name: string | null, voice?: string) => void;
+    onsplitvoices: () => void;
+    ondownloadvoice: () => void;
+    oncancelvoice: () => void;
+    /** Open or close the `More` menu of the speaker. */
+    onmenu: (open: boolean) => void;
   } = $props();
 
   const subtitles = $derived(edits.subtitles);
   const style = $derived(subtitles?.style);
   const lines = $derived(subtitles?.lines ?? []);
-  const line = $derived(selected === null ? null : (lines[selected] ?? null));
+  const lanes = $derived(laneSpeakers(subtitles));
+  const speaker = $derived(current === null ? undefined : speakerOf(subtitles, current));
+  const label = (number: number) => {
+    const found = speakerOf(subtitles, number);
+    return found ? speakerLabel(found, ownName) : `Speaker ${number}`;
+  };
+  const shown = $derived(filteredLines(subtitles, filter));
+  const hasUnsure = $derived(lines.some((l) => l.unsure !== undefined));
   const fontMissing = $derived(style !== undefined && fonts.length > 0 && !fonts.some((f) => f.name === style.font));
   const fontOptions = $derived.by(() => {
     const names = fonts.map((f) => f.name);
@@ -108,21 +156,25 @@
     return names.map((name) => ({ value: name, label: name }));
   });
   const position = $derived(style ? blockPosition(style) : null);
-  const voiceText = $derived(voices.map((v) => ({ mic: "Mic", discord: "Discord", mix: "Mix" })[v]).join(" · "));
+  const trackName = (track: VoiceTrack) => ({ mic: "Mic", discord: "Discord", mix: "Mix" })[track];
+  const voiceText = $derived(voices.map(trackName).join(" · "));
   const startTip = $derived(
     oldClip
       ? "Start makes subtitles from the mixed sound of this clip on this PC, and no sound leaves it."
       : "Start makes subtitles from the Mic and Discord tracks on this PC, and no sound leaves it.",
   );
-  /** The split at the caret while the user types, or at the playhead. */
-  let caretWord = $state<number | null>(null);
-  const splitAt = $derived(editing ? caretWord : line ? splitWordAt(line, playheadMs) : null);
-  const canSplit = $derived(line !== null && splitAt !== null && splitAt > 0 && splitAt < line.words.length && line.words[splitAt].start_ms - line.start_ms >= 500 && line.end_ms - line.words[splitAt].start_ms >= 500);
+  /** The voices that went to the nearest voice: over 6 in a `Discord` track, over 7 in a `Mix` track (section 22.11 rule 1). */
+  const dropped = $derived(Math.max(voicesFound - (oldClip ? 7 : 6), 1));
   const percentOf = (j: QueuedExport | undefined) => (j?.state.kind === "running" && j.state.total_ms > 0 ? Math.round((j.state.done_ms / j.state.total_ms) * 100) : 0);
   const wholeMb = (bytes: number) => Math.round(bytes / 1_000_000);
+  const tenthMb = (bytes: number) => (bytes / 1_000_000).toFixed(1);
 
   let moreOpen = $state(false);
+  let filterOpen = $state(false);
+  let mergeOpen = $state(false);
   let moreButton = $state<HTMLButtonElement | null>(null);
+  let speakerButton = $state<HTMLButtonElement | null>(null);
+  let filterButton = $state<HTMLButtonElement | null>(null);
   let list = $state<HTMLElement | null>(null);
   let input = $state<HTMLInputElement | null>(null);
 
@@ -130,12 +182,12 @@
   $effect(() => {
     const index = selected;
     if (index === null || !list) return;
-    list.querySelector<HTMLElement>(`[data-index="${index}"]`)?.scrollIntoView({ block: "nearest" });
+    list.querySelector<HTMLElement>(`[data-line="${index + 1}"]`)?.scrollIntoView({ block: "nearest" });
   });
   $effect(() => {
     if (editing && input) {
       input.focus();
-      caretWord = wordsBefore(input);
+      oncaret(wordsBefore(input));
     }
   });
 
@@ -144,7 +196,15 @@
     return field.value.slice(0, field.selectionStart ?? 0).split(/\s+/).filter((w) => w !== "").length;
   }
 
-  /** The keys of the typing (spec section 18.9): Enter and Esc end it, Shift+Enter splits, Backspace and Delete at an edge join, Up and Down go to the next line. */
+  /** The line before and after `selected` in the list (with a filter, in the list of the filter). */
+  function step(direction: 1 | -1): number | null {
+    if (selected === null) return shown[0] ?? null;
+    const at = shown.indexOf(selected);
+    if (at < 0) return shown[0] ?? null;
+    return shown[at + direction] ?? null;
+  }
+
+  /** The keys of the typing (spec section 18.9): Enter and Esc end it, Shift+Enter splits, Backspace and Delete at an edge join with the line of the same speaker, Up and Down go to the next line. */
   async function onTypingKey(event: KeyboardEvent) {
     event.stopPropagation();
     const field = event.currentTarget as HTMLInputElement;
@@ -156,16 +216,16 @@
     } else if (event.key === "Enter" || event.key === "Escape") {
       event.preventDefault();
       ontyping(false);
-    } else if (event.key === "Backspace" && atStart && selected !== null && selected > 0) {
+    } else if (event.key === "Backspace" && atStart && selected !== null && previousOfSpeaker(subtitles, selected) !== null) {
       event.preventDefault();
-      onjoin(selected - 1);
-    } else if (event.key === "Delete" && atEnd && selected !== null && selected < lines.length - 1) {
+      onjoin(previousOfSpeaker(subtitles, selected)!);
+    } else if (event.key === "Delete" && atEnd && selected !== null && nextOfSpeaker(subtitles, selected) !== null) {
       event.preventDefault();
       onjoin(selected);
-    } else if ((event.key === "ArrowUp" || event.key === "ArrowDown") && selected !== null) {
+    } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
       event.preventDefault();
-      const next = selected + (event.key === "ArrowDown" ? 1 : -1);
-      if (next < 0 || next >= lines.length) return;
+      const next = step(event.key === "ArrowDown" ? 1 : -1);
+      if (next === null) return;
       onselect(next);
       await tick();
       input?.focus();
@@ -178,8 +238,8 @@
     if (event.key === "ArrowUp" || event.key === "ArrowDown") {
       event.preventDefault();
       event.stopPropagation();
-      const next = selected === null ? 0 : selected + (event.key === "ArrowDown" ? 1 : -1);
-      if (next >= 0 && next < lines.length) onselect(next);
+      const next = step(event.key === "ArrowDown" ? 1 : -1);
+      if (next !== null) onselect(next);
     } else if (event.key === "Enter" && selected !== null) {
       event.preventDefault();
       event.stopPropagation();
@@ -187,47 +247,56 @@
     }
   }
 
-  /** The hex field: a valid value applies at once; another value shows the last color again when the field loses the focus. */
-  function onHex(field: HTMLInputElement, which: "color" | "highlight") {
-    const value = field.value.trim().toUpperCase();
-    if (isHex(value)) onstyle({ [which]: value }, `hex-${which}`);
-  }
+  /** The `More` menu of the speaker (section 22.6 rule 6). */
+  const speakerItems = $derived.by((): (MenuItem | null)[] => {
+    if (!speaker) return [];
+    const others = lanes.filter((s) => s.number !== speaker.number);
+    return [
+      { label: "Rename", hint: "Enter", run: onrename },
+      { label: speaker.hidden ? "Show" : "Hide", hint: "H", run: () => onspeaker({ kind: "hide", speaker: speaker.number, hidden: !speaker.hidden }) },
+      { label: "Show only", hint: "Shift+H", run: () => onspeaker({ kind: "show_only", speaker: speaker.number }) },
+      null,
+      {
+        label: "Merge into",
+        disabled: others.length === 0 || isOwner(speaker),
+        run: () => {
+          mergeOpen = true;
+          onmenu(true);
+        },
+      },
+    ];
+  });
+
+  /** The list of `Merge into`: each other speaker with a lane. */
+  const mergeItems = $derived.by((): MenuItem[] => {
+    if (!speaker) return [];
+    return lanes
+      .filter((s) => s.number !== speaker.number)
+      .map((s) => ({
+        label: `${s.number} ${label(s.number)}`,
+        data: { detail: String(s.number), title: `Give each line of ${label(speaker.number)} to ${label(s.number)}` },
+        run: () => onspeaker({ kind: "merge", from: speaker.number, into: s.number }),
+      }));
+  });
+
+  /** The list of the filter: All, Unsure (only with such a line), then each speaker with a lane and its count. */
+  const filterItems = $derived.by((): (MenuItem | null)[] => [
+    { label: "All", data: { detail: String(lines.length), title: "Each line" }, run: () => onfilter("all") },
+    ...(hasUnsure ? [{ label: "Unsure", data: { detail: String(filteredLines(subtitles, "unsure").length), title: "fn8 is not sure of the speaker" }, run: () => onfilter("unsure") }] : []),
+    null,
+    ...lanes.map((s) => ({ label: `${s.number} ${label(s.number)}`, data: { detail: String(filteredLines(subtitles, s.number).length), title: `The lines of ${label(s.number)}` }, run: () => onfilter(s.number) })),
+  ]);
+  const filterValue = $derived(filter === "all" ? 0 : filter === "unsure" ? -1 : filter);
+  const filterText = $derived(filter === "all" ? "All" : filter === "unsure" ? "Unsure" : `${filter} ${label(filter)}`);
 </script>
 
-{#snippet palette(which: "color" | "highlight", value: string, off: boolean)}
-  {@const name = which === "color" ? "Color" : "Highlight"}
-  <div class="sub-colors" role="radiogroup" aria-label={name} aria-disabled={off || undefined}>
-    {#each PALETTE as swatch (swatch.hex)}
-      <button
-        class="sub-swatch"
-        type="button"
-        role="radio"
-        aria-checked={value.toUpperCase() === swatch.hex}
-        aria-label={swatch.name}
-        title="{swatch.name} · {swatch.hex}"
-        disabled={off}
-        onclick={() => onstyle({ [which]: swatch.hex })}><i style:background={swatch.hex}></i></button
-      >
-    {/each}
-  </div>
-  <input
-    class="input sub-hex"
-    type="text"
-    value={value}
-    maxlength="7"
-    aria-label="{name} as a hex value"
-    disabled={off}
-    oninput={(event) => onHex(event.currentTarget, which)}
-    onblur={(event) => (event.currentTarget.value = value)}
-    onkeydown={(event) => event.stopPropagation()}
-  />
-{/snippet}
-
-{#snippet jobBox(label: string, percent: number, data: string, aria: string, live: boolean)}
-  <div class="size-meter sub-job" data-state={view === "download" ? "downloading" : "running"} role="status" aria-live={live ? "polite" : undefined}>
-    <span class="label">{label}</span>
-    <div class="size-meter-figure"><span data-content>{percent}%</span></div>
-    <div class="progress" role="progressbar" aria-valuenow={percent} aria-valuemin="0" aria-valuemax="100" aria-label={aria}>
+{#snippet jobBox(name: string, percent: number, data: string, aria: string, estimate: boolean)}
+  <div class="size-meter sub-job" data-state={view === "download" ? "downloading" : "running"} role="status" aria-live="polite">
+    <span class="label">{name}</span>
+    <div class="size-meter-figure" title={estimate ? "An estimate: the voice split gives no exact progress" : undefined}>
+      <span data-content>{estimate ? "~" : ""}{percent}%</span>
+    </div>
+    <div class="progress" role="progressbar" aria-valuenow={percent} aria-valuemin="0" aria-valuemax="100" aria-valuetext={estimate ? `About ${percent}%` : undefined} aria-label={aria}>
       <div class="progress-fill" style:width="{percent}%"></div>
     </div>
     <div class="size-meter-format"><span data-content>{data}</span></div>
@@ -255,12 +324,20 @@
     </div>
   </div>
 {:else if view === "download" && model?.state === "downloading"}
-  {@render jobBox("Downloading", downloadPercent(model), `${wholeMb(model.done_bytes)}/${wholeMb(model.total_bytes)} MB`, "Download progress", true)}
+  {@render jobBox("Downloading", downloadPercent(model), `${wholeMb(model.done_bytes)}/${wholeMb(model.total_bytes)} MB`, "Download progress", false)}
   <div class="export-actions">
     <div class="action-row"><button class="btn btn--large btn--block" type="button" onclick={oncanceldownload}><span>Cancel</span></button></div>
   </div>
 {:else if view === "running" && job?.state.kind === "running"}
-  {@render jobBox("Transcribing", percentOf(job), `${(job.state.done_ms / 1000).toFixed(1)}/${(job.state.total_ms / 1000).toFixed(1)} s · ${voiceText}`, "Subtitles progress", true)}
+  {@const part = job.state.step}
+  {#if part?.step === "splitting"}
+    <!-- The voice split gives no exact progress (WP-SB4): the percent is an estimate, and it says so. -->
+    {@render jobBox("Splitting voices", percentOf(job), `~${(part.done_ms / 1000).toFixed(1)}/${(part.total_ms / 1000).toFixed(1)} s · ${trackName(part.track)}`, "Subtitles progress", true)}
+  {:else if part}
+    {@render jobBox("Transcribing", percentOf(job), `${(part.done_ms / 1000).toFixed(1)}/${(part.total_ms / 1000).toFixed(1)} s · ${trackName(part.track)}`, "Subtitles progress", false)}
+  {:else}
+    {@render jobBox("Transcribing", percentOf(job), `${(job.state.done_ms / 1000).toFixed(1)}/${(job.state.total_ms / 1000).toFixed(1)} s · ${voiceText}`, "Subtitles progress", false)}
+  {/if}
   {#if gameRecords}
     <InfoBar kind="warning" title="Game running" tip="A subtitles job uses the processor and can lower the FPS of the game." />
   {/if}
@@ -309,52 +386,200 @@
       {/if}
       <Select options={fontOptions} value={style.font} aria="Font" end list onpreview={onpreviewfont} onchange={(font) => onstyle({ font })} />
     </div>
-    <div class="sub-name" title="The color of the text"><span class="label">Color</span></div>
-    <div class="sub-control">{@render palette("color", style.color, false)}</div>
     <div class="sub-name" title="The color of the current word in Word pop"><span class="label">Highlight</span></div>
-    <div class="sub-control">{@render palette("highlight", style.highlight, style.kind === "line")}</div>
+    <div class="sub-control">
+      <ColorControl name="Highlight" hexName="Highlight" palette={PALETTE} value={style.highlight} disabled={style.kind === "line"} onchange={(highlight, key) => onstyle({ highlight }, key)} />
+    </div>
     <div class="sub-name"><span class="label">Position</span><Help subject="Position" text="Drag the subtitles on the picture, or use the arrow keys for steps of 1%." end /></div>
     <div class="sub-control"><span data-content>{Math.round(position.x * 100)}% · {Math.round(position.y * 100)}%</span></div>
   </div>
+  {#if speaker}
+    {@const name = speakerLabel(speaker, ownName)}
+    <div class="spk-block" role="group" aria-label="Speaker" data-speaker={speaker.number}>
+      <div class="panel-row">
+        <span class="label">Speaker</span>
+        <Help subject="Speaker" text="fn8 keeps the voice of a speaker with a name on this PC, so the name comes back." end />
+        <span class="spk-cell" data-content>{speaker.number}</span>
+        <SpeakerName
+          number={speaker.number}
+          label={name}
+          typing={renaming}
+          voices={knownVoices}
+          refused={speaker.not_voices ?? []}
+          onselect={() => {}}
+          onstart={onrename}
+          onend={(typed) => onrenameend(typed)}
+          ontake={(voice) => onrenameend(null, voice)}
+        />
+        <!-- svelte-ignore a11y_no_static_element_interactions -- in the open list of Merge into, the number of a speaker takes it, as in the tools row -->
+        <div
+          class="spk-block-end menu-anchor"
+          onkeydown={(event) => {
+            const target = mergeOpen ? mergeItems.find((item) => item.data?.detail === event.key) : undefined;
+            if (!target) return;
+            event.preventDefault();
+            event.stopPropagation();
+            mergeOpen = false;
+            onmenu(false);
+            target.run();
+          }}
+        >
+          <button class="icon-btn" type="button" aria-label="More" title="More" aria-haspopup="menu" aria-expanded={menuOpen} bind:this={speakerButton} onclick={() => onmenu(!menuOpen)}
+            ><Icon name="more" /></button
+          >
+          {#if menuOpen && !mergeOpen}
+            <Menu
+              items={speakerItems}
+              aria="Speaker {speaker.number}: {name}"
+              end
+              onclose={(chosen) => {
+                onmenu(false);
+                if (!chosen) speakerButton?.focus();
+              }}
+            />
+          {/if}
+          {#if menuOpen && mergeOpen}
+            <Menu
+              items={mergeItems}
+              aria="Merge into"
+              end
+              onclose={(chosen) => {
+                mergeOpen = false;
+                onmenu(false);
+                if (!chosen) speakerButton?.focus();
+              }}
+            />
+          {/if}
+        </div>
+      </div>
+      <div class="panel-row spk-color" title="The color of the lines of {name}">
+        <span class="label">Color</span>
+        <div class="spk-block-end">
+          <ColorControl
+            name="Color"
+            hexName="Color of {name}"
+            palette={SPEAKER_COLORS}
+            value={speaker.color}
+            speakerColors
+            onchange={(color, key) => onspeaker({ kind: "color", speaker: speaker.number, color }, key)}
+          />
+        </div>
+      </div>
+      {#if speaker.recognized}
+        <div class="panel-row spk-voice">
+          <span class="voice-mark" role="img" aria-label="Recognized" title="fn8 recognized the voice of {name}"><Icon name="voice" /></span>
+          <span>Recognized</span>
+          <button class="btn" type="button" title="This voice is not {name}" onclick={() => onspeaker({ kind: "not_voice", speaker: speaker.number })}>Not <span data-content>{name}</span></button>
+        </div>
+      {/if}
+    </div>
+  {/if}
+  {#if overLimit(subtitles)}
+    <InfoBar
+      kind="warning"
+      title="Speaker limit"
+      detail="{voicesFound} voices"
+      tip="fn8 found {voicesFound} voices, so the lines of the {dropped === 1 ? 'shortest voice' : `${dropped} shortest voices`} went to the nearest voice."
+    />
+  {:else if notSplit && voiceModel?.state === "ready"}
+    <InfoBar kind="info" title="Not split" tip="All {oldClip ? 'Mix' : 'Discord'} lines have one speaker, because fn8 did not split the voices of this clip yet.">
+      {#snippet actions()}<button class="btn" type="button" disabled={!canSplitVoices} onclick={onsplitvoices}>Split voices</button>{/snippet}
+    </InfoBar>
+  {:else if notSplit && voiceModel?.state === "downloading"}
+    <InfoBar kind="info" title="Voice model" detail="{tenthMb(voiceModel.done_bytes)}/{tenthMb(voiceModel.total_bytes)} MB">
+      {#snippet actions()}<button class="btn" type="button" onclick={oncancelvoice}>Cancel</button>{/snippet}
+    </InfoBar>
+  {:else if notSplit && voiceModel && (voiceModel.state === "none" || voiceModel.state === "failed")}
+    <InfoBar
+      kind={voiceModel.state === "failed" ? "error" : "info"}
+      title={voiceModel.state === "failed" ? "Download failed" : "Voice model"}
+      tip={voiceModel.state === "failed" ? FAILED_TIPS[voiceModel.reason] : `The voice model is a file of ${tenthMb(voiceModel.download_bytes)} MB that finds who speaks, and fn8 downloads it after a click.`}
+    >
+      {#snippet actions()}<button class="btn" type="button" onclick={ondownloadvoice}>{voiceModel.state === "failed" ? "Retry" : "Download"}</button>{/snippet}
+    </InfoBar>
+  {/if}
   <div class="sub-head">
     <span class="label">Lines</span>
-    <span class="sub-count" data-content>{lines.length}</span>
+    <span class="sub-count" data-content>{filter === "all" ? lines.length : `${shown.length}/${lines.length}`}</span>
     {#if oldClip}<span class="kind-tag" title="From the mixed sound">Mix</span>{/if}
     <Help
       subject="Lines"
       text={oldClip ? "These lines come from the mixed sound, so game sound can give wrong words." : "Each line shows while its words sound, and a click on a line moves the playhead to it."}
       end
     />
-    <div class="sub-head-end menu-anchor">
-      <button class="icon-btn" type="button" aria-label="More" title="More" aria-haspopup="menu" aria-expanded={moreOpen} bind:this={moreButton} onclick={() => (moreOpen = !moreOpen)}
-        ><Icon name="more" /></button
-      >
-      {#if moreOpen}
-        <Menu
-          aria="Subtitles"
-          end
-          items={[{ label: "Reset style", run: onresetstyle }, null, { label: "Remove subtitles", run: onremovesubtitles }]}
-          onclose={(chosen) => {
-            moreOpen = false;
-            if (!chosen) moreButton?.focus();
-          }}
-        />
+    <div class="sub-head-end">
+      {#if lanes.length > 1}
+        <span class="menu-anchor">
+          <button
+            class="select spk-filter"
+            type="button"
+            aria-haspopup="listbox"
+            aria-expanded={filterOpen}
+            aria-label="Lines of"
+            title="Show the lines of one speaker"
+            data-filter={filterValue}
+            bind:this={filterButton}
+            onclick={() => (filterOpen = !filterOpen)}
+            ><span class="spk-item">{#if typeof filter === "number"}<span class="spk-cell" data-content>{filter}</span><span data-content>{label(filter)}</span>{:else}<span
+                  >{filterText}</span
+                >{/if}</span
+            ><Icon name="down" /></button
+          >
+          {#if filterOpen}
+            <Menu
+              items={filterItems}
+              aria="Lines of"
+              end
+              list
+              onclose={(chosen) => {
+                filterOpen = false;
+                if (!chosen) filterButton?.focus();
+              }}
+            />
+          {/if}
+        </span>
       {/if}
+      <span class="menu-anchor">
+        <button class="icon-btn" type="button" aria-label="More" title="More" aria-haspopup="menu" aria-expanded={moreOpen} bind:this={moreButton} onclick={() => (moreOpen = !moreOpen)}
+          ><Icon name="more" /></button
+        >
+        {#if moreOpen}
+          <Menu
+            aria="Subtitles"
+            end
+            items={[
+              { label: "Split voices", disabled: !canSplitVoices, run: onsplitvoices },
+              { label: "Reset style", run: onresetstyle },
+              null,
+              { label: "Remove subtitles", run: onremovesubtitles },
+            ]}
+            onclose={(chosen) => {
+              moreOpen = false;
+              if (!chosen) moreButton?.focus();
+            }}
+          />
+        {/if}
+      </span>
     </div>
   </div>
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-  <ul class="sub-list" role="listbox" aria-label="Lines" bind:this={list} onkeydown={onListKey}>
-    {#each lines as l, index (index)}
-      {@const off = trackMuted(edits, l.track)}
+  <ul class="sub-list sub-list--speakers" role="listbox" aria-label="Lines" bind:this={list} onkeydown={onListKey}>
+    {#each shown as index (index)}
+      {@const l = lines[index]}
+      {@const number = lineSpeaker(l)}
+      {@const hidden = speakerOf(subtitles, number)?.hidden ?? false}
+      {@const off = hidden || trackMuted(edits, l.track)}
+      {@const doubt = l.unsure !== undefined && !off}
       <!-- svelte-ignore a11y_click_events_have_key_events -->
       <li
         class="sub-row"
         class:is-off={off}
         role="option"
         aria-selected={selected === index}
-        tabindex={(selected ?? 0) === index ? 0 : -1}
-        title="{clock(l.start_ms)} to {clock(l.end_ms)}"
-        data-index={index}
+        tabindex={(selected ?? shown[0]) === index ? 0 : -1}
+        title="{clock(l.start_ms)} to {clock(l.end_ms)} · {label(number)}{hidden ? '. This speaker is hidden.' : doubt ? '. fn8 is not sure of the speaker.' : ''}"
+        data-line={index + 1}
+        data-speaker={number}
         onclick={() => onselect(index)}
         ondblclick={() => {
           onselect(index);
@@ -362,6 +587,7 @@
         }}
       >
         <span class="sub-time" data-content>{clock(l.start_ms)}</span>
+        <span class="spk-cell" class:is-unsure={doubt} data-content>{number}</span>
         {#if editing && selected === index}
           <input
             class="sub-edit"
@@ -370,11 +596,11 @@
             aria-label="Words of line {index + 1}"
             bind:this={input}
             oninput={(event) => {
-              caretWord = wordsBefore(event.currentTarget);
+              oncaret(wordsBefore(event.currentTarget));
               onwords(event.currentTarget.value);
             }}
-            onkeyup={(event) => (caretWord = wordsBefore(event.currentTarget))}
-            onclick={(event) => (caretWord = wordsBefore(event.currentTarget))}
+            onkeyup={(event) => oncaret(wordsBefore(event.currentTarget))}
+            onclick={(event) => oncaret(wordsBefore(event.currentTarget))}
             onkeydown={onTypingKey}
             onblur={() => ontyping(false)}
           />
@@ -384,33 +610,6 @@
       </li>
     {/each}
   </ul>
-  {#if line}
-    <div class="sub-tools" role="toolbar" aria-label="Line">
-      <div class="panel-row">
-        <span class="label">Line</span>
-        <span class="sub-range" data-content>{clock(line.start_ms)} · {seconds(line.end_ms - line.start_ms)}</span>
-        <button class="btn sub-remove" type="button" title="Remove this line (X)" onclick={onremove}>Remove<span class="hint">X</span></button>
-      </div>
-      <div class="panel-row">
-        <button
-          class="btn btn--block"
-          type="button"
-          title="Split this line at the caret (Shift+Enter)"
-          disabled={!canSplit}
-          onpointerdown={(event) => event.preventDefault()}
-          onclick={() => onsplit(editing ? caretWord : null)}><span>Split</span><span class="hint">Shift+Enter</span></button
-        >
-        <button
-          class="btn btn--block"
-          type="button"
-          title="Join with the next line (J)"
-          disabled={selected === null || selected >= lines.length - 1}
-          onpointerdown={(event) => event.preventDefault()}
-          onclick={() => selected !== null && onjoin(selected)}><span>Join</span><span class="hint">J</span></button
-        >
-      </div>
-    </div>
-  {/if}
 {:else}
   {#if view === "novoice"}
     <InfoBar kind="info" title="No voice track" tip="This clip has no Mic track and no Discord track, so fn8 has no voice for subtitles." />

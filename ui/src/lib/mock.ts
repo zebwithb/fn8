@@ -38,8 +38,32 @@ import {
 } from "./mock_highlights";
 import { cardLabel, expiresRoom, gameIsOff } from "./highlights";
 import { MOCK_FONTS, MODEL_DISK_BYTES, MODEL_DOWNLOAD_BYTES, mockTranscript } from "./mock_subtitles";
+import { MOCK_VOICES, mockSplit, mockVoiceBook, NO_VOICE_MODEL, soloSeed, type SpeakerSeed, teamClip, teamSeed, VOICE_MODEL_DOWNLOAD_BYTES, VOICE_MODEL_READY, widowSeed } from "./mock_speakers";
+import { applySpeakerChange, pruneSpeakers, transcriptSubtitles, withCompleteSpeakers } from "./speakers";
 import { DEFAULT_STYLE, voicesOf } from "./subtitles";
-import type { FontFamily, GameProgram, GameScan, GameSource, HighlightGame, HighlightLabel, HighlightsUsage, JobKind, LostDetection, ModelState, ScanGame, SubtitlesRequest, SubtitlesStart, SubtitleStyle, Transcript } from "./types";
+import type {
+  FontFamily,
+  GameProgram,
+  GameScan,
+  GameSource,
+  HighlightGame,
+  HighlightLabel,
+  HighlightsUsage,
+  JobKind,
+  LostDetection,
+  ModelState,
+  ScanGame,
+  SpeakerChange,
+  SpeakerEdit,
+  SubtitlesRequest,
+  SubtitlesStart,
+  Subtitles,
+  SubtitlesStep,
+  SubtitleStyle,
+  Transcript,
+  VoiceInfo,
+  VoiceTrack,
+} from "./types";
 import { fitTarget, stableJson } from "./versions";
 import type {
   AppInfo,
@@ -160,6 +184,22 @@ export const SCENARIOS = [
   "subtitles-download",
   "subtitles-failed",
   "queue-subtitles",
+  // Several speakers (design/v2/screens/editor-speakers*.html, settings-subtitles-voices*.html, spec section 22).
+  // `speakers`: the clip Team wipe has 22 lines of 7 speakers. `speakers-pop`: the same in Word pop with Impact.
+  // `speakers-limit`: the split found 9 voices. (`subtitles` has the Clutch clip with the owner and 1 Discord voice.)
+  // `speakers-1`: the clip Ninja defuse has no Discord track. `speakers-mix`: the old clip Widow 4k, 3 speakers of
+  // its Mix track. `speakers-not-split`: the Clutch clip has lines of an earlier fn8 and no voice split.
+  // `speakers-no-model`: the same, and the voice model is not on the disk. `speakers-running`: the subtitles job of
+  // Team wipe splits the voices at 84%. `speakers-voices-empty`: no voice model and no voice in Settings > Subtitles.
+  "speakers",
+  "speakers-pop",
+  "speakers-limit",
+  "speakers-1",
+  "speakers-mix",
+  "speakers-not-split",
+  "speakers-no-model",
+  "speakers-running",
+  "speakers-voices-empty",
   // The rows Last F8 and Logs of Settings > App (design/v2/screens/settings-app-logs*.html, components-logs.html).
   // `logs-slow`: the export does not end, so `Exporting` stays. `logs-not-copied`: the clipboard did not take the zip.
   // `logs-disk-full`, `logs-no-access`, `logs-failed`: the 3 info bars. `logs-long-path`: a log folder of 52 characters.
@@ -454,6 +494,14 @@ export class MockBackend implements Backend {
   private stopModelDownload: (() => void) | null = null;
   /** The length of the mock model download in milliseconds. The tests make it shorter. */
   modelDownloadMs = MODEL_DOWNLOAD_MS;
+  /** The voice model (WP-SB4): on the disk, as in the Rust MockBackend. */
+  private voiceModelNow: ModelState = VOICE_MODEL_READY;
+  private stopVoiceDownload: (() => void) | null = null;
+  /** After `Remove` of the voice model, for 8 s: `Undo` brings it back. */
+  private removedVoiceModel: number | null = null;
+  /** The voices that the mock remembers (fn8_subtitles::VoiceStore), and the voices of the last `Remove` for 8 s. */
+  private voices: VoiceInfo[] = structuredClone(MOCK_VOICES);
+  private removedVoices: { at: number; voices: VoiceInfo[] } | null = null;
   /** The detection that stopped (`highlights-lost`), until the user turns the game or the highlights off. */
   private lost: LostDetection | null = null;
   /** The games with a detector (fn8_ui::backend::mock_highlight_games). */
@@ -744,15 +792,38 @@ export class MockBackend implements Backend {
     this.jobRunning = this.jobs.some((job) => job.info.state.kind === "running");
   }
 
-  /** The subtitles of the `subtitles-*` scenarios: the states of the mockups of design/v2/spec.md section 18.2. */
+  /**
+   * The voice split of the mock engine on the lines of `transcript` (fn8_ui export_queue
+   * `subtitles_job`): it runs with the voice model on the disk and a `Discord` or `Mix` track
+   * (or the `Mic` track with `Remember voices` on). Returns the transcript with the speakers of
+   * its lines and the split, and the speakers for the edits; no split: the lines as they are.
+   */
+  private withSplit(transcript: Transcript, style: SubtitleStyle): { transcript: Transcript; subtitles: Subtitles } {
+    const plain = { style: structuredClone(style), lines: structuredClone(transcript.lines) };
+    const tracks = transcript.tracks;
+    const splits = this.voiceModelNow.state === "ready" && (tracks.includes("discord") || tracks.includes("mix") || (this.config.subtitles.remember_voices !== false && tracks.includes("mic")));
+    if (!splits || transcript.lines.length === 0) return { transcript, subtitles: plain };
+    const { subtitles, split } = mockSplit(plain, tracks);
+    return { transcript: { ...transcript, lines: structuredClone(subtitles.lines), split }, subtitles };
+  }
+
+  /** The subtitles of the `subtitles-*` and `speakers-*` scenarios: the states of the mockups of design/v2/spec.md sections 18.2 and 22.2. */
   private seedSubtitles() {
     const clutch = this.clips.find((c) => c.title === "Clutch 1v3 on Ascent") as ClipMeta;
     const flick = this.clips.find((c) => c.title === "Flick") as ClipMeta;
     const give = (clip: ClipMeta, style: Partial<SubtitleStyle>, crop: number | null = null) => {
-      const transcript = mockTranscript(clip);
+      const { transcript, subtitles } = this.withSplit(mockTranscript(clip), { ...DEFAULT_STYLE, ...style });
       this.transcripts.set(clip.path, transcript);
-      const edits: ClipEdits = { ...newEdits(clip.duration_ms), crop_9x16: crop, subtitles: { style: { ...DEFAULT_STYLE, ...style }, lines: transcript.lines } };
-      this.edits.set(clip.path, edits);
+      this.edits.set(clip.path, { ...newEdits(clip.duration_ms), crop_9x16: crop, subtitles });
+    };
+    const seed = (clip: ClipMeta, made: SpeakerSeed) => {
+      this.transcripts.set(clip.path, made.transcript);
+      this.edits.set(clip.path, { ...newEdits(clip.duration_ms, clip.tracks.map((t) => t.id)), subtitles: made.subtitles });
+    };
+    const team = () => {
+      const clip = teamClip(this.clipFolder());
+      this.clips.unshift(clip);
+      return clip;
     };
     switch (this.scenario) {
       case "subtitles":
@@ -784,6 +855,46 @@ export class MockBackend implements Backend {
         break;
       case "subtitles-failed":
         this.model = { state: "failed", reason: "network", download_bytes: MODEL_DOWNLOAD_BYTES, disk_bytes: MODEL_DISK_BYTES };
+        break;
+      case "speakers":
+        seed(team(), teamSeed(false, false));
+        break;
+      case "speakers-pop":
+        seed(team(), teamSeed(false, true));
+        break;
+      case "speakers-limit":
+        seed(team(), teamSeed(true, false));
+        break;
+      case "speakers-1": {
+        const solo = this.clips.find((c) => c.path.endsWith("Valorant 2026-12-04 21-12-33.mp4")) as ClipMeta;
+        solo.title = "Ninja defuse";
+        seed(solo, soloSeed());
+        break;
+      }
+      case "speakers-mix":
+        seed(this.clips.find((c) => c.title === "Widow 4k") as ClipMeta, widowSeed());
+        break;
+      case "speakers-no-model":
+        this.voiceModelNow = NO_VOICE_MODEL;
+        this.transcripts.set(clutch.path, mockTranscript(clutch));
+        this.edits.set(clutch.path, { ...newEdits(clutch.duration_ms), subtitles: { style: { ...DEFAULT_STYLE }, lines: mockTranscript(clutch).lines } });
+        break;
+      case "speakers-not-split":
+        // Lines of an earlier fn8: no speaker in the stored edits, and no voice split in the transcript.
+        this.transcripts.set(clutch.path, mockTranscript(clutch));
+        this.edits.set(clutch.path, { ...newEdits(clutch.duration_ms), subtitles: { style: { ...DEFAULT_STYLE }, lines: mockTranscript(clutch).lines } });
+        break;
+      case "speakers-running": {
+        // editor-speakers-running.html: the job of Team wipe has the words and splits the voices; it stays at 84%.
+        const clip = team();
+        const step: SubtitlesStep = { step: "splitting", track: "discord", done_ms: 24_100, total_ms: 30_000 };
+        this.pushSubtitlesJob(clip, "subtitles", { kind: "running", done_ms: 25_200, total_ms: 30_000, step });
+        this.jobRunning = true;
+        break;
+      }
+      case "speakers-voices-empty":
+        this.voiceModelNow = NO_VOICE_MODEL;
+        this.voices = [];
         break;
       default:
         break;
@@ -1481,27 +1592,47 @@ export class MockBackend implements Backend {
   }
 
   /**
-   * One subtitles job (fn8_ui export_queue `run_subtitles` and `store_subtitles`): the mock model
-   * runs over `exportMs`, the transcript stays with the clip, and the lines go into the stored
-   * edits only when the clip has no subtitles then. Each other edit stays.
+   * One subtitles job (fn8_ui export_queue `subtitles_job`): the mock model runs over `exportMs`,
+   * then the voice split (`mockSplit`) when the voice model is on the disk. The transcript stays
+   * with the clip, and the lines go into the stored edits only when the clip has no subtitles
+   * then. A `Split voices` job splits the lines of the stored edits again and writes them; the
+   * owner keeps its name, its color and its hidden state. Each other edit stays.
    */
   private async runSubtitlesJob(job: MockJob) {
     const clip = this.find(job.info.clip_path);
     const totalMs = clip.duration_ms;
+    const voices = voicesOf(clip);
+    const splitTrack: VoiceTrack = voices.includes("discord") ? "discord" : voices[0];
+    const splitOnly = job.info.kind === "split_voices";
     job.info.state = { kind: "running", done_ms: 0, total_ms: totalMs };
     this.emitJobs();
     try {
       if (this.model.state !== "ready") throw new Error("the speech model is not on the disk");
-      await this.encode(job, totalMs);
-      const transcript = mockTranscript(clip);
-      this.transcripts.set(clip.path, transcript);
-      const stored = this.edits.get(clip.path) ?? newEdits(clip.duration_ms);
-      const written = transcript.lines.length > 0 && stored.subtitles === undefined;
-      if (written) {
-        const style = structuredClone(job.config.ui.subtitle_style ?? DEFAULT_STYLE);
-        this.edits.set(clip.path, { ...stored, subtitles: { style, lines: structuredClone(transcript.lines) } });
+      // The first half transcribes, the second half splits (with the voice model); a `Split voices` job only splits.
+      const splits = this.voiceModelNow.state === "ready";
+      await this.encode(job, totalMs, (part) => {
+        const splitting = splitOnly || (splits && part >= 0.5);
+        const local = splitOnly ? part : splits ? (splitting ? part * 2 - 1 : part * 2) : part;
+        return { step: splitting ? "splitting" : "transcribing", track: splitting ? splitTrack : voices[0], done_ms: Math.round(totalMs * local), total_ms: totalMs };
+      });
+      const stored = this.storedEdits(clip.path) ?? newEdits(clip.duration_ms);
+      if (splitOnly) {
+        const transcript = this.transcripts.get(clip.path);
+        if (!transcript || !stored.subtitles) throw new Error("invalid input: the clip has no subtitles");
+        if (!splits) throw new Error("the voice model is not on the disk");
+        const { subtitles, split } = mockSplit(stored.subtitles, transcript.tracks);
+        this.transcripts.set(clip.path, { ...transcript, split });
+        this.edits.set(clip.path, { ...stored, subtitles });
+        job.info.state = { kind: "transcribed", lines: subtitles.lines.length, written: true, split: { speakers: subtitles.speakers?.length ?? 0, voices_found: split.voices_found, recognized: 0 } };
+        return;
       }
-      job.info.state = { kind: "transcribed", lines: transcript.lines.length, written };
+      const style = structuredClone(job.config.ui.subtitle_style ?? DEFAULT_STYLE);
+      const { transcript, subtitles } = this.withSplit(mockTranscript(clip), style);
+      this.transcripts.set(clip.path, transcript);
+      const written = transcript.lines.length > 0 && stored.subtitles === undefined;
+      if (written) this.edits.set(clip.path, { ...stored, subtitles });
+      const summary = transcript.split ? { speakers: subtitles.speakers?.length ?? 0, voices_found: transcript.split.voices_found, recognized: 0 } : undefined;
+      job.info.state = summary ? { kind: "transcribed", lines: transcript.lines.length, written, split: summary } : { kind: "transcribed", lines: transcript.lines.length, written };
     } catch (err) {
       const text = err instanceof Error ? err.message : String(err);
       job.info.state = text === "cancelled" ? { kind: "cancelled" } : { kind: "failed", error: `subtitles failed: ${text}` };
@@ -1566,9 +1697,10 @@ export class MockBackend implements Backend {
 
   /**
    * Progress over `exportMs`, one event for each whole percent like the Rust queue.
-   * `export-slow` stops and waits for Cancel. `export-failed` fails at the end.
+   * `export-slow` stops and waits for Cancel. `export-failed` fails at the end. `stepOf` gives
+   * the part of a subtitles job at each part of the whole job.
    */
-  private encode(job: MockJob, totalMs: number): Promise<void> {
+  private encode(job: MockJob, totalMs: number, stepOf?: (part: number) => SubtitlesStep): Promise<void> {
     const { promise, resolve, reject } = Promise.withResolvers<void>();
     const started = performance.now();
     const stopAt = this.scenario === "export-slow" ? SLOW_EXPORT_STOP : 1;
@@ -1578,7 +1710,9 @@ export class MockBackend implements Backend {
       const percent = Math.floor(part * 100);
       if (percent > sentPercent) {
         sentPercent = percent;
-        job.info.state = { kind: "running", done_ms: Math.round(totalMs * part), total_ms: totalMs };
+        job.info.state = stepOf
+          ? { kind: "running", done_ms: Math.round(totalMs * part), total_ms: totalMs, step: stepOf(part) }
+          : { kind: "running", done_ms: Math.round(totalMs * part), total_ms: totalMs };
         this.emitJobs();
       }
       if (part >= 1) {
@@ -1672,9 +1806,9 @@ export class MockBackend implements Backend {
     if (pending) return { kind: "queued", id: pending.info.id };
     const transcript = this.transcripts.get(clip.path);
     if (transcript && transcript.lines.length > 0) {
-      let edits = this.edits.get(clip.path) ?? newEdits(clip.duration_ms);
+      let edits = this.storedEdits(clip.path) ?? newEdits(clip.duration_ms);
       if (edits.subtitles === undefined) {
-        edits = { ...edits, subtitles: { style: structuredClone(this.config.ui.subtitle_style ?? DEFAULT_STYLE), lines: structuredClone(transcript.lines) } };
+        edits = { ...edits, subtitles: transcriptSubtitles(transcript, structuredClone(this.config.ui.subtitle_style ?? DEFAULT_STYLE)) };
         this.edits.set(clip.path, edits);
       }
       return { kind: "transcript", edits: structuredClone(edits) };
@@ -1694,9 +1828,17 @@ export class MockBackend implements Backend {
     return structuredClone(MOCK_FONTS);
   }
 
+  /** The stored edits of a clip as the engine reads them: stored edits of an earlier build get their speakers (section 22.3 rule 5). */
+  private storedEdits(path: string): ClipEdits | null {
+    const stored = this.edits.get(path);
+    return stored ? withCompleteSpeakers(structuredClone(stored)) : null;
+  }
+
+  /** fn8_ui::speakers::edits_for_editor: the stored edits, and a speaker with no line goes away (the editor closed the clip). */
   async getClipEdits(path: string): Promise<ClipEdits | null> {
     this.find(path);
-    return structuredClone(this.edits.get(path) ?? null);
+    const edits = this.storedEdits(path);
+    return edits?.subtitles ? { ...edits, subtitles: pruneSpeakers(edits.subtitles) } : edits;
   }
 
   async setClipEdits(path: string, edits: ClipEdits | null): Promise<void> {
@@ -1705,9 +1847,124 @@ export class MockBackend implements Backend {
       this.edits.delete(path);
       return;
     }
-    const invalid = validateEdits(edits, clip.duration_ms);
+    const read = withCompleteSpeakers(structuredClone(edits));
+    const invalid = validateEdits(read, clip.duration_ms);
     if (invalid !== null) throw new Error(`invalid input: ${invalid}`);
+    this.edits.set(path, read);
+  }
+
+  /** The stored edits that an earlier fn8 wrote, as a file holds them (a test of the first write of the speakers). */
+  storeOldEdits(path: string, edits: ClipEdits) {
+    this.find(path);
     this.edits.set(path, structuredClone(edits));
+  }
+
+  /** fn8_ui::speakers::edit_speakers: one change of the speakers; it stores nothing. */
+  async editSpeakers(path: string, edits: ClipEdits, change: SpeakerChange): Promise<SpeakerEdit> {
+    this.find(path);
+    const book = mockVoiceBook(this.voices, this.transcripts.get(path) ?? null, this.config.subtitles.remember_voices !== false, (name) => {
+      this.config.subtitles.own_name = name;
+      const own = this.voices.find((v) => v.own);
+      if (own) own.name = name;
+    });
+    return structuredClone(applySpeakerChange(withCompleteSpeakers(structuredClone(edits)), change, book));
+  }
+
+  async voiceModel(): Promise<ModelState> {
+    return structuredClone(this.voiceModelNow);
+  }
+
+  private setVoiceModel(model: ModelState) {
+    this.voiceModelNow = model;
+    this.emit({ type: "voice_model", model: structuredClone(model) });
+  }
+
+  /** `Download` and `Retry` of the voice model: the mock download takes `modelDownloadMs`, with an event for each whole percent. */
+  async downloadVoiceModel(): Promise<ModelState> {
+    if (this.voiceModelNow.state === "ready" || this.voiceModelNow.state === "downloading") return structuredClone(this.voiceModelNow);
+    const total = VOICE_MODEL_DOWNLOAD_BYTES;
+    const started = performance.now();
+    let sent = 0;
+    this.setVoiceModel({ state: "downloading", done_bytes: 0, total_bytes: total });
+    const timer = setInterval(() => {
+      const part = Math.min((performance.now() - started) / this.modelDownloadMs, 1);
+      if (part >= 1) {
+        clearInterval(timer);
+        this.stopVoiceDownload = null;
+        this.setVoiceModel(VOICE_MODEL_READY);
+      } else if (Math.floor(part * 100) > sent) {
+        sent = Math.floor(part * 100);
+        this.setVoiceModel({ state: "downloading", done_bytes: Math.round(total * part), total_bytes: total });
+      }
+    }, 16);
+    this.stopVoiceDownload = () => clearInterval(timer);
+    return structuredClone(this.voiceModelNow);
+  }
+
+  async cancelVoiceModelDownload(): Promise<void> {
+    if (this.voiceModelNow.state !== "downloading") return;
+    this.stopVoiceDownload?.();
+    this.stopVoiceDownload = null;
+    this.setVoiceModel(NO_VOICE_MODEL);
+  }
+
+  async removeVoiceModel(): Promise<ModelState> {
+    if (this.voiceModelNow.state !== "ready") throw new Error("the voice model is not on the disk");
+    this.removedVoiceModel = Date.now();
+    this.setVoiceModel(NO_VOICE_MODEL);
+    return structuredClone(this.voiceModelNow);
+  }
+
+  async undoRemoveVoiceModel(): Promise<ModelState> {
+    const at = this.removedVoiceModel;
+    if (at === null || Date.now() - at > UNDO_REMOVE_MS) throw new Error("invalid input: nothing to undo");
+    this.removedVoiceModel = null;
+    this.setVoiceModel(VOICE_MODEL_READY);
+    return structuredClone(this.voiceModelNow);
+  }
+
+  /** `Split voices` (fn8_ui ExportQueue::split_voices): the job of the clip that waits or runs, or a new job of the kind `split_voices`. */
+  async splitVoices(request: SubtitlesRequest): Promise<number> {
+    const clip = this.find(request.clip_path);
+    const pending = this.jobs.find((j) => j.info.kind !== "export" && j.info.clip_path === clip.path && (j.info.state.kind === "queued" || j.info.state.kind === "running"));
+    if (pending) return pending.info.id;
+    if (this.voiceModelNow.state !== "ready") throw new Error("the voice model is not on the disk");
+    const tracks = voicesOf(clip);
+    if (!tracks.includes("discord") && !tracks.includes("mix")) throw new Error("the clip has no Discord track and no Mix track");
+    if ((this.transcripts.get(clip.path)?.lines.length ?? 0) === 0) throw new Error("invalid input: the clip has no subtitles");
+    const id = this.pushSubtitlesJob(clip, "split_voices");
+    this.emitJobs();
+    void this.runJobs();
+    return id;
+  }
+
+  /** The list `Voices`: the owner first, then A to Z. */
+  async listVoices(): Promise<VoiceInfo[]> {
+    return structuredClone(this.voices).sort((a, b) => Number(b.own) - Number(a.own) || a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+  }
+
+  async removeVoice(id: string): Promise<number> {
+    const gone = this.voices.filter((v) => v.id === id);
+    this.voices = this.voices.filter((v) => v.id !== id);
+    this.removedVoices = { at: Date.now(), voices: gone };
+    return gone.length;
+  }
+
+  async removeAllVoices(): Promise<number> {
+    const gone = this.voices;
+    this.voices = [];
+    this.removedVoices = { at: Date.now(), voices: gone };
+    return gone.length;
+  }
+
+  /** `Undo` of the last `Remove` or `Remove all` of voices within 8 s: the count of voices that came back. */
+  async undoRemoveVoices(): Promise<number> {
+    const removed = this.removedVoices;
+    this.removedVoices = null;
+    if (!removed || Date.now() - removed.at > UNDO_REMOVE_MS) return 0;
+    const back = removed.voices.filter((voice) => this.voices.every((v) => v.id !== voice.id));
+    this.voices.push(...back);
+    return removed.voices.length;
   }
 
   async trackLevels(path: string, track: TrackId, columns: number): Promise<LevelColumn[]> {

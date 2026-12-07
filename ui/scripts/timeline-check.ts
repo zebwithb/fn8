@@ -1,4 +1,4 @@
-// The editor timeline in headless Edge (WP-U2F acceptance 2, WP-U3, WP-U9).
+// The editor timeline in headless Edge (WP-U2F acceptance 2, WP-U3, WP-U9, WP-U12).
 //
 // 1. Drag the playhead by its line (in the filmstrip, below the square) from
 //    0:05 to 0:10. The playhead must end within 1 frame of 0:10, and the start
@@ -7,17 +7,23 @@
 //    the playhead is on the split.
 // 3. A drag of a split moves it (design/v2/spec.md section 6.9 rule 7): from
 //    0:10 to 0:20 within 1 frame.
-// 4. The subtitle lane (design/v2/spec.md sections 18.6, 18.9 and 18.15) of the
-//    clip of the mockups: a click on a bar selects its line and moves the
-//    playhead to its start; the end of the selected bar takes Left (0.1 s) and a
-//    drag, and stops at the next line; a drag of the bar stops at the lines
-//    around it; the keys U, Enter, Shift+Enter, J and X work, and Ctrl+Z undoes
-//    each step. The handles of the clip do not move.
+// 4. The lanes of the subtitles (design/v2/spec.md sections 18.6, 18.9, 22.5 and
+//    22.7) of the clip of the mockups: U opens the workspace; a click on a bar
+//    selects its line and moves the playhead to its start; the end of the
+//    selected bar takes Left (0.1 s) and a drag, and stops at the next line of
+//    its speaker; a drag of the bar stops at the lines of its speaker around it;
+//    the keys Enter, Shift+Enter, J and X work, and Ctrl+Z undoes each step. The
+//    handles of the clip do not move.
 // 5. The highlights lane (design/v2/spec.md section 20.7) of the clip `3 KILLS`
 //    of the mockups: 3 marks, each at its time within 2 px; a click on a mark
 //    moves the playhead to it; N and Shift+N go to the next and the previous
 //    mark; each line runs from the lane to the bottom edge of the video row.
 //    The handles of the clip do not move.
+// 6. The workspace of the clip `Team wipe` (design/v2/spec.md section 22): 7
+//    speaker lanes; the folded workspace is 252 px high at most and the player
+//    160 px high at least at 1280 x 800; a lane folds and unfolds; with the
+//    video, the sound lanes and 3 speaker lanes unfolded, the player keeps
+//    160 px; the keys 1 to 7, U, J, X, Shift+Enter, H, Shift+H and Ctrl+Z.
 //
 // The mock video is 8 s long, but the clips are 60 s and 30 s. The page gets a
 // video element with the clip length and no real seeking, so that the
@@ -29,10 +35,11 @@ import { chromium } from "playwright-core";
 import { createServer } from "vite";
 
 const ROOT = resolve(import.meta.dir, "..");
-const TIME_LIMIT_MS = 120_000;
+const TIME_LIMIT_MS = 240_000;
 const MALENIA = "#/editor/" + encodeURIComponent("C:\\Users\\Sam\\Videos\\fn8\\Elden Ring\\Elden Ring 2026-12-03 23-05-41.mp4");
 const CLUTCH = "#/editor/" + encodeURIComponent("C:\\Users\\Sam\\Videos\\fn8\\Valorant\\Valorant 2026-12-04 21-30-33.mp4");
 const THREE_KILLS = "#/editor/" + encodeURIComponent("C:\\Users\\Sam\\Videos\\fn8\\Highlights\\Valorant 2026-12-04 21-41-33.mp4");
+const TEAM_WIPE = "#/editor/" + encodeURIComponent("C:\\Users\\Sam\\Videos\\fn8\\Overwatch 2\\Overwatch 2 2026-12-05 21-14-08.mp4");
 const DURATION_MS = 60_000;
 const FRAME_MS = 1000 / 60;
 
@@ -149,36 +156,41 @@ try {
     subs.locator(".playhead-grab").evaluate((element) => (parseFloat((element as HTMLElement).style.left) / 100) * 30_000);
   const endOf = async () => Number(await subs.getByRole("slider", { name: "Line end" }).getAttribute("aria-valuenow")) * 1000;
   const startOf = async () => Number(await subs.getByRole("slider", { name: "Line start" }).getAttribute("aria-valuenow")) * 1000;
+  /** A change of the speakers goes through the backend: wait until `count` lines show. */
+  const linesAre = (count: number) => subs.waitForFunction((n) => document.querySelectorAll(".sub-bar").length === n, count, { timeout: 2_000 }).catch(() => undefined);
   expect((await lineCount()) === 10, `the lane has ${await lineCount()} bars, expected 10`);
   await subs.keyboard.press("u");
   expect((await subs.locator(".panel").getAttribute("aria-label")) === "Subtitles", "U did not show the tab Subtitles");
-  await bars.nth(3).click();
+  await subs.locator(".timeline--workspace").waitFor();
+  // In the workspace, line 4 (0:09.0 to 0:10.8) is a line of the owner (Mic); the next line of the owner is line 6 (0:18.8), the one before is line 2 (ends at 0:05.4).
+  const four = subs.locator('.sub-bar[data-line="4"]');
+  await four.click();
   expect(Math.abs((await subsPlayhead()) - 9_000) <= FRAME_MS, `a click on line 4 put the playhead at ${await subsPlayhead()} ms, expected 9000`);
-  expect((await subs.locator('.sub-row[aria-selected="true"]').getAttribute("data-index")) === "3", "the list does not select line 4");
-  // The end of the selected bar: Left takes 0.1 s, a drag far to the right stops at the next line.
+  expect((await subs.locator('.sub-row[aria-selected="true"]').getAttribute("data-line")) === "4", "the list does not select line 4");
+  // The end of the selected bar: Left takes 0.1 s, a drag far to the right stops at the next line of the same speaker.
   const end = subs.getByRole("slider", { name: "Line end" });
   await end.focus();
   await subs.keyboard.press("ArrowLeft");
   expect((await endOf()) === 10_700, `Left on the end of line 4: ${await endOf()} ms, expected 10700`);
-  const lane = (await subs.locator(".tl-row--subs .tl-body").boundingBox())!;
+  const lane = (await subs.locator('.tl-row--speaker[data-speaker="1"] .tl-body').boundingBox())!;
   const endBox = (await end.boundingBox())!;
   await subs.mouse.move(endBox.x + endBox.width / 2, endBox.y + endBox.height / 2);
   await subs.mouse.down();
   await subs.mouse.move(endBox.x + lane.width * 0.4, endBox.y + endBox.height / 2, { steps: 8 });
   await subs.mouse.up();
-  expect((await endOf()) === 12_300, `a drag of the end of line 4 past line 5: ${await endOf()} ms, expected 12300`);
-  // A drag of the bar to the left stops at the end of line 3 (0:08.8).
-  const barBox = (await bars.nth(3).boundingBox())!;
+  expect((await endOf()) === 18_800, `a drag of the end of line 4 past line 6 of the same speaker: ${await endOf()} ms, expected 18800`);
+  // A drag of the bar to the left stops at the end of line 2 of the same speaker (0:05.4), across line 3 of a different speaker.
+  const barBox = (await four.boundingBox())!;
   await subs.mouse.move(barBox.x + barBox.width / 2, barBox.y + barBox.height / 2);
   await subs.mouse.down();
   await subs.mouse.move(barBox.x + barBox.width / 2 - lane.width * 0.3, barBox.y + barBox.height / 2, { steps: 8 });
   await subs.mouse.up();
-  expect((await startOf()) === 8_800, `a drag of line 4 past line 3: start ${await startOf()} ms, expected 8800`);
+  expect((await startOf()) === 5_400, `a drag of line 4 past line 2: start ${await startOf()} ms, expected 5400`);
   await subs.keyboard.press("Control+z");
   await subs.keyboard.press("Control+z");
   await subs.keyboard.press("Control+z");
   expect((await startOf()) === 9_000 && (await endOf()) === 10_800, `3 Undo: line 4 is ${await startOf()} to ${await endOf()} ms, expected 9000 to 10800`);
-  // J joins line 4 with line 5, X removes the selected line, Ctrl+Z brings each back.
+  // J joins line 4 with line 6 (the next line of the owner), X removes the selected line, Ctrl+Z brings each back.
   await subs.locator("body").evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await subs.keyboard.press("j");
   expect((await lineCount()) === 9, `J: ${await lineCount()} lines, expected 9`);
@@ -189,9 +201,10 @@ try {
   await subs.keyboard.press("Control+z");
   expect((await lineCount()) === 10, `Undo of X: ${await lineCount()} lines, expected 10`);
   // Shift+Enter splits line 4 at the playhead when it is between 2 words: 0:09.5, before `he` (0:09.7).
-  await bars.nth(3).click();
+  await four.click();
   for (let i = 0; i < 30; i += 1) await subs.keyboard.press(".");
   await subs.keyboard.press("Shift+Enter");
+  await linesAre(11);
   expect((await lineCount()) === 11, `Shift+Enter at 0:09.5: ${await lineCount()} lines, expected 11`);
   // Enter starts the typing in the selected line, and Enter ends it.
   await subs.keyboard.press("Enter");
@@ -200,8 +213,115 @@ try {
   await subs.keyboard.press("Enter");
   expect((await subs.getByRole("textbox", { name: /^Words of line/ }).count()) === 0, "Enter did not end the typing");
   expect(JSON.stringify(await clipHandles()) === JSON.stringify(handlesBefore), `the subtitle lane moved the clip handles: ${handlesBefore} to ${await clipHandles()}`);
-  console.log(`subtitles: 10 bars, line 4 end Left -> 10700, drag -> 12300, move -> 8800, J/X/Undo/Shift+Enter/Enter ok`);
+  console.log(`subtitles: 10 bars, line 4 end Left -> 10700, drag -> 18800, move -> 5400, J/X/Undo/Shift+Enter/Enter ok`);
   await subs.close();
+
+  // 6. The workspace of the clip `Team wipe` of the mockups of section 22: 7 speaker lanes, the heights at 1280 x 800, a
+  // fold and an unfold, the player that keeps 160 px, the keys 1 to 7, U, J, X, Shift+Enter, H, Shift+H and Ctrl+Z.
+  const team = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await team.addInitScript((durationS: number) => {
+    const times = new WeakMap<HTMLMediaElement, number>();
+    Object.defineProperty(HTMLMediaElement.prototype, "duration", { get: () => durationS });
+    Object.defineProperty(HTMLMediaElement.prototype, "currentTime", {
+      get(this: HTMLMediaElement) {
+        return times.get(this) ?? 0;
+      },
+      set(this: HTMLMediaElement, value: number) {
+        times.set(this, value);
+      },
+    });
+  }, 30);
+  await team.goto(`${base}?theme=dark&mock=speakers${TEAM_WIPE}`);
+  await team.locator(".tl-row--subs").waitFor();
+  const height = async (selector: string) => (await team.locator(selector).first().boundingBox())?.height ?? 0;
+  const selectedSpeaker = () => team.locator('.sub-row[aria-selected="true"]').getAttribute("data-speaker");
+  const teamLines = () => team.locator(".sub-bar").count();
+  const until = (test: () => boolean | Promise<boolean>) => team.waitForFunction(test, null, { timeout: 2_000 }).catch(() => undefined);
+  await team.keyboard.press("u");
+  await team.locator(".timeline--workspace").waitFor();
+  const lanes = await team.locator(".tl-row--speaker").count();
+  expect(lanes === 7, `the workspace has ${lanes} speaker lanes, expected 7`);
+  expect((await team.locator(".statusbar-mode").textContent())?.trim() === "Subtitles", "the status bar does not say Subtitles in the workspace");
+  const folded = await height(".timeline--workspace");
+  const playerFolded = await height(".player");
+  expect(folded <= 252, `the folded workspace with 7 speakers is ${folded} px high, the limit is 252 px`);
+  expect(playerFolded >= 160, `the player is ${playerFolded} px high with 7 folded lanes, the limit is 160 px`);
+  // A fold button: the lane of Mira is 44 px unfolded and 24 px folded again.
+  await team.getByRole("button", { name: "Unfold Mira" }).click();
+  expect(Math.abs((await height('.tl-row--speaker[data-speaker="2"]')) - 44) <= 1, `an unfolded lane is ${await height('.tl-row--speaker[data-speaker="2"]')} px high, expected 44`);
+  await team.getByRole("button", { name: "Fold Mira" }).click();
+  expect(Math.abs((await height('.tl-row--speaker[data-speaker="2"]')) - 24) <= 1, `a folded lane is ${await height('.tl-row--speaker[data-speaker="2"]')} px high, expected 24`);
+  // The video and the sound lanes and 3 speaker lanes unfolded: fn8 folds the lane that the user unfolded first until the player has 160 px.
+  await team.getByRole("button", { name: "Unfold video and sound" }).click();
+  for (const name of ["Mira", "Jonas", "Speaker 4"]) await team.getByRole("button", { name: `Unfold ${name}` }).click();
+  await team.waitForTimeout(100);
+  const playerUnfolded = await height(".player");
+  const open = await team.locator(".tl-row--speaker.is-unfolded").count();
+  expect(playerUnfolded >= 160, `the player is ${playerUnfolded} px high with the video, the sound lanes and ${open} speaker lanes unfolded, the limit is 160 px`);
+  expect(open < 3 && (await team.getByRole("button", { name: "Unfold Mira" }).count()) === 1, `the first unfolded lane (Mira) did not fold for the player (${open} lanes unfolded)`);
+  await team.getByRole("button", { name: "Fold video and sound" }).click();
+  for (const button of await team.getByRole("button", { name: /^Fold / }).all()) await button.click();
+  // The keys 1 to 7: line 7 of Mira goes to each speaker, and Ctrl+Z brings it back to Mira each time.
+  await team.locator('.sub-row[data-line="7"]').click();
+  await team.locator("body").evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  for (const key of ["1", "3", "4", "5", "6", "7"]) {
+    await team.keyboard.press(key);
+    await until(async () => document.querySelector('.sub-row[aria-selected="true"]')?.getAttribute("data-speaker") !== "2");
+    const moved = await selectedSpeaker();
+    expect(moved === key, `the key ${key} moved the selected line to speaker ${moved}`);
+    await team.keyboard.press("Control+z");
+    await until(() => document.querySelector('.sub-row[aria-selected="true"]')?.getAttribute("data-speaker") === "2");
+    if ((await selectedSpeaker()) !== "2") {
+      expect(false, `Ctrl+Z after the key ${key}: the selected line is a line of speaker ${await selectedSpeaker()}, expected 2`);
+      await team.locator('.sub-row[data-line="7"]').click();
+    }
+  }
+  await team.keyboard.press("2");
+  expect((await selectedSpeaker()) === "2", "the key of the own speaker moved the line");
+  // U leaves the workspace, and U opens it again.
+  await team.keyboard.press("u");
+  expect((await team.locator(".timeline--workspace").count()) === 0 && (await team.locator(".tl-row--subs").count()) === 1, "U did not leave the workspace");
+  await team.keyboard.press("u");
+  await team.locator(".timeline--workspace").waitFor();
+  // J joins line 2 of Mira with her next line (line 7), across the lines of other speakers. X removes a line. Ctrl+Z brings each back.
+  await team.locator('.sub-row[data-line="1"]').click();
+  await team.locator("body").evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await team.keyboard.press("j");
+  expect((await teamLines()) === 21, `J: ${await teamLines()} lines, expected 21`);
+  await team.keyboard.press("Control+z");
+  await team.keyboard.press("x");
+  expect((await teamLines()) === 21, `X: ${await teamLines()} lines, expected 21`);
+  await team.keyboard.press("Control+z");
+  expect((await teamLines()) === 22, `Undo of X: ${await teamLines()} lines, expected 22`);
+  // Shift+Enter splits line 7 at 0:09.2, before the word that starts at 0:09.3; both lines keep the speaker.
+  await team.locator('.sub-row[data-line="7"]').click();
+  await team.locator("body").evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  // The click puts the playhead at the start of line 7 (0:08.6): 36 frames to 0:09.2.
+  for (let i = 0; i < 36; i += 1) await team.keyboard.press(".");
+  await team.keyboard.press("Shift+Enter");
+  await until(() => document.querySelectorAll(".sub-bar").length === 23);
+  expect((await teamLines()) === 23, `Shift+Enter at 0:09.2: ${await teamLines()} lines, expected 23`);
+  expect((await team.locator('.tl-row--speaker[data-speaker="2"] .sub-bar').count()) === 5, "the 2 lines of a split do not keep the speaker");
+  await team.keyboard.press("Control+z");
+  await until(() => document.querySelectorAll(".sub-bar").length === 22);
+  expect((await teamLines()) === 22, `Undo of Shift+Enter: ${await teamLines()} lines, expected 22`);
+  // H hides the speaker of the selected line, Shift+H shows only it, a second Shift+H shows each speaker.
+  await team.locator('.sub-row[data-line="7"]').click();
+  await team.locator("body").evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await team.keyboard.press("h");
+  await until(() => document.querySelector('.tl-row--speaker[data-speaker="2"]')?.classList.contains("is-hidden") === true);
+  expect((await team.locator(".tl-row--speaker.is-hidden").count()) === 1, "H did not hide the speaker of the line");
+  await team.keyboard.press("h");
+  await team.keyboard.press("Shift+H");
+  await until(() => document.querySelectorAll(".tl-row--speaker.is-hidden").length === 6);
+  expect((await team.locator(".tl-row--speaker.is-hidden").count()) === 6, `Shift+H: ${await team.locator(".tl-row--speaker.is-hidden").count()} hidden speakers, expected 6`);
+  await team.keyboard.press("Shift+H");
+  await until(() => document.querySelectorAll(".tl-row--speaker.is-hidden").length === 0);
+  expect((await team.locator(".tl-row--speaker.is-hidden").count()) === 0, "a second Shift+H did not show each speaker");
+  console.log(
+    `speakers: 7 lanes, folded workspace ${folded} px (limit 252), player ${playerFolded} px folded and ${playerUnfolded} px unfolded (limit 160), keys 1-7, U, J, X, Shift+Enter, H, Shift+H, Ctrl+Z ok`,
+  );
+  await team.close();
 
   // 5. The highlights lane of the clip `3 KILLS` (kills at 0:19.0, 0:22.4 and 0:26.0 of 0:30).
   const marks = await browser.newPage({ viewport: { width: 1280, height: 800 } });

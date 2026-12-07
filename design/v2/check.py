@@ -472,6 +472,10 @@ PAGE_TEST = r"""([allowedCharacters, noOverflowX, noOverflowY, isSheet, width, h
   // Subtitles (spec section 18): the one element outside a game picture that can have a hue, and its size limit in px.
   const SWATCH_FILL = ".sub-colors > .sub-swatch > i";
   const SWATCH_LIMIT = 24;
+  // The color wheel (spec section 22.19, question 3): its cells and its preview square are content of the video too, but
+  // only in the popover of the wheel. Its frame, its words and its button are gray.
+  const WHEEL_CELL = ".wheel-pop[role=dialog] .wheel-face > .wheel-cell";
+  const WHEEL_PREVIEW = ".wheel-pop[role=dialog] .wheel-preview";
 
   const COLOR_PROPERTIES = ["color", "background-color", "border-top-color", "border-right-color", "border-bottom-color",
     "border-left-color", "outline-color", "text-decoration-color", "caret-color", "column-rule-color", "fill", "stroke",
@@ -506,8 +510,10 @@ PAGE_TEST = r"""([allowedCharacters, noOverflowX, noOverflowY, isSheet, width, h
       }
       if (inFootage(element)) continue;
       for (const property of COLOR_PROPERTIES) {
-        // The fill of a color swatch shows a color of the video (spec section 18): the one exemption.
+        // The fill of a color swatch shows a color of the video (spec section 18): the one exemption, and the wheel of section 22.
         if (property === "background-color" && !pseudo && element.matches(SWATCH_FILL)) continue;
+        if (property === "fill" && !pseudo && element.matches(WHEEL_CELL)) continue;
+        if (property === "background-color" && !pseudo && element.matches(WHEEL_PREVIEW)) continue;
         checkColor(style.getPropertyValue(property), where, property);
       }
       if (!pseudo && element.closest("svg") === null && style.fontFamily !== fontStack) {
@@ -1856,12 +1862,26 @@ PAGE_TEST = r"""([allowedCharacters, noOverflowX, noOverflowY, isSheet, width, h
     }
   }
 
-  // ---- The boxes of the game pictures and of the swatch fills, for the pixel check.
+  // ---- The color wheel (spec section 22.19, question 3): only in its popover (a dialog with a name), a slider with a
+  // name and a value, 1 preview square, and 1 cell of the color now at most. Its frame, words and button are gray (the
+  // color rule above has no exemption for them).
+  for (const face of document.body.querySelectorAll(".wheel-face")) {
+    const pop = face.closest(".wheel-pop");
+    if (pop === null || pop.getAttribute("role") !== "dialog" || nameOf(pop) === "") add(`wheel: ${describe(face)}: the wheel is outside a popover with role="dialog" and a name`);
+    if (face.getAttribute("role") !== "slider" || nameOf(face) === "" || !face.hasAttribute("aria-valuetext")) add(`wheel: ${describe(face)}: the wheel is not a slider with a name and a value (aria-valuetext)`);
+    if (face.querySelectorAll(".wheel-now").length > 1) add(`wheel: ${describe(face)}: 2 cells are the color now`);
+    if (pop !== null && pop.querySelectorAll(".wheel-preview").length !== 1) add(`wheel: ${describe(pop)}: the popover of a wheel has 1 preview square`);
+  }
+  for (const preview of document.body.querySelectorAll(".wheel-preview")) {
+    if (preview.closest(".wheel-pop[role=dialog]") === null) add(`wheel: ${describe(preview)}: a preview square is outside the popover of a wheel`);
+  }
+
+  // ---- The boxes of the game pictures, of the swatch fills and of the wheel, for the pixel check.
   const boxes = [...document.querySelectorAll(".footage")].map((footage) => {
     const box = footage.getBoundingClientRect();
     return [Math.floor(box.left + scrollX) - 1, Math.floor(box.top + scrollY) - 1, Math.ceil(box.right + scrollX) + 1, Math.ceil(box.bottom + scrollY) + 1];
   });
-  for (const fill of document.querySelectorAll(SWATCH_FILL)) {
+  for (const fill of document.querySelectorAll(`${SWATCH_FILL}, .wheel-pop[role=dialog] .wheel-face, ${WHEEL_PREVIEW}`)) {
     const box = fill.getBoundingClientRect();
     boxes.push([Math.floor(box.left + scrollX), Math.floor(box.top + scrollY), Math.ceil(box.right + scrollX), Math.ceil(box.bottom + scrollY)]);
   }
@@ -3070,6 +3090,40 @@ PAGE_CASES += [
     ("a head that shows 3 voices for a list with 1 voice", voice_rows(count="3"), "the head shows 3 voices, and the list has 1"),
     ("no voice and no text that says so", voice_rows(count="0", empty="<div></div>"), "the head shows 0 voices, and the list has 0"),
     ("a voice whose button does not name it", voice_rows(remove="Remove"), "a voice has a name, an accessible name with it, and a button Remove that names it"),
+]
+
+# ---- The color wheel (spec section 22.19, question 3): a popover with 3 cells of the wheel, the frame of the color now,
+# the preview square, the value and Done. Only the cells and the preview square have a hue.
+WHEEL_CELLS = (
+    '<path class="wheel-cell" d="M50 50L50 0L100 0Z" style="fill: #ff3333"/>'
+    '<path class="wheel-cell" d="M50 50L100 0L100 100Z" style="fill: #33e0ff"/>'
+    '<path class="wheel-cell" d="M50 50L100 100L0 100Z" style="fill: #5cff5c"/>'
+)
+WHEEL_FACE = (
+    '<svg class="wheel-face" viewBox="0 0 100 100" role="slider" tabindex="0" aria-label="Hue and lightness" aria-valuetext="Hue 195 · 80%">'
+    f'{WHEEL_CELLS}<path class="wheel-now" d="M50 50L100 0L100 100Z"/></svg>'
+)
+WHEEL_PREVIEW = '<span class="wheel-preview" role="img" aria-label="Preview" style="background-color: #33e0ff"></span>'
+
+
+def wheel(face: str = WHEEL_FACE, preview: str = WHEEL_PREVIEW, value: str = "", done: str = "", frame: str = "", role: str = "dialog") -> str:
+    """The popover of the wheel at the right of a panel."""
+    return (
+        f'<div class="panel" style="height: 260px"><span class="menu-anchor"><button class="btn wheel-btn" type="button" aria-expanded="true">Wheel</button>'
+        f'<div class="wheel-pop" role="{role}" aria-label="Wheel: Color of Mira" style="left: 0; right: auto{frame}">{face}<div class="wheel-side">{preview}'
+        f'<span class="wheel-value" data-content{value}>#33E0FF</span><button class="btn" type="button"{done}>Done</button></div></div></span></div>'
+    )
+
+
+PAGE_CASES += [
+    ("the popover of the color wheel", wheel(), None),
+    ("a frame of the wheel with a hue", wheel(frame="; border-color: rgb(255, 77, 77)"), 'class="wheel-pop">: border-top-color rgb(255, 77, 77) has a hue'),
+    ("a value of the wheel with a hue", wheel(value=' style="color: rgb(51, 224, 255)"'), 'class="wheel-value">: color rgb(51, 224, 255) has a hue'),
+    ("a button of the wheel with a hue", wheel(done=' style="background-color: rgb(92, 255, 92)"'), 'class="btn">: background-color rgb(92, 255, 92) has a hue'),
+    ("a wheel outside a popover", f'<div class="panel">{WHEEL_FACE}</div>', 'class="wheel-cell">: fill rgb(255, 51, 51) has a hue'),
+    ("a wheel in a popover that is not a dialog", wheel(role="group"), "the wheel is outside a popover with role=\"dialog\" and a name"),
+    ("a preview square outside the popover of a wheel", f'<div class="panel">{WHEEL_PREVIEW}</div>', "a preview square is outside the popover of a wheel"),
+    ("a wheel with 2 cells of the color now", wheel(face=WHEEL_FACE.replace("</svg>", '<path class="wheel-now" d="M50 50L50 0L100 0Z"/></svg>')), "2 cells are the color now"),
 ]
 
 
