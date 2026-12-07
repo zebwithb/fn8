@@ -13,6 +13,10 @@
       "health": {
         "kind": "idle"
       },
+      "highlights": {
+        "lost": null,
+        "state": "off"
+      },
       "last_press": null,
       "limit_bytes": 20000000,
       "state": "off",
@@ -33,6 +37,10 @@
       "game_path": null,
       "health": {
         "kind": "ok"
+      },
+      "highlights": {
+        "lost": null,
+        "state": "off"
       },
       "last_press": null,
       "limit_bytes": 20000000,
@@ -55,6 +63,10 @@
       "health": {
         "kind": "ok"
       },
+      "highlights": {
+        "lost": null,
+        "state": "off"
+      },
       "last_press": null,
       "limit_bytes": 20000000,
       "state": "buffering",
@@ -75,6 +87,10 @@
       "game_path": null,
       "health": {
         "kind": "ok"
+      },
+      "highlights": {
+        "lost": null,
+        "state": "off"
       },
       "last_press": null,
       "limit_bytes": 20000000,
@@ -97,6 +113,10 @@
       "health": {
         "kind": "ok"
       },
+      "highlights": {
+        "lost": null,
+        "state": "off"
+      },
       "last_press": null,
       "limit_bytes": 20000000,
       "state": "buffering",
@@ -118,6 +138,10 @@
       "health": {
         "kind": "idle"
       },
+      "highlights": {
+        "lost": null,
+        "state": "off"
+      },
       "last_press": null,
       "limit_bytes": 20000000,
       "state": "off",
@@ -138,6 +162,10 @@
       "game_path": null,
       "health": {
         "kind": "ok"
+      },
+      "highlights": {
+        "lost": null,
+        "state": "off"
       },
       "last_press": null,
       "limit_bytes": 20000000,
@@ -161,6 +189,10 @@
         "kind": "restarting",
         "reason": "no video packet for 5 s"
       },
+      "highlights": {
+        "lost": null,
+        "state": "off"
+      },
       "last_press": null,
       "limit_bytes": 20000000,
       "state": "buffering",
@@ -183,6 +215,10 @@
         "kind": "failed",
         "reason": "no video packet for 5 s after a restart"
       },
+      "highlights": {
+        "lost": null,
+        "state": "off"
+      },
       "last_press": null,
       "limit_bytes": 20000000,
       "state": "error",
@@ -204,6 +240,10 @@
       "health": {
         "kind": "failed",
         "reason": "no video packet for 5 s after a restart"
+      },
+      "highlights": {
+        "lost": null,
+        "state": "off"
       },
       "last_press": null,
       "limit_bytes": 20000000,

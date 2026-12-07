@@ -89,7 +89,11 @@
       },
       "buffer_restarts": 0,
       "buffer_mode": "auto",
-      "version": "0.1.240"
+      "version": "0.1.240",
+      "highlights": {
+        "state": "off",
+        "lost": null
+      }
     }
   },
   {

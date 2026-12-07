@@ -18,9 +18,8 @@ pub const PIPE_BASE_NAME: &str = "fn8";
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Request {
     GetStatus,
-    /// The switch of the window with 2 cells (section 17): `on` true is the same as
-    /// `SetBufferMode { mode: on }`; `on` false stops the buffer by the rules of
-    /// `capture.auto_buffer`.
+    /// An app of an older version: `on` true is `SetBufferMode { mode: on }`, false is
+    /// `SetBufferMode { mode: off }`.
     SetBuffer {
         on: bool,
     },
@@ -125,8 +124,7 @@ pub struct Status {
     #[serde(default)]
     pub game_path: Option<PathBuf>,
     /// fn8 watches for games and no buffer runs (`state` is `Off`): the app shows `Auto`.
-    /// `false` while a buffer runs, and for a real Off (a manual Off with
-    /// `capture.auto_buffer` off). A recorder of an older version sends no such field: it
+    /// `false` while a buffer runs, and in the mode `off`. A recorder of an older version sends no such field: it
     /// reads as `false`. While the buffer records the desktop, `state` is `Buffering` and
     /// `game` is `None`.
     #[serde(default)]
@@ -152,7 +150,7 @@ pub struct Status {
     #[serde(default)]
     pub buffer_restarts: u32,
     /// The state of the buffer that the user selected: the bullet of the tray and the cell of
-    /// the window. `off` also while the switch of the window holds a game off until it closes.
+    /// the window.
     /// A recorder of an older version sends no such field: it reads as `auto`.
     #[serde(default)]
     pub buffer_mode: BufferMode,
