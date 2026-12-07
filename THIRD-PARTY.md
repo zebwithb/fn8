@@ -8,6 +8,7 @@
 | ONNX Runtime (subtitles: `onnxruntime.dll`) | 1.28.2, from the sherpa-onnx 2.0.3 package | MIT ([text](licenses/onnxruntime-MIT.txt)) | [microsoft/onnxruntime](https://github.com/microsoft/onnxruntime) |
 | Parakeet TDT 0.6B v3 (speech model, downloaded on first use, not shipped) | int8 ONNX export | CC-BY-4.0, NVIDIA ([notice](licenses/Parakeet-TDT-0.6B-v3-CC-BY-4.0.txt), [license](https://creativecommons.org/licenses/by/4.0/)); int8 ONNX export by k2-fsa | [nvidia/parakeet-tdt-0.6b-v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), [k2-fsa asr-models](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) |
 | Silero VAD (voice detection, downloaded with the model, not shipped) | `silero_vad.onnx` of sherpa-onnx | MIT ([text](licenses/silero-vad-MIT.txt)) | [snakers4/silero-vad](https://github.com/snakers4/silero-vad) |
+| OpenCV (the method and the constants of its 8-bit Lab colour conversion, written again in Rust for the kill feed detector; no OpenCV file is shipped) | 4.10.0 | Apache-2.0 ([text](LICENSE-APACHE), [copyright notices](https://github.com/opencv/opencv/blob/4.10.0/COPYRIGHT)) | [opencv/opencv 4.10.0](https://github.com/opencv/opencv/tree/4.10.0): `modules/imgproc/src/color_lab.cpp`, `modules/core/src/softfloat.cpp` |
 
 The FFmpeg DLLs are unmodified and loaded at run time. You can replace them with your own build of the same version.
 
