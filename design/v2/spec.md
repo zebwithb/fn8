@@ -4457,7 +4457,7 @@ The mockups of section 18 show the tab `Subtitles` before this section: no speak
 | Folded, unfolded | The 2 heights of a speaker lane (24 px, 44 px), and the 2 states of the video and the sound lanes in the workspace (1 thin row, or their heights of section 6) |
 | Slot | One of the 2 places for a line on the picture: the lower slot and the upper slot |
 | Voice split | The job that finds the speaker of each line of the `Discord` track (or of the `Mix` track of an old clip) |
-| Voice model | The files that the voice split needs. They are a second download, of about 38 MB (invented: WP-SB3 gives the size). |
+| Voice model | The files that the voice split needs. They are a second download: 36.6 MB to download, 35.6 MB on the disk (WP-SB4, measured). The mockups still show `38 MB`: the screens show the size that the engine gives. |
 | Voice print | A list of numbers that the voice model makes from a voice. It is not sound, and nobody can play it. |
 | Voice | A name with its voice prints, which fn8 keeps on this PC. It gives a speaker its name in the next clip. |
 | Recognized | fn8 gave this speaker the name of a voice. The user did not type it. |
@@ -4942,7 +4942,7 @@ More decisions:
 4. A voice print of a friend is data about a person. It stays on this PC, it has no sound, and the owner can remove each voice. No screen says this to the friend.
 5. The first write of speakers into the stored edits of an older clip must keep each other edit and the look of the clip. The package that builds it must prove that: load stored edits with subtitles in a color other than white, with cuts, a speed, a crop, a text item and track volumes, let the rule of section 22.3 (rule 5) write, load the clip again, and compare each value and the picture. This check does not exist yet.
 6. Nobody measured the voice split when this design was made. WP-SB3 gives the numbers. If the split is right for less than about 3 of 4 lines, the fix by hand is the main work, and the keys 1 to 7 and the filter carry it: the design does not depend on a good split.
-7. The 7 colors, the 1.6 text heights between the slots, the 24 px of a lane, the 160 px of the player, the 24 characters of a name and the 38 MB of the voice model are choices or invented values of this design. Nobody saw them on a real clip.
+7. The 7 colors, the 1.6 text heights between the slots, the 24 px of a lane, the 160 px of the player and the 24 characters of a name are choices of this design. Nobody saw them on a real clip. The voice model is 36.6 MB (WP-SB4); the mockups show an older guess of 38 MB.
 8. A line that waits for a free slot (a third speaker at the same time) can be short or can go away. The export and the player must use the same rule, and a test must compare them, as `subtitle_rules.json` does for section 18.
 9. A subtitles job with a voice split takes longer and uses more memory than the job of section 18. The rule of the queue stays: no job starts while a game records, if `Wait for game` is on.
 10. The mockups are static. Nobody used this design with a real voice model, a real party, a real pointer or a real keyboard. The owner must accept the look.
