@@ -385,15 +385,18 @@ def card(item: dict, day: str = "Today", state: str = "", query: str = "", foot:
     """One clip card. `state` is a list of state classes for the mockup, for example "is-hover".
 
     The flag `edited` of the item: the card shows the edited version of the clip (section 16).
+    The value `highlight` of the item: the label of a clip with a highlight (section 20), a cell at the left of the length.
+    The flag `auto`: the clip is in the list Highlights, so it has no star, and the state "is-expiring" adds the cell `Expires next`.
     """
     title, game, over = item["title"], item["game"], item.get("over", False)
     favorite = item.get("favorite", False)
     edited = item.get("edited", False)
+    highlight = item.get("highlight", "")
     line1 = marked(title or game, query)
     line2 = f"{marked(game, query)} · {item['time']}" if title else item["time"]
     seconds = int(item["length"].split(":")[0]) * 60 + int(item["length"].split(":")[1])
     megabytes = f'{item["size"]} of {item["limit"].split()[0]} megabytes'
-    label = f"{title + ', ' if title else ''}{game}, {seconds} seconds, {megabytes}{', over the limit' if over else ''}"
+    label = f"{title + ', ' if title else ''}{game}, {highlight + ', ' if highlight else ''}{seconds} seconds, {megabytes}{', over the limit' if over else ''}"
     file_name = f"{game} {FILE_DAY.get(day, '2026-12-01')} {item['time'].replace(':', '-')}-33.mp4"
     tooltip = f"{file_name} · 1600 x 900 · 60 fps"
     favorite_label = "Unfavorite" if favorite else "Favorite"
@@ -402,6 +405,8 @@ def card(item: dict, day: str = "Today", state: str = "", query: str = "", foot:
             main = button("Fit", cls="btn--primary", attrs=f'aria-label="Fit {item["limit"]}" title="Fit {item["limit"]}"')
         elif item.get("copied"):
             main = button("Copied", icon="check", attrs='aria-live="polite"')
+        elif item.get("auto"):
+            main = button("Keep", cls="keep-btn", attrs='title="Keep (K)"')
         else:
             main = button("Copy")
         foot = f'{badge(item["size"], item["limit"], over, edited)}{main}'
@@ -411,16 +416,25 @@ def card(item: dict, day: str = "Today", state: str = "", query: str = "", foot:
     if "is-rename" in state:
         line1 = f'<input class="input input--title is-focus" type="text" value="{escape(title or "")}" maxlength="80" aria-label="Clip title">'
     selected = "is-selected" in state
+    star = (
+        f'<button class="thumb-cell thumb-fav" type="button" aria-label="{favorite_label}" title="{favorite_label} (F)" '
+        f'aria-pressed="{"true" if favorite else "false"}">{ico("star" if favorite else "star-off")}</button>'
+    )
+    length = data(item["length"], "thumb-cell thumb-length")
+    if item.get("auto"):
+        star = '<span class="thumb-cell thumb-expires">Expires next</span>' if "is-expiring" in state else ""
+        label += ", expires next" if "is-expiring" in state else ""
+    if highlight:
+        length = f'<span class="thumb-end"><span class="thumb-cell thumb-highlight">{highlight}</span>{length}</span>'
     return (
         f'<article class="clip-card{" " + state if state else ""}" tabindex="0" aria-label="{escape(label)}" title="{escape(tooltip)}"'
         f'{SELECTED if selected else ""}>'
         f'<div class="thumb"><div class="footage footage--{SCENES[game]}"></div>'
         f'<label class="thumb-cell thumb-select"><input class="visually-hidden" type="checkbox" aria-label="Select"{" checked" if selected else ""}>'
         f'<span class="check-mark">{ico("check")}</span></label>'
-        f'<button class="thumb-cell thumb-fav" type="button" aria-label="{favorite_label}" title="{favorite_label} (F)" '
-        f'aria-pressed="{"true" if favorite else "false"}">{ico("star" if favorite else "star-off")}</button>'
+        f"{star}"
         f'<button class="thumb-cell thumb-more" type="button" aria-label="More" title="More" aria-haspopup="menu">{ico("more")}</button>'
-        f'{data(item["length"], "thumb-cell thumb-length")}</div>'
+        f"{length}</div>"
         f'<div class="card-body"><h3 class="card-title" data-content>{line1}</h3><p class="card-meta" data-content>{line2}</p></div>'
         f'<div class="card-foot">{foot}</div></article>'
     )
@@ -673,7 +687,7 @@ WAVE_COLUMNS = 240  # the product draws one column for each 3 px of the lane
 WAVE_FLOOR = -48.0  # dB. A level at the floor or below has no height.
 SILENCE = -120.0
 
-# The moments of a 60 s clip, as parts of its length: (center, width, strength) of each fight in the
+# The sounds of a 60 s clip, as parts of its length: (center, width, strength) of each fight in the
 # game, and (start, end, average level in dB) of each time that a person speaks.
 GAME_FIGHTS = [(0.27, 0.06, 0.8), (0.50, 0.065, 0.9), (0.635, 0.04, 1.15), (0.87, 0.05, 0.45)]
 SPEECH = {
@@ -784,13 +798,14 @@ def timeline(
     locked: bool = False,
     subs: tuple[tuple[float, float, str, str], ...] = (),
     subs_tag: str = "",
+    highlights: tuple[tuple[float, str], ...] = (),
 ) -> str:
     """The ruler, the text lane, the video and the sound lanes, with the marks of the edits.
 
     `splits` are the borders between parts. `removed` are the parts that the export drops. `speeds` are parts with
     a speed other than 1x: (start, end, speed). `texts` are text items: (start, end, text, selected). `ghosts` are
     the whole-second ranges that Save copy uses. `subs` are the subtitle lines of section 18: (start, end, text,
-    state), and `subs_tag` is the tag of their source (`Mix`).
+    state), and `subs_tag` is the tag of their source (`Mix`). `highlights` are the highlights of section 20: (time, kind).
     """
 
     def percent(value: float) -> str:
@@ -808,6 +823,8 @@ def timeline(
     frames = f'<div class="frame"><div class="footage footage--{scene}"></div></div>' * 12
     tip = TIP_MIX if tracks[0][0] == "mix" else TIP_TRACKS
     rows = f'<div class="tl-row tl-row--ruler"><div class="tl-head"><span class="label">Tracks</span>{help_tip("Tracks", tip)}</div><div class="tl-body ruler" aria-hidden="true">{labels}</div></div>'
+    if highlights:
+        rows += highlight_lane(highlights, seconds)
     if texts:
         bars = "".join(
             f'<button class="text-bar{" is-selected" if selected else ""}" type="button" style="{span(first, last)}" '
@@ -845,8 +862,9 @@ def timeline(
         for first, last, speed in speeds
     )
     marks += "".join(f'<div class="ghost" style="{span(first, last)}" title="Save copy uses this range"></div>' for first, last in ghosts)
+    marks += "".join(f'<div class="highlight-line" style="left: {percent(time)}"></div>' for time, _ in highlights)
     marks += f'<div class="playhead" style="left: {percent(playhead)}"></div>'
-    classes = "timeline" + (" timeline--text" if texts else "") + (" timeline--subs" if subs else "") + (" is-locked" if locked else "")
+    classes = "timeline" + (" timeline--highlights" if highlights else "") + (" timeline--text" if texts else "") + (" timeline--subs" if subs else "") + (" is-locked" if locked else "")
     return f'<div class="{classes}" style="--seconds: {seconds}">{rows}<div class="tl-over">{marks}</div></div>'
 
 
@@ -1444,7 +1462,7 @@ SWITCH_CELLS = (
 def game_row(row: dict, state: str = "", locked: bool = False, query: str = "", tab_stop: bool = False) -> str:
     """One game of the index: the name, the source, Remove (only for an added program) and the switch.
 
-    `state`: "is-new" (added a moment ago) or "is-focus" (the keyboard focus is on the switch). `locked`: Auto
+    `state`: "is-new" (added in the last 2 s) or "is-focus" (the keyboard focus is on the switch). `locked`: Auto
     start is off, so the switch of a game from the scan is disabled. `tab_stop`: the list is one Tab stop, and
     this row holds it. The switch has the state (aria-checked): the look of the row comes from it.
     """
@@ -2183,7 +2201,7 @@ def queued_panel(main: str) -> str:
 
 
 def editor_export_queued() -> str:
-    """A moment after Export: the button shows Queued for 2 s, the editor is not locked, and the Queue button shows the progress."""
+    """Immediately after Export: the button shows Queued for 2 s, the editor is not locked, and the Queue button shows the progress."""
     main = f'<button class="btn btn--primary btn--large btn--block" type="button" aria-live="polite"><span class="btn-state">{ico("check")}Queued</span></button>'
     return editor(
         "Editor, export queued",
@@ -4417,6 +4435,870 @@ PAGES = {
     "settings-app-logs-press": ("Settings: App, no key press", "The buffer is on, and fn8 saw no press", settings_app_logs_press),
     "components-logs": ("Components: log export", "Each state of the rows Logs and Last F8, the snackbars and the info bars", components_logs),
 }
+
+
+# ---------------------------------------------------------------- highlights (section 20, WP-D15)
+
+# fn8 saves a clip by itself when a highlight happens in a game: a kill, a multi-kill, an ace, a clutch or the
+# death of the player. It finds the highlight in its own recording. Each clip, each time and each number below
+# is invented: build.py runs no detector. The styles of this section are at the end of components.css.
+# The mockups show fn8 with the detectors of 2 games. Valorant comes first, Overwatch 2 after it.
+# This block is after PAGES and adds its pages at its end, so that the older parts of this file do not change.
+
+ICONS.update(
+    {
+        # A highlight: a diamond. A kill is solid, a death is a frame.
+        "highlight": "M8 1.5 L14.5 8 L8 14.5 L1.5 8 Z",
+        "highlight-off": "M8 1.5 L14.5 8 L8 14.5 L1.5 8 Z M8 4.5 L4.5 8 L8 11.5 L11.5 8 Z",
+    }
+)
+
+FILE_DAY.update({"Fri 27 Nov": "2026-11-27", "Thu 26 Nov": "2026-11-26"})
+
+TIP_SAVE_HIGHLIGHTS = "fn8 saves a clip by itself when a highlight happens in a supported game, and F8 works as before."
+TIP_READS = "fn8 looks only at its own recording, so it reads no game memory and puts nothing in the game."
+# One row of Settings > Highlights for each kind of highlight, with its tooltip. The value is the default of the row.
+HIGHLIGHT_ROWS = {
+    "Kill": ("Each kill of yours is in a clip.", False),
+    "Multi-kill": ("2 or more kills in the length of 1 clip: fn8 keeps 1 clip that counts them.", True),
+    "Ace": ("You kill each of the 5 enemies in one round.", True),
+    "Clutch": ("You win a round as the last player of your team who is alive.", True),
+    "Death": ("Your own death, so that you can see how it happened.", False),
+}
+# The cap has 2 tooltips. The row of the settings says where the disk space goes. The meter of the library says what the cap never takes.
+TIP_HIGHLIGHT_CAP = "Over the cap, the oldest clips go to the Recycle Bin: empty it to free the disk space."
+TIP_CAP_METER = "Over the cap, the oldest clips go to the Recycle Bin, but never a clip that you kept."
+TIP_HIGHLIGHT_SOUND = "fn8 plays the save sound when it saves a highlight, at the volume of the section Save."
+TIP_HIGHLIGHT_GAMES = "fn8 finds highlights only in these games, and each row shows if the detection works."
+TIP_HIGHLIGHT_LOST = "fn8 cannot find the kill banner of Valorant, so it saves no highlights until an fn8 update, but F8 works."
+TIP_CAP_LOWER = "The list is over this cap, so the next save moves its oldest clips to the Recycle Bin."
+TIP_NO_HIGHLIGHTS = "fn8 saves a clip here when a highlight happens in Valorant or Overwatch 2, and F8 saves to Clips."
+
+# The settings with the section Highlights, between Games and Subtitles.
+HIGHLIGHT_SECTIONS: dict[str, str] = {}
+for _name, _href in SUB_SECTIONS.items():
+    HIGHLIGHT_SECTIONS[_name] = _href
+    if _name == "Games":
+        HIGHLIGHT_SECTIONS["Highlights"] = "settings-highlights.html"
+
+HIGHLIGHT_LIBRARY_KEYS = [
+    ("Enter", "Edit"),
+    ("Space", "Select"),
+    ("K", "Keep"),
+    ("Ctrl+C", "Copy"),
+    ("F2", "Rename"),
+    ("Del", "Delete"),
+    ("Ctrl+Z", "Undo"),
+    ("Ctrl+A", "Select all"),
+    ("/", "Search"),
+    ("H", "Clips/Highlights"),
+    ("Ctrl+,", "Settings"),
+]
+
+HIGHLIGHT_EDITOR_KEYS = [("N", "Next highlight"), ("Shift+N", "Previous highlight"), ("K", "Keep")]
+
+HIGHLIGHT_CARD_MENU = [
+    ("Keep", "K", "active"),
+    ("Copy", "Ctrl+C", ""),
+    ("Edit", "Enter", ""),
+    ("Select", "Space", ""),
+    ("Rename", "F2", ""),
+    ("Folder", "", ""),
+    None,
+    ("Delete", "Del", ""),
+]
+
+
+def highlights_topbar(active: str, game: str = "", highlights: str = "") -> str:
+    """The top bar of section 17 with the state of the highlights at the end of the recorder status.
+
+    `game`: the game that records, or "" while fn8 waits for a game. `highlights`: "watching" (the tag HIGHLIGHTS),
+    "lost" (a warning mark and the tag NO DETECTION) or "" (no sign: off, or a game with no detector).
+    """
+    if not game:
+        return buffer_topbar(active, "auto")
+    number = next(_status_numbers)
+    status_id = "buffer-status" if number == 1 else f"buffer-status-{number}"
+    full = f"Buffering: {game}, 30 s, 20 MB"
+    sign = ""
+    if highlights == "watching":
+        full += ", highlights on"
+        sign = '<span class="highlight-tag" data-detect="watching">Highlights</span>'
+    elif highlights == "lost":
+        full += ", no highlight detection"
+        sign = mark("warning") + '<span class="highlight-tag" data-detect="lost">No detection</span>'
+    status_html = (
+        f'<div class="status" id="{status_id}" data-state="buffering" data-source="game" role="status" aria-label="{full}" title="{full}">'
+        f'{ico("state-buffering")}<span class="status-text" data-content><span class="status-game">{game}</span><span> · 30 s · 20 MB</span></span>{sign}</div>'
+    )
+    return topbar(active, status_html=status_html, switch_html=buffer_switch("game", True, status_id))
+
+
+# ---- Settings > Highlights.
+
+# The state of the detection in one game: (mark, text of the row, title of the row).
+DETECT = {
+    "ready": ("", "Ready", "fn8 looks for highlights when {game} records"),
+    "watching": ("ok", "Watching", "The detection works in {game} now"),
+    "lost": ("warning", "No detection", "fn8 cannot find the kill banner of {game}"),
+    "unsupported": ("info", "Not supported", "fn8 finds no highlights in {game}, and F8 still saves a clip"),
+    "off": ("", "", "Highlights are off for {game}"),
+}
+
+
+def highlight_game(name: str, detect: str = "ready", tab_stop: bool = False) -> str:
+    """One game of Settings > Highlights: a row of the index (.game) with the state of the detection.
+
+    `detect`: "ready", "watching", "lost", "unsupported" (the game that records has no detector: its switch is
+    off and disabled) or "off" (the user turned the game off). The game that records now has the symbol of Buffering.
+    """
+    kind, word, title = DETECT[detect]
+    now = detect in ("watching", "lost", "unsupported")
+    on = detect not in ("off", "unsupported")
+    state = (mark(kind) if kind else "") + (f"<span>{word}</span>" if word else "")
+    tab = "" if tab_stop else ' tabindex="-1"'
+    toggle = (
+        f'<button class="game-toggle" type="button" role="switch" aria-checked="{"true" if on else "false"}" aria-label="Highlights in {name}"'
+        f'{tab}{" disabled" if detect == "unsupported" else ""}>{SWITCH_CELLS}</button>'
+    )
+    return (
+        f'<li class="game highlight-game" data-detect="{detect}" aria-label="{name}, {word.lower() or "off"}" title="{title.format(game=name)}">'
+        f'<span class="highlight-now">{ico("state-buffering") if now else ""}</span>'
+        f'<span class="game-name" data-content>{name}</span><span class="highlight-state">{state}</span>{toggle}</li>'
+    )
+
+
+def highlight_game_list(rows: list[tuple[str, str]]) -> str:
+    items = "".join(highlight_game(name, detect, index == 0) for index, (name, detect) in enumerate(rows))
+    return f'<ul class="game-list highlight-games" aria-label="Games with highlights">{items}</ul>'
+
+
+def highlight_games(rows: list[tuple[str, str]], tip_open: bool = False) -> str:
+    """The head `Games` with the count of the games that have a detector, and the list."""
+    supported = sum(1 for _, detect in rows if detect != "unsupported")
+    head = (
+        f'<div class="game-head"><div class="setting-name"><span>Games</span>{help_tip("Games", TIP_HIGHLIGHT_GAMES, is_open=tip_open)}'
+        f'{data(str(supported), "game-count")}</div></div>'
+    )
+    return head + highlight_game_list(rows)
+
+
+HIGHLIGHT_GAMES_READY = (("Valorant", "ready"), ("Overwatch 2", "ready"))
+
+
+def highlights_rows(
+    on: bool = True,
+    kinds: dict[str, bool] | None = None,
+    games: tuple[tuple[str, str], ...] = HIGHLIGHT_GAMES_READY,
+    tip: str = "",
+    bar: str = "",
+) -> str:
+    """The rows of Settings > Highlights. Off: 2 rows. `kinds`: the switch of each highlight, or the defaults.
+
+    `tip`: the row whose tooltip is open. `bar`: an info bar below the list of the games.
+    """
+    main = sub_setting("Save highlights", TIP_SAVE_HIGHLIGHTS, switch("Save highlights", on), f'data-highlights="{"on" if on else "off"}"', tip_open=tip == "Save highlights")
+    reads = sub_setting("Reads", TIP_READS, "<span>Own recording only</span>", tip_open=tip == "Reads")
+    if not on:
+        return main + reads
+    kind_rows = "".join(
+        sub_setting(name, text, switch(name, default if kinds is None else kinds[name]), "data-highlight-kind", tip_open=tip == name)
+        for name, (text, default) in HIGHLIGHT_ROWS.items()
+    )
+    cap = sub_setting(
+        "Cap",
+        TIP_HIGHLIGHT_CAP,
+        '<input class="input input--number" type="text" value="10" aria-label="Cap in GB"><span class="field-unit">GB</span>',
+        tip_open=tip == "Cap",
+    )
+    sound = sub_setting("Sound", TIP_HIGHLIGHT_SOUND, switch("Sound", False), tip_open=tip == "Sound")
+    return main + reads + kind_rows + cap + sound + highlight_games(list(games)) + bar
+
+
+def highlights_view(title: str, rows: str, game: str = "", highlights: str = "") -> str:
+    return settings("Highlights", rows, title=title, top=highlights_topbar("settings", game, highlights), sections=HIGHLIGHT_SECTIONS, queue=QUEUE_IDLE)
+
+
+ALL_HIGHLIGHTS = {name: True for name in HIGHLIGHT_ROWS}
+
+
+def lost_bar(tip_cls: str = "") -> str:
+    """The info bar of a game whose detection stopped. Check update looks for a new fn8, Turn off turns the game off."""
+    return infobar(
+        "warning",
+        "No detection",
+        "Valorant · 21:44",
+        TIP_HIGHLIGHT_LOST,
+        button("Check update", cls="btn--primary") + button("Turn off"),
+        role="status",
+        tip_cls=tip_cls,
+    )
+
+
+def settings_highlights() -> str:
+    """Save highlights is on, each highlight is on, and fn8 watches Valorant."""
+    rows = highlights_rows(kinds=ALL_HIGHLIGHTS, games=(("Valorant", "watching"), ("Overwatch 2", "ready")))
+    return highlights_view("Settings, Highlights", rows, "Valorant", "watching")
+
+
+def settings_highlights_off() -> str:
+    """The default: Save highlights is off. The section has 2 rows, and fn8 does no detector work."""
+    return highlights_view("Settings, Highlights, off", highlights_rows(on=False, tip="Save highlights"))
+
+
+def settings_highlights_first() -> str:
+    """The first time that Save highlights turns on: the tooltip of Reads opens by itself. No game runs."""
+    return highlights_view("Settings, Highlights, first use", highlights_rows(tip="Reads"))
+
+
+def settings_highlights_unsupported() -> str:
+    """A game with no detector records: its row is the first row, with Not supported and a switch that is off."""
+    rows = highlights_rows(kinds=ALL_HIGHLIGHTS, games=(("Elden Ring", "unsupported"), *HIGHLIGHT_GAMES_READY))
+    return highlights_view("Settings, Highlights, game with no detector", rows, "Elden Ring")
+
+
+def settings_highlights_lost() -> str:
+    """fn8 records Valorant and cannot find its kill banner: the row, the info bar and the top bar say so."""
+    rows = highlights_rows(kinds=ALL_HIGHLIGHTS, games=(("Valorant", "lost"), ("Overwatch 2", "ready")), bar=lost_bar())
+    return highlights_view("Settings, Highlights, detection lost", rows, "Valorant", "lost")
+
+
+# ---- The library: the 2 lists Clips and Highlights.
+
+
+def highlight_clip(label: str, game: str, time: str, size: str) -> dict:
+    """One clip of the list Highlights. Its length is the clip length of the settings."""
+    return clip(None, game, time, "0:30", size, highlight=label, auto=True)
+
+
+# The newest 12 of 163 clips. The key of a clip in a state table is "game time".
+HIGHLIGHT_DAYS = [
+    (
+        "Today",
+        [
+            highlight_clip("3 kills", "Valorant", "21:41", "18.6"),
+            highlight_clip("Death", "Valorant", "21:39", "17.9"),
+            highlight_clip("Kill", "Valorant", "21:36", "18.2"),
+            highlight_clip("Ace", "Valorant", "21:30", "19.1"),
+            highlight_clip("Clutch", "Valorant", "21:22", "18.8"),
+            highlight_clip("2 kills", "Valorant", "21:15", "18.4"),
+            highlight_clip("Kill", "Valorant", "21:09", "18.0"),
+            highlight_clip("Death", "Valorant", "21:02", "17.7"),
+        ],
+    ),
+    (
+        "Yesterday",
+        [
+            highlight_clip("4 kills", "Valorant", "23:12", "19.3"),
+            highlight_clip("Kill", "Overwatch 2", "22:40", "18.9"),
+            highlight_clip("2 kills", "Overwatch 2", "22:31", "19.0"),
+            highlight_clip("Death", "Valorant", "21:58", "17.5"),
+        ],
+    ),
+]
+
+# The 3 oldest of 536 clips in a list that is full: 57.3 MB. The next 5 clips push them out.
+HIGHLIGHT_OLDEST = [
+    ("Fri 27 Nov", [highlight_clip("Kill", "Valorant", "20:05", "19.1"), highlight_clip("Death", "Valorant", "19:58", "18.8")]),
+    ("Thu 26 Nov", [highlight_clip("2 kills", "Valorant", "22:47", "19.4")]),
+]
+
+HIGHLIGHT_FOLDER = '<button class="link path" type="button" aria-label="Open folder" title="Open folder" data-content>C:\\Users\\Sam\\Videos\\fn8\\Highlights</button>'
+
+
+def list_tabs(current: str, clips: int, highlights: int) -> str:
+    """The 2 lists of the library, at the top of the sidebar. The key H changes the list."""
+    tabs = "".join(
+        f'<button class="list-tab" type="button" role="tab" aria-selected="{"true" if name == current else "false"}" title="{name} (H)">'
+        f'{name}{data(str(count), "nav-count")}</button>'
+        for name, count in (("Clips", clips), ("Highlights", highlights))
+    )
+    return f'<div class="list-tabs" role="tablist" aria-label="Lists">{tabs}</div>'
+
+
+def cap_meter(used: str, percent: int) -> str:
+    """The cap of the list Highlights, in the place of the storage. `used`: GB of the cap of 10 GB."""
+    return (
+        f'<div class="storage cap-meter"><span class="label">Cap{help_tip("Cap", TIP_CAP_METER, "help--up")}</span>'
+        f'{data(f"{used}/10 GB")}'
+        f'<div class="progress" role="progressbar" aria-label="Highlights" aria-valuenow="{percent}" aria-valuemin="0" aria-valuemax="100">'
+        f'<div class="progress-fill" style="width: {percent}%"></div></div></div>'
+    )
+
+
+def highlights_sidebar(tab: str, clips: int, highlights: int, games: list[tuple[str, int]], meter: tuple[str, int]) -> str:
+    rows = [("All games", highlights if tab == "Highlights" else clips)] + games
+    items = "".join(
+        f'<li><a class="nav-item" href="library.html"{CURRENT if name == "All games" else ""}>'
+        f'{data(name) if name != "All games" else "<span>All games</span>"}{data(str(count), "nav-count")}</a></li>'
+        for name, count in rows
+    )
+    end = cap_meter(*meter) if tab == "Highlights" else storage(True)
+    return (
+        f'<aside class="sidebar" aria-label="Lists and games">{list_tabs(tab, clips, highlights)}'
+        f'<nav class="sidebar-section"><span class="label">Games</span><ul>{items}</ul></nav>{end}</aside>'
+    )
+
+
+def highlights_toolbar(expires: int = 0, pressed: bool = False, count: str = "") -> str:
+    """The toolbar of the list Highlights. `expires`: the count of the clips that expire next (the button shows only then)."""
+    only = (
+        f'<button class="btn expires-btn" type="button" aria-pressed="{"true" if pressed else "false"}" title="Only the clips that expire next">'
+        f"Expires next{data(str(expires))}</button>"
+        if expires
+        else ""
+    )
+    return (
+        '<div class="toolbar" role="toolbar" aria-label="Highlights">'
+        '<label class="search"><span class="kbd">/</span><input type="text" placeholder="Search" value="" aria-label="Search highlights"></label>'
+        f"{select('Newest', 'Sort')}{only}"
+        + (f'<div class="toolbar-end">{data(count, "toolbar-count")}</div>' if count else "")
+        + "</div>"
+    )
+
+
+def highlights_selection(count: str, size: str) -> str:
+    """The selection toolbar of the list Highlights: Keep is the primary action."""
+    return (
+        '<div class="toolbar toolbar--selection" role="toolbar" aria-label="Selected clips">'
+        f'<span class="selection-count">{data(count)}selected</span>{data(size, "toolbar-count")}'
+        + button("Keep", "K", "btn--primary")
+        + button("Copy", "Ctrl+C")
+        + icon_button("bin", "Delete", "Del")
+        + '<div class="toolbar-end">'
+        + icon_button("cross", "Clear selection", "Esc", "icon-btn--quiet")
+        + "</div></div>"
+    )
+
+
+HIGHLIGHT_GAME_COUNTS = [("Valorant", 139), ("Overwatch 2", 24)]
+# The list Clips after 1 Keep: 149 clips, 62 of Valorant.
+CLIP_GAME_COUNTS = [(name, count + 1 if name == "Valorant" else count) for name, count in GAMES]
+
+
+def highlights_library(
+    title: str,
+    tab: str = "Highlights",
+    grid: str = "",
+    tool: str = "",
+    bar: str = "",
+    extra: str = "",
+    main: str = "",
+    mode: str = "Library",
+    top: str = "",
+    clips: int = 148,
+    highlights: int = 163,
+    games: list[tuple[str, int]] | None = None,
+    meter: tuple[str, int] = ("3.0", 30),
+) -> str:
+    """The library with its 2 lists. `tab`: the list that shows. `main`: content in the place of the toolbar and the grid.
+
+    `clips` and `highlights`: the counts of the 2 lists. `games`: the games of the list that shows. `meter`: the cap meter.
+    """
+    if games is None:
+        games = HIGHLIGHT_GAME_COUNTS if tab == "Highlights" else GAMES
+    content = main or f'{tool}{bar}<div class="clip-scroll">{grid}</div>{extra}'
+    body = (
+        (top or highlights_topbar("library"))
+        + '<main class="screen"><div class="library-body">'
+        + highlights_sidebar(tab, clips, highlights, games, meter)
+        + f'<section class="library-main" aria-label="{tab}" data-list="{tab.lower()}">{content}</section></div>'
+        + statusbar(mode, HIGHLIGHT_FOLDER if tab == "Highlights" else FOLDER_LINK, queue=QUEUE_IDLE)
+        + "</main>"
+    )
+    return page(title, body)
+
+
+def library_highlights() -> str:
+    """The list Highlights after a session: the label of each clip, Keep, and the cap meter at 30%."""
+    grid = grid_with({"Valorant 21:41": "is-hover"}, days=HIGHLIGHT_DAYS)
+    return highlights_library("Library, Highlights", grid=grid, tool=highlights_toolbar())
+
+
+def library_highlights_full() -> str:
+    """The list is full. Expires next is pressed: the 3 oldest clips, which the next 5 clips push out."""
+    states = {key: "is-expiring" for key in ("Valorant 20:05", "Valorant 19:58", "Valorant 22:47")}
+    return highlights_library(
+        "Library, Highlights, list full",
+        grid=grid_with(states, days=HIGHLIGHT_OLDEST),
+        tool=highlights_toolbar(3, True, "3/536"),
+        highlights=536,
+        games=[("Valorant", 462), ("Overwatch 2", 74)],
+        meter=("10.0", 99),
+    )
+
+
+def library_highlights_select() -> str:
+    """3 clips are selected: Keep (K) keeps all of them."""
+    states = {"Valorant 21:41": "is-selected", "Valorant 21:30": "is-selected is-focus", "Valorant 21:22": "is-selected"}
+    grid = grid_with(states, selecting=True, days=HIGHLIGHT_DAYS)
+    return highlights_library("Library, Highlights, 3 clips selected", grid=grid, tool=highlights_selection("3", "56.5 MB"), mode="Select")
+
+
+def library_highlights_kept() -> str:
+    """After K on the newest clip: the card is in the list Clips, and the snackbar has Undo."""
+    days = [("Today", HIGHLIGHT_DAYS[0][1][1:]), *HIGHLIGHT_DAYS[1:]]
+    return highlights_library(
+        "Library, Highlights, after Keep",
+        grid=grid_with({}, days=days),
+        tool=highlights_toolbar(),
+        extra=snackbar("check", "Kept", actions=button("Undo", "Ctrl+Z")),
+        clips=149,
+        highlights=162,
+        games=[("Valorant", 138), ("Overwatch 2", 24)],
+    )
+
+
+def library_highlights_empty() -> str:
+    """Save highlights is on, fn8 watches Valorant, and the list has no clip yet."""
+    main = (
+        f'<div class="empty"><span class="highlight-hero">{ico("highlight")}</span>'
+        f'<p class="empty-line">No highlights yet{help_tip("No highlights yet", TIP_NO_HIGHLIGHTS)}</p></div>'
+    )
+    return highlights_library(
+        "Library, Highlights, empty",
+        main=main,
+        top=highlights_topbar("library", "Valorant", "watching"),
+        highlights=0,
+        games=[],
+        meter=("0.0", 0),
+    )
+
+
+def library_highlights_clips() -> str:
+    """The list Clips. A kept clip is a clip as each other, and it keeps its label. 3 older clips have a label too."""
+    kept = clip(None, "Valorant", "21:41", "0:30", "18.6", highlight="3 kills")
+    days = [("Today", [kept, *DAYS[0][1]]), *DAYS[1:]]
+    labels = {"Clutch 1v3 on Ascent": {"highlight": "Clutch"}, "Widow 4k": {"highlight": "4 kills"}, "Flick": {"highlight": "Kill"}}
+    return highlights_library(
+        "Library, Clips with kept highlights",
+        tab="Clips",
+        grid=grid_with({}, labels, days=days),
+        tool=toolbar(),
+        clips=149,
+        highlights=162,
+        games=CLIP_GAME_COUNTS,
+    )
+
+
+def library_highlights_lost() -> str:
+    """fn8 records Valorant and cannot find its kill banner: the info bar shows in both lists of the library."""
+    return highlights_library(
+        "Library, Highlights, detection lost",
+        grid=grid_with({}, days=HIGHLIGHT_DAYS),
+        tool=highlights_toolbar(),
+        bar=lost_bar(),
+        top=highlights_topbar("library", "Valorant", "lost"),
+    )
+
+
+# ---- The editor: the highlights lane.
+
+# kind: (name for a screen reader, symbol, word next to the symbol)
+HIGHLIGHT_MARKS = {
+    "kill": ("Kill", "highlight", ""),
+    "death": ("Death", "highlight-off", ""),
+    "ace": ("Ace", "highlight", "Ace"),
+    "clutch": ("Clutch", "highlight", "Clutch"),
+}
+
+# The clip `3 kills`: 3 kills with 4 s or less between them. The clip ends 4 s after the last kill.
+THREE_KILLS = ((19.0, "kill"), (22.4, "kill"), (26.0, "kill"))
+
+
+def highlight_mark(time: float, kind: str, seconds: float) -> str:
+    """One mark of the highlights lane. The word of an ace or a clutch is at the left when it does not fit at the right."""
+    name, icon, word = HIGHLIGHT_MARKS[kind]
+    end = bool(word) and (seconds - time) / seconds < 0.12
+    place = f"right: {(1 - time / seconds) * 100:.3f}%" if end else f"left: {time / seconds * 100:.3f}%"
+    return (
+        f'<button class="highlight-mark{" highlight-mark--end" if end else ""}" type="button" data-kind="{kind}" style="{place}" '
+        f'aria-label="{name} at {clock(time)}" title="{name} · {clock(time)}">{ico(icon)}{f"<span>{word}</span>" if word else ""}</button>'
+    )
+
+
+def highlight_lane(highlights: tuple[tuple[float, str], ...], seconds: float) -> str:
+    """The highlights lane of the timeline: one mark for each highlight in the clip, and the count in the head."""
+    marks = "".join(highlight_mark(time, kind, seconds) for time, kind in highlights)
+    return (
+        '<div class="tl-row tl-row--highlights" role="group" aria-label="Highlights">'
+        f'<div class="tl-head"><span class="label">Highlights</span>{data(str(len(highlights)), "tl-head-data")}</div>'
+        f'<div class="tl-body">{marks}</div></div>'
+    )
+
+
+def keep_button(kept: bool = False) -> str:
+    """Keep in the editor header of a clip of the list Highlights. After the click: Kept, with no action."""
+    if kept:
+        return f'<button class="btn keep-btn" type="button" data-state="kept" aria-disabled="true"><span class="btn-state">{ico("check")}Kept</span></button>'
+    return button("Keep", "K", "keep-btn", 'data-state="keep" title="Keep this clip (K)"')
+
+
+def editor_highlights() -> str:
+    """A clip of the list Highlights in the editor: the highlights lane with 3 kills, the label, and Keep in the header."""
+    panel = (
+        panel_tabs("Export")
+        + version_targets(("18.6", "18.6", "18.6"), "20 MB")
+        + size_meter("18.6", "20 MB", 93, "1600 x 900 · 60 fps · 30.0 s")
+        + infobar("info", "Already fits", tip=TIP_FITS, role="status", tip_cls="help--end")
+        + version_actions("none", quick=False)
+    )
+    return editor(
+        "Editor, highlights",
+        clip_title="Valorant",
+        meta="Fri 4 Dec, 21:41 · 0:30 · 1600 x 900 · 60 fps",
+        clip_badge='<span class="highlight-tag">3 kills</span>' + badge("18.6", "20 MB") + keep_button(),
+        scene="valorant footage--hud",
+        time="<b>0:14.2</b> / 0:30.0",
+        length="30.0 s",
+        length_title="Selection: 0:00.0 to 0:30.0",
+        file="Highlights\\Valorant 2026-12-04 21-41-33.mp4",
+        line=timeline(30, "valorant", 0, 30, 14.2, highlights=THREE_KILLS),
+        panel=panel,
+        panel_label="Export",
+        queue=QUEUE_IDLE,
+        copy=copy_button("original"),
+        top=highlights_topbar("library"),
+    )
+
+
+# ---- The tray and the 2 sheets.
+
+# (Save highlights, the recorder, the line of the menu, the tooltip of the icon)
+TRAY_HIGHLIGHTS = [
+    ("Off", "Each state", "", "No change"),
+    ("On", "fn8 waits for a game, or the desktop records", "Highlights: on", "No change"),
+    ("On", "Valorant records, and the detection works", "Highlights: watching Valorant", "fn8: buffering Valorant, 30 s, 20 MB, highlights on"),
+    ("On", "Valorant records, and fn8 cannot find its kill banner", "Highlights: no detection in Valorant", "fn8: buffering Valorant, 30 s, 20 MB, no highlight detection"),
+    ("On", "Elden Ring records: a game with no detector", "Highlights: not in Elden Ring", "No change"),
+    ("On", "Valorant records, and its switch in Settings > Highlights is off", "Highlights: off for Valorant", "No change"),
+]
+
+
+def tray_menu(status_line: str, highlights_line: str) -> str:
+    """The tray menu of design/spec.md section 4.3 with the line of the highlights below the status line."""
+
+    def info(text: str) -> str:
+        return f'<div class="menu-item" role="menuitem" tabindex="-1" aria-disabled="true">{data(text)}</div>'
+
+    def item(label: str, key: str = "", checked: bool = False) -> str:
+        end = ico("check") if checked else hint(key) if key else ""
+        state = ' aria-checked="true"' if checked else ""
+        return f'<div class="menu-item" role="menuitem" tabindex="-1"{state}><span>{label}</span>{end}</div>'
+
+    separator = '<div class="menu-separator" role="separator"></div>'
+    return (
+        f'<div class="menu" role="menu" aria-label="Tray menu">{info(status_line)}{info(highlights_line) if highlights_line else ""}{separator}'
+        f'{item("Save clip", "F8")}{item("Buffer on", checked=True)}{separator}{item("Open library")}{item("Settings")}{separator}{item("Quit fn8")}</div>'
+    )
+
+
+def tray_highlights() -> str:
+    """The tray with Save highlights on: one line in the menu, a longer tooltip, and no sign at an automatic save."""
+    head = "".join(doc("th", text) for text in ("Save highlights", "The recorder", "Line 2 of the menu", "Tooltip of the icon"))
+    rows = "".join(
+        f'<tr><td data-doc><b>{on}</b></td><td data-doc>{recorder}</td><td data-doc>{line or "No line"}</td><td class="dim" data-doc data-tray-tip>{tooltip}</td></tr>'
+        for on, recorder, line, tooltip in TRAY_HIGHLIGHTS
+    )
+    saves = "".join(
+        f"<tr><td data-doc><b>{name}</b></td><td data-doc>{icon}</td><td data-doc>{sound}</td><td data-doc>{other}</td></tr>"
+        for name, icon, sound, other in (
+            ("F8", "The icon of Saving for 1 s", "The save sound, if Settings > Save > Sound is on", "No change"),
+            ("A highlight", "No change: the icon of Buffering stays", "No sound. With Settings > Highlights > Sound on: the save sound.", "No notification, no pop-up, no window"),
+        )
+    )
+    save_head = "".join(doc("th", text) for text in ("Save", "Tray icon", "Sound", "Other signs"))
+    body = (
+        doc("h1", "fn8 v2 tray: highlights")
+        + doc(
+            "p",
+            "The tray shows the state of the highlights in one line of its menu, below the status line. fn8 shows no notification. "
+            "With Save highlights off, the tray is as before: no line, no word.",
+            "sheet-lead",
+        )
+        + doc("h2", "The line of the menu and the tooltip")
+        + f'<table class="sheet-table"><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table>'
+        + doc("h2", "The menu")
+        + row(
+            specimen("Save highlights off: as before", tray_menu("Buffering: Valorant, 30 s, 20 MB", "")),
+            specimen("fn8 watches Valorant", tray_menu("Buffering: Valorant, 30 s, 20 MB", "Highlights: watching Valorant")),
+            specimen("The detection stopped", tray_menu("Buffering: Valorant, 30 s, 20 MB", "Highlights: no detection in Valorant")),
+            specimen("A game with no detector", tray_menu("Buffering: Elden Ring, 30 s, 20 MB", "Highlights: not in Elden Ring")),
+        )
+        + doc("h2", "A save: F8 and a highlight")
+        + f'<table class="sheet-table"><thead><tr>{save_head}</tr></thead><tbody>{saves}</tbody></table>'
+    )
+    return page("Tray: highlights", body, sheet=True)
+
+
+# ---- The rule that puts highlights into one clip (section 20.3). The pictures of the sheet come from this function.
+
+WAIT = 4  # seconds after a highlight in which the next highlight starts the wait again
+LEAD = 5  # a new clip replaces an older clip only if it shows the first highlight of that clip this many seconds after its start
+ALL_ON = frozenset(HIGHLIGHT_ROWS)
+DEFAULT_ON = frozenset(name for name, (_, default) in HIGHLIGHT_ROWS.items() if default)
+KIND_SWITCH = {"ace": "Ace", "clutch": "Clutch", "death": "Death"}
+
+
+def highlight_clips(highlights: tuple[tuple[float, str], ...], on: frozenset[str] = ALL_ON, seconds: int = 30) -> list[tuple[float, str, bool]]:
+    """The clips that fn8 saves by itself for the highlights of a match: (end, label, replaced) for each clip, oldest first.
+
+    `highlights`: (time, kind) in the order of the time. An ace is the kill that makes it. `on`: the switches of
+    Settings > Highlights that are on. `replaced`: a newer clip shows each highlight of this clip, so fn8 deleted it.
+    """
+
+    def counts(kind: str) -> bool:
+        kill = kind in ("kill", "ace") and bool(on & {"Kill", "Multi-kill"})
+        return kill or KIND_SWITCH.get(kind) in on
+
+    counted = [item for item in highlights if counts(item[1])]
+    clips: list[list] = []  # [end, label, replaced, the highlights that the clip shows]
+    for index, (time, _) in enumerate(counted):
+        if index + 1 < len(counted) and counted[index + 1][0] - time <= WAIT:
+            continue  # the next highlight is in the wait, so the wait starts again
+        end = time + WAIT
+        shown = [item for item in counted if end - seconds <= item[0] <= end]
+        kinds = {kind for _, kind in shown}
+        kills = sum(kind in ("kill", "ace") for _, kind in shown)
+        merge = "Multi-kill" in on  # Multi-kill off: each kill makes a clip KILL, and no clip replaces a clip
+        # The labels from the strongest to the weakest: (label, its switch, the clip shows it).
+        labels = (
+            ("Ace", "Ace", "ace" in kinds),
+            ("Clutch", "Clutch", "clutch" in kinds),
+            (f"{kills} kills", "Multi-kill", kills >= 2),
+            ("Kill", "Kill", kills >= 1),  # also the label of 2 kills or more while Multi-kill is off
+            ("Death", "Death", "death" in kinds),
+        )
+        label = next((label for label, switch_name, shows in labels if shows and switch_name in on), "")
+        if not label:
+            continue  # no label of this clip has its switch on: fn8 saves no clip
+        for older in clips:
+            # No clip replaces a clip DEATH: its use is the time before the death.
+            if merge and older[1] != "Death" and not older[2] and all(item in shown for item in older[3]) and older[3][0][0] >= end - seconds + LEAD:
+                older[2] = True
+        clips.append([end, label, False, shown])
+    return [(end, label, replaced) for end, label, replaced, _ in clips]
+
+
+# The pictures of the rule: (text, seconds on the axis, highlights, switches that are on, labels of the clips that stay).
+RULE_CASES = [
+    ("A. 3 kills in 6.5 s: 1 clip with the label 3 KILLS. It ends 4 s after the last kill.", 60, ((20, "kill"), (23, "kill"), (26.5, "kill")), ALL_ON, ["3 kills"]),
+    (
+        "B. 2 kills with 9 s between them: 1 clip with the label 2 KILLS. It shows both kills, so it replaces the first clip. Kill 1 is at 0:17 of the clip.",
+        60,
+        ((28, "kill"), (37, "kill")),
+        ALL_ON,
+        ["2 kills"],
+    ),
+    ("C. A kill, and your death 2 s later: 1 clip. The label is the strongest highlight (KILL), and the clip has 2 marks.", 60, ((26, "kill"), (28, "death")), ALL_ON, ["Kill"]),
+    (
+        "D. A slow ace, 5 kills in 36 s: 2 clips. 3 KILLS shows kills 1 to 3, and ACE shows kills 3 to 5. The 2 clips share 8 s.",
+        75,
+        ((26, "kill"), (33, "kill"), (40, "kill"), (59, "kill"), (62, "ace")),
+        ALL_ON,
+        ["3 kills", "Ace"],
+    ),
+    ("E. 2 kills with 28 s between them: 2 clips with the label KILL. The second clip starts after kill 1.", 75, ((30, "kill"), (58, "kill")), ALL_ON, ["Kill", "Kill"]),
+    (
+        "F. Kill is off and Multi-kill is on (the default), 2 kills with 9 s between them: no clip after kill 1, and 1 clip 2 KILLS after kill 2.",
+        60,
+        ((28, "kill"), (37, "kill")),
+        DEFAULT_ON,
+        ["2 kills"],
+    ),
+]
+
+# Edge cases of the rule. The integrator decided each of them on 2026-12-07 (section 20.3 of the spec).
+EDGE_CASES = [
+    (
+        "G. 2 kills with 25 s between them: 2 clips. The clip 2 KILLS shows kill 1 at 0:01, so the clip KILL stays. The label counts each kill of the clip.",
+        60,
+        ((30, "kill"), (55, "kill")),
+        ALL_ON,
+        ["Kill", "2 kills"],
+    ),
+    (
+        "H. Kill is on and Multi-kill is off, 2 kills with 9 s between them: 2 clips KILL. Each kill makes a clip, and no clip replaces a clip.",
+        60,
+        ((28, "kill"), (37, "kill")),
+        ALL_ON - {"Multi-kill"},
+        ["Kill", "Kill"],
+    ),
+    (
+        "I. Your death, and a kill 18 s later: 2 clips. No clip replaces a clip DEATH, so it keeps its 26 s before your death.",
+        60,
+        ((30, "death"), (48, "kill")),
+        ALL_ON,
+        ["Death", "Kill"],
+    ),
+]
+
+
+def group_diagram(span: int, highlights: tuple[tuple[float, str], ...], on: frozenset[str], stays: list[str]) -> str:
+    """`span` seconds of a match: the highlights on the time axis, and one bar for each clip that fn8 saves.
+
+    The clips come from highlight_clips(). A clip has the clip length of the settings (30 s). A clip that a newer clip
+    replaced has a dashed frame and the word `replaced`. `stays`: the labels of the clips that stay, as the text of the
+    picture says them. The build stops if the rule gives other clips.
+    """
+    clips = highlight_clips(highlights, on)
+    found = [label for _, label, replaced in clips if not replaced]
+    assert found == stays, f"the rule of section 20.3 gives the clips {found}, and the sheet says {stays}"
+
+    def percent(value: float) -> str:
+        return f"{value / span * 100:.3f}%"
+
+    def bar(index: int, end: float, label: str, replaced: bool) -> str:
+        frame = "border: var(--line) dashed var(--stroke-control)" if replaced else "border: var(--line) solid var(--stroke-control); background: var(--surface-raised)"
+        tag_style = ' style="border-style: dashed; color: var(--text-secondary)"' if replaced else ""
+        return (
+            f'<div style="position: absolute; top: {48 + 24 * index}px; left: {percent(end - 30)}; width: {percent(30)}; height: 20px; display: flex; '
+            f'align-items: center; justify-content: space-between; padding: 0 4px; {frame}">'
+            f'{doc("span", "replaced" if replaced else "30 s", "dim")}<span class="highlight-tag"{tag_style}>{label}</span></div>'
+        )
+
+    ticks = "".join(f'<span style="left: {percent(tick)}" data-doc>{tick // 60}:{tick % 60:02d}</span>' for tick in range(0, span, 10))
+    marks = "".join(highlight_mark(time, kind, span) for time, kind in highlights)
+    bars = "".join(bar(index, *item) for index, item in enumerate(clips))
+    return (
+        f'<div style="position: relative; width: 696px; height: {48 + 24 * len(clips)}px"><div class="ruler" style="--seconds: {span}">{ticks}</div>'
+        f'<div style="position: absolute; top: 24px; right: 0; left: 0; height: 20px">{marks}</div>{bars}</div>'
+    )
+
+
+def components_highlights() -> str:
+    """Each state of section 20 on one sheet, and the rule that puts highlights into one clip."""
+
+    def bar(label: str, game: str = "", highlights: str = "") -> str:
+        return row(specimen(label, f'<div style="width: 800px">{highlights_topbar("library", game, highlights)}</div>'))
+
+    def card_specimen(label: str, item: dict, state: str = "") -> str:
+        return specimen(label, card(item, "Today", state), "specimen--card")
+
+    def wide(label: str, content: str, width: int = 640, room: int = 0) -> str:
+        return specimen(label, f'<div style="width: {width}px; padding-bottom: {room}px">{content}</div>')
+
+    def lane_specimen_of(label: str, highlights: tuple[tuple[float, str], ...], subs: tuple = ()) -> str:
+        return specimen(label, timeline(30, "valorant", 0, 30, 14.2, tracks=[("game", 0, False)], highlights=highlights, subs=subs))
+
+    sample = highlight_clip("3 kills", "Valorant", "21:41", "18.6")
+    kept = clip("Clutch 1v3 on Ascent", "Valorant", "21:30", "0:30", "18.4", favorite=True, highlight="Clutch")
+    body = (
+        doc("h1", "fn8 v2 components: highlights")
+        + doc(
+            "p",
+            "A highlight is a kill, a multi-kill, an ace, a clutch or the death of the player. fn8 finds it in its own recording and saves a clip "
+            'into the list Highlights, with no key press. Save highlights is off by default. Add "#light" to the address for the light theme.',
+            "sheet-lead",
+        )
+        + doc("h2", "Which highlights go into one clip (the rule of the owner, answer 2)")
+        + doc(
+            "p",
+            "Rule: after a highlight, fn8 waits 4 s. A highlight in these 4 s starts the wait again. Then fn8 saves the last 30 s "
+            "(the clip length of the settings). The label counts your kills in these 30 s. A new clip that shows each highlight of an "
+            "older clip, 5 s or more after its start, replaces that clip. Each bar below is one clip. A dashed bar is a clip that fn8 "
+            "replaced: it is gone. A solid diamond is a kill, a frame is a death. Each of the 5 switches is on, if the text does not name a switch.",
+            "sheet-lead",
+        )
+        + "".join(row(specimen(text, group_diagram(span, highlights, on, stays))) for text, span, highlights, on, stays in RULE_CASES)
+        + doc("h2", "Edge cases of the rule (decided by the integrator)")
+        + "".join(row(specimen(text, group_diagram(span, highlights, on, stays))) for text, span, highlights, on, stays in EDGE_CASES)
+        + doc("h2", "Clip card: the label is a cell at the left of the length")
+        + row(
+            card_specimen("List Highlights: Keep is the main button, and the card has no star", sample),
+            card_specimen("Hover: Select and More", sample, "is-hover"),
+            card_specimen("Selected", sample, "is-selected"),
+            card_specimen("Expires next: a dashed frame and a dashed cell", sample, "is-expiring"),
+        )
+        + row(
+            card_specimen("List Clips: a kept clip. It has the star and Copy again.", {**sample, "auto": False}),
+            card_specimen("List Clips: a clip with a title and a label", kept),
+            card_specimen("Label ACE", highlight_clip("Ace", "Valorant", "21:30", "19.1")),
+            card_specimen("Label DEATH", highlight_clip("Death", "Valorant", "21:39", "17.9")),
+        )
+        + doc("h2", "Library: the 2 lists, the cap meter, the toolbar")
+        + row(
+            wide("The list Clips shows", list_tabs("Clips", 148, 163), 208),
+            wide("The list Highlights shows (key H)", list_tabs("Highlights", 148, 163), 208),
+            wide("Counts of 4 digits: each tab shows its whole text", list_tabs("Highlights", 1204, 1038), 208),
+        )
+        + row(
+            wide("Cap meter, 30%", cap_meter("3.0", 30), 208, 48),
+            wide("Cap meter, the list is full", cap_meter("10.0", 99), 208, 48),
+            wide("Cap meter, no clip", cap_meter("0.0", 0), 208, 48),
+        )
+        + row(
+            wide("Toolbar: no clip expires next", highlights_toolbar()),
+            wide("Toolbar: 3 clips expire next", highlights_toolbar(3)),
+        )
+        + row(
+            wide("Toolbar: only the clips that expire next", highlights_toolbar(3, True, "3/536")),
+            wide("Selection toolbar: Keep is the primary action", highlights_selection("3", "56.5 MB")),
+        )
+        + row(
+            specimen("After Keep of 1 clip", snackbar("check", "Kept", actions=button("Undo", "Ctrl+Z"))),
+            specimen("After Keep of a selection", snackbar("check", "Kept", actions=data("3 clips") + button("Undo", "Ctrl+Z"))),
+            specimen("Card menu in the list Highlights", menu(HIGHLIGHT_CARD_MENU, aria="Clip of the list Highlights")),
+            specimen("Keys: the list Highlights", keys_list(HIGHLIGHT_LIBRARY_KEYS)),
+            specimen("Keys: 3 new rows of the editor", keys_list(HIGHLIGHT_EDITOR_KEYS)),
+        )
+        + doc("h2", "Top bar: the state of the highlights at the end of the recorder status")
+        + bar("Save highlights off, or a game with no detector: no sign", "Elden Ring")
+        + bar("fn8 watches Valorant for highlights: the tag HIGHLIGHTS", "Valorant", "watching")
+        + bar("The detection stopped: a warning mark and the tag NO DETECTION", "Valorant", "lost")
+        + bar("A long name of a game: the name gets \"…\", and the tag stays whole", "Tom Clancy's Rainbow Six Siege X", "lost")
+        + bar("No game: the top bar of section 17, with no sign")
+        + doc("h2", "Settings > Highlights: the states of a game")
+        + row(
+            wide(
+                "Ready, Watching, No detection, Not supported, and a game that the user turned off",
+                highlight_game_list([("Valorant", "ready"), ("Valorant", "watching"), ("Valorant", "lost"), ("Elden Ring", "unsupported"), ("Overwatch 2", "off")]),
+            )
+        )
+        + row(
+            wide("Info bar: the detection stopped (library and settings)", lost_bar(), room=48),
+            wide(
+                "Info bar: the new cap is below the size of the list (settings, below the row Cap)",
+                infobar("warning", "Clips expire", "12 clips · 228 MB", TIP_CAP_LOWER, button("Undo"), role="status"),
+                room=48,
+            ),
+        )
+        + doc("h2", "Editor: the highlights lane, and Keep in the header")
+        + row(lane_specimen_of("3 kills. The line of a mark stops at the bottom edge of the video.", THREE_KILLS))
+        + row(lane_specimen_of("A kill and a death: the death is a frame", ((24.4, "kill"), (26.0, "death"))))
+        + row(lane_specimen_of("An ace: the last kill has the word ACE. 2 older kills are in the clip too.", ((12.5, "kill"), (22.8, "kill"), (26.0, "ace"))))
+        + row(lane_specimen_of("A clutch: the mark is at the end of the round", ((18.3, "kill"), (23.1, "kill"), (26.0, "clutch"))))
+        + row(lane_specimen_of("With subtitles: the highlights lane is the first lane below the ruler", THREE_KILLS, sub_states(FLICK_LINES)))
+        + row(
+            specimen("Header: the label of the clip", '<span class="highlight-tag">3 kills</span>'),
+            specimen("Header: Keep (a clip of the list Highlights)", keep_button()),
+            specimen("Header: after Keep", keep_button(True)),
+        )
+        + doc("h2", "The 2 symbols")
+        + row(specimen("A highlight (kill, ace, clutch)", ico("highlight")), specimen("A death", ico("highlight-off")))
+    )
+    return page("Components: highlights", body, sheet=True)
+
+
+PAGES.update(
+    {
+        "settings-highlights": ("Settings: Highlights", "Save highlights is on, and fn8 watches Valorant", settings_highlights),
+        "settings-highlights-off": ("Settings: Highlights, off", "The default: 2 rows, and no detector work", settings_highlights_off),
+        "settings-highlights-first": ("Settings: Highlights, first use", "The tooltip of Reads opens by itself, and no game runs", settings_highlights_first),
+        "settings-highlights-unsupported": ("Settings: Highlights, game with no detector", "Elden Ring records: Not supported", settings_highlights_unsupported),
+        "settings-highlights-lost": ("Settings: Highlights, detection lost", "No detection in Valorant: the row, the info bar, the top bar", settings_highlights_lost),
+        "library-highlights": ("Library: Highlights", "The clips that fn8 saved by itself: labels, Keep, the cap meter", library_highlights),
+        "library-highlights-full": ("Library: Highlights, list full", "The 3 clips that expire next", library_highlights_full),
+        "library-highlights-select": ("Library: Highlights, multi-select", "Keep for 3 clips", library_highlights_select),
+        "library-highlights-kept": ("Library: Highlights, after Keep", "The snackbar Kept with Undo", library_highlights_kept),
+        "library-highlights-empty": ("Library: Highlights, empty", "fn8 watches Valorant, and no highlight happened yet", library_highlights_empty),
+        "library-highlights-clips": ("Library: Clips with kept highlights", "A kept clip keeps its label", library_highlights_clips),
+        "library-highlights-lost": ("Library: Highlights, detection lost", "The info bar No detection", library_highlights_lost),
+        "editor-highlights": ("Editor: highlights", "The highlights lane with 3 kills, the label and Keep", editor_highlights),
+        "tray-highlights": ("Tray: highlights", "The line of the menu and the tooltip in each state", tray_highlights),
+        "components-highlights": ("Components: highlights", "The rule of the clips in 9 pictures, each label, each state", components_highlights),
+    }
+)
 
 
 def index() -> str:
