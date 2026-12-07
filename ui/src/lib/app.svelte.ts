@@ -4,11 +4,18 @@
 import { backend } from "./backend";
 import { exportFailure, fileStem, timeOfDay } from "./format";
 import type { IconName } from "./icons";
-import type { ClipMeta, Config, ModelState, QueuedExport, Status, UpdateInfo } from "./types";
+import type { ClipMeta, Config, ModelState, PcCheck, QueuedExport, Status, UpdateInfo } from "./types";
 import { type CheckState, type DownloadState, UpdateChecker } from "./update_check";
 
 /** How often the window asks for the status while the recorder does not run. */
 const STATUS_POLL_MS = 3_000;
+/**
+ * After the recorder left with no `Exit` (the tray item `Restart`, the restart after an update),
+ * the top bar shows `Restarting` this long, then `Not running` and `Start` (spec section 21.7 rule 8).
+ */
+const RESTART_WAIT_MS = 15_000;
+/** The key of the section of Settings that was open last (spec section 21.8: `Settings` of the tray opens it). */
+const SETTINGS_SECTION_KEY = "fn8.settings.section";
 /** Lifetimes of a snackbar (design/v2/tokens.css). */
 export const SNACKBAR_MS = 4_000;
 export const UNDO_MS = 8_000;
@@ -60,7 +67,60 @@ export const app = $state({
   download: null as DownloadState | null,
   /** The speech model of the subtitles (the event `subtitle_model`), or `null` until it is known. */
   model: null as ModelState | null,
+  /** The time at which the recorder went to the error state, for the info bar `No video`, or `null`. */
+  errorAt: null as number | null,
+  /** The recorder left with no `Exit`: a new recorder starts (spec section 21.7 rule 8). */
+  recorderRestarts: false,
+  /** The PC check of Settings > `PC check` and of the first run (spec section 21). */
+  pc: {
+    /** The last result. `undefined`: not read yet; `null`: the first run after the start of the app is in progress. */
+    check: undefined as PcCheck | null | undefined,
+    /** A run that `Run` or `Retry` started is in progress. */
+    running: false,
+    /** The error text of the last run that failed, or `null`. */
+    error: null as string | null,
+  },
 });
+
+/** The section of Settings that was open last, as its address part (`clip` at first). */
+export function lastSettingsSection(): string {
+  return localStorage.getItem(SETTINGS_SECTION_KEY) ?? "clip";
+}
+
+/** Keeps `section` (its address part) as the section of Settings that was open last. */
+export function keepSettingsSection(section: string) {
+  localStorage.setItem(SETTINGS_SECTION_KEY, section);
+}
+
+/** `Run` and `Retry` of Settings > `PC check`, `Run` of the first run and `PC check` of the info bar `No video`: one run at a time. */
+export async function runPcCheck(): Promise<void> {
+  if (app.pc.running) return;
+  app.pc.running = true;
+  try {
+    app.pc.check = await backend.pcCheck();
+    app.pc.error = null;
+  } catch (err) {
+    app.pc.error = errorText(err);
+  } finally {
+    app.pc.running = false;
+  }
+}
+
+/** Keep `app.pc.check` current: the last result at the start, then each event `pc_check` (also of a run that fn8 starts by itself). */
+export function watchPcCheck(): () => void {
+  const stop = backend.onEvent((event) => {
+    if (event.type === "pc_check") app.pc.check = event.check;
+  });
+  void backend.lastPcCheck().then(
+    (check) => {
+      if (!app.pc.check) app.pc.check = check;
+    },
+    () => {
+      if (app.pc.check === undefined) app.pc.check = null;
+    },
+  );
+  return stop;
+}
 
 /** The name of a clip in the queue and in a snackbar: its title, or the game and the time. */
 export function clipName(clip: ClipMeta): string {
@@ -219,19 +279,36 @@ export function resumeSnack() {
 /** Read the status now. While the recorder does not run, read it again every 3 s. */
 export async function refreshStatus() {
   try {
-    app.status = await backend.status();
+    takeStatus(await backend.status());
   } catch {
-    app.status = null;
+    takeStatus(null);
   }
 }
 
 let pollTimer: number | undefined;
+let restartTimer: number | undefined;
+
+/**
+ * Takes a new status: the time of a new error state, and `Restarting` while a recorder that left
+ * with no `Exit` starts again. A status from the new recorder ends `Restarting`.
+ */
+function takeStatus(status: Status | null) {
+  const before = app.status;
+  if (status?.state === "error" && before?.state !== "error") app.errorAt = Date.now();
+  if (status === null && before) {
+    app.recorderRestarts = true;
+    clearTimeout(restartTimer);
+    restartTimer = window.setTimeout(() => (app.recorderRestarts = false), RESTART_WAIT_MS);
+  }
+  if (status !== null) app.recorderRestarts = false;
+  app.status = status;
+}
 
 /** Keep `app.status` current: events while the recorder runs, polls while it does not. */
 export function watchStatus(): () => void {
   void refreshStatus();
   const stop = backend.onEvent((event) => {
-    if (event.type === "status") app.status = event.status;
+    if (event.type === "status") takeStatus(event.status);
   });
   pollTimer = window.setInterval(() => {
     if (app.status === null) void refreshStatus();
@@ -239,6 +316,7 @@ export function watchStatus(): () => void {
   return () => {
     stop();
     clearInterval(pollTimer);
+    clearTimeout(restartTimer);
   };
 }
 

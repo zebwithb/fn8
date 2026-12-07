@@ -14,8 +14,6 @@ use fn8_types::ipc::Screen;
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 
-use crate::control::BufferAction;
-
 static ICON_OFF: &[u8] = include_bytes!("../../../assets/tray/off.ico");
 static ICON_AUTO: &[u8] = include_bytes!("../../../assets/tray/auto.ico");
 static ICON_BUFFERING: &[u8] = include_bytes!("../../../assets/tray/buffering.ico");
@@ -553,8 +551,8 @@ pub enum TrayAction {
     /// Show the window of the app: on `screen`, or on the screen that it shows (`None`). The
     /// running app gets `Event::ShowWindow`; else fn8 starts `fn8-ui.exe` ([`start_app`]).
     Open(Option<Screen>),
-    /// A request for the buffer (`control::request` from the tray).
-    Buffer(BufferAction),
+    /// A request for the buffer mode (`control::request` from the tray).
+    Buffer(BufferMode),
     /// The recorder starts again: this process ends, and a new one starts after it.
     Restart,
     /// The recorder ends, and the app closes (`Event::Exit`).
@@ -566,7 +564,7 @@ pub fn tray_action(cmd: TrayCommand) -> TrayAction {
     match cmd {
         TrayCommand::OpenApp => TrayAction::Open(None),
         TrayCommand::OpenSettings => TrayAction::Open(Some(Screen::Settings)),
-        TrayCommand::SetBuffer(mode) => TrayAction::Buffer(BufferAction::Mode(mode)),
+        TrayCommand::SetBuffer(mode) => TrayAction::Buffer(mode),
         TrayCommand::Restart => TrayAction::Restart,
         TrayCommand::Exit => TrayAction::Exit,
     }
@@ -1054,14 +1052,10 @@ mod tests {
             ["--screen", "settings"].as_slice()
         );
         assert!(app_args(None).is_empty());
-        for (mode, action) in [
-            (BufferMode::Off, BufferAction::Mode(BufferMode::Off)),
-            (BufferMode::Auto, BufferAction::Mode(BufferMode::Auto)),
-            (BufferMode::On, BufferAction::Mode(BufferMode::On)),
-        ] {
+        for mode in [BufferMode::Off, BufferMode::Auto, BufferMode::On] {
             assert_eq!(
                 tray_action(TrayCommand::SetBuffer(mode)),
-                TrayAction::Buffer(action)
+                TrayAction::Buffer(mode)
             );
         }
         assert_eq!(tray_action(TrayCommand::Restart), TrayAction::Restart);

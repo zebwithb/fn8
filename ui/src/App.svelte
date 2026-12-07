@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
 
-  import { app, loadConfig, showSnack, toggleQueue, watchExports, watchModel, watchStatus, watchUpdates } from "./lib/app.svelte";
+  import { app, lastSettingsSection, loadConfig, showSnack, toggleQueue, watchExports, watchModel, watchPcCheck, watchStatus, watchUpdates } from "./lib/app.svelte";
   import { backend } from "./lib/backend";
   import Snackbar from "./lib/components/Snackbar.svelte";
   import TopBar from "./lib/components/TopBar.svelte";
@@ -13,7 +13,7 @@
   type Route =
     | { screen: "library" }
     | { screen: "editor"; path: string }
-    | { screen: "settings"; section: string; test: boolean }
+    | { screen: "settings"; section: string; test: boolean; change: boolean }
     | { screen: "setup"; step: number };
 
   // Hash routes: #/library, #/editor/<encoded path>, #/settings/<section>[/test], #/setup/<step>.
@@ -21,8 +21,9 @@
     const [, screen = "", rest = ""] = /^#\/([^/]*)\/?(.*)$/.exec(hash) ?? [];
     if (screen === "editor" && rest) return { screen: "editor", path: decodeURIComponent(rest) };
     if (screen === "settings") {
-      const [section = "clip", test] = rest.split("/");
-      return { screen: "settings", section, test: test === "test" };
+      // `#/settings` with no section (the tray item `Settings`, Ctrl+,) opens the section that was open last (spec section 21.8).
+      const [section, step] = rest.split("/");
+      return { screen: "settings", section: section || lastSettingsSection(), test: step === "test", change: step === "change" };
     }
     if (screen === "setup") return { screen: "setup", step: Math.min(Math.max(Number(rest) || 1, 1), 3) };
     return { screen: "library" };
@@ -74,6 +75,7 @@
     const stopUpdates = watchUpdates();
     const stopExports = watchExports();
     const stopModel = watchModel();
+    const stopPcCheck = watchPcCheck();
     void Promise.all([loadConfig(), backend.isFirstRun(), backend.takeUpdated().catch(() => null)]).then(([, first, updated]) => {
       if (first && route.screen !== "setup") location.hash = "#/setup/1";
       else if (updated) {
@@ -91,6 +93,7 @@
       stopUpdates();
       stopExports();
       stopModel();
+      stopPcCheck();
     };
   });
 </script>
@@ -103,7 +106,7 @@
         <Editor path={route.path} />
       {/key}
     {:else if route.screen === "settings"}
-      <Settings section={route.section} startTest={route.test} />
+      <Settings section={route.section} startTest={route.test} startChange={route.change} />
     {:else if route.screen === "setup"}
       <FirstRun step={route.step} />
     {:else}

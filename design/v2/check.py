@@ -52,13 +52,15 @@ Checks:
                 edited version. The Copy button of the editor says what it copies, and
                 it waits only for a Save job. A job of Save as new has the tag New, and
                 the size badge of a done Save has the pencil.
-              - the buffer follows the games (spec section 17): in a top bar, the recorder
-                status has a state and the Buffer switch has a rest state. The switch is
-                on only while the buffer records, and its look gives the same state. The
-                first cell reads Auto or Off, and it agrees with a status that says Auto
-                or Off. A status that records has a source, and only a buffer that
-                records the desktop has the tag Desktop. The switch points to the status
-                (aria-describedby) and says what a click does (title).
+              - the buffer mode (spec sections 17 and 21): in a top bar, the recorder
+                status has a state, and the Buffer cells are a group of the 3 cells Off,
+                Auto and On with exactly 1 selected cell: the mode of the group. The
+                selected cell looks different from the other cells. A status that says
+                Auto has Auto selected, a status that says Off has no Auto selected, and
+                a buffer that records has no Off selected. A status that records has a
+                source, and only a buffer that records the desktop has the tag Desktop.
+                The cells point to the status (aria-describedby), and each cell says what
+                its mode does (title).
               - subtitles (spec section 18): the colors of the subtitles are content of the
                 video. One element outside a game picture can have a hue: the fill of a
                 color swatch (`.sub-colors > .sub-swatch > i`, 24 x 24 px at most, in a
@@ -882,45 +884,42 @@ PAGE_TEST = r"""([allowedCharacters, noOverflowX, noOverflowY, isSheet, width, h
     }
   }
 
-  // ---- The buffer follows the games (spec section 17): the recorder status and the Buffer switch of a top bar agree.
+  // ---- The buffer mode (spec sections 17 and 21): the recorder status and the 3 cells Off, Auto, On of a top bar agree.
   const BUFFER_STATES = ["off", "auto", "buffering", "saving", "error"];
+  const BUFFER_MODES = ["Off", "Auto", "On"];
   for (const bar of document.body.querySelectorAll(".topbar")) {
     const status = bar.querySelector(".status");
-    const toggle = bar.querySelector(".switch");
-    if (status === null || toggle === null) continue; // the top bar of the first run
+    const cells = bar.querySelector(".buffer-mode");
+    if (status === null || cells === null) continue; // the top bar of the first run, or of version 2
     const state = status.getAttribute("data-state");
-    const rest = toggle.getAttribute("data-rest");
-    if (state === null && rest === null) continue; // a top bar of version 2
+    const mode = cells.getAttribute("data-mode");
+    if (state === null && mode === null) continue; // no recorder runs: Not running, and no cell is selected
     const full = nameOf(status);
     const where = `${describe(status)} '${full}'`;
     if (!BUFFER_STATES.includes(state)) {
       add(`buffer: ${where}: the status has no state (data-state: off, auto, buffering, saving or error)`);
       continue;
     }
-    if (rest !== "auto" && rest !== "off") {
-      add(`buffer: ${where}: the Buffer switch has no rest state (data-rest: auto or off)`);
+    const group = cells.querySelector('[role="radiogroup"]');
+    const radios = group === null ? [] : [...group.querySelectorAll('[role="radio"]')];
+    if (group === null || radios.map((radio) => radio.textContent.trim()).join() !== BUFFER_MODES.join()) {
+      add(`buffer: ${where}: the Buffer cells are not a group of the 3 cells Off, Auto and On`);
       continue;
     }
-    const input = toggle.querySelector('input[role="switch"]');
-    const first = toggle.querySelector(".switch-cell--off");
-    const second = toggle.querySelector(".switch-cell--on");
-    if (input === null || first === null || second === null) {
-      add(`buffer: ${where}: the Buffer switch does not have a switch input and 2 cells`);
+    const checked = radios.filter((radio) => radio.getAttribute("aria-checked") === "true");
+    if (checked.length !== 1 || checked[0].textContent.trim().toLowerCase() !== mode) {
+      add(`buffer: ${where}: 1 cell is selected, and it is the mode of the group (data-mode: ${mode})`);
       continue;
     }
-    const word = first.textContent.trim();
-    if (word !== (rest === "auto" ? "Auto" : "Off") || second.textContent.trim() !== "On") {
-      add(`buffer: ${where}: the first cell reads '${word}', and its rest state is ${rest}`);
+    // The selected cell is inverse: its look differs from each other cell.
+    const look = (cell) => getComputedStyle(cell).backgroundColor;
+    if (radios.some((radio) => radio !== checked[0] && look(radio) === look(checked[0]))) {
+      add(`buffer: ${where}: the look of the cells does not show the selected cell (${mode})`);
     }
     const records = state === "buffering" || state === "saving";
-    if (input.checked !== records) add(`buffer: ${where}: the switch is ${input.checked ? "on" : "off"}, and the state is ${state}`);
-    // The bold cell of the switch is its state for the eye.
-    const bold = (cell) => Number(getComputedStyle(cell).fontWeight) >= 700;
-    if (bold(second) !== input.checked || bold(first) === input.checked) {
-      add(`buffer: ${where}: the look of the switch does not show its state (${input.checked ? "on" : "off"})`);
-    }
-    if (state === "auto" && rest !== "auto") add(`buffer: ${where}: the status says Auto, and the first cell of the switch reads Off`);
-    if (state === "off" && rest !== "off") add(`buffer: ${where}: the status says Off, and the first cell of the switch reads Auto`);
+    if (state === "auto" && mode !== "auto") add(`buffer: ${where}: the status says Auto, and the selected cell is ${mode}`);
+    if (state === "off" && mode === "auto") add(`buffer: ${where}: the status says Off, and the selected cell is Auto`);
+    if (records && mode === "off") add(`buffer: ${where}: the buffer records, and the selected cell is Off`);
     if (state === "auto" && !/^Auto\b/.test(full)) add(`buffer: ${where}: the name of the status does not say Auto`);
     if (state === "off" && !/^Off\b/.test(full)) add(`buffer: ${where}: the name of the status does not say Off`);
     const source = status.getAttribute("data-source");
@@ -933,10 +932,10 @@ PAGE_TEST = r"""([allowedCharacters, noOverflowX, noOverflowY, isSheet, width, h
     }
     if (source === "desktop" && !/desktop/i.test(full)) add(`buffer: ${where}: the name of the status does not say that the desktop records`);
     if (status.querySelector("svg") === null) add(`buffer: ${where}: the status has no symbol`);
-    if (status.id === "" || input.getAttribute("aria-describedby") !== status.id) {
-      add(`buffer: ${where}: the Buffer switch does not point to the status (aria-describedby)`);
+    if (status.id === "" || group.getAttribute("aria-describedby") !== status.id) {
+      add(`buffer: ${where}: the Buffer cells do not point to the status (aria-describedby)`);
     }
-    if ((toggle.getAttribute("title") || "").trim() === "") add(`buffer: ${where}: the Buffer switch does not say what a click does (title)`);
+    if (radios.some((radio) => (radio.getAttribute("title") || "").trim() === "")) add(`buffer: ${where}: a cell does not say what its mode does (title)`);
   }
 
   // ---- Subtitles (spec section 18).
@@ -1790,24 +1789,33 @@ def versions(save: str = SAVE_BUTTON, badge: str = BADGE_PLAIN, copy: str = COPY
     )
 
 
+def buffer_cells(mode: str = "Auto", describes: str = "status-a", words: tuple[str, ...] = ("Off", "Auto", "On"), selected: tuple[str, ...] = ()) -> str:
+    """The 3 cells Off, Auto and On of a top bar of spec section 21.16. `selected`: the checked cells, else only `mode`."""
+    checked = selected or (mode,)
+    cells = "".join(
+        f'<button class="segment" type="button" role="radio" aria-checked="{"true" if word in checked else "false"}" title="Select {word}">{word}</button>'
+        for word in words
+    )
+    return (
+        f'<div class="inline-control buffer-mode" data-mode="{mode.lower()}"><span>Buffer</span>'
+        f'<div class="segmented" role="radiogroup" aria-label="Buffer" aria-describedby="{describes}">{cells}</div></div>'
+    )
+
+
 def buffer_bar(
     state: str = ' data-state="auto"',
-    rest: str = "auto",
-    word: str = "Auto",
-    checked: bool = False,
+    mode: str = "Auto",
     tag: bool = False,
     full: str = "Auto. The buffer starts when a game has focus.",
     describes: str = "status-a",
     status_id: str = "status-a",
+    cells: str = "",
 ) -> str:
-    """A top bar of spec section 17 that passes the buffer check: fn8 waits for a game. `state`: the state attributes of the status."""
+    """A top bar of spec sections 17 and 21 that passes the buffer check: fn8 waits for a game. `state`: the state attributes of the status."""
     tag_html = '<span class="kind-tag">Desktop</span>' if tag else ""
     return (
         f'<header class="topbar"><div class="status" id="{status_id}"{state} role="status" aria-label="{full}">{SYMBOL}{tag_html}'
-        f'<span data-content>30 s</span></div><label class="switch" data-rest="{rest}" title="Start now"><span>Buffer</span>'
-        f'<input class="visually-hidden" type="checkbox" role="switch" aria-label="Buffer" aria-describedby="{describes}"{" checked" if checked else ""}>'
-        f'<span class="switch-cells" aria-hidden="true"><span class="switch-cell switch-cell--off">{word}</span>'
-        '<span class="switch-cell switch-cell--on">On</span></span></label></header>'
+        f'<span data-content>30 s</span></div>{cells or buffer_cells(mode, describes)}</header>'
     )
 
 
@@ -2087,32 +2095,41 @@ PAGE_CASES: list[tuple[str, str, str | None]] = [
     ("a Copy button that waits with no Save job", versions(copy=COPY_BUTTON.replace("<button", '<button aria-busy="true"')), "Copy waits for a Save job, and Save is not queued or running"),
     ("a Save meter that shows 20% for 62%", versions(SAVE_RUNNING.replace("width: 62%", "width: 20%")), "the meter of Save shows 20% and its name says 62%"),
     (
-        "2 good top bars: fn8 waits for a game, and the desktop records",
-        buffer_bar() + buffer_bar(RECORDS_DESKTOP, checked=True, tag=True, full="Buffering: the desktop, 30 s, 20 MB", describes="status-b", status_id="status-b"),
+        "2 good top bars: fn8 waits for a game, and On records the desktop",
+        buffer_bar() + buffer_bar(RECORDS_DESKTOP, "On", tag=True, full="Buffering: the desktop, 30 s, 20 MB", describes="status-b", status_id="status-b"),
         None,
     ),
-    ("a status that says Auto next to a switch that reads Off", buffer_bar(rest="off", word="Off"), "the status says Auto, and the first cell of the switch reads Off"),
+    ("a status that says Auto next to the selected cell Off", buffer_bar(mode="Off"), "the status says Auto, and the selected cell is off"),
     (
-        "a status that says Off next to a switch that reads Auto",
-        buffer_bar(' data-state="off"', full="Off. The next game starts the buffer."),
-        "the status says Off, and the first cell of the switch reads Auto",
+        "a status that says Off next to the selected cell Auto",
+        buffer_bar(' data-state="off"', full="Off. The buffer stays off until you select Auto or On."),
+        "the status says Off, and the selected cell is Auto",
     ),
-    ("a Buffer switch that is on while fn8 waits for a game", buffer_bar(checked=True), "the switch is on, and the state is auto"),
-    ("a Buffer switch whose first cell does not read its rest state", buffer_bar(word="Off"), "the first cell reads 'Off', and its rest state is auto"),
-    ("a status with no state next to a Buffer switch with a rest state", buffer_bar(""), "the status has no state"),
-    ("a status that records with no source", buffer_bar(' data-state="buffering"', checked=True, full="Buffering: 30 s, 20 MB"), "a status that records has a source"),
+    ("a buffer that records with the cell Off selected", buffer_bar(RECORDS_GAME, "Off", full="Buffering: Valorant, 30 s, 20 MB"), "the buffer records, and the selected cell is Off"),
+    ("2 selected cells", buffer_bar(cells=buffer_cells(selected=("Auto", "On"))), "1 cell is selected, and it is the mode of the group"),
+    ("a selected cell that is not the mode of the group", buffer_bar(cells=buffer_cells("Auto", selected=("On",))), "1 cell is selected, and it is the mode of the group"),
+    ("a Buffer group with 2 cells", buffer_bar(cells=buffer_cells(words=("Auto", "On"))), "the Buffer cells are not a group of the 3 cells Off, Auto and On"),
+    ("a status with no state next to the Buffer cells", buffer_bar(""), "the status has no state"),
+    ("a status that records with no source", buffer_bar(' data-state="buffering"', full="Buffering: 30 s, 20 MB"), "a status that records has a source"),
     (
         "a game status with the tag Desktop",
-        buffer_bar(RECORDS_GAME, checked=True, tag=True, full="Buffering: Valorant, 30 s, 20 MB"),
+        buffer_bar(RECORDS_GAME, tag=True, full="Buffering: Valorant, 30 s, 20 MB"),
         "only a buffer that records the desktop has the tag Desktop (game, a tag)",
     ),
     (
         "a desktop status with no tag",
-        buffer_bar(RECORDS_DESKTOP, checked=True, full="Buffering: the desktop, 30 s, 20 MB"),
+        buffer_bar(RECORDS_DESKTOP, full="Buffering: the desktop, 30 s, 20 MB"),
         "only a buffer that records the desktop has the tag Desktop (desktop, no tag)",
     ),
     ("an Auto status whose name says Off", buffer_bar(full="Off. Starts when a game has focus."), "the name of the status does not say Auto"),
-    ("a Buffer switch that does not point to the status", buffer_bar(describes="status-none"), "the Buffer switch does not point to the status"),
+    ("Buffer cells that do not point to the status", buffer_bar(describes="status-none"), "the Buffer cells do not point to the status"),
+    ("a Buffer cell with no title", buffer_bar(cells=buffer_cells().replace(' title="Select Off"', "")), "a cell does not say what its mode does"),
+    (
+        "a selected cell that looks as the other cells",
+        "<style>.bad .segment { background: transparent !important; }</style>"
+        + buffer_bar(cells=buffer_cells().replace('class="inline-control buffer-mode"', 'class="inline-control buffer-mode bad"')),
+        "the look of the cells does not show the selected cell",
+    ),
     ("a Save as new job with no tag", queue(JOB_NEW_RUNNING.replace('<span class="kind-tag">New</span>', ""), JOB_SAVE_DONE), "only a Save as new job has the tag New (new)"),
     ("a done Save job with no pencil on its size badge", queue(JOB_NEW_RUNNING, JOB_SAVE_DONE.replace(BADGE_EDITED, BADGE_PLAIN)), "the size badge of a done Save has the pencil"),
     ("a Save job with a name that says Save as new", queue(JOB_NEW_RUNNING, JOB_SAVE_DONE.replace("Clip B, Save,", "Clip B, Save as new,")), "the accessible name does not say Save"),
@@ -2301,14 +2318,11 @@ HIGHLIGHT_SIGN = '<span class="highlight-tag" data-detect="watching">Highlights<
 HIGHLIGHT_SIGN_LOST = f'<span class="mark mark--mid" role="img" aria-label="Warning">{SYMBOL}</span><span class="highlight-tag" data-detect="lost">No detection</span>'
 
 
-def highlight_status(state: str = RECORDS_GAME, full: str = "Buffering: Valorant, 30 s, 20 MB, highlights on", sign: str = HIGHLIGHT_SIGN, checked: bool = True) -> str:
+def highlight_status(state: str = RECORDS_GAME, full: str = "Buffering: Valorant, 30 s, 20 MB, highlights on", sign: str = HIGHLIGHT_SIGN) -> str:
     """A top bar of spec section 17 with the sign of the highlights at the end of the recorder status."""
     return (
         f'<header class="topbar"><div class="status" id="status-m"{state} role="status" aria-label="{full}">{SYMBOL}<span data-content>30 s</span>{sign}</div>'
-        '<label class="switch" data-rest="auto" title="Stop for this game"><span>Buffer</span>'
-        f'<input class="visually-hidden" type="checkbox" role="switch" aria-label="Buffer" aria-describedby="status-m"{" checked" if checked else ""}>'
-        '<span class="switch-cells" aria-hidden="true"><span class="switch-cell switch-cell--off">Auto</span>'
-        '<span class="switch-cell switch-cell--on">On</span></span></label></header>'
+        f'{buffer_cells("Auto", "status-m")}</header>'
     )
 
 
@@ -2368,7 +2382,7 @@ PAGE_CASES += [
     ("Save highlights with a switch that disagrees", highlights_section("on", ""), "that agrees with its switch"),
     (
         "the tag HIGHLIGHTS while fn8 waits for a game",
-        highlight_status(' data-state="auto"', "Auto. The buffer starts when a game has focus.", checked=False),
+        highlight_status(' data-state="auto"', "Auto. The buffer starts when a game has focus."),
         "the sign of the highlights shows only while a game records",
     ),
     ("the tag NO DETECTION with no warning mark", highlight_status(full="Buffering: Valorant, 30 s, 20 MB, no highlight detection", sign=HIGHLIGHT_SIGN.replace("watching", "lost")), "the tag NO DETECTION has the warning mark"),
@@ -2472,16 +2486,13 @@ def health_bar(
     attrs: str = ' data-state="buffering" data-source="game" data-health="restarting"',
     inner: str = PC_WAIT + "<span>Restarting</span>",
     full: str = "No video from Valorant for 5 s. fn8 restarts the buffer.",
-    checked: bool = True,
+    mode: str = "On",
     cls: str = "",
 ) -> str:
     """A top bar whose buffer is on and gets no video: fn8 restarts the buffer."""
     return (
         f'<header class="topbar"><div class="status{cls}" id="status-h"{attrs} role="status" aria-label="{full}">{inner}</div>'
-        '<label class="switch" data-rest="auto" title="Stop for this game"><span>Buffer</span>'
-        f'<input class="visually-hidden" type="checkbox" role="switch" aria-label="Buffer" aria-describedby="status-h"{" checked" if checked else ""}>'
-        '<span class="switch-cells" aria-hidden="true"><span class="switch-cell switch-cell--off">Auto</span>'
-        '<span class="switch-cell switch-cell--on">On</span></span></label></header>'
+        f'{buffer_cells(mode, "status-h")}</header>'
     )
 
 
@@ -2557,7 +2568,7 @@ PAGE_CASES += [
         "a finding does not stop the first run",
     ),
     ("a status that reads Restarting with no health", health_bar(' data-state="buffering" data-source="game"'), 'a status that says Restarting has data-health="restarting"'),
-    ("a buffer that restarts with a switch that is off", health_bar(checked=False), "the switch is off, and the state is buffering"),
+    ("a buffer that restarts with the cell Off selected", health_bar(mode="Off"), "the buffer records, and the selected cell is Off"),
     ("a buffer that restarts with the name of a good buffer", health_bar(full="Buffering: Valorant, 30 s, 20 MB"), "a buffer that restarts has the state buffering"),
     (
         "a restart that did not help with the state buffering",

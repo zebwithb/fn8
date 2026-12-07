@@ -386,7 +386,8 @@ mark {
   font-weight: 700;
 }
 
-.topbar .switch {
+/* The 3 cells Off, Auto and On of the buffer (design/v2/spec.md section 21.16, question 4). */
+.topbar .buffer-mode {
   padding-right: var(--space-4);
 }
 
@@ -3186,12 +3187,6 @@ button.job-name:hover {
   margin-left: 6px;
 }
 
-/* The Buffer switch of the top bar. Its first cell names the state with no recording: Auto or Off.
-   Both words get the same width, so that the status does not move when the word changes. */
-.switch[data-rest] .switch-cell--off {
-  min-width: 48px;
-}
-
 /* The tag Desktop in the recorder status and in the row Now: the buffer records the desktop and no game. */
 .status .kind-tag,
 .setting-control .kind-tag {
@@ -3518,4 +3513,115 @@ button.job-name:hover {
   border-color: var(--text);
   background: var(--selected);
   cursor: default;
+}
+
+/* ---------- PC check, buffer health (design/v2/spec.md section 21, copied from design/v2/components.css) ---------- */
+
+/* The button Run of the row Last run. Its 2 words, Run and Running, get the same width,
+   so that the time at its left does not move while a run is in progress. */
+.pc-run {
+  min-width: 80px;
+}
+
+/* A run is in progress: the button has the look of a selected item and takes no click. */
+.pc-run[aria-busy="true"],
+.pc-run[aria-busy="true"]:hover {
+  border-color: var(--text);
+  background: var(--selected);
+  cursor: default;
+}
+
+/* The counts of the row Found: one cell for each level, with its mark, its count and its word.
+   A level with no finding keeps its place, and its mark is an empty frame. */
+.pc-levels {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.pc-level {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.pc-level[data-count="0"] {
+  color: var(--text-tertiary);
+}
+
+.pc-level[data-count="0"] .mark {
+  border-color: var(--stroke-control);
+  background: transparent;
+  color: var(--text-tertiary);
+}
+
+/* One finding: the mark of its level, the name, the detail, the help glyph with the fix, and 1 button or none.
+   The name has a column, so that the details start on one line. The row never cuts a text: the app
+   shortens a long name and a long detail before it shows them (spec section 21.4). */
+.pc-finding {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: 36px;
+  padding: 0 var(--space-2);
+  border-bottom: var(--line) solid var(--stroke);
+  white-space: nowrap;
+}
+
+.pc-finding:hover,
+.pc-finding:focus-within {
+  background: var(--surface-hover);
+}
+
+.pc-name {
+  flex: none;
+  width: 168px;
+  user-select: text;
+}
+
+.pc-finding[data-level="blocks"] .pc-name {
+  font-weight: 700;
+}
+
+.pc-detail {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-secondary);
+  font: var(--font-caption);
+  user-select: text;
+}
+
+.pc-finding > .btn {
+  flex: none;
+}
+
+/* The place of the list while it has no row: Nothing found, or Checking during the first run. */
+.pc-empty {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: 44px;
+  padding: 0 var(--space-2);
+  border-bottom: var(--line) solid var(--stroke);
+  color: var(--text-secondary);
+}
+
+/* First run, step 1: the findings below the line PC check, in the box of the checks. */
+.pc-sub {
+  border-top: var(--line) solid var(--stroke);
+}
+
+.pc-sub .pc-finding {
+  padding: 0 var(--space-3);
+}
+
+.pc-sub .pc-finding:last-child {
+  border-bottom: 0;
+}
+
+/* The recorder status while the buffer is on and gets no video: the waiting mark and Restarting. */
+.status[data-health="restarting"] {
+  color: var(--text);
 }

@@ -2,7 +2,8 @@
   import { onMount, tick } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
 
-  import { app, claimJob, CONFIRM_MS, doneSnack, errorText, markReverted, showSnack } from "../app.svelte";
+  import { app, claimJob, CONFIRM_MS, doneSnack, errorText, markReverted, runPcCheck, showSnack } from "../app.svelte";
+  import { modeOf, noVideoView } from "../buffer";
   import { backend } from "../backend";
   import ClipCard from "../components/ClipCard.svelte";
   import Help from "../components/Help.svelte";
@@ -17,8 +18,16 @@
   import { newEdits, validateEdits } from "../edits";
   import { followExport, originalOf } from "../exports";
   import { dayKey, dayLabel, limitMb, mb, storageText, timeOfDay, vkLabel } from "../format";
-  import type { ClipEdits, ClipFilter, ClipMeta, ClipSort, StorageUsage } from "../types";
+  import type { BufferMode, ClipEdits, ClipFilter, ClipMeta, ClipSort, StorageUsage } from "../types";
   import { fitTarget } from "../versions";
+
+  /** `Retry` of an error bar: asks for the mode that the user selected again (`On` after an `Off`), which restarts the buffer. */
+  function retry(mode: BufferMode) {
+    backend.setBufferMode(mode === "off" ? "on" : mode).then(
+      (status) => (app.status = status),
+      () => {},
+    );
+  }
 
   // The library (design/v2/spec.md section 5): the game list, the storage,
   // the toolbar or the selection toolbar, info bars and the clip grid.
@@ -609,11 +618,21 @@
 
       {#if app.status?.state === "error" && /no frames/i.test(app.status.error ?? "")}
         <InfoBar kind="warning" title="No frames" tip="Set the game to borderless mode, because exclusive full screen can stop the capture." />
+      {:else if app.status?.state === "error" && noVideoView(app.status, timeOfDay(app.errorAt ?? Date.now()))}
+        <!-- The restart did not help (design/v2/spec.md section 21.7): Retry asks for the mode again, PC check opens the section and runs it. -->
+        {@const bar = noVideoView(app.status, timeOfDay(app.errorAt ?? Date.now()))!}
+        {@const status = app.status}
+        <InfoBar kind="error" title={bar.title} titleIsData detail={bar.detail} tip={bar.tip}>
+          {#snippet actions()}
+            <button class="btn btn--primary" type="button" onclick={() => retry(modeOf(status))}>Retry</button>
+            <button class="btn" type="button" onclick={() => ((location.hash = "#/settings/pc-check"), void runPcCheck())}>PC check</button>
+          {/snippet}
+        </InfoBar>
       {:else if app.status?.state === "error"}
         {@const status = app.status}
         <InfoBar kind="error" title={status.error ?? "Error"} titleIsData tip="fn8 cannot save clips now, but your saved clips are safe.">
           {#snippet actions()}
-            <button class="btn btn--primary" type="button" onclick={() => backend.setBuffer(true).then((s) => (app.status = s), () => {})}>Retry</button>
+            <button class="btn btn--primary" type="button" onclick={() => retry(modeOf(status))}>Retry</button>
             <button class="btn" type="button" aria-expanded={showDetails} onclick={() => (showDetails = !showDetails)}>Details</button>
           {/snippet}
         </InfoBar>

@@ -144,7 +144,9 @@
 //!   anti_cheat`, `fix` is `null` when no action is needed. Each run ends with
 //!   [`UiEvent::PcCheck`] `{ check }` (JSON type `pc_check`). The app runs a check at its start
 //!   and when the recorder status names a new game. The log export runs one and adds the
-//!   section `PC check` to `summary.txt` and `pc_check.json` to the zip.
+//!   section `PC check` to `summary.txt` and `pc_check.json` to the zip. The button `Open` of
+//!   a finding calls `open_windows_settings(page)` with a [`WindowsSettingsPage`] (a fixed
+//!   list: `gaming_captures`).
 //!
 //! The frontend lives in `ui/`. `ui/src/lib/types.ts` mirrors the JSON of
 //! these types, and `tests/contract.rs` writes the fixtures that its tests read.
@@ -186,7 +188,7 @@ pub use commands::AppState;
 pub use error::BackendError;
 pub use export_queue::{ExportQueue, ExportTask, SubtitlesTask};
 pub use log_export::LogExportError;
-pub use pc_check::{FindingGroup, FindingLevel, PcCheck, PcChecks, PcFinding};
+pub use pc_check::{FindingGroup, FindingLevel, PcCheck, PcChecks, PcFinding, WindowsSettingsPage};
 pub use real::{RealBackend, RealPaths, RecycleBin};
 pub use single_instance::{SingleInstanceGuard, UI_INSTANCE_MUTEX, focus_running_window};
 pub use types::{
@@ -397,6 +399,7 @@ pub fn run_with_backend(
             commands::running_programs,
             commands::pc_check,
             commands::last_pc_check,
+            commands::open_windows_settings,
             commands::scan_games,
             commands::game_programs,
             commands::check_game_folder,

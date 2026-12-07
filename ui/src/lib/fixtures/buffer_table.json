@@ -1,0 +1,215 @@
+[
+  {
+    "bullet": "auto",
+    "row": "auto",
+    "status": {
+      "buffer_mode": "auto",
+      "buffer_restarts": 0,
+      "clip_seconds": 30,
+      "encoder": "h264_nvenc 1600x900 60 fps 4.94 Mbps",
+      "error": null,
+      "game": null,
+      "game_path": null,
+      "health": {
+        "kind": "idle"
+      },
+      "last_press": null,
+      "limit_bytes": 20000000,
+      "state": "off",
+      "version": "0.1.240",
+      "watching": true
+    }
+  },
+  {
+    "bullet": "auto",
+    "row": "auto_game",
+    "status": {
+      "buffer_mode": "auto",
+      "buffer_restarts": 0,
+      "clip_seconds": 30,
+      "encoder": "h264_nvenc 1600x900 60 fps 4.94 Mbps",
+      "error": null,
+      "game": "Valorant",
+      "game_path": null,
+      "health": {
+        "kind": "ok"
+      },
+      "last_press": null,
+      "limit_bytes": 20000000,
+      "state": "buffering",
+      "version": "0.1.240",
+      "watching": false
+    }
+  },
+  {
+    "bullet": "on",
+    "row": "on_game",
+    "status": {
+      "buffer_mode": "on",
+      "buffer_restarts": 0,
+      "clip_seconds": 30,
+      "encoder": "h264_nvenc 1600x900 60 fps 4.94 Mbps",
+      "error": null,
+      "game": "Valorant",
+      "game_path": null,
+      "health": {
+        "kind": "ok"
+      },
+      "last_press": null,
+      "limit_bytes": 20000000,
+      "state": "buffering",
+      "version": "0.1.240",
+      "watching": false
+    }
+  },
+  {
+    "bullet": "on",
+    "row": "on_desktop",
+    "status": {
+      "buffer_mode": "on",
+      "buffer_restarts": 0,
+      "clip_seconds": 30,
+      "encoder": "h264_nvenc 1600x900 60 fps 4.94 Mbps",
+      "error": null,
+      "game": null,
+      "game_path": null,
+      "health": {
+        "kind": "ok"
+      },
+      "last_press": null,
+      "limit_bytes": 20000000,
+      "state": "buffering",
+      "version": "0.1.240",
+      "watching": false
+    }
+  },
+  {
+    "bullet": "auto",
+    "row": "auto_desktop",
+    "status": {
+      "buffer_mode": "auto",
+      "buffer_restarts": 0,
+      "clip_seconds": 30,
+      "encoder": "h264_nvenc 1600x900 60 fps 4.94 Mbps",
+      "error": null,
+      "game": null,
+      "game_path": null,
+      "health": {
+        "kind": "ok"
+      },
+      "last_press": null,
+      "limit_bytes": 20000000,
+      "state": "buffering",
+      "version": "0.1.240",
+      "watching": false
+    }
+  },
+  {
+    "bullet": "off",
+    "row": "off",
+    "status": {
+      "buffer_mode": "off",
+      "buffer_restarts": 0,
+      "clip_seconds": 30,
+      "encoder": "h264_nvenc 1600x900 60 fps 4.94 Mbps",
+      "error": null,
+      "game": null,
+      "game_path": null,
+      "health": {
+        "kind": "idle"
+      },
+      "last_press": null,
+      "limit_bytes": 20000000,
+      "state": "off",
+      "version": "0.1.240",
+      "watching": false
+    }
+  },
+  {
+    "bullet": "auto",
+    "row": "saving",
+    "status": {
+      "buffer_mode": "auto",
+      "buffer_restarts": 0,
+      "clip_seconds": 30,
+      "encoder": "h264_nvenc 1600x900 60 fps 4.94 Mbps",
+      "error": null,
+      "game": "Valorant",
+      "game_path": null,
+      "health": {
+        "kind": "ok"
+      },
+      "last_press": null,
+      "limit_bytes": 20000000,
+      "state": "saving",
+      "version": "0.1.240",
+      "watching": false
+    }
+  },
+  {
+    "bullet": "on",
+    "row": "restarting",
+    "status": {
+      "buffer_mode": "on",
+      "buffer_restarts": 1,
+      "clip_seconds": 30,
+      "encoder": "h264_nvenc 1600x900 60 fps 4.94 Mbps",
+      "error": null,
+      "game": "Valorant",
+      "game_path": null,
+      "health": {
+        "kind": "restarting",
+        "reason": "no video packet for 5 s"
+      },
+      "last_press": null,
+      "limit_bytes": 20000000,
+      "state": "buffering",
+      "version": "0.1.240",
+      "watching": false
+    }
+  },
+  {
+    "bullet": "on",
+    "row": "error_on",
+    "status": {
+      "buffer_mode": "on",
+      "buffer_restarts": 1,
+      "clip_seconds": 30,
+      "encoder": "h264_nvenc 1600x900 60 fps 4.94 Mbps",
+      "error": "No video",
+      "game": "Valorant",
+      "game_path": null,
+      "health": {
+        "kind": "failed",
+        "reason": "no video packet for 5 s after a restart"
+      },
+      "last_press": null,
+      "limit_bytes": 20000000,
+      "state": "error",
+      "version": "0.1.240",
+      "watching": false
+    }
+  },
+  {
+    "bullet": "auto",
+    "row": "error_auto",
+    "status": {
+      "buffer_mode": "auto",
+      "buffer_restarts": 1,
+      "clip_seconds": 30,
+      "encoder": "h264_nvenc 1600x900 60 fps 4.94 Mbps",
+      "error": "No video",
+      "game": "Valorant",
+      "game_path": null,
+      "health": {
+        "kind": "failed",
+        "reason": "no video packet for 5 s after a restart"
+      },
+      "last_press": null,
+      "limit_bytes": 20000000,
+      "state": "error",
+      "version": "0.1.240",
+      "watching": false
+    }
+  }
+]
