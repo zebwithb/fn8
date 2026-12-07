@@ -1824,8 +1824,8 @@ mod tests {
     #[test]
     fn schema_4_rows_survive_the_transcript_migration_and_the_first_subtitles_write() {
         use fn8_types::edit::{
-            AUTO_LANGUAGE, Speed, SubtitleLine, SubtitleStyle, SubtitleWord, TextItem, TextSize,
-            TrackMix, VoiceTrack,
+            Speed, SubtitleLine, SubtitleStyle, SubtitleWord, TextItem, TextSize, TrackMix,
+            VoiceTrack,
         };
 
         let dir = tempfile::tempdir().unwrap();
@@ -1906,8 +1906,6 @@ mod tests {
         };
         let transcript = Transcript {
             lines: vec![line],
-            language: AUTO_LANGUAGE.into(),
-            detected_language: None,
             tracks: vec![VoiceTrack::Mic, VoiceTrack::Discord],
         };
         lib.set_auto_subtitles(&clip, true).unwrap();

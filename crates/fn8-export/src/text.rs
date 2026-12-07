@@ -1211,11 +1211,7 @@ mod tests {
 
     fn subtitled(lines: Vec<SubtitleLine>, style: SubtitleStyle) -> ClipEdits {
         ClipEdits {
-            subtitles: Some(Subtitles {
-                style,
-                lines,
-                language: "auto".into(),
-            }),
+            subtitles: Some(Subtitles { style, lines }),
             ..ClipEdits::new(30_000)
         }
     }
