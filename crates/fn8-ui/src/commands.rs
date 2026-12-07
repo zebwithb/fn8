@@ -540,7 +540,8 @@ pub fn open_log_folder() -> CommandResult<()> {
 /// puts it on the clipboard as a file, and returns its path and size. A clipboard that does
 /// not take the zip is no failure: `copied` is `false`. A failed export leaves no part of a
 /// zip, does not touch the clipboard, and names its kind ([`LogExportError`]). It also works
-/// while the recorder does not run (`status.json` is `null`).
+/// while the recorder does not run (`status.json` is `null`). It runs a PC check for the
+/// section `PC check` of `summary.txt` and `pc_check.json`, and sends its event `pc_check`.
 #[tauri::command(async)]
 pub fn export_logs(
     app: AppHandle,
@@ -564,6 +565,7 @@ pub fn export_logs(
         config_path: config_path.as_deref(),
         system: crate::pc_facts::PcFacts::read(version.clone()).text(),
         status,
+        pc_check: Some(run_pc_check(&app, &state)),
         version,
         now_unix_s,
         offset_min,

@@ -6,7 +6,9 @@
 //! save key and its result, the last save, the last 5 warnings and errors, and known signs),
 //! `logs/` (each `fn8*.log` of the log folder: recorder, app and updater), `config.toml`,
 //! `system.txt` (Windows, GPUs with driver, monitors, fn8 version) and `status.json` (the live
-//! recorder status, `null` when the recorder does not run).
+//! recorder status, `null` when the recorder does not run) and `pc_check.json` (the PC check
+//! of the export, [`crate::pc_check`]). The summary has the section `PC check`: its findings,
+//! most severe first.
 //!
 //! [`Scrubber`] replaces the Windows user name (also the name of the profile folder) with
 //! `<user>` and the PC name with `<pc>` in every file of the zip. Game and app names stay.
@@ -16,6 +18,8 @@ use std::path::{Path, PathBuf};
 
 use fn8_types::events::RecorderState;
 use fn8_types::ipc::{KeyPress, PressResult, Status};
+
+use crate::pc_check::PcCheck;
 
 /// The replacement of the Windows user name.
 pub const USER_MARK: &str = "<user>";
@@ -282,6 +286,8 @@ pub struct SummaryInput<'a> {
     pub logs: &'a [LogFile],
     /// True when the zip holds `config.toml`.
     pub config_found: bool,
+    /// The PC check of the export, or `None` when it did not run.
+    pub pc_check: Option<&'a PcCheck>,
 }
 
 /// `summary.txt`.
@@ -370,6 +376,12 @@ pub fn summary(input: &SummaryInput<'_>) -> String {
     }
 
     put(String::new());
+    put("PC check:".to_owned());
+    for line in crate::pc_check::summary_lines(input.pc_check, &local) {
+        put(line);
+    }
+
+    put(String::new());
     put(format!("Last {WARNINGS} warnings and errors:"));
     let warnings = warnings(input.logs);
     if warnings.is_empty() {
@@ -385,7 +397,7 @@ pub fn summary(input: &SummaryInput<'_>) -> String {
     put(String::new());
     put("Files in this zip:".to_owned());
     put("- logs/: fn8.log (recorder), fn8-ui.log (app), fn8-update.log (updater), and the older logs with a number.".to_owned());
-    put("- config.toml: the settings. system.txt: Windows, GPUs, monitors. status.json: the recorder state at the export.".to_owned());
+    put("- config.toml: the settings. system.txt: Windows, GPUs, monitors. status.json: the recorder state at the export. pc_check.json: the PC check.".to_owned());
     put(format!(
         "The Windows user name is replaced with {USER_MARK} and the PC name with {PC_MARK} in each file."
     ));
@@ -563,6 +575,8 @@ pub struct ExportInput<'a> {
     pub system: String,
     /// The live recorder status, or `None` when the recorder does not run.
     pub status: Option<Status>,
+    /// The PC check of the export, or `None` when it did not run.
+    pub pc_check: Option<PcCheck>,
     /// The fn8 version, for example `0.1.0 (abc1234)`.
     pub version: String,
     /// The time of the export, seconds since 1970 UTC.
@@ -644,9 +658,12 @@ pub fn export(input: &ExportInput<'_>, out_dir: &Path) -> Result<(PathBuf, u64),
         status: input.status.as_ref(),
         logs: &logs,
         config_found: config.is_some(),
+        pc_check: input.pc_check.as_ref(),
     });
     let status = serde_json::to_vec_pretty(&input.status)
         .map_err(|e| LogExportError::other("cannot write status.json", e))?;
+    let pc_check = serde_json::to_vec_pretty(&input.pc_check)
+        .map_err(|e| LogExportError::other("cannot write pc_check.json", e))?;
 
     let mut entries: Vec<(String, Vec<u8>)> = vec![("summary.txt".to_owned(), summary.into())];
     entries.extend(
@@ -658,6 +675,7 @@ pub fn export(input: &ExportInput<'_>, out_dir: &Path) -> Result<(PathBuf, u64),
     }
     entries.push(("system.txt".to_owned(), input.system.clone().into()));
     entries.push(("status.json".to_owned(), status));
+    entries.push(("pc_check.json".to_owned(), pc_check));
 
     if !out_dir.is_dir() {
         return Err(LogExportError::NoAccess);
@@ -756,6 +774,7 @@ mod tests {
             status,
             logs,
             config_found: true,
+            pc_check: None,
         })
     }
 
@@ -972,6 +991,7 @@ mod tests {
                 path: r"C:\Users\Sam\Videos\fn8\Valorant\Valorant 1.mp4".into(),
                 bytes: 18_420_000,
             }))),
+            pc_check: Some(crate::pc_check::sample_pc_check()),
             version: "0.1.0".into(),
             now_unix_s: NOW,
             offset_min: 60,
@@ -1002,6 +1022,7 @@ mod tests {
                 "config.toml",
                 "system.txt",
                 "status.json",
+                "pc_check.json",
             ]
         );
 
@@ -1029,9 +1050,27 @@ mod tests {
         assert_eq!(entry("system.txt"), "Monitor 1: <pc> 2560x1440, 165 Hz\n");
         let status: Status = serde_json::from_str(&entry("status.json")).unwrap();
         assert_eq!(status.game.as_deref(), Some("Valorant"));
+        let summary = entry("summary.txt");
+        assert!(summary.contains("Last F8 press: 21:30, buffer on, clip saved (18.42 MB)."));
+        // The section `PC check`: blocks first, info last, and the path of the disk finding is
+        // scrubbed (the check above).
+        let section: Vec<&str> = summary
+            .split("PC check:\n")
+            .nth(1)
+            .unwrap()
+            .lines()
+            .take_while(|line| !line.is_empty())
+            .collect();
+        assert!(section[0].starts_with("Run at 21:30, "), "{summary}");
+        assert!(section[1].starts_with("- [blocks] "), "{summary}");
         assert!(
             entry("summary.txt")
                 .contains("Last F8 press: 21:30, buffer on, clip saved (18.42 MB).")
+        );
+        let check: Option<PcCheck> = serde_json::from_str(&entry("pc_check.json")).unwrap();
+        assert_eq!(
+            check.unwrap().findings.len(),
+            crate::pc_check::sample_pc_check().findings.len()
         );
         // Game and app names stay.
         assert!(entry("logs/fn8.log").contains("Discord and Spotify"));
@@ -1047,6 +1086,7 @@ mod tests {
                 config_path: Some(&temp.path().join("no config.toml")),
                 system: String::new(),
                 status: None,
+                pc_check: None,
                 version: "0.1.0".into(),
                 now_unix_s: NOW,
                 offset_min: 0,
@@ -1055,9 +1095,13 @@ mod tests {
             let (path, _) = export(&input, temp.path()).unwrap();
             let entries = unzip(&path);
             let order: Vec<&str> = entries.iter().map(|(name, _)| name.as_str()).collect();
-            assert_eq!(order, ["summary.txt", "system.txt", "status.json"]);
-            // The recorder does not run: no live state.
+            assert_eq!(
+                order,
+                ["summary.txt", "system.txt", "status.json", "pc_check.json"]
+            );
+            // The recorder does not run: no live state. The check did not run.
             assert_eq!(entries[2].1, b"null");
+            assert_eq!(entries[3].1, b"null");
             let summary = String::from_utf8(entries[0].1.clone()).unwrap();
             assert!(summary.contains("Recorder: does not run"), "{summary}");
             assert!(
@@ -1075,6 +1119,7 @@ mod tests {
             config_path: None,
             system: String::new(),
             status: Some(status(Some(PressResult::Saving))),
+            pc_check: None,
             version: "0.1.0".into(),
             now_unix_s: NOW,
             offset_min: 60,
@@ -1166,6 +1211,6 @@ mod tests {
             bytes / 1000
         );
         assert!(took.as_secs_f64() <= 2.0, "the export took {took:?}");
-        assert_eq!(unzip(&path).len(), names.len() + 3);
+        assert_eq!(unzip(&path).len(), names.len() + 4);
     }
 }

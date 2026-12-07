@@ -563,7 +563,37 @@ export type UiEvent =
   | { type: "exports"; jobs: QueuedExport[] }
   | { type: "update_progress"; done_bytes: number; total_bytes: number }
   /** The speech model changed: each whole percent of a download, and each end. */
-  | { type: "subtitle_model"; model: ModelState };
+  | { type: "subtitle_model"; model: ModelState }
+  /** A run of the PC check ended: at the start of the app, at a game start, and after `pc_check` and `export_logs`. */
+  | { type: "pc_check"; check: PcCheck };
+
+/** fn8_ui::FindingLevel: how much a finding matters. The list is in this order: `blocks` first. */
+export type FindingLevel = "blocks" | "may_affect" | "info";
+
+/** fn8_ui::FindingGroup: the 5 groups of the PC check. `hotkey`: the save key is taken, or a game runs as administrator. */
+export type FindingGroup = "recorders" | "hotkey" | "overlays" | "pc_state" | "anti_cheat";
+
+/** fn8_ui::PcFinding: one thing that the PC check saw. `id` with `name` is unique in a run. */
+export interface PcFinding {
+  /** The check, for example "medal" or "driver_age". */
+  id: string;
+  group: FindingGroup;
+  level: FindingLevel;
+  /** The program or the item, for example "Medal" or "NVIDIA GeForce RTX 4070". */
+  name: string;
+  /** What fn8 saw (process name, registry value, number) and what it costs. */
+  detail: string;
+  /** One action. `null`: no action is needed. */
+  fix: string | null;
+}
+
+/** fn8_ui::PcCheck: the answer of `pc_check` and `last_pc_check` (`null` before the first run). */
+export interface PcCheck {
+  /** The end of the run: milliseconds since 1970 UTC. */
+  at_ms: number;
+  /** Most severe first. */
+  findings: PcFinding[];
+}
 
 /** fn8_ui::AppInfo */
 export interface AppInfo {
