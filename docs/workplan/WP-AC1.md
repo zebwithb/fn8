@@ -77,6 +77,24 @@ You may add a signal that you find. Prefer methods that need no stored picture o
 
 A target that you can measure only on public videos, and not on fn8's own recording, is marked `proxy` in the table.
 
+## Additions from the design (2026-12-07, sent to the running agent as a steer)
+
+WP-D15 designed the screens (spec section 20 on its branch). The screens need 4 more facts from this package.
+
+1. **Detection state.** The app shows for each game `Watching` or `No detection`. `No detection` means: the game records, a match runs, and the screen elements are not where the detector expects them. Other recorders miss clips with no warning: this is the top complaint of players. Find a test that sets `No detection` from the recording only (picture regions, game sound, the size of the capture). It must not fire in a menu, in a lobby, in agent select or between matches. Measure it:
+   - False alarms on the menu minutes and on the match minutes of your set. Limit: 0. This is a new row of `eval.py`.
+   - Found: move the layout by hand (shift the regions by 3% and by 10% of the frame, a frame with black bars, a 4:3 picture that is stretched) and give the time until the test fires. This row has no limit.
+   - If no reliable test exists, say so. Then give the best partial test, for example a capture size that the detector does not support, which fn8 knows at the start of the game.
+2. **Counts.** Say which of these the detector can give, with numbers:
+   - The time of each kill of the player. This is necessary: the label of a clip counts the kills that the clip shows.
+   - The number of the kill in the round.
+   - The start and the end of each round.
+   - How it finds `Ace` and `Clutch`: from the banner of the game, or from the counts above.
+3. **Volume.** From your labels, give the count of each moment for each hour of play and for each match: kills, groups of 2 or more kills inside 30 s, aces, clutches, deaths. The default size cap of the list of automatic clips depends on it.
+4. **Words.** In the document, name each screen element with the word that players use (for example "kill banner"). The help texts of the app use these words.
+
+Put the 4 answers into `docs/research/auto-clip-detector.md`, each under its own heading. Nothing else changes: the targets above, the test set, the method and the rules stay.
+
 ## Deliver
 
 1. `docs/research/auto-clip-detector.md`: the result table, the recommended detector (regions as fractions of the frame, rates, rules as numbered steps), what breaks it (settings, modes, resolutions, languages), the data it needs at run time, the cost, the new code paths that the recorder needs, and the open points. Simplified Technical English. No personal data, no player names, no frames and no sounds of the game (COMMON.md 3.7).
