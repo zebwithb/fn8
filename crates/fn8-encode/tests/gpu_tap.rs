@@ -448,10 +448,12 @@ fn cost_run(
 /// pair in the other order than the pair before it), after a run of 10 s that is not counted.
 /// Two single runs of 60 s, one after the other, differed in the mean encode time by +0.9%
 /// (before the tap moved ahead of the blit), -11.3% and +8.6% (on this PC with other programs
-/// at work). The interleaved
-/// method gave +5.4% and -5.2% (2 measurements), with pairs of 10 s from -15.5% to +4.7%: the
-/// noise of the measurement on a busy PC is larger than the 5% limit, so this limit can fail
-/// in both directions without a cost of the tap. The test keeps the limit of the brief.
+/// at work). The interleaved method gave +5.4% and -5.2% (2 measurements), with pairs of 10 s
+/// from -15.5% to +4.7%: the noise of this number is larger than the 5% limit of the brief,
+/// so the test cannot check that limit. It prints the difference and does not fail on it
+/// (decision of the integrator at the review, 2026-12-07: the limit is not verified). The
+/// limits that the test enforces are the times of the tap calls on the video thread and the
+/// missed ticks. The FPS cost in a game is the test of the recorder package (`fn8-bench`).
 #[test]
 #[ignore = "GPU"]
 fn gpu_tap_cost_on_the_video_thread() {
@@ -540,8 +542,5 @@ fn gpu_tap_cost_on_the_video_thread() {
         with.ticks_missed,
         without.ticks_missed
     );
-    assert!(
-        difference.abs() <= 5.0,
-        "the mean encode time differs by {difference:+.2}%"
-    );
+    // The mean encode time is printed above and is not a limit: see the doc comment.
 }
