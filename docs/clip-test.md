@@ -163,3 +163,7 @@ Send these items to the agent after the test:
 7. Tell whether the app of Part E showed the live state, turned the buffer off and on, and applied the new clip length.
 
 If something fails, also send the line that starts with `fn8:`, `Save failed`, `Video stopped` or `No frames`. If the PowerShell window closed, start fn8 again and send the first 10 lines.
+
+### Log export
+
+When F8 saves no clip although the buffer is on, use the log export. Open the app, go to Settings > App, and click `Export` in the row `Logs`. fn8 writes `fn8-logs-<date>-<time>.zip` into your Downloads folder and puts the zip on the clipboard. Press Ctrl+V in the chat to attach it. The zip holds `summary.txt` (the last F8 press and its result, the last save, the last warnings, and known signs), the logs of the recorder, the app and the updater, the settings, and the facts of the PC. fn8 replaces your Windows user name with `<user>` and the PC name with `<pc>` in each file. The row `Logs` also shows the log folder (`%LOCALAPPDATA%\fn8\logs`) and opens it. The recorder writes one line for each F8 press, also when the buffer is off: when the log shows no `Save key F8 pressed` line, the game kept the key.

@@ -1206,6 +1206,16 @@ pub fn sample_status() -> Status {
         limit_bytes: DISCORD_FREE_LIMIT_BYTES,
         encoder: "h264_nvenc 1600x900 60 fps 4.94 Mbps".into(),
         error: None,
+        // 2026-12-07 21:30:05 in the Netherlands (20:30:05 UTC): an F8 press that saved.
+        last_press: Some(fn8_types::ipc::KeyPress {
+            key: "F8".into(),
+            at_ms: 1_796_675_405_000,
+            buffer_on: true,
+            result: fn8_types::ipc::PressResult::Saved {
+                path: r"C:\Users\Sam\Videos\fn8\Valorant\Valorant 2026-12-07 21-30-05.mp4".into(),
+                bytes: 18_420_000,
+            },
+        }),
     }
 }
 

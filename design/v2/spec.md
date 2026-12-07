@@ -514,7 +514,7 @@ A clip that fn8 saved before the separate tracks has only the mixed sound. A cli
 
 ## 7. Settings
 
-Mockups: `settings.html` (Clip), `settings-capture.html`, `settings-audio.html`, `settings-save.html`, `settings-storage.html`, `settings-games.html` and 11 more pages for Games (section 14.1), `settings-app.html`, 10 pages for `Resolution` and `Advanced` in the section Clip (section 15.2), 3 pages for the section Capture with its 2 new rows (section 17.2), and 4 pages for the new section Subtitles (section 18.2). `settings.html` shows the section Clip of version 2: the 10 new pages show it as it is now. `settings-capture.html` shows the section Capture of version 2.
+Mockups: `settings.html` (Clip), `settings-capture.html`, `settings-audio.html`, `settings-save.html`, `settings-storage.html`, `settings-games.html` and 11 more pages for Games (section 14.1), `settings-app.html`, 10 pages for `Resolution` and `Advanced` in the section Clip (section 15.2), 3 pages for the section Capture with its 2 new rows (section 17.2), 4 pages for the new section Subtitles (section 18.2), and 5 pages for the section App with its 2 new rows (section 19.2). `settings.html` shows the section Clip of version 2: the 10 new pages show it as it is now. `settings-capture.html` shows the section Capture of version 2. `settings-app.html` shows the section App of version 2: the 5 new pages show it as it is now, with the rows `Version` and `Online check`.
 
 ### 7.1 Layout
 
@@ -568,6 +568,8 @@ Section 10.6 gives the tooltip of each row.
 | App | `Startup` | Switch | `start_with_windows` |
 | App | `Theme` | Select: `Dark`, `Light`, `System` | `ui.theme` |
 | App | `Config` | The path of `config.toml`, and `Open` | |
+| App | `Last F8` (proposal, section 19.7) | Data: the mark and the result of the last press of the save key, then its time. With no press: `None`. | `Status`: the last press (the field of WP-LG1) |
+| App | `Logs` (proposal, section 19.4) | The path of the log folder, `Open`, `Export`. While the export runs: `Exporting`. | |
 | App | `Version` | Data: `<version> · <sha>`, then `Check`. While a check runs: `Checking`, disabled. After a check: check mark and `Up to date`, or warning mark and `Check failed`. Development build: `Check` disabled. fn8 also checks at the start and once an hour. A click restarts the hour (WP-UP2). A click always looks on GitHub too (WP-UP3). | |
 | App | `Online check` | Switch. On: the check at the start and once an hour also looks for a new release on GitHub. Off: no network at all; a click on `Check` still looks (WP-UP3). | `updates.check_online` |
 
@@ -724,7 +726,7 @@ The numbers in a tooltip and in a `title` are computed (the limit, the range, th
 | New folder | `i` | `Folder changed` | |
 | First start after an update (WP-UP1) | Check | `Updated · <version>` | The app opens on Settings (App) |
 
-Section 16.9 adds the snackbars of `Save`, `Save as new`, `Copy` and `Original`. Section 18.14 adds `Subtitles ready` and `Model removed`.
+Section 16.9 adds the snackbars of `Save`, `Save as new`, `Copy` and `Original`. Section 18.14 adds `Subtitles ready` and `Model removed`. Section 19.5 adds the 2 snackbars of the log export.
 
 Section 20.10 adds the snackbar `Kept`.
 
@@ -757,7 +759,7 @@ Section 20.10 adds the snackbar `Kept`.
 
 `Details` shows `Status.encoder` and the error text as data that the user can select.
 
-Section 18.14 adds the info bars of the subtitles: `Download failed`, `Subtitles failed`, `No speech`, `No subtitles`, `No voice track`, and a second tooltip for `Game running`.
+Section 18.14 adds the info bars of the subtitles: `Download failed`, `Subtitles failed`, `No speech`, `No subtitles`, `No voice track`, and a second tooltip for `Game running`. Section 19.6 adds the 3 info bars of the log export: `Disk full`, `No access`, and `Export failed` below the row `Logs`.
 
 Section 20.10 adds the info bars of the moments: `No detection` and `Clips expire`.
 
@@ -800,6 +802,8 @@ Section 20.10 adds the info bars of the moments: `No detection` and `Clips expir
 | App | `Startup` | | `fn8 starts in the tray with Windows and opens no window.` |
 | App | `Theme` | `Dark`, `Light`, `System` | `Dark is black and light is white.` |
 | App | `Config` | `Open` | `A change applies at once, and fn8 keeps the comments in the file.` |
+| App | `Last F8` (proposal) | `None`, `Saving`, `Saved`, `Buffer off`, `Save failed`, `No frames`, `Test`, `Not running` | One tooltip for each result: section 19.7. |
+| App | `Logs` (proposal) | `Open`, `Export`, `Exporting` | `fn8 replaces your user name and PC name in the zip, but game and app names stay.` |
 | App | `Version` | `<version> · <sha>` | `The installed version and its git commit.` |
 | App | `Version` | `Check` | `Look for a new version now.` |
 | App | `Version` | `Check` (development build) | `Only the installed fn8 updates.` |
@@ -2952,6 +2956,351 @@ The owner answered all 5 in a form (2026-12-06), each as in the mockups. 1: yes.
 4. Delete with a selected line removes the line, as X does. It never deletes the clip while a line is selected.
 5. A join of a `Mic` line and a `Discord` line keeps the track of the first line.
 6. Checks: `bun test` (the rules of the screens and the key table), `bun run design-check` (each state of the mockups of this section next to its mockup, dark and light, with the subtitles rule and its self-test cases), `bun run timeline-check` (the subtitle lane), and `python design/v2/check.py`.
+
+## 19. Log export: the rows `Last F8` and `Logs` of Settings > App (WP-D14)
+
+Status: approved by the owner, 2026-12-07 (form: look and the 6 words yes, the answers of section 19.15). Not built. WP-LG1 builds the engine. WP-U10 builds the screens on it.
+
+The owner said: "another thing is a log export in case clipping doesn't work despite the buffering being on." The owner then chose in a form (2026-12-07):
+
+1. Where: Settings > App, a row `Logs` with `Export`. The owner also asked "where is the log file location": the row shows the log folder, and a button opens it. No tray item. No button in an error message.
+2. Content: the recorder, app and updater logs, the settings file, PC facts, the live state (buffer, game, last F8 press), and a short summary on top.
+3. Privacy: fn8 replaces the Windows user name and the PC name with `<user>` and `<pc>` in the zip. Game and app names stay. A help tooltip says this. Visible text does not.
+4. Output: the zip goes to the Downloads folder and onto the clipboard, so Ctrl+V in Discord attaches it.
+5. fn8 logs each F8 press.
+
+If this section and sections 1 to 18 disagree, this section is correct.
+
+The design in 6 lines:
+
+1. Settings > App gets the row `Logs`: the path of the log folder, `Open` and `Export`.
+2. `Export` makes one zip in Downloads and puts it on the clipboard. A snackbar says `Copied`, with the file name, the size, the keys Ctrl+V and `Folder`.
+3. While the export runs, the button reads `Exporting`. If the export fails, an info bar below the row gives the reason in 1 to 3 words and `Retry`.
+4. The screen has no sentence. The help glyph of the row has the privacy rule.
+5. A second row, `Last F8`, shows the last press of the save key and what fn8 did then. It answers "did fn8 see my key" with no zip.
+6. No key, no symbol and no token is new. `components.css` gets 2 rules.
+
+### 19.1 New words (the owner must say yes)
+
+| # | Word | Where | Meaning |
+|---|---|---|---|
+| 1 | `Logs` | Row of Settings > App | The log files of fn8 and the folder that holds them |
+| 2 | `Export` (a new place), `Exporting` | Button of the row `Logs` | fn8 makes one zip of the logs in Downloads and copies it. `Exporting` shows while fn8 makes the zip. |
+| 3 | `Last F8` | Row of Settings > App. `F8` is the name of the save key. | The last press of the save key that fn8 saw, and what fn8 did then |
+| 4 | `Buffer off` | A result in the row `Last F8` | fn8 saw the key, and the buffer was off |
+| 5 | `Disk full`, `No access` | Titles of the info bar below the row `Logs` | The reason why fn8 did not make the zip |
+| 6 | `kB` | The size of the zip in the snackbar | 1 kB = 1,000 bytes. Each other size in fn8 is in MB or GB. |
+
+Words of sections 1 to 18 with a new place: `Open`, `Copied`, `Saved`, `Folder`, `Retry`, `Export failed`, `Saving`, `Save failed`, `No frames`, `Test`, `None`, `Not running`.
+
+`Export` is also the word of the editor for a clip (section 6.6). The owner chose the word for this row in the form. The name `Export logs` for a screen reader and the `title` of the button give the difference.
+
+### 19.2 Mockups
+
+6 pages, each in dark and light (12 screenshots in `design/v2/screenshots/`). Each path, name, time and size is invented: `build.py` reads no log, no folder and no clock. The user is `Sam`. In each of the 5 pages of the settings, a game records (`Valorant · 30 s · 20 MB`, and the `Buffer` switch is on): that is the case of the owner.
+
+| Mockup | Content |
+|---|---|
+| `settings-app-logs.html` | The section App as it is now, with the 2 new rows at rest. `Last F8` shows `Saved` and `21:28:41`. The tooltip of `Logs` is open: it has the privacy rule. |
+| `settings-app-logs-running.html` | The export runs: the button reads `Exporting` |
+| `settings-app-logs-done.html` | The export is done: the snackbar `Copied` with the zip, its size, Ctrl+V and `Folder` |
+| `settings-app-logs-failed.html` | The export failed: the info bar `Disk full` with `Retry`, below the row `Logs` |
+| `settings-app-logs-press.html` | The buffer is on, and fn8 saw no press: `Last F8` shows `None`, and its tooltip is open |
+| `components-logs.html` | A sheet: the row `Logs` at rest, while the export runs, with a long path and with its tooltip. The 2 snackbars. The 3 info bars. The 8 states of the row `Last F8`, each with its tooltip. |
+
+`settings-app.html` did not change: it shows the section App of version 2, with 3 rows.
+
+### 19.3 Settings > App: the 7 rows
+
+The order: `Startup`, `Theme`, `Config`, `Last F8`, `Logs`, `Version`, `Online check`.
+
+1. `Logs` is below `Config`: both rows show a path and `Open`.
+2. `Last F8` is above `Logs`: the user reads what fn8 did with the key, and then decides if an export is necessary.
+3. The info bar of a failed export shows between `Logs` and `Version` (section 19.6). The info bar of an update stays below `Online check`.
+
+### 19.4 The row `Logs`
+
+From left to right:
+
+| Part | Text | Name for a screen reader | `title` | Command (proposal) |
+|---|---|---|---|---|
+| Name | `Logs` | | | |
+| Help glyph | `?` | `Help: Logs` | | |
+| Path | The log folder, for example `C:\Users\Sam\AppData\Local\fn8\logs` (data) | The whole path | The whole path | `log_folder` gives it |
+| Button | `Open` | `Open log folder` | `Open the log folder` | `open_log_folder`: Explorer shows the folder |
+| Button | `Export` | `Export logs` | `Zip the logs to Downloads and copy the zip` | `export_logs` |
+
+The tooltip of the help glyph: `fn8 replaces your user name and PC name in the zip, but game and app names stay.`
+
+**The path.**
+
+1. The path is the real log folder, with the real user name. It is on the screen of the user. Only the zip has `<user>` and `<pc>`.
+2. A path of 48 characters or fewer shows whole. A longer path shows its first 15 characters, then `…`, then its last 32 characters: `E:\Shared PCs\L… room\Sam\AppData\Local\fn8\logs`.
+3. The default folder is `C:\Users\<name>\AppData\Local\fn8\logs`: 26 characters and the name. Thus it shows whole for a user name of 22 characters or fewer.
+4. The `title` of the path has the whole path at all times. When the row shows the short path, a screen reader gets the whole path as hidden text, and the short path is `aria-hidden`.
+5. The path uses the style of the row `Config` (`.path`: 12 px, the secondary text color). The user can select it.
+6. The row never cuts off the path. 48 characters are 338 px in Cascadia Mono, and the row of 640 px leaves 397 px for the path.
+7. The path is not a link. `Open` opens the folder, as in the rows `Config` and `Folder`.
+
+**The states.**
+
+| State | `data-logs` on the row | The button `Export` | Then |
+|---|---|---|---|
+| At rest | `idle` | `Export` | |
+| The export runs | `running` | `Exporting`, with `aria-busy="true"` and `aria-disabled="true"`. A frame in the text color and the fill of a selected item. | `Open` still works |
+| Done | `idle` | `Export` | The snackbar of section 19.5 |
+| Failed | `idle` | `Export` | The info bar of section 19.6 |
+
+Rules:
+
+1. One export runs at a time. A click on `Exporting` does nothing.
+2. `Export` and `Exporting` have the same width (96 px), so the path does not move when the word changes.
+3. The state `running` shows from the click to the reply of the command. It has no minimum time, no progress bar and no `Cancel`: the zip holds a small number of text files.
+4. The button is not `disabled` while the export runs, because a disabled button loses the keyboard focus. The focus stays on the button from the click to the result.
+5. The export does not wait for a game. The user needs it when a clip fails in a game. It uses no graphics card and no network.
+6. The export works while the recorder does not run. The zip then has no live state, and the summary says that the recorder does not run.
+7. If `log_folder` fails, the row shows no path and `Open` is disabled. `Export` still works.
+8. If `open_log_folder` fails, the snackbar shows a cross and `Failed`, as for a copy that fails.
+
+**Markup.**
+
+```html
+<div class="setting" data-logs="idle">
+  <div class="setting-name"><span>Logs</span><!-- the help glyph of section 3.6 --></div>
+  <div class="setting-control">
+    <span class="path" title="C:\Users\Sam\AppData\Local\fn8\logs" data-content>C:\Users\Sam\AppData\Local\fn8\logs</span>
+    <button class="btn" type="button" aria-label="Open log folder" title="Open the log folder">Open</button>
+    <button class="btn log-export" type="button" aria-label="Export logs" title="Zip the logs to Downloads and copy the zip">Export</button>
+  </div>
+</div>
+```
+
+A short path: `<span class="path" title="…" data-content><span aria-hidden="true">E:\Shared PCs\L… room\Sam\AppData\Local\fn8\logs</span><span class="visually-hidden">the whole path</span></span>`.
+
+### 19.5 Done: the snackbar
+
+Additions to section 10.4.
+
+| Event | Symbol | Text | Then |
+|---|---|---|---|
+| The zip is in Downloads and on the clipboard | Check | `Copied` | The file name and the size (data), the keys `Ctrl` + `V`, the button `Folder` |
+| The zip is in Downloads, and the clipboard did not take it | Check | `Saved` | The file name and the size (data), the button `Folder` |
+
+1. The data is one item: the file name, a middle dot, the size. Example: `fn8-logs-2026-12-07-213004.zip · 184 kB`.
+2. The file name comes from the command: `fn8-logs-<YYYY-MM-DD-HHMMSS>.zip`, in local time.
+3. The size: below 1 MB in whole kB (`184 kB`, and `1 kB` for less than 1 kB). From 1 MB in MB with 1 decimal (`2.4 MB`). 1 kB = 1,000 bytes.
+4. `Folder`: Explorer shows the zip in the Downloads folder (`open_folder` with the path of the zip, a command that exists). Its `title` is `Show the zip in Downloads`. It is the word of the snackbars of section 16.9.
+5. The snackbar follows the rules of each snackbar: 4 s, the pointer and the focus stop the time, it does not take the focus, and it has `role="status"`.
+6. The clipboard has the zip as a file, as for a clip (`CF_HDROP`). It replaces what the clipboard had.
+7. Each export makes a new zip with a new name. fn8 deletes no zip: the Downloads folder belongs to the user.
+8. `Saved` with no keys is the state of section 16.9 for a file that is not on the clipboard. The user can drag the zip from the folder.
+
+### 19.6 Failed: the info bar below the row
+
+Additions to section 10.5. Each bar has the error mark, a title of 1 to 3 words, a help glyph and `Retry`.
+
+| Reason | Title | Tooltip |
+|---|---|---|
+| The disk of the Downloads folder is full | `Disk full` | `The disk of the Downloads folder is full, so make room and try again.` |
+| The Downloads folder is missing, or fn8 cannot write to it | `No access` | `fn8 cannot write to the Downloads folder, so check that the folder exists.` |
+| Each other error | `Export failed` | The error text of the command, as for `Check failed` in the row `Version` |
+
+1. The bar shows directly below the row `Logs`. It has `role="alert"`.
+2. `Retry` starts the export again, as a click on `Export` does. The bar goes away when an export starts.
+3. The bar also goes away when the user opens a different section or a different screen.
+4. A failed export shows no snackbar.
+5. After a failed export, the Downloads folder has no part of a zip, and the clipboard did not change (need 4 of section 19.13).
+6. The focus stays on `Export`. `Retry` is the next button in the Tab order.
+
+### 19.7 The row `Last F8`
+
+The brief of WP-D14 made this item optional. Reason for it, in one line: the row answers the question of the owner on the screen (did fn8 see the key, and what did it do), and it is a row of its own because a row has no second line (section 7.1, rule 3).
+
+The row has the name, a help glyph, and data at the right: a mark, the result, and the time of the press.
+
+| The last press (`Status`, the field of WP-LG1) | `data-press` | Mark | Text | Time | Tooltip |
+|---|---|---|---|---|---|
+| No press since the recorder started | `none` | | `None` | | `fn8 saw no press since it started, and it cannot see the key if the game runs as administrator.` |
+| A press, and the save runs | `saving` | Waiting (3 squares, dashed frame) | `Saving` | Yes | `fn8 saw the key and writes the clip now.` |
+| A press, and fn8 saved a clip | `saved` | Check | `Saved` | Yes | `fn8 saw the key and saved a clip.` |
+| A press while the buffer was off | `buffer-off` | Inverse cross | `Buffer off` | Yes | `fn8 saw the key, but the buffer was off, so there was nothing to save.` |
+| A press, and the save failed | `save-failed` | Inverse cross | `Save failed` | Yes | `fn8 saw the key, but it could not write the clip, and the logs have the reason.` |
+| A press, and the buffer had no frames | `no-frames` | Inverse cross | `No frames` | Yes | `fn8 saw the key, but the buffer had no frames, so set the game to borderless mode.` |
+| A press during the key test of Settings > Save | `test` | `i` | `Test` | Yes | `fn8 saw the key during the key test, so it saved no clip.` |
+| The recorder does not run (no pipe) | `not-running` | | `Not running` | | `The recorder is not running, so fn8 cannot see the key.` |
+
+Rules:
+
+1. The name is `Last` and the name of the save key (`hotkey.save_vk`), as in the info bar `F8 works`. With a different key: `Last F9`.
+2. The row shows the `Status` of the recorder. The app keeps no state of its own. The recorder knows the presses since its start.
+3. The row changes at once with each `status` event. A press while the user looks at the row shows as `Saving`, and then as its result. The row is not a live region: a screen reader does not read each press.
+4. The time is the local time of the press with seconds, in the 24 hour form: `21:28:41`. A press of a different day has the day first, in the form of a day header: `Sun 6 Dec · 21:28:41`.
+5. The time is data in the tertiary text color. The result is UI text.
+6. A result that this table does not have shows the mark `i` and the result text of the recorder as data.
+7. The 3 results with a cross differ by their words. The tooltip of each gives the next step.
+8. The row has no button. `Test` of Settings > Save stays the key test.
+9. The first lines of `summary.txt` in the zip say the same as this row.
+
+### 19.8 What the zip holds (WP-LG1)
+
+This table is for the reader of this document. The screen does not list the content.
+
+| Entry | Content |
+|---|---|
+| `summary.txt` (the first entry) | Plain text: the version, the buffer state, the game, the last F8 press and its result, the last save, the last 5 warning or error lines, and known signs |
+| `logs/` | Each `fn8*.log` of the log folder (the recorder and the app, 5 files each) and `fn8-update.log` |
+| `config.toml` | The settings file |
+| `system.txt` | The Windows version, the graphics card and its driver version, the monitors with size and refresh rate, the fn8 version |
+| `status.json` | The live state at the export: the buffer state, the game, the length of the buffer, the last F8 press |
+
+In each text file of the zip, `<user>` replaces the Windows user name and `<pc>` replaces the PC name. Names of games and programs stay.
+
+### 19.9 Text, tooltips and names for a screen reader
+
+| Place | Text |
+|---|---|
+| Row `Logs` | `Logs`, `Open`, `Export`, `Exporting` |
+| Row `Last F8` | `Last F8`, `None`, `Saving`, `Saved`, `Buffer off`, `Save failed`, `No frames`, `Test`, `Not running` |
+| Snackbars | `Copied`, `Saved`, `Folder` |
+| Info bars | `Disk full`, `No access`, `Export failed`, `Retry` |
+
+| Element | Name or attribute |
+|---|---|
+| Help glyphs | `Help: Logs`, `Help: Last F8`, and `Help: ` with the title of an info bar |
+| Path | The whole path |
+| `Open` | `Open log folder` |
+| `Export`, `Exporting` | `Export logs`. While the export runs: `aria-busy="true"` and `aria-disabled="true"`. |
+| Marks of `Last F8` | `OK`, `Failed`, `Waiting`, `Info` (the names of the marks of section 3.5) |
+| Snackbar | `role="status"`: a screen reader reads the text, the file name, the size and the keys |
+| Info bar | `role="alert"` |
+
+| Button | `title` |
+|---|---|
+| `Open` | `Open the log folder` |
+| `Export` | `Zip the logs to Downloads and copy the zip` |
+| `Folder` of the snackbar | `Show the zip in Downloads` |
+
+Each tooltip is 1 sentence of 20 words or fewer. Each label has 1 or 2 words. Each visible text that is not data has 2 words or fewer.
+
+Formats (additions to section 3.7):
+
+| Value | Rule | Example |
+|---|---|---|
+| Log folder | 48 characters or fewer: whole. Longer: the first 15 characters, `…`, the last 32 characters. | `E:\Shared PCs\L… room\Sam\AppData\Local\fn8\logs` |
+| Time of a press | Hours, minutes and seconds, local time, 24 hours. A different day: the day and a middle dot first. | `21:28:41`, `Sun 6 Dec · 21:28:41` |
+| Zip in the snackbar | File name, middle dot, size | `fn8-logs-2026-12-07-213004.zip · 184 kB` |
+| Size of the zip | Below 1 MB: whole kB. From 1 MB: MB with 1 decimal. | `184 kB`, `2.4 MB` |
+
+### 19.10 Keys
+
+1. No key is new. An export is a rare action, and the Keys list of the settings does not change.
+2. The Tab order of the section App: `Startup`, `Theme`, `Open` of `Config`, the help glyph of `Last F8`, then the help glyph of `Logs`, `Open`, `Export`, then the help glyph and `Retry` of the info bar, then `Version`. Each row has its help glyph before its control (section 3.6).
+3. Space and Enter press `Export`, as for each button.
+
+### 19.11 States with no color (additions to section 9)
+
+| State | Signal |
+|---|---|
+| The export runs | The word `Exporting`, a frame in the text color, the lighter fill |
+| The export is done | The check symbol and `Copied` in the snackbar |
+| The export failed | The info bar with the inverse triangle and a frame in the text color |
+| fn8 saved a clip after the last press | Check mark and `Saved` |
+| The last press saved no clip | Inverse cross and the reason in 2 words |
+| The save of the last press runs | The mark with 3 squares and a dashed frame, and `Saving` |
+| fn8 saw no press | No mark, and `None` |
+
+### 19.12 Styles and checks
+
+1. The styles are at the end of `design/v2/components.css` (section "Log export"): 2 rules, tokens only, no radius, no color literal. WP-U10 copies them to `ui/src/styles/components.css`.
+2. One class is new: `.log-export`. It gives the button a minimum width of 96 px, and the look of a selected item while `aria-busy` is `true`.
+3. No token and no symbol is new. `tokens.css` did not change.
+4. `data-logs` on the row `Logs` and `data-press` on the row `Last F8` are the only places for these states.
+5. `build.py`: the new functions are at the end, before `PAGES`. `short_path()` has the rule of the path. The output of each older page is the same as before.
+
+Checks (additions to section 12):
+
+| Check | Fails when |
+|---|---|
+| css | The rules of this section in `components.css` have a radius other than 0, a radius token or a color literal |
+| mockups: logs | The row `Logs` has no state (`data-logs`: `idle` or `running`), or does not show exactly 1 path. The path shows more than 48 characters, is not the output of the rule of section 19.4 for its `title`, has no `title`, or is cut off by the row. A short path has no whole path for a screen reader. The row does not have the 2 buttons `Open` and `Export`, or one of them does not have its name (`Open log folder`, `Export logs`). The button reads `Exporting` or is busy while no export runs, or reads `Export` while an export runs. A busy button is `disabled`, has no `aria-disabled`, or looks the same as `Open`. The tooltip of the row does not say `user name` and `PC name`. The row of the last press has no state (`data-press`), a name that does not start with `Last`, a word or a mark that is not that of its state, a time while no press exists, no time for a press, or a time that is not in the form `21:28:41`. |
+
+The other checks apply with no change: a title of an info bar has 3 words or fewer, a button has 2 words or fewer, each tooltip is 1 sentence of 20 words or fewer, and the row, the info bar and the snackbar do not cut off their content.
+
+The self-test has 171 cases (section 18.17 says 149). The 22 new cases: a color literal in the rules of this section, 2 good pages (the 2 rows at rest, and the row `Logs` while the export runs with a short path and no press: both must pass), and 19 bad inputs: a path of 52 characters, a long path that is cut at its end, a short path with no whole path for a screen reader, a path with no title, a path that the row cuts off, a row with no `Open`, an `Open` with no name, an export that runs with a button that reads `Export`, a busy button while no export runs, a busy button that is disabled, a busy button with the look of a button at rest, a tooltip that does not name the PC name, a row `Logs` with an unknown state, a saved press with the mark of a failure, a press with no time, a time with no seconds, no press with a time, a press with the word of a different result, and a row of the last press with an unknown state. `ui/scripts/design-check.ts` needs the same rule when WP-U10 builds the screens.
+
+`check.py` reports 116 pages, 232 renders, and 52 token pairs for each theme.
+
+### 19.13 Decisions that the integrator must know
+
+The command names and the field name in this section are a proposal. If WP-LG1 uses different names, the names of WP-LG1 are correct.
+
+| Control | Command (proposal) | Returns |
+|---|---|---|
+| The path of the row `Logs` | `log_folder` | The log folder, with the real user name |
+| `Open` | `open_log_folder` | Nothing. Explorer shows the folder. |
+| `Export`, `Retry` | `export_logs` | `path`, `bytes`, `copied` |
+| `Folder` of the snackbar | `open_folder` (it exists), with the path of the zip | Nothing. Explorer shows the zip. |
+| The row `Last F8` | No command: the field of the last press in `Status` (the command `get_status` and the event `status`) | The time and the result of the press |
+
+What the screens need from the engine. The design works without each of them, with the limit that the row gives.
+
+| # | Need | Without it |
+|---|---|---|
+| 1 | `log_folder` gives the folder that fn8 uses (also with the override of the log folder), with the real user name | The row shows no path, and `Open` is disabled |
+| 2 | The result of `export_logs` says if the clipboard has the zip (`copied`) | A clipboard error reads as `Export failed`. The zip is in Downloads then, and `Retry` makes a second zip. |
+| 3 | The error of `export_logs` names its kind: disk full, no access to the Downloads folder, other | One title, `Export failed`, with the error text as the tooltip |
+| 4 | A failed export leaves no part of a zip in Downloads and does not change the clipboard | The user can send a broken zip, or paste an old file |
+| 5 | `Status` has the last press: its time, and its result as one of in progress, saved, buffer off, save failed, no frames, test | No row `Last F8`. The zip still has the press. |
+| 6 | The recorder sends the event `status` after each press and after each result, also while the buffer is off | The row is late, or it stays `None` while the buffer is off |
+| 7 | `export_logs` works while the recorder does not run | `Export` fails in the case in which the user needs it most |
+| 8 | An export of a full log folder takes 2 s or less | The button needs a progress bar and `Cancel`. This design has none. |
+
+More decisions:
+
+1. The brief of WP-D14 named the button of the snackbar `Show`. This design uses `Folder`: the snackbars of section 16.9 and the queue use that word for the same action, and one word for one action is the rule. Question 3 asks the owner.
+2. `Export` has 2 meanings now: a clip in the editor, the logs in Settings > App. The owner chose the word for this row. No screen shows both.
+3. The row `Logs` shows the real user name on the screen. A screenshot of the settings thus shows it, as a screenshot of the row `Config` does now.
+4. The row `Last F8` shows `None` when the recorder is of an older version, because that recorder sends no press. An update starts the recorder again, so this state lasts only until then.
+5. The tooltip of `None` names 1 cause (a game that runs as administrator). Other causes are possible: a different program takes the key, or the recorder started after the press.
+6. The export does not wait for a game. Nobody measured its time or its cost in a game. Need 8 gives the limit of this design.
+7. A second click on `Export` makes a second zip. fn8 deletes no zip and no log from this row.
+8. The numbers, the times and the paths of the mockups are invented.
+9. Nobody used this design with a real export, a real clipboard or Discord. The mockups are static. The owner must accept the look.
+
+### 19.14 The shortest paths
+
+| Task | Steps |
+|---|---|
+| Find the log folder | `Settings`, `App`: the row `Logs` shows the path. 0 more clicks. |
+| Open the log folder | `Settings`, `App`, `Open` |
+| Send the logs in Discord | `Settings`, `App`, `Export`, then Ctrl+V in Discord |
+| Know if fn8 saw the key | `Settings`, `App`: the row `Last F8`. 0 more clicks. |
+
+### 19.15 Questions for the owner
+
+The owner answered all 3 in a form (2026-12-07), each as in the mockups. 1: yes. 2: keep the row `Last F8`. 3: `Folder`.
+
+| # | Question | In the mockups | The other answer |
+|---|---|---|---|
+| 1 | Are the 6 words of section 19.1 good? | `Logs`, `Export` and `Exporting`, `Last F8`, `Buffer off`, `Disk full` and `No access`, `kB` | A different word for one of them |
+| 2 | Do you want the row `Last F8`? | Yes, above `Logs` | `no row`: Settings > App gets only the row `Logs`. The zip still has the last press. |
+| 3 | Is `Folder` right for the button that shows the zip in Downloads? | `Folder`, the word of the other snackbars | `show`: the button reads `Show` |
+
+### 19.16 Not in this version
+
+| Left out | Reason |
+|---|---|
+| A tray item, a button in an error message | The owner chose the row in Settings > App |
+| A list of the content of the zip on the screen, or a preview | Few words on the screen. `summary.txt` is the first entry of the zip. |
+| A choice of what goes into the zip | The owner chose the content. Each choice is 1 more control. |
+| An upload, or a button that sends the zip | fn8 uses the network only for the update |
+| A progress bar and `Cancel` for the export | The export is short (need 8 of section 19.13) |
+| A key for `Export` | A rare action |
+| A list of the last presses on the screen | The log has each press. The row shows the last one. |
+| A button that deletes the logs or the old zips | fn8 keeps 5 log files for each program. The Downloads folder belongs to the user. |
+| The result of the last export in the row | The snackbar shows it. The zip is in Downloads. |
+| The user name hidden on the screen | The owner asked where the log folder is. The row shows the real path. |
+| A setting for the log level | Nobody asked for it |
 
 ## 20. Moments: clips that fn8 saves by itself (WP-D15)
 

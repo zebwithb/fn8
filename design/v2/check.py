@@ -72,6 +72,16 @@ Checks:
                 the figure agree. In the settings, the row Model has the button of its
                 state, and Auto subtitles is off and disabled until the model is ready. A
                 subtitles job of the queue names its target and has no size badge.
+              - log export (spec section 19): the row Logs of Settings > App has a state.
+                It shows 1 path of 48 characters or fewer: a longer path keeps its first
+                15 and its last 32 characters around "…", its title has the whole path, a
+                screen reader gets the whole path, and the row never cuts it off. The row
+                has the 2 buttons Open and Export with their names. Export reads Exporting
+                and is busy only while the export runs: it then looks different, and it
+                keeps the focus (aria-disabled, not disabled). The tooltip of the row says
+                that fn8 replaces the user name and the PC name. The row of the last press
+                has a state, the word and the mark of that state, and a time only for a
+                press.
               - moments (spec section 20): the library has the 2 tabs Clips and Moments, 1 of
                 them is selected, and the list that shows agrees. A label of a clip is Kill,
                 <2 or more> kills, Ace, Clutch or Death, and the accessible name of its card
@@ -1103,6 +1113,80 @@ PAGE_TEST = r"""([allowedCharacters, noOverflowX, noOverflowY, isSheet, width, h
     }
   }
 
+  // ---- Log export (spec section 19): the rows Logs and Last F8 of Settings > App.
+  const PATH_LIMIT = 48;
+  const PATH_HEAD = 15;
+  for (const row of document.body.querySelectorAll("[data-logs]")) {
+    const state = row.getAttribute("data-logs");
+    const where = `${describe(row)} '${state}'`;
+    if (state !== "idle" && state !== "running") {
+      add(`logs: ${where}: the row Logs has no state (data-logs: idle or running)`);
+      continue;
+    }
+    const paths = [...row.querySelectorAll(".path")];
+    if (paths.length !== 1) {
+      add(`logs: ${where}: the row Logs shows 1 path (${paths.length})`);
+    } else {
+      const path = paths[0];
+      const full = path.getAttribute("title") || "";
+      const shown = (path.querySelector('[aria-hidden="true"]') || path).textContent;
+      const spoken = path.querySelector(".visually-hidden");
+      const expected = full.length <= PATH_LIMIT ? full : full.slice(0, PATH_HEAD) + "…" + full.slice(full.length - (PATH_LIMIT - PATH_HEAD - 1));
+      if (full === "") add(`logs: ${where}: the path has no title with the whole path`);
+      if (shown.length > PATH_LIMIT) add(`logs: ${where}: the path shows ${shown.length} characters, the limit is ${PATH_LIMIT}`);
+      else if (full !== "" && shown !== expected) add(`logs: ${where}: the path shows '${shown}', and the rule gives '${expected}'`);
+      if (full !== "" && shown !== full && (spoken === null || spoken.textContent !== full)) add(`logs: ${where}: a short path has no whole path for a screen reader`);
+      if (path.clientWidth > 0 && path.scrollWidth > path.clientWidth) add(`logs: ${where}: the row cuts off the path at its end (${path.scrollWidth} px in ${path.clientWidth} px)`);
+    }
+    const buttons = [...row.querySelectorAll("button.btn")];
+    const open = buttons.filter((button) => button.textContent.trim() === "Open");
+    const exports = buttons.filter((button) => button.classList.contains("log-export"));
+    if (buttons.length !== 2 || open.length !== 1 || exports.length !== 1) {
+      add(`logs: ${where}: the row has the 2 buttons Open and Export (${buttons.length} buttons)`);
+      continue;
+    }
+    if (open[0].getAttribute("aria-label") !== "Open log folder") add(`logs: ${where}: the button Open has the name 'Open log folder' ('${open[0].getAttribute("aria-label") || ""}')`);
+    const button = exports[0];
+    const word = button.textContent.trim();
+    const busy = button.getAttribute("aria-busy") === "true";
+    if (button.getAttribute("aria-label") !== "Export logs") add(`logs: ${where}: the button Export has the name 'Export logs' ('${button.getAttribute("aria-label") || ""}')`);
+    if (busy !== (state === "running") || word !== (busy ? "Exporting" : "Export")) {
+      add(`logs: ${where}: the button reads Exporting and is busy only while the export runs ('${word}', busy: ${busy})`);
+    }
+    if (busy && (button.disabled || button.getAttribute("aria-disabled") !== "true")) add(`logs: ${where}: a busy button keeps the focus: aria-disabled, not disabled`);
+    if (busy && getComputedStyle(button).backgroundColor === getComputedStyle(open[0]).backgroundColor) add(`logs: ${where}: a busy button must look different from the button Open`);
+    const tip = row.querySelector('.setting-name [role="tooltip"]');
+    const text = tip === null ? "" : tip.textContent;
+    if (!text.includes("user name") || !text.includes("PC name")) add(`logs: ${where}: the tooltip must say that fn8 replaces the user name and the PC name`);
+  }
+
+  // state: [the name of the mark, the word]. A state with a mark is a press: it has a time.
+  const PRESSES = {
+    "none": ["", "None"], "saving": ["Waiting", "Saving"], "saved": ["OK", "Saved"], "buffer-off": ["Failed", "Buffer off"],
+    "save-failed": ["Failed", "Save failed"], "no-frames": ["Failed", "No frames"], "test": ["Info", "Test"], "not-running": ["", "Not running"],
+  };
+  const PRESS_TIME = /^(?:[A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2} · )?\d{1,2}:\d{2}:\d{2}$/;
+  for (const row of document.body.querySelectorAll("[data-press]")) {
+    const state = row.getAttribute("data-press") || "";
+    const where = `${describe(row)} '${state}'`;
+    const control = row.querySelector(".setting-control");
+    if (!(state in PRESSES) || control === null) {
+      add(`logs: ${where}: the row of the last press has no state (data-press: ${Object.keys(PRESSES).join(", ")})`);
+      continue;
+    }
+    const [markName, word] = PRESSES[state];
+    const marks = [...control.querySelectorAll(".mark")].map((mark) => mark.getAttribute("aria-label") || "");
+    const words = [...control.children].filter((child) => !child.matches(".mark, [data-content]")).map((child) => child.textContent.trim());
+    const times = [...control.querySelectorAll("[data-content]")].map((time) => time.textContent.trim());
+    const label = row.querySelector(".setting-name > span");
+    if (label === null || !/^Last \S.*$/.test(label.textContent.trim())) add(`logs: ${where}: the row has the name Last and the save key, for example 'Last F8'`);
+    if (words.length !== 1 || words[0] !== word) add(`logs: ${where}: the result reads '${word}' ('${words.join("', '")}')`);
+    if (marks.join() !== markName) add(`logs: ${where}: the mark of this result is '${markName || "none"}' ('${marks.join("', '") || "none"}')`);
+    if ((markName !== "") !== (times.length === 1) || times.some((time) => !PRESS_TIME.test(time))) {
+      add(`logs: ${where}: a press has 1 time of the form 21:28:41, and a state with no press has none ('${times.join("', '")}')`);
+    }
+  }
+
   // ---- Moments (spec section 20).
   // The 2 lists of the library: the tabs Clips and Moments, 1 selected tab, and the list that shows agrees.
   for (const tabs of document.body.querySelectorAll(".list-tabs")) {
@@ -1620,6 +1704,48 @@ JOB_SUBTITLES = (
 )
 
 
+# Log export (spec section 19): the 2 rows of Settings > App that pass the logs check. A case below changes one thing in them.
+LOG_PATH = "C:\\Users\\Sam\\AppData\\Local\\fn8\\logs"
+LOG_PATH_LONG = "E:\\Shared PCs\\Living room\\Sam\\AppData\\Local\\fn8\\logs"
+LOG_PATH_SHORT = "E:\\Shared PCs\\L… room\\Sam\\AppData\\Local\\fn8\\logs"
+LOG_SPOKEN = f'<span class="visually-hidden">{LOG_PATH_LONG}</span>'
+LOG_TIP = "fn8 replaces your user name and PC name in the zip."
+EXPORT_IDLE = '<button class="btn log-export" type="button" aria-label="Export logs">Export</button>'
+EXPORT_BUSY = '<button class="btn log-export" type="button" aria-label="Export logs" aria-busy="true" aria-disabled="true">Exporting</button>'
+
+
+def log_path(shown: str = LOG_PATH, title: str = LOG_PATH, spoken: str = "", style: str = "") -> str:
+    """The path of the row Logs. A short path has a part for the eye and a part for a screen reader."""
+    title_html = f' title="{title}"' if title else ""
+    style_html = f' style="{style}"' if style else ""
+    text = f'<span aria-hidden="true">{shown}</span>{spoken}' if spoken else shown
+    return f'<span class="path"{title_html}{style_html} data-content>{text}</span>'
+
+
+def logs_row(state: str = "idle", path: str = "", export: str = EXPORT_IDLE, tip: str = LOG_TIP, open_name: str = ' aria-label="Open log folder"') -> str:
+    """The row Logs at rest, with a path that the row shows whole."""
+    return (
+        f'<div class="setting" style="width: 640px" data-logs="{state}"><div class="setting-name"><span>Logs</span><span class="help">'
+        '<button class="help-glyph" type="button" aria-label="Help: Logs" aria-describedby="tip-logs">?</button>'
+        f'<span class="tip" role="tooltip" id="tip-logs">{tip}</span></span></div>'
+        f'<div class="setting-control">{path or log_path()}<button class="btn" type="button"{open_name}>Open</button>{export}</div></div>'
+    )
+
+
+MARK_OK = f'<span class="mark" role="img" aria-label="OK">{SYMBOL}</span>'
+
+
+def press_row(state: str = "saved", mark: str = MARK_OK, word: str = "Saved", time: str = "21:28:41") -> str:
+    """The row of the last press: fn8 saved a clip."""
+    time_html = f"<span data-content>{time}</span>" if time else ""
+    return (
+        f'<div class="setting" style="width: 640px" data-press="{state}"><div class="setting-name"><span>Last F8</span></div>'
+        f'<div class="setting-control">{mark}<span>{word}</span>{time_html}</div></div>'
+    )
+
+
+LOGS_LONG = log_path(LOG_PATH_SHORT, LOG_PATH_LONG, LOG_SPOKEN)
+
 # (name, body of the page, text that the report must contain). The first page is good: it must have no problem.
 PAGE_CASES: list[tuple[str, str, str | None]] = [
     (
@@ -1840,6 +1966,35 @@ PAGE_CASES: list[tuple[str, str, str | None]] = [
     ),
     ("a subtitles job whose name does not say its target", queue(JOB_SUBTITLES.replace("Clip A, Auto subtitles", "Clip A, Fit 20 MB")), "is not in the accessible name"),
     ("a job of an unknown kind", queue(JOB_SUBTITLES.replace('data-kind="subtitles"', 'data-kind="text"')), "the kind of the job is 'text'"),
+    ("the rows Logs and Last F8 at rest", logs_row() + press_row(), None),
+    ("the row Logs while the export runs, with a long path, and no press", logs_row("running", LOGS_LONG, EXPORT_BUSY) + press_row("none", "", "None", ""), None),
+    ("a path of 52 characters in the row Logs", logs_row(path=log_path(LOG_PATH_LONG, LOG_PATH_LONG)), "the path shows 52 characters, the limit is 48"),
+    (
+        "a long path that is cut at its end",
+        logs_row(path=log_path(LOG_PATH_LONG[:47] + "…", LOG_PATH_LONG, LOG_SPOKEN)),
+        f"and the rule gives '{LOG_PATH_SHORT}'",
+    ),
+    ("a short path with no whole path for a screen reader", logs_row(path=log_path(LOG_PATH_SHORT, LOG_PATH_LONG)), "a short path has no whole path for a screen reader"),
+    ("a path with no title", logs_row(path=log_path(title="")), "the path has no title with the whole path"),
+    ("a path that the row cuts off", logs_row(path=log_path(style="max-width: 120px")), "the row cuts off the path at its end"),
+    ("a row Logs with no Open button", logs_row().replace('<button class="btn" type="button" aria-label="Open log folder">Open</button>', ""), "the row has the 2 buttons Open and Export (1 buttons)"),
+    ("an Open button of the row Logs with no name", logs_row(open_name=""), "the button Open has the name 'Open log folder'"),
+    ("an export that runs with a button that reads Export", logs_row("running"), "is busy only while the export runs ('Export', busy: false)"),
+    ("a busy Export button while no export runs", logs_row(export=EXPORT_BUSY), "is busy only while the export runs ('Exporting', busy: true)"),
+    ("a busy Export button that is disabled", logs_row("running", export=EXPORT_BUSY.replace('aria-disabled="true"', "disabled")), "aria-disabled, not disabled"),
+    (
+        "a busy Export button with the look of a button at rest",
+        logs_row("running", export=EXPORT_BUSY.replace('type="button"', 'type="button" style="background: var(--control)"')),
+        "a busy button must look different",
+    ),
+    ("a tooltip of Logs that does not name the PC name", logs_row(tip="fn8 replaces your user name in the zip."), "replaces the user name and the PC name"),
+    ("a row Logs with an unknown state", logs_row("done"), "the row Logs has no state"),
+    ("a saved press with the mark of a failure", press_row(mark=MARK_OK.replace('aria-label="OK"', 'aria-label="Failed"')), "the mark of this result is 'OK' ('Failed')"),
+    ("a press with no time", press_row(time=""), "a press has 1 time of the form 21:28:41"),
+    ("a press with a time that has no seconds", press_row(time="21:28"), "a press has 1 time of the form 21:28:41"),
+    ("no press with a time", press_row("none", "", "None"), "a state with no press has none ('21:28:41')"),
+    ("a press with the word of a different result", press_row("no-frames", MARK_OK.replace('aria-label="OK"', 'aria-label="Failed"')), "the result reads 'No frames' ('Saved')"),
+    ("a row of the last press with an unknown state", press_row("pressed"), "the row of the last press has no state"),
     ("a 2 px radius on an element", '<div style="width: 40px; height: 40px; border-radius: 2px"></div>', "radius:"),
     ("a 2 px radius in a hover rule", "<style>.bad:hover { border-top-left-radius: 2px; }</style><p class=\"bad\">text</p>", "radius: rule"),
     ("a 2 px radius on a scroll bar thumb", "<style>.bad::-webkit-scrollbar-thumb { border-radius: 2px; }</style><p class=\"bad\">text</p>", "radius: rule"),
@@ -2098,6 +2253,13 @@ def self_test(browser, folder: Path) -> list[str]:
     expect(
         "a color literal in the rules of the subtitles in components.css",
         css_problems({**real, "components.css": components.replace(subtitles_rule, ".panel-tabs {\n  color: #ffe600;\n  display: flex;")}),
+        "color literal",
+    )
+    logs_rule = ".log-export {\n  min-width:"
+    assert logs_rule in components, "the self-test did not find .log-export in components.css"
+    expect(
+        "a color literal in the rules of the log export in components.css",
+        css_problems({**real, "components.css": components.replace(logs_rule, ".log-export {\n  color: #3b82f6;\n  min-width:")}),
         "color literal",
     )
     moments_rule = ".list-tabs {\n  display: flex;"

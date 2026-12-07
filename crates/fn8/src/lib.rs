@@ -9,9 +9,13 @@
 //!   Test flags: `--pipe <name>`, `--no-ipc`, `--test-fault <kind>@<s>` (`cli::TestFault`),
 //!   `--test-vendor <id>`. `--console`: the lines go to stdout, not to the log file.
 //!   `--self-test`: [`self_test::run`].
-//! - `out::{say!, line, init, log_dir, rotate_logs, attach_parent_console}`: the program
-//!   lines. With `--console` stdout and stderr, else `%LOCALAPPDATA%\fn8\logs\fn8.log`
-//!   (`tracing-appender`; each start keeps the last `out::KEEP_LOGS` = 5 files).
+//! - `out::{say!, line, init, attach_parent_console}`: the program lines. With `--console`
+//!   stdout and stderr, else `%LOCALAPPDATA%\fn8\logs\fn8.log` (`tracing-appender`; the folder
+//!   and the rotation are `fn8_types::logs`: each start keeps the last `KEEP_LOGS` = 5 files).
+//! - `press::{on_save_key, PressTarget, PressLog, SaveStart}`: one log line for each press of
+//!   the save key (`Save key F8 pressed: buffer on (Valorant), the save starts.`), also with
+//!   the buffer off and during the key test of the app, and one result line when its save
+//!   ends. `PressLog::last()` is `Status::last_press`.
 //! - `settings::{load_config, config_path, resolve}`: `%APPDATA%\fn8\config.toml`
 //!   (`fn8_types::config::Config`, a missing file gives the defaults) with the flags on top,
 //!   as one `RunSettings` (`encode`: `Config::clip_encode` after `--limit-mb`).
@@ -81,6 +85,7 @@
 
 pub mod cli;
 pub mod out;
+pub mod press;
 pub mod settings;
 
 #[cfg(windows)]

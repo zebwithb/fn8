@@ -3502,6 +3502,22 @@ button.job-name:hover {
   overflow-y: auto;
 }
 
+/* ---------- Log export: the row Logs of Settings > App ---------- */
+
+/* The Export button of the row Logs. Its 2 words, Export and Exporting, get the same width,
+   so that the path at its left does not move while the export runs. */
+.log-export {
+  min-width: 96px;
+}
+
+/* The export runs: the button has the look of a selected item and takes no click. */
+.log-export[aria-busy="true"],
+.log-export[aria-busy="true"]:hover {
+  border-color: var(--text);
+  background: var(--selected);
+  cursor: default;
+}
+
 /* ---------- Moments: the clips that fn8 saves by itself (spec section 20) ---------- */
 
 /* The 2 lists of the library, Clips and Moments: 2 tabs that fill the top edge of the sidebar.

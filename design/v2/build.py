@@ -4146,6 +4146,178 @@ def subtitles_sheet() -> str:
     return page("Components: subtitles", body, sheet=True)
 
 
+# ---------------------------------------------------------------- log export (section 19, WP-D14)
+
+# Settings > App gets 2 rows. Last F8: the last press of the save key and its result. Logs: the log folder,
+# Open and Export. The styles of this section are at the end of components.css.
+# Each path, name, time and size below is invented: build.py reads no log, no folder and no clock. The user is Sam.
+
+LOG_FOLDER = "C:\\Users\\Sam\\AppData\\Local\\fn8\\logs"
+LOG_FOLDER_LONG = "E:\\Shared PCs\\Living room\\Sam\\AppData\\Local\\fn8\\logs"
+LOG_CONFIG = "C:\\Users\\Sam\\AppData\\Roaming\\fn8\\config.toml"
+LOG_ZIP = "fn8-logs-2026-12-07-213004.zip"
+LOG_ZIP_SIZE = "184 kB"
+PRESS_TIME = "21:28:41"
+
+PATH_LIMIT = 48  # the characters of the log folder that the row shows
+PATH_HEAD = 15  # the characters that stay at the start of a longer path. The other 32 stay at the end.
+
+TIP_LOGS = "fn8 replaces your user name and PC name in the zip, but game and app names stay."
+TITLE_LOG_OPEN = "Open the log folder"
+TITLE_LOG_EXPORT = "Zip the logs to Downloads and copy the zip"
+TITLE_LOG_FOLDER = "Show the zip in Downloads"
+
+# state: (mark, word, tooltip). A state with a mark shows the time of the press.
+PRESSES = {
+    "none": ("", "None", "fn8 saw no press since it started, and it cannot see the key if the game runs as administrator."),
+    "saving": ("wait", "Saving", "fn8 saw the key and writes the clip now."),
+    "saved": ("ok", "Saved", "fn8 saw the key and saved a clip."),
+    "buffer-off": ("fail", "Buffer off", "fn8 saw the key, but the buffer was off, so there was nothing to save."),
+    "save-failed": ("fail", "Save failed", "fn8 saw the key, but it could not write the clip, and the logs have the reason."),
+    "no-frames": ("fail", "No frames", "fn8 saw the key, but the buffer had no frames, so set the game to borderless mode."),
+    "test": ("info", "Test", "fn8 saw the key during the key test, so it saved no clip."),
+    "not-running": ("", "Not running", "The recorder is not running, so fn8 cannot see the key."),
+}
+
+# reason: (title of the info bar, tooltip). The tooltip of "other" is the error text of the command: this one is invented.
+LOG_FAILURES = {
+    "disk-full": ("Disk full", "The disk of the Downloads folder is full, so make room and try again."),
+    "no-access": ("No access", "fn8 cannot write to the Downloads folder, so check that the folder exists."),
+    "other": ("Export failed", "The process cannot access the file because it is being used by another process."),
+}
+
+
+def short_path(path: str) -> str:
+    """The log folder as the row shows it: whole up to PATH_LIMIT characters, else its start, "…" and its end."""
+    if len(path) <= PATH_LIMIT:
+        return path
+    return path[:PATH_HEAD] + "…" + path[len(path) - (PATH_LIMIT - PATH_HEAD - 1) :]
+
+
+def path_cell(path: str) -> str:
+    """The path of the row Logs. The title has the whole path, and a screen reader reads the whole path."""
+    short = short_path(path)
+    if short == path:
+        return f'<span class="path" title="{path}" data-content>{path}</span>'
+    return f'<span class="path" title="{path}" data-content><span aria-hidden="true">{short}</span><span class="visually-hidden">{path}</span></span>'
+
+
+def press_row(state: str = "saved", key: str = "F8", tip_open: bool = False) -> str:
+    """The row Last F8. `key`: the name of the save key, as in the info bar "F8 works"."""
+    kind, word, tip = PRESSES[state]
+    control = (mark(kind) if kind else "") + f"<span>{word}</span>" + (data(PRESS_TIME, "dim") if kind else "")
+    return sub_setting(f"Last {key}", tip, control, f'data-press="{state}"', tip_open=tip_open)
+
+
+def logs_row(state: str = "idle", path: str = LOG_FOLDER, tip_open: bool = False) -> str:
+    """The row Logs. `state`: "idle" or "running" (the zip is in work)."""
+    running = state == "running"
+    busy = ' aria-busy="true" aria-disabled="true"' if running else ""
+    control = (
+        path_cell(path)
+        + button("Open", attrs=f'aria-label="Open log folder" title="{TITLE_LOG_OPEN}"')
+        + button("Exporting" if running else "Export", cls="log-export", attrs=f'aria-label="Export logs" title="{TITLE_LOG_EXPORT}"{busy}')
+    )
+    return sub_setting("Logs", TIP_LOGS, control, f'data-logs="{state}"', tip_open=tip_open)
+
+
+def logs_bar(reason: str) -> str:
+    """The info bar below the row Logs after an export that failed."""
+    title, tip = LOG_FAILURES[reason]
+    return infobar("error", title, tip=tip, actions=button("Retry"))
+
+
+def logs_snackbar(copied: bool = True) -> str:
+    """The export is done. `copied`: the zip is on the clipboard too."""
+    keys = f'<span class="snackbar-keys">{kbd("Ctrl", "V")}</span>' if copied else ""
+    result = data(f"{LOG_ZIP} · {LOG_ZIP_SIZE}") + keys + button("Folder", attrs=f'title="{TITLE_LOG_FOLDER}"')
+    return snackbar("check", "Copied" if copied else "Saved", actions=result)
+
+
+def app_rows(press: str = "saved", logs: str = "idle", path: str = LOG_FOLDER, tip: str = "", failure: str = "") -> str:
+    """The section App as it is now, with the 2 new rows after Config. `tip`: the row whose tooltip is open, "press" or "logs"."""
+    return (
+        setting("Startup", "fn8 starts in the tray with Windows and opens no window.", switch("Startup", True))
+        + setting("Theme", "Dark is black and light is white.", select("Dark", "Theme"))
+        + setting("Config", "A change applies at once, and fn8 keeps the comments in the file.", data(LOG_CONFIG, "path") + button("Open"))
+        + press_row(press, tip_open=tip == "press")
+        + logs_row(logs, path, tip_open=tip == "logs")
+        + (logs_bar(failure) if failure else "")
+        + setting("Version", "The installed version and its git commit.", data("0.1.0 · 3f9c2ab") + button("Check"))
+        + setting("Online check", "Looks for new fn8 releases on GitHub.", switch("Online check", True))
+    )
+
+
+def logs_view(title: str, extra: str = "", **rows) -> str:
+    """Settings > App while a game records: the case of the owner ("clipping doesn't work despite the buffering being on")."""
+    return settings("App", app_rows(**rows), title=title, top=buffer_topbar("settings", "game"), sections=SUB_SECTIONS, queue=QUEUE_IDLE, extra=extra)
+
+
+def settings_app_logs() -> str:
+    """The 2 new rows at rest. The tooltip of Logs is open: it has the privacy rule."""
+    return logs_view("Settings, App, Logs", tip="logs")
+
+
+def settings_app_logs_running() -> str:
+    """The export runs: the button reads Exporting."""
+    return logs_view("Settings, App, Logs, export in progress", logs="running")
+
+
+def settings_app_logs_done() -> str:
+    """The export is done: the zip is in Downloads and on the clipboard."""
+    return logs_view("Settings, App, Logs, export done", extra=logs_snackbar())
+
+
+def settings_app_logs_failed() -> str:
+    """The export failed: the info bar below the row has the reason and Retry."""
+    return logs_view("Settings, App, Logs, export failed", failure="disk-full")
+
+
+def settings_app_logs_press() -> str:
+    """The buffer is on, and fn8 saw no press of the save key. The tooltip of Last F8 is open."""
+    return logs_view("Settings, App, no key press", press="none", tip="press")
+
+
+def components_logs() -> str:
+    """Each state of section 19 on one sheet."""
+
+    def rows(label: str, content: str, room: int = 0) -> str:
+        return specimen(label, f'<div style="width: 640px; padding-bottom: {room}px">{content}</div>')
+
+    def press(label: str, state: str) -> str:
+        return specimen(label, f'<div style="width: 440px; padding-bottom: 56px">{press_row(state, tip_open=True)}</div>')
+
+    body = (
+        doc("h1", "fn8 v2 components: log export")
+        + doc(
+            "p",
+            "Settings > App gets 2 rows. Last F8 shows the last press of the save key and its result. Logs shows the log folder, "
+            'opens it, and makes one zip in Downloads that is also on the clipboard. Add "#light" to the address for the light theme.',
+            "sheet-lead",
+        )
+        + doc("h2", "The row Logs")
+        + row(rows("At rest", logs_row()))
+        + row(rows("The export runs: Exporting has the width of Export, so the path does not move", logs_row("running")))
+        + row(rows("A path of more than 48 characters: the first 15, then the last 32. The title has the whole path.", logs_row(path=LOG_FOLDER_LONG)))
+        + row(rows("The tooltip has the privacy rule", logs_row(tip_open=True), 56))
+        + doc("h2", "The export is done: a snackbar")
+        + row(
+            specimen("The zip is in Downloads and on the clipboard", logs_snackbar()),
+            specimen("The zip is in Downloads, and the clipboard did not take it", logs_snackbar(copied=False)),
+        )
+        + doc("h2", "The export failed: an info bar below the row")
+        + row(rows("The disk is full", logs_bar("disk-full")))
+        + row(rows("The Downloads folder is missing, or fn8 cannot write to it", logs_bar("no-access")))
+        + row(rows("Each other error: the tooltip is the error text", logs_bar("other")))
+        + doc("h2", "The row Last F8: each result, with its tooltip")
+        + row(press("No press since the recorder started", "none"), press("The save runs", "saving"))
+        + row(press("A clip was saved", "saved"), press("The buffer was off", "buffer-off"))
+        + row(press("The save failed", "save-failed"), press("The buffer had no frames", "no-frames"))
+        + row(press("A press during the key test of Settings > Save", "test"), press("The recorder does not run", "not-running"))
+    )
+    return page("Components: log export", body, sheet=True)
+
+
 PAGES = {
     "library": ("Library", "Hover on a card, a clip over its limit, the Copied state", library_default),
     "library-select": ("Library, multi-select", "3 clips selected, the selection toolbar", library_select),
@@ -4256,6 +4428,12 @@ PAGES = {
     "settings-subtitles-ready": ("Settings: Subtitles, model ready", "Auto subtitles is on, and Remove gives the space back", settings_subtitles_ready),
     "export-queue-subtitles": ("Export queue, subtitles jobs", "A job from the editor and automatic jobs", export_queue_subtitles),
     "components-subtitles": ("Components: subtitles", "Each state of the picture, the lane, the panel, the model and the job", components_subtitles),
+    "settings-app-logs": ("Settings: App, Logs", "The rows Last F8 and Logs, with the privacy tooltip", settings_app_logs),
+    "settings-app-logs-running": ("Settings: App, export in progress", "The button reads Exporting", settings_app_logs_running),
+    "settings-app-logs-done": ("Settings: App, export done", "The snackbar: Copied, the zip, Ctrl+V and Folder", settings_app_logs_done),
+    "settings-app-logs-failed": ("Settings: App, export failed", "The info bar with the reason and Retry", settings_app_logs_failed),
+    "settings-app-logs-press": ("Settings: App, no key press", "The buffer is on, and fn8 saw no press", settings_app_logs_press),
+    "components-logs": ("Components: log export", "Each state of the rows Logs and Last F8, the snackbars and the info bars", components_logs),
 }
 
 
