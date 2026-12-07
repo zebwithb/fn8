@@ -121,7 +121,8 @@ const NO_OVERFLOW_X =
   ".menu-item, .custom-fields, .keys-list, .badge-size, .btn, .icon-btn, .segmented, .switch, .tip, " +
   ".tools, .tool-group, .tl-head, .lane-row, .speed, .cut-tag, .video-text-tools, .panel-row, " +
   ".game-head, .game-head-end, .game, .exe, .clip-output, .size-meter-none, .statusbar-end, .queue, .queue-head, .queue-head-end, .job, .job-end, .job-target, " +
-  ".panel-tabs, .sub-style, .sub-control, .sub-head, .sub-row, .sub-tools, .list-tabs, .list-tab, .thumb-end, .highlight-state, .highlight-game, .cap-meter";
+  ".panel-tabs, .sub-style, .sub-control, .sub-head, .sub-row, .sub-tools, .list-tabs, .list-tab, .thumb-end, .highlight-state, .highlight-game, .cap-meter, " +
+  ".spk-row, .spk-block, .spk-voice, .voice-head, .voice, .color-control, .wheel-pop";
 /** A label (the source of a game) has 3 words or fewer (design/v2/spec.md section 14.12). */
 const LABEL_LIMIT = 3;
 const WORD_LIMIT = 6;
@@ -167,8 +168,12 @@ function pageRules([noOverflowX, wordLimit, width, height, labelLimit, buttonNam
     return null;
   };
   // The subtitles on the picture are content of the video (design/v2/spec.md section 18.16), and so is the fill of a color swatch.
+  // The color wheel (section 22.19, question 3) is content too: only the fill of its cells and its preview square, in its popover.
   const content = (element: Element) => element.closest("video, canvas, .video-subs") !== null;
   const swatchFill = (element: Element) => element.matches(".sub-colors > .sub-swatch > i");
+  const wheelFill = (element: Element, property: string) =>
+    (property === "fill" && element.matches(".wheel-pop[role=dialog] .wheel-face > .wheel-cell")) ||
+    (property === "background-color" && element.matches(".wheel-pop[role=dialog] .wheel-preview"));
 
   // Radius and color of each element and its ::before and ::after.
   for (const element of document.body.querySelectorAll("*")) {
@@ -182,6 +187,7 @@ function pageRules([noOverflowX, wordLimit, width, height, labelLimit, buttonNam
       }
       for (const property of COLOR_PROPERTIES) {
         if (property === "background-color" && pseudo === null && swatchFill(element)) continue;
+        if (pseudo === null && wheelFill(element, property)) continue;
         const found = hue(style.getPropertyValue(property));
         if (found) problems.add(`color: ${describe(element)}${pseudo ?? ""} ${property} ${found} has a hue`);
       }
@@ -539,10 +545,15 @@ function pageRules([noOverflowX, wordLimit, width, height, labelLimit, buttonNam
     if (lane.getAttribute("role") !== "group" || nameOf(lane) === "") problems.add(`subtitles: ${where}: the subtitle lane is not a group with a name`);
     const count = Number(lane.querySelector(".tl-head-data")?.textContent);
     if (count !== bars.length) problems.add(`subtitles: ${where}: the head says ${count} lines, and the lane has ${bars.length} bars`);
+    // 2 lines of 2 speakers can show at the same time (spec section 22.8 rule 10): their bars have half the height, so they
+    // do not lie on each other. 2 bars that lie on each other are 2 lines that overlap.
     bars.forEach((bar, index) => {
       if (nameOf(bar) === "") problems.add(`subtitles: ${describe(bar)}: a bar of the lane has no name`);
-      const next = bars[index + 1];
-      if (next && box(bar).right > box(next).left + 1) problems.add(`subtitles: ${describe(bar)} '${nameOf(bar)}': 2 lines overlap in time`);
+      for (const other of bars.slice(0, index)) {
+        const across = Math.min(box(bar).right, box(other).right) - Math.max(box(bar).left, box(other).left);
+        const down = Math.min(box(bar).bottom, box(other).bottom) - Math.max(box(bar).top, box(other).top);
+        if (across > 1 && down > 0) problems.add(`subtitles: ${describe(bar)} '${nameOf(bar)}': 2 lines overlap in time`);
+      }
     });
     const selected = bars.filter((bar) => bar.classList.contains("is-selected")).length;
     if (selected > 1) problems.add(`subtitles: ${where}: ${selected} bars are selected`);
@@ -611,7 +622,8 @@ function pageRules([noOverflowX, wordLimit, width, height, labelLimit, buttonNam
       const value = Number(bar.getAttribute("aria-valuenow"));
       const fill = bar.querySelector(".progress-fill");
       const shown = fill === null || bar.clientWidth === 0 ? Number.NaN : (box(fill).width / bar.clientWidth) * 100;
-      const figure = Number((job.querySelector(".size-meter-figure")?.textContent ?? "").replace("%", ""));
+      // `~84%`: the voice split gives an estimate of its progress (WP-SB4), and the figure says so.
+      const figure = Number((job.querySelector(".size-meter-figure")?.textContent ?? "").replace(/[~%]/g, ""));
       if (!(Math.abs(shown - value) <= 2) || !(Math.abs(figure - value) <= 2)) problems.add(`subtitles: ${where}: the bar shows ${Math.round(shown)}%, its value is ${value} and the figure says ${figure}%`);
     }
   }
@@ -628,9 +640,201 @@ function pageRules([noOverflowX, wordLimit, width, height, labelLimit, buttonNam
   for (const job of document.querySelectorAll('.job[data-kind="subtitles"]')) {
     const where = `${describe(job)} '${nameOf(job)}'`;
     const target = (job.querySelector(".job-target")?.textContent ?? "").trim();
-    if (target !== "Subtitles" && target !== "Auto subtitles") problems.add(`subtitles: ${where}: a subtitles job has the target '${target}'`);
+    if (target !== "Subtitles" && target !== "Auto subtitles" && target !== "Split voices") problems.add(`subtitles: ${where}: a subtitles job has the target '${target}'`);
     else if (!nameOf(job).includes(`, ${target},`)) problems.add(`subtitles: ${where}: the name of a subtitles job does not say its target`);
     if (job.querySelector(".badge-size, .kind-tag") !== null) problems.add(`subtitles: ${where}: a subtitles job makes no clip, so it has no size badge and no tag`);
+  }
+  // Speakers (design/v2/spec.md section 22.16, the rule "mockups: speakers" of design/v2/check.py): the speaker lanes of the
+  // workspace, the row of the video, the heights, the list, the filter, the tools row, the speaker of the panel, the picture,
+  // the row Voice model and the list Voices. The color wheel (section 22.19, question 3): its popover and its keys.
+  const SPEAKER_LIMIT = 7;
+  const WORKSPACE_LIMIT = 252;
+  const PLAYER_LIMIT = 160;
+  const laneOf = (bar: Element) => bar.closest(".tl-row--speaker")?.getAttribute("data-speaker") ?? "";
+  for (const timeline of document.querySelectorAll(".timeline--workspace")) {
+    const where = describe(timeline);
+    const lanes = [...timeline.querySelectorAll(".tl-row--speaker")];
+    if (lanes.length < 1 || lanes.length > SPEAKER_LIMIT) problems.add(`speakers: ${where}: the workspace has ${lanes.length} speaker lanes, it has 1 to ${SPEAKER_LIMIT}`);
+    const count = timeline.querySelector(".tl-row--ruler .tl-head [data-content]");
+    if (count === null || Number(count.textContent) !== lanes.length) problems.add(`speakers: ${where}: the head shows ${count?.textContent?.trim() ?? "no count"}, and the workspace has ${lanes.length} speaker lanes`);
+    let last = 0;
+    for (const lane of lanes) {
+      const number = Number(lane.getAttribute("data-speaker"));
+      const laneWhere = `${describe(lane)} '${nameOf(lane)}'`;
+      if (lane.getAttribute("role") !== "group" || nameOf(lane) === "") problems.add(`speakers: ${laneWhere}: a speaker lane has no accessible name (role="group" with an aria-label)`);
+      if (!(number >= 1 && number <= SPEAKER_LIMIT) || number <= last) problems.add(`speakers: ${laneWhere}: the lanes are in the order of their numbers ('${number}' after ${last})`);
+      last = Math.max(last, number);
+      const cell = lane.querySelector(".tl-head .spk-cell");
+      if (cell === null || Number(cell.textContent) !== number) problems.add(`speakers: ${laneWhere}: the head does not show the number ${number} of the speaker`);
+      const name = lane.querySelector(".tl-head .spk-name, .tl-head .spk-rename");
+      if (name === null || (name.matches(".spk-name") && (name.textContent ?? "").trim() === "")) problems.add(`speakers: ${laneWhere}: the head shows no name`);
+      const folds = [...lane.querySelectorAll(".tl-head .fold-btn")];
+      const open = lane.classList.contains("is-unfolded");
+      if (folds.length !== 1 || folds[0].tagName !== "BUTTON" || folds[0].getAttribute("aria-expanded") !== String(open)) problems.add(`speakers: ${laneWhere}: a lane has 1 fold button with the state of the lane`);
+      if (Math.abs(box(lane).height - (open ? 44 : 24)) > 1) problems.add(`speakers: ${laneWhere}: ${open ? "an unfolded" : "a folded"} lane is ${open ? 44 : 24} px high (${Math.round(box(lane).height)} px)`);
+      const laneBars = [...lane.querySelectorAll(".sub-bar")];
+      const hides = [...lane.querySelectorAll(".tl-head .spk-hide")];
+      const pressed = hides.length === 1 ? hides[0].getAttribute("aria-pressed") : null;
+      if (hides.length !== 1 || hides[0].tagName !== "BUTTON" || nameOf(hides[0]) === "" || (pressed !== "true" && pressed !== "false")) {
+        problems.add(`speakers: ${laneWhere}: a lane has 1 hide toggle: a button with a name and a pressed state`);
+      } else {
+        const outlines = laneBars.filter((bar) => {
+          const style = getComputedStyle(bar);
+          return bar.classList.contains("is-off") && style.borderTopStyle === "dashed" && /^rgba\(.*, 0\)$|^transparent$/.test(style.backgroundColor);
+        }).length;
+        if ((pressed === "true") !== lane.classList.contains("is-hidden") || (pressed === "true" && outlines !== laneBars.length)) {
+          problems.add(`speakers: ${laneWhere}: the bars do not show the state of the hide toggle (hidden: each bar is a dashed outline with no fill)`);
+        }
+      }
+      if (laneBars.length === 0) problems.add(`speakers: ${laneWhere}: a speaker with no line has no lane`);
+      laneBars.forEach((bar, index) => {
+        if (bar.tagName !== "BUTTON" || nameOf(bar) === "" || !bar.hasAttribute("data-line")) problems.add(`speakers: ${laneWhere}: a line is not a button with a name and its number`);
+        for (const other of laneBars.slice(0, index)) {
+          if (Math.min(box(bar).right, box(other).right) - Math.max(box(bar).left, box(other).left) > 1) problems.add(`speakers: ${laneWhere}: 2 lines of one speaker overlap in time ('${nameOf(bar)}')`);
+        }
+      });
+    }
+    const chosen = [...timeline.querySelectorAll(".tl-row--speaker .sub-bar.is-selected")];
+    const ends = timeline.querySelectorAll(".sub-end").length;
+    const moves = chosen.some((bar) => bar.classList.contains("is-moving"));
+    if (chosen.length > 1 || ends !== (chosen.length === 1 && !moves ? 2 : 0)) problems.add(`speakers: ${where}: 1 line at most is selected, and only it has 2 ends (${chosen.length} selected, ${ends} ends)`);
+    const clip = timeline.querySelector(".tl-row--clip");
+    const folded = timeline.getAttribute("data-clip-lanes") === "folded";
+    const sound = timeline.querySelectorAll(".lane").length;
+    const clipFold = clip?.querySelector(".fold-btn") ?? null;
+    if (clip === null || clipFold === null || clipFold.getAttribute("aria-expanded") !== String(!folded)) {
+      problems.add(`speakers: ${where}: the row of the video has a fold button with the state of the video and the sound lanes (data-clip-lanes)`);
+    } else if (folded ? sound !== 0 || box(clip).height > 24 : sound === 0) {
+      problems.add(`speakers: ${where}: folded, the video and the sound lanes are 1 row of 24 px at most, and unfolded, the sound lanes show (${sound} sound lanes)`);
+    }
+    const editor = timeline.closest(".editor");
+    if (editor !== null) {
+      if (folded && lanes.every((lane) => !lane.classList.contains("is-unfolded")) && box(timeline).height > WORKSPACE_LIMIT + 1) {
+        problems.add(`speakers: ${where}: the folded workspace is ${Math.round(box(timeline).height)} px high, the limit is ${WORKSPACE_LIMIT} px`);
+      }
+      const player = editor.querySelector(".player");
+      if (player !== null && box(player).height < PLAYER_LIMIT - 1) problems.add(`speakers: ${where}: the player is ${Math.round(box(player).height)} px high, the limit is ${PLAYER_LIMIT} px`);
+    }
+  }
+  for (const editor of document.querySelectorAll(".editor")) {
+    const timeline = editor.querySelector(".timeline--workspace");
+    if (timeline === null) continue;
+    const where = describe(timeline);
+    const panel = editor.querySelector(".panel");
+    if (panel === null || panel.getAttribute("aria-label") !== "Subtitles") problems.add(`speakers: ${where}: the workspace shows only while the tab Subtitles shows`);
+    const mode = document.querySelector(".statusbar-mode");
+    if (mode !== null && (mode.textContent ?? "").trim() !== "Subtitles") problems.add(`speakers: ${where}: the status bar says '${(mode.textContent ?? "").trim()}' in the workspace Subtitles`);
+    const laneBars = [...timeline.querySelectorAll(".tl-row--speaker .sub-bar")];
+    const byLine = new Map(laneBars.map((bar) => [bar.getAttribute("data-line"), bar]));
+    const selectedBar = laneBars.find((bar) => bar.classList.contains("is-selected")) ?? null;
+    const lineList = editor.querySelector(".sub-list");
+    if (lineList !== null) {
+      const rows = [...lineList.querySelectorAll(".sub-row")];
+      const by = editor.querySelector(".spk-filter")?.getAttribute("data-filter") ?? "0";
+      for (const row of rows) {
+        const line = row.getAttribute("data-line");
+        const bar = byLine.get(line);
+        const cell = row.querySelector(".spk-cell");
+        const speaker = row.getAttribute("data-speaker") ?? "";
+        if (bar === undefined || laneOf(bar) !== speaker || cell === null || (cell.textContent ?? "").trim() !== speaker) {
+          problems.add(`speakers: ${describe(lineList)}: the row of line ${line} shows the speaker '${cell?.textContent?.trim() ?? ""}', and its bar is in the lane '${bar === undefined ? "" : laneOf(bar)}'`);
+        }
+        if (Number(by) > 0 && speaker !== by) problems.add(`speakers: ${describe(lineList)}: the list shows the lines of speaker ${by}, and it has a line of speaker ${speaker}`);
+        if (by === "-1" && row.querySelector(".spk-cell.is-unsure") === null && !row.classList.contains("is-off")) problems.add(`speakers: ${describe(lineList)}: the filter Unsure shows line ${line}, a line that is sure`);
+      }
+      const expected = Number(by) > 0 ? laneBars.filter((bar) => laneOf(bar) === by).length : by === "0" ? laneBars.length : rows.length;
+      if (rows.length !== expected) problems.add(`speakers: ${describe(lineList)}: the list has ${rows.length} lines, and the lanes have ${expected}`);
+      const row = rows.find((item) => item.getAttribute("aria-selected") === "true");
+      const rowLine = row?.getAttribute("data-line") ?? "";
+      const barLine = selectedBar?.getAttribute("data-line") ?? "";
+      const listed = rows.some((item) => item.getAttribute("data-line") === barLine);
+      if (rowLine !== (listed ? barLine : "")) problems.add(`speakers: ${describe(lineList)}: line '${rowLine}' is selected in the list, and line '${barLine}' in the lanes`);
+    }
+    const group = editor.querySelector('.tools--lines [role="radiogroup"]');
+    if (group === null) problems.add(`speakers: ${where}: the workspace has no tools row with the cells of the speakers (.tools--lines)`);
+    else {
+      const cells = [...group.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+      const numbers = cells.map((cell) => (cell.textContent ?? "").trim());
+      for (const lane of timeline.querySelectorAll(".tl-row--speaker")) {
+        if (!numbers.includes(lane.getAttribute("data-speaker") ?? "")) problems.add(`speakers: ${describe(group)}: the tools row has no cell for speaker ${lane.getAttribute("data-speaker")}`);
+      }
+      if (cells.some((cell) => nameOf(cell) === "")) problems.add(`speakers: ${describe(group)}: a cell does not name its speaker (aria-label)`);
+      const checked = cells.filter((cell) => cell.getAttribute("aria-checked") === "true").map((cell) => (cell.textContent ?? "").trim()).join();
+      const want = selectedBar === null ? "" : laneOf(selectedBar);
+      if (checked !== want) problems.add(`speakers: ${describe(group)}: the checked cell is '${checked}', and the speaker of the selected line is '${want}'`);
+      if (selectedBar === null && cells.some((cell) => !cell.disabled)) problems.add(`speakers: ${describe(group)}: with no selected line, a cell takes no click`);
+    }
+    const current = [...timeline.querySelectorAll(".tl-row--speaker.is-current")].map((lane) => lane.getAttribute("data-speaker")).join();
+    if (selectedBar !== null && current !== laneOf(selectedBar)) problems.add(`speakers: ${where}: the current lane is '${current}', and the selected line is a line of speaker ${laneOf(selectedBar)}`);
+    const block = editor.querySelector(".spk-block");
+    const shows = block?.getAttribute("data-speaker") ?? "";
+    if (shows !== current) problems.add(`speakers: ${where}: the panel shows the speaker '${shows}', and the current lane is '${current}'`);
+    if (block !== null) {
+      const cell = block.querySelector(".spk-cell");
+      if (cell === null || (cell.textContent ?? "").trim() !== shows) problems.add(`speakers: ${describe(block)}: the speaker of the panel does not show its number ${shows}`);
+      const swatches = block.querySelectorAll("[data-speaker-colors] .sub-swatch").length;
+      if (swatches !== SPEAKER_LIMIT) problems.add(`speakers: ${describe(block)}: the palette of a speaker has ${swatches} colors, it has ${SPEAKER_LIMIT}`);
+    }
+    const playhead = timeline.querySelector(".playhead");
+    const picture = editor.querySelector(".player .picture");
+    if (playhead !== null && picture !== null) {
+      const at = box(playhead).left + box(playhead).width / 2;
+      const live = laneBars
+        .filter((bar) => box(bar).left <= at && at < box(bar).right && !bar.classList.contains("is-off"))
+        .map((bar) => bar.getAttribute("data-line"))
+        .sort();
+      const shown = [...picture.querySelectorAll(".video-subs")].map((subs) => subs.getAttribute("data-line")).sort();
+      if (live.length <= 2 && live.join() !== shown.join()) problems.add(`speakers: ${where}: the lines at the playhead that are not hidden are '${live.join()}', and the picture shows '${shown.join()}'`);
+    }
+  }
+  for (const picture of document.querySelectorAll(".player .picture")) {
+    const shown = [...picture.querySelectorAll(".video-subs")];
+    const where = describe(picture);
+    if (shown.length > 2) problems.add(`speakers: ${where}: a picture shows ${shown.length} lines at the same time, the limit is 2`);
+    if (shown.length !== 2) continue;
+    const slots = shown.map((subs) => subs.getAttribute("data-slot")).sort().join();
+    if (slots !== "lower,upper") problems.add(`speakers: ${where}: 2 lines at the same time have the slots lower and upper ('${slots}')`);
+    if (shown[0].getAttribute("data-speaker") === shown[1].getAttribute("data-speaker")) problems.add(`speakers: ${where}: 2 lines at the same time are lines of 2 speakers`);
+    const [first, second] = shown.map((subs) => box(subs));
+    if (Math.min(first.bottom, second.bottom) - Math.max(first.top, second.top) > 1 && Math.min(first.right, second.right) - Math.max(first.left, second.left) > 1) {
+      problems.add(`speakers: ${where}: 2 lines at the same time lie on each other`);
+    }
+    for (const subs of shown) {
+      if (subs.getAttribute("data-style") === "line" && subs.querySelectorAll("br").length > 0) problems.add(`speakers: ${where}: a line that shows with a second line has 1 row`);
+    }
+  }
+  const VOICE_BUTTONS: Record<string, string> = { none: "Download", downloading: "Cancel", ready: "Remove" };
+  for (const row of document.querySelectorAll("[data-voice-model]")) {
+    const state = row.getAttribute("data-voice-model") ?? "";
+    const buttons = [...row.querySelectorAll(".setting-control button")].map((button) => (button.textContent ?? "").trim());
+    const moving = row.querySelectorAll("[role=progressbar]").length;
+    if (!(state in VOICE_BUTTONS) || buttons.length !== 1 || buttons[0] !== VOICE_BUTTONS[state] || (state === "downloading") !== (moving === 1)) {
+      problems.add(`speakers: ${describe(row)} '${state}': the row Voice model has the 1 button of its state, and a progress bar only while the download runs ('${buttons.join("', '")}', ${moving} bars)`);
+    }
+  }
+  for (const head of document.querySelectorAll(".voice-head")) {
+    const next = head.nextElementSibling;
+    const voices = next?.matches(".voice-list") ? [...next.querySelectorAll(".voice")] : [];
+    const count = head.querySelector("[data-content]");
+    if (count === null || Number(count.textContent) !== voices.length || (voices.length === 0 && !next?.matches(".voice-empty"))) {
+      problems.add(`speakers: ${describe(head)}: the head shows ${count?.textContent?.trim() ?? "no count"} voices, and the list has ${voices.length} (with no voice, the list reads No voices)`);
+    }
+    for (const voice of voices) {
+      const name = (voice.querySelector(".voice-name")?.textContent ?? "").trim();
+      const remove = voice.querySelector("button");
+      if (name === "" || !nameOf(voice).includes(name) || remove === null || nameOf(remove) !== `Remove ${name}`) problems.add(`speakers: ${describe(voice)} '${name}': a voice has a name, an accessible name with it, and a button Remove that names it`);
+    }
+  }
+  // The color wheel: only in its popover (a dialog with a name), a slider with a name and a value, its preview square, and 1 cell of the color now at most.
+  for (const face of document.querySelectorAll(".wheel-face")) {
+    const pop = face.closest(".wheel-pop");
+    if (pop === null || pop.getAttribute("role") !== "dialog" || nameOf(pop) === "") problems.add(`wheel: ${describe(face)}: the wheel is outside a popover with role="dialog" and a name`);
+    if (face.getAttribute("role") !== "slider" || nameOf(face) === "" || !face.hasAttribute("aria-valuetext")) problems.add(`wheel: ${describe(face)}: the wheel is not a slider with a name and a value (aria-valuetext)`);
+    if (face.querySelectorAll(".wheel-now").length > 1) problems.add(`wheel: ${describe(face)}: 2 cells are the color now`);
+    if (pop !== null && pop.querySelectorAll(".wheel-preview").length !== 1) problems.add(`wheel: ${describe(pop)}: the popover has no preview square`);
+  }
+  for (const preview of document.querySelectorAll(".wheel-preview")) {
+    if (preview.closest(".wheel-pop[role=dialog]") === null) problems.add(`wheel: ${describe(preview)}: a preview square is outside the popover of a wheel`);
   }
   // Log export (design/v2/spec.md section 19.12): the rows Logs and Last F8 of Settings > App, the rule of design/v2/check.py.
   const PATH_LIMIT = 48;
@@ -1083,6 +1287,9 @@ const blur = (page: Page) => page.evaluate(() => (document.activeElement as HTML
 
 const CLUTCH_PATH = "C:\\Users\\Sam\\Videos\\fn8\\Valorant\\Valorant 2026-12-04 21-30-33.mp4";
 const CLUTCH = "#/editor/" + encodeURIComponent(CLUTCH_PATH);
+/** The clip `Team wipe` of the mockups of section 22 (scenarios `speakers*`) and the clip `Ninja defuse` (scenario `speakers-1`). */
+const TEAM_WIPE = "#/editor/" + encodeURIComponent("C:\\Users\\Sam\\Videos\\fn8\\Overwatch 2\\Overwatch 2 2026-12-05 21-14-08.mp4");
+const NINJA_DEFUSE = "#/editor/" + encodeURIComponent("C:\\Users\\Sam\\Videos\\fn8\\Valorant\\Valorant 2026-12-04 21-12-33.mp4");
 
 /** The clip `3 KILLS` of the mockups (21:41:33): the newest clip of the list of the scenario `highlights`. */
 const THREE_KILLS_PATH = "C:\\Users\\Sam\\Videos\\fn8\\Highlights\\Valorant 2026-12-04 21-41-33.mp4";
@@ -1893,6 +2100,8 @@ const STATES: State[] = [
   },
   // The subtitles (WP-U9, design/v2/spec.md section 18.2): the tab, the lane, the picture, the model, the job, the settings, the queue.
   ...SUBTITLE_STATES(),
+  // Several speakers (WP-U12, design/v2/spec.md section 22.2): the workspace, the lanes, the panel, the picture, the wheel, the settings.
+  ...SPEAKER_STATES(),
   // Highlights (WP-AC8, design/v2/spec.md section 20.2): the 13 mockups of the window and the rules of the states between them.
   ...HIGHLIGHT_STATES(),
 ];
@@ -2200,12 +2409,251 @@ function SUBTITLE_STATES(): State[] {
       name: "settings-subtitles-removed",
       hash: "#/settings/subtitles",
       setup: async (page) => {
-        await page.getByRole("button", { name: "Remove" }).click();
+        // The row Model: the rows Voice model and Voices have buttons Remove too (section 22.10).
+        await page.locator('[data-model="ready"]').getByRole("button", { name: "Remove", exact: true }).click();
         await page.locator(".snackbar", { hasText: "Model removed" }).waitFor();
         await page.locator('[data-model="none"]').waitFor();
       },
     },
     { name: "export-queue-subtitles", scenario: "queue-subtitles", hash: "#/library", mockup: "export-queue-subtitles", setup: openQueue },
+  ];
+}
+
+/** The workspace of a clip with subtitles: U from the tab Export, the playhead at `ms`, and line `line` (1-based) selected; 0 selects no line. */
+async function workspaceAt(page: Page, ms: number, line = 0) {
+  await page.locator(".tl-row--subs").waitFor();
+  await page.keyboard.press("u");
+  await page.locator(".timeline--workspace").waitFor({ timeout: 5_000 });
+  await seekTo(page, ms);
+  if (line > 0) {
+    await page.locator(`.sub-row[data-line="${line}"]`).click();
+    await page.locator(`.sub-row[data-line="${line}"][aria-selected="true"]`).waitFor();
+  }
+  await page.mouse.move(0, HEIGHT - 1);
+}
+
+/** The lane of speaker `number` in the workspace. */
+const laneOf = (page: Page, number: number) => page.locator(`.tl-row--speaker[data-speaker="${number}"]`);
+
+/** The tab Export of the clip of the mockups of section 18 with line 4 selected in the one subtitle lane. */
+async function exportLineFour(page: Page) {
+  await page.locator(".tl-row--subs").waitFor();
+  await seekTo(page, 10_100);
+  // Near the start of the bar: the playhead at 0:10.1 lies on its middle.
+  await page.locator(".tl-row--subs .sub-bar").nth(3).click({ position: { x: 4, y: 8 } });
+  await page.locator(".tl-row--subs .sub-bar.is-selected").waitFor();
+  await page.mouse.move(0, HEIGHT - 1);
+}
+
+/** The workspace of the clip Team wipe at 0:09.8 with line 7 (Mira) selected: 2 lines on the picture. */
+const teamLineSeven = (page: Page) => workspaceAt(page, 9_800, 7);
+
+/** The color wheel of Mira open in the panel. */
+async function openWheel(page: Page) {
+  await teamLineSeven(page);
+  await page.locator(".spk-block").getByRole("button", { name: "Wheel" }).click();
+  await page.locator(".wheel-pop").waitFor();
+}
+
+/** Settings > Subtitles with the voices that the mock remembers. */
+async function voiceRows(page: Page) {
+  await page.locator(".voice").first().waitFor();
+}
+
+function SPEAKER_STATES(): State[] {
+  const SHEET = "components-speakers";
+  const team = (setup: (page: Page) => Promise<void>): Pick<State, "scenario" | "hash" | "long" | "setup"> => ({ scenario: "speakers", hash: TEAM_WIPE, long: true, setup });
+  return [
+    { name: "editor-speakers", mockup: "editor-speakers", ...team((page) => workspaceAt(page, 9_800, 7)) },
+    { name: "editor-speakers-2", scenario: "subtitles", hash: CLUTCH, mockup: "editor-speakers-2", long: true, setup: (page) => workspaceAt(page, 10_100, 4) },
+    { name: "editor-speakers-1", scenario: "speakers-1", hash: NINJA_DEFUSE, mockup: "editor-speakers-1", long: true, setup: (page) => workspaceAt(page, 6_900, 2) },
+    {
+      name: "editor-speakers-rename",
+      mockup: "editor-speakers-rename",
+      ...team(async (page) => {
+        await workspaceAt(page, 5_600);
+        await laneOf(page, 4).locator(".spk-name").click();
+        await page.keyboard.press("Enter");
+        await page.getByRole("textbox", { name: "Name of speaker 4" }).pressSequentially("Le");
+        await page.getByRole("menu", { name: "Voices" }).getByText("Lena").waitFor();
+        await page.keyboard.press("ArrowDown");
+      }),
+    },
+    {
+      name: "editor-speakers-menu",
+      mockup: "editor-speakers-menu",
+      ...team(async (page) => {
+        await workspaceAt(page, 12_700);
+        await laneOf(page, 7).locator(".spk-name").click();
+        await page.locator(".spk-block").getByRole("button", { name: "More" }).click();
+        await page.getByRole("menuitem", { name: "Merge into" }).click();
+        await page.getByRole("menu", { name: "Merge into" }).getByRole("menuitem", { name: /Mira/ }).hover();
+      }),
+    },
+    {
+      name: "editor-speakers-move",
+      mockup: "editor-speakers-move",
+      ...team(async (page) => {
+        await workspaceAt(page, 24_300, 20);
+        // A drag of line 20 from the lane of speaker 7 to the lane of Jonas (speaker 3): the drop is not done yet.
+        const bar = (await page.locator('.sub-bar[data-line="20"]').boundingBox())!;
+        const target = (await laneOf(page, 3).locator(".tl-body").boundingBox())!;
+        // Between the playhead at 0:24.3 and the end of the bar: both lie on the bar and take a drag of their own.
+        await page.mouse.move(bar.x + bar.width * 0.7, bar.y + bar.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(bar.x + bar.width * 0.7, target.y + target.height / 2, { steps: 6 });
+        await laneOf(page, 3).locator(".sub-drop").waitFor();
+      }),
+    },
+    {
+      name: "editor-speakers-hidden",
+      mockup: "editor-speakers-hidden",
+      ...team(async (page) => {
+        await workspaceAt(page, 9_800, 8);
+        await page.keyboard.press("Shift+H");
+        await page.locator(".tl-row--speaker.is-hidden").nth(5).waitFor();
+      }),
+    },
+    { name: "editor-speakers-pop", scenario: "speakers-pop", hash: TEAM_WIPE, mockup: "editor-speakers-pop", long: true, setup: (page) => workspaceAt(page, 9_800, 7) },
+    {
+      name: "editor-speakers-unfold",
+      mockup: "editor-speakers-unfold",
+      ...team(async (page) => {
+        await workspaceAt(page, 9_800, 7);
+        await page.getByRole("button", { name: "Unfold Mira" }).click();
+        await laneOf(page, 2).locator(".spk-wave .wave-peak").waitFor();
+        await page.mouse.move(0, HEIGHT - 1);
+      }),
+    },
+    {
+      name: "editor-speakers-clip",
+      mockup: "editor-speakers-clip",
+      ...team(async (page) => {
+        await workspaceAt(page, 9_800, 7);
+        await page.getByRole("button", { name: "Unfold video and sound" }).click();
+        await page.locator(".timeline--workspace .lane").first().waitFor();
+        await page.mouse.move(0, HEIGHT - 1);
+      }),
+    },
+    {
+      name: "editor-speakers-filter",
+      mockup: "editor-speakers-filter",
+      ...team(async (page) => {
+        await workspaceAt(page, 9_800, 7);
+        await page.getByRole("button", { name: "Lines of" }).click();
+        await page.getByRole("menu", { name: "Lines of" }).getByText("2 Mira").click();
+        await page.locator('.spk-filter[data-filter="2"]').waitFor();
+        await page.getByRole("button", { name: "Lines of" }).click();
+        await page.getByRole("menu", { name: "Lines of" }).waitFor();
+      }),
+    },
+    {
+      name: "editor-speakers-limit",
+      scenario: "speakers-limit",
+      hash: TEAM_WIPE,
+      mockup: "editor-speakers-limit",
+      long: true,
+      setup: async (page) => {
+        await workspaceAt(page, 24_300, 20);
+        await page.locator(".infobar", { hasText: "Speaker limit" }).waitFor();
+        await page.getByRole("button", { name: "Lines of" }).click();
+        await page.getByRole("menu", { name: "Lines of" }).getByText("Unsure").click();
+        await page.locator('.spk-filter[data-filter="-1"]').waitFor();
+        await page.mouse.move(0, HEIGHT - 1);
+      },
+    },
+    { name: "editor-speakers-mix", scenario: "speakers-mix", hash: WIDOW, mockup: "editor-speakers-mix", long: true, setup: (page) => workspaceAt(page, 11_300, 3) },
+    {
+      name: "editor-speakers-not-split",
+      scenario: "speakers-not-split",
+      hash: CLUTCH,
+      mockup: "editor-speakers-not-split",
+      long: true,
+      setup: async (page) => {
+        await workspaceAt(page, 10_100, 4);
+        await page.locator(".infobar", { hasText: "Not split" }).waitFor();
+      },
+    },
+    {
+      // The voice model is not on the disk: the info bar Voice model with Download (spec section 22.11).
+      name: "editor-speakers-no-model",
+      scenario: "speakers-no-model",
+      hash: CLUTCH,
+      mockup: SHEET,
+      long: true,
+      setup: async (page) => {
+        await workspaceAt(page, 10_100, 4);
+        await page.locator(".infobar", { hasText: "Voice model" }).getByRole("button", { name: "Download" }).waitFor();
+      },
+    },
+    {
+      name: "editor-speakers-keys",
+      mockup: "editor-speakers-keys",
+      ...team(async (page) => {
+        await workspaceAt(page, 9_800, 7);
+        await page.keyboard.press("?");
+        await page.locator(".keys-list").waitFor();
+      }),
+    },
+    {
+      name: "editor-speakers-export",
+      scenario: "speakers",
+      hash: TEAM_WIPE,
+      mockup: "editor-speakers-export",
+      long: true,
+      setup: async (page) => {
+        await page.locator(".tl-row--subs").waitFor();
+        await seekTo(page, 9_800);
+        await page.locator(".tl-row--subs .sub-bar--upper").first().waitFor();
+      },
+    },
+    {
+      name: "editor-speakers-running",
+      scenario: "speakers-running",
+      hash: TEAM_WIPE,
+      mockup: "editor-speakers-running",
+      setup: async (page) => {
+        await subtitlesTab(page);
+        await page.locator('.sub-job[data-state="running"]', { hasText: "Splitting voices" }).waitFor();
+      },
+    },
+    {
+      name: "editor-speakers-wheel",
+      mockup: "editor-speakers-wheel",
+      ...team(async (page) => {
+        await workspaceAt(page, 9_800, 7);
+        await page.locator(".spk-block").getByRole("button", { name: "Wheel" }).click();
+        await page.getByRole("dialog", { name: "Wheel: Color of Mira" }).waitFor();
+        // The keys of the wheel: Down takes the next ring, Right the next hue; each key sets the color at once.
+        await page.keyboard.press("ArrowDown");
+        await page.keyboard.press("ArrowRight");
+        const value = await page.locator(".wheel-value").first().textContent();
+        const hex = await page.getByRole("textbox", { name: "Color as a hex value" }).inputValue();
+        expectThat(value === hex && /^#[0-9A-F]{6}$/.test(hex), `the wheel shows ${value}, and the hex field of the speaker has ${hex}`);
+        expectThat((await page.locator(".video-subs[data-speaker='2']").getAttribute("style"))?.includes(hex) ?? false, `the line of Mira on the picture does not have the color ${hex} of the wheel`);
+        await page.mouse.move(0, HEIGHT - 1);
+      }),
+    },
+    { name: "settings-subtitles-voices", scenario: "speakers", hash: "#/settings/subtitles", mockup: "settings-subtitles-voices", setup: async (page) => void (await page.locator(".voice").first().waitFor()) },
+    {
+      name: "settings-subtitles-voices-empty",
+      scenario: "speakers-voices-empty",
+      hash: "#/settings/subtitles",
+      mockup: "settings-subtitles-voices-empty",
+      setup: async (page) => void (await page.locator(".voice-empty").waitFor()),
+    },
+    {
+      // The cross of a voice: the snackbar Voice removed with the name and Undo (spec section 22.13).
+      name: "settings-subtitles-voice-removed",
+      scenario: "speakers",
+      hash: "#/settings/subtitles",
+      mockup: SHEET,
+      setup: async (page) => {
+        await page.getByRole("button", { name: "Remove Lena" }).click();
+        await page.locator(".snackbar", { hasText: "Voice removed" }).waitFor();
+        expectThat((await page.locator(".voice").count()) === 4, `Remove of 1 of 5 voices leaves ${await page.locator(".voice").count()} voices in the list`);
+      },
+    },
   ];
 }
 
@@ -2606,22 +3054,14 @@ async function selfTest(browser: Browser, base: string): Promise<string[]> {
       ["buffer-restarting", `document.querySelector(".topbar .status").setAttribute("aria-label", "Restarting")`],
       ["buffer-no-video", `document.querySelector(".topbar .status").setAttribute("aria-label", "No video")`],
     ].map(([scenario, inject]) => ({ rule: "pc check", hash: "#/library", scenario, inject })),
-    // The bad inputs of the subtitles (design/v2/spec.md section 18.17), on the editor of the mockups with line 4 selected.
+    // The bad inputs of the subtitles (design/v2/spec.md section 18.17), on the editor of the mockups with line 4 selected:
+    // in the workspace Subtitles (section 22.4), and in the one subtitle lane of the tab Export.
     ...[
       `document.querySelector(".sub-swatch").style.height = "40px"`,
       `document.querySelector(".sub-swatch").removeAttribute("role")`,
       `document.querySelectorAll('.sub-colors[aria-label="Color"] .sub-swatch')[1].setAttribute("aria-checked", "true")`,
       `document.querySelector('.sub-colors[aria-label="Highlight"] .sub-swatch').disabled = false`,
-      `document.querySelector(".tl-row--subs").removeAttribute("aria-label")`,
-      `document.querySelector(".tl-row--subs .tl-head-data").textContent = "9"`,
-      `document.querySelectorAll(".sub-end").forEach((end) => end.remove())`,
-      `{ const bars = document.querySelectorAll(".sub-bar"); bars[1].style.left = bars[0].style.left; }`,
-      `document.querySelectorAll(".sub-bar")[0].classList.add("is-selected")`,
       `document.querySelector('.panel-tab[aria-selected="true"]').setAttribute("aria-selected", "false")`,
-      `document.querySelector(".panel").setAttribute("aria-label", "Export")`,
-      `{ const tabs = document.querySelectorAll(".panel-tab"); tabs[0].setAttribute("aria-selected", "true"); tabs[1].setAttribute("aria-selected", "false"); document.querySelector(".panel").setAttribute("aria-label", "Export"); }`,
-      `document.querySelector(".sub-row:last-child").remove()`,
-      `document.querySelector('.sub-row[aria-selected="true"]').setAttribute("aria-selected", "false")`,
       `document.querySelector(".video-subs").setAttribute("data-style", "pop")`,
       `document.querySelector('.sub-colors[aria-label="Highlight"]').removeAttribute("aria-disabled")`,
       `document.querySelector(".video-subs").append(document.createElement("br"), document.createElement("br"))`,
@@ -2629,6 +3069,52 @@ async function selfTest(browser: Browser, base: string): Promise<string[]> {
       `document.querySelector(".video-subs").removeAttribute("data-style")`,
       `document.querySelector(".video-subs").setAttribute("data-size", "L")`,
     ].map((inject) => ({ rule: "subtitles", hash: CLUTCH, scenario: "subtitles", prep: lineFour, inject })),
+    ...[
+      `document.querySelector(".tl-row--subs").removeAttribute("aria-label")`,
+      `document.querySelector(".tl-row--subs .tl-head-data").textContent = "9"`,
+      `document.querySelectorAll(".sub-end").forEach((end) => end.remove())`,
+      `{ const bars = document.querySelectorAll(".sub-bar"); bars[1].style.left = bars[0].style.left; }`,
+      `document.querySelectorAll(".sub-bar")[0].classList.add("is-selected")`,
+      `document.querySelector(".panel").setAttribute("aria-label", "Subtitles")`,
+      `document.querySelector(".panel").append(Object.assign(document.createElement("ul"), { className: "sub-list" }))`,
+    ].map((inject) => ({ rule: "subtitles", hash: CLUTCH, scenario: "subtitles", prep: exportLineFour, inject })),
+    // The bad inputs of the speakers (design/v2/spec.md section 22.16) in the workspace of the clip Team wipe, line 7 selected.
+    ...[
+      `document.querySelector(".sub-row:last-child").remove()`,
+      `document.querySelector('.sub-row[aria-selected="true"]').setAttribute("aria-selected", "false")`,
+      `document.querySelector(".tl-row--ruler .tl-head-data").textContent = "6"`,
+      `document.querySelector('.tl-row--speaker[data-speaker="2"] .fold-btn').setAttribute("aria-expanded", "true")`,
+      `document.querySelector('.tl-row--speaker[data-speaker="2"]').style.height = "40px"`,
+      `document.querySelector('.tl-row--speaker[data-speaker="3"] .spk-hide').removeAttribute("aria-pressed")`,
+      `document.querySelector('.tl-row--speaker[data-speaker="3"] .spk-hide').setAttribute("aria-pressed", "true")`,
+      `{ const bars = document.querySelectorAll('.tl-row--speaker[data-speaker="1"] .sub-bar'); bars[1].style.left = bars[0].style.left; }`,
+      `document.querySelector('.tl-row--speaker[data-speaker="1"]').before(document.querySelector('.tl-row--speaker[data-speaker="4"]'))`,
+      `document.querySelector('.tl-row--speaker[data-speaker="5"] .spk-cell').textContent = "9"`,
+      `document.querySelectorAll(".tools--lines .segment").forEach((cell) => cell.setAttribute("aria-checked", cell.textContent.trim() === "1" ? "true" : "false"))`,
+      `document.querySelector(".tools--lines .segment").removeAttribute("aria-label")`,
+      `document.querySelector(".spk-block").setAttribute("data-speaker", "1")`,
+      `document.querySelector("[data-speaker-colors] .sub-swatch").remove()`,
+      `document.querySelector(".statusbar-mode").textContent = "Editor"`,
+      `document.querySelector(".tl-row--clip .fold-btn").setAttribute("aria-expanded", "true")`,
+      `document.querySelector(".timeline--workspace").style.paddingBottom = "200px"`,
+      `document.querySelector('.video-subs[data-slot="upper"]').setAttribute("data-slot", "lower")`,
+      `document.querySelector('.video-subs[data-slot="upper"]').style.top = document.querySelector('.video-subs[data-slot="lower"]').style.top`,
+      `document.querySelector(".player .picture").append(document.querySelector(".video-subs").cloneNode(true))`,
+    ].map((inject) => ({ rule: "speakers", hash: TEAM_WIPE, scenario: "speakers", prep: teamLineSeven, inject })),
+    { rule: "speakers", hash: "#/settings/subtitles", scenario: "speakers", prep: voiceRows, inject: `document.querySelector(".voice-head [data-content]").textContent = "9"` },
+    { rule: "speakers", hash: "#/settings/subtitles", scenario: "speakers", prep: voiceRows, inject: `document.querySelector(".voice .voice-remove").setAttribute("aria-label", "Remove")` },
+    { rule: "speakers", hash: "#/settings/subtitles", scenario: "speakers", prep: voiceRows, inject: `document.querySelector("[data-voice-model]").setAttribute("data-voice-model", "none")` },
+    // The color wheel (section 22.19, question 3): only its cells and its preview square have a hue, in its popover.
+    ...[
+      `document.querySelector(".wheel-pop").removeAttribute("aria-label")`,
+      `document.querySelector(".wheel-face").removeAttribute("aria-valuetext")`,
+      `document.querySelector(".player").append(Object.assign(document.querySelector(".wheel-preview").cloneNode(true), { style: "background-color: rgb(128, 128, 128)" }))`,
+    ].map((inject) => ({ rule: "wheel", hash: TEAM_WIPE, scenario: "speakers", prep: openWheel, inject })),
+    ...[
+      `document.querySelector(".wheel-pop").style.borderColor = "rgb(255, 77, 77)"`,
+      `document.querySelector(".wheel-value").style.color = "rgb(51, 224, 255)"`,
+      `document.querySelector(".wheel-side .btn").style.backgroundColor = "rgb(92, 255, 92)"`,
+    ].map((inject) => ({ rule: "color", hash: TEAM_WIPE, scenario: "speakers", prep: openWheel, inject })),
     { rule: "color", hash: CLUTCH, scenario: "subtitles", prep: lineFour, inject: `document.querySelector(".sub-swatch").style.borderColor = "rgb(255, 230, 0)"` },
     ...[
       `document.querySelector(".video-subs").append(Object.assign(document.createElement("span"), { textContent: "four" }))`,

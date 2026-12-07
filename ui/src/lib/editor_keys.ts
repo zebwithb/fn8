@@ -33,6 +33,21 @@ export const EDITOR_KEYS: [string, string][] = [
 ];
 
 /**
+ * The Keys list of the workspace `Subtitles` (design/v2/spec.md section 22.14): the row `1-7`
+ * `Speaker` replaces the row `1-4` `Target`, and H and Shift+H follow the row of J.
+ */
+export const WORKSPACE_KEYS: [string, string][] = EDITOR_KEYS.flatMap(([key, label]): [string, string][] => {
+  if (key === "1-4") return [["1-7", "Speaker"]];
+  if (key === "J")
+    return [
+      [key, label],
+      ["H", "Hide speaker"],
+      ["Shift+H", "Show only"],
+    ];
+  return [[key, label]];
+});
+
+/**
  * The single keys of a row of the Keys list: `I/O` is I and O, `Shift+1-3` is Shift+1 to
  * Shift+3, `[/]` is [ and ], `Left/Right` is Left and Right. Letters are lower case.
  */

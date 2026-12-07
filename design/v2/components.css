@@ -4298,3 +4298,93 @@ button.job-name:hover {
   border-bottom: var(--line) solid var(--stroke);
   color: var(--text-secondary);
 }
+
+/* ---------- The color wheel of a color control (spec section 22.19, question 3) ---------- */
+
+/* A color control: the swatches and the button Wheel in 1 row, the hex field below them at the right.
+   The 3 parts do not fit 1 row of the panel (320 px): the hex field takes the second row. */
+.color-control {
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: center;
+  justify-content: end;
+  gap: var(--space-1) var(--space-2);
+}
+
+.color-control > .sub-hex {
+  grid-column: 1 / -1;
+  justify-self: end;
+}
+
+/* The button Wheel at the end of the swatches: the height of a swatch. */
+.wheel-btn {
+  height: 20px;
+  padding: 0 6px;
+  font: var(--font-caption);
+}
+
+/* The popover of the wheel. Its frame, its words and its button are gray: only the cells of the wheel
+   and the preview square show a hue (spec section 18.17, the exemption of the swatches). */
+.wheel-pop {
+  position: absolute;
+  top: calc(100% + var(--space-1));
+  right: 0;
+  z-index: 20;
+  display: flex;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: var(--line) solid var(--stroke-control);
+  background: var(--surface-raised);
+}
+
+/* The wheel: 24 hues and 6 rings of lightness, White in the middle. Each cell has straight edges. */
+.wheel-face {
+  display: block;
+  flex: none;
+  width: 168px;
+  height: 168px;
+  shape-rendering: crispEdges;
+}
+
+.wheel-face:focus-visible {
+  outline: var(--line-strong) solid var(--text);
+  outline-offset: 2px;
+}
+
+.wheel-cell {
+  stroke: var(--surface-raised);
+  stroke-width: 0.4px;
+  cursor: pointer;
+}
+
+/* The cell of the color now: a frame in the text color, as the swatch of the color now. */
+.wheel-now {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 1.2px;
+  pointer-events: none;
+}
+
+.wheel-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-2);
+}
+
+/* The preview square: the color now. */
+.wheel-preview {
+  width: 48px;
+  height: 48px;
+  border: var(--line) solid var(--stroke-control);
+}
+
+.wheel-value {
+  color: var(--text-secondary);
+  font: var(--font-caption);
+  white-space: nowrap;
+}
+
+.wheel-side > .btn {
+  margin-top: auto;
+}

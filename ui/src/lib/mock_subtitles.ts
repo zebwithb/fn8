@@ -25,7 +25,7 @@ const MOCKUP_LINES: [number, number, string, VoiceTrack][] = [
 const LINE_4_STARTS = [9_000, 9_200, 9_400, 9_700, 9_850, 10_050, 10_350];
 
 /** A line of `text` from `startMs` to `endMs`: the words share the time, each ends 50 ms before the next starts. */
-function spread(startMs: number, endMs: number, text: string, track: VoiceTrack, starts?: number[]): SubtitleLine {
+export function spread(startMs: number, endMs: number, text: string, track: VoiceTrack, starts?: number[]): SubtitleLine {
   const texts = text.split(" ");
   const step = (endMs - 200 - startMs) / texts.length;
   const at = starts ?? texts.map((_, i) => Math.round(startMs + i * step));

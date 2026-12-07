@@ -4,7 +4,7 @@
 
 import { describe, expect, test } from "bun:test";
 
-import { EDITOR_KEYS, keysOf } from "./editor_keys";
+import { EDITOR_KEYS, keysOf, WORKSPACE_KEYS } from "./editor_keys";
 
 /** The keys of the window that work on each screen (App.svelte): they must not get a second meaning in the editor. */
 const WINDOW_KEYS: [string, string][] = [
@@ -49,6 +49,23 @@ describe("the key table of the editor", () => {
       ["Enter", "Edit line"],
       ["Shift+Enter", "Split line"],
       ["J", "Join lines"],
+    ]);
+  });
+
+  test("the workspace Subtitles: 1-7 are the speakers, and H and Shift+H follow J (spec section 22.14)", () => {
+    const owner = new Map<string, string>();
+    for (const [label, action] of [...WORKSPACE_KEYS, ...WINDOW_KEYS]) {
+      for (const key of keysOf(label)) {
+        expect(owner.get(key) ?? action).toBe(action);
+        owner.set(key, action);
+      }
+    }
+    for (const key of ["1", "4", "7"]) expect(owner.get(key)).toBe("Speaker");
+    expect(WORKSPACE_KEYS.some(([label]) => label === "1-4")).toBe(false);
+    const j = WORKSPACE_KEYS.findIndex(([label]) => label === "J");
+    expect(WORKSPACE_KEYS.slice(j + 1, j + 3)).toEqual([
+      ["H", "Hide speaker"],
+      ["Shift+H", "Show only"],
     ]);
   });
 });

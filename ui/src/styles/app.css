@@ -43,6 +43,23 @@ input.visually-hidden {
   bottom: calc(100% + var(--space-1));
 }
 
+/* The field of the name of a speaker (design/v2/spec.md section 22.6): it takes the room of the name,
+   and the list of the voices opens below it. */
+.spk-rename-anchor {
+  flex: 1;
+  min-width: 0;
+}
+
+.spk-rename-anchor > .spk-rename {
+  width: 100%;
+  height: 18px;
+}
+
+/* The voices that start with the typed letters: fixed below the field, outside the head of the lane. */
+.menu-anchor > .menu.spk-voices {
+  position: fixed;
+}
+
 .menu-item {
   cursor: pointer;
 }

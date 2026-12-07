@@ -4367,7 +4367,7 @@ The owner answered all 5 in a form (2026-12-07). 1: yes. 2: a line of step 1. 3:
 
 ## 22. Several speakers: the workspace `Subtitles`, a lane for each speaker, 2 lines at the same time (WP-D17)
 
-Status: approved by the owner, 2026-12-07 (form: look and the 15 words yes, the answers of section 22.19). Not built. WP-SB3 measures the voice split. The engine package and the package that builds the screens start after its report. The names of the data in this section are a proposal: the names of the engine package are correct.
+Status: approved by the owner, 2026-12-07 (form: look and the 15 words yes, the answers of section 22.19). Built: WP-SB4 (the engine) and WP-U12 (the screens, section 22.21). The names of the data in this section were a proposal: the names of the engine are in section 22.21.
 
 The owner said (2026-12-07): "the subtitles track must include editing for multiple speakers. discord may have more than one (edge case in parties), up to 5 or 6 (considering overwatch) -> and own subs. the UI might get messy, so it would be useful if we optimize the 'workspace'".
 
@@ -4420,7 +4420,7 @@ No word of sections 1 to 21 goes away. 2 words get a second use: `Hide` and `Sho
 
 ### 22.2 Mockups
 
-20 pages, each in dark and light (40 screenshots in `design/v2/screenshots/`). Each name, each word, each time and each color is invented: `build.py` reads no sound and runs no model. The user is Sam. The clip `Team wipe` (Overwatch 2, 30 s, 18.6 MB of 20 MB) has 22 lines of 7 speakers: `You`, `Mira` and `Jonas` (fn8 recognized both voices), `Speaker 4`, `Kai` (a name that the user typed in this clip), `Speaker 6` and `Speaker 7`. Lines of 2 speakers overlap 5 times. The playhead is at 0:09.8, in line 7 (`pull them in, pull them in`, Mira) and in line 8 (`I am going in`, the owner).
+21 pages, each in dark and light (42 screenshots in `design/v2/screenshots/`). Each name, each word, each time and each color is invented: `build.py` reads no sound and runs no model. The user is Sam. The clip `Team wipe` (Overwatch 2, 30 s, 18.6 MB of 20 MB) has 22 lines of 7 speakers: `You`, `Mira` and `Jonas` (fn8 recognized both voices), `Speaker 4`, `Kai` (a name that the user typed in this clip), `Speaker 6` and `Speaker 7`. Lines of 2 speakers overlap 5 times. The playhead is at 0:09.8, in line 7 (`pull them in, pull them in`, Mira) and in line 8 (`I am going in`, the owner).
 
 | Mockup | Content |
 |---|---|
@@ -4441,8 +4441,9 @@ No word of sections 1 to 21 goes away. 2 words get a second use: `Hide` and `Sho
 | `editor-speakers-keys.html` | The Keys list of the workspace |
 | `editor-speakers-export.html` | The tab `Export` of the same clip: the timeline of section 6, and 5 pairs of bars of half the height in the subtitle lane |
 | `editor-speakers-running.html` | The second part of the subtitles job: `SPLITTING VOICES`, `84%`, `Cancel` |
+| `editor-speakers-wheel.html` | The color wheel of Mira is open (section 22.19, question 3): the wheel, the preview square, the value and `Done`. Only the cells of the wheel and the preview square have a hue. |
 | `settings-subtitles-voices.html` | Settings > Subtitles: `Voice model` on the disk, `Remember voices` on, and 5 voices |
-| `settings-subtitles-voices-empty.html` | No voice model (`38 MB`, `Download`) and `No voices` |
+| `settings-subtitles-voices-empty.html` | No voice model (`36.6 MB`, `Download`) and `No voices` |
 | `components-speakers.html` | A sheet with each state: the 7 colors, the picture with 2 lines in both styles, the lanes, the tools row, the speaker in the panel, the lists, the menus, the job, the info bars, the rows of the settings, the snackbars, the Keys list |
 
 The mockups of section 18 show the tab `Subtitles` before this section: no speakers, the row `COLOR` in the style, the actions of a line in the panel. `build.py` did not change their content: only `index.html` changed.
@@ -4457,7 +4458,7 @@ The mockups of section 18 show the tab `Subtitles` before this section: no speak
 | Folded, unfolded | The 2 heights of a speaker lane (24 px, 44 px), and the 2 states of the video and the sound lanes in the workspace (1 thin row, or their heights of section 6) |
 | Slot | One of the 2 places for a line on the picture: the lower slot and the upper slot |
 | Voice split | The job that finds the speaker of each line of the `Discord` track (or of the `Mix` track of an old clip) |
-| Voice model | The files that the voice split needs. They are a second download: 36.6 MB to download, 35.6 MB on the disk (WP-SB4, measured). The mockups still show `38 MB`: the screens show the size that the engine gives. |
+| Voice model | The files that the voice split needs. They are a second download: 36.6 MB to download, 35.6 MB on the disk (WP-SB4, measured). The screens show the size that the engine gives. |
 | Voice print | A list of numbers that the voice model makes from a voice. It is not sound, and nobody can play it. |
 | Voice | A name with its voice prints, which fn8 keeps on this PC. It gives a speaker its name in the next clip. |
 | Recognized | fn8 gave this speaker the name of a voice. The user did not type it. |
@@ -4658,7 +4659,7 @@ Each speaker starts with the color of its number. The 7 colors, with the contras
 
 1. Why these 7: each color is light, so the black edge of section 18.7 (rule 3) reads on a dark and on a bright game picture. Each color has 4.5:1 or more against the edge. Each 2 colors differ by 40 or more (CIE76: the smallest difference is 44.5, between Orange and Red). No color is the default highlight color: each differs from Yellow `#FFE600` by 40 or more (the smallest is 52.1, Orange). `check.py` fails on each of these 3 limits.
 2. The owner is White: a clip with 1 speaker has the look of section 18. Red is the last color, because it has the lowest contrast of the 7. Each other place in the order is a choice of this design: nobody tested the order on a real clip.
-3. The color is a row of the speaker in the panel (section 22.12): `COLOR`, 7 swatches and a hex field. The swatches and the field have the rules of section 18.8 (rules 1 to 3): a swatch is a radio button of 16 x 20 px with the name of its color, and the hex field takes each other color.
+3. The color is a row of the speaker in the panel (section 22.12): `COLOR`, 7 swatches, the button `Wheel` (section 22.19, question 3), and the hex field below them. The swatches and the field have the rules of section 18.8 (rules 1 to 3): a swatch is a radio button of 16 x 20 px with the name of its color, and the hex field takes each other color. The 3 parts do not fit 1 row of the panel of 320 px (measured), so the hex field is a second row at the right; the row `HIGHLIGHT` has the same 2 rows.
 4. The row `COLOR` of the style (section 18.8) goes away, because each speaker has its row. The row `HIGHLIGHT` stays in the style: 1 highlight color for the clip. `style.color` stays in the data for stored edits with no speakers (section 22.3, rule 5).
 5. If the color of a speaker is the highlight color, the current word of that speaker in `Word pop` is white. If both are white, the current word has no mark.
 6. A dark color gets the white edge of section 18.7 (rule 3).
@@ -4680,7 +4681,7 @@ Settings > Subtitles gets 2 rows and a list, below the row `Model`:
 
 | Row | Control | States | `aria` name | Data |
 |---|---|---|---|---|
-| `Voice model` | By state (`data-voice-model`), as the row `Model` of section 18.11. `none`: `38 MB` and `Download`. `downloading`: a progress bar of 160 px, `13/38 MB`, `Cancel`. `ready`: a check mark, `38 MB`, `Remove`. A failed download shows the info bar `Download failed` with `Retry` below the row (section 18.14). | 4 states | The progress bar: `Download progress` | The files of the voice model |
+| `Voice model` | By state (`data-voice-model`), as the row `Model` of section 18.11. `none`: the download size (`36.6 MB`) and `Download`. `downloading`: a progress bar of 160 px, `13.0/36.6 MB`, `Cancel`. `ready`: a check mark, the size on the disk (`35.6 MB`), `Remove`. A failed download shows the info bar `Download failed` with `Retry` below the row (section 18.14). The sizes come from the engine. | 4 states | The progress bar: `Download progress` | The files of the voice model |
 | `Remember voices` | Switch `Off`, `On` | On by default (the choice of the owner in the form) | `Remember voices` | `subtitles.remember_voices` |
 | `Voices` | A head with the count and `More`, then the list: one row for each voice | A row: the mark of a voice, the name, `14 clips · Sat 5 Dec` (the clips with that voice, and the day of the last one), and a cross (`Remove Mira`). No voice: the list reads `No voices`, and the head has no `More`. | The list: `Voices`. A row: `Mira, 14 clips`. | The folder of the voices |
 
@@ -4764,7 +4765,7 @@ Info bars (additions to section 10.5), each in the tab `Subtitles`:
 |---|---|---|---|---|
 | Warning | `Speaker limit` | `9 voices` | `fn8 found 9 voices, so the lines of the 2 shortest voices went to the nearest voice.` | |
 | Info | `Not split` | | `All Discord lines have one speaker, because fn8 did not split the voices of this clip yet.` | `Split voices` |
-| Info | `Voice model` | | `The voice model is a file of 38 MB that finds who speaks, and fn8 downloads it after a click.` | `Download` |
+| Info | `Voice model` | | `The voice model is a file of 36.6 MB that finds who speaks, and fn8 downloads it after a click.` (the size from the engine) | `Download` |
 
 Settings > Subtitles (additions to section 10.6):
 
@@ -4873,7 +4874,7 @@ On the picture, 2 speakers differ by their color only: that is the choice of the
 ### 22.16 Styles, symbols and checks
 
 1. The styles are at the end of `design/v2/components.css` (section "Speakers"), with the rules of that file: tokens only, no radius, no color literal. The UI package copies them to `ui/src/styles/components.css`.
-2. The new classes: `.timeline--workspace`, `.tl-row--speaker`, `.tl-row--clip`, `.fold-btn`, `.spk-head`, `.spk-row`, `.spk-cell`, `.spk-name`, `.spk-rename`, `.voice-mark`, `.spk-hide`, `.spk-wave`, `.sub-drop`, `.sub-bar--upper`, `.sub-bar--lower`, `.tools--lines`, `.segmented--keys`, `.spk-block`, `.spk-block-end`, `.spk-voice`, `.spk-item`, `.spk-filter`, `.sub-list--speakers`, `.voice-head`, `.voice-head-end`, `.voice-list`, `.voice`, `.voice-name`, `.voice-data`, `.voice-remove`, `.voice-empty`. The states: `.is-unfolded`, `.is-hidden`, `.is-current` and `.is-target` on a lane, `.is-unsure` and `.is-moving` on a bar, `.is-unsure` on a number.
+2. The new classes: `.timeline--workspace`, `.tl-row--speaker`, `.tl-row--clip`, `.fold-btn`, `.spk-head`, `.spk-row`, `.spk-cell`, `.spk-name`, `.spk-rename`, `.voice-mark`, `.spk-hide`, `.spk-wave`, `.sub-drop`, `.sub-bar--upper`, `.sub-bar--lower`, `.tools--lines`, `.segmented--keys`, `.spk-block`, `.spk-block-end`, `.spk-voice`, `.spk-item`, `.spk-filter`, `.sub-list--speakers`, `.voice-head`, `.voice-head-end`, `.voice-list`, `.voice`, `.voice-name`, `.voice-data`, `.voice-remove`, `.voice-empty`. The color wheel (WP-U12): `.color-control`, `.wheel-btn`, `.wheel-pop`, `.wheel-face`, `.wheel-cell`, `.wheel-now`, `.wheel-side`, `.wheel-preview`, `.wheel-value`. The states: `.is-unfolded`, `.is-hidden`, `.is-current` and `.is-target` on a lane, `.is-unsure` and `.is-moving` on a bar, `.is-unsure` on a number.
 3. No token is new, and `tokens.css` did not change. The 2 heights of the workspace are in `components.css`: `--speaker-lane-height` (24 px), and `--filmstrip-height` is 20 px while `data-clip-lanes="folded"`.
 4. 5 symbols are new in `build.py` (`ICONS`), each with straight lines only: `fold`, `unfold`, `voice` (4 bars), `subs` (a picture with a line of text), `subs-off` (a picture with a slash).
 5. The UI sets `--tl-top` on the timeline of the workspace: the top of the video row, below the speaker lanes. It sets the color of a line as `--sub-color` on its block on the picture (section 18.17, rule 4), and `data-slot` (`single`, `lower`, `upper`), `data-speaker` and `data-line` on that block.
@@ -4894,7 +4895,7 @@ The tolerance of each limit: 1 px for a height, and exact for a count.
 
 The self-test has 300 cases (252 before this section). The 48 new cases: the real colors of the speakers and 4 bad sets (a dark color, 2 colors that look alike, a color that is the highlight color, 6 colors), a color literal in the rules of this section, 4 good pages (an editor in the workspace with 2 speakers and the voices of the settings, 2 lines of 2 speakers on the picture, a hidden speaker, 2 bars of half the height in the one subtitle lane), and 38 bad inputs: 2 lines of one speaker that overlap, a lane with no line, 8 lanes, a wrong count of speakers, lanes in a wrong order, a head with a different number, a folded lane with the class of an unfolded lane, a folded lane of 40 px, a hide toggle with no state, a hidden speaker with solid bars, a selected line with no ends, a folded video row with a sound lane, a video row whose fold button has the wrong state, a folded workspace of 288 px, a player of 120 px, a workspace in the tab `Export`, a workspace with `EDITOR` in the status bar, a row with the number of a different speaker, a filter with a line of a different speaker, a list with 1 line for 2 lines, a different selected line in the list and in the lanes, no tools row, a checked cell of a different speaker, cells that take a click with no selected line, a panel with a different speaker, a palette of 6 colors, a picture with a line that is not at the playhead, a picture with a line of a hidden speaker, 3 lines on a picture, 2 lines in the same slot, 2 lines of one speaker, 2 lines that lie on each other, a line with 2 rows next to a second line, 2 full bars at the same time in the one subtitle lane, a row `Voice model` with a wrong button, a wrong count of voices, an empty list with no text, and a voice whose button does not name it. `ui/scripts/design-check.ts` needs the same rules when a package builds the screens.
 
-`check.py` reports 159 pages, 318 renders, 52 token pairs for each theme, and the colors of the speakers: 7 colors, 6.42:1 as the lowest contrast against the black edge, and 44.5 as the smallest difference. `tokens.css` did not change.
+`check.py` reports 160 pages, 320 renders, 52 token pairs for each theme, and the colors of the speakers: 7 colors, 6.42:1 as the lowest contrast against the black edge, and 44.5 as the smallest difference. `tokens.css` did not change. With the wheel (WP-U12), the self-test has 308 cases: a good popover of the wheel, and 7 bad inputs (a hue on the frame, on a value, on a button, a wheel outside a popover, a popover that is not a dialog, a preview square outside the popover, 2 cells of the color now).
 
 ### 22.17 What this section changes in sections 6, 10 and 18
 
@@ -4940,9 +4941,9 @@ More decisions:
 2. The tools row of the workspace has the actions of the line, and the buttons of the clip tools are in the tab `Export` only. Their keys work in both tabs. Question 5 asks the owner.
 3. The voice of the owner is a voice that fn8 keeps with no click, from the `Mic` track. It is a voice print of the owner only. `Remember voices` off stops it, and `Remove` deletes it.
 4. A voice print of a friend is data about a person. It stays on this PC, it has no sound, and the owner can remove each voice. No screen says this to the friend.
-5. The first write of speakers into the stored edits of an older clip must keep each other edit and the look of the clip. The package that builds it must prove that: load stored edits with subtitles in a color other than white, with cuts, a speed, a crop, a text item and track volumes, let the rule of section 22.3 (rule 5) write, load the clip again, and compare each value and the picture. This check does not exist yet.
+5. The first write of speakers into the stored edits of an older clip must keep each other edit and the look of the clip. The package that builds it must prove that: load stored edits with subtitles in a color other than white, with cuts, a speed, a crop, a text item and track volumes, let the rule of section 22.3 (rule 5) write, load the clip again, and compare each value and the picture. WP-U12 has this check in the browser mock (`ui/src/lib/speakers.test.ts`, section 22.21).
 6. Nobody measured the voice split when this design was made. WP-SB3 gives the numbers. If the split is right for less than about 3 of 4 lines, the fix by hand is the main work, and the keys 1 to 7 and the filter carry it: the design does not depend on a good split.
-7. The 7 colors, the 1.6 text heights between the slots, the 24 px of a lane, the 160 px of the player and the 24 characters of a name are choices of this design. Nobody saw them on a real clip. The voice model is 36.6 MB (WP-SB4); the mockups show an older guess of 38 MB.
+7. The 7 colors, the 1.6 text heights between the slots, the 24 px of a lane, the 160 px of the player and the 24 characters of a name are choices of this design. Nobody saw them on a real clip. The voice model is 36.6 MB to download and 35.6 MB on the disk (WP-SB4); the mockups show these sizes.
 8. A line that waits for a free slot (a third speaker at the same time) can be short or can go away. The export and the player must use the same rule, and a test must compare them, as `subtitle_rules.json` does for section 18.
 9. A subtitles job with a voice split takes longer and uses more memory than the job of section 18. The rule of the queue stays: no job starts while a game records, if `Wait for game` is on.
 10. The mockups are static. Nobody used this design with a real voice model, a real party, a real pointer or a real keyboard. The owner must accept the look.
@@ -4985,3 +4986,13 @@ Each question has the answer of the mockups first. The owner can answer with the
 | A count of the speakers that the user gives before the split | The split finds the count. WP-SB3 measures if a given count is better. |
 | The voice model on the graphics card | A new GPU path needs the yes of the owner first (`docs/workplan/COMMON.md`, rule 2.10) |
 | An export of the voices to a different PC | The voice prints stay on this PC |
+
+### 22.21 The build (WP-U12)
+
+1. The workspace is the tab `Subtitles` of a clip with subtitles, as sections 22.4 to 22.12 give it: the speaker lanes and the thin row `VIDEO` in `ui/src/lib/components/Timeline.svelte`, the tools row `Line` in `ui/src/lib/screens/Editor.svelte`, the panel in `ui/src/lib/components/SubtitlesPanel.svelte`, the name of a speaker with the list of the voices in `SpeakerName.svelte`, the 2 slots on the picture in `VideoSubs.svelte`, and Settings > Subtitles in `ui/src/lib/screens/VoicesSection.svelte`.
+2. The names of the engine (WP-SB4): the commands `voice_model`, `download_voice_model`, `cancel_voice_model_download`, `remove_voice_model`, `undo_remove_voice_model`, `split_voices`, `edit_speakers`, `list_voices`, `remove_voice`, `remove_all_voices`, `undo_remove_voices`; the event `voice_model`; the data `Subtitles.speakers`, `SubtitleLine.speaker`, `unsure` (`share`, `no_segment`, `limit`) and `share`, `Transcript.split` (`voices_found`, `speakers`, `segments`); the job kind `split_voices` and the step `splitting`; the config `subtitles.remember_voices`, `subtitles.own_name` and `ui.subtitles_workspace`. Each change of the speakers goes through `edit_speakers`, and the editor stores the answer as 1 step of `Undo`.
+3. The rules that repeat a rule of the engine are in `ui/src/lib/speakers.ts`: the 2 slots (`placedLines`, the rule of the export), the rule of section 22.3 (rule 5), and the changes of `edit_speakers` for the browser mock. `bun test` compares them with the answers of the engine in `speaker_rules.json` (11 cases) and `speakers.json` (10 changes).
+4. The color wheel (question 3): the button `Wheel` at the end of the swatches of each color control (the color of a speaker and `HIGHLIGHT`; the row `COLOR` of section 18.8 went away with rule 4 of section 22.9). The popover has the wheel (24 hues of 15 degrees, 6 rings of lightness from 90% to 40% with full saturation, White in the middle), the preview square, the value and `Done`. Each cell has straight edges. A click on a cell or an arrow key sets the color at once: Left and Right change the hue (Shift: 3 steps), Up goes to the lighter ring, Down to the darker ring. Esc, Enter and `Done` close it. The hex field stays below the swatches. A color that no cell has starts the keys at the nearest cell. The mockup is `editor-speakers-wheel.html`, and `check.py` and `ui/scripts/design-check.ts` fail when a part of the popover other than the cells and the preview square has a hue.
+5. The progress of the voice split is an estimate of the engine (WP-SB4): the panel shows `~84%` and `~24.1/30.0 s · Discord`, and the progress bar has the text `About 84%` for a screen reader.
+6. The checks: `bun test` (the slots, the changes, the first write of section 22.18 decision 5), `bun run design-check` (each mockup of this section next to the app, dark and light, with the rules of section 22.16), and `bun run timeline-check` (7 speaker lanes, the heights at 1280 x 800, a fold and an unfold, the player that keeps 160 px, the keys 1 to 7, U, J, X, Shift+Enter, H, Shift+H and Ctrl+Z).
+7. Not proven: nobody used the build with a real voice model, a real party in Discord, or a real pointer and keyboard. The owner tests a package.

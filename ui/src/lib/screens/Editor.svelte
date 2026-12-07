@@ -2,7 +2,7 @@
   import { onMount, tick } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
 
-  import { app, claimJob, CONFIRM_MS, doneSnack, errorText, jobName, markReverted, saveConfig, showSnack } from "../app.svelte";
+  import { app, claimJob, CONFIRM_MS, doneSnack, errorText, jobName, loadConfig, markReverted, saveConfig, showSnack } from "../app.svelte";
   import { audioBuffer } from "../audio";
   import { backend } from "../backend";
   import { clipEncode, resolutionHeight, snapSegments, targetLimit } from "../budget";
@@ -19,7 +19,7 @@
   import StatusBar from "../components/StatusBar.svelte";
   import SubtitlesPanel, { type SubtitlesState } from "../components/SubtitlesPanel.svelte";
   import Switch from "../components/Switch.svelte";
-  import Timeline, { type LaneView } from "../components/Timeline.svelte";
+  import Timeline, { type LaneView, type WorkspaceView } from "../components/Timeline.svelte";
   import VideoSubs from "../components/VideoSubs.svelte";
   import {
     EditHistory,
@@ -73,14 +73,17 @@
     QueuedExport,
     Segment,
     Speed,
+    SpeakerChange,
     SubtitleStyle,
     TrackId,
     Transcript,
+    VoiceInfo,
   } from "../types";
-  import { DEFAULT_STYLE, joinLines, lineText, moveLineTime, removeLine, setStyle, setWords, splitLine, splitWordAt, voicesOf, withSubtitles } from "../subtitles";
-  import { EDITOR_KEYS } from "../editor_keys";
+  import { canSplitAt, DEFAULT_STYLE, joinLines, lineText, moveLineTime, removeLine, setStyle, setWords, splitWordAt, voicesOf, withSubtitles } from "../subtitles";
+  import { filteredLines, firstFree, laneSpeakers, type LineFilter, lineSpeaker, nextOfSpeaker, speakerLabel, speakerOf, speakersOf } from "../speakers";
+  import { EDITOR_KEYS, WORKSPACE_KEYS } from "../editor_keys";
   import { copiesFor, fitTarget, renderKey, saveState } from "../versions";
-  import { keptPeakDb } from "../waveform";
+  import { keptPeakDb, LEVEL_FLOOR_DB } from "../waveform";
 
   // The editor (design/v2/spec.md section 6, version 2.1): the player with the
   // crop frame and the text items, the transport, the edit tools, the timeline
@@ -89,7 +92,10 @@
   // Ctrl+Z and Ctrl+Y walk its history. The export panel makes the versions of
   // the clip (section 16, WP-U7): Save renders the edits into the edited
   // version, Save as new makes a separate clip, Original deletes the edited
-  // version, and Quick cut is the instant copy with no encode.
+  // version, and Quick cut is the instant copy with no encode. The tab
+  // `Subtitles` of a clip with subtitles is the workspace (section 22, WP-U12):
+  // a lane for each speaker, the actions of a line in the tools row, and the
+  // video and the sound lanes folded to 1 thin row.
 
   let { path }: { path: string } = $props();
 
@@ -116,6 +122,8 @@
   const SAVE_DELAY_MS = 400;
   /** A Cascadia Mono character is about this part of its font size wide. */
   const CHAR_WIDTH = 0.6;
+  /** The lowest player in the workspace (spec section 22.5 rule 6). */
+  const PLAYER_MIN_PX = 160;
 
   /** The card of the clip (WP-L2): the facts of its current version and its edited version. The editor edits the original (`clip`). */
   let card = $state<ClipMeta | null>(null);
@@ -188,6 +196,24 @@
   let startAfterDownload = false;
   /** A subtitles job of this clip wrote its lines: the editor reads the stored edits before it writes again. */
   let syncingSubtitles = false;
+  /** The speaker that the user selected by its name, with no selected line (spec section 22.6). */
+  let chosenSpeaker = $state<number | null>(null);
+  /** The filter of the list of the lines (spec section 22.12): it stays until the user changes it or the editor closes the clip. */
+  let lineFilter = $state<LineFilter>("all");
+  /** The layout of the workspace (`ui.subtitles_workspace`): the unfolded speaker lanes in the order of the unfold, and the video and the sound lanes. */
+  let unfoldedSpeakers = $state<number[]>([]);
+  let clipUnfolded = $state(false);
+  let layoutRead = false;
+  /** The user types the name of a speaker: in its lane or in the panel. */
+  let renamingSpeaker = $state<{ speaker: number; where: "lane" | "panel" } | null>(null);
+  /** The `More` menu of the current speaker is open. */
+  let speakerMenu = $state(false);
+  /** The voices that fn8 remembers, for the list below a name (read when the workspace opens). */
+  let knownVoices = $state.raw<VoiceInfo[]>([]);
+  /** The word before the caret while the user types a line: the place of `Split` (Shift+Enter). */
+  let caretWord = $state<number | null>(null);
+  /** A click on `Download` of the info bar `Voice model`: the voice split of this clip starts when the model is ready (spec section 22.11). */
+  let splitAfterDownload = false;
   /** The waveform columns of the lane width. */
   let columns = $state(0);
   /** The waveforms that the editor has: `<lane>:<columns>`. */
@@ -238,6 +264,59 @@
     if (subJob?.state.kind === "failed") return "failed";
     if (transcript && transcript.lines.length === 0) return "nospeech";
     return "empty";
+  });
+
+  /** The workspace `Subtitles` (spec section 22.4): the tab `Subtitles` of a clip with subtitles. */
+  const workspace = $derived(panelTab === "subtitles" && edits.subtitles !== undefined);
+  /** `subtitles.own_name`: the name of speaker 1 of the `Mic` track. */
+  const ownName = $derived(app.config?.subtitles.own_name ?? "You");
+  const allSpeakers = $derived(speakersOf(edits.subtitles));
+  const selectedSubLine = $derived(selectedLine === null ? undefined : edits.subtitles?.lines[selectedLine]);
+  /** The speaker that the panel shows: the speaker of the selected line, or the speaker that the user selected by its name. */
+  const currentSpeaker = $derived(selectedSubLine ? lineSpeaker(selectedSubLine) : chosenSpeaker !== null && speakerOf(edits.subtitles, chosenSpeaker) ? chosenSpeaker : null);
+  /** The clip has a track for the voice split: `Discord`, or the `Mix` of an old clip. */
+  const splitTrack = $derived(voices.includes("discord") || voices.includes("mix"));
+  /** Lines of the `Discord` or `Mix` track and no voice split: the info bar `Not split` or `Voice model` (spec section 22.11). */
+  const notSplit = $derived(splitTrack && edits.subtitles !== undefined && !transcript?.split && edits.subtitles.lines.some((l) => l.track !== "mic"));
+  const canSplitVoices = $derived(splitTrack && !subPending && app.voiceModel?.state === "ready" && (transcript?.lines.length ?? 0) > 0);
+  /** The first free number: the key and the cell `New` of a new speaker. */
+  const freeNumber = $derived(firstFree(edits.subtitles));
+
+  /** The voice of a speaker: the waveform of its track in the times in which it speaks (its segments of the voice split, else its lines). */
+  function voiceOf(number: number, source: "mic" | "discord" | "mix"): LevelColumn[] | null {
+    const column = levels[`${source}:${columns}`];
+    if (!column) return null;
+    const found = speakerOf(edits.subtitles, number)?.found ?? [];
+    const segments = transcript?.split?.segments.filter((s) => found.includes(s.speaker)) ?? [];
+    const spans = segments.length > 0 ? segments : (edits.subtitles?.lines ?? []).filter((l) => lineSpeaker(l) === number);
+    return column.map((value, index): LevelColumn => {
+      const at = ((index + 0.5) / column.length) * durationMs;
+      return spans.some((s) => at >= s.start_ms && at < s.end_ms) ? value : [LEVEL_FLOOR_DB, LEVEL_FLOOR_DB];
+    });
+  }
+
+  /** The speaker lanes of the timeline: a speaker with no line has no lane (spec section 22.5 rule 2). */
+  const workspaceView = $derived.by((): WorkspaceView | null => {
+    if (!workspace) return null;
+    return {
+      lanes: laneSpeakers(edits.subtitles).map((speaker) => {
+        const unfolded = unfoldedSpeakers.includes(speaker.number);
+        return {
+          number: speaker.number,
+          label: speakerLabel(speaker, ownName),
+          recognized: speaker.recognized,
+          hidden: speaker.hidden,
+          unfolded,
+          source: speaker.source,
+          refused: speaker.not_voices ?? [],
+          voice: unfolded ? voiceOf(speaker.number, oldClip ? "mix" : speaker.source) : null,
+        };
+      }),
+      current: currentSpeaker,
+      clipUnfolded,
+      renaming: renamingSpeaker?.where === "lane" ? renamingSpeaker.speaker : null,
+      voices: knownVoices,
+    };
   });
 
   const encode = $derived(app.config ? clipEncode(app.config) : null);
@@ -473,21 +552,30 @@
   function undo() {
     const before = history.undo(edits);
     if (!before) return;
-    edits = before;
-    historyTick += 1;
+    stepTo(before);
     editingText = false;
-    if (selectedText !== null && !edits.texts[selectedText]) selectedText = null;
-    if (selectedLine !== null && !edits.subtitles?.lines[selectedLine]) selectedLine = null;
-    editingLine = false;
   }
 
   function redo() {
     const after = history.redo(edits);
     if (!after) return;
-    edits = after;
+    stepTo(after);
+  }
+
+  /**
+   * The edits of a step of `Undo` or `Redo`. The selected line stays selected: a move in time or
+   * to a speaker can give it a different place in the order of the lines, so it is found by its
+   * words and its track; with no such line, the place stays.
+   */
+  function stepTo(next: ClipEdits) {
+    const line = selectedLine === null ? undefined : edits.subtitles?.lines[selectedLine];
+    edits = next;
     historyTick += 1;
     if (selectedText !== null && !edits.texts[selectedText]) selectedText = null;
-    if (selectedLine !== null && !edits.subtitles?.lines[selectedLine]) selectedLine = null;
+    const lines = edits.subtitles?.lines ?? [];
+    const same = line ? lines.findIndex((l) => lineText(l) === lineText(line) && l.track === line.track) : -1;
+    if (same >= 0) selectedLine = same;
+    else if (selectedLine !== null && !lines[selectedLine]) selectedLine = null;
     editingLine = false;
   }
 
@@ -508,7 +596,11 @@
     } else commit(toggleRemove(edits, playheadMs));
   }
 
-  /** Select subtitle line `index` (spec section 18.9): the playhead moves to its start when it is outside the line. */
+  /**
+   * Select subtitle line `index` (spec section 18.9): the playhead moves to its start when it is
+   * outside the line. A line that the filter of the list does not show sets the filter to `All`
+   * (spec section 22.12 rule 5).
+   */
   function selectLine(index: number) {
     const line = edits.subtitles?.lines[index];
     if (!line) return;
@@ -516,7 +608,18 @@
     selectedText = null;
     editingText = false;
     selectedLine = index;
+    chosenSpeaker = null;
+    if (!filteredLines(edits.subtitles, lineFilter).includes(index)) lineFilter = "all";
     if (playheadMs < line.start_ms || playheadMs >= line.end_ms) seek(line.start_ms);
+  }
+
+  /** A click on the name of a speaker (spec section 22.6): the speaker is the current speaker, and no line is selected. */
+  function chooseSpeaker(number: number) {
+    if (editingLine) endTypingLine();
+    selectedLine = null;
+    selectedText = null;
+    editingText = false;
+    chosenSpeaker = number;
   }
 
   /** Start (`true`) or end the typing in the selected line: the tab `Subtitles` shows it. */
@@ -542,20 +645,24 @@
     if (selectedLine !== null && text.trim() !== "") commit(setWords(edits, selectedLine, text), `words-${selectedLine}`);
   }
 
-  /** Split the selected line before word `at`, or at the playhead (Shift+Enter). The typing continues in the new line. */
-  function splitSelectedLine(at: number | null) {
+  /**
+   * Split the selected line before word `at`, or at the playhead (Shift+Enter, the tool `Split`).
+   * Both lines keep the speaker, and the second line is selected (spec section 22.7 rule 6). The
+   * typing continues in the new line.
+   */
+  async function splitSelectedLine(at: number | null) {
     const index = selectedLine;
     const line = index === null ? undefined : edits.subtitles?.lines[index];
     if (index === null || !line) return;
     const word = at ?? splitWordAt(line, playheadMs);
-    const next = word === null ? null : splitLine(edits, index, word);
-    if (!next) return;
-    commit(next);
-    selectedLine = index + 1;
-    lineDraft = lineText(next.subtitles!.lines[index + 1]);
+    if (!canSplitAt(line, word)) return;
+    const result = await changeSpeakers({ kind: "split_line", line: index, word: word! });
+    if (!result || result.line === null) return;
+    selectedLine = result.line;
+    lineDraft = lineText(result.edits.subtitles!.lines[result.line]);
   }
 
-  /** Join line `index` with the line after it (J; Backspace or Delete at an edge while the user types). */
+  /** Join line `index` with the next line of its speaker (J; Backspace or Delete at an edge while the user types). */
   function joinLine(index: number) {
     const next = joinLines(edits, index);
     if (!next) return;
@@ -569,6 +676,120 @@
     commit(removeLine(edits, selectedLine));
     selectedLine = null;
     editingLine = false;
+  }
+
+  /**
+   * One change of the speakers (the command `edit_speakers`, spec sections 22.6 and 22.7): the
+   * engine gives the new edits and the line to select, and the editor stores them as 1 step of
+   * `Undo`. An answer for edits that changed in the meantime is dropped.
+   */
+  async function changeSpeakers(change: SpeakerChange, key: string | null = null) {
+    if (!clip || !edits.subtitles) return null;
+    const before = edits;
+    try {
+      const result = await backend.editSpeakers(clip.path, before, change);
+      if (edits !== before) return null;
+      commit(result.edits, key);
+      return result;
+    } catch (err) {
+      console.warn(errorText(err));
+      return null;
+    }
+  }
+
+  /**
+   * The key or the cell of a speaker (spec section 22.7): the selected line goes to speaker
+   * `number`. The first free number makes a new speaker; the number of its own speaker makes the
+   * line sure. Any other number does nothing. The line stays selected; with a filter for a
+   * speaker, it leaves the list and the next line of the list is selected.
+   */
+  async function moveLineTo(number: number, index = selectedLine) {
+    const line = index === null ? undefined : edits.subtitles?.lines[index];
+    if (index === null || !line || (!speakerOf(edits.subtitles, number) && number !== freeNumber)) return;
+    if (lineSpeaker(line) === number && line.unsure === undefined) return;
+    const listed = filteredLines(edits.subtitles, lineFilter);
+    const next = edits.subtitles?.lines[listed[listed.indexOf(index) + 1] ?? -1];
+    const result = await changeSpeakers({ kind: "move_lines", lines: [index], speaker: number });
+    if (!result || result.line === null) return;
+    if (typeof lineFilter !== "number" || lineFilter === number) selectedLine = result.line;
+    else {
+      // The line left the list of the filter: the next line of the list is selected.
+      const at = next ? result.edits.subtitles!.lines.findIndex((l) => l.start_ms === next.start_ms && lineSpeaker(l) === lineSpeaker(next) && lineText(l) === lineText(next)) : -1;
+      selectedLine = at < 0 ? null : at;
+    }
+  }
+
+  /** `New` (spec section 22.6): the selected line goes to a new speaker with the first free number. */
+  async function newSpeaker() {
+    if (selectedLine === null || freeNumber === null) return;
+    const result = await changeSpeakers({ kind: "new_speaker", lines: [selectedLine] });
+    if (result && result.line !== null) selectedLine = result.line;
+  }
+
+  /** H: hide or show the current speaker on the video. Shift+H: `Show only` (spec section 22.14). */
+  function hideSpeaker(only: boolean, number = currentSpeaker) {
+    const speaker = number === null ? undefined : speakerOf(edits.subtitles, number);
+    if (!speaker) return;
+    void changeSpeakers(only ? { kind: "show_only", speaker: speaker.number } : { kind: "hide", speaker: speaker.number, hidden: !speaker.hidden });
+  }
+
+  /** `Merge into`: the snackbar `Merged` with both names and `Undo` for 8 s (spec section 22.13). */
+  async function mergeSpeakers(from: number, into: number) {
+    const names = [from, into].map((n) => {
+      const speaker = speakerOf(edits.subtitles, n);
+      return speaker ? speakerLabel(speaker, ownName) : `Speaker ${n}`;
+    });
+    const result = await changeSpeakers({ kind: "merge", from, into });
+    if (!result) return;
+    if (chosenSpeaker === from) chosenSpeaker = into;
+    if (lineFilter === from) lineFilter = into;
+    showSnack({ icon: "check", text: "Merged", detail: names.join(" · "), undo: true, action: { label: "Undo", hint: "Ctrl+Z", run: undo } });
+  }
+
+  /** The end of the typing of a name (spec section 22.6): a typed name, a voice of the list, or Esc (`name` and `voice` absent). */
+  async function endRename(number: number, name: string | null, voice?: string) {
+    renamingSpeaker = null;
+    if (voice !== undefined) await changeSpeakers({ kind: "take_voice", speaker: number, voice });
+    else if (name !== null) {
+      const speaker = speakerOf(edits.subtitles, number);
+      if (!speaker || name.trim() === speakerLabel(speaker, ownName)) return;
+      await changeSpeakers({ kind: "rename", speaker: number, name });
+      // The name of the owner is `subtitles.own_name` (the engine writes the config); a new name can be a new voice.
+      if (speaker.number === 1 && speaker.source === "mic") await loadConfig();
+    } else return;
+    void backend.listVoices().then((read) => (knownVoices = read));
+  }
+
+  /** A fold of a speaker lane or of the video and the sound lanes: the layout of the workspace, stored in `ui.subtitles_workspace` (spec section 22.4 rule 6). */
+  function setLayout(unfolded: number[], clipLanes: boolean) {
+    unfoldedSpeakers = unfolded;
+    clipUnfolded = clipLanes;
+    if (!app.config) return;
+    const next = structuredClone($state.snapshot(app.config));
+    next.ui.subtitles_workspace = { clip_lanes_unfolded: clipLanes, unfolded_speakers: [...unfolded] };
+    void saveConfig(next).catch((err) => console.warn(errorText(err)));
+  }
+
+  /** `Split voices` (spec section 22.11 rule 3): the voice split of this clip again, as a job of the queue. */
+  async function splitVoices() {
+    if (!clip || !canSplitVoices) return;
+    try {
+      await flushEdits();
+      await backend.splitVoices({ clip_path: clip.path });
+    } catch (err) {
+      console.warn(errorText(err));
+      showSnack({ icon: "cross", text: "Subtitles failed" });
+    }
+  }
+
+  /** `Download` of the info bar `Voice model`: the model, then the voice split of this clip with no second click. */
+  async function downloadVoiceModel() {
+    try {
+      app.voiceModel = await backend.downloadVoiceModel();
+      splitAfterDownload = true;
+    } catch (err) {
+      console.warn(errorText(err));
+    }
   }
 
   /** A change of the style: it applies to this clip at once, and it is the style of the next new subtitles (spec section 18.8 rule 8). */
@@ -1011,11 +1232,12 @@
     else if (ctrl && lower === "z" && !typing) (event.shiftKey ? redo : undo)();
     else if (ctrl && lower === "y" && !typing) redo();
     else if (key === "Escape") {
-      // Esc has 3 steps: end the typing, clear the selection (a text item or a line), back to the library.
+      // Esc has 3 steps: end the typing, clear the selection (a text item, a line or a speaker), back to the library.
       if (editingText) endTyping();
       else if (editingLine) endTypingLine();
       else if (selectedText !== null) selectedText = null;
       else if (selectedLine !== null) selectedLine = null;
+      else if (chosenSpeaker !== null) chosenSpeaker = null;
       else location.hash = "#/library";
     } else if (typing || ctrl || event.altKey) return;
     else if (event.shiftKey && /^Digit[1-3]$/.test(event.code)) {
@@ -1025,9 +1247,11 @@
     } else if (key === " " && !control) togglePlay();
     else if (key === "ArrowLeft" || key === "ArrowRight") seek(playheadMs + (key === "ArrowRight" ? 1000 : -1000));
     else if ((key === "ArrowUp" || key === "ArrowDown") && selectedLine !== null && !control) {
-      const next = selectedLine + (key === "ArrowDown" ? 1 : -1);
-      if (edits.subtitles?.lines[next]) selectLine(next);
-    } else if (key === "Enter" && event.shiftKey && selectedLine !== null) splitSelectedLine(null);
+      // Up and Down go to the line before and after in the list, also across speakers; with a filter, in the list of the filter.
+      const listed = filteredLines(edits.subtitles, lineFilter);
+      const next = listed[listed.indexOf(selectedLine) + (key === "ArrowDown" ? 1 : -1)];
+      if (next !== undefined) selectLine(next);
+    } else if (key === "Enter" && event.shiftKey && selectedLine !== null) void splitSelectedLine(null);
     else if (key === "Enter" && selectedLine !== null && !control) typeLine(true);
     else if (key === "," || key === ".") seek(playheadMs + (key === "." ? 1 : -1) * frameMs);
     else if (lower === "i") setRange(Math.min(Math.round(playheadMs), edits.end_ms - 1000), edits.end_ms);
@@ -1039,8 +1263,12 @@
     else if (lower === "t") void textTool();
     else if (lower === "u") toggleTab();
     else if (lower === "j" && selectedLine !== null) joinLine(selectedLine);
+    else if (lower === "h" && workspace) hideSpeaker(event.shiftKey);
     else if (lower === "m") muted = !muted;
-    else if (["1", "2", "3", "4"].includes(key)) kind = TARGETS[Number(key) - 1].kind;
+    else if (panelTab === "subtitles" && /^[1-7]$/.test(key)) {
+      // In the tab Subtitles the keys 1 to 7 are the speakers, also with no subtitles: then they do nothing (spec section 22.14 rule 1).
+      if (workspace) void moveLineTo(Number(key));
+    } else if (["1", "2", "3", "4"].includes(key)) kind = TARGETS[Number(key) - 1].kind;
     else if (lower === "f") void setFavorite();
     else if (lower === "n") jumpMark(event.shiftKey ? -1 : 1);
     else if (lower === "k" && card && isListed(card)) void keepNow();
@@ -1184,11 +1412,48 @@
     if (state === "ready" && !edits.subtitles) void startSubtitles();
   });
 
+  // The download of the voice model from the info bar `Voice model`: the voice split of this clip starts with no second click (spec section 22.11).
+  $effect(() => {
+    const state = app.voiceModel?.state;
+    if (!splitAfterDownload || state === "downloading") return;
+    splitAfterDownload = false;
+    if (state === "ready") void splitVoices();
+  });
+
+  // The layout of the workspace that fn8 remembers (spec section 22.4 rule 6): at first each lane is folded.
+  $effect(() => {
+    const stored = app.config?.ui.subtitles_workspace;
+    if (layoutRead || !app.config) return;
+    layoutRead = true;
+    unfoldedSpeakers = [...(stored?.unfolded_speakers ?? [])];
+    clipUnfolded = stored?.clip_lanes_unfolded ?? false;
+  });
+
+  // The voices that fn8 remembers, for the list below a name: read when the workspace opens.
+  $effect(() => {
+    if (!workspace) return;
+    void backend
+      .listVoices()
+      .then((read) => (knownVoices = read))
+      .catch((err) => console.warn(errorText(err)));
+  });
+
+  // The player keeps 160 px (spec section 22.5 rule 6): an unfold that makes it lower folds the speaker lane that the user unfolded first, then the next.
+  $effect(() => {
+    const unfolded = unfoldedSpeakers;
+    if (!workspace || unfolded.length === 0 || !playerBox) return;
+    void clipUnfolded;
+    void tick().then(() => {
+      if (playerBox && playerBox.clientHeight < PLAYER_MIN_PX && unfoldedSpeakers.length > 0) setLayout(unfoldedSpeakers.slice(1), clipUnfolded);
+    });
+  });
+
   /** The subtitles jobs of this clip whose end the editor took. */
   const seenSubJobs = new Set<number>();
-  // The end of a subtitles job of this clip (spec section 18.5 rule 5): the transcript, and the
-  // lines that the job wrote. The editor reads the stored edits again before its next write, so
-  // a write of the editor never replaces the lines of the job.
+  // The end of a subtitles job of this clip (spec sections 18.5 rule 5 and 22.11): the transcript,
+  // and the lines that the job wrote. The editor reads the stored edits again before its next
+  // write, so a write of the editor never replaces the lines of the job. A `Split voices` job
+  // wrote new speakers into the lines of the edits: they come back as 1 step of `Undo`.
   $effect(() => {
     const job = subJob;
     if (!clip || !job || job.state.kind === "queued" || job.state.kind === "running" || seenSubJobs.has(job.id)) return;
@@ -1196,15 +1461,17 @@
     if (job.state.kind !== "transcribed") return;
     const path = clip.path;
     const written = job.state.written;
+    const split = job.kind === "split_voices";
     syncingSubtitles = written;
     void (async () => {
       try {
         transcript = await backend.clipTranscript(path);
         if (!written) return;
         const stored = await backend.getClipEdits(path);
-        if (stored?.subtitles && !edits.subtitles) {
+        if (stored?.subtitles && (split || !edits.subtitles)) {
           commit(withSubtitles(edits, stored.subtitles));
           selectedLine = null;
+          chosenSpeaker = null;
         }
       } catch (err) {
         console.warn(errorText(err));
@@ -1503,6 +1770,60 @@
           <Slider value={volume} aria="Player volume" small onchange={(value) => (volume = value)} />
         </div>
       </div>
+      {#if workspace}
+        {@const line = selectedSubLine}
+        {@const splitWord = line ? (editingLine ? caretWord : splitWordAt(line, playheadMs)) : null}
+        <!-- The tools row of the workspace (spec section 22.7): the actions of the selected line, and one cell for each speaker. -->
+        <div class="tools tools--lines" role="toolbar" aria-label="Line">
+          <button
+            class="btn"
+            type="button"
+            title="Split this line at the caret (Shift+Enter)"
+            disabled={!line || !canSplitAt(line, splitWord)}
+            onpointerdown={(event) => event.preventDefault()}
+            onclick={() => void splitSelectedLine(splitWord)}>Split<span class="hint">Shift+Enter</span></button
+          >
+          <button
+            class="btn"
+            type="button"
+            title="Join with the next line of this speaker (J)"
+            disabled={selectedLine === null || nextOfSpeaker(edits.subtitles, selectedLine) === null}
+            onpointerdown={(event) => event.preventDefault()}
+            onclick={() => selectedLine !== null && joinLine(selectedLine)}>Join<span class="hint">J</span></button
+          >
+          <button class="btn" type="button" title="Remove this line (X)" disabled={!line} onclick={removeSelectedLine}>Remove<span class="hint">X</span></button>
+          <div class="tool-group">
+            <span class="label">Speaker</span>
+            <Help subject="Speaker" text="A key from 1 to 7 moves the selected line to that speaker, and New adds a speaker." />
+            <div class="segmented segmented--keys" role="radiogroup" aria-label="Speaker of this line">
+              {#each allSpeakers as speaker (speaker.number)}
+                {@const name = speakerLabel(speaker, ownName)}
+                <button
+                  class="segment"
+                  type="button"
+                  role="radio"
+                  aria-checked={line !== undefined && lineSpeaker(line) === speaker.number}
+                  aria-label="Speaker {speaker.number}: {name}"
+                  title="Move the line to {name} ({speaker.number})"
+                  disabled={!line}
+                  onclick={() => void moveLineTo(speaker.number)}>{speaker.number}</button
+                >
+              {/each}
+            </div>
+            <button
+              class="btn"
+              type="button"
+              title={freeNumber === null ? "A clip has 7 speakers at most" : `Move the line to a new speaker (${freeNumber})`}
+              disabled={!line || freeNumber === null}
+              onclick={() => void newSpeaker()}>New</button
+            >
+          </div>
+          <div class="tools-end">
+            {#if line}<span class="sub-range" data-content>{clock(line.start_ms)} · {seconds(line.end_ms - line.start_ms)}</span>{/if}
+            <button class="btn" type="button" title="Undo (Ctrl+Z)" disabled={!canUndo} onclick={undo}>Undo<span class="hint">Ctrl+Z</span></button>
+          </div>
+        </div>
+      {:else}
       <div class="tools" role="toolbar" aria-label="Edit">
         <button class="btn" type="button" title="{splitAtPlayhead !== null ? 'Join' : 'Split'} at the playhead (S)" onclick={splitTool}
           >{splitAtPlayhead !== null ? "Join" : "Split"}<span class="hint">S</span></button
@@ -1547,6 +1868,7 @@
           <button class="btn" type="button" title="Undo (Ctrl+Z)" disabled={!canUndo} onclick={undo}>Undo<span class="hint">Ctrl+Z</span></button>
         </div>
       </div>
+      {/if}
       <Timeline
         durationMs={c.duration_ms}
         fps={c.fps}
@@ -1586,10 +1908,32 @@
           selectLine(index);
           typeLine(true);
         }}
-        onsubtime={(index, mode, ms) => commit(moveLineTime(edits, index, mode, ms, c.duration_ms), `line-time-${index}`)}
+        onsubtime={(index, mode, ms) => {
+          const moved = moveLineTime(edits, index, mode, ms, c.duration_ms);
+          commit(moved.edits, "line-time");
+          if (selectedLine === index) selectedLine = moved.index;
+          return moved.index;
+        }}
         oncolumns={(n) => (columns = n)}
         marks={card?.highlight?.marks ?? []}
         onmark={seek}
+        workspace={workspaceView}
+        actions={{
+          onfold: (number) => setLayout(unfoldedSpeakers.includes(number) ? unfoldedSpeakers.filter((n) => n !== number) : [...unfoldedSpeakers, number], clipUnfolded),
+          onfoldclip: () => setLayout(unfoldedSpeakers, !clipUnfolded),
+          onhide: (number) => hideSpeaker(false, number),
+          onspeaker: chooseSpeaker,
+          onrename: (number) => {
+            chooseSpeaker(number);
+            renamingSpeaker = { speaker: number, where: "lane" };
+          },
+          onrenameend: (number, name, voice) => void endRename(number, name, voice),
+          onmenu: (number) => {
+            chooseSpeaker(number);
+            speakerMenu = true;
+          },
+          onmoveline: (index, number) => void moveLineTo(number, index),
+        }}
       />
     </section>
 
@@ -1603,14 +1947,23 @@
           view={subState}
           {edits}
           model={app.model}
+          voiceModel={app.voiceModel}
           job={subJob}
           {voices}
           {oldClip}
           selected={selectedLine}
           editing={editingLine}
-          {playheadMs}
           {fonts}
           gameRecords={app.status !== null && app.status !== undefined && (app.status.state === "buffering" || app.status.state === "saving") && app.status.game !== null && !(app.config?.ui.wait_for_game ?? false)}
+          {ownName}
+          current={currentSpeaker}
+          filter={lineFilter}
+          {knownVoices}
+          renaming={renamingSpeaker?.where === "panel" && renamingSpeaker.speaker === currentSpeaker}
+          {notSplit}
+          voicesFound={transcript?.split?.voices_found ?? 0}
+          {canSplitVoices}
+          menuOpen={speakerMenu}
           onstart={startSubtitles}
           ondownload={downloadModel}
           oncanceldownload={() => void backend.cancelSubtitleModelDownload()}
@@ -1620,15 +1973,32 @@
           onselect={selectLine}
           ontyping={typeLine}
           onwords={typeWords}
-          onsplit={splitSelectedLine}
+          oncaret={(word) => (caretWord = word)}
+          onsplit={(at) => void splitSelectedLine(at)}
           onjoin={joinLine}
-          onremove={removeSelectedLine}
           onresetstyle={() => changeStyle({ ...DEFAULT_STYLE })}
           onremovesubtitles={() => {
             commit(withSubtitles(edits, null));
             selectedLine = null;
+            chosenSpeaker = null;
             editingLine = false;
           }}
+          onfilter={(filter) => {
+            lineFilter = filter;
+            if (selectedLine !== null && !filteredLines(edits.subtitles, filter).includes(selectedLine)) selectedLine = null;
+          }}
+          onspeaker={(change, key) => {
+            if (change.kind === "merge") void mergeSpeakers(change.from, change.into);
+            else void changeSpeakers(change, key ?? null);
+          }}
+          onrename={() => {
+            if (currentSpeaker !== null) renamingSpeaker = { speaker: currentSpeaker, where: "panel" };
+          }}
+          onrenameend={(name, voice) => currentSpeaker !== null && void endRename(currentSpeaker, name, voice)}
+          onsplitvoices={() => void splitVoices()}
+          ondownloadvoice={() => void downloadVoiceModel()}
+          oncancelvoice={() => void backend.cancelVoiceModelDownload()}
+          onmenu={(open) => (speakerMenu = open)}
         />
       {:else}
       <div class="targets" role="radiogroup" aria-label="Export target">
@@ -1821,9 +2191,9 @@
       {/if}
     </aside>
   </div>
-  {#if app.keysOpen}<KeysList items={EDITOR_KEYS} />{/if}
+  {#if app.keysOpen}<KeysList items={panelTab === "subtitles" ? WORKSPACE_KEYS : EDITOR_KEYS} />{/if}
   <!-- A clip of the list Highlights shows its folder (design/v2/spec.md section 20.7, rule 8). -->
-  <StatusBar mode="Editor"><span class="path" data-content>{card && isListed(card) ? "Highlights\\" : ""}{fileName(c.path)}</span></StatusBar>
+  <StatusBar mode={workspace ? "Subtitles" : "Editor"}><span class="path" data-content>{card && isListed(card) ? "Highlights\\" : ""}{fileName(c.path)}</span></StatusBar>
 {:else}
   <div class="empty">
     {#if missing}
