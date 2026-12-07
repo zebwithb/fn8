@@ -10,7 +10,6 @@
     "mode": "window",
     "max_fps": 60,
     "cursor": true,
-    "auto_buffer": true,
     "desktop": false,
     "buffer_mode": "auto"
   },

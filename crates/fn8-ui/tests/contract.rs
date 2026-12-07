@@ -996,7 +996,6 @@ fn old_settings_survive_the_advanced_settings() {
             "advanced.size_mode",
             "advanced.video_bitrate",
             "audio.music",
-            "capture.auto_buffer",
             "capture.desktop",
             "clip.resolution",
             "highlights.ace",
@@ -1111,6 +1110,14 @@ fn fixtures_match_the_rust_types() {
                     result: fn8_types::ipc::PressResult::BufferOff,
                 }),
                 health: fn8_types::ipc::BufferHealth::Idle,
+                ..status.clone()
+            }),
+        },
+        // WP-U11: a buffer that starts (each health kind is in a fixture: idle, starting, ok,
+        // restarting, failed).
+        UiEvent::Status {
+            status: Some(Status {
+                health: fn8_types::ipc::BufferHealth::Starting,
                 ..status.clone()
             }),
         },

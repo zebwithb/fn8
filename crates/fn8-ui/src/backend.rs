@@ -453,25 +453,10 @@ impl Backend for MockBackend {
         Ok(Some(state.status.clone()))
     }
 
-    /// A manual On or Off, as the recorder answers it (`docs/games.md`, "The buffer follows the
-    /// games"): an Off stops the game and leaves no game in the status; with
-    /// `capture.auto_buffer` fn8 then watches for the next game. An On with no game records
-    /// the desktop (`game` stays empty).
+    /// The switch of an older app, as the recorder answers it: `on` is the mode `On`, else
+    /// the mode `Off` ([`Backend::set_buffer_mode`]).
     fn set_buffer(&self, on: bool) -> Result<Status, BackendError> {
-        let auto_buffer = self.read_config()?.capture.auto_buffer;
-        let mut state = self.state.lock().expect("mock backend mutex poisoned");
-        let status = &mut state.status;
-        if on {
-            status.state = RecorderState::Buffering;
-            status.watching = false;
-        } else {
-            status.state = RecorderState::Off;
-            status.game = None;
-            status.game_path = None;
-            status.watching = auto_buffer;
-        }
-        status.error = None;
-        Ok(status.clone())
+        self.set_buffer_mode(if on { BufferMode::On } else { BufferMode::Off })
     }
 
     fn set_buffer_mode(&self, mode: BufferMode) -> Result<Status, BackendError> {

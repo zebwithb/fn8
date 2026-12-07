@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
 
-  import { app, checkUpdateNow, errorText, loadConfig, saveConfig, showSnack } from "../app.svelte";
+  import { app, checkUpdateNow, errorText, keepSettingsSection, loadConfig, runPcCheck, saveConfig, showSnack } from "../app.svelte";
   import { backend } from "../backend";
   import { clipEncode, hasAv1, MAX_BITS_PER_PIXEL, MIN_BITS_PER_PIXEL, NO_AV1_MARK, profileEncoding, resolutionHeight } from "../budget";
   import Help from "../components/Help.svelte";
@@ -18,7 +18,9 @@
   import UpdateBar from "../components/UpdateBar.svelte";
   import { newEdits } from "../edits";
   import { codeToVk, format, gb, isFunctionKey, limitMb, mbps, reservedKeyName, versionText, vkLabel } from "../format";
-  import { FOLDER_TITLE, LogExporter, type LogExportView, LOGS_TIP, pressView, shortPath, zipText } from "../logs";
+  import { FOLDER_TITLE, LogExporter, type LogExportView, LOGS_TIP, pressTime, pressView, shortPath, zipText } from "../logs";
+  import PcFindings from "../components/PcFindings.svelte";
+  import { countFindings, LEVELS, sortFindings, TIP_FOUND, TIP_LAST_RUN, TITLE_RUN } from "../pc_check";
   import { downloadPercent, FAILED_TIPS } from "../subtitles";
   import type {
     AppInfo,
@@ -42,10 +44,14 @@
   // row for each setting, a help glyph for each explanation. A change
   // applies at once: the config file is written on each change.
 
-  let { section, startTest = false }: { section: string; startTest?: boolean } = $props();
+  // `startChange`: the row Key opens in the state of `Change` (`Change key` of a PC check finding, spec section 21.4).
+  let { section, startTest = false, startChange = false }: { section: string; startTest?: boolean; startChange?: boolean } = $props();
 
-  const SECTIONS = ["Clip", "Capture", "Audio", "Save", "Storage", "Games", "Subtitles", "App"] as const;
+  // `PC check` is between `Subtitles` and `App`: the 3 places of a diagnosis are together (spec section 21.4).
+  const SECTIONS = ["Clip", "Capture", "Audio", "Save", "Storage", "Games", "Subtitles", "PC check", "App"] as const;
   type Section = (typeof SECTIONS)[number];
+  /** The address part of a section: `pc-check` for `PC check`. */
+  const slug = (name: Section) => name.toLowerCase().replace(" ", "-");
   const KEYS: [string, string][] = [
     ["Tab", "Next"],
     ["Up/Down", "Section"],
@@ -54,9 +60,6 @@
   ];
   /** Programs that also use F8 by default. */
   const F8_PROGRAMS: Record<string, string> = { "medal.exe": "Medal" };
-  /** The 2 rows of Settings > Capture that decide when fn8 records (design/v2/spec.md section 17.5). */
-  const TIP_FOLLOW = "When you turn the buffer off, the next game starts it again.";
-  const TIP_FOLLOW_OFF = "When you turn the buffer off, it stays off until you turn it on.";
   const TIP_DESKTOP = "fn8 records the desktop while no game runs, so the buffer and the microphone stay on.";
   const TIP_CAP = "Over the cap, fn8 moves the oldest clips to the Recycle Bin, but favorites stay.";
   const TIP_NO_CAP = "No storage cap is set, so fn8 never deletes clips.";
@@ -102,7 +105,16 @@
   /** `Undo` of `Remove` of the speech model works this long (fn8_subtitles::REMOVE_UNDO). */
   const MODEL_UNDO_MS = 8_000;
 
-  const current = $derived<Section>(SECTIONS.find((name) => name.toLowerCase() === section) ?? "Clip");
+  const current = $derived<Section>(SECTIONS.find((name) => slug(name) === section) ?? "Clip");
+  // The tray item `Settings` and Ctrl+, open the section that was open last (spec section 21.8).
+  $effect(() => keepSettingsSection(slug(current)));
+  // `Change key` of a PC check finding: the row Key waits for the new key, as after a click on `Change`.
+  $effect(() => {
+    if (startChange && current === "Save") {
+      listening = true;
+      keyNotice = null;
+    }
+  });
   const config = $derived(app.config);
 
   let info = $state<AppInfo | null>(null);
@@ -378,7 +390,7 @@
     if (step === 0) return;
     event.preventDefault();
     const next = SECTIONS[(SECTIONS.indexOf(current) + step + SECTIONS.length) % SECTIONS.length];
-    location.hash = `#/settings/${next.toLowerCase()}`;
+    location.hash = `#/settings/${slug(next)}`;
     void tick().then(() => sectionList?.querySelector<HTMLElement>('[aria-current="true"]')?.focus());
   }
 
@@ -506,7 +518,7 @@
           <li>
             <a
               class="nav-item"
-              href="#/settings/{name.toLowerCase()}"
+              href="#/settings/{slug(name)}"
               aria-current={name === current ? "true" : undefined}
               tabindex={name === current ? 0 : -1}
               onkeydown={onSectionKey}><span>{name}</span></a
@@ -726,11 +738,6 @@
             <InfoBar kind="info" title="Buffer restarts" tip="The buffer starts again with the new settings." />
           {/if}
         {:else if current === "Capture"}
-          <!-- When fn8 records comes first, how it records after (design/v2/spec.md section 17.5). -->
-          {#snippet followGames()}
-            <Switch aria="Follow games" checked={c.capture.auto_buffer} onchange={(on) => update((next) => (next.capture.auto_buffer = on))} />
-          {/snippet}
-          {@render row("Follow games", c.capture.auto_buffer ? TIP_FOLLOW : TIP_FOLLOW_OFF, followGames)}
           {#snippet desktop()}
             <Switch aria="Desktop" checked={c.capture.desktop} onchange={(on) => update((next) => (next.capture.desktop = on))} />
           {/snippet}
@@ -922,6 +929,55 @@
               </InfoBar>
             {/if}
           {/if}
+        {:else if current === "PC check"}
+          <!-- design/v2/spec.md section 21.4: the row Last run, the info bar of a failed run, the row Found and the list. -->
+          {@const check = app.pc.check}
+          {@const run = !check ? "first" : app.pc.running ? "running" : "idle"}
+          <div class="setting" data-pc-run={run}>
+            <div class="setting-name"><span>Last run</span><Help subject="Last run" text={TIP_LAST_RUN} /></div>
+            <div class="setting-control">
+              {#if check}<span class="dim" data-content>{pressTime(check.at_ms)}</span>{/if}
+              <!-- Not `disabled` during a run: the focus stays on the button (spec section 21.4 rule 3). -->
+              <button
+                class="btn pc-run"
+                type="button"
+                aria-label="Run PC check"
+                title={TITLE_RUN}
+                aria-busy={run === "idle" ? undefined : "true"}
+                aria-disabled={run === "idle" ? undefined : "true"}
+                onclick={() => run === "idle" && void runPcCheck()}>{run === "idle" ? "Run" : "Running"}</button
+              >
+            </div>
+          </div>
+          {#if app.pc.error}
+            <InfoBar kind="error" title="PC check failed" tip={app.pc.error}>
+              {#snippet actions()}<button class="btn" type="button" onclick={() => void runPcCheck()}>Retry</button>{/snippet}
+            </InfoBar>
+          {/if}
+          <div class="pc-found" data-pc-found={check ? "done" : "first"}>
+            <div class="game-head">
+              <div class="setting-name"><span>Found</span><Help subject="Found" text={TIP_FOUND} /></div>
+              {#if check}
+                {@const counts = countFindings(check.findings)}
+                <div class="pc-levels" role="group" aria-label="Findings by level">
+                  {#each LEVELS as level, index (level.level)}
+                    <span class="pc-level" data-level={level.attr} data-count={counts[index]} title={level.title}
+                      ><span class={level.cls} aria-hidden="true"><Icon name={level.icon} /></span><span data-content>{counts[index]}</span><span
+                        >{level.word}</span
+                      ></span
+                    >
+                  {/each}
+                </div>
+              {/if}
+            </div>
+            {#if !check}
+              <div class="pc-empty" role="status"><Mark kind="wait" /><span>Checking</span></div>
+            {:else if check.findings.length === 0}
+              <div class="pc-empty" role="status"><Mark kind="ok" /><span>Nothing found</span></div>
+            {:else}
+              <PcFindings findings={sortFindings(check.findings)} />
+            {/if}
+          </div>
         {:else}
           {#snippet startup()}
             <Switch aria="Startup" checked={c.start_with_windows} onchange={(on) => update((next) => (next.start_with_windows = on))} />

@@ -21,7 +21,7 @@ use crate::backend::Backend;
 use crate::error::BackendError;
 use crate::export_queue::ExportQueue;
 use crate::log_export::LogExportError;
-use crate::pc_check::{PcCheck, PcChecks};
+use crate::pc_check::{PcCheck, PcChecks, WindowsSettingsPage};
 use crate::types::{
     AppInfo, ClipCopy, ClipFilter, DeletedClip, ExportPrediction, ExportPredictionRequest,
     ExportRequest, ExportTarget, GameProgram, GameScan, GpuInfo, HotkeyTestResult, InputDevice,
@@ -629,6 +629,13 @@ pub fn pc_check(app: AppHandle, state: State<'_, AppState>) -> PcCheck {
 #[tauri::command(async)]
 pub fn last_pc_check(checks: State<'_, PcChecks>) -> Option<PcCheck> {
     checks.last()
+}
+
+/// `Open` of a PC check finding: opens one fixed page of the Windows settings
+/// ([`WindowsSettingsPage`]). The user makes the change there; fn8 changes nothing.
+#[tauri::command(async)]
+pub fn open_windows_settings(page: WindowsSettingsPage) -> CommandResult<()> {
+    text(crate::system::open_windows_settings(page))
 }
 
 /// Runs the PC check, keeps it and sends the event `pc_check`.

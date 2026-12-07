@@ -71,7 +71,6 @@ pub fn update_config_toml(existing_toml: &str, config: &Config) -> Result<String
         mode,
         max_fps,
         cursor,
-        auto_buffer,
         desktop,
         // The recorder owns `capture.buffer_mode` (it writes each mode that the user selects):
         // the app never writes it, so a stale value in the app cannot undo a tray click.
@@ -81,7 +80,8 @@ pub fn update_config_toml(existing_toml: &str, config: &Config) -> Result<String
     set(t, "mode", Some(edit_value(mode)?));
     set(t, "max_fps", Some(edit_value(max_fps)?));
     set(t, "cursor", Some(edit_value(cursor)?));
-    set(t, "auto_buffer", Some(edit_value(auto_buffer)?));
+    // `capture.auto_buffer` (`Follow games`) of earlier builds: the 3 cells replace it.
+    set(t, "auto_buffer", None);
     set(t, "desktop", Some(edit_value(desktop)?));
 
     let AudioConfig {
@@ -347,7 +347,6 @@ answer = 42
                 mode: CaptureMode::Window,
                 max_fps: 30,
                 cursor: false,
-                auto_buffer: false,
                 desktop: true,
                 buffer_mode: BufferMode::Auto,
             },
@@ -623,6 +622,39 @@ check_online = false
         let text = fs::read_to_string(&path).unwrap();
         assert!(!text.contains("language"), "{text}");
         assert!(text.contains("auto = true # on"), "{text}");
+        for line in OLD_FILE.lines().filter(|line| line.contains('#')) {
+            assert!(text.contains(line), "lost {line:?} in:\n{text}");
+        }
+    }
+
+    /// WP-U11 acceptance 5: a file of the builds with `Follow games` (`capture.auto_buffer =
+    /// false`) and values that are not the default loads; the first config write keeps each
+    /// other value and each comment, and removes `capture.auto_buffer`.
+    #[test]
+    fn first_write_of_a_file_with_auto_buffer_keeps_each_value_and_drops_it() {
+        let file = OLD_FILE.replace(
+            "cursor = false\n",
+            "cursor = false\nauto_buffer = false # follow games off\ndesktop = true\n",
+        );
+        let old = parse_config(&file).unwrap();
+        assert!(old.capture.desktop);
+        assert_eq!((old.capture.max_fps, old.clip.seconds), (30, 45));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, &file).unwrap();
+        let mut config = read_config_file(&path).unwrap();
+        assert_eq!(config, old);
+        config.confirm.volume = 5;
+        write_config_file(&path, &config).unwrap();
+
+        let reloaded = read_config_file(&path).unwrap();
+        assert_eq!(reloaded, config);
+        let mut back = reloaded.clone();
+        back.confirm.volume = old.confirm.volume;
+        assert_eq!(back, old, "each other value is the same");
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("auto_buffer"), "{text}");
+        assert!(text.contains("desktop = true"), "{text}");
         for line in OLD_FILE.lines().filter(|line| line.contains('#')) {
             assert!(text.contains(line), "lost {line:?} in:\n{text}");
         }

@@ -1,18 +1,19 @@
-// The recorder status and the Buffer switch of the top bar, and the row Now of Settings > Games
-// (design/v2/spec.md section 17). The app computes each state from the `Status` of the recorder
-// and the config: it keeps no state of its own.
+// The recorder status and the 3 cells `Off`, `Auto`, `On` of the top bar, and the row Now of
+// Settings > Games (design/v2/spec.md sections 17 and 21). The app computes each state from the
+// `Status` of the recorder and the config: it keeps no state of its own. The selected cell is
+// `Status.buffer_mode`, the same value as the bullet of the tray menu (section 21.9).
 
 import { clipEncode } from "./budget";
 import { limitMb } from "./format";
 import type { IconName } from "./icons";
-import type { Config, Status } from "./types";
+import type { BufferMode, Config, Status } from "./types";
 
 /** The state of the status (`data-state`, spec section 17.3). */
 export type BufferState = "off" | "auto" | "buffering" | "saving" | "error";
-/** The word of the first cell of the Buffer switch (`data-rest`). */
-export type Rest = "auto" | "off";
 /** What the buffer records (`data-source`). */
 export type Source = "game" | "desktop";
+/** The health of the buffer (`data-health`, spec section 21.7): no video, fn8 restarts; or the restart did not help. */
+export type Health = "restarting" | "stalled";
 
 /** What the top bar shows for one status. */
 export interface BufferView {
@@ -20,11 +21,11 @@ export interface BufferView {
   state: BufferState | null;
   /** Only while the buffer records. */
   source: Source | null;
-  rest: Rest;
-  /** The switch is on: the buffer records. */
-  checked: boolean;
-  disabled: boolean;
-  icon: IconName;
+  health: Health | null;
+  /** The selected cell: `Status.buffer_mode`. `null`: no recorder, no cell is selected and the cells are disabled. */
+  mode: BufferMode | null;
+  /** The symbol of the status. `null`: the waiting mark (`Restarting`). */
+  icon: IconName | null;
   /** The tag `Desktop` shows before the text. */
   desktopTag: boolean;
   /** The text on the screen after the symbol and the tag. */
@@ -33,14 +34,18 @@ export interface BufferView {
   data: boolean;
   /** The full text: the `aria-label` and the `title` of the status. */
   full: string;
-  /** What a click on the switch does: its `title`. */
-  title: string;
   error: boolean;
 }
 
+/** The 3 cells of the top bar and of the tray menu, in this order. */
+export const MODES: { value: BufferMode; label: string; title: string }[] = [
+  { value: "off", label: "Off", title: "No game starts the buffer until you select Auto or On" },
+  { value: "auto", label: "Auto", title: "A game with focus starts the buffer, and its exit stops it" },
+  { value: "on", label: "On", title: "fn8 records now: the game, else the desktop" },
+];
+
 export const TEXT_AUTO = "Auto. The buffer starts when a game has focus.";
-export const TEXT_OFF_NEXT_GAME = "Off. The next game starts the buffer.";
-export const TEXT_OFF_STAYS = "Off. The buffer stays off until you turn it on.";
+export const TEXT_OFF = "Off. The buffer stays off until you select Auto or On.";
 
 /** The size rule of the config (spec section 15.5 rule 4): `20 MB`, `20 Mbps`, `Quality 80` or `No limit`. */
 export function sizeRule(status: Status, config: Config | null): string {
@@ -50,63 +55,64 @@ export function sizeRule(status: Status, config: Config | null): string {
   return status.limit_bytes === 0 ? "No limit" : `${limitMb(status.limit_bytes)} MB`;
 }
 
+/** The selected mode of `status`: an older recorder sends no `buffer_mode` (read it as `auto`, as Rust does). */
+export function modeOf(status: Status): BufferMode {
+  return status.buffer_mode ?? "auto";
+}
+
 /** The view of the top bar for `status` (`null`: the recorder does not run). */
 export function bufferView(status: Status | null, config: Config | null): BufferView {
-  // `capture.auto_buffer`: on in the default config, also while the config is not read yet.
-  const follow = config?.capture.auto_buffer ?? true;
+  const base = { source: null, health: null, desktopTag: false, data: false, error: false };
   if (status === null) {
-    return {
-      state: null,
-      source: null,
-      rest: "off",
-      checked: false,
-      disabled: true,
-      icon: "state-off",
-      desktopTag: false,
-      text: "Not running",
-      data: false,
-      full: "The recorder is not running",
-      title: "The recorder is not running",
-      error: false,
-    };
+    return { ...base, state: null, mode: null, icon: "state-off", text: "Not running", full: "The recorder is not running" };
   }
+  const mode = modeOf(status);
   const records = status.state === "buffering" || status.state === "saving";
-  // Rule 1 and 2 of spec section 17.4: while the buffer records, the setting gives the word; else Status.watching.
-  const rest: Rest = records ? (follow ? "auto" : "off") : status.watching ? "auto" : "off";
-  const base = { rest, checked: records, disabled: false, desktopTag: false, data: false, error: false };
   if (records) {
     const source: Source = status.game ? "game" : "desktop";
-    const title = !follow ? "Stop: the buffer stays off" : source === "game" ? "Stop for this game" : "Stop: back to Auto";
     if (status.state === "saving") {
-      return { ...base, state: "saving", source, icon: "state-saving", text: "Saving", full: "Saving clip", title };
+      return { ...base, state: "saving", source, mode, icon: "state-saving", text: "Saving", full: "Saving clip" };
+    }
+    if (status.health?.kind === "restarting") {
+      const full = `No video from ${status.game ?? "the desktop"} for 5 s. fn8 restarts the buffer.`;
+      return { ...base, state: "buffering", source, health: "restarting", mode, icon: null, text: "Restarting", full };
     }
     const numbers = [`${status.clip_seconds} s`, sizeRule(status, config)];
     if (source === "game") {
       const parts = [status.game as string, ...numbers];
-      return { ...base, state: "buffering", source, icon: "state-buffering", text: parts.join(" · "), data: true, full: `Buffering: ${parts.join(", ")}`, title };
+      return { ...base, state: "buffering", source, mode, icon: "state-buffering", text: parts.join(" · "), data: true, full: `Buffering: ${parts.join(", ")}` };
     }
-    return {
-      ...base,
-      state: "buffering",
-      source,
-      icon: "state-buffering",
-      desktopTag: true,
-      text: numbers.join(" · "),
-      data: true,
-      full: `Buffering: the desktop, ${numbers.join(", ")}`,
-      title,
-    };
+    const text = numbers.join(" · ");
+    return { ...base, state: "buffering", source, mode, icon: "state-buffering", desktopTag: true, text, data: true, full: `Buffering: the desktop, ${numbers.join(", ")}` };
   }
-  const start = status.watching ? "Start now: fn8 records the desktop" : "Start now";
   if (status.state === "error") {
     const text = status.error ?? "Error";
-    return { ...base, state: "error", source: null, icon: "state-error", text, data: true, full: `Error: ${text}`, title: start, error: true };
+    const stalled = status.health?.kind === "failed";
+    const full = stalled ? `Error: ${text} from ${status.game ?? "the desktop"}` : `Error: ${text}`;
+    return { ...base, state: "error", health: stalled ? "stalled" : null, mode, icon: "state-error", text, data: true, full, error: true };
   }
-  if (status.watching) {
-    return { ...base, state: "auto", source: null, icon: "state-auto", text: "Auto", full: TEXT_AUTO, title: start };
-  }
-  const nextGame = follow && (config?.games.auto_arm ?? true);
-  return { ...base, state: "off", source: null, icon: "state-off", text: "Off", full: nextGame ? TEXT_OFF_NEXT_GAME : TEXT_OFF_STAYS, title: start };
+  if (mode === "auto") return { ...base, state: "auto", mode, icon: "state-auto", text: "Auto", full: TEXT_AUTO };
+  return { ...base, state: "off", mode, icon: "state-off", text: "Off", full: TEXT_OFF };
+}
+
+/** The info bar `No video` of the library (spec section 21.7): the error came from the watchdog. */
+export interface NoVideoView {
+  /** `Status.error`, for example `No video`. */
+  title: string;
+  /** The game and the time of the error: `Valorant · 21:44`. */
+  detail: string;
+  tip: string;
+}
+
+/** The info bar `No video` for `status` (with the time `at` of the error), or `null` when the error did not come from the watchdog. */
+export function noVideoView(status: Status | null | undefined, at: string): NoVideoView | null {
+  if (status?.state !== "error" || status.health?.kind !== "failed") return null;
+  const name = status.game ?? "The desktop";
+  return {
+    title: status.error ?? "No video",
+    detail: `${status.game ?? "Desktop"} · ${at}`,
+    tip: `${name} gave no picture for 5 s and a restart did not help, so run the PC check.`,
+  };
 }
 
 /** The row Now of Settings > Games (spec section 17.8). */
@@ -130,6 +136,6 @@ export function nowView(status: Status | null | undefined): NowView {
   // A recorder in the error state can still name its game: the row keeps it, with the symbol of the error.
   if (status?.game) return { kind: "game", icon, game: status.game, tip: TIP_NOW_GAME };
   if (status?.state === "buffering" || status?.state === "saving") return { kind: "desktop", icon, game: null, tip: TIP_NOW_DESKTOP };
-  if (status?.state === "off" && status.watching) return { kind: "auto", icon: "state-auto", game: null, tip: TIP_NOW_AUTO };
+  if (status?.state === "off" && modeOf(status) === "auto") return { kind: "auto", icon: "state-auto", game: null, tip: TIP_NOW_AUTO };
   return { kind: "off", icon, game: null, tip: TIP_NOW_OFF };
 }

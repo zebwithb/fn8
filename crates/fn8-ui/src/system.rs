@@ -18,6 +18,7 @@ use serde::Deserialize;
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
 use crate::error::BackendError;
+use crate::pc_check::WindowsSettingsPage;
 use crate::types::{GameProgram, RunningProgram, UpdateInfo};
 
 /// The program that installs updates, next to `fn8-ui.exe`.
@@ -51,6 +52,15 @@ pub fn open_with_default_program(path: &Path) -> Result<(), BackendError> {
     }
     std::process::Command::new("explorer.exe")
         .arg(path)
+        .spawn()?;
+    Ok(())
+}
+
+/// Opens one fixed page of the Windows settings (`Open` of a PC check finding). The address
+/// comes from the fixed list of [`WindowsSettingsPage`], never from the window.
+pub fn open_windows_settings(page: WindowsSettingsPage) -> Result<(), BackendError> {
+    std::process::Command::new("explorer.exe")
+        .arg(page.address())
         .spawn()?;
     Ok(())
 }

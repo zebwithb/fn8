@@ -165,8 +165,8 @@ try {
     const second = await add(page, 1);
     await page.waitForTimeout(1_000);
     expect((await jobs(page)).find((job) => job.id === second)?.state.kind === "queued", `a job after Run now does not wait again: ${await states(page)}`);
-    // The game ends: the buffer is off.
-    await page.evaluate(() => window.fn8Mock!.setBuffer(false));
+    // The game ends: the buffer stops.
+    await page.evaluate(() => window.fn8Mock!.gameEnds());
     await page.waitForFunction(async (id) => (await window.fn8Mock!.exportJobs()).some((j) => j.id === id && j.state.kind === "done"), second, { timeout: 5_000 });
     console.log("queue-check: Wait for game holds a job, Run now starts it, the end of the game starts the next");
     await page.close();

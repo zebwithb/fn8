@@ -193,8 +193,6 @@ export interface CaptureConfig {
   mode: CaptureMode;
   max_fps: number;
   cursor: boolean;
-  /** The buffer follows the games: a manual Off ends with the current game. */
-  auto_buffer: boolean;
   /** Record the desktop while no game runs; switch between desktop and games on its own. */
   desktop: boolean;
   /** The last mode that the user selected. The recorder writes it; the app never does. */
@@ -664,6 +662,9 @@ export interface PcCheck {
   /** Most severe first. */
   findings: PcFinding[];
 }
+
+/** fn8_ui::WindowsSettingsPage: a page of the Windows settings that `Open` of a finding opens (`open_windows_settings`). A fixed list. */
+export type WindowsSettingsPage = "gaming_captures";
 
 /** fn8_ui::AppInfo */
 export interface AppInfo {

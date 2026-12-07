@@ -220,11 +220,9 @@ pub struct CaptureConfig {
     /// Highest output frame rate. The size budget can lower it to 30.
     pub max_fps: u32,
     pub cursor: bool,
-    /// `Follow games` of the window with 2 cells (section 17): what the `Off` of that switch
-    /// (`Request::SetBuffer { on: false }`) does. On: an Off ends with the game that runs
-    /// then. Off: an Off holds until a manual On. The tray and `Request::SetBufferMode` do not
-    /// read it. The row goes away with the 3 cells of the window (WP-U11).
-    pub auto_buffer: bool,
+    // `auto_buffer` (`Follow games` of the window with 2 cells, section 17) went away with the
+    // 3 cells `Off`, `Auto`, `On` (WP-U11): serde ignores the key in an older file, and the
+    // first write of the app removes it.
     /// Record the desktop while no game runs, and switch between the desktop and each game
     /// without a manual step (owner: "should switch seamlessly between games and desktop").
     /// Off by default. In `Auto` only: `On` records the desktop with each value.
@@ -241,7 +239,6 @@ impl Default for CaptureConfig {
             mode: CaptureMode::Window,
             max_fps: 60,
             cursor: true,
-            auto_buffer: true,
             desktop: false,
             buffer_mode: BufferMode::Auto,
         }
