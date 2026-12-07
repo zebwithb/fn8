@@ -1,4 +1,4 @@
-// The editor timeline in headless Edge (WP-U2F acceptance 2, WP-U3).
+// The editor timeline in headless Edge (WP-U2F acceptance 2, WP-U3, WP-U9).
 //
 // 1. Drag the playhead by its line (in the filmstrip, below the square) from
 //    0:05 to 0:10. The playhead must end within 1 frame of 0:10, and the start
@@ -7,8 +7,14 @@
 //    the playhead is on the split.
 // 3. A drag of a split moves it (design/v2/spec.md section 6.9 rule 7): from
 //    0:10 to 0:20 within 1 frame.
+// 4. The subtitle lane (design/v2/spec.md sections 18.6, 18.9 and 18.15) of the
+//    clip of the mockups: a click on a bar selects its line and moves the
+//    playhead to its start; the end of the selected bar takes Left (0.1 s) and a
+//    drag, and stops at the next line; a drag of the bar stops at the lines
+//    around it; the keys U, Enter, Shift+Enter, J and X work, and Ctrl+Z undoes
+//    each step. The handles of the clip do not move.
 //
-// The mock video is 8 s long, but the Malenia clip is 60 s. The page gets a
+// The mock video is 8 s long, but the clips are 60 s and 30 s. The page gets a
 // video element with the clip length and no real seeking, so that the
 // playhead can reach 0:10. Run: bun run timeline-check. Exit code 1 on a failure.
 
@@ -20,6 +26,7 @@ import { createServer } from "vite";
 const ROOT = resolve(import.meta.dir, "..");
 const TIME_LIMIT_MS = 120_000;
 const MALENIA = "#/editor/" + encodeURIComponent("C:\\Users\\Sam\\Videos\\fn8\\Elden Ring\\Elden Ring 2026-12-03 23-05-41.mp4");
+const CLUTCH = "#/editor/" + encodeURIComponent("C:\\Users\\Sam\\Videos\\fn8\\Valorant\\Valorant 2026-12-04 21-30-33.mp4");
 const DURATION_MS = 60_000;
 const FRAME_MS = 1000 / 60;
 
@@ -110,6 +117,84 @@ try {
   const moved = await page.locator(".split").getAttribute("aria-label");
   expect(moved === "Remove split 0:20.0", `split after the drag from 0:10 by 10 s: ${moved}`);
   console.log(`drag 5000 -> ${after.toFixed(1)} ms (limit 10000 +/- ${FRAME_MS.toFixed(1)}), hit area ${grab.width} px, handles ${before.join("/")}, split 0:10 -> ${moved}`);
+  await page.close();
+
+  // 4. The subtitle lane of the clip of the mockups (10 lines; line 4 is 0:09.0 to 0:10.8, line 5 starts at 0:12.3).
+  const subs = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await subs.addInitScript((durationS: number) => {
+    const times = new WeakMap<HTMLMediaElement, number>();
+    Object.defineProperty(HTMLMediaElement.prototype, "duration", { get: () => durationS });
+    Object.defineProperty(HTMLMediaElement.prototype, "currentTime", {
+      get(this: HTMLMediaElement) {
+        return times.get(this) ?? 0;
+      },
+      set(this: HTMLMediaElement, value: number) {
+        times.set(this, value);
+      },
+    });
+  }, 30);
+  await subs.goto(`${base}?theme=dark&mock=subtitles${CLUTCH}`);
+  await subs.locator(".tl-row--subs").waitFor();
+  const clipHandles = () => Promise.all(["Clip start", "Clip end"].map((name) => subs.getByRole("slider", { name }).getAttribute("aria-valuenow")));
+  const handlesBefore = await clipHandles();
+  const bars = subs.locator(".sub-bar");
+  const lineCount = () => bars.count();
+  const subsPlayhead = () =>
+    subs.locator(".playhead-grab").evaluate((element) => (parseFloat((element as HTMLElement).style.left) / 100) * 30_000);
+  const endOf = async () => Number(await subs.getByRole("slider", { name: "Line end" }).getAttribute("aria-valuenow")) * 1000;
+  const startOf = async () => Number(await subs.getByRole("slider", { name: "Line start" }).getAttribute("aria-valuenow")) * 1000;
+  expect((await lineCount()) === 10, `the lane has ${await lineCount()} bars, expected 10`);
+  await subs.keyboard.press("u");
+  expect((await subs.locator(".panel").getAttribute("aria-label")) === "Subtitles", "U did not show the tab Subtitles");
+  await bars.nth(3).click();
+  expect(Math.abs((await subsPlayhead()) - 9_000) <= FRAME_MS, `a click on line 4 put the playhead at ${await subsPlayhead()} ms, expected 9000`);
+  expect((await subs.locator('.sub-row[aria-selected="true"]').getAttribute("data-index")) === "3", "the list does not select line 4");
+  // The end of the selected bar: Left takes 0.1 s, a drag far to the right stops at the next line.
+  const end = subs.getByRole("slider", { name: "Line end" });
+  await end.focus();
+  await subs.keyboard.press("ArrowLeft");
+  expect((await endOf()) === 10_700, `Left on the end of line 4: ${await endOf()} ms, expected 10700`);
+  const lane = (await subs.locator(".tl-row--subs .tl-body").boundingBox())!;
+  const endBox = (await end.boundingBox())!;
+  await subs.mouse.move(endBox.x + endBox.width / 2, endBox.y + endBox.height / 2);
+  await subs.mouse.down();
+  await subs.mouse.move(endBox.x + lane.width * 0.4, endBox.y + endBox.height / 2, { steps: 8 });
+  await subs.mouse.up();
+  expect((await endOf()) === 12_300, `a drag of the end of line 4 past line 5: ${await endOf()} ms, expected 12300`);
+  // A drag of the bar to the left stops at the end of line 3 (0:08.8).
+  const barBox = (await bars.nth(3).boundingBox())!;
+  await subs.mouse.move(barBox.x + barBox.width / 2, barBox.y + barBox.height / 2);
+  await subs.mouse.down();
+  await subs.mouse.move(barBox.x + barBox.width / 2 - lane.width * 0.3, barBox.y + barBox.height / 2, { steps: 8 });
+  await subs.mouse.up();
+  expect((await startOf()) === 8_800, `a drag of line 4 past line 3: start ${await startOf()} ms, expected 8800`);
+  await subs.keyboard.press("Control+z");
+  await subs.keyboard.press("Control+z");
+  await subs.keyboard.press("Control+z");
+  expect((await startOf()) === 9_000 && (await endOf()) === 10_800, `3 Undo: line 4 is ${await startOf()} to ${await endOf()} ms, expected 9000 to 10800`);
+  // J joins line 4 with line 5, X removes the selected line, Ctrl+Z brings each back.
+  await subs.locator("body").evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await subs.keyboard.press("j");
+  expect((await lineCount()) === 9, `J: ${await lineCount()} lines, expected 9`);
+  await subs.keyboard.press("Control+z");
+  await subs.keyboard.press("x");
+  expect((await lineCount()) === 9, `X: ${await lineCount()} lines, expected 9`);
+  expect(subs.url().includes("editor"), "X left the editor");
+  await subs.keyboard.press("Control+z");
+  expect((await lineCount()) === 10, `Undo of X: ${await lineCount()} lines, expected 10`);
+  // Shift+Enter splits line 4 at the playhead when it is between 2 words: 0:09.5, before `he` (0:09.7).
+  await bars.nth(3).click();
+  for (let i = 0; i < 30; i += 1) await subs.keyboard.press(".");
+  await subs.keyboard.press("Shift+Enter");
+  expect((await lineCount()) === 11, `Shift+Enter at 0:09.5: ${await lineCount()} lines, expected 11`);
+  // Enter starts the typing in the selected line, and Enter ends it.
+  await subs.keyboard.press("Enter");
+  const typing = await subs.getByRole("textbox", { name: /^Words of line/ }).count();
+  expect(typing === 1, `Enter did not start the typing (${typing} fields)`);
+  await subs.keyboard.press("Enter");
+  expect((await subs.getByRole("textbox", { name: /^Words of line/ }).count()) === 0, "Enter did not end the typing");
+  expect(JSON.stringify(await clipHandles()) === JSON.stringify(handlesBefore), `the subtitle lane moved the clip handles: ${handlesBefore} to ${await clipHandles()}`);
+  console.log(`subtitles: 10 bars, line 4 end Left -> 10700, drag -> 12300, move -> 8800, J/X/Undo/Shift+Enter/Enter ok`);
 } finally {
   await browser.close();
   await server.close();

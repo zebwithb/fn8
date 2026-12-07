@@ -4,7 +4,7 @@
 import { backend } from "./backend";
 import { exportFailure, fileStem, timeOfDay } from "./format";
 import type { IconName } from "./icons";
-import type { ClipMeta, Config, QueuedExport, Status, UpdateInfo } from "./types";
+import type { ClipMeta, Config, ModelState, QueuedExport, Status, UpdateInfo } from "./types";
 import { type CheckState, type DownloadState, UpdateChecker } from "./update_check";
 
 /** How often the window asks for the status while the recorder does not run. */
@@ -57,6 +57,8 @@ export const app = $state({
   updateCheck: { kind: "idle" } as CheckState,
   /** The running download of `Install`, or `null`. */
   download: null as DownloadState | null,
+  /** The speech model of the subtitles (the event `subtitle_model`), or `null` until it is known. */
+  model: null as ModelState | null,
 });
 
 /** The name of a clip in the queue and in a snackbar: its title, or the game and the time. */
@@ -118,10 +120,27 @@ function snackForEnd(job: QueuedExport) {
   if (app.queueOpen || claimed.has(job.id)) return;
   const state = job.state;
   if (state.kind === "done") doneSnack(job);
+  else if (state.kind === "transcribed") subtitlesSnack(job);
   else if (state.kind === "failed") {
     const id = job.id;
-    showSnack({ icon: "cross", text: exportFailure(state.error).title, detail: jobName(job), action: { label: "Retry", run: () => void backend.retryExportJob(id) } });
+    const title = job.kind === "export" ? exportFailure(state.error).title : "Subtitles failed";
+    showSnack({ icon: "cross", text: title, detail: jobName(job), action: { label: "Retry", run: () => void backend.retryExportJob(id) } });
   }
+}
+
+/** True while the editor shows the clip at `path`. */
+export function editorShows(path: string): boolean {
+  return location.hash === `#/editor/${encodeURIComponent(path)}`;
+}
+
+/**
+ * `Subtitles ready` (spec section 18.5 rule 5): a subtitles job from the editor wrote its lines,
+ * and the editor does not show that clip. An automatic job shows no snackbar (section 18.12 rule 7).
+ */
+function subtitlesSnack(job: QueuedExport) {
+  if (job.kind !== "subtitles" || job.state.kind !== "transcribed" || !job.state.written || editorShows(job.clip_path)) return;
+  const path = job.clip_path;
+  showSnack({ icon: "check", text: "Subtitles ready", detail: jobName(job), action: { label: "Edit", run: () => (location.hash = `#/editor/${encodeURIComponent(path)}`) } });
 }
 
 /** Take a new list of the queue: names of new clips, and a snackbar for each job that just ended. */
@@ -131,7 +150,7 @@ function takeJobs(jobs: QueuedExport[]) {
   if (jobs.some((job) => !(job.clip_path in app.clipNames))) void readClipNames();
   for (const job of jobs) {
     const was = before.get(job.id);
-    if (was !== undefined && (was === "queued" || was === "running") && (job.state.kind === "done" || job.state.kind === "failed")) snackForEnd(job);
+    if (was !== undefined && (was === "queued" || was === "running") && (job.state.kind === "done" || job.state.kind === "transcribed" || job.state.kind === "failed")) snackForEnd(job);
   }
 }
 
@@ -145,6 +164,20 @@ export function watchExports(): () => void {
     () => undefined,
   );
   void readClipNames();
+  return stop;
+}
+
+/** Keep `app.model` current while the window is open: the editor and the settings show the same state (spec section 18.10 rule 3). */
+export function watchModel(): () => void {
+  const stop = backend.onEvent((event) => {
+    if (event.type === "subtitle_model") app.model = event.model;
+  });
+  void backend.subtitleModel().then(
+    (model) => {
+      app.model = model;
+    },
+    (err) => console.warn(errorText(err)),
+  );
   return stop;
 }
 

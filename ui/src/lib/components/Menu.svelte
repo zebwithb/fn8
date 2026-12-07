@@ -22,14 +22,25 @@
   // A menu that a button opens. The item with the focus is inverse. Up and
   // Down move, Enter and Space choose, Esc and Tab close. A click outside
   // closes it. `onclose` gets `true` when the menu closes because of a choice.
+  // `list`: a long list that scrolls, and a letter goes to an item. `onactive`
+  // gets the item with the pointer or the keyboard focus (a preview).
   let {
     items,
     aria,
     end = false,
     up = false,
+    list = false,
+    onactive,
     onclose,
-  }: { items: (MenuItem | null)[]; aria: string; end?: boolean; up?: boolean; onclose: (chosen: boolean) => void } =
-    $props();
+  }: {
+    items: (MenuItem | null)[];
+    aria: string;
+    end?: boolean;
+    up?: boolean;
+    list?: boolean;
+    onactive?: (index: number) => void;
+    onclose: (chosen: boolean) => void;
+  } = $props();
 
   const indexes = $derived(items.flatMap((item, index) => (item === null || item.disabled ? [] : [index])));
   let active = $state(0);
@@ -38,6 +49,7 @@
   function focusItem(index: number) {
     active = index;
     menu?.querySelector<HTMLElement>(`[data-index="${index}"]`)?.focus();
+    onactive?.(index);
   }
 
   function choose(index: number) {
@@ -58,7 +70,14 @@
     if (event.key in moves) focusItem(moves[event.key]);
     else if (event.key === "Enter" || event.key === " ") choose(active);
     else if (event.key === "Escape" || event.key === "Tab") onclose(false);
-    else return;
+    else if (list && /^\p{L}$/u.test(event.key)) {
+      // A long list: a letter goes to the next item that starts with it.
+      const letter = event.key.toLowerCase();
+      const order = [...indexes.slice(at + 1), ...indexes.slice(0, at + 1)];
+      const next = order.find((index) => items[index]?.label.toLowerCase().startsWith(letter));
+      if (next === undefined) return;
+      focusItem(next);
+    } else return;
     event.preventDefault();
     event.stopPropagation();
   }
@@ -76,7 +95,7 @@
   });
 </script>
 
-<div class="menu" class:menu--end={end} class:menu--up={up} role="menu" aria-label={aria} bind:this={menu} tabindex="-1" {onkeydown}>
+<div class="menu" class:menu--end={end} class:menu--up={up} class:menu--list={list} role="menu" aria-label={aria} bind:this={menu} tabindex="-1" {onkeydown}>
   {#each items as item, index (index)}
     {#if item === null}
       <div class="menu-separator" role="separator"></div>

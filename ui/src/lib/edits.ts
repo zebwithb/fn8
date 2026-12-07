@@ -4,6 +4,7 @@
 // so the undo history is a list of values and `bun test` covers every rule.
 // All times are clip times in ms: the time in the source file, before any speed.
 
+import { validateSubtitles } from "./subtitles";
 import type { ClipEdits, Part, Segment, Speed, TextItem, TrackId, TrackMix } from "./types";
 
 /** The shortest part that a split makes (fn8_types::edit::MIN_PART_MS). */
@@ -73,7 +74,7 @@ export function outputMs(edits: ClipEdits): number {
   return keptSegments(edits).reduce((sum, s) => sum + speedOutputMs(s.speed, s.end_ms - s.start_ms), 0);
 }
 
-/** ClipEdits::is_cuts_only: the edits that Save copy (a keyframe copy) can make. */
+/** ClipEdits::is_cuts_only: the edits that Save copy (a keyframe copy) can make. Subtitles need a re-encode. */
 export function isCutsOnly(edits: ClipEdits): boolean {
   return (
     keptSegments(edits).every((s) => s.speed === "1x") &&
@@ -82,7 +83,8 @@ export function isCutsOnly(edits: ClipEdits): boolean {
     edits.tracks.every((t) => t.gain_db === 0 && !t.muted) &&
     edits.mix_gain_db === 0 &&
     !edits.mix_muted &&
-    !edits.smooth
+    !edits.smooth &&
+    edits.subtitles === undefined
   );
 }
 
@@ -127,7 +129,7 @@ export function validateEdits(edits: ClipEdits, durationMs: number): string | nu
       return `track ${track.id[0].toUpperCase()}${track.id.slice(1)} appears twice`;
     }
   }
-  return null;
+  return edits.subtitles ? validateSubtitles(edits.subtitles, durationMs) : null;
 }
 
 /** The edits that the export and the library get: a text item without text (the user types it now) is left out. */

@@ -27,6 +27,8 @@ import predictions from "./fixtures/predictions.json";
 import programs from "./fixtures/programs.json";
 import statusFixture from "./fixtures/status.json";
 import storage from "./fixtures/storage.json";
+import subtitleRules from "./fixtures/subtitle_rules.json";
+import subtitlesFixture from "./fixtures/subtitles.json";
 import updateInfo from "./fixtures/update_info.json";
 import versions from "./fixtures/versions.json";
 import { COPY_NEEDS_REENCODE, exportFailure } from "./format";
@@ -61,6 +63,17 @@ import type {
   OutputFormat,
   Part,
   QueuedExport,
+  ModelState,
+  FontFamily,
+  SubtitleLine,
+  SubtitlePosition,
+  Subtitles,
+  SubtitlesConfig,
+  SubtitlesRequest,
+  SubtitlesStart,
+  SubtitleStyle,
+  SubtitleWord,
+  Transcript,
   RunningProgram,
   Status,
   StorageConfig,
@@ -118,15 +131,37 @@ const array =
     if (!Array.isArray(v)) fail(at, "array", v);
     (v as unknown[]).forEach((item, i) => check(item, `${at}[${i}]`));
   };
+/** A key that Rust leaves out for `None` (`skip_serializing_if`): it can be missing, and when it is there it must pass `check`. */
+const OPTIONAL = Symbol("optional");
+const optional = (check: Check): Check => Object.assign((v: unknown, at: string) => check(v, at), { [OPTIONAL]: true });
 const object =
   <T>(shape: Shape<T>): Check =>
   (v, at) => {
     if (typeof v !== "object" || v === null || Array.isArray(v)) fail(at, "object", v);
     const record = v as Record<string, unknown>;
-    const want = Object.keys(shape).sort().join(", ");
-    if (Object.keys(record).sort().join(", ") !== want) fail(`${at} keys`, want, Object.keys(record).sort());
-    for (const [key, check] of Object.entries(shape) as [string, Check][]) check(record[key], `${at}.${key}`);
+    const entries = Object.entries(shape) as [string, Check & { [OPTIONAL]?: true }][];
+    const keys = Object.keys(record);
+    const known = keys.every((key) => key in shape);
+    const complete = entries.every(([key, check]) => check[OPTIONAL] === true || key in record);
+    if (!known || !complete) fail(`${at} keys`, Object.keys(shape).sort().join(", "), keys.sort());
+    for (const [key, check] of entries) if (key in record) check(record[key], `${at}.${key}`);
   };
+
+const hex: Check = (v, at) => void ((typeof v === "string" && /^#[0-9A-Fa-f]{6}$/.test(v)) || fail(at, "#RRGGBB", v));
+const subtitleStyle = object<SubtitleStyle>({
+  kind: oneOf("line", "pop"),
+  size: oneOf("s", "m", "l"),
+  font: str,
+  color: hex,
+  highlight: hex,
+  position: nullable(object<SubtitlePosition>({ x: num, y: num })),
+});
+const subtitleLine = object<SubtitleLine>({
+  start_ms: uint,
+  end_ms: uint,
+  words: array(object<SubtitleWord>({ text: str, start_ms: uint, end_ms: uint })),
+  track: oneOf("mic", "discord", "mix"),
+});
 
 const clipEdits = object<ClipEdits>({
   start_ms: uint,
@@ -138,6 +173,7 @@ const clipEdits = object<ClipEdits>({
   mix_gain_db: int,
   mix_muted: bool,
   smooth: bool,
+  subtitles: optional(object<Subtitles>({ style: subtitleStyle, lines: array(subtitleLine) })),
 });
 
 const exportTarget: Check = (v, at) => {
@@ -181,6 +217,7 @@ const uiEvent: Check = (v, at) => {
     recorder_error: object<Extract<UiEvent, { type: "recorder_error" }>>({ type: str, message: str }),
     exports: object<Extract<UiEvent, { type: "exports" }>>({ type: str, jobs: array(queuedExport) }),
     update_progress: object<Extract<UiEvent, { type: "update_progress" }>>({ type: str, done_bytes: uint, total_bytes: uint }),
+    subtitle_model: object<Extract<UiEvent, { type: "subtitle_model" }>>({ type: str, model: (m, path) => modelState(m, path) }),
   };
   const check = shapes[type as UiEvent["type"]];
   if (!check) fail(`${at}.type`, Object.keys(shapes).join(" | "), type);
@@ -220,6 +257,7 @@ const exportState: Check = (v, at) => {
     queued: object<Extract<ExportState, { kind: "queued" }>>({ kind: str }),
     running: object<Extract<ExportState, { kind: "running" }>>({ kind: str, done_ms: uint, total_ms: uint }),
     done: object<Extract<ExportState, { kind: "done" }>>({ kind: str, clip: clipMeta, copied: bool }),
+    transcribed: object<Extract<ExportState, { kind: "transcribed" }>>({ kind: str, lines: uint, written: bool }),
     failed: object<Extract<ExportState, { kind: "failed" }>>({ kind: str, error: str }),
     cancelled: object<Extract<ExportState, { kind: "cancelled" }>>({ kind: str }),
   };
@@ -237,7 +275,41 @@ const queuedExport = object<QueuedExport>({
   state: exportState,
   added_unix_ms: uint,
   run_now: bool,
+  kind: oneOf("export", "subtitles", "auto_subtitles"),
 });
+
+function modelState(v: unknown, at: string) {
+  const state = (v as { state?: unknown } | null)?.state;
+  const shapes: Record<ModelState["state"], Check> = {
+    none: object<Extract<ModelState, { state: "none" }>>({ state: str, download_bytes: uint, disk_bytes: uint }),
+    downloading: object<Extract<ModelState, { state: "downloading" }>>({ state: str, done_bytes: uint, total_bytes: uint }),
+    failed: object<Extract<ModelState, { state: "failed" }>>({ state: str, reason: oneOf("network", "check", "disk_full"), download_bytes: uint, disk_bytes: uint }),
+    ready: object<Extract<ModelState, { state: "ready" }>>({ state: str, disk_bytes: uint }),
+  };
+  const check = shapes[state as ModelState["state"]];
+  if (!check) fail(`${at}.state`, Object.keys(shapes).join(" | "), state);
+  check(v, at);
+}
+
+const subtitlesStart: Check = (v, at) => {
+  const kind = (v as { kind?: unknown } | null)?.kind;
+  if (kind === "transcript") object<Extract<SubtitlesStart, { kind: "transcript" }>>({ kind: str, edits: clipEdits })(v, at);
+  else object<Extract<SubtitlesStart, { kind: "queued" }>>({ kind: oneOf("queued"), id: uint })(v, at);
+};
+
+/** One case of subtitle_rules.json: the engine's answer for one time of a clip. */
+type RuleCase = { name: string; edits: ClipEdits; at_ms: number; line: number | null; current_word: number | null };
+/** subtitles.json: the shapes of the subtitles of WP-SB2. */
+type SubtitlesShapes = {
+  models: ModelState[];
+  request: SubtitlesRequest;
+  starts: SubtitlesStart[];
+  transcript: Transcript;
+  edits: ClipEdits;
+  jobs: QueuedExport[];
+  events: UiEvent[];
+  fonts: FontFamily[];
+};
 
 const checks = {
   status,
@@ -250,9 +322,10 @@ const checks = {
     confirm: object<ConfirmConfig>({ sound: bool, volume: uint }),
     storage: object<StorageConfig>({ folder: nullable(str), cap_bytes: nullable(uint) }),
     games: object<GamesConfig>({ auto_arm: bool, allow: array(str), deny: array(str), folders: array(str) }),
-    ui: object<UiConfig>({ theme: oneOf("dark", "light", "system"), wait_for_game: bool }),
+    ui: object<UiConfig>({ theme: oneOf("dark", "light", "system"), wait_for_game: bool, subtitle_style: nullable(subtitleStyle) }),
     updates: object<UpdatesConfig>({ check_online: bool }),
     advanced: advancedConfig,
+    subtitles: object<SubtitlesConfig>({ auto: bool }),
     start_with_windows: bool,
   }),
   storage: object<StorageUsage>({ used_bytes: uint, cap_bytes: nullable(uint), clip_count: uint, clip_folder: str }),
@@ -307,6 +380,17 @@ const checks = {
   export_jobs: array(queuedExport),
   gpus: array(object<GpuInfo>({ name: str, h264: bool, av1: bool })),
   versions: object<{ clip: ClipMeta; copies: ClipCopy[] }>({ clip: clipMeta, copies: array(clipCopy) }),
+  subtitles: object<SubtitlesShapes>({
+    models: array(modelState),
+    request: object<SubtitlesRequest>({ clip_path: str }),
+    starts: array(subtitlesStart),
+    transcript: object<Transcript>({ lines: array(subtitleLine), tracks: array(oneOf("mic", "discord", "mix")) }),
+    edits: clipEdits,
+    jobs: array(queuedExport),
+    events: array(uiEvent),
+    fonts: array(object<FontFamily>({ name: str, bold: bool })),
+  }),
+  subtitle_rules: array(object<RuleCase>({ name: str, edits: clipEdits, at_ms: uint, line: nullable(uint), current_word: nullable(uint) })),
 };
 
 const fixtures: Record<keyof typeof checks, unknown> = {
@@ -329,6 +413,8 @@ const fixtures: Record<keyof typeof checks, unknown> = {
   export_jobs: exportJobs,
   gpus,
   versions,
+  subtitles: subtitlesFixture,
+  subtitle_rules: subtitleRules,
 };
 
 describe("Rust fixtures parse with the TypeScript types", () => {
@@ -344,6 +430,12 @@ describe("Rust fixtures parse with the TypeScript types", () => {
     expect(() => checks.export_jobs([{ ...exportJobs[2], state: { kind: "paused" } }], "export_jobs")).toThrow("export_jobs[0].state.kind");
     // The fixture has a job in each state.
     expect(new Set(exportJobs.map((job) => job.state.kind)).size).toBe(5);
+    // A key that Rust leaves out may be missing, but an unknown key fails, and so does a wrong optional value.
+    expect(() => checks.edits({ ...editsFixture, subtitles: { style: null, lines: [] } }, "edits")).toThrow("edits.subtitles.style");
+    expect(() => checks.edits({ ...editsFixture, language: "nl" }, "edits")).toThrow("edits keys");
+    // The 4 model states and the subtitles jobs in each end.
+    expect(subtitlesFixture.models.map((m) => m.state)).toEqual(["none", "downloading", "failed", "ready"]);
+    expect(subtitlesFixture.jobs.map((job) => job.kind)).toContain("auto_subtitles");
   });
 
   test("the edits follow the rules of ClipEdits::validate in TypeScript too", () => {

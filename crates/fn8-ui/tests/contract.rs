@@ -20,7 +20,7 @@ use fn8_types::config::{
 };
 use fn8_types::edit::{
     ClipEdits, Part, Speed, SubtitleKind, SubtitlePosition, SubtitleSize, SubtitleStyle, TextItem,
-    TextSize, TrackMix, Transcript,
+    TextSize, TrackMix, Transcript, VoiceTrack,
 };
 use fn8_types::events::RecorderState;
 use fn8_types::ipc::Status;
@@ -934,7 +934,6 @@ fn old_settings_survive_the_advanced_settings() {
             "capture.desktop",
             "clip.resolution",
             "subtitles.auto",
-            "subtitles.language",
             "ui.wait_for_game",
         ],
         "only the new keys:\n{text}"
@@ -1135,6 +1134,7 @@ fn fixtures_match_the_rust_types() {
         check_fixture("gpus.json", &gpus),
         check_fixture("versions.json", &versions()),
         check_fixture("subtitles.json", &subtitles_fixture(&backend, &clips)),
+        check_fixture("subtitle_rules.json", &subtitle_rules(&backend, &clips)),
     ]
     .into_iter()
     .filter_map(Result::err)
@@ -1145,16 +1145,9 @@ fn fixtures_match_the_rust_types() {
     );
 }
 
-/// A language of `subtitle_languages`, as JSON.
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
-struct LanguageFixture {
-    code: String,
-    name: String,
-}
-
 /// The shapes of the subtitles (WP-SB2) for `ui/src/lib/types.ts`: the 4 model states, a
 /// request and the 2 answers of `start_subtitles`, a transcript, edits with subtitles, the
-/// subtitles jobs of the queue, the model event, 2 font families and the languages.
+/// subtitles jobs of the queue, the model event and 2 font families.
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 struct SubtitlesFixture {
     models: Vec<ModelState>,
@@ -1165,7 +1158,6 @@ struct SubtitlesFixture {
     jobs: Vec<QueuedExport>,
     events: Vec<UiEvent>,
     fonts: Vec<FontFamily>,
-    languages: Vec<LanguageFixture>,
 }
 
 /// The subtitles of the Malenia clip of the samples (60 s, all 4 tracks) on the mock backend.
@@ -1174,8 +1166,6 @@ fn subtitles_fixture(backend: &MockBackend, clips: &[ClipMeta]) -> SubtitlesFixt
     let task = SubtitlesTask {
         clip_path: clip.path.clone(),
         duration_ms: clip.duration_ms,
-        language: "auto".into(),
-        replace: false,
         auto: false,
         style: SubtitleStyle::default(),
     };
@@ -1264,8 +1254,6 @@ fn subtitles_fixture(backend: &MockBackend, clips: &[ClipMeta]) -> SubtitlesFixt
         models,
         request: SubtitlesRequest {
             clip_path: clip.path.clone(),
-            language: Some("en".into()),
-            replace: true,
         },
         starts: vec![
             SubtitlesStart::Transcript {
@@ -1286,14 +1274,178 @@ fn subtitles_fixture(backend: &MockBackend, clips: &[ClipMeta]) -> SubtitlesFixt
                 bold: true,
             },
         ],
-        languages: fn8_subtitles::LANGUAGES
-            .iter()
-            .map(|l| LanguageFixture {
-                code: l.code.into(),
-                name: l.name.into(),
-            })
-            .collect(),
     }
+}
+
+/// One answer of the engine for one time of a clip: the line that the picture shows, and the
+/// current word of `Word pop`. `ui/src/lib/subtitles.test.ts` asks the screen rules the same.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct SubtitleRuleCase {
+    /// What the case shows.
+    name: String,
+    edits: ClipEdits,
+    at_ms: u32,
+    /// The index of the line in `edits.subtitles.lines` that the picture shows, or `None`.
+    line: Option<usize>,
+    /// `Word pop` only: the index of the word in the highlight color.
+    current_word: Option<usize>,
+}
+
+/// The engine's answer for `edits` at the clip time `at_ms`. The line: a line of
+/// `ClipEdits::shown_lines` (a muted track hides it) that holds the time, when the time is in
+/// one of `ClipEdits::kept_segments` (a removed part or a time outside the handles has no
+/// frame in the export). The current word: the rule of `SubtitleOverlay::state_at` in
+/// `crates/fn8-export/src/text.rs` (the last word of the line that started at or before the
+/// time, else the first word; the groups start at their first word, so the groups do not
+/// change it).
+fn subtitle_rule(name: &str, edits: &ClipEdits, at_ms: u32) -> SubtitleRuleCase {
+    let subtitles = edits.subtitles.as_ref().expect("a case has subtitles");
+    let kept = edits
+        .kept_segments()
+        .iter()
+        .any(|s| (s.start_ms..s.end_ms).contains(&at_ms));
+    let shown = edits
+        .shown_lines()
+        .find(|l| (l.start_ms..l.end_ms).contains(&at_ms))
+        .filter(|_| kept);
+    let line = shown.and_then(|s| subtitles.lines.iter().position(|l| std::ptr::eq(l, s)));
+    let current_word = shown
+        .filter(|_| subtitles.style.kind == SubtitleKind::Pop)
+        .map(|l| {
+            l.words
+                .iter()
+                .rposition(|w| w.start_ms <= at_ms)
+                .unwrap_or(0)
+        });
+    SubtitleRuleCase {
+        name: name.into(),
+        edits: edits.clone(),
+        at_ms,
+        line,
+        current_word,
+    }
+}
+
+/// The cases of the 3 screen rules that repeat an engine rule (WP-U9 acceptance 3): a muted
+/// track hides its lines, a line in a removed part hides, and the current word of `Word pop`.
+fn subtitle_rules(backend: &MockBackend, clips: &[ClipMeta]) -> Vec<SubtitleRuleCase> {
+    let clip = &clips[4];
+    let task = SubtitlesTask {
+        clip_path: clip.path.clone(),
+        duration_ms: clip.duration_ms,
+        auto: false,
+        style: SubtitleStyle::default(),
+    };
+    let transcript = backend
+        .run_subtitles(
+            &task,
+            &|_, _| {},
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .unwrap();
+    let mut line = ClipEdits::new(clip.duration_ms);
+    line.subtitles = transcript.subtitles(SubtitleStyle::default());
+    let mut pop = line.clone();
+    pop.subtitles.as_mut().unwrap().style.kind = SubtitleKind::Pop;
+    let lines = &transcript.lines;
+    let mic = lines
+        .iter()
+        .find(|l| l.track == VoiceTrack::Mic)
+        .expect("a Mic line");
+    let discord = lines
+        .iter()
+        .find(|l| l.track == VoiceTrack::Discord)
+        .expect("a Discord line");
+    let long = lines
+        .iter()
+        .find(|l| l.words.len() >= 3)
+        .expect("a line of 3 words");
+    let mid = |l: &fn8_types::edit::SubtitleLine| (l.start_ms + l.end_ms) / 2;
+    let mut muted = line.clone();
+    muted.tracks = vec![TrackMix {
+        id: TrackId::Mic,
+        gain_db: 0,
+        muted: true,
+    }];
+    let mut removed = line.clone();
+    let (a, b) = (discord.start_ms - 100, discord.end_ms + 100);
+    removed.parts = vec![
+        Part {
+            start_ms: 0,
+            end_ms: a,
+            removed: false,
+            speed: Speed::Normal,
+        },
+        Part {
+            start_ms: a,
+            end_ms: b,
+            removed: true,
+            speed: Speed::Normal,
+        },
+        Part {
+            start_ms: b,
+            end_ms: clip.duration_ms,
+            removed: false,
+            speed: Speed::Half,
+        },
+    ];
+    let mut handles = line.clone();
+    handles.start_ms = lines[1].start_ms;
+    let mut old = line.clone();
+    for l in &mut old.subtitles.as_mut().unwrap().lines {
+        l.track = VoiceTrack::Mix;
+    }
+    old.mix_muted = true;
+    let w = &long.words;
+    let last = &lines[lines.len() - 1];
+    let cases = vec![
+        subtitle_rule("a Mic line shows", &line, mid(mic)),
+        subtitle_rule("the muted Mic hides its line", &muted, mid(mic)),
+        subtitle_rule("a Discord line stays with Mic muted", &muted, mid(discord)),
+        subtitle_rule("a line in a removed part hides", &removed, mid(discord)),
+        subtitle_rule(
+            "a line after the removed part at 0.5x shows",
+            &removed,
+            mid(last),
+        ),
+        subtitle_rule(
+            "a line before the start handle hides",
+            &handles,
+            mid(&lines[0]),
+        ),
+        subtitle_rule("between 2 lines nothing shows", &line, lines[0].end_ms),
+        subtitle_rule(
+            "the muted Mix of an old clip hides each line",
+            &old,
+            mid(&lines[0]),
+        ),
+        subtitle_rule(
+            "Word pop: before the first word, the first word",
+            &pop,
+            long.start_ms,
+        ),
+        subtitle_rule("Word pop: at the start of word 2", &pop, w[1].start_ms),
+        subtitle_rule(
+            "Word pop: between word 2 and word 3, word 2",
+            &pop,
+            w[1].end_ms + 10,
+        ),
+        subtitle_rule(
+            "Word pop: the last word until the end",
+            &pop,
+            long.end_ms - 1,
+        ),
+        subtitle_rule("Line: no current word", &line, w[1].start_ms),
+    ];
+    for case in &cases {
+        assert_eq!(
+            case.edits.validate(clip.duration_ms),
+            Ok(()),
+            "{}",
+            case.name
+        );
+    }
+    cases
 }
 
 /// The bytes of the command `decode_track` for a small [`TrackAudio`]: `bun test` reads them

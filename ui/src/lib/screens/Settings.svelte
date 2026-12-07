@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
 
-  import { app, checkUpdateNow, errorText, saveConfig, showSnack } from "../app.svelte";
+  import { app, checkUpdateNow, errorText, loadConfig, saveConfig, showSnack } from "../app.svelte";
   import { backend } from "../backend";
   import { clipEncode, hasAv1, MAX_BITS_PER_PIXEL, MIN_BITS_PER_PIXEL, NO_AV1_MARK, profileEncoding, resolutionHeight } from "../budget";
   import Help from "../components/Help.svelte";
@@ -17,7 +17,8 @@
   import Switch from "../components/Switch.svelte";
   import UpdateBar from "../components/UpdateBar.svelte";
   import { newEdits } from "../edits";
-  import { codeToVk, format, isFunctionKey, limitMb, mbps, reservedKeyName, versionText, vkLabel } from "../format";
+  import { codeToVk, format, gb, isFunctionKey, limitMb, mbps, reservedKeyName, versionText, vkLabel } from "../format";
+  import { downloadPercent, FAILED_TIPS } from "../subtitles";
   import type {
     AppInfo,
     AudioSource,
@@ -42,7 +43,7 @@
 
   let { section, startTest = false }: { section: string; startTest?: boolean } = $props();
 
-  const SECTIONS = ["Clip", "Capture", "Audio", "Save", "Storage", "Games", "App"] as const;
+  const SECTIONS = ["Clip", "Capture", "Audio", "Save", "Storage", "Games", "Subtitles", "App"] as const;
   type Section = (typeof SECTIONS)[number];
   const KEYS: [string, string][] = [
     ["Tab", "Next"],
@@ -97,6 +98,8 @@
   const MAX_LIMIT_MB_ADVANCED = 10_000;
   const TIP_ENCODER = "The encoder that the recorder uses now.";
   const NO_ENCODER = "No video encoder on this GPU";
+  /** `Undo` of `Remove` of the speech model works this long (fn8_subtitles::REMOVE_UNDO). */
+  const MODEL_UNDO_MS = 8_000;
 
   const current = $derived<Section>(SECTIONS.find((name) => name.toLowerCase() === section) ?? "Clip");
   const config = $derived(app.config);
@@ -124,6 +127,42 @@
   let profileGroup = $state<HTMLElement | null>(null);
   /** The active microphones. `null`: not read yet, or the list failed. */
   let devices = $state<InputDevice[] | null>(null);
+  /** The time of the last `Remove` of the speech model: Ctrl+Z and `Undo` bring it back within 8 s. */
+  let modelRemovedAt = 0;
+
+  /** `Download`, `Retry` and `Cancel` of the row `Model` (spec section 18.10). */
+  async function modelAction(run: () => Promise<unknown>) {
+    try {
+      await run();
+    } catch (err) {
+      console.warn(errorText(err));
+      showSnack({ icon: "cross", text: "Failed" });
+    }
+  }
+
+  /** `Remove` of the speech model: `Auto subtitles` goes off, and the snackbar `Model removed` has `Undo` for 8 s. */
+  async function removeModel() {
+    try {
+      app.model = await backend.removeSubtitleModel();
+      await loadConfig();
+      modelRemovedAt = Date.now();
+      showSnack({ icon: null, text: "Model removed", undo: true, action: { label: "Undo", hint: "Ctrl+Z", run: () => void undoRemoveModel() } });
+    } catch (err) {
+      console.warn(errorText(err));
+      showSnack({ icon: "cross", text: "Failed" });
+    }
+  }
+
+  async function undoRemoveModel() {
+    if (Date.now() - modelRemovedAt > MODEL_UNDO_MS) return;
+    modelRemovedAt = 0;
+    try {
+      app.model = await backend.undoRemoveSubtitleModel();
+      await loadConfig();
+    } catch (err) {
+      console.warn(errorText(err));
+    }
+  }
 
   /** Writes the config with `change`. Returns false when the file cannot be written. */
   async function update(change: (config: Config) => void, restartsBuffer = false): Promise<boolean> {
@@ -314,7 +353,17 @@
     void backend.storageUsage().then((usage) => (storageFolder = usage.clip_folder));
     if (startTest) void tick().then(testKey);
     window.addEventListener("keydown", onCaptureKey, true);
-    return () => window.removeEventListener("keydown", onCaptureKey, true);
+    // Ctrl+Z within 8 s of `Remove`: the model comes back (spec section 18.14, the snackbar `Model removed`).
+    const onUndoKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey && event.key.toLowerCase() === "z") || modelRemovedAt === 0 || event.target instanceof HTMLInputElement) return;
+      event.preventDefault();
+      void undoRemoveModel();
+    };
+    window.addEventListener("keydown", onUndoKey);
+    return () => {
+      window.removeEventListener("keydown", onCaptureKey, true);
+      window.removeEventListener("keydown", onUndoKey);
+    };
   });
 
   const lowQuality = $derived(output?.output.below_quality_floor ?? false);
@@ -788,6 +837,53 @@
           {@render row("Cap", c.storage.cap_bytes === null ? TIP_NO_CAP : TIP_CAP, cap)}
         {:else if current === "Games"}
           <GamesSection games={c.games} save={(games) => update((next) => (next.games = $state.snapshot(games)))} />
+        {:else if current === "Subtitles"}
+          {@const model = app.model}
+          {@const ready = model?.state === "ready"}
+          <div class="setting" data-auto-subtitles>
+            <div class="setting-name">
+              <span>Auto subtitles</span><Help
+                subject="Auto subtitles"
+                text={ready ? "After each save, fn8 makes the subtitles when no game records and no export runs." : "Download the model first, because automatic subtitles need it."}
+              />
+            </div>
+            <div class="setting-control">
+              <Switch aria="Auto subtitles" checked={ready && c.subtitles.auto} disabled={!ready} onchange={(on) => update((next) => (next.subtitles.auto = on))} />
+            </div>
+          </div>
+          {#if model}
+            <div class="setting" data-model={model.state}>
+              <div class="setting-name">
+                <span>Model</span><Help
+                  subject="Model"
+                  text={model.state === "ready"
+                    ? "The speech model runs on this PC, and Remove gives the disk space back."
+                    : `The speech model is a file of ${gb(model.state === "downloading" ? model.total_bytes : model.download_bytes)} GB, and fn8 downloads it only after a click.`}
+                />
+              </div>
+              <div class="setting-control">
+                {#if model.state === "downloading"}
+                  {@const percent = downloadPercent(model)}
+                  <div class="progress model-progress" role="progressbar" aria-label="Download progress" aria-valuenow={percent} aria-valuemin="0" aria-valuemax="100">
+                    <div class="progress-fill" style:width="{percent}%"></div>
+                  </div>
+                  <span data-content>{Math.round(model.done_bytes / 1_000_000)}/{Math.round(model.total_bytes / 1_000_000)} MB</span>
+                  <button class="btn" type="button" onclick={() => modelAction(() => backend.cancelSubtitleModelDownload())}>Cancel</button>
+                {:else if model.state === "ready"}
+                  <Mark kind="ok" /><span data-content>{Math.round(model.disk_bytes / 1_000_000)} MB</span>
+                  <button class="btn" type="button" onclick={removeModel}>Remove</button>
+                {:else}
+                  <span data-content>{gb(model.download_bytes)} GB</span>
+                  <button class="btn" type="button" onclick={() => modelAction(() => backend.downloadSubtitleModel())}>Download</button>
+                {/if}
+              </div>
+            </div>
+            {#if model.state === "failed"}
+              <InfoBar kind="error" title="Download failed" tip={model.reason === "disk_full" ? `The disk has less than ${gb(model.disk_bytes)} GB free, so make room and try again.` : FAILED_TIPS[model.reason]}>
+                {#snippet actions()}<button class="btn" type="button" onclick={() => modelAction(() => backend.downloadSubtitleModel())}>Retry</button>{/snippet}
+              </InfoBar>
+            {/if}
+          {/if}
         {:else}
           {#snippet startup()}
             <Switch aria="Startup" checked={c.start_with_windows} onchange={(on) => update((next) => (next.start_with_windows = on))} />

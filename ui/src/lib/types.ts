@@ -185,6 +185,14 @@ export interface UiConfig {
   theme: Theme;
   /** The export queue starts no job while fn8 records a game. */
   wait_for_game: boolean;
+  /** The last subtitle style that the user set: new subtitles get it. `null`: the default style. */
+  subtitle_style: SubtitleStyle | null;
+}
+
+/** fn8_types::config::SubtitlesConfig (Settings > Subtitles). Only fn8-ui reads it. */
+export interface SubtitlesConfig {
+  /** `Auto subtitles`: after each save with F8, a subtitles job for the new clip, while fn8 is idle. */
+  auto: boolean;
 }
 
 /** fn8_types::config::UpdatesConfig. Only fn8-ui reads it. */
@@ -220,6 +228,7 @@ export interface Config {
   ui: UiConfig;
   updates: UpdatesConfig;
   advanced: AdvancedConfig;
+  subtitles: SubtitlesConfig;
   start_with_windows: boolean;
 }
 
@@ -315,7 +324,98 @@ export interface ClipEdits {
   mix_gain_db: number;
   mix_muted: boolean;
   smooth: boolean;
+  /** The subtitles that the export burns into the picture. No key: no subtitles (Rust skips `None`). */
+  subtitles?: Subtitles;
 }
+
+/** fn8_types::edit::SubtitleKind: `line` (Line) or `pop` (Word pop). */
+export type SubtitleKind = "line" | "pop";
+/** fn8_types::edit::SubtitleSize */
+export type SubtitleSize = "s" | "m" | "l";
+/** fn8_types::edit::VoiceTrack: the track of the voice of a line. An old clip has only `mix`. */
+export type VoiceTrack = "mic" | "discord" | "mix";
+
+/** fn8_types::edit::SubtitlePosition: a point of the export picture as parts of its width and height. */
+export interface SubtitlePosition {
+  x: number;
+  y: number;
+}
+
+/** fn8_types::edit::SubtitleStyle: one style for every line of a clip. */
+export interface SubtitleStyle {
+  kind: SubtitleKind;
+  size: SubtitleSize;
+  /** A Windows font family; the export uses its bold face, and Cascadia Mono when it is not on the PC. */
+  font: string;
+  /** `#RRGGBB` */
+  color: string;
+  /** The color of the current word in Word pop, `#RRGGBB`. */
+  highlight: string;
+  /** The center of the bottom edge of the block. `null`: the default position of `kind`. */
+  position: SubtitlePosition | null;
+}
+
+/** fn8_types::edit::SubtitleWord: one word with the time that the model found for it. */
+export interface SubtitleWord {
+  text: string;
+  start_ms: number;
+  end_ms: number;
+}
+
+/** fn8_types::edit::SubtitleLine: one subtitle, the words that show together. */
+export interface SubtitleLine {
+  start_ms: number;
+  /** Exclusive. */
+  end_ms: number;
+  words: SubtitleWord[];
+  track: VoiceTrack;
+}
+
+/** fn8_types::edit::Subtitles: the subtitles of a clip. */
+export interface Subtitles {
+  style: SubtitleStyle;
+  /** In the order of time, not overlapping. */
+  lines: SubtitleLine[];
+}
+
+/** fn8_types::edit::Transcript: what the speech model found for a clip, kept outside its edits. */
+export interface Transcript {
+  /** Empty: no speech. */
+  lines: SubtitleLine[];
+  tracks: VoiceTrack[];
+}
+
+/** fn8_subtitles::DownloadFailure: why the download of the model failed. */
+export type DownloadFailure = "network" | "check" | "disk_full";
+
+/** fn8_subtitles::ModelState: the speech model, one state for every screen. */
+export type ModelState =
+  | { state: "none"; download_bytes: number; disk_bytes: number }
+  | { state: "downloading"; done_bytes: number; total_bytes: number }
+  | { state: "failed"; reason: DownloadFailure; download_bytes: number; disk_bytes: number }
+  | { state: "ready"; disk_bytes: number };
+
+/** fn8_ui::SubtitlesRequest: `Start` of the tab `Subtitles`. */
+export interface SubtitlesRequest {
+  clip_path: string;
+}
+
+/** fn8_ui::SubtitlesStart: the answer of `start_subtitles`. */
+export type SubtitlesStart =
+  /** The stored transcript gave the lines at once: the stored edits of the clip with the subtitles. */
+  | { kind: "transcript"; edits: ClipEdits }
+  /** A subtitles job of the export queue. */
+  | { kind: "queued"; id: number };
+
+/** fn8_export::FontFamily: a font family of Windows for the select `Font`. */
+export interface FontFamily {
+  name: string;
+  /** True when the family has a bold face. */
+  bold: boolean;
+}
+
+/** fn8_ui::JobKind: what a job of the queue does. */
+export type JobKind = "export" | "subtitles" | "auto_subtitles";
 
 /** fn8_ui::TrackAudio: the decoded sound of one track (the bytes of the command `decode_track`). */
 export interface TrackAudio {
@@ -402,6 +502,8 @@ export type ExportState =
   | { kind: "running"; done_ms: number; total_ms: number }
   /** `copied`: fn8 put the new clip on the clipboard (the copy rule: only the last job with a copy; or the clipboard swap of a Save). `clip`: the card of the result (Save: the source clip with its new edited version). */
   | { kind: "done"; clip: ClipMeta; copied: boolean }
+  /** A subtitles job ended: `lines` 0 is `No speech`; `written`: the job wrote the subtitles into the stored edits. */
+  | { kind: "transcribed"; lines: number; written: boolean }
   | { kind: "failed"; error: string }
   | { kind: "cancelled" };
 
@@ -418,6 +520,8 @@ export interface QueuedExport {
   added_unix_ms: number;
   /** True after `Run now`: the job starts also while a game records with `Wait for game` on. */
   run_now: boolean;
+  /** An export, or a subtitles job (`subtitles` from the editor, `auto_subtitles` after a save with F8). */
+  kind: JobKind;
 }
 
 /** fn8_ui::GpuInfo: a graphics card for the row `GPU`. */
@@ -435,7 +539,9 @@ export type UiEvent =
   | { type: "recorder_error"; message: string }
   /** The export queue changed: the full list, oldest first. */
   | { type: "exports"; jobs: QueuedExport[] }
-  | { type: "update_progress"; done_bytes: number; total_bytes: number };
+  | { type: "update_progress"; done_bytes: number; total_bytes: number }
+  /** The speech model changed: each whole percent of a download, and each end. */
+  | { type: "subtitle_model"; model: ModelState };
 
 /** fn8_ui::AppInfo */
 export interface AppInfo {

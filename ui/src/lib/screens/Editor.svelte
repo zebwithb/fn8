@@ -2,7 +2,7 @@
   import { onMount, tick } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
 
-  import { app, claimJob, CONFIRM_MS, doneSnack, errorText, jobName, markReverted, showSnack } from "../app.svelte";
+  import { app, claimJob, CONFIRM_MS, doneSnack, errorText, jobName, markReverted, saveConfig, showSnack } from "../app.svelte";
   import { audioBuffer } from "../audio";
   import { backend } from "../backend";
   import { clipEncode, resolutionHeight, snapSegments, targetLimit } from "../budget";
@@ -17,8 +17,10 @@
   import SizeBadge from "../components/SizeBadge.svelte";
   import Slider from "../components/Slider.svelte";
   import StatusBar from "../components/StatusBar.svelte";
+  import SubtitlesPanel, { type SubtitlesState } from "../components/SubtitlesPanel.svelte";
   import Switch from "../components/Switch.svelte";
   import Timeline, { type LaneView } from "../components/Timeline.svelte";
+  import VideoSubs from "../components/VideoSubs.svelte";
   import {
     EditHistory,
     SPEEDS,
@@ -65,12 +67,17 @@
     ExportPredictionRequest,
     ExportRequest,
     ExportTarget,
+    FontFamily,
     LevelColumn,
     QueuedExport,
     Segment,
     Speed,
+    SubtitleStyle,
     TrackId,
+    Transcript,
   } from "../types";
+  import { DEFAULT_STYLE, joinLines, lineText, moveLineTime, removeLine, setStyle, setWords, splitLine, splitWordAt, voicesOf, withSubtitles } from "../subtitles";
+  import { EDITOR_KEYS } from "../editor_keys";
   import { copiesFor, fitTarget, renderKey, saveState } from "../versions";
   import { keptPeakDb } from "../waveform";
 
@@ -85,27 +92,6 @@
 
   let { path }: { path: string } = $props();
 
-  const KEYS: [string, string][] = [
-    ["Space", "Play"],
-    ["Left/Right", "1 s"],
-    [",/.", "1 frame"],
-    ["I/O", "Start/End"],
-    ["S", "Split"],
-    ["X", "Remove"],
-    ["[/]", "Speed"],
-    ["C", "Crop"],
-    ["T", "Text"],
-    ["Shift+1-3", "Mute track"],
-    ["M", "Mute player"],
-    ["Ctrl+Z", "Undo"],
-    ["Ctrl+Y", "Redo"],
-    ["1-4", "Target"],
-    ["Ctrl+S", "Save"],
-    ["Ctrl+Shift+S", "Save as new"],
-    ["Ctrl+C", "Copy"],
-    ["Q", "Queue"],
-    ["Esc", "Back"],
-  ];
   type Kind = ExportTarget["kind"];
   const TARGETS: { kind: Kind; name: string }[] = [
     { kind: "original", name: "Source" },
@@ -179,6 +165,23 @@
   let renaming = $state(false);
   let selectedText = $state<number | null>(null);
   let editingText = $state(false);
+  /** The tab of the right panel (spec section 18.4): a clip opens with `Export`. */
+  let panelTab = $state<"export" | "subtitles">("export");
+  /** The selected subtitle line. Only 1 thing is selected at a time: a line or a text item (spec section 18.9 rule 4). */
+  let selectedLine = $state<number | null>(null);
+  let editingLine = $state(false);
+  /** The words of the line while the user types: a line with no words goes away when the typing ends. */
+  let lineDraft = "";
+  /** What the speech model found for this clip, kept outside the edits; `null`: no job ended for it. */
+  let transcript = $state.raw<Transcript | null>(null);
+  /** The font families of Windows, read when the tab `Subtitles` first opens. */
+  let fonts = $state.raw<FontFamily[]>([]);
+  /** The font with the pointer in the open font list: the picture shows it (spec section 18.8 rule 5). */
+  let previewFont = $state<string | null>(null);
+  /** A click on `Download` in this tab: the job of the clip starts when the model is ready (spec section 18.5 rule 2). */
+  let startAfterDownload = false;
+  /** A subtitles job of this clip wrote its lines: the editor reads the stored edits before it writes again. */
+  let syncingSubtitles = false;
   /** The waveform columns of the lane width. */
   let columns = $state(0);
   /** The waveforms that the editor has: `<lane>:<columns>`. */
@@ -214,6 +217,22 @@
   const canUndo = $derived(historyTick >= 0 && history.canUndo);
   const shownText = $derived(selectedText ?? textIndexAt(edits, playheadMs));
   const frame = $derived(clip && edits.crop_9x16 !== null ? cropFrame(edits.crop_9x16, clip.width, clip.height) : null);
+  const voices = $derived(clip ? voicesOf(clip) : []);
+  /** The last subtitles job of this clip (spec section 18.5): it runs, waits, or ended. */
+  const subJob = $derived(clip ? app.jobs.findLast((job) => job.kind !== "export" && job.clip_path === clip!.path) : undefined);
+  const subPending = $derived(subJob?.state.kind === "queued" || subJob?.state.kind === "running");
+  /** The state of the tab `Subtitles` (spec section 18.5). */
+  const subState = $derived.by((): SubtitlesState => {
+    if (edits.subtitles) return "done";
+    if (subJob?.state.kind === "running") return "running";
+    if (subJob?.state.kind === "queued") return "queued";
+    if (app.model?.state === "downloading") return "download";
+    if (app.model?.state === "none" || app.model?.state === "failed") return "model";
+    if (voices.length === 0) return "novoice";
+    if (subJob?.state.kind === "failed") return "failed";
+    if (transcript && transcript.lines.length === 0) return "nospeech";
+    return "empty";
+  });
 
   const encode = $derived(app.config ? clipEncode(app.config) : null);
   const advancedOn = $derived(app.config?.advanced.enabled ?? false);
@@ -343,10 +362,11 @@
         exportEdits.texts.length > 0 && "text",
         (edits.tracks.some((t) => t.gain_db !== 0 || t.muted) || edits.mix_gain_db !== 0 || edits.mix_muted) && "track volume",
         edits.smooth && "Smooth",
+        edits.subtitles !== undefined && "subtitles",
       ].filter((name): name is string => typeof name === "string");
       const list = needs.length > 1 ? `${needs.slice(0, -1).join(", ")} and ${needs.at(-1)}` : (needs[0] ?? "");
       const subject = list.charAt(0).toUpperCase() + list.slice(1);
-      return `${subject} ${needs.length > 1 ? "need" : "needs"} Save, because Quick cut does not encode the video.`;
+      return `${subject} ${needs.length > 1 || needs[0] === "subtitles" ? "need" : "needs"} Save, because Quick cut does not encode the video.`;
     }
     if (whole) return "Move a handle first, because this is the whole clip.";
     const size = copyPrediction ? mb(copyPrediction.predicted_bytes) : "?";
@@ -425,7 +445,12 @@
     if (stored === undefined) return;
     clearTimeout(saveTimer);
     pendingSave = () => backend.setClipEdits(clipPath, stored).catch((err) => console.warn(errorText(err)));
-    saveTimer = window.setTimeout(() => {
+    saveTimer = window.setTimeout(function store() {
+      // A subtitles job just wrote its lines: wait until the editor has read them (spec section 18.12 rule 4).
+      if (syncingSubtitles) {
+        saveTimer = window.setTimeout(store, SAVE_DELAY_MS);
+        return;
+      }
       void pendingSave?.();
       pendingSave = null;
     }, SAVE_DELAY_MS);
@@ -446,6 +471,8 @@
     historyTick += 1;
     editingText = false;
     if (selectedText !== null && !edits.texts[selectedText]) selectedText = null;
+    if (selectedLine !== null && !edits.subtitles?.lines[selectedLine]) selectedLine = null;
+    editingLine = false;
   }
 
   function redo() {
@@ -454,6 +481,8 @@
     edits = after;
     historyTick += 1;
     if (selectedText !== null && !edits.texts[selectedText]) selectedText = null;
+    if (selectedLine !== null && !edits.subtitles?.lines[selectedLine]) selectedLine = null;
+    editingLine = false;
   }
 
   function setRange(start: number, end: number) {
@@ -465,11 +494,133 @@
   }
 
   function removeTool() {
-    if (selectedText !== null) {
+    if (selectedLine !== null) removeSelectedLine();
+    else if (selectedText !== null) {
       commit(removeText(edits, selectedText));
       selectedText = null;
       editingText = false;
     } else commit(toggleRemove(edits, playheadMs));
+  }
+
+  /** Select subtitle line `index` (spec section 18.9): the playhead moves to its start when it is outside the line. */
+  function selectLine(index: number) {
+    const line = edits.subtitles?.lines[index];
+    if (!line) return;
+    if (editingLine && selectedLine !== index) endTypingLine();
+    selectedText = null;
+    editingText = false;
+    selectedLine = index;
+    if (playheadMs < line.start_ms || playheadMs >= line.end_ms) seek(line.start_ms);
+  }
+
+  /** Start (`true`) or end the typing in the selected line: the tab `Subtitles` shows it. */
+  function typeLine(on: boolean) {
+    if (!on) return endTypingLine();
+    const line = selectedLine === null ? undefined : edits.subtitles?.lines[selectedLine];
+    if (!line) return;
+    panelTab = "subtitles";
+    lineDraft = lineText(line);
+    editingLine = true;
+  }
+
+  /** End the typing (spec section 18.9 rule 2). A line with no words goes away. */
+  function endTypingLine() {
+    if (!editingLine) return;
+    editingLine = false;
+    if (selectedLine !== null && lineDraft.trim() === "") removeSelectedLine();
+  }
+
+  /** The words of the selected line while the user types: each change shows on the picture at once. */
+  function typeWords(text: string) {
+    lineDraft = text;
+    if (selectedLine !== null && text.trim() !== "") commit(setWords(edits, selectedLine, text), `words-${selectedLine}`);
+  }
+
+  /** Split the selected line before word `at`, or at the playhead (Shift+Enter). The typing continues in the new line. */
+  function splitSelectedLine(at: number | null) {
+    const index = selectedLine;
+    const line = index === null ? undefined : edits.subtitles?.lines[index];
+    if (index === null || !line) return;
+    const word = at ?? splitWordAt(line, playheadMs);
+    const next = word === null ? null : splitLine(edits, index, word);
+    if (!next) return;
+    commit(next);
+    selectedLine = index + 1;
+    lineDraft = lineText(next.subtitles!.lines[index + 1]);
+  }
+
+  /** Join line `index` with the line after it (J; Backspace or Delete at an edge while the user types). */
+  function joinLine(index: number) {
+    const next = joinLines(edits, index);
+    if (!next) return;
+    commit(next);
+    selectedLine = index;
+    lineDraft = lineText(next.subtitles!.lines[index]);
+  }
+
+  function removeSelectedLine() {
+    if (selectedLine === null) return;
+    commit(removeLine(edits, selectedLine));
+    selectedLine = null;
+    editingLine = false;
+  }
+
+  /** A change of the style: it applies to this clip at once, and it is the style of the next new subtitles (spec section 18.8 rule 8). */
+  function changeStyle(patch: Partial<SubtitleStyle>, key: string | null = null) {
+    const next = setStyle(edits, patch);
+    if (next === edits || !next.subtitles) return;
+    commit(next, key);
+    rememberStyle(next.subtitles.style);
+  }
+
+  let styleTimer: number | undefined;
+  /** Write `ui.subtitle_style` a short time after the last change of the style. */
+  function rememberStyle(style: SubtitleStyle) {
+    clearTimeout(styleTimer);
+    styleTimer = window.setTimeout(() => {
+      if (!app.config) return;
+      const next = structuredClone($state.snapshot(app.config));
+      next.ui.subtitle_style = structuredClone(style);
+      void saveConfig(next).catch((err) => console.warn(errorText(err)));
+    }, SAVE_DELAY_MS);
+  }
+
+  /**
+   * `Start` (U, spec section 18.4): the lines of the stored transcript at once, or a subtitles job
+   * of the queue. The edits of the screen go to the backend first, so the job keeps them.
+   */
+  async function startSubtitles() {
+    if (!clip || app.model?.state !== "ready" || voices.length === 0) return;
+    try {
+      await flushEdits();
+      const answer = await backend.startSubtitles({ clip_path: clip.path });
+      if (answer.kind === "transcript" && answer.edits.subtitles && !edits.subtitles) commit(withSubtitles(edits, answer.edits.subtitles));
+    } catch (err) {
+      console.warn(errorText(err));
+      showSnack({ icon: "cross", text: "Subtitles failed" });
+    }
+  }
+
+  /** `Download` of the tab: the model, then the job of this clip with no second click. */
+  async function downloadModel() {
+    try {
+      const model = await backend.downloadSubtitleModel();
+      app.model = model;
+      startAfterDownload = true;
+    } catch (err) {
+      console.warn(errorText(err));
+    }
+  }
+
+  /** The key U: the other tab. From `Export`, it also does `Start` for a clip with no subtitles (spec section 18.4 rule 3). */
+  function toggleTab() {
+    if (panelTab === "subtitles") {
+      endTypingLine();
+      panelTab = "export";
+      return;
+    }
+    panelTab = "subtitles";
+    if (!edits.subtitles && !subPending) void startSubtitles();
   }
 
   /** Half the width of text item `index` as a part of the picture width, from the character width of the font. */
@@ -495,6 +646,7 @@
     if (!added) return;
     commit(added.edits);
     selectedText = added.index;
+    selectedLine = null;
     editingText = true;
     await tick();
     textInput?.focus();
@@ -813,7 +965,7 @@
     const target = event.target as HTMLElement;
     const typing = target instanceof HTMLInputElement && (target.type === "text" || target.type === "number");
     const ctrl = event.ctrlKey || event.metaKey;
-    const control = target.closest("button, [role=radio], [role=switch], input, [role=slider]") !== null;
+    const control = target.closest("button, [role=radio], [role=switch], input, [role=slider], [role=listbox]") !== null;
     const key = event.key;
     const lower = key.toLowerCase();
     if (ctrl && key === "Enter") void save();
@@ -822,9 +974,11 @@
     else if (ctrl && lower === "z" && !typing) (event.shiftKey ? redo : undo)();
     else if (ctrl && lower === "y" && !typing) redo();
     else if (key === "Escape") {
-      // Esc has 3 steps: end the typing, clear the text selection, back to the library.
+      // Esc has 3 steps: end the typing, clear the selection (a text item or a line), back to the library.
       if (editingText) endTyping();
+      else if (editingLine) endTypingLine();
       else if (selectedText !== null) selectedText = null;
+      else if (selectedLine !== null) selectedLine = null;
       else location.hash = "#/library";
     } else if (typing || ctrl || event.altKey) return;
     else if (event.shiftKey && /^Digit[1-3]$/.test(event.code)) {
@@ -833,6 +987,11 @@
       if (lane) setLane(index, { muted: !lane.muted });
     } else if (key === " " && !control) togglePlay();
     else if (key === "ArrowLeft" || key === "ArrowRight") seek(playheadMs + (key === "ArrowRight" ? 1000 : -1000));
+    else if ((key === "ArrowUp" || key === "ArrowDown") && selectedLine !== null && !control) {
+      const next = selectedLine + (key === "ArrowDown" ? 1 : -1);
+      if (edits.subtitles?.lines[next]) selectLine(next);
+    } else if (key === "Enter" && event.shiftKey && selectedLine !== null) splitSelectedLine(null);
+    else if (key === "Enter" && selectedLine !== null && !control) typeLine(true);
     else if (key === "," || key === ".") seek(playheadMs + (key === "." ? 1 : -1) * frameMs);
     else if (lower === "i") setRange(Math.min(Math.round(playheadMs), edits.end_ms - 1000), edits.end_ms);
     else if (lower === "o") setRange(edits.start_ms, Math.max(Math.round(playheadMs), edits.start_ms + 1000));
@@ -841,11 +1000,13 @@
     else if (key === "[" || key === "]") commit(stepSpeed(edits, playheadMs, key === "]" ? 1 : -1));
     else if (lower === "c") setCropOn(edits.crop_9x16 === null);
     else if (lower === "t") void textTool();
+    else if (lower === "u") toggleTab();
+    else if (lower === "j" && selectedLine !== null) joinLine(selectedLine);
     else if (lower === "m") muted = !muted;
     else if (["1", "2", "3", "4"].includes(key)) kind = TARGETS[Number(key) - 1].kind;
     else if (lower === "f") void setFavorite();
     else if (key === "F2") renaming = true;
-    else if (key === "Delete" && selectedText !== null) removeTool();
+    else if (key === "Delete" && (selectedText !== null || selectedLine !== null)) removeTool();
     else if (key === "Delete") void remove();
     else return;
     event.preventDefault();
@@ -879,6 +1040,12 @@
       card = listed;
       clip = found;
       loaded = true;
+      void backend
+        .clipTranscript(found.path)
+        .then((read) => (transcript = read))
+        .catch((err) => console.warn(errorText(err)));
+      // The subtitles jobs of the queue that ended are older than this editor.
+      for (const job of app.jobs) if (job.kind !== "export" && job.state.kind !== "queued" && job.state.kind !== "running") seenSubJobs.add(job.id);
       const limitBytes = found.limit_bytes;
       customMb = Math.min((limitBytes ?? 25_000_000) / 1_000_000, maxCustomMb);
       // A new Custom target starts with Limit; Bitrate, Quality and Resolution start with the settings.
@@ -917,6 +1084,7 @@
       window.removeEventListener("keydown", onWindowKey);
       clearTimeout(saveTimer);
       clearTimeout(newTimer);
+      clearTimeout(styleTimer);
       void pendingSave?.();
       player?.destroy();
       player = null;
@@ -939,6 +1107,55 @@
         void read.then((columnsRead) => (levels = { ...levels, [key]: columnsRead })).catch((err) => console.warn(errorText(err)));
       }
     }, 150);
+  });
+
+  // The fonts of Windows, when the tab `Subtitles` first shows.
+  let fontsRead = false;
+  $effect(() => {
+    if (panelTab !== "subtitles" || fontsRead) return;
+    fontsRead = true;
+    void backend
+      .fontFamilies()
+      .then((read) => (fonts = read))
+      .catch((err) => console.warn(errorText(err)));
+  });
+
+  // A download that the user started in this tab: the job of the clip starts when the model is ready.
+  $effect(() => {
+    const state = app.model?.state;
+    if (!startAfterDownload || state === "downloading") return;
+    startAfterDownload = false;
+    if (state === "ready" && !edits.subtitles) void startSubtitles();
+  });
+
+  /** The subtitles jobs of this clip whose end the editor took. */
+  const seenSubJobs = new Set<number>();
+  // The end of a subtitles job of this clip (spec section 18.5 rule 5): the transcript, and the
+  // lines that the job wrote. The editor reads the stored edits again before its next write, so
+  // a write of the editor never replaces the lines of the job.
+  $effect(() => {
+    const job = subJob;
+    if (!clip || !job || job.state.kind === "queued" || job.state.kind === "running" || seenSubJobs.has(job.id)) return;
+    seenSubJobs.add(job.id);
+    if (job.state.kind !== "transcribed") return;
+    const path = clip.path;
+    const written = job.state.written;
+    syncingSubtitles = written;
+    void (async () => {
+      try {
+        transcript = await backend.clipTranscript(path);
+        if (!written) return;
+        const stored = await backend.getClipEdits(path);
+        if (stored?.subtitles && !edits.subtitles) {
+          commit(withSubtitles(edits, stored.subtitles));
+          selectedLine = null;
+        }
+      } catch (err) {
+        console.warn(errorText(err));
+      } finally {
+        syncingSubtitles = false;
+      }
+    })();
   });
 
   // The player: created with the video, then it follows the edits, the lanes and the volume.
@@ -1125,10 +1342,12 @@
                 event.stopPropagation();
                 if ((event.target as HTMLElement).closest(".video-text-tools")) return;
                 selectedText = index;
+                selectedLine = null;
                 pictureDrag = { kind: "text", index, x: event.clientX, y: event.clientY, startX: text.x, startY: text.y };
               }}
               ondblclick={async () => {
                 selectedText = index;
+                selectedLine = null;
                 editingText = true;
                 await tick();
                 textInput?.focus();
@@ -1190,6 +1409,22 @@
                 </div>
               {/if}
             </div>
+          {/if}
+          {#if edits.subtitles}
+            <VideoSubs
+              {edits}
+              {playheadMs}
+              {pictureW}
+              {pictureH}
+              {frame}
+              {previewFont}
+              onselect={selectLine}
+              onedit={(index) => {
+                selectLine(index);
+                typeLine(true);
+              }}
+              onposition={(position, key) => changeStyle({ position }, key)}
+            />
           {/if}
         </div>
       </div>
@@ -1258,6 +1493,7 @@
         {lanes}
         {oldClip}
         {selectedText}
+        {selectedLine}
         ghosts={cutsOnly && quickCutShown ? copySegments : []}
         mediaUrl={backend.mediaUrl(c.path)}
         onrange={setRange}
@@ -1278,16 +1514,59 @@
         onlane={setLane}
         ontext={(index) => {
           selectedText = index;
+          selectedLine = null;
           const text = edits.texts[index];
           if (text && (playheadMs < text.start_ms || playheadMs >= text.end_ms)) seek(text.start_ms);
         }}
         ontexttime={(index, mode, ms) => commit(moveTextTime(edits, index, mode, ms, c.duration_ms), `text-time-${index}`)}
+        onsubline={selectLine}
+        onsubedit={(index) => {
+          selectLine(index);
+          typeLine(true);
+        }}
+        onsubtime={(index, mode, ms) => commit(moveLineTime(edits, index, mode, ms, c.duration_ms), `line-time-${index}`)}
         oncolumns={(n) => (columns = n)}
       />
     </section>
 
-    <aside class="panel" aria-label="Export">
-      <h2 class="label">Export</h2>
+    <aside class="panel" aria-label={panelTab === "export" ? "Export" : "Subtitles"}>
+      <div class="panel-tabs" role="tablist" aria-label="Panel">
+        <button class="panel-tab" type="button" role="tab" aria-selected={panelTab === "export"} title="Export (U)" onclick={() => (panelTab = "export")}>Export</button>
+        <button class="panel-tab" type="button" role="tab" aria-selected={panelTab === "subtitles"} title="Subtitles (U)" onclick={() => (panelTab = "subtitles")}>Subtitles</button>
+      </div>
+      {#if panelTab === "subtitles"}
+        <SubtitlesPanel
+          view={subState}
+          {edits}
+          model={app.model}
+          job={subJob}
+          {voices}
+          {oldClip}
+          selected={selectedLine}
+          editing={editingLine}
+          {playheadMs}
+          {fonts}
+          gameRecords={app.status !== null && app.status !== undefined && (app.status.state === "buffering" || app.status.state === "saving") && app.status.game !== null && !(app.config?.ui.wait_for_game ?? false)}
+          onstart={startSubtitles}
+          ondownload={downloadModel}
+          oncanceldownload={() => void backend.cancelSubtitleModelDownload()}
+          oncanceljob={() => subJob && void backend.cancelExportJob(subJob.id)}
+          onstyle={(patch, key) => changeStyle(patch, key)}
+          onpreviewfont={(font) => (previewFont = font)}
+          onselect={selectLine}
+          ontyping={typeLine}
+          onwords={typeWords}
+          onsplit={splitSelectedLine}
+          onjoin={joinLine}
+          onremove={removeSelectedLine}
+          onresetstyle={() => changeStyle({ ...DEFAULT_STYLE })}
+          onremovesubtitles={() => {
+            commit(withSubtitles(edits, null));
+            selectedLine = null;
+            editingLine = false;
+          }}
+        />
+      {:else}
       <div class="targets" role="radiogroup" aria-label="Export target">
         {#each TARGETS as t, index (t.kind)}
           {@const p = predictions[t.kind]}
@@ -1475,9 +1754,10 @@
           <Help subject="Quick cut" text={quickCutTip} end up />
         </div>
       </div>
+      {/if}
     </aside>
   </div>
-  {#if app.keysOpen}<KeysList items={KEYS} />{/if}
+  {#if app.keysOpen}<KeysList items={EDITOR_KEYS} />{/if}
   <StatusBar mode="Editor"><span class="path" data-content>{fileName(c.path)}</span></StatusBar>
 {:else}
   <div class="empty">

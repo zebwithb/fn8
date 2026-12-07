@@ -764,7 +764,7 @@ pub enum JobKind {
     /// An export (`Save`, `Save as new`, a copy).
     #[default]
     Export,
-    /// A subtitles job from the editor (`Start`, U, a change of `Language`). Target text
+    /// A subtitles job from the editor (`Start`, U). Target text
     /// `Subtitles`.
     Subtitles,
     /// A subtitles job of `Auto subtitles` after a save with F8. Target text `Auto
@@ -773,21 +773,13 @@ pub enum JobKind {
     AutoSubtitles,
 }
 
-/// A subtitles job for the queue (the command `start_subtitles`).
+/// A subtitles job for the queue (the command `start_subtitles`, `Start` of the tab
+/// `Subtitles`). The stored transcript gives the lines back without a model run, and a job
+/// writes only into a clip without subtitles.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SubtitlesRequest {
     /// The clip.
     pub clip_path: PathBuf,
-    /// The language of the job: `auto` or a code of `fn8_subtitles::LANGUAGES`. `None`: the
-    /// setting `subtitles.language`.
-    #[serde(default)]
-    pub language: Option<String>,
-    /// True for a change of `Language` (section 18.9 rule 6): the model runs again and the
-    /// new lines replace the subtitles of the clip. False (`Start`): the stored transcript
-    /// gives the lines back without a model run, and a job writes only into a clip without
-    /// subtitles.
-    #[serde(default)]
-    pub replace: bool,
 }
 
 /// The answer of `start_subtitles`.

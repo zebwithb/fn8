@@ -331,7 +331,6 @@ fn live_a_clip_job_reads_mic_and_discord_from_its_tracks_file() {
     let transcript = crate::transcribe_clip(
         &engine,
         &voices,
-        "auto",
         &|done, total| *last.lock().unwrap() = (done, total),
         &AtomicBool::new(false),
     )
@@ -341,7 +340,6 @@ fn live_a_clip_job_reads_mic_and_discord_from_its_tracks_file() {
         transcript.tracks,
         vec![VoiceTrack::Mic, VoiceTrack::Discord]
     );
-    assert_eq!(transcript.detected_language, None);
     validate_lines(&transcript.lines, 20_000).unwrap();
     let first = |track| {
         transcript

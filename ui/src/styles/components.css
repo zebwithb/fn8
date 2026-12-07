@@ -3197,3 +3197,309 @@ button.job-name:hover {
 .setting-control .kind-tag {
   color: var(--text);
 }
+
+/* ---------- Subtitles: the lane, the picture, the right panel, the model ---------- */
+
+/* The 2 tabs of the right panel of the editor: Export and Subtitles. They fill the top edge of the
+   panel: the tabs take the room of the top padding and of the label that they replace. */
+.panel-tabs {
+  display: flex;
+  flex: none;
+  height: var(--control-height);
+  margin: calc(-1 * var(--space-3)) calc(-1 * var(--space-4)) 0;
+  border-bottom: var(--line) solid var(--stroke);
+}
+
+.panel-tab {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-bottom: var(--line-strong) solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font: var(--font-body);
+}
+
+.panel-tab + .panel-tab {
+  border-left: var(--line) solid var(--stroke);
+}
+
+.panel-tab:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.panel-tab[aria-selected="true"] {
+  border-bottom-color: var(--text);
+  color: var(--text);
+  font-weight: 700;
+}
+
+/* The subtitle lane: a row of the timeline between the text lane and the video. One bar for each
+   line. A bar has the styles of a text item (.text-bar). */
+.timeline--subs {
+  --tl-top: calc(var(--ruler-height) + var(--lane-text-height));
+}
+
+.timeline--text.timeline--subs {
+  --tl-top: calc(var(--ruler-height) + 2 * var(--lane-text-height));
+}
+
+.tl-row--subs {
+  height: var(--lane-text-height);
+}
+
+/* A line that the export does not show, because its track is muted. */
+.sub-bar.is-off {
+  border-style: dashed;
+  background: transparent;
+  color: var(--text-tertiary);
+}
+
+/* The start and the end of the selected line: 2 sliders on the thick ends of its bar. */
+.sub-end {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 7px;
+  margin-left: -3px;
+  cursor: ew-resize;
+}
+
+/* The subtitles on the picture. The UI sets left and top (the center of the bottom edge of the
+   block, as parts of the export picture), font-size (a part of the picture height), font-family,
+   and the 2 colors as --sub-color and --sub-highlight. These colors are content of the video.
+   With no value, the text is white with a black edge, as a text item. */
+.video-subs {
+  position: absolute;
+  z-index: 1;
+  width: max-content;
+  max-width: 90%;
+  padding: 0.1em 0.3em;
+  border: var(--line) solid transparent;
+  color: var(--sub-color, var(--video-text));
+  font-weight: 700;
+  line-height: 1.2;
+  text-align: center;
+  text-shadow:
+    -0.05em -0.05em 0 var(--sub-edge, var(--video-text-edge)),
+    0.05em -0.05em 0 var(--sub-edge, var(--video-text-edge)),
+    -0.05em 0.05em 0 var(--sub-edge, var(--video-text-edge)),
+    0.05em 0.05em 0 var(--sub-edge, var(--video-text-edge)),
+    0 0.1em 0 var(--sub-edge, var(--video-text-edge));
+  transform: translate(-50%, -100%);
+  cursor: move;
+}
+
+/* The current word of the style Word pop. */
+.video-subs .is-now {
+  color: var(--sub-highlight, var(--video-text));
+}
+
+/* A dark text color: the edge is white. */
+.video-subs.is-dark {
+  --sub-edge: var(--video-text);
+}
+
+/* The block takes a drag. The frame shows on hover, with the keyboard focus, and during the drag. */
+.video-subs:hover,
+.video-subs:focus-visible,
+.video-subs.is-selected {
+  border-color: var(--handle);
+  outline: var(--line) solid var(--on-handle);
+  outline-offset: 0;
+}
+
+/* The style of the subtitles: a name at the left, its control at the right. */
+.sub-style {
+  display: grid;
+  flex: none;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.sub-name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.sub-control {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  min-width: 0;
+  white-space: nowrap;
+}
+
+/* A palette: 6 swatches. The fill of a swatch (the i element) is the only UI element with a hue:
+   it shows a color of the video. Its frame and its states use the tokens. */
+.sub-colors {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.sub-swatch {
+  width: 16px;
+  height: 20px;
+  padding: 0;
+  border: var(--line) solid var(--stroke-control);
+  background: var(--control);
+}
+
+.sub-swatch > i {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.sub-swatch:hover {
+  border-color: var(--text);
+}
+
+/* The color now: a frame in the text color around the swatch. */
+.sub-swatch[aria-checked="true"] {
+  border-color: var(--bg);
+  outline: var(--line-strong) solid var(--text);
+}
+
+.sub-colors[aria-disabled="true"] {
+  opacity: 0.35;
+}
+
+.sub-colors[aria-disabled="true"] .sub-swatch:hover {
+  border-color: var(--stroke-control);
+}
+
+.sub-hex {
+  width: 64px;
+  padding: 0 6px;
+  font: var(--font-caption);
+  text-transform: uppercase;
+}
+
+/* The head of the list of the lines: the label, the count, then More at the right. */
+.sub-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  white-space: nowrap;
+}
+
+.sub-count {
+  color: var(--text-secondary);
+  font: var(--font-caption);
+}
+
+.sub-head-end {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+/* The lines as a list. The list scrolls, the panel does not. */
+.sub-list {
+  flex: 1;
+  min-height: 48px;
+  margin: calc(-1 * var(--space-1)) 0;
+  overflow-y: auto;
+  border: var(--line) solid var(--stroke);
+}
+
+.sub-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-2);
+  min-height: 24px;
+  padding: 2px var(--space-2) 2px 6px;
+  border-left: var(--line-strong) solid transparent;
+  color: var(--text-secondary);
+  font: var(--font-caption);
+  line-height: 20px;
+  cursor: pointer;
+}
+
+.sub-row:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.sub-row[aria-selected="true"] {
+  border-left-color: var(--text);
+  background: var(--selected);
+  color: var(--text);
+  font-weight: 700;
+}
+
+.sub-time {
+  color: var(--text-tertiary);
+  font-weight: 400;
+}
+
+/* A line of a muted track. */
+.sub-row.is-off .sub-text {
+  color: var(--text-tertiary);
+  text-decoration: line-through;
+}
+
+/* While the user types in a line: a dashed frame and a caret, as for a text item. */
+.sub-edit {
+  margin: 0 -5px;
+  padding: 0 var(--space-1);
+  border: var(--line) dashed var(--text);
+  background: var(--control);
+  font-weight: 400;
+  line-height: 18px;
+  cursor: text;
+}
+
+.caret {
+  display: inline-block;
+  width: var(--line-strong);
+  height: 1em;
+  margin: 0 1px;
+  background: var(--text);
+  vertical-align: -0.12em;
+}
+
+/* The actions of the selected line: its time and Remove, then Split and Join. */
+.sub-tools {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.sub-range {
+  color: var(--text-secondary);
+  font: var(--font-caption);
+  white-space: nowrap;
+}
+
+.sub-remove {
+  margin-left: auto;
+}
+
+/* The state of the model or of the subtitles job, in the panel: the styles of the predicted size. */
+.sub-job .progress {
+  margin: var(--space-1) 0;
+}
+
+/* The row Model of the settings while the download runs. */
+.model-progress {
+  width: 160px;
+}
+
+/* A menu that is a long list (the fonts of Windows): it scrolls. */
+.menu--list {
+  max-height: 264px;
+  overflow-y: auto;
+}

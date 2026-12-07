@@ -30,8 +30,6 @@ pub const DEFAULT_SUBTITLE_FONT: &str = "Cascadia Mono";
 pub const DEFAULT_SUBTITLE_COLOR: &str = "#FFFFFF";
 /// The highlight color of new subtitles: Yellow.
 pub const DEFAULT_SUBTITLE_HIGHLIGHT: &str = "#FFE600";
-/// The language of a job that the user did not set: the model finds it.
-pub const AUTO_LANGUAGE: &str = "auto";
 
 /// The speed of one part (section 6.10).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -283,31 +281,26 @@ impl SubtitleLine {
     }
 }
 
-/// The subtitles of a clip: an edit like the others (section 18.13 rule 1).
+/// The subtitles of a clip: an edit like the others (section 18.13 rule 1). Stored edits of
+/// earlier builds can have a `language` key: it loads and is ignored (Parakeet finds the
+/// language by itself).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Subtitles {
     /// The style of every line.
     pub style: SubtitleStyle,
     /// The lines, in the order of time, not overlapping.
     pub lines: Vec<SubtitleLine>,
-    /// The language of the job that made the lines: [`AUTO_LANGUAGE`] or a code, for example
-    /// `en`.
-    pub language: String,
 }
 
 /// What the speech model found for a clip (section 18.3 rule 4). The library keeps it with the
 /// clip, outside the edits, so `Start` after `Remove subtitles` or `Reset edits` brings the
-/// lines back without a model run.
+/// lines back without a model run. Transcripts of earlier builds can have the keys `language`
+/// and `detected_language`: they load and are ignored.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Transcript {
     /// The lines of the voice tracks, in the order of time, not overlapping. Empty: the model
     /// found no speech (`No speech`).
     pub lines: Vec<SubtitleLine>,
-    /// The language of the job: [`AUTO_LANGUAGE`] or a code that the user selected.
-    pub language: String,
-    /// The language that the model found, as a code. Parakeet (sherpa-onnx) reports none, so
-    /// this is always `None` with that model.
-    pub detected_language: Option<String>,
     /// The voice tracks that the job transcribed.
     pub tracks: Vec<VoiceTrack>,
 }
@@ -318,7 +311,6 @@ impl Transcript {
         (!self.lines.is_empty()).then(|| Subtitles {
             style,
             lines: self.lines.clone(),
-            language: self.language.clone(),
         })
     }
 }
@@ -733,7 +725,6 @@ mod tests {
             subtitles: Some(Subtitles {
                 style: SubtitleStyle::default(),
                 lines,
-                language: AUTO_LANGUAGE.into(),
             }),
             ..ClipEdits::new(30_000)
         }
@@ -754,6 +745,38 @@ mod tests {
         assert!(edits.smooth);
         let json = serde_json::to_value(&edits).unwrap();
         assert!(json.get("subtitles").is_none());
+    }
+
+    /// Stored edits and transcripts of the builds with a language (WP-SB2) load: the keys
+    /// `language` and `detected_language` are ignored, and a write leaves them out.
+    #[test]
+    fn stored_language_keys_load_and_go_away() {
+        let old = r##"{"start_ms":0,"end_ms":3000,"parts":[{"start_ms":0,"end_ms":3000,
+            "removed":false,"speed":"1x"}],"crop_9x16":null,"texts":[],"tracks":[],
+            "mix_gain_db":-2,"mix_muted":false,"smooth":false,"subtitles":{"style":{
+            "kind":"pop","size":"l","font":"Impact","color":"#33E0FF","highlight":"#FF4D4D",
+            "position":{"x":0.25,"y":0.5}},"lines":[{"start_ms":1000,"end_ms":2000,"words":[
+            {"text":"gg","start_ms":1000,"end_ms":1200}],"track":"mic"}],"language":"nl"}}"##;
+        let edits: ClipEdits = serde_json::from_str(old).unwrap();
+        assert_eq!(edits.mix_gain_db, -2);
+        let subs = edits.subtitles.as_ref().unwrap();
+        assert_eq!(subs.style.kind, SubtitleKind::Pop);
+        assert_eq!(subs.style.font, "Impact");
+        assert_eq!(subs.lines[0].text(), "gg");
+        assert_eq!(edits.validate(3_000), Ok(()));
+        let json = serde_json::to_value(&edits).unwrap();
+        assert!(json["subtitles"].get("language").is_none(), "{json}");
+
+        let transcript: Transcript = serde_json::from_str(
+            r#"{"lines":[],"language":"auto","detected_language":null,"tracks":["mic","discord"]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            transcript.tracks,
+            vec![VoiceTrack::Mic, VoiceTrack::Discord]
+        );
+        let json = serde_json::to_value(&transcript).unwrap();
+        assert!(json.get("language").is_none() && json.get("detected_language").is_none());
     }
 
     #[test]
@@ -816,7 +839,6 @@ mod tests {
         assert_eq!(subs["style"]["font"], "Cascadia Mono");
         assert_eq!(subs["style"]["position"], serde_json::Value::Null);
         assert_eq!(subs["lines"][0]["track"], "discord");
-        assert_eq!(subs["language"], "auto");
         assert_eq!(serde_json::to_value(SubtitleKind::Pop).unwrap(), "pop");
         assert_eq!(serde_json::from_value::<ClipEdits>(json).unwrap(), e);
         assert_eq!(SubtitleSize::M.height_fraction(SubtitleKind::Line), 0.055);

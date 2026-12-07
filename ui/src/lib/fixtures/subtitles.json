@@ -22,9 +22,7 @@
     }
   ],
   "request": {
-    "clip_path": "C:\\Users\\Sam\\Videos\\fn8\\Elden Ring\\Elden Ring 2026-12-03 23-05-41.mp4",
-    "language": "en",
-    "replace": true
+    "clip_path": "C:\\Users\\Sam\\Videos\\fn8\\Elden Ring\\Elden Ring 2026-12-03 23-05-41.mp4"
   },
   "starts": [
     {
@@ -549,8 +547,7 @@
               ],
               "track": "discord"
             }
-          ],
-          "language": "auto"
+          ]
         }
       }
     },
@@ -1052,8 +1049,6 @@
         "track": "discord"
       }
     ],
-    "language": "auto",
-    "detected_language": null,
     "tracks": [
       "mic",
       "discord"
@@ -1579,8 +1574,7 @@
           ],
           "track": "discord"
         }
-      ],
-      "language": "auto"
+      ]
     }
   },
   "jobs": [
@@ -1685,108 +1679,6 @@
     {
       "name": "Comic Sans MS",
       "bold": true
-    }
-  ],
-  "languages": [
-    {
-      "code": "bg",
-      "name": "Bulgarian"
-    },
-    {
-      "code": "hr",
-      "name": "Croatian"
-    },
-    {
-      "code": "cs",
-      "name": "Czech"
-    },
-    {
-      "code": "da",
-      "name": "Danish"
-    },
-    {
-      "code": "nl",
-      "name": "Dutch"
-    },
-    {
-      "code": "en",
-      "name": "English"
-    },
-    {
-      "code": "et",
-      "name": "Estonian"
-    },
-    {
-      "code": "fi",
-      "name": "Finnish"
-    },
-    {
-      "code": "fr",
-      "name": "French"
-    },
-    {
-      "code": "de",
-      "name": "German"
-    },
-    {
-      "code": "el",
-      "name": "Greek"
-    },
-    {
-      "code": "hu",
-      "name": "Hungarian"
-    },
-    {
-      "code": "it",
-      "name": "Italian"
-    },
-    {
-      "code": "lv",
-      "name": "Latvian"
-    },
-    {
-      "code": "lt",
-      "name": "Lithuanian"
-    },
-    {
-      "code": "mt",
-      "name": "Maltese"
-    },
-    {
-      "code": "pl",
-      "name": "Polish"
-    },
-    {
-      "code": "pt",
-      "name": "Portuguese"
-    },
-    {
-      "code": "ro",
-      "name": "Romanian"
-    },
-    {
-      "code": "ru",
-      "name": "Russian"
-    },
-    {
-      "code": "sk",
-      "name": "Slovak"
-    },
-    {
-      "code": "sl",
-      "name": "Slovenian"
-    },
-    {
-      "code": "es",
-      "name": "Spanish"
-    },
-    {
-      "code": "sv",
-      "name": "Swedish"
-    },
-    {
-      "code": "uk",
-      "name": "Ukrainian"
     }
   ]
 }

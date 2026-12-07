@@ -99,19 +99,19 @@
 //!   `cancel_subtitle_model_download` (deletes the `.part` files), `remove_subtitle_model`
 //!   (the model goes away, its files after 8 s; `Auto subtitles` goes off),
 //!   `undo_remove_subtitle_model` (within 8 s; `Auto subtitles` comes back),
-//!   `start_subtitles(request: SubtitlesRequest { clip_path, language?, replace? })` →
+//!   `start_subtitles(request: SubtitlesRequest { clip_path })` →
 //!   [`SubtitlesStart`] (`transcript { edits }`: the lines of the stored transcript at once,
 //!   or `queued { id }`: a job of the export queue; errors `NoModel`, `NoVoiceTrack`),
-//!   `clip_transcript(path)` (`fn8_types::edit::Transcript` or `null`), `font_families`
-//!   (`fn8_export::FontFamily { name, bold }`, A to Z) and `subtitle_languages`
-//!   (`fn8_subtitles::Language { code, name }`, the 25 languages of the model). A subtitles
+//!   `clip_transcript(path)` (`fn8_types::edit::Transcript` or `null`) and `font_families`
+//!   (`fn8_export::FontFamily { name, bold }`, A to Z). No language: Parakeet finds it by
+//!   itself (the owner: "Remove the Language select (editor and Settings)"). A subtitles
 //!   job is a [`QueuedExport`] with [`QueuedExport::kind`] `subtitles` or `auto_subtitles`
 //!   ([`JobKind`]): `running { done_ms, total_ms }` in clip time of the sound, then
 //!   [`ExportState::Transcribed`] `{ lines, written }` (`lines` 0: `No speech`), `failed` or
 //!   `cancelled`; `cancel_export_job`, `retry_export_job`, `run_exports_now` (not for an
 //!   automatic job) and `clear_finished_exports` work for it. The end of a job stores the
 //!   transcript with the clip and writes `ClipEdits::subtitles` into the stored edits when
-//!   the clip has none (or replaces them for a change of `Language`); then the window reads
+//!   the clip has none; then the window reads
 //!   the edits again (`get_clip_edits`). `Auto subtitles` (`subtitles.auto`): each
 //!   [`UiEvent::ClipSaved`] adds an automatic job ([`ExportQueue::clip_saved`]), and the start
 //!   of the app adds the jobs that a closed app left ([`ExportQueue::resume_auto_subtitles`]).
@@ -311,7 +311,6 @@ pub fn run_with_backend(
             commands::start_subtitles,
             commands::clip_transcript,
             commands::font_families,
-            commands::subtitle_languages,
             commands::smooth_available,
             commands::get_clip_edits,
             commands::set_clip_edits,

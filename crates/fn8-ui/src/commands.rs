@@ -354,8 +354,8 @@ pub fn undo_remove_subtitle_model(state: State<'_, AppState>) -> CommandResult<M
     Ok(model)
 }
 
-/// `Start` of the tab `Subtitles` (U), or a change of `Language` with `replace`: the lines of
-/// the stored transcript at once, or a subtitles job in the export queue.
+/// `Start` of the tab `Subtitles` (U): the lines of the stored transcript at once, or a
+/// subtitles job in the export queue.
 #[tauri::command(async)]
 pub fn start_subtitles(
     state: State<'_, AppState>,
@@ -377,13 +377,6 @@ pub fn clip_transcript(
 #[tauri::command(async)]
 pub fn font_families() -> CommandResult<Vec<fn8_export::FontFamily>> {
     fn8_export::font_families().map_err(|err| err.to_string())
-}
-
-/// The languages of the speech model, A to Z by name, for the select `Language` (the value
-/// `auto` is not in the list).
-#[tauri::command(async)]
-pub fn subtitle_languages() -> Vec<fn8_subtitles::Language> {
-    fn8_subtitles::LANGUAGES.to_vec()
 }
 
 /// The version, the git commit and the config file, for the Settings screen.

@@ -2396,7 +2396,7 @@ More decisions:
 
 ## 18. Subtitles: speech to text on this PC, burned into the export (WP-D13)
 
-Status: approved by the owner, 2026-12-06 (form: look and the 16 words yes, the answers of section 18.19). WP-SB1 measures 2 speech models. WP-SB2 builds the engine after the owner picks a model. A UI package builds these screens on WP-SB2.
+Status: built, 2026-12-07 (WP-U9 on the engine of WP-SB2). Approved by the owner, 2026-12-06 (form: look and the 16 words yes, the answers of section 18.19). After WP-SB1, the owner picked the model: "i think parakeet might be the best". Then the owner removed the language: "Remove the Language select (editor and Settings)", because Parakeet finds the language by itself and cannot take or report one. Section 18.21 lists what the build changed.
 
 The owner said: "asr speech transcription locally hosted customisable subtitles". The owner then chose in a form (2026-12-06):
 
@@ -2437,7 +2437,7 @@ The design in 8 lines:
 | 11 | `Auto subtitles` | Row of Settings > Subtitles. Target text of an automatic job in the queue. | After each save, fn8 makes the subtitles when it is idle |
 | 12 | The tag `Mix` | Head of the subtitle lane, and after the count of the list | The lines come from the mixed sound of an old clip, with the game sound in it |
 | 13 | `Reset style`, `Remove subtitles` | `More` menu of the tab `Subtitles` | The default style again. No subtitles for this clip. |
-| 14 | `Language`, `Auto · EN` | Select in the head of the list, and row of the settings | The language of the speech. `Auto · EN`: fn8 found English. |
+| 14 | (removed) | | The owner removed `Language` and `Auto · EN`: "Remove the Language select (editor and Settings)". |
 | 15 | `Subtitles ready`, `Model removed` | Snackbars | Section 18.14 |
 | 16 | `Style`, `Size`, `Font`, `Color`, `Position`, `Missing` | Rows of the style | Section 18.8 |
 
@@ -2463,7 +2463,7 @@ No word of sections 1 to 17 goes away.
 | `editor-subtitles-download.html` | The download runs: `35%`, a progress bar, `212/602 MB`, `Cancel` |
 | `editor-subtitles-failed.html` | The download failed: the info bar `Download failed` with `Retry` |
 | `editor-subtitles-running.html` | The job of the clip runs: `TRANSCRIBING`, `62%`, `Cancel`, and the `Queue` button shows the same job |
-| `editor-subtitles-none.html` | The model found no speech: the info bar `No speech` and the row `LANGUAGE` |
+| `editor-subtitles-none.html` | The model found no speech: the info bar `No speech` and `Start` |
 | `editor-subtitles-mix.html` | An old clip with one `Mix` lane: the tag `MIX`, and a long line in 2 rows |
 | `settings-subtitles.html` | Settings > Subtitles with no model: `Auto subtitles` is disabled, and its tooltip says why |
 | `settings-subtitles-download.html` | The row `Model` while the download runs |
@@ -2483,20 +2483,21 @@ The older mockups have no tabs in the right panel. `build.py` did not change the
 | Word | One word of a line, with its start and its end |
 | Current word | The last word that started before the playhead. `Word pop` gives it the highlight color. |
 | Voice tracks | `Mic` and `Discord`. An old clip has only `Mix`. |
-| Transcript | What the model found for a clip: the lines, the words, the times, the language. fn8 keeps it with the clip. |
-| Model | The speech model. WP-SB1 measures 2 models, and the owner picks 1. |
+| Transcript | What the model found for a clip: the lines, the words, the times, the voice tracks. fn8 keeps it with the clip. |
+| Model | The speech model: Parakeet TDT 0.6B v3 (int8), the choice of the owner after WP-SB1. |
 | Subtitles job | One run of the model for one clip. It is a job of the queue. |
 
-The data that the controls change. The names are a proposal: the names of WP-SB2 are correct.
+The data that the controls change, with the names of WP-SB2 (`crates/fn8-types/src/edit.rs` and `config.rs`):
 
 ```text
-ClipEdits.subtitles: Option<Subtitles>      None: the clip has no subtitles
-Subtitles      { style, lines, language }   language: "auto" or a code, for example "en"
-SubtitleStyle  { kind: line | pop, size: s | m | l, font, color: "#RRGGBB", highlight: "#RRGGBB", position: Option<(x, y)> }
+ClipEdits.subtitles: Option<Subtitles>      None: the clip has no subtitles (no JSON key)
+Subtitles      { style, lines }
+SubtitleStyle  { kind: line | pop, size: s | m | l, font, color: "#RRGGBB", highlight: "#RRGGBB", position: Option<SubtitlePosition { x, y }> }
 SubtitleLine   { start_ms, end_ms, words, track: mic | discord | mix }
 SubtitleWord   { text, start_ms, end_ms }
+Transcript     { lines, tracks }            kept with the clip, outside the edits; no lines: No speech
 
-config.toml    subtitles.auto = false, subtitles.language = "auto", ui.subtitle_style = the last style that the user set
+config.toml    subtitles.auto = false, ui.subtitle_style = the last style that the user set
 ```
 
 Rules:
@@ -2538,7 +2539,7 @@ The tools row has no room for a button `Subtitles`: with it, the row needs 981 p
 | Queued | The job of this clip waits in the queue | `SUBTITLES`, the waiting mark and `Queued` | `Cancel` | `components-subtitles.html` |
 | Transcribing | The job of this clip runs | `TRANSCRIBING`, the percent at 40 px, a progress bar, `18.6/30.0 s · Mic · Discord` | `Cancel` | `editor-subtitles-running.html` |
 | Failed | The model stopped with an error | The info bar `Subtitles failed` with `Retry` | `Start` | `components-subtitles.html` |
-| No speech | The model found no word | The info bar `No speech`, and the row `LANGUAGE` with a select | `Start` | `editor-subtitles-none.html` |
+| No speech | The model found no word | The info bar `No speech` | `Start` | `editor-subtitles-none.html` |
 | Done | The clip has subtitles | The style (section 18.8), the lines, and the actions of the selected line (section 18.9) | None | `editor-subtitles.html` |
 | Old clip | The clip has only the `Mix` track | As each other state. The job line reads `18.6/30.0 s · Mix`. In the state Done, the tag `MIX` is in the head of the lane and after the count of the list, and the tooltip of `LINES` says why. | | `editor-subtitles-mix.html` |
 | No voice track | The clip has separate tracks, and no track is `Mic` or `Discord` | The info bar `No voice track` | `Start`, disabled | `components-subtitles.html` |
@@ -2552,8 +2553,8 @@ Rules:
 5. When the job is done and the editor shows the clip, the tab shows the state Done, and no line is selected. There is no snackbar. If the editor shows a different clip, or a different screen shows, the snackbar `Subtitles ready` gives the title of the clip and `Edit`.
 6. `Cancel` stops the job in 1 s. The clip does not change.
 7. While a game records and `Wait for game` is off, a job from the editor runs, and the info bar `Game running` shows in the tab. With `Wait for game` on, the job waits (the state Queued), and the queue has `Run now` (section 15.8).
-8. The model is necessary only for a job. A clip with subtitles shows the state Done with no model on the disk. The select `Language` of the list is then disabled.
-9. `No speech`: the clip gets no subtitles. A change of `LANGUAGE` runs the job again.
+8. The model is necessary only for a job. A clip with subtitles shows the state Done with no model on the disk.
+9. `No speech`: the clip gets no subtitles. `Start` runs the job again.
 
 ### 18.6 The subtitle lane
 
@@ -2618,7 +2619,7 @@ The style is for each line of the clip. There is no style for one line. The 6 ro
 
 Below the style, from top to bottom:
 
-1. The head of the list, 28 px: `LINES`, the count, the tag `MIX` for an old clip, a help glyph, then at the right the select `Language` and `More`.
+1. The head of the list, 28 px: `LINES`, the count, the tag `MIX` for an old clip, a help glyph, then at the right `More`.
 2. The list (`.sub-list`, `role="listbox"`, name `Lines`): one row for each line, with its start (`0:09.0`) and its words. A row is 24 px high. A long line uses 2 or 3 rows of text. The list scrolls, and the panel does not. With 10 lines the list has room for 13 rows (measured: 314 px).
 3. The selected row has a 2 px bar at the left, a lighter fill and bold text (section 9).
 4. The actions of the selected line (`.sub-tools`, a toolbar with the name `Line`), only while a line is selected. Row 1: `LINE`, the start and the length (`0:09.0 · 1.8 s`), and `Remove` with the hint `X`. Row 2: `Split` with the hint `Shift+Enter`, and `Join` with the hint `J`.
@@ -2640,7 +2641,7 @@ Rules:
 3. A word that did not change keeps its times. A new word or a changed word gets a part of the time between the words around it, by its number of characters.
 4. Only 1 thing is selected at a time: a line or a text item. Thus X removes the selected line, the selected text item, or else the part at the playhead (section 6.12, rule 7).
 5. Esc has 3 steps, as for a text item: it ends the typing, then it clears the selection, then it goes back to the library.
-6. The select `Language` shows the language of this clip: `Auto · EN` (fn8 found English) or a language that the user selected. A change runs the job again with that language. The new lines replace the lines, and `Undo` brings the older lines back. The style does not change.
+6. There is no `Language` select. Parakeet finds the language of the speech by itself (the owner removed the select).
 7. The `More` menu has 2 items: `Reset style`, a separator, `Remove subtitles`. `Remove subtitles` removes the lines and the lane. The tab then shows `No subtitles`. `Undo` brings the subtitles back, and so does `Start` (section 18.3, rule 4).
 8. There is no action to add a line by hand. `Text` (key T) adds a text item for words that the model did not find.
 
@@ -2658,17 +2659,15 @@ Rules:
 
 ### 18.11 Settings > Subtitles
 
-The section `Subtitles` is new. It is between `Games` and `App` in the list of the sections. It has 3 rows.
+The section `Subtitles` is new. It is between `Games` and `App` in the list of the sections. It has 2 rows.
 
 | Row | Control | States | `aria` name | Data |
 |---|---|---|---|---|
 | `Auto subtitles` | Switch `Off`, `On` | Off by default. Disabled while the model is not on the disk: the tooltip then says `Download the model first, because automatic subtitles need it.` | `Auto subtitles` | `subtitles.auto` |
 | `Model` | By state (`data-model`): `none`: `0.6 GB` and `Download`. `downloading`: a progress bar of 160 px, `212/602 MB`, `Cancel`. `failed`: as `none`, with the info bar `Download failed` and `Retry` below the row. `ready`: a check mark, `602 MB`, `Remove`. | 4 states | The progress bar: `Download progress` | The model files |
-| `Language` | Select: `Auto`, then each language of the model by name, A to Z | `Auto` by default | `Language` | `subtitles.language` |
 
-1. `Language` is the language of each new job. The select in the list of a clip (section 18.9, rule 6) changes only that clip.
-2. A change of a row applies at once. No row restarts the buffer.
-3. The Tab order: `Auto subtitles` (help glyph, switch), `Model` (help glyph, button), `Language` (help glyph, select).
+1. A change of a row applies at once. No row restarts the buffer.
+2. The Tab order: `Auto subtitles` (help glyph, switch), `Model` (help glyph, button).
 
 ### 18.12 Automatic subtitles and the queue
 
@@ -2730,7 +2729,6 @@ Each tooltip is 1 sentence of 20 words or fewer. The numbers are computed.
 | List, old clip | `LINES`, `MIX` | `These lines come from the mixed sound, so game sound can give wrong words.` |
 | Actions of a line | `LINE`, `Split`, `Join`, `Remove` | |
 | `More` menu | `Reset style`, `Remove subtitles` | |
-| Row of the state `No speech` | `LANGUAGE` | `Auto finds the language of each clip, so select a language if fn8 finds a wrong one.` |
 | Lane | `SUBTITLES`, `MIX` | |
 | Queue | `Subtitles`, `Auto subtitles`, `No speech`, `Subtitles failed` | |
 | Snackbars | `Subtitles ready`, `Edit`, `Model removed`, `Undo` | |
@@ -2743,7 +2741,7 @@ Info bars (additions to section 10.5):
 | Error | `Download failed` | `The file did not pass its check, so fn8 deleted it.` | `Retry` | The same |
 | Error | `Download failed` | `The disk has less than 0.6 GB free, so make room and try again.` | `Retry` | The same |
 | Error | `Subtitles failed` | `The speech model stopped with an error, and the clip did not change.` | `Retry` | Tab `Subtitles`. The same sentence is the `title` of the error in the queue. |
-| Info | `No speech` | `fn8 found no speech in the Mic and Discord tracks, so select the language if people speak.` | | Tab `Subtitles` |
+| Info | `No speech` | `fn8 found no speech in the Mic and Discord tracks of this clip.` (old clip: `in the mixed sound of this clip`) | | Tab `Subtitles` |
 | Info | `No subtitles` | None | | Tab `Subtitles` |
 | Info | `No voice track` | `This clip has no Mic track and no Discord track, so fn8 has no voice for subtitles.` | | Tab `Subtitles` |
 | Warning | `Game running` | `A subtitles job uses the processor and can lower the FPS of the game.` | | Tab `Subtitles`, while a job from the editor runs and a game records |
@@ -2754,7 +2752,6 @@ Settings > Subtitles (additions to section 10.6):
 |---|---|---|
 | `Auto subtitles` | `Off`, `On` | With the model: `After each save, fn8 makes the subtitles when no game records and no export runs.` With no model: `Download the model first, because automatic subtitles need it.` |
 | `Model` | `Download`, `Cancel`, `Remove` | With no model: `The speech model is a file of 0.6 GB, and fn8 downloads it only after a click.` With the model: `The speech model runs on this PC, and Remove gives the disk space back.` |
-| `Language` | `Auto`, then the names of the languages | `Auto finds the language of each clip, so select a language if fn8 finds a wrong one.` |
 
 Snackbars (additions to section 10.4):
 
@@ -2783,14 +2780,14 @@ Names for a screen reader:
 | Element | Name |
 |---|---|
 | Tabs (`role="tablist"`) | `Panel`. Each tab has its word and `aria-selected`. The panel has the name of the selected tab. |
-| Help glyphs | `Help: Style`, `Help: Position`, `Help: Lines`, `Help: Model`, `Help: Start`, `Help: Download`, `Help: Language`, `Help: Auto subtitles`, and `Help: ` with the title of an info bar |
+| Help glyphs | `Help: Style`, `Help: Position`, `Help: Lines`, `Help: Model`, `Help: Start`, `Help: Download`, `Help: Auto subtitles`, and `Help: ` with the title of an info bar |
 | Style (`role="group"`) | `Style`. Its groups: `Style`, `Size`, `Color`, `Highlight`. Its select: `Font`. |
 | Swatch (`role="radio"`) | The name of its color: `White`, `Yellow`, `Green`, `Cyan`, `Pink`, `Red` |
 | Hex fields | `Color as a hex value`, `Highlight as a hex value` |
 | Mark of a font that is not on the PC | `Missing` |
 | List (`role="listbox"`) | `Lines`. A row is an option with `aria-selected`. |
 | Words of a line while the user types (`role="textbox"`) | `Words of line 4` |
-| Select of the list, `More` | `Language`, `More` |
+| `More` of the list | `More` |
 | Actions of the line (`role="toolbar"`) | `Line` |
 | Lane (`role="group"`) | `Subtitles` |
 | Bar of a line | `Line 4: he is low, he is one shot` |
@@ -2824,7 +2821,7 @@ More keys, not in the list:
 1. No conflict: U, J, Up and Down were free in the editor. Enter with no selected line still does nothing. Shift+Enter is different from Ctrl+Enter (`Save`).
 2. The keys S, I and O keep 1 meaning: the split and the handles of the clip. A line uses Shift+Enter and the ends of its bar.
 3. While a field or a line has the caret, U, J and X type a letter.
-4. The Tab order of the tab `Subtitles`: the 2 tabs, `STYLE` (help glyph, segments), `SIZE`, `FONT`, `COLOR` (swatches, field), `HIGHLIGHT`, the help glyph of `POSITION`, the help glyph of `LINES`, `Language`, `More`, the list (1 Tab stop, then Up and Down), `Remove`, `Split`, `Join`. A control that is off is no Tab stop.
+4. The Tab order of the tab `Subtitles`: the 2 tabs, `STYLE` (help glyph, segments), `SIZE`, `FONT`, `COLOR` (swatches, field), `HIGHLIGHT`, the help glyph of `POSITION`, the help glyph of `LINES`, `More`, the list (1 Tab stop, then Up and Down), `Remove`, `Split`, `Join`. A control that is off is no Tab stop.
 
 ### 18.16 States with no color (additions to section 9)
 
@@ -2867,7 +2864,7 @@ The self-test has 149 cases (section 17.12 says 119). The 30 new cases: a color 
 
 ### 18.18 Decisions that the integrator must know
 
-The names in this section are a proposal, because the engine does not exist yet. If WP-SB2 uses a different name, the name of WP-SB2 is correct.
+The names in this section were a proposal before the engine existed. WP-SB2 built the engine with the names of section 18.3, and each need below is in it except need 9 (the owner removed the language).
 
 What the screens need from the engine. The design works without each of them, with the limit that the row gives.
 
@@ -2881,8 +2878,8 @@ What the screens need from the engine. The design works without each of them, wi
 | 6 | The state of the model as 1 value for the app (none, downloading with the bytes, failed with a reason, ready with the size), and the download in the app process | The tab and the settings can show different states |
 | 7 | The export draws text in 2 colors of the user, in each font family of Windows, in 1 or 2 rows. `crates/fn8-export/src/text.rs` draws white text with a gray chroma and 1 row of Cascadia Mono now. | White subtitles in Cascadia Mono only |
 | 8 | The list of the font families of Windows (DirectWrite), with the bold face of each | The select shows `Cascadia Mono` only |
-| 9 | The language that the model found, as a code (`en`) | The select reads `Auto` with no code |
-| 10 | `subtitles.auto`, `subtitles.language` and `ui.subtitle_style` in the config (`crates/fn8-types`) | No automatic jobs, and each clip starts with the default style |
+| 9 | (removed) The language that the model found | Parakeet reports no language, and the owner removed the select |
+| 10 | `subtitles.auto` and `ui.subtitle_style` in the config (`crates/fn8-types`) | No automatic jobs, and each clip starts with the default style |
 | 11 | A download that continues from a `.part` file after a network error | `Retry` starts at 0 MB |
 
 More decisions:
@@ -2891,8 +2888,8 @@ More decisions:
 2. An automatic job writes into the stored edits of a clip. The package that builds it must prove that this write keeps each other edit: load a clip with stored cuts, a speed, a crop, a text item and track volumes, let the automatic job write, load the clip again, and compare each value. This check does not exist yet.
 3. With `Auto subtitles` on, each new clip has an edit that is not saved. `Copy` on a card still copies the original at once, with no subtitles (section 16.5, rule 8). Question 2 asks the owner.
 4. The download of the model does not wait for a game: it starts only after a click. Nobody measured if a download of 0.6 GB lowers the FPS or adds lag in a game. If it does, the download can use the rule of the update (no work while a game runs).
-5. The numbers `0.6 GB`, `602 MB`, the percent values and the times of the mockups are invented. WP-SB1 gives the real size, the time for each 30 s of sound, and the languages.
-6. The list of the languages depends on the model (25 or 99 languages). The mockups show 7 names.
+5. The numbers `0.6 GB`, `602 MB`, the percent values and the times of the mockups are invented. The screens compute the real sizes from the model state of WP-SB2 (a download of 487.9 MB, 671.2 MB on the disk) and show them.
+6. Parakeet finds the language by itself, so no screen has a language (the owner, WP-U9 brief).
 7. The sizes (4% to 14%), the default positions, the 90% width, the 6 colors, and the rules that make lines (0.6 s, 12 words, 0.3 s) are choices of this design. Nobody saw them on a real clip.
 8. The mockups draw the fonts with the fonts of the PC that made the screenshots (Impact, Segoe UI). The screenshots are not a check of the export.
 9. Nobody used this design with a real model, a real voice, a real pointer or a real keyboard. The mockups are static. The owner must accept the look.
@@ -2928,3 +2925,13 @@ The owner answered all 5 in a form (2026-12-06), each as in the mockups. 1: yes.
 | The model on the graphics card | A new GPU path needs the yes of the owner first (`docs/workplan/COMMON.md`, rule 2.10) |
 | A pause of the download while a game records | The download starts only after a click (section 18.18, decision 4) |
 | A second model, or a choice of models in the settings | WP-SB1: the owner picks 1 model |
+| A `Language` select, `Auto · EN` | The owner: "Remove the Language select (editor and Settings)". Parakeet finds the language by itself and cannot take or report one. |
+
+### 18.21 The build (WP-U9)
+
+1. The engine is WP-SB2 as merged, with the language removed: `start_subtitles(request: { clip_path })` (no `language`, and no `replace`: it served only a change of the language), no `subtitle_languages`, no `subtitles.language`, no `language` in `Subtitles` and `Transcript`. An old `config.toml` with `subtitles.language` loads, and the first write removes the key and keeps each other value. Old stored edits and transcripts with a `language` key load.
+2. The tab `Subtitles` reads the state from `subtitle_model` (and the event `subtitle_model`), the last subtitles job of the clip in the queue (`QueuedExport.kind`), the stored transcript (`clip_transcript`) and the edits. A job of the editor shows `Subtitles ready` only when the editor does not show its clip. After `transcribed { written: true }` for the open clip, the editor reads the stored edits again before its next write.
+3. The rules of the picture repeat the rules of the engine: a line of a muted track and a line in a removed part do not show, and the current word of `Word pop` is the last word that started. `bun test` checks them against the answers of the engine (`ui/src/lib/fixtures/subtitle_rules.json`, written by `crates/fn8-ui/tests/contract.rs`).
+4. Delete with a selected line removes the line, as X does. It never deletes the clip while a line is selected.
+5. A join of a `Mic` line and a `Discord` line keeps the track of the first line.
+6. Checks: `bun test` (the rules of the screens and the key table), `bun run design-check` (each state of the mockups of this section next to its mockup, dark and light, with the subtitles rule and its self-test cases), `bun run timeline-check` (the subtitle lane), and `python design/v2/check.py`.

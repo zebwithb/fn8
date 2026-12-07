@@ -41,17 +41,16 @@
 //!   tracks (an old clip: its `Mix`; no voice track: [`SubtitleError::NoVoiceTrack`]) of the
 //!   whole clip into a `fn8_types::edit::Transcript`. `progress(done_ms, total_ms)` in clip
 //!   time; `cancel` stops it within 1 s.
-//! - The language: [`LANGUAGES`] (the 25 languages of the model) and [`is_language`].
-//!   sherpa-onnx reports no language for Parakeet, so `Transcript::detected_language` is
-//!   always `None`, and the select stays `Auto` without a code. Parakeet takes no language
-//!   setting: a selected language goes into the transcript and the subtitles only.
+//! - No language: Parakeet finds the language of the speech by itself, takes no language
+//!   setting and reports none (the owner, 2026-12-06: "Remove the Language select (editor
+//!   and Settings)").
 //! - The runtime ([`runtime_check`]): the path of the `onnxruntime.dll` of the process when it
 //!   is the file next to `sherpa-onnx-c-api.dll`, else an error (Windows 11 has an other
 //!   `onnxruntime.dll` in `System32`).
 //!
 //! The data types (`Transcript`, `Subtitles`, `SubtitleLine`, `SubtitleWord`,
 //! `SubtitleStyle`, `VoiceTrack`) are in `fn8_types::edit`, the config fields in
-//! `fn8_types::config` (`subtitles.auto`, `subtitles.language`, `ui.subtitle_style`).
+//! `fn8_types::config` (`subtitles.auto`, `ui.subtitle_style`).
 
 #![warn(missing_docs)]
 
@@ -59,7 +58,6 @@ mod asr;
 mod audio;
 mod error;
 mod job;
-mod languages;
 mod lines;
 #[cfg(test)]
 mod live;
@@ -72,7 +70,6 @@ pub use asr::{Engine, THREADS, TimedWord, tokens_to_words};
 pub use audio::{SAMPLE_RATE, VoiceAudio, decode_voice};
 pub use error::{DownloadError, DownloadFailure, SubtitleError};
 pub use job::{ClipVoices, VoiceSource, transcribe_clip, voice_sources};
-pub use languages::{LANGUAGES, Language, is_language};
 pub use lines::{LineRules, make_lines, merge_lines, track_lines};
 pub use manager::{ModelListener, ModelManager, ModelState, REMOVE_UNDO};
 pub use model::{MODEL_CREDIT, MODEL_FOLDER, ModelPaths, ModelStore};

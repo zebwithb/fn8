@@ -3347,13 +3347,12 @@ TIP_SUB_DOWNLOAD = "Download gets the speech model, and then fn8 makes the subti
 TIP_SUB_DOWNLOAD_FAILED = "fn8 cannot get the speech model, so check the network and try again."
 TIP_SUB_CHECK_FAILED = "The file did not pass its check, so fn8 deleted it."
 TIP_SUB_DISK = "The disk has less than 0.6 GB free, so make room and try again."
-TIP_SUB_NO_SPEECH = "fn8 found no speech in the Mic and Discord tracks, so select the language if people speak."
+TIP_SUB_NO_SPEECH = "fn8 found no speech in the Mic and Discord tracks of this clip."
 TIP_SUB_FAILED = "The speech model stopped with an error, and the clip did not change."
 TIP_SUB_NO_VOICE = "This clip has no Mic track and no Discord track, so fn8 has no voice for subtitles."
 TIP_SUB_GAME = "A subtitles job uses the processor and can lower the FPS of the game."
 TIP_AUTO_SUBS = "After each save, fn8 makes the subtitles when no game records and no export runs."
 TIP_AUTO_SUBS_OFF = "Download the model first, because automatic subtitles need it."
-TIP_SUB_LANGUAGE = "Auto finds the language of each clip, so select a language if fn8 finds a wrong one."
 TIP_SUB_MODEL_NONE = "The speech model is a file of 0.6 GB, and fn8 downloads it only after a click."
 TIP_SUB_MODEL_READY = "The speech model runs on this PC, and Remove gives the disk space back."
 
@@ -3367,7 +3366,6 @@ SUB_SIZES = {"line": {"S": 0.04, "M": 0.055, "L": 0.07}, "pop": {"S": 0.08, "M":
 SUB_DEFAULT_Y = {"line": 92, "pop": 72}
 SUB_FONT = "Cascadia Mono"
 SUB_FONTS = ["Arial", "Arial Black", "Bahnschrift", "Calibri", "Comic Sans MS", "Consolas", "Georgia", "Impact", "Segoe UI", "Tahoma", "Verdana"]
-SUB_LANGUAGES = ["Auto", "Dutch", "English", "French", "German", "Italian", "Polish", "Spanish"]
 
 # The lines of the clip `Flick` (Valorant, 30 s): (start, end, text, track). They agree with the speech of the
 # synthetic Discord and Mic lanes (SPEECH). Where 2 people speak at the same time, the later line waits.
@@ -3545,7 +3543,6 @@ def sub_list(
     lines: tuple[tuple[float, float, str, str], ...],
     editing: tuple[str, str] | None = None,
     tag: str = "",
-    language: str = "Auto · EN",
     more: str = "",
 ) -> str:
     """The lines of the clip as a list. `editing`: the user types in the selected line: the text before and after the caret."""
@@ -3569,7 +3566,7 @@ def sub_list(
     tip = TIP_SUB_LINES_MIX if tag else TIP_SUB_LINES
     return (
         f'<div class="sub-head"><span class="label">Lines</span>{data(str(len(lines)), "sub-count")}{tag_html}{help_tip("Lines", tip, _sub_tip)}'
-        f'<div class="sub-head-end">{select(language, "Language")}{more or icon_button("more", "More", attrs=OPENS_MENU)}</div></div>'
+        f'<div class="sub-head-end">{more or icon_button("more", "More", attrs=OPENS_MENU)}</div></div>'
         f'<ul class="sub-list" role="listbox" aria-label="Lines">{rows}</ul>'
     )
 
@@ -3648,10 +3645,6 @@ SUB_DOWNLOAD = button("Download", cls="btn--primary btn--large btn--block")
 SUB_CANCEL = button("Cancel", cls="btn--large btn--block")
 
 
-def sub_language_row(value: str = "Auto") -> str:
-    return f'<div class="panel-row"><span class="label">Language</span>{help_tip("Language", TIP_SUB_LANGUAGE, _sub_tip)}{select(value, "Language")}</div>'
-
-
 def sub_done_panel(
     lines: tuple[tuple[float, float, str, str], ...],
     style: str = "line",
@@ -3659,14 +3652,13 @@ def sub_done_panel(
     editing: tuple[str, str] | None = None,
     split: bool = False,
     tag: str = "",
-    language: str = "Auto · EN",
     more: str = "",
 ) -> str:
     """The Subtitles panel of a clip with subtitles: the style, the lines, and the actions of the selected line."""
     chosen = [(first, last) for first, last, _, state in lines if state == "is-selected"]
     last_line = bool(lines) and lines[-1][3] == "is-selected"
     line_tools = sub_tools(*chosen[0], split=split, join=not last_line) if chosen else ""
-    return sub_style(style, font=font) + sub_list(lines, editing, tag, language, more) + line_tools
+    return sub_style(style, font=font) + sub_list(lines, editing, tag, more) + line_tools
 
 
 FLICK = dict(
@@ -3811,7 +3803,7 @@ def editor_subtitles_running() -> str:
 
 def editor_subtitles_none() -> str:
     """The model found no speech in the voice tracks."""
-    panel = sub_bar("no-speech") + sub_language_row() + sub_actions(SUB_START, "Start", TIP_SUB_START)
+    panel = sub_bar("no-speech") + sub_actions(SUB_START, "Start", TIP_SUB_START)
     return subtitles_editor("Editor, subtitles, no speech found", panel)
 
 
@@ -3869,11 +3861,6 @@ def font_menu(selected: str, active: str = "") -> str:
     return f'<div class="menu menu--list" role="menu" aria-label="Font">{rows}</div>'
 
 
-def language_menu(selected: str) -> str:
-    """The list of the Language select: Auto first, then each language of the model by name."""
-    return menu([(name, "", "checked" if name == selected else "") for name in SUB_LANGUAGES], "menu--list", "Language")
-
-
 # ---- Settings > Subtitles.
 
 
@@ -3900,8 +3887,8 @@ def model_row(state: str, percent: int = 0) -> str:
     return sub_setting("Model", tip, control, f'data-model="{state}"')
 
 
-def subtitle_rows(model: str = "none", auto: bool = False, percent: int = 0, tip: str = "", language: str = "Auto") -> str:
-    """The 3 rows of Settings > Subtitles. `tip`: the row whose tooltip is open, "auto" or "language"."""
+def subtitle_rows(model: str = "none", auto: bool = False, percent: int = 0, tip: str = "") -> str:
+    """The 2 rows of Settings > Subtitles. `tip`: "auto" opens the tooltip of Auto subtitles."""
     ready = model == "ready"
     return (
         sub_setting(
@@ -3913,7 +3900,6 @@ def subtitle_rows(model: str = "none", auto: bool = False, percent: int = 0, tip
         )
         + model_row(model, percent)
         + (sub_bar("download", "") if model == "failed" else "")
-        + sub_setting("Language", TIP_SUB_LANGUAGE, select(language, "Language"), tip_open=tip == "language")
     )
 
 
@@ -4091,10 +4077,9 @@ def subtitles_sheet() -> str:
             panel_part("Mic is muted: its lines have a line through them", sub_list(muted, tag="") + sub_tools(9.0, 10.8)),
         )
         + row(
-            panel_part("The last line is selected: Join is off", sub_list(sub_states(WIDOW_LINES, 8), tag="Mix", language="Auto · EN") + sub_tools(25.5, 27.0, join=False)),
+            panel_part("The last line is selected: Join is off", sub_list(sub_states(WIDOW_LINES, 8), tag="Mix") + sub_tools(25.5, 27.0, join=False)),
             specimen("More menu of the panel", menu(SUBTITLE_MENU, aria="Subtitles")),
             specimen("Font list", font_menu(SUB_FONT, "Impact")),
-            specimen("Language list", language_menu("Auto")),
         )
         + doc("h2", "The model and the job, in the panel")
         + row(
@@ -4245,9 +4230,9 @@ PAGES = {
     "editor-subtitles-download": ("Editor: subtitles, download in progress", "The percent, the bar and Cancel", editor_subtitles_download),
     "editor-subtitles-failed": ("Editor: subtitles, download failed", "The info bar with Retry", editor_subtitles_failed),
     "editor-subtitles-running": ("Editor: subtitles, transcription in progress", "The job of this clip runs in the queue", editor_subtitles_running),
-    "editor-subtitles-none": ("Editor: subtitles, no speech found", "The info bar and the language", editor_subtitles_none),
+    "editor-subtitles-none": ("Editor: subtitles, no speech found", "The info bar and Start", editor_subtitles_none),
     "editor-subtitles-mix": ("Editor: subtitles of an old clip", "From the Mix track, with the tag Mix, and a line of 2 rows", editor_subtitles_mix),
-    "settings-subtitles": ("Settings: Subtitles", "Auto subtitles, Model and Language, with no model on the disk", settings_subtitles),
+    "settings-subtitles": ("Settings: Subtitles", "Auto subtitles and Model, with no model on the disk", settings_subtitles),
     "settings-subtitles-download": ("Settings: Subtitles, download in progress", "The row Model shows the progress", settings_subtitles_download),
     "settings-subtitles-failed": ("Settings: Subtitles, download failed", "The info bar below the row Model", settings_subtitles_failed),
     "settings-subtitles-ready": ("Settings: Subtitles, model ready", "Auto subtitles is on, and Remove gives the space back", settings_subtitles_ready),
