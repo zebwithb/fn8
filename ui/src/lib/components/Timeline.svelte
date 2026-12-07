@@ -343,7 +343,8 @@
     <div class="tl-row tl-row--highlights" role="group" aria-label="Highlights">
       <div class="tl-head"><span class="label">Highlights</span><span class="tl-head-data" data-content>{marks.length}</span></div>
       <div class="tl-body">
-        {#each marks as mark (mark.at_ms + mark.kind)}
+        <!-- The key is the place in the list: 2 kills in one sample of the detector have the same time and kind. -->
+        {#each marks as mark, index (index)}
           {@const name = `${mark.kind[0].toUpperCase()}${mark.kind.slice(1)}`}
           {@const word = mark.kind === "ace" || mark.kind === "clutch"}
           {@const end = word && (durationMs - mark.at_ms) / durationMs < 0.12}
@@ -498,7 +499,7 @@
     </div>
   {/each}
   <div class="tl-over" bind:this={over}>
-    {#each marks as mark (mark.at_ms + mark.kind)}
+    {#each marks as mark, index (index)}
       <div class="highlight-line" style:left={percent(mark.at_ms)}></div>
     {/each}
     {#each drops as drop (drop.start_ms)}
