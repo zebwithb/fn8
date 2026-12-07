@@ -366,6 +366,18 @@ pub struct AppInfo {
     pub config_path: Option<PathBuf>,
 }
 
+/// The answer of the command `export_logs`: the log zip in the Downloads folder.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogExport {
+    /// The zip, for example `C:\Users\Sam\Downloads\fn8-logs-2026-12-07-213005.zip`.
+    pub path: PathBuf,
+    /// Its size in bytes.
+    pub bytes: u64,
+    /// True when the zip is on the clipboard as a file (Ctrl+V in Discord attaches it).
+    /// `false` when the clipboard was busy: the zip is still in the Downloads folder.
+    pub copied: bool,
+}
+
 /// A newer version: the `update` of `fn8-update --check`. A complete package in the local
 /// update or download folder, or the newest signed release on GitHub.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

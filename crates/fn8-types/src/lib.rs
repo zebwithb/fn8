@@ -13,6 +13,7 @@ pub mod config;
 pub mod edit;
 pub mod events;
 pub mod ipc;
+pub mod logs;
 pub mod media;
 pub mod time;
 pub mod tracks;

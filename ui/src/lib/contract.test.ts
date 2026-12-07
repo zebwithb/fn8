@@ -60,8 +60,10 @@ import type {
   GamesConfig,
   HotkeyConfig,
   HotkeyTestResult,
+  KeyPress,
   OutputFormat,
   Part,
+  PressResult,
   QueuedExport,
   ModelState,
   FontFamily,
@@ -198,6 +200,21 @@ const advancedConfig = object<AdvancedConfig>({
 });
 const resolution = oneOf("auto", "720p", "1080p", "1440p", "2160p");
 
+const pressResult: Check = (v, at) => {
+  const kind = (v as { kind?: unknown } | null)?.kind;
+  const shapes: Record<PressResult["kind"], Check> = {
+    saving: object<Extract<PressResult, { kind: "saving" }>>({ kind: str }),
+    saved: object<Extract<PressResult, { kind: "saved" }>>({ kind: str, path: str, bytes: uint }),
+    buffer_off: object<Extract<PressResult, { kind: "buffer_off" }>>({ kind: str }),
+    test: object<Extract<PressResult, { kind: "test" }>>({ kind: str }),
+    save_failed: object<Extract<PressResult, { kind: "save_failed" }>>({ kind: str, reason: str }),
+    no_frames: object<Extract<PressResult, { kind: "no_frames" }>>({ kind: str }),
+  };
+  const check = shapes[kind as PressResult["kind"]];
+  if (!check) fail(`${at}.kind`, Object.keys(shapes).join(" | "), kind);
+  check(v, at);
+};
+
 const status = object<Status>({
   state: oneOf("off", "buffering", "saving", "error"),
   game: nullable(str),
@@ -207,6 +224,7 @@ const status = object<Status>({
   limit_bytes: uint,
   encoder: str,
   error: nullable(str),
+  last_press: nullable(object<KeyPress>({ key: str, at_ms: uint, buffer_on: bool, result: pressResult })),
 });
 
 const uiEvent: Check = (v, at) => {

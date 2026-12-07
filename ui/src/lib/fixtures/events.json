@@ -9,7 +9,38 @@
       "clip_seconds": 30,
       "limit_bytes": 20000000,
       "encoder": "h264_nvenc 1600x900 60 fps 4.94 Mbps",
-      "error": "Encoder stopped"
+      "error": "Encoder stopped",
+      "last_press": {
+        "key": "F8",
+        "at_ms": 1796675405000,
+        "buffer_on": true,
+        "result": {
+          "kind": "saved",
+          "path": "C:\\Users\\Sam\\Videos\\fn8\\Valorant\\Valorant 2026-12-07 21-30-05.mp4",
+          "bytes": 18420000
+        }
+      }
+    }
+  },
+  {
+    "type": "status",
+    "status": {
+      "state": "off",
+      "game": null,
+      "game_path": null,
+      "watching": true,
+      "clip_seconds": 30,
+      "limit_bytes": 20000000,
+      "encoder": "h264_nvenc 1600x900 60 fps 4.94 Mbps",
+      "error": null,
+      "last_press": {
+        "key": "F8",
+        "at_ms": 1796676000000,
+        "buffer_on": false,
+        "result": {
+          "kind": "buffer_off"
+        }
+      }
     }
   },
   {

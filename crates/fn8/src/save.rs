@@ -37,6 +37,23 @@ pub struct SaveTarget {
     pub normalize: bool,
 }
 
+/// The save error when the ring holds no clip at the press: no video, or no keyframe in the
+/// clip window. The press log reports it as "no frames".
+#[derive(Debug)]
+pub struct NoClip(pub fn8_ring::RingError);
+
+impl std::fmt::Display for NoClip {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the buffer has no clip yet")
+    }
+}
+
+impl std::error::Error for NoClip {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.0)
+    }
+}
+
 /// A clip on disk.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SavedClip {
@@ -162,7 +179,7 @@ pub fn save_stopped_clip(
 ) -> anyhow::Result<SavedClip> {
     let mut clip = ring
         .clip(press, Ticks::from_secs(i64::from(target.seconds)))
-        .context("the buffer has no clip yet")?;
+        .map_err(NoClip)?;
     let video = clip.info.video.clone();
     let track_audio = tracks.clip(clip.video[0].time, press);
     // The time zero of each possible MP4: the first video frame after 0, 1, 2 ... dropped GOPs.

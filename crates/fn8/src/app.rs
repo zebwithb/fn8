@@ -23,7 +23,7 @@ use fn8_shell::{Sounds, Tray, TrayCommand, copy_file_to_clipboard};
 use fn8_types::Ticks;
 use fn8_types::config::{AudioSource, CaptureMode, GamesConfig};
 use fn8_types::events::{GameEvent, InputEvent, RecorderState};
-use fn8_types::ipc::{Event, Request, Status};
+use fn8_types::ipc::{Event, PressResult, Request, Status};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, RECT};
 use windows::Win32::System::Threading::{
     CreateEventW, GetCurrentThread, INFINITE, SetEvent, SetThreadPriority,
@@ -39,11 +39,12 @@ use crate::cli::{Args, TestFault, USAGE};
 use crate::game::{ArmedGame, BufferRules, GameCommand, GameController, ScanStarter, Wanted};
 use crate::ipc::{IpcHost, IpcInput};
 use crate::out::say;
+use crate::press::{PressLog, PressTarget, SaveStart, on_save_key};
 use crate::recorder::{
     AudioInput, Fault, Health, Recorder, RecorderConfig, VideoInput, monitor_of_window,
     release_device,
 };
-use crate::save::{SaveTarget, SavedClip, save_clip, save_stopped_clip};
+use crate::save::{NoClip, SaveTarget, SavedClip, save_clip, save_stopped_clip};
 use crate::settings::{DESKTOP_NAME, ReloadPlan, RunSettings, config_path, load_config, resolve};
 use crate::win::{
     InstanceLock, MemoryUse, cpu_time, keep_mta_alive, memory_use, route_ctrl_c, trim_working_set,
@@ -124,7 +125,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     };
     crate::out::init(
         args.console,
-        crate::out::log_dir(|name| std::env::var_os(name).map(PathBuf::from)).as_deref(),
+        fn8_types::logs::log_dir(|name| std::env::var_os(name).map(PathBuf::from)).as_deref(),
     );
     crate::ffmpeg_log::route_to_tracing();
     keep_mta_alive();
@@ -249,6 +250,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         ipc,
         last_sent: None,
         hotkey_test_until: None,
+        presses: PressLog::default(),
         pending_rebuild: false,
         retry_at: None,
         faults,
@@ -495,6 +497,80 @@ struct SaveReport {
     clip: Option<(PathBuf, u64)>,
     /// Why the save failed, or `None`.
     error: Option<String>,
+    /// The buffer held no clip yet (`save::NoClip`).
+    no_frames: bool,
+}
+
+impl SaveReport {
+    /// The result for the press log.
+    fn press_result(&self) -> PressResult {
+        match (&self.error, &self.clip) {
+            (Some(_), _) if self.no_frames => PressResult::NoFrames,
+            (Some(reason), _) => PressResult::SaveFailed {
+                reason: reason.clone(),
+            },
+            (None, Some((path, bytes))) => PressResult::Saved {
+                path: path.clone(),
+                bytes: *bytes,
+            },
+            (None, None) => PressResult::SaveFailed {
+                reason: "no clip file".into(),
+            },
+        }
+    }
+}
+
+/// The line for a save request that did not come from the save key (the tray, the app,
+/// `--save-after`). A started save writes its own line later.
+fn say_save_start(start: SaveStart) {
+    match start {
+        SaveStart::Started => {}
+        SaveStart::Busy => say!("A save is still running: this request is ignored."),
+        SaveStart::BufferOff => say!("Buffer is off: clip not saved."),
+    }
+}
+
+/// Milliseconds since 1970-01-01 00:00 UTC, for `KeyPress::at_ms`.
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+/// The live recorder as the target of one save-key press.
+struct SaveKeyPress<'a> {
+    ctrl: &'a mut LiveController,
+    tray_model: &'a mut TrayStateMachine,
+    tray: Option<&'a Tray>,
+}
+
+impl PressTarget for SaveKeyPress<'_> {
+    fn buffer(&self) -> Option<String> {
+        self.ctrl
+            .recorder
+            .is_some()
+            .then(|| self.ctrl.buffer_name.clone())
+    }
+
+    fn take_key_test(&mut self) -> bool {
+        self.ctrl.hotkey_test_until.take().is_some()
+    }
+
+    fn key_test_pressed(&mut self) {
+        self.ctrl.send_event(Event::HotkeyPressed);
+    }
+
+    fn request_save(&mut self, press: Ticks) -> SaveStart {
+        self.ctrl.request_save(press)
+    }
+
+    fn save_while_off(&mut self) {
+        self.ctrl.save_while_off(self.tray_model, self.tray);
+    }
+
+    fn presses(&mut self) -> &mut PressLog {
+        &mut self.ctrl.presses
+    }
 }
 
 /// Runtime state of the live recorder and its periodic timers.
@@ -524,6 +600,8 @@ struct LiveController {
     last_sent: Option<Status>,
     /// The end of a running save-key test.
     hotkey_test_until: Option<Instant>,
+    /// The presses of the save key: the last one goes to the app (`Status::last_press`).
+    presses: PressLog,
     /// A reload needs a new recorder, but a save runs: start it after the save.
     pending_rebuild: bool,
     /// The next try to start the buffer after the GPU device was lost.
@@ -795,17 +873,17 @@ impl LiveController {
     }
 
     /// Starts a save of the clip at `press`: from the running buffer, or right after a switch
-    /// from the ring of the old source (`buffer::save_source`). `false` when no buffer runs.
-    fn request_save(&self, press: Ticks) -> bool {
+    /// from the ring of the old source (`buffer::save_source`). Writes no line: the caller
+    /// does.
+    fn request_save(&self, press: Ticks) -> SaveStart {
         let live = self
             .recorder
             .as_ref()
             .map(|rec| (rec, self.buffer_name.as_str()));
         let Some(source) = save_source(live, self.previous.as_ref(), press) else {
-            say!("Buffer is off: clip not saved.");
-            return false;
+            return SaveStart::BufferOff;
         };
-        self.saver.request(SaveJob {
+        let started = self.saver.request(SaveJob {
             ring: source.ring,
             tracks: source.tracks,
             press: source.press,
@@ -822,7 +900,11 @@ impl LiveController {
             sounds: self.sounds.clone(),
             volume: self.settings.volume,
         });
-        true
+        if started {
+            SaveStart::Started
+        } else {
+            SaveStart::Busy
+        }
     }
 
     /// A save request while the buffer is off: error sound, the short tray notice, and an
@@ -900,6 +982,7 @@ impl LiveController {
             } else {
                 None
             },
+            last_press: self.presses.last().cloned(),
         }
     }
 
@@ -944,7 +1027,9 @@ impl LiveController {
                 self.publish_status(tray_model, true);
             }
             Request::SaveNow => {
-                if !self.request_save(qpc_now()) {
+                let start = self.request_save(qpc_now());
+                say_save_start(start);
+                if start == SaveStart::BufferOff {
                     self.save_while_off(tray_model, tray);
                 }
             }
@@ -1149,7 +1234,9 @@ impl LiveController {
 
 impl MenuTarget for LiveController {
     fn save_now(&mut self) -> bool {
-        self.request_save(qpc_now())
+        let start = self.request_save(qpc_now());
+        say_save_start(start);
+        start != SaveStart::BufferOff
     }
 
     fn stop_buffer(&mut self) {
@@ -1233,11 +1320,14 @@ fn main_loop(
                     return;
                 }
                 MainEvent::SaveKey(time) => {
-                    if ctrl.hotkey_test_until.take().is_some() {
-                        ctrl.send_event(Event::HotkeyPressed);
-                    } else if !ctrl.request_save(time) {
-                        ctrl.save_while_off(tray_model, tray);
-                    }
+                    let key = key_name(ctrl.settings.save_vk);
+                    let mut target = SaveKeyPress {
+                        ctrl: &mut *ctrl,
+                        tray_model: &mut *tray_model,
+                        tray,
+                    };
+                    let line = on_save_key(&mut target, &key, time, unix_ms());
+                    say!("{line}");
                 }
                 MainEvent::Game(event) => {
                     if let Some(cmd) = ctrl.games.on_event(&event, Instant::now())
@@ -1262,6 +1352,9 @@ fn main_loop(
                     }
                 }
                 MainEvent::SaveDone(report) => {
+                    if let Some(line) = ctrl.presses.save_done(report.press_result()) {
+                        say!("{line}");
+                    }
                     if let Some((path, bytes)) = report.clip {
                         ctrl.send_event(Event::ClipSaved { path, bytes });
                     }
@@ -1315,7 +1408,7 @@ fn main_loop(
         if ctrl.save_at.is_some_and(|at| now >= at) && !ctrl.auto_saved && ctrl.recorder.is_some() {
             ctrl.auto_saved = true;
             say!("--save-after: saving now.");
-            ctrl.request_save(qpc_now());
+            say_save_start(ctrl.request_save(qpc_now()));
         }
 
         if ctrl.stop_at.is_some_and(|at| now >= at) {
@@ -1811,6 +1904,7 @@ impl SaveJob {
                 let report = SaveReport {
                     clip: None,
                     error: Some(reason),
+                    no_frames: e.downcast_ref::<NoClip>().is_some(),
                 };
                 return (report, true);
             }
@@ -1833,6 +1927,7 @@ impl SaveJob {
             let report = SaveReport {
                 clip: file,
                 error: Some("clip is larger than the limit".into()),
+                no_frames: false,
             };
             return (report, true);
         }
@@ -1847,6 +1942,7 @@ impl SaveJob {
                     let report = SaveReport {
                         clip: file,
                         error: Some(format!("clipboard failed: {e}")),
+                        no_frames: false,
                     };
                     return (report, false);
                 }
@@ -1859,6 +1955,7 @@ impl SaveJob {
         let report = SaveReport {
             clip: file,
             error: None,
+            no_frames: false,
         };
         (report, false)
     }
@@ -1906,17 +2003,18 @@ impl Saver {
         self.busy.load(Ordering::Acquire)
     }
 
-    /// Starts `job`, unless a save runs.
-    fn request(&self, job: SaveJob) {
+    /// Starts `job`, unless a save runs. True when the save thread got the job.
+    fn request(&self, job: SaveJob) -> bool {
         if self.busy.swap(true, Ordering::AcqRel) {
-            say!("A save is still running: this key press is ignored.");
-            return;
+            return false;
         }
         if let Some(jobs) = &self.jobs
-            && jobs.send(job).is_err()
+            && jobs.send(job).is_ok()
         {
-            self.busy.store(false, Ordering::Release);
+            return true;
         }
+        self.busy.store(false, Ordering::Release);
+        false
     }
 
     /// Waits for a running save (at most 15 s), stops the thread and returns the number of

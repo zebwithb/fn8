@@ -115,6 +115,18 @@
 //!   the edits again (`get_clip_edits`). `Auto subtitles` (`subtitles.auto`): each
 //!   [`UiEvent::ClipSaved`] adds an automatic job ([`ExportQueue::clip_saved`]), and the start
 //!   of the app adds the jobs that a closed app left ([`ExportQueue::resume_auto_subtitles`]).
+//! - Logs (WP-LG1, Settings > App, row `Logs`): [`app_log`] writes `fn8-ui.log` next to the
+//!   recorder log, with the same rotation (5 files, `fn8_types::logs`), and to stderr when the
+//!   app has one. The commands: `log_folder` (the path of `%LOCALAPPDATA%\fn8\logs`, not
+//!   scrubbed; `FN8_LOG_DIR` when set), `open_log_folder` (File Explorer) and `export_logs` →
+//!   [`LogExport`] `{ path, bytes, copied }` or [`LogExportError`] (JSON tag `kind`:
+//!   `disk_full`, `no_access`, `other { message }`): [`log_export`] writes `fn8-logs-<YYYY-MM-DD-HHMMSS>.zip` into the
+//!   Downloads folder (`summary.txt` first, `logs/` with every `fn8*.log`, `config.toml`,
+//!   `system.txt` of [`pc_facts`], `status.json`; the user name and the PC name become
+//!   `<user>` and `<pc>`) and puts it on the clipboard as a file (`copied` false when the
+//!   clipboard does not take it; a failed export leaves no part of a zip and does not touch
+//!   the clipboard; it works while the recorder does not run). The summary reads
+//!   `Status::last_press` (`fn8_types::ipc::KeyPress`) for the last press of the save key.
 //!
 //! The frontend lives in `ui/`. `ui/src/lib/types.ts` mirrors the JSON of
 //! these types, and `tests/contract.rs` writes the fixtures that its tests read.
@@ -122,6 +134,7 @@
 #[cfg(not(windows))]
 compile_error!("fn8-ui is a Windows app: it needs the Windows shell, clipboard and window manager");
 
+pub mod app_log;
 pub mod backend;
 mod clipboard;
 pub mod close_rule;
@@ -132,6 +145,8 @@ pub mod error;
 pub mod export_queue;
 pub mod games;
 pub mod gpus;
+pub mod log_export;
+pub mod pc_facts;
 pub mod real;
 mod shell_icons;
 pub mod single_instance;
@@ -150,12 +165,13 @@ pub use close_rule::{CloseAction, CloseRule};
 pub use commands::AppState;
 pub use error::BackendError;
 pub use export_queue::{ExportQueue, ExportTask, SubtitlesTask};
+pub use log_export::LogExportError;
 pub use real::{RealBackend, RealPaths, RecycleBin};
 pub use single_instance::{SingleInstanceGuard, UI_INSTANCE_MUTEX, focus_running_window};
 pub use types::{
     AppInfo, ClipCopy, ClipFilter, ClipSort, DeletedClip, EditedVersion, ExportOutput,
     ExportPrediction, ExportPredictionRequest, ExportRequest, ExportState, ExportTarget, FileFacts,
-    GameProgram, GameScan, GpuInfo, HotkeyTestResult, InputDevice, JobKind, LibraryClip,
+    GameProgram, GameScan, GpuInfo, HotkeyTestResult, InputDevice, JobKind, LibraryClip, LogExport,
     QueuedExport, RunningProgram, StorageUsage, SubtitlesRequest, SubtitlesStart, TrackAudio,
     UI_EVENT, UiEvent, UpdateInfo, edits_match, has_edits, predict_export_budget, profile_encoding,
     vk_to_label,
@@ -320,6 +336,9 @@ pub fn run_with_backend(
             commands::set_frame_theme,
             commands::open_config,
             commands::start_recorder,
+            commands::log_folder,
+            commands::open_log_folder,
+            commands::export_logs,
             commands::play_save_sound,
             commands::running_programs,
             commands::scan_games,

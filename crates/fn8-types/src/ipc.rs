@@ -65,6 +65,43 @@ pub struct Status {
     /// For example "h264_nvenc 1600x900 60 fps 4.94 Mbps".
     pub encoder: String,
     pub error: Option<String>,
+    /// The last press of the save key since the start of the recorder, or `None` when there
+    /// was none. A recorder of an older version sends no such field: it reads as `None`.
+    #[serde(default)]
+    pub last_press: Option<KeyPress>,
+}
+
+/// One press of the save key, as the recorder saw it (`docs/workplan/WP-LG1.md`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyPress {
+    /// The name of the save key, for example `F8`.
+    pub key: String,
+    /// The time of the press: milliseconds since 1970-01-01 00:00 UTC.
+    pub at_ms: u64,
+    /// True when a buffer ran at the press.
+    pub buffer_on: bool,
+    /// What the press did. `Saving` until the save ends.
+    pub result: PressResult,
+}
+
+/// What one press of the save key did: the row `Last F8` of Settings > App
+/// (`design/v2/spec.md` section 19.7). JSON: an object with the tag `kind`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PressResult {
+    /// The save started and did not end yet (`Saving`).
+    Saving,
+    /// The save wrote the clip `path` with `bytes` bytes.
+    Saved { path: PathBuf, bytes: u64 },
+    /// No buffer ran: no clip.
+    BufferOff,
+    /// The key test of the app (`Request::TestHotkey`) took the press: no save.
+    Test,
+    /// The save failed, the clip is over the limit or not on the clipboard, or another save
+    /// still ran. `reason` is the error text of the recorder.
+    SaveFailed { reason: String },
+    /// The buffer held no frames yet: no clip.
+    NoFrames,
 }
 
 #[cfg(test)]
@@ -122,5 +159,73 @@ mod tests {
             "{text}"
         );
         assert_eq!(serde_json::from_str::<Event>(&text).unwrap(), with_path);
+    }
+
+    /// The `Status` of a recorder before `last_press` (WP-LG1): the shape that an older app
+    /// parses.
+    #[derive(Debug, Deserialize)]
+    struct OldStatus {
+        state: RecorderState,
+        game: Option<String>,
+        clip_seconds: u32,
+        limit_bytes: u64,
+        encoder: String,
+        error: Option<String>,
+    }
+
+    #[test]
+    fn old_and_new_apps_and_recorders_parse_the_status_with_the_last_press() {
+        // A new app reads the status of an older recorder: no `last_press`.
+        let old = r#"{"state":"off","game":null,"game_path":null,"watching":true,"clip_seconds":30,"limit_bytes":20000000,"encoder":"","error":null}"#;
+        let status: Status = serde_json::from_str(old).unwrap();
+        assert_eq!(status.last_press, None);
+        assert!(status.watching);
+
+        // Each result kind goes over the pipe and back, and an older app reads each one.
+        let results = [
+            PressResult::Saving,
+            PressResult::Saved {
+                path: r"C:\Users\Sam\Videos\fn8\Valorant\Valorant 1.mp4".into(),
+                bytes: 18_420_000,
+            },
+            PressResult::BufferOff,
+            PressResult::Test,
+            PressResult::SaveFailed {
+                reason: "disk full".into(),
+            },
+            PressResult::NoFrames,
+        ];
+        for result in results {
+            let new = Status {
+                state: RecorderState::Buffering,
+                game: Some("Valorant".into()),
+                clip_seconds: 30,
+                limit_bytes: 20_000_000,
+                last_press: Some(KeyPress {
+                    key: "F8".into(),
+                    at_ms: 1_796_678_400_000,
+                    buffer_on: result != PressResult::BufferOff,
+                    result,
+                }),
+                ..Status::default()
+            };
+            let text = serde_json::to_string(&Event::Status(new.clone())).unwrap();
+            assert_eq!(
+                serde_json::from_str::<Event>(&text).unwrap(),
+                Event::Status(new)
+            );
+            let old: OldStatus =
+                serde_json::from_str(text.replacen(r#""type":"status","#, "", 1).as_str()).unwrap();
+            assert_eq!(old.state, RecorderState::Buffering);
+            assert_eq!(old.game.as_deref(), Some("Valorant"));
+            assert_eq!((old.clip_seconds, old.limit_bytes), (30, 20_000_000));
+            assert_eq!((old.encoder.as_str(), old.error), ("", None));
+        }
+
+        let text = serde_json::to_string(&PressResult::SaveFailed {
+            reason: "disk full".into(),
+        })
+        .unwrap();
+        assert_eq!(text, r#"{"kind":"save_failed","reason":"disk full"}"#);
     }
 }

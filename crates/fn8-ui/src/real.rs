@@ -1403,6 +1403,7 @@ mod tests {
                 limit_bytes: 20_000_000,
                 encoder: "h264_nvenc".into(),
                 error: None,
+                last_press: None,
             };
             while let Some(request) = conn.recv().unwrap() {
                 match request {
