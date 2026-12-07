@@ -841,6 +841,19 @@ mod tests {
     }
 
     #[test]
+    fn the_scrub_hides_the_own_speaker_name_but_never_the_word_you() {
+        assert_eq!(Scrubber::own_speaker_name("Mira"), "Mira");
+        assert_eq!(Scrubber::own_speaker_name(" you "), "");
+        let scrubber = Scrubber::new(&[Scrubber::own_speaker_name("Mira")], &[]);
+        assert_eq!(
+            scrubber.scrub(b"own_name = \"Mira\""),
+            b"own_name = \"<user>\""
+        );
+        let scrubber = Scrubber::new(&[Scrubber::own_speaker_name("You")], &[]);
+        assert_eq!(scrubber.scrub(b"you pressed F8"), b"you pressed F8");
+    }
+
+    #[test]
     fn the_time_converts_to_the_local_clock() {
         let stamp = Stamp::from_unix(NOW, 60);
         assert_eq!(stamp.date_clock(), "2026-12-07 21:30");
