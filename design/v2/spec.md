@@ -3339,7 +3339,7 @@ Each word has one example with invented numbers.
 | 1 | `Highlights` | Section of the settings. Second tab of the library. Lane of the editor. | The feature, and the list of the clips that fn8 saved by itself. One event is a highlight. | You play Valorant and press no key. After the match, the list `Highlights` has 8 clips. |
 | 2 | `Save highlights` | First row of Settings > Highlights, a switch | fn8 saves a clip by itself when a highlight happens | Off: only F8 saves a clip. On: fn8 also saves a clip when you kill 3 enemies. |
 | 3 | `Reads`, `Own recording only` | Second row of Settings > Highlights | What fn8 looks at to find a highlight | fn8 looks at the video that it records for the kill banner. It does not open the game. |
-| 4 | `Kill` | Row of Settings > Highlights, a switch. Label of a clip. | A clip that shows 1 kill of yours | You kill 1 enemy at 21:36:10, and your next kill is at 21:36:50. The clip has the label `KILL`. |
+| 4 | `Kill` | Row of Settings > Highlights, a switch. Label of a clip. | On: each kill of yours is in a clip. A clip that shows 1 kill has the label `KILL`. | You kill 1 enemy at 21:36:10, and your next kill is at 21:36:50. The clip has the label `KILL`. |
 | 5 | `Multi-kill`, and the labels `2 kills`, `3 kills` and so on | Row of Settings > Highlights, a switch. Label of a clip. | 2 or more kills of yours in the 30 s of 1 clip. The label counts them. | You kill at 0:17 and at 0:26. fn8 keeps 1 clip, label `2 KILLS`. It ends at 0:30. |
 | 6 | `Ace` | Row, a switch. Label. | You kill each of the 5 enemies in one round | Your 5th kill of the round: the clip has the label `ACE`. |
 | 7 | `Clutch` | Row, a switch. Label. | You win a round as the last player of your team who is alive | Your 4 teammates are dead, 2 enemies are alive, and your team wins the round. |
@@ -3363,7 +3363,7 @@ Each word has one example with invented numbers.
 
 No word of sections 1 to 19 goes away. `Sound` and `Cap` are words of the sections Save and Storage. In the section `Highlights` they mean the same for the highlights.
 
-`Highlight` and `Highlights` are 2 words: `Highlight` (section 18) is a color of the subtitles, `Highlights` are the clips that fn8 saves by itself. The row `Highlight` and the property `--sub-highlight` of section 18 did not change. One screen of the product can show both words: the editor of a clip with highlights has the lane `HIGHLIGHTS`, and its tab `Subtitles` has the row `HIGHLIGHT`. No mockup shows this state, because `editor-highlights.html` shows the tab `Export`. Question 11 of section 20.16 asks the owner.
+`Highlight` and `Highlights` are 2 words: `Highlight` (section 18) is a color of the subtitles, `Highlights` are the clips that fn8 saves by itself. The row `Highlight` and the property `--sub-highlight` of section 18 did not change. One screen of the product can show both words: the editor of a clip with highlights has the lane `HIGHLIGHTS`, and its tab `Subtitles` has the row `HIGHLIGHT`. No mockup shows this state, because `editor-highlights.html` shows the tab `Export`. Question 11 of section 20.16 has the decision: both words stay.
 
 ### 20.2 Mockups
 
@@ -3385,7 +3385,7 @@ No word of sections 1 to 19 goes away. `Sound` and `Cap` are words of the sectio
 | `library-highlights-lost.html` | The info bar `No detection` above the grid, with `Check update` and `Turn off` |
 | `editor-highlights.html` | The clip `3 KILLS` in the editor: the highlights lane with 3 diamonds, a line from each diamond through the video, the label and `Keep` in the header |
 | `tray-highlights.html` | A sheet: the line of the tray menu and the tooltip in each state, and the signs of a save |
-| `components-highlights.html` | A sheet: the rule of the clips in 9 pictures (6 cases and 3 weak results), each state of the card, the tabs (also with counts of 4 digits), the cap meter, the toolbars, the snackbars, the card menu, the Keys lists, the 5 top bars (1 with a long name of a game), the 5 states of a game, the 2 info bars, the lane with each kind of mark, the 2 symbols |
+| `components-highlights.html` | A sheet: the rule of the clips in 9 pictures (6 cases and 3 edge cases), each state of the card, the tabs (also with counts of 4 digits), the cap meter, the toolbars, the snackbars, the card menu, the Keys lists, the 5 top bars (1 with a long name of a game), the 5 states of a game, the 2 info bars, the lane with each kind of mark, the 2 symbols |
 
 The older mockups do not change: only `index.html` has 15 new links. `build.py` got 2 small additions in shared parts: `card()` reads the values `highlight` and `auto` of a clip, and `timeline()` has the parameter `highlights`. The 9 pictures of the rule come from the function `highlight_clips()` of `build.py`, which is the rule of section 20.3 in code. The build stops if the function gives other clips for a picture than the text of the picture says.
 
@@ -3408,9 +3408,9 @@ The rule is the choice of the owner (section 20.16, answer 2): the second clip s
 1. A highlight that counts starts a wait of 4 s. A highlight that counts in the wait starts the wait again. A lone kill starts a wait also when `Kill` is off and `Multi-kill` is on, because the next kill can make a clip `2 KILLS`.
 2. When the wait ends, fn8 looks at the last 30 s (`clip.seconds`). These 30 s are the clip. Thus the clip ends 4 s after the last highlight of the group, and that highlight is at 0:26 of a clip of 0:30.
 3. The label says what the clip shows. N of `<N> kills` is the count of the kills of the player in the 30 s of the clip, not in the group. The order of the labels is `Ace`, `Clutch`, `<N> kills`, `Kill`, `Death`. The clip gets the strongest label whose switch is on. If no label of the clip has its switch on, fn8 saves no clip.
-4. `Kill` is the label of a clip that shows 1 kill. `Multi-kill` is the switch of the labels `2 kills` and higher. Thus each label has 1 switch: a user who does not want the clips `DEATH` turns `Death` off.
+4. `Kill` on: each kill of the player is in a clip, and a clip that shows 1 kill has the label `Kill`. `Multi-kill` on: the kills in the 30 s of 1 clip go into 1 clip that counts them (`2 kills` and higher), and this clip can replace the older clips of these kills (rule 6). With `Multi-kill` off, a clip that shows 2 kills or more has the label `Kill`, and no clip replaces a clip: each kill makes a clip (case H). With `Kill` off, a lone kill makes no clip (case F). A user who does not want the clips `DEATH` turns `Death` off.
 5. The clip stores each highlight that it shows and that counts, with its kind and its time. These are the marks of the editor (section 20.7).
-6. Replace: after the save, fn8 looks at the older clips of the list `Highlights`. The new clip replaces an older clip if 2 conditions are true. The new clip shows each highlight of the older clip. And the first of these highlights is at 0:05 of the new clip or later (the lead). fn8 deletes the older clip for good, with no Recycle Bin, because the new clip shows the same highlights.
+6. Replace: after the save, fn8 looks at the older clips of the list `Highlights`. The new clip replaces an older clip if 2 conditions are true. The new clip shows each highlight of the older clip. And the first of these highlights is at 0:05 of the new clip or later (the lead). fn8 deletes the older clip for good, with no Recycle Bin, because the new clip shows the same highlights. 2 limits apply. With `Multi-kill` off, no clip replaces a clip (rule 4). And no clip replaces a clip with the label `Death`, because its use is the time before the death (case I).
 7. fn8 never replaces a clip that the user kept, opened in the editor, copied, renamed or selected, or that a job reads. Then both clips stay. A clip that the user opened, copied or renamed is safe from that time on. A selected clip is safe while it is selected.
 8. A replace shows no snackbar and plays no sound. In the window of fn8, the card of the new clip takes the place of the card of the older clip.
 9. The wait (4 s) and the lead (5 s) are not settings (section 20.15).
@@ -3425,17 +3425,17 @@ The 9 pictures of the sheet. Each of the 5 switches is on, if the row does not n
 | D | A slow ace: kills at 0:26, 0:33, 0:40, 0:59 and 1:02 | 2 clips: `3 KILLS` (kills 1 to 3) and `ACE` (kills 3 to 5). They share 8 s. The clips `KILL` and `2 KILLS` are replaced. | An ace that is longer than the clip length is not whole in 1 clip. This follows from choice 4 of the owner. |
 | E | 2 kills at 0:30 and 0:58 (28 s between them) | 2 clips `KILL`. They share 2 s. | The second clip starts at 0:32, after kill 1 |
 | F | `Kill` is off, `Multi-kill` is on (the default). 2 kills at 0:28 and 0:37. | No clip after kill 1. 1 clip `2 KILLS` after kill 2. | With the default switches, a multi-kill is 2 kills or more in 30 s |
-| G | 2 kills at 0:30 and 0:55 (25 s between them) | 2 clips: `KILL` and `2 KILLS`. Kill 1 is at 0:01 of the clip `2 KILLS`, so the first clip stays. | Weak result 1 |
-| H | `Kill` is on, `Multi-kill` is off. 2 kills at 0:28 and 0:37. | 1 clip `KILL` for kill 1. No clip for kill 2, because its clip shows 2 kills. | Weak result 2 |
-| I | The death of the player at 0:30, a kill at 0:48 | 1 clip `KILL` with 2 marks. It replaces the clip `DEATH`. | Weak result 3 |
+| G | 2 kills at 0:30 and 0:55 (25 s between them) | 2 clips: `KILL` and `2 KILLS`. Kill 1 is at 0:01 of the clip `2 KILLS`, so the first clip stays. | Edge case 1: decided, no change |
+| H | `Kill` is on, `Multi-kill` is off. 2 kills at 0:28 and 0:37. | 2 clips `KILL`. They share 21 s. | Edge case 2: decided, each kill makes a clip |
+| I | The death of the player at 0:30, a kill at 0:48 | 2 clips: `DEATH`, and `KILL` with 2 marks. They share 12 s. | Edge case 3: decided, no clip replaces a clip `DEATH` |
 
-The weak results of the rule, and a possible change for each. No change is in the design. Questions 8 to 10 of section 20.16 ask the owner about results 1 to 3.
+The weak results of the rule. The integrator decided results 1 to 3 on 2026-12-07, after the review of WP-AC2 (questions 8 to 10 of section 20.16). The owner can change each decision. Results 4 to 7 have no change in the design.
 
-| # | Weak result | Cases | Possible change |
+| # | Weak result | Cases | Decision, or a possible change |
 |---|---|---|---|
-| 1 | A label counts a kill in the first 5 s of the clip, which has almost no time before it. The older clip of that kill stays, so 2 clips show the kill. This happens for 2 kills with 21 to 26 s between them. | G | A kill counts for the label only at 0:05 of the clip or later. Then "the clip shows a kill" has 1 meaning for the label and for the replace, and case G gives 2 clips `KILL`. With the default switches it gives no clip. |
-| 2 | With `Kill` on and `Multi-kill` off, the second kill in 30 s is in no clip | H | With `Multi-kill` off, a clip with 2 kills or more gets the label `KILL`, and it replaces no clip |
-| 3 | A replace removes time before the first highlight: 26 s become 5 s in the worst case. This hurts a clip `DEATH` most, because its tooltip says "so that you can see how it happened". | B, I | No clip replaces a clip `DEATH` |
+| 1 | A label counts a kill in the first 5 s of the clip, which has almost no time before it. The older clip of that kill stays, so 2 clips show the kill. This happens for 2 kills with 21 to 26 s between them. | G | Decided: no change. With `Multi-kill` on, the label counts each kill that the clip shows. A label that leaves out a kill on the screen looks like a detection error. Not chosen: a kill counts only at 0:05 of the clip or later. Then case G gives no clip with the default switches. |
+| 2 | With `Kill` on and `Multi-kill` off, the second kill in 30 s was in no clip | H | Decided: changed (rule 4). With `Multi-kill` off, each kill makes a clip `KILL`, and no clip replaces a clip. |
+| 3 | A replace removes time before the first highlight: 26 s become 5 s in the worst case. This hurt a clip `DEATH` most, because its tooltip says "so that you can see how it happened". | B, I | Decided: changed for a death (rule 6). No clip replaces a clip `DEATH`. For a kill, the lead of 5 s is the least time before it. |
 | 4 | The count N follows `Length` of Settings > Clip, not the fight. With 120 s, 2 kills with 100 s between them are 1 clip `2 KILLS`. With 15 s, 2 kills with 12 s between them are 2 clips `KILL`. | F | Only kills in the last 30 s of a clip count, also in a longer clip |
 | 5 | A fight that is longer than the clip length gives 2 clips that share video, and no clip is whole | D | None with a fixed clip length (choice 4 of the owner) |
 | 6 | The label of a clip with a kill and a death is `KILL` | C | None. The 2 marks of the editor show both. |
@@ -3641,7 +3641,7 @@ The tray belongs to `fn8.exe`. The icons, the clicks and the items of the menu s
 | Settings, section list | `Highlights` | |
 | `Save highlights` | | `fn8 saves a clip by itself when a highlight happens in a supported game, and F8 works as before.` |
 | `Reads` | `Own recording only` | `fn8 looks only at its own recording, so it reads no game memory and puts nothing in the game.` |
-| `Kill` | | `A kill with no other kill of yours in the same clip.` |
+| `Kill` | | `Each kill of yours is in a clip.` |
 | `Multi-kill` | | `2 or more kills in the length of 1 clip: fn8 keeps 1 clip that counts them.` |
 | `Ace` | | `You kill each of the 5 enemies in one round.` |
 | `Clutch` | | `You win a round as the last player of your team who is alive.` |
@@ -3767,10 +3767,10 @@ What the screens need from the engine. The design works without each of them, wi
 | 8 | The tray: line 2 of the menu and the 2 tooltips of section 20.9, and no icon change at an automatic save | The tray shows nothing about the highlights |
 | 9 | The replace of section 20.3: after each automatic save, the engine compares the highlights of the new clip with the highlights of the older clips of the list, deletes each replaced clip for good, and tells the UI. The UI tells the engine when the user opens, copies, renames or selects a clip of the list, so that the engine does not replace it. | 2 kills with 9 s between them give 2 clips that share 21 s |
 
-The integrator decided 4 points on 2026-12-07 (brief of WP-AC2). Decisions 1, 3, 4, 6 and 8 have them.
+The integrator decided 4 points on 2026-12-07 (brief of WP-AC2). Decisions 1, 3, 4, 6 and 8 have them. After the review of WP-AC2, the integrator decided 3 edge cases of the rule on the same day (decisions 1 and 2, and questions 8 to 10 of section 20.16).
 
-1. The rule of the clips is in section 20.3. The owner chose it (answer 2). The integrator decided: the wait stays 4 s, and it is not a setting. The lead of 5 s for a replace is a number of the integrator. This package has no measurement that gives a better number, so 5 s stays. A smaller lead gives fewer pairs of clips as in case G, and less time before the first highlight. Weak result 3 names the case in which 5 s is short: a death.
-2. `Kill` is the label of a clip that shows 1 kill, not "each kill". `Multi-kill` is the switch of the labels `2 kills` and higher. Thus the 5 switches and the 5 labels match one to one. With both switches on, each kill is in a clip. With `Kill` on and `Multi-kill` off, it is not (case H).
+1. The rule of the clips is in section 20.3. The owner chose it (answer 2). The integrator decided: the wait stays 4 s, and it is not a setting. The lead of 5 s for a replace is a number of the integrator. This package has no measurement that gives a better number, so 5 s stays. A smaller lead gives fewer pairs of clips as in case G, and less time before the first highlight. For a death, 5 s is short. Thus no clip replaces a clip `DEATH` (section 20.3, rule 6).
+2. Decided by the integrator on 2026-12-07, after the review of WP-AC2: `Kill` is "each kill", as in the first form of the owner. With `Kill` on, each kill of the player is in a clip. `Multi-kill` puts the kills in the length of 1 clip into 1 clip that counts them, and only with `Multi-kill` on a clip replaces a clip. With `Kill` on and `Multi-kill` off, each kill makes a clip `KILL` (case H). A clip that shows 1 kill has the label `Kill`.
 3. Confirmed by the integrator: `Keep` moves the clip to `Clips`, and it does not set the star. With a storage cap (section 5.3, off by default) a kept clip can go to the Recycle Bin as each old clip. Only a favorite is safe from the storage cap.
 4. Confirmed by the integrator: `Save` in the editor keeps the clip (section 20.5). If it did not, the cap would take work of the user. The main button of a card of the list is `Keep`, and the keys K and N stay. The key of the 2 lists is H, because the word is `Highlights`.
 5. An expired clip goes to the Recycle Bin (the owner, answer 5). The engine uses the recycler of the library. The tests of the cap use a fake recycler and temp folders (`docs/workplan/COMMON.md`, rule 2.5). A replaced clip is deleted for good, so the engine also needs a delete that is not the recycler.
@@ -3787,12 +3787,12 @@ The integrator decided 4 points on 2026-12-07 (brief of WP-AC2). Decisions 1, 3,
 16. A replace deletes a file that the user did not delete. The order is: save the new clip, check that its file is whole, delete the older clip, apply the cap. If the save fails, the older clip stays.
 17. fn8 writes each clip that it replaces later (weak result 7). The cost of a save during a fight is not measured. WP-AC1 or the engine package must measure it before the build, because the FPS cost is the main goal.
 18. The status never cuts off the tag of the highlights, and a long name of a game gets `…` (section 20.6). The status of section 17 has no rule for a long name. A UI package can use `.status-text` and `.status-game` for each status.
-19. The word `Highlight` of section 18 stays (brief of WP-AC2). Question 11 of section 20.16 asks the owner.
+19. The word `Highlight` of section 18 stays (brief of WP-AC2). The integrator told the owner on 2026-12-07. The owner can say `rename`.
 20. `highlight_clips()` in `build.py` is the rule of section 20.3 in code, with the 9 cases of the sheet. The engine package can use the cases as tests.
 
 ### 20.16 Questions for the owner
 
-The owner answered questions 1 to 5 in a form (2026-12-07). The integrator decided questions 6 and 7 (section 20.15). Questions 8 to 11 are open.
+The owner answered questions 1 to 5 in a form (2026-12-07). The integrator decided questions 6 to 11 (section 20.15, and section 20.3 for questions 8 to 10). The owner can change each of these decisions.
 
 1. The look and the word: "Yes to the look. Call it Highlights."
 2. Two kills with 9 s between them: "B: 1 clip, label 2 KILLS. The second clip shows both kills, so it replaces the first clip." Not chosen: "A: 2 clips, each with the label KILL. They share 21 s."
@@ -3810,13 +3810,13 @@ The owner answered questions 1 to 5 in a form (2026-12-07). The integrator decid
 | 6 | The main button on a card of the list `Highlights` | `Keep` (`Copy` is Ctrl+C and in the `More` menu) | `Keep` (the integrator) |
 | 7 | Are the keys right? | K keeps. N goes to the next highlight. | K and N stay. H changes the list, because the word is `Highlights` (the integrator). |
 
-The open questions come from the weak results of section 20.3. Each has one example.
+Questions 8 to 10 come from the weak results of section 20.3. Each has one example.
 
-| # | Question, with an example | In the design now | The other answer |
+| # | Question, with an example | Decision of the integrator | Not chosen |
 |---|---|---|---|
-| 8 | You kill 2 enemies with 25 s between them. The second clip shows kill 1 in its first second. | 2 clips: `KILL` and `2 KILLS` | `Count from 0:05`: 2 clips `KILL`. A kill counts only if the clip shows 5 s or more before it. With `Kill` off, there is no clip. |
-| 9 | `Kill` is on, and `Multi-kill` is off. You kill 2 enemies with 9 s between them. | 1 clip `KILL` for kill 1. No clip for kill 2. | `Each kill`: 2 clips `KILL` that share 21 s |
-| 10 | `Death` is on. You die, and you kill an enemy 18 s later. | 1 clip `KILL`. It shows 8 s before your death. | `Keep DEATH`: 2 clips. `DEATH` shows 26 s before your death, and `KILL` shows the kill. No clip replaces a clip `DEATH`. |
+| 8 | You kill 2 enemies with 25 s between them. The second clip shows kill 1 in its first second. | 2 clips: `KILL` and `2 KILLS`. The label counts each kill that the clip shows. | `Count from 0:05`: 2 clips `KILL`. A kill counts only if the clip shows 5 s or more before it. With `Kill` off, there is no clip. |
+| 9 | `Kill` is on, and `Multi-kill` is off. You kill 2 enemies with 9 s between them. | `Each kill`: 2 clips `KILL` that share 21 s | 1 clip `KILL` for kill 1, and no clip for kill 2 |
+| 10 | `Death` is on. You die, and you kill an enemy 18 s later. | `Keep DEATH`: 2 clips. `DEATH` shows 26 s before your death, and `KILL` shows the kill. No clip replaces a clip `DEATH`. | 1 clip `KILL` that shows 8 s before your death |
 | 11 | The editor can show the lane `HIGHLIGHTS` and the row `HIGHLIGHT` of the subtitles (a color) on one screen. | Both words stay | `Rename the row`: the row of the subtitles gets a different word, for example `Pop color` |
 
 ### 20.17 Not in this version

@@ -4459,7 +4459,7 @@ TIP_SAVE_HIGHLIGHTS = "fn8 saves a clip by itself when a highlight happens in a 
 TIP_READS = "fn8 looks only at its own recording, so it reads no game memory and puts nothing in the game."
 # One row of Settings > Highlights for each kind of highlight, with its tooltip. The value is the default of the row.
 HIGHLIGHT_ROWS = {
-    "Kill": ("A kill with no other kill of yours in the same clip.", False),
+    "Kill": ("Each kill of yours is in a clip.", False),
     "Multi-kill": ("2 or more kills in the length of 1 clip: fn8 keeps 1 clip that counts them.", True),
     "Ace": ("You kill each of the 5 enemies in one round.", True),
     "Clutch": ("You win a round as the last player of your team who is alive.", True),
@@ -5060,19 +5060,21 @@ def highlight_clips(highlights: tuple[tuple[float, str], ...], on: frozenset[str
         shown = [item for item in counted if end - seconds <= item[0] <= end]
         kinds = {kind for _, kind in shown}
         kills = sum(kind in ("kill", "ace") for _, kind in shown)
+        merge = "Multi-kill" in on  # Multi-kill off: each kill makes a clip KILL, and no clip replaces a clip
         # The labels from the strongest to the weakest: (label, its switch, the clip shows it).
         labels = (
             ("Ace", "Ace", "ace" in kinds),
             ("Clutch", "Clutch", "clutch" in kinds),
             (f"{kills} kills", "Multi-kill", kills >= 2),
-            ("Kill", "Kill", kills == 1),
+            ("Kill", "Kill", kills >= 1),  # also the label of 2 kills or more while Multi-kill is off
             ("Death", "Death", "death" in kinds),
         )
         label = next((label for label, switch_name, shows in labels if shows and switch_name in on), "")
         if not label:
             continue  # no label of this clip has its switch on: fn8 saves no clip
         for older in clips:
-            if not older[2] and all(item in shown for item in older[3]) and older[3][0][0] >= end - seconds + LEAD:
+            # No clip replaces a clip DEATH: its use is the time before the death.
+            if merge and older[1] != "Death" and not older[2] and all(item in shown for item in older[3]) and older[3][0][0] >= end - seconds + LEAD:
                 older[2] = True
         clips.append([end, label, False, shown])
     return [(end, label, replaced) for end, label, replaced, _ in clips]
@@ -5106,28 +5108,28 @@ RULE_CASES = [
     ),
 ]
 
-# Results of the rule that the owner must judge. Section 20.3 of the spec gives a possible change for each.
-WEAK_CASES = [
+# Edge cases of the rule. The integrator decided each of them on 2026-12-07 (section 20.3 of the spec).
+EDGE_CASES = [
     (
-        "G. 2 kills with 25 s between them: the clip 2 KILLS shows kill 1 at 0:01, with no time before it. Thus the clip KILL stays, and kill 1 is in 2 clips.",
+        "G. 2 kills with 25 s between them: 2 clips. The clip 2 KILLS shows kill 1 at 0:01, so the clip KILL stays. The label counts each kill of the clip.",
         60,
         ((30, "kill"), (55, "kill")),
         ALL_ON,
         ["Kill", "2 kills"],
     ),
     (
-        "H. Kill is on and Multi-kill is off, 2 kills with 9 s between them: kill 2 is in no clip, because its clip shows 2 kills.",
+        "H. Kill is on and Multi-kill is off, 2 kills with 9 s between them: 2 clips KILL. Each kill makes a clip, and no clip replaces a clip.",
         60,
         ((28, "kill"), (37, "kill")),
         ALL_ON - {"Multi-kill"},
-        ["Kill"],
+        ["Kill", "Kill"],
     ),
     (
-        "I. Your death, and a kill 18 s later: the clip KILL replaces the clip DEATH. It shows 8 s before your death. The clip DEATH showed 26 s.",
+        "I. Your death, and a kill 18 s later: 2 clips. No clip replaces a clip DEATH, so it keeps its 26 s before your death.",
         60,
         ((30, "death"), (48, "kill")),
         ALL_ON,
-        ["Kill"],
+        ["Death", "Kill"],
     ),
 ]
 
@@ -5199,8 +5201,8 @@ def components_highlights() -> str:
             "sheet-lead",
         )
         + "".join(row(specimen(text, group_diagram(span, highlights, on, stays))) for text, span, highlights, on, stays in RULE_CASES)
-        + doc("h2", "Weak results of the rule (to judge)")
-        + "".join(row(specimen(text, group_diagram(span, highlights, on, stays))) for text, span, highlights, on, stays in WEAK_CASES)
+        + doc("h2", "Edge cases of the rule (decided by the integrator)")
+        + "".join(row(specimen(text, group_diagram(span, highlights, on, stays))) for text, span, highlights, on, stays in EDGE_CASES)
         + doc("h2", "Clip card: the label is a cell at the left of the length")
         + row(
             card_specimen("List Highlights: Keep is the main button, and the card has no star", sample),
