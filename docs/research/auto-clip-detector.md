@@ -8,7 +8,7 @@ Round 3 (WP-AC12, sections 27 to 37) labels full matches, changes the kill and d
 
 Round 4 (WP-AC14, sections 39 to 48) measures the rule of round 3 and the second set of numbers on new full matches, the settings of the game that can change the kill feed, a stretched picture and a source of 1440p. Section 49 is the review of round 4 by the integrator, with the decisions.
 
-Round 5 (WP-AC15, sections 50 to 62) counts the rows that look like an own row since the patch of the game of 2026-03-17 (the player as a helper, a teammate with a yellow portrait), builds a test for them (the frame of the own portrait), and measures the rule, the second set and this candidate on 4 new full matches. The candidate does not replace the rule.
+Round 5 (WP-AC15, sections 50 to 62) counts the rows that look like an own row since the patch of the game of 2026-03-17 (the player as a helper, a teammate with a yellow portrait), builds a test for them (the frame of the own portrait), and measures the rule, the second set and this candidate on 4 new full matches. The candidate does not replace the rule. Section 63 is the review of round 5 by the integrator, with the decisions.
 
 Question: can fn8 find the moments that the owner chose (kill, multi-kill, ace, clutch, death) in its own recording, with no program part in the game, at a low cost?
 
@@ -1540,3 +1540,53 @@ Not measured:
 6. The frame test on a source of 1440p with a helper row (2 rows in q01, both with 0 parts) and on a stretched picture.
 7. The time of the frame parts in Rust.
 8. `Ace`, `Clutch`, other game modes: not in this round.
+
+## 63. Review of round 5 by the integrator (2026-12-07)
+
+The integrator ran `eval.py` again, computed the features of the 4 new matches again from the region videos, counted the events with a count of its own, checked the labels of part B with the scan of section 38, and looked at the 2 sheets. Each number is a proxy (public videos).
+
+1. What the checks say.
+   1. `eval.py` again: exit code 1 and the same 150 lines as the stored output. Each line of the saved first run of part B is in it.
+   2. The candidate file is equal to its frozen copy. The labels and the list of the look-alike rows are equal to their copies from before the run. The file times give the order that the brief asks for: the frozen candidate, 16 minutes later the copies of the labels, 2.6 minutes later the first run on the new matches, 24 s later the sheet with the misses.
+   3. The features of the 4 new matches (8,640 samples), computed again from the region videos with the rule file of round 3 and a box limit of 0.10: 0 differences to the stored features. The rule file is equal to the frozen file of round 3.
+   4. A count of my own (found, late, false) from these features for the rule and for the second set, and from the events of the candidate, gives the numbers of section 56 for all 3.
+   5. Labels of part B. The scan with no box (arrow value 0.5 or more at an end of a row) finds 68 of 68 labels (17, 17, 16 and 18 in j01 to j04). Outside the label windows it gives 56 groups of 2 or more samples. 20 groups are at a row of the look-alike list of section 52: I looked at 8 of them, and each one is the kind of row that the list says. 36 groups are at no label: I looked at each one, and 0 are own rows (objects of the maps, graphs that an uploader shows in the region, rows of other players). 1 of these rows has the teammate with the yellow portrait as a helper, and the list does not have it. It changes no count.
+   6. The sheet with the 10 misses, late events and false events agrees with section 57.
+   7. A correction of section 49, point 5: part A of round 4 has 6 helper rows with the yellow mark of the player, not 7. The row at h01 129.5 s has no helper icon of the player. Section 52 has the right count.
+
+2. **Decision: the rule of round 3 stays in fn8. No port follows this round, and the package with the rule does not change.** The decision rule of the brief says no: 4 false events of the candidate against 1 of the rule. Its purpose says no too. Each of the 4 is an event at a row of another player: 3 death events at rows with the teammate with the yellow portrait as the victim, and 1 kill event at a row with that teammate as the killer. None is an own row at another time.
+
+3. The second set of numbers replaces the rule for no side. It stays in the log of the recorder. Section 49, point 4 left the death rows open. Part B closes that: the second set has 4 false deaths in 1.20 hours, each at a row with the teammate with the yellow portrait as the victim. That portrait is at the right end of the row, where the own mark of a death row is. So a log of live matches with no such event is not enough for the lower box limit. The death rows stay with the rule until a test for the yellow portrait passes on matches that nobody looked at.
+
+4. The rule on the 3 sets of full matches that were new for it. The rule was fixed before each run. The counting is the counting of round 5: found, late, false.
+
+   | Set | Hours | Kills found + late | False kills | Deaths found + late | False deaths | Multi-kill clips with the right count, clips with no real multi-kill |
+   |---|---|---|---|---|---|---|
+   | Report part of round 3 (4 matches) | 1.03 | 59 + 1 of 60 | 1 | 31 + 0 of 36 | 0 | 22 of 22, 1 |
+   | Part A of round 4 (3 matches) | 0.90 | 31 + 0 of 31 | 2 | 25 + 2 of 27 | 0 | 7 of 7, 1 |
+   | Part B of round 5 (4 matches) | 1.20 | 42 + 0 of 42 | 0 | 23 + 1 of 26 | 1 | 8 of 8, 0 |
+   | Sum (11 matches) | 3.13 | 132 + 1 of 133 | 3 = 0.96 for each hour | 79 + 3 of 89 = 92.1% | 1 = 0.32 for each hour | 37 of 37, 2 |
+
+   1. Kills: 133 of 133 are found or late. The false kills are at the limit of 1 for each hour, not under it.
+   2. Deaths: 82 of 89 are found or late. The 7 deaths with no event are in 2 matches: 5 in f03 and 2 in j01. The 2 of j01 are under a screen effect (section 57).
+   3. The 3 false events in the 7 matches of today's game are at look-alike rows (section 62, point 2).
+
+5. The confirm limit stays at 3.0 s. A limit of 4.0 s changes 1 kill and 1 death for the rule on all data (section 62, point 5). It leaves 1 s or less of the 5 s that the ring of the recorder keeps more than the clip length.
+
+6. No log value of the frame test goes into the build now (section 62, point 6). It needs the frame parts in Rust, a parity check and a new package, and the test reads its lines at a place that the next try changes (section 58, point 5). The log of the build has the numbers of each highlight and of each event of the second set. That is enough for the first live matches.
+
+7. No round on public videos follows now.
+   1. Rounds 4 and 5 each built a test for the cause that the round before found, and each test failed on new matches by a new cause: the second set by pale walls behind a yellow portrait, the frame test by the place of its lines. The cases that matter are rare in public videos: a pale wall behind a row, the agent with the yellow portrait in the own team, helper rows. Both matches with that teammate come from 1 uploader.
+   2. The rule did not change in these 2 rounds, and its numbers are stable on 3 sets (point 4).
+   3. The first live matches answer a question that no public video answers: where the own rows and the look-alike rows are on pictures with no compression. The log has the numbers of each highlight, and each event of the second set that is not at an own row is a look-alike over 0.20 (section 49, point 10). If the log shows a false event, the saved clip shows its row.
+
+8. Round 6 starts after the first live matches. Its plan now:
+   1. The place of the row from the 2 colour plates, and the frame lines inside that row (section 58, point 5). The guard of section 58 is the second option.
+   2. Data: the clips that fn8 saved in the live matches (the automatic clips and the clips of the save key, private test clips), and new public matches from 2 or more uploaders, with pale maps and that teammate.
+   3. The numbers of a highlight in the log come from the live picture. The same row in the saved clip gives the numbers of a compressed picture. The difference is the proxy error of a clip of fn8. It is not measured yet.
+   4. If the clips are not enough: a measurement switch of the recorder that keeps each picture of the rule (410 x 176 pixels, 2 each second, about 1 GB for a match) in a file on the PC. It is off by default and it uploads nothing. It is a new behaviour (fn8 keeps pictures of the game that are not a clip), so it needs a yes of the owner first. Not built.
+
+9. Lessons.
+   1. The proof on matches that nobody looked at stopped a port 2 times: the second set in round 4 (by its margin to the look-alikes), the candidate in round 5 (by its count). Each change of the rule keeps this proof.
+   2. A list of the look-alike rows by eye, with each kill feed row 1 time and no detector, is a check of its own. It agrees with my scan of round 4 in each row but 1 (point 1.7).
+   3. A test that reads lines near a row needs the place of the row from the row. A place from the yellow box moves with the yellow that the test must judge.
