@@ -1,7 +1,10 @@
-//! Parity of the Rust rule with the Python rule of WP-AC1 on private test clips. The data is not in
-//! the repository: the folder in the environment variable `FN8_HIGHLIGHTS_PRIVATE` holds the
-//! region pictures (raw BGRA, 410x252, 2 samples each second), the box values and the events of
-//! the Python rule, the labels, and the Lab values of OpenCV. The tests print counts only.
+//! Parity of the Rust rule with the Python rule of round 2 (WP-AC4) on private test clips. The
+//! data is not in the repository: the folder in the environment variable `FN8_HIGHLIGHTS_PRIVATE`
+//! holds, for each clip, the kill feed pictures at 2 samples each second (`<clip>.bgr`: BGR, 410
+//! wide, the top rows that the rule reads), the box values (`<clip>.slots`) and the rows
+//! (`<clip>.rows`) of the Python rule for each sample, and in `events.json` the Python events,
+//! the labels and the score of `eval.py`. `lab_opencv.bin` holds the Lab values of OpenCV. The
+//! tests print counts only.
 //!
 //! Run: `scripts\low.cmd cargo test -p fn8-highlights --release -- --ignored private_`.
 
@@ -78,42 +81,156 @@ fn times(value: &Value) -> Vec<f64> {
         .collect()
 }
 
-#[derive(Default, Debug)]
-struct Score {
-    kills: usize,
-    kills_found: usize,
-    kills_false: usize,
-    deaths: usize,
-    deaths_found: usize,
-    deaths_false: usize,
-    kills_while_dead: usize,
+fn spans(value: &Value) -> Vec<(f64, f64)> {
+    value
+        .as_array()
+        .expect("a list of spans")
+        .iter()
+        .map(|s| (s[0].as_f64().unwrap(), s[1].as_f64().unwrap()))
+        .collect()
 }
 
+/// `in_any` of `eval.py`.
+fn in_any(t: f64, spans: &[(f64, f64)]) -> bool {
+    spans.iter().any(|&(a, b)| a <= t && t <= b)
+}
+
+/// The counts of `score` of `eval.py`.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+struct Score {
+    kills: u64,
+    kills_found: u64,
+    kills_false: u64,
+    kills_while_dead: u64,
+    deaths: u64,
+    deaths_found: u64,
+    deaths_false: u64,
+}
+
+impl Score {
+    fn add(&mut self, other: Score) {
+        self.kills += other.kills;
+        self.kills_found += other.kills_found;
+        self.kills_false += other.kills_false;
+        self.kills_while_dead += other.kills_while_dead;
+        self.deaths += other.deaths;
+        self.deaths_found += other.deaths_found;
+        self.deaths_false += other.deaths_false;
+    }
+
+    fn from_json(v: &Value) -> Score {
+        let n = |k: &str| v[k].as_u64().expect(k);
+        Score {
+            kills: n("kills"),
+            kills_found: n("kills_found"),
+            kills_false: n("kills_false"),
+            kills_while_dead: n("kills_while_dead"),
+            deaths: n("deaths"),
+            deaths_found: n("deaths_found"),
+            deaths_false: n("deaths_false"),
+        }
+    }
+
+    fn print(&self, name: &str) {
+        println!(
+            "{name}: kills found {}/{}, false kills {}; deaths found {}/{}, false deaths {}; false kills while dead {}",
+            self.kills_found,
+            self.kills,
+            self.kills_false,
+            self.deaths_found,
+            self.deaths,
+            self.deaths_false,
+            self.kills_while_dead
+        );
+    }
+}
+
+/// `score` of `eval.py` for one clip, with the kill and death events of the rule (seconds).
+fn score(m: &Value, kills: &[f64], deaths: &[f64]) -> Score {
+    let ignore = m["ignore_before"].as_f64().unwrap();
+    let window = times(&m["window"]);
+    let window = (window[0], window[1]);
+    let ignore_kills = spans(&m["ignore_kills"]);
+    let ignore_deaths = spans(&m["ignore_deaths"]);
+    let dead = spans(&m["dead"]);
+    let kills_pre = m["kills_pre"].as_bool().unwrap();
+    // A row in the last 1.0 s cannot show in enough samples: its label is not required.
+    let end = m["duration_s"].as_f64().unwrap() - 1.0;
+
+    let kills: Vec<f64> = kills
+        .iter()
+        .copied()
+        .filter(|&t| t >= ignore && !in_any(t, &ignore_kills))
+        .collect();
+    let kill_labels: Vec<f64> = times(&m["kills"])
+        .into_iter()
+        .filter(|&t| t <= end)
+        .collect();
+    let (kills_found, mut kills_free) = matched(&kill_labels, &kills, window);
+    kills_free.retain(|&t| !(kills_pre && t <= 1.5));
+    let deaths: Vec<f64> = deaths
+        .iter()
+        .copied()
+        .filter(|&t| t >= ignore && !in_any(t, &ignore_deaths))
+        .collect();
+    let death_labels = times(&m["deaths"]);
+    let (deaths_found, deaths_free) = matched(&death_labels, &deaths, window);
+    Score {
+        kills: kill_labels.len() as u64,
+        kills_found: kills_found as u64,
+        kills_false: kills_free.len() as u64,
+        kills_while_dead: kills_free.iter().filter(|&&t| in_any(t, &dead)).count() as u64,
+        deaths: death_labels.len() as u64,
+        deaths_found: deaths_found as u64,
+        deaths_false: deaths_free.len() as u64,
+    }
+}
+
+/// WP-AC11 tests 6, 7 and 8: the Rust rule gives the box values, the rows and the events of the
+/// Python rule of round 2 in each sample, and the rows of section 14 of the research document.
 #[test]
 #[ignore = "private data: FN8_HIGHLIGHTS_PRIVATE"]
-fn private_parity_with_the_python_rule() {
+fn private_parity_with_the_python_rule_of_round_2() {
     let dir = folder();
     let meta: Value =
         serde_json::from_slice(&std::fs::read(dir.join("events.json")).expect("events.json"))
             .expect("json");
     let (w, h) = (410usize, 252usize);
+    let mut bgra = vec![255u8; w * h * 4];
     let (mut report, mut all) = (Score::default(), Score::default());
-    let (mut samples, mut slot_samples_differ, mut event_differ, mut bar_samples) =
+    let (mut clips, mut samples, mut picture_bytes) = (0usize, 0usize, 0u64);
+    let (mut slots_differ, mut rows_differ, mut events_differ, mut scores_differ) =
         (0usize, 0usize, 0usize, 0usize);
-    for (video, m) in meta.as_object().expect("an object") {
-        let frames = std::fs::read(dir.join(format!("{video}.bgra"))).expect("frames");
-        let python_slots = std::fs::read(dir.join(format!("{video}.slots"))).expect("slots");
+    let (mut bar_samples, mut kill_events, mut death_events) = (0usize, 0usize, 0usize);
+    for (clip, m) in meta["videos"].as_object().expect("videos") {
+        let frames = std::fs::read(dir.join(format!("{clip}.bgr"))).expect("pictures");
+        let python_slots = std::fs::read(dir.join(format!("{clip}.slots"))).expect("slots");
+        let python_rows = std::fs::read(dir.join(format!("{clip}.rows"))).expect("rows");
         let count = m["samples"].as_u64().expect("samples") as usize;
-        assert_eq!(frames.len(), count * w * h * 4);
-        assert_eq!(python_slots.len(), count * 6 * 2 * 5 * 4);
+        let rows = m["rows"].as_u64().expect("rows") as usize;
         let step = m["step_s"].as_f64().expect("step");
+        assert!(rows <= h);
+        assert_eq!(frames.len(), count * rows * w * 3);
+        assert_eq!(python_slots.len(), count * 6 * 2 * 5 * 4);
+        assert_eq!(python_rows.len(), count * 2 * 6 * 2);
+        picture_bytes += frames.len() as u64;
 
         let mut detector = KillFeedDetector::default();
+        assert!(rows >= detector.rule().rows_used());
         let (mut kills, mut deaths) = (Vec::new(), Vec::new());
         for i in 0..count {
+            let frame = &frames[i * rows * w * 3..][..rows * w * 3];
+            for (dst, src) in bgra
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(frame.as_chunks::<3>().0)
+            {
+                dst[..3].copy_from_slice(src);
+            }
             let at = Ticks((i as f64 * step * Ticks::PER_SECOND as f64).round() as i64);
             let picture = FeedPicture {
-                bgra: &frames[i * w * h * 4..][..w * h * 4],
+                bgra: &bgra,
                 width: w as u32,
                 height: h as u32,
                 stride: w * 4,
@@ -140,102 +257,72 @@ fn private_parity_with_the_python_rule() {
                         .flat_map(|b| [b.score, b.x, b.ally, b.side, b.top])
                 })
                 .collect();
-            slot_samples_differ += usize::from(have != want);
+            slots_differ += usize::from(have != want);
+            let want: Vec<i32> = python_rows[i * 24..][..24]
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&b| i32::from(i16::from_le_bytes(b)))
+                .collect();
+            let (kill_rows, death_rows) = detector.rows();
+            let mut have: Vec<i32> = Vec::with_capacity(12);
+            for side_rows in [kill_rows, death_rows] {
+                have.extend(
+                    side_rows
+                        .iter()
+                        .copied()
+                        .chain(std::iter::repeat(-1))
+                        .take(6),
+                );
+            }
+            rows_differ += usize::from(have != want || kill_rows.len() > 6 || death_rows.len() > 6);
             bar_samples += usize::from(detector.no_detection());
             samples += 1;
         }
-        kills.sort_by(f64::total_cmp);
-        deaths.sort_by(f64::total_cmp);
-        let ignore = m["ignore_before"].as_f64().unwrap_or(0.0);
-        kills.retain(|&t| t >= ignore);
-        deaths.retain(|&t| t >= ignore);
-        let mut py_kills = times(&m["py_kills"]);
-        let mut py_deaths = times(&m["py_deaths"]);
-        py_kills.retain(|&t| t >= ignore);
-        py_deaths.retain(|&t| t >= ignore);
-        event_differ += usize::from(kills != py_kills) + usize::from(deaths != py_deaths);
+        // Both lists are in the order of the samples that confirm the rows (`track_events` of
+        // Python appends each event when its row is confirmed), not sorted by time.
+        kill_events += kills.len();
+        death_events += deaths.len();
+        events_differ += usize::from(kills != times(&m["py_kills"]))
+            + usize::from(deaths != times(&m["py_deaths"]));
+        clips += 1;
 
-        let window = times(&m["window"]);
-        let window = (window[0], window[1]);
-        let kill_labels = times(&m["kills"]);
-        let death_labels = times(&m["deaths"]);
-        let dead: Vec<(f64, f64)> = m["dead"]
-            .as_array()
-            .expect("dead")
-            .iter()
-            .map(|span| (span[0].as_f64().unwrap(), span[1].as_f64().unwrap()))
-            .collect();
-        let (kills_found, kills_free) = matched(&kill_labels, &kills, window);
-        let (deaths_found, deaths_free) = matched(&death_labels, &deaths, window);
-        let while_dead = kills_free
-            .iter()
-            .filter(|&&t| dead.iter().any(|&(a, b)| a <= t && t <= b))
-            .count();
-        let add = |s: &mut Score| {
-            s.kills += kill_labels.len();
-            s.kills_found += kills_found;
-            s.kills_false += kills_free.len();
-            s.deaths += death_labels.len();
-            s.deaths_found += deaths_found;
-            s.deaths_false += deaths_free.len();
-            s.kills_while_dead += while_dead;
-        };
-        add(&mut all);
-        if m["part"] == "report" {
-            add(&mut report);
+        let s = score(m, &kills, &deaths);
+        scores_differ += usize::from(s != Score::from_json(&m["py_score"]));
+        if m["rates"].as_bool().unwrap() {
+            all.add(s);
+            if m["part"] == "report" {
+                report.add(s);
+            }
         }
     }
     println!(
-        "samples: {samples}; samples whose box values differ from Python: {slot_samples_differ}; event lists that differ: {event_differ}; samples with \"No detection\" (black bars): {bar_samples}"
+        "clips: {clips}; samples: {samples}; picture data: {picture_bytes} bytes; Rust events: {kill_events} kills, {death_events} deaths"
     );
     println!(
-        "report part: kills found {}/{}, false kills {}; deaths found {}/{}, false deaths {}",
-        report.kills_found,
-        report.kills,
-        report.kills_false,
-        report.deaths_found,
-        report.deaths,
-        report.deaths_false
+        "samples whose box values differ from Python: {slots_differ}; samples whose rows differ: {rows_differ}; event lists that differ: {events_differ}; clips whose score differs: {scores_differ}; samples with \"No detection\" (black bars): {bar_samples}"
     );
-    println!(
-        "all data: kills found {}/{}, false kills {}; deaths found {}/{}, false deaths {}; kills while dead {}",
-        all.kills_found,
-        all.kills,
-        all.kills_false,
-        all.deaths_found,
-        all.deaths,
-        all.deaths_false,
-        all.kills_while_dead
-    );
-    assert_eq!(report.kills, 38);
-    assert!(
-        report.kills_found >= 36,
-        "kills found {}/38",
-        report.kills_found
-    );
-    assert!(
-        report.kills_false <= 1,
-        "false kills {}",
-        report.kills_false
-    );
-    assert_eq!(report.deaths, 15);
-    assert!(
-        report.deaths_found >= 13,
-        "deaths found {}/15",
-        report.deaths_found
-    );
-    assert!(
-        report.deaths_false <= 2,
-        "false deaths {}",
-        report.deaths_false
-    );
-    assert_eq!(all.kills_while_dead, 0);
-    assert_eq!(
-        event_differ, 0,
-        "the Rust events differ from the Python events"
-    );
-    assert_eq!(
-        slot_samples_differ, 0,
-        "the Rust box values differ from the Python box values"
-    );
+    report.print("report part");
+    all.print("all data");
+    // Test 8: the exported pictures stay under 3 GB.
+    assert!(picture_bytes < 3_000_000_000, "{picture_bytes} bytes");
+    assert_eq!(slots_differ, 0, "the Rust box values differ from Python");
+    assert_eq!(rows_differ, 0, "the Rust rows differ from Python");
+    assert_eq!(events_differ, 0, "the Rust events differ from Python");
+    assert_eq!(scores_differ, 0, "a score of a clip differs from eval.py");
+    assert_eq!(report, Score::from_json(&meta["totals"]["report"]));
+    assert_eq!(all, Score::from_json(&meta["totals"]["all"]));
+    // Test 7: the rows of section 14 of the research document.
+    let row = |s: &Score| {
+        (
+            s.kills_found,
+            s.kills,
+            s.kills_false,
+            s.deaths_found,
+            s.deaths,
+            s.deaths_false,
+        )
+    };
+    assert_eq!(row(&report), (98, 107, 3, 15, 17, 1), "report part");
+    assert_eq!(row(&all), (184, 201, 5, 25, 29, 1), "all data");
 }

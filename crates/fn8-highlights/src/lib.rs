@@ -1,6 +1,7 @@
 //! Highlights: fn8 finds kills and deaths of the player in its own recording, and saves a clip by
-//! itself (`design/v2/spec.md` section 20, `docs/research/auto-clip-detector.md`). Work package
-//! WP-AC3 (`docs/workplan/WP-AC3.md`).
+//! itself (`design/v2/spec.md` section 20, `docs/research/auto-clip-detector.md`). Work packages
+//! WP-AC3 (`docs/workplan/WP-AC3.md`) and WP-AC11 (`docs/workplan/WP-AC11.md`: the rule changes
+//! of round 2).
 //!
 //! The owner (2026-12-07): "new feature: auto-clipping, how do existing  software implement it
 //! and how can we make it better?", then "Yes. fn8 may read this part of the picture." (the kill
@@ -12,7 +13,7 @@
 //! # API
 //!
 //! Part 1, the kill feed detector for Valorant (a port of the measured rule of section 4 of the
-//! research document, steps 1 to 7):
+//! research document, steps 1 to 7, with the 4 changes of section 14, round 2):
 //!
 //! - [`FEED_REGION`]: the part of a 16:9 frame that the detector reads (x 0.68 to 1.00, y 0.07
 //!   to 0.42). [`FeedRegion::pixels`] gives the crop for a capture size (614x378 at 1080p,
@@ -22,13 +23,23 @@
 //! - [`KillFeedDetector::new`]`(`[`KillFeedRule`]`, `[`BlackBarRule`]`)` (or `default()`: the
 //!   measured numbers). [`KillFeedDetector::sample`] takes one
 //!   picture and gives zero or more [`Highlight`] `{ kind, at }` (kind `Kill` or `Death`, `at` =
-//!   the capture time of the first of the 3 samples that confirm the row). It uses the capture
+//!   the capture time of the first of the 4 samples that confirm the row). It uses the capture
 //!   times, so a late or a missing sample is not an error. [`KillFeedDetector::complete_before`]:
 //!   each highlight with an earlier time is already out (give it to [`ClipPlanner::poll`]).
 //!   [`KillFeedDetector::no_detection`]: the black bar test (part 3). [`KillFeedDetector::reset`]
 //!   forgets the rows: call it when the game or the capture changes.
-//! - [`KillFeedRule`]: each number of the rule, with the measured values as the default. WP-AC4
-//!   can change them. [`BlackBarRule`]: the numbers of the black bar test.
+//! - [`KillFeedRule`]: each number of the rule, with the measured values as the default.
+//!   [`BlackBarRule`]: the numbers of the black bar test.
+//!
+//! The 4 changes of round 2 (section 14; old value, new value):
+//!
+//! 1. Row life: none (a lost row was the same row for 4 s) -> 5.0 s ([`KillFeedRule::life`],
+//!    [`KillFeedRule::gap`] 0.6 s).
+//! 2. Second kill test: none -> score 0.42 and ally colour 0.80, no side test
+//!    ([`KillFeedRule::second_kill_score`], [`KillFeedRule::second_kill_ally`]).
+//! 3. Hold: 3 samples (1.0 s) -> 4 samples (1.5 s) ([`KillFeedRule::hold`]).
+//! 4. A row with the own mark on both sides: a kill and a death -> neither
+//!    ([`KillFeedRule::self_row`] 10 px).
 //!
 //! Part 2, the clip rule (spec section 20.3, rules 1 to 9, and "F8 and a highlight"):
 //!
@@ -56,6 +67,18 @@
 //!   settings (`fn8_types::config::HighlightsConfig`) and the game that records. The recorder
 //!   gives `Lost` in the place of `Watching` while a test of "No detection" fails.
 //!   `Switches::from(&config)` gives the 5 switches.
+//!
+//! Part 4, synthetic pictures for tests (Cargo feature `synthetic`, off by default, no
+//! dependency). The module `synthetic` draws kill feed pictures, so that the tests of the
+//! recorder use the same drawing code as the tests of this crate:
+//!
+//! - `synthetic::Canvas::new(width, height)`: a BGRA picture of the region in any size, with no
+//!   row. `kill_row(slot)`, `death_row(slot)` and `other_row(slot)` draw an own kill row, an own
+//!   death row and a row of other players at row place `slot` (0 to 5, from the top).
+//!   `fill(x0, y0, x1, y1, bgr)` fills a rectangle of the 410x252 grid
+//!   (`synthetic::GRID_WIDTH` x `synthetic::GRID_HEIGHT`), scaled to the canvas.
+//! - `bgra()`, `width()`, `height()` and `stride()` give the picture. `picture(at)` gives it as a
+//!   [`FeedPicture`] with the capture time `at`.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -73,8 +96,8 @@ mod tracker;
 
 #[cfg(test)]
 mod private_parity;
-#[cfg(test)]
-mod synthetic;
+#[cfg(any(test, feature = "synthetic"))]
+pub mod synthetic;
 
 pub use bars::BlackBarRule;
 pub use clips::{ClipPlan, ClipPlanner, LEAD, ListedClip, Switches, WAIT, replaced};
