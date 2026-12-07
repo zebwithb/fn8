@@ -20,8 +20,10 @@ Requirements from the owner:
 Not in v1:
 
 - AMD and Intel encoders (planned for M4).
-- Live streaming, cloud sharing, social features, automatic highlights.
+- Live streaming, cloud sharing, social features.
 - macOS and Linux.
+
+Added after v1 (2026-12-07): `Highlights`. fn8 saves a clip by itself at a multi-kill, an ace or a clutch (and at each kill or death, if the user turns these on). It reads only its own recording and shows nothing during a match. Off by default. Design: `design/v2/spec.md` section 20. Research: [research/auto-clipping.md](research/auto-clipping.md). Not built: the detector is measured first.
 
 Assumptions (the owner did not decide these yet):
 
@@ -420,5 +422,6 @@ Owner decisions still open: build option 1, both presets, 30 s default, clipboar
 - Capture and encode: [research/capture-encode.md](research/capture-encode.md)
 - Audio, ring buffer, mux, size fit, hotkey, clipboard: [research/audio-mux-hotkey.md](research/audio-mux-hotkey.md)
 - UI framework, UX patterns, prior art, game detection: [research/ui-ux.md](research/ui-ux.md)
+- Automatic clips (`Highlights`): [research/auto-clipping.md](research/auto-clipping.md)
 - FPS tests: [LTT Labs](https://www.lttlabs.com/articles/2026/08/24/your-screen-recorder-wants-to-steal-your-frames), [TechSpot](https://www.techspot.com/review/3140-nvidia-app-performance/)
 - Discord limits: [File Attachments FAQ](https://support.discord.com/hc/en-us/articles/25444343291031-File-Attachments-FAQ)

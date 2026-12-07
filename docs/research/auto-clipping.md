@@ -2,6 +2,8 @@
 
 Date: 2026-12-07. Research only. No code changed.
 
+After this research the owner decided the feature (2026-12-07). The design is `design/v2/spec.md` section 20 (`Highlights`). Section 8 below is the proposal of that time. The design changed 1 point of it: a clip always has the clip length of the settings, and a newer clip replaces an older clip that shows the same kills.
+
 Question: a recorder saves a clip by itself when something good happens in the game. How do other recorders do this, where do they fail, and what can fn8 do better?
 
 Method: 4 research agents (Claude Opus 5.5, low effort) read public sources. The integrator checked 38 claims against their sources (section 9) and ran a first look on test clips (section 6). The 2 games in detail are Valorant and Overwatch 2.
@@ -11,7 +13,7 @@ Method: 4 research agents (Claude Opus 5.5, low effort) read public sources. The
 1. Most recorders do not look at the picture. They get the events from the game or from a client program that runs beside the game.
 2. Valorant and Overwatch 2 have no local event source for another program. Only the picture or the sound can give the events.
 3. Players complain most about missed clips, clips that cut a multi-kill, a full disk and deleted clips. Valorant players also fear a ban.
-4. fn8 can detect the events in its own recording, with no program part in the game and nothing on the screen during the match. Section 8 lists the proposal. Nothing is decided.
+4. fn8 can detect the events in its own recording, with no program part in the game and nothing on the screen during the match. Section 8 lists the proposal.
 
 ## 2. How recorders get the events
 
@@ -87,7 +89,7 @@ Meaning: the picture is the direct signal of the player's own kill. A fixed soun
 
 No text names screen recording or the analysis of a recording. For fn8 this gives 2 rules: read only the own recording, and show nothing to the player during the match.
 
-## 8. Proposal for fn8 (not decided)
+## 8. Proposal for fn8 (the design is in `design/v2/spec.md` section 20)
 
 1. Detect the events in fn8's own recording: small picture regions and the game sound. No program part in the game, no memory read, no change to game files, no extra client.
 2. Show nothing during the match: no overlay, no pop-up, no counter.
