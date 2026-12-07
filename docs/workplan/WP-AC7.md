@@ -1,6 +1,6 @@
 # WP-AC7: Highlights in the recorder (`fn8.exe`): watch the kill feed, save the clip, replace, cap, state
 
-Lane: Opus 5.5, thinking high (omp). Depends on: WP-AC3 (`fn8-highlights`, merge `b1a082f`), the contract `98d968b` (`[highlights]`, `Status.highlights`, `Event::HighlightSaved`), WP-AC6 (`fn8-library`: the list `Highlights`, merge `15604ec`), WP-AC9 (`fn8-encode`: the region tap), WP-R3 (merge `775f862`). Runs at the same time as WP-AC8 (the screens: `ui/**`, `crates/fn8-ui/**`). It does not touch your files.
+Lane: Opus 5.5, thinking high (omp). Depends on: WP-AC3 (`fn8-highlights`, merge `b1a082f`), the contract `98d968b` (`[highlights]`, `Status.highlights`, `Event::HighlightSaved`), WP-AC6 and WP-AC10 (`fn8-library`: the list `Highlights`, merges `15604ec` and `df515b6`), WP-AC9 (`fn8-encode`: the region tap, merge `47432e1`), WP-AC11 (`fn8-highlights`: the rule of the second measurement and the feature `synthetic`), WP-R3 (merge `775f862`). Runs at the same time as WP-AC8 (the screens: `ui/**`, `crates/fn8-ui/**`). It does not touch your files.
 
 ## Goal
 
@@ -23,7 +23,7 @@ What the owner cares about: an FPS cost near ShadowPlay, nothing on the screen d
 ## The parts on master (the doc comment of each crate is the truth)
 
 - `fn8-highlights`: `KillFeedDetector` (`sample`, `complete_before`, `no_detection`, `reset`), `FeedPicture`, `FEED_REGION`, `SAMPLE_INTERVAL`, `is_16_by_9`, `ClipPlanner` (`push`, `manual_save`, `poll`, `describe`, `set_switches`, `reset`), `ClipPlan`, `replaced`, `ListedClip`, `Switches::from(&HighlightsConfig)`, `detector_for`, `GameDetector::has_work`, `watch_state(config, game)`.
-- `fn8-encode`: the region tap (WP-AC9): a handle that lives longer than a pipeline, samples `Picture`, `Repeat` and `NoRegion`, on and off with no new pipeline, counters.
+- `fn8-encode` (WP-AC9, the part "Region tap" of its doc comment): `RegionTap::new(interval, region) -> (RegionTap, TapReceiver)` where `region` gives the rectangle (`fn8_capture::Rect`) for a content size, or `None`. The tap starts off: `set_on(bool)`, `is_on()`, `stats()`. `VideoPipeline::start_with_tap(device, target, cursor, settings, sink, &RegionTap)` and `start_synthetic_with_tap`: one tap lives longer than a pipeline, so give the same tap to each pipeline that the recorder starts. `TapReceiver::recv_timeout(Duration)` and `try_recv()` give `TapSample::Picture(TapPicture)` (`bgra`, `width`, `height`, `stride`, `time`: the time of the packet that shows the frame. Its buffer goes back to the tap when the picture drops), `TapSample::Repeat { time }` (a still screen: the same picture again) and `TapSample::NoRegion { width, height, time }` (the function gave no rectangle for this size: 1 time for each size, and again after on and in each new pipeline). The receiver keeps only the newest sample.
 - `fn8-library` (WP-AC6, the section "The list Highlights" of its doc comment): `highlight_path(root, game, stamp)`, `Library::add_highlight(&ClipMeta, HighlightLabel, &[HighlightMark])` (the file must be directly in `Library::highlights_folder()`), `Library::set_highlights(path, Option<HighlightLabel>, &[HighlightMark])`, `Library::replace_highlights(new, &[old]) -> Vec<PathBuf>` (the paths that it deleted), `Library::enforce_highlights_cap(cap_bytes, &dyn Recycler) -> Vec<PathBuf>` (the clips that went), `Library::highlights_bytes()`. The library has guards of its own: it never deletes a clip that is touched, kept, newer than the new clip, with no marks, or with the label `Death`. A scan of the app that finds a file of the list before its row exists makes that clip touched, so add the row at once after the file is whole.
 - `fn8-types`: `config::HighlightsConfig` (`cap()`, `game_is_off()`), `highlight::{DetectionState, LostReason, LostDetection, HighlightsStatus}`, `ipc::Status::highlights`, `ipc::Event::HighlightSaved`.
 
@@ -32,10 +32,12 @@ What the owner cares about: an FPS cost near ShadowPlay, nothing on the screen d
 ### 1. The thread of the highlights
 
 1. One thread (`fn8-highlights`) with a priority below normal owns the detector and the planner. It takes the samples of the tap. The video thread and the main loop never wait for it.
-2. For each picture: `sample`, then `push` for each highlight, then `poll(detector.complete_before())` until it gives nothing. Each plan goes to the main loop. For a `Repeat` it samples its last picture again with the new time.
+2. For each picture: `sample`, then `push` for each highlight, then `poll(detector.complete_before())` until it gives nothing. Each plan goes to the main loop. For a `Repeat` it samples its last picture again with the new time. The hold of the rule is `KillFeedRule::hold` (4 samples after WP-AC11): a test computes its times from the rule, never from a fixed number.
 3. It works only while the state is `Watching`, or `Lost` with the reason `black_bars` (the test needs samples to end). In each other state the tap is off, and the thread sleeps: no GPU read and no detector work (spec 20.4, rules 2, 7 and 8).
-4. `reset()` of the detector and the planner at each new buffer, each change of the game, each change of the content size, and after 2 s with no sample.
-5. Budget, as a test with a limit: with 2 pictures of 819x504 each second for 60 s, the CPU time of the thread is 0.5% of one core or less. The picture buffers go back to the tap.
+4. While the state is `Lost`, the thread sends no plan: it drops each highlight and resets the planner. The rule gives wrong kill events in a 4:3 picture with black bars (`docs/research/auto-clip-detector.md`, sections 21 and 26).
+5. `reset()` of the detector and the planner at each new buffer, each change of the game, each change of the content size, and after 2 s with no sample.
+6. The rule of the detector gives false events and second events in a full match (section 26 of the document). Do not repair the rule in the recorder: another package measures a repair. The log line of each highlight (part 7) is how the owner and the integrator find them.
+7. Budget, as a test with a limit: with 2 pictures of 819x504 each second for 60 s, the CPU time of the thread is 0.5% of one core or less. The picture buffers go back to the tap.
 
 ### 2. The automatic save
 
@@ -85,13 +87,13 @@ One line in `fn8.log` for each: a change of the state with its reason, the read 
 
 1. A test flag of `fn8.exe` (as `--test-fault`): it gives the planner a highlight at a time of the run, or each N seconds, so that a run with no game makes automatic saves. Write it into `cli::USAGE` and `docs/auto-tests.md`.
 2. `scripts/auto-fps-ab.ps1` gets a third leg: fn8 with `highlights.enabled` and an automatic save each 20 s, next to `off` and `fn8`. Do not run the script: it shows a fullscreen window, and that needs the owner's yes. Run only its `-SelfTest` and `-WhatIf`. The integrator runs the FPS test.
-3. Proxies that you run with no window (synthetic video, 2560x1440, 60 frames each second, 60 s, pictures of a synthetic kill feed 2 times each second, one run with the highlights off and one run with them on and an automatic save each 20 s). Limits: the CPU of the recorder process with the highlights on is at most 0.3% of all cores higher, `ticks_missed` is at most 2 higher, the mean encode time differs by 5% or less, and the working set is at most 16 MB higher. Print each number, and mark them as proxies in your report.
+3. Proxies that you run with no window (synthetic video, 2560x1440, 60 frames each second, 60 s, pictures of a synthetic kill feed 2 times each second, one run with the highlights off and one run with them on and an automatic save each 20 s). Limits: the CPU of the recorder process with the highlights on is at most 0.3% of all cores higher, `ticks_missed` is at most 2 higher, and the working set is at most 16 MB higher. Print each number, and mark them as proxies in your report. Print the mean encode time of both runs too: it is not a limit, because its noise on this PC is about 10% (measured in WP-AC9).
 
 ## Tests (each rule that names a test, and each limit, fails its test when broken)
 
-With no GPU (they run in `cargo test -p fn8`), with synthetic pictures of a kill feed. `fn8-highlights` has them in its private test module `synthetic`: make that module public behind a feature `synthetic` of the crate, and change nothing else there.
+With no GPU (they run in `cargo test -p fn8`), with synthetic pictures of a kill feed. `fn8-highlights` has them as a public module behind its feature `synthetic` (WP-AC11): use the feature as a dev-dependency of `fn8`, and write no second drawing code.
 
-1. The thread: 2 kills with 9 s between them give the plans `KILL` and `2 KILLS` at the right times, a `Repeat` ends a wait on a still picture in time, a reset forgets the rows, new switches apply, and the thread does nothing in each state that is not `Watching` or `Lost` with black bars.
+1. The thread: 2 kills with 9 s between them give the plans `KILL` and `2 KILLS` at the right times, a `Repeat` ends a wait on a still picture in time, a reset forgets the rows, new switches apply, the thread sends no plan while the state is `Lost`, and it does nothing in each state that is not `Watching` or `Lost` with black bars.
 2. The state: each row of the table of spec 20.6, the 2 reasons of `Lost`, the limit of 1 change in 10 s, and each rule of `lost` (it stays after the game closes, and each of the 4 ways in which it goes away).
 3. The save order: F8 during an automatic save, a plan during an F8 save, and F8 before a plan that waits. `Status.state` is never `saving` for an automatic save.
 4. Replace and cap with a real `Library` in a temp folder and a fake recycler: the order of decision 16, a save that fails changes nothing, a kept or touched clip stays, and the event has the right paths and count. With a fake recycler that takes 2 s for each clip and 3 clips over the cap, an F8 press during the cap gives its clip in the save time of a normal F8 save plus 0.5 s or less.
@@ -122,10 +124,10 @@ Then: `cargo fmt`, `cargo clippy -p fn8 -p fn8-shell -p fn8-highlights --all-tar
 
 - `crates/fn8/**`.
 - `crates/fn8-shell/src/tray.rs`: line 2 of the menu.
-- `crates/fn8-highlights/Cargo.toml` and the lines of `crates/fn8-highlights/src/lib.rs` and `src/synthetic.rs` that make the synthetic pictures public behind the feature `synthetic`. No other change in that crate.
+- `crates/fn8/Cargo.toml` can name the feature `synthetic` of `fn8-highlights` for tests. You change no file of `crates/fn8-highlights`.
 - `scripts/auto-fps-ab.ps1`, `docs/auto-tests.md`, `Cargo.lock`.
 
-Read-only: everything else. This includes `crates/fn8-types`, `crates/fn8-encode`, `crates/fn8-capture`, `crates/fn8-library`, `crates/fn8-ui` and `ui/`. If a part on master has a fault, report it and do not change it.
+Read-only: everything else. This includes `crates/fn8-types`, `crates/fn8-highlights`, `crates/fn8-encode`, `crates/fn8-capture`, `crates/fn8-library`, `crates/fn8-ui` and `ui/`. If a part on master has a fault, report it and do not change it.
 
 ## Rules
 
