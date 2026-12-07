@@ -2942,7 +2942,7 @@ The owner answered all 5 in a form (2026-12-06), each as in the mockups. 1: yes.
 
 ## 19. Log export: the rows `Last F8` and `Logs` of Settings > App (WP-D14)
 
-Status: proposal, 2026-12-07. Not built. The owner must say yes to the look and to the 6 words of section 19.1, and answer the 3 questions of section 19.15. WP-LG1 builds the engine at the same time. WP-U10 builds the screens after the yes.
+Status: approved by the owner, 2026-12-07 (form: look and the 6 words yes, the answers of section 19.15). Not built. WP-LG1 builds the engine. WP-U10 builds the screens on it.
 
 The owner said: "another thing is a log export in case clipping doesn't work despite the buffering being on." The owner then chose in a form (2026-12-07):
 
@@ -3260,6 +3260,8 @@ More decisions:
 | Know if fn8 saw the key | `Settings`, `App`: the row `Last F8`. 0 more clicks. |
 
 ### 19.15 Questions for the owner
+
+The owner answered all 3 in a form (2026-12-07), each as in the mockups. 1: yes. 2: keep the row `Last F8`. 3: `Folder`.
 
 | # | Question | In the mockups | The other answer |
 |---|---|---|---|
