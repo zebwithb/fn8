@@ -34,6 +34,7 @@
           class="btn"
           class:btn--primary={action.primary}
           type="button"
+          title={action.title}
           onclick={() => {
             closeSnack();
             action.run();

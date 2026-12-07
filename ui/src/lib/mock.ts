@@ -15,6 +15,7 @@ import gameProgramsFixture from "./fixtures/game_programs.json";
 import gameScanFixture from "./fixtures/game_scan.json";
 import gpusFixture from "./fixtures/gpus.json";
 import inputDevicesFixture from "./fixtures/input_devices.json";
+import logExportsFixture from "./fixtures/log_exports.json";
 import programsFixture from "./fixtures/programs.json";
 import statusFixture from "./fixtures/status.json";
 import storageFixture from "./fixtures/storage.json";
@@ -45,6 +46,9 @@ import type {
   HotkeyTestResult,
   InputDevice,
   LevelColumn,
+  LogExport,
+  LogExportError,
+  PressResult,
   QueuedExport,
   RunningProgram,
   Status,
@@ -125,6 +129,26 @@ export const SCENARIOS = [
   "subtitles-download",
   "subtitles-failed",
   "queue-subtitles",
+  // The rows Last F8 and Logs of Settings > App (design/v2/screens/settings-app-logs*.html, components-logs.html).
+  // `logs-slow`: the export does not end, so `Exporting` stays. `logs-not-copied`: the clipboard did not take the zip.
+  // `logs-disk-full`, `logs-no-access`, `logs-failed`: the 3 info bars. `logs-long-path`: a log folder of 52 characters.
+  // `logs-no-folder`: `log_folder` fails. `press-*`: the last press of the save key in each result; `press-none`: no
+  // press since the start; `press-old`: an older recorder that sends no `last_press`; `press-other-day`: a press of yesterday.
+  "logs-slow",
+  "logs-not-copied",
+  "logs-disk-full",
+  "logs-no-access",
+  "logs-failed",
+  "logs-long-path",
+  "logs-no-folder",
+  "press-none",
+  "press-old",
+  "press-saving",
+  "press-buffer-off",
+  "press-save-failed",
+  "press-no-frames",
+  "press-test",
+  "press-other-day",
 ] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
@@ -152,6 +176,27 @@ const UNDO_REMOVE_MS = 8_000;
 const FORBIDDEN_NAME = /[<>:"/\\|?*\u0000-\u001f]/;
 /** The picture of the mock game: the PC of the mockups has a screen of 2560 x 1440. */
 const GAME_SOURCE: [number, number] = [2560, 1440];
+/** The mock log export takes this long, so `Exporting` shows. */
+const LOG_EXPORT_MS = 400;
+/** The last press of the mock: Friday 4 December 2026, 21:28:41 in Amsterdam (the mockups of spec section 19). */
+const PRESS_AT_MS = Date.UTC(2026, 11, 4, 20, 28, 41);
+/** The log folders of the mockups. */
+const LOG_FOLDER = logExportsFixture.folder;
+const LOG_FOLDER_LONG = "E:\\Shared PCs\\Living room\\Sam\\AppData\\Local\\fn8\\logs";
+/** The results of the `press-*` scenarios. */
+const PRESS_SCENARIOS: Partial<Record<Scenario, PressResult>> = {
+  "press-saving": { kind: "saving" },
+  "press-buffer-off": { kind: "buffer_off" },
+  "press-save-failed": { kind: "save_failed", reason: "Disk full" },
+  "press-no-frames": { kind: "no_frames" },
+  "press-test": { kind: "test" },
+};
+/** The rejections of the failed `logs-*` scenarios. */
+const LOG_FAILURES: Partial<Record<Scenario, LogExportError>> = {
+  "logs-disk-full": logExportsFixture.errors[0] as LogExportError,
+  "logs-no-access": logExportsFixture.errors[1] as LogExportError,
+  "logs-failed": logExportsFixture.errors[2] as LogExportError,
+};
 
 /** The Advanced settings of each scenario of design/v2/spec.md section 15.2 (Advanced is on in each). */
 const ADVANCED_SCENARIOS: Partial<Record<Scenario, (config: Config) => void>> = {
@@ -192,6 +237,8 @@ export interface MockAuditLog {
   updateChecks: number;
   /** Calls of `checkUpdate` that went online. */
   onlineChecks: number;
+  /** Calls of `exportLogs`. */
+  logExports: number;
 }
 
 /** A job of the mock export queue, with the snapshot of the config of its add. A subtitles job has the request of no export (`fit_20mb`, no copy). */
@@ -248,6 +295,7 @@ export class MockBackend implements Backend {
     updatesInstalled: 0,
     updateChecks: 0,
     onlineChecks: 0,
+    logExports: 0,
   };
   private state: Status | null = structuredClone(statusFixture) as Status;
   /** The game rules of the mock recorder: what the buffer records (WP-G3). */
@@ -368,6 +416,7 @@ export class MockBackend implements Backend {
     if (this.state?.game && this.state.game_path) this.games.gameStarts({ name: this.state.game, path: this.state.game_path });
     if (this.scenario === "buffer-off" || this.scenario === "follow-off") this.games.manualOff();
     this.syncRecorder();
+    this.seedPress();
     const advanced = ADVANCED_SCENARIOS[this.scenario];
     if (advanced) {
       this.config.advanced.enabled = true;
@@ -386,6 +435,57 @@ export class MockBackend implements Backend {
       this.seedVersion("Clutch 1v3 on Ascent", 4_000, 24_000, { kind: "fit_20mb" });
     }
     this.seedSubtitles();
+  }
+
+  /** The last press of the save key of the scenario (fn8_types::ipc::KeyPress): a saved clip at 21:28:41 by default. */
+  private seedPress() {
+    if (this.state === null) return;
+    if (this.scenario === "press-none") {
+      this.state.last_press = null;
+      return;
+    }
+    if (this.scenario === "press-old") {
+      delete (this.state as Partial<Status>).last_press;
+      return;
+    }
+    const press = this.state.last_press;
+    if (press === null) return;
+    const result = PRESS_SCENARIOS[this.scenario];
+    press.at_ms = this.scenario === "press-other-day" ? PRESS_AT_MS - 86_400_000 : PRESS_AT_MS;
+    if (result) {
+      press.result = result;
+      press.buffer_on = result.kind !== "buffer_off";
+    }
+  }
+
+  /** The length of one mock log export in milliseconds. The tests make it shorter. */
+  logExportMs = LOG_EXPORT_MS;
+
+  async logFolder(): Promise<string> {
+    if (this.scenario === "logs-no-folder") throw new Error("LOCALAPPDATA is not set");
+    return this.scenario === "logs-long-path" ? LOG_FOLDER_LONG : LOG_FOLDER;
+  }
+
+  async openLogFolder(): Promise<void> {
+    this.audit.opened.push(await this.logFolder());
+  }
+
+  /**
+   * The zip of the fixture, on the fake clipboard. `logs-slow` never ends. `logs-not-copied`: the
+   * clipboard did not take the zip. The failed `logs-*` scenarios reject with a `LogExportError`
+   * and change nothing, as the command does.
+   */
+  async exportLogs(): Promise<LogExport> {
+    this.audit.logExports += 1;
+    if (this.scenario === "logs-slow") return new Promise<LogExport>(() => {});
+    const { promise, resolve } = Promise.withResolvers<void>();
+    setTimeout(resolve, this.logExportMs);
+    await promise;
+    const failure = LOG_FAILURES[this.scenario];
+    if (failure) throw structuredClone(failure);
+    const made = structuredClone(logExportsFixture.exports[this.scenario === "logs-not-copied" ? 1 : 0]);
+    if (made.copied) this.writeClipboard([made.path]);
+    return made;
   }
 
   /**

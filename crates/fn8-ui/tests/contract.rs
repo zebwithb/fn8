@@ -31,8 +31,9 @@ use fn8_ui::{
     AppInfo, Backend, BackendError, ClipCopy, ClipFilter, ClipSort, DeletedClip, ExportOutput,
     ExportPrediction, ExportPredictionRequest, ExportRequest, ExportState, ExportTarget,
     ExportTask, GameProgram, GameScan, GpuInfo, HotkeyTestResult, InputDevice, JobKind,
-    LibraryClip, MockBackend, QueuedExport, RunningProgram, StorageUsage, SubtitlesRequest,
-    SubtitlesStart, SubtitlesTask, TrackAudio, UiEvent, UpdateInfo, predict_export_budget,
+    LibraryClip, LogExport, LogExportError, MockBackend, QueuedExport, RunningProgram,
+    StorageUsage, SubtitlesRequest, SubtitlesStart, SubtitlesTask, TrackAudio, UiEvent, UpdateInfo,
+    predict_export_budget,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -421,6 +422,48 @@ fn export_errors() -> Vec<String> {
     .iter()
     .map(ToString::to_string)
     .collect()
+}
+
+/// The answers of `log_folder` and `export_logs` (WP-LG1) for the rows `Logs` and `Last F8`
+/// of Settings > App (`design/v2/spec.md` section 19).
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct LogExportsFixture {
+    /// The answer of `log_folder`.
+    folder: PathBuf,
+    /// A zip on the clipboard, and a zip that the clipboard did not take.
+    exports: Vec<LogExport>,
+    /// Each kind of `LogExportError`: the rejection of `export_logs`.
+    errors: Vec<LogExportError>,
+}
+
+fn log_exports() -> LogExportsFixture {
+    let zip = |stamp: &str| {
+        PathBuf::from(format!(
+            r"C:\Users\Sam\Downloads\fn8-logs-2026-12-07-{stamp}.zip"
+        ))
+    };
+    LogExportsFixture {
+        folder: PathBuf::from(r"C:\Users\Sam\AppData\Local\fn8\logs"),
+        exports: vec![
+            LogExport {
+                path: zip("213004"),
+                bytes: 184_312,
+                copied: true,
+            },
+            LogExport {
+                path: zip("213112"),
+                bytes: 2_412_000,
+                copied: false,
+            },
+        ],
+        errors: vec![
+            LogExportError::DiskFull,
+            LogExportError::NoAccess,
+            LogExportError::Other {
+                message: "cannot read the logs: The process cannot access the file because it is being used by another process. (os error 32)".into(),
+            },
+        ],
+    }
 }
 
 /// The jobs of the export queue in each state: the Fit 20 MB of the library, done; the editor
@@ -1141,6 +1184,7 @@ fn fixtures_match_the_rust_types() {
         check_fixture("programs.json", &programs),
         check_fixture("input_devices.json", &input_devices),
         check_fixture("export_errors.json", &export_errors()),
+        check_fixture("log_exports.json", &log_exports()),
         check_fixture("export_jobs.json", &export_jobs(&clips)),
         check_fixture("game_scan.json", &sample_game_scan()),
         check_fixture("game_programs.json", &sample_game_programs()),

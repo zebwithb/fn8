@@ -1,0 +1,27 @@
+{
+  "folder": "C:\\Users\\Sam\\AppData\\Local\\fn8\\logs",
+  "exports": [
+    {
+      "path": "C:\\Users\\Sam\\Downloads\\fn8-logs-2026-12-07-213004.zip",
+      "bytes": 184312,
+      "copied": true
+    },
+    {
+      "path": "C:\\Users\\Sam\\Downloads\\fn8-logs-2026-12-07-213112.zip",
+      "bytes": 2412000,
+      "copied": false
+    }
+  ],
+  "errors": [
+    {
+      "kind": "disk_full"
+    },
+    {
+      "kind": "no_access"
+    },
+    {
+      "kind": "other",
+      "message": "cannot read the logs: The process cannot access the file because it is being used by another process. (os error 32)"
+    }
+  ]
+}

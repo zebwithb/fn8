@@ -2942,7 +2942,7 @@ The owner answered all 5 in a form (2026-12-06), each as in the mockups. 1: yes.
 
 ## 19. Log export: the rows `Last F8` and `Logs` of Settings > App (WP-D14)
 
-Status: approved by the owner, 2026-12-07 (form: look and the 6 words yes, the answers of section 19.15). Not built. WP-LG1 builds the engine. WP-U10 builds the screens on it.
+Status: approved by the owner, 2026-12-07 (form: look and the 6 words yes, the answers of section 19.15). WP-LG1 built the engine. WP-U10 built the screens on it (`ui/src/lib/logs.ts`, Settings > App).
 
 The owner said: "another thing is a log export in case clipping doesn't work despite the buffering being on." The owner then chose in a form (2026-12-07):
 
@@ -3215,7 +3215,7 @@ The self-test has 171 cases (section 18.17 says 149). The 22 new cases: a color 
 
 ### 19.13 Decisions that the integrator must know
 
-The command names and the field name in this section are a proposal. If WP-LG1 uses different names, the names of WP-LG1 are correct.
+The command names and the field name in this section are the names of WP-LG1: `log_folder`, `open_log_folder`, `export_logs` (error tag `kind`: `disk_full`, `no_access`, `other` with `message`), `open_folder` and `Status.last_press`.
 
 | Control | Command (proposal) | Returns |
 |---|---|---|
