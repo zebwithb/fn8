@@ -747,7 +747,13 @@ pub fn export_logs(
         version,
         now_unix_s,
         offset_min,
-        scrubber: crate::log_export::Scrubber::from_env(),
+        scrubber: crate::log_export::Scrubber::from_env(
+            &state
+                .backend()
+                .read_config()
+                .map(|config| config.subtitles.own_name)
+                .unwrap_or_default(),
+        ),
     };
     let (path, bytes) = crate::log_export::export(&input, &downloads).inspect_err(|err| {
         tracing::warn!("log export failed: {err}");

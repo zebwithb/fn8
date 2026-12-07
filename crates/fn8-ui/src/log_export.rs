@@ -67,8 +67,9 @@ impl Scrubber {
     }
 
     /// The scrubber of this Windows session: `%USERNAME%`, the folder name of
-    /// `%USERPROFILE%`, and `%COMPUTERNAME%`.
-    pub fn from_env() -> Self {
+    /// `%USERPROFILE%`, `%COMPUTERNAME%`, and `own_name` (`subtitles.own_name` of the config,
+    /// the name that the owner gave to speaker 1) unless it is the default `You`.
+    pub fn from_env(own_name: &str) -> Self {
         let var = |name: &str| std::env::var(name).unwrap_or_default();
         let user = var("USERNAME");
         let profile = var("USERPROFILE");
@@ -77,7 +78,23 @@ impl Scrubber {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let pc = var("COMPUTERNAME");
-        Self::new(&[&user, &profile_name], &[&pc])
+        Self::new(
+            &[&user, &profile_name, Self::own_speaker_name(own_name)],
+            &[&pc],
+        )
+    }
+
+    /// `own_name` as a name to scrub, or "" for the default `You`: that word is no name, and
+    /// its scrub would change each "you" of the logs.
+    fn own_speaker_name(own_name: &str) -> &str {
+        if own_name
+            .trim()
+            .eq_ignore_ascii_case(fn8_types::config::DEFAULT_OWN_NAME)
+        {
+            ""
+        } else {
+            own_name
+        }
     }
 
     /// `text` with each name replaced.
