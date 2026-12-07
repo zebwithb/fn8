@@ -23,6 +23,7 @@ import gpus from "./fixtures/gpus.json";
 import gamePrograms from "./fixtures/game_programs.json";
 import gameScan from "./fixtures/game_scan.json";
 import hotkey from "./fixtures/hotkey.json";
+import logExports from "./fixtures/log_exports.json";
 import predictions from "./fixtures/predictions.json";
 import programs from "./fixtures/programs.json";
 import statusFixture from "./fixtures/status.json";
@@ -61,6 +62,8 @@ import type {
   HotkeyConfig,
   HotkeyTestResult,
   KeyPress,
+  LogExport,
+  LogExportError,
   OutputFormat,
   Part,
   PressResult,
@@ -395,6 +398,15 @@ const checks = {
   game_programs: array(object<GameProgram>({ exe: str, path: str })),
   edits: clipEdits,
   export_errors: array(str),
+  log_exports: object<{ folder: string; exports: LogExport[]; errors: LogExportError[] }>({
+    folder: str,
+    exports: array(object<LogExport>({ path: str, bytes: uint, copied: bool })),
+    errors: array((v, at) => {
+      const kind = (v as { kind?: unknown } | null)?.kind;
+      if (kind === "other") object<Extract<LogExportError, { kind: "other" }>>({ kind: str, message: str })(v, at);
+      else object<{ kind: string }>({ kind: oneOf("disk_full", "no_access") })(v, at);
+    }),
+  }),
   export_jobs: array(queuedExport),
   gpus: array(object<GpuInfo>({ name: str, h264: bool, av1: bool })),
   versions: object<{ clip: ClipMeta; copies: ClipCopy[] }>({ clip: clipMeta, copies: array(clipCopy) }),
@@ -428,6 +440,7 @@ const fixtures: Record<keyof typeof checks, unknown> = {
   game_programs: gamePrograms,
   edits: editsFixture,
   export_errors: exportErrors,
+  log_exports: logExports,
   export_jobs: exportJobs,
   gpus,
   versions,
@@ -454,6 +467,12 @@ describe("Rust fixtures parse with the TypeScript types", () => {
     // The 4 model states and the subtitles jobs in each end.
     expect(subtitlesFixture.models.map((m) => m.state)).toEqual(["none", "downloading", "failed", "ready"]);
     expect(subtitlesFixture.jobs.map((job) => job.kind)).toContain("auto_subtitles");
+    // The log export: each kind of LogExportError, a zip on the clipboard and one that is not, and exact keys.
+    expect(logExports.errors.map((e) => e.kind)).toEqual(["disk_full", "no_access", "other"]);
+    expect(logExports.exports.map((e) => e.copied)).toEqual([true, false]);
+    expect(() => checks.log_exports({ ...logExports, errors: [{ kind: "disk_full", message: "x" }] }, "log_exports")).toThrow("log_exports.errors[0] keys");
+    expect(() => checks.log_exports({ ...logExports, errors: [{ kind: "full" }] }, "log_exports")).toThrow("log_exports.errors[0].kind");
+    expect(() => checks.log_exports({ ...logExports, exports: [{ path: "a.zip", bytes: 1 }] }, "log_exports")).toThrow("log_exports.exports[0] keys");
   });
 
   test("the edits follow the rules of ClipEdits::validate in TypeScript too", () => {

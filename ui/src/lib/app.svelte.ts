@@ -27,7 +27,8 @@ export interface Snack {
   tag?: string;
   /** A size badge after the text. `edited`: the file is the edited version of a clip (the pencil). */
   badge?: { bytes: number; limit: number | null; estimate?: boolean; edited?: boolean };
-  action?: { label: string; hint?: string; primary?: boolean; run: () => void };
+  /** `title`: what the button does, for example `Show the zip in Downloads`. */
+  action?: { label: string; hint?: string; primary?: boolean; title?: string; run: () => void };
   /** 8 s instead of 4 s. */
   undo?: boolean;
 }

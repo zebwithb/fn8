@@ -27,6 +27,7 @@ import type {
   HotkeyTestResult,
   InputDevice,
   LevelColumn,
+  LogExport,
   ModelState,
   QueuedExport,
   RunningProgram,
@@ -135,6 +136,15 @@ export interface Backend {
   /** Square window corners and the title bar color of the theme. */
   setFrameTheme(dark: boolean): Promise<void>;
   openConfig(): Promise<void>;
+  /** The log folder of fn8 (`FN8_LOG_DIR` or `%LOCALAPPDATA%\fn8\logs`), with the real user name. Rejects when it is not known. */
+  logFolder(): Promise<string>;
+  /** File Explorer shows the log folder; the command makes it first when it is missing. */
+  openLogFolder(): Promise<void>;
+  /**
+   * `Export` of the row `Logs`: one zip in Downloads, also on the clipboard as a file. Rejects with a
+   * `LogExportError` (`kind`): a failed export leaves no zip and does not change the clipboard.
+   */
+  exportLogs(): Promise<LogExport>;
   startRecorder(): Promise<void>;
   playSaveSound(volume: number): Promise<void>;
   /** The programs that run now, for the warning `F8 clash`. */
@@ -210,6 +220,9 @@ const tauriBackend: Backend = {
   takeUpdated: () => invoke("take_updated"),
   setFrameTheme: (dark) => invoke("set_frame_theme", { dark }),
   openConfig: () => invoke("open_config"),
+  logFolder: () => invoke("log_folder"),
+  openLogFolder: () => invoke("open_log_folder"),
+  exportLogs: () => invoke("export_logs"),
   startRecorder: () => invoke("start_recorder"),
   playSaveSound: (volume) => invoke("play_save_sound", { volume }),
   runningPrograms: () => invoke("running_programs"),

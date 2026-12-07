@@ -18,6 +18,7 @@
   import UpdateBar from "../components/UpdateBar.svelte";
   import { newEdits } from "../edits";
   import { codeToVk, format, gb, isFunctionKey, limitMb, mbps, reservedKeyName, versionText, vkLabel } from "../format";
+  import { FOLDER_TITLE, LogExporter, type LogExportView, LOGS_TIP, pressView, shortPath, zipText } from "../logs";
   import { downloadPercent, FAILED_TIPS } from "../subtitles";
   import type {
     AppInfo,
@@ -129,6 +130,39 @@
   let devices = $state<InputDevice[] | null>(null);
   /** The time of the last `Remove` of the speech model: Ctrl+Z and `Undo` bring it back within 8 s. */
   let modelRemovedAt = 0;
+  /** The log folder of the row `Logs`. `null`: not read yet, or `log_folder` failed: no path, and `Open` is disabled. */
+  let logFolder = $state<string | null>(null);
+  let logExport = $state<LogExportView>({ running: false, failure: null });
+  /** `Export` and `Retry` of the row `Logs` (spec section 19.4): one export at a time, then a snackbar or an info bar. */
+  const logExporter = new LogExporter(
+    () => backend.exportLogs(),
+    (view) => (logExport = view),
+    (made) =>
+      showSnack({
+        icon: "check",
+        text: made.copied ? "Copied" : "Saved",
+        detail: zipText(made),
+        keys: made.copied ? ["Ctrl", "V"] : undefined,
+        action: { label: "Folder", title: FOLDER_TITLE, run: () => void backend.openFolder(made.path) },
+      }),
+  );
+  /** The row `Last F8`: the last press of the save key in the status of the recorder. */
+  const press = $derived(pressView(app.status));
+
+  async function openLogFolder() {
+    try {
+      await backend.openLogFolder();
+    } catch (err) {
+      console.warn(errorText(err));
+      showSnack({ icon: "cross", text: "Failed" });
+    }
+  }
+
+  // The info bar of a failed export goes away when the user opens a different section (spec section 19.6 rule 3).
+  $effect(() => {
+    void current;
+    logExporter.dismiss();
+  });
 
   /** `Download`, `Retry` and `Cancel` of the row `Model` (spec section 18.10). */
   async function modelAction(run: () => Promise<unknown>) {
@@ -350,6 +384,10 @@
 
   onMount(() => {
     void backend.appInfo().then((value) => (info = value));
+    void backend.logFolder().then(
+      (folder) => (logFolder = folder),
+      (err) => console.warn(errorText(err)),
+    );
     void backend.storageUsage().then((usage) => (storageFolder = usage.clip_folder));
     if (startTest) void tick().then(testKey);
     window.addEventListener("keydown", onCaptureKey, true);
@@ -907,6 +945,43 @@
             <button class="btn" type="button" disabled={!info?.config_path} onclick={() => backend.openConfig()}>Open</button>
           {/snippet}
           {@render row("Config", "A change applies at once, and fn8 keeps the comments in the file.", configFile)}
+          {@const saveKey = vkLabel(c.hotkey.save_vk)}
+          <div class="setting" data-press={press.state}>
+            <div class="setting-name"><span>Last {saveKey}</span><Help subject="Last {saveKey}" text={press.tip} /></div>
+            <div class="setting-control">
+              {#if press.mark}<Mark kind={press.mark} />{/if}
+              {#if press.word}<span>{press.word}</span>{/if}
+              {#if press.data}<span data-content>{press.data}</span>{/if}
+              {#if press.time}<span class="dim" data-content>{press.time}</span>{/if}
+            </div>
+          </div>
+          <div class="setting" data-logs={logExport.running ? "running" : "idle"}>
+            <div class="setting-name"><span>Logs</span><Help subject="Logs" text={LOGS_TIP} /></div>
+            <div class="setting-control">
+              {#if logFolder !== null}
+                {@const short = shortPath(logFolder)}
+                <span class="path" title={logFolder} data-content
+                  >{#if short === logFolder}{logFolder}{:else}<span aria-hidden="true">{short}</span><span class="visually-hidden">{logFolder}</span>{/if}</span
+                >
+              {/if}
+              <button class="btn" type="button" aria-label="Open log folder" title="Open the log folder" disabled={logFolder === null} onclick={openLogFolder}>Open</button>
+              <!-- Not `disabled` while the export runs: the focus stays on the button (spec section 19.4 rule 4). -->
+              <button
+                class="btn log-export"
+                type="button"
+                aria-label="Export logs"
+                title="Zip the logs to Downloads and copy the zip"
+                aria-busy={logExport.running ? "true" : undefined}
+                aria-disabled={logExport.running ? "true" : undefined}
+                onclick={() => void logExporter.run()}>{logExport.running ? "Exporting" : "Export"}</button
+              >
+            </div>
+          </div>
+          {#if logExport.failure}
+            <InfoBar kind="error" title={logExport.failure.title} tip={logExport.failure.tip}>
+              {#snippet actions()}<button class="btn" type="button" onclick={() => void logExporter.run()}>Retry</button>{/snippet}
+            </InfoBar>
+          {/if}
           {#snippet version()}
             {@const check = app.updateCheck}
             {@const button = checkButton(info?.sha ?? null, check)}

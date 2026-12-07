@@ -47,6 +47,13 @@
 //      more than 2 rows, a model or job state whose bar, value and figure differ,
 //      a row Model with the wrong button, Auto subtitles on with no model, and a
 //      subtitles job with a size badge or a name without its target;
+//    - logs (design/v2/spec.md section 19.12): a row Logs with no state, not
+//      exactly 1 path (none only with Open disabled), a path that breaks the
+//      48 character rule, has no title or no whole path for a screen reader or
+//      is cut off, no buttons Open and Export with their names, Exporting or a
+//      busy button that disagrees with the state, a busy button that is
+//      disabled or looks like Open, a tooltip without the privacy rule; a row
+//      Last with no state, a word, a mark or a time that is not of its state;
 //    - console: a console error, a page error or a failed request.
 //    The words rule also fails on a source of a game (.game-source) of more
 //    than 3 words and on a button of more than 2 words (the one exception is the
@@ -601,6 +608,85 @@ function pageRules([noOverflowX, wordLimit, width, height, labelLimit, buttonNam
     if (target !== "Subtitles" && target !== "Auto subtitles") problems.add(`subtitles: ${where}: a subtitles job has the target '${target}'`);
     else if (!nameOf(job).includes(`, ${target},`)) problems.add(`subtitles: ${where}: the name of a subtitles job does not say its target`);
     if (job.querySelector(".badge-size, .kind-tag") !== null) problems.add(`subtitles: ${where}: a subtitles job makes no clip, so it has no size badge and no tag`);
+  }
+  // Log export (design/v2/spec.md section 19.12): the rows Logs and Last F8 of Settings > App, the rule of design/v2/check.py.
+  const PATH_LIMIT = 48;
+  const PATH_HEAD = 15;
+  for (const row of document.querySelectorAll("[data-logs]")) {
+    const state = row.getAttribute("data-logs");
+    const where = `${describe(row)} '${state}'`;
+    if (state !== "idle" && state !== "running") {
+      problems.add(`logs: ${where}: the row Logs has no state (data-logs: idle or running)`);
+      continue;
+    }
+    const buttons = [...row.querySelectorAll<HTMLButtonElement>("button.btn")];
+    const open = buttons.filter((button) => (button.textContent ?? "").trim() === "Open");
+    const paths = [...row.querySelectorAll<HTMLElement>(".path")];
+    // When `log_folder` fails, the row shows no path and Open is disabled (section 19.4 rule 7).
+    const noFolder = paths.length === 0 && open.length === 1 && open[0].disabled;
+    if (paths.length !== 1 && !noFolder) {
+      problems.add(`logs: ${where}: the row Logs shows 1 path (${paths.length})`);
+    } else if (paths.length === 1) {
+      const path = paths[0];
+      const full = path.getAttribute("title") ?? "";
+      const shown = (path.querySelector('[aria-hidden="true"]') ?? path).textContent ?? "";
+      const spoken = path.querySelector(".visually-hidden");
+      const expected = full.length <= PATH_LIMIT ? full : full.slice(0, PATH_HEAD) + "…" + full.slice(full.length - (PATH_LIMIT - PATH_HEAD - 1));
+      if (full === "") problems.add(`logs: ${where}: the path has no title with the whole path`);
+      if (shown.length > PATH_LIMIT) problems.add(`logs: ${where}: the path shows ${shown.length} characters, the limit is ${PATH_LIMIT}`);
+      else if (full !== "" && shown !== expected) problems.add(`logs: ${where}: the path shows '${shown}', and the rule gives '${expected}'`);
+      if (full !== "" && shown !== full && (spoken === null || spoken.textContent !== full)) problems.add(`logs: ${where}: a short path has no whole path for a screen reader`);
+      if (path.clientWidth > 0 && path.scrollWidth > path.clientWidth) problems.add(`logs: ${where}: the row cuts off the path at its end (${path.scrollWidth} px in ${path.clientWidth} px)`);
+    }
+    const exports = buttons.filter((button) => button.classList.contains("log-export"));
+    if (buttons.length !== 2 || open.length !== 1 || exports.length !== 1) {
+      problems.add(`logs: ${where}: the row has the 2 buttons Open and Export (${buttons.length} buttons)`);
+      continue;
+    }
+    if (open[0].getAttribute("aria-label") !== "Open log folder") problems.add(`logs: ${where}: the button Open has the name 'Open log folder' ('${open[0].getAttribute("aria-label") ?? ""}')`);
+    const button = exports[0];
+    const word = (button.textContent ?? "").trim();
+    const busy = button.getAttribute("aria-busy") === "true";
+    if (button.getAttribute("aria-label") !== "Export logs") problems.add(`logs: ${where}: the button Export has the name 'Export logs' ('${button.getAttribute("aria-label") ?? ""}')`);
+    if (busy !== (state === "running") || word !== (busy ? "Exporting" : "Export")) {
+      problems.add(`logs: ${where}: the button reads Exporting and is busy only while the export runs ('${word}', busy: ${busy})`);
+    }
+    if (busy && (button.disabled || button.getAttribute("aria-disabled") !== "true")) problems.add(`logs: ${where}: a busy button keeps the focus: aria-disabled, not disabled`);
+    if (busy && getComputedStyle(button).backgroundColor === getComputedStyle(open[0]).backgroundColor) problems.add(`logs: ${where}: a busy button must look different from the button Open`);
+    const text = row.querySelector('.setting-name [role="tooltip"]')?.textContent ?? "";
+    if (!text.includes("user name") || !text.includes("PC name")) problems.add(`logs: ${where}: the tooltip must say that fn8 replaces the user name and the PC name`);
+  }
+  // state: [the name of the mark, the word]. A state with a mark is a press: it has a time.
+  const PRESSES: Record<string, [string, string]> = {
+    none: ["", "None"],
+    saving: ["Waiting", "Saving"],
+    saved: ["OK", "Saved"],
+    "buffer-off": ["Failed", "Buffer off"],
+    "save-failed": ["Failed", "Save failed"],
+    "no-frames": ["Failed", "No frames"],
+    test: ["Info", "Test"],
+    "not-running": ["", "Not running"],
+  };
+  const PRESS_TIME = /^(?:[A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}(?: \d{4})? · )?\d{2}:\d{2}:\d{2}$/;
+  for (const row of document.querySelectorAll("[data-press]")) {
+    const state = row.getAttribute("data-press") ?? "";
+    const where = `${describe(row)} '${state}'`;
+    const control = row.querySelector(".setting-control");
+    if (!(state in PRESSES) || control === null) {
+      problems.add(`logs: ${where}: the row of the last press has no state (data-press: ${Object.keys(PRESSES).join(", ")})`);
+      continue;
+    }
+    const [markName, word] = PRESSES[state];
+    const marks = [...control.querySelectorAll(".mark")].map((mark) => mark.getAttribute("aria-label") ?? "");
+    const words = [...control.children].filter((child) => !child.matches(".mark, [data-content]")).map((child) => (child.textContent ?? "").trim());
+    const times = [...control.querySelectorAll("[data-content]")].map((time) => (time.textContent ?? "").trim());
+    const label = (row.querySelector(".setting-name > span")?.textContent ?? "").trim();
+    if (!/^Last \S.*$/.test(label)) problems.add(`logs: ${where}: the row has the name Last and the save key, for example 'Last F8'`);
+    if (words.length !== 1 || words[0] !== word) problems.add(`logs: ${where}: the result reads '${word}' ('${words.join("', '")}')`);
+    if (marks.join() !== markName) problems.add(`logs: ${where}: the mark of this result is '${markName || "none"}' ('${marks.join("', '") || "none"}')`);
+    if ((markName !== "") !== (times.length === 1) || times.some((time) => !PRESS_TIME.test(time))) {
+      problems.add(`logs: ${where}: a press has 1 time of the form 21:28:41, and a state with no press has none ('${times.join("', '")}')`);
+    }
   }
   // Horizontal overflow of the page and of the containers that must not cut off their content.
   if (document.documentElement.scrollWidth > width) problems.add(`overflow: the page is ${document.documentElement.scrollWidth} px wide`);
@@ -1290,6 +1376,8 @@ const STATES: State[] = [
       await page.getByRole("switch", { name: "Online check", checked: false }).waitFor();
     },
   },
+  // WP-U10: the rows Last F8 and Logs of Settings > App (design/v2/spec.md section 19).
+  ...LOG_STATES(),
   { name: "first-run-1", scenario: "first-run", hash: "#/setup/1", mockup: "first-run-1" },
   { name: "first-run-1-failed", scenario: "first-run-failed", hash: "#/setup/1", mockup: "first-run-1-failed" },
   { name: "first-run-2", scenario: "first-run", hash: "#/setup/2", mockup: "first-run-2" },
@@ -1455,6 +1543,68 @@ const STATES: State[] = [
   // The subtitles (WP-U9, design/v2/spec.md section 18.2): the tab, the lane, the picture, the model, the job, the settings, the queue.
   ...SUBTITLE_STATES(),
 ];
+
+/** `Export` of the row Logs, then the word Exporting (the scenario `logs-slow` keeps it). */
+async function startLogExport(page: Page) {
+  const button = page.getByRole("button", { name: "Export logs" });
+  await button.click();
+  await button.filter({ hasText: "Exporting" }).waitFor();
+}
+
+/** The rows Last F8 and Logs (design/v2/spec.md section 19.2): each state of the 6 mockups. The tooltip of a mockup shows on keyboard focus. */
+function LOG_STATES(): State[] {
+  const APP = "#/settings/app";
+  const SHEET = "components-logs";
+  const help = (subject: string) => async (page: Page) => {
+    await page.locator("[data-press]").waitFor();
+    await page.getByRole("button", { name: `Help: ${subject}` }).focus();
+  };
+  const exported = (text: string) => async (page: Page) => {
+    await page.locator("[data-logs] .path").waitFor();
+    await page.getByRole("button", { name: "Export logs" }).click();
+    await page.locator(".snackbar", { hasText: text }).hover();
+  };
+  const failed = (title: string) => async (page: Page) => {
+    await page.locator("[data-logs] .path").waitFor();
+    await page.getByRole("button", { name: "Export logs" }).click();
+    await page.locator(".infobar", { hasText: title }).waitFor();
+  };
+  return [
+    { name: "settings-app-logs", hash: APP, mockup: "settings-app-logs", setup: help("Logs") },
+    {
+      name: "settings-app-logs-running",
+      scenario: "logs-slow",
+      hash: APP,
+      mockup: "settings-app-logs-running",
+      setup: async (page) => {
+        await startLogExport(page);
+        // A second click while the export runs does nothing (spec section 19.4 rule 1), and the focus stays on the button (rule 4).
+        await page.getByRole("button", { name: "Export logs" }).click({ force: true });
+        await page.waitForTimeout(100);
+        const calls = await page.evaluate(() => window.fn8Mock!.audit.logExports);
+        if (calls !== 1) throw new Error(`2 clicks on Export started ${calls} exports while the first one ran, the limit is 1`);
+        const focus = await page.evaluate(() => document.activeElement?.getAttribute("aria-label"));
+        if (focus !== "Export logs") throw new Error(`the focus is on '${focus}' while the export runs, not on Export`);
+      },
+    },
+    { name: "settings-app-logs-done", hash: APP, mockup: "settings-app-logs-done", setup: exported("Copied") },
+    { name: "settings-app-logs-saved", scenario: "logs-not-copied", hash: APP, mockup: SHEET, setup: exported("Saved") },
+    { name: "settings-app-logs-failed", scenario: "logs-disk-full", hash: APP, mockup: "settings-app-logs-failed", setup: failed("Disk full") },
+    { name: "settings-app-logs-no-access", scenario: "logs-no-access", hash: APP, mockup: SHEET, setup: failed("No access") },
+    { name: "settings-app-logs-export-failed", scenario: "logs-failed", hash: APP, mockup: SHEET, setup: failed("Export failed") },
+    { name: "settings-app-logs-long-path", scenario: "logs-long-path", hash: APP, mockup: SHEET, setup: help("Logs") },
+    { name: "settings-app-logs-no-folder", scenario: "logs-no-folder", hash: APP },
+    { name: "settings-app-logs-press", scenario: "press-none", hash: APP, mockup: "settings-app-logs-press", setup: help("Last F8") },
+    { name: "settings-app-logs-press-old", scenario: "press-old", hash: APP, mockup: SHEET, setup: help("Last F8") },
+    { name: "settings-app-logs-press-saving", scenario: "press-saving", hash: APP, mockup: SHEET, setup: help("Last F8") },
+    { name: "settings-app-logs-press-buffer-off", scenario: "press-buffer-off", hash: APP, mockup: SHEET, setup: help("Last F8") },
+    { name: "settings-app-logs-press-save-failed", scenario: "press-save-failed", hash: APP, mockup: SHEET, setup: help("Last F8") },
+    { name: "settings-app-logs-press-no-frames", scenario: "press-no-frames", hash: APP, mockup: SHEET, setup: help("Last F8") },
+    { name: "settings-app-logs-press-test", scenario: "press-test", hash: APP, mockup: SHEET, setup: help("Last F8") },
+    { name: "settings-app-logs-press-other-day", scenario: "press-other-day", hash: APP, mockup: SHEET },
+    { name: "settings-app-logs-not-running", scenario: "no-recorder", hash: APP, mockup: SHEET, setup: help("Last F8") },
+  ];
+}
 
 /** The tab `Subtitles` of the editor: a click on the tab starts no job (spec section 18.4 rule 4). */
 async function subtitlesTab(page: Page) {
@@ -1848,6 +1998,31 @@ async function selfTest(browser: Browser, base: string): Promise<string[]> {
       `document.querySelector('.job[data-kind="subtitles"]').setAttribute("aria-label", "Flick, running, 62%")`,
     ].map((inject) => ({ rule: "subtitles", hash: "#/library", scenario: "queue-subtitles", queue: true, inject })),
     { rule: "versions", hash: "#/library", scenario: "queue-subtitles", queue: true, inject: `document.querySelector('.job[data-kind="subtitles"]').setAttribute("data-kind", "transcript")` },
+    // The bad rows of design/v2/spec.md section 19.12, on Settings > App.
+    ...(
+      [
+        [undefined, `{ const p = document.querySelector("[data-logs] .path"); p.textContent = "E:\\\\Shared PCs\\\\Living room\\\\Sam\\\\AppData\\\\Local\\\\fn8\\\\logs"; p.title = p.textContent; }`],
+        ["logs-long-path", `{ const p = document.querySelector("[data-logs] .path"); p.querySelector('[aria-hidden="true"]').textContent = p.title.slice(0, 47) + "…"; }`],
+        ["logs-long-path", `document.querySelector("[data-logs] .path .visually-hidden").remove()`],
+        [undefined, `document.querySelector("[data-logs] .path").removeAttribute("title")`],
+        [undefined, `Object.assign(document.querySelector("[data-logs] .path").style, { display: "inline-block", maxWidth: "120px", overflow: "hidden", whiteSpace: "nowrap" })`],
+        [undefined, `document.querySelector('[data-logs] [aria-label="Open log folder"]').remove()`],
+        [undefined, `document.querySelector('[data-logs] [aria-label="Open log folder"]').removeAttribute("aria-label")`],
+        ["logs-slow", `document.querySelector(".log-export").textContent = "Export"`],
+        [undefined, `{ const b = document.querySelector(".log-export"); b.setAttribute("aria-busy", "true"); b.setAttribute("aria-disabled", "true"); b.textContent = "Exporting"; }`],
+        ["logs-slow", `document.querySelector(".log-export").disabled = true`],
+        ["logs-slow", `document.querySelector(".log-export").style.backgroundColor = getComputedStyle(document.querySelector('[data-logs] [aria-label="Open log folder"]')).backgroundColor`],
+        [undefined, `document.querySelector('[data-logs] .setting-name [role="tooltip"]').textContent = "fn8 replaces your user name in the zip."`],
+        [undefined, `document.querySelector("[data-logs]").setAttribute("data-logs", "done")`],
+        [undefined, `document.querySelector("[data-press] .mark").setAttribute("aria-label", "Failed")`],
+        [undefined, `document.querySelector("[data-press] .setting-control [data-content]").remove()`],
+        [undefined, `document.querySelector("[data-press] .setting-control [data-content]").textContent = "21:28"`],
+        ["press-none", `{ const s = document.createElement("span"); s.setAttribute("data-content", ""); s.textContent = "21:28:41"; document.querySelector("[data-press] .setting-control").append(s); }`],
+        [undefined, `document.querySelector("[data-press] .setting-control > span:not(.mark):not([data-content])").textContent = "Buffer off"`],
+        [undefined, `document.querySelector("[data-press]").setAttribute("data-press", "done")`],
+      ] as [string | undefined, string][]
+    ).map(([scenario, inject]) => ({ rule: "logs", hash: "#/settings/app", scenario, prep: scenario === "logs-slow" ? startLogExport : undefined, inject })),
+    { rule: "color", hash: "#/settings/app", inject: `document.querySelector(".log-export").style.color = "rgb(59, 130, 246)"` },
   ];
   for (const { rule, inject, hash, scenario, queue, prep } of cases) {
     const errors: string[] = [];
@@ -1855,6 +2030,7 @@ async function selfTest(browser: Browser, base: string): Promise<string[]> {
     if (hash === MALENIA) await page.locator(".wave-peak").first().waitFor();
     if (hash === MALENIA) await page.locator(".save-btn").waitFor();
     if (hash === "#/settings/games") await page.locator(".game").first().waitFor();
+    if (hash === "#/settings/app") await page.locator("[data-logs] .path").waitFor();
     if (queue) await openQueue(page);
     await prep?.(page);
     const clean = [...(await checkState(page)), ...errors];
@@ -1885,8 +2061,10 @@ async function sideBySide(browser: Browser, name: string, mockup: string, theme:
       `<figure style="margin:0"><figcaption>mockup: design/v2/screens/${mockup}.html</figcaption>` +
       `<img src="data:image/png;base64,${design}" width="${WIDTH}" height="${HEIGHT}" style="border:1px solid #888"></figure></div></body>`,
   );
-  await page.screenshot({ path: `${OUT}/${mockup}-${theme}.png` });
-  if (mockup.startsWith("editor")) await page.screenshot({ path: `${OUT_EDITOR}/${mockup}-${theme}.png` });
+  // A state of its own mockup keeps the mockup name; several states of one sheet (components-logs) each get a file.
+  const file = name === mockup ? mockup : `${mockup}--${name}`;
+  await page.screenshot({ path: `${OUT}/${file}-${theme}.png` });
+  if (mockup.startsWith("editor")) await page.screenshot({ path: `${OUT_EDITOR}/${file}-${theme}.png` });
   await page.close();
 }
 
@@ -1939,4 +2117,4 @@ if (errors.length > 0) {
   console.error(`${errors.length} problem(s):\n${errors.join("\n")}`);
   process.exit(1);
 }
-console.log(`${checked} screens (${STATES.length} states, dark and light), 13 rules, 0 problems. Sheets in ${OUT} and ${OUT_EDITOR}`);
+console.log(`${checked} screens (${STATES.length} states, dark and light), 14 rules, 0 problems. Sheets in ${OUT} and ${OUT_EDITOR}`);

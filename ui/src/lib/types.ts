@@ -574,6 +574,18 @@ export interface AppInfo {
   config_path: string | null;
 }
 
+/** fn8_ui::LogExport: the answer of `export_logs`, the log zip in the Downloads folder. */
+export interface LogExport {
+  /** The zip, for example "C:\Users\Sam\Downloads\fn8-logs-2026-12-07-213004.zip". */
+  path: string;
+  bytes: number;
+  /** True when the zip is on the clipboard as a file. `false`: the zip is only in Downloads. */
+  copied: boolean;
+}
+
+/** fn8_ui::LogExportError: the rejection of `export_logs`. A failed export leaves no zip and does not change the clipboard. */
+export type LogExportError = { kind: "disk_full" } | { kind: "no_access" } | { kind: "other"; message: string };
+
 /** fn8_ui::UpdateInfo: a newer version, in a local folder or the release on GitHub. */
 export interface UpdateInfo {
   version: string;
