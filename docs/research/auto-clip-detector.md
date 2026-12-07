@@ -6,6 +6,8 @@ Round 2 (WP-AC4, sections 12 to 25) measures ace, clutch, round boundaries, `No 
 
 Round 3 (WP-AC12, sections 27 to 37) labels full matches, changes the kill and death rule for the causes of section 26, and measures a moved kill feed. Section 38 is the review of round 3 by the integrator, with the decisions for the port.
 
+Round 4 (WP-AC14, sections 39 to 48) measures the rule of round 3 and the second set of numbers on new full matches, the settings of the game that can change the kill feed, a stretched picture and a source of 1440p.
+
 Question: can fn8 find the moments that the owner chose (kill, multi-kill, ace, clutch, death) in its own recording, with no program part in the game, at a low cost?
 
 Short answer:
@@ -886,3 +888,257 @@ The integrator ran `eval.py` again, computed features again from the region vide
 9. A changed sentence of section 37, point 7: the owner did not choose standard matches. The measurement used them.
 
 10. Round 4 (WP-AC14), research only: new full matches for the rule of round 3 and for the second set of numbers (both fixed before the run), the enemy colour setting, a short own name, a picture stretched by 1.33 with deaths, and a source above 1080p.
+
+# Round 4 (WP-AC14)
+
+Date: 2026-12-07. Research only. No product code changed. Sections 1 to 38 stay as they are. Round 4 answers the 3 questions of the review (section 38, point 10): how good are the rule of round 3 and the second set of numbers on matches that nobody looked at, which settings of the game change the kill feed, and what does a stretched picture do. Each number of this round is a proxy (public videos), if the text does not say "private test clips". The private files of this round are in `scratch/ac14/`.
+
+## 39. Short answers
+
+1. The decision rule of the brief says yes: the second set of numbers (box 0.20, 3 of the 4 samples with the arrow) replaces the numbers of the rule. On 3 new full matches (54.0 minutes, 31 kills, 27 deaths) the second set finds 27 of 27 deaths (the rule: 25), it has 4 false events (the rule: 4), and its multi-kill clips are equal to the clips of the rule. The 2 things under test were fixed before the run. The rows were saved before a look at a miss.
+2. The yes is weaker than it looks. The rule does not lose the 2 deaths: its event is 1.5 s and 2.0 s late, outside the window of the label. And the second set has 4 false kills (4.44 for each hour) against 2 for the rule (2.22). Each of them is the row of another player. With the switch `Kill` on, each is a false clip. The integrator decides (section 41).
+3. Both sets fail the limit of 1 false kill for each hour. One new cause gives 3 of the 4 false kills of the second set and 1 of the 2 false kills of the rule: since patch 12.05 of the game (2026-03-17) a kill row of a teammate shows the icons of the helpers, and the helper icon of the player has a small yellow frame with an arrow. The other false kill is the row of a teammate whose agent portrait has yellow parts (section 42).
+4. The label of 2 letters of f03 is `Me`. The setting `Hide My Name from Players Outside My Party` (Settings, General, Privacy) gives it. 5 of the 8 new public clips show it, so it is common (section 43).
+5. The enemy colour setting does not change the kill feed. With purple and with the 2 yellows the plates are teal and red, as with the default. The rule needs no change for it. No setting for the ally colour was found (section 43).
+6. Test G of `No detection` needs only the kill feed region: rows of any player show, and no own event comes. With a limit of 120 s of row time it has 0 false alarms in 9 full matches (151 minutes). It fires 4.1 to 8.0 minutes after the start of a match in which the rule finds nothing. A limit of 3 minutes is not possible with 0 false alarms (section 44).
+7. A real 4:3 picture stretched to 16:9 (factor 1.33): the rule as it is finds 15 of 16 kills and 6 of 6 deaths with 0 false events. No death comes out as a kill. A source of 1440p: 12 of 14 kills and 1 of 1 death with 0 false events. The 2 misses are rows that the video shows for 1.0 s and 1.5 s, because the uploader cut the video (section 45).
+8. A new limit of the region: an own kill row with long names is longer than the region. Its own mark is then left of x 0.68, outside the part of the picture that the owner said yes to. 1 of about 100 own kill rows in the pictures that are not stretched, and 2 of 16 in the stretched picture (sections 43 and 45).
+9. No changed rule file exists. 2 ideas against the new causes were measured and not added (section 46).
+
+## 40. Test set of round 4
+
+| Clip | Part | Minutes | Kills | Deaths | Dead and watches (minutes) | Notes |
+|---|---|---|---|---|---|---|
+| h01 | A, full match | 18.0 | 9 | 7 | 3.3 | The own name shows as `Me` |
+| h02 | A, full match | 18.0 | 9 | 9 | 4.9 | A thin own mark. While the player is dead, a menu of the game covers the kill feed for 26 s. 1 revive row. |
+| h03 | A, full match | 18.0 | 13 | 11 | 5.7 | A player with few kills. 1 death during a self-revive ultimate. |
+| p01 | B, enemy colour purple | 6.0 | 14 | 5 | - | An edited video of 1 match. 2 graphs of the game cover a part of row places 4 and 5. |
+| y01 | B, enemy colour yellow (deuteranopia) | 6.0 | 11 | 5 | - | An edited video of 1 match. 2 graphs of the game, one with yellow bars. |
+| y02 | B, enemy colour yellow (protanopia) | 6.1 | 44 | 2 | - | A montage of short parts of many matches, year 2023, with cuts |
+| x01 | C, picture stretched by 1.33 | 11.0 | 16 | 6 | - | An edited video of 1 match |
+| q01 | C, source of 1440p | 11.1 | 14 | 1 | - | 1 match |
+| w01, w02 | private test clips | 1.0 | 2 | 0 | - | 2 new clips of 30 s. w01 has no row in the kill feed. |
+
+1. Downloads: 8 public videos, 94.2 minutes, 3.71 GB (limits: 8 videos, 110 minutes, 6 GB). No limit was passed. Time windows only. No sound. The videos are deleted. The list with the plan from before the first download is `scratch/ac14/downloads.md` (private).
+2. How the videos were found: with the metadata and the thumbnail sheets of the videos (no video download), to see that nothing covers the kill feed. For parts B and C: a public list gives the settings of known players (enemy colour, resolution, fill or letterbox), and the description of the videos repeats it. I did not verify the list. I verified in the frames what can be seen: the colour of the enemy outline, and the wide HUD of the stretched picture.
+3. Part A: 1080p, 60 frames each second, the default colours, nothing over the kill feed, 3 different uploaders, all after patch 12.05. h02 and h03 are standard matches (the banner of the last round before the side swap shows at round 12). The mode of h01 is not verified. h01 is from the uploader of f03, as the brief asks: the game shows `Me` in the place of the own name.
+4. Labels: by eye. The kill feed (6 row places) on a 2 s grid for all minutes of each clip: 1,620 tiles for part A, 544 for part B, 663 for part C, and a 0.5 s grid for the private test clips. A kill or death time is the first tile with the complete row. For each death of part A, the small full frame and the round banner region give the end of the round ("dead and watches"). The labels of each clip were made before a run of the rule or of the second set on that clip.
+5. A label check with low limits, as the brief allows: the scan of the review of round 3 (the arrow value at the 2 ends of each row of any player, no box), with a limit of 0.3. I looked at each group that was not at a label: 0 own rows. A strip showed 1 own kill row that the grid tiles did not show clearly, in p01 under a graph of the game: it is a label. The scan also showed the 2 look-alikes of section 42 before a rule ran: rows of a teammate with a yellow portrait (about 25 groups in h01 and h03, arrow value 0.6 to 0.7), and helper icons.
+6. A rule for the ends of the windows, decided before the runs: an own row that starts less than 2.5 s before the end of a download window is not a label, and events there are not counted (1 death in h02, 1 kill in q01). The same for a row that shows at the first second of a window (y01, y02).
+7. What I looked at, and when. Before the run of part A: the label sheets, the strips of the label check, and the old matches of rounds 1 to 3 (to test `eval.py`). `eval.py` must give the 4 reference rows of rounds 1 to 3 before it runs on a new match: it gives them (section 47). After the saved run of part A (file time 2026-12-07 10:45): the sheet with the misses, the numbers of their samples, and then parts B, C and D. The code of part A in `eval.py` did not change after the run. A later full run gives the same rows of part A.
+
+## 41. Part A: the rule and the second set on 3 new full matches
+
+The 2 things under test, fixed before the run. The rule: `rules3.frozen.py` of round 3 with the confirm limit of section 38, point 5 (3.0 s). The second set: the same with a box limit of 0.20 and 3 of the 4 samples with the arrow. `eval.py` ran 1 time on the new matches (0.90 hours).
+
+| Target | The rule | The second set | Limit |
+|---|---|---|---|
+| `Kill`: found | 31/31 = 100% | 31/31 = 100% | 95% or more |
+| `Kill`: false | 2 = 2.22 for each hour | 4 = 4.44 for each hour | 1 or fewer for each hour |
+| `Death`: found | 25/27 = 92.6% | 27/27 = 100% | 95% or more |
+| `Death`: false | 2 = 2.22 for each hour (both are real deaths with a late event) | 0 | 1 or fewer for each hour |
+| Second events for one kill or one death | 0 | 0 | 0 |
+| Events from a row that is not an own row | 2 (1 while the player watches) | 4 (2 while the player watches) | 0, with 10 minutes or more of watching (13.9 minutes) |
+| Multi-kill clips with the default switches | 7 of 7 exist, 7 with the right count, 1 clip with no real multi-kill | the same | 95%, 90%, 0 (7 clips: not enough data) |
+| `No detection` (black bars, layout test): false alarms | 0 in 54.0 minutes | 0 | 0 |
+
+| Match | The rule: kills, false | deaths, false | The second set: kills, false | deaths, false |
+|---|---|---|---|---|
+| h01 | 9/9, 1 | 7/7, 0 | 9/9, 2 | 7/7, 0 |
+| h02 | 9/9, 1 | 8/9, 1 | 9/9, 2 | 9/9, 0 |
+| h03 | 13/13, 0 | 10/11, 1 | 13/13, 0 | 11/11, 0 |
+
+The decision rule of the brief: the second set replaces the numbers of the rule if it finds more deaths, has no more false events (kills and deaths together), and its multi-kill clips are not worse.
+
+1. More deaths: yes, 27 against 25.
+2. No more false events: yes, 4 against 4.
+3. Multi-kill clips not worse: yes, they are equal (7 exist, 7 with the right count, 1 with no real multi-kill).
+4. Result: yes, the second set replaces the numbers of the rule.
+
+What the counts mean for the product (after the look at the misses, section 42):
+
+1. Deaths. The rule has an event for each of the 27 deaths. 2 events are 1.5 s and 2.0 s late, so the counting gives 2 misses and 2 false deaths. The clip rule waits 4 s, so both clips are right. For the product the deaths are 27 of 27 for both sets. The gain of the second set is the time of 2 events.
+2. False kills. The rule: 2. The second set: the same 2 and 2 more. Each is a row of a teammate. With the default switches a false kill makes a wrong clip only when a real kill is within 30 s: 1 clip `2 KILLS` with 1 kill in h01, for both sets. With the switch `Kill` on, each false kill is a false clip: 2 against 4 in 0.90 hours.
+3. So the decision rule counts 2 late events of the rule as 2 false events, and that makes the 2 sets equal at 4. With the late events taken out, the rule has 2 false events and the second set has 4.
+
+If the integrator follows the decision rule, the changed numbers are:
+
+| Item | Old value | New value | Reason |
+|---|---|---|---|
+| Box score (`score`) | 0.30 | 0.20 | The first samples of some death rows have a box score of 0.21 to 0.29 (h02, h03, and f03 of round 3). The event is then in time. |
+| Samples with the arrow for an event (`hold_strong`) | 2 of 4 | 3 of 4 | Round 3 chose it with the lower box limit (section 36) |
+
+A way between the 2: keep the rule for the events that make clips, and use the lower box limit only to set the time of an event that the rule also gives. Not measured.
+
+Private test clips: 2 new clips appeared (60 s). Both sets find 2 of 2 kills with 0 false events, and 0 events in the clip with no row. Not enough data.
+
+## 42. The cause of each miss and each false event of part A
+
+The sheet with each item is `scratch/ac14/misses_A_0.jpg` (private). The numbers are from the samples of each row.
+
+| Clip, time | What | Which set | Cause |
+|---|---|---|---|
+| h01, 459.5 s | false kill | both | The kill row of a teammate whose agent portrait has yellow stripes. The box (0.33) sits on that portrait, the arrow value is 0.80 from the yellow inside the portrait, and the plates are in the right order. The player lives. With a real kill 12.5 s later it gives the 1 clip `2 KILLS` that shows 1 kill. |
+| h02, 238.5 s | false kill | both | A helper row: a teammate kills, the player is a helper. The box (0.32 to 0.36) sits on the helper icon of the player, arrow 0.25 to 0.49. The player is dead and watches. |
+| h01, 128.5 s | false kill | second set | A helper row, and the killer is the teammate with the yellow portrait. Box 0.22 to 0.23, arrow 0.60 to 0.65. The player is dead and watches. |
+| h02, 931.5 s | false kill | second set | A helper row. Box 0.20 to 0.21, arrow 0.21 to 0.60. The player lives. |
+| h02, 458 s | death, event 2.0 s late | the rule | The box score of the own death row is 0.20 to 0.27 in its first 4 samples and 0.31 from the fifth. The second set has the event at the label. |
+| h03, 238 s | death, event 1.5 s late | the rule | Box score 0.28 to 0.29 in the first 3 samples, 0.30 in the fourth. The second set has the event at the label. |
+
+The helper row is a new cause. Patch 12.05 of the game (2026-03-17) added it: the kill row of a teammate shows, left of the portrait of the killer, the agent icon of each helper and the ability or the damage. The helper icon of the player has a small yellow frame with an arrow at its left end, about two thirds of the row height (by eye, not measured). Round 3 saw 1 such row in f01 (section 29, cause 6). The rule finds no own row at most helper rows: the player was a helper more often than 3 times in these matches, but I did not count the helper rows.
+
+The yellow portrait is the second new cause. In h01 and in h03 one teammate plays an agent whose portrait has yellow parts. The scan with no box gives an arrow value of 0.6 to 0.7 at about 25 groups of rows of these 2 teammates. The box test stops nearly all of them: 1 became an event for the rule (459.5 s of h01, box 0.33), and 2 for the second set (the second is also a helper row).
+
+Not a cause in part A: the menu of the game over the kill feed (the player was dead), the revive row of h02 (a row with 2 ally plates and the own mark at its right end: no event, as it must be), the self-revive death of h03 (found), and the death rows under screen effects (found).
+
+## 43. Settings of the game that change the kill feed
+
+**The label in the place of the own name.** In f03 and in 5 of the 8 new public clips (h01, p01, y01, x01, q01) the game shows `Me` in the place of the own name. The setting is `Hide My Name from Players Outside My Party` in Settings, General, Privacy. On the screen of the player the kill feed and the scoreboard then show `Me`. A second setting there, `Use Generic Names for Players Outside My Party`, shows the agent names of the other players (f03, q01). How sure: 2 public texts say it (a player forum of 2021 and a guide that was updated in 2025-12), and it agrees with each clip. I did not read it on a page of the publisher. Uploaders use it often, so a short own plate is common. The short plate is not the cause of a weak box by itself: the box scores of the own rows are 0.41 in the median in h01, 0.45 in p01, 0.62 in y01 and 0.64 in x01 and q01 (f03: 0.35).
+
+**The enemy colour.** The setting `Enemy Highlight Color` has 4 values: red (default), purple, yellow (deuteranopia), yellow (protanopia). It changes the outline of the enemy models. It does not change the plates of the kill feed.
+
+1. Proof by the picture: in a frame of each of the 3 clips an enemy has a purple or a yellow outline, and the kill feed of the same frame has teal and red plates. The sheet is `scratch/ac14/colours.jpg` (private).
+2. Proof by the numbers of the rule. Median of the ally window and of the enemy window (green minus red) of the own rows. The limits of the rule are +30 and -40.
+
+   | Enemy colour | Clip | Ally window | Enemy window | Own-row samples |
+   |---|---|---|---|---|
+   | Default | v2, f02, f03 (round 3) | +89, +107, +73 | -130, -140, -119 | 276, 304, 111 |
+   | Default | h01, h02, h03 | +78, +80, +77 | -124, -124, -121 | 175, 179, 241 |
+   | Purple | p01 | +135 | -145 | 178 |
+   | Yellow (deuteranopia) | y01 | +79 | -119 | 158 |
+   | Yellow (protanopia) | y02 | +142 | -167 | 305 |
+
+   p01 and y02 have stronger colours in the whole picture (the video of the uploader), not other plate colours.
+3. The rule and the second set as they are, on 6 minutes of each value:
+
+   | Enemy colour | The rule: kills, false | deaths, false | The second set: kills, false | deaths, false |
+   |---|---|---|---|---|
+   | Purple (p01) | 13/14, 1 | 3/5, 1 | 14/14, 0 | 4/5, 1 |
+   | Yellow, deuteranopia (y01) | 9/11, 2 | 5/5, 0 | 10/11, 1 | 5/5, 0 |
+   | Yellow, protanopia (y02, a montage) | 33/44, 3 | 1/2, 0 | 31/44, 2 | 1/2, 0 |
+
+   Each row has fewer than 10 deaths: not enough data for the targets. No miss comes from a colour. The causes: an own row that is first at row place 4 or 5 under a graph of the game, so that its event is 1.0 to 1.5 s late (2 cases: 1 miss and 1 false event each), a kill row under a white screen effect for 2 s (y01), a box score under 0.30 (p01, the rule: 1 death row with no event and 1 kill row with an event that is 0.4 s after its window; the second set has both in time), and in y02 the cuts of the montage (rows that show for less than the 4 samples of the hold).
+4. The brief asks for 10 minutes of each value only if the setting changes the kill feed. It does not, so each value has 6 minutes. The 2 yellows have the same colour by eye. The listed settings of p01 and y01 and the title of y02 are not verified by me, but the outline colours in the frames agree with them.
+
+**The yellow of the own mark with a yellow enemy colour.** The plates do not get yellow, so the yellow maps see no new yellow in the rows. An enemy model with a yellow outline behind the kill feed is possible. It gave no event in 12.1 minutes.
+
+**The ally colour.** I found no setting of the game that changes the ally colour. The accessibility setting names only the enemy colour. In each of the 9 clips of the table above the ally plate is teal (ally window +73 to +142), with each value of the enemy colour. Not proven: a search can miss a setting.
+
+**Graphs of the game over the kill feed.** 2 of the 8 new public clips (p01, y01), f02 of round 3, other candidate videos that I did not download, and the 2 new private test clips have performance graphs of the game at row places 4 and 5. A row under a graph is found when it moves up. One graph has yellow bars: it gave no event.
+
+**A row that is longer than the region.** In y02 an own kill row has a victim name of wide characters. The row is longer than the 410 px of the region: half of the own portrait and the arrow are left of x 0.68. The rule cannot see it. This is 1 of about 100 own kill rows of the clips that are not stretched. A death row has its own mark at the right end, so it is always in the region. A wider region needs a new yes of the owner.
+
+## 44. `No detection` from the kill feed region only (test G)
+
+The test: rows of any player show, and the rule gives no own event. It uses the row test of the layout test of round 3 (a row run of 100 px or more with text) at the first 3 row places, so it needs no new picture feature.
+
+1. Measure: the seconds in which a row of any player shows, counted from the last own event (kill or death event of the rule; the rule knows an event 1.5 s after its time). A count of the rows was not reliable: the left end of a row run flickers on a moving background, so the count was 3 to 4 times too high.
+2. In the 9 full matches (rounds 1 to 3 and h01, h02, h03: 151 minutes) a row of any player shows for 15.6 to 25.2 s of each minute.
+3. The longest stretch with rows and no own event, for each match: 38, 26, 28, 68, 44, 72, 46, 54 and 52 s.
+
+| Limit (seconds with a row and no own event) | False alarms in the 9 full matches | Time to the alarm in a match in which the rule finds nothing: median, shortest to longest |
+|---|---|---|
+| 45 s | 7 | 2.1 min, 1.6 to 3.6 |
+| 60 s | 2 | 3.4 min, 2.0 to 4.7 |
+| 75 s | 0 | 4.3 min, 2.6 to 5.5 |
+| 90 s | 0 | 4.7 min, 2.9 to 6.6 |
+| 120 s (proposed) | 0 | 6.5 min, 4.1 to 8.0 |
+| 180 s | 0 | 9.0 min, 6.9 to 13.2 |
+
+4. The target "3 minutes or less" fails. A limit that fires in 3 minutes in each match (45 s) has 7 false alarms. The lowest limit with 0 false alarms here is 75 s, with no margin over the longest stretch (72 s).
+5. What the limit costs. 120 s of row time are about 5 to 8 minutes of a match, or 3 to 5 rounds. A player with no kill and no death for that time gets a false alarm. The 9 matches have no player of that kind: the 2 with the fewest events have 8 and 17 own events in 18 minutes.
+6. Proposal: test G never stops the rule. It sets the state `No detection`, and the next own event clears it. A false alarm is then a wrong warning for some minutes, not a lost clip. The limit of 120 s is a first value. It is not measured on a player with 0 kills and 0 deaths in many rounds, and not on a live recording.
+7. Test G also fires in a replay of the game and in each mode whose kill feed has no own mark. It does not fire for the 2 new causes of section 42: there the rule gives events, they are false.
+8. A faster test for a rule that fails only by its colours (rows with an arrow at their end, and no event) was not built: the colours do not change with the settings, and the arrow value alone is 0.6 to 0.7 at the rows of a teammate with a yellow portrait.
+
+## 45. A stretched picture, and a source of 1440p
+
+**A real 4:3 picture stretched to 16:9.** x01: the listed setting of the player is 1280 x 960 with fill, and the frames show it: the top bar and the kill feed are 1.33 times wider. 11.0 minutes, 16 kills, 6 deaths, default colours.
+
+| Picture | The rule: kills, false | deaths, false | The second set: kills, false | deaths, false | Deaths as kills | `No detection` |
+|---|---|---|---|---|---|---|
+| As it is (stretched by 1.33) | 15/16, 0 | 6/6, 0 | 15/16, 0 | 6/6, 0 | 0 | no alarm |
+| Squeezed by 1.333 before the rule | 15/16, 0 | 5/6, 1 (1 event 1.5 s late) | 15/16, 0 | 6/6, 0 | 0 | - |
+
+1. The rule works on the stretched picture with no change. The frame of the own portrait is about 54 px wide, not 41, but the box of 38 or 41 px still gets its score from the yellow lines of the row (own rows: box 0.64 in the median, arrow 0.95), and the side comes from the order of the plates. So the box widths, the windows and the row end need no change. The target row fails only by the count of 1 kill (15 of 16 is under 95%).
+2. The 1 missed kill is a kill row that starts at the left edge of the region: its own mark is outside. A stretched row is 345 px long in the median (not stretched: 257 to 288 px), and 19.4% of the row samples touch the left edge (not stretched: 0.9 to 2.7%). 2 of the 16 own kill rows start at the edge. The rule found 1 of the 2. For a stretched picture the same content needs a region from x 0.57: that needs a new yes of the owner.
+3. Can a test see the stretch? The rows end at x 392 in the median (not stretched: 396 to 397, also in the private test clips). That is inside the window of the layout test (388 to 404), so the layout test does not fire, and it must not: the events are right. A median row end of 393 or less over many rows, or a median row length over 320 px, would show the stretch. Measured on 1 video only.
+4. The video shows no own death row at 1 death (a cut of the uploader). It is not a label.
+
+**A source of 1440p.** q01: 2560 x 1440, scaled to the region size of 410 x 252 px as for each clip. 11.1 minutes, 14 kills, 1 death.
+
+1. The rule and the second set: 12 of 14 kills, 1 of 1 death, 0 false events.
+2. The 2 misses are rows that the video shows for 2 samples and for 3 samples: the uploader cut to the next round. A live match shows a row for 5 s. They are not a property of the resolution.
+3. The box scores are higher than at 1080p (own rows: 0.64 in the median, 0.39 to 0.88) and the arrow is 0.61 (0.45 to 0.69): the downscale from a larger source gives a sharper region.
+4. 1 death is not enough data for the death rows at 1440p.
+
+## 46. Measured and not added (part D)
+
+Part A shows that the box is still the weak part in 2 ways: a low box limit finds the death rows in time, and it lets the helper rows in. I measured 2 ideas that keep the low box limit and stop the new false kills. Both use all the labelled data, and I looked at the misses of part A before: these are not clean numbers.
+
+1. The shape of the mark. Idea: the arrow of an own row is a wedge with a base as high as the row, the helper frame is lower, and a yellow stripe of a portrait has yellow corners at its outer end. Measured for each box that the second set takes: strict yellow near the top and the bottom of the row, 6 to 10 px inside the tip of the arrow, and at the tip. Result: in the 344 right kill events of all data the base number is 0.05 in the median and 0.00 in a quarter of the events. In many clips the own mark is a thin outline with a small arrow, and the video codec removes its upper and lower end. No limit separates the right events from the false events. Not added.
+2. A smaller search range for the arrow of a kill row. The rule searches from 50 px left to 50 px right of the left box edge. In the right kill events of rounds 1 to 3 the best 8 columns start 4 px left of the box edge in the median, and from 45 px left to 1 px right in 97% of the samples. Measured ranges: 45 left and 20 right, down to 20 left and 4 right.
+
+   | Range (px left, px right) | Rounds 1 to 3, all: the rule | the second set | Part A: the rule | the second set |
+   |---|---|---|---|---|
+   | 50, 50 (the rule of round 3) | 228/237 kills, 3 false | 229/237, 1 | 31/31, 2 false | 31/31, 4 false |
+   | 45, 20 | 228/237, 2 | 228/237, 1 | 31/31, 2 | 31/31, 4 |
+   | 40, 10 | 227/237, 2 | 226/237, 1 | 31/31, 2 | 31/31, 4 |
+   | 30, 10 | 224/237, 2 | 224/237, 1 | 31/31, 2 | 30/31, 4 |
+   | 20, 4 | 223/237, 2 | 222/237, 1 | 31/31, 2 | 30/31, 4 |
+
+   The deaths do not change. No range removes a false kill of part A: in a helper row the box sits on the yellow helper frame, so the yellow is at the box. Not added.
+3. Facts for the next try. A helper row and an own kill row differ in what is between the yellow frame and the ally plate: in an own row the frame is around the own portrait and the plate starts at its right edge. In a helper row the ability icon, the other helper icons and the portrait of the killer (about 41 px) come first. The first part of the ally plate is half transparent (section 30), so a test of the plate start needs a low colour limit. The row of a teammate with a yellow portrait has the same geometry as an own row: there only the shape or the place of the yellow can help. Not measured.
+4. The rule that section 36 names (start from the arrow and the plates, the box only for the place of the row) is not written. The helper icon has an arrow too, so a rule that starts from the arrow needs the test of point 3 first.
+
+## 47. Targets (eval.py)
+
+`scratch/ac14/eval.py` (private) first prints the 4 reference rows of rounds 1 to 3. They prove the copy of the rule, of the confirm limit and of the counting: the rule gives 59 of 60 kills with 2 false and 31 of 36 deaths with 0 false on the full matches of the report part of round 3, and 228 of 237 with 3 false and 52 of 58 with 1 false on all labelled data. The second set gives 60 of 60 with 1 false and 34 of 36 with 1 false, and 229 of 237 with 1 false and 56 of 58 with 1 false. Each row is the same as in the task text. The features of 2 old clips, computed again with the feature file of this round, are equal to the stored features of round 3. Then it prints the rows below and exits with 1.
+
+| Target (part A: 3 new full matches, 0.90 hours) | The rule | The second set | Limit | Status |
+|---|---|---|---|---|
+| `Kill`: found | 31/31 = 100% | 31/31 = 100% | 95% or more | pass (proxy), both |
+| `Kill`: false | 2.22 for each hour | 4.44 for each hour | 1 or fewer for each hour | fail (proxy), both |
+| `Death`: found | 25/27 = 92.6% | 27/27 = 100% | 95% or more | the rule: fail (proxy). The second set: pass (proxy) |
+| `Death`: false | 2.22 for each hour (2 late events) | 0 | 1 or fewer for each hour | the rule: fail (proxy). The second set: pass (proxy) |
+| Second events for one kill or one death | 0 | 0 | 0 | pass (proxy), both |
+| Events from a row of a teammate | 2 | 4 | 0, with 10 minutes or more of watching (13.9) | fail (proxy), both |
+| Multi-kill clips with the default switches | 7 of 7, 7 right, 1 with no real multi-kill | the same | 95%, 90%, 0 | not enough data (7 clips) |
+| `No detection` (black bars, layout test): false alarms | 0 in 54.0 minutes | 0 | 0 | pass (proxy) |
+
+| Target (parts B and C) | Result | Limit | Status |
+|---|---|---|---|
+| Enemy colour purple: `Kill` and `Death` found, false events | the rule 13/14 and 3/5, 2 false. The second set 14/14 and 4/5, 1 false | the limits of part A | not enough data (5 deaths, 6.0 minutes) |
+| Enemy colour yellow (deuteranopia) | the rule 9/11 and 5/5, 2 false. The second set 10/11 and 5/5, 1 false | the limits of part A | not enough data (5 deaths, 6.0 minutes) |
+| Enemy colour yellow (protanopia) | the rule 33/44 and 1/2, 3 false. The second set 31/44 and 1/2, 2 false (a montage with cuts) | the limits of part A | not enough data (2 deaths, 6.1 minutes) |
+| Plate colours of the own rows for each value of the enemy colour | ally +73 to +142, enemy -119 to -167 | 2 times the limits of the rule (+60, -80) | pass (proxy) |
+| The default colours with a changed plate test | no changed plate test | not worse than the rule | no change to measure |
+| Test G of `No detection`, limit 120 s: false alarms, all full matches | 0 in 9 matches, 151 minutes | 0 | pass (proxy) |
+| Test G: time to the alarm in a match in which the rule finds nothing | 6.5 minutes in the median, 8.0 at most | 3 minutes or less of play | fail (proxy) |
+| A picture stretched by 1.33 | 15/16 kills, 6/6 deaths, 0 false events, 0 deaths as kills, no alarm (both sets) | right events, or `No detection`. 0 deaths as kills | fail (proxy): 1 kill row starts outside the region |
+| A source of 1440p | 12/14 kills, 1/1 death, 0 false events (both sets) | the limits of part A | not enough data (1 death) |
+| New private test clips (2 clips, 60 s) | 2/2 kills, 0 false events (both sets) | 95% | not enough data |
+
+## 48. Numbers near a limit, open points, and what the port must know
+
+Numbers that sit near a limit on compressed video. Each can differ in the live recorder, which reads pictures with no compression:
+
+1. The box score. Own rows: 0.41 to 0.64 in the median of a clip, but 0.21 to 0.29 in the first samples of 2 death rows of part A, and 0.23 at the 5% point of h01. The helper frame gives 0.20 to 0.36, the yellow portrait 0.33. So the limits 0.20 and 0.30 both cut through real rows and look-alikes.
+2. The arrow value. It differs much between clips: 1.00 in the median in h01, 0.75 in h03, 0.61 in q01, 0.42 in h02 (0.29 to 0.52) and 0.40 in p01. The limits are 0.20 and 0.25. In h02 the arrow of a death row is 0.28 in 1 sample. The private test clips (an fn8 recording, 1080p): arrow 0.49 (0.38 to 0.56), box 0.47 (0.39 to 0.56), ally window +83, enemy window -129, row end at x 396.
+3. The colour windows have a wide margin in each clip (+73 or more against +30, -119 or less against -40).
+4. The event time of a row whose first samples are under the box limit: 1.5 to 2.0 s late with the rule.
+
+What the port (WP-AC13) and the first match of the owner must know:
+
+1. The port gives the events of the second set to the log only (section 38, point 8). On a match of the owner, a kill event that only the second set has is most likely a helper row, and a death event that the second set has 1.5 to 2.0 s before the rule is the gain of the lower box limit. The log can count both.
+2. The helper rows and the rows of a teammate with a yellow portrait give false kills for both sets. A match of the owner in which the player is the helper many times is the test for the first cause.
+3. The enemy colour setting needs no test in the engine.
+4. An own kill row with long names can start outside the region. The scoreboard count of the kills against the count of the events shows how often.
+
+Open points:
+
+1. `Kill`: false fails for both sets (2.22 and 4.44 for each hour). The 2 new causes have no test yet (section 46).
+2. The decision between the rule and the second set (section 41) is for the integrator.
+3. Test G: the limit of 120 s is not measured on a player with no kill and no death for many rounds.
+4. Not measured: the live recorder (each number is a proxy), 10 minutes or more of each enemy colour, the ally colour by a setting (none found), death rows at 1440p (1 case), a stretch by another factor (16:10 or 5:4 with fill), the mode of h01, a count of the helper rows, Swiftplay and Spike Rush with labels, `Ace` and `Clutch`.
+5. The label `Me`: the setting is named by 2 public texts, not by a page of the publisher.
