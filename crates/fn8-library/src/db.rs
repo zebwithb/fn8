@@ -2036,10 +2036,14 @@ mod tests {
                 end_ms: 9_400,
             }],
             track: VoiceTrack::Discord,
+            speaker: 2,
+            unsure: None,
+            share: None,
         };
         let transcript = Transcript {
             lines: vec![line],
             tracks: vec![VoiceTrack::Mic, VoiceTrack::Discord],
+            split: None,
         };
         lib.set_auto_subtitles(&clip, true).unwrap();
         assert_eq!(lib.pending_auto_subtitles().unwrap(), vec![clip.clone()]);
@@ -2063,6 +2067,104 @@ mod tests {
         // `Remove subtitles` removes them from the edits; the transcript stays.
         lib.set_edits(&clip, Some(&edits)).unwrap();
         assert_eq!(lib.transcript(&clip).unwrap(), Some(transcript));
+    }
+
+    /// Acceptance 5 of WP-SB4 (decision 5 of `design/v2/spec.md` section 22.18): stored edits
+    /// of an earlier build with subtitles in a color other than white, cuts, a speed, a crop,
+    /// a text item and track volumes load with a speaker for each track in that color. The
+    /// first write stores the speakers; a load of it gives each value again, and each value of
+    /// the old JSON is in the stored JSON.
+    #[test]
+    fn the_first_speaker_write_keeps_each_old_edit() {
+        use fn8_types::edit::VoiceTrack;
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("library.db");
+        let clip_root = dir.path().join("clips");
+        let clip = clip_root.join("Overwatch 2").join("Team wipe.mp4");
+        fs::create_dir_all(clip.parent().unwrap()).unwrap();
+        fs::write(&clip, b"old clip").unwrap();
+        let old = r##"{"start_ms":500,"end_ms":29000,"parts":[{"start_ms":0,"end_ms":10000,
+            "removed":false,"speed":"2x"},{"start_ms":10000,"end_ms":12000,"removed":true,
+            "speed":"1x"},{"start_ms":12000,"end_ms":30000,"removed":false,"speed":"0.5x"}],
+            "crop_9x16":0.3,"texts":[{"start_ms":1000,"end_ms":3000,"text":"ACE","x":0.4,
+            "y":0.2,"size":"l"}],"tracks":[{"id":"game","gain_db":-6,"muted":false},
+            {"id":"discord","gain_db":4,"muted":false},{"id":"mic","gain_db":2,"muted":true}],
+            "mix_gain_db":0,"mix_muted":false,"smooth":true,"subtitles":{"style":{"kind":"pop",
+            "size":"s","font":"Impact","color":"#33E0FF","highlight":"#FF4D4D","position":{
+            "x":0.3,"y":0.6}},"lines":[{"start_ms":1000,"end_ms":2000,"words":[{"text":"gg",
+            "start_ms":1000,"end_ms":1200}],"track":"mic"},{"start_ms":2000,"end_ms":3500,
+            "words":[{"text":"nice","start_ms":2000,"end_ms":2300},{"text":"one",
+            "start_ms":2400,"end_ms":2600}],"track":"discord"}]}}"##;
+        let old_transcript = r#"{"lines":[{"start_ms":2000,"end_ms":3500,"words":[{"text":
+            "nice","start_ms":2000,"end_ms":2300}],"track":"discord"}],"tracks":["mic",
+            "discord"],"language":"auto"}"#;
+        {
+            let lib = Library::open(&db_path, &clip_root).unwrap();
+            let conn = lib.lock_conn().unwrap();
+            conn.execute(
+                "INSERT INTO clips (path, game, created_unix_ms, duration_ms, bytes, \
+                 limit_bytes, width, height, fps, favorite, title, tracks, tracks_bytes, edits, \
+                 transcript) VALUES (?1, 'Overwatch 2', 1796592633000, 30000, 8, 20000000, \
+                 1920, 1080, 60, 1, 'Team wipe', 'Game:2,Discord:2,Mic:1', 0, ?2, ?3)",
+                params![path_to_string(&clip), old, old_transcript],
+            )
+            .unwrap();
+        }
+        let lib = Library::open(&db_path, &clip_root).unwrap();
+        let loaded = lib.record(&clip).unwrap().unwrap().edits.unwrap();
+        assert_eq!(loaded.validate(30_000), Ok(()));
+        let subs = loaded.subtitles.as_ref().unwrap();
+        let speakers: Vec<(u8, &str, VoiceTrack, bool)> = subs
+            .speakers
+            .iter()
+            .map(|s| (s.number, s.color.as_str(), s.source, s.hidden))
+            .collect();
+        assert_eq!(
+            speakers,
+            vec![
+                (1, "#33E0FF", VoiceTrack::Mic, false),
+                (2, "#33E0FF", VoiceTrack::Discord, false)
+            ]
+        );
+        let transcript = lib.transcript(&clip).unwrap().unwrap();
+        assert_eq!(transcript.lines[0].speaker, 2);
+        assert!(transcript.needs_split(), "the info bar `Not split`");
+        // The first write with the speakers.
+        lib.set_edits(&clip, Some(&loaded)).unwrap();
+        drop(lib);
+
+        let lib = Library::open(&db_path, &clip_root).unwrap();
+        let record = lib.record(&clip).unwrap().unwrap();
+        assert_eq!(record.edits.as_ref(), Some(&loaded));
+        assert!(record.meta.favorite);
+        assert_eq!(record.meta.title.as_deref(), Some("Team wipe"));
+        let stored: String = lib
+            .lock_conn()
+            .unwrap()
+            .query_row("SELECT edits FROM clips", [], |row| row.get(0))
+            .unwrap();
+        let stored: serde_json::Value = serde_json::from_str(&stored).unwrap();
+        let before: serde_json::Value = serde_json::from_str(old).unwrap();
+        fn contains(new: &serde_json::Value, old: &serde_json::Value, at: &str) {
+            match (old, new) {
+                (serde_json::Value::Object(o), serde_json::Value::Object(n)) => {
+                    for (key, value) in o {
+                        let inner = n.get(key).unwrap_or_else(|| panic!("{at}.{key} is gone"));
+                        contains(inner, value, &format!("{at}.{key}"));
+                    }
+                }
+                (serde_json::Value::Array(o), serde_json::Value::Array(n)) => {
+                    assert_eq!(o.len(), n.len(), "{at}");
+                    for (i, (a, b)) in o.iter().zip(n).enumerate() {
+                        contains(b, a, &format!("{at}[{i}]"));
+                    }
+                }
+                _ => assert_eq!(new, old, "{at}"),
+            }
+        }
+        contains(&stored, &before, "edits");
+        assert_eq!(stored["subtitles"]["speakers"][1]["color"], "#33E0FF");
     }
 
     /// Acceptance 3 of WP-AC6 on a copy of a schema 5 library with a value that is not the
@@ -2107,8 +2209,12 @@ mod tests {
                     end_ms: 9_400,
                 }],
                 track: VoiceTrack::Mic,
+                speaker: 1,
+                unsure: None,
+                share: None,
             }],
             tracks: vec![VoiceTrack::Mic],
+            split: None,
         };
         {
             let conn = Connection::open(&db_path).unwrap();

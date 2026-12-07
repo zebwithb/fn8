@@ -23,12 +23,13 @@ const SPEECH_URL: &str = "https://dldata-public.s3.us-east-2.amazonaws.com/2086-
 /// The speed limit of acceptance 2 for 30 s of speech.
 const MAX_SECONDS_PER_30_S: f64 = 4.0;
 
-fn scratch() -> PathBuf {
+/// The folder `scratch` of the repository (gitignored).
+pub(crate) fn scratch() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scratch")
 }
 
 /// The real model in `scratch/models`, installed on the first call (one test at a time).
-fn engine() -> Engine {
+pub(crate) fn engine() -> Engine {
     static INSTALL: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one = INSTALL
         .lock()
@@ -237,7 +238,7 @@ fn live_cancel_stops_within_1_s() {
 fn live_vad_download_from_github_passes_its_check() {
     let dir = tempfile::tempdir().unwrap();
     let store = ModelStore::new(dir.path().to_path_buf());
-    let vad = Manifest::parakeet().vad;
+    let vad = Manifest::parakeet().single;
     let part = store
         .fetch(
             &crate::model::agent(),
@@ -331,7 +332,7 @@ fn live_a_clip_job_reads_mic_and_discord_from_its_tracks_file() {
     let transcript = crate::transcribe_clip(
         &engine,
         &voices,
-        &|done, total| *last.lock().unwrap() = (done, total),
+        &|p| *last.lock().unwrap() = (p.done_ms, p.total_ms),
         &AtomicBool::new(false),
     )
     .unwrap();

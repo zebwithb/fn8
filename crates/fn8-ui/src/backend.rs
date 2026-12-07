@@ -6,11 +6,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use fn8_library::{EditedVersion, Render, edited_path, is_edited_path};
-use fn8_subtitles::ModelState;
+use fn8_subtitles::{
+    Exclusion, JobProgress, JobStep, ModelState, RawSegment, SplitInput, VoiceCandidate, VoiceStore,
+};
 use fn8_types::budget::DISCORD_FREE_LIMIT_BYTES;
 use fn8_types::clip::ClipMeta;
 use fn8_types::config::{BufferMode, Config, SizeRule};
-use fn8_types::edit::{ClipEdits, SubtitleWord, Transcript, VoiceTrack};
+use fn8_types::edit::{ClipEdits, SubtitleLine, SubtitleWord, Transcript, VoiceSplit, VoiceTrack};
 use fn8_types::events::RecorderState;
 use fn8_types::ipc::Status;
 use fn8_types::tracks::{LEVEL_FLOOR_DB, TrackId, TrackInfo};
@@ -313,21 +315,58 @@ pub trait Backend: Send + Sync {
     /// `Undo` of `Remove` within 8 s.
     fn undo_remove_subtitle_model(&self) -> Result<ModelState, BackendError>;
 
-    /// Run one subtitles job of the queue on its worker thread: the voice tracks of the clip
-    /// through the speech model (CPU, 4 threads, below-normal priority). `progress(done_ms,
-    /// total_ms)` in clip time. When `cancel` becomes true it stops within 1 s with
-    /// [`BackendError::Cancelled`]. Stores nothing: the queue stores the result.
+    /// Run the speech part of one subtitles job of the queue on its worker thread: the voice
+    /// tracks of the clip through the speech model (CPU, 4 threads, below-normal priority).
+    /// The lines have the speaker of their track. `progress` gets the step `transcribing`.
+    /// When `cancel` becomes true it stops within 1 s with [`BackendError::Cancelled`].
+    /// Stores nothing: the queue stores the result.
     fn run_subtitles(
         &self,
         task: &SubtitlesTask,
-        progress: &dyn Fn(u32, u32),
+        progress: &dyn Fn(JobProgress),
         cancel: &AtomicBool,
     ) -> Result<Transcript, BackendError>;
 
-    /// Free the RAM of the speech model: the queue has no subtitles job that runs or waits.
+    /// The state of the voice model (WP-SB4, [`ModelState`]).
+    fn voice_model(&self) -> ModelState;
+
+    /// `Download` or `Retry` of the voice model. Each change sends [`UiEvent::VoiceModel`].
+    fn download_voice_model(&self) -> ModelState;
+
+    /// `Cancel` of the voice model download: its `.part` files are deleted.
+    fn cancel_voice_model_download(&self);
+
+    /// `Remove` of the voice model: it goes away at once, its files after 8 s unless
+    /// [`Backend::undo_remove_voice_model`] comes first.
+    fn remove_voice_model(&self) -> Result<ModelState, BackendError>;
+
+    /// `Undo` of `Remove` of the voice model within 8 s.
+    fn undo_remove_voice_model(&self) -> Result<ModelState, BackendError>;
+
+    /// The voice split of the clip of `task` (WP-SB4) on `lines` (the lines of the
+    /// transcript, or of the edits for `Split voices`): the speaker of each `Discord` or `Mix`
+    /// line, and the print of the owner. `known`: the stored voices that can name a speaker
+    /// (empty with `Remember voices` off); `exclusions`: the pairs that the user refused in
+    /// this clip. `progress` gets the step `splitting`; `cancel` stops it. Stores nothing.
+    fn run_split(
+        &self,
+        task: &SubtitlesTask,
+        lines: &mut [SubtitleLine],
+        known: &[VoiceCandidate],
+        exclusions: &[Exclusion],
+        progress: &dyn Fn(JobProgress),
+        cancel: &AtomicBool,
+    ) -> Result<VoiceSplit, BackendError>;
+
+    /// The voices that fn8 remembers (`voices.json` next to the library database; in memory
+    /// for the mock).
+    fn voices(&self) -> &VoiceStore;
+
+    /// Free the RAM of the speech model and the voice model: the queue has no subtitles job
+    /// that runs or waits.
     fn release_subtitle_model(&self) {}
 
-    /// The app exits: the model download stops (its `.part` files stay) and a pending
+    /// The app exits: the model downloads stop (their `.part` files stay) and a pending
     /// `Remove` deletes its files.
     fn shutdown_subtitle_model(&self) {}
 
@@ -378,12 +417,15 @@ struct MockState {
     auto_subtitles: Vec<PathBuf>,
     /// The state of the mock speech model.
     model: ModelState,
+    /// The state of the mock voice model.
+    voice_model: ModelState,
 }
 
 /// In-memory [`Backend`] with sample clips for Wave 1 development and tests.
 pub struct MockBackend {
     state: Mutex<MockState>,
     recycler: Arc<dyn Recycler>,
+    voices: VoiceStore,
 }
 
 impl MockBackend {
@@ -412,10 +454,12 @@ impl MockBackend {
             transcripts: HashMap::new(),
             auto_subtitles: Vec::new(),
             model: MOCK_MODEL_READY,
+            voice_model: MOCK_VOICE_MODEL_READY,
         };
         Self {
             state: Mutex::new(state),
             recycler,
+            voices: VoiceStore::memory(),
         }
     }
 
@@ -425,6 +469,14 @@ impl MockBackend {
             .lock()
             .expect("mock backend mutex poisoned")
             .model = model;
+    }
+
+    /// Set the state of the mock voice model (tests of the states without a voice model).
+    pub fn set_voice_model(&self, model: ModelState) {
+        self.state
+            .lock()
+            .expect("mock backend mutex poisoned")
+            .voice_model = model;
     }
 
     /// Create a [`MockBackend`] backed by a real config file on disk (typically in a temp dir).
@@ -1009,7 +1061,7 @@ impl Backend for MockBackend {
     fn run_subtitles(
         &self,
         task: &SubtitlesTask,
-        progress: &dyn Fn(u32, u32),
+        progress: &dyn Fn(JobProgress),
         cancel: &AtomicBool,
     ) -> Result<Transcript, BackendError> {
         let meta = {
@@ -1025,6 +1077,15 @@ impl Backend for MockBackend {
             .map(|v| v.track)
             .collect();
         let duration = meta.duration_ms;
+        let report = |done_ms: u32, track: VoiceTrack| {
+            progress(JobProgress {
+                step: JobStep::Transcribing,
+                track,
+                done_ms,
+                total_ms: duration,
+                part: f64::from(done_ms) / f64::from(duration.max(1)),
+            });
+        };
         let mut words_of: Vec<(VoiceTrack, Vec<SubtitleWord>)> =
             voices.iter().map(|&v| (v, Vec::new())).collect();
         let said = ["nice", "shot", "he", "is", "low", "push", "now."];
@@ -1035,8 +1096,8 @@ impl Backend for MockBackend {
             if cancel.load(Ordering::Relaxed) {
                 return Err(BackendError::Cancelled);
             }
-            progress(start, duration);
-            let words = &mut words_of[n % voices.len()].1;
+            let (track, words) = &mut words_of[n % voices.len()];
+            report(start, *track);
             for (i, text) in said.iter().take(2 + n % 4).enumerate() {
                 let at = start + 300 * i as u32;
                 words.push(SubtitleWord {
@@ -1046,13 +1107,141 @@ impl Backend for MockBackend {
                 });
             }
         }
-        progress(duration, duration);
+        report(duration, voices[voices.len() - 1]);
         Ok(Transcript {
             lines: fn8_subtitles::make_lines(&words_of, duration, &Default::default()),
             tracks: voices,
+            split: None,
         })
     }
+
+    fn voice_model(&self) -> ModelState {
+        self.state
+            .lock()
+            .expect("mock backend mutex poisoned")
+            .voice_model
+    }
+
+    /// The mock voice model is ready at once.
+    fn download_voice_model(&self) -> ModelState {
+        let mut state = self.state.lock().expect("mock backend mutex poisoned");
+        state.voice_model = MOCK_VOICE_MODEL_READY;
+        state.voice_model
+    }
+
+    fn cancel_voice_model_download(&self) {}
+
+    fn remove_voice_model(&self) -> Result<ModelState, BackendError> {
+        let mut state = self.state.lock().expect("mock backend mutex poisoned");
+        state.voice_model = ModelState::None {
+            download_bytes: 36_555_423,
+            disk_bytes: 35_589_892,
+        };
+        Ok(state.voice_model)
+    }
+
+    fn undo_remove_voice_model(&self) -> Result<ModelState, BackendError> {
+        Ok(self.download_voice_model())
+    }
+
+    /// A sample split with the real rules (`fn8_subtitles::split_lines`): the lines of the
+    /// `Discord` (or `Mix`) track take 3 voices in turn, and each fourth line has its second
+    /// half in the next voice (a line that is not sure). The prints are invented unit vectors.
+    fn run_split(
+        &self,
+        task: &SubtitlesTask,
+        lines: &mut [SubtitleLine],
+        known: &[VoiceCandidate],
+        exclusions: &[Exclusion],
+        progress: &dyn Fn(JobProgress),
+        cancel: &AtomicBool,
+    ) -> Result<VoiceSplit, BackendError> {
+        let meta = {
+            let state = self.state.lock().expect("mock backend mutex poisoned");
+            if !matches!(state.voice_model, ModelState::Ready { .. }) {
+                return Err(BackendError::NoVoiceModel);
+            }
+            state.clip(&task.clip_path)?.clone()
+        };
+        let ids: Vec<TrackId> = meta.tracks.iter().map(|t| t.id).collect();
+        let tracks: Vec<VoiceTrack> = fn8_subtitles::voice_sources(&meta.path, &ids)?
+            .into_iter()
+            .map(|v| v.track)
+            .collect();
+        let target = fn8_subtitles::split_track(&tracks);
+        let duration = meta.duration_ms;
+        let mut segments = Vec::new();
+        for (i, line) in lines.iter().filter(|l| Some(l.track) == target).enumerate() {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(BackendError::Cancelled);
+            }
+            progress(JobProgress {
+                step: JobStep::Splitting,
+                track: line.track,
+                done_ms: line.start_ms,
+                total_ms: duration,
+                part: f64::from(line.start_ms) / f64::from(duration.max(1)),
+            });
+            let cluster = i % 3;
+            let half = if i % 4 == 3 && line.words.len() > 1 {
+                line.words[line.words.len() / 2].start_ms
+            } else {
+                line.end_ms
+            };
+            segments.push(RawSegment {
+                start_ms: line.start_ms,
+                end_ms: half,
+                cluster,
+            });
+            if half < line.end_ms {
+                segments.push(RawSegment {
+                    start_ms: half,
+                    end_ms: line.end_ms,
+                    cluster: (cluster + 1) % 3,
+                });
+            }
+        }
+        let prints: Vec<Option<Vec<f32>>> = (0..3).map(|c| Some(mock_print(c))).collect();
+        let owner = mock_print(7);
+        let split = fn8_subtitles::split_lines(
+            lines,
+            &SplitInput {
+                track: target.unwrap_or(VoiceTrack::Discord),
+                segments: &segments,
+                prints: &prints,
+                mic: tracks.contains(&VoiceTrack::Mic),
+                owner_print: Some(&owner),
+                voices: known,
+                exclusions,
+            },
+        );
+        progress(JobProgress {
+            step: JobStep::Splitting,
+            track: target.unwrap_or(VoiceTrack::Mic),
+            done_ms: duration,
+            total_ms: duration,
+            part: 1.0,
+        });
+        Ok(split)
+    }
+
+    fn voices(&self) -> &VoiceStore {
+        &self.voices
+    }
 }
+
+/// An invented voice print of the mock: a unit vector of 16 values along `axis`. No voice of
+/// a person.
+fn mock_print(axis: usize) -> Vec<f32> {
+    let mut print = vec![0.0f32; 16];
+    print[axis % 16] = 1.0;
+    print
+}
+
+/// The voice model of [`MockBackend`]: ready, with the size of the real model.
+const MOCK_VOICE_MODEL_READY: ModelState = ModelState::Ready {
+    disk_bytes: 35_589_892,
+};
 
 /// The model of [`MockBackend`]: ready, with the size of the real model.
 const MOCK_MODEL_READY: ModelState = ModelState::Ready {

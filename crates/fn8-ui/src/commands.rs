@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::process::ChildStdin;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use fn8_subtitles::ModelState;
+use fn8_subtitles::{ModelState, VoiceInfo};
 use fn8_types::config::Config;
 use fn8_types::edit::{ClipEdits, Transcript};
 use fn8_types::ipc::Status;
@@ -26,8 +26,8 @@ use crate::pc_check::{PcCheck, PcChecks, WindowsSettingsPage};
 use crate::types::{
     AppInfo, ClipCopy, ClipFilter, DeletedClip, ExportPrediction, ExportPredictionRequest,
     ExportRequest, ExportTarget, GameProgram, GameScan, GpuInfo, HotkeyTestResult, InputDevice,
-    LibraryClip, LogExport, QueuedExport, RunningProgram, StorageUsage, SubtitlesRequest,
-    SubtitlesStart, UI_EVENT, UiEvent, UpdateInfo,
+    LibraryClip, LogExport, QueuedExport, RunningProgram, SpeakerChange, SpeakerEdit, StorageUsage,
+    SubtitlesRequest, SubtitlesStart, UI_EVENT, UiEvent, UpdateInfo,
 };
 
 /// Tauri state that holds the active [`Backend`], its export queue, the version of a finished
@@ -420,12 +420,130 @@ pub fn start_subtitles(
 }
 
 /// The transcript of a clip, kept outside its edits. `null`: no subtitles job ended for it.
+/// With the voice split (WP-SB4): `split` has the speakers, their speech segments and the
+/// count of the voices found.
 #[tauri::command(async)]
 pub fn clip_transcript(
     state: State<'_, AppState>,
     path: PathBuf,
 ) -> CommandResult<Option<Transcript>> {
     text(state.backend().transcript(&path))
+}
+
+/// The state of the voice model (WP-SB4): `none`, `downloading`, `failed` or `ready`.
+#[tauri::command(async)]
+pub fn voice_model(state: State<'_, AppState>) -> ModelState {
+    state.backend().voice_model()
+}
+
+/// `Download` or `Retry` of the voice model. Its progress comes as the event `voice_model`.
+#[tauri::command(async)]
+pub fn download_voice_model(state: State<'_, AppState>) -> ModelState {
+    state.backend().download_voice_model()
+}
+
+/// `Cancel` of the voice model download: its `.part` files are deleted.
+#[tauri::command(async)]
+pub fn cancel_voice_model_download(state: State<'_, AppState>) {
+    state.backend().cancel_voice_model_download();
+}
+
+/// `Remove` of the voice model (Settings > Subtitles): it goes away, its files after 8 s.
+/// Each clip keeps its speakers; a subtitles job then makes the lines with no voice split.
+#[tauri::command(async)]
+pub fn remove_voice_model(state: State<'_, AppState>) -> CommandResult<ModelState> {
+    text(state.backend().remove_voice_model())
+}
+
+/// `Undo` of `Remove` of the voice model within 8 s.
+#[tauri::command(async)]
+pub fn undo_remove_voice_model(state: State<'_, AppState>) -> CommandResult<ModelState> {
+    text(state.backend().undo_remove_voice_model())
+}
+
+/// `Split voices`: the voice split of the clip again, as a job of the queue (kind
+/// `split_voices`). Returns the job ID. Errors: no voice model, no subtitles, no `Discord`
+/// or `Mix` track.
+#[tauri::command(async)]
+pub fn split_voices(state: State<'_, AppState>, request: SubtitlesRequest) -> CommandResult<u64> {
+    text(state.exports().split_voices(request))
+}
+
+/// One change of the speakers (the keys 1 to 7, `New`, `Merge into`, `Split`, a name, `Not
+/// Mira`, `Hide`, `Show only`, a color). Returns the new edits and the line to select;
+/// stores nothing: the editor stores the edits as 1 step of `Undo` with `set_clip_edits`.
+#[tauri::command(async)]
+pub fn edit_speakers(
+    state: State<'_, AppState>,
+    path: PathBuf,
+    edits: ClipEdits,
+    change: SpeakerChange,
+) -> CommandResult<SpeakerEdit> {
+    text(crate::speakers::edit_speakers(
+        state.backend(),
+        &path,
+        edits,
+        change,
+    ))
+}
+
+/// The list `Voices` (Settings > Subtitles, and the names below a name that the user
+/// types): the owner first, then A to Z. No voice prints.
+#[tauri::command(async)]
+pub fn list_voices(state: State<'_, AppState>) -> Vec<VoiceInfo> {
+    state.backend().voices().list()
+}
+
+/// A new name for a stored voice. Returns false when the voice does not exist.
+#[tauri::command(async)]
+pub fn rename_voice(state: State<'_, AppState>, id: String, name: String) -> CommandResult<bool> {
+    let name = text(fn8_subtitles::speakers::clean_name(&name).map_err(BackendError::from))?
+        .ok_or_else(|| "a voice needs a name".to_string())?;
+    text(
+        state
+            .backend()
+            .voices()
+            .rename(&id, &name)
+            .map_err(BackendError::from),
+    )
+}
+
+/// The cross of a row of `Voices`: the voice and its prints go away. `Undo` within 8 s:
+/// `undo_remove_voices`. Each clip keeps the names of its speakers. Returns the count.
+#[tauri::command(async)]
+pub fn remove_voice(state: State<'_, AppState>, id: String) -> CommandResult<usize> {
+    text(
+        state
+            .backend()
+            .voices()
+            .remove(&[id])
+            .map_err(BackendError::from),
+    )
+}
+
+/// `Remove all` of the list `Voices`: each voice, also the owner's. Returns the count.
+#[tauri::command(async)]
+pub fn remove_all_voices(state: State<'_, AppState>) -> CommandResult<usize> {
+    text(
+        state
+            .backend()
+            .voices()
+            .remove(&[])
+            .map_err(BackendError::from),
+    )
+}
+
+/// `Undo` of the last `Remove` or `Remove all` of voices within 8 s. Returns the count of
+/// voices that came back.
+#[tauri::command(async)]
+pub fn undo_remove_voices(state: State<'_, AppState>) -> CommandResult<usize> {
+    text(
+        state
+            .backend()
+            .voices()
+            .undo_remove()
+            .map_err(BackendError::from),
+    )
 }
 
 /// The font families of Windows, A to Z, each with `bold`, for the select `Font`.
@@ -449,23 +567,29 @@ pub fn app_info(window: WebviewWindow, state: State<'_, AppState>) -> AppInfo {
     }
 }
 
-/// The stored edits of a clip, or `null`.
+/// The stored edits of a clip, or `null`. A speaker with no line goes away (the editor
+/// closed the clip, `design/v2/spec.md` section 22.6 rule 3), except the owner.
 #[tauri::command(async)]
 pub fn get_clip_edits(
     state: State<'_, AppState>,
     path: PathBuf,
 ) -> CommandResult<Option<ClipEdits>> {
-    text(state.backend().clip_edits(&path))
+    text(crate::speakers::edits_for_editor(state.backend(), &path))
 }
 
 /// Store the edits of a clip (`null`: no edits). The editor saves them while the user edits.
+/// With `Remember voices` on, the voices get the prints of the named speakers of the clip.
 #[tauri::command(async)]
 pub fn set_clip_edits(
     state: State<'_, AppState>,
     path: PathBuf,
     edits: Option<ClipEdits>,
 ) -> CommandResult<()> {
-    text(state.backend().set_clip_edits(&path, edits.as_ref()))
+    text(crate::speakers::store_edits(
+        state.backend(),
+        &path,
+        edits.as_ref(),
+    ))
 }
 
 /// The waveform of one track: `columns` pairs `[peak_db, rms_db]`.

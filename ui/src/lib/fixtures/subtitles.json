@@ -72,7 +72,8 @@
                   "end_ms": 1550
                 }
               ],
-              "track": "mic"
+              "track": "mic",
+              "speaker": 1
             },
             {
               "start_ms": 4000,
@@ -94,7 +95,8 @@
                   "end_ms": 4850
                 }
               ],
-              "track": "discord"
+              "track": "discord",
+              "speaker": 2
             },
             {
               "start_ms": 7000,
@@ -121,7 +123,8 @@
                   "end_ms": 8150
                 }
               ],
-              "track": "mic"
+              "track": "mic",
+              "speaker": 1
             },
             {
               "start_ms": 10000,
@@ -153,7 +156,8 @@
                   "end_ms": 11450
                 }
               ],
-              "track": "discord"
+              "track": "discord",
+              "speaker": 2
             },
             {
               "start_ms": 13000,
@@ -170,7 +174,8 @@
                   "end_ms": 13550
                 }
               ],
-              "track": "mic"
+              "track": "mic",
+              "speaker": 1
             },
             {
               "start_ms": 16000,
@@ -192,7 +197,8 @@
                   "end_ms": 16850
                 }
               ],
-              "track": "discord"
+              "track": "discord",
+              "speaker": 2
             },
             {
               "start_ms": 19000,
@@ -219,7 +225,8 @@
                   "end_ms": 20150
                 }
               ],
-              "track": "mic"
+              "track": "mic",
+              "speaker": 1
             },
             {
               "start_ms": 22000,
@@ -251,7 +258,8 @@
                   "end_ms": 23450
                 }
               ],
-              "track": "discord"
+              "track": "discord",
+              "speaker": 2
             },
             {
               "start_ms": 25000,
@@ -268,7 +276,8 @@
                   "end_ms": 25550
                 }
               ],
-              "track": "mic"
+              "track": "mic",
+              "speaker": 1
             },
             {
               "start_ms": 28000,
@@ -290,7 +299,8 @@
                   "end_ms": 28850
                 }
               ],
-              "track": "discord"
+              "track": "discord",
+              "speaker": 2
             },
             {
               "start_ms": 31000,
@@ -317,7 +327,8 @@
                   "end_ms": 32150
                 }
               ],
-              "track": "mic"
+              "track": "mic",
+              "speaker": 1
             },
             {
               "start_ms": 34000,
@@ -349,7 +360,8 @@
                   "end_ms": 35450
                 }
               ],
-              "track": "discord"
+              "track": "discord",
+              "speaker": 2
             },
             {
               "start_ms": 37000,
@@ -366,7 +378,8 @@
                   "end_ms": 37550
                 }
               ],
-              "track": "mic"
+              "track": "mic",
+              "speaker": 1
             },
             {
               "start_ms": 40000,
@@ -388,7 +401,8 @@
                   "end_ms": 40850
                 }
               ],
-              "track": "discord"
+              "track": "discord",
+              "speaker": 2
             },
             {
               "start_ms": 43000,
@@ -415,7 +429,8 @@
                   "end_ms": 44150
                 }
               ],
-              "track": "mic"
+              "track": "mic",
+              "speaker": 1
             },
             {
               "start_ms": 46000,
@@ -447,7 +462,8 @@
                   "end_ms": 47450
                 }
               ],
-              "track": "discord"
+              "track": "discord",
+              "speaker": 2
             },
             {
               "start_ms": 49000,
@@ -464,7 +480,8 @@
                   "end_ms": 49550
                 }
               ],
-              "track": "mic"
+              "track": "mic",
+              "speaker": 1
             },
             {
               "start_ms": 52000,
@@ -486,7 +503,8 @@
                   "end_ms": 52850
                 }
               ],
-              "track": "discord"
+              "track": "discord",
+              "speaker": 2
             },
             {
               "start_ms": 55000,
@@ -513,7 +531,8 @@
                   "end_ms": 56150
                 }
               ],
-              "track": "mic"
+              "track": "mic",
+              "speaker": 1
             },
             {
               "start_ms": 58000,
@@ -545,7 +564,24 @@
                   "end_ms": 59450
                 }
               ],
-              "track": "discord"
+              "track": "discord",
+              "speaker": 2
+            }
+          ],
+          "speakers": [
+            {
+              "number": 1,
+              "color": "#FFFFFF",
+              "hidden": false,
+              "source": "mic",
+              "recognized": false
+            },
+            {
+              "number": 2,
+              "color": "#33E0FF",
+              "hidden": false,
+              "source": "discord",
+              "recognized": false
             }
           ]
         }
@@ -573,7 +609,8 @@
             "end_ms": 1550
           }
         ],
-        "track": "mic"
+        "track": "mic",
+        "speaker": 1
       },
       {
         "start_ms": 4000,
@@ -595,7 +632,8 @@
             "end_ms": 4850
           }
         ],
-        "track": "discord"
+        "track": "discord",
+        "speaker": 2
       },
       {
         "start_ms": 7000,
@@ -622,7 +660,8 @@
             "end_ms": 8150
           }
         ],
-        "track": "mic"
+        "track": "mic",
+        "speaker": 1
       },
       {
         "start_ms": 10000,
@@ -654,7 +693,8 @@
             "end_ms": 11450
           }
         ],
-        "track": "discord"
+        "track": "discord",
+        "speaker": 2
       },
       {
         "start_ms": 13000,
@@ -671,7 +711,8 @@
             "end_ms": 13550
           }
         ],
-        "track": "mic"
+        "track": "mic",
+        "speaker": 1
       },
       {
         "start_ms": 16000,
@@ -693,7 +734,8 @@
             "end_ms": 16850
           }
         ],
-        "track": "discord"
+        "track": "discord",
+        "speaker": 2
       },
       {
         "start_ms": 19000,
@@ -720,7 +762,8 @@
             "end_ms": 20150
           }
         ],
-        "track": "mic"
+        "track": "mic",
+        "speaker": 1
       },
       {
         "start_ms": 22000,
@@ -752,7 +795,8 @@
             "end_ms": 23450
           }
         ],
-        "track": "discord"
+        "track": "discord",
+        "speaker": 2
       },
       {
         "start_ms": 25000,
@@ -769,7 +813,8 @@
             "end_ms": 25550
           }
         ],
-        "track": "mic"
+        "track": "mic",
+        "speaker": 1
       },
       {
         "start_ms": 28000,
@@ -791,7 +836,8 @@
             "end_ms": 28850
           }
         ],
-        "track": "discord"
+        "track": "discord",
+        "speaker": 2
       },
       {
         "start_ms": 31000,
@@ -818,7 +864,8 @@
             "end_ms": 32150
           }
         ],
-        "track": "mic"
+        "track": "mic",
+        "speaker": 1
       },
       {
         "start_ms": 34000,
@@ -850,7 +897,8 @@
             "end_ms": 35450
           }
         ],
-        "track": "discord"
+        "track": "discord",
+        "speaker": 2
       },
       {
         "start_ms": 37000,
@@ -867,7 +915,8 @@
             "end_ms": 37550
           }
         ],
-        "track": "mic"
+        "track": "mic",
+        "speaker": 1
       },
       {
         "start_ms": 40000,
@@ -889,7 +938,8 @@
             "end_ms": 40850
           }
         ],
-        "track": "discord"
+        "track": "discord",
+        "speaker": 2
       },
       {
         "start_ms": 43000,
@@ -916,7 +966,8 @@
             "end_ms": 44150
           }
         ],
-        "track": "mic"
+        "track": "mic",
+        "speaker": 1
       },
       {
         "start_ms": 46000,
@@ -948,7 +999,8 @@
             "end_ms": 47450
           }
         ],
-        "track": "discord"
+        "track": "discord",
+        "speaker": 2
       },
       {
         "start_ms": 49000,
@@ -965,7 +1017,8 @@
             "end_ms": 49550
           }
         ],
-        "track": "mic"
+        "track": "mic",
+        "speaker": 1
       },
       {
         "start_ms": 52000,
@@ -987,7 +1040,8 @@
             "end_ms": 52850
           }
         ],
-        "track": "discord"
+        "track": "discord",
+        "speaker": 2
       },
       {
         "start_ms": 55000,
@@ -1014,7 +1068,8 @@
             "end_ms": 56150
           }
         ],
-        "track": "mic"
+        "track": "mic",
+        "speaker": 1
       },
       {
         "start_ms": 58000,
@@ -1046,7 +1101,8 @@
             "end_ms": 59450
           }
         ],
-        "track": "discord"
+        "track": "discord",
+        "speaker": 2
       }
     ],
     "tracks": [
@@ -1099,7 +1155,8 @@
               "end_ms": 1550
             }
           ],
-          "track": "mic"
+          "track": "mic",
+          "speaker": 1
         },
         {
           "start_ms": 4000,
@@ -1121,7 +1178,8 @@
               "end_ms": 4850
             }
           ],
-          "track": "discord"
+          "track": "discord",
+          "speaker": 2
         },
         {
           "start_ms": 7000,
@@ -1148,7 +1206,8 @@
               "end_ms": 8150
             }
           ],
-          "track": "mic"
+          "track": "mic",
+          "speaker": 1
         },
         {
           "start_ms": 10000,
@@ -1180,7 +1239,8 @@
               "end_ms": 11450
             }
           ],
-          "track": "discord"
+          "track": "discord",
+          "speaker": 2
         },
         {
           "start_ms": 13000,
@@ -1197,7 +1257,8 @@
               "end_ms": 13550
             }
           ],
-          "track": "mic"
+          "track": "mic",
+          "speaker": 1
         },
         {
           "start_ms": 16000,
@@ -1219,7 +1280,8 @@
               "end_ms": 16850
             }
           ],
-          "track": "discord"
+          "track": "discord",
+          "speaker": 2
         },
         {
           "start_ms": 19000,
@@ -1246,7 +1308,8 @@
               "end_ms": 20150
             }
           ],
-          "track": "mic"
+          "track": "mic",
+          "speaker": 1
         },
         {
           "start_ms": 22000,
@@ -1278,7 +1341,8 @@
               "end_ms": 23450
             }
           ],
-          "track": "discord"
+          "track": "discord",
+          "speaker": 2
         },
         {
           "start_ms": 25000,
@@ -1295,7 +1359,8 @@
               "end_ms": 25550
             }
           ],
-          "track": "mic"
+          "track": "mic",
+          "speaker": 1
         },
         {
           "start_ms": 28000,
@@ -1317,7 +1382,8 @@
               "end_ms": 28850
             }
           ],
-          "track": "discord"
+          "track": "discord",
+          "speaker": 2
         },
         {
           "start_ms": 31000,
@@ -1344,7 +1410,8 @@
               "end_ms": 32150
             }
           ],
-          "track": "mic"
+          "track": "mic",
+          "speaker": 1
         },
         {
           "start_ms": 34000,
@@ -1376,7 +1443,8 @@
               "end_ms": 35450
             }
           ],
-          "track": "discord"
+          "track": "discord",
+          "speaker": 2
         },
         {
           "start_ms": 37000,
@@ -1393,7 +1461,8 @@
               "end_ms": 37550
             }
           ],
-          "track": "mic"
+          "track": "mic",
+          "speaker": 1
         },
         {
           "start_ms": 40000,
@@ -1415,7 +1484,8 @@
               "end_ms": 40850
             }
           ],
-          "track": "discord"
+          "track": "discord",
+          "speaker": 2
         },
         {
           "start_ms": 43000,
@@ -1442,7 +1512,8 @@
               "end_ms": 44150
             }
           ],
-          "track": "mic"
+          "track": "mic",
+          "speaker": 1
         },
         {
           "start_ms": 46000,
@@ -1474,7 +1545,8 @@
               "end_ms": 47450
             }
           ],
-          "track": "discord"
+          "track": "discord",
+          "speaker": 2
         },
         {
           "start_ms": 49000,
@@ -1491,7 +1563,8 @@
               "end_ms": 49550
             }
           ],
-          "track": "mic"
+          "track": "mic",
+          "speaker": 1
         },
         {
           "start_ms": 52000,
@@ -1513,7 +1586,8 @@
               "end_ms": 52850
             }
           ],
-          "track": "discord"
+          "track": "discord",
+          "speaker": 2
         },
         {
           "start_ms": 55000,
@@ -1540,7 +1614,8 @@
               "end_ms": 56150
             }
           ],
-          "track": "mic"
+          "track": "mic",
+          "speaker": 1
         },
         {
           "start_ms": 58000,
@@ -1572,7 +1647,24 @@
               "end_ms": 59450
             }
           ],
-          "track": "discord"
+          "track": "discord",
+          "speaker": 2
+        }
+      ],
+      "speakers": [
+        {
+          "number": 1,
+          "color": "#FFFFFF",
+          "hidden": false,
+          "source": "mic",
+          "recognized": false
+        },
+        {
+          "number": 2,
+          "color": "#33E0FF",
+          "hidden": false,
+          "source": "discord",
+          "recognized": false
         }
       ]
     }
@@ -1589,7 +1681,13 @@
       "state": {
         "kind": "running",
         "done_ms": 37200,
-        "total_ms": 60000
+        "total_ms": 60000,
+        "step": {
+          "step": "transcribing",
+          "track": "discord",
+          "done_ms": 14400,
+          "total_ms": 60000
+        }
       },
       "added_unix_ms": 1764799144000,
       "run_now": false,

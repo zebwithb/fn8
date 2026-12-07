@@ -302,12 +302,26 @@ export interface UiConfig {
   wait_for_game: boolean;
   /** The last subtitle style that the user set: new subtitles get it. `null`: the default style. */
   subtitle_style: SubtitleStyle | null;
+  /** The folds of the workspace `Subtitles` (design/v2/spec.md section 22.4 rule 6). The engine always writes it; optional for the screens of WP-U9. */
+  subtitles_workspace?: SubtitlesWorkspace;
+}
+
+/** fn8_types::config::SubtitlesWorkspace: the folds of the workspace `Subtitles`. At first each lane is folded. */
+export interface SubtitlesWorkspace {
+  /** True when the video and the sound lanes are unfolded (not the thin row `VIDEO`). */
+  clip_lanes_unfolded: boolean;
+  /** The numbers (1 to 7) of the unfolded speaker lanes, in the order that the user unfolded them (the first one folds first when the player needs room). */
+  unfolded_speakers: number[];
 }
 
 /** fn8_types::config::SubtitlesConfig (Settings > Subtitles). Only fn8-ui reads it. */
 export interface SubtitlesConfig {
   /** `Auto subtitles`: after each save with F8, a subtitles job for the new clip, while fn8 is idle. */
   auto: boolean;
+  /** `Remember voices` (WP-SB4): fn8 keeps a voice print for each speaker with a name on this PC. On by default. The engine always writes it. */
+  remember_voices?: boolean;
+  /** The name of speaker 1, the owner (`You`). The engine always writes it. */
+  own_name?: string;
 }
 
 /** fn8_types::config::HighlightsConfig (Settings > Highlights, design/v2/spec.md section 20.4). The recorder reads it. */
@@ -502,33 +516,104 @@ export interface SubtitleWord {
   end_ms: number;
 }
 
-/** fn8_types::edit::SubtitleLine: one subtitle, the words that show together. */
+/** fn8_types::edit::Unsure: why fn8 is not sure of the speaker of a line (a dashed bar, the filter `Unsure`). `limit`: the line came from a voice above the limit (`Speaker limit`). */
+export type Unsure = "share" | "no_segment" | "limit";
+
+/** fn8_types::edit::SubtitleLine: one subtitle, the words that show together, of one speaker. */
 export interface SubtitleLine {
   start_ms: number;
   /** Exclusive. */
   end_ms: number;
   words: SubtitleWord[];
   track: VoiceTrack;
+  /** The number of the speaker, 1 to 7 (WP-SB4). The engine always writes it; a line without it has the speaker of its track (`mic` 1, `discord` 2, `mix` 1). */
+  speaker?: number;
+  /** Set when fn8 is not sure of the speaker. A move of the line, or the key of its own speaker, makes it sure. */
+  unsure?: Unsure;
+  /** The part of the words in percent that the speaker of the voice split covers (sure from 80). */
+  share?: number;
+}
+
+/** fn8_types::edit::Speaker: a person who speaks in the clip (design/v2/spec.md section 22.3). */
+export interface Speaker {
+  /** 1 to 7: the key that moves a line to this speaker. */
+  number: number;
+  /** The name; missing: `Speaker` and the number, and for the owner (speaker 1 of the `mic` track) `subtitles.own_name`. */
+  name?: string;
+  /** The color of its lines on the picture, `#RRGGBB`. */
+  color: string;
+  /** The lines do not show on the picture and in the export. */
+  hidden: boolean;
+  /** The track of the voice. */
+  source: VoiceTrack;
+  /** The ID of the stored voice that gets its voice print. */
+  voice?: string;
+  /** fn8 gave the name from a stored voice (`Recognized`). */
+  recognized: boolean;
+  /** The voices that the user said this speaker is not (`Not Mira`). */
+  not_voices?: string[];
+  /** The numbers of the speakers of the voice split whose voice this speaker has (the keys of `VoiceSplit.speakers` and `VoiceSplit.segments`). Missing: a speaker of `New`. */
+  found?: number[];
 }
 
 /** fn8_types::edit::Subtitles: the subtitles of a clip. */
 export interface Subtitles {
   style: SubtitleStyle;
-  /** In the order of time, not overlapping. */
+  /** In the order of their start. The lines of one speaker do not overlap; 2 speakers can. */
   lines: SubtitleLine[];
+  /** The speakers, in the order of their numbers (WP-SB4). The engine always writes them. */
+  speakers?: Speaker[];
 }
 
-/** fn8_types::edit::Transcript: what the speech model found for a clip, kept outside its edits. */
+/** fn8_types::edit::SpeakerSegment: a time in which a speaker of the voice split speaks. */
+export interface SpeakerSegment {
+  start_ms: number;
+  /** Exclusive. */
+  end_ms: number;
+  /** `FoundSpeaker.number`. */
+  speaker: number;
+}
+
+/** fn8_types::edit::RecognizedVoice: a stored voice that the split gave a speaker. */
+export interface RecognizedVoice {
+  id: string;
+  name: string;
+  color: string;
+  /** Cosine similarity in percent, 55 or more. */
+  similarity: number;
+}
+
+/** fn8_types::edit::FoundSpeaker: a speaker that the voice split found. `print` is a voice print (no sound). */
+export interface FoundSpeaker {
+  number: number;
+  track: VoiceTrack;
+  speech_ms: number;
+  print?: number[];
+  voice?: RecognizedVoice;
+}
+
+/** fn8_types::edit::VoiceSplit: the voice split of a clip. */
+export interface VoiceSplit {
+  /** The voices found before the limit of 6 (7 in `mix`): more is the info bar `Speaker limit`. */
+  voices_found: number;
+  speakers: FoundSpeaker[];
+  /** In the order of their start: the voice of an unfolded lane. */
+  segments: SpeakerSegment[];
+}
+
+/** fn8_types::edit::Transcript: what the speech model and the voice split found for a clip, kept outside its edits. */
 export interface Transcript {
   /** Empty: no speech. */
   lines: SubtitleLine[];
   tracks: VoiceTrack[];
+  /** Missing: no split ran; with a `discord` or `mix` track that is the info bar `Not split`. */
+  split?: VoiceSplit;
 }
 
 /** fn8_subtitles::DownloadFailure: why the download of the model failed. */
 export type DownloadFailure = "network" | "check" | "disk_full";
 
-/** fn8_subtitles::ModelState: the speech model, one state for every screen. */
+/** fn8_subtitles::ModelState: the speech model or the voice model, one state for every screen. */
 export type ModelState =
   | { state: "none"; download_bytes: number; disk_bytes: number }
   | { state: "downloading"; done_bytes: number; total_bytes: number }
@@ -554,8 +639,61 @@ export interface FontFamily {
   bold: boolean;
 }
 
-/** fn8_ui::JobKind: what a job of the queue does. */
-export type JobKind = "export" | "subtitles" | "auto_subtitles";
+/** fn8_ui::JobKind: what a job of the queue does. `split_voices`: `Split voices` (WP-SB4). */
+export type JobKind = "export" | "subtitles" | "auto_subtitles" | "split_voices";
+
+/** fn8_subtitles::JobStep: the part of a subtitles job (`TRANSCRIBING`, `SPLITTING VOICES`). */
+export type JobStep = "transcribing" | "splitting";
+
+/** fn8_ui::SubtitlesStep: the part of a subtitles job that runs (`24.1/30.0 s · Discord`). */
+export interface SubtitlesStep {
+  step: JobStep;
+  track: VoiceTrack;
+  done_ms: number;
+  total_ms: number;
+}
+
+/** fn8_ui::SplitSummary: what a voice split found. */
+export interface SplitSummary {
+  speakers: number;
+  voices_found: number;
+  recognized: number;
+}
+
+/** fn8_ui::SpeakerChange: one change of the speakers (`edit_speakers`), 1 step of `Undo`. */
+export type SpeakerChange =
+  | { kind: "move_lines"; lines: number[]; speaker: number }
+  | { kind: "new_speaker"; lines: number[] }
+  | { kind: "merge"; from: number; into: number }
+  | { kind: "split_line"; line: number; word: number }
+  | { kind: "rename"; speaker: number; name: string }
+  | { kind: "take_voice"; speaker: number; voice: string }
+  | { kind: "not_voice"; speaker: number }
+  | { kind: "hide"; speaker: number; hidden: boolean }
+  | { kind: "show_only"; speaker: number }
+  | { kind: "color"; speaker: number; color: string };
+
+/** fn8_ui::SpeakerEdit: the answer of `edit_speakers`: the new edits (not stored) and the line to select. */
+export interface SpeakerEdit {
+  edits: ClipEdits;
+  line: number | null;
+}
+
+/** fn8_subtitles::VoiceInfo: a row of the list `Voices`. No voice print. */
+export interface VoiceInfo {
+  id: string;
+  name: string;
+  color: string;
+  /** The voice of the owner: the first row. */
+  own: boolean;
+  /** `14 clips`. */
+  clips: number;
+  /** The day of the last clip. */
+  last_unix_ms: number;
+}
+
+/** fn8_types::edit::Slot: one of the 2 places of a line on the picture. */
+export type Slot = "lower" | "upper";
 
 /** fn8_ui::TrackAudio: the decoded sound of one track (the bytes of the command `decode_track`). */
 export interface TrackAudio {
@@ -639,11 +777,12 @@ export interface HotkeyTestResult {
 /** fn8_ui::ExportState: where a job of the export queue is. */
 export type ExportState =
   | { kind: "queued" }
-  | { kind: "running"; done_ms: number; total_ms: number }
+  /** `step`: the part of a subtitles job that runs; `done_ms` and `total_ms` are the whole job then. */
+  | { kind: "running"; done_ms: number; total_ms: number; step?: SubtitlesStep }
   /** `copied`: fn8 put the new clip on the clipboard (the copy rule: only the last job with a copy; or the clipboard swap of a Save). `clip`: the card of the result (Save: the source clip with its new edited version). */
   | { kind: "done"; clip: ClipMeta; copied: boolean }
-  /** A subtitles job ended: `lines` 0 is `No speech`; `written`: the job wrote the subtitles into the stored edits. */
-  | { kind: "transcribed"; lines: number; written: boolean }
+  /** A subtitles job ended: `lines` 0 is `No speech`; `written`: the job wrote the subtitles into the stored edits; `split`: the voice split of the job. */
+  | { kind: "transcribed"; lines: number; written: boolean; split?: SplitSummary }
   | { kind: "failed"; error: string }
   | { kind: "cancelled" };
 
@@ -684,6 +823,8 @@ export type UiEvent =
   | { type: "update_progress"; done_bytes: number; total_bytes: number }
   /** The speech model changed: each whole percent of a download, and each end. */
   | { type: "subtitle_model"; model: ModelState }
+  /** The voice model changed (WP-SB4): each whole percent of a download, and each end. */
+  | { type: "voice_model"; model: ModelState }
   /** A run of the PC check ended: at the start of the app, at a game start, and after `pc_check` and `export_logs`. */
   | { type: "pc_check"; check: PcCheck };
 

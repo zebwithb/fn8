@@ -46,7 +46,11 @@
   "ui": {
     "theme": "dark",
     "wait_for_game": false,
-    "subtitle_style": null
+    "subtitle_style": null,
+    "subtitles_workspace": {
+      "clip_lanes_unfolded": false,
+      "unfolded_speakers": []
+    }
   },
   "updates": {
     "check_online": true
@@ -61,7 +65,9 @@
     "gpu": null
   },
   "subtitles": {
-    "auto": false
+    "auto": false,
+    "remember_voices": true,
+    "own_name": "You"
   },
   "highlights": {
     "enabled": false,

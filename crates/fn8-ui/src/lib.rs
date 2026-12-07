@@ -122,6 +122,28 @@
 //!   the edits again (`get_clip_edits`). `Auto subtitles` (`subtitles.auto`): each
 //!   [`UiEvent::ClipSaved`] adds an automatic job ([`ExportQueue::clip_saved`]), and the start
 //!   of the app adds the jobs that a closed app left ([`ExportQueue::resume_auto_subtitles`]).
+//! - Several speakers (WP-SB4, `design/v2/spec.md` section 22; engine `fn8_subtitles`). The
+//!   voice model: `voice_model`, `download_voice_model`, `cancel_voice_model_download`,
+//!   `remove_voice_model`, `undo_remove_voice_model` (the same `fn8_subtitles::ModelState` as
+//!   the speech model; each change sends [`UiEvent::VoiceModel`] `{ model }`). A subtitles job
+//!   runs the
+//!   voice split after the speech part when the voice model is on the disk: `running {
+//!   done_ms, total_ms, step }` with [`SubtitlesStep`] `{ step: transcribing | splitting,
+//!   track, done_ms, total_ms }`, 1 percent for both parts, then [`ExportState::Transcribed`]
+//!   `{ lines, written, split }` with [`SplitSummary`] `{ speakers, voices_found, recognized
+//!   }`. A failed split stores the lines with the speaker of their track and fails the job
+//!   (`Not split`). `split_voices(request: SubtitlesRequest)` → the job ID of a job of kind
+//!   `split_voices` ([`JobKind::SplitVoices`]) that splits the lines of the edits again.
+//!   `edit_speakers(path, edits, change: SpeakerChange)` → [`SpeakerEdit`] `{ edits, line }`
+//!   (stores nothing: 1 step of `Undo`; [`SpeakerChange`] JSON tag `kind`: `move_lines {
+//!   lines, speaker }`, `new_speaker { lines }`, `merge { from, into }`, `split_line { line,
+//!   word }`, `rename { speaker, name }`, `take_voice { speaker, voice }`, `not_voice {
+//!   speaker }`, `hide { speaker, hidden }`, `show_only { speaker }`, `color { speaker, color
+//!   }`). The voices: `list_voices` (`fn8_subtitles::VoiceInfo { id, name, color, own, clips,
+//!   last_unix_ms }`), `rename_voice(id, name)`, `remove_voice(id)`, `remove_all_voices`,
+//!   `undo_remove_voices` (within 8 s). `set_clip_edits` also stores the prints of the named
+//!   speakers with `Remember voices` on ([`speakers::store_edits`]); `get_clip_edits` drops a
+//!   speaker with no line ([`speakers::edits_for_editor`]).
 //! - Logs (WP-LG1, Settings > App, row `Logs`): [`app_log`] writes `fn8-ui.log` next to the
 //!   recorder log, with the same rotation (5 files, `fn8_types::logs`), and to stderr when the
 //!   app has one. The commands: `log_folder` (the path of `%LOCALAPPDATA%\fn8\logs`, not
@@ -188,6 +210,7 @@ pub mod pc_facts;
 pub mod real;
 mod shell_icons;
 pub mod single_instance;
+pub mod speakers;
 mod system;
 pub mod types;
 mod window;
@@ -213,9 +236,9 @@ pub use types::{
     AppInfo, ClipCopy, ClipFilter, ClipSort, DeletedClip, EditedVersion, ExportOutput,
     ExportPrediction, ExportPredictionRequest, ExportRequest, ExportState, ExportTarget, FileFacts,
     GameProgram, GameScan, GpuInfo, HotkeyTestResult, InputDevice, JobKind, LibraryClip, LogExport,
-    QueuedExport, RunningProgram, StorageUsage, SubtitlesRequest, SubtitlesStart, TrackAudio,
-    UI_EVENT, UiEvent, UpdateInfo, edits_match, has_edits, predict_export_budget, profile_encoding,
-    screen_hash, vk_to_label,
+    QueuedExport, RunningProgram, SpeakerChange, SpeakerEdit, SplitSummary, StorageUsage,
+    SubtitlesRequest, SubtitlesStart, SubtitlesStep, TrackAudio, UI_EVENT, UiEvent, UpdateInfo,
+    edits_match, has_edits, predict_export_budget, profile_encoding, screen_hash, vk_to_label,
 };
 
 /// Start the window with the [`RealBackend`] of the current Windows user.
@@ -407,6 +430,18 @@ pub fn run_with_backend(
             commands::undo_remove_subtitle_model,
             commands::start_subtitles,
             commands::clip_transcript,
+            commands::voice_model,
+            commands::download_voice_model,
+            commands::cancel_voice_model_download,
+            commands::remove_voice_model,
+            commands::undo_remove_voice_model,
+            commands::split_voices,
+            commands::edit_speakers,
+            commands::list_voices,
+            commands::rename_voice,
+            commands::remove_voice,
+            commands::remove_all_voices,
+            commands::undo_remove_voices,
             commands::font_families,
             commands::smooth_available,
             commands::get_clip_edits,

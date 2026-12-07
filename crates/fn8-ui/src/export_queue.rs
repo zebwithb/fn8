@@ -38,7 +38,13 @@
 //!   the app open ([`ExportQueue::has_unfinished`]). The end of a job stores the transcript
 //!   with the clip and writes the subtitles into the stored edits when the clip has none;
 //!   nothing else of the clip changes. When no subtitles job runs or
-//!   waits, the speech model leaves the RAM ([`Backend::release_subtitle_model`]).
+//!   waits, the speech model and the voice model leave the RAM
+//!   ([`Backend::release_subtitle_model`]).
+//! - The voice split (WP-SB4, `design/v2/spec.md` section 22.11): with the voice model on
+//!   the disk, a subtitles job splits the voices after the speech part, 1 percent for both
+//!   parts (`Running::step`). A failed split keeps the lines with the speaker of their track
+//!   and fails the job. [`ExportQueue::split_voices`] (`Split voices`, kind `split_voices`)
+//!   splits the lines of the edits again: the owner, the words and the times stay.
 
 use std::cell::Cell;
 use std::panic::AssertUnwindSafe;
@@ -48,16 +54,18 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use fn8_subtitles::ModelState;
+use fn8_subtitles::{JobProgress, JobStep, ModelState, VoiceStore};
 use fn8_types::config::Config;
-use fn8_types::edit::{ClipEdits, SubtitleStyle, Transcript};
+use fn8_types::edit::{ClipEdits, SubtitleLine, SubtitleStyle, Transcript, VoiceSplit, VoiceTrack};
 use fn8_types::events::RecorderState;
 
 use crate::backend::{Backend, EventSink};
 use crate::error::BackendError;
+use crate::speakers::store_edits;
 use crate::types::{
     ClipCopy, ExportOutput, ExportRequest, ExportState, ExportTarget, JobKind, LibraryClip,
-    QueuedExport, SubtitlesRequest, SubtitlesStart, UiEvent, has_edits,
+    QueuedExport, SplitSummary, SubtitlesRequest, SubtitlesStart, SubtitlesStep, UiEvent,
+    has_edits,
 };
 
 /// While each queued job waits for the game, the worker looks at the recorder again after
@@ -87,6 +95,9 @@ pub struct SubtitlesTask {
     pub duration_ms: u32,
     /// True for a job of `Auto subtitles`.
     pub auto: bool,
+    /// True for `Split voices` (WP-SB4): the voice split alone, on the lines of the edits,
+    /// with no speech model run.
+    pub split_only: bool,
     /// The style of new subtitles: `ui.subtitle_style`, else the default style.
     pub style: SubtitleStyle,
 }
@@ -154,7 +165,9 @@ impl QueueState {
                 state: ExportState::Queued,
                 added_unix_ms: now_unix_ms(),
                 run_now: false,
-                kind: if task.auto {
+                kind: if task.split_only {
+                    JobKind::SplitVoices
+                } else if task.auto {
                     JobKind::AutoSubtitles
                 } else {
                     JobKind::Subtitles
@@ -333,7 +346,7 @@ impl ExportQueue {
                 .unwrap_or_else(|| ClipEdits::new(duration_ms));
             if edits.subtitles.is_none() {
                 edits.subtitles = transcript.subtitles(style);
-                backend.set_clip_edits(path, Some(&edits))?;
+                store_edits(backend.as_ref(), path, Some(&edits))?;
             }
             return Ok(SubtitlesStart::Transcript {
                 edits: Box::new(edits),
@@ -359,20 +372,64 @@ impl ExportQueue {
         }
         let tracks: Vec<_> = clip.meta.tracks.iter().map(|t| t.id).collect();
         fn8_subtitles::voice_sources(&clip.meta.path, &tracks)?;
+        self.push_task(SubtitlesTask {
+            clip_path: clip.meta.path.clone(),
+            duration_ms: clip.original().duration_ms,
+            auto,
+            split_only: false,
+            style,
+        })
+    }
+
+    fn push_task(&self, task: SubtitlesTask) -> Result<u64, BackendError> {
         let id = {
             let mut state = lock(&self.shared.state);
             if state.closed {
                 return Err(BackendError::InvalidInput("the app exits".into()));
             }
-            state.push(Work::Subtitles(Arc::new(SubtitlesTask {
-                clip_path: clip.meta.path.clone(),
-                duration_ms: clip.original().duration_ms,
-                auto,
-                style,
-            })))
+            state.push(Work::Subtitles(Arc::new(task)))
         };
         self.started()?;
         Ok(id)
+    }
+
+    /// `Split voices` (WP-SB4, `design/v2/spec.md` section 22.11 rule 3): the voice split of
+    /// the clip again, as a job of the queue, on the lines of its edits. Returns the job ID
+    /// (the subtitles job of the clip that waits or runs, if there is one). It needs the voice
+    /// model ([`BackendError::NoVoiceModel`]), subtitles (a transcript with lines), and a
+    /// `Discord` or `Mix` track ([`BackendError::NoVoiceTrack`]). Also the second step after
+    /// the download of the voice model (section 22.11, `No voice model`).
+    pub fn split_voices(&self, request: SubtitlesRequest) -> Result<u64, BackendError> {
+        let backend = &self.shared.backend;
+        let path = request.clip_path.as_path();
+        let clip = backend.clip(path)?;
+        if let Some(id) = self.shared.pending_subtitles(path) {
+            return Ok(id);
+        }
+        if !matches!(backend.voice_model(), ModelState::Ready { .. }) {
+            return Err(BackendError::NoVoiceModel);
+        }
+        let ids: Vec<_> = clip.meta.tracks.iter().map(|t| t.id).collect();
+        let tracks: Vec<VoiceTrack> = fn8_subtitles::voice_sources(&clip.meta.path, &ids)?
+            .into_iter()
+            .map(|v| v.track)
+            .collect();
+        if fn8_subtitles::split_track(&tracks).is_none() {
+            return Err(BackendError::NoVoiceTrack);
+        }
+        if backend.transcript(path)?.is_none_or(|t| t.lines.is_empty()) {
+            return Err(BackendError::InvalidInput(
+                "the clip has no subtitles".into(),
+            ));
+        }
+        let config = backend.read_config()?;
+        self.push_task(SubtitlesTask {
+            clip_path: clip.meta.path.clone(),
+            duration_ms: clip.original().duration_ms,
+            auto: false,
+            split_only: true,
+            style: style_of(&config),
+        })
     }
 
     /// The recorder saved the clip at `path` with F8: with `Auto subtitles` on and the model
@@ -710,6 +767,7 @@ impl Shared {
                 entry.info.state = ExportState::Running {
                     done_ms: 0,
                     total_ms,
+                    step: None,
                 };
                 return Some((
                     entry.info.id,
@@ -806,8 +864,8 @@ impl Shared {
     }
 
     /// Stores the result of a subtitles job (section 18.12 rule 4): the transcript always,
-    /// and the subtitles in the stored edits when the clip has none.
-    /// Each other edit stays. True when it wrote the edits.
+    /// and the subtitles in the stored edits when the clip has none (with the voices,
+    /// [`store_edits`]). Each other edit stays. True when it wrote the edits.
     fn store_subtitles(
         &self,
         task: &SubtitlesTask,
@@ -826,8 +884,38 @@ impl Shared {
             return Ok(false);
         }
         edits.subtitles = transcript.subtitles(task.style.clone());
-        self.backend.set_clip_edits(path, Some(&edits))?;
+        store_edits(self.backend.as_ref(), path, Some(&edits))?;
         Ok(true)
+    }
+
+    /// Stores the result of `Split voices` (section 22.11 rule 3): the new split in the
+    /// transcript (its lines get the speakers of the new segments), and the lines of the edits
+    /// with their new speakers. The owner of the `Mic` track keeps its name, color and hidden
+    /// state; the words, the times and each other edit stay.
+    fn store_split(
+        &self,
+        task: &SubtitlesTask,
+        mut transcript: Transcript,
+        lines: Vec<SubtitleLine>,
+        split: VoiceSplit,
+    ) -> Result<(), BackendError> {
+        let path = task.clip_path.as_path();
+        if let Some(track) = fn8_subtitles::split_track(&transcript.tracks) {
+            fn8_subtitles::assign_found(&mut transcript.lines, &split, track);
+        }
+        transcript.split = Some(split);
+        self.backend.set_transcript(path, Some(&transcript))?;
+        let mut edits = self
+            .backend
+            .clip_edits(path)?
+            .unwrap_or_else(|| ClipEdits::new(task.duration_ms));
+        match edits.subtitles.as_mut() {
+            Some(subtitles) => {
+                fn8_subtitles::speakers::apply_split(subtitles, lines, transcript.speakers());
+            }
+            None => edits.subtitles = transcript.subtitles(task.style.clone()),
+        }
+        store_edits(self.backend.as_ref(), path, Some(&edits))
     }
 
     /// The loop of the worker thread: take the next job, run it, store the result.
@@ -863,7 +951,55 @@ impl Shared {
                 return;
             }
             sent_percent.set(percent);
-            self.set_state(id, ExportState::Running { done_ms, total_ms });
+            self.set_state(
+                id,
+                ExportState::Running {
+                    done_ms,
+                    total_ms,
+                    step: None,
+                },
+            );
+            self.emit();
+        }
+    }
+
+    /// Sends `Running` with the step of a subtitles job (section 22.11 rule 8) for each
+    /// further whole percent of the whole job and for each new step or track. The split
+    /// takes `split_share` of the job, after the speech part; the percent never goes back.
+    fn subtitles_reporter(
+        &self,
+        id: u64,
+        duration_ms: u32,
+        split_share: f64,
+    ) -> impl Fn(JobProgress) + '_ {
+        let sent: Cell<(u32, Option<(JobStep, VoiceTrack)>)> = Cell::new((0, None));
+        move |p: JobProgress| {
+            let part = p.part.clamp(0.0, 1.0);
+            let whole = match p.step {
+                JobStep::Transcribing => part * (1.0 - split_share),
+                JobStep::Splitting => (1.0 - split_share) + part * split_share,
+            };
+            let done_ms = ((whole * f64::from(duration_ms)).round() as u32).min(duration_ms);
+            let percent = (u64::from(done_ms) * 100 / u64::from(duration_ms.max(1))) as u32;
+            let key = Some((p.step, p.track));
+            let (sent_percent, sent_key) = sent.get();
+            if percent <= sent_percent && key == sent_key {
+                return;
+            }
+            sent.set((percent.max(sent_percent), key));
+            self.set_state(
+                id,
+                ExportState::Running {
+                    done_ms,
+                    total_ms: duration_ms,
+                    step: Some(SubtitlesStep {
+                        step: p.step,
+                        track: p.track,
+                        done_ms: p.done_ms.min(p.total_ms),
+                        total_ms: p.total_ms,
+                    }),
+                },
+            );
             self.emit();
         }
     }
@@ -910,34 +1046,125 @@ impl Shared {
     }
 
     fn run_subtitles(&self, id: u64, task: &SubtitlesTask, cancel: &AtomicBool) -> ExportState {
-        let progress = self.reporter(id);
-        let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
-            self.backend.run_subtitles(task, &progress, cancel)
-        }))
-        .unwrap_or_else(|_| {
-            Err(BackendError::Subtitles(
-                "the speech model stopped unexpectedly".into(),
-            ))
-        });
-        let transcript = match result {
-            Ok(transcript) => transcript,
-            Err(_) if cancel.load(Ordering::Relaxed) => return ExportState::Cancelled,
-            Err(BackendError::Cancelled) => return ExportState::Cancelled,
-            Err(err) => {
-                return ExportState::Failed {
-                    error: err.to_string(),
-                };
-            }
-        };
-        match self.store_subtitles(task, &transcript) {
-            Ok(written) => ExportState::Transcribed {
-                lines: u32::try_from(transcript.lines.len()).unwrap_or(u32::MAX),
-                written,
-            },
+        let result =
+            std::panic::catch_unwind(AssertUnwindSafe(|| self.subtitles_job(id, task, cancel)))
+                .unwrap_or_else(|_| {
+                    Err(BackendError::Subtitles(
+                        "the speech model stopped unexpectedly".into(),
+                    ))
+                });
+        match result {
+            Ok(state) => state,
+            Err(_) if cancel.load(Ordering::Relaxed) => ExportState::Cancelled,
+            Err(BackendError::Cancelled) => ExportState::Cancelled,
             Err(err) => ExportState::Failed {
                 error: err.to_string(),
             },
         }
+    }
+
+    /// One subtitles job (sections 18.12 and 22.11): the speech part (not for `Split
+    /// voices`), then the voice split when the voice model is on the disk and the clip has a
+    /// track to split (or a `Mic` track for the voice of the owner with `Remember voices` on),
+    /// 1 percent for both parts. A failed split keeps the lines with the speaker of their
+    /// track (`Not split`) and fails the job.
+    fn subtitles_job(
+        &self,
+        id: u64,
+        task: &SubtitlesTask,
+        cancel: &AtomicBool,
+    ) -> Result<ExportState, BackendError> {
+        let backend = self.backend.as_ref();
+        let path = task.clip_path.as_path();
+        let config = backend.read_config()?;
+        let clip = backend.clip(path)?;
+        let ids: Vec<_> = clip.meta.tracks.iter().map(|t| t.id).collect();
+        let tracks: Vec<VoiceTrack> = fn8_subtitles::voice_sources(&clip.meta.path, &ids)?
+            .into_iter()
+            .map(|v| v.track)
+            .collect();
+        let remember = config.subtitles.remember_voices;
+        let splits = matches!(backend.voice_model(), ModelState::Ready { .. })
+            && (fn8_subtitles::split_track(&tracks).is_some()
+                || (remember && tracks.contains(&VoiceTrack::Mic)));
+        let share = match (task.split_only, splits) {
+            (true, _) => 1.0,
+            (false, true) => fn8_subtitles::split_share(&tracks),
+            (false, false) => 0.0,
+        };
+        let report = self.subtitles_reporter(id, task.duration_ms, share);
+        let stored = backend.clip_edits(path)?;
+        let (mut transcript, mut lines) = if task.split_only {
+            let transcript = backend
+                .transcript(path)?
+                .ok_or_else(|| BackendError::InvalidInput("the clip has no subtitles".into()))?;
+            let lines = stored
+                .as_ref()
+                .and_then(|e| e.subtitles.as_ref())
+                .map_or_else(|| transcript.lines.clone(), |s| s.lines.clone());
+            (transcript, lines)
+        } else {
+            let transcript = backend.run_subtitles(task, &report, cancel)?;
+            let lines = transcript.lines.clone();
+            (transcript, lines)
+        };
+        let count = |t: &Transcript| u32::try_from(t.lines.len()).unwrap_or(u32::MAX);
+        if !splits || (!task.split_only && transcript.lines.is_empty()) {
+            if task.split_only {
+                return Err(BackendError::NoVoiceModel);
+            }
+            let written = self.store_subtitles(task, &transcript)?;
+            return Ok(ExportState::Transcribed {
+                lines: count(&transcript),
+                written,
+                split: None,
+            });
+        }
+        let exclusions = stored
+            .as_ref()
+            .and_then(|e| e.subtitles.as_ref())
+            .map(|s| VoiceStore::exclusions(s, &transcript))
+            .unwrap_or_default();
+        let known = if remember {
+            backend.voices().candidates()
+        } else {
+            Vec::new()
+        };
+        let split = match backend.run_split(task, &mut lines, &known, &exclusions, &report, cancel)
+        {
+            Ok(split) => split,
+            Err(_) if cancel.load(Ordering::Relaxed) => return Err(BackendError::Cancelled),
+            Err(BackendError::Cancelled) => return Err(BackendError::Cancelled),
+            Err(err) => {
+                if !task.split_only {
+                    self.store_subtitles(task, &transcript)?;
+                }
+                return Ok(ExportState::Failed {
+                    error: BackendError::Split(err.to_string()).to_string(),
+                });
+            }
+        };
+        let recognized = split.speakers.iter().filter(|s| s.voice.is_some()).count() as u32;
+        let voices_found = split.voices_found;
+        let speakers = split.speakers.len() as u32;
+        let written = if task.split_only {
+            self.store_split(task, transcript.clone(), lines, split.clone())?;
+            transcript.split = Some(split);
+            true
+        } else {
+            transcript.lines = lines;
+            transcript.split = Some(split);
+            self.store_subtitles(task, &transcript)?
+        };
+        Ok(ExportState::Transcribed {
+            lines: count(&transcript),
+            written,
+            split: Some(SplitSummary {
+                speakers,
+                voices_found,
+                recognized,
+            }),
+        })
     }
 }
 
@@ -1286,7 +1513,9 @@ mod tests {
         let progress: Vec<(u32, u32)> = lock(&bench.events)
             .iter()
             .filter_map(|jobs| match jobs.iter().find(|j| j.id == id)?.state {
-                ExportState::Running { done_ms, total_ms } => Some((done_ms, total_ms)),
+                ExportState::Running {
+                    done_ms, total_ms, ..
+                } => Some((done_ms, total_ms)),
                 _ => None,
             })
             .collect();
@@ -1889,7 +2118,7 @@ mod tests {
         bench.wait_all_finished();
         let job = bench.queue.list().into_iter().find(|j| j.id == id).unwrap();
         assert_eq!(job.kind, JobKind::Subtitles);
-        let ExportState::Transcribed { lines, written } = job.state else {
+        let ExportState::Transcribed { lines, written, .. } = job.state else {
             panic!("{:?}", job.state);
         };
         assert!(written && lines > 0);
@@ -1926,6 +2155,285 @@ mod tests {
         assert_eq!(bench.queue.list().len(), jobs);
         assert_eq!(*edits, pop);
         assert_eq!(bench.backend.clip_edits(&clip).unwrap(), Some(pop));
+    }
+
+    /// The steps of the subtitles job `id` in the events: (whole percent, step).
+    fn steps(bench: &Bench, id: u64) -> Vec<(u32, Option<JobStep>)> {
+        lock(&bench.events)
+            .iter()
+            .filter_map(|jobs| match jobs.iter().find(|j| j.id == id)?.state {
+                ExportState::Running {
+                    done_ms,
+                    total_ms,
+                    step,
+                } => Some((done_ms * 100 / total_ms.max(1), step.map(|s| s.step))),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// WP-SB4 (section 22.11): with the voice model, a subtitles job splits the voices after
+    /// the speech part, with 1 percent that never goes back; the lines of the `Discord` track
+    /// get several speakers, the owner is speaker 1, and each other edit stays.
+    #[test]
+    fn a_subtitles_job_splits_the_voices_with_one_percent() {
+        use fn8_types::edit::VoiceTrack;
+        let bench = Bench::new(&[Fake::Quick]);
+        let clip = bench.clips[0].clone();
+        let duration = bench.durations[0];
+        let old = rich_edits(duration);
+        bench.backend.set_clip_edits(&clip, Some(&old)).unwrap();
+        let SubtitlesStart::Queued { id } = start(&bench, 0) else {
+            panic!("no job");
+        };
+        bench.wait_all_finished();
+        let job = bench.queue.list().into_iter().find(|j| j.id == id).unwrap();
+        let ExportState::Transcribed {
+            written: true,
+            split: Some(split),
+            ..
+        } = job.state
+        else {
+            panic!("{:?}", job.state);
+        };
+        assert!(split.speakers >= 3, "{split:?}");
+        let steps = steps(&bench, id);
+        let first_split = steps
+            .iter()
+            .position(|s| s.1 == Some(JobStep::Splitting))
+            .expect("a splitting step");
+        // The start of the job has no step; then the speech part, then the split.
+        assert_eq!(steps[0], (0, None), "{steps:?}");
+        assert!(first_split > 1, "the speech part comes first: {steps:?}");
+        assert!(
+            steps[1..first_split]
+                .iter()
+                .all(|s| s.1 == Some(JobStep::Transcribing)),
+            "{steps:?}"
+        );
+        assert!(
+            steps.windows(2).all(|w| w[0].0 <= w[1].0),
+            "the percent never goes back: {steps:?}"
+        );
+        let transcript = bench.backend.transcript(&clip).unwrap().unwrap();
+        assert!(transcript.tracks.contains(&VoiceTrack::Discord));
+        assert!(transcript.split.is_some() && !transcript.needs_split());
+        let stored = bench.backend.clip_edits(&clip).unwrap().unwrap();
+        stored.validate(duration).unwrap();
+        let subtitles = stored.subtitles.as_ref().unwrap();
+        let discord: std::collections::BTreeSet<u8> = subtitles
+            .lines
+            .iter()
+            .filter(|l| l.track == VoiceTrack::Discord)
+            .map(|l| l.speaker)
+            .collect();
+        assert!(discord.len() >= 2, "{discord:?}");
+        assert!(discord.iter().all(|&n| (2..=7).contains(&n)));
+        assert!(subtitles.speaker(1).is_some_and(|s| s.is_owner()));
+        let mut without = stored.clone();
+        without.subtitles = None;
+        assert_eq!(without, old, "every other edit is the same");
+    }
+
+    /// WP-SB4 (section 22.11 rule 3): `Split voices` gives each `Discord` line a speaker
+    /// again, on the lines of the edits: the owner keeps its name, color and hidden state, the
+    /// words and the times stay, and each other edit stays.
+    #[test]
+    fn split_voices_splits_the_edited_lines_again_and_keeps_the_owner() {
+        use fn8_types::edit::VoiceTrack;
+        let bench = Bench::new(&[Fake::Quick]);
+        let clip = bench.clips[0].clone();
+        let duration = bench.durations[0];
+        bench
+            .backend
+            .set_clip_edits(&clip, Some(&rich_edits(duration)))
+            .unwrap();
+        start(&bench, 0);
+        bench.wait_all_finished();
+        let mut edits = bench.backend.clip_edits(&clip).unwrap().unwrap();
+        let subtitles = edits.subtitles.as_mut().unwrap();
+        let owner = subtitles.speaker_mut(1).unwrap();
+        owner.color = "#FF5CCD".into();
+        owner.hidden = true;
+        // A wrong fix by hand: each Discord line to one speaker.
+        let discord: Vec<usize> = (0..subtitles.lines.len())
+            .filter(|&i| subtitles.lines[i].track == VoiceTrack::Discord)
+            .collect();
+        let first = subtitles.lines[discord[0]].speaker;
+        for &i in &discord {
+            subtitles.lines[i].speaker = first;
+        }
+        subtitles.lines[discord[0]].words[0].text = "edited".into();
+        edits.validate(duration).unwrap();
+        bench.backend.set_clip_edits(&clip, Some(&edits)).unwrap();
+        let before = edits.clone();
+
+        let id = bench
+            .queue
+            .split_voices(SubtitlesRequest {
+                clip_path: clip.clone(),
+            })
+            .unwrap();
+        bench.wait_all_finished();
+        let job = bench.queue.list().into_iter().find(|j| j.id == id).unwrap();
+        assert_eq!(job.kind, JobKind::SplitVoices);
+        assert!(
+            matches!(
+                job.state,
+                ExportState::Transcribed {
+                    written: true,
+                    split: Some(_),
+                    ..
+                }
+            ),
+            "{:?}",
+            job.state
+        );
+        let after = bench.backend.clip_edits(&clip).unwrap().unwrap();
+        after.validate(duration).unwrap();
+        let subs = after.subtitles.as_ref().unwrap();
+        let old_subs = before.subtitles.as_ref().unwrap();
+        let owner = subs.speaker(1).unwrap();
+        assert_eq!((owner.color.as_str(), owner.hidden), ("#FF5CCD", true));
+        let speakers: std::collections::BTreeSet<u8> = subs
+            .lines
+            .iter()
+            .filter(|l| l.track == VoiceTrack::Discord)
+            .map(|l| l.speaker)
+            .collect();
+        assert!(speakers.len() >= 2, "the Discord lines are split again");
+        let words = |s: &fn8_types::edit::Subtitles| -> Vec<(String, u32)> {
+            let mut w: Vec<(String, u32)> = s
+                .lines
+                .iter()
+                .flat_map(|l| l.words.iter().map(|w| (w.text.clone(), w.start_ms)))
+                .collect();
+            w.sort();
+            w
+        };
+        assert_eq!(words(subs), words(old_subs), "the words and times stay");
+        let mut a = after.clone();
+        let mut b = before.clone();
+        a.subtitles = None;
+        b.subtitles = None;
+        assert_eq!(a, b, "every other edit is the same");
+    }
+
+    /// WP-SB4 (section 22.11): with no voice model a job makes the lines with no split (the
+    /// info bar `Not split`), and `Split voices` needs the voice model.
+    #[test]
+    fn without_the_voice_model_the_lines_are_not_split() {
+        let bench = Bench::new(&[Fake::Quick]);
+        let clip = bench.clips[0].clone();
+        bench.backend.set_voice_model(ModelState::None {
+            download_bytes: 1,
+            disk_bytes: 1,
+        });
+        let SubtitlesStart::Queued { id } = start(&bench, 0) else {
+            panic!("no job");
+        };
+        bench.wait_all_finished();
+        let job = bench.queue.list().into_iter().find(|j| j.id == id).unwrap();
+        assert!(
+            matches!(job.state, ExportState::Transcribed { split: None, .. }),
+            "{:?}",
+            job.state
+        );
+        assert!(
+            steps(&bench, id)
+                .iter()
+                .all(|s| s.1 != Some(JobStep::Splitting))
+        );
+        let transcript = bench.backend.transcript(&clip).unwrap().unwrap();
+        assert!(transcript.needs_split());
+        let stored = bench.backend.clip_edits(&clip).unwrap().unwrap();
+        let speakers: Vec<u8> = stored
+            .subtitles
+            .unwrap()
+            .speakers
+            .iter()
+            .map(|s| s.number)
+            .collect();
+        assert_eq!(speakers, vec![1, 2], "You and Speaker 2");
+        assert!(matches!(
+            bench
+                .queue
+                .split_voices(SubtitlesRequest { clip_path: clip }),
+            Err(BackendError::NoVoiceModel)
+        ));
+    }
+
+    /// WP-SB4 (section 22.10): a name that the user gives a speaker with a voice print stores
+    /// a voice with this clip; `Undo` (the old edits written again) takes the print away and
+    /// keeps the voice; `Remember voices` off stores nothing.
+    #[test]
+    fn a_name_stores_a_voice_and_undo_takes_the_print_back() {
+        use crate::speakers::{edit_speakers, store_edits};
+        use crate::types::SpeakerChange;
+        let bench = Bench::new(&[Fake::Quick]);
+        let clip = bench.clips[0].clone();
+        start(&bench, 0);
+        bench.wait_all_finished();
+        let backend: &dyn Backend = bench.backend.as_ref();
+        let edits = backend.clip_edits(&clip).unwrap().unwrap();
+        let speaker = edits
+            .subtitles
+            .as_ref()
+            .unwrap()
+            .speakers
+            .iter()
+            .find(|s| s.number > 1)
+            .unwrap()
+            .number;
+        let renamed = edit_speakers(
+            backend,
+            &clip,
+            edits.clone(),
+            SpeakerChange::Rename {
+                speaker,
+                name: "Mira".into(),
+            },
+        )
+        .unwrap();
+        store_edits(backend, &clip, Some(&renamed.edits)).unwrap();
+        let mira = |b: &dyn Backend| b.voices().list().into_iter().find(|v| v.name == "Mira");
+        assert_eq!(mira(backend).map(|v| v.clips), Some(1));
+        assert!(
+            backend.voices().list().iter().any(|v| v.own),
+            "the voice of the owner from the Mic track"
+        );
+        // Undo: the old edits again.
+        store_edits(backend, &clip, Some(&edits)).unwrap();
+        assert_eq!(mira(backend).map(|v| v.clips), Some(0));
+        // The owner's name is the config, the same in each clip.
+        let own = edit_speakers(
+            backend,
+            &clip,
+            edits.clone(),
+            SpeakerChange::Rename {
+                speaker: 1,
+                name: "Sam".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(own.edits, edits, "the edits do not change");
+        assert_eq!(backend.read_config().unwrap().subtitles.own_name, "Sam");
+        // `Remember voices` off: a new name stores no voice.
+        let mut config = backend.read_config().unwrap();
+        config.subtitles.remember_voices = false;
+        backend.write_config(&config).unwrap();
+        let kai = edit_speakers(
+            backend,
+            &clip,
+            edits,
+            SpeakerChange::Rename {
+                speaker,
+                name: "Kai".into(),
+            },
+        )
+        .unwrap();
+        store_edits(backend, &clip, Some(&kai.edits)).unwrap();
+        assert!(backend.voices().list().iter().all(|v| v.name != "Kai"));
     }
 
     #[test]

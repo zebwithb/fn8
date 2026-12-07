@@ -33,6 +33,8 @@ import storage from "./fixtures/storage.json";
 import subtitleRules from "./fixtures/subtitle_rules.json";
 import highlightsFixture from "./fixtures/highlights.json";
 import subtitlesFixture from "./fixtures/subtitles.json";
+import speakersFixture from "./fixtures/speakers.json";
+import speakerRules from "./fixtures/speaker_rules.json";
 import updateInfo from "./fixtures/update_info.json";
 import versions from "./fixtures/versions.json";
 import { COPY_NEEDS_REENCODE, exportFailure } from "./format";
@@ -90,9 +92,21 @@ import type {
   SubtitlesConfig,
   SubtitlesRequest,
   SubtitlesStart,
+  SubtitlesStep,
+  SubtitlesWorkspace,
   SubtitleStyle,
   SubtitleWord,
   Transcript,
+  FoundSpeaker,
+  RecognizedVoice,
+  Slot,
+  Speaker,
+  SpeakerChange,
+  SpeakerEdit,
+  SpeakerSegment,
+  SplitSummary,
+  VoiceInfo,
+  VoiceSplit,
   RunningProgram,
   Status,
   StorageConfig,
@@ -180,7 +194,36 @@ const subtitleLine = object<SubtitleLine>({
   end_ms: uint,
   words: array(object<SubtitleWord>({ text: str, start_ms: uint, end_ms: uint })),
   track: oneOf("mic", "discord", "mix"),
+  speaker: optional(uint),
+  unsure: optional(oneOf("share", "no_segment", "limit")),
+  share: optional(uint),
 });
+const voiceTrack = oneOf("mic", "discord", "mix");
+const speaker = object<Speaker>({
+  number: uint,
+  name: optional(str),
+  color: hex,
+  hidden: bool,
+  source: voiceTrack,
+  voice: optional(str),
+  recognized: bool,
+  not_voices: optional(array(str)),
+  found: optional(array(uint)),
+});
+const voiceSplit = object<VoiceSplit>({
+  voices_found: uint,
+  speakers: array(
+    object<FoundSpeaker>({
+      number: uint,
+      track: voiceTrack,
+      speech_ms: uint,
+      print: optional(array(num)),
+      voice: optional(object<RecognizedVoice>({ id: str, name: str, color: hex, similarity: uint })),
+    }),
+  ),
+  segments: array(object<SpeakerSegment>({ start_ms: uint, end_ms: uint, speaker: uint })),
+});
+const transcript = object<Transcript>({ lines: array(subtitleLine), tracks: array(voiceTrack), split: optional(voiceSplit) });
 
 const clipEdits = object<ClipEdits>({
   start_ms: uint,
@@ -192,7 +235,7 @@ const clipEdits = object<ClipEdits>({
   mix_gain_db: int,
   mix_muted: bool,
   smooth: bool,
-  subtitles: optional(object<Subtitles>({ style: subtitleStyle, lines: array(subtitleLine) })),
+  subtitles: optional(object<Subtitles>({ style: subtitleStyle, lines: array(subtitleLine), speakers: optional(array(speaker)) })),
 });
 
 const exportTarget: Check = (v, at) => {
@@ -290,6 +333,7 @@ const uiEvent: Check = (v, at) => {
     exports: object<Extract<UiEvent, { type: "exports" }>>({ type: str, jobs: array(queuedExport) }),
     update_progress: object<Extract<UiEvent, { type: "update_progress" }>>({ type: str, done_bytes: uint, total_bytes: uint }),
     subtitle_model: object<Extract<UiEvent, { type: "subtitle_model" }>>({ type: str, model: (m, path) => modelState(m, path) }),
+    voice_model: object<Extract<UiEvent, { type: "voice_model" }>>({ type: str, model: (m, path) => modelState(m, path) }),
     pc_check: object<Extract<UiEvent, { type: "pc_check" }>>({ type: str, check: pcCheck }),
   };
   const check = shapes[type as UiEvent["type"]];
@@ -343,9 +387,19 @@ const exportState: Check = (v, at) => {
   const kind = (v as { kind?: unknown } | null)?.kind;
   const shapes: Record<ExportState["kind"], Check> = {
     queued: object<Extract<ExportState, { kind: "queued" }>>({ kind: str }),
-    running: object<Extract<ExportState, { kind: "running" }>>({ kind: str, done_ms: uint, total_ms: uint }),
+    running: object<Extract<ExportState, { kind: "running" }>>({
+      kind: str,
+      done_ms: uint,
+      total_ms: uint,
+      step: optional(object<SubtitlesStep>({ step: oneOf("transcribing", "splitting"), track: voiceTrack, done_ms: uint, total_ms: uint })),
+    }),
     done: object<Extract<ExportState, { kind: "done" }>>({ kind: str, clip: clipMeta, copied: bool }),
-    transcribed: object<Extract<ExportState, { kind: "transcribed" }>>({ kind: str, lines: uint, written: bool }),
+    transcribed: object<Extract<ExportState, { kind: "transcribed" }>>({
+      kind: str,
+      lines: uint,
+      written: bool,
+      split: optional(object<SplitSummary>({ speakers: uint, voices_found: uint, recognized: uint })),
+    }),
     failed: object<Extract<ExportState, { kind: "failed" }>>({ kind: str, error: str }),
     cancelled: object<Extract<ExportState, { kind: "cancelled" }>>({ kind: str }),
   };
@@ -363,7 +417,7 @@ const queuedExport = object<QueuedExport>({
   state: exportState,
   added_unix_ms: uint,
   run_now: bool,
-  kind: oneOf("export", "subtitles", "auto_subtitles"),
+  kind: oneOf("export", "subtitles", "auto_subtitles", "split_voices"),
 });
 
 function modelState(v: unknown, at: string) {
@@ -398,6 +452,40 @@ type SubtitlesShapes = {
   events: UiEvent[];
   fonts: FontFamily[];
 };
+/** One line that the picture shows in a case of speaker_rules.json. */
+type ShownLine = { line: number; slot: Slot; shared: boolean; start_ms: number; color: string; current_word: number | null; word_color: string | null };
+/** One case of speaker_rules.json: the engine's answer (the 2 slots) for one time of a clip with several speakers. */
+type SpeakerRuleCase = { name: string; edits: ClipEdits; at_ms: number; shows: ShownLine[] };
+/** speakers.json: the shapes of several speakers of WP-SB4. */
+type SpeakersShapes = {
+  voice_models: ModelState[];
+  transcript: Transcript;
+  edits: ClipEdits;
+  changes: { name: string; change: SpeakerChange; result: SpeakerEdit }[];
+  voices: VoiceInfo[];
+  jobs: QueuedExport[];
+  events: UiEvent[];
+  colors: string[];
+  workspace: SubtitlesWorkspace;
+};
+const speakerChange: Check = (v, at) => {
+  const kind = (v as { kind?: unknown } | null)?.kind;
+  const shapes: Record<SpeakerChange["kind"], Check> = {
+    move_lines: object<Extract<SpeakerChange, { kind: "move_lines" }>>({ kind: str, lines: array(uint), speaker: uint }),
+    new_speaker: object<Extract<SpeakerChange, { kind: "new_speaker" }>>({ kind: str, lines: array(uint) }),
+    merge: object<Extract<SpeakerChange, { kind: "merge" }>>({ kind: str, from: uint, into: uint }),
+    split_line: object<Extract<SpeakerChange, { kind: "split_line" }>>({ kind: str, line: uint, word: uint }),
+    rename: object<Extract<SpeakerChange, { kind: "rename" }>>({ kind: str, speaker: uint, name: str }),
+    take_voice: object<Extract<SpeakerChange, { kind: "take_voice" }>>({ kind: str, speaker: uint, voice: str }),
+    not_voice: object<Extract<SpeakerChange, { kind: "not_voice" }>>({ kind: str, speaker: uint }),
+    hide: object<Extract<SpeakerChange, { kind: "hide" }>>({ kind: str, speaker: uint, hidden: bool }),
+    show_only: object<Extract<SpeakerChange, { kind: "show_only" }>>({ kind: str, speaker: uint }),
+    color: object<Extract<SpeakerChange, { kind: "color" }>>({ kind: str, speaker: uint, color: hex }),
+  };
+  const check = shapes[kind as SpeakerChange["kind"]];
+  if (!check) fail(`${at}.kind`, Object.keys(shapes).join(" | "), kind);
+  check(v, at);
+};
 /** highlights.json: the shapes of the list Highlights (WP-AC8) and the answers of the engine for the rules of the screens. */
 export type HighlightsShapes = {
   cards: ClipMeta[];
@@ -421,10 +509,15 @@ const checks = {
     confirm: object<ConfirmConfig>({ sound: bool, volume: uint }),
     storage: object<StorageConfig>({ folder: nullable(str), cap_bytes: nullable(uint) }),
     games: object<GamesConfig>({ auto_arm: bool, allow: array(str), deny: array(str), folders: array(str) }),
-    ui: object<UiConfig>({ theme: oneOf("dark", "light", "system"), wait_for_game: bool, subtitle_style: nullable(subtitleStyle) }),
+    ui: object<UiConfig>({
+      theme: oneOf("dark", "light", "system"),
+      wait_for_game: bool,
+      subtitle_style: nullable(subtitleStyle),
+      subtitles_workspace: object<SubtitlesWorkspace>({ clip_lanes_unfolded: bool, unfolded_speakers: array(uint) }),
+    }),
     updates: object<UpdatesConfig>({ check_online: bool }),
     advanced: advancedConfig,
-    subtitles: object<SubtitlesConfig>({ auto: bool }),
+    subtitles: object<SubtitlesConfig>({ auto: bool, remember_voices: bool, own_name: str }),
     highlights: object<HighlightsConfig>({ enabled: bool, kill: bool, multi_kill: bool, ace: bool, clutch: bool, death: bool, cap_bytes: uint, sound: bool, games_off: array(str) }),
     start_with_windows: bool,
   }),
@@ -498,13 +591,48 @@ const checks = {
     models: array(modelState),
     request: object<SubtitlesRequest>({ clip_path: str }),
     starts: array(subtitlesStart),
-    transcript: object<Transcript>({ lines: array(subtitleLine), tracks: array(oneOf("mic", "discord", "mix")) }),
+    transcript,
     edits: clipEdits,
     jobs: array(queuedExport),
     events: array(uiEvent),
     fonts: array(object<FontFamily>({ name: str, bold: bool })),
   }),
   subtitle_rules: array(object<RuleCase>({ name: str, edits: clipEdits, at_ms: uint, line: nullable(uint), current_word: nullable(uint) })),
+  speakers: object<SpeakersShapes>({
+    voice_models: array(modelState),
+    transcript,
+    edits: clipEdits,
+    changes: array(
+      object<SpeakersShapes["changes"][number]>({
+        name: str,
+        change: speakerChange,
+        result: object<SpeakerEdit>({ edits: clipEdits, line: nullable(uint) }),
+      }),
+    ),
+    voices: array(object<VoiceInfo>({ id: str, name: str, color: hex, own: bool, clips: uint, last_unix_ms: uint })),
+    jobs: array(queuedExport),
+    events: array(uiEvent),
+    colors: array(hex),
+    workspace: object<SubtitlesWorkspace>({ clip_lanes_unfolded: bool, unfolded_speakers: array(uint) }),
+  }),
+  speaker_rules: array(
+    object<SpeakerRuleCase>({
+      name: str,
+      edits: clipEdits,
+      at_ms: uint,
+      shows: array(
+        object<ShownLine>({
+          line: uint,
+          slot: oneOf("lower", "upper"),
+          shared: bool,
+          start_ms: uint,
+          color: hex,
+          current_word: nullable(uint),
+          word_color: nullable(hex),
+        }),
+      ),
+    }),
+  ),
   highlights: object<HighlightsShapes>({
     cards: array(clipMeta),
     usage: object<HighlightsUsage>({ used_bytes: uint, cap_bytes: uint, clip_count: uint, expiring: array(str), over_count: uint, over_bytes: uint, folder: str }),
@@ -550,6 +678,8 @@ const fixtures: Record<keyof typeof checks, unknown> = {
   versions,
   subtitles: subtitlesFixture,
   subtitle_rules: subtitleRules,
+  speakers: speakersFixture,
+  speaker_rules: speakerRules,
   highlights: highlightsFixture,
 };
 

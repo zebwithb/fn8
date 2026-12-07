@@ -1431,5 +1431,6 @@ fn empty_transcript() -> Transcript {
     Transcript {
         lines: Vec::new(),
         tracks: vec![fn8_types::edit::VoiceTrack::Mic],
+        split: None,
     }
 }
