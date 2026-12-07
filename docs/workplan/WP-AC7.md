@@ -1,6 +1,6 @@
 # WP-AC7: Highlights in the recorder (`fn8.exe`): watch the kill feed, save the clip, replace, cap, state
 
-Lane: Opus 5.5, thinking high (omp). Depends on: WP-AC3 (`fn8-highlights`, merge `b1a082f`), the contract `98d968b` (`[highlights]`, `Status.highlights`, `Event::HighlightSaved`), WP-AC6 (`fn8-library`: the list `Highlights`), WP-AC9 (`fn8-encode`: the region tap), WP-R3 (merge `775f862`). Runs at the same time as WP-AC8 (the screens: `ui/**`, `crates/fn8-ui/**`). It does not touch your files.
+Lane: Opus 5.5, thinking high (omp). Depends on: WP-AC3 (`fn8-highlights`, merge `b1a082f`), the contract `98d968b` (`[highlights]`, `Status.highlights`, `Event::HighlightSaved`), WP-AC6 (`fn8-library`: the list `Highlights`, merge `15604ec`), WP-AC9 (`fn8-encode`: the region tap), WP-R3 (merge `775f862`). Runs at the same time as WP-AC8 (the screens: `ui/**`, `crates/fn8-ui/**`). It does not touch your files.
 
 ## Goal
 
@@ -24,7 +24,7 @@ What the owner cares about: an FPS cost near ShadowPlay, nothing on the screen d
 
 - `fn8-highlights`: `KillFeedDetector` (`sample`, `complete_before`, `no_detection`, `reset`), `FeedPicture`, `FEED_REGION`, `SAMPLE_INTERVAL`, `is_16_by_9`, `ClipPlanner` (`push`, `manual_save`, `poll`, `describe`, `set_switches`, `reset`), `ClipPlan`, `replaced`, `ListedClip`, `Switches::from(&HighlightsConfig)`, `detector_for`, `GameDetector::has_work`, `watch_state(config, game)`.
 - `fn8-encode`: the region tap (WP-AC9): a handle that lives longer than a pipeline, samples `Picture`, `Repeat` and `NoRegion`, on and off with no new pipeline, counters.
-- `fn8-library`: `highlight_path`, `add_highlight`, `set_highlights`, `replace_highlights`, `enforce_highlights_cap`, `highlights_bytes` (WP-AC6).
+- `fn8-library` (WP-AC6, the section "The list Highlights" of its doc comment): `highlight_path(root, game, stamp)`, `Library::add_highlight(&ClipMeta, HighlightLabel, &[HighlightMark])` (the file must be directly in `Library::highlights_folder()`), `Library::set_highlights(path, Option<HighlightLabel>, &[HighlightMark])`, `Library::replace_highlights(new, &[old]) -> Vec<PathBuf>` (the paths that it deleted), `Library::enforce_highlights_cap(cap_bytes, &dyn Recycler) -> Vec<PathBuf>` (the clips that went), `Library::highlights_bytes()`. The library has guards of its own: it never deletes a clip that is touched, kept, newer than the new clip, with no marks, or with the label `Death`. A scan of the app that finds a file of the list before its row exists makes that clip touched, so add the row at once after the file is whole.
 - `fn8-types`: `config::HighlightsConfig` (`cap()`, `game_is_off()`), `highlight::{DetectionState, LostReason, LostDetection, HighlightsStatus}`, `ipc::Status::highlights`, `ipc::Event::HighlightSaved`.
 
 ## What to build
@@ -52,7 +52,7 @@ While fn8 watches the game, each F8 save calls `ClipPlanner::manual_save(press)`
 
 ### 4. Replace and cap (spec 20.3 rules 6 to 8, 20.5 "The cap", decision 16)
 
-After each automatic save that is whole, in this order, on the save thread:
+After each automatic save that is whole, in this order. These steps must not hold back an F8 save: an F8 press during them starts its save at once. Do not run them in the background mode of a thread: a thread in background mode that holds the lock of the index can hold back the index write of an F8 save.
 
 1. `fn8_highlights::replaced` with the clips that this run of the recorder saved (keep their paths and their `ListedClip` data in memory: the times are valid only inside one run, so after a start of the recorder no older clip is replaced). `Library::replace_highlights` deletes them: the library is the guard, and a clip that it does not delete stays.
 2. `Library::enforce_highlights_cap(config.highlights.cap(), recycler)`. The recycler is the one of the storage cap. Tests use a fake recycler: never the real Recycle Bin.
@@ -94,7 +94,7 @@ With no GPU (they run in `cargo test -p fn8`), with synthetic pictures of a kill
 1. The thread: 2 kills with 9 s between them give the plans `KILL` and `2 KILLS` at the right times, a `Repeat` ends a wait on a still picture in time, a reset forgets the rows, new switches apply, and the thread does nothing in each state that is not `Watching` or `Lost` with black bars.
 2. The state: each row of the table of spec 20.6, the 2 reasons of `Lost`, the limit of 1 change in 10 s, and each rule of `lost` (it stays after the game closes, and each of the 4 ways in which it goes away).
 3. The save order: F8 during an automatic save, a plan during an F8 save, and F8 before a plan that waits. `Status.state` is never `saving` for an automatic save.
-4. Replace and cap with a real `Library` in a temp folder and a fake recycler: the order of decision 16, a save that fails changes nothing, a kept or touched clip stays, and the event has the right paths and count.
+4. Replace and cap with a real `Library` in a temp folder and a fake recycler: the order of decision 16, a save that fails changes nothing, a kept or touched clip stays, and the event has the right paths and count. With a fake recycler that takes 2 s for each clip and 3 clips over the cap, an F8 press during the cap gives its clip in the save time of a normal F8 save plus 0.5 s or less.
 5. The tray: the 5 lines, the cut of a long name, and the 2 tooltips inside 127 characters.
 6. The reload: a change of each field of `[highlights]` makes no new recorder.
 
