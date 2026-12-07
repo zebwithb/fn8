@@ -4,18 +4,20 @@
 #[path = "tray.rs"]
 pub mod tray;
 
+use std::collections::HashMap;
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use crossbeam_channel::{Receiver, Sender, select};
 use fn8_capture::{CaptureTarget, SyntheticMode, qpc_now};
-use fn8_encode::PipelineStats;
+use fn8_encode::{PipelineStats, RegionTap};
+use fn8_highlights::{ClipPlan, SAMPLE_INTERVAL, Switches};
 use fn8_input::{FULLSCREEN_SLACK_PX, GameWatcher, HotkeyListener, Rect};
 use fn8_library::Library;
 use fn8_media::TrackRing;
@@ -24,7 +26,7 @@ use fn8_shell::{BufferMode, Sounds, Tray, TrayCommand, copy_file_to_clipboard};
 use fn8_types::Ticks;
 use fn8_types::config::{AudioSource, CaptureMode, GamesConfig};
 use fn8_types::events::{GameEvent, InputEvent, RecorderState};
-use fn8_types::highlight::HighlightsStatus;
+use fn8_types::highlight::DetectionState;
 use fn8_types::ipc::{BufferHealth, Event, PressResult, Request, Screen, Status};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
@@ -32,7 +34,7 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::Threading::{
     CREATE_NO_WINDOW, CreateEventW, GetCurrentThread, INFINITE, SetEvent, SetThreadPriority,
-    THREAD_MODE_BACKGROUND_BEGIN,
+    THREAD_MODE_BACKGROUND_BEGIN, THREAD_MODE_BACKGROUND_END,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetClientRect, MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW,
@@ -44,16 +46,23 @@ use crate::cli::{Args, TestFault, USAGE, restart_args};
 use crate::control::{BufferControl, Shown, Source, mode_of_switch, request};
 use crate::game::{ArmedGame, BufferRules, GameCommand, GameController, ScanStarter, Wanted};
 use crate::health::{Verdict, Watchdog};
+use crate::highlights::auto::{AutoSaved, save_highlight};
+use crate::highlights::list::{ListDone, ListJob, ListThread, RecycleBin};
+use crate::highlights::state::{Detection, Work};
+use crate::highlights::worker::{Command as HighlightCommand, HighlightThread, Note};
+use crate::highlights::{FLUSH_WAIT, KILL_FEED_GAME, RING_MARGIN, feed_rect};
 use crate::ipc::{IpcHost, IpcInput};
 use crate::out::say;
 use crate::press::{PressLog, PressTarget, SaveStart, on_save_key};
 use crate::recorder::{
-    AudioInput, Fault, Health, Recorder, RecorderConfig, VideoInput, monitor_of_window,
-    release_device,
+    AudioInput, Fault, Health, Recorder, RecorderConfig, SYNTHETIC_SIZE, VideoInput,
+    monitor_of_window, release_device,
 };
-use crate::save::{NoClip, SaveTarget, SavedClip, save_clip, save_stopped_clip};
+use crate::save::{CutClip, NoClip, SaveTarget, SavedClip, cut_clip, save_clip, save_stopped_clip};
+use crate::saver::{PressStart, SaveWork, Saver};
 use crate::settings::{
     DESKTOP_NAME, ReloadPlan, RunSettings, config_path, load_config, resolve, save_buffer_mode,
+    size_limit,
 };
 use crate::win::{
     InstanceLock, MemoryUse, cpu_time, keep_mta_alive, memory_use, route_ctrl_c, trim_working_set,
@@ -61,8 +70,9 @@ use crate::win::{
 };
 
 use self::tray::{
-    BufferStatus, TooltipContext, TrayAction, TrayEvent, TrayIcon, TrayStateMachine,
-    allow_app_focus, apply_effects, embedded_icons, show_mode, start_app, tray_action,
+    BufferStatus, HighlightTip, TooltipContext, TrayAction, TrayEvent, TrayIcon, TrayStateMachine,
+    allow_app_focus, apply_effects, embedded_icons, highlights_line, show_mode, start_app,
+    tray_action,
 };
 
 static SAVED_WAV: &[u8] = include_bytes!("../../../assets/sounds/saved.wav");
@@ -194,6 +204,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     let sounds = settings
         .sound
         .then(|| Arc::new(Sounds::new(SAVED_WAV, ERROR_WAV)));
+    let highlight_sounds = highlight_sounds(&settings, sounds.as_ref());
 
     let wake = Arc::new(WakeEvent::new()?);
     let (event_tx, event_rx) = crossbeam_channel::unbounded();
@@ -237,7 +248,37 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         tx: event_tx.clone(),
         wake: Arc::clone(&wake),
     };
-    let saver = Saver::start(event_tx, Arc::clone(&wake))?;
+    let failures = Arc::new(AtomicU64::new(0));
+    let saver = start_saver(event_tx.clone(), Arc::clone(&wake), Arc::clone(&failures))?;
+
+    // The highlights: one region tap for each buffer of the run, its thread, and the thread
+    // of the list `Highlights`.
+    let (tap, tap_receiver) = RegionTap::new(SAMPLE_INTERVAL, feed_rect);
+    let notes_tx = event_tx.clone();
+    let notes_wake = Arc::clone(&wake);
+    let highlights = HighlightThread::start(
+        tap_receiver,
+        Switches::from(&settings.highlights),
+        Ticks::from_secs(i64::from(settings.seconds)),
+        Arc::new(move |note: Note| {
+            if note_line(&note) {
+                return;
+            }
+            let _ = notes_tx.send(MainEvent::Highlights(note));
+            notes_wake.signal();
+        }),
+    )?;
+    let listed_tx = event_tx;
+    let listed_wake = Arc::clone(&wake);
+    let list = ListThread::start(
+        Box::new(RecycleBin),
+        Arc::new(move |done: ListDone| {
+            let _ = listed_tx.send(MainEvent::HighlightListed(done));
+            listed_wake.signal();
+        }),
+    )?;
+    let detection = Detection::new(&settings.highlights);
+    say!("{}", highlights_start_line(&settings));
 
     let device = AudioDevice::new(watch_audio_devices(&settings));
 
@@ -274,7 +315,9 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         previous: None,
         library,
         saver,
+        failures,
         sounds,
+        highlight_sounds,
         device,
         games,
         watcher,
@@ -309,6 +352,14 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         told_larger: None,
         setup_cpu: Duration::ZERO,
         first_scan_pending,
+        tap,
+        highlights: Some(highlights),
+        list: Some(list),
+        detection,
+        work: Work::Sleep,
+        epoch: 0,
+        describes: HashMap::new(),
+        next_describe: 0,
     };
 
     let run_loop = if ctrl.settings.synthetic {
@@ -400,6 +451,103 @@ fn open_library(settings: &RunSettings) -> anyhow::Result<Library> {
             settings.library_db.display()
         )
     })
+}
+
+/// The sounds of an automatic save: the save sound only with `highlights.sound` (and no
+/// `--no-sound`), at the volume of the section Save. `f8`: the sounds of F8, shared when
+/// they exist.
+fn highlight_sounds(settings: &RunSettings, f8: Option<&Arc<Sounds>>) -> Option<Arc<Sounds>> {
+    settings.highlight_sound.then(|| match f8 {
+        Some(sounds) => Arc::clone(sounds),
+        None => Arc::new(Sounds::new(SAVED_WAV, ERROR_WAV)),
+    })
+}
+
+/// The log line of the settings of the highlights at a start or a reload.
+fn highlights_start_line(settings: &RunSettings) -> String {
+    let h = &settings.highlights;
+    if !h.enabled {
+        return "Highlights: off (Save highlights is off).".to_owned();
+    }
+    let on_off = |on: bool| if on { "on" } else { "off" };
+    let off = if h.games_off.is_empty() {
+        String::new()
+    } else {
+        format!(", off for {}", h.games_off.join(", "))
+    };
+    format!(
+        "Highlights: on. Kill {}, Multi-kill {}, Death {}, Ace {}, Clutch {} (step 1 finds kills and deaths), cap {:.1} GB, sound {}{off}.",
+        on_off(h.kill),
+        on_off(h.multi_kill),
+        on_off(h.death),
+        on_off(h.ace),
+        on_off(h.clutch),
+        h.cap() as f64 / 1e9,
+        on_off(settings.highlight_sound),
+    )
+}
+
+/// Writes the log line of a note of the detection thread (on that thread). True when the
+/// note needs nothing more of the main loop.
+fn note_line(note: &Note) -> bool {
+    match note {
+        Note::Highlight { highlight, dropped } => {
+            let ago = (qpc_now() - highlight.at).as_secs_f64();
+            if *dropped {
+                say!(
+                    "Highlight dropped: {} {ago:.1} s ago, while no detection shows (no clip).",
+                    highlight.kind.title()
+                );
+            } else {
+                say!("Highlight: {} {ago:.1} s ago.", highlight.kind.title());
+            }
+            true
+        }
+        Note::Quiet => {
+            say!("Highlights: no picture of the kill feed for 2 s; the detector forgets its rows.");
+            true
+        }
+        Note::Region { width, height, .. } => {
+            say!(
+                "Highlights: the tap reads the kill feed as a picture of {width}x{height}, 2 times each second."
+            );
+            false
+        }
+        Note::Plan { .. } | Note::NoRegion { .. } | Note::Bars { .. } | Note::Described { .. } => {
+            false
+        }
+    }
+}
+
+/// Starts the save thread. An F8 save sends `MainEvent::SaveDone`; an automatic save that
+/// failed sends `MainEvent::AutoFailed`. Each failed save counts in `failures` (the exit
+/// code).
+fn start_saver(
+    events: Sender<MainEvent>,
+    wake: Arc<WakeEvent>,
+    failures: Arc<AtomicU64>,
+) -> anyhow::Result<Saver<SaveJob, AutoJob>> {
+    Saver::start(
+        |work: SaveWork<SaveJob, AutoJob>| match work {
+            SaveWork::Press(job) => {
+                let (report, failed) = job.run();
+                (Some(report), failed.then(String::new))
+            }
+            SaveWork::Auto(job) => (None, job.run()),
+        },
+        move |(report, failure): (Option<SaveReport>, Option<String>)| {
+            if let Some(reason) = &failure {
+                failures.fetch_add(1, Ordering::Relaxed);
+                if report.is_none() {
+                    let _ = events.send(MainEvent::AutoFailed(reason.clone()));
+                }
+            }
+            if let Some(report) = report {
+                let _ = events.send(MainEvent::SaveDone(report));
+            }
+            wake.signal();
+        },
+    )
 }
 
 /// The version of this recorder for `Status.version`: the field `version` of `version.json`
@@ -557,8 +705,8 @@ fn key_name(vk: u16) -> String {
     }
 }
 
-/// Events sent from background threads (Ctrl+C, hotkey, game watcher, save worker, IPC) to
-/// the Win32 main loop.
+/// Events sent from background threads (Ctrl+C, hotkey, game watcher, save worker, IPC, the
+/// highlights) to the Win32 main loop.
 enum MainEvent {
     CtrlC,
     SaveKey(Ticks),
@@ -567,6 +715,12 @@ enum MainEvent {
     Ipc(IpcInput),
     /// A scan of the installed games ended.
     GamesScanned(fn8_games::Scan),
+    /// A note of the detection thread.
+    Highlights(Note),
+    /// An automatic save failed, with the reason.
+    AutoFailed(String),
+    /// The list thread finished an automatic save: the replace and the cap ran.
+    HighlightListed(ListDone),
 }
 
 /// Runs each scan of the installed games on a thread of its own (never on a capture, encode,
@@ -619,6 +773,9 @@ struct SaveReport {
     error: Option<String>,
     /// The buffer held no clip yet (`save::NoClip`).
     no_frames: bool,
+    /// An F8 clip of a game that fn8 watched: its file, its first video frame and its end,
+    /// for its label and its marks.
+    describe: Option<(PathBuf, Ticks, Ticks)>,
 }
 
 impl SaveReport {
@@ -648,6 +805,20 @@ fn say_save_start(start: SaveStart) {
         SaveStart::Busy => say!("A save is still running: this request is ignored."),
         SaveStart::BufferOff => say!("Buffer is off: clip not saved."),
     }
+}
+
+/// True when the client area covers its monitor at each edge, up to 1% of the monitor size
+/// (at least the slack of the fullscreen rule): a monitor capture then shows the picture of
+/// the game in the place where the detector reads it. The measured VALORANT window (2576 x
+/// 1431 on 2560 x 1440: 9 px short at the bottom) fills its monitor; a 4:3 window in the
+/// middle or a window above the taskbar does not.
+fn window_fills_monitor(client: Rect, monitor: Rect) -> bool {
+    let slack_x = ((monitor.right - monitor.left) / 100).max(FULLSCREEN_SLACK_PX);
+    let slack_y = ((monitor.bottom - monitor.top) / 100).max(FULLSCREEN_SLACK_PX);
+    client.left <= monitor.left + slack_x
+        && client.top <= monitor.top + slack_y
+        && client.right >= monitor.right - slack_x
+        && client.bottom >= monitor.bottom - slack_y
 }
 
 /// Milliseconds since 1970-01-01 00:00 UTC, for `KeyPress::at_ms`.
@@ -709,8 +880,12 @@ struct LiveController {
     /// (`buffer::Previous`).
     previous: Option<Previous>,
     library: Arc<Library>,
-    saver: Saver,
+    saver: Saver<SaveJob, AutoJob>,
+    /// The count of the failed saves (the exit code).
+    failures: Arc<AtomicU64>,
     sounds: Option<Arc<Sounds>>,
+    /// The sounds of an automatic save: only with `highlights.sound`.
+    highlight_sounds: Option<Arc<Sounds>>,
     device: AudioDevice,
     games: GameController,
     watcher: Option<GameWatcher>,
@@ -766,17 +941,38 @@ struct LiveController {
     setup_cpu: Duration,
     /// The first scan of the installed games did not end yet.
     first_scan_pending: bool,
+    /// The region tap of the highlights: each buffer of the run gets it.
+    tap: RegionTap,
+    /// The detection thread (`None` after the stop).
+    highlights: Option<HighlightThread>,
+    /// The thread of the list `Highlights` (`None` after the stop).
+    list: Option<ListThread>,
+    /// `Status.highlights` and the work of the detection.
+    detection: Detection,
+    /// The work that the tap and the detection thread have now.
+    work: Work,
+    /// The count of the flushes of the detection thread: a note with an older count belongs
+    /// to an older buffer.
+    epoch: u64,
+    /// The F8 clips that wait for their description, by the number of the request.
+    describes: HashMap<u64, PathBuf>,
+    /// The number of the next description request.
+    next_describe: u64,
 }
 
 impl LiveController {
     fn start_recorder(&mut self, target: BufferTarget) -> anyhow::Result<BufferStatus> {
         let cursor = self.settings.cursor;
         let (name, video, game_pid) = match &target {
-            BufferTarget::Synthetic => (
-                "Test".to_string(),
-                VideoInput::synthetic(SyntheticMode::Pattern),
-                None,
-            ),
+            BufferTarget::Synthetic => {
+                let (name, mode) = if self.settings.kill_feed {
+                    (KILL_FEED_GAME, SyntheticMode::KillFeed)
+                } else {
+                    ("Test", SyntheticMode::Pattern)
+                };
+                let size = self.settings.synthetic_size.unwrap_or(SYNTHETIC_SIZE);
+                (name.to_string(), VideoInput::Synthetic { mode, size }, None)
+            }
             BufferTarget::Desktop => (
                 DESKTOP_NAME.to_string(),
                 VideoInput::Capture {
@@ -805,16 +1001,24 @@ impl LiveController {
                 game_pid,
             }
         };
-        let started = Recorder::start(RecorderConfig {
-            video,
-            audio,
-            seconds: self.settings.seconds,
-            encode: self.settings.encode.clone(),
-            profile: self.settings.profile,
-            fault_hooks: !self.args.test_faults.is_empty(),
-            fault_no_av1: false,
-            fault_vendor: self.args.test_vendor,
-        });
+        // The tap is off before the change, so that one detector never gets the pictures of
+        // 2 sources; the open groups of the old buffer are saved from its ring.
+        self.highlight_flush("a new buffer starts");
+        let ring_margin = self.ring_margin();
+        let started = Recorder::start_with_tap(
+            RecorderConfig {
+                video,
+                audio,
+                seconds: self.settings.seconds,
+                encode: self.settings.encode.clone(),
+                profile: self.settings.profile,
+                fault_hooks: !self.args.test_faults.is_empty(),
+                fault_no_av1: false,
+                fault_vendor: self.args.test_vendor,
+            },
+            Some(&self.tap),
+            ring_margin,
+        );
         // The old recorder (if any) does not survive a failed switch: the error state shows.
         let recorder = match started {
             Ok(recorder) => recorder,
@@ -857,6 +1061,8 @@ impl LiveController {
         self.hinted = self.settings.synthetic;
         self.watchdog = Some(Watchdog::new(now));
         self.failure = None;
+        // The old recorder stopped: the tap can serve the new buffer.
+        self.watch_buffer();
         Ok(status)
     }
 
@@ -1021,6 +1227,8 @@ impl LiveController {
     /// Stops the buffer and frees its rings, the old ring of a switch, and the kept GPU
     /// device. Writes one line with `why` when a buffer ran.
     fn stop_recorder(&mut self, why: &str) {
+        // The open groups of the highlights are saved from the ring before it goes.
+        self.highlight_flush(why);
         self.previous = None;
         let ran = self.recorder.is_some();
         if let Some(rec) = self.recorder.take() {
@@ -1044,6 +1252,268 @@ impl LiveController {
         self.next_device_check = None;
         self.next_video_check = None;
         self.watchdog = None;
+        self.watch_buffer();
+    }
+
+    /// The game that the buffer records, for the highlights: the armed game, `VALORANT` for
+    /// the kill feed of `--kill-feed`, or `None` (the desktop, the test pattern, no buffer).
+    fn highlight_game(&self) -> Option<String> {
+        self.recorder.as_ref()?;
+        match &self.target {
+            Some(BufferTarget::Game(game)) => Some(game.name.clone()),
+            Some(BufferTarget::Synthetic) if self.settings.kill_feed => {
+                Some(KILL_FEED_GAME.to_owned())
+            }
+            _ => None,
+        }
+    }
+
+    /// What the ring of a buffer keeps more than the clip length: [`RING_MARGIN`] while
+    /// `Save highlights` is on.
+    fn ring_margin(&self) -> Ticks {
+        if self.settings.highlights.enabled {
+            RING_MARGIN
+        } else {
+            Ticks::ZERO
+        }
+    }
+
+    /// The switches of the settings and the clip length of the running buffer for the clip
+    /// rule (the length of a buffer changes only with a new buffer, after its flush).
+    fn send_rule(&self) {
+        let seconds = self
+            .recorder
+            .as_ref()
+            .map_or(self.settings.seconds, |rec| rec.config().seconds);
+        if let Some(thread) = &self.highlights {
+            thread.send(HighlightCommand::Rule {
+                switches: Switches::from(&self.settings.highlights),
+                length: Ticks::from_secs(i64::from(seconds)),
+            });
+        }
+    }
+
+    /// The state of the highlights for the buffer that runs now (after a start, a switch or
+    /// a stop): the game, the window of a monitor capture, the log line of the read
+    /// rectangle, and the work of the tap and the thread.
+    fn watch_buffer(&mut self) {
+        self.send_rule();
+        let game = self.highlight_game();
+        if let Some(line) = self
+            .detection
+            .set_game(game.as_deref(), Instant::now(), unix_ms())
+        {
+            say!("{line}");
+        }
+        if self.detection.work() != Work::Sleep
+            && let Some(rec) = &self.recorder
+        {
+            let (width, height) = rec.source_size();
+            match feed_rect(width, height) {
+                Some(rect) => say!(
+                    "Highlights: fn8 reads the kill feed at {}x{} ({}, {}) of the {width}x{height} picture.",
+                    rect.width(),
+                    rect.height(),
+                    rect.left,
+                    rect.top
+                ),
+                None => say!(
+                    "Highlights: the picture is {width}x{height}, not 16:9: fn8 reads no kill feed."
+                ),
+            }
+        }
+        self.check_window();
+        self.apply_work();
+    }
+
+    /// `picture_shape` for a monitor capture: the window of the game must fill the monitor
+    /// that the buffer records, else the kill feed is not where fn8 reads it.
+    fn check_window(&mut self) {
+        let fills = match (&self.recorder, &self.target) {
+            (Some(rec), Some(BufferTarget::Game(game)))
+                if !matches!(
+                    rec.video_input(),
+                    VideoInput::Capture {
+                        target: CaptureTarget::Window(_),
+                        ..
+                    }
+                ) && self.detection.game().is_some() =>
+            {
+                client_and_monitor(game.hwnd)
+                    .is_none_or(|(client, monitor)| window_fills_monitor(client, monitor))
+            }
+            _ => true,
+        };
+        if let Some(line) = self
+            .detection
+            .set_window_fills(fills, Instant::now(), unix_ms())
+        {
+            say!("{line}");
+        }
+    }
+
+    /// Gives the tap and the detection thread the work of the state now.
+    fn apply_work(&mut self) {
+        let work = self.detection.work();
+        if work == self.work {
+            return;
+        }
+        self.work = work;
+        if let Some(thread) = &self.highlights {
+            thread.send(HighlightCommand::Work(work));
+        }
+        self.tap.set_on(work.tap_on());
+    }
+
+    /// The tap goes off, and the detection thread gives the plans of its open groups and
+    /// forgets everything (a stop or a change of the buffer, or a restart inside the
+    /// recorder). Each plan is saved from the ring that holds it now; a ring that has no
+    /// clip for it gives one log line.
+    fn highlight_flush(&mut self, why: &str) {
+        let Some(thread) = &self.highlights else {
+            return;
+        };
+        self.tap.set_on(false);
+        let plans = thread.flush(FLUSH_WAIT);
+        // After the flush: the work `Sleep` forgets the open groups.
+        self.work = Work::Sleep;
+        thread.send(HighlightCommand::Work(Work::Sleep));
+        let epoch = self.epoch;
+        match plans {
+            Some(plans) => {
+                for plan in plans {
+                    say!("Highlight clip {} closed early: {why}.", plan.label.text());
+                    self.queue_plan(plan, epoch);
+                }
+            }
+            None => say!(
+                "Highlights: the detector did not answer within {} ms at the stop ({why}); its open highlights come later.",
+                FLUSH_WAIT.as_millis()
+            ),
+        }
+        self.epoch += 1;
+    }
+
+    /// Cuts the packets of `plan` from the ring of its buffer at once (a plan can come up to
+    /// 3 s after its end) and queues its automatic save. `epoch`: the flushes before the
+    /// plan; the plan of the buffer before the last flush takes the old ring of a switch.
+    fn queue_plan(&mut self, plan: ClipPlan, epoch: u64) {
+        let label = plan.label.text();
+        let source = if epoch == self.epoch {
+            self.recorder.as_ref().map(|rec| {
+                (
+                    Arc::clone(rec.ring()),
+                    Arc::clone(rec.tracks()),
+                    self.buffer_name.clone(),
+                    size_limit(&rec.config().encode),
+                    plan.end,
+                )
+            })
+        } else if epoch + 1 == self.epoch {
+            self.previous.as_ref().map(|old| {
+                (
+                    Arc::clone(old.ring()),
+                    Arc::clone(old.tracks()),
+                    old.name().to_owned(),
+                    old.limit_bytes(),
+                    plan.end.min(old.ended()),
+                )
+            })
+        } else {
+            None
+        };
+        let Some((ring, tracks, name, limit_bytes, end)) = source else {
+            say!("Highlight not saved: the buffer stopped (clip {label}).");
+            return;
+        };
+        let cut = match cut_clip(&ring, &tracks, end, plan.end - plan.start) {
+            Ok(cut) => cut,
+            Err(e) => {
+                say!("Highlight not saved: {e:#} (clip {label}).");
+                return;
+            }
+        };
+        let now = qpc_now();
+        say!(
+            "Highlight clip {label}: {} highlights, the clip ends {:.1} s ago. The automatic save starts.",
+            plan.highlights.len(),
+            (now - end).as_secs_f64()
+        );
+        let seconds = u32::try_from((plan.end - plan.start).as_millis() / 1000).unwrap_or(0);
+        self.saver.push_auto(AutoJob {
+            cut,
+            plan,
+            switches: Switches::from(&self.settings.highlights),
+            cap: self.settings.highlights.cap(),
+            library: Arc::clone(&self.library),
+            target: SaveTarget {
+                out_dir: self.settings.out_dir.clone(),
+                game_name: name,
+                seconds,
+                limit_bytes,
+                normalize: self.settings.audio.normalize,
+            },
+            since: now,
+            sounds: self.highlight_sounds.clone(),
+            volume: self.settings.volume,
+            list: self.list.as_ref().and_then(ListThread::sender),
+        });
+    }
+
+    /// Handles one note of the detection thread.
+    fn on_note(&mut self, note: Note) {
+        let (now, now_ms) = (Instant::now(), unix_ms());
+        let line = match note {
+            Note::Plan { plan, epoch } => {
+                self.queue_plan(plan, epoch);
+                None
+            }
+            Note::NoRegion {
+                width,
+                height,
+                epoch,
+            } if epoch == self.epoch => {
+                self.detection
+                    .set_frames(Some((width, height)), now, now_ms)
+            }
+            Note::Region { epoch, .. } if epoch == self.epoch => {
+                self.detection.set_frames(None, now, now_ms)
+            }
+            Note::Bars { bars, epoch } if epoch == self.epoch => {
+                self.detection.set_bars(bars, now, now_ms)
+            }
+            Note::Described { id, plan } => {
+                if let (Some(path), Some(plan), Some(list)) =
+                    (self.describes.remove(&id), plan, &self.list)
+                {
+                    list.send(ListJob::Label {
+                        library: Arc::clone(&self.library),
+                        path,
+                        label: plan.label,
+                        marks: plan.marks(),
+                    });
+                }
+                None
+            }
+            Note::NoRegion { .. }
+            | Note::Region { .. }
+            | Note::Bars { .. }
+            | Note::Highlight { .. }
+            | Note::Quiet => None,
+        };
+        if let Some(line) = line {
+            say!("{line}");
+        }
+        self.apply_work();
+    }
+
+    /// Line 2 of the tray menu and the end of the tooltip for the state of the highlights.
+    fn show_highlights(&self, tray_model: &mut TrayStateMachine, tray: Option<&Tray>) {
+        let state = self.detection.state();
+        let game = self.detection.game();
+        let tip = game.and_then(|_| HighlightTip::of(state));
+        let fx = tray_model.set_highlights(highlights_line(state, game), tip);
+        apply_effects(tray, &fx);
     }
 
     /// The game or `the desktop`, for the tooltips of the health check.
@@ -1152,8 +1622,9 @@ impl LiveController {
     }
 
     /// Starts a save of the clip at `press`: from the running buffer, or right after a switch
-    /// from the ring of the old source (`buffer::save_source`). Writes no line: the caller
-    /// does.
+    /// from the ring of the old source (`buffer::save_source`). F8 comes first: while an
+    /// automatic save runs, the save starts after it (one line says so). While fn8 watches
+    /// the game, the clip rule learns the press, and the clip gets its label later.
     fn request_save(&self, press: Ticks) -> SaveStart {
         let live = self
             .recorder
@@ -1162,6 +1633,7 @@ impl LiveController {
         let Some(source) = save_source(live, self.previous.as_ref(), press) else {
             return SaveStart::BufferOff;
         };
+        let watched = source.wait && self.detection.state() == DetectionState::Watching;
         let started = self.saver.request(SaveJob {
             ring: source.ring,
             tracks: source.tracks,
@@ -1178,11 +1650,19 @@ impl LiveController {
             clipboard: self.settings.clipboard,
             sounds: self.sounds.clone(),
             volume: self.settings.volume,
+            describe: watched,
         });
-        if started {
-            SaveStart::Started
-        } else {
-            SaveStart::Busy
+        match started {
+            Some(start) => {
+                if start == PressStart::AfterAuto {
+                    say!("An automatic save runs: the F8 save starts when it ends.");
+                }
+                if watched && let Some(thread) = &self.highlights {
+                    thread.send(HighlightCommand::ManualSave(source.press));
+                }
+                SaveStart::Started
+            }
+            None => SaveStart::Busy,
         }
     }
 
@@ -1236,7 +1716,7 @@ impl LiveController {
         let tray_error =
             tray_model.state() == RecorderState::Error && !tray_model.off_notice_active();
         let state = match &self.recorder {
-            Some(_) if self.saver.is_busy() => RecorderState::Saving,
+            Some(_) if self.saver.press_busy() => RecorderState::Saving,
             Some(_) if tray_error => RecorderState::Error,
             Some(_) => RecorderState::Buffering,
             None if tray_error => RecorderState::Error,
@@ -1246,7 +1726,11 @@ impl LiveController {
             (Some(_), Some(BufferTarget::Game(game))) => Some(game),
             _ => None,
         };
-        let (game, game_path) = status_game(game);
+        let (mut game, game_path) = status_game(game);
+        if game.is_none() {
+            // `--kill-feed`: the test pattern counts as the game of the highlights.
+            game = self.highlight_game();
+        }
         let health = match (&self.watchdog, &self.failure) {
             (Some(dog), _) if self.recorder.is_some() => dog.health(),
             (_, Some(reason)) if state == RecorderState::Error => BufferHealth::Failed {
@@ -1277,7 +1761,7 @@ impl LiveController {
             buffer_restarts: self.buffer_restarts,
             buffer_mode: self.games.mode(),
             version: self.version.clone(),
-            highlights: HighlightsStatus::default(),
+            highlights: self.detection.status(),
         }
     }
 
@@ -1472,7 +1956,31 @@ impl LiveController {
         if watch_audio_devices(&new) != watch_audio_devices(&self.settings) {
             self.device = AudioDevice::new(watch_audio_devices(&new));
         }
+        let highlights_changed = new.highlights != self.settings.highlights
+            || new.highlight_sound != self.settings.highlight_sound;
         self.settings = new;
+        self.highlight_sounds = highlight_sounds(&self.settings, self.sounds.as_ref());
+        if highlights_changed {
+            // `[highlights]` applies at once: no new recorder, no new pipeline. A new cap
+            // applies at the next automatic save. The ring of the running buffer follows the
+            // switch `Save highlights`: turned on, it keeps its packets until it holds the
+            // margin too, so a clip of this buffer does not lose its first seconds.
+            say!("{}", highlights_start_line(&self.settings));
+            if let Some(rec) = &self.recorder {
+                rec.ring().set_clip_length(
+                    Ticks::from_secs(i64::from(rec.config().seconds)) + self.ring_margin(),
+                );
+            }
+            self.send_rule();
+            if let Some(line) =
+                self.detection
+                    .set_config(&self.settings.highlights, Instant::now(), unix_ms())
+            {
+                say!("{line}");
+            }
+            self.check_window();
+            self.apply_work();
+        }
         say!(
             "Config reloaded: clip {} s, {}, save key {}.",
             self.settings.seconds,
@@ -1493,7 +2001,7 @@ impl LiveController {
             return Ok(());
         }
         if plan.rebuild {
-            if self.saver.is_busy() {
+            if self.saver.press_busy() {
                 say!("A save runs: fn8 applies the new settings after it.");
                 self.pending_rebuild = true;
             } else {
@@ -1553,6 +2061,7 @@ impl LiveController {
         push(self.hotkey_test_until);
         push(self.retry_at);
         push(self.faults.first().map(|&(at, _)| at));
+        push(self.detection.deadline());
         if self.recorder.is_some() {
             push(self.next_video_check);
             push(self.next_device_check);
@@ -1565,7 +2074,37 @@ impl LiveController {
     }
 
     fn finish_and_stop(mut self, memory: MemoryUse) -> anyhow::Result<u64> {
-        let failed_saves = self.saver.finish();
+        // The open groups of the highlights are saved from the ring before it goes.
+        self.highlight_flush("fn8 stops");
+        if self.saver.busy() {
+            say!("Waiting for the running save.");
+        }
+        let ended = self.saver.finish(SAVE_DRAIN);
+        if !ended {
+            say!(
+                "A save did not end within {} s: fn8 stops without it.",
+                SAVE_DRAIN.as_secs()
+            );
+        }
+        if let Some(list) = self.list.take()
+            && !list.finish(SAVE_DRAIN)
+        {
+            say!(
+                "The replace or the cap of the list Highlights did not end within {} s.",
+                SAVE_DRAIN.as_secs()
+            );
+        }
+        if let Some(thread) = self.highlights.take() {
+            let cost = thread.stop();
+            if self.settings.highlights.enabled {
+                say!(
+                    "Highlights: the detection thread used {:.3} s of CPU time (busy {:.3} s).",
+                    cost.cpu.as_secs_f64(),
+                    cost.busy.as_secs_f64()
+                );
+            }
+        }
+        let failed_saves = self.failures.load(Ordering::Relaxed);
         let stats = match self.recorder.take() {
             Some(rec) => {
                 let ring = Arc::clone(rec.ring());
@@ -1577,7 +2116,7 @@ impl LiveController {
         };
         if let Some(stats) = stats {
             say!(
-                "Stopped. Captured {}, encoded {}, repeated {}, dropped {}, held {}, ticks missed {}, frame pool recreated {}. RAM at the stop {:.0} MB.",
+                "Stopped. Captured {}, encoded {}, repeated {}, dropped {}, held {}, ticks missed {}, frame pool recreated {}, encode mean {:.3} ms. RAM at the stop {:.0} MB.",
                 stats.frames_captured,
                 stats.frames_encoded,
                 stats.frames_repeated,
@@ -1585,6 +2124,7 @@ impl LiveController {
                 stats.frames_held,
                 stats.ticks_missed,
                 stats.frames_pool_recreated,
+                stats.encode_time_mean.as_secs_f64() * 1e3,
                 memory.working_set as f64 / 1e6
             );
         } else {
@@ -1715,6 +2255,14 @@ fn main_loop(
                     if let Some(line) = ctrl.presses.save_done(report.press_result()) {
                         say!("{line}");
                     }
+                    if let Some((path, start, end)) = report.describe.clone()
+                        && let Some(thread) = &ctrl.highlights
+                    {
+                        let id = ctrl.next_describe;
+                        ctrl.next_describe += 1;
+                        ctrl.describes.insert(id, path);
+                        thread.send(HighlightCommand::Describe { id, start, end });
+                    }
                     if let Some((path, bytes)) = report.clip {
                         ctrl.send_event(Event::ClipSaved { path, bytes });
                     }
@@ -1724,7 +2272,7 @@ fn main_loop(
                     };
                     apply_effects(tray, &fx);
                     if ctrl.pending_rebuild
-                        && !ctrl.saver.is_busy()
+                        && !ctrl.saver.press_busy()
                         && !ctrl.rebuild(tray_model, tray)
                     {
                         return;
@@ -1736,11 +2284,25 @@ fn main_loop(
                         return;
                     }
                 }
+                MainEvent::Highlights(note) => ctrl.on_note(note),
+                MainEvent::AutoFailed(reason) => ctrl.send_event(Event::Error {
+                    message: format!("Highlight not saved: {reason}"),
+                }),
+                MainEvent::HighlightListed(done) => ctrl.send_event(Event::HighlightSaved {
+                    path: done.path,
+                    bytes: done.bytes,
+                    replaced: done.replaced,
+                    expired: done.expired,
+                }),
             }
         }
 
         let now = Instant::now();
 
+        if let Some(line) = ctrl.detection.tick(now, unix_ms()) {
+            say!("{line}");
+            ctrl.apply_work();
+        }
         if ctrl.off_notice_until.is_some_and(|until| now >= until) {
             ctrl.off_notice_until = None;
             let fx = tray_model.on_event(TrayEvent::OffNoticeExpired);
@@ -1809,11 +2371,16 @@ fn main_loop(
                 .as_mut()
                 .map_or(Health::Running, |rec| rec.check_video(focused));
             match health {
-                Health::Running => {}
+                Health::Running => {
+                    ctrl.check_window();
+                    ctrl.apply_work();
+                }
                 Health::SwitchedToMonitor(reason) => {
                     say!(
                         "{reason}. fn8 records the monitor of the game now. Older clips are lost."
                     );
+                    ctrl.highlight_flush("the capture changed to the monitor");
+                    ctrl.watch_buffer();
                     if let Some(rec) = &ctrl.recorder {
                         let label = buffer_label(&ctrl.buffer_name, rec);
                         let fx = tray_model.on_event(TrayEvent::CaptureChanged { label });
@@ -1834,6 +2401,8 @@ fn main_loop(
                         "Video stopped ({reason}). fn8 restarted the buffer. Older clips are lost."
                     );
                     play_error(&ctrl.sounds, ctrl.settings.volume);
+                    ctrl.highlight_flush("the buffer started again");
+                    ctrl.watch_buffer();
                     if let Some(rec) = &ctrl.recorder {
                         let fx = tray_model.on_event(TrayEvent::AudioUpdated {
                             audio_label: rec.audio_label().to_string(),
@@ -1967,6 +2536,7 @@ fn main_loop(
             );
         }
 
+        ctrl.show_highlights(tray_model, tray);
         ctrl.publish_status(tray_model, tray, false);
 
         // Drain any messages queued synchronously by our own calls (such as `Tray::set_state`)
@@ -2276,6 +2846,8 @@ struct SaveJob {
     clipboard: bool,
     sounds: Option<Arc<Sounds>>,
     volume: u8,
+    /// fn8 watched the game at the press: the clip gets its label and its marks.
+    describe: bool,
 }
 
 impl SaveJob {
@@ -2305,11 +2877,15 @@ impl SaveJob {
                     clip: None,
                     error: Some(reason),
                     no_frames: e.downcast_ref::<NoClip>().is_some(),
+                    describe: None,
                 };
                 return (report, true);
             }
         };
-        let result = self.confirm(&clip);
+        let mut result = self.confirm(&clip);
+        if self.describe {
+            result.0.describe = Some((clip.path.clone(), clip.start, self.press));
+        }
         // After the save line, the sound and the clipboard: the tracks file does not delay them.
         if let Err(e) = clip.write_tracks(&self.library) {
             say!("The separate tracks were not saved: {e:#}");
@@ -2328,6 +2904,7 @@ impl SaveJob {
                 clip: file,
                 error: Some("clip is larger than the limit".into()),
                 no_frames: false,
+                describe: None,
             };
             return (report, true);
         }
@@ -2343,6 +2920,7 @@ impl SaveJob {
                         clip: file,
                         error: Some(format!("clipboard failed: {e}")),
                         no_frames: false,
+                        describe: None,
                     };
                     return (report, false);
                 }
@@ -2356,84 +2934,87 @@ impl SaveJob {
             clip: file,
             error: None,
             no_frames: false,
+            describe: None,
         };
         (report, false)
     }
 }
 
-/// The save thread ("fn8-save"). One save at a time: a request during a save is ignored.
-struct Saver {
-    jobs: Option<Sender<SaveJob>>,
-    busy: Arc<AtomicBool>,
-    failures: Arc<AtomicU64>,
-    thread: Option<JoinHandle<()>>,
+/// One automatic save for the save thread: the packets of a plan, cut when the plan arrived,
+/// with the settings at that time.
+struct AutoJob {
+    cut: CutClip,
+    plan: ClipPlan,
+    switches: Switches,
+    /// The cap of the list at the plan (a new cap applies at the next automatic save).
+    cap: u64,
+    library: Arc<Library>,
+    target: SaveTarget,
+    /// The arrival of the plan.
+    since: Ticks,
+    /// The save sound, only with `highlights.sound`.
+    sounds: Option<Arc<Sounds>>,
+    volume: u8,
+    /// The list thread: the replace and the cap after a whole save.
+    list: Option<Sender<ListJob>>,
 }
 
-impl Saver {
-    fn start(event_tx: Sender<MainEvent>, wake: Arc<WakeEvent>) -> anyhow::Result<Saver> {
-        let (jobs, job_rx) = crossbeam_channel::bounded::<SaveJob>(1);
-        let busy = Arc::new(AtomicBool::new(false));
-        let failures = Arc::new(AtomicU64::new(0));
-        let thread_busy = Arc::clone(&busy);
-        let thread_failures = Arc::clone(&failures);
-        let thread = std::thread::Builder::new()
-            .name("fn8-save".into())
-            .spawn(move || {
-                for job in job_rx {
-                    let (report, failed) = job.run();
-                    if failed {
-                        thread_failures.fetch_add(1, Ordering::Relaxed);
-                    }
-                    thread_busy.store(false, Ordering::Release);
-                    let _ = event_tx.send(MainEvent::SaveDone(report));
-                    wake.signal();
+impl AutoJob {
+    /// Writes the clip in the background mode of the thread (a low priority for the CPU and
+    /// the disk), adds its row, writes its tracks file, and gives it to the list thread. No
+    /// clipboard, no tray, no `Event::ClipSaved`. Returns the reason of a failed save: then
+    /// fn8 replaces nothing and applies no cap, and plays no sound.
+    fn run(self) -> Option<String> {
+        // SAFETY: changes the CPU and the I/O priority of the calling thread only; the
+        // pseudo handle is valid. The END below gives the next F8 save the normal priority.
+        let background =
+            unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };
+        let saved = save_highlight(
+            self.cut,
+            &self.plan,
+            &self.switches,
+            &self.library,
+            &self.target,
+            self.since,
+        );
+        let saved = match saved {
+            Ok(AutoSaved::Saved { clip, saved }) => {
+                if let Err(e) = saved.write_tracks(&self.library) {
+                    say!("The separate tracks of the highlight were not saved: {e:#}");
                 }
-            })
-            .context("cannot start the save thread")?;
-        Ok(Saver {
-            jobs: Some(jobs),
-            busy,
-            failures,
-            thread: Some(thread),
-        })
-    }
-
-    /// True while a save runs.
-    fn is_busy(&self) -> bool {
-        self.busy.load(Ordering::Acquire)
-    }
-
-    /// Starts `job`, unless a save runs. True when the save thread got the job.
-    fn request(&self, job: SaveJob) -> bool {
-        if self.busy.swap(true, Ordering::AcqRel) {
-            return false;
+                Ok(Some(clip))
+            }
+            Ok(AutoSaved::NotSaved(reason)) => {
+                say!("Highlight not saved: {reason}.");
+                Ok(None)
+            }
+            Err(e) => Err(format!("{e:#}")),
+        };
+        if background.is_ok() {
+            // SAFETY: as above; it ends the background mode that this thread began.
+            let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END) };
         }
-        if let Some(jobs) = &self.jobs
-            && jobs.send(job).is_ok()
-        {
-            return true;
+        match saved {
+            Ok(Some(clip)) => {
+                if let Some(sounds) = &self.sounds {
+                    sounds.play_saved(self.volume);
+                }
+                if let Some(list) = &self.list {
+                    let _ = list.send(ListJob::Added {
+                        library: self.library,
+                        clip,
+                        switches: self.switches,
+                        cap: self.cap,
+                    });
+                }
+                None
+            }
+            Ok(None) => None,
+            Err(reason) => {
+                say!("Highlight not saved: {reason}");
+                Some(reason)
+            }
         }
-        self.busy.store(false, Ordering::Release);
-        false
-    }
-
-    /// Waits for a running save (at most 15 s), stops the thread and returns the number of
-    /// failed saves.
-    fn finish(mut self) -> u64 {
-        let deadline = Instant::now() + SAVE_DRAIN;
-        if self.is_busy() {
-            say!("Waiting for the running save.");
-        }
-        while self.is_busy() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        self.jobs = None;
-        if !self.is_busy()
-            && let Some(thread) = self.thread.take()
-        {
-            let _ = thread.join();
-        }
-        self.failures.load(Ordering::Relaxed)
     }
 }
 
@@ -2458,6 +3039,79 @@ mod tests {
         let left = Rect::new(-1920, 0, 0, 1080);
         assert!(!exceeds_monitor(Rect::new(-1920, 0, 0, 1080), left));
         assert!(exceeds_monitor(Rect::new(-1928, 0, 8, 1080), left));
+    }
+
+    /// WP-AC7 (spec 20.6, `picture_shape`): a monitor capture shows the kill feed where the
+    /// detector reads it only when the game window fills the monitor. A borderless window,
+    /// the measured VALORANT window (larger than its monitor) and a window 1 px short fill
+    /// it; a 4:3 window in the middle and a window above the taskbar do not.
+    #[test]
+    fn a_game_window_that_does_not_fill_its_monitor_is_found() {
+        let monitor = Rect::new(0, 0, 2560, 1440);
+        assert!(window_fills_monitor(Rect::new(0, 0, 2560, 1440), monitor));
+        assert!(window_fills_monitor(Rect::new(0, 0, 2576, 1431), monitor));
+        assert!(window_fills_monitor(Rect::new(0, 0, 2560, 1439), monitor));
+        assert!(!window_fills_monitor(
+            Rect::new(320, 0, 2240, 1440),
+            monitor
+        ));
+        assert!(!window_fills_monitor(Rect::new(0, 0, 2560, 1400), monitor));
+        let left = Rect::new(-1920, 0, 0, 1080);
+        assert!(window_fills_monitor(Rect::new(-1920, 0, 0, 1080), left));
+        assert!(!window_fills_monitor(
+            Rect::new(-1600, 100, -320, 1060),
+            left
+        ));
+    }
+
+    /// WP-AC7, test 4: a save that fails changes nothing: no row, no replace, no cap, no
+    /// sound; the reason comes back for `Event::Error`.
+    #[test]
+    fn an_automatic_save_that_fails_changes_nothing() {
+        use fn8_highlights::Highlight;
+        use fn8_types::highlight::{HighlightKind, HighlightLabel};
+
+        let dir = tempfile::tempdir().unwrap();
+        let library = Arc::new(Library::open(&dir.path().join("lib.db"), dir.path()).unwrap());
+        let (ring, tracks, last) = crate::save::tests::make_quiet_ring_clip(4);
+        let plan = ClipPlan {
+            start: last - Ticks::from_secs(30),
+            end: last,
+            label: HighlightLabel::Kill,
+            highlights: vec![Highlight {
+                kind: HighlightKind::Kill,
+                at: last - Ticks::from_secs(2),
+            }],
+        };
+        // The clip folder is a file: the folder `Highlights` cannot be made.
+        let blocked = dir.path().join("not a folder");
+        std::fs::write(&blocked, b"x").unwrap();
+        let (list_tx, list_rx) = crossbeam_channel::unbounded();
+        let job = AutoJob {
+            cut: cut_clip(&ring, &tracks, plan.end, plan.end - plan.start).unwrap(),
+            plan,
+            switches: Switches {
+                kill: true,
+                ..Switches::default()
+            },
+            cap: 1,
+            library: Arc::clone(&library),
+            target: SaveTarget {
+                out_dir: blocked,
+                game_name: KILL_FEED_GAME.into(),
+                seconds: 30,
+                limit_bytes: Some(20_000_000),
+                normalize: false,
+            },
+            since: last,
+            sounds: None,
+            volume: 0,
+            list: Some(list_tx),
+        };
+        let reason = job.run().expect("the save fails");
+        assert!(reason.contains("cannot make the folder"), "{reason}");
+        assert!(list_rx.try_recv().is_err(), "no replace and no cap");
+        assert!(library.all_highlights().unwrap().is_empty());
     }
 
     /// `Status.version` is the version of `version.json`, else the version of the crate.

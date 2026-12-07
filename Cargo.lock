@@ -1152,6 +1152,7 @@ dependencies = [
  "fn8-capture",
  "fn8-encode",
  "fn8-games",
+ "fn8-highlights",
  "fn8-input",
  "fn8-ipc",
  "fn8-library",
@@ -1167,6 +1168,7 @@ dependencies = [
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
+ "trash",
  "wasapi",
  "windows",
 ]
