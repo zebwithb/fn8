@@ -30,14 +30,14 @@
 //! - The queue lives in memory only. [`ExportQueue::shutdown`] (the app exits) cancels every
 //!   job and waits for the running one to stop.
 //! - Subtitles jobs (WP-SB2, `design/v2/spec.md` sections 18.5 and 18.12) are jobs of the
-//!   same queue ([`JobKind`]): [`ExportQueue::start_subtitles`] (`Start`, U, a change of
-//!   `Language`) and [`ExportQueue::clip_saved`] (`Auto subtitles` after a save with F8).
+//!   same queue ([`JobKind`]): [`ExportQueue::start_subtitles`] (`Start`, U) and
+//!   [`ExportQueue::clip_saved`] (`Auto subtitles` after a save with F8).
 //!   Cancel, `Retry`, `Wait for game` and `Run now` work for a job from the editor as for an
 //!   export. An automatic job starts only while no game records and no other job runs or
 //!   waits (whatever `Wait for game` says), `Run now` does not start it, and it does not keep
 //!   the app open ([`ExportQueue::has_unfinished`]). The end of a job stores the transcript
-//!   with the clip and writes the subtitles into the stored edits when the clip has none (or
-//!   the job replaces them); nothing else of the clip changes. When no subtitles job runs or
+//!   with the clip and writes the subtitles into the stored edits when the clip has none;
+//!   nothing else of the clip changes. When no subtitles job runs or
 //!   waits, the speech model leaves the RAM ([`Backend::release_subtitle_model`]).
 
 use std::cell::Cell;
@@ -50,7 +50,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use fn8_subtitles::ModelState;
 use fn8_types::config::Config;
-use fn8_types::edit::{ClipEdits, SubtitleStyle, Subtitles, Transcript};
+use fn8_types::edit::{ClipEdits, SubtitleStyle, Transcript};
 use fn8_types::events::RecorderState;
 
 use crate::backend::{Backend, EventSink};
@@ -85,10 +85,6 @@ pub struct SubtitlesTask {
     pub clip_path: PathBuf,
     /// The length of the clip.
     pub duration_ms: u32,
-    /// The language of the job: `auto` or a code.
-    pub language: String,
-    /// True: the new lines replace the subtitles of the clip (a change of `Language`).
-    pub replace: bool,
     /// True for a job of `Auto subtitles`.
     pub auto: bool,
     /// The style of new subtitles: `ui.subtitle_style`, else the default style.
@@ -307,12 +303,12 @@ impl ExportQueue {
         Ok(id)
     }
 
-    /// `Start` of the tab `Subtitles` (also U), or a change of `Language` (`replace`).
+    /// `Start` of the tab `Subtitles` (also U).
     ///
     /// - A subtitles job of the clip that waits or runs: its ID.
-    /// - `Start` of a clip with a transcript with lines (of the language of the request, when
-    ///   it names one): the lines come back at once with no model run, written into the
-    ///   stored edits when the clip has no subtitles ([`SubtitlesStart::Transcript`]).
+    /// - A clip with a transcript with lines: the lines come back at once with no model run,
+    ///   written into the stored edits when the clip has no subtitles
+    ///   ([`SubtitlesStart::Transcript`]).
     /// - Else a subtitles job joins the end of the queue ([`SubtitlesStart::Queued`]). It
     ///   needs the model ([`BackendError::NoModel`]) and a voice track
     ///   ([`BackendError::NoVoiceTrack`]).
@@ -323,27 +319,13 @@ impl ExportQueue {
         let backend = &self.shared.backend;
         let path = request.clip_path.as_path();
         let config = backend.read_config()?;
-        let language = request
-            .language
-            .clone()
-            .unwrap_or_else(|| config.subtitles.language.clone());
-        if !fn8_subtitles::is_language(&language) {
-            return Err(BackendError::InvalidInput(format!(
-                "{language} is not a language of the speech model"
-            )));
-        }
         let clip = backend.clip(path)?;
         if let Some(id) = self.shared.pending_subtitles(path) {
             return Ok(SubtitlesStart::Queued { id });
         }
         let style = style_of(&config);
-        if !request.replace
-            && let Some(transcript) = backend.transcript(path)?
+        if let Some(transcript) = backend.transcript(path)?
             && !transcript.lines.is_empty()
-            && request
-                .language
-                .as_ref()
-                .is_none_or(|l| *l == transcript.language)
         {
             let duration_ms = clip.original().duration_ms;
             let mut edits = backend
@@ -357,7 +339,7 @@ impl ExportQueue {
                 edits: Box::new(edits),
             });
         }
-        let id = self.push_subtitles(&clip, language, request.replace, false, style)?;
+        let id = self.push_subtitles(&clip, false, style)?;
         Ok(SubtitlesStart::Queued { id })
     }
 
@@ -366,8 +348,6 @@ impl ExportQueue {
     fn push_subtitles(
         &self,
         clip: &LibraryClip,
-        language: String,
-        replace: bool,
         auto: bool,
         style: SubtitleStyle,
     ) -> Result<u64, BackendError> {
@@ -387,8 +367,6 @@ impl ExportQueue {
             state.push(Work::Subtitles(Arc::new(SubtitlesTask {
                 clip_path: clip.meta.path.clone(),
                 duration_ms: clip.original().duration_ms,
-                language,
-                replace,
                 auto,
                 style,
             })))
@@ -409,13 +387,7 @@ impl ExportQueue {
         }
         let clip = backend.clip(path)?;
         backend.mark_auto_subtitles(path)?;
-        match self.push_subtitles(
-            &clip,
-            config.subtitles.language.clone(),
-            false,
-            true,
-            style_of(&config),
-        ) {
+        match self.push_subtitles(&clip, true, style_of(&config)) {
             Ok(id) => Ok(Some(id)),
             Err(BackendError::NoVoiceTrack) => Ok(None),
             Err(err) => Err(err),
@@ -439,8 +411,7 @@ impl ExportQueue {
             let Ok(clip) = backend.clip(&path) else {
                 continue;
             };
-            let language = config.subtitles.language.clone();
-            match self.push_subtitles(&clip, language, false, true, style_of(&config)) {
+            match self.push_subtitles(&clip, true, style_of(&config)) {
                 Ok(_) => added += 1,
                 Err(BackendError::NoVoiceTrack) => {}
                 Err(err) => return Err(err),
@@ -835,7 +806,7 @@ impl Shared {
     }
 
     /// Stores the result of a subtitles job (section 18.12 rule 4): the transcript always,
-    /// and the subtitles in the stored edits when the clip has none or the job replaces them.
+    /// and the subtitles in the stored edits when the clip has none.
     /// Each other edit stays. True when it wrote the edits.
     fn store_subtitles(
         &self,
@@ -851,17 +822,10 @@ impl Shared {
             .backend
             .clip_edits(path)?
             .unwrap_or_else(|| ClipEdits::new(task.duration_ms));
-        let style = match &edits.subtitles {
-            // A change of `Language` keeps the style of the clip (section 18.9 rule 6).
-            Some(old) if task.replace => old.style.clone(),
-            Some(_) => return Ok(false),
-            None => task.style.clone(),
-        };
-        edits.subtitles = Some(Subtitles {
-            style,
-            lines: transcript.lines.clone(),
-            language: transcript.language.clone(),
-        });
+        if edits.subtitles.is_some() {
+            return Ok(false);
+        }
+        edits.subtitles = transcript.subtitles(task.style.clone());
         self.backend.set_clip_edits(path, Some(&edits))?;
         Ok(true)
     }
@@ -1900,20 +1864,17 @@ mod tests {
         edits
     }
 
-    fn start(bench: &Bench, clip: usize, language: Option<&str>, replace: bool) -> SubtitlesStart {
+    fn start(bench: &Bench, clip: usize) -> SubtitlesStart {
         bench
             .queue
             .start_subtitles(SubtitlesRequest {
                 clip_path: bench.clips[clip].clone(),
-                language: language.map(str::to_string),
-                replace,
             })
             .unwrap()
     }
 
     /// Acceptance 6 of WP-SB2: a subtitles job writes its lines and keeps each other edit;
-    /// `Start` after `Remove subtitles` brings the lines back with no model run; a change of
-    /// `Language` replaces the lines and keeps the style.
+    /// `Start` after `Remove subtitles` brings the lines back with no model run.
     #[test]
     fn a_subtitles_job_writes_its_lines_and_keeps_every_other_edit() {
         use fn8_types::edit::{SubtitleKind, SubtitleStyle};
@@ -1922,7 +1883,7 @@ mod tests {
         let duration = bench.durations[0];
         let old = rich_edits(duration);
         bench.backend.set_clip_edits(&clip, Some(&old)).unwrap();
-        let SubtitlesStart::Queued { id } = start(&bench, 0, None, false) else {
+        let SubtitlesStart::Queued { id } = start(&bench, 0) else {
             panic!("no job");
         };
         bench.wait_all_finished();
@@ -1945,7 +1906,7 @@ mod tests {
         // `Remove subtitles`, then `Start`: the lines come back at once, no job.
         bench.backend.set_clip_edits(&clip, Some(&old)).unwrap();
         let jobs = bench.queue.list().len();
-        let SubtitlesStart::Transcript { edits } = start(&bench, 0, None, false) else {
+        let SubtitlesStart::Transcript { edits } = start(&bench, 0) else {
             panic!("a job ran again");
         };
         assert_eq!(bench.queue.list().len(), jobs);
@@ -1955,26 +1916,16 @@ mod tests {
             Some((*edits).clone())
         );
 
-        // A change of `Language`: a new job, the lines replace the old ones, the style stays.
+        // A second `Start` of a clip with subtitles changes nothing and runs no job.
         let mut pop = (*edits).clone();
         pop.subtitles.as_mut().unwrap().style.kind = SubtitleKind::Pop;
         bench.backend.set_clip_edits(&clip, Some(&pop)).unwrap();
-        let SubtitlesStart::Queued { .. } = start(&bench, 0, Some("nl"), true) else {
-            panic!("no job");
+        let SubtitlesStart::Transcript { edits } = start(&bench, 0) else {
+            panic!("a job ran again");
         };
-        bench.wait_all_finished();
-        let after = bench.backend.clip_edits(&clip).unwrap().unwrap();
-        let subtitles = after.subtitles.unwrap();
-        assert_eq!(subtitles.style.kind, SubtitleKind::Pop);
-        assert_eq!(subtitles.language, "nl");
-        assert!(matches!(
-            bench.queue.start_subtitles(SubtitlesRequest {
-                clip_path: clip,
-                language: Some("xx".into()),
-                replace: true,
-            }),
-            Err(BackendError::InvalidInput(_))
-        ));
+        assert_eq!(bench.queue.list().len(), jobs);
+        assert_eq!(*edits, pop);
+        assert_eq!(bench.backend.clip_edits(&clip).unwrap(), Some(pop));
     }
 
     #[test]
@@ -1984,15 +1935,13 @@ mod tests {
         // Clip 2 has only a `Game` track: no voice for subtitles.
         let request = |clip: usize| SubtitlesRequest {
             clip_path: bench.clips[clip].clone(),
-            language: None,
-            replace: false,
         };
         assert!(matches!(
             bench.queue.start_subtitles(request(2)),
             Err(BackendError::NoVoiceTrack)
         ));
         // Clip 3 has no tracks file: its `Mix`.
-        let SubtitlesStart::Queued { .. } = start(&bench, 3, None, false) else {
+        let SubtitlesStart::Queued { .. } = start(&bench, 3) else {
             panic!("no job");
         };
         bench.wait_all_finished();

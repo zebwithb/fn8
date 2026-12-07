@@ -12,7 +12,7 @@ use crate::budget::{
     DEFAULT_AUDIO_BITRATE, DISCORD_FREE_LIMIT_BYTES, DISCORD_NITRO_BASIC_LIMIT_BYTES, Encoding,
     OutputOrder, OutputRule, Resolution,
 };
-use crate::edit::{AUTO_LANGUAGE, SubtitleStyle};
+use crate::edit::SubtitleStyle;
 use crate::media::VideoCodec;
 
 /// Windows virtual-key code of F8, the default save key.
@@ -380,24 +380,14 @@ pub struct UiConfig {
 }
 
 /// Subtitles (`design/v2/spec.md` section 18.11). Only `fn8-ui.exe` reads them; the recorder
-/// never loads the speech model.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// never loads the speech model. A file of an earlier build can have `language`: it loads and
+/// is ignored (Parakeet finds the language by itself).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SubtitlesConfig {
     /// `Auto subtitles`: after each save with F8, a subtitles job for the new clip joins the
     /// export queue and runs while fn8 is idle. It writes the lines only. Off by default.
     pub auto: bool,
-    /// The language of each new job: [`AUTO_LANGUAGE`] or a code, for example `en`.
-    pub language: String,
-}
-
-impl Default for SubtitlesConfig {
-    fn default() -> Self {
-        SubtitlesConfig {
-            auto: false,
-            language: AUTO_LANGUAGE.into(),
-        }
-    }
 }
 
 /// The update check of the app (WP-UP3). Only `fn8-ui.exe` reads it; the recorder never
@@ -502,7 +492,6 @@ mod tests {
         assert_eq!(c.storage.cap_bytes, None);
         assert!(c.updates.check_online);
         assert!(!c.subtitles.auto);
-        assert_eq!(c.subtitles.language, "auto");
         assert_eq!(c.ui.subtitle_style, None);
         let off: Config = toml::from_str("[updates]\ncheck_online = false\n").unwrap();
         assert!(!off.updates.check_online);
@@ -564,7 +553,7 @@ mod tests {
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), c);
     }
 
-    /// An old file without the subtitle keys keeps each of its values, and the 3 new keys
+    /// An old file without the subtitle keys keeps each of its values, and the 2 new keys
     /// read and write.
     #[test]
     fn subtitle_keys_are_new_and_old_files_keep_their_values() {
@@ -579,13 +568,23 @@ mod tests {
         assert_eq!(c.subtitles, SubtitlesConfig::default());
         let mut new = c.clone();
         new.subtitles.auto = true;
-        new.subtitles.language = "nl".into();
         new.ui.subtitle_style = Some(SubtitleStyle {
             font: "Impact".into(),
             ..SubtitleStyle::default()
         });
         let text = toml::to_string(&new).unwrap();
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), new);
+    }
+
+    /// A file of the builds with a language (WP-SB2) loads: `subtitles.language` is ignored,
+    /// and each other value stays.
+    #[test]
+    fn old_subtitles_language_is_ignored() {
+        let text = "[clip]\nseconds = 45\n[subtitles]\nauto = true\nlanguage = \"nl\"\n";
+        let c: Config = toml::from_str(text).unwrap();
+        assert!(c.subtitles.auto);
+        assert_eq!(c.clip.seconds, 45);
+        assert!(!toml::to_string(&c).unwrap().contains("language"));
     }
 
     /// Advanced off gives the normal behavior back, whatever the hidden values are.

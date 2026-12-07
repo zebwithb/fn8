@@ -751,11 +751,7 @@ impl Backend for RealBackend {
             tracks: clip.meta.tracks.iter().map(|t| t.id).collect(),
         };
         Ok(fn8_subtitles::transcribe_clip(
-            &engine,
-            &voices,
-            &task.language,
-            progress,
-            cancel,
+            &engine, &voices, progress, cancel,
         )?)
     }
 

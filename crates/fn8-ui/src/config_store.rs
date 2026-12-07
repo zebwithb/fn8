@@ -146,10 +146,11 @@ pub fn update_config_toml(existing_toml: &str, config: &Config) -> Result<String
         subtitle_style.as_ref().map(edit_value).transpose()?,
     );
 
-    let SubtitlesConfig { auto, language } = subtitles;
+    let SubtitlesConfig { auto } = subtitles;
     let t = section(root, "subtitles");
     set(t, "auto", Some(edit_value(auto)?));
-    set(t, "language", Some(edit_value(language)?));
+    // `subtitles.language` of earlier builds: Parakeet finds the language by itself.
+    set(t, "language", None);
 
     let UpdatesConfig { check_online } = updates;
     let t = section(root, "updates");
@@ -370,10 +371,7 @@ answer = 42
                 encoder_speed: EncoderSpeed::Slow,
                 gpu: Some("Example GPU".into()),
             },
-            subtitles: SubtitlesConfig {
-                auto: true,
-                language: "nl".into(),
-            },
+            subtitles: SubtitlesConfig { auto: true },
             start_with_windows: true,
         }
     }
@@ -554,6 +552,36 @@ check_online = false
                 .unwrap()
                 .contains("subtitle_style")
         );
+    }
+
+    /// WP-U9 acceptance 5: a file of the builds with a language, with values that are not the
+    /// default and `subtitles.language = "nl"`, loads; the first config write keeps each other
+    /// value and each comment, and removes `subtitles.language`.
+    #[test]
+    fn first_write_of_a_file_with_a_language_keeps_each_value_and_drops_it() {
+        let file = format!("{OLD_FILE}\n[subtitles]\nauto = true # on\nlanguage = \"nl\"\n");
+        let old = parse_config(&file).unwrap();
+        assert!(old.subtitles.auto);
+        assert_eq!(old.clip.seconds, 45);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, &file).unwrap();
+        let mut config = read_config_file(&path).unwrap();
+        assert_eq!(config, old);
+        config.confirm.volume = 5;
+        write_config_file(&path, &config).unwrap();
+
+        let reloaded = read_config_file(&path).unwrap();
+        assert_eq!(reloaded, config);
+        let mut back = reloaded.clone();
+        back.confirm.volume = old.confirm.volume;
+        assert_eq!(back, old, "each other value is the same");
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("language"), "{text}");
+        assert!(text.contains("auto = true # on"), "{text}");
+        for line in OLD_FILE.lines().filter(|line| line.contains('#')) {
+            assert!(text.contains(line), "lost {line:?} in:\n{text}");
+        }
     }
 
     /// An older file with values outside the settings screen: one save of

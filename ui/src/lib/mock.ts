@@ -22,7 +22,9 @@ import updateInfoFixture from "./fixtures/update_info.json";
 import { codeToVk, fileStem, folderOf, mbps, vkLabel } from "./format";
 import { entryFits, normalize, scanGameOf } from "./games";
 import { type MockGame, MockGames } from "./mock_games";
-import type { GameProgram, GameScan, GameSource, ScanGame } from "./types";
+import { MOCK_FONTS, MODEL_DISK_BYTES, MODEL_DOWNLOAD_BYTES, mockTranscript } from "./mock_subtitles";
+import { DEFAULT_STYLE, voicesOf } from "./subtitles";
+import type { FontFamily, GameProgram, GameScan, GameSource, JobKind, ModelState, ScanGame, SubtitlesRequest, SubtitlesStart, SubtitleStyle, Transcript } from "./types";
 import { fitTarget, stableJson } from "./versions";
 import type {
   AppInfo,
@@ -109,6 +111,20 @@ export const SCENARIOS = [
   "desktop",
   "buffer-off",
   "follow-off",
+  // The subtitles (design/v2/screens/editor-subtitles*.html, settings-subtitles*.html, export-queue-subtitles.html).
+  // `subtitles`: the Clutch clip has the 10 lines of the mockups. `subtitles-mix`: the old clip Flick has them.
+  // `subtitles-none`: the model found no speech in the Clutch clip. `subtitles-running`: its job runs at 62%.
+  // `subtitles-model`, `subtitles-download`, `subtitles-failed`: the 3 states of the model before it is ready.
+  "subtitles",
+  "subtitles-pop",
+  "subtitles-crop",
+  "subtitles-mix",
+  "subtitles-none",
+  "subtitles-running",
+  "subtitles-model",
+  "subtitles-download",
+  "subtitles-failed",
+  "queue-subtitles",
 ] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
@@ -125,6 +141,14 @@ const DOWNLOAD_BYTES = 31_800_000;
 const SLOW_DOWNLOAD_STOP = 0.39;
 /** `export-slow` stops at this part of the export until Cancel. */
 const SLOW_EXPORT_STOP = 0.62;
+/** The mock download of the speech model takes this long. */
+const MODEL_DOWNLOAD_MS = 1_200;
+/** The speech model before its download (fn8_subtitles::ModelState::None). */
+const NO_MODEL: ModelState = { state: "none", download_bytes: MODEL_DOWNLOAD_BYTES, disk_bytes: MODEL_DISK_BYTES };
+/** The speech model on the disk. */
+const MODEL_READY: ModelState = { state: "ready", disk_bytes: MODEL_DISK_BYTES };
+/** `Undo` of `Remove` works this long (fn8_subtitles::REMOVE_UNDO). */
+const UNDO_REMOVE_MS = 8_000;
 const FORBIDDEN_NAME = /[<>:"/\\|?*\u0000-\u001f]/;
 /** The picture of the mock game: the PC of the mockups has a screen of 2560 x 1440. */
 const GAME_SOURCE: [number, number] = [2560, 1440];
@@ -170,7 +194,7 @@ export interface MockAuditLog {
   onlineChecks: number;
 }
 
-/** A job of the mock export queue, with the snapshot of the config of its add. */
+/** A job of the mock export queue, with the snapshot of the config of its add. A subtitles job has the request of no export (`fit_20mb`, no copy). */
 interface MockJob {
   info: QueuedExport;
   request: ExportRequest;
@@ -264,6 +288,15 @@ export class MockBackend implements Backend {
   /** The answers of the next folder and program pickers; empty: the default answer. */
   private folderPicks: (string | null)[] = [];
   private programPicks: (string | null)[] = [];
+  /** The speech model (fn8_subtitles::ModelState): on the disk, as in the Rust MockBackend. */
+  private model: ModelState = MODEL_READY;
+  /** The transcript of each clip that a subtitles job ended for (kept outside the edits). */
+  private transcripts = new Map<string, Transcript>();
+  /** After `Remove`, for 8 s: `Undo` brings the model back, and `Auto subtitles` if `Remove` turned it off. */
+  private removedModel: { autoWasOn: boolean; at: number } | null = null;
+  private stopModelDownload: (() => void) | null = null;
+  /** The length of the mock model download in milliseconds. The tests make it shorter. */
+  modelDownloadMs = MODEL_DOWNLOAD_MS;
 
   /** `scenario`: a name of `SCENARIOS`. `theme`: the `ui.theme` of the mock config. */
   constructor(scenario: string | null = null, theme: string | null = null) {
@@ -352,6 +385,7 @@ export class MockBackend implements Backend {
       this.seedVersion("Malenia, finally", 12_000, 46_000, { kind: "fit_20mb" });
       this.seedVersion("Clutch 1v3 on Ascent", 4_000, 24_000, { kind: "fit_20mb" });
     }
+    this.seedSubtitles();
   }
 
   /**
@@ -406,7 +440,7 @@ export class MockBackend implements Backend {
 
   /** The jobs of the `queue-*` scenarios: the states of the mockups of the export queue. */
   private seedQueue() {
-    const clip = (title: string) => this.clips.find((c) => c.title === title) as ClipMeta;
+    const clip = (title: string) => this.clips.find((c) => c.title === title || fileStem(c.path) === title) as ClipMeta;
     const done = (title: string, bytes: number, limit: number | null): ExportState => ({
       kind: "done",
       clip: { ...structuredClone(clip(title)), path: `${folderOf(clip(title).path)}\\${fileStem(clip(title).path)} (export).mp4`, bytes, limit_bytes: limit, tracks: [] },
@@ -418,7 +452,7 @@ export class MockBackend implements Backend {
     const running = (part: number): ExportState => ({ kind: "running", done_ms: Math.round(34_000 * part), total_ms: 34_000 });
     if (this.scenario === "queue-save") this.seedVersion("Ceiling shot", 0, 24_000, fit20);
     const saved = (title: string): ExportState => ({ kind: "done", clip: this.card(clip(title)), copied: false });
-    const seeds: Record<string, [string, ExportTarget, ExportState, ExportOutput?][]> = {
+    const seeds: Record<string, [string, ExportTarget, ExportState, ExportOutput?, JobKind?][]> = {
       queue: [
         ["Ceiling shot", fit20, done("Ceiling shot", 16_852_000, 20_000_000)],
         ["Widow 4k", mb100, done("Widow 4k", 62_452_000, 100_000_000)],
@@ -452,13 +486,23 @@ export class MockBackend implements Backend {
         ["Ace on Mirage", fit20, { kind: "queued" }, "save"],
         ["Clutch 1v3 on Ascent", quality, { kind: "queued" }, "save_as_new"],
       ],
+      // export-queue-subtitles.html: a subtitles job from the editor runs, 2 automatic jobs wait behind an export, 2 automatic jobs are done.
+      "queue-subtitles": [
+        ["Double save", fit20, { kind: "transcribed", lines: 0, written: false }, "save", "auto_subtitles"],
+        ["Clutch 1v3 on Ascent", fit20, { kind: "transcribed", lines: 7, written: true }, "save", "auto_subtitles"],
+        ["Flick", fit20, running(0.62), "save", "subtitles"],
+        ["Ace on Mirage", fit20, { kind: "queued" }, "save"],
+        ["Valorant 2026-12-04 21-12-33", fit20, { kind: "queued" }, "save", "auto_subtitles"],
+        ["Ceiling shot", fit20, { kind: "queued" }, "save", "auto_subtitles"],
+      ],
     };
     if (this.scenario === "queue-waiting") this.config.ui.wait_for_game = true;
-    for (const [title, target, state, output = "save_as_new"] of seeds[this.scenario] ?? []) {
+    for (const [title, target, state, output = "save_as_new", kind = "export"] of seeds[this.scenario] ?? []) {
       const source = clip(title);
-      const request: ExportRequest = { clip_path: source.path, edits: newEdits(source.duration_ms), target, copy_to_clipboard: output === "save_as_new", keyframe_copy: false, output };
+      const copy = output === "save_as_new" && kind === "export";
+      const request: ExportRequest = { clip_path: source.path, edits: newEdits(source.duration_ms), target, copy_to_clipboard: copy, keyframe_copy: false, output: kind === "export" ? output : "save_as_new" };
       this.jobs.push({
-        info: { id: this.nextJobId, clip_path: source.path, target, keyframe_copy: false, output, state, added_unix_ms: Date.now(), run_now: false },
+        info: { id: this.nextJobId, clip_path: source.path, target, keyframe_copy: false, output, state, added_unix_ms: Date.now(), run_now: false, kind },
         request,
         config: structuredClone(this.config),
         stop: null,
@@ -467,6 +511,69 @@ export class MockBackend implements Backend {
     }
     // A job that runs in a mockup stays at its percent: no mock encode runs for it.
     this.jobRunning = this.jobs.some((job) => job.info.state.kind === "running");
+  }
+
+  /** The subtitles of the `subtitles-*` scenarios: the states of the mockups of design/v2/spec.md section 18.2. */
+  private seedSubtitles() {
+    const clutch = this.clips.find((c) => c.title === "Clutch 1v3 on Ascent") as ClipMeta;
+    const flick = this.clips.find((c) => c.title === "Flick") as ClipMeta;
+    const give = (clip: ClipMeta, style: Partial<SubtitleStyle>, crop: number | null = null) => {
+      const transcript = mockTranscript(clip);
+      this.transcripts.set(clip.path, transcript);
+      const edits: ClipEdits = { ...newEdits(clip.duration_ms), crop_9x16: crop, subtitles: { style: { ...DEFAULT_STYLE, ...style }, lines: transcript.lines } };
+      this.edits.set(clip.path, edits);
+    };
+    switch (this.scenario) {
+      case "subtitles":
+        give(clutch, {});
+        break;
+      case "subtitles-pop":
+        give(clutch, { kind: "pop", font: "Impact" });
+        break;
+      case "subtitles-crop":
+        give(clutch, { kind: "pop", font: "Impact" }, 0.5);
+        break;
+      case "subtitles-mix":
+        give(flick, {});
+        break;
+      case "subtitles-none":
+        this.transcripts.set(clutch.path, { lines: [], tracks: voicesOf(clutch) });
+        break;
+      case "subtitles-running":
+        // editor-subtitles-running.html: the job of the clip stays at 62%, as a job of a mockup of the queue.
+        this.pushSubtitlesJob(clutch, "subtitles", { kind: "running", done_ms: 18_600, total_ms: clutch.duration_ms });
+        this.jobRunning = true;
+        break;
+      case "subtitles-model":
+        this.model = NO_MODEL;
+        break;
+      case "subtitles-download":
+        // The download stays at 35% until Cancel.
+        this.model = { state: "downloading", done_bytes: Math.round(MODEL_DOWNLOAD_BYTES * 0.35), total_bytes: MODEL_DOWNLOAD_BYTES };
+        break;
+      case "subtitles-failed":
+        this.model = { state: "failed", reason: "network", download_bytes: MODEL_DOWNLOAD_BYTES, disk_bytes: MODEL_DISK_BYTES };
+        break;
+      default:
+        break;
+    }
+  }
+
+  /** A subtitles job for `clip` at the end of the queue (fn8_ui ExportQueue::push_subtitles): it needs the model and a voice track. */
+  private pushSubtitlesJob(clip: ClipMeta, kind: Exclude<JobKind, "export">, state: ExportState = { kind: "queued" }): number {
+    if (this.model.state !== "ready") throw new Error("the speech model is not on the disk");
+    if (voicesOf(clip).length === 0) throw new Error("the clip has no Mic track and no Discord track");
+    const target: ExportTarget = { kind: "fit_20mb" };
+    const request: ExportRequest = { clip_path: clip.path, edits: newEdits(clip.duration_ms), target, copy_to_clipboard: false, keyframe_copy: false, output: "save_as_new" };
+    const id = this.nextJobId;
+    this.nextJobId += 1;
+    this.jobs.push({
+      info: { id, clip_path: clip.path, target, keyframe_copy: false, output: "save", state, added_unix_ms: Date.now(), run_now: false, kind },
+      request,
+      config: structuredClone(this.config),
+      stop: null,
+    });
+    return id;
   }
 
   private find(path: string): ClipMeta {
@@ -554,7 +661,21 @@ export class MockBackend implements Backend {
       };
       this.clips.push(clip);
       this.emit({ type: "clip_saved", path: clip.path, bytes: clip.bytes });
+      this.clipSaved(clip.path);
     }
+  }
+
+  /**
+   * F8 saved the clip at `path` (fn8_ui ExportQueue::clip_saved): with `Auto subtitles` on and
+   * the model on the disk, an automatic subtitles job joins the end of the queue. A clip with no
+   * voice track gets none.
+   */
+  clipSaved(path: string) {
+    const clip = this.find(path);
+    if (!this.config.subtitles.auto || this.model.state !== "ready" || voicesOf(clip).length === 0) return;
+    this.pushSubtitlesJob(clip, "auto_subtitles");
+    this.emitJobs();
+    void this.runJobs();
   }
 
   private clipFolder(): string {
@@ -854,6 +975,7 @@ export class MockBackend implements Backend {
         state: { kind: "queued" },
         added_unix_ms: Date.now(),
         run_now: false,
+        kind: "export",
       },
       request: structuredClone(request),
       config: structuredClone(this.config),
@@ -915,8 +1037,26 @@ export class MockBackend implements Backend {
 
   /** `Wait for game` is on and the recorder records a game: a new job waits. */
   private gameRecords(): boolean {
+    return this.config.ui.wait_for_game && this.gameRuns();
+  }
+
+  /** The recorder records a game (the rule of `Wait for game`, whatever the switch says). */
+  private gameRuns(): boolean {
     const state = this.state;
-    return this.config.ui.wait_for_game && state !== null && (state.state === "buffering" || state.state === "saving") && state.game !== null;
+    return state !== null && (state.state === "buffering" || state.state === "saving") && state.game !== null;
+  }
+
+  /**
+   * The next job that may start (fn8_ui export_queue): the oldest job of the editor or the
+   * library (with `Wait for game`, only a job of `Run now`); an automatic subtitles job only while
+   * no game records and no other job runs or waits (spec section 18.12 rule 2).
+   */
+  private nextJob(): MockJob | undefined {
+    const queued = this.jobs.filter((j) => j.info.state.kind === "queued");
+    const first = queued.find((j) => j.info.kind !== "auto_subtitles" && (j.info.run_now || !this.gameRecords()));
+    if (first) return first;
+    const busy = this.jobs.some((j) => j.info.kind !== "auto_subtitles" && (j.info.state.kind === "queued" || j.info.state.kind === "running"));
+    return busy || this.gameRuns() ? undefined : queued.find((j) => j.info.kind === "auto_subtitles");
   }
 
   private emitJobs() {
@@ -955,26 +1095,59 @@ export class MockBackend implements Backend {
     if (this.jobRunning) return;
     this.jobRunning = true;
     let job: MockJob | undefined;
-    while ((job = this.jobs.find((j) => j.info.state.kind === "queued" && (j.info.run_now || !this.gameRecords()))) !== undefined) {
-      const totalMs = outputMs(job.request.edits);
-      job.info.state = { kind: "running", done_ms: 0, total_ms: totalMs };
-      this.emitJobs();
-      try {
-        const clip = await this.runExport(job, totalMs);
-        const id = job.info.id;
-        const later = this.jobs.some((j) => j.info.id > id && j.request.copy_to_clipboard && (j.info.state.kind === "queued" || j.info.state.kind === "running"));
-        let copied = job.request.copy_to_clipboard && !later;
-        if (copied) this.writeClipboard(this.currentFiles([clip.path]));
-        // The clipboard swap of a Save also reports the copy.
-        else if (job.request.output === "save" && clip.edited !== null) copied = this.swapClipboard(clip.path, clip.edited.path);
-        job.info.state = { kind: "done", clip, copied };
-      } catch (err) {
-        const text = err instanceof Error ? err.message : String(err);
-        job.info.state = text === "cancelled" ? { kind: "cancelled" } : { kind: "failed", error: text };
-      }
+    while ((job = this.nextJob()) !== undefined) {
+      if (job.info.kind === "export") await this.runExportJob(job);
+      else await this.runSubtitlesJob(job);
       this.emitJobs();
     }
     this.jobRunning = false;
+  }
+
+  private async runExportJob(job: MockJob) {
+    const totalMs = outputMs(job.request.edits);
+    job.info.state = { kind: "running", done_ms: 0, total_ms: totalMs };
+    this.emitJobs();
+    try {
+      const clip = await this.runExport(job, totalMs);
+      const id = job.info.id;
+      const later = this.jobs.some((j) => j.info.id > id && j.request.copy_to_clipboard && (j.info.state.kind === "queued" || j.info.state.kind === "running"));
+      let copied = job.request.copy_to_clipboard && !later;
+      if (copied) this.writeClipboard(this.currentFiles([clip.path]));
+      // The clipboard swap of a Save also reports the copy.
+      else if (job.request.output === "save" && clip.edited !== null) copied = this.swapClipboard(clip.path, clip.edited.path);
+      job.info.state = { kind: "done", clip, copied };
+    } catch (err) {
+      const text = err instanceof Error ? err.message : String(err);
+      job.info.state = text === "cancelled" ? { kind: "cancelled" } : { kind: "failed", error: text };
+    }
+  }
+
+  /**
+   * One subtitles job (fn8_ui export_queue `run_subtitles` and `store_subtitles`): the mock model
+   * runs over `exportMs`, the transcript stays with the clip, and the lines go into the stored
+   * edits only when the clip has no subtitles then. Each other edit stays.
+   */
+  private async runSubtitlesJob(job: MockJob) {
+    const clip = this.find(job.info.clip_path);
+    const totalMs = clip.duration_ms;
+    job.info.state = { kind: "running", done_ms: 0, total_ms: totalMs };
+    this.emitJobs();
+    try {
+      if (this.model.state !== "ready") throw new Error("the speech model is not on the disk");
+      await this.encode(job, totalMs);
+      const transcript = mockTranscript(clip);
+      this.transcripts.set(clip.path, transcript);
+      const stored = this.edits.get(clip.path) ?? newEdits(clip.duration_ms);
+      const written = transcript.lines.length > 0 && stored.subtitles === undefined;
+      if (written) {
+        const style = structuredClone(job.config.ui.subtitle_style ?? DEFAULT_STYLE);
+        this.edits.set(clip.path, { ...stored, subtitles: { style, lines: structuredClone(transcript.lines) } });
+      }
+      job.info.state = { kind: "transcribed", lines: transcript.lines.length, written };
+    } catch (err) {
+      const text = err instanceof Error ? err.message : String(err);
+      job.info.state = text === "cancelled" ? { kind: "cancelled" } : { kind: "failed", error: `subtitles failed: ${text}` };
+    }
   }
 
   /** The facts of the file that `request` makes with `config`: the prediction, and the limit of its target (Source: the limit of the clip). */
@@ -1070,6 +1243,97 @@ export class MockBackend implements Backend {
   /** `no-smooth`: the Smooth helper files are missing. */
   async smoothAvailable(): Promise<boolean> {
     return this.scenario !== "no-smooth";
+  }
+
+  async subtitleModel(): Promise<ModelState> {
+    return structuredClone(this.model);
+  }
+
+  private setModel(model: ModelState) {
+    this.model = model;
+    this.emit({ type: "subtitle_model", model: structuredClone(model) });
+  }
+
+  /** `Download` and `Retry`: the mock download takes `modelDownloadMs`, with an event for each whole percent. */
+  async downloadSubtitleModel(): Promise<ModelState> {
+    if (this.model.state === "ready" || this.model.state === "downloading") return structuredClone(this.model);
+    const total = MODEL_DOWNLOAD_BYTES;
+    const started = performance.now();
+    let sent = 0;
+    this.setModel({ state: "downloading", done_bytes: 0, total_bytes: total });
+    const timer = setInterval(() => {
+      const part = Math.min((performance.now() - started) / this.modelDownloadMs, 1);
+      if (part >= 1) {
+        clearInterval(timer);
+        this.stopModelDownload = null;
+        this.setModel(MODEL_READY);
+        void this.runJobs();
+      } else if (Math.floor(part * 100) > sent) {
+        sent = Math.floor(part * 100);
+        this.setModel({ state: "downloading", done_bytes: Math.round(total * part), total_bytes: total });
+      }
+    }, 16);
+    this.stopModelDownload = () => clearInterval(timer);
+    return structuredClone(this.model);
+  }
+
+  async cancelSubtitleModelDownload(): Promise<void> {
+    if (this.model.state !== "downloading") return;
+    this.stopModelDownload?.();
+    this.stopModelDownload = null;
+    this.setModel(NO_MODEL);
+  }
+
+  /** `Remove`: the model goes away, and `Auto subtitles` goes off (the Rust command writes the config). */
+  async removeSubtitleModel(): Promise<ModelState> {
+    if (this.model.state !== "ready") throw new Error("the speech model is not on the disk");
+    this.removedModel = { autoWasOn: this.config.subtitles.auto, at: Date.now() };
+    this.config.subtitles.auto = false;
+    this.setModel(NO_MODEL);
+    return structuredClone(this.model);
+  }
+
+  /** `Undo` of `Remove` within 8 s: the model and `Auto subtitles` come back. */
+  async undoRemoveSubtitleModel(): Promise<ModelState> {
+    const removed = this.removedModel;
+    if (!removed || Date.now() - removed.at > UNDO_REMOVE_MS) throw new Error("invalid input: nothing to undo");
+    this.removedModel = null;
+    if (removed.autoWasOn) this.config.subtitles.auto = true;
+    this.setModel(MODEL_READY);
+    return structuredClone(this.model);
+  }
+
+  /**
+   * `Start` (fn8_ui ExportQueue::start_subtitles): the job of the clip that waits or runs; the
+   * lines of the stored transcript at once (written into the edits when the clip has no
+   * subtitles); else a new job at the end of the queue.
+   */
+  async startSubtitles(request: SubtitlesRequest): Promise<SubtitlesStart> {
+    const clip = this.find(request.clip_path);
+    const pending = this.jobs.find((j) => j.info.kind !== "export" && j.info.clip_path === clip.path && (j.info.state.kind === "queued" || j.info.state.kind === "running"));
+    if (pending) return { kind: "queued", id: pending.info.id };
+    const transcript = this.transcripts.get(clip.path);
+    if (transcript && transcript.lines.length > 0) {
+      let edits = this.edits.get(clip.path) ?? newEdits(clip.duration_ms);
+      if (edits.subtitles === undefined) {
+        edits = { ...edits, subtitles: { style: structuredClone(this.config.ui.subtitle_style ?? DEFAULT_STYLE), lines: structuredClone(transcript.lines) } };
+        this.edits.set(clip.path, edits);
+      }
+      return { kind: "transcript", edits: structuredClone(edits) };
+    }
+    const id = this.pushSubtitlesJob(clip, "subtitles");
+    this.emitJobs();
+    void this.runJobs();
+    return { kind: "queued", id };
+  }
+
+  async clipTranscript(path: string): Promise<Transcript | null> {
+    this.find(path);
+    return structuredClone(this.transcripts.get(path) ?? null);
+  }
+
+  async fontFamilies(): Promise<FontFamily[]> {
+    return structuredClone(MOCK_FONTS);
   }
 
   async getClipEdits(path: string): Promise<ClipEdits | null> {

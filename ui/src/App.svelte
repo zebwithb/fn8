@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
 
-  import { app, loadConfig, showSnack, toggleQueue, watchExports, watchStatus, watchUpdates } from "./lib/app.svelte";
+  import { app, loadConfig, showSnack, toggleQueue, watchExports, watchModel, watchStatus, watchUpdates } from "./lib/app.svelte";
   import { backend } from "./lib/backend";
   import Snackbar from "./lib/components/Snackbar.svelte";
   import TopBar from "./lib/components/TopBar.svelte";
@@ -73,6 +73,7 @@
     const stopStatus = watchStatus();
     const stopUpdates = watchUpdates();
     const stopExports = watchExports();
+    const stopModel = watchModel();
     void Promise.all([loadConfig(), backend.isFirstRun(), backend.takeUpdated().catch(() => null)]).then(([, first, updated]) => {
       if (first && route.screen !== "setup") location.hash = "#/setup/1";
       else if (updated) {
@@ -89,6 +90,7 @@
       stopStatus();
       stopUpdates();
       stopExports();
+      stopModel();
     };
   });
 </script>

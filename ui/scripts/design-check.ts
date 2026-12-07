@@ -38,6 +38,15 @@
 //      switch on only while the buffer records, a source and the tag Desktop
 //      only for the desktop, a name, a symbol, aria-describedby and a title
 //      (design/v2/spec.md section 17.12);
+//    - subtitles (design/v2/spec.md section 18.17): a palette with no name or 2
+//      checked swatches, a swatch that is not a named radio button of 24 x 24 px
+//      or less inside a palette, a lane whose count, names, ends or times
+//      disagree, tabs with no selected tab or a panel with another name, a list
+//      and a lane with other lines, a picture with another style or size, outside
+//      the picture, Word pop without 1 to 3 words and 1 current word, Line with
+//      more than 2 rows, a model or job state whose bar, value and figure differ,
+//      a row Model with the wrong button, Auto subtitles on with no model, and a
+//      subtitles job with a size badge or a name without its target;
 //    - console: a console error, a page error or a failed request.
 //    The words rule also fails on a source of a game (.game-source) of more
 //    than 3 words and on a button of more than 2 words (the one exception is the
@@ -63,7 +72,7 @@ const OUT_EDITOR = resolve(ROOT, "../scratch/u3/sheets");
 const DESIGN = resolve(ROOT, "../design/v2/screenshots");
 const WIDTH = 1280;
 const HEIGHT = 800;
-const TIME_LIMIT_MS = 600_000;
+const TIME_LIMIT_MS = 1_200_000;
 /** The fixed time of the mock data: Friday 4 December 2026, 22:00 in Amsterdam. */
 const NOW = new Date("2026-12-04T21:00:00Z");
 /** The new clip of the "over" mockup: 21:52:33. */
@@ -78,7 +87,8 @@ const NO_OVERFLOW_X =
   ".setting, .setting-control, .firstrun-body, .firstrun-foot, .choices, .choice, .stepper, .check, .infobar, .snackbar, " +
   ".menu-item, .custom-fields, .keys-list, .badge-size, .btn, .icon-btn, .segmented, .switch, .tip, " +
   ".tools, .tool-group, .tl-head, .lane-row, .speed, .cut-tag, .video-text-tools, .panel-row, " +
-  ".game-head, .game-head-end, .game, .exe, .clip-output, .size-meter-none, .statusbar-end, .queue, .queue-head, .queue-head-end, .job, .job-end, .job-target";
+  ".game-head, .game-head-end, .game, .exe, .clip-output, .size-meter-none, .statusbar-end, .queue, .queue-head, .queue-head-end, .job, .job-end, .job-target, " +
+  ".panel-tabs, .sub-style, .sub-control, .sub-head, .sub-row, .sub-tools";
 /** A label (the source of a game) has 3 words or fewer (design/v2/spec.md section 14.12). */
 const LABEL_LIMIT = 3;
 const WORD_LIMIT = 6;
@@ -123,7 +133,9 @@ function pageRules([noOverflowX, wordLimit, width, height, labelLimit, buttonNam
     }
     return null;
   };
-  const content = (element: Element) => element.closest("video, canvas") !== null;
+  // The subtitles on the picture are content of the video (design/v2/spec.md section 18.16), and so is the fill of a color swatch.
+  const content = (element: Element) => element.closest("video, canvas, .video-subs") !== null;
+  const swatchFill = (element: Element) => element.matches(".sub-colors > .sub-swatch > i");
 
   // Radius and color of each element and its ::before and ::after.
   for (const element of document.body.querySelectorAll("*")) {
@@ -136,6 +148,7 @@ function pageRules([noOverflowX, wordLimit, width, height, labelLimit, buttonNam
         if (!isZero(value)) problems.add(`radius: ${describe(element)}${pseudo ?? ""} ${property} is ${value}`);
       }
       for (const property of COLOR_PROPERTIES) {
+        if (property === "background-color" && pseudo === null && swatchFill(element)) continue;
         const found = hue(style.getPropertyValue(property));
         if (found) problems.add(`color: ${describe(element)}${pseudo ?? ""} ${property} ${found} has a hue`);
       }
@@ -404,8 +417,9 @@ function pageRules([noOverflowX, wordLimit, width, height, labelLimit, buttonNam
     const kind = job.getAttribute("data-kind");
     const label = nameOf(job);
     const where = `${describe(job)} '${label}'`;
+    if (kind === "subtitles") continue;
     if (kind !== "save" && kind !== "new") {
-      problems.add(`versions: ${where}: the kind of the job is '${kind}' (data-kind: save or new)`);
+      problems.add(`versions: ${where}: the kind of the job is '${kind}' (data-kind: save, new or subtitles)`);
       continue;
     }
     if ((kind === "new") !== (job.querySelector(".kind-tag") !== null)) problems.add(`versions: ${where}: only a Save as new job has the tag New (${kind})`);
@@ -470,6 +484,123 @@ function pageRules([noOverflowX, wordLimit, width, height, labelLimit, buttonNam
       problems.add(`buffer: ${where}: the Buffer switch does not point to the status (aria-describedby)`);
     }
     if ((toggle.getAttribute("title") ?? "").trim() === "") problems.add(`buffer: ${where}: the Buffer switch does not say what a click does (title)`);
+  }
+  // Subtitles (design/v2/spec.md section 18.17): the palettes, the lane, the tabs, the list, the style, the picture, the model, the job.
+  const box = (element: Element) => element.getBoundingClientRect();
+  for (const palette of document.querySelectorAll(".sub-colors")) {
+    const where = `${describe(palette)} '${nameOf(palette)}'`;
+    const swatches = [...palette.querySelectorAll<HTMLButtonElement>(".sub-swatch")];
+    if (nameOf(palette) === "" || palette.getAttribute("role") !== "radiogroup") problems.add(`subtitles: ${where}: a palette is not a radio group with a name`);
+    if (swatches.filter((s) => s.getAttribute("aria-checked") === "true").length > 1) problems.add(`subtitles: ${where}: a palette has 2 checked swatches`);
+    if (palette.getAttribute("aria-disabled") === "true" && swatches.some((s) => !s.disabled)) problems.add(`subtitles: ${where}: the palette is off, and a swatch takes a click`);
+  }
+  for (const swatch of document.querySelectorAll(".sub-swatch")) {
+    const where = `${describe(swatch)} '${nameOf(swatch)}'`;
+    if (swatch.closest(".sub-colors") === null) problems.add(`subtitles: ${where}: a swatch is outside a palette`);
+    const state = swatch.getAttribute("aria-checked");
+    if (swatch.getAttribute("role") !== "radio" || nameOf(swatch) === "" || (state !== "true" && state !== "false")) problems.add(`subtitles: ${where}: a swatch is not a radio button with a name and a state`);
+    if (box(swatch).width > 24 || box(swatch).height > 24) problems.add(`subtitles: ${where}: a swatch is ${Math.round(box(swatch).width)} x ${Math.round(box(swatch).height)} px, the limit is 24 x 24 px`);
+  }
+  const lane = document.querySelector(".tl-row--subs");
+  const bars = [...document.querySelectorAll(".sub-bar")];
+  const laneSelected = bars.findIndex((bar) => bar.classList.contains("is-selected"));
+  if (lane !== null) {
+    const where = describe(lane);
+    if (lane.getAttribute("role") !== "group" || nameOf(lane) === "") problems.add(`subtitles: ${where}: the subtitle lane is not a group with a name`);
+    const count = Number(lane.querySelector(".tl-head-data")?.textContent);
+    if (count !== bars.length) problems.add(`subtitles: ${where}: the head says ${count} lines, and the lane has ${bars.length} bars`);
+    bars.forEach((bar, index) => {
+      if (nameOf(bar) === "") problems.add(`subtitles: ${describe(bar)}: a bar of the lane has no name`);
+      const next = bars[index + 1];
+      if (next && box(bar).right > box(next).left + 1) problems.add(`subtitles: ${describe(bar)} '${nameOf(bar)}': 2 lines overlap in time`);
+    });
+    const selected = bars.filter((bar) => bar.classList.contains("is-selected")).length;
+    if (selected > 1) problems.add(`subtitles: ${where}: ${selected} bars are selected`);
+    const ends = lane.querySelectorAll(".sub-end[role=slider]").length;
+    if (ends !== (selected === 1 ? 2 : 0)) problems.add(`subtitles: ${where}: the lane has ${ends} ends of a line, and ${selected} selected bars`);
+  }
+  for (const tabs of document.querySelectorAll(".panel-tabs")) {
+    const chosen = [...tabs.querySelectorAll('[role="tab"][aria-selected="true"]')];
+    if (chosen.length !== 1) {
+      problems.add(`subtitles: ${describe(tabs)}: the tabs have ${chosen.length} selected tabs`);
+      continue;
+    }
+    const panel = tabs.closest(".panel");
+    const tab = (chosen[0].textContent ?? "").trim();
+    if (panel !== null && nameOf(panel) !== tab) problems.add(`subtitles: ${describe(panel)}: the panel is named '${nameOf(panel)}', and the selected tab is ${tab}`);
+    if (panel !== null && tab === "Export" && panel.querySelector(".sub-style, .sub-list, .sub-job") !== null) problems.add(`subtitles: ${describe(panel)}: the panel shows Subtitles while the tab Export is selected`);
+  }
+  const list = document.querySelector(".sub-list");
+  if (list !== null && lane !== null) {
+    const rows = [...list.querySelectorAll('[role="option"]')];
+    if (rows.length !== bars.length) problems.add(`subtitles: ${describe(list)}: the list has ${rows.length} lines, and the lane has ${bars.length}`);
+    const listSelected = rows.findIndex((row) => row.getAttribute("aria-selected") === "true");
+    if (listSelected !== laneSelected) problems.add(`subtitles: ${describe(list)}: the selected line is ${listSelected + 1} in the list and ${laneSelected + 1} in the lane`);
+  }
+  const styleGroup = document.querySelector(".sub-style");
+  const kindOfPanel = styleGroup?.getAttribute("data-style") ?? null;
+  if (styleGroup !== null) {
+    if (kindOfPanel !== "line" && kindOfPanel !== "pop") problems.add(`subtitles: ${describe(styleGroup)}: the style is '${kindOfPanel}', not Line or Word pop`);
+    const highlight = styleGroup.querySelector('.sub-colors[aria-label="Highlight"]');
+    if (highlight !== null && (highlight.getAttribute("aria-disabled") === "true") !== (kindOfPanel === "line")) problems.add(`subtitles: ${describe(highlight)}: Highlight is ${kindOfPanel === "line" ? "on for Line" : "off for Word pop"}`);
+  }
+  for (const subs of document.querySelectorAll(".video-subs")) {
+    const where = describe(subs);
+    const kind = subs.getAttribute("data-style");
+    if (kind !== "line" && kind !== "pop") {
+      problems.add(`subtitles: ${where}: the subtitles on the picture have no style (data-style)`);
+      continue;
+    }
+    if (kindOfPanel !== null && kind !== kindOfPanel) problems.add(`subtitles: ${where}: the picture shows ${kind}, and the panel says ${kindOfPanel}`);
+    const size = document.querySelector('.sub-style .segmented[aria-label="Size"] [aria-checked="true"]')?.textContent?.trim();
+    if (size !== undefined && subs.getAttribute("data-size") !== size) problems.add(`subtitles: ${where}: the picture shows the size ${subs.getAttribute("data-size")}, and the panel says ${size}`);
+    const area = subs.closest(".picture")?.querySelector(".crop-frame") ?? subs.closest(".picture");
+    if (area === null || area === undefined) problems.add(`subtitles: ${where}: the subtitles are outside a picture`);
+    else {
+      const outer = box(area);
+      const inner = box(subs);
+      if (inner.left < outer.left - 1 || inner.right > outer.right + 1 || inner.top < outer.top - 1 || inner.bottom > outer.bottom + 1) problems.add(`subtitles: ${where}: the subtitles are not inside the picture (or the crop frame)`);
+    }
+    if (kind === "pop") {
+      const words = subs.querySelectorAll("span").length;
+      const now = subs.querySelectorAll(".is-now").length;
+      if (words < 1 || words > 3 || now !== 1) problems.add(`subtitles: ${where}: Word pop shows ${words} words with ${now} current words (1 to 3 words, 1 current word)`);
+    } else if (subs.querySelectorAll("br").length > 1) problems.add(`subtitles: ${where}: Line shows ${subs.querySelectorAll("br").length + 1} rows, the limit is 2`);
+  }
+  for (const job of document.querySelectorAll(".sub-job")) {
+    const where = describe(job);
+    const state = job.getAttribute("data-state") ?? "";
+    if (!["none", "downloading", "running", "queued"].includes(state)) {
+      problems.add(`subtitles: ${where}: a state of the model or of the job has no state (data-state)`);
+      continue;
+    }
+    const progress = job.querySelectorAll("[role=progressbar]");
+    const moves = state === "downloading" || state === "running";
+    if (progress.length !== (moves ? 1 : 0)) problems.add(`subtitles: ${where}: ${progress.length} progress bars while the state is ${state}`);
+    for (const bar of progress) {
+      const value = Number(bar.getAttribute("aria-valuenow"));
+      const fill = bar.querySelector(".progress-fill");
+      const shown = fill === null || bar.clientWidth === 0 ? Number.NaN : (box(fill).width / bar.clientWidth) * 100;
+      const figure = Number((job.querySelector(".size-meter-figure")?.textContent ?? "").replace("%", ""));
+      if (!(Math.abs(shown - value) <= 2) || !(Math.abs(figure - value) <= 2)) problems.add(`subtitles: ${where}: the bar shows ${Math.round(shown)}%, its value is ${value} and the figure says ${figure}%`);
+    }
+  }
+  const model = document.querySelector("[data-model]");
+  if (model !== null) {
+    const state = model.getAttribute("data-model");
+    const want = state === "downloading" ? "Cancel" : state === "ready" ? "Remove" : "Download";
+    const buttons = [...model.querySelectorAll(".setting-control button")].map((b) => (b.textContent ?? "").trim());
+    if (buttons.length !== 1 || buttons[0] !== want) problems.add(`subtitles: ${describe(model)}: the row Model has the buttons [${buttons.join(", ")}], and its state ${state} has 1 button ${want}`);
+    if ((model.querySelector("[role=progressbar]") !== null) !== (state === "downloading")) problems.add(`subtitles: ${describe(model)}: a progress bar in the state ${state}`);
+    const auto = document.querySelector<HTMLInputElement>('[data-auto-subtitles] input[role="switch"]');
+    if (auto !== null && state !== "ready" && (auto.checked || !auto.disabled)) problems.add(`subtitles: Auto subtitles is ${auto.checked ? "on" : "not disabled"} while the model is not ready`);
+  }
+  for (const job of document.querySelectorAll('.job[data-kind="subtitles"]')) {
+    const where = `${describe(job)} '${nameOf(job)}'`;
+    const target = (job.querySelector(".job-target")?.textContent ?? "").trim();
+    if (target !== "Subtitles" && target !== "Auto subtitles") problems.add(`subtitles: ${where}: a subtitles job has the target '${target}'`);
+    else if (!nameOf(job).includes(`, ${target},`)) problems.add(`subtitles: ${where}: the name of a subtitles job does not say its target`);
+    if (job.querySelector(".badge-size, .kind-tag") !== null) problems.add(`subtitles: ${where}: a subtitles job makes no clip, so it has no size badge and no tag`);
   }
   // Horizontal overflow of the page and of the containers that must not cut off their content.
   if (document.documentElement.scrollWidth > width) problems.add(`overflow: the page is ${document.documentElement.scrollWidth} px wide`);
@@ -1321,7 +1452,222 @@ const STATES: State[] = [
       await page.locator('.save-btn[data-state="save"]').waitFor();
     },
   },
+  // The subtitles (WP-U9, design/v2/spec.md section 18.2): the tab, the lane, the picture, the model, the job, the settings, the queue.
+  ...SUBTITLE_STATES(),
 ];
+
+/** The tab `Subtitles` of the editor: a click on the tab starts no job (spec section 18.4 rule 4). */
+async function subtitlesTab(page: Page) {
+  await page.getByRole("tab", { name: "Subtitles" }).click();
+  await page.locator(".panel[aria-label='Subtitles']").waitFor();
+}
+
+/** The editor of the clip of the mockups with the tab `Subtitles`, the playhead at 0:10.1 and line 4 (`he is low, he is one shot`) selected. */
+async function lineFour(page: Page) {
+  await page.locator(".tl-row--subs").waitFor();
+  await page.keyboard.press("u");
+  await page.locator(".panel[aria-label='Subtitles']").waitFor({ timeout: 5_000 });
+  await seekTo(page, 10_100);
+  await page.locator(".sub-row").nth(3).click();
+  await page.locator('.sub-row[aria-selected="true"]').waitFor();
+  await page.mouse.move(0, HEIGHT - 1);
+}
+
+function SUBTITLE_STATES(): State[] {
+  const FLICK = "#/editor/" + encodeURIComponent("C:\\Users\\Sam\\Videos\\fn8\\Valorant\\Valorant 2026-12-02 20-31-33.mp4");
+  return [
+    { name: "editor-subtitles", scenario: "subtitles", hash: CLUTCH, mockup: "editor-subtitles", long: true, setup: lineFour },
+    {
+      name: "editor-subtitles-pop",
+      scenario: "subtitles-pop",
+      hash: CLUTCH,
+      mockup: "editor-subtitles-pop",
+      long: true,
+      setup: async (page) => {
+        await lineFour(page);
+        await page.locator(".video-subs .is-now").waitFor();
+        await page.locator(".video-subs").hover();
+      },
+    },
+    {
+      name: "editor-subtitles-crop",
+      scenario: "subtitles-crop",
+      hash: CLUTCH,
+      mockup: "editor-subtitles-crop",
+      long: true,
+      setup: async (page) => {
+        await lineFour(page);
+        await page.locator(".video-subs .is-now").waitFor();
+      },
+    },
+    {
+      name: "editor-subtitles-edit",
+      scenario: "subtitles",
+      hash: CLUTCH,
+      mockup: "editor-subtitles-edit",
+      long: true,
+      setup: async (page) => {
+        await lineFour(page);
+        await page.keyboard.press("Enter");
+        const field = page.getByRole("textbox", { name: "Words of line 4" });
+        await field.waitFor();
+        // The caret between `low,` and `he`.
+        await field.evaluate((input: HTMLInputElement) => input.setSelectionRange(10, 10));
+        await field.press("ArrowRight");
+        await field.press("ArrowLeft");
+      },
+    },
+    {
+      name: "editor-subtitles-font",
+      scenario: "subtitles",
+      hash: CLUTCH,
+      mockup: "editor-subtitles-font",
+      long: true,
+      setup: async (page) => {
+        await lineFour(page);
+        await page.getByRole("button", { name: "Font" }).click();
+        await page.getByRole("menuitemradio", { name: "Impact" }).hover();
+      },
+    },
+    {
+      name: "editor-subtitles-menu",
+      scenario: "subtitles",
+      hash: CLUTCH,
+      mockup: "editor-subtitles-menu",
+      long: true,
+      setup: async (page) => {
+        await lineFour(page);
+        await page.locator(".sub-head").getByRole("button", { name: "More" }).click();
+        await page.getByRole("menuitem", { name: "Remove subtitles" }).waitFor();
+      },
+    },
+    {
+      name: "editor-subtitles-keys",
+      scenario: "subtitles",
+      hash: CLUTCH,
+      mockup: "editor-subtitles-keys",
+      setup: async (page) => {
+        await page.locator(".tl-row--subs").waitFor();
+        await page.keyboard.press("?");
+      },
+    },
+    {
+      name: "editor-subtitles-export",
+      scenario: "subtitles",
+      hash: CLUTCH,
+      mockup: "editor-subtitles-export",
+      long: true,
+      setup: async (page) => {
+        await page.locator(".tl-row--subs").waitFor();
+        await seekTo(page, 10_100);
+        await page.locator('.save-btn[data-state="save"]').waitFor();
+      },
+    },
+    {
+      name: "editor-subtitles-advanced",
+      scenario: "advanced",
+      hash: CLUTCH,
+      mockup: "editor-subtitles-advanced",
+      setup: async (page) => {
+        // The highest export panel of section 16.4 with the 2 tabs (spec section 18.4 rule 2).
+        await page.locator(".size-meter").waitFor();
+        await page.evaluate(() => (window.fn8Mock!.exportMs = 100));
+        await select(page, 4, 24, 30);
+        await page.keyboard.press("3");
+        await page.keyboard.press("Control+s");
+        await page.locator('.save-btn[data-state="saved"]').waitFor();
+        await customAdvanced(page, "Limit");
+        await page.locator('.save-btn[data-state="save"]').waitFor();
+      },
+    },
+    { name: "editor-subtitles-empty", hash: CLUTCH, mockup: "editor-subtitles-empty", setup: subtitlesTab },
+    { name: "editor-subtitles-model", scenario: "subtitles-model", hash: CLUTCH, mockup: "editor-subtitles-model", setup: subtitlesTab },
+    { name: "editor-subtitles-download", scenario: "subtitles-download", hash: CLUTCH, mockup: "editor-subtitles-download", setup: subtitlesTab },
+    {
+      name: "editor-subtitles-failed",
+      scenario: "subtitles-failed",
+      hash: CLUTCH,
+      mockup: "editor-subtitles-failed",
+      setup: async (page) => {
+        await subtitlesTab(page);
+        await page.locator(".infobar", { hasText: "Download failed" }).waitFor();
+      },
+    },
+    {
+      name: "editor-subtitles-running",
+      scenario: "subtitles-running",
+      hash: CLUTCH,
+      mockup: "editor-subtitles-running",
+      setup: async (page) => {
+        await subtitlesTab(page);
+        await page.locator('.sub-job[data-state="running"]').waitFor();
+      },
+    },
+    { name: "editor-subtitles-none", scenario: "subtitles-none", hash: CLUTCH, mockup: "editor-subtitles-none", setup: subtitlesTab },
+    {
+      name: "editor-subtitles-mix",
+      scenario: "subtitles-mix",
+      hash: FLICK,
+      mockup: "editor-subtitles-mix",
+      long: true,
+      setup: lineFour,
+    },
+    {
+      // A Start with U: the job of the clip runs, and the tab shows its progress (spec section 18.4 rule 3).
+      name: "editor-subtitles-start",
+      hash: CLUTCH,
+      setup: async (page) => {
+        await page.locator(".size-meter").waitFor();
+        await page.evaluate(() => (window.fn8Mock!.exportMs = 60_000));
+        await page.keyboard.press("u");
+        await page.locator('.sub-job[data-state="running"]').waitFor();
+      },
+    },
+    {
+      // The lines of a muted track: dashed bars, gray rows with a line through the words (spec section 18.6 rule 10).
+      name: "editor-subtitles-muted",
+      scenario: "subtitles",
+      hash: CLUTCH,
+      long: true,
+      setup: async (page) => {
+        await lineFour(page);
+        await page.keyboard.press("Shift+Digit2");
+        await page.locator(".sub-bar.is-off").first().waitFor();
+      },
+    },
+    {
+      // A clip with only a Game track (spec section 18.5).
+      name: "editor-subtitles-no-voice",
+      hash: MIRAGE,
+      setup: async (page) => {
+        await subtitlesTab(page);
+        await page.locator(".infobar", { hasText: "No voice track" }).waitFor();
+      },
+    },
+    { name: "settings-subtitles", scenario: "subtitles-model", hash: "#/settings/subtitles", mockup: "settings-subtitles" },
+    { name: "settings-subtitles-download", scenario: "subtitles-download", hash: "#/settings/subtitles", mockup: "settings-subtitles-download" },
+    { name: "settings-subtitles-failed", scenario: "subtitles-failed", hash: "#/settings/subtitles", mockup: "settings-subtitles-failed" },
+    {
+      name: "settings-subtitles-ready",
+      hash: "#/settings/subtitles",
+      mockup: "settings-subtitles-ready",
+      setup: async (page) => {
+        await page.getByRole("switch", { name: "Auto subtitles" }).click({ force: true });
+        await page.locator('[data-auto-subtitles] input[role="switch"]:checked').waitFor({ state: "attached" });
+      },
+    },
+    {
+      name: "settings-subtitles-removed",
+      hash: "#/settings/subtitles",
+      setup: async (page) => {
+        await page.getByRole("button", { name: "Remove" }).click();
+        await page.locator(".snackbar", { hasText: "Model removed" }).waitFor();
+        await page.locator('[data-model="none"]').waitFor();
+      },
+    },
+    { name: "export-queue-subtitles", scenario: "queue-subtitles", hash: "#/library", mockup: "export-queue-subtitles", setup: openQueue },
+  ];
+}
 
 async function openState(browser: Browser, base: string, state: State, theme: Theme, errors: string[]): Promise<Page> {
   // The PC of the mockups has a screen of 2560 x 1440 (design/v2/spec.md section 15.2): the source of the output format.
@@ -1374,7 +1720,7 @@ async function checkState(page: Page): Promise<string[]> {
 /** Each rule must find its bad input exactly where the script put it. */
 async function selfTest(browser: Browser, base: string): Promise<string[]> {
   const failures: string[] = [];
-  const cases: { rule: string; inject: string; hash?: string; scenario?: string; queue?: boolean }[] = [
+  const cases: { rule: string; inject: string; hash?: string; scenario?: string; queue?: boolean; prep?: (page: Page) => Promise<void> }[] = [
     { rule: "radius", inject: `document.querySelector(".btn").style.borderRadius = "4px"` },
     { rule: "color", inject: `document.querySelector(".tab").style.color = "rgb(40, 120, 255)"` },
     {
@@ -1460,14 +1806,57 @@ async function selfTest(browser: Browser, base: string): Promise<string[]> {
       ["auto", `document.querySelector(".topbar .status").setAttribute("aria-label", "Off. Starts when a game has focus.")`],
       ["auto", `document.querySelector(".topbar .switch input").removeAttribute("aria-describedby")`],
     ].map(([scenario, inject]) => ({ rule: "buffer", hash: "#/library", scenario, inject })),
+    // The bad inputs of the subtitles (design/v2/spec.md section 18.17), on the editor of the mockups with line 4 selected.
+    ...[
+      `document.querySelector(".sub-swatch").style.height = "40px"`,
+      `document.querySelector(".sub-swatch").removeAttribute("role")`,
+      `document.querySelectorAll('.sub-colors[aria-label="Color"] .sub-swatch')[1].setAttribute("aria-checked", "true")`,
+      `document.querySelector('.sub-colors[aria-label="Highlight"] .sub-swatch').disabled = false`,
+      `document.querySelector(".tl-row--subs").removeAttribute("aria-label")`,
+      `document.querySelector(".tl-row--subs .tl-head-data").textContent = "9"`,
+      `document.querySelectorAll(".sub-end").forEach((end) => end.remove())`,
+      `{ const bars = document.querySelectorAll(".sub-bar"); bars[1].style.left = bars[0].style.left; }`,
+      `document.querySelectorAll(".sub-bar")[0].classList.add("is-selected")`,
+      `document.querySelector('.panel-tab[aria-selected="true"]').setAttribute("aria-selected", "false")`,
+      `document.querySelector(".panel").setAttribute("aria-label", "Export")`,
+      `{ const tabs = document.querySelectorAll(".panel-tab"); tabs[0].setAttribute("aria-selected", "true"); tabs[1].setAttribute("aria-selected", "false"); document.querySelector(".panel").setAttribute("aria-label", "Export"); }`,
+      `document.querySelector(".sub-row:last-child").remove()`,
+      `document.querySelector('.sub-row[aria-selected="true"]').setAttribute("aria-selected", "false")`,
+      `document.querySelector(".video-subs").setAttribute("data-style", "pop")`,
+      `document.querySelector('.sub-colors[aria-label="Highlight"]').removeAttribute("aria-disabled")`,
+      `document.querySelector(".video-subs").append(document.createElement("br"), document.createElement("br"))`,
+      `document.querySelector(".video-subs").style.top = "140%"`,
+      `document.querySelector(".video-subs").removeAttribute("data-style")`,
+      `document.querySelector(".video-subs").setAttribute("data-size", "L")`,
+    ].map((inject) => ({ rule: "subtitles", hash: CLUTCH, scenario: "subtitles", prep: lineFour, inject })),
+    { rule: "color", hash: CLUTCH, scenario: "subtitles", prep: lineFour, inject: `document.querySelector(".sub-swatch").style.borderColor = "rgb(255, 230, 0)"` },
+    ...[
+      `document.querySelector(".video-subs").append(Object.assign(document.createElement("span"), { textContent: "four" }))`,
+      `document.querySelector(".video-subs .is-now").classList.remove("is-now")`,
+    ].map((inject) => ({ rule: "subtitles", hash: CLUTCH, scenario: "subtitles-pop", prep: lineFour, inject })),
+    ...[
+      `document.querySelector(".sub-job .progress-fill").style.width = "20%"`,
+      `document.querySelector(".sub-job .size-meter-figure span").textContent = "50%"`,
+      `document.querySelector(".sub-job").removeAttribute("data-state")`,
+    ].map((inject) => ({ rule: "subtitles", hash: CLUTCH, scenario: "subtitles-download", prep: subtitlesTab, inject })),
+    ...[
+      `document.querySelector('[data-auto-subtitles] input').checked = true`,
+      `document.querySelector("[data-model] .setting-control").append(Object.assign(document.createElement("button"), { className: "btn", textContent: "Remove" }))`,
+    ].map((inject) => ({ rule: "subtitles", hash: "#/settings/subtitles", scenario: "subtitles-model", inject })),
+    ...[
+      `document.querySelector('.job[data-kind="subtitles"] .job-end').append(Object.assign(document.createElement("span"), { className: "badge-size" }))`,
+      `document.querySelector('.job[data-kind="subtitles"]').setAttribute("aria-label", "Flick, running, 62%")`,
+    ].map((inject) => ({ rule: "subtitles", hash: "#/library", scenario: "queue-subtitles", queue: true, inject })),
+    { rule: "versions", hash: "#/library", scenario: "queue-subtitles", queue: true, inject: `document.querySelector('.job[data-kind="subtitles"]').setAttribute("data-kind", "transcript")` },
   ];
-  for (const { rule, inject, hash, scenario, queue } of cases) {
+  for (const { rule, inject, hash, scenario, queue, prep } of cases) {
     const errors: string[] = [];
-    const page = await openState(browser, base, { name: `self-test ${rule}`, hash: hash ?? "#/settings/clip", scenario }, "dark", errors);
+    const page = await openState(browser, base, { name: `self-test ${rule}`, hash: hash ?? "#/settings/clip", scenario, long: prep !== undefined }, "dark", errors);
     if (hash === MALENIA) await page.locator(".wave-peak").first().waitFor();
     if (hash === MALENIA) await page.locator(".save-btn").waitFor();
     if (hash === "#/settings/games") await page.locator(".game").first().waitFor();
     if (queue) await openQueue(page);
+    await prep?.(page);
     const clean = [...(await checkState(page)), ...errors];
     await page.evaluate(inject);
     await page.waitForTimeout(50);
@@ -1550,4 +1939,4 @@ if (errors.length > 0) {
   console.error(`${errors.length} problem(s):\n${errors.join("\n")}`);
   process.exit(1);
 }
-console.log(`${checked} screens (${STATES.length} states, dark and light), 12 rules, 0 problems. Sheets in ${OUT} and ${OUT_EDITOR}`);
+console.log(`${checked} screens (${STATES.length} states, dark and light), 13 rules, 0 problems. Sheets in ${OUT} and ${OUT_EDITOR}`);

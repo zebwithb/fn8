@@ -4,12 +4,16 @@
 
   // A select: a button with the current value that opens a menu of the values. `end`: the
   // menu lines up with the right edge of the button (a select at the right of a panel).
+  // `list`: a long list that scrolls (the fonts of Windows). `onpreview` gets the value with
+  // the pointer or the keyboard focus while the menu is open, and `null` when it closes.
   let {
     options,
     value,
     aria,
     disabled = false,
     end = false,
+    list = false,
+    onpreview,
     onchange,
   }: {
     options: { value: T; label: string }[];
@@ -17,6 +21,8 @@
     aria: string;
     disabled?: boolean;
     end?: boolean;
+    list?: boolean;
+    onpreview?: (value: T | null) => void;
     onchange: (value: T) => void;
   } = $props();
 
@@ -48,9 +54,12 @@
     <Menu
       {aria}
       {end}
+      {list}
       items={options.map((option) => ({ label: option.label, checked: option.value === value, run: () => onchange(option.value) }))}
+      onactive={(index) => onpreview?.(options[index].value)}
       onclose={() => {
         open = false;
+        onpreview?.(null);
         button?.focus();
       }}
     />

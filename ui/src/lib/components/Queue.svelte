@@ -4,6 +4,7 @@
   import { app, CONFIRM_MS, errorText, jobName, saveConfig, showSnack, toggleQueue } from "../app.svelte";
   import { backend } from "../backend";
   import { exportFailure, targetText } from "../format";
+  import { SUBTITLES_FAILED } from "../subtitles";
   import type { QueuedExport } from "../types";
   import Help from "./Help.svelte";
   import Icon from "./Icon.svelte";
@@ -35,11 +36,15 @@
     job.state.kind === "done" &&
     (job.id <= (app.revertedThrough[job.clip_path] ?? 0) ||
       app.jobs.some((later) => later.id > job.id && later.output === "save" && later.clip_path === job.clip_path && later.state.kind === "done"));
+  /** A job that ended: done, transcribed (a subtitles job), failed or cancelled. */
+  const ended = (job: QueuedExport) => job.state.kind !== "running" && job.state.kind !== "queued";
   const jobs = $derived.by(() => {
     const running = app.jobs.filter((job) => job.state.kind === "running");
-    const queued = app.jobs.filter((job) => job.state.kind === "queued");
-    const finished = app.jobs.filter((job) => job.state.kind !== "running" && job.state.kind !== "queued" && !gone(job)).reverse();
-    return { open: [...running, ...queued], finished };
+    // The automatic subtitles jobs wait behind the exports and the jobs of the editor (spec section 18.12 rule 3).
+    const queued = app.jobs.filter((job) => job.state.kind === "queued" && job.kind !== "auto_subtitles");
+    const auto = app.jobs.filter((job) => job.state.kind === "queued" && job.kind === "auto_subtitles");
+    const finished = app.jobs.filter((job) => ended(job) && !gone(job)).reverse();
+    return { open: [...running, ...queued, ...auto], finished };
   });
   const ordered = $derived([...jobs.open, ...jobs.finished]);
   const waitForGame = $derived(app.config?.ui.wait_for_game ?? false);
@@ -49,11 +54,16 @@
 
   const percentOf = (job: QueuedExport) => (job.state.kind === "running" && job.state.total_ms > 0 ? Math.round((job.state.done_ms / job.state.total_ms) * 100) : 0);
 
-  /** The accessible name: the clip, the action, the target and the state (spec section 16.10 rule 7). */
+  /** The accessible name: the clip, the action, the target and the state (spec sections 16.10 rule 7 and 18.12 rule 2). */
   function label(job: QueuedExport): string {
-    const base = `${jobName(job)}, ${job.output === "save" ? "Save" : "Save as new"}, ${targetText(job.target, job.keyframe_copy)}, ${job.state.kind}`;
+    const state = job.state.kind === "transcribed" ? "done" : job.state.kind;
+    const action = job.kind === "export" ? `${job.output === "save" ? "Save" : "Save as new"}, ${targetText(job.target, job.keyframe_copy)}` : subtitlesTarget(job);
+    const base = `${jobName(job)}, ${action}, ${state}`;
     return job.state.kind === "running" ? `${base}, ${percentOf(job)}%` : base;
   }
+
+  /** The target text of a subtitles job (spec section 18.12). */
+  const subtitlesTarget = (job: QueuedExport) => (job.kind === "auto_subtitles" ? "Auto subtitles" : "Subtitles");
 
   async function setWait(on: boolean) {
     if (!app.config) return;
@@ -68,9 +78,9 @@
   }
 
   function open(job: QueuedExport) {
-    if (job.state.kind !== "done") return;
+    if (job.state.kind !== "done" && job.state.kind !== "transcribed") return;
     toggleQueue(false);
-    location.hash = `#/editor/${encodeURIComponent(job.state.clip.path)}`;
+    location.hash = `#/editor/${encodeURIComponent(job.state.kind === "done" ? job.state.clip.path : job.clip_path)}`;
   }
 
   async function copy(job: QueuedExport) {
@@ -200,8 +210,8 @@
         <li
           class="job"
           class:job--last={index === jobs.open.length - 1}
-          data-state={state.kind}
-          data-kind={job.output === "save" ? "save" : "new"}
+          data-state={state.kind === "transcribed" ? "done" : state.kind}
+          data-kind={job.kind !== "export" ? "subtitles" : job.output === "save" ? "save" : "new"}
           data-id={job.id}
           aria-label={label(job)}
           tabindex={job.id === active ? 0 : -1}
@@ -211,19 +221,21 @@
             <Mark kind="run" />
           {:else if state.kind === "queued"}
             <Mark kind="wait" />
-          {:else if state.kind === "done"}
+          {:else if state.kind === "done" || state.kind === "transcribed"}
             <Mark kind="ok" />
           {:else if state.kind === "failed"}
             <Mark kind="fail" />
           {:else}
             <Mark kind="cancelled" />
           {/if}
-          {#if state.kind === "done"}
+          {#if state.kind === "done" || state.kind === "transcribed"}
             <button class="job-name" type="button" title="Edit (Enter)" tabindex="-1" data-content onclick={() => open(job)}>{name}</button>
           {:else}
             <span class="job-name" data-content>{name}</span>
           {/if}
-          {#if job.output === "save"}
+          {#if job.kind !== "export"}
+            <span class="job-target" data-content>{subtitlesTarget(job)}</span>
+          {:else if job.output === "save"}
             <span class="job-target" data-content>{targetText(job.target, job.keyframe_copy)}</span>
           {:else}
             <span class="job-target"><span data-content>{targetText(job.target, job.keyframe_copy)}</span><span class="kind-tag">New</span></span>
@@ -231,12 +243,14 @@
           <div class="job-end">
             {#if state.kind === "running"}
               {@const percent = percentOf(job)}
-              <div class="progress" role="progressbar" aria-label="Export progress" aria-valuenow={percent} aria-valuemin="0" aria-valuemax="100">
+              <div class="progress" role="progressbar" aria-label={job.kind === "export" ? "Export progress" : "Subtitles progress"} aria-valuenow={percent} aria-valuemin="0" aria-valuemax="100">
                 <div class="progress-fill" style:width="{percent}%"></div>
               </div>
               <span class="job-percent" data-content>{percent}%</span>
             {:else if state.kind === "queued"}
               <span class="job-state">Queued</span>
+            {:else if state.kind === "transcribed"}
+              {#if state.lines === 0}<span class="job-state">No speech</span>{:else}<span class="job-state" data-content>{state.lines} {state.lines === 1 ? "line" : "lines"}</span>{/if}
             {:else if state.kind === "done"}
               <SizeBadge bytes={state.clip.bytes} limit={state.clip.limit_bytes} edited={job.output === "save" && state.clip.edited !== null} />
               <button class="btn" type="button" title="Copy (Ctrl+C)" tabindex="-1" onclick={() => copy(job)}
@@ -244,7 +258,7 @@
               >
               <button class="btn" type="button" title="Folder (O)" tabindex="-1" onclick={() => folder(job)}>Folder</button>
             {:else if state.kind === "failed"}
-              {@const failure = exportFailure(state.error)}
+              {@const failure = job.kind === "export" ? exportFailure(state.error) : { title: "Subtitles failed", tip: SUBTITLES_FAILED }}
               <span class="job-error" title={failure.tip}>{failure.title}</span>
               <button class="btn" type="button" title="Retry (R)" tabindex="-1" onclick={() => retry(job)}>Retry</button>
             {:else}

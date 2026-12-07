@@ -61,8 +61,7 @@
     "gpu": null
   },
   "subtitles": {
-    "auto": false,
-    "language": "auto"
+    "auto": false
   },
   "start_with_windows": false
 }

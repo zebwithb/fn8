@@ -16,7 +16,7 @@
     const running = app.jobs.filter((job) => job.state.kind === "running");
     const queued = app.jobs.filter((job) => job.state.kind === "queued").length;
     const failed = app.jobs.filter((job) => job.state.kind === "failed").length;
-    const done = app.jobs.filter((job) => job.state.kind === "done").length;
+    const done = app.jobs.filter((job) => job.state.kind === "done" || job.state.kind === "transcribed").length;
     const state = running[0]?.state;
     const percent = state?.kind === "running" && state.total_ms > 0 ? Math.round((state.done_ms / state.total_ms) * 100) : 0;
     const status = app.status;

@@ -60,13 +60,11 @@ pub struct ClipVoices {
 }
 
 /// Transcribes the voices of a clip with `engine`: the whole clip, also outside the handles
-/// (section 18.3 rule 3). `language` goes into the transcript: Parakeet finds the language by
-/// itself and takes no language setting. `progress(done_ms, total_ms)` counts clip time over
-/// all voices, so `total_ms` is the clip length.
+/// (section 18.3 rule 3). Parakeet finds the language by itself. `progress(done_ms, total_ms)`
+/// counts clip time over all voices, so `total_ms` is the clip length.
 pub fn transcribe_clip(
     engine: &Engine,
     clip: &ClipVoices,
-    language: &str,
     progress: &dyn Fn(u32, u32),
     cancel: &AtomicBool,
 ) -> Result<Transcript, SubtitleError> {
@@ -99,8 +97,6 @@ pub fn transcribe_clip(
     progress(duration, duration);
     Ok(Transcript {
         lines: make_lines(&words_of, duration, &LineRules::default()),
-        language: language.to_string(),
-        detected_language: None,
         tracks: voices.iter().map(|v| v.track).collect(),
     })
 }

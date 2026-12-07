@@ -3236,11 +3236,6 @@ button.job-name:hover {
   font-weight: 700;
 }
 
-/* A select at the right of a panel row (Language). */
-.panel-row > .select {
-  margin-left: auto;
-}
-
 /* The subtitle lane: a row of the timeline between the text lane and the video. One bar for each
    line. A bar has the styles of a text item (.text-bar). */
 .timeline--subs {
@@ -3386,7 +3381,7 @@ button.job-name:hover {
   text-transform: uppercase;
 }
 
-/* The head of the list of the lines: the label, the count, then the language and More at the right. */
+/* The head of the list of the lines: the label, the count, then More at the right. */
 .sub-head {
   display: flex;
   flex: none;
@@ -3501,7 +3496,7 @@ button.job-name:hover {
   width: 160px;
 }
 
-/* A menu that is a long list (the fonts of Windows, the languages): it scrolls. */
+/* A menu that is a long list (the fonts of Windows): it scrolls. */
 .menu--list {
   max-height: 264px;
   overflow-y: auto;

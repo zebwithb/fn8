@@ -950,8 +950,6 @@ impl Backend for MockBackend {
         progress(duration, duration);
         Ok(Transcript {
             lines: fn8_subtitles::make_lines(&words_of, duration, &Default::default()),
-            language: task.language.clone(),
-            detected_language: None,
             tracks: voices,
         })
     }

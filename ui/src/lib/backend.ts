@@ -20,18 +20,23 @@ import type {
   ExportPredictionRequest,
   ExportRequest,
   ExportTarget,
+  FontFamily,
   GameProgram,
   GameScan,
   GpuInfo,
   HotkeyTestResult,
   InputDevice,
   LevelColumn,
+  ModelState,
   QueuedExport,
   RunningProgram,
   Status,
   StorageUsage,
+  SubtitlesRequest,
+  SubtitlesStart,
   TrackAudio,
   TrackId,
+  Transcript,
   UiEvent,
   UpdateInfo,
 } from "./types";
@@ -85,6 +90,22 @@ export interface Backend {
   listGpus(): Promise<GpuInfo[]>;
   /** True when the Smooth export can run: its helper files are present. */
   smoothAvailable(): Promise<boolean>;
+  /** The speech model of the subtitles: none, downloading, failed or ready. Each change also sends the event `subtitle_model`. */
+  subtitleModel(): Promise<ModelState>;
+  /** `Download` and `Retry` (section 18.10): 1 download at a time; a `.part` file continues after a network error. */
+  downloadSubtitleModel(): Promise<ModelState>;
+  /** `Cancel` of the download: the `.part` files go away. */
+  cancelSubtitleModelDownload(): Promise<void>;
+  /** `Remove` (Settings > Subtitles): the model goes away, its files after 8 s, and `Auto subtitles` goes off. */
+  removeSubtitleModel(): Promise<ModelState>;
+  /** `Undo` of `Remove` within 8 s: the model is ready again, and `Auto subtitles` comes back. */
+  undoRemoveSubtitleModel(): Promise<ModelState>;
+  /** `Start` (U): the lines of the stored transcript at once, or a subtitles job of the queue. Errors: no model, no voice track. */
+  startSubtitles(request: SubtitlesRequest): Promise<SubtitlesStart>;
+  /** The transcript of a clip, kept outside its edits; `null` when no subtitles job ended for it. */
+  clipTranscript(path: string): Promise<Transcript | null>;
+  /** The font families of Windows, A to Z, for the select `Font`. */
+  fontFamilies(): Promise<FontFamily[]>;
   /** The stored edits of a clip, or `null` (design/v2/spec.md section 6.8 rule 1). */
   getClipEdits(path: string): Promise<ClipEdits | null>;
   /** Store the edits of a clip; `null` removes them. */
@@ -169,6 +190,14 @@ const tauriBackend: Backend = {
   runExportsNow: () => invoke("run_exports_now"),
   listGpus: () => invoke("list_gpus"),
   smoothAvailable: () => invoke("smooth_available"),
+  subtitleModel: () => invoke("subtitle_model"),
+  downloadSubtitleModel: () => invoke("download_subtitle_model"),
+  cancelSubtitleModelDownload: () => invoke("cancel_subtitle_model_download"),
+  removeSubtitleModel: () => invoke("remove_subtitle_model"),
+  undoRemoveSubtitleModel: () => invoke("undo_remove_subtitle_model"),
+  startSubtitles: (request) => invoke("start_subtitles", { request }),
+  clipTranscript: (path) => invoke("clip_transcript", { path }),
+  fontFamilies: () => invoke("font_families"),
   getClipEdits: (path) => invoke("get_clip_edits", { path }),
   setClipEdits: (path, edits) => invoke("set_clip_edits", { path, edits }),
   trackLevels: (path, track, columns) => invoke("track_levels", { path, track, columns }),

@@ -22,17 +22,18 @@
 
   import { keptSegments, speedParts, splitsOf, SPEED_FACTOR } from "../edits";
   import { clock, seconds } from "../format";
+  import { lineText, MIN_LINE_MS, trackMuted } from "../subtitles";
   import type { ClipEdits, Segment } from "../types";
   import { COLUMN_PX, dbText, gainText, wavePath } from "../waveform";
   import GainSlider from "./GainSlider.svelte";
   import Help from "./Help.svelte";
   import Icon from "./Icon.svelte";
 
-  // The timeline of the editor (design/v2/spec.md sections 6.3, 6.9 to 6.13): a
+  // The timeline of the editor (design/v2/spec.md sections 6.3, 6.9 to 6.13 and 18.6): a
   // stack of rows with a head and a body on one time axis. The ruler, the text
-  // lane (only with a text item), the filmstrip, and one lane for each sound
-  // track. The marks that cross the rows (the selection, the splits, the removed
-  // parts, the speed bands, the playhead) lie in `.tl-over`.
+  // lane (only with a text item), the subtitle lane (only with subtitles), the filmstrip, and
+  // one lane for each sound track. The marks that cross the rows (the selection, the splits,
+  // the removed parts, the speed bands, the playhead) lie in `.tl-over`.
 
   /** The shortest selection. */
   const MIN_LENGTH_MS = 1_000;
@@ -50,6 +51,7 @@
     lanes,
     oldClip,
     selectedText,
+    selectedLine,
     ghosts,
     mediaUrl,
     onrange,
@@ -60,6 +62,9 @@
     onlane,
     ontext,
     ontexttime,
+    onsubline,
+    onsubedit,
+    onsubtime,
     oncolumns,
   }: {
     durationMs: number;
@@ -70,6 +75,8 @@
     /** A clip without separate tracks: one `Mix` lane. */
     oldClip: boolean;
     selectedText: number | null;
+    /** The selected subtitle line, or `null`. */
+    selectedLine: number | null;
     /** The whole-second ranges that Save copy uses. */
     ghosts: Segment[];
     mediaUrl: string;
@@ -88,7 +95,12 @@
     ontext: (index: number) => void;
     /** A drag in the text lane. */
     ontexttime: (index: number, mode: "start" | "end" | "move", ms: number) => void;
-    /** The number of waveform columns of the lane width (one for each 3 px). */
+    /** A click on a subtitle bar selects its line. */
+    onsubline: (index: number) => void;
+    /** A double-click on a subtitle bar starts the typing in its line. */
+    onsubedit: (index: number) => void;
+    /** A drag in the subtitle lane, or a key on an end of the selected bar: the new start, end, or start of the whole line. */
+    onsubtime: (index: number, mode: "start" | "end" | "move", ms: number) => void;
     oncolumns: (columns: number) => void;
   } = $props();
 
@@ -98,7 +110,8 @@
   type Drag =
     | { kind: "start" | "end" | "playhead" }
     | { kind: "split"; at: number; x: number; moved: boolean }
-    | { kind: "text"; index: number; mode: "start" | "end" | "move"; offsetMs: number };
+    | { kind: "text"; index: number; mode: "start" | "end" | "move"; offsetMs: number }
+    | { kind: "sub"; index: number; mode: "start" | "end" | "move"; offsetMs: number };
   let drag: Drag | null = null;
   /** Pointer x minus playhead x when the playhead itself is grabbed, so the playhead does not jump under the pointer. */
   let grabOffsetPx = 0;
@@ -127,6 +140,8 @@
   /** Show the Save copy ranges only where they differ from the kept parts. */
   const ghostsDiffer = $derived(JSON.stringify(ghosts) !== JSON.stringify(kept.map(({ start_ms, end_ms }) => ({ start_ms, end_ms }))));
   const textItem = $derived(selectedText === null ? null : (edits.texts[selectedText] ?? null));
+  const lines = $derived(edits.subtitles?.lines ?? []);
+  const subLine = $derived(selectedLine === null ? null : (lines[selectedLine] ?? null));
 
   /** The clip time at a pointer position: frame steps, and the magnet to whole seconds. */
   function msAt(clientX: number, magnet: boolean): number {
@@ -187,6 +202,24 @@
     drag = { kind: "text", index, mode, offsetMs: mode === "move" ? msAt(event.clientX, false) - text.start_ms : 0 };
   }
 
+  function grabLine(event: PointerEvent, index: number, mode: "start" | "end" | "move") {
+    if (event.button !== 0) return;
+    capture(event);
+    if (mode === "move") onsubline(index);
+    else (event.currentTarget as HTMLElement).focus();
+    const line = lines[index];
+    drag = { kind: "sub", index, mode, offsetMs: mode === "move" ? msAt(event.clientX, false) - line.start_ms : 0 };
+  }
+
+  /** Left and Right move an end of the selected line by 0.1 s, Shift by 1.0 s (spec section 18.6 rule 7). */
+  function onLineEndKey(event: KeyboardEvent, which: "start" | "end") {
+    if (subLine === null || selectedLine === null || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const step = (event.shiftKey ? 1000 : 100) * (event.key === "ArrowRight" ? 1 : -1);
+    onsubtime(selectedLine, which, (which === "start" ? subLine.start_ms : subLine.end_ms) + step);
+  }
+
   function onpointermove(event: PointerEvent) {
     if (drag === null) return;
     if (drag.kind === "split") {
@@ -197,6 +230,10 @@
     }
     if (drag.kind === "text") {
       ontexttime(drag.index, drag.mode, msAt(event.clientX, false) - drag.offsetMs);
+      return;
+    }
+    if (drag.kind === "sub") {
+      onsubtime(drag.index, drag.mode, msAt(event.clientX, false) - drag.offsetMs);
       return;
     }
     const ms = msAt(event.clientX - grabOffsetPx, drag.kind !== "playhead" && !event.altKey);
@@ -273,7 +310,7 @@
 
 <svelte:window {onpointermove} {onpointerup} />
 
-<div class="timeline" class:timeline--text={edits.texts.length > 0} style:--seconds={totalSeconds}>
+<div class="timeline" class:timeline--text={edits.texts.length > 0} class:timeline--subs={lines.length > 0} style:--seconds={totalSeconds}>
   <div class="tl-row tl-row--ruler">
     <div class="tl-head">
       <span class="label">Tracks</span>
@@ -319,6 +356,59 @@
               ></span><span class="text-bar-end text-bar-end--end" aria-hidden="true" onpointerdown={(event) => grabText(event, index, "end")}></span>{/if}</button
           >
         {/each}
+      </div>
+    </div>
+  {/if}
+  {#if lines.length > 0}
+    <div class="tl-row tl-row--subs" role="group" aria-label="Subtitles">
+      <div class="tl-head">
+        <span class="label">Subtitles</span>
+        {#if oldClip}<span class="kind-tag" title="From the mixed sound">Mix</span>{/if}
+        <span class="tl-head-data" data-content>{lines.length}</span>
+      </div>
+      <div class="tl-body">
+        {#each lines as line, index (index)}
+          {@const off = trackMuted(edits, line.track)}
+          <button
+            class="text-bar sub-bar"
+            class:is-selected={selectedLine === index}
+            class:is-off={off}
+            type="button"
+            style:left={percent(line.start_ms)}
+            style:width={percent(line.end_ms - line.start_ms)}
+            aria-label="Line {index + 1}: {lineText(line)}"
+            title="{clock(line.start_ms)} to {clock(line.end_ms)} · {lineText(line)}{off ? ' · Its track is muted.' : ''}"
+            aria-current={selectedLine === index}
+            onpointerdown={(event) => grabLine(event, index, "move")}
+            ondblclick={() => onsubedit(index)}
+            onkeydown={(event) => {
+              // Enter on a bar starts the typing in its line (spec section 18.9); Shift+Enter is the split of the window.
+              if (event.key !== "Enter" || event.shiftKey) return;
+              event.preventDefault();
+              event.stopPropagation();
+              onsubedit(index);
+            }}
+          ></button>
+        {/each}
+        {#if subLine && selectedLine !== null}
+          {@const index = selectedLine}
+          {#each ["start", "end"] as const as which (which)}
+            {@const ms = which === "start" ? subLine.start_ms : subLine.end_ms}
+            <div
+              class="sub-end"
+              role="slider"
+              tabindex="0"
+              aria-label={which === "start" ? "Line start" : "Line end"}
+              aria-valuemin={which === "start" ? (lines[index - 1]?.end_ms ?? 0) / 1000 : (subLine.start_ms + MIN_LINE_MS) / 1000}
+              aria-valuemax={which === "start" ? (subLine.end_ms - MIN_LINE_MS) / 1000 : (lines[index + 1]?.start_ms ?? durationMs) / 1000}
+              aria-valuenow={ms / 1000}
+              aria-valuetext={clock(ms)}
+              style:left={percent(ms)}
+              onpointerdown={(event) => grabLine(event, index, which)}
+              onkeydown={(event) => onLineEndKey(event, which)}
+            ></div>
+          {/each}
+        {/if}
       </div>
     </div>
   {/if}
