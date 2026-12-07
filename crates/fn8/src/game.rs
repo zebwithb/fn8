@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use fn8_games::{Decision, GameIndex, Reason, Scan};
-use fn8_types::config::GamesConfig;
+use fn8_types::config::{BufferMode, GamesConfig};
 use fn8_types::events::{ForegroundWindow, GameEvent};
 
 /// A program that the index does not know gets a new scan when the last scan started longer
@@ -36,10 +36,11 @@ pub struct ArmedGame {
 /// buffer follows the games").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BufferRules {
-    /// `capture.auto_buffer`: a manual Off ends with the game that runs, and the next game
-    /// starts the buffer again. Off: a manual Off turns game detection off until a manual On.
+    /// `capture.auto_buffer`: what the Off of the switch with 2 cells
+    /// ([`GameController::manual_off`]) does. On: it ends with the game that runs, and the
+    /// next game starts the buffer again. Off: it is the mode `Off`.
     pub auto_buffer: bool,
-    /// `capture.desktop`: the desktop records while no game is armed.
+    /// `capture.desktop`: in `Auto`, the desktop records while no game is armed.
     pub desktop: bool,
 }
 
@@ -90,14 +91,14 @@ pub struct ScanDone {
 ///   armed (a splash window, or a window that the game made again), the game stays armed on
 ///   that window ([`GameController::window_closed`]).
 /// - A second game that gets focus while one is armed: switch to it.
-/// - A manual Off ([`GameController::manual_off`]): with `auto_buffer` the game that runs
-///   does not arm again until it exits or another game arms; without it, nothing arms until
-///   a manual On. A manual On ([`GameController::manual_on`]) or `Auto`
-///   ([`GameController::auto`]) arms the game that the manual Off stopped, also when another
-///   window has focus. The tray `Off` ([`GameController::off_until_on`]) turns detection off
-///   until `Auto` or a manual On.
-/// - [`GameController::wanted`]: the armed game, else the desktop with `desktop` or after a
-///   manual On, else nothing.
+/// - The mode ([`GameController::set_mode`], `Request::SetBufferMode`, the tray): `Off`, no
+///   game arms and nothing records, until `Auto` or `On`; `Auto`, games arm (and the desktop
+///   records between them with `desktop`); `On`, the armed game records, else the desktop.
+///   `Auto` and `On` arm the game that the Off of the switch stopped, also when another
+///   window has focus, else the game in front.
+/// - The Off of the switch with 2 cells ([`GameController::manual_off`]): with `auto_buffer`
+///   the game that runs does not arm again until it exits or another game arms, and the mode
+///   is `Auto`; without it, the mode `Off`.
 /// - Scans: one at a time, and one more when a request comes while one runs. A program that
 ///   the index does not know, and that is fullscreen or below a library folder, gets a scan
 ///   when the last one started more than [`RESCAN_AFTER`] ago. Its decision waits for that
@@ -110,15 +111,12 @@ pub struct GameController {
     index: GameIndex,
     starter: Box<dyn ScanStarter>,
     rules: BufferRules,
-    /// Game detection is on. With `auto_buffer` always, until the tray `Off`.
-    enabled: bool,
-    /// A manual Off: no desktop until the next game arms or a manual On.
+    /// The mode that the user selected.
+    mode: BufferMode,
+    /// The Off of the switch in `Auto`: no desktop until the next game arms or a new mode.
     held_off: bool,
-    /// A manual On without a game: the desktop records while no game is armed. Without
-    /// `auto_buffer` only until the next game arms.
-    manual_desktop: bool,
-    /// With `auto_buffer`: the game that a manual Off stopped. It does not arm again until it
-    /// exits or another game arms.
+    /// The game that the Off of the switch stopped (`auto_buffer`). It does not arm again
+    /// until it exits or another game arms.
     paused_pid: Option<u32>,
     /// The armed game that the manual Off of `paused_pid` stopped, with the last window of
     /// it that had focus. A manual On or `Auto` arms it again.
@@ -147,7 +145,7 @@ enum Why {
     Index(Reason),
     /// A manual Off stopped this game.
     Paused,
-    /// Detection is off until a manual On (or `Auto`).
+    /// The mode is `Off` until the user selects `Auto` or `On`.
     DetectionOff,
     /// The decision waits for the scan of the installed games.
     WaitsForScan,
@@ -158,7 +156,7 @@ impl Why {
         match self {
             Why::Index(reason) => reason_text(reason),
             Why::Paused => "you turned the buffer off for this game, until it closes",
-            Why::DetectionOff => "the buffer is Off until you turn it on",
+            Why::DetectionOff => "the buffer is Off until you select Auto or On",
             Why::WaitsForScan => "the decision waits up to 1 s for the scan of the games",
         }
     }
@@ -193,19 +191,19 @@ fn program(window: &ForegroundWindow) -> String {
 }
 
 impl GameController {
-    /// A controller with detection on, no game armed and no scan yet.
+    /// A controller in `mode`, with no game armed and no scan yet.
     pub fn new(
         games: GamesConfig,
         rules: BufferRules,
+        mode: BufferMode,
         starter: Box<dyn ScanStarter>,
     ) -> GameController {
         GameController {
             index: GameIndex::new(games),
             starter,
             rules,
-            enabled: true,
+            mode,
             held_off: false,
-            manual_desktop: false,
             paused_pid: None,
             paused_game: None,
             new_window: None,
@@ -232,20 +230,35 @@ impl GameController {
         self.armed.as_ref()
     }
 
-    /// True while detection is on: fn8 watches for games. With `auto_buffer` always.
+    /// True while detection is on: fn8 watches for games (the mode is not `Off`).
     pub fn is_enabled(&self) -> bool {
-        self.enabled
+        self.mode != BufferMode::Off
     }
 
-    /// What the buffer must record now: the armed game; else the desktop, when detection is
-    /// on, no manual Off holds, and `desktop` or a manual On asks for it; else nothing.
-    pub fn wanted(&self) -> Wanted<'_> {
-        if let Some(game) = &self.armed {
-            Wanted::Game(game)
-        } else if self.enabled && !self.held_off && (self.rules.desktop || self.manual_desktop) {
-            Wanted::Desktop
+    /// The mode that the app and the tray show (`Status.buffer_mode`): the selected mode, and
+    /// `Off` while the Off of the switch holds a game that still runs.
+    pub fn mode(&self) -> BufferMode {
+        if self.holds_a_running_game_off() {
+            BufferMode::Off
         } else {
-            Wanted::Nothing
+            self.mode
+        }
+    }
+
+    /// The mode that a restart of the recorder starts in (`capture.buffer_mode`): the selected
+    /// mode. The hold of a game by the switch ends with that game, so it is `Auto` there.
+    pub fn saved_mode(&self) -> BufferMode {
+        self.mode
+    }
+
+    /// What the buffer must record now: the armed game; else the desktop in `On`, or in
+    /// `Auto` with `desktop` and no Off of the switch; else nothing.
+    pub fn wanted(&self) -> Wanted<'_> {
+        match (&self.armed, self.mode) {
+            (Some(game), _) => Wanted::Game(game),
+            (None, BufferMode::On) => Wanted::Desktop,
+            (None, BufferMode::Auto) if self.rules.desktop && !self.held_off => Wanted::Desktop,
+            _ => Wanted::Nothing,
         }
     }
 
@@ -283,7 +296,7 @@ impl GameController {
                 self.foreground = Some(window.clone());
                 self.waiting_until = None;
                 self.track_window(window);
-                if !self.enabled {
+                if !self.is_enabled() {
                     self.note_not_armed(window, Why::DetectionOff);
                     return None;
                 }
@@ -368,17 +381,17 @@ impl GameController {
         Some(GameCommand::Switch(game))
     }
 
-    /// A manual Off (`SetBuffer { on: false }`). Disarms the armed game, and no desktop
-    /// records until the next game arms or a manual On. With `auto_buffer` the game that runs
-    /// (or waits for a scan) does not arm again until it exits or another game arms. Without
-    /// `auto_buffer` detection is off until a manual On.
+    /// The Off of the switch with 2 cells (`SetBuffer { on: false }`). Without `auto_buffer`:
+    /// the mode `Off`. With it: the mode is `Auto`, the armed game disarms, no desktop records
+    /// until the next game arms or a new mode, and the game that runs (or waits for a scan)
+    /// does not arm again until it exits or another game arms.
     pub fn manual_off(&mut self) -> Option<GameCommand> {
-        self.held_off = true;
-        self.manual_desktop = false;
-        let waiting = self.waiting_until.take().is_some();
         if !self.rules.auto_buffer {
-            return self.stop_detection();
+            return self.set_mode(BufferMode::Off);
         }
+        self.mode = BufferMode::Auto;
+        self.held_off = true;
+        let waiting = self.waiting_until.take().is_some();
         let game = self.armed.take();
         self.new_window = None;
         let waiting_pid = waiting
@@ -389,49 +402,29 @@ impl GameController {
         game.map(GameCommand::Disarm)
     }
 
-    /// The tray `Off`: disarms the armed game, and nothing records and no game arms until
-    /// `Auto` or a manual On, with each value of the rules.
-    pub fn off_until_on(&mut self) -> Option<GameCommand> {
-        self.held_off = true;
-        self.manual_desktop = false;
-        self.waiting_until = None;
-        self.stop_detection()
-    }
-
-    /// Detection off; disarms the armed game.
-    fn stop_detection(&mut self) -> Option<GameCommand> {
-        self.enabled = false;
-        self.paused_pid = None;
-        self.paused_game = None;
-        self.new_window = None;
-        self.armed.take().map(GameCommand::Disarm)
-    }
-
-    /// A manual On: detection on, and the game that a manual Off stopped arms again, else
-    /// the foreground window arms if the rules allow it. Else the desktop records
-    /// ([`GameController::wanted`]): with `auto_buffer` while no game is armed until a manual
-    /// Off, without it until the next game arms.
+    /// The On of the switch with 2 cells (`SetBuffer { on: true }`): the mode `On`.
     pub fn manual_on(&mut self) -> Option<GameCommand> {
-        self.enabled = true;
-        self.held_off = false;
-        let command = self.resume();
-        if self.armed.is_none() {
-            self.manual_desktop = true;
-        }
-        command
+        self.set_mode(BufferMode::On)
     }
 
-    /// The tray `Auto`: detection on, no desktop of a manual On, and the buffer follows the
-    /// games. The game that a manual Off stopped arms again, else the foreground window arms
-    /// if the rules allow it.
-    pub fn auto(&mut self) -> Option<GameCommand> {
-        self.enabled = true;
+    /// Selects `mode` (`SetBufferMode`, the tray). `Off` disarms the armed game: nothing
+    /// records and no game arms until `Auto` or `On`. `Auto` and `On` arm the game that the
+    /// Off of the switch stopped (its last window), else the game in front if the rules allow
+    /// it; without a game, `On` records the desktop.
+    pub fn set_mode(&mut self, mode: BufferMode) -> Option<GameCommand> {
+        self.mode = mode;
         self.held_off = false;
-        self.manual_desktop = false;
+        if mode == BufferMode::Off {
+            self.waiting_until = None;
+            self.paused_pid = None;
+            self.paused_game = None;
+            self.new_window = None;
+            return self.armed.take().map(GameCommand::Disarm);
+        }
         self.resume()
     }
 
-    /// Ends a manual Off of a game: that game arms again (its last window), else the
+    /// Ends a hold of the switch: the held game arms again (its last window), else the
     /// decision for the foreground window.
     fn resume(&mut self) -> Option<GameCommand> {
         self.paused_pid = None;
@@ -451,10 +444,10 @@ impl GameController {
         Some(GameCommand::Arm(game))
     }
 
-    /// Uses new rules at once (config reload). Turning `auto_buffer` on turns detection on
-    /// and arms the foreground game if the rules allow it: that `Arm`. Turning `desktop` on
-    /// ends a manual Off.
-    pub fn set_rules(&mut self, rules: BufferRules) -> Option<GameCommand> {
+    /// Uses new rules at once (config reload). Turning `desktop` on ends an Off of the switch
+    /// for the desktop; turning `auto_buffer` off ends the hold of a game (it arms at its next
+    /// focus). The mode does not change.
+    pub fn set_rules(&mut self, rules: BufferRules) {
         let old = std::mem::replace(&mut self.rules, rules);
         if rules.desktop && !old.desktop {
             self.held_off = false;
@@ -462,13 +455,7 @@ impl GameController {
         if !rules.auto_buffer {
             self.paused_pid = None;
             self.paused_game = None;
-            return None;
         }
-        if self.enabled || old.auto_buffer {
-            return None;
-        }
-        self.enabled = true;
-        self.decide_foreground()
     }
 
     /// Forgets the armed game without a command: its buffer did not start. The next focus on
@@ -541,7 +528,7 @@ impl GameController {
 
     /// The decision for the foreground window with the current index.
     fn decide_foreground(&mut self) -> Option<GameCommand> {
-        if !self.enabled {
+        if !self.is_enabled() {
             return None;
         }
         let window = self.foreground.clone()?;
@@ -594,9 +581,6 @@ impl GameController {
         self.held_off = false;
         self.paused_pid = None;
         self.paused_game = None;
-        if !self.rules.auto_buffer {
-            self.manual_desktop = false;
-        }
         Some(if switch {
             GameCommand::Switch(game)
         } else {
@@ -718,7 +702,7 @@ mod tests {
         now: Instant,
     ) -> (GameController, FakeStarter) {
         let starter = FakeStarter::default();
-        let mut c = GameController::new(games, rules, Box::new(starter.clone()));
+        let mut c = GameController::new(games, rules, BufferMode::Auto, Box::new(starter.clone()));
         c.request_scan(now);
         let done = c.on_scan_done(scan_with_valorant(), now);
         assert!(done.changed && done.command.is_none());
@@ -939,7 +923,12 @@ mod tests {
     fn a_scan_request_during_a_scan_gives_one_more_scan_after_it() {
         let t = Instant::now();
         let starter = FakeStarter::default();
-        let mut c = GameController::new(GamesConfig::default(), MANUAL, Box::new(starter.clone()));
+        let mut c = GameController::new(
+            GamesConfig::default(),
+            MANUAL,
+            BufferMode::Auto,
+            Box::new(starter.clone()),
+        );
         c.request_scan(t);
         c.set_games(
             GamesConfig {
@@ -964,7 +953,12 @@ mod tests {
     fn the_end_of_a_scan_decides_again_when_no_game_is_armed() {
         let t = Instant::now();
         let starter = FakeStarter::default();
-        let mut c = GameController::new(GamesConfig::default(), MANUAL, Box::new(starter.clone()));
+        let mut c = GameController::new(
+            GamesConfig::default(),
+            MANUAL,
+            BufferMode::Auto,
+            Box::new(starter.clone()),
+        );
         c.request_scan(t);
         // Before the first scan the index knows Overwatch by its file name only.
         let small = window(30, r"E:\Blizzard\Overwatch\Overwatch.exe", false);
@@ -995,7 +989,12 @@ mod tests {
     fn a_decision_waits_for_a_scan_that_runs_also_when_that_scan_is_new() {
         let t = Instant::now();
         let starter = FakeStarter::default();
-        let mut c = GameController::new(GamesConfig::default(), MANUAL, Box::new(starter.clone()));
+        let mut c = GameController::new(
+            GamesConfig::default(),
+            MANUAL,
+            BufferMode::Auto,
+            Box::new(starter.clone()),
+        );
         c.request_scan(t);
         let hades = window(
             60,
@@ -1033,10 +1032,9 @@ mod tests {
         assert_eq!(c.manual_on(), None);
     }
 
-    /// `auto_buffer` off, `desktop` off: a manual On without a game records the desktop until
-    /// a game arms; the exit of that game stops the buffer (earlier builds).
+    /// The mode `On`: the game records while it runs, and the desktop before and after it.
     #[test]
-    fn manual_rules_record_the_desktop_only_until_the_next_game() {
+    fn on_records_the_game_else_the_desktop() {
         let t = Instant::now();
         let (mut c, _) = scanned(GamesConfig::default(), t);
         assert_eq!(c.wanted(), Wanted::Nothing);
@@ -1049,8 +1047,8 @@ mod tests {
             exited(&mut c, 10, t),
             Some(GameCommand::Disarm(_))
         ));
-        assert_eq!(c.wanted(), Wanted::Nothing);
-        assert!(c.is_enabled(), "fn8 watches for the next game");
+        assert_eq!(c.wanted(), Wanted::Desktop);
+        assert_eq!(c.mode(), BufferMode::On);
     }
 
     /// `auto_buffer` on: a manual Off stops the game that runs now. That game does not arm
@@ -1184,31 +1182,34 @@ mod tests {
         assert_eq!(armed_name(c.manual_on()).as_deref(), Some("VALORANT"));
     }
 
-    /// A config reload with new rules applies at once.
+    /// A config reload with new rules applies at once, and keeps the mode.
     #[test]
     fn new_rules_apply_at_once() {
         let t = Instant::now();
         let (mut c, _) = scanned_with(GamesConfig::default(), AUTO, t);
-        assert_eq!(c.set_rules(AUTO_DESKTOP), None);
+        c.set_rules(AUTO_DESKTOP);
         assert_eq!(c.wanted(), Wanted::Desktop);
         c.set_rules(AUTO);
         assert_eq!(c.wanted(), Wanted::Nothing);
-        // `desktop` on ends a manual Off.
+        // `desktop` on ends an Off of the switch.
         c.manual_off();
         c.set_rules(AUTO_DESKTOP);
         assert_eq!(c.wanted(), Wanted::Desktop);
 
-        // `auto_buffer` off, then a manual Off: detection is off. `auto_buffer` on again: the
-        // game in front arms at once.
+        // `auto_buffer` off, then an Off of the switch: the mode `Off`. A reload keeps it.
         c.set_rules(MANUAL);
         focus(&mut c, window(10, VALORANT, true), t);
         c.manual_off();
-        assert!(!c.is_enabled());
+        assert_eq!(c.mode(), BufferMode::Off);
         assert_eq!(focus(&mut c, window(10, VALORANT, true), t), None);
-        assert_eq!(armed_name(c.set_rules(AUTO)).as_deref(), Some("VALORANT"));
-        assert!(c.is_enabled());
+        c.set_rules(AUTO);
+        assert_eq!(c.mode(), BufferMode::Off);
+        assert_eq!(
+            armed_name(c.set_mode(BufferMode::Auto)).as_deref(),
+            Some("VALORANT")
+        );
 
-        // `auto_buffer` off ends a pause: the stopped game arms at its next focus.
+        // `auto_buffer` off ends a hold: the stopped game arms at its next focus.
         c.manual_off();
         assert_eq!(focus(&mut c, window(10, VALORANT, true), t), None);
         c.set_rules(MANUAL_DESKTOP);
@@ -1347,7 +1348,10 @@ mod tests {
         let t = Instant::now();
         let (mut c, _) = scanned_with(GamesConfig::default(), AUTO, t);
         let splash = window(10, VALORANT, false);
-        assert!(matches!(focus(&mut c, splash, t), Some(GameCommand::Arm(_))));
+        assert!(matches!(
+            focus(&mut c, splash, t),
+            Some(GameCommand::Arm(_))
+        ));
         let mut main = window(10, VALORANT, true);
         main.hwnd = 999;
         assert_eq!(focus(&mut c, main, t), None, "the same game: no new arm");
@@ -1359,7 +1363,10 @@ mod tests {
         assert!(matches!(c.wanted(), Wanted::Game(g) if g.hwnd == 999));
         assert_eq!(c.exit_watch(), Some(10));
         let notes = c.take_notes();
-        assert!(notes.last().is_some_and(|n| n.contains("stays armed")), "{notes:?}");
+        assert!(
+            notes.last().is_some_and(|n| n.contains("stays armed")),
+            "{notes:?}"
+        );
 
         // Focus on the armed window again: no other window to move to. When it closes, the
         // game is released, and its next window with focus arms it.
@@ -1386,7 +1393,10 @@ mod tests {
         assert!(matches!(c.manual_off(), Some(GameCommand::Disarm(_))));
         focus(&mut c, window(2, FN8_UI, false), t);
         let cmd = c.manual_on();
-        assert!(matches!(&cmd, Some(GameCommand::Arm(g)) if g.pid == 10), "{cmd:?}");
+        assert!(
+            matches!(&cmd, Some(GameCommand::Arm(g)) if g.pid == 10),
+            "{cmd:?}"
+        );
         assert!(matches!(c.wanted(), Wanted::Game(g) if g.pid == 10));
 
         // The tray `Auto` does the same, with the last window of the game.
@@ -1395,7 +1405,7 @@ mod tests {
         other.hwnd = 777;
         assert_eq!(focus(&mut c, other, t), None, "the stopped game stays off");
         focus(&mut c, window(1, EXPLORER, true), t);
-        let cmd = c.auto();
+        let cmd = c.set_mode(BufferMode::Auto);
         assert!(
             matches!(&cmd, Some(GameCommand::Arm(g)) if g.pid == 10 && g.hwnd == 777),
             "{cmd:?}"
@@ -1425,7 +1435,9 @@ mod tests {
         assert_eq!(focus(&mut c, window(10, VALORANT, true), t), None);
         let notes = c.take_notes();
         assert!(
-            notes.iter().any(|n| n.contains("the buffer is Off until you turn it on")),
+            notes
+                .iter()
+                .any(|n| n.contains("the buffer is Off until you select Auto or On")),
             "{notes:?}"
         );
 
@@ -1446,13 +1458,23 @@ mod tests {
         // knows (in a window) arms when the scan ends.
         for rules in [AUTO, MANUAL] {
             let starter = FakeStarter::default();
-            let mut c = GameController::new(GamesConfig::default(), rules, Box::new(starter));
+            let mut c = GameController::new(
+                GamesConfig::default(),
+                rules,
+                BufferMode::Auto,
+                Box::new(starter),
+            );
             c.request_scan(t);
             let cmd = focus(&mut c, window(10, VALORANT, false), t);
             assert_eq!(armed_name(cmd).as_deref(), Some("VALORANT"), "{rules:?}");
 
             let starter = FakeStarter::default();
-            let mut c = GameController::new(GamesConfig::default(), rules, Box::new(starter));
+            let mut c = GameController::new(
+                GamesConfig::default(),
+                rules,
+                BufferMode::Auto,
+                Box::new(starter),
+            );
             c.request_scan(t);
             let quiet = window(50, r"E:\Games\Quiet\quiet.exe", false);
             assert_eq!(focus(&mut c, quiet, t), None);
@@ -1468,7 +1490,12 @@ mod tests {
 
             // An unknown fullscreen game before the first scan ends: at most 1 s later.
             let starter = FakeStarter::default();
-            let mut c = GameController::new(GamesConfig::default(), rules, Box::new(starter));
+            let mut c = GameController::new(
+                GamesConfig::default(),
+                rules,
+                BufferMode::Auto,
+                Box::new(starter),
+            );
             c.request_scan(t);
             let unknown = window(70, r"E:\Games\Loud\loud.exe", true);
             assert_eq!(focus(&mut c, unknown, t), None);
@@ -1477,16 +1504,41 @@ mod tests {
             assert_eq!(armed_name(cmd).as_deref(), Some("loud"));
         }
 
-        // The tray `Off` stops detection with each rule; `Auto` arms the game in front.
+        // Need 11 and 12 of spec section 21.14: `Off` from each state (a game, `Auto`, the
+        // desktop) holds with each rule until `Auto` or `On`; `Auto` arms the game in front
+        // at once.
         for rules in [AUTO, AUTO_DESKTOP, MANUAL, MANUAL_DESKTOP] {
             let (mut c, _) = scanned_with(GamesConfig::default(), rules, t);
             focus(&mut c, window(10, VALORANT, true), t);
-            assert!(matches!(c.off_until_on(), Some(GameCommand::Disarm(_))));
+            assert!(matches!(
+                c.set_mode(BufferMode::Off),
+                Some(GameCommand::Disarm(_))
+            ));
             assert_eq!(c.wanted(), Wanted::Nothing, "{rules:?}");
             assert_eq!(focus(&mut c, window(11, VALORANT, true), t), None);
-            assert_eq!(c.set_rules(rules), None, "a reload keeps the Off");
+            c.set_rules(rules);
             assert_eq!(c.wanted(), Wanted::Nothing, "{rules:?}");
-            assert_eq!(armed_name(c.auto()).as_deref(), Some("VALORANT"));
+            assert_eq!(
+                armed_name(c.set_mode(BufferMode::Auto)).as_deref(),
+                Some("VALORANT")
+            );
+
+            // From the desktop and from `Auto` without a game.
+            exited(&mut c, 11, t);
+            focus(&mut c, window(1, EXPLORER, true), t);
+            assert_eq!(c.set_mode(BufferMode::On), None);
+            assert_eq!(c.wanted(), Wanted::Desktop, "{rules:?}");
+            assert_eq!(c.set_mode(BufferMode::Auto), None);
+            let auto_desktop = if rules.desktop {
+                Wanted::Desktop
+            } else {
+                Wanted::Nothing
+            };
+            assert_eq!(c.wanted(), auto_desktop, "{rules:?}");
+            assert_eq!(c.set_mode(BufferMode::Off), None);
+            assert_eq!(c.wanted(), Wanted::Nothing, "{rules:?}");
+            assert!(!c.is_enabled());
+            assert_eq!(c.mode(), BufferMode::Off);
         }
     }
 
@@ -1509,7 +1561,10 @@ mod tests {
             lines(&mut c, window(1, EXPLORER, true)),
             "Auto: explorer.exe, process 1 does not arm: it is no game (index file).",
         );
-        assert_eq!(lines(&mut c, window(1, EXPLORER, true)), Vec::<String>::new());
+        assert_eq!(
+            lines(&mut c, window(1, EXPLORER, true)),
+            Vec::<String>::new()
+        );
         one(
             lines(&mut c, window(5, r"C:\Tools\notes.exe", false)),
             "does not arm: an unknown program without a fullscreen window",
@@ -1538,11 +1593,14 @@ mod tests {
             "does not arm: you turned the buffer off for this game, until it closes.",
         );
         c.manual_on();
-        one(c.take_notes(), "Overwatch (Overwatch.exe, process 30) arms again");
-        c.off_until_on();
+        one(
+            c.take_notes(),
+            "Overwatch (Overwatch.exe, process 30) arms again",
+        );
+        c.set_mode(BufferMode::Off);
         one(
             lines(&mut c, window(10, VALORANT, true)),
-            "does not arm: the buffer is Off until you turn it on.",
+            "does not arm: the buffer is Off until you select Auto or On.",
         );
     }
 

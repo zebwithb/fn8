@@ -92,14 +92,15 @@ impl Watchdog {
         self.restart = Some((now, reason));
     }
 
-    /// The health for `Status.health`.
+    /// The health for `Status.health`: `restarting` from the restart until the new buffer
+    /// gives video (the main loop sets the state before the restart starts).
     pub fn health(&self) -> BufferHealth {
         match (&self.restart, self.got_packets) {
-            (_, false) => BufferHealth::Starting,
-            (Some((_, reason)), true) => BufferHealth::Restarted {
+            (Some((_, reason)), false) => BufferHealth::Restarting {
                 reason: reason.clone(),
             },
-            (None, true) => BufferHealth::Ok,
+            (None, false) => BufferHealth::Starting,
+            (_, true) => BufferHealth::Ok,
         }
     }
 }
@@ -149,15 +150,15 @@ mod tests {
         assert_eq!(at - stalled, STALL_AFTER);
 
         dog.restarted(now, "no video packet for 5 s".into());
-        assert_eq!(dog.health(), BufferHealth::Starting);
-        let (verdict, now) = run(&mut dog, now, Duration::from_secs(3), true, true);
-        assert_eq!(verdict, None);
         assert_eq!(
             dog.health(),
-            BufferHealth::Restarted {
+            BufferHealth::Restarting {
                 reason: "no video packet for 5 s".into()
             }
         );
+        let (verdict, now) = run(&mut dog, now, Duration::from_secs(3), true, true);
+        assert_eq!(verdict, None);
+        assert_eq!(dog.health(), BufferHealth::Ok);
 
         // The second stall: the error, with the reason.
         let stalled = now;

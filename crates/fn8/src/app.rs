@@ -51,7 +51,9 @@ use crate::recorder::{
     release_device,
 };
 use crate::save::{NoClip, SaveTarget, SavedClip, save_clip, save_stopped_clip};
-use crate::settings::{DESKTOP_NAME, ReloadPlan, RunSettings, config_path, load_config, resolve};
+use crate::settings::{
+    DESKTOP_NAME, ReloadPlan, RunSettings, config_path, load_config, resolve, save_buffer_mode,
+};
 use crate::win::{
     InstanceLock, MemoryUse, cpu_time, keep_mta_alive, memory_use, route_ctrl_c, trim_working_set,
     wait_for_exit,
@@ -238,9 +240,11 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
 
     let device = AudioDevice::new(watch_audio_devices(&settings));
 
+    let start_mode = settings.buffer_mode;
     let mut games = GameController::new(
         settings.games.clone(),
         buffer_rules(&settings),
+        settings.buffer_mode,
         Box::new(scanner),
     );
     if settings.capture_foreground {
@@ -298,6 +302,8 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         watchdog: None,
         failure: None,
         shown_mode: None,
+        saved_mode: start_mode,
+        buffer_restarts: 0,
         last_open: None,
         told_larger: None,
         setup_cpu: Duration::ZERO,
@@ -746,6 +752,10 @@ struct LiveController {
     failure: Option<String>,
     /// The check mark of the tray now.
     shown_mode: Option<BufferMode>,
+    /// The mode in `capture.buffer_mode`: the start mode, then the last mode that fn8 wrote.
+    saved_mode: BufferMode,
+    /// `Status.buffer_restarts`: the restarts of the buffer since the start.
+    buffer_restarts: u32,
     /// The last time that a click on the icon opened the app.
     last_open: Option<Instant>,
     /// The game process whose window larger than its monitor fn8 reported, so it reports it
@@ -978,6 +988,9 @@ impl LiveController {
         }
         let Some(target) = wanted else {
             self.stop_recorder(why);
+            if self.is_watching() {
+                say!("fn8 waits for a game.");
+            }
             self.show_rest(tray_model, tray);
             return true;
         };
@@ -995,10 +1008,9 @@ impl LiveController {
     }
 
     /// Shows the state without a buffer in the tray: `Auto` while fn8 waits for a game,
-    /// else `Off`.
+    /// else `Off`. Writes no line.
     fn show_rest(&self, tray_model: &mut TrayStateMachine, tray: Option<&Tray>) {
         let fx = if self.is_watching() {
-            say!("fn8 waits for a game.");
             tray_model.on_event(TrayEvent::WaitingForGame(WAITING_FOR.into()))
         } else {
             tray_model.on_event(TrayEvent::BufferStopped)
@@ -1034,8 +1046,18 @@ impl LiveController {
         self.watchdog = None;
     }
 
-    /// The health check found no video for 5 s: starts the buffer again for the same target
-    /// once. Returns `false` when fn8 must stop.
+    /// The game or `the desktop`, for the tooltips of the health check.
+    fn source_words(&self) -> String {
+        match &self.target {
+            Some(BufferTarget::Game(game)) => game.name.clone(),
+            _ => "the desktop".to_owned(),
+        }
+    }
+
+    /// The health check found no video for 5 s: `Status.health` is `restarting` at once (the
+    /// app and the tray get it before the restart), then fn8 starts the buffer again for the
+    /// same target. The health check keeps its memory of this restart. Returns `false` when
+    /// fn8 must stop.
     fn health_restart(
         &mut self,
         reason: String,
@@ -1046,18 +1068,32 @@ impl LiveController {
             return true;
         };
         say!("Health check: {reason}. fn8 starts the buffer again once. Older clips are lost.");
+        self.buffer_restarts += 1;
+        let mut dog = self
+            .watchdog
+            .take()
+            .unwrap_or_else(|| Watchdog::new(Instant::now()));
+        dog.restarted(Instant::now(), reason.clone());
+        self.watchdog = Some(dog.clone());
+        let restarting = TrayEvent::Restarting {
+            source: self.source_words(),
+        };
+        let fx = tray_model.on_event(restarting.clone());
+        apply_effects(tray, &fx);
+        self.publish_status(tray_model, tray, false);
+
         self.stop_recorder(&reason);
-        match self.start_recorder(target.clone()) {
+        match self.start_recorder(target) {
             Ok(status) => {
-                if let Some(dog) = self.watchdog.as_mut() {
-                    dog.restarted(Instant::now(), reason);
-                }
-                let fx = tray_model.on_event(TrayEvent::BufferStarted(status));
+                dog.restarted(Instant::now(), reason);
+                self.watchdog = Some(dog);
+                tray_model.on_event(TrayEvent::BufferStarted(status));
+                // The tooltip says `restarting` until video comes.
+                let fx = tray_model.on_event(restarting);
                 apply_effects(tray, &fx);
                 true
             }
-            Err(err) => self.start_failed(
-                &target,
+            Err(err) => self.health_fail(
                 format!("{reason}; the restart failed: {err:#}"),
                 tray_model,
                 tray,
@@ -1065,9 +1101,9 @@ impl LiveController {
         }
     }
 
-    /// The health check found no video again after its restart: the buffer stops, and the
-    /// error state shows `reason` in the tray and the app (`Status.health` is `failed`).
-    /// Returns `false` when fn8 must stop.
+    /// The health check found no video again after its restart (or the restart did not
+    /// start): the buffer stops, `Status.error` is `No video`, `Status.health` is `failed`
+    /// with `reason`, and the tray shows the Error icon. Returns `false` when fn8 must stop.
     fn health_fail(
         &mut self,
         reason: String,
@@ -1076,12 +1112,24 @@ impl LiveController {
     ) -> bool {
         say!("Health check: {reason}. fn8 stops the buffer. Paste this line to the developer.");
         play_error(&self.sounds, self.settings.volume);
+        let source = self.source_words();
         self.stop_recorder(&reason);
         self.video_failed = true;
-        self.failure = Some(reason.clone());
-        let fx = tray_model.on_event(TrayEvent::VideoStopped(reason));
+        self.failure = Some(reason);
+        let fx = tray_model.on_event(TrayEvent::NoVideo { source });
         apply_effects(tray, &fx);
         !self.stop_on_failure()
+    }
+
+    /// After a restart of the health check: when video comes again, the tooltip shows the
+    /// buffer again (it said `restarting`).
+    fn after_restart_video(&self, tray_model: &mut TrayStateMachine, tray: Option<&Tray>) {
+        if let Some(rec) = &self.recorder {
+            let fx = tray_model.on_event(TrayEvent::CaptureChanged {
+                label: buffer_label(&self.buffer_name, rec),
+            });
+            apply_effects(tray, &fx);
+        }
     }
 
     /// Starts the buffer again for the same target with the current settings (config
@@ -1185,7 +1233,8 @@ impl LiveController {
     /// running recorder is `Buffering` (`Saving` during a save, `Error` after a save error),
     /// and without a recorder the state is never `Buffering`.
     fn status(&self, tray_model: &TrayStateMachine) -> Status {
-        let tray_error = tray_model.state() == RecorderState::Error && !tray_model.off_notice_active();
+        let tray_error =
+            tray_model.state() == RecorderState::Error && !tray_model.off_notice_active();
         let state = match &self.recorder {
             Some(_) if self.saver.is_busy() => RecorderState::Saving,
             Some(_) if tray_error => RecorderState::Error,
@@ -1225,6 +1274,8 @@ impl LiveController {
             },
             last_press: self.presses.last().cloned(),
             health,
+            buffer_restarts: self.buffer_restarts,
+            buffer_mode: self.games.mode(),
             version: self.version.clone(),
         }
     }
@@ -1240,7 +1291,7 @@ impl LiveController {
     /// `Event::Error`.
     fn publish_status(&mut self, tray_model: &TrayStateMachine, tray: Option<&Tray>, force: bool) {
         let status = self.status(tray_model);
-        let mode = Shown::of(&status).mode();
+        let mode = status.buffer_mode;
         if force || self.shown_mode != Some(mode) {
             show_mode(tray, mode);
             self.shown_mode = Some(mode);
@@ -1284,6 +1335,23 @@ impl LiveController {
             action,
         );
         say!("{line}");
+        self.save_mode();
+    }
+
+    /// Writes the selected mode to `capture.buffer_mode` when it changed, so a restart of the
+    /// recorder starts in it. A failed write leaves one line and the running mode as it is.
+    fn save_mode(&mut self) {
+        let mode = self.games.saved_mode();
+        if mode == self.saved_mode {
+            return;
+        }
+        let Some(path) = self.config_file.as_deref() else {
+            return;
+        };
+        match save_buffer_mode(path, mode) {
+            Ok(()) => self.saved_mode = mode,
+            Err(e) => say!("The buffer mode was not saved in the config: {e:#}"),
+        }
     }
 
     /// `Open fn8` and `Settings` of the tray, and a click on the icon: the running app shows
@@ -1331,12 +1399,12 @@ impl LiveController {
         match request {
             Request::GetStatus => self.publish_status(tray_model, tray, true),
             Request::SetBuffer { on } => {
-                let action = if on {
-                    BufferAction::On
-                } else {
-                    BufferAction::Off
-                };
+                let action = BufferAction::of_switch(on);
                 self.buffer_request(Source::App, action, tray_model, tray);
+                self.publish_status(tray_model, tray, true);
+            }
+            Request::SetBufferMode { mode } => {
+                self.buffer_request(Source::App, BufferAction::Mode(mode), tray_model, tray);
                 self.publish_status(tray_model, tray, true);
             }
             Request::SaveNow => {
@@ -1544,38 +1612,34 @@ impl BufferControl for Requester<'_> {
 
     fn apply(&mut self, action: BufferAction) {
         let ctrl = &mut *self.ctrl;
+        // A request of the user ends an error state of a buffer that no longer runs: the
+        // rest state shows, unless the buffer that this request starts fails again.
+        if ctrl.recorder.is_none() && self.tray_model.state() == RecorderState::Error {
+            ctrl.failure = None;
+            let fx = self.tray_model.on_event(TrayEvent::BufferStopped);
+            apply_effects(self.tray, &fx);
+        }
         let why = match action {
-            BufferAction::On => {
-                ctrl.games.manual_on();
-                "you turned it on"
+            BufferAction::Mode(BufferMode::Off) => {
+                ctrl.games.set_mode(BufferMode::Off);
+                "you selected Off"
             }
-            BufferAction::Off => {
+            BufferAction::Mode(BufferMode::Auto) => {
+                ctrl.games.set_mode(BufferMode::Auto);
+                "you selected Auto"
+            }
+            BufferAction::Mode(BufferMode::On) => {
+                ctrl.games.set_mode(BufferMode::On);
+                "you selected On"
+            }
+            BufferAction::SwitchOff => {
                 ctrl.games.manual_off();
                 "you turned it off"
             }
-            BufferAction::OffUntilOn => {
-                ctrl.games.off_until_on();
-                "you turned it off until you turn it on"
-            }
-            BufferAction::Auto => {
-                ctrl.games.auto();
-                "you chose Auto"
-            }
         };
         ctrl.follow_games(why, self.tray_model, self.tray);
-        // A request of the user ends an error state that no buffer shows any more.
-        if action != BufferAction::On && ctrl.recorder.is_none() {
-            let watching = ctrl.is_watching();
-            let shows_rest = self.tray_model.state() == RecorderState::Off
-                && (self.tray_model.icon() == TrayIcon::Auto) == watching;
-            if !shows_rest {
-                let fx = self.tray_model.on_event(if watching {
-                    TrayEvent::WaitingForGame(WAITING_FOR.into())
-                } else {
-                    TrayEvent::BufferStopped
-                });
-                apply_effects(self.tray, &fx);
-            }
+        if ctrl.recorder.is_none() && self.tray_model.state() == RecorderState::Off {
+            ctrl.show_rest(self.tray_model, self.tray);
         }
     }
 }
@@ -1730,6 +1794,7 @@ fn main_loop(
         {
             match ctrl.start_recorder(target.clone()) {
                 Ok(status) => {
+                    ctrl.buffer_restarts += 1;
                     say!("The GPU works again: the buffer runs.");
                     let fx = tray_model.on_event(TrayEvent::BufferStarted(status));
                     apply_effects(tray, &fx);
@@ -1776,6 +1841,7 @@ fn main_loop(
                     }
                 }
                 Health::Restarted(reason) => {
+                    ctrl.buffer_restarts += 1;
                     say!(
                         "Video stopped ({reason}). fn8 restarted the buffer. Older clips are lost."
                     );
@@ -1817,18 +1883,32 @@ fn main_loop(
         }
 
         // The health check: while a buffer runs, its ring must get video packets.
-        if let (Some(rec), Some(dog)) = (&ctrl.recorder, &mut ctrl.watchdog) {
-            let fresh = rec.ring().wait_for(qpc_now() - FRESH_PACKET, Duration::ZERO);
-            // A window capture of a game that is not in front waits for its first frame.
-            let waits_for_window = matches!(
-                rec.config().video,
-                VideoInput::Capture {
-                    target: CaptureTarget::Window(_),
-                    ..
-                }
-            ) && rec.stats().frames_captured == 0
-                && !ctrl.games.armed_has_focus();
-            let healthy = match dog.check(now, fresh, !waits_for_window) {
+        let checked = match (&ctrl.recorder, &mut ctrl.watchdog) {
+            (Some(rec), Some(dog)) => {
+                let fresh = rec
+                    .ring()
+                    .wait_for(qpc_now() - FRESH_PACKET, Duration::ZERO);
+                // A window capture of a game that is not in front waits for its first frame.
+                let waits_for_window = matches!(
+                    rec.config().video,
+                    VideoInput::Capture {
+                        target: CaptureTarget::Window(_),
+                        ..
+                    }
+                ) && rec.stats().frames_captured == 0
+                    && !ctrl.games.armed_has_focus();
+                let before = dog.health();
+                let verdict = dog.check(now, fresh, !waits_for_window);
+                Some((before, dog.health(), verdict))
+            }
+            _ => None,
+        };
+        if let Some((before, after, verdict)) = checked {
+            if matches!(before, BufferHealth::Restarting { .. }) && after == BufferHealth::Ok {
+                say!("Health check: the buffer gets video again after the restart.");
+                ctrl.after_restart_video(tray_model, tray);
+            }
+            let healthy = match verdict {
                 Verdict::Fine => true,
                 Verdict::Restart(reason) => ctrl.health_restart(reason, tray_model, tray),
                 Verdict::Fail(reason) => ctrl.health_fail(reason, tray_model, tray),

@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::config::BufferMode;
 use crate::events::RecorderState;
 
 /// Base name of the pipe. The transport adds the user name, so each Windows user has one pipe.
@@ -16,8 +17,17 @@ pub const PIPE_BASE_NAME: &str = "fn8";
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Request {
     GetStatus,
+    /// The switch of the window with 2 cells (section 17): `on` true is the same as
+    /// `SetBufferMode { mode: on }`; `on` false stops the buffer by the rules of
+    /// `capture.auto_buffer`.
     SetBuffer {
         on: bool,
+    },
+    /// Selects the state of the buffer: `off`, `auto` or `on` (`design/v2/spec.md` section
+    /// 21.8). The answer is the `Status` after it; a request that changes nothing answers with
+    /// the true `Status` too. The recorder keeps the mode in `capture.buffer_mode`.
+    SetBufferMode {
+        mode: BufferMode,
     },
     SaveNow,
     ReloadConfig,
@@ -32,6 +42,9 @@ pub enum Request {
     Quit,
 }
 
+// One event for each change of the state, never in a hot loop: a `Box` would only change the
+// patterns of each reader.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
@@ -63,23 +76,24 @@ pub enum Screen {
     Settings,
 }
 
-/// Whether the running buffer gets video (`docs/workplan/WP-R3.md`, item 4). JSON: an
-/// object with the tag `kind`.
+/// Whether the running buffer gets video (`docs/workplan/WP-R3.md`, item 4,
+/// `design/v2/spec.md` section 21.7). JSON: an object with the tag `kind`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum BufferHealth {
     /// No buffer runs. Also the value of a recorder of an older version.
     #[default]
     Idle,
-    /// The buffer runs and waits for its first video packet.
+    /// The buffer started and waits for its first video packet.
     Starting,
     /// Video packets arrive.
     Ok,
-    /// No video packet came for 5 s (`reason`): fn8 started the buffer again once, and
-    /// packets arrive again. It goes back to `ok` after 60 s without a new stall.
-    Restarted { reason: String },
-    /// No video packet came again after the restart: the buffer stopped, and `state` is
-    /// `error` with the same `reason`.
+    /// No video packet came for 5 s (`reason`): fn8 starts the buffer again, from that moment
+    /// until the new buffer gives video (then `ok`) or does not (then `failed`). `state`
+    /// stays `buffering`.
+    Restarting { reason: String },
+    /// The restart did not help: the buffer stopped, `state` is `error`, and `error` is the
+    /// short reason `No video`. `reason` is the long reason for the log.
     Failed { reason: String },
 }
 
@@ -115,6 +129,16 @@ pub struct Status {
     /// field: it reads as `idle`.
     #[serde(default)]
     pub health: BufferHealth,
+    /// The buffer restarts since the recorder started: by the health check, and by the
+    /// video check of the recorder (a lost GPU device included). A recorder of an older
+    /// version sends no such field: it reads as 0.
+    #[serde(default)]
+    pub buffer_restarts: u32,
+    /// The state of the buffer that the user selected: the bullet of the tray and the cell of
+    /// the window. `off` also while the switch of the window holds a game off until it closes.
+    /// A recorder of an older version sends no such field: it reads as `auto`.
+    #[serde(default)]
+    pub buffer_mode: BufferMode,
     /// The version of the running recorder (`version.json` next to `fn8.exe`, else the
     /// version of the crate), for example `0.1.238`. The app starts a recorder of another
     /// version again. A recorder of an older version sends no such field: it reads as "".
@@ -280,29 +304,43 @@ mod tests {
         assert_eq!(text, r#"{"kind":"save_failed","reason":"disk full"}"#);
     }
 
-    /// WP-R3: the health and the version of the recorder, and the 2 events of the tray. An
-    /// app reads the status of an older recorder, and an older app reads the new status.
+    /// WP-R3: the health, the restarts, the mode and the version of the recorder, the request
+    /// of the mode, and the 2 events of the tray. An app reads the status of an older
+    /// recorder, and an older app reads the new status.
     #[test]
-    fn health_version_and_the_tray_events_go_over_the_pipe() {
+    fn health_mode_version_and_the_tray_events_go_over_the_pipe() {
         let old = r#"{"state":"buffering","game":null,"clip_seconds":30,"limit_bytes":20000000,"encoder":"","error":null}"#;
         let status: Status = serde_json::from_str(old).unwrap();
-        assert_eq!((status.health, status.version.as_str()), (BufferHealth::Idle, ""));
+        assert_eq!(status.health, BufferHealth::Idle);
+        assert_eq!(
+            (
+                status.buffer_restarts,
+                status.buffer_mode,
+                status.version.as_str()
+            ),
+            (0, BufferMode::Auto, "")
+        );
 
         let new = Status {
             state: RecorderState::Error,
-            error: Some("no video packet for 5 s after a restart".into()),
+            error: Some("No video".into()),
             health: BufferHealth::Failed {
                 reason: "no video packet for 5 s after a restart".into(),
             },
+            buffer_restarts: 2,
+            buffer_mode: BufferMode::On,
             version: "0.1.240".into(),
             ..Status::default()
         };
         let text = serde_json::to_string(&Event::Status(new.clone())).unwrap();
-        assert!(
-            text.contains(r#""health":{"kind":"failed","reason":"no video packet for 5 s after a restart"}"#),
-            "{text}"
-        );
-        assert!(text.contains(r#""version":"0.1.240""#), "{text}");
+        for part in [
+            r#""health":{"kind":"failed","reason":"no video packet for 5 s after a restart"}"#,
+            r#""buffer_restarts":2"#,
+            r#""buffer_mode":"on""#,
+            r#""version":"0.1.240""#,
+        ] {
+            assert!(text.contains(part), "{part} in {text}");
+        }
         assert_eq!(
             serde_json::from_str::<Event>(&text).unwrap(),
             Event::Status(new)
@@ -315,13 +353,29 @@ mod tests {
             (BufferHealth::Starting, r#"{"kind":"starting"}"#),
             (BufferHealth::Ok, r#"{"kind":"ok"}"#),
             (
-                BufferHealth::Restarted {
+                BufferHealth::Restarting {
                     reason: "no video packet for 5 s".into(),
                 },
-                r#"{"kind":"restarted","reason":"no video packet for 5 s"}"#,
+                r#"{"kind":"restarting","reason":"no video packet for 5 s"}"#,
             ),
         ] {
             assert_eq!(serde_json::to_string(&health).unwrap(), json);
+        }
+
+        for (mode, json) in [
+            (
+                BufferMode::Off,
+                r#"{"type":"set_buffer_mode","mode":"off"}"#,
+            ),
+            (
+                BufferMode::Auto,
+                r#"{"type":"set_buffer_mode","mode":"auto"}"#,
+            ),
+            (BufferMode::On, r#"{"type":"set_buffer_mode","mode":"on"}"#),
+        ] {
+            let request = Request::SetBufferMode { mode };
+            assert_eq!(serde_json::to_string(&request).unwrap(), json);
+            assert_eq!(serde_json::from_str::<Request>(json).unwrap(), request);
         }
 
         let show = Event::ShowWindow {
@@ -335,6 +389,9 @@ mod tests {
             serde_json::from_str::<Event>(r#"{"type":"show_window"}"#).unwrap(),
             Event::ShowWindow { screen: None }
         );
-        assert_eq!(serde_json::to_string(&Event::Exit).unwrap(), r#"{"type":"exit"}"#);
+        assert_eq!(
+            serde_json::to_string(&Event::Exit).unwrap(),
+            r#"{"type":"exit"}"#
+        );
     }
 }

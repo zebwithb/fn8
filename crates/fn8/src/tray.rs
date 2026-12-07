@@ -106,6 +106,16 @@ pub enum TooltipKind<'a> {
     },
     /// Short notice shown when save is pressed while the buffer is off.
     BufferOffNotice,
+    /// No video for 5 s: fn8 restarts the buffer (`design/v2/spec.md` section 21.8).
+    Restarting {
+        /// The game, or `the desktop`.
+        source: &'a str,
+    },
+    /// The restart did not help: the state Error with the short reason `No video`.
+    NoVideo {
+        /// The game, or `the desktop`.
+        source: &'a str,
+    },
 }
 
 /// Formats `bytes` in decimal megabytes without trailing zeros: `20_000_000` gives `"20"`,
@@ -196,8 +206,37 @@ pub fn format_tooltip(ctx: &TooltipContext, kind: &TooltipKind<'_>) -> String {
             }
         }
         TooltipKind::BufferOffNotice => "fn8: buffer is off".to_string(),
+        TooltipKind::Restarting { source } => {
+            fit_name("fn8: no video from ", source, ", restarting")
+        }
+        TooltipKind::NoVideo { source } => fit_name(&format!("fn8: {NO_VIDEO} from "), source, ""),
     };
     truncate_tooltip(&raw)
+}
+
+/// The short reason of `Status.error` after a restart that did not help (need 10 of
+/// `design/v2/spec.md` section 21.14: 24 characters or fewer).
+pub const NO_VIDEO: &str = "No video";
+
+/// `before`, `name` and `after` in at most [`MAX_TOOLTIP_UTF16`] UTF-16 code units: a long
+/// name is cut and ends with `…`, never the text after it.
+fn fit_name(before: &str, name: &str, after: &str) -> String {
+    let name = name.trim();
+    let room = MAX_TOOLTIP_UTF16
+        .saturating_sub(before.encode_utf16().count() + after.encode_utf16().count());
+    if name.encode_utf16().count() <= room {
+        return format!("{before}{name}{after}");
+    }
+    let mut cut = String::new();
+    let mut used = 0;
+    for ch in name.chars() {
+        if used + ch.len_utf16() > room.saturating_sub(1) {
+            break;
+        }
+        cut.push(ch);
+        used += ch.len_utf16();
+    }
+    format!("{before}{}…{after}", cut.trim_end())
 }
 
 /// What a started buffer records, for the tooltip.
@@ -237,6 +276,17 @@ pub enum TrayEvent {
     OffNoticeExpired,
     /// The video pipeline stopped and could not recover.
     VideoStopped(String),
+    /// No video for 5 s: fn8 restarts the buffer. The icon of Buffering stays; only the
+    /// tooltip says it (`design/v2/spec.md` section 21.8, rule 1).
+    Restarting {
+        /// The game, or `the desktop`.
+        source: String,
+    },
+    /// The restart did not help: the state Error with [`NO_VIDEO`].
+    NoVideo {
+        /// The game, or `the desktop`.
+        source: String,
+    },
     /// The buffer was stopped by the user.
     BufferStopped,
 }
@@ -324,12 +374,10 @@ impl TrayStateMachine {
         &self.tooltip
     }
 
-
     /// Whether the temporary 1-second "buffer is off" error notice is active.
     pub const fn off_notice_active(&self) -> bool {
         self.off_notice_active
     }
-
 
     /// Returns the initial [`TrayEffect`] to push the starting state to the tray.
     pub fn initial_effect(&self) -> TrayEffect {
@@ -413,6 +461,24 @@ impl TrayStateMachine {
                 self.tooltip =
                     format_tooltip(&self.context, &TooltipKind::Error { reason: &reason });
                 self.error = reason;
+                vec![self.current_set_state()]
+            }
+            TrayEvent::Restarting { source } => {
+                self.buffer_running = true;
+                self.waiting_for = None;
+                self.off_notice_active = false;
+                self.state = RecorderState::Buffering;
+                self.tooltip =
+                    format_tooltip(&self.context, &TooltipKind::Restarting { source: &source });
+                vec![self.current_set_state()]
+            }
+            TrayEvent::NoVideo { source } => {
+                self.buffer_running = false;
+                self.off_notice_active = false;
+                self.state = RecorderState::Error;
+                self.tooltip =
+                    format_tooltip(&self.context, &TooltipKind::NoVideo { source: &source });
+                self.error = NO_VIDEO.into();
                 vec![self.current_set_state()]
             }
             TrayEvent::BufferStopped => {
@@ -500,7 +566,7 @@ pub fn tray_action(cmd: TrayCommand) -> TrayAction {
     match cmd {
         TrayCommand::OpenApp => TrayAction::Open(None),
         TrayCommand::OpenSettings => TrayAction::Open(Some(Screen::Settings)),
-        TrayCommand::SetBuffer(mode) => TrayAction::Buffer(BufferAction::of_mode(mode)),
+        TrayCommand::SetBuffer(mode) => TrayAction::Buffer(BufferAction::Mode(mode)),
         TrayCommand::Restart => TrayAction::Restart,
         TrayCommand::Exit => TrayAction::Exit,
     }
@@ -989,9 +1055,9 @@ mod tests {
         );
         assert!(app_args(None).is_empty());
         for (mode, action) in [
-            (BufferMode::Off, BufferAction::OffUntilOn),
-            (BufferMode::Auto, BufferAction::Auto),
-            (BufferMode::On, BufferAction::On),
+            (BufferMode::Off, BufferAction::Mode(BufferMode::Off)),
+            (BufferMode::Auto, BufferAction::Mode(BufferMode::Auto)),
+            (BufferMode::On, BufferAction::Mode(BufferMode::On)),
         ] {
             assert_eq!(
                 tray_action(TrayCommand::SetBuffer(mode)),
@@ -1000,5 +1066,39 @@ mod tests {
         }
         assert_eq!(tray_action(TrayCommand::Restart), TrayAction::Restart);
         assert_eq!(tray_action(TrayCommand::Exit), TrayAction::Exit);
+    }
+
+    /// Need 15 of spec section 21.14: during a restart the icon of Buffering stays and the
+    /// tooltip says it; after a restart that did not help, the icon of Error, the tooltip
+    /// with the game, and the short reason `No video` (24 characters or fewer). A long name
+    /// is cut, not the end of the text.
+    #[test]
+    fn restarting_and_no_video_keep_the_icon_and_say_it_in_the_tooltip() {
+        let mut sm = TrayStateMachine::new(ctx());
+        sm.on_event(TrayEvent::BufferStarted(status("VALORANT (window)", "")));
+        let fx = sm.on_event(TrayEvent::Restarting {
+            source: "VALORANT".into(),
+        });
+        assert_eq!(
+            fx,
+            vec![TrayEffect::SetState {
+                state: RecorderState::Buffering,
+                icon: TrayIcon::Buffering,
+                tooltip: "fn8: no video from VALORANT, restarting".into(),
+            }]
+        );
+        assert_eq!(sm.error(), None);
+        sm.on_event(TrayEvent::NoVideo {
+            source: "the desktop".into(),
+        });
+        assert_eq!(sm.icon(), TrayIcon::Error);
+        assert_eq!(sm.tooltip(), "fn8: No video from the desktop");
+        assert_eq!(sm.error(), Some(NO_VIDEO));
+        assert!(NO_VIDEO.chars().count() <= 24);
+
+        let long = "G".repeat(200);
+        let tip = format_tooltip(&ctx(), &TooltipKind::Restarting { source: &long });
+        assert_eq!(tip.encode_utf16().count(), MAX_TOOLTIP_UTF16);
+        assert!(tip.ends_with("…, restarting"), "{tip}");
     }
 }

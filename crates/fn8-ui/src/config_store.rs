@@ -72,6 +72,9 @@ pub fn update_config_toml(existing_toml: &str, config: &Config) -> Result<String
         cursor,
         auto_buffer,
         desktop,
+        // The recorder owns `capture.buffer_mode` (it writes each mode that the user selects):
+        // the app never writes it, so a stale value in the app cannot undo a tray click.
+        buffer_mode: _,
     } = capture;
     let t = section(root, "capture");
     set(t, "mode", Some(edit_value(mode)?));
@@ -275,7 +278,7 @@ mod tests {
 
     use fn8_types::budget::Resolution;
     use fn8_types::config::{
-        AudioSource, CaptureMode, EncodeProfile, EncoderSpeed, SizeMode, Theme,
+        AudioSource, BufferMode, CaptureMode, EncodeProfile, EncoderSpeed, SizeMode, Theme,
     };
     use fn8_types::edit::{SubtitleKind, SubtitlePosition, SubtitleSize, SubtitleStyle};
 
@@ -306,7 +309,8 @@ cap_bytes = 100000000000
 answer = 42
 ";
 
-    /// Every field differs from its default.
+    /// Every field differs from its default, but `capture.buffer_mode`, which the app never
+    /// writes.
     fn changed_config() -> Config {
         Config {
             clip: ClipConfig {
@@ -322,6 +326,7 @@ answer = 42
                 cursor: false,
                 auto_buffer: false,
                 desktop: true,
+                buffer_mode: BufferMode::Auto,
             },
             audio: AudioConfig {
                 source: AudioSource::Off,
@@ -634,5 +639,27 @@ check_online = false
         assert_eq!(read_config_file(&path).unwrap(), Config::default());
         write_config_file(&path, &changed_config()).unwrap();
         assert_eq!(read_config_file(&path).unwrap(), changed_config());
+    }
+
+    /// WP-R3: the recorder owns `capture.buffer_mode`. A write of the app with another (stale)
+    /// mode keeps the mode of the file, and a file without the key reads as `Auto` (an older
+    /// config) and gets no key from the app.
+    #[test]
+    fn the_app_never_writes_the_buffer_mode() {
+        let file = "[capture]\nbuffer_mode = \"off\" # the tray\ndesktop = true\n";
+        let mut config = parse_config(file).unwrap();
+        assert_eq!(config.capture.buffer_mode, BufferMode::Off);
+        config.capture.buffer_mode = BufferMode::On;
+        config.capture.max_fps = 30;
+        let text = update_config_toml(file, &config).unwrap();
+        assert!(text.contains("buffer_mode = \"off\" # the tray"), "{text}");
+        let reloaded = parse_config(&text).unwrap();
+        assert_eq!(reloaded.capture.buffer_mode, BufferMode::Off);
+        assert_eq!(reloaded.capture.max_fps, 30);
+
+        let old = parse_config(USER_FILE).unwrap();
+        assert_eq!(old.capture.buffer_mode, BufferMode::Auto);
+        let text = update_config_toml(USER_FILE, &changed_config()).unwrap();
+        assert!(!text.contains("buffer_mode"), "{text}");
     }
 }

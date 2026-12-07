@@ -5,8 +5,10 @@ use std::time::Duration;
 
 use anyhow::Context;
 use fn8_types::config::{
-    AudioConfig, AudioSource, CaptureMode, ClipEncode, Config, EncodeProfile, GamesConfig, SizeRule,
+    AudioConfig, AudioSource, BufferMode, CaptureMode, ClipEncode, Config, EncodeProfile,
+    GamesConfig, SizeRule,
 };
+use toml_edit::{DocumentMut, Item, Table, value};
 
 use crate::cli::Args;
 
@@ -25,10 +27,13 @@ pub struct RunSettings {
     pub capture_mode: CaptureMode,
     /// Arm on the window that has focus when fn8 starts, whatever it is (`--capture-foreground`).
     pub capture_foreground: bool,
-    /// The buffer follows the games: `capture.auto_buffer`.
+    /// What the Off of the switch with 2 cells does: `capture.auto_buffer`.
     pub auto_buffer: bool,
-    /// Record the desktop while no game runs: `capture.desktop`.
+    /// Record the desktop in `Auto` while no game runs: `capture.desktop`.
     pub desktop: bool,
+    /// The mode that the recorder starts in: `capture.buffer_mode` (a reload does not change
+    /// the running mode; only a request does).
+    pub buffer_mode: BufferMode,
     /// Clip length and ring length in seconds.
     pub seconds: u32,
     /// The encode settings: [`Config::clip_encode`] after `--limit-mb`. The size rule, the
@@ -80,6 +85,40 @@ pub fn load_config(path: Option<&Path>) -> anyhow::Result<Config> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
         Err(e) => Err(e).with_context(|| format!("cannot open {}", path.display())),
     }
+}
+
+/// Writes `mode` as `capture.buffer_mode` into the config file `path` and keeps every other
+/// key, value, comment and the order of the file (`toml_edit`). A missing file gets a file
+/// with this key only. The write goes to a temporary file first, then replaces the file, so
+/// a reader never sees half a file.
+pub fn save_buffer_mode(path: &Path, mode: BufferMode) -> anyhow::Result<()> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e).with_context(|| format!("cannot open {}", path.display())),
+    };
+    let mut doc: DocumentMut = text
+        .parse()
+        .with_context(|| format!("cannot read {}", path.display()))?;
+    let capture = doc
+        .entry("capture")
+        .or_insert_with(|| Item::Table(Table::new()))
+        .as_table_like_mut()
+        .context("capture in the config is not a table")?;
+    let word = match mode {
+        BufferMode::Off => "off",
+        BufferMode::Auto => "auto",
+        BufferMode::On => "on",
+    };
+    capture.insert("buffer_mode", value(word));
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)
+            .with_context(|| format!("cannot make the folder {}", dir.display()))?;
+    }
+    let part = path.with_extension("toml.part");
+    std::fs::write(&part, doc.to_string())
+        .with_context(|| format!("cannot write {}", part.display()))?;
+    std::fs::rename(&part, path).with_context(|| format!("cannot replace {}", path.display()))
 }
 
 /// Combines the config and the flags. `env` reads an environment variable (`USERPROFILE`,
@@ -141,6 +180,7 @@ pub fn resolve(
         capture_foreground: args.capture_foreground,
         auto_buffer: config.capture.auto_buffer,
         desktop: config.capture.desktop,
+        buffer_mode: config.capture.buffer_mode,
         seconds,
         encode,
         profile: config.clip.profile,
@@ -539,5 +579,55 @@ mod tests {
         config.storage.folder = Some(PathBuf::from(r"D:\clips"));
         let plan = ReloadPlan::between(&old, &settings(&config));
         assert!(plan.save_key && plan.reopen_library && !plan.rebuild);
+    }
+
+    /// WP-R3, the first write of the mode into an older config: a config of an earlier build
+    /// (no `buffer_mode`, `auto_buffer` and other values not at their defaults, comments and
+    /// an unknown key) reads as `Auto`. The write of `Off` keeps each other value, the
+    /// comments and the unknown key, and the file reads back with the new mode only.
+    #[test]
+    fn the_first_write_of_the_mode_keeps_every_other_value() {
+        let old = "# Sam's settings\n\
+            start_with_windows = true\n\
+            [clip]\nseconds = 45\nlimit_bytes = 50000000\nprofile = \"sharp\"\n\
+            [capture]\nmode = \"monitor\" # my choice\nmax_fps = 30\ncursor = false\n\
+            auto_buffer = false\ndesktop = true\n\
+            [audio]\nmicrophone = false\nmusic = false\n\
+            [hotkey]\nsave_vk = 120\n\
+            [games]\nauto_arm = false\nallow = [\"celeste.exe\"]\n\
+            [future]\nunknown = 7\n";
+        let before: Config = toml::from_str(old).unwrap();
+        assert_eq!(before.capture.buffer_mode, BufferMode::Auto);
+        assert!(!before.capture.auto_buffer && before.capture.desktop);
+        assert_ne!(before, Config::default());
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fn8").join("config.toml");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, old).unwrap();
+        save_buffer_mode(&path, BufferMode::Off).unwrap();
+
+        let text = std::fs::read_to_string(&path).unwrap();
+        let after = load_config(Some(&path)).unwrap();
+        let mut expected = before.clone();
+        expected.capture.buffer_mode = BufferMode::Off;
+        assert_eq!(after, expected);
+        for kept in ["# Sam's settings", "# my choice", "[future]", "unknown = 7"] {
+            assert!(text.contains(kept), "{kept} is gone: {text}");
+        }
+        assert_eq!(settings(&after).buffer_mode, BufferMode::Off);
+
+        // A second write changes the one key; a missing file gets that key only.
+        save_buffer_mode(&path, BufferMode::On).unwrap();
+        expected.capture.buffer_mode = BufferMode::On;
+        assert_eq!(load_config(Some(&path)).unwrap(), expected);
+        assert!(!path.with_extension("toml.part").exists());
+        let new = dir.path().join("new").join("config.toml");
+        save_buffer_mode(&new, BufferMode::Off).unwrap();
+        let fresh = load_config(Some(&new)).unwrap();
+        assert_eq!(fresh.capture.buffer_mode, BufferMode::Off);
+        let mut defaults = Config::default();
+        defaults.capture.buffer_mode = BufferMode::Off;
+        assert_eq!(fresh, defaults);
     }
 }

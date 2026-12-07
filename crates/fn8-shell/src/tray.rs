@@ -1,8 +1,9 @@
 //! System tray icon, context menu, and 1-second save flash for the recorder.
 //!
-//! The menu is [`MENU`] (`design/v2/spec.md` section 4): the title `fn8`, `Open fn8`, the 3
-//! states of the buffer, `Settings`, `Restart` and `Exit`. A left click and a double click on
-//! the icon send [`TrayCommand::OpenApp`]; a right click opens the menu.
+//! The menu is [`MENU`] (`design/v2/spec.md` section 21.8): the title `fn8`, `Open fn8` (the
+//! default item, bold), the group `Buffer` with the radio items `Off`, `Auto` and `On`,
+//! `Settings`, `Restart` and `Exit`. A left click and a double click on the icon send
+//! [`TrayCommand::OpenApp`]; a right click opens the menu.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -10,17 +11,16 @@ use std::sync::{Arc, Once};
 
 use crossbeam_channel::Sender;
 use fn8_types::events::RecorderState;
-use muda::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
-use tray_icon::{
-    Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
-};
+use muda::{CheckMenuItem, ContextMenu, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateIconFromResourceEx, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA,
-    GetSystemMetrics, GetWindowLongPtrW, HWND_MESSAGE, KillTimer, LR_DEFAULTCOLOR, RegisterClassW,
-    SM_CXSMICON, SM_CYSMICON, SetTimer, SetWindowLongPtrW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_TIMER,
-    WNDCLASSW,
+    GetSystemMetrics, GetWindowLongPtrW, HMENU, HWND_MESSAGE, KillTimer, LR_DEFAULTCOLOR,
+    MENUITEMINFOW, MFT_RADIOCHECK, MIIM_FTYPE, RegisterClassW, SM_CXSMICON, SM_CYSMICON,
+    SetMenuDefaultItem, SetMenuItemInfoW, SetTimer, SetWindowLongPtrW, WINDOW_EX_STYLE,
+    WINDOW_STYLE, WM_TIMER, WNDCLASSW,
 };
 use windows::core::{PCWSTR, w};
 
@@ -64,17 +64,7 @@ impl TrayIcons {
     }
 }
 
-/// The state of the buffer that the 3 items under `Buffer` show and set: the same 3 states as
-/// the top bar of the window (`design/v2/spec.md` section 17.3).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum BufferMode {
-    /// No buffer runs, and no game starts it until the user picks `Auto` or `On`.
-    Off,
-    /// No buffer runs, and the next game starts it.
-    Auto,
-    /// The buffer records a game or the desktop.
-    On,
-}
+pub use fn8_types::config::BufferMode;
 
 /// Commands sent from the tray to the recorder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -275,9 +265,7 @@ pub(crate) fn menu_id_to_command(id: &str) -> Option<TrayCommand> {
         MenuLine::Item {
             id: item, command, ..
         } if item == id => Some(command),
-        MenuLine::Mode { id: item, mode, .. } if item == id => {
-            Some(TrayCommand::SetBuffer(mode))
-        }
+        MenuLine::Mode { id: item, mode, .. } if item == id => Some(TrayCommand::SetBuffer(mode)),
         _ => None,
     })
 }
@@ -306,6 +294,40 @@ pub(crate) const fn default_status_text(state: RecorderState) -> &'static str {
         RecorderState::Buffering => "Buffering",
         RecorderState::Saving => "Saving clip...",
         RecorderState::Error => "Error",
+    }
+}
+
+/// Gives the menu of Windows the kinds of section 21.8 that `muda` has no word for: the items
+/// of the group `Buffer` are radio items (a bullet, not a check mark), and `Open fn8` is the
+/// default item (Windows draws it bold). The positions are those of [`MENU`].
+fn style_menu(hmenu: HMENU) {
+    for (position, line) in MENU.iter().enumerate() {
+        let position = position as u32;
+        match line {
+            MenuLine::Mode { .. } => {
+                let info = MENUITEMINFOW {
+                    cbSize: size_of::<MENUITEMINFOW>() as u32,
+                    fMask: MIIM_FTYPE,
+                    fType: MFT_RADIOCHECK,
+                    ..Default::default()
+                };
+                // SAFETY: `hmenu` is the popup menu of `muda` that this thread made; `info`
+                // lives for the call and sets only the type of the item at `position`.
+                if let Err(err) = unsafe { SetMenuItemInfoW(hmenu, position, true, &info) } {
+                    tracing::warn!(%err, position, "cannot make the tray item a radio item");
+                }
+            }
+            MenuLine::Item {
+                command: TrayCommand::OpenApp,
+                ..
+            } => {
+                // SAFETY: `hmenu` is the popup menu of `muda` on this thread; 1 = by position.
+                if let Err(err) = unsafe { SetMenuDefaultItem(hmenu, position, 1) } {
+                    tracing::warn!(%err, "cannot make Open fn8 the default tray item");
+                }
+            }
+            _ => {}
+        }
     }
 }
 
@@ -510,6 +532,7 @@ impl Tray {
                 }
             }
         }
+        style_menu(HMENU(menu.hpopupmenu() as *mut std::ffi::c_void));
 
         let tray_icon = TrayIconBuilder::new()
             .with_icon(decoded.for_state(RecorderState::Off, false))
@@ -625,8 +648,8 @@ impl Drop for Tray {
 
 #[cfg(test)]
 mod tests {
-    use tray_icon::TrayIconId;
     use super::*;
+    use tray_icon::TrayIconId;
 
     fn make_ico(entries: &[(u8, u8, u16, &[u8])]) -> Vec<u8> {
         let mut out = Vec::new();

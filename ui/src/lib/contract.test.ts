@@ -228,7 +228,7 @@ const bufferHealth: Check = (v, at) => {
     idle: object<Extract<BufferHealth, { kind: "idle" }>>({ kind: str }),
     starting: object<Extract<BufferHealth, { kind: "starting" }>>({ kind: str }),
     ok: object<Extract<BufferHealth, { kind: "ok" }>>({ kind: str }),
-    restarted: object<Extract<BufferHealth, { kind: "restarted" }>>({ kind: str, reason: str }),
+    restarting: object<Extract<BufferHealth, { kind: "restarting" }>>({ kind: str, reason: str }),
     failed: object<Extract<BufferHealth, { kind: "failed" }>>({ kind: str, reason: str }),
   };
   const check = shapes[kind as BufferHealth["kind"]];
@@ -247,6 +247,8 @@ const status = object<Status>({
   error: nullable(str),
   last_press: nullable(object<KeyPress>({ key: str, at_ms: uint, buffer_on: bool, result: pressResult })),
   health: bufferHealth,
+  buffer_restarts: uint,
+  buffer_mode: oneOf("off", "auto", "on"),
   version: str,
 });
 
@@ -372,7 +374,7 @@ const checks = {
   clips: array(clipMeta),
   config: object<Config>({
     clip: object<ClipConfig>({ seconds: uint, limit_bytes: uint, profile: oneOf("fluid", "sharp", "classic"), copy_to_clipboard: bool, resolution: oneOf("auto", "720p", "1080p", "1440p", "2160p") }),
-    capture: object<CaptureConfig>({ mode: oneOf("monitor", "window"), max_fps: uint, cursor: bool, auto_buffer: bool, desktop: bool }),
+    capture: object<CaptureConfig>({ mode: oneOf("monitor", "window"), max_fps: uint, cursor: bool, auto_buffer: bool, desktop: bool, buffer_mode: oneOf("off", "auto", "on") }),
     audio: object<AudioConfig>({ source: oneOf("game_only", "system", "off"), microphone: bool, microphone_device: nullable(str), discord_voice: bool, music: bool, bitrate: uint, normalize: bool }),
     hotkey: object<HotkeyConfig>({ save_vk: uint }),
     confirm: object<ConfirmConfig>({ sound: bool, volume: uint }),

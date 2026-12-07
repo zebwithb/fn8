@@ -1,15 +1,16 @@
-//! The requests that turn the buffer on or off, from the tray (`Off`, `Auto`, `On`) and from
-//! the switch of the app (`Request::SetBuffer`), and their log line (`docs/workplan/WP-R3.md`,
-//! items 2, 3 and 7).
+//! The requests that select the state of the buffer, from the tray (`Off`, `Auto`, `On`), from
+//! `Request::SetBufferMode`, and from the switch with 2 cells of the app (`Request::SetBuffer`),
+//! and their log line (`docs/workplan/WP-R3.md`, items 2, 3 and 7; `design/v2/spec.md`
+//! section 21.9).
 //!
 //! Each request writes exactly one line: where it came from, the state before and after, or
-//! why it changed nothing. The decision uses the real pipeline ([`BufferControl::recording`]),
-//! never the tray: a tray that shows another state than the pipeline cannot make a click do
-//! nothing without a trace.
+//! why it changed nothing. The decision uses the real pipeline ([`BufferControl::recording`])
+//! and the mode of the recorder, never the tray: a tray that shows another state than the
+//! pipeline cannot make a click do nothing without a trace.
 
 use std::fmt;
 
-use fn8_shell::BufferMode;
+use fn8_types::config::BufferMode;
 use fn8_types::events::RecorderState;
 use fn8_types::ipc::Status;
 
@@ -18,7 +19,7 @@ use fn8_types::ipc::Status;
 pub enum Source {
     /// The tray menu of `fn8.exe`.
     Tray,
-    /// The switch in the top bar of the app (`Request::SetBuffer`).
+    /// The app (`Request::SetBufferMode`, `Request::SetBuffer`).
     App,
 }
 
@@ -34,82 +35,89 @@ impl Source {
 /// What the user asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BufferAction {
-    /// Record now: tray `On`, or the switch of the app to on. The game that the user turned
-    /// off, the game with focus, else the desktop.
-    On,
-    /// The switch of the app to off (the rules of WP-G3): with `capture.auto_buffer` the game
-    /// that runs does not start the buffer again until it closes; without it, nothing starts
-    /// the buffer until a manual On.
-    Off,
-    /// Tray `Off`: no buffer, and no game starts it until `Auto` or `On`.
-    OffUntilOn,
-    /// Tray `Auto`: the buffer follows the games. A game that runs records, else fn8 waits.
-    Auto,
+    /// Select a mode: the tray, `Request::SetBufferMode`, and the On of the switch with 2
+    /// cells (`SetBuffer { on: true }` is the mode `On`).
+    Mode(BufferMode),
+    /// The Off of the switch with 2 cells (`SetBuffer { on: false }`), by the rules of
+    /// `capture.auto_buffer` (`GameController::manual_off`).
+    SwitchOff,
 }
 
 impl BufferAction {
-    /// The action of a tray item.
-    pub fn of_mode(mode: BufferMode) -> BufferAction {
-        match mode {
-            BufferMode::Off => BufferAction::OffUntilOn,
-            BufferMode::Auto => BufferAction::Auto,
-            BufferMode::On => BufferAction::On,
+    /// The action of `SetBuffer { on }`.
+    pub fn of_switch(on: bool) -> BufferAction {
+        if on {
+            BufferAction::Mode(BufferMode::On)
+        } else {
+            BufferAction::SwitchOff
         }
     }
 
     fn name(self) -> &'static str {
         match self {
-            BufferAction::On => "On",
-            BufferAction::Off | BufferAction::OffUntilOn => "Off",
-            BufferAction::Auto => "Auto",
+            BufferAction::Mode(mode) => mode_name(mode),
+            BufferAction::SwitchOff => "Off (switch)",
         }
     }
 }
 
-/// The state that the top bar of the app and the tray show (`design/v2/spec.md` section
-/// 17.3), read from a [`Status`].
+fn mode_name(mode: BufferMode) -> &'static str {
+    match mode {
+        BufferMode::Off => "Off",
+        BufferMode::Auto => "Auto",
+        BufferMode::On => "On",
+    }
+}
+
+/// What the buffer records, read from a [`Status`].
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Shown {
-    /// No buffer, and no game starts it.
-    Off,
-    /// No buffer, and the next game starts it.
-    Auto,
-    /// The buffer records the game (its name), or the desktop (`None`).
-    On(Option<String>),
-    /// The error state with its reason.
+pub enum Records {
+    /// Nothing.
+    Nothing,
+    /// The game (its name).
+    Game(String),
+    /// The desktop.
+    Desktop,
+    /// Nothing, in the error state with its reason.
     Error(String),
+}
+
+/// The state that the app and the tray show (`design/v2/spec.md` section 21.9): the selected
+/// mode and what records.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shown {
+    /// `Status.buffer_mode`: the bullet of the tray and the cell of the window.
+    pub mode: BufferMode,
+    /// What records.
+    pub records: Records,
 }
 
 impl Shown {
     /// The state of `status`.
     pub fn of(status: &Status) -> Shown {
-        match status.state {
-            RecorderState::Buffering | RecorderState::Saving => Shown::On(status.game.clone()),
-            RecorderState::Error => Shown::Error(status.error.clone().unwrap_or_default()),
-            RecorderState::Off if status.watching => Shown::Auto,
-            RecorderState::Off => Shown::Off,
-        }
-    }
-
-    /// The item of the tray with the check mark: the same word as the top bar. The error
-    /// state shows `Off`, as the first cell of the switch does (rule 4 of section 17.4).
-    pub fn mode(&self) -> BufferMode {
-        match self {
-            Shown::On(_) => BufferMode::On,
-            Shown::Auto => BufferMode::Auto,
-            Shown::Off | Shown::Error(_) => BufferMode::Off,
+        let records = match status.state {
+            RecorderState::Buffering | RecorderState::Saving => match &status.game {
+                Some(game) => Records::Game(game.clone()),
+                None => Records::Desktop,
+            },
+            RecorderState::Error => Records::Error(status.error.clone().unwrap_or_default()),
+            RecorderState::Off => Records::Nothing,
+        };
+        Shown {
+            mode: status.buffer_mode,
+            records,
         }
     }
 }
 
 impl fmt::Display for Shown {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Shown::Off => f.write_str("Off"),
-            Shown::Auto => f.write_str("Auto (waits for a game)"),
-            Shown::On(Some(game)) => write!(f, "On ({game})"),
-            Shown::On(None) => f.write_str("On (the desktop)"),
-            Shown::Error(reason) => write!(f, "Error ({reason})"),
+        let mode = mode_name(self.mode);
+        match &self.records {
+            Records::Nothing => write!(f, "{mode} (records nothing)"),
+            Records::Game(game) => write!(f, "{mode} (records {game})"),
+            Records::Desktop => write!(f, "{mode} (records the desktop)"),
+            Records::Error(reason) => write!(f, "{mode} (error: {reason})"),
         }
     }
 }
@@ -125,15 +133,23 @@ pub trait BufferControl {
     fn apply(&mut self, action: BufferAction);
 }
 
-/// Why `action` changes nothing, or `None`. Uses `recording` (the real pipeline) for `On`,
-/// and the shown state for the other actions while no recorder runs.
+/// Why `action` changes nothing, or `None`. Uses `recording` (the real pipeline) and the mode
+/// of the recorder. In the error state each request acts: it is the retry.
 pub fn unchanged(action: BufferAction, recording: bool, shown: &Shown) -> Option<&'static str> {
-    match (action, recording, shown) {
-        (BufferAction::On, true, _) => Some("the buffer records already"),
-        (BufferAction::Off | BufferAction::OffUntilOn, false, Shown::Off) => {
+    if matches!(shown.records, Records::Error(_)) {
+        return None;
+    }
+    match action {
+        BufferAction::Mode(BufferMode::On) if recording && shown.mode == BufferMode::On => {
+            Some("the buffer records already")
+        }
+        BufferAction::Mode(BufferMode::Auto) if shown.mode == BufferMode::Auto => {
+            Some("the buffer follows the games already")
+        }
+        BufferAction::Mode(BufferMode::Off) if !recording && shown.mode == BufferMode::Off => {
             Some("the buffer is off already")
         }
-        (BufferAction::Auto, false, Shown::Auto) => Some("fn8 waits for a game already"),
+        BufferAction::SwitchOff if !recording => Some("no buffer runs"),
         _ => None,
     }
 }
@@ -143,7 +159,7 @@ pub fn request(control: &mut dyn BufferControl, source: Source, action: BufferAc
     let before = control.shown();
     let start = format!("Buffer {} from {}", action.name(), source.name());
     if let Some(why) = unchanged(action, control.recording(), &before) {
-        return format!("{start}: no change, {why} ({before}).");
+        return format!("{start}: no change, {why}: {before}.");
     }
     control.apply(action);
     let after = control.shown();
@@ -154,7 +170,7 @@ pub fn request(control: &mut dyn BufferControl, source: Source, action: BufferAc
 mod tests {
     use super::*;
 
-    /// A recorder whose shown state can differ from its pipeline, as the tray could before.
+    /// A recorder whose pipeline can differ from what it shows, as the tray could before.
     struct Fake {
         recording: bool,
         shown: Shown,
@@ -175,72 +191,100 @@ mod tests {
         fn apply(&mut self, action: BufferAction) {
             self.applied.push(action);
             self.shown = self.next.clone();
-            self.recording = matches!(self.next, Shown::On(_));
+            self.recording = matches!(self.next.records, Records::Game(_) | Records::Desktop);
         }
     }
 
-    fn fake(recording: bool, shown: Shown, next: Shown) -> Fake {
+    fn shown(mode: BufferMode, records: Records) -> Shown {
+        Shown { mode, records }
+    }
+
+    fn fake(recording: bool, now: Shown, next: Shown) -> Fake {
         Fake {
             recording,
-            shown,
+            shown: now,
             applied: Vec::new(),
             next,
         }
     }
 
+    use BufferMode::{Auto, Off, On};
+
     /// Acceptance 2: each request writes exactly one line with its source, the state before
     /// and after, or the reason of no change.
     #[test]
     fn each_request_writes_one_line_with_its_reason() {
-        let valorant = || Shown::On(Some("VALORANT".into()));
+        let valorant = || Records::Game("VALORANT".into());
         let cases = [
             (
-                fake(false, Shown::Auto, Shown::On(None)),
+                fake(
+                    false,
+                    shown(Auto, Records::Nothing),
+                    shown(On, Records::Desktop),
+                ),
                 Source::App,
-                BufferAction::On,
-                "Buffer On from the app: Auto (waits for a game) -> On (the desktop).",
+                BufferAction::Mode(On),
+                "Buffer On from the app: Auto (records nothing) -> On (records the desktop).",
             ),
             (
-                fake(true, valorant(), Shown::Off),
+                fake(true, shown(Auto, valorant()), shown(Off, Records::Nothing)),
                 Source::App,
-                BufferAction::Off,
-                "Buffer Off from the app: On (VALORANT) -> Off.",
+                BufferAction::SwitchOff,
+                "Buffer Off (switch) from the app: Auto (records VALORANT) -> Off (records nothing).",
             ),
             (
-                fake(true, valorant(), Shown::Off),
+                fake(true, shown(On, valorant()), shown(Off, Records::Nothing)),
                 Source::Tray,
-                BufferAction::OffUntilOn,
-                "Buffer Off from the tray: On (VALORANT) -> Off.",
+                BufferAction::Mode(Off),
+                "Buffer Off from the tray: On (records VALORANT) -> Off (records nothing).",
             ),
             (
-                fake(false, Shown::Off, valorant()),
+                fake(false, shown(Off, Records::Nothing), shown(Auto, valorant())),
                 Source::Tray,
-                BufferAction::Auto,
-                "Buffer Auto from the tray: Off -> On (VALORANT).",
+                BufferAction::Mode(Auto),
+                "Buffer Auto from the tray: Off (records nothing) -> Auto (records VALORANT).",
             ),
             (
-                fake(true, valorant(), valorant()),
+                fake(true, shown(On, valorant()), shown(On, valorant())),
                 Source::Tray,
-                BufferAction::On,
-                "Buffer On from the tray: no change, the buffer records already (On (VALORANT)).",
+                BufferAction::Mode(On),
+                "Buffer On from the tray: no change, the buffer records already: On (records VALORANT).",
             ),
             (
-                fake(false, Shown::Off, Shown::Off),
-                Source::Tray,
-                BufferAction::OffUntilOn,
-                "Buffer Off from the tray: no change, the buffer is off already (Off).",
-            ),
-            (
-                fake(false, Shown::Auto, Shown::Auto),
-                Source::Tray,
-                BufferAction::Auto,
-                "Buffer Auto from the tray: no change, fn8 waits for a game already (Auto (waits for a game)).",
-            ),
-            (
-                fake(false, Shown::Error("no video packet for 5 s".into()), Shown::Auto),
+                fake(
+                    false,
+                    shown(Off, Records::Nothing),
+                    shown(Off, Records::Nothing),
+                ),
                 Source::App,
-                BufferAction::On,
-                "Buffer On from the app: Error (no video packet for 5 s) -> Auto (waits for a game).",
+                BufferAction::Mode(Off),
+                "Buffer Off from the app: no change, the buffer is off already: Off (records nothing).",
+            ),
+            (
+                fake(true, shown(Auto, valorant()), shown(Auto, valorant())),
+                Source::Tray,
+                BufferAction::Mode(Auto),
+                "Buffer Auto from the tray: no change, the buffer follows the games already: Auto (records VALORANT).",
+            ),
+            (
+                fake(
+                    false,
+                    shown(Auto, Records::Nothing),
+                    shown(Auto, Records::Nothing),
+                ),
+                Source::App,
+                BufferAction::SwitchOff,
+                "Buffer Off (switch) from the app: no change, no buffer runs: Auto (records nothing).",
+            ),
+            (
+                fake(
+                    false,
+                    shown(On, Records::Error("No video".into())),
+                    shown(On, Records::Desktop),
+                ),
+                Source::App,
+                BufferAction::Mode(On),
+                "Buffer On from the app: On (error: No video) -> On (records the desktop).",
             ),
         ];
         for (mut control, source, action, want) in cases {
@@ -252,44 +296,68 @@ mod tests {
         }
     }
 
-    /// Item 3: the decision uses the real pipeline. A request for On while the shown state
-    /// says the buffer records, but no recorder runs, starts the buffer. A request for On
-    /// while a recorder runs, but the shown state says Off, changes nothing and says why.
+    /// Item 3: the decision uses the real pipeline. A request for On while the mode says On,
+    /// but no recorder runs, starts the buffer. A request for Off while a recorder runs, but
+    /// the mode says Off, stops it.
     #[test]
     fn the_decision_uses_the_pipeline_not_the_shown_state() {
-        let mut stale = fake(false, Shown::On(None), Shown::On(None));
-        let line = request(&mut stale, Source::App, BufferAction::On);
-        assert_eq!(stale.applied, [BufferAction::On]);
+        let mut stale = fake(
+            false,
+            shown(On, Records::Nothing),
+            shown(On, Records::Desktop),
+        );
+        let line = request(&mut stale, Source::App, BufferAction::Mode(On));
+        assert_eq!(stale.applied, [BufferAction::Mode(On)]);
         assert!(!line.contains("no change"), "{line}");
 
-        let mut hidden = fake(true, Shown::Off, Shown::Off);
-        let line = request(&mut hidden, Source::Tray, BufferAction::On);
-        assert!(hidden.applied.is_empty());
-        assert!(line.contains("the buffer records already"), "{line}");
+        let mut hidden = fake(
+            true,
+            shown(Off, Records::Desktop),
+            shown(Off, Records::Nothing),
+        );
+        let line = request(&mut hidden, Source::Tray, BufferAction::Mode(Off));
+        assert_eq!(hidden.applied, [BufferAction::Mode(Off)]);
+        assert!(!line.contains("no change"), "{line}");
     }
 
-    /// The tray shows the same word as the top bar of the app for each status.
+    /// The bullet of the tray is the mode of `Status`, and what records comes from its state.
     #[test]
-    fn the_tray_mode_is_the_word_of_the_top_bar() {
-        let status = |state, watching, game: Option<&str>| Status {
+    fn the_shown_state_comes_from_the_status() {
+        let status = |state, mode, game: Option<&str>| Status {
             state,
-            watching,
+            buffer_mode: mode,
             game: game.map(str::to_owned),
+            error: (state == RecorderState::Error).then(|| "No video".to_owned()),
             ..Status::default()
         };
         let cases = [
-            (status(RecorderState::Off, true, None), BufferMode::Auto),
-            (status(RecorderState::Off, false, None), BufferMode::Off),
             (
-                status(RecorderState::Buffering, false, Some("VALORANT")),
-                BufferMode::On,
+                status(RecorderState::Off, Auto, None),
+                shown(Auto, Records::Nothing),
             ),
-            (status(RecorderState::Buffering, false, None), BufferMode::On),
-            (status(RecorderState::Saving, false, None), BufferMode::On),
-            (status(RecorderState::Error, false, None), BufferMode::Off),
+            (
+                status(RecorderState::Off, Off, None),
+                shown(Off, Records::Nothing),
+            ),
+            (
+                status(RecorderState::Buffering, Auto, Some("VALORANT")),
+                shown(Auto, Records::Game("VALORANT".into())),
+            ),
+            (
+                status(RecorderState::Buffering, On, None),
+                shown(On, Records::Desktop),
+            ),
+            (
+                status(RecorderState::Saving, On, None),
+                shown(On, Records::Desktop),
+            ),
+            (
+                status(RecorderState::Error, On, None),
+                shown(On, Records::Error("No video".into())),
+            ),
         ];
-        for (status, mode) in cases {
-            assert_eq!(Shown::of(&status).mode(), mode, "{status:?}");
+        for (status, want) in cases {
+            assert_eq!(Shown::of(&status), want, "{status:?}");
         }
     }
 }

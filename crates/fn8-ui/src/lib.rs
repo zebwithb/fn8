@@ -6,7 +6,9 @@
 //!
 //! # API contract
 //!
-//! - [`Backend`]: every operation the screens need: status, buffer on/off,
+//! - [`Backend`]: every operation the screens need: status, buffer on/off
+//!   ([`Backend::set_buffer`]) and the mode `off`, `auto`, `on` ([`Backend::set_buffer_mode`],
+//!   the command `set_buffer_mode(mode)`, `Request::SetBufferMode`),
 //!   save now, hotkey test, first run, clip list (filter, search, sort),
 //!   storage usage, favorite, title, rename, delete through a [`Recycler`],
 //!   undo delete, copy to clipboard, drag-out, open folder, read and write
@@ -200,7 +202,10 @@ pub use types::{
 /// Starts `fn8.exe` first when its pipe is absent. `updated`: the version that
 /// `fn8-update.exe` just installed (`--updated <version>`). `screen`: the screen to open
 /// (`--screen`).
-pub fn run(updated: Option<String>, screen: Option<Screen>) -> Result<(), Box<dyn std::error::Error>> {
+pub fn run(
+    updated: Option<String>,
+    screen: Option<Screen>,
+) -> Result<(), Box<dyn std::error::Error>> {
     if updated.is_some() {
         // Before the window opens: its taskbar button then gets the icon of this version.
         shell_icons::reload();
@@ -247,10 +252,7 @@ pub fn run_with_backend(
                 match &event {
                     // The tray of the recorder: the app handles it, the window never gets it.
                     UiEvent::ShowWindow { screen } => show_window(&handle, *screen),
-                    UiEvent::Exit => {
-                        tracing::info!("Exit in the tray of the recorder: the app closes");
-                        handle.exit(0);
-                    }
+                    UiEvent::Exit => exit_from_tray(&handle),
                     // A new recorder state: `Wait for game` can let a job start.
                     UiEvent::Status { status } => {
                         handle.state::<AppState>().exports().wake();
@@ -345,6 +347,7 @@ pub fn run_with_backend(
         .invoke_handler(tauri::generate_handler![
             commands::get_status,
             commands::set_buffer,
+            commands::set_buffer_mode,
             commands::save_now,
             commands::test_hotkey,
             commands::is_first_run,
@@ -419,6 +422,31 @@ pub fn run_with_backend(
 /// The script that opens `screen` in the window.
 fn open_screen_script(screen: Screen) -> String {
     format!("location.hash = \"{}\";", screen_hash(screen))
+}
+
+/// `Exit` in the tray of the recorder: the app closes. With export jobs that run or wait,
+/// the window hides and the app ends after the last job (rule 9 of `design/v2/spec.md`
+/// section 15.8, section 21.8).
+fn exit_from_tray(handle: &tauri::AppHandle) {
+    let unfinished = handle.state::<AppState>().exports().has_unfinished();
+    if handle.state::<CloseRule>().on_close(unfinished) == CloseAction::Exit {
+        tracing::info!("Exit in the tray of the recorder: the app closes");
+        handle.exit(0);
+        return;
+    }
+    tracing::info!("Exit in the tray of the recorder: the app closes after its export jobs");
+    if let Some(window) = handle.get_webview_window("main")
+        && let Err(err) = window.hide()
+    {
+        tracing::warn!("cannot hide the window: {err}");
+    }
+    // The last job can end between the check and the hide.
+    if handle
+        .state::<CloseRule>()
+        .on_queue_change(handle.state::<AppState>().exports().has_unfinished())
+    {
+        handle.exit(0);
+    }
 }
 
 /// Brings the window to the front (shows it when a close hid it, restores it when it is

@@ -9,7 +9,7 @@ use fn8_library::{EditedVersion, Render, edited_path, is_edited_path};
 use fn8_subtitles::ModelState;
 use fn8_types::budget::DISCORD_FREE_LIMIT_BYTES;
 use fn8_types::clip::ClipMeta;
-use fn8_types::config::{Config, SizeRule};
+use fn8_types::config::{BufferMode, Config, SizeRule};
 use fn8_types::edit::{ClipEdits, SubtitleWord, Transcript, VoiceTrack};
 use fn8_types::events::RecorderState;
 use fn8_types::ipc::Status;
@@ -96,6 +96,10 @@ pub trait Backend: Send + Sync {
 
     /// Turn the recorder buffer on or off and return the updated status.
     fn set_buffer(&self, on: bool) -> Result<Status, BackendError>;
+
+    /// Select the state of the buffer (`Off`, `Auto`, `On`) and return the updated status
+    /// (`Request::SetBufferMode`; the 3 cells of `design/v2/spec.md` section 21.8).
+    fn set_buffer_mode(&self, mode: BufferMode) -> Result<Status, BackendError>;
 
     /// Ask the recorder to save the current ring buffer immediately.
     fn save_now(&self) -> Result<(), BackendError>;
@@ -467,6 +471,23 @@ impl Backend for MockBackend {
             status.watching = auto_buffer;
         }
         status.error = None;
+        Ok(status.clone())
+    }
+
+    fn set_buffer_mode(&self, mode: BufferMode) -> Result<Status, BackendError> {
+        let mut state = self.state.lock().expect("mock backend mutex poisoned");
+        let status = &mut state.status;
+        status.buffer_mode = mode;
+        status.error = None;
+        if mode == BufferMode::On {
+            status.state = RecorderState::Buffering;
+            status.watching = false;
+        } else {
+            status.state = RecorderState::Off;
+            status.game = None;
+            status.game_path = None;
+            status.watching = mode == BufferMode::Auto;
+        }
         Ok(status.clone())
     }
 
@@ -1217,6 +1238,8 @@ pub fn sample_status() -> Status {
             },
         }),
         health: fn8_types::ipc::BufferHealth::Ok,
+        buffer_restarts: 0,
+        buffer_mode: BufferMode::Auto,
         version: "0.1.240".into(),
     }
 }

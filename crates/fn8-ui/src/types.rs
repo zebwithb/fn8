@@ -310,6 +310,8 @@ pub enum ExportOutput {
 
 /// Something that happened in the recorder. The UI receives it as the
 /// Tauri event [`UI_EVENT`].
+// One event for each change, never in a hot loop: a `Box` would only change the patterns.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum UiEvent {

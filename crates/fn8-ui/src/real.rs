@@ -301,6 +301,11 @@ impl Backend for RealBackend {
         self.recorder.request_status(&Request::SetBuffer { on })
     }
 
+    fn set_buffer_mode(&self, mode: fn8_types::config::BufferMode) -> Result<Status, BackendError> {
+        self.recorder
+            .request_status(&Request::SetBufferMode { mode })
+    }
+
     fn save_now(&self) -> Result<(), BackendError> {
         self.recorder.send(&Request::SaveNow)
     }
@@ -1042,8 +1047,7 @@ fn check_recorder_version(recorder: &str, state: &Mutex<LinkState>, pipe: &str) 
     let Some(own) = APP_VERSION.as_deref() else {
         return;
     };
-    if !recorder_needs_restart(own, recorder) || RECORDER_RESTARTED.swap(true, Ordering::AcqRel)
-    {
+    if !recorder_needs_restart(own, recorder) || RECORDER_RESTARTED.swap(true, Ordering::AcqRel) {
         return;
     }
     tracing::info!(
@@ -1474,6 +1478,8 @@ mod tests {
                 error: None,
                 last_press: None,
                 health: fn8_types::ipc::BufferHealth::Idle,
+                buffer_restarts: 0,
+                buffer_mode: fn8_types::config::BufferMode::Auto,
                 version: String::new(),
             };
             while let Some(request) = conn.recv().unwrap() {
