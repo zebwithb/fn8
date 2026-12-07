@@ -204,7 +204,17 @@ impl ModelManager {
                 self.emit();
             }
         };
-        let result = self.store.download(&progress, cancel);
+        // A panic in the download (a bug in a dependency) must still end the state
+        // `downloading`, else the tab shows a download that never ends.
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.store.download(&progress, cancel)
+        }))
+        .unwrap_or_else(|_| {
+            Err(DownloadError::Failed {
+                failure: DownloadFailure::Network,
+                detail: "the download thread panicked".into(),
+            })
+        });
         {
             let mut inner = lock(&self.inner);
             inner.download = None;
