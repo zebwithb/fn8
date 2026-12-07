@@ -3501,3 +3501,19 @@ button.job-name:hover {
   max-height: 264px;
   overflow-y: auto;
 }
+
+/* ---------- Log export: the row Logs of Settings > App ---------- */
+
+/* The Export button of the row Logs. Its 2 words, Export and Exporting, get the same width,
+   so that the path at its left does not move while the export runs. */
+.log-export {
+  min-width: 96px;
+}
+
+/* The export runs: the button has the look of a selected item and takes no click. */
+.log-export[aria-busy="true"],
+.log-export[aria-busy="true"]:hover {
+  border-color: var(--text);
+  background: var(--selected);
+  cursor: default;
+}
