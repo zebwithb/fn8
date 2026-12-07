@@ -1,15 +1,17 @@
-//! The rules that make lines from words (`design/v2/spec.md` section 18.3, rules 1 and 5).
+//! The rules that make lines from words (`design/v2/spec.md` section 18.3, rules 1 and 5, and
+//! section 22.3 rule 1).
 //!
 //! 1. A new line starts after a pause of [`LineRules::pause_ms`] or more, after a word that
 //!    ends with `.`, `?` or `!`, and after [`LineRules::max_words`] words.
 //! 2. A line ends [`LineRules::tail_ms`] after its last word, or at the start of the next line
 //!    of its track, and lasts at least [`LineRules::min_ms`].
-//! 3. The lines of the voice tracks go into 1 list in the order of time. Lines never overlap:
-//!    when 2 people speak at the same time, the line that starts later waits for the end of the
-//!    line before it (its words move with it). A line that cannot get its shortest length
-//!    before the end of the clip is dropped.
+//! 3. The lines of the voice tracks go into 1 list in the order of their start. The lines of
+//!    one speaker never overlap: a line that starts before the end of the line before it of
+//!    the same speaker waits for that end (its words move with it). The lines of 2 speakers
+//!    keep their real times (section 22.18 need 2). A line that cannot get its shortest
+//!    length before the end of the clip is dropped.
 
-use fn8_types::edit::{MIN_LINE_MS, SubtitleLine, SubtitleWord, VoiceTrack};
+use fn8_types::edit::{MIN_LINE_MS, SubtitleLine, SubtitleWord, VoiceTrack, default_speaker};
 
 /// The values of the line rules. [`LineRules::default`] has the values of the design.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,21 +86,26 @@ pub fn track_lines(
                 end_ms,
                 words,
                 track,
+                speaker: default_speaker(track),
+                unsure: None,
+                share: None,
             }
         })
         .collect()
 }
 
-/// The lines of all voice tracks in 1 list without overlaps, inside a clip of `duration_ms`.
+/// The lines of all voice tracks in 1 list inside a clip of `duration_ms`, in the order of
+/// their start, without overlaps between lines of one speaker.
 pub fn merge_lines(
     mut lines: Vec<SubtitleLine>,
     duration_ms: u32,
     rules: &LineRules,
 ) -> Vec<SubtitleLine> {
-    lines.sort_by_key(|l| (l.start_ms, l.track as u8));
+    lines.sort_by_key(|l| (l.start_ms, l.speaker));
+    let mut speaker_end = [0u32; 256];
     let mut out: Vec<SubtitleLine> = Vec::with_capacity(lines.len());
     for mut line in lines {
-        let earliest = out.last().map_or(0, |l: &SubtitleLine| l.end_ms);
+        let earliest = speaker_end[usize::from(line.speaker)];
         if line.start_ms < earliest {
             let delay = earliest - line.start_ms;
             line.start_ms += delay;
@@ -116,8 +123,10 @@ pub fn merge_lines(
             word.start_ms = word.start_ms.min(line.end_ms);
             word.end_ms = word.end_ms.min(line.end_ms);
         }
+        speaker_end[usize::from(line.speaker)] = line.end_ms;
         out.push(line);
     }
+    out.sort_by_key(|l| (l.start_ms, l.speaker));
     out
 }
 
@@ -159,12 +168,18 @@ mod tests {
         lines.iter().map(SubtitleLine::text).collect()
     }
 
-    /// Acceptance 3: each line inside the clip, after the one before it, each word inside its
+    /// Acceptance 3 of WP-SB2 and acceptance 1 of WP-SB4: each line inside the clip, in the
+    /// order of the starts, after the line before it of its speaker, each word inside its
     /// line, the word times rising.
     fn assert_valid(lines: &[SubtitleLine], duration_ms: u32) {
         validate_lines(lines, duration_ms).unwrap();
-        for pair in lines.windows(2) {
-            assert!(pair[0].end_ms <= pair[1].start_ms, "{pair:?}");
+        for (i, line) in lines.iter().enumerate() {
+            for later in &lines[i + 1..] {
+                assert!(later.start_ms >= line.start_ms);
+                if later.speaker == line.speaker {
+                    assert!(line.end_ms <= later.start_ms, "{line:?} {later:?}");
+                }
+            }
         }
         for line in lines {
             for pair in line.words.windows(2) {
@@ -231,10 +246,10 @@ mod tests {
         assert_eq!(lines[0].end_ms, 5_500);
     }
 
-    /// Acceptance 3: Mic and Discord speech at the same time gives lines that do not overlap.
-    /// The later line waits for the end of the first one, with its words.
+    /// Section 22.18 need 2: Mic and Discord speech at the same time keep their real times
+    /// (2 speakers), and lines of one speaker never overlap: the later line waits.
     #[test]
-    fn mic_and_discord_at_the_same_time_do_not_overlap() {
+    fn two_speakers_keep_their_times_and_one_speaker_waits() {
         let discord = said("he is low he is one shot", 9_000);
         let mic = said("i got him", 9_400);
         let lines = make_lines(
@@ -244,12 +259,27 @@ mod tests {
         );
         assert_valid(&lines, 30_000);
         assert_eq!(texts(&lines), vec!["he is low he is one shot", "i got him"]);
-        assert_eq!(lines[0].track, VoiceTrack::Discord);
-        assert_eq!(lines[1].track, VoiceTrack::Mic);
-        // Discord ends at 9_000 + 6 * 300 - 50 + 300 = 11_050; the Mic line moves there.
-        assert_eq!(lines[1].start_ms, lines[0].end_ms);
-        assert_eq!(lines[1].words[0].start_ms, lines[1].start_ms);
-        let gap = lines[1].words[1].start_ms - lines[1].words[0].start_ms;
+        assert_eq!((lines[0].track, lines[0].speaker), (VoiceTrack::Discord, 2));
+        assert_eq!((lines[1].track, lines[1].speaker), (VoiceTrack::Mic, 1));
+        assert_eq!(lines[1].start_ms, 9_400, "the Mic line keeps its time");
+        assert!(lines[1].start_ms < lines[0].end_ms);
+
+        // 2 lines of one speaker that overlap: the later one moves with its words.
+        let mut late = track_lines(
+            &said("i got him", 9_400),
+            VoiceTrack::Mic,
+            &LineRules::default(),
+        );
+        late.extend(track_lines(
+            &said("go go", 9_800),
+            VoiceTrack::Mic,
+            &LineRules::default(),
+        ));
+        let merged = merge_lines(late, 30_000, &LineRules::default());
+        assert_valid(&merged, 30_000);
+        assert_eq!(merged[1].start_ms, merged[0].end_ms);
+        assert_eq!(merged[1].words[0].start_ms, merged[1].start_ms);
+        let gap = merged[1].words[1].start_ms - merged[1].words[0].start_ms;
         assert_eq!(gap, 300, "the words keep their rhythm");
     }
 

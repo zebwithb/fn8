@@ -17,10 +17,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use fn8_export::{ExportJob, ExportMode, ExportSettings};
 use fn8_ipc::{Client, ClientReceiver, ClientSender, IpcError};
 use fn8_library::{ClipRecord, Library, LibraryError, Render, staged_edited_path};
-use fn8_subtitles::{ClipVoices, Engine, ModelManager, ModelState, ModelStore};
+use fn8_subtitles::{
+    ClipVoices, Engine, Exclusion, JobProgress, ModelManager, ModelState, ModelStore, VOICES_FILE,
+    VoiceCandidate, VoiceEngine, VoiceSplitter, VoiceStore,
+};
 use fn8_types::clip::ClipMeta;
 use fn8_types::config::Config;
-use fn8_types::edit::{ClipEdits, Transcript};
+use fn8_types::edit::{ClipEdits, SubtitleLine, Transcript, VoiceSplit};
 use fn8_types::ipc::{Event, Request, Status};
 use fn8_types::time::Ticks;
 use fn8_types::tracks::{TrackId, tracks_path};
@@ -108,6 +111,12 @@ pub struct RealBackend {
     models: Arc<ModelManager>,
     /// The loaded speech model while subtitles jobs run (about 0.9 GB of RAM).
     engine: Mutex<Option<Arc<Engine>>>,
+    /// The voice model in the same folder (WP-SB4).
+    voice_models: Arc<ModelManager>,
+    /// The loaded voice model while subtitles jobs run.
+    voice_engine: Mutex<Option<Arc<VoiceEngine>>>,
+    /// The voices that fn8 remembers: `voices.json` next to the library database.
+    voices: VoiceStore,
     /// The clip files that the editor and the jobs read now: "In use" (WP-AC8).
     holds: ClipHolds,
     /// Puts files on the clipboard: [`crate::clipboard::copy_files`]. The tests of this
@@ -123,11 +132,12 @@ impl RealBackend {
         let folder = clip_folder(&config, &paths);
         let library = Library::open(&paths.library_db, &folder)?;
         let recorder = RecorderLink::new(paths.pipe.clone());
-        let models_dir = paths
+        let data_dir = paths
             .library_db
             .parent()
             .unwrap_or(Path::new("."))
-            .join("models");
+            .to_path_buf();
+        let models_dir = data_dir.join("models");
         Ok(Self {
             paths,
             library: Mutex::new(LibraryState {
@@ -139,8 +149,11 @@ impl RealBackend {
             recorder,
             levels: Mutex::new(HashMap::new()),
             deleted_transcripts: Mutex::new(HashMap::new()),
-            models: Arc::new(ModelManager::new(ModelStore::new(models_dir))),
+            models: Arc::new(ModelManager::new(ModelStore::new(models_dir.clone()))),
             engine: Mutex::new(None),
+            voice_models: Arc::new(ModelManager::new(ModelStore::voice(models_dir))),
+            voice_engine: Mutex::new(None),
+            voices: VoiceStore::open(data_dir.join(VOICES_FILE)),
             holds: ClipHolds::default(),
             copy_files: crate::clipboard::copy_files,
         })
@@ -880,7 +893,7 @@ impl Backend for RealBackend {
     fn run_subtitles(
         &self,
         task: &SubtitlesTask,
-        progress: &dyn Fn(u32, u32),
+        progress: &dyn Fn(JobProgress),
         cancel: &AtomicBool,
     ) -> Result<Transcript, BackendError> {
         let clip = Backend::clip(self, &task.clip_path)?;
@@ -909,19 +922,94 @@ impl Backend for RealBackend {
         )?)
     }
 
+    fn voice_model(&self) -> ModelState {
+        self.voice_models.state()
+    }
+
+    fn download_voice_model(&self) -> ModelState {
+        self.voice_models.start_download()
+    }
+
+    fn cancel_voice_model_download(&self) {
+        self.voice_models.cancel_download();
+    }
+
+    fn remove_voice_model(&self) -> Result<ModelState, BackendError> {
+        // The loaded model keeps its files open.
+        lock(&self.voice_engine).take();
+        self.voice_models.remove()?;
+        Ok(self.voice_models.state())
+    }
+
+    fn undo_remove_voice_model(&self) -> Result<ModelState, BackendError> {
+        Ok(self.voice_models.undo_remove()?)
+    }
+
+    fn run_split(
+        &self,
+        task: &SubtitlesTask,
+        lines: &mut [SubtitleLine],
+        known: &[VoiceCandidate],
+        exclusions: &[Exclusion],
+        progress: &dyn Fn(JobProgress),
+        cancel: &AtomicBool,
+    ) -> Result<VoiceSplit, BackendError> {
+        let clip = Backend::clip(self, &task.clip_path)?;
+        self.touch_clip(&clip.meta.path)?;
+        let _held = self.holds.guard(&clip.meta.path)?;
+        let engine = {
+            let mut engine = lock(&self.voice_engine);
+            match engine.as_ref() {
+                Some(loaded) => Arc::clone(loaded),
+                None => {
+                    let paths = self
+                        .voice_models
+                        .voice_paths()
+                        .ok_or(BackendError::NoVoiceModel)?;
+                    let loaded = Arc::new(VoiceEngine::load(&paths)?);
+                    *engine = Some(Arc::clone(&loaded));
+                    loaded
+                }
+            }
+        };
+        let voices = ClipVoices {
+            clip: clip.meta.path.clone(),
+            duration_ms: clip.original().duration_ms,
+            tracks: clip.meta.tracks.iter().map(|t| t.id).collect(),
+        };
+        let splitter = VoiceSplitter {
+            engine: &engine,
+            voices: known,
+            exclusions,
+        };
+        Ok(fn8_subtitles::split_clip(
+            &splitter, &voices, lines, progress, cancel,
+        )?)
+    }
+
+    fn voices(&self) -> &VoiceStore {
+        &self.voices
+    }
+
     fn release_subtitle_model(&self) {
         lock(&self.engine).take();
+        lock(&self.voice_engine).take();
     }
 
     fn shutdown_subtitle_model(&self) {
         self.release_subtitle_model();
         self.models.shutdown();
+        self.voice_models.shutdown();
     }
 
     fn subscribe(&self, sink: EventSink) {
         let model_sink = Arc::clone(&sink);
         self.models.subscribe(Arc::new(move |model| {
             model_sink(UiEvent::SubtitleModel { model });
+        }));
+        let voice_sink = Arc::clone(&sink);
+        self.voice_models.subscribe(Arc::new(move |model| {
+            voice_sink(UiEvent::VoiceModel { model });
         }));
         *lock(&self.recorder.sink) = Some(sink);
     }
@@ -2012,7 +2100,9 @@ mod tests {
             let mut progress: Vec<(u32, u32)> = events
                 .iter()
                 .filter_map(|list| match list.iter().find(|j| j.id == job.id)?.state {
-                    ExportState::Running { done_ms, total_ms } => Some((done_ms, total_ms)),
+                    ExportState::Running {
+                        done_ms, total_ms, ..
+                    } => Some((done_ms, total_ms)),
                     _ => None,
                 })
                 .collect();

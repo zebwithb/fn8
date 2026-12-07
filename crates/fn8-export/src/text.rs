@@ -16,8 +16,8 @@
 use std::mem::ManuallyDrop;
 
 use fn8_types::edit::{
-    ClipEdits, DEFAULT_SUBTITLE_FONT, SubtitleKind, SubtitleLine, SubtitleStyle, TextItem,
-    parse_hex_color,
+    ClipEdits, DEFAULT_SUBTITLE_FONT, SLOT_GAP_EM, Slot, SubtitleKind, SubtitleLine, SubtitleStyle,
+    TextItem, parse_hex_color,
 };
 use rsmpeg::ffi;
 use serde::{Deserialize, Serialize};
@@ -481,21 +481,64 @@ impl Yuv {
     }
 }
 
+/// Where a shown line is on the picture: its slot and its time there (section 22.8,
+/// `ClipEdits::placed_lines`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Place {
+    slot: Slot,
+    start_ms: u32,
+    end_ms: u32,
+    /// It shares its time with a different line: `Line` shows 1 row at a time.
+    shared: bool,
+}
+
 /// The subtitles of an export: the style and the lines that the picture shows (the lines of
-/// a muted track are left out, section 18.6 rule 10).
+/// a muted track and of a hidden speaker are left out, sections 18.6 rule 10 and 22.6 rule
+/// 4), each with its slot and the color of its speaker.
 pub(crate) struct SubtitleSpec<'a> {
     style: &'a SubtitleStyle,
     lines: Vec<&'a SubtitleLine>,
+    /// The place of each line of `lines`. `None`: the line takes no slot (no time in a kept
+    /// range, or a third line that cannot wait).
+    places: Vec<Option<Place>>,
+    /// The color of each line of `lines`: the color of its speaker.
+    colors: Vec<[u8; 3]>,
+    /// The placed lines have 2 or more speakers: a group of 1 word in `Word pop` keeps the
+    /// color of its speaker (section 22.8 rule 8).
+    several: bool,
 }
 
 impl<'a> SubtitleSpec<'a> {
     /// The subtitles of `edits`, or `None` when no line shows.
     pub(crate) fn of(edits: &'a ClipEdits) -> Option<Self> {
         let subtitles = edits.subtitles.as_ref()?;
-        let lines: Vec<&SubtitleLine> = edits.shown_lines().collect();
+        let placed = edits.placed_lines();
+        let (mut lines, mut places, mut colors) = (Vec::new(), Vec::new(), Vec::new());
+        let mut speakers: Vec<u8> = Vec::new();
+        for (index, line) in subtitles.lines.iter().enumerate() {
+            if edits.track_muted(line.track) || subtitles.is_hidden(line.speaker) {
+                continue;
+            }
+            let place = placed.iter().find(|p| p.line == index).map(|p| Place {
+                slot: p.slot,
+                start_ms: p.start_ms,
+                end_ms: p.end_ms,
+                shared: p.shared,
+            });
+            if place.is_some() && !speakers.contains(&line.speaker) {
+                speakers.push(line.speaker);
+            }
+            lines.push(line);
+            places.push(place);
+            colors
+                .push(parse_hex_color(subtitles.color_of(line.speaker)).unwrap_or([255, 255, 255]));
+        }
         (!lines.is_empty()).then_some(SubtitleSpec {
             style: &subtitles.style,
             lines,
+            places,
+            colors,
+            several: speakers.len() > 1,
         })
     }
 }
@@ -514,6 +557,18 @@ struct LineLayout {
     runs: Vec<Run>,
     word_starts: Vec<u32>,
     pieces: Vec<Piece>,
+}
+
+/// The look of one line on the picture: its slot and its colors.
+struct LineLook {
+    slot: Slot,
+    /// The color of the speaker.
+    text: Yuv,
+    /// The current word of `Word pop`: the highlight color, or white when the speaker has
+    /// the highlight color (section 22.9 rule 5).
+    current: Yuv,
+    /// Black, or white for a dark color (section 18.7 rule 3).
+    edge: Yuv,
 }
 
 /// The coverage of one piece: the edge box, the glyph coverage in it, and for each pixel the
@@ -538,11 +593,16 @@ struct Blend {
     add_v: Vec<u16>,
 }
 
-/// What the picture shows at one time: (line, piece, current word or `usize::MAX`).
+/// What one slot of the picture shows at one time: (line, piece, current word or
+/// `usize::MAX`). The line is an index of the shown lines.
 type State = (usize, usize, usize);
 
+/// The block and the blend of one slot that stay in memory: the last piece and its blend.
+type SlotCache = (Option<((usize, usize), Block)>, Option<(State, Blend)>);
+
 /// The subtitles of an export, ready to blend into NV12 frames of one size. Each piece is
-/// drawn when a frame first shows it; the last piece and the last blend stay in memory.
+/// drawn when a frame first shows it; for each slot the last piece and the last blend stay
+/// in memory.
 pub(crate) struct SubtitleOverlay {
     fonts: Fonts,
     face: IDWriteFontFace,
@@ -555,12 +615,16 @@ pub(crate) struct SubtitleOverlay {
     kind: SubtitleKind,
     center_x: f32,
     bottom_y: f32,
-    text: Yuv,
-    highlight: Yuv,
-    edge: Yuv,
+    several: bool,
+    /// The time on the picture of each shown line (`0, 0`: it takes no slot), and its
+    /// layout.
     lines: Vec<(u32, u32, LineLayout)>,
+    looks: Vec<LineLook>,
+    /// The last piece and blend of the lower slot.
     block: Option<((usize, usize), Block)>,
     blend: Option<(State, Blend)>,
+    /// The last piece and blend of the upper slot.
+    upper: SlotCache,
 }
 
 impl SubtitleOverlay {
@@ -614,13 +678,21 @@ impl SubtitleOverlay {
             .lines
             .iter()
             .zip(layouts)
-            .map(|(line, runs)| {
+            .zip(&spec.places)
+            .map(|((line, runs), place)| {
                 let widths: Vec<f32> = runs.iter().map(|r| r.width).collect();
                 let starts: Vec<u32> = line.words.iter().map(|w| w.start_ms).collect();
-                let pieces = pieces(style.kind, line, &widths, space, max_width);
+                // A line that shares its time with a different line shows 1 row at a time.
+                let rows = if place.is_some_and(|p| p.shared) {
+                    1
+                } else {
+                    2
+                };
+                let pieces = pieces(style.kind, line, &widths, space, max_width, rows);
+                let (start, end) = place.map_or((0, 0), |p| (p.start_ms, p.end_ms));
                 (
-                    line.start_ms,
-                    line.end_ms,
+                    start,
+                    end,
                     LineLayout {
                         runs,
                         word_starts: starts,
@@ -629,8 +701,29 @@ impl SubtitleOverlay {
                 )
             })
             .collect();
-        let text = Yuv::from_rgb(parse_hex_color(&style.color).unwrap_or([255, 255, 255]));
-        let highlight = Yuv::from_rgb(parse_hex_color(&style.highlight).unwrap_or([255, 230, 0]));
+        let highlight = parse_hex_color(&style.highlight).unwrap_or([255, 230, 0]);
+        let looks = spec
+            .colors
+            .iter()
+            .zip(&spec.places)
+            .map(|(&color, place)| {
+                let text = Yuv::from_rgb(color);
+                LineLook {
+                    slot: place.map_or(Slot::Lower, |p| p.slot),
+                    text,
+                    current: if color == highlight {
+                        Yuv::WHITE
+                    } else {
+                        Yuv::from_rgb(highlight)
+                    },
+                    edge: if text.is_dark() {
+                        Yuv::WHITE
+                    } else {
+                        Yuv::BLACK
+                    },
+                }
+            })
+            .collect();
         let position = style.block_position();
         Ok(SubtitleOverlay {
             fonts,
@@ -644,44 +737,52 @@ impl SubtitleOverlay {
             kind: style.kind,
             center_x: (position.x * f64::from(width)) as f32,
             bottom_y: (position.y * f64::from(height)) as f32,
-            edge: if text.is_dark() {
-                Yuv::WHITE
-            } else {
-                Yuv::BLACK
-            },
-            text,
-            highlight,
+            several: spec.several,
             lines,
+            looks,
             block: None,
             blend: None,
+            upper: (None, None),
         })
     }
 
-    /// What a frame of the source time `source_ms` shows, or `None`.
-    fn state_at(&self, source_ms: f64) -> Option<State> {
-        let (index, (_, _, layout)) =
-            self.lines.iter().enumerate().find(|(_, (start, end, _))| {
-                source_ms >= f64::from(*start) && source_ms < f64::from(*end)
-            })?;
-        let piece = layout
-            .pieces
-            .iter()
-            .rposition(|p| source_ms >= f64::from(p.start_ms))
-            .unwrap_or(0);
-        let current = match self.kind {
-            SubtitleKind::Line => usize::MAX,
-            SubtitleKind::Pop => {
-                let words: Vec<usize> = layout.pieces[piece].rows.concat();
-                words
+    /// What the lower and the upper slot show at the source time `source_ms`.
+    fn states_at(&self, source_ms: f64) -> [Option<State>; 2] {
+        let mut states = [None, None];
+        for (index, (start, end, layout)) in self.lines.iter().enumerate() {
+            if source_ms < f64::from(*start) || source_ms >= f64::from(*end) {
+                continue;
+            }
+            let piece = layout
+                .pieces
+                .iter()
+                .rposition(|p| source_ms >= f64::from(p.start_ms))
+                .unwrap_or(0);
+            let words: Vec<usize> = layout.pieces[piece].rows.concat();
+            let current = match self.kind {
+                SubtitleKind::Line => usize::MAX,
+                // A group of 1 word keeps the color of its speaker when 2 or more speakers
+                // show (section 22.8 rule 8).
+                SubtitleKind::Pop if self.several && words.len() == 1 => usize::MAX,
+                SubtitleKind::Pop => words
                     .iter()
                     .rev()
                     .find(|&&w| source_ms >= f64::from(layout.word_starts[w]))
                     .or(words.first())
                     .copied()
-                    .unwrap_or(usize::MAX)
-            }
-        };
-        Some((index, piece, current))
+                    .unwrap_or(usize::MAX),
+            };
+            let slot = usize::from(self.looks[index].slot == Slot::Upper);
+            states[slot].get_or_insert((index, piece, current));
+        }
+        states
+    }
+
+    /// What a frame of the source time `source_ms` shows: the lower slot, else the upper
+    /// slot, or `None`.
+    fn state_at(&self, source_ms: f64) -> Option<State> {
+        let [lower, upper] = self.states_at(source_ms);
+        lower.or(upper)
     }
 
     /// True if a frame that shows the source time `source_ms` shows a subtitle.
@@ -689,7 +790,10 @@ impl SubtitleOverlay {
         self.state_at(source_ms).is_some()
     }
 
-    /// Draws the piece `piece` of line `line`.
+    /// Draws the piece `piece` of line `line` in the slot of the line: the lower slot at the
+    /// position of the style, the upper slot 1.6 text heights above it, or below it when the
+    /// block has no room above (section 22.8 rules 2 and 9). The block stays inside the
+    /// picture (section 18.8 rule 6).
     fn draw(&self, line: usize, piece: usize) -> Result<Block, ExportError> {
         let layout = &self.lines[line].2;
         let rows = &layout.pieces[piece].rows;
@@ -700,10 +804,15 @@ impl SubtitleOverlay {
         let (width, height) = (self.width as f32, self.height as f32);
         let block_width = rows.iter().map(row_width).fold(0.0, f32::max);
         let block_height = self.line_height * rows.len() as f32;
-        // The block stays inside the picture (section 18.8 rule 6).
         let left = (self.center_x - block_width / 2.0).clamp(0.0, (width - block_width).max(0.0));
         let center = left + block_width / 2.0;
-        let top = (self.bottom_y - block_height).clamp(0.0, (height - block_height).max(0.0));
+        let gap = SLOT_GAP_EM as f32 * self.em;
+        let bottom = match self.looks[line].slot {
+            Slot::Lower => self.bottom_y,
+            Slot::Upper if self.bottom_y - gap - block_height >= 0.0 => self.bottom_y - gap,
+            Slot::Upper => self.bottom_y + gap,
+        };
+        let top = (bottom - block_height).clamp(0.0, (height - block_height).max(0.0));
         let mut words: Vec<(usize, Coverage)> = Vec::new();
         for (r, row) in rows.iter().enumerate() {
             let baseline = top + r as f32 * self.line_height + self.ascent;
@@ -763,8 +872,9 @@ impl SubtitleOverlay {
         Ok(Block { edge, text, owner })
     }
 
-    /// The blend of `block` with `current` (the word in the highlight color, or `usize::MAX`).
-    fn blend_of(&self, block: &Block, current: usize) -> Blend {
+    /// The blend of `block` of a line with `look`, with `current` (the word in the current
+    /// color, or `usize::MAX`).
+    fn blend_of(&self, block: &Block, look: &LineLook, current: usize) -> Blend {
         let (width, height) = (self.width as i32, self.height as i32);
         let edge = &block.edge;
         let x0 = edge.left.clamp(0, width) as usize;
@@ -780,16 +890,16 @@ impl SubtitleOverlay {
             let i = (y as i32 - edge.top) as usize * edge.width + (x as i32 - edge.left) as usize;
             let (e, c) = (u32::from(edge.alpha[i]), u32::from(block.text[i]));
             let color = if block.owner[i] == current && self.kind == SubtitleKind::Pop {
-                self.highlight
+                look.current
             } else {
-                self.text
+                look.text
             };
             let outline = e * (255 - c) / 255;
             (
                 (255 - e) * (255 - c) / 255,
-                self.edge.y * outline + color.y * c,
-                self.edge.u * outline + color.u * c,
-                self.edge.v * outline + color.v * c,
+                look.edge.y * outline + color.y * c,
+                look.edge.u * outline + color.u * c,
+                look.edge.v * outline + color.v * c,
             )
         };
         let mut keep_y = Vec::with_capacity((x1 - x0) * (y1 - y0));
@@ -836,29 +946,53 @@ impl SubtitleOverlay {
         }
     }
 
-    /// Blends the subtitle of the source time `source_ms` into the NV12 frame `frame` in
-    /// memory. A time without a subtitle leaves the frame as it is.
+    /// Blends the subtitles of the source time `source_ms` into the NV12 frame `frame` in
+    /// memory: the line of each slot that shows (section 22.8). A time without a subtitle
+    /// leaves the frame as it is.
     pub(crate) fn blend(&mut self, frame: &Frame, source_ms: f64) -> Result<(), ExportError> {
-        let Some(state) = self.state_at(source_ms) else {
-            return Ok(());
-        };
-        if self.blend.as_ref().is_none_or(|(s, _)| *s != state) {
-            let key = (state.0, state.1);
-            if self.block.as_ref().is_none_or(|(k, _)| *k != key) {
-                let block = self.draw(key.0, key.1)?;
-                self.block = Some((key, block));
-            }
-            let block = &self.block.as_ref().expect("drawn above").1;
-            let blend = self.blend_of(block, state.2);
-            self.blend = Some((state, blend));
+        let [lower, upper] = self.states_at(source_ms);
+        if let Some(state) = lower {
+            let cache = (self.block.take(), self.blend.take());
+            let (block, blend) = self.refresh(state, cache)?;
+            blend.1.apply(frame)?;
+            (self.block, self.blend) = (Some(block), Some(blend));
         }
-        self.blend.as_ref().expect("made above").1.apply(frame)
+        if let Some(state) = upper {
+            let cache = std::mem::take(&mut self.upper);
+            let (block, blend) = self.refresh(state, cache)?;
+            blend.1.apply(frame)?;
+            self.upper = (Some(block), Some(blend));
+        }
+        Ok(())
+    }
+
+    /// The block and the blend of `state`: from `cache` when they match, else drawn.
+    #[allow(clippy::type_complexity)]
+    fn refresh(
+        &self,
+        state: State,
+        (block, blend): SlotCache,
+    ) -> Result<(((usize, usize), Block), (State, Blend)), ExportError> {
+        let key = (state.0, state.1);
+        let block = match block {
+            Some(block) if block.0 == key => block,
+            _ => (key, self.draw(key.0, key.1)?),
+        };
+        let blend = match blend {
+            Some(blend) if blend.0 == state => blend,
+            _ => (
+                state,
+                self.blend_of(&block.1, &self.looks[state.0], state.2),
+            ),
+        };
+        Ok((block, blend))
     }
 }
 
-/// Cuts a line into pieces: for `Line` the rows (greedy, at most `max_width` wide) 2 at a
-/// time, for `Word pop` groups of up to 3 words that fit `max_width`. A piece shows from its
-/// first word (the first piece: from the line start) to the next piece (the last: to the line
+/// Cuts a line into pieces: for `Line` the rows (greedy, at most `max_width` wide)
+/// `rows_at_once` at a time (2, or 1 for a line that shares its time with a different line),
+/// for `Word pop` groups of up to 3 words that fit `max_width`. A piece shows from its first
+/// word (the first piece: from the line start) to the next piece (the last: to the line
 /// end).
 fn pieces(
     kind: SubtitleKind,
@@ -866,6 +1000,7 @@ fn pieces(
     widths: &[f32],
     space: f32,
     max_width: f32,
+    rows_at_once: usize,
 ) -> Vec<Piece> {
     let mut groups: Vec<Vec<Vec<usize>>> = Vec::new();
     match kind {
@@ -884,7 +1019,7 @@ fn pieces(
                     }
                 }
             }
-            groups.extend(rows.chunks(2).map(<[Vec<usize>]>::to_vec));
+            groups.extend(rows.chunks(rows_at_once.max(1)).map(<[Vec<usize>]>::to_vec));
         }
         SubtitleKind::Pop => {
             let mut group: Vec<usize> = Vec::new();
@@ -1155,7 +1290,7 @@ mod tests {
     }
 
     use fn8_types::edit::{
-        Part, Speed, SubtitlePosition, SubtitleWord, Subtitles, TrackMix, VoiceTrack,
+        Part, Speaker, Speed, SubtitlePosition, SubtitleWord, Subtitles, TrackMix, VoiceTrack,
     };
     use fn8_types::tracks::TrackId;
 
@@ -1206,14 +1341,274 @@ mod tests {
                 })
                 .collect(),
             track,
+            speaker: 0,
+            unsure: None,
+            share: None,
         }
     }
 
+    /// Edits of a clip of earlier builds: the speakers come from the tracks in
+    /// `style.color`.
     fn subtitled(lines: Vec<SubtitleLine>, style: SubtitleStyle) -> ClipEdits {
         ClipEdits {
-            subtitles: Some(Subtitles { style, lines }),
+            subtitles: Some(Subtitles::from_lines(style, lines)),
             ..ClipEdits::new(30_000)
         }
+    }
+
+    /// Edits with the lines `(speaker, text, start, end)` and the speakers 1 to 4 in the
+    /// colors of their numbers: 1 White, 2 Cyan, 3 Green, 4 Pink.
+    fn party(lines: &[(u8, &str, u32, u32)], style: SubtitleStyle) -> ClipEdits {
+        let lines = lines
+            .iter()
+            .map(|&(speaker, text, start, end)| SubtitleLine {
+                speaker,
+                ..line(text, start, end, VoiceTrack::Discord)
+            })
+            .collect();
+        let mut subtitles = Subtitles::from_lines(style, lines);
+        subtitles.speakers = (1..=4)
+            .map(|n| Speaker::new(n, VoiceTrack::Discord))
+            .collect();
+        subtitles.sort();
+        let edits = ClipEdits {
+            subtitles: Some(subtitles),
+            ..ClipEdits::new(30_000)
+        };
+        edits.validate(30_000).unwrap();
+        edits
+    }
+
+    /// The mean row of the chroma samples with the color `hex` (within 4 of its U and V),
+    /// in luma rows, and their count.
+    fn color_row(frame: &Frame, width: usize, height: usize, hex: &str) -> (f64, usize) {
+        let want = Yuv::from_rgb(parse_hex_color(hex).unwrap());
+        let (mut sum, mut count) = (0.0, 0);
+        for cy in 0..height / 2 {
+            for cx in 0..width / 2 {
+                let (u, v) = chroma(frame, cx, cy);
+                if u32::from(u).abs_diff(want.u) <= 4 && u32::from(v).abs_diff(want.v) <= 4 {
+                    sum += 2.0 * cy as f64;
+                    count += 1;
+                }
+            }
+        }
+        (if count > 0 { sum / count as f64 } else { 0.0 }, count)
+    }
+
+    /// The frame of `edits` at `t`.
+    fn frame_at(edits: &ClipEdits, t: f64, width: usize, height: usize) -> Frame {
+        let mut subs = overlay(edits, width as u32, height as u32);
+        let frame = gray(width, height);
+        subs.blend(&frame, t).unwrap();
+        frame
+    }
+
+    const CYAN: &str = "#33E0FF";
+    const GREEN: &str = "#5CFF5C";
+    const PINK: &str = "#FF5CCD";
+
+    /// Acceptance 4 of WP-SB4: 2 speakers at the same time show 2 lines in 2 slots, each in
+    /// the color of its speaker. The line that started first is the lower line, and the
+    /// upper line is 1.6 text heights above it (section 22.8 rules 2 to 4).
+    #[test]
+    fn two_lines_show_in_2_slots_with_2_colors() {
+        let (width, height) = (960, 540);
+        let edits = party(
+            &[(2, "HHHH", 1_000, 4_000), (3, "HHHH", 2_000, 5_000)],
+            SubtitleStyle::default(),
+        );
+        let both = frame_at(&edits, 2_500.0, width, height);
+        let (cyan_y, cyan_n) = color_row(&both, width, height, CYAN);
+        let (green_y, green_n) = color_row(&both, width, height, GREEN);
+        assert!(
+            cyan_n > 30 && green_n > 30,
+            "{cyan_n} cyan, {green_n} green"
+        );
+        assert!(
+            green_y < cyan_y,
+            "the second speaker is above: {green_y} {cyan_y}"
+        );
+        let em = 0.055 * height as f64;
+        let gap = cyan_y - green_y;
+        assert!(
+            (gap - 1.6 * em).abs() < 6.0,
+            "{gap} px, 1.6 em is {}",
+            1.6 * em
+        );
+        // The lower line is at the position of the style (the bottom at 92%).
+        assert!(cyan_y < 0.92 * height as f64 && cyan_y > 0.92 * height as f64 - em);
+        // The green line keeps the upper slot after the cyan line ends (rule 4).
+        let later = frame_at(&edits, 4_500.0, width, height);
+        let (alone_y, alone_n) = color_row(&later, width, height, GREEN);
+        assert!(
+            alone_n > 30 && (alone_y - green_y).abs() < 2.0,
+            "{alone_y} {green_y}"
+        );
+        assert_eq!(color_row(&later, width, height, CYAN).1, 0);
+    }
+
+    /// Acceptance 4 of WP-SB4: a hidden speaker draws nothing, and its line takes no slot.
+    #[test]
+    fn a_hidden_speaker_draws_nothing() {
+        let (width, height) = (960, 540);
+        let mut edits = party(
+            &[(2, "HHHH", 1_000, 4_000), (3, "HHHH", 2_000, 5_000)],
+            SubtitleStyle::default(),
+        );
+        let shown = color_row(
+            &frame_at(&edits, 2_500.0, width, height),
+            width,
+            height,
+            CYAN,
+        );
+        edits
+            .subtitles
+            .as_mut()
+            .unwrap()
+            .speaker_mut(3)
+            .unwrap()
+            .hidden = true;
+        let frame = frame_at(&edits, 2_500.0, width, height);
+        assert_eq!(color_row(&frame, width, height, GREEN).1, 0);
+        let (cyan_y, _) = color_row(&frame, width, height, CYAN);
+        assert!(
+            (cyan_y - shown.0).abs() < 2.0,
+            "the cyan line stays in the lower slot"
+        );
+        let only_hidden = frame_at(&edits, 4_500.0, width, height);
+        for y in (0..height).step_by(3) {
+            for x in (0..width).step_by(3) {
+                assert_eq!(luma(&only_hidden, x, y), 128, "a pixel changed at {x},{y}");
+            }
+        }
+        edits
+            .subtitles
+            .as_mut()
+            .unwrap()
+            .speaker_mut(2)
+            .unwrap()
+            .hidden = true;
+        assert!(
+            SubtitleSpec::of(&edits).is_none(),
+            "each speaker hidden: nothing to draw"
+        );
+    }
+
+    /// The rows of the chroma samples with the color `hex` (within 6 of its U and V).
+    fn rows_of(frame: &Frame, width: usize, height: usize, hex: &str) -> Vec<usize> {
+        let want = Yuv::from_rgb(parse_hex_color(hex).unwrap());
+        let mut rows = Vec::new();
+        for cy in 0..height / 2 {
+            for cx in 0..width / 2 {
+                let (u, v) = chroma(frame, cx, cy);
+                if u32::from(u).abs_diff(want.u) <= 6 && u32::from(v).abs_diff(want.v) <= 6 {
+                    rows.push(2 * cy);
+                }
+            }
+        }
+        rows
+    }
+
+    /// Acceptance 4 of WP-SB4: `Word pop` with 2 speakers: 2 groups, each in the color of
+    /// its speaker, each with its current word in the highlight color; a group of 1 word
+    /// keeps the color of its speaker (section 22.8 rule 8).
+    #[test]
+    fn word_pop_with_2_speakers_has_2_groups_and_2_current_words() {
+        let (width, height) = (960, 540);
+        let style = SubtitleStyle {
+            kind: SubtitleKind::Pop,
+            ..SubtitleStyle::default()
+        };
+        let edits = party(
+            &[
+                (2, "aim one tap", 1_000, 2_500),
+                (4, "push now go", 1_200, 2_700),
+            ],
+            style.clone(),
+        );
+        let frame = frame_at(&edits, 1_700.0, width, height);
+        let cyan = rows_of(&frame, width, height, CYAN);
+        let pink = rows_of(&frame, width, height, PINK);
+        let yellow = rows_of(&frame, width, height, "#FFE600");
+        assert!(
+            cyan.len() > 30 && pink.len() > 30,
+            "{} {}",
+            cyan.len(),
+            pink.len()
+        );
+        let band = |rows: &[usize]| (*rows.iter().min().unwrap(), *rows.iter().max().unwrap());
+        let (cyan_band, pink_band) = (band(&cyan), band(&pink));
+        assert!(pink_band.1 < cyan_band.0, "the second speaker is above");
+        let inside = |b: (usize, usize)| yellow.iter().filter(|&&y| y >= b.0 && y <= b.1).count();
+        assert!(
+            inside(cyan_band) > 10,
+            "the current word of the lower group"
+        );
+        assert!(
+            inside(pink_band) > 10,
+            "the current word of the upper group"
+        );
+
+        // A group of 1 word keeps the color of its speaker.
+        let single = party(
+            &[(2, "aim one tap", 1_000, 2_500), (4, "go", 1_200, 2_700)],
+            style,
+        );
+        let frame = frame_at(&single, 1_700.0, width, height);
+        let pink = rows_of(&frame, width, height, PINK);
+        let yellow = rows_of(&frame, width, height, "#FFE600");
+        let pink_band = band(&pink);
+        assert!(pink.len() > 10);
+        assert_eq!(
+            yellow
+                .iter()
+                .filter(|&&y| y >= pink_band.0 && y <= pink_band.1)
+                .count(),
+            0,
+            "the word of 1 has no highlight"
+        );
+        assert!(!yellow.is_empty(), "the group of 3 has its current word");
+    }
+
+    /// Acceptance 4 of WP-SB4: a third line waits for a free slot and takes the slot that
+    /// frees first; with less than 0.5 s left it does not show (section 22.8 rule 6).
+    #[test]
+    fn a_third_line_waits_for_a_slot_or_does_not_show() {
+        let (width, height) = (960, 540);
+        let edits = party(
+            &[
+                (2, "HHHH", 1_000, 3_000),
+                (4, "HHHH", 1_200, 5_000),
+                (3, "HHHH", 1_500, 4_000),
+            ],
+            SubtitleStyle::default(),
+        );
+        let early = frame_at(&edits, 2_000.0, width, height);
+        assert!(color_row(&early, width, height, CYAN).1 > 30);
+        assert!(color_row(&early, width, height, PINK).1 > 30);
+        assert_eq!(
+            color_row(&early, width, height, GREEN).1,
+            0,
+            "the third line waits"
+        );
+        let (lower_y, _) = color_row(&early, width, height, CYAN);
+        let late = frame_at(&edits, 3_500.0, width, height);
+        let (green_y, green_n) = color_row(&late, width, height, GREEN);
+        assert!(green_n > 30, "the third line shows in the freed slot");
+        assert!((green_y - lower_y).abs() < 2.0, "{green_y} {lower_y}");
+        // The same third line ending at 3.4 s has 0.4 s left: it does not show.
+        let short = party(
+            &[
+                (2, "HHHH", 1_000, 3_000),
+                (4, "HHHH", 1_200, 5_000),
+                (3, "HHHH", 1_500, 3_400),
+            ],
+            SubtitleStyle::default(),
+        );
+        let frame = frame_at(&short, 3_200.0, width, height);
+        assert_eq!(color_row(&frame, width, height, GREEN).1, 0);
+        assert!(color_row(&frame, width, height, PINK).1 > 30);
     }
 
     fn overlay(edits: &ClipEdits, width: u32, height: u32) -> SubtitleOverlay {

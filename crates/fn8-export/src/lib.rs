@@ -55,17 +55,23 @@
 //!   variable font `CascadiaMono.ttf`. A frame shows a text item when the source time of the
 //!   frame is inside the item, so the times follow the cuts and the speed. Only frames with
 //!   text go through the CPU (download, blend, upload).
-//! - Subtitles (`ClipEdits::subtitles`, WP-SB2, `design/v2/spec.md` section 18.7): drawn
-//!   last, after the crop, the scale and Smooth, at the size of the export picture, with the
-//!   same DirectWrite path. The bold face of `SubtitleStyle::font` (Cascadia Mono when the
-//!   family is not on the PC or lacks a glyph of the words), em size
-//!   `SubtitleSize::height_fraction` of the picture height, the text color and the edge of a
-//!   text item (black, white for a dark text color), at most 90% of the picture width, the
-//!   bottom center of the block at `SubtitleStyle::block_position`, inside the picture.
-//!   `Line`: the rows of the line 2 at a time; the next 2 rows show when their first word
-//!   starts. `Word pop`: groups of up to 3 words that fit; the current word (the last word that
-//!   started) in the highlight color. Only the lines of `ClipEdits::shown_lines` show (a
-//!   muted track hides its lines). Their times are clip times as for a text item, so a line in
+//! - Subtitles (`ClipEdits::subtitles`, WP-SB2 and WP-SB4, `design/v2/spec.md` sections 18.7
+//!   and 22.8): drawn last, after the crop, the scale and Smooth, at the size of the export
+//!   picture, with the same DirectWrite path. The bold face of `SubtitleStyle::font`
+//!   (Cascadia Mono when the family is not on the PC or lacks a glyph of the words), em size
+//!   `SubtitleSize::height_fraction` of the picture height, the color of the speaker of the
+//!   line (`Subtitles::color_of`) and the edge of a text item (black, white for a dark
+//!   color), at most 90% of the picture width, inside the picture. 2 slots
+//!   (`ClipEdits::placed_lines`, the rule that the player uses too): the lower slot has the
+//!   bottom center of the block at `SubtitleStyle::block_position`, the upper slot is 1.6 em
+//!   above it (below it when the block has no room above). A line keeps its slot; a third
+//!   line waits for a free slot and does not show with less than 0.5 s left. `Line`: the rows
+//!   of the line 2 at a time, 1 at a time for a line that shares its time; the next rows show
+//!   when their first word starts. `Word pop`: groups of up to 3 words that fit; the current
+//!   word (the last word that started) in the highlight color, or white for a speaker in the
+//!   highlight color; with 2 or more speakers a group of 1 word keeps the color of its
+//!   speaker. Only the lines of `ClipEdits::shown_lines` show (a muted track and a hidden
+//!   speaker hide their lines). Their times are clip times as for a text item, so a line in
 //!   a removed part never shows and a line in a 0.5x part shows twice as long. Subtitles need
 //!   a re-encode (`ClipEdits::is_cuts_only` is false) and change neither the length nor the
 //!   predicted size.

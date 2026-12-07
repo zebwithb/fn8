@@ -1,6 +1,6 @@
 [package]
 name = "fn8-subtitles"
-description = "Subtitles of fn8 clips on this PC: the speech model files (download, SHA-256 check, remove), Silero VAD and Parakeet TDT 0.6B v3 through sherpa-onnx on the CPU, and the rules that make lines from words."
+description = "Subtitles of fn8 clips on this PC: the speech model and the voice model files (download, SHA-256 check, remove), Silero VAD and Parakeet TDT 0.6B v3 through sherpa-onnx on the CPU, the rules that make lines from words, the voice split of the Discord track (pyannote segmentation 3.0 and CAM++), the voices that fn8 remembers, and the changes of the speakers."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,6 +11,7 @@ bzip2.workspace = true
 fn8-types.workspace = true
 rsmpeg.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
 sherpa-onnx.workspace = true
 tar.workspace = true
@@ -28,7 +29,6 @@ windows = { workspace = true, features = [
 
 [dev-dependencies]
 fn8-media.workspace = true
-serde_json.workspace = true
 tempfile.workspace = true
 
 [lints]

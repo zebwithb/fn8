@@ -1,6 +1,7 @@
-//! The state of the speech model for the app (`design/v2/spec.md` sections 18.5 and 18.10):
-//! one value for the tab `Subtitles` and Settings > Subtitles, one download at a time on its
-//! own thread, and `Remove` with 8 s for `Undo`.
+//! The state of a model for the app (`design/v2/spec.md` sections 18.5, 18.10 and 22.18 need
+//! 8): one value for the tab `Subtitles` and Settings > Subtitles, one download at a time on
+//! its own thread, and `Remove` with 8 s for `Undo`. The app has 2 managers: the speech model
+//! and the voice model ([`ModelStore::voice`]), each with its own download and state.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -11,14 +12,15 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{DownloadError, DownloadFailure};
-use crate::model::{ModelPaths, ModelStore};
+use crate::model::{ModelPaths, ModelStore, VoiceModelPaths};
 
 /// The time that `Undo` of `Remove` has before fn8 deletes the files (section 18.10 rule 7).
 pub const REMOVE_UNDO: Duration = Duration::from_secs(8);
 /// The folder below the models folder that holds a removed model during [`REMOVE_UNDO`].
 const REMOVED_FOLDER: &str = "removed";
 
-/// The state of the speech model: 1 value for each screen (section 18.18, need 6).
+/// The state of a model: 1 value for each screen (section 18.18 need 6, section 22.18 need
+/// 8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum ModelState {
@@ -119,12 +121,20 @@ impl ModelManager {
         self.store.dir().to_path_buf()
     }
 
-    /// The paths of the model files, or `None` when the model is not ready.
+    /// The paths of the speech model files, or `None` when the model is not ready.
     pub fn paths(&self) -> Option<ModelPaths> {
         if lock(&self.inner).download.is_some() {
             return None;
         }
         self.store.paths()
+    }
+
+    /// The paths of the voice model files, or `None` when the model is not ready.
+    pub fn voice_paths(&self) -> Option<VoiceModelPaths> {
+        if lock(&self.inner).download.is_some() {
+            return None;
+        }
+        self.store.voice_paths()
     }
 
     /// The state now.
@@ -322,22 +332,11 @@ mod tests {
     fn installed_store(dir: &std::path::Path) -> ModelStore {
         let manifest = Manifest {
             base_url: "http://127.0.0.1:9".into(),
-            archive: Asset {
-                name: "a.tar.bz2".into(),
-                sha256: String::new(),
-                bytes: 10,
-            },
+            archive: Asset::new("a.tar.bz2", "", 10),
             archive_folder: "a".into(),
-            files: vec![Asset {
-                name: "encoder.int8.onnx".into(),
-                sha256: String::new(),
-                bytes: 4,
-            }],
-            vad: Asset {
-                name: "vad.onnx".into(),
-                sha256: String::new(),
-                bytes: 2,
-            },
+            folder: crate::model::MODEL_FOLDER.into(),
+            files: vec![Asset::new("encoder.int8.onnx", "", 4)],
+            single: Asset::new("vad.onnx", "", 2),
         };
         let folder = dir.join(crate::model::MODEL_FOLDER);
         std::fs::create_dir_all(&folder).unwrap();

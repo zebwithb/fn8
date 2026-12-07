@@ -4,14 +4,14 @@ use std::ops::Deref;
 use std::path::{Path, PathBuf};
 
 use fn8_export::{ExportMode, ExportSettings, SourceInfo, plan_source};
-use fn8_subtitles::ModelState;
+use fn8_subtitles::{JobStep, ModelState};
 use fn8_types::budget::{
     DISCORD_FREE_LIMIT_BYTES, DISCORD_NITRO_BASIC_LIMIT_BYTES, Encoding, NO_AV1_MARK, OutputFormat,
     Resolution,
 };
 use fn8_types::clip::ClipMeta;
 use fn8_types::config::{EncodeProfile, MAX_FPS};
-use fn8_types::edit::{ClipEdits, Speed};
+use fn8_types::edit::{ClipEdits, Speed, VoiceTrack};
 use fn8_types::ipc::{Screen, Status};
 use serde::{Deserialize, Serialize};
 
@@ -396,6 +396,13 @@ pub enum UiEvent {
         /// The new state.
         model: ModelState,
     },
+    /// The state of the voice model changed (WP-SB4, `design/v2/spec.md` section 22.18 need
+    /// 8): the same steps as [`UiEvent::SubtitleModel`], for the row `Voice model` and the
+    /// info bar `Voice model`.
+    VoiceModel {
+        /// The new state.
+        model: ModelState,
+    },
     /// A run of the PC check ended (`crate::pc_check`): at the start of the app, at a game
     /// start, and after the commands `pc_check` and `export_logs`.
     PcCheck {
@@ -774,10 +781,16 @@ pub enum ExportState {
     Queued,
     /// The job exports now.
     Running {
-        /// Encoded length of the export in milliseconds.
+        /// Encoded length of the export in milliseconds. For a subtitles job: the part of the
+        /// whole job that is done, in clip time (both parts together, section 22.11 rule 8).
         done_ms: u32,
-        /// Length of the export in milliseconds, after the cuts and the speed.
+        /// Length of the export in milliseconds, after the cuts and the speed. For a
+        /// subtitles job: the clip length.
         total_ms: u32,
+        /// The part of a subtitles job that runs now (`TRANSCRIBING` or `SPLITTING VOICES`,
+        /// `24.1/30.0 s · Discord`). `None` for an export.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step: Option<SubtitlesStep>,
     },
     /// The export is in the library.
     Done {
@@ -805,7 +818,36 @@ pub enum ExportState {
         /// no speech, or the clip had subtitles already (an automatic job, or `Start` that
         /// does not replace).
         written: bool,
+        /// The voice split of the job (WP-SB4). `None`: no split ran (no voice model, or a
+        /// clip with no `Discord`, `Mix` or `Mic` track to split).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        split: Option<SplitSummary>,
     },
+}
+
+/// The part of a subtitles job that runs (`design/v2/spec.md` section 22.11).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SubtitlesStep {
+    /// `transcribing` or `splitting`.
+    pub step: JobStep,
+    /// The track that the part reads now.
+    pub track: VoiceTrack,
+    /// The clip time of that track that is done.
+    pub done_ms: u32,
+    /// The clip length.
+    pub total_ms: u32,
+}
+
+/// What a voice split found (the end of a subtitles job or a `Split voices` job).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SplitSummary {
+    /// The speakers of the clip after the split, the owner included.
+    pub speakers: u32,
+    /// The voices that the split found before the limit (`Speaker limit` above 6, 7 in
+    /// `Mix`).
+    pub voices_found: u32,
+    /// The speakers that got the name of a stored voice (`Recognized`).
+    pub recognized: u32,
 }
 
 impl ExportState {
@@ -861,6 +903,10 @@ pub enum JobKind {
     /// subtitles`. It starts only while no game records and no other job runs or waits, `Run
     /// now` does not start it, and it does not keep the app open.
     AutoSubtitles,
+    /// `Split voices` (WP-SB4, `design/v2/spec.md` section 22.11 rule 3): the voice split of
+    /// a clip with subtitles again, on the lines of its edits. Target text `Split voices`.
+    /// It waits for the game as a job from the editor.
+    SplitVoices,
 }
 
 /// A subtitles job for the queue (the command `start_subtitles`, `Start` of the tab
@@ -888,6 +934,95 @@ pub enum SubtitlesStart {
         /// The job ID.
         id: u64,
     },
+}
+
+/// A change of the speakers in the editor (the command `edit_speakers`, `design/v2/spec.md`
+/// sections 22.6 and 22.7). Each change is 1 step of `Undo`: the command returns the new
+/// edits and stores nothing; the editor stores them with `set_clip_edits`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SpeakerChange {
+    /// The keys 1 to 7, a cell of the tools row, a drag to a lane: the lines go to the
+    /// speaker `speaker`. The first free number makes a new speaker; the number of the own
+    /// speaker makes the line sure.
+    MoveLines {
+        /// The indexes of the lines in `Subtitles::lines`.
+        lines: Vec<usize>,
+        /// 1 to 7.
+        speaker: u8,
+    },
+    /// `New`: the lines go to a new speaker with the first free number.
+    NewSpeaker {
+        /// The indexes of the lines.
+        lines: Vec<usize>,
+    },
+    /// `Merge into`: each line of `from` goes to `into`, and `from` goes away.
+    Merge {
+        /// The speaker that goes away.
+        from: u8,
+        /// The speaker that stays, with its name, color and hidden state.
+        into: u8,
+    },
+    /// `Split` (Shift+Enter) at the word `word`: both lines keep the speaker, and the second
+    /// line is the selected line.
+    SplitLine {
+        /// The index of the line.
+        line: usize,
+        /// The index of the first word of the second line (1 or more).
+        word: usize,
+    },
+    /// A name that the user typed (empty: `Speaker` and the number again). For speaker 1 of
+    /// a clip with a `Mic` track it changes `subtitles.own_name`. With `Remember voices` on,
+    /// a speaker with a voice print gets the stored voice of that name (a new one when no
+    /// voice has it).
+    Rename {
+        /// 1 to 7.
+        speaker: u8,
+        /// The name, at most 24 characters.
+        name: String,
+    },
+    /// A stored voice from the list below the name (`This speaker is Lena`).
+    TakeVoice {
+        /// 1 to 7.
+        speaker: u8,
+        /// The ID of the voice (`VoiceInfo::id`).
+        voice: String,
+    },
+    /// `Not Mira`: the name and the voice go away, and that voice does not name this speaker
+    /// in this clip again.
+    NotVoice {
+        /// 1 to 7.
+        speaker: u8,
+    },
+    /// `Hide` or `Show` (H).
+    Hide {
+        /// 1 to 7.
+        speaker: u8,
+        /// True: the lines do not show on the picture and in the export.
+        hidden: bool,
+    },
+    /// `Show only` (Shift+H); a second press shows each speaker.
+    ShowOnly {
+        /// 1 to 7.
+        speaker: u8,
+    },
+    /// The color of the speaker: a swatch, the hex field or the wheel.
+    Color {
+        /// 1 to 7.
+        speaker: u8,
+        /// `#RRGGBB`.
+        color: String,
+    },
+}
+
+/// The answer of `edit_speakers`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SpeakerEdit {
+    /// The edits after the change. Not stored yet.
+    pub edits: ClipEdits,
+    /// The line to select after the change (a moved line, the second line of a split), or
+    /// `None`: the selection does not change.
+    pub line: Option<usize>,
 }
 
 /// A graphics card of the PC for the row `GPU` of Settings > Clip (the command `list_gpus`).

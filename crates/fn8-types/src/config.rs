@@ -396,17 +396,51 @@ pub struct UiConfig {
     /// The last subtitle style that the user set (`design/v2/spec.md` section 18.8 rule 8).
     /// New subtitles get it. `None`: the default style.
     pub subtitle_style: Option<SubtitleStyle>,
+    /// The layout of the workspace `Subtitles` (section 22.4 rule 6). A fold is no edit of a
+    /// clip: the next clip opens the workspace with this layout.
+    pub subtitles_workspace: SubtitlesWorkspace,
 }
 
-/// Subtitles (`design/v2/spec.md` section 18.11). Only `fn8-ui.exe` reads them; the recorder
-/// never loads the speech model. A file of an earlier build can have `language`: it loads and
-/// is ignored (Parakeet finds the language by itself).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+/// The folds of the workspace `Subtitles` (section 22.5). At first, each lane is folded.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SubtitlesWorkspace {
+    /// True when the video and the sound lanes are unfolded (not the thin row `VIDEO`).
+    pub clip_lanes_unfolded: bool,
+    /// The numbers (1 to 7) of the unfolded speaker lanes, in the order that the user
+    /// unfolded them (the first one folds first when the player needs room, rule 6).
+    pub unfolded_speakers: Vec<u8>,
+}
+
+/// The name of the owner at the start: speaker 1, the voice of the `Mic` track.
+pub const DEFAULT_OWN_NAME: &str = "You";
+
+/// Subtitles (`design/v2/spec.md` sections 18.11 and 22.10). Only `fn8-ui.exe` reads them;
+/// the recorder never loads the speech model. A file of an earlier build can have
+/// `language`: it loads and is ignored (Parakeet finds the language by itself).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SubtitlesConfig {
     /// `Auto subtitles`: after each save with F8, a subtitles job for the new clip joins the
     /// export queue and runs while fn8 is idle. It writes the lines only. Off by default.
     pub auto: bool,
+    /// `Remember voices`: fn8 keeps a voice print for each speaker with a name (and the voice
+    /// of the owner from the `Mic` track) on this PC and gives a known voice its name in the
+    /// next clip. On by default (the owner's choice).
+    pub remember_voices: bool,
+    /// The name of speaker 1, the owner (`You`). A rename of speaker 1 of a clip with a `Mic`
+    /// track changes it, so the name is the same in each clip.
+    pub own_name: String,
+}
+
+impl Default for SubtitlesConfig {
+    fn default() -> Self {
+        SubtitlesConfig {
+            auto: false,
+            remember_voices: true,
+            own_name: DEFAULT_OWN_NAME.into(),
+        }
+    }
 }
 
 /// The cap of the list `Highlights` at the start: 10 GB (the owner, 2026-12-07: "10 GB: about
@@ -676,6 +710,40 @@ mod tests {
         assert!(c.subtitles.auto);
         assert_eq!(c.clip.seconds, 45);
         assert!(!toml::to_string(&c).unwrap().contains("language"));
+    }
+
+    /// Acceptance 5 of WP-SB4: an old `config.toml` with values other than the defaults
+    /// keeps each of them, and gets `Remember voices` on, the name `You` and folded lanes.
+    /// The 3 new keys read and write.
+    #[test]
+    fn speaker_keys_are_new_and_old_files_keep_their_values() {
+        let old = "[clip]\nlimit_bytes = 50000000\nseconds = 45\n[ui]\ntheme = \"light\"\n\
+                   wait_for_game = true\n[ui.subtitle_style]\nkind = \"pop\"\nsize = \"l\"\n\
+                   font = \"Impact\"\ncolor = \"#33E0FF\"\nhighlight = \"#FF4D4D\"\n\
+                   [subtitles]\nauto = true\n";
+        let c: Config = toml::from_str(old).unwrap();
+        assert_eq!((c.clip.limit_bytes, c.clip.seconds), (50_000_000, 45));
+        assert_eq!(c.ui.theme, Theme::Light);
+        assert!(c.ui.wait_for_game && c.subtitles.auto);
+        let style = c.ui.subtitle_style.as_ref().unwrap();
+        assert_eq!(
+            (style.font.as_str(), style.color.as_str()),
+            ("Impact", "#33E0FF")
+        );
+        assert!(c.subtitles.remember_voices);
+        assert_eq!(c.subtitles.own_name, "You");
+        assert_eq!(c.ui.subtitles_workspace, SubtitlesWorkspace::default());
+        let mut new = c.clone();
+        new.subtitles.remember_voices = false;
+        new.subtitles.own_name = "Sam".into();
+        new.ui.subtitles_workspace = SubtitlesWorkspace {
+            clip_lanes_unfolded: true,
+            unfolded_speakers: vec![3, 1],
+        };
+        let text = toml::to_string(&new).unwrap();
+        let again = toml::from_str::<Config>(&text).unwrap();
+        assert_eq!(again, new);
+        assert_eq!(again.ui.subtitle_style, c.ui.subtitle_style);
     }
 
     /// Highlights: an old file keeps each of its values and gets the defaults of the owner,

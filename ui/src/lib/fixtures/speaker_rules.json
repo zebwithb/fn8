@@ -1,0 +1,1549 @@
+[
+  {
+    "name": "1 line alone is in the lower slot",
+    "edits": {
+      "start_ms": 0,
+      "end_ms": 30000,
+      "parts": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000,
+          "removed": false,
+          "speed": "1x"
+        }
+      ],
+      "crop_9x16": null,
+      "texts": [],
+      "tracks": [],
+      "mix_gain_db": 0,
+      "mix_muted": false,
+      "smooth": false,
+      "subtitles": {
+        "style": {
+          "kind": "line",
+          "size": "m",
+          "font": "Cascadia Mono",
+          "color": "#FFFFFF",
+          "highlight": "#FFE600",
+          "position": null
+        },
+        "lines": [
+          {
+            "start_ms": 1000,
+            "end_ms": 4000,
+            "words": [
+              {
+                "text": "he",
+                "start_ms": 1000,
+                "end_ms": 1250
+              },
+              {
+                "text": "is",
+                "start_ms": 1300,
+                "end_ms": 1550
+              },
+              {
+                "text": "low",
+                "start_ms": 1600,
+                "end_ms": 1850
+              }
+            ],
+            "track": "discord",
+            "speaker": 2
+          },
+          {
+            "start_ms": 2000,
+            "end_ms": 6000,
+            "words": [
+              {
+                "text": "i",
+                "start_ms": 2000,
+                "end_ms": 2250
+              },
+              {
+                "text": "got",
+                "start_ms": 2300,
+                "end_ms": 2550
+              },
+              {
+                "text": "him",
+                "start_ms": 2600,
+                "end_ms": 2850
+              }
+            ],
+            "track": "mic",
+            "speaker": 1
+          },
+          {
+            "start_ms": 5000,
+            "end_ms": 7000,
+            "words": [
+              {
+                "text": "nice",
+                "start_ms": 5000,
+                "end_ms": 5250
+              }
+            ],
+            "track": "discord",
+            "speaker": 3
+          }
+        ],
+        "speakers": [
+          {
+            "number": 1,
+            "color": "#FFFFFF",
+            "hidden": false,
+            "source": "mic",
+            "recognized": false
+          },
+          {
+            "number": 2,
+            "color": "#33E0FF",
+            "hidden": false,
+            "source": "discord",
+            "recognized": false
+          },
+          {
+            "number": 3,
+            "color": "#5CFF5C",
+            "hidden": false,
+            "source": "discord",
+            "recognized": false
+          },
+          {
+            "number": 4,
+            "color": "#FF5CCD",
+            "hidden": false,
+            "source": "discord",
+            "recognized": false
+          }
+        ]
+      }
+    },
+    "at_ms": 1500,
+    "shows": [
+      {
+        "line": 0,
+        "slot": "lower",
+        "shared": true,
+        "start_ms": 1000,
+        "color": "#33E0FF",
+        "current_word": null,
+        "word_color": null
+      }
+    ]
+  },
+  {
+    "name": "2 speakers: the first line is the lower line",
+    "edits": {
+      "start_ms": 0,
+      "end_ms": 30000,
+      "parts": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000,
+          "removed": false,
+          "speed": "1x"
+        }
+      ],
+      "crop_9x16": null,
+      "texts": [],
+      "tracks": [],
+      "mix_gain_db": 0,
+      "mix_muted": false,
+      "smooth": false,
+      "subtitles": {
+        "style": {
+          "kind": "line",
+          "size": "m",
+          "font": "Cascadia Mono",
+          "color": "#FFFFFF",
+          "highlight": "#FFE600",
+          "position": null
+        },
+        "lines": [
+          {
+            "start_ms": 1000,
+            "end_ms": 4000,
+            "words": [
+              {
+                "text": "he",
+                "start_ms": 1000,
+                "end_ms": 1250
+              },
+              {
+                "text": "is",
+                "start_ms": 1300,
+                "end_ms": 1550
+              },
+              {
+                "text": "low",
+                "start_ms": 1600,
+                "end_ms": 1850
+              }
+            ],
+            "track": "discord",
+            "speaker": 2
+          },
+          {
+            "start_ms": 2000,
+            "end_ms": 6000,
+            "words": [
+              {
+                "text": "i",
+                "start_ms": 2000,
+                "end_ms": 2250
+              },
+              {
+                "text": "got",
+                "start_ms": 2300,
+                "end_ms": 2550
+              },
+              {
+                "text": "him",
+                "start_ms": 2600,
+                "end_ms": 2850
+              }
+            ],
+            "track": "mic",
+            "speaker": 1
+          },
+          {
+            "start_ms": 5000,
+            "end_ms": 7000,
+            "words": [
+              {
+                "text": "nice",
+                "start_ms": 5000,
+                "end_ms": 5250
+              }
+            ],
+            "track": "discord",
+            "speaker": 3
+          }
+        ],
+        "speakers": [
+          {
+            "number": 1,
+            "color": "#FFFFFF",
+            "hidden": false,
+            "source": "mic",
+            "recognized": false
+          },
+          {
+            "number": 2,
+            "color": "#33E0FF",
+            "hidden": false,
+            "source": "discord",
+            "recognized": false
+          },
+          {
+            "number": 3,
+            "color": "#5CFF5C",
+            "hidden": false,
+            "source": "discord",
+            "recognized": false
+          },
+          {
+            "number": 4,
+            "color": "#FF5CCD",
+            "hidden": false,
+            "source": "discord",
+            "recognized": false
+          }
+        ]
+      }
+    },
+    "at_ms": 2500,
+    "shows": [
+      {
+        "line": 0,
+        "slot": "lower",
+        "shared": true,
+        "start_ms": 1000,
+        "color": "#33E0FF",
+        "current_word": null,
+        "word_color": null
+      },
+      {
+        "line": 1,
+        "slot": "upper",
+        "shared": true,
+        "start_ms": 2000,
+        "color": "#FFFFFF",
+        "current_word": null,
+        "word_color": null
+      }
+    ]
+  },
+  {
+    "name": "the upper line keeps its slot, a new line takes the lower slot",
+    "edits": {
+      "start_ms": 0,
+      "end_ms": 30000,
+      "parts": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000,
+          "removed": false,
+          "speed": "1x"
+        }
+      ],
+      "crop_9x16": null,
+      "texts": [],
+      "tracks": [],
+      "mix_gain_db": 0,
+      "mix_muted": false,
+      "smooth": false,
+      "subtitles": {
+        "style": {
+          "kind": "line",
+          "size": "m",
+          "font": "Cascadia Mono",
+          "color": "#FFFFFF",
+          "highlight": "#FFE600",
+          "position": null
+        },
+        "lines": [
+          {
+            "start_ms": 1000,
+            "end_ms": 4000,
+            "words": [
+              {
+                "text": "he",
+                "start_ms": 1000,
+                "end_ms": 1250
+              },
+              {
+                "text": "is",
+                "start_ms": 1300,
+                "end_ms": 1550
+              },
+              {
+                "text": "low",
+                "start_ms": 1600,
+                "end_ms": 1850
+              }
+            ],
+            "track": "discord",
+            "speaker": 2
+          },
+          {
+            "start_ms": 2000,
+            "end_ms": 6000,
+            "words": [
+              {
+                "text": "i",
+                "start_ms": 2000,
+                "end_ms": 2250
+              },
+              {
+                "text": "got",
+                "start_ms": 2300,
+                "end_ms": 2550
+              },
+              {
+                "text": "him",
+                "start_ms": 2600,
+                "end_ms": 2850
+              }
+            ],
+            "track": "mic",
+            "speaker": 1
+          },
+          {
+            "start_ms": 5000,
+            "end_ms": 7000,
+            "words": [
+              {
+                "text": "nice",
+                "start_ms": 5000,
+                "end_ms": 5250
+              }
+            ],
+            "track": "discord",
+            "speaker": 3
+          }
+        ],
+        "speakers": [
+          {
+            "number": 1,
+            "color": "#FFFFFF",
+            "hidden": false,
+            "source": "mic",
+            "recognized": false
+          },
+          {
+            "number": 2,
+            "color": "#33E0FF",
+            "hidden": false,
+            "source": "discord",
+            "recognized": false
+          },
+          {
+            "number": 3,
+            "color": "#5CFF5C",
+            "hidden": false,
+            "source": "discord",
+            "recognized": false
+          },
+          {
+            "number": 4,
+            "color": "#FF5CCD",
+            "hidden": false,
+            "source": "discord",
+            "recognized": false
+          }
+        ]
+      }
+    },
+    "at_ms": 5500,
+    "shows": [
+      {
+        "line": 2,
+        "slot": "lower",
+        "shared": true,
+        "start_ms": 5000,
+        "color": "#5CFF5C",
+        "current_word": null,
+        "word_color": null
+      },
+      {
+        "line": 1,
+        "slot": "upper",
+        "shared": true,
+        "start_ms": 2000,
+        "color": "#FFFFFF",
+        "current_word": null,
+        "word_color": null
+      }
+    ]
+  },
+  {
+    "name": "the same start: the lower number is the lower line",
+    "edits": {
+      "start_ms": 0,
+      "end_ms": 30000,
+      "parts": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000,
+          "removed": false,
+          "speed": "1x"
+        }
+      ],
+      "crop_9x16": null,
+      "texts": [],
+      "tracks": [],
+      "mix_gain_db": 0,
+      "mix_muted": false,
+      "smooth": false,
+      "subtitles": {
+        "style": {
+          "kind": "line",
+          "size": "m",
+          "font": "Cascadia Mono",
+          "color": "#FFFFFF",
+          "highlight": "#FFE600",
+          "position": null
+        },
+        "lines": [
+          {
+            "start_ms": 1000,
+            "end_ms": 2500,
+            "words": [
+              {
+                "text": "go",
+                "start_ms": 1000,
+                "end_ms": 1250
+              },
+              {
+                "text": "go",
+                "start_ms": 1300,
+                "end_ms": 1550
+              }
+            ],
+            "track": "discord",
+            "speaker": 2
+          },
+          {
+            "start_ms": 1000,
+            "end_ms": 3000,
+            "words": [
+              {
+                "text": "push",
+                "start_ms": 1000,
+                "end_ms": 1250
+              },
+              {
+                "text": "now",
+                "start_ms": 1300,
+                "end_ms": 1550
+              }
+            ],
+            "track": "discord",
+            "speaker": 3
+          }
+        ],
+        "speakers": [
+          {
+            "number": 1,
+            "color": "#FFFFFF",
+            "hidden": false,
+            "source": "mic",
+            "recognized": false
+          },
+          {
+            "number": 2,
+            "color": "#33E0FF",
+            "hidden": false,
+            "source": "discord",
+            "recognized": false
+          },
+          {
+            "number": 3,
+            "color": "#5CFF5C",
+            "hidden": false,
+            "source": "discord",
+            "recognized": false
+          },
+          {
+            "number": 4,
+            "color": "#FF5CCD",
+            "hidden": false,
+            "source": "discord",
+            "recognized": false
+          }
+        ]
+      }
+    },
+    "at_ms": 1200,
+    "shows": [
+      {
+        "line": 0,
+        "slot": "lower",
+        "shared": true,
+        "start_ms": 1000,
+        "color": "#33E0FF",
+        "current_word": null,
+        "word_color": null
+      },
+      {
+        "line": 1,
+        "slot": "upper",
+        "shared": true,
+        "start_ms": 1000,
+        "color": "#5CFF5C",
+        "current_word": null,
+        "word_color": null
+      }
+    ]
+  },
+  {
+    "name": "a third line waits",
+    "edits": {
+      "start_ms": 0,
+      "end_ms": 30000,
+      "parts": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000,
+          "removed": false,
+          "speed": "1x"
+        }
+      ],
+      "crop_9x16": null,
+      "texts": [],
+      "tracks": [],
+      "mix_gain_db": 0,
+      "mix_muted": false,
+      "smooth": false,
+      "subtitles": {
+        "style": {
+          "kind": "line",
+          "size": "m",
+          "font": "Cascadia Mono",
+          "color": "#FFFFFF",
+          "highlight": "#FFE600",
+          "position": null
+        },
+        "lines": [
+          {
+            "start_ms": 1000,
+            "end_ms": 3000,
+            "words": [
+              {
+                "text": "on",
+                "start_ms": 1000,
+                "end_ms": 1250
+              },
+              {
+                "text": "me",
+                "start_ms": 1300,
+                "end_ms": 1550
+              }
+            ],
+            "track": "mic",
+            "speaker": 1
+          },
+          {
+            "start_ms": 1200,
+            "end_ms": 5000,
+            "words": [
+              {
+                "text": "he",
+                "start_ms": 1200,
+                "end_ms": 1450
+              },
+              {
+                "text": "is",
+                "start_ms": 1500,
+                "end_ms": 1750
+              },
+              {
+                "text": "one",
+                "start_ms": 1800,
+                "end_ms": 2050
+              },
+              {
+                "text": "shot",
+                "start_ms": 2100,
+                "end_ms": 2350
+              }
+            ],
+            "track": "discord",
+            "speaker": 2
+          },
+          {
+            "start_ms": 1500,
+            "end_ms": 4000,
+            "words": [
+              {
+                "text": "behind",
+                "start_ms": 1500,
+                "end_ms": 1750
+              },
+              {
+                "text": "you",
+                "start_ms": 1800,
+                "end_ms": 2050
+              }
+            ],
+            "track": "discord",
+            "speaker": 3
+          }
+        ],
+        "speakers": [
+          {
+            "number": 1,
+            "color": "#FFFFFF",
+            "hidden": false,
+            "source": "mic",
+            "recognized": false
+          },
+          {
+            "number": 2,
+            "color": "#33E0FF",
+            "hidden": false,
+            "source": "discord",
+            "recognized": false
+          },
+          {
+            "number": 3,
+            "color": "#5CFF5C",
+            "hidden": false,
+            "source": "discord",
+            "recognized": false
+          },
+          {
+            "number": 4,
+            "color": "#FF5CCD",
+            "hidden": false,
+            "source": "discord",
+            "recognized": false
+          }
+        ]
+      }
+    },
+    "at_ms": 2000,
+    "shows": [
+      {
+        "line": 0,
+        "slot": "lower",
+        "shared": true,
+        "start_ms": 1000,
+        "color": "#FFFFFF",
+        "current_word": null,
+        "word_color": null
+      },
+      {
+        "line": 1,
+        "slot": "upper",
+        "shared": true,
+        "start_ms": 1200,
+        "color": "#33E0FF",
+        "current_word": null,
+        "word_color": null
+      }
+    ]
+  },
+  {
+    "name": "the third line takes the slot that frees first",
+    "edits": {
+      "start_ms": 0,
+      "end_ms": 30000,
+      "parts": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000,
+          "removed": false,
+          "speed": "1x"
+        }
+      ],
+      "crop_9x16": null,
+      "texts": [],
+      "tracks": [],
+      "mix_gain_db": 0,
+      "mix_muted": false,
+      "smooth": false,
+      "subtitles": {
+        "style": {
+          "kind": "line",
+          "size": "m",
+          "font": "Cascadia Mono",
+          "color": "#FFFFFF",
+          "highlight": "#FFE600",
+          "position": null
+        },
+        "lines": [
+          {
+            "start_ms": 1000,
+            "end_ms": 3000,
+            "words": [
+              {
+                "text": "on",
+                "start_ms": 1000,
+                "end_ms": 1250
+              },
+              {
+                "text": "me",
+                "start_ms": 1300,
+                "end_ms": 1550
+              }
+            ],
+            "track": "mic",
+            "speaker": 1
+          },
+          {
+            "start_ms": 1200,
+            "end_ms": 5000,
+            "words": [
+              {
+                "text": "he",
+                "start_ms": 1200,
+                "end_ms": 1450
+              },
+              {
+                "text": "is",
+                "start_ms": 1500,
+                "end_ms": 1750
+              },
+              {
+                "text": "one",
+                "start_ms": 1800,
+                "end_ms": 2050
+              },
+              {
+                "text": "shot",
+                "start_ms": 2100,
+                "end_ms": 2350
+              }
+            ],
+            "track": "discord",
+            "speaker": 2
+          },
+          {
+            "start_ms": 1500,
+            "end_ms": 4000,
+            "words": [
+              {
+                "text": "behind",
+                "start_ms": 1500,
+                "end_ms": 1750
+              },
+              {
+                "text": "you",
+                "start_ms": 1800,
+                "end_ms": 2050
+              }
+            ],
+            "track": "discord",
+            "speaker": 3
+          }
+        ],
+        "speakers": [
+          {
+            "number": 1,
+            "color": "#FFFFFF",
+            "hidden": false,
+            "source": "mic",
+            "recognized": false
+          },
+          {
+            "number": 2,
+            "color": "#33E0FF",
+            "hidden": false,
+            "source": "discord",
+            "recognized": false
+          },
+          {
+            "number": 3,
+            "color": "#5CFF5C",
+            "hidden": false,
+            "source": "discord",
+            "recognized": false
+          },
+          {
+            "number": 4,
+            "color": "#FF5CCD",
+            "hidden": false,
+            "source": "discord",
+            "recognized": false
+          }
+        ]
+      }
+    },
+    "at_ms": 3500,
+    "shows": [
+      {
+        "line": 2,
+        "slot": "lower",
+        "shared": true,
+        "start_ms": 3000,
+        "color": "#5CFF5C",
+        "current_word": null,
+        "word_color": null
+      },
+      {
+        "line": 1,
+        "slot": "upper",
+        "shared": true,
+        "start_ms": 1200,
+        "color": "#33E0FF",
+        "current_word": null,
+        "word_color": null
+      }
+    ]
+  },
+  {
+    "name": "a third line with less than 0.5 s left does not show",
+    "edits": {
+      "start_ms": 0,
+      "end_ms": 30000,
+      "parts": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000,
+          "removed": false,
+          "speed": "1x"
+        }
+      ],
+      "crop_9x16": null,
+      "texts": [],
+      "tracks": [],
+      "mix_gain_db": 0,
+      "mix_muted": false,
+      "smooth": false,
+      "subtitles": {
+        "style": {
+          "kind": "line",
+          "size": "m",
+          "font": "Cascadia Mono",
+          "color": "#FFFFFF",
+          "highlight": "#FFE600",
+          "position": null
+        },
+        "lines": [
+          {
+            "start_ms": 1000,
+            "end_ms": 3000,
+            "words": [
+              {
+                "text": "on",
+                "start_ms": 1000,
+                "end_ms": 1250
+              },
+              {
+                "text": "me",
+                "start_ms": 1300,
+                "end_ms": 1550
+              }
+            ],
+            "track": "mic",
+            "speaker": 1
+          },
+          {
+            "start_ms": 1200,
+            "end_ms": 5000,
+            "words": [
+              {
+                "text": "he",
+                "start_ms": 1200,
+                "end_ms": 1450
+              },
+              {
+                "text": "is",
+                "start_ms": 1500,
+                "end_ms": 1750
+              },
+              {
+                "text": "one",
+                "start_ms": 1800,
+                "end_ms": 2050
+              },
+              {
+                "text": "shot",
+                "start_ms": 2100,
+                "end_ms": 2350
+              }
+            ],
+            "track": "discord",
+            "speaker": 2
+          },
+          {
+            "start_ms": 1500,
+            "end_ms": 3400,
+            "words": [
+              {
+                "text": "behind",
+                "start_ms": 1500,
+                "end_ms": 1750
+              },
+              {
+                "text": "you",
+                "start_ms": 1800,
+                "end_ms": 2050
+              }
+            ],
+            "track": "discord",
+            "speaker": 3
+          }
+        ],
+        "speakers": [
+          {
+            "number": 1,
+            "color": "#FFFFFF",
+            "hidden": false,
+            "source": "mic",
+            "recognized": false
+          },
+          {
+            "number": 2,
+            "color": "#33E0FF",
+            "hidden": false,
+            "source": "discord",
+            "recognized": false
+          },
+          {
+            "number": 3,
+            "color": "#5CFF5C",
+            "hidden": false,
+            "source": "discord",
+            "recognized": false
+          },
+          {
+            "number": 4,
+            "color": "#FF5CCD",
+            "hidden": false,
+            "source": "discord",
+            "recognized": false
+          }
+        ]
+      }
+    },
+    "at_ms": 3200,
+    "shows": [
+      {
+        "line": 1,
+        "slot": "upper",
+        "shared": true,
+        "start_ms": 1200,
+        "color": "#33E0FF",
+        "current_word": null,
+        "word_color": null
+      }
+    ]
+  },
+  {
+    "name": "a hidden speaker takes no slot",
+    "edits": {
+      "start_ms": 0,
+      "end_ms": 30000,
+      "parts": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000,
+          "removed": false,
+          "speed": "1x"
+        }
+      ],
+      "crop_9x16": null,
+      "texts": [],
+      "tracks": [],
+      "mix_gain_db": 0,
+      "mix_muted": false,
+      "smooth": false,
+      "subtitles": {
+        "style": {
+          "kind": "line",
+          "size": "m",
+          "font": "Cascadia Mono",
+          "color": "#FFFFFF",
+          "highlight": "#FFE600",
+          "position": null
+        },
+        "lines": [
+          {
+            "start_ms": 1000,
+            "end_ms": 4000,
+            "words": [
+              {
+                "text": "he",
+                "start_ms": 1000,
+                "end_ms": 1250
+              },
+              {
+                "text": "is",
+                "start_ms": 1300,
+                "end_ms": 1550
+              },
+              {
+                "text": "low",
+                "start_ms": 1600,
+                "end_ms": 1850
+              }
+            ],
+            "track": "discord",
+            "speaker": 2
+          },
+          {
+            "start_ms": 2000,
+            "end_ms": 6000,
+            "words": [
+              {
+                "text": "i",
+                "start_ms": 2000,
+                "end_ms": 2250
+              },
+              {
+                "text": "got",
+                "start_ms": 2300,
+                "end_ms": 2550
+              },
+              {
+                "text": "him",
+                "start_ms": 2600,
+                "end_ms": 2850
+              }
+            ],
+            "track": "mic",
+            "speaker": 1
+          },
+          {
+            "start_ms": 5000,
+            "end_ms": 7000,
+            "words": [
+              {
+                "text": "nice",
+                "start_ms": 5000,
+                "end_ms": 5250
+              }
+            ],
+            "track": "discord",
+            "speaker": 3
+          }
+        ],
+        "speakers": [
+          {
+            "number": 1,
+            "color": "#FFFFFF",
+            "hidden": false,
+            "source": "mic",
+            "recognized": false
+          },
+          {
+            "number": 2,
+            "color": "#33E0FF",
+            "hidden": true,
+            "source": "discord",
+            "recognized": false
+          },
+          {
+            "number": 3,
+            "color": "#5CFF5C",
+            "hidden": false,
+            "source": "discord",
+            "recognized": false
+          },
+          {
+            "number": 4,
+            "color": "#FF5CCD",
+            "hidden": false,
+            "source": "discord",
+            "recognized": false
+          }
+        ]
+      }
+    },
+    "at_ms": 2500,
+    "shows": [
+      {
+        "line": 1,
+        "slot": "lower",
+        "shared": true,
+        "start_ms": 2000,
+        "color": "#FFFFFF",
+        "current_word": null,
+        "word_color": null
+      }
+    ]
+  },
+  {
+    "name": "a muted track takes no slot",
+    "edits": {
+      "start_ms": 0,
+      "end_ms": 30000,
+      "parts": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000,
+          "removed": false,
+          "speed": "1x"
+        }
+      ],
+      "crop_9x16": null,
+      "texts": [],
+      "tracks": [
+        {
+          "id": "mic",
+          "gain_db": 0,
+          "muted": true
+        }
+      ],
+      "mix_gain_db": 0,
+      "mix_muted": false,
+      "smooth": false,
+      "subtitles": {
+        "style": {
+          "kind": "line",
+          "size": "m",
+          "font": "Cascadia Mono",
+          "color": "#FFFFFF",
+          "highlight": "#FFE600",
+          "position": null
+        },
+        "lines": [
+          {
+            "start_ms": 1000,
+            "end_ms": 4000,
+            "words": [
+              {
+                "text": "he",
+                "start_ms": 1000,
+                "end_ms": 1250
+              },
+              {
+                "text": "is",
+                "start_ms": 1300,
+                "end_ms": 1550
+              },
+              {
+                "text": "low",
+                "start_ms": 1600,
+                "end_ms": 1850
+              }
+            ],
+            "track": "discord",
+            "speaker": 2
+          },
+          {
+            "start_ms": 2000,
+            "end_ms": 6000,
+            "words": [
+              {
+                "text": "i",
+                "start_ms": 2000,
+                "end_ms": 2250
+              },
+              {
+                "text": "got",
+                "start_ms": 2300,
+                "end_ms": 2550
+              },
+              {
+                "text": "him",
+                "start_ms": 2600,
+                "end_ms": 2850
+              }
+            ],
+            "track": "mic",
+            "speaker": 1
+          },
+          {
+            "start_ms": 5000,
+            "end_ms": 7000,
+            "words": [
+              {
+                "text": "nice",
+                "start_ms": 5000,
+                "end_ms": 5250
+              }
+            ],
+            "track": "discord",
+            "speaker": 3
+          }
+        ],
+        "speakers": [
+          {
+            "number": 1,
+            "color": "#FFFFFF",
+            "hidden": false,
+            "source": "mic",
+            "recognized": false
+          },
+          {
+            "number": 2,
+            "color": "#33E0FF",
+            "hidden": false,
+            "source": "discord",
+            "recognized": false
+          },
+          {
+            "number": 3,
+            "color": "#5CFF5C",
+            "hidden": false,
+            "source": "discord",
+            "recognized": false
+          },
+          {
+            "number": 4,
+            "color": "#FF5CCD",
+            "hidden": false,
+            "source": "discord",
+            "recognized": false
+          }
+        ]
+      }
+    },
+    "at_ms": 2500,
+    "shows": [
+      {
+        "line": 0,
+        "slot": "lower",
+        "shared": false,
+        "start_ms": 1000,
+        "color": "#33E0FF",
+        "current_word": null,
+        "word_color": null
+      }
+    ]
+  },
+  {
+    "name": "a line in a removed part takes no slot",
+    "edits": {
+      "start_ms": 0,
+      "end_ms": 30000,
+      "parts": [
+        {
+          "start_ms": 0,
+          "end_ms": 500,
+          "removed": false,
+          "speed": "1x"
+        },
+        {
+          "start_ms": 500,
+          "end_ms": 4500,
+          "removed": true,
+          "speed": "1x"
+        },
+        {
+          "start_ms": 4500,
+          "end_ms": 30000,
+          "removed": false,
+          "speed": "1x"
+        }
+      ],
+      "crop_9x16": null,
+      "texts": [],
+      "tracks": [],
+      "mix_gain_db": 0,
+      "mix_muted": false,
+      "smooth": false,
+      "subtitles": {
+        "style": {
+          "kind": "line",
+          "size": "m",
+          "font": "Cascadia Mono",
+          "color": "#FFFFFF",
+          "highlight": "#FFE600",
+          "position": null
+        },
+        "lines": [
+          {
+            "start_ms": 1000,
+            "end_ms": 4000,
+            "words": [
+              {
+                "text": "he",
+                "start_ms": 1000,
+                "end_ms": 1250
+              },
+              {
+                "text": "is",
+                "start_ms": 1300,
+                "end_ms": 1550
+              },
+              {
+                "text": "low",
+                "start_ms": 1600,
+                "end_ms": 1850
+              }
+            ],
+            "track": "discord",
+            "speaker": 2
+          },
+          {
+            "start_ms": 2000,
+            "end_ms": 6000,
+            "words": [
+              {
+                "text": "i",
+                "start_ms": 2000,
+                "end_ms": 2250
+              },
+              {
+                "text": "got",
+                "start_ms": 2300,
+                "end_ms": 2550
+              },
+              {
+                "text": "him",
+                "start_ms": 2600,
+                "end_ms": 2850
+              }
+            ],
+            "track": "mic",
+            "speaker": 1
+          },
+          {
+            "start_ms": 5000,
+            "end_ms": 7000,
+            "words": [
+              {
+                "text": "nice",
+                "start_ms": 5000,
+                "end_ms": 5250
+              }
+            ],
+            "track": "discord",
+            "speaker": 3
+          }
+        ],
+        "speakers": [
+          {
+            "number": 1,
+            "color": "#FFFFFF",
+            "hidden": false,
+            "source": "mic",
+            "recognized": false
+          },
+          {
+            "number": 2,
+            "color": "#33E0FF",
+            "hidden": false,
+            "source": "discord",
+            "recognized": false
+          },
+          {
+            "number": 3,
+            "color": "#5CFF5C",
+            "hidden": false,
+            "source": "discord",
+            "recognized": false
+          },
+          {
+            "number": 4,
+            "color": "#FF5CCD",
+            "hidden": false,
+            "source": "discord",
+            "recognized": false
+          }
+        ]
+      }
+    },
+    "at_ms": 5500,
+    "shows": [
+      {
+        "line": 1,
+        "slot": "lower",
+        "shared": true,
+        "start_ms": 2000,
+        "color": "#FFFFFF",
+        "current_word": null,
+        "word_color": null
+      },
+      {
+        "line": 2,
+        "slot": "upper",
+        "shared": true,
+        "start_ms": 5000,
+        "color": "#5CFF5C",
+        "current_word": null,
+        "word_color": null
+      }
+    ]
+  },
+  {
+    "name": "Word pop: 2 lines, 2 current words; the speaker in the highlight color gets white",
+    "edits": {
+      "start_ms": 0,
+      "end_ms": 30000,
+      "parts": [
+        {
+          "start_ms": 0,
+          "end_ms": 30000,
+          "removed": false,
+          "speed": "1x"
+        }
+      ],
+      "crop_9x16": null,
+      "texts": [],
+      "tracks": [],
+      "mix_gain_db": 0,
+      "mix_muted": false,
+      "smooth": false,
+      "subtitles": {
+        "style": {
+          "kind": "pop",
+          "size": "m",
+          "font": "Cascadia Mono",
+          "color": "#FFFFFF",
+          "highlight": "#FFE600",
+          "position": null
+        },
+        "lines": [
+          {
+            "start_ms": 1000,
+            "end_ms": 4000,
+            "words": [
+              {
+                "text": "he",
+                "start_ms": 1000,
+                "end_ms": 1250
+              },
+              {
+                "text": "is",
+                "start_ms": 1300,
+                "end_ms": 1550
+              },
+              {
+                "text": "low",
+                "start_ms": 1600,
+                "end_ms": 1850
+              }
+            ],
+            "track": "discord",
+            "speaker": 2
+          },
+          {
+            "start_ms": 2000,
+            "end_ms": 6000,
+            "words": [
+              {
+                "text": "i",
+                "start_ms": 2000,
+                "end_ms": 2250
+              },
+              {
+                "text": "got",
+                "start_ms": 2300,
+                "end_ms": 2550
+              },
+              {
+                "text": "him",
+                "start_ms": 2600,
+                "end_ms": 2850
+              }
+            ],
+            "track": "mic",
+            "speaker": 1
+          },
+          {
+            "start_ms": 5000,
+            "end_ms": 7000,
+            "words": [
+              {
+                "text": "nice",
+                "start_ms": 5000,
+                "end_ms": 5250
+              }
+            ],
+            "track": "discord",
+            "speaker": 3
+          }
+        ],
+        "speakers": [
+          {
+            "number": 1,
+            "color": "#FFE600",
+            "hidden": false,
+            "source": "mic",
+            "recognized": false
+          },
+          {
+            "number": 2,
+            "color": "#33E0FF",
+            "hidden": false,
+            "source": "discord",
+            "recognized": false
+          },
+          {
+            "number": 3,
+            "color": "#5CFF5C",
+            "hidden": false,
+            "source": "discord",
+            "recognized": false
+          },
+          {
+            "number": 4,
+            "color": "#FF5CCD",
+            "hidden": false,
+            "source": "discord",
+            "recognized": false
+          }
+        ]
+      }
+    },
+    "at_ms": 2400,
+    "shows": [
+      {
+        "line": 0,
+        "slot": "lower",
+        "shared": true,
+        "start_ms": 1000,
+        "color": "#33E0FF",
+        "current_word": 2,
+        "word_color": "#FFE600"
+      },
+      {
+        "line": 1,
+        "slot": "upper",
+        "shared": true,
+        "start_ms": 2000,
+        "color": "#FFE600",
+        "current_word": 1,
+        "word_color": "#FFFFFF"
+      }
+    ]
+  }
+]

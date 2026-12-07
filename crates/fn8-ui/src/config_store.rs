@@ -140,6 +140,7 @@ pub fn update_config_toml(existing_toml: &str, config: &Config) -> Result<String
         theme,
         wait_for_game,
         subtitle_style,
+        subtitles_workspace,
     } = ui;
     let t = section(root, "ui");
     set(t, "theme", Some(edit_value(theme)?));
@@ -149,10 +150,21 @@ pub fn update_config_toml(existing_toml: &str, config: &Config) -> Result<String
         "subtitle_style",
         subtitle_style.as_ref().map(edit_value).transpose()?,
     );
+    set(
+        t,
+        "subtitles_workspace",
+        Some(edit_value(subtitles_workspace)?),
+    );
 
-    let SubtitlesConfig { auto } = subtitles;
+    let SubtitlesConfig {
+        auto,
+        remember_voices,
+        own_name,
+    } = subtitles;
     let t = section(root, "subtitles");
     set(t, "auto", Some(edit_value(auto)?));
+    set(t, "remember_voices", Some(edit_value(remember_voices)?));
+    set(t, "own_name", Some(edit_value(own_name)?));
     // `subtitles.language` of earlier builds: Parakeet finds the language by itself.
     set(t, "language", None);
 
@@ -385,6 +397,10 @@ answer = 42
                     highlight: "#FF4D4D".into(),
                     position: Some(SubtitlePosition { x: 0.25, y: 0.5 }),
                 }),
+                subtitles_workspace: fn8_types::config::SubtitlesWorkspace {
+                    clip_lanes_unfolded: true,
+                    unfolded_speakers: vec![2, 5],
+                },
             },
             updates: UpdatesConfig {
                 check_online: false,
@@ -398,7 +414,11 @@ answer = 42
                 encoder_speed: EncoderSpeed::Slow,
                 gpu: Some("Example GPU".into()),
             },
-            subtitles: SubtitlesConfig { auto: true },
+            subtitles: SubtitlesConfig {
+                auto: true,
+                remember_voices: false,
+                own_name: "Sam".into(),
+            },
             highlights: HighlightsConfig {
                 enabled: true,
                 kill: true,

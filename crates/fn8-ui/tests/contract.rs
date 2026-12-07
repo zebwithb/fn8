@@ -13,15 +13,17 @@ use std::sync::Arc;
 
 use fn8_export::FontFamily;
 use fn8_games::{Game, GameIndex, IndexFile, PcFolders, Source, can_be_library, paths};
-use fn8_subtitles::{DownloadFailure, ModelState};
+use fn8_subtitles::{DownloadFailure, JobStep, ModelState, VoiceInfo, voice_id};
 use fn8_types::budget::Resolution;
 use fn8_types::clip::ClipMeta;
 use fn8_types::config::{
     AdvancedConfig, Config, EncodeProfile, EncoderSpeed, GamesConfig, HighlightsConfig, SizeMode,
+    SubtitlesWorkspace,
 };
 use fn8_types::edit::{
-    ClipEdits, Part, Speed, SubtitleKind, SubtitlePosition, SubtitleSize, SubtitleStyle, TextItem,
-    TextSize, TrackMix, Transcript, VoiceTrack,
+    ClipEdits, Part, SPEAKER_COLORS, Slot, Speaker, Speed, SubtitleKind, SubtitleLine,
+    SubtitlePosition, SubtitleSize, SubtitleStyle, SubtitleWord, Subtitles, TextItem, TextSize,
+    TrackMix, Transcript, VoiceTrack,
 };
 use fn8_types::events::RecorderState;
 use fn8_types::highlight::{
@@ -39,8 +41,9 @@ use fn8_ui::{
     ExportOutput, ExportPrediction, ExportPredictionRequest, ExportRequest, ExportState,
     ExportTarget, ExportTask, GameProgram, GameScan, GpuInfo, HighlightGame, HighlightsUsage,
     HotkeyTestResult, InputDevice, JobKind, LibraryClip, LogExport, LogExportError, MockBackend,
-    PcCheck, QueuedExport, RealBackend, RealPaths, RunningProgram, StorageUsage, SubtitlesRequest,
-    SubtitlesStart, SubtitlesTask, TrackAudio, UiEvent, UpdateInfo, predict_export_budget,
+    PcCheck, QueuedExport, RealBackend, RealPaths, RunningProgram, SpeakerChange, SpeakerEdit,
+    SplitSummary, StorageUsage, SubtitlesRequest, SubtitlesStart, SubtitlesStep, SubtitlesTask,
+    TrackAudio, UiEvent, UpdateInfo, predict_export_budget,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -541,6 +544,7 @@ fn export_jobs(clips: &[ClipMeta]) -> Vec<QueuedExport> {
             ExportState::Running {
                 done_ms: 21_100,
                 total_ms: 34_000,
+                step: None,
             },
         ),
         job(
@@ -1014,6 +1018,9 @@ fn old_settings_survive_the_advanced_settings() {
             "highlights.multi_kill",
             "highlights.sound",
             "subtitles.auto",
+            "subtitles.own_name",
+            "subtitles.remember_voices",
+            "ui.subtitles_workspace",
             "ui.wait_for_game",
         ],
         "only the new keys:\n{text}"
@@ -1289,6 +1296,8 @@ fn fixtures_match_the_rust_types() {
         check_fixture("versions.json", &versions()),
         check_fixture("subtitles.json", &subtitles_fixture(&backend, &clips)),
         check_fixture("subtitle_rules.json", &subtitle_rules(&backend, &clips)),
+        check_fixture("speakers.json", &speakers_fixture(&clips)),
+        check_fixture("speaker_rules.json", &speaker_rules()),
         check_fixture("highlights.json", &highlights_fixture()),
     ]
     .into_iter()
@@ -1322,14 +1331,11 @@ fn subtitles_fixture(backend: &MockBackend, clips: &[ClipMeta]) -> SubtitlesFixt
         clip_path: clip.path.clone(),
         duration_ms: clip.duration_ms,
         auto: false,
+        split_only: false,
         style: SubtitleStyle::default(),
     };
     let transcript = backend
-        .run_subtitles(
-            &task,
-            &|_, _| {},
-            &std::sync::atomic::AtomicBool::new(false),
-        )
+        .run_subtitles(&task, &|_| {}, &std::sync::atomic::AtomicBool::new(false))
         .unwrap();
     let mut edits = ClipEdits::new(clip.duration_ms);
     edits.subtitles = transcript.subtitles(SubtitleStyle {
@@ -1359,6 +1365,12 @@ fn subtitles_fixture(backend: &MockBackend, clips: &[ClipMeta]) -> SubtitlesFixt
             ExportState::Running {
                 done_ms: 37_200,
                 total_ms: 60_000,
+                step: Some(SubtitlesStep {
+                    step: JobStep::Transcribing,
+                    track: VoiceTrack::Discord,
+                    done_ms: 14_400,
+                    total_ms: 60_000,
+                }),
             },
         ),
         job(12, JobKind::AutoSubtitles, ExportState::Queued),
@@ -1368,6 +1380,7 @@ fn subtitles_fixture(backend: &MockBackend, clips: &[ClipMeta]) -> SubtitlesFixt
             ExportState::Transcribed {
                 lines: 7,
                 written: true,
+                split: None,
             },
         ),
         job(
@@ -1376,6 +1389,7 @@ fn subtitles_fixture(backend: &MockBackend, clips: &[ClipMeta]) -> SubtitlesFixt
             ExportState::Transcribed {
                 lines: 0,
                 written: false,
+                split: None,
             },
         ),
         job(
@@ -1489,14 +1503,11 @@ fn subtitle_rules(backend: &MockBackend, clips: &[ClipMeta]) -> Vec<SubtitleRule
         clip_path: clip.path.clone(),
         duration_ms: clip.duration_ms,
         auto: false,
+        split_only: false,
         style: SubtitleStyle::default(),
     };
     let transcript = backend
-        .run_subtitles(
-            &task,
-            &|_, _| {},
-            &std::sync::atomic::AtomicBool::new(false),
-        )
+        .run_subtitles(&task, &|_| {}, &std::sync::atomic::AtomicBool::new(false))
         .unwrap();
     let mut line = ClipEdits::new(clip.duration_ms);
     line.subtitles = transcript.subtitles(SubtitleStyle::default());
@@ -1601,6 +1612,552 @@ fn subtitle_rules(backend: &MockBackend, clips: &[ClipMeta]) -> Vec<SubtitleRule
         );
     }
     cases
+}
+
+/// One change of the speakers and its answer (`edit_speakers`), on the edits of
+/// [`SpeakersFixture::edits`].
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct SpeakerChangeCase {
+    name: String,
+    change: SpeakerChange,
+    result: SpeakerEdit,
+}
+
+/// The shapes of several speakers (WP-SB4, `design/v2/spec.md` section 22) for
+/// `ui/src/lib/types.ts`: the 4 states of the voice model, a transcript with a voice split
+/// (a recognized voice, a line that is not sure), its edits, each change of the speakers with
+/// its answer, the list `Voices`, the jobs, the event of the voice model, the 7 start colors
+/// and a layout of the workspace.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct SpeakersFixture {
+    voice_models: Vec<ModelState>,
+    transcript: Transcript,
+    edits: ClipEdits,
+    changes: Vec<SpeakerChangeCase>,
+    voices: Vec<VoiceInfo>,
+    jobs: Vec<QueuedExport>,
+    events: Vec<UiEvent>,
+    colors: Vec<String>,
+    workspace: SubtitlesWorkspace,
+}
+
+/// The speakers of the Malenia clip of the samples (60 s, all 4 tracks) on the mock backend:
+/// the speech part and the split of the mock, with a stored voice `Mira` that the split
+/// recognizes (an invented print).
+fn speakers_fixture(clips: &[ClipMeta]) -> SpeakersFixture {
+    let backend = MockBackend::new();
+    let clip = &clips[4];
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    // A voice `Mira` from an earlier clip: its print is the mock print of the first voice.
+    let mira = backend.voices().voice_for_name("Mira", "#B8A1FF").unwrap();
+    let mut earlier = Subtitles::from_lines(
+        SubtitleStyle::default(),
+        vec![SubtitleLine {
+            start_ms: 1_000,
+            end_ms: 2_000,
+            words: vec![SubtitleWord {
+                text: "gg".into(),
+                start_ms: 1_000,
+                end_ms: 1_300,
+            }],
+            track: VoiceTrack::Discord,
+            speaker: 2,
+            unsure: None,
+            share: None,
+        }],
+    );
+    let speaker = earlier.speaker_mut(2).unwrap();
+    speaker.name = Some("Mira".into());
+    speaker.voice = Some(mira.clone());
+    speaker.found = vec![2];
+    let mut print = vec![0.0f32; 16];
+    print[0] = 1.0;
+    let earlier_transcript = Transcript {
+        lines: earlier.lines.clone(),
+        tracks: vec![VoiceTrack::Discord],
+        split: Some(fn8_types::edit::VoiceSplit {
+            voices_found: 1,
+            speakers: vec![fn8_types::edit::FoundSpeaker {
+                number: 2,
+                track: VoiceTrack::Discord,
+                speech_ms: 1_000,
+                print,
+                voice: None,
+            }],
+            segments: Vec::new(),
+        }),
+    };
+    backend
+        .voices()
+        .sync_clip(
+            "clips/Earlier.mp4",
+            Some(&earlier),
+            Some(&earlier_transcript),
+            "You",
+        )
+        .unwrap();
+
+    let task = SubtitlesTask {
+        clip_path: clip.path.clone(),
+        duration_ms: clip.duration_ms,
+        auto: false,
+        split_only: false,
+        style: SubtitleStyle::default(),
+    };
+    let mut transcript = backend.run_subtitles(&task, &|_| {}, &cancel).unwrap();
+    let mut lines = transcript.lines.clone();
+    let split = backend
+        .run_split(
+            &task,
+            &mut lines,
+            &backend.voices().candidates(),
+            &[],
+            &|_| {},
+            &cancel,
+        )
+        .unwrap();
+    transcript.lines = lines;
+    transcript.split = Some(split);
+    let mut edits = ClipEdits::new(clip.duration_ms);
+    edits.subtitles = transcript.subtitles(SubtitleStyle::default());
+    assert_eq!(edits.validate(clip.duration_ms), Ok(()));
+    backend
+        .set_transcript(&clip.path, Some(&transcript))
+        .unwrap();
+    let subs = edits.subtitles.as_ref().unwrap();
+    let recognized = subs
+        .speakers
+        .iter()
+        .find(|s| s.recognized)
+        .expect("the split recognizes Mira")
+        .number;
+    assert!(
+        subs.lines.iter().any(|l| l.unsure.is_some()),
+        "a line is not sure"
+    );
+    let discord = subs
+        .lines
+        .iter()
+        .position(|l| l.track == VoiceTrack::Discord && l.speaker != recognized)
+        .expect("a Discord line of an other speaker");
+    let long = subs
+        .lines
+        .iter()
+        .position(|l| l.words.len() >= 4)
+        .expect("a line of 4 words");
+    let other = subs
+        .speakers
+        .iter()
+        .map(|s| s.number)
+        .find(|&n| n > 1 && n != recognized)
+        .expect("a second Discord speaker");
+    let change = |name: &str, change: SpeakerChange| {
+        let result =
+            fn8_ui::speakers::edit_speakers(&backend, &clip.path, edits.clone(), change.clone())
+                .unwrap();
+        assert_eq!(result.edits.validate(clip.duration_ms), Ok(()), "{name}");
+        SpeakerChangeCase {
+            name: name.into(),
+            change,
+            result,
+        }
+    };
+    let changes = vec![
+        change(
+            "the key of the recognized speaker",
+            SpeakerChange::MoveLines {
+                lines: vec![discord],
+                speaker: recognized,
+            },
+        ),
+        change(
+            "New",
+            SpeakerChange::NewSpeaker {
+                lines: vec![discord],
+            },
+        ),
+        change(
+            "Merge into Mira",
+            SpeakerChange::Merge {
+                from: other,
+                into: recognized,
+            },
+        ),
+        change(
+            "Split at word 2",
+            SpeakerChange::SplitLine {
+                line: long,
+                word: 2,
+            },
+        ),
+        change(
+            "a name for a speaker with a voice print",
+            SpeakerChange::Rename {
+                speaker: other,
+                name: "Kai".into(),
+            },
+        ),
+        change(
+            "the name of a stored voice",
+            SpeakerChange::TakeVoice {
+                speaker: other,
+                voice: mira.clone(),
+            },
+        ),
+        change(
+            "Not Mira",
+            SpeakerChange::NotVoice {
+                speaker: recognized,
+            },
+        ),
+        change(
+            "Hide",
+            SpeakerChange::Hide {
+                speaker: other,
+                hidden: true,
+            },
+        ),
+        change(
+            "Show only the owner",
+            SpeakerChange::ShowOnly { speaker: 1 },
+        ),
+        change(
+            "a color of the wheel",
+            SpeakerChange::Color {
+                speaker: other,
+                color: "#ff9a3d".into(),
+            },
+        ),
+    ];
+    let job = |id: u64, kind: JobKind, state: ExportState| QueuedExport {
+        id,
+        clip_path: clip.path.clone(),
+        target: ExportTarget::Fit20Mb,
+        keyframe_copy: false,
+        output: ExportOutput::Save,
+        state,
+        added_unix_ms: 1_764_799_100_000 + id as i64 * 4_000,
+        run_now: false,
+        kind,
+    };
+    let jobs = vec![
+        job(
+            21,
+            JobKind::Subtitles,
+            ExportState::Running {
+                done_ms: 50_400,
+                total_ms: 60_000,
+                step: Some(SubtitlesStep {
+                    step: JobStep::Splitting,
+                    track: VoiceTrack::Discord,
+                    done_ms: 48_200,
+                    total_ms: 60_000,
+                }),
+            },
+        ),
+        job(
+            22,
+            JobKind::Subtitles,
+            ExportState::Transcribed {
+                lines: 22,
+                written: true,
+                split: Some(SplitSummary {
+                    speakers: 7,
+                    voices_found: 9,
+                    recognized: 2,
+                }),
+            },
+        ),
+        job(23, JobKind::SplitVoices, ExportState::Queued),
+        job(
+            24,
+            JobKind::SplitVoices,
+            ExportState::Failed {
+                error: BackendError::Split("the voice model stopped".into()).to_string(),
+            },
+        ),
+    ];
+    let voice_models = vec![
+        ModelState::None {
+            download_bytes: 36_555_423,
+            disk_bytes: 35_589_892,
+        },
+        ModelState::Downloading {
+            done_bytes: 13_000_000,
+            total_bytes: 36_555_423,
+        },
+        ModelState::Failed {
+            reason: DownloadFailure::Check,
+            download_bytes: 36_555_423,
+            disk_bytes: 35_589_892,
+        },
+        ModelState::Ready {
+            disk_bytes: 35_589_892,
+        },
+    ];
+    // The list `Voices` of the mockups: invented names and days.
+    let info = |name: &str, own: bool, clips: u32, day: i64| VoiceInfo {
+        id: if own {
+            fn8_subtitles::OWN_VOICE_ID.into()
+        } else {
+            voice_id(name)
+        },
+        name: name.into(),
+        color: if own {
+            "#FFFFFF".into()
+        } else {
+            "#33E0FF".into()
+        },
+        own,
+        clips,
+        last_unix_ms: 1_764_892_800_000 - day * 86_400_000,
+    };
+    SpeakersFixture {
+        events: vec![UiEvent::VoiceModel {
+            model: voice_models[1],
+        }],
+        voice_models,
+        transcript,
+        edits,
+        changes,
+        voices: vec![
+            info("You", true, 31, 0),
+            info("Jonas", false, 9, 1),
+            info("Kai", false, 2, 6),
+            info("Lena", false, 4, 3),
+            info("Mira", false, 14, 0),
+        ],
+        jobs,
+        colors: SPEAKER_COLORS.iter().map(|c| c.to_string()).collect(),
+        workspace: SubtitlesWorkspace {
+            clip_lanes_unfolded: false,
+            unfolded_speakers: vec![2],
+        },
+    }
+}
+
+/// One line that the picture shows in a case of `speaker_rules.json`.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct ShownLine {
+    /// The index of the line in `edits.subtitles.lines`.
+    line: usize,
+    /// `lower` or `upper`.
+    slot: Slot,
+    /// The line shares its time with a different line: `Line` shows 1 row at a time.
+    shared: bool,
+    /// When the line shows on the picture (later than its start for a third line that
+    /// waited).
+    start_ms: u32,
+    /// The color of the speaker.
+    color: String,
+    /// `Word pop` only: the index of the current word.
+    current_word: Option<usize>,
+    /// `Word pop` only: the color of the current word (the highlight color, or white for a
+    /// speaker in the highlight color). A group of 1 word keeps the speaker color when 2 or
+    /// more speakers show: the player applies that with its own groups.
+    word_color: Option<String>,
+}
+
+/// The answer of the engine for one time of a clip with several speakers: the 2 slots of
+/// `design/v2/spec.md` section 22.8 (`ClipEdits::placed_lines`, the rule of the export). The
+/// player must give the same answer (decision 8 of section 22.18).
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct SpeakerRuleCase {
+    name: String,
+    edits: ClipEdits,
+    at_ms: u32,
+    /// The lower line first.
+    shows: Vec<ShownLine>,
+}
+
+fn speaker_rule(name: &str, edits: &ClipEdits, at_ms: u32) -> SpeakerRuleCase {
+    let subtitles = edits.subtitles.as_ref().expect("a case has subtitles");
+    let kept = edits
+        .kept_segments()
+        .iter()
+        .any(|s| (s.start_ms..s.end_ms).contains(&at_ms));
+    let mut shows: Vec<ShownLine> = edits
+        .placed_lines()
+        .into_iter()
+        .filter(|p| kept && (p.start_ms..p.end_ms).contains(&at_ms))
+        .map(|p| {
+            let line = &subtitles.lines[p.line];
+            let color = subtitles.color_of(line.speaker).to_string();
+            let pop = subtitles.style.kind == SubtitleKind::Pop;
+            let current_word = pop.then(|| {
+                line.words
+                    .iter()
+                    .rposition(|w| w.start_ms <= at_ms)
+                    .unwrap_or(0)
+            });
+            let highlight = &subtitles.style.highlight;
+            let word_color = pop.then(|| {
+                if color.eq_ignore_ascii_case(highlight) {
+                    "#FFFFFF".to_string()
+                } else {
+                    highlight.clone()
+                }
+            });
+            ShownLine {
+                line: p.line,
+                slot: p.slot,
+                shared: p.shared,
+                start_ms: p.start_ms,
+                color,
+                current_word,
+                word_color,
+            }
+        })
+        .collect();
+    shows.sort_by_key(|s| s.slot == Slot::Upper);
+    SpeakerRuleCase {
+        name: name.into(),
+        edits: edits.clone(),
+        at_ms,
+        shows,
+    }
+}
+
+/// Edits of 30 s with the lines `(speaker, start, end, words)` and the speakers 1 to 4 in the
+/// colors of their numbers; speaker 1 is the owner on the `Mic` track.
+fn party(lines: &[(u8, u32, u32, &str)]) -> ClipEdits {
+    let lines = lines
+        .iter()
+        .map(|&(speaker, start_ms, end_ms, text)| SubtitleLine {
+            start_ms,
+            end_ms,
+            words: text
+                .split_whitespace()
+                .enumerate()
+                .map(|(i, w)| SubtitleWord {
+                    text: w.into(),
+                    start_ms: start_ms + 300 * i as u32,
+                    end_ms: start_ms + 300 * i as u32 + 250,
+                })
+                .collect(),
+            track: if speaker == 1 {
+                VoiceTrack::Mic
+            } else {
+                VoiceTrack::Discord
+            },
+            speaker,
+            unsure: None,
+            share: None,
+        })
+        .collect();
+    let mut subtitles = Subtitles::from_lines(SubtitleStyle::default(), lines);
+    subtitles.speakers = (1..=4)
+        .map(|n| {
+            Speaker::new(
+                n,
+                if n == 1 {
+                    VoiceTrack::Mic
+                } else {
+                    VoiceTrack::Discord
+                },
+            )
+        })
+        .collect();
+    let edits = ClipEdits {
+        subtitles: Some(subtitles),
+        ..ClipEdits::new(30_000)
+    };
+    assert_eq!(edits.validate(30_000), Ok(()));
+    edits
+}
+
+/// The cases of the 2 slots (section 22.8): 2 lines, the slot that a line keeps, the same
+/// start, a third line that waits or does not show, the lines that take no slot (a hidden
+/// speaker, a muted track, a removed part), and `Word pop` with 2 current words.
+fn speaker_rules() -> Vec<SpeakerRuleCase> {
+    let two = party(&[
+        (2, 1_000, 4_000, "he is low"),
+        (1, 2_000, 6_000, "i got him"),
+        (3, 5_000, 7_000, "nice"),
+    ]);
+    let same = party(&[(3, 1_000, 3_000, "push now"), (2, 1_000, 2_500, "go go")]);
+    let three = party(&[
+        (1, 1_000, 3_000, "on me"),
+        (2, 1_200, 5_000, "he is one shot"),
+        (3, 1_500, 4_000, "behind you"),
+    ]);
+    let short = party(&[
+        (1, 1_000, 3_000, "on me"),
+        (2, 1_200, 5_000, "he is one shot"),
+        (3, 1_500, 3_400, "behind you"),
+    ]);
+    let mut hidden = two.clone();
+    hidden
+        .subtitles
+        .as_mut()
+        .unwrap()
+        .speaker_mut(2)
+        .unwrap()
+        .hidden = true;
+    let mut muted = two.clone();
+    muted.tracks = vec![TrackMix {
+        id: TrackId::Mic,
+        gain_db: 0,
+        muted: true,
+    }];
+    let mut removed = two.clone();
+    removed.parts = vec![
+        Part {
+            start_ms: 0,
+            end_ms: 500,
+            removed: false,
+            speed: Speed::Normal,
+        },
+        Part {
+            start_ms: 500,
+            end_ms: 4_500,
+            removed: true,
+            speed: Speed::Normal,
+        },
+        Part {
+            start_ms: 4_500,
+            end_ms: 30_000,
+            removed: false,
+            speed: Speed::Normal,
+        },
+    ];
+    let mut pop = two.clone();
+    let subs = pop.subtitles.as_mut().unwrap();
+    subs.style.kind = SubtitleKind::Pop;
+    subs.speaker_mut(1).unwrap().color = "#FFE600".into();
+    vec![
+        speaker_rule("1 line alone is in the lower slot", &two, 1_500),
+        speaker_rule("2 speakers: the first line is the lower line", &two, 2_500),
+        speaker_rule(
+            "the upper line keeps its slot, a new line takes the lower slot",
+            &two,
+            5_500,
+        ),
+        speaker_rule(
+            "the same start: the lower number is the lower line",
+            &same,
+            1_200,
+        ),
+        speaker_rule("a third line waits", &three, 2_000),
+        speaker_rule(
+            "the third line takes the slot that frees first",
+            &three,
+            3_500,
+        ),
+        speaker_rule(
+            "a third line with less than 0.5 s left does not show",
+            &short,
+            3_200,
+        ),
+        speaker_rule("a hidden speaker takes no slot", &hidden, 2_500),
+        speaker_rule("a muted track takes no slot", &muted, 2_500),
+        speaker_rule("a line in a removed part takes no slot", &removed, 5_500),
+        speaker_rule(
+            "Word pop: 2 lines, 2 current words; the speaker in the highlight color gets white",
+            &pop,
+            2_400,
+        ),
+    ]
 }
 
 /// The bytes of the command `decode_track` for a small [`TrackAudio`]: `bun test` reads them

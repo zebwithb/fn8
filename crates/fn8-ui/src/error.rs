@@ -80,6 +80,16 @@ pub enum BackendError {
     /// The speech model stopped with an error (`Subtitles failed`). The clip did not change.
     #[error("subtitles failed: {0}")]
     Subtitles(String),
+    /// The voice model is not on the disk (WP-SB4). The UI shows the info bar `Voice model`.
+    #[error("the voice model is not on the disk")]
+    NoVoiceModel,
+    /// The voice split stopped with an error. The lines stay with the speaker of their
+    /// track, and the UI shows the info bar `Not split`.
+    #[error("the voice split failed: {0}")]
+    Split(String),
+    /// A change of the speakers cannot be made (`fn8_subtitles::SpeakerError`).
+    #[error("speakers: {0}")]
+    Speaker(#[from] fn8_subtitles::SpeakerError),
 }
 
 impl From<fn8_subtitles::SubtitleError> for BackendError {
@@ -88,6 +98,7 @@ impl From<fn8_subtitles::SubtitleError> for BackendError {
             fn8_subtitles::SubtitleError::Cancelled => BackendError::Cancelled,
             fn8_subtitles::SubtitleError::NoVoiceTrack => BackendError::NoVoiceTrack,
             fn8_subtitles::SubtitleError::NoModel => BackendError::NoModel,
+            fn8_subtitles::SubtitleError::NoVoiceModel => BackendError::NoVoiceModel,
             other => BackendError::Subtitles(other.to_string()),
         }
     }

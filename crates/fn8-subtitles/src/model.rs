@@ -1,13 +1,19 @@
-//! The files of the speech model: where they live, the download with resume and SHA-256
-//! check, the unpack, and the removal (`design/v2/spec.md` section 18.10).
+//! The files of the 2 models of the subtitles: where they live, the download with resume and
+//! SHA-256 check, the unpack, and the removal (`design/v2/spec.md` sections 18.10 and 22.11).
 //!
-//! - The model is Parakeet TDT 0.6B v3 int8 (sherpa-onnx export) and the Silero VAD of
-//!   sherpa-onnx, from the `asr-models` release of k2-fsa/sherpa-onnx on GitHub. The SHA-256
-//!   values of the 2 downloads are in `docs/research/subtitles-asr.md` (WP-SB1). The SHA-256
-//!   values of the 4 files in the archive were measured on the files of that archive.
+//! - The speech model ([`ModelStore::new`]) is Parakeet TDT 0.6B v3 int8 (sherpa-onnx export)
+//!   and the Silero VAD of sherpa-onnx, from the `asr-models` release of k2-fsa/sherpa-onnx on
+//!   GitHub. The SHA-256 values of the 2 downloads are in `docs/research/subtitles-asr.md`
+//!   (WP-SB1). The SHA-256 values of the 4 files in the archive were measured on the files of
+//!   that archive.
+//! - The voice model ([`ModelStore::voice`], WP-SB4) is the pyannote segmentation 3.0 model
+//!   (fp32, from the `speaker-segmentation-models` release) and the CAM++ speaker embedding
+//!   model (from the `speaker-recongition-models` release, spelled so by sherpa-onnx). The
+//!   SHA-256 values of the 2 downloads are in `docs/research/subtitles-diarization.md`
+//!   (WP-SB3); the value of `model.onnx` was measured on the file of that archive.
 //! - The download writes `<name>.part`, continues a `.part` with an HTTP range request after a
 //!   network error, and checks the SHA-256 value of each complete file. A file that fails the
-//!   check is deleted. Then the archive is unpacked: only the 4 model files, each checked
+//!   check is deleted. Then the archive is unpacked: only the model files, each checked
 //!   again, then the archive is deleted.
 //! - [`ModelStore::installed`] checks that each file is there with its size. The SHA-256 check
 //!   runs once, at the install.
@@ -22,27 +28,42 @@ use sha2::{Digest, Sha256};
 
 use crate::error::{DownloadError, DownloadFailure};
 
-/// The folder of the model files below the models folder.
+/// The folder of the speech model files below the models folder.
 pub const MODEL_FOLDER: &str = "parakeet-tdt-0.6b-v3-int8";
-/// The name and license of the model, for the `title` of its size (section 18.10 rule 9).
+/// The folder of the segmentation model of the voice model below the models folder.
+pub const VOICE_MODEL_FOLDER: &str = "sherpa-onnx-pyannote-segmentation-3-0";
+/// The name and license of the speech model, for the `title` of its size (section 18.10 rule
+/// 9).
 pub const MODEL_CREDIT: &str = "Parakeet TDT 0.6B v3 by NVIDIA, CC-BY-4.0 \
     (https://creativecommons.org/licenses/by/4.0/), int8 ONNX export by k2-fsa";
-/// The release folder of the downloads.
-const RELEASE_URL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models";
+/// The names and licenses of the voice model, for the `title` of its size.
+pub const VOICE_MODEL_CREDIT: &str = "pyannote segmentation 3.0, MIT, Copyright (c) 2022 \
+    CNRS; CAM++ (3D-Speaker, VoxCeleb), Apache-2.0, ONNX export by k2-fsa";
+/// The releases of sherpa-onnx on GitHub.
+const RELEASES_URL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download";
 /// Bytes read and written at a time.
 const CHUNK: usize = 256 * 1024;
 
 /// One file with its size and SHA-256 value (lowercase hex).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Asset {
+    /// The release folder of the download below the base URL. Empty: the base URL itself.
+    pub(crate) release: String,
     pub(crate) name: String,
     pub(crate) sha256: String,
     pub(crate) bytes: u64,
 }
 
 impl Asset {
-    fn new(name: &str, sha256: &str, bytes: u64) -> Self {
+    /// A file of the base URL, or a file in an archive.
+    pub(crate) fn new(name: &str, sha256: &str, bytes: u64) -> Self {
+        Self::released("", name, sha256, bytes)
+    }
+
+    /// A file of the release `release`.
+    fn released(release: &str, name: &str, sha256: &str, bytes: u64) -> Self {
         Asset {
+            release: release.into(),
             name: name.into(),
             sha256: sha256.into(),
             bytes,
@@ -53,23 +74,28 @@ impl Asset {
 /// What the download gets and what the install keeps.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Manifest {
-    /// The URL of the folder of the downloads, without the last `/`.
+    /// The URL of the releases, without the last `/`.
     pub(crate) base_url: String,
     /// The `.tar.bz2` archive of the model.
     pub(crate) archive: Asset,
     /// The folder in the archive that holds the model files.
     pub(crate) archive_folder: String,
-    /// The model files in that folder: encoder, decoder, joiner, tokens.
+    /// The folder of the model files below the models folder.
+    pub(crate) folder: String,
+    /// The model files in that folder: encoder, decoder, joiner, tokens (speech), or
+    /// `model.onnx` (voice).
     pub(crate) files: Vec<Asset>,
-    /// The Silero VAD model, a download of its own.
-    pub(crate) vad: Asset,
+    /// The file that is a download of its own, next to the folder: the Silero VAD model
+    /// (speech) or the CAM++ model (voice).
+    pub(crate) single: Asset,
 }
 
 impl Manifest {
     /// Parakeet TDT 0.6B v3 int8 and Silero VAD, as WP-SB1 measured them.
     pub(crate) fn parakeet() -> Manifest {
         Manifest {
-            base_url: RELEASE_URL.into(),
+            base_url: RELEASES_URL.into(),
+            folder: MODEL_FOLDER.into(),
             archive: Asset::new(
                 "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
                 "1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9",
@@ -98,11 +124,54 @@ impl Manifest {
                     93_939,
                 ),
             ],
-            vad: Asset::new(
+            single: Asset::new(
                 "silero_vad.onnx",
                 "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
                 643_854,
             ),
+        }
+        .in_release("asr-models")
+    }
+
+    /// The pyannote segmentation 3.0 model (fp32) and CAM++, as WP-SB3 measured them.
+    pub(crate) fn voice() -> Manifest {
+        Manifest {
+            base_url: RELEASES_URL.into(),
+            archive: Asset::released(
+                "speaker-segmentation-models",
+                "sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
+                "24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488",
+                6_958_444,
+            ),
+            archive_folder: VOICE_MODEL_FOLDER.into(),
+            folder: VOICE_MODEL_FOLDER.into(),
+            files: vec![Asset::new(
+                "model.onnx",
+                "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079",
+                5_992_913,
+            )],
+            single: Asset::released(
+                "speaker-recongition-models",
+                "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx",
+                "98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5",
+                29_596_979,
+            ),
+        }
+    }
+
+    /// The same manifest with both downloads in the release `release`.
+    fn in_release(mut self, release: &str) -> Manifest {
+        self.archive.release = release.into();
+        self.single.release = release.into();
+        self
+    }
+
+    /// The URL of the download `asset`.
+    fn url(&self, asset: &Asset) -> String {
+        if asset.release.is_empty() {
+            format!("{}/{}", self.base_url, asset.name)
+        } else {
+            format!("{}/{}/{}", self.base_url, asset.release, asset.name)
         }
     }
 }
@@ -122,7 +191,16 @@ pub struct ModelPaths {
     pub vad: PathBuf,
 }
 
-/// The model files in one folder (`%LOCALAPPDATA%\fn8\models` in the app).
+/// The paths of the installed voice model files, for [`crate::VoiceEngine::load`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VoiceModelPaths {
+    /// The pyannote segmentation 3.0 `model.onnx` (fp32).
+    pub segmentation: PathBuf,
+    /// `3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx`.
+    pub embedding: PathBuf,
+}
+
+/// The files of one model in one folder (`%LOCALAPPDATA%\fn8\models` in the app).
 #[derive(Clone, Debug)]
 pub struct ModelStore {
     dir: PathBuf,
@@ -130,9 +208,14 @@ pub struct ModelStore {
 }
 
 impl ModelStore {
-    /// The Parakeet model in `dir`.
+    /// The speech model (Parakeet and Silero VAD) in `dir`.
     pub fn new(dir: PathBuf) -> Self {
         Self::with_manifest(dir, Manifest::parakeet())
+    }
+
+    /// The voice model (pyannote segmentation 3.0 and CAM++) in `dir`.
+    pub fn voice(dir: PathBuf) -> Self {
+        Self::with_manifest(dir, Manifest::voice())
     }
 
     pub(crate) fn with_manifest(dir: PathBuf, manifest: Manifest) -> Self {
@@ -149,18 +232,20 @@ impl ModelStore {
         &self.dir
     }
 
-    /// The bytes that the download gets: the archive and the VAD model (487.9 MB).
+    /// The bytes that the download gets: the archive and the single file (speech model
+    /// 487.9 MB, voice model 36.6 MB).
     pub fn download_bytes(&self) -> u64 {
-        self.manifest.archive.bytes + self.manifest.vad.bytes
+        self.manifest.archive.bytes + self.manifest.single.bytes
     }
 
-    /// The bytes of the installed model on the disk (671.2 MB).
+    /// The bytes of the installed model on the disk (speech model 671.2 MB, voice model
+    /// 35.6 MB).
     pub fn disk_bytes(&self) -> u64 {
-        self.manifest.files.iter().map(|f| f.bytes).sum::<u64>() + self.manifest.vad.bytes
+        self.manifest.files.iter().map(|f| f.bytes).sum::<u64>() + self.manifest.single.bytes
     }
 
     fn folder(&self) -> PathBuf {
-        self.dir.join(MODEL_FOLDER)
+        self.dir.join(&self.manifest.folder)
     }
 
     fn part(&self, asset: &Asset) -> PathBuf {
@@ -175,12 +260,12 @@ impl ModelStore {
             .files
             .iter()
             .map(|f| (folder.join(&f.name), f.bytes));
-        let vad = (
-            self.dir.join(&self.manifest.vad.name),
-            self.manifest.vad.bytes,
+        let single = (
+            self.dir.join(&self.manifest.single.name),
+            self.manifest.single.bytes,
         );
         files
-            .chain(std::iter::once(vad))
+            .chain(std::iter::once(single))
             .map(|(path, bytes)| {
                 fs::metadata(path)
                     .ok()
@@ -190,30 +275,42 @@ impl ModelStore {
             .sum()
     }
 
-    /// The paths of the model files, or `None` when the model is not installed.
+    /// The paths of the speech model files, or `None` when the model is not installed (or
+    /// this store has the voice model).
     pub fn paths(&self) -> Option<ModelPaths> {
         self.installed()?;
-        let folder = self.folder();
-        let file = |name: &str| {
-            self.manifest
-                .files
-                .iter()
-                .find(|f| f.name == name)
-                .map(|f| folder.join(&f.name))
-        };
         Some(ModelPaths {
-            encoder: file("encoder.int8.onnx")?,
-            decoder: file("decoder.int8.onnx")?,
-            joiner: file("joiner.int8.onnx")?,
-            tokens: file("tokens.txt")?,
-            vad: self.dir.join(&self.manifest.vad.name),
+            encoder: self.file("encoder.int8.onnx")?,
+            decoder: self.file("decoder.int8.onnx")?,
+            joiner: self.file("joiner.int8.onnx")?,
+            tokens: self.file("tokens.txt")?,
+            vad: self.dir.join(&self.manifest.single.name),
         })
+    }
+
+    /// The paths of the voice model files, or `None` when the model is not installed (or
+    /// this store has the speech model).
+    pub fn voice_paths(&self) -> Option<VoiceModelPaths> {
+        self.installed()?;
+        Some(VoiceModelPaths {
+            segmentation: self.file("model.onnx")?,
+            embedding: self.dir.join(&self.manifest.single.name),
+        })
+    }
+
+    /// The path of the model file `name` of the folder.
+    fn file(&self, name: &str) -> Option<PathBuf> {
+        self.manifest
+            .files
+            .iter()
+            .find(|f| f.name == name)
+            .map(|f| self.folder().join(&f.name))
     }
 
     /// The bytes of the `.part` files on the disk: the part of the download that a `Retry`
     /// does not get again.
     pub fn partial_bytes(&self) -> u64 {
-        [&self.manifest.vad, &self.manifest.archive]
+        [&self.manifest.single, &self.manifest.archive]
             .iter()
             .map(|a| fs::metadata(self.part(a)).map_or(0, |m| m.len().min(a.bytes)))
             .sum()
@@ -255,16 +352,16 @@ impl ModelStore {
             });
         }
         let agent = agent();
-        let vad = &self.manifest.vad;
-        let vad_path = self.dir.join(&vad.name);
-        if fs::metadata(&vad_path).map_or(true, |m| m.len() != vad.bytes) {
-            let part = self.fetch(&agent, vad, 0, total, progress, cancel)?;
-            fs::rename(&part, &vad_path).map_err(|e| DownloadError::io(&e, &vad_path))?;
+        let single = &self.manifest.single;
+        let single_path = self.dir.join(&single.name);
+        if fs::metadata(&single_path).map_or(true, |m| m.len() != single.bytes) {
+            let part = self.fetch(&agent, single, 0, total, progress, cancel)?;
+            fs::rename(&part, &single_path).map_err(|e| DownloadError::io(&e, &single_path))?;
         }
         let archive = self.fetch(
             &agent,
             &self.manifest.archive,
-            vad.bytes,
+            single.bytes,
             total,
             progress,
             cancel,
@@ -294,7 +391,7 @@ impl ModelStore {
         }
         progress(before + have, total);
         if have < asset.bytes {
-            let url = format!("{}/{}", self.manifest.base_url, asset.name);
+            let url = self.manifest.url(asset);
             let mut request = agent.get(&url);
             if have > 0 {
                 request = request.header("Range", format!("bytes={have}-"));
@@ -437,7 +534,7 @@ impl ModelStore {
 
     /// Deletes the `.part` files (`Cancel` of the download).
     pub fn discard_partial(&self) {
-        for asset in [&self.manifest.vad, &self.manifest.archive] {
+        for asset in [&self.manifest.single, &self.manifest.archive] {
             remove_quietly(&self.part(asset));
         }
         for asset in &self.manifest.files {
@@ -463,8 +560,8 @@ impl ModelStore {
             delete(self.folder().join(&asset.name))?;
             delete(self.folder().join(format!("{}.part", asset.name)))?;
         }
-        delete(self.dir.join(&self.manifest.vad.name))?;
-        for asset in [&self.manifest.vad, &self.manifest.archive] {
+        delete(self.dir.join(&self.manifest.single.name))?;
+        for asset in [&self.manifest.single, &self.manifest.archive] {
             delete(self.part(asset))?;
         }
         match fs::remove_dir(self.folder()) {
@@ -486,8 +583,8 @@ impl ModelStore {
             )?;
         }
         fs::rename(
-            self.dir.join(&self.manifest.vad.name),
-            to.dir.join(&self.manifest.vad.name),
+            self.dir.join(&self.manifest.single.name),
+            to.dir.join(&self.manifest.single.name),
         )?;
         let _ = fs::remove_dir(self.folder());
         Ok(())
@@ -614,7 +711,8 @@ mod tests {
                 .iter()
                 .map(|(name, data)| Asset::new(name, &sha(data), data.len() as u64))
                 .collect(),
-            vad: Asset::new("vad.onnx", &sha(&vad), vad.len() as u64),
+            folder: MODEL_FOLDER.into(),
+            single: Asset::new("vad.onnx", &sha(&vad), vad.len() as u64),
         };
         Fixture {
             archive,
@@ -883,5 +981,121 @@ mod tests {
         let store = ModelStore::new(PathBuf::from("models"));
         assert_eq!(store.download_bytes(), 487_855_297);
         assert_eq!(store.disk_bytes(), 671_220_638);
+        let voice = ModelStore::voice(PathBuf::from("models"));
+        assert_eq!(voice.download_bytes(), 36_555_423);
+        assert_eq!(voice.disk_bytes(), 35_589_892);
+        let urls = (
+            voice.manifest.url(&voice.manifest.archive),
+            voice.manifest.url(&voice.manifest.single),
+        );
+        assert_eq!(
+            urls.0,
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/\
+             speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2"
+        );
+        assert_eq!(
+            urls.1,
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/\
+             speaker-recongition-models/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx"
+        );
+        assert!(
+            store
+                .manifest
+                .url(&store.manifest.archive)
+                .ends_with("/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2")
+        );
+    }
+
+    /// A small voice model: `model.onnx` and a license in the archive folder of pyannote, and
+    /// a CAM++ file, each in its own release folder as on GitHub.
+    fn voice_fixture() -> (Manifest, Vec<(String, Vec<u8>)>) {
+        let model: Vec<u8> = (0..120_000u32).map(|i| (i % 241) as u8).collect();
+        let mut tar = tar::Builder::new(Vec::new());
+        for (name, data) in [("model.onnx", &model[..]), ("LICENSE", &b"MIT\n"[..])] {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(data.len() as u64);
+            header.set_mode(0o644);
+            header.set_cksum();
+            tar.append_data(&mut header, format!("{VOICE_MODEL_FOLDER}/{name}"), data)
+                .unwrap();
+        }
+        let mut bz = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::fast());
+        bz.write_all(&tar.into_inner().unwrap()).unwrap();
+        let archive = bz.finish().unwrap();
+        let campplus: Vec<u8> = (0..300_000u32).map(|i| (i * 13 % 256) as u8).collect();
+        let mut manifest = Manifest::voice();
+        manifest.archive.sha256 = sha(&archive);
+        manifest.archive.bytes = archive.len() as u64;
+        manifest.files[0].sha256 = sha(&model);
+        manifest.files[0].bytes = model.len() as u64;
+        manifest.single.sha256 = sha(&campplus);
+        manifest.single.bytes = campplus.len() as u64;
+        let at = |asset: &Asset| format!("{}/{}", asset.release, asset.name);
+        let files = vec![
+            (at(&manifest.archive), archive),
+            (at(&manifest.single), campplus),
+        ];
+        (manifest, files)
+    }
+
+    /// Acceptance 6 of WP-SB4, on the voice model: a wrong SHA-256 is refused and its file
+    /// deleted, a cut transfer continues from its `.part` file, and `Remove` gives back the
+    /// bytes. The downloads come from their own release folders.
+    #[test]
+    fn the_voice_model_downloads_resumes_checks_and_removes() {
+        let (manifest, files) = voice_fixture();
+        let with_url = |url: String| {
+            let mut m = manifest.clone();
+            m.base_url = url;
+            m
+        };
+        // A wrong CAM++ file: refused and deleted.
+        let mut bad = files.clone();
+        let last = bad[1].1.len() - 1;
+        bad[1].1[last] ^= 0x55;
+        let (url, _) = serve(bad, Vec::new());
+        let dir = tempfile::tempdir().unwrap();
+        let store = ModelStore::with_manifest(dir.path().to_path_buf(), with_url(url));
+        let err = store
+            .download(&|_, _| {}, &AtomicBool::new(false))
+            .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                DownloadError::Failed {
+                    failure: DownloadFailure::Check,
+                    ..
+                }
+            ),
+            "{err}"
+        );
+        assert_eq!(store.partial_bytes(), 0, "the bad file is deleted");
+        assert_eq!(walk_bytes(dir.path()), 0);
+        assert_eq!(store.voice_paths(), None);
+
+        // The CAM++ transfer breaks after 100,000 bytes, then a retry continues it.
+        let (url, ranges) = serve(files.clone(), vec![Serve::CutAfter(100_000)]);
+        let dir = tempfile::tempdir().unwrap();
+        let store = ModelStore::with_manifest(dir.path().to_path_buf(), with_url(url));
+        assert!(store.download(&|_, _| {}, &AtomicBool::new(false)).is_err());
+        assert_eq!(store.partial_bytes(), 100_000);
+        store.download(&|_, _| {}, &AtomicBool::new(false)).unwrap();
+        assert_eq!(
+            ranges.lock().unwrap()[1].as_deref(),
+            Some("bytes=100000-"),
+            "the retry asked for the rest only"
+        );
+        let paths = store.voice_paths().unwrap();
+        assert_eq!(
+            paths.segmentation,
+            dir.path().join(VOICE_MODEL_FOLDER).join("model.onnx")
+        );
+        assert_eq!(fs::read(&paths.embedding).unwrap(), files[1].1);
+        assert_eq!(store.paths(), None, "a voice store has no speech model");
+        let used = walk_bytes(dir.path());
+        assert_eq!(used, store.disk_bytes());
+        assert_eq!(store.remove().unwrap(), used);
+        assert_eq!(walk_bytes(dir.path()), 0);
+        assert_eq!(store.installed(), None);
     }
 }

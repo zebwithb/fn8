@@ -85,9 +85,13 @@ pub enum SubtitleError {
         /// The FFmpeg error.
         reason: String,
     },
-    /// The speech model or its runtime did not load or stopped with an error.
-    #[error("the speech model stopped with an error: {0}")]
+    /// The speech model, the voice model or their runtime did not load or stopped with an
+    /// error.
+    #[error("the model stopped with an error: {0}")]
     Model(String),
+    /// The voice model is not on the disk (`Split voices` needs it).
+    #[error("the voice model is not on the disk")]
+    NoVoiceModel,
     /// The user cancelled the job. The clip did not change.
     #[error("the subtitles job was cancelled")]
     Cancelled,
