@@ -1,6 +1,6 @@
-//! The numbers of the kill feed rule (research document, section 4). WP-AC4 measures changes to
-//! them in Python. The defaults are the measured values of WP-AC1 (`rules.py` and `det.py` of the
-//! prototype).
+//! The numbers of the kill feed rule (research document, sections 4 and 14). The defaults are the
+//! measured values of WP-AC1 (`rules.py` and `det.py` of the prototype) with the 4 changes of
+//! round 2 (WP-AC4, `rules2.py`: `rows4`, `track_events` with `life` and `gap`, `p4_events`).
 
 use fn8_types::Ticks;
 
@@ -81,6 +81,14 @@ pub struct KillFeedRule {
     pub kill_ally: f64,
     /// The least yellow level of the weakest side of a kill box. Measured: 0.20.
     pub kill_side: f64,
+    /// The second kill test (round 2): a kill box with this score or more and
+    /// [`KillFeedRule::second_kill_ally`] or more ally colour is a kill row, with no side test.
+    /// It finds the own mark when the game draws it as a thin outline around the whole row: the
+    /// box around the portrait then has a weak right side. Measured: 0.42.
+    pub second_kill_score: f64,
+    /// The least share of ally colour right of a kill box in the second kill test.
+    /// Measured: 0.80.
+    pub second_kill_ally: f64,
 
     /// The least x of the centre of a death box, as a fraction of the frame. Measured: 0.955.
     pub death_min_x: f64,
@@ -96,6 +104,12 @@ pub struct KillFeedRule {
     /// The least yellow level of the weakest side of a death box. Measured: 0.35.
     pub death_side: f64,
 
+    /// A kill box and a death box whose tops are less than this apart in y are one row with the
+    /// own mark on both sides (a self-revive row): it is not a kill and not a death. Each box
+    /// within this distance of such a row goes away, before the boxes of one row merge.
+    /// Measured: 10.
+    pub self_row: f32,
+
     /// 2 boxes closer than this in y are one row: the stronger box stays. Measured: 16.
     pub row_merge: i32,
 
@@ -106,12 +120,19 @@ pub struct KillFeedRule {
     pub track_down: i32,
     /// A row that is not seen for up to this time is the same row. Measured: 1.5 s.
     pub grace: Ticks,
-    /// A confirmed row that comes back within this time, at the same place or up to
-    /// [`KillFeedRule::track_up`] higher, is the same row. Measured: 4 s.
-    pub memory: Ticks,
+    /// The life of a row: the game shows a row for about this time. A track whose first sample
+    /// is older than this, and that was not seen for more than [`KillFeedRule::gap`], takes no
+    /// new row: a row at its place is a new row. A confirmed row that left the tracker is the
+    /// same row as a row that comes back at the same place or up to [`KillFeedRule::track_up`]
+    /// higher only until its first sample + this time. Measured: 5.0 s.
+    pub life: Ticks,
+    /// A track not seen for more than this time can end its life (see [`KillFeedRule::life`]).
+    /// With 2 samples each second, a track not seen in the last sample. Measured: 0.6 s.
+    pub gap: Ticks,
     /// A new row becomes an event in its sample number `hold` (the samples in which the row is
     /// seen, the first one included). The check runs from the second sample on, so 1 acts as 2.
-    /// Measured: 3.
+    /// The time of the event is the time of the first of these samples. Measured: 4 (1.5 s at 2
+    /// samples each second).
     pub hold: u32,
 }
 
@@ -147,18 +168,22 @@ impl Default for KillFeedRule {
             kill_score: 0.36,
             kill_ally: 0.20,
             kill_side: 0.20,
+            second_kill_score: 0.42,
+            second_kill_ally: 0.80,
             death_min_x: 0.955,
             death_max_x: 0.985,
             death_strong: 0.50,
             death_score: 0.36,
             death_ally: 0.50,
             death_side: 0.35,
+            self_row: 10.0,
             row_merge: 16,
             track_up: 34,
             track_down: 6,
             grace: Ticks::from_millis(1500),
-            memory: Ticks::from_secs(4),
-            hold: 3,
+            life: Ticks::from_secs(5),
+            gap: Ticks::from_millis(600),
+            hold: 4,
         }
     }
 }

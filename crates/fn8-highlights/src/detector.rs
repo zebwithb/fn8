@@ -1,4 +1,5 @@
-//! The kill feed detector for Valorant: steps 1 to 7 of section 4 of the research document.
+//! The kill feed detector for Valorant: steps 1 to 7 of section 4 of the research document, with
+//! the 4 changes of section 14 (round 2).
 
 use fn8_types::Ticks;
 use fn8_types::highlight::HighlightKind;
@@ -58,11 +59,12 @@ impl KillFeedDetector {
 
     /// Takes one picture of the kill feed region and gives the new highlights (`Kill` or
     /// `Death`), oldest first. The time of a highlight is the capture time of the first of the
-    /// samples that confirm its row, so it is earlier than `picture.at`.
+    /// [`KillFeedRule::hold`] samples (4 with the measured rule, 1.5 s) that confirm its row, so
+    /// it is earlier than `picture.at`.
     ///
     /// The detector expects 2 samples each second. A late or a missing sample is not an error:
-    /// the grace time and the memory of the rule use the capture times. A picture that the
-    /// detector cannot read gives an error, and the detector keeps its state.
+    /// the grace time, the gap and the life of the rule use the capture times. A picture that
+    /// the detector cannot read gives an error, and the detector keeps its state.
     pub fn sample(&mut self, picture: &FeedPicture) -> Result<Vec<Highlight>, PictureError> {
         picture.check()?;
         if self.last.is_some_and(|last| picture.at <= last) {
@@ -102,8 +104,11 @@ impl KillFeedDetector {
     }
 
     /// Each highlight with a time before this value is already out of [`KillFeedDetector::sample`]:
-    /// a row that can still give a highlight started at this time or later. Give it to
-    /// [`crate::ClipPlanner::poll`]. Before the first sample: the earliest time.
+    /// a row that can still give a highlight started at this time or later. A highlight has the
+    /// time of the first of the [`KillFeedRule::hold`] samples (4 with the measured rule) that
+    /// confirm its row, so this value stays at the first sample of a new row until the row has
+    /// its highlight or the tracker drops it. Give it to [`crate::ClipPlanner::poll`]. Before
+    /// the first sample: the earliest time.
     pub fn complete_before(&self) -> Ticks {
         let Some(last) = self.last else {
             return Ticks(i64::MIN);
@@ -133,5 +138,12 @@ impl KillFeedDetector {
     #[cfg(test)]
     pub(crate) fn slots(&self) -> &[[SlotBox; 2]] {
         &self.slots
+    }
+
+    /// The tops of the kill rows and of the death rows of the last sample, sorted (for the parity
+    /// test).
+    #[cfg(test)]
+    pub(crate) fn rows(&self) -> (&[i32], &[i32]) {
+        (&self.kill_rows, &self.death_rows)
     }
 }
