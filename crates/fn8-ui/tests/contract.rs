@@ -1099,6 +1099,30 @@ fn fixtures_match_the_rust_types() {
                     buffer_on: false,
                     result: fn8_types::ipc::PressResult::BufferOff,
                 }),
+                health: fn8_types::ipc::BufferHealth::Idle,
+                ..status.clone()
+            }),
+        },
+        // WP-R3: no video for 5 s, the buffer restarts (the state stays buffering), then the
+        // restart did not help: the short error and the reason of the health check.
+        UiEvent::Status {
+            status: Some(Status {
+                health: fn8_types::ipc::BufferHealth::Restarting {
+                    reason: "no video packet for 5 s".into(),
+                },
+                buffer_restarts: 1,
+                ..status.clone()
+            }),
+        },
+        UiEvent::Status {
+            status: Some(Status {
+                state: RecorderState::Error,
+                error: Some("No video".into()),
+                health: fn8_types::ipc::BufferHealth::Failed {
+                    reason: "no video packet for 5 s after a restart".into(),
+                },
+                buffer_restarts: 1,
+                buffer_mode: fn8_types::config::BufferMode::On,
                 ..status.clone()
             }),
         },

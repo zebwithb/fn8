@@ -4,8 +4,9 @@
 #[path = "tray.rs"]
 pub mod tray;
 
+use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
-use std::process::ExitCode;
+use std::process::{Command, ExitCode, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::JoinHandle;
@@ -15,18 +16,21 @@ use anyhow::Context;
 use crossbeam_channel::{Receiver, Sender, select};
 use fn8_capture::{CaptureTarget, SyntheticMode, qpc_now};
 use fn8_encode::PipelineStats;
-use fn8_input::{GameWatcher, HotkeyListener};
+use fn8_input::{FULLSCREEN_SLACK_PX, GameWatcher, HotkeyListener, Rect};
 use fn8_library::Library;
 use fn8_media::TrackRing;
 use fn8_ring::{PacketRing, RingStats};
-use fn8_shell::{Sounds, Tray, TrayCommand, copy_file_to_clipboard};
+use fn8_shell::{BufferMode, Sounds, Tray, TrayCommand, copy_file_to_clipboard};
 use fn8_types::Ticks;
 use fn8_types::config::{AudioSource, CaptureMode, GamesConfig};
 use fn8_types::events::{GameEvent, InputEvent, RecorderState};
-use fn8_types::ipc::{Event, PressResult, Request, Status};
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, RECT};
+use fn8_types::ipc::{BufferHealth, Event, PressResult, Request, Screen, Status};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, POINT, RECT};
+use windows::Win32::Graphics::Gdi::{
+    ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+};
 use windows::Win32::System::Threading::{
-    CreateEventW, GetCurrentThread, INFINITE, SetEvent, SetThreadPriority,
+    CREATE_NO_WINDOW, CreateEventW, GetCurrentThread, INFINITE, SetEvent, SetThreadPriority,
     THREAD_MODE_BACKGROUND_BEGIN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -35,8 +39,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::buffer::{Previous, save_source};
-use crate::cli::{Args, TestFault, USAGE};
+use crate::cli::{Args, TestFault, USAGE, restart_args};
+use crate::control::{BufferAction, BufferControl, Shown, Source, request};
 use crate::game::{ArmedGame, BufferRules, GameCommand, GameController, ScanStarter, Wanted};
+use crate::health::{Verdict, Watchdog};
 use crate::ipc::{IpcHost, IpcInput};
 use crate::out::say;
 use crate::press::{PressLog, PressTarget, SaveStart, on_save_key};
@@ -45,15 +51,17 @@ use crate::recorder::{
     release_device,
 };
 use crate::save::{NoClip, SaveTarget, SavedClip, save_clip, save_stopped_clip};
-use crate::settings::{DESKTOP_NAME, ReloadPlan, RunSettings, config_path, load_config, resolve};
+use crate::settings::{
+    DESKTOP_NAME, ReloadPlan, RunSettings, config_path, load_config, resolve, save_buffer_mode,
+};
 use crate::win::{
     InstanceLock, MemoryUse, cpu_time, keep_mta_alive, memory_use, route_ctrl_c, trim_working_set,
+    wait_for_exit,
 };
 
 use self::tray::{
-    BufferStatus, MenuTarget, TooltipContext, TrayEvent, TrayIcon, TrayStateMachine, apply_effects,
-    embedded_icons, ensure_config_file, handle_tray_command, open_file_in_default_editor,
-    open_folder_in_explorer,
+    BufferStatus, TooltipContext, TrayAction, TrayEvent, TrayIcon, TrayStateMachine,
+    allow_app_focus, apply_effects, embedded_icons, show_mode, start_app, tray_action,
 };
 
 static SAVED_WAV: &[u8] = include_bytes!("../../../assets/sounds/saved.wav");
@@ -83,6 +91,22 @@ const SAVE_DRAIN: Duration = Duration::from_secs(15);
 const HOTKEY_TEST: Duration = Duration::from_secs(10);
 /// The message for the fn8 app after a save request while the buffer is off.
 const OFF_MESSAGE: &str = "The buffer is off. fn8 saved no clip.";
+/// A video packet in the ring that is not older than this is fresh for the health check.
+const FRESH_PACKET: Ticks = Ticks::from_secs(2);
+/// The longest wait of `--after <pid>` for the process that started this one (`Restart`).
+const RESTART_WAIT: Duration = Duration::from_secs(20);
+/// A second click on the icon within this time does not open the app again (a double click
+/// sends 2 clicks).
+const OPEN_AGAIN_AFTER: Duration = Duration::from_secs(1);
+
+/// How the main loop ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ending {
+    /// fn8 stops: Ctrl+C, tray `Exit`, `Request::Quit`, `--run-for`.
+    Quit,
+    /// Tray `Restart`: a new fn8 starts after this one ends.
+    Restart,
+}
 
 /// The one-line console status: what the buffer records, buffer seconds, ring MB, video
 /// counters and working set.
@@ -106,7 +130,7 @@ pub fn status_line(
     )
 }
 
-/// Runs `fn8.exe` with the parsed flags until Ctrl+C, tray Quit, `Request::Quit`, or
+/// Runs `fn8.exe` with the parsed flags until Ctrl+C, tray `Exit` or `Restart`, `Request::Quit`, or
 /// `--run-for`. Exit code 1 if a save failed or the video stopped for good,
 /// [`EXIT_ALREADY_RUNNING`] if another fn8 runs. `--self-test` runs the encoder test of
 /// [`crate::self_test`] instead, also while another fn8 runs.
@@ -117,6 +141,10 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     }
     if args.self_test {
         return Ok(crate::self_test::run());
+    }
+    if let Some(pid) = args.after {
+        // `Restart` of the tray: the old fn8 ends first, so its pipe and lock are free.
+        wait_for_exit(pid, RESTART_WAIT);
     }
     let pipe = args.pipe.clone().unwrap_or_else(fn8_ipc::pipe_name);
     let Some(instance) = InstanceLock::acquire(&pipe)? else {
@@ -141,10 +169,11 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     let (ctrl_tx, ctrl_rx) = crossbeam_channel::bounded(1);
     route_ctrl_c(ctrl_tx)?;
 
+    let version = recorder_version();
     if args.console {
-        say!("fn8 runs. Press Ctrl+C to stop.");
+        say!("fn8 {version} runs. Press Ctrl+C to stop.");
     } else {
-        say!("fn8 runs.");
+        say!("fn8 {version} runs.");
     }
 
     let (tray_tx, tray_rx) = crossbeam_channel::unbounded();
@@ -211,9 +240,11 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
 
     let device = AudioDevice::new(watch_audio_devices(&settings));
 
+    let start_mode = settings.buffer_mode;
     let mut games = GameController::new(
         settings.games.clone(),
         buffer_rules(&settings),
+        settings.buffer_mode,
         Box::new(scanner),
     );
     if settings.capture_foreground {
@@ -266,7 +297,15 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         last_stats: None,
         video_failed: false,
         mic_reported: None,
-        quit: false,
+        end: None,
+        version,
+        watchdog: None,
+        failure: None,
+        shown_mode: None,
+        saved_mode: start_mode,
+        buffer_restarts: 0,
+        last_open: None,
+        told_larger: None,
         setup_cpu: Duration::ZERO,
         first_scan_pending,
     };
@@ -301,7 +340,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         let fx = tray_model.on_event(TrayEvent::WaitingForGame(WAITING_FOR.into()));
         apply_effects(tray.as_ref(), &fx);
         // `capture.desktop`: the desktop records until a game gets focus.
-        ctrl.follow_games(&mut tray_model, tray.as_ref())
+        ctrl.follow_games("fn8 started", &mut tray_model, tray.as_ref())
     };
     ctrl.setup_cpu = cpu_time();
 
@@ -329,6 +368,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     }
     bridge.stop();
     let video_failed = ctrl.video_failed;
+    let ending = ctrl.end;
     let setup_cpu = ctrl.setup_cpu;
     let failed_saves = ctrl.finish_and_stop(memory)?;
     let total_cpu = cpu_time();
@@ -338,6 +378,11 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         total_cpu.saturating_sub(setup_cpu).as_secs_f64()
     );
     drop(instance);
+    if ending == Some(Ending::Restart)
+        && let Err(e) = start_again()
+    {
+        say!("fn8 did not start again: {e:#}");
+    }
 
     Ok(if video_failed || failed_saves > 0 {
         ExitCode::FAILURE
@@ -354,6 +399,81 @@ fn open_library(settings: &RunSettings) -> anyhow::Result<Library> {
             settings.library_db.display()
         )
     })
+}
+
+/// The version of this recorder for `Status.version`: the field `version` of `version.json`
+/// next to `fn8.exe` (written by `fn8-update.exe`), else the version of the crate (a
+/// development build).
+fn recorder_version() -> String {
+    let file = std::env::current_exe()
+        .ok()
+        .and_then(|exe| std::fs::read_to_string(exe.with_file_name("version.json")).ok());
+    version_of(file.as_deref())
+}
+
+/// The field `version` of the text of `version.json`, else the version of the crate.
+fn version_of(version_json: Option<&str>) -> String {
+    version_json
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
+        .and_then(|json| json.get("version")?.as_str().map(str::to_owned))
+        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned())
+}
+
+/// Starts this program again with the same flags and `--after <this process>`
+/// (`cli::restart_args`): the new copy waits until this one ended.
+fn start_again() -> anyhow::Result<()> {
+    let exe = std::env::current_exe().context("the path of fn8.exe is unknown")?;
+    Command::new(&exe)
+        .args(restart_args(std::env::args().skip(1), std::process::id()))
+        .creation_flags(CREATE_NO_WINDOW.0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .with_context(|| format!("cannot start {}", exe.display()))?;
+    Ok(())
+}
+
+/// True when the client area extends past its monitor by more than the slack of the
+/// fullscreen rule at an edge. Measured on the owner's PC: VALORANT had a client area of
+/// 2576 x 1431 on a monitor of 2560 x 1440, and its window capture gave no frame in 3 of 3
+/// sessions (WP-R3, item 6).
+fn exceeds_monitor(client: Rect, monitor: Rect) -> bool {
+    client.left < monitor.left - FULLSCREEN_SLACK_PX
+        || client.top < monitor.top - FULLSCREEN_SLACK_PX
+        || client.right > monitor.right + FULLSCREEN_SLACK_PX
+        || client.bottom > monitor.bottom + FULLSCREEN_SLACK_PX
+}
+
+/// The client area of window `hwnd` in screen coordinates and the rectangle of its monitor,
+/// or `None` if the window is gone.
+fn client_and_monitor(hwnd: isize) -> Option<(Rect, Rect)> {
+    let window = HWND(hwnd as *mut std::ffi::c_void);
+    let mut client = RECT::default();
+    // SAFETY: plain query into a local RECT; a stale handle makes the call fail.
+    unsafe { GetClientRect(window, &mut client) }.ok()?;
+    let mut origin = POINT::default();
+    // SAFETY: `origin` is a local POINT; a stale handle makes the call fail.
+    if !unsafe { ClientToScreen(window, &mut origin) }.as_bool() {
+        return None;
+    }
+    // SAFETY: plain query; MONITOR_DEFAULTTONEAREST returns a monitor also for a stale handle.
+    let monitor = unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) };
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `info.cbSize` is set and `info` lives for the call.
+    if !unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
+        return None;
+    }
+    let client = Rect::new(
+        origin.x,
+        origin.y,
+        origin.x + client.right,
+        origin.y + client.bottom,
+    );
+    Some((client, Rect::from(info.rcMonitor)))
 }
 
 /// The buffer rules of `settings` for the game controller.
@@ -621,8 +741,26 @@ struct LiveController {
     video_failed: bool,
     /// The missing chosen microphone that fn8 last reported, so it reports each one once.
     mic_reported: Option<String>,
-    /// `Request::Quit` arrived: the main loop ends, and a running save finishes first.
-    quit: bool,
+    /// How the main loop ends: set by Ctrl+C, the tray (`Exit`, `Restart`) and
+    /// `Request::Quit`. A running save finishes first.
+    end: Option<Ending>,
+    /// `Status.version`: the version of this recorder.
+    version: String,
+    /// The health check of the running buffer (across its one restart).
+    watchdog: Option<Watchdog>,
+    /// Why the health check stopped the buffer, while the error state shows it.
+    failure: Option<String>,
+    /// The check mark of the tray now.
+    shown_mode: Option<BufferMode>,
+    /// The mode in `capture.buffer_mode`: the start mode, then the last mode that fn8 wrote.
+    saved_mode: BufferMode,
+    /// `Status.buffer_restarts`: the restarts of the buffer since the start.
+    buffer_restarts: u32,
+    /// The last time that a click on the icon opened the app.
+    last_open: Option<Instant>,
+    /// The game process whose window larger than its monitor fn8 reported, so it reports it
+    /// once.
+    told_larger: Option<u32>,
     /// The CPU time of the setup: the start, and the first scan of the installed games (a
     /// one-time cost). The rest is the cost of the run.
     setup_cpu: Duration,
@@ -649,7 +787,7 @@ impl LiveController {
             ),
             BufferTarget::Game(game) => {
                 let target = match self.settings.capture_mode {
-                    CaptureMode::Window => CaptureTarget::Window(game.hwnd),
+                    CaptureMode::Window => self.window_target(game),
                     CaptureMode::Monitor => monitor_of_window(game.hwnd),
                 };
                 (
@@ -681,7 +819,7 @@ impl LiveController {
         let recorder = match started {
             Ok(recorder) => recorder,
             Err(e) => {
-                self.stop_recorder();
+                self.stop_recorder("the new buffer did not start");
                 return Err(e);
             }
         };
@@ -717,7 +855,33 @@ impl LiveController {
         self.next_device_check = Some(now + DEVICE_CHECK_EVERY);
         self.next_video_check = Some(now + VIDEO_CHECK_EVERY);
         self.hinted = self.settings.synthetic;
+        self.watchdog = Some(Watchdog::new(now));
+        self.failure = None;
         Ok(status)
+    }
+
+    /// The capture of the window of `game`, or of its monitor when the client area is larger
+    /// than the monitor (WP-R3, item 6). Such a window gave no frame in each measured
+    /// session, and the switch after 3 s lost the clip ("Older clips are lost"): the monitor
+    /// records from the start, and fn8 says why once for each game process.
+    fn window_target(&mut self, game: &ArmedGame) -> CaptureTarget {
+        match client_and_monitor(game.hwnd) {
+            Some((client, monitor)) if exceeds_monitor(client, monitor) => {
+                if self.told_larger != Some(game.pid) {
+                    self.told_larger = Some(game.pid);
+                    say!(
+                        "{}: the window ({}x{}) is larger than its monitor ({}x{}). Windows gives no frames of such a window, so fn8 records the monitor.",
+                        game.name,
+                        client.right - client.left,
+                        client.bottom - client.top,
+                        monitor.right - monitor.left,
+                        monitor.bottom - monitor.top
+                    );
+                }
+                monitor_of_window(game.hwnd)
+            }
+            _ => CaptureTarget::Window(game.hwnd),
+        }
     }
 
     /// Tells the game watcher which process exit to report: the armed game, else the game
@@ -773,17 +937,36 @@ impl LiveController {
         tray_model: &mut TrayStateMachine,
         tray: Option<&Tray>,
     ) -> bool {
-        if let GameCommand::Disarm(game) = &cmd {
-            say!("{} ended.", game.name);
+        let why = match &cmd {
+            GameCommand::Disarm(game) => {
+                say!("{} ended.", game.name);
+                format!("{} ended", game.name)
+            }
+            GameCommand::Arm(game) | GameCommand::Switch(game) => {
+                format!("{} takes the buffer", game.name)
+            }
+        };
+        self.follow_games(&why, tray_model, tray)
+    }
+
+    /// Writes the decision lines of the game rules (`GameController::take_notes`).
+    fn say_game_notes(&mut self) {
+        for line in self.games.take_notes() {
+            say!("{line}");
         }
-        self.follow_games(tray_model, tray)
     }
 
     /// Makes the buffer record what the game rules want (`GameController::wanted`): the
     /// armed game, the desktop, or nothing. A new source starts before the old one stops
-    /// (`buffer`). Returns `false` when fn8 must stop (the buffer did not start and nothing
-    /// can show the error).
-    fn follow_games(&mut self, tray_model: &mut TrayStateMachine, tray: Option<&Tray>) -> bool {
+    /// (`buffer`). `why` is the reason of a stop for its log line. Returns `false` when fn8
+    /// must stop (the buffer did not start and nothing can show the error).
+    fn follow_games(
+        &mut self,
+        why: &str,
+        tray_model: &mut TrayStateMachine,
+        tray: Option<&Tray>,
+    ) -> bool {
+        self.say_game_notes();
         self.watch_exit();
         let wanted = match self.games.wanted() {
             Wanted::Game(game) => Some(BufferTarget::Game(game.clone())),
@@ -804,16 +987,11 @@ impl LiveController {
             return true;
         }
         let Some(target) = wanted else {
-            self.stop_recorder();
+            self.stop_recorder(why);
             if self.is_watching() {
                 say!("fn8 waits for a game.");
-                let fx = tray_model.on_event(TrayEvent::WaitingForGame(WAITING_FOR.into()));
-                apply_effects(tray, &fx);
-            } else {
-                say!("Buffer off.");
-                let fx = tray_model.on_event(TrayEvent::BufferStopped);
-                apply_effects(tray, &fx);
             }
+            self.show_rest(tray_model, tray);
             return true;
         };
         if let BufferTarget::Game(game) = &target {
@@ -829,10 +1007,22 @@ impl LiveController {
         }
     }
 
+    /// Shows the state without a buffer in the tray: `Auto` while fn8 waits for a game,
+    /// else `Off`. Writes no line.
+    fn show_rest(&self, tray_model: &mut TrayStateMachine, tray: Option<&Tray>) {
+        let fx = if self.is_watching() {
+            tray_model.on_event(TrayEvent::WaitingForGame(WAITING_FOR.into()))
+        } else {
+            tray_model.on_event(TrayEvent::BufferStopped)
+        };
+        apply_effects(tray, &fx);
+    }
+
     /// Stops the buffer and frees its rings, the old ring of a switch, and the kept GPU
-    /// device.
-    fn stop_recorder(&mut self) {
+    /// device. Writes one line with `why` when a buffer ran.
+    fn stop_recorder(&mut self, why: &str) {
         self.previous = None;
+        let ran = self.recorder.is_some();
         if let Some(rec) = self.recorder.take() {
             let ring = Arc::clone(rec.ring());
             match rec.stop() {
@@ -840,7 +1030,9 @@ impl LiveController {
                 Err(e) => tracing::warn!("recorder stop failed: {e:#}"),
             }
             ring.clear();
-            say!("Buffer off.");
+        }
+        if ran {
+            say!("Buffer off: {why}.");
         }
         // No recorder runs: the idle fn8 holds no GPU device.
         release_device();
@@ -851,6 +1043,93 @@ impl LiveController {
         self.next_status = None;
         self.next_device_check = None;
         self.next_video_check = None;
+        self.watchdog = None;
+    }
+
+    /// The game or `the desktop`, for the tooltips of the health check.
+    fn source_words(&self) -> String {
+        match &self.target {
+            Some(BufferTarget::Game(game)) => game.name.clone(),
+            _ => "the desktop".to_owned(),
+        }
+    }
+
+    /// The health check found no video for 5 s: `Status.health` is `restarting` at once (the
+    /// app and the tray get it before the restart), then fn8 starts the buffer again for the
+    /// same target. The health check keeps its memory of this restart. Returns `false` when
+    /// fn8 must stop.
+    fn health_restart(
+        &mut self,
+        reason: String,
+        tray_model: &mut TrayStateMachine,
+        tray: Option<&Tray>,
+    ) -> bool {
+        let Some(target) = self.target.clone() else {
+            return true;
+        };
+        say!("Health check: {reason}. fn8 starts the buffer again once. Older clips are lost.");
+        self.buffer_restarts += 1;
+        let mut dog = self
+            .watchdog
+            .take()
+            .unwrap_or_else(|| Watchdog::new(Instant::now()));
+        dog.restarted(Instant::now(), reason.clone());
+        self.watchdog = Some(dog.clone());
+        let restarting = TrayEvent::Restarting {
+            source: self.source_words(),
+        };
+        let fx = tray_model.on_event(restarting.clone());
+        apply_effects(tray, &fx);
+        self.publish_status(tray_model, tray, false);
+
+        self.stop_recorder(&reason);
+        match self.start_recorder(target) {
+            Ok(status) => {
+                dog.restarted(Instant::now(), reason);
+                self.watchdog = Some(dog);
+                tray_model.on_event(TrayEvent::BufferStarted(status));
+                // The tooltip says `restarting` until video comes.
+                let fx = tray_model.on_event(restarting);
+                apply_effects(tray, &fx);
+                true
+            }
+            Err(err) => self.health_fail(
+                format!("{reason}; the restart failed: {err:#}"),
+                tray_model,
+                tray,
+            ),
+        }
+    }
+
+    /// The health check found no video again after its restart (or the restart did not
+    /// start): the buffer stops, `Status.error` is `No video`, `Status.health` is `failed`
+    /// with `reason`, and the tray shows the Error icon. Returns `false` when fn8 must stop.
+    fn health_fail(
+        &mut self,
+        reason: String,
+        tray_model: &mut TrayStateMachine,
+        tray: Option<&Tray>,
+    ) -> bool {
+        say!("Health check: {reason}. fn8 stops the buffer. Paste this line to the developer.");
+        play_error(&self.sounds, self.settings.volume);
+        let source = self.source_words();
+        self.stop_recorder(&reason);
+        self.video_failed = true;
+        self.failure = Some(reason);
+        let fx = tray_model.on_event(TrayEvent::NoVideo { source });
+        apply_effects(tray, &fx);
+        !self.stop_on_failure()
+    }
+
+    /// After a restart of the health check: when video comes again, the tooltip shows the
+    /// buffer again (it said `restarting`).
+    fn after_restart_video(&self, tray_model: &mut TrayStateMachine, tray: Option<&Tray>) {
+        if let Some(rec) = &self.recorder {
+            let fx = tray_model.on_event(TrayEvent::CaptureChanged {
+                label: buffer_label(&self.buffer_name, rec),
+            });
+            apply_effects(tray, &fx);
+        }
     }
 
     /// Starts the buffer again for the same target with the current settings (config
@@ -861,7 +1140,7 @@ impl LiveController {
             return true;
         };
         say!("New settings: fn8 starts the buffer again. Older clips are lost.");
-        self.stop_recorder();
+        self.stop_recorder("new settings");
         match self.start_recorder(target.clone()) {
             Ok(status) => {
                 let fx = tray_model.on_event(TrayEvent::BufferStarted(status));
@@ -950,20 +1229,31 @@ impl LiveController {
         self.mic_reported = missing;
     }
 
-    /// The state for the fn8 app.
+    /// The state for the fn8 app and the tray. The state comes from the real pipeline: a
+    /// running recorder is `Buffering` (`Saving` during a save, `Error` after a save error),
+    /// and without a recorder the state is never `Buffering`.
     fn status(&self, tray_model: &TrayStateMachine) -> Status {
-        let state = if self.recorder.is_some() && self.saver.is_busy() {
-            RecorderState::Saving
-        } else if tray_model.off_notice_active() {
-            RecorderState::Off
-        } else {
-            tray_model.state()
+        let tray_error =
+            tray_model.state() == RecorderState::Error && !tray_model.off_notice_active();
+        let state = match &self.recorder {
+            Some(_) if self.saver.is_busy() => RecorderState::Saving,
+            Some(_) if tray_error => RecorderState::Error,
+            Some(_) => RecorderState::Buffering,
+            None if tray_error => RecorderState::Error,
+            None => RecorderState::Off,
         };
         let game = match (&self.recorder, &self.target) {
             (Some(_), Some(BufferTarget::Game(game))) => Some(game),
             _ => None,
         };
         let (game, game_path) = status_game(game);
+        let health = match (&self.watchdog, &self.failure) {
+            (Some(dog), _) if self.recorder.is_some() => dog.health(),
+            (_, Some(reason)) if state == RecorderState::Error => BufferHealth::Failed {
+                reason: reason.clone(),
+            },
+            _ => BufferHealth::Idle,
+        };
         Status {
             state,
             game,
@@ -983,19 +1273,35 @@ impl LiveController {
                 None
             },
             last_press: self.presses.last().cloned(),
+            health,
+            buffer_restarts: self.buffer_restarts,
+            buffer_mode: self.games.mode(),
+            version: self.version.clone(),
         }
     }
 
-    /// Sends the status to the fn8 app when it changed, or always with `force` (the answer
-    /// to a request). A new error also goes out as `Event::Error`.
-    fn publish_status(&mut self, tray_model: &TrayStateMachine, force: bool) {
+    /// True while no buffer runs and a game can start it (`Status.watching`).
+    fn is_watching(&self) -> bool {
+        self.recorder.is_none() && self.games.is_enabled() && !self.games.holds_a_running_game_off()
+    }
+
+    /// Brings the tray and the fn8 app to the current state: the check mark of the tray (also
+    /// with `force`, after a click that changed the mark by itself), and the status for the
+    /// app when it changed, or always with `force`. A new error also goes out as
+    /// `Event::Error`.
+    fn publish_status(&mut self, tray_model: &TrayStateMachine, tray: Option<&Tray>, force: bool) {
+        let status = self.status(tray_model);
+        let mode = status.buffer_mode;
+        if force || self.shown_mode != Some(mode) {
+            show_mode(tray, mode);
+            self.shown_mode = Some(mode);
+        }
         let Some(ipc) = &self.ipc else {
             return;
         };
         if !force && !ipc.is_connected() {
             return;
         }
-        let status = self.status(tray_model);
         if !force && self.last_sent.as_ref() == Some(&status) {
             return;
         }
@@ -1010,6 +1316,76 @@ impl LiveController {
         self.last_sent = Some(status);
     }
 
+    /// Handles one request for the buffer from the tray or the app and writes its one line
+    /// (`control::request`).
+    fn buffer_request(
+        &mut self,
+        source: Source,
+        action: BufferAction,
+        tray_model: &mut TrayStateMachine,
+        tray: Option<&Tray>,
+    ) {
+        let line = request(
+            &mut Requester {
+                ctrl: self,
+                tray_model,
+                tray,
+            },
+            source,
+            action,
+        );
+        say!("{line}");
+        self.save_mode();
+    }
+
+    /// Writes the selected mode to `capture.buffer_mode` when it changed, so a restart of the
+    /// recorder starts in it. A failed write leaves one line and the running mode as it is.
+    fn save_mode(&mut self) {
+        let mode = self.games.saved_mode();
+        if mode == self.saved_mode {
+            return;
+        }
+        let Some(path) = self.config_file.as_deref() else {
+            return;
+        };
+        match save_buffer_mode(path, mode) {
+            Ok(()) => self.saved_mode = mode,
+            Err(e) => say!("The buffer mode was not saved in the config: {e:#}"),
+        }
+    }
+
+    /// `Open fn8` and `Settings` of the tray, and a click on the icon: the running app shows
+    /// its window (`Event::ShowWindow`), else fn8 starts `fn8-ui.exe`.
+    fn open_app(&mut self, screen: Option<Screen>) {
+        let now = Instant::now();
+        if screen.is_none()
+            && self
+                .last_open
+                .is_some_and(|at| now.saturating_duration_since(at) < OPEN_AGAIN_AFTER)
+        {
+            return;
+        }
+        self.last_open = Some(now);
+        allow_app_focus();
+        let on = if screen == Some(Screen::Settings) {
+            " on Settings"
+        } else {
+            ""
+        };
+        if self.ipc.as_ref().is_some_and(IpcHost::is_connected) {
+            self.send_event(Event::ShowWindow { screen });
+            say!("Open fn8 from the tray: the window of the running app comes to the front{on}.");
+            return;
+        }
+        let started = std::env::current_exe()
+            .context("the path of fn8.exe is unknown")
+            .and_then(|exe| start_app(&exe, screen));
+        match started {
+            Ok(()) => say!("Open fn8 from the tray: fn8 starts the app{on}."),
+            Err(e) => say!("Open fn8 from the tray: the app does not start: {e:#}"),
+        }
+    }
+
     /// Answers one input of the IPC server.
     fn on_ipc(&mut self, input: IpcInput, tray_model: &mut TrayStateMachine, tray: Option<&Tray>) {
         let request = match input {
@@ -1021,10 +1397,15 @@ impl LiveController {
             }
         };
         match request {
-            Request::GetStatus => self.publish_status(tray_model, true),
+            Request::GetStatus => self.publish_status(tray_model, tray, true),
             Request::SetBuffer { on } => {
-                self.set_buffer(on, tray_model, tray);
-                self.publish_status(tray_model, true);
+                let action = BufferAction::of_switch(on);
+                self.buffer_request(Source::App, action, tray_model, tray);
+                self.publish_status(tray_model, tray, true);
+            }
+            Request::SetBufferMode { mode } => {
+                self.buffer_request(Source::App, BufferAction::Mode(mode), tray_model, tray);
+                self.publish_status(tray_model, tray, true);
             }
             Request::SaveNow => {
                 let start = self.request_save(qpc_now());
@@ -1045,28 +1426,9 @@ impl LiveController {
             Request::CancelHotkeyTest => self.hotkey_test_until = None,
             Request::Quit => {
                 say!("Quit request: fn8 stops after the running save.");
-                self.quit = true;
+                self.end = Some(Ending::Quit);
             }
         }
-    }
-
-    /// `SetBuffer`: the same as the tray "Buffer on" item (a manual On or Off).
-    fn set_buffer(&mut self, on: bool, tray_model: &mut TrayStateMachine, tray: Option<&Tray>) {
-        let fx = if on {
-            if tray_model.is_buffer_checked() {
-                return;
-            }
-            handle_tray_command(TrayCommand::ToggleBuffer, tray_model, self)
-        } else {
-            self.stop_buffer();
-            // With `capture.auto_buffer` fn8 still waits for a game: the tray shows `Auto`.
-            if self.is_watching() {
-                tray_model.on_event(TrayEvent::WaitingForGame(WAITING_FOR.into()))
-            } else {
-                tray_model.on_event(TrayEvent::BufferStopped)
-            }
-        };
-        apply_effects(tray, &fx);
     }
 
     /// Reads `config.toml` again and applies it (`docs/PLAN.md` section 5.9). An invalid
@@ -1126,7 +1488,7 @@ impl LiveController {
         // The game rules and the buffer rules apply at once. A new source starts with the
         // new settings, so it needs no rebuild.
         let before = self.target.clone();
-        self.follow_games(tray_model, tray);
+        self.follow_games("new settings", tray_model, tray);
         if self.recorder.is_none() || self.target != before {
             return Ok(());
         }
@@ -1232,57 +1594,53 @@ impl LiveController {
     }
 }
 
-impl MenuTarget for LiveController {
-    fn save_now(&mut self) -> bool {
-        let start = self.request_save(qpc_now());
-        say_save_start(start);
-        start != SaveStart::BufferOff
+/// The live recorder as the target of one request for the buffer (`control::request`).
+struct Requester<'a> {
+    ctrl: &'a mut LiveController,
+    tray_model: &'a mut TrayStateMachine,
+    tray: Option<&'a Tray>,
+}
+
+impl BufferControl for Requester<'_> {
+    fn recording(&self) -> bool {
+        self.ctrl.recorder.is_some()
     }
 
-    fn stop_buffer(&mut self) {
-        self.games.manual_off();
-        self.watch_exit();
-        self.stop_recorder();
+    fn shown(&self) -> Shown {
+        Shown::of(&self.ctrl.status(self.tray_model))
     }
 
-    fn start_buffer(&mut self) -> Result<BufferStatus, String> {
-        self.games.manual_on();
-        self.watch_exit();
-        let target = match self.games.wanted() {
-            Wanted::Game(game) => {
-                say_game(game);
-                BufferTarget::Game(game.clone())
+    fn apply(&mut self, action: BufferAction) {
+        let ctrl = &mut *self.ctrl;
+        // A request of the user ends an error state of a buffer that no longer runs: the
+        // rest state shows, unless the buffer that this request starts fails again.
+        if ctrl.recorder.is_none() && self.tray_model.state() == RecorderState::Error {
+            ctrl.failure = None;
+            let fx = self.tray_model.on_event(TrayEvent::BufferStopped);
+            apply_effects(self.tray, &fx);
+        }
+        let why = match action {
+            BufferAction::Mode(BufferMode::Off) => {
+                ctrl.games.set_mode(BufferMode::Off);
+                "you selected Off"
             }
-            Wanted::Desktop | Wanted::Nothing => self.desktop_target(),
-        };
-        let is_game = matches!(target, BufferTarget::Game(_));
-        self.start_recorder(target).map_err(|e| {
-            if is_game {
-                self.games.release();
-                self.watch_exit();
+            BufferAction::Mode(BufferMode::Auto) => {
+                ctrl.games.set_mode(BufferMode::Auto);
+                "you selected Auto"
             }
-            format!("{e:#}")
-        })
-    }
-
-    fn open_library(&mut self) -> Result<(), String> {
-        open_folder_in_explorer(&self.settings.out_dir).map_err(|e| format!("{e:#}"))
-    }
-
-    fn open_settings(&mut self) -> Result<(), String> {
-        let Some(path) = self.config_file.as_deref() else {
-            return Err("APPDATA is not set".into());
+            BufferAction::Mode(BufferMode::On) => {
+                ctrl.games.set_mode(BufferMode::On);
+                "you selected On"
+            }
+            BufferAction::SwitchOff => {
+                ctrl.games.manual_off();
+                "you turned it off"
+            }
         };
-        ensure_config_file(path).map_err(|e| format!("{e:#}"))?;
-        open_file_in_default_editor(path).map_err(|e| format!("{e:#}"))
-    }
-
-    fn play_error_sound(&mut self) {
-        play_error(&self.sounds, self.settings.volume);
-    }
-
-    fn is_watching(&self) -> bool {
-        self.recorder.is_none() && self.games.is_enabled() && !self.games.holds_a_running_game_off()
+        ctrl.follow_games(why, self.tray_model, self.tray);
+        if ctrl.recorder.is_none() && self.tray_model.state() == RecorderState::Off {
+            ctrl.show_rest(self.tray_model, self.tray);
+        }
     }
 }
 
@@ -1303,20 +1661,31 @@ fn main_loop(
         }
 
         while let Ok(cmd) = tray_rx.try_recv() {
-            let fx = handle_tray_command(cmd, tray_model, ctrl);
-            apply_effects(tray, &fx);
-            if tray_model.off_notice_active() && ctrl.off_notice_until.is_none() {
-                ctrl.off_notice_until = Some(Instant::now() + OFF_NOTICE_DURATION);
+            match tray_action(cmd) {
+                TrayAction::Open(screen) => ctrl.open_app(screen),
+                TrayAction::Buffer(action) => {
+                    ctrl.buffer_request(Source::Tray, action, tray_model, tray);
+                }
+                TrayAction::Restart => {
+                    say!("Restart from the tray: fn8 stops and starts again. The window stays.");
+                    ctrl.end = Some(Ending::Restart);
+                    return;
+                }
+                TrayAction::Exit => {
+                    say!("Exit from the tray: fn8 and its window stop.");
+                    ctrl.send_event(Event::Exit);
+                    ctrl.end = Some(Ending::Quit);
+                    return;
+                }
             }
-            if tray_model.quit_requested() {
-                return;
-            }
+            // A click on a check item changed its mark by itself: show the state again.
+            ctrl.publish_status(tray_model, tray, true);
         }
 
         while let Ok(event) = event_rx.try_recv() {
             match event {
                 MainEvent::CtrlC => {
-                    let _ = tray_model.on_event(TrayEvent::Quit);
+                    ctrl.end = Some(Ending::Quit);
                     return;
                 }
                 MainEvent::SaveKey(time) => {
@@ -1330,7 +1699,9 @@ fn main_loop(
                     say!("{line}");
                 }
                 MainEvent::Game(event) => {
-                    if let Some(cmd) = ctrl.games.on_event(&event, Instant::now())
+                    let cmd = ctrl.games.on_event(&event, Instant::now());
+                    ctrl.say_game_notes();
+                    if let Some(cmd) = cmd
                         && !ctrl.on_game_command(cmd, tray_model, tray)
                     {
                         return;
@@ -1345,6 +1716,7 @@ fn main_loop(
                     if done.changed {
                         say!("{summary}");
                     }
+                    ctrl.say_game_notes();
                     if let Some(cmd) = done.command
                         && !ctrl.on_game_command(cmd, tray_model, tray)
                     {
@@ -1372,8 +1744,7 @@ fn main_loop(
                 }
                 MainEvent::Ipc(input) => {
                     ctrl.on_ipc(input, tray_model, tray);
-                    if ctrl.quit {
-                        let _ = tray_model.on_event(TrayEvent::Quit);
+                    if ctrl.end.is_some() {
                         return;
                     }
                 }
@@ -1388,7 +1759,9 @@ fn main_loop(
             apply_effects(tray, &fx);
         }
 
-        if let Some(cmd) = ctrl.games.on_deadline(now)
+        let cmd = ctrl.games.on_deadline(now);
+        ctrl.say_game_notes();
+        if let Some(cmd) = cmd
             && !ctrl.on_game_command(cmd, tray_model, tray)
         {
             return;
@@ -1421,6 +1794,7 @@ fn main_loop(
         {
             match ctrl.start_recorder(target.clone()) {
                 Ok(status) => {
+                    ctrl.buffer_restarts += 1;
                     say!("The GPU works again: the buffer runs.");
                     let fx = tray_model.on_event(TrayEvent::BufferStarted(status));
                     apply_effects(tray, &fx);
@@ -1460,12 +1834,14 @@ fn main_loop(
                 }
                 Health::TargetClosed => {
                     say!("The game window closed.");
-                    ctrl.games.release();
-                    if !ctrl.follow_games(tray_model, tray) {
+                    // The game stays armed on its new window, or it is released.
+                    ctrl.games.window_closed();
+                    if !ctrl.follow_games("the game window closed", tray_model, tray) {
                         return;
                     }
                 }
                 Health::Restarted(reason) => {
+                    ctrl.buffer_restarts += 1;
                     say!(
                         "Video stopped ({reason}). fn8 restarted the buffer. Older clips are lost."
                     );
@@ -1482,7 +1858,7 @@ fn main_loop(
                         "Video stopped again ({reason}). fn8 stops the buffer. Paste this line to the developer."
                     );
                     play_error(&ctrl.sounds, ctrl.settings.volume);
-                    ctrl.stop_recorder();
+                    ctrl.stop_recorder("the video stopped again");
                     ctrl.video_failed = true;
                     let fx = tray_model.on_event(TrayEvent::VideoStopped(reason));
                     apply_effects(tray, &fx);
@@ -1497,12 +1873,48 @@ fn main_loop(
                     );
                     play_error(&ctrl.sounds, ctrl.settings.volume);
                     let target = ctrl.target.clone();
-                    ctrl.stop_recorder();
+                    ctrl.stop_recorder("the GPU device was lost");
                     ctrl.target = target;
                     ctrl.retry_at = Some(now + DEVICE_RETRY_EVERY);
                     let fx = tray_model.on_event(TrayEvent::VideoStopped(reason));
                     apply_effects(tray, &fx);
                 }
+            }
+        }
+
+        // The health check: while a buffer runs, its ring must get video packets.
+        let checked = match (&ctrl.recorder, &mut ctrl.watchdog) {
+            (Some(rec), Some(dog)) => {
+                let fresh = rec
+                    .ring()
+                    .wait_for(qpc_now() - FRESH_PACKET, Duration::ZERO);
+                // A window capture of a game that is not in front waits for its first frame.
+                let waits_for_window = matches!(
+                    rec.config().video,
+                    VideoInput::Capture {
+                        target: CaptureTarget::Window(_),
+                        ..
+                    }
+                ) && rec.stats().frames_captured == 0
+                    && !ctrl.games.armed_has_focus();
+                let before = dog.health();
+                let verdict = dog.check(now, fresh, !waits_for_window);
+                Some((before, dog.health(), verdict))
+            }
+            _ => None,
+        };
+        if let Some((before, after, verdict)) = checked {
+            if matches!(before, BufferHealth::Restarting { .. }) && after == BufferHealth::Ok {
+                say!("Health check: the buffer gets video again after the restart.");
+                ctrl.after_restart_video(tray_model, tray);
+            }
+            let healthy = match verdict {
+                Verdict::Fine => true,
+                Verdict::Restart(reason) => ctrl.health_restart(reason, tray_model, tray),
+                Verdict::Fail(reason) => ctrl.health_fail(reason, tray_model, tray),
+            };
+            if !healthy {
+                return;
             }
         }
 
@@ -1567,7 +1979,7 @@ fn main_loop(
             );
         }
 
-        ctrl.publish_status(tray_model, false);
+        ctrl.publish_status(tray_model, tray, false);
 
         // Drain any messages queued synchronously by our own calls (such as `Tray::set_state`)
         // before sleeping in `MsgWaitForMultipleObjects`.
@@ -2034,5 +2446,39 @@ impl Saver {
             let _ = thread.join();
         }
         self.failures.load(Ordering::Relaxed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// WP-R3 item 6: the measured VALORANT window (client 2576 x 1431 on a monitor of
+    /// 2560 x 1440) is larger than its monitor, so it records the monitor from the start. A
+    /// borderless window of the monitor size, a window 1 px short (measured on another
+    /// game) and a maximized window above the taskbar are not.
+    #[test]
+    fn a_window_larger_than_its_monitor_is_found() {
+        let monitor = Rect::new(0, 0, 2560, 1440);
+        assert!(exceeds_monitor(Rect::new(-8, 0, 2568, 1431), monitor));
+        assert!(exceeds_monitor(Rect::new(0, 0, 2576, 1431), monitor));
+        assert!(!exceeds_monitor(Rect::new(0, 0, 2560, 1440), monitor));
+        assert!(!exceeds_monitor(Rect::new(0, 0, 2560, 1439), monitor));
+        assert!(!exceeds_monitor(Rect::new(0, 23, 2560, 1400), monitor));
+        assert!(!exceeds_monitor(Rect::new(-2, -2, 2562, 1442), monitor));
+        // A second monitor on the left.
+        let left = Rect::new(-1920, 0, 0, 1080);
+        assert!(!exceeds_monitor(Rect::new(-1920, 0, 0, 1080), left));
+        assert!(exceeds_monitor(Rect::new(-1928, 0, 8, 1080), left));
+    }
+
+    /// `Status.version` is the version of `version.json`, else the version of the crate.
+    #[test]
+    fn the_version_comes_from_version_json() {
+        let file = r#"{"version":"0.1.240","sha":"fc74e60","built_at":"2026-12-07T10:00:00Z"}"#;
+        assert_eq!(version_of(Some(file)), "0.1.240");
+        assert_eq!(version_of(None), env!("CARGO_PKG_VERSION"));
+        assert_eq!(version_of(Some("not json")), env!("CARGO_PKG_VERSION"));
+        assert_eq!(version_of(Some("{}")), env!("CARGO_PKG_VERSION"));
     }
 }

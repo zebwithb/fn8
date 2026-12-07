@@ -11,7 +11,8 @@
     "max_fps": 60,
     "cursor": true,
     "auto_buffer": true,
-    "desktop": false
+    "desktop": false,
+    "buffer_mode": "auto"
   },
   "audio": {
     "source": "game_only",

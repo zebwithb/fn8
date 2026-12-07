@@ -96,6 +96,15 @@ pub fn set_buffer(state: State<'_, AppState>, on: bool) -> CommandResult<Status>
     text(state.backend().set_buffer(on))
 }
 
+/// Select the state of the buffer: `off`, `auto` or `on` (`Request::SetBufferMode`).
+#[tauri::command(async)]
+pub fn set_buffer_mode(
+    state: State<'_, AppState>,
+    mode: fn8_types::config::BufferMode,
+) -> CommandResult<Status> {
+    text(state.backend().set_buffer_mode(mode))
+}
+
 /// Save a clip now.
 #[tauri::command(async)]
 pub fn save_now(state: State<'_, AppState>) -> CommandResult<()> {

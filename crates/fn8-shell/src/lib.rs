@@ -8,8 +8,14 @@
 //!   recorder main thread, which has a message loop. `TrayIcons` holds ICO bytes for each
 //!   `RecorderState` and `auto`, the `Off` while fn8 waits for a game (the files come from
 //!   `assets/tray/`; the caller passes the bytes).
-//!   `set_state(&self, RecorderState, auto: bool, tooltip: &str)`, `flash(&self)` (about 1 s).
-//!   `TrayCommand::{SaveNow, ToggleBuffer, OpenLibrary, OpenSettings, Quit}`.
+//!   `set_state(&self, RecorderState, auto: bool, tooltip: &str)`, `flash(&self)` (about 1 s),
+//!   `set_buffer_mode(&self, BufferMode)` (the check mark of `Off`, `Auto` or `On`).
+//!   The menu is `MENU` (`MenuLine`), `design/v2/spec.md` section 21.8: the title `fn8`
+//!   (`MENU_TITLE`), `Open fn8` (the default item, bold), the group `Buffer` with the radio
+//!   items `Off`, `Auto` and `On` (`BufferMode`, the one of `fn8_types::config`), `Settings`,
+//!   `Restart`, `Exit`. `TrayCommand::{OpenApp, SetBuffer(BufferMode), OpenSettings, Restart,
+//!   Exit}`. A left click and a double click on the icon send `OpenApp`; a right click opens
+//!   the menu.
 //! - `Sounds::new(saved_wav: &'static [u8], error_wav: &'static [u8])`, `play_saved(volume)`,
 //!   `play_error(volume)`: asynchronous, never blocks the caller. Volume 0 to 100 scales the samples.
 //! - `copy_file_to_clipboard(path: &Path) -> Result<(), ShellError>`: `CF_HDROP` plus
@@ -37,4 +43,7 @@ pub use clipboard::{
 };
 pub use error::ShellError;
 pub use sounds::{Sounds, WavInfo, parse_pcm16_wav, scale_wav_volume};
-pub use tray::{IcoEntry, Tray, TrayCommand, TrayIcons, parse_ico_entries, select_best_ico_entry};
+pub use tray::{
+    BufferMode, IcoEntry, MENU, MENU_TITLE, MenuLine, Tray, TrayCommand, TrayIcons,
+    parse_ico_entries, select_best_ico_entry,
+};

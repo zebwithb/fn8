@@ -6,7 +6,9 @@
 //!
 //! # API contract
 //!
-//! - [`Backend`]: every operation the screens need: status, buffer on/off,
+//! - [`Backend`]: every operation the screens need: status, buffer on/off
+//!   ([`Backend::set_buffer`]) and the mode `off`, `auto`, `on` ([`Backend::set_buffer_mode`],
+//!   the command `set_buffer_mode(mode)`, `Request::SetBufferMode`),
 //!   save now, hotkey test, first run, clip list (filter, search, sort),
 //!   storage usage, favorite, title, rename, delete through a [`Recycler`],
 //!   undo delete, copy to clipboard, drag-out, open folder, read and write
@@ -79,6 +81,11 @@
 //!   square corners (`DWMWCP_DONOTROUND`) and a title bar in the theme color.
 //!   [`run`] first starts `fn8.exe` from its own folder, hidden, when the
 //!   recorder pipe is absent. Closing the window leaves the recorder running.
+//!   `--screen settings` (the tray item `Settings` of `fn8.exe`) opens the window on
+//!   Settings. The tray of the recorder sends `Event::ShowWindow` (the window comes to the
+//!   front, on its screen) and `Event::Exit` (the app closes) to the running app
+//!   ([`UiEvent::ShowWindow`], [`UiEvent::Exit`]: the window never gets them). An installed
+//!   app starts a recorder of another version again, once (`Status.version`).
 //! - Updates (WP-UP1, WP-UP3, `docs/install.md`): the app itself makes no
 //!   network call; `fn8-update.exe` does. The commands: `check_update(manual)`
 //!   (runs `fn8-update.exe --check` on the local update and download folders;
@@ -170,6 +177,7 @@ pub mod window_icon;
 use std::sync::Arc;
 
 use fn8_types::config::Theme;
+use fn8_types::ipc::Screen;
 use tauri::{Emitter, Manager};
 
 pub use backend::{Backend, EventSink, MockAuditLog, MockBackend, RecordingRecycler, Recycler};
@@ -187,13 +195,17 @@ pub use types::{
     GameProgram, GameScan, GpuInfo, HotkeyTestResult, InputDevice, JobKind, LibraryClip, LogExport,
     QueuedExport, RunningProgram, StorageUsage, SubtitlesRequest, SubtitlesStart, TrackAudio,
     UI_EVENT, UiEvent, UpdateInfo, edits_match, has_edits, predict_export_budget, profile_encoding,
-    vk_to_label,
+    screen_hash, vk_to_label,
 };
 
 /// Start the window with the [`RealBackend`] of the current Windows user.
 /// Starts `fn8.exe` first when its pipe is absent. `updated`: the version that
-/// `fn8-update.exe` just installed (`--updated <version>`).
-pub fn run(updated: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
+/// `fn8-update.exe` just installed (`--updated <version>`). `screen`: the screen to open
+/// (`--screen`).
+pub fn run(
+    updated: Option<String>,
+    screen: Option<Screen>,
+) -> Result<(), Box<dyn std::error::Error>> {
     if updated.is_some() {
         // Before the window opens: its taskbar button then gets the icon of this version.
         shell_icons::reload();
@@ -204,7 +216,7 @@ pub fn run(updated: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
     {
         tracing::warn!("cannot start the recorder: {err}");
     }
-    run_with_backend(Arc::new(backend), updated)?;
+    run_with_backend(Arc::new(backend), updated, screen)?;
     Ok(())
 }
 
@@ -214,15 +226,18 @@ pub fn run(updated: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
 /// `tauri.conf.json`, plus the configured folder added here). The recorder
 /// events of the backend and the events of the export queue go to the window as the event
 /// [`UI_EVENT`]. `updated` is the version of a finished update (the command `take_updated`).
+/// `screen`: the screen that the window opens on, when it names one.
 /// A close of the window while exports run or wait hides the window; the app exits after the
 /// last job ([`CloseRule`]). Each other exit of the app (an empty queue, an update that
-/// installs, the system) cancels the export jobs and waits until the running export stopped
-/// and deleted its `.part` file.
+/// installs, the system, `Exit` in the tray of the recorder) cancels the export jobs and
+/// waits until the running export stopped and deleted its `.part` file.
 pub fn run_with_backend(
     backend: Arc<dyn Backend>,
     updated: Option<String>,
+    screen: Option<Screen>,
 ) -> Result<(), tauri::Error> {
     let app_state = AppState::new(Arc::clone(&backend), updated);
+    let start_screen = std::sync::Mutex::new(screen);
 
     let app = tauri::Builder::default()
         .manage(app_state)
@@ -235,6 +250,9 @@ pub fn run_with_backend(
             let handle = app.handle().clone();
             let sink: EventSink = Arc::new(move |event: UiEvent| {
                 match &event {
+                    // The tray of the recorder: the app handles it, the window never gets it.
+                    UiEvent::ShowWindow { screen } => show_window(&handle, *screen),
+                    UiEvent::Exit => exit_from_tray(&handle),
                     // A new recorder state: `Wait for game` can let a job start.
                     UiEvent::Status { status } => {
                         handle.state::<AppState>().exports().wake();
@@ -260,6 +278,9 @@ pub fn run_with_backend(
                     }
                     _ => {}
                 }
+                if event.is_for_the_app() {
+                    return;
+                }
                 if let Err(err) = handle.emit(UI_EVENT, event) {
                     tracing::warn!("cannot send an event to the window: {err}");
                 }
@@ -281,6 +302,18 @@ pub fn run_with_backend(
                 apply_window_icon(&window);
             }
             Ok(())
+        })
+        .on_page_load(move |webview, payload| {
+            // `--screen`: the first page load opens that screen.
+            if payload.event() == tauri::webview::PageLoadEvent::Finished
+                && let Some(screen) = start_screen
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take()
+                && let Err(err) = webview.eval(open_screen_script(screen))
+            {
+                tracing::warn!("cannot open the screen {screen:?}: {err}");
+            }
         })
         .on_window_event(|window, event| {
             if window.label() != "main" {
@@ -314,6 +347,7 @@ pub fn run_with_backend(
         .invoke_handler(tauri::generate_handler![
             commands::get_status,
             commands::set_buffer,
+            commands::set_buffer_mode,
             commands::save_now,
             commands::test_hotkey,
             commands::is_first_run,
@@ -383,6 +417,59 @@ pub fn run_with_backend(
         }
     });
     Ok(())
+}
+
+/// The script that opens `screen` in the window.
+fn open_screen_script(screen: Screen) -> String {
+    format!("location.hash = \"{}\";", screen_hash(screen))
+}
+
+/// `Exit` in the tray of the recorder: the app closes. With export jobs that run or wait,
+/// the window hides and the app ends after the last job (rule 9 of `design/v2/spec.md`
+/// section 15.8, section 21.8).
+fn exit_from_tray(handle: &tauri::AppHandle) {
+    let unfinished = handle.state::<AppState>().exports().has_unfinished();
+    if handle.state::<CloseRule>().on_close(unfinished) == CloseAction::Exit {
+        tracing::info!("Exit in the tray of the recorder: the app closes");
+        handle.exit(0);
+        return;
+    }
+    tracing::info!("Exit in the tray of the recorder: the app closes after its export jobs");
+    if let Some(window) = handle.get_webview_window("main")
+        && let Err(err) = window.hide()
+    {
+        tracing::warn!("cannot hide the window: {err}");
+    }
+    // The last job can end between the check and the hide.
+    if handle
+        .state::<CloseRule>()
+        .on_queue_change(handle.state::<AppState>().exports().has_unfinished())
+    {
+        handle.exit(0);
+    }
+}
+
+/// Brings the window to the front (shows it when a close hid it, restores it when it is
+/// minimized) and opens `screen` when it names one. The tray of the recorder gave the right
+/// to take the focus (`AllowSetForegroundWindow`).
+fn show_window(handle: &tauri::AppHandle, screen: Option<Screen>) {
+    let Some(window) = handle.get_webview_window("main") else {
+        return;
+    };
+    for (step, result) in [
+        ("show", window.show()),
+        ("unminimize", window.unminimize()),
+        ("set_focus", window.set_focus()),
+    ] {
+        if let Err(err) = result {
+            tracing::warn!("cannot {step} the window: {err}");
+        }
+    }
+    if let Some(screen) = screen
+        && let Err(err) = window.eval(open_screen_script(screen))
+    {
+        tracing::warn!("cannot open the screen {screen:?}: {err}");
+    }
 }
 
 /// The icons that [`window_icon`] loaded for the window `main`.

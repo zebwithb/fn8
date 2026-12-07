@@ -28,11 +28,20 @@
 //!   WP-A4).
 //! - `game::GameController`: pure arming rules. `new(games, BufferRules { auto_buffer,
 //!   desktop }, starter)`, `on_event(&GameEvent) -> Option<GameCommand>` (`Arm`, `Switch`,
-//!   `Disarm` of an `ArmedGame { pid, hwnd, exe }`), `manual_on()` and `manual_off()` (tray
-//!   "Buffer on", `SetBuffer`), `set_rules(BufferRules)` (config reload), `wanted() -> Wanted`
-//!   (`Game`, `Desktop`, `Nothing`: what the buffer records now), `exit_watch()`,
-//!   `is_enabled()` (fn8 watches for games), `release()`, `armed_has_focus()`,
-//!   `force_next_foreground()`.
+//!   `Disarm` of an `ArmedGame { pid, hwnd, exe }`), `manual_on()` and `manual_off()` (the
+//!   switch of the app, `SetBuffer`), `off_until_on()` and `auto()` (tray `Off` and `Auto`),
+//!   `set_rules(BufferRules)` (config reload), `wanted() -> Wanted` (`Game`, `Desktop`,
+//!   `Nothing`: what the buffer records now), `exit_watch()`, `is_enabled()` (fn8 watches for
+//!   games), `window_closed()` (the armed window closed: the game stays armed on its newer
+//!   window, else it is released), `release()`, `armed_has_focus()`,
+//!   `force_next_foreground()`, `take_notes()` (one log line for each decision, with its
+//!   reason).
+//! - `control::{request, BufferControl, BufferAction, Source, Shown}`: the requests for the
+//!   buffer from the tray and the app, each with one log line; the decision uses the real
+//!   pipeline. `Shown::of(&Status).mode()` is the check mark of the tray, the same word as
+//!   the top bar of the app.
+//! - `health::Watchdog`: the health check of a running buffer. No fresh video packet for 5 s:
+//!   one restart; a second stall: the error state (`Status.health`, `BufferHealth`).
 //! - `buffer::Previous::retire(recorder, name)` and `buffer::save_source(live, previous,
 //!   press)`: the switch between two sources. The new recorder starts first, the old one
 //!   stops after it, and its ring serves the saves until the new ring holds
@@ -72,8 +81,13 @@
 //!   (`win::InstanceLock`; a second copy exits with code 2). Waits for a game through
 //!   `fn8_input::GameWatcher` (event-driven, no polling), save key through
 //!   `fn8_input::HotkeyListener`, one save thread, sound and clipboard through `fn8-shell`,
-//!   the IPC server, a status line every 10 s. Ctrl+C, tray Quit and `Request::Quit` stop
-//!   cleanly: a running save finishes first.
+//!   the IPC server, a status line every 10 s. Ctrl+C, tray `Exit` and `Request::Quit` stop
+//!   cleanly: a running save finishes first. Tray `Restart` starts fn8 again
+//!   (`--after <pid>`). The tray (`app::tray`): `Open fn8` and a click on the icon show the
+//!   app (`Event::ShowWindow`, or a start of `fn8-ui.exe`), `Settings` opens it on
+//!   Settings, `Off`, `Auto` and `On` follow `Status` like the top bar of the app, `Exit`
+//!   also closes the app (`Event::Exit`). `Status.version` is the version of `version.json`
+//!   next to `fn8.exe`.
 //! - `ipc::IpcHost`: the named-pipe server for `fn8-ui.exe` on its own threads. The main loop
 //!   answers every `fn8_types::ipc::Request` and pushes `Event::Status` on each state change.
 //! - `ffmpeg_log::route_to_tracing()`: FFmpeg log level "warning", messages to `tracing`.
@@ -84,6 +98,7 @@
 //!   and prints a report. Console only; no window, no screen capture, no sound, no microphone.
 
 pub mod cli;
+pub mod health;
 pub mod out;
 pub mod press;
 pub mod settings;
@@ -92,6 +107,8 @@ pub mod settings;
 pub mod app;
 #[cfg(windows)]
 pub mod buffer;
+#[cfg(windows)]
+pub mod control;
 #[cfg(windows)]
 pub mod ffmpeg_log;
 #[cfg(windows)]

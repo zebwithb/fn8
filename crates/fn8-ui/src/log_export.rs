@@ -329,6 +329,14 @@ pub fn summary(input: &SummaryInput<'_>) -> String {
     ));
     put(format!("Buffer: {}", buffer_text(input.status)));
     if let Some(status) = input.status {
+        // Need 14 of `design/v2/spec.md` section 21.14: a buffer that restarts each minute
+        // looks good on each screen, so the summary counts the restarts.
+        put(format!(
+            "Buffer restarts since the recorder started: {}",
+            status.buffer_restarts
+        ));
+    }
+    if let Some(status) = input.status {
         let limit = match status.limit_bytes {
             0 => "no size limit".to_owned(),
             bytes => format!("limit {} MB", trim_mb(bytes)),
@@ -906,9 +914,14 @@ mod tests {
         let status = Status {
             state: RecorderState::Off,
             game: None,
+            buffer_restarts: 3,
             ..status(None)
         };
         let text = summary_of(Some(&status), &logs);
+        assert!(
+            text.contains("Buffer restarts since the recorder started: 3\n"),
+            "{text}"
+        );
         assert!(
             text.contains(r"Last save: 21:10, Saved C:\Users\Sam\Videos\fn8\Desktop\Desktop 1.mp4 | 18.42 / 20 MB"),
             "{text}"

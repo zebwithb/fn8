@@ -23,7 +23,26 @@ export interface Status {
   error: string | null;
   /** The last press of the save key since the start of the recorder; `null` when there was none, and from an older recorder. */
   last_press: KeyPress | null;
+  /** Whether the running buffer gets video (WP-R3); an older recorder sends no field (read it as `idle`). */
+  health?: BufferHealth;
+  /** The buffer restarts since the recorder started; an older recorder sends no field (read it as 0). */
+  buffer_restarts?: number;
+  /** The state of the buffer that the user selected: the bullet of the tray and the cell of the window; an older recorder sends no field (read it as "auto"). */
+  buffer_mode?: BufferMode;
+  /** The version of the running recorder, for example "0.1.240"; an older recorder sends no field. */
+  version?: string;
 }
+
+/** fn8_types::config::BufferMode: `Off`, `Auto` or `On` (design/v2/spec.md section 21.8). */
+export type BufferMode = "off" | "auto" | "on";
+
+/** fn8_types::ipc::BufferHealth: whether the running buffer gets video. `restarting` keeps `state` "buffering"; `failed` comes with `state` "error" and `error` "No video". */
+export type BufferHealth =
+  | { kind: "idle" }
+  | { kind: "starting" }
+  | { kind: "ok" }
+  | { kind: "restarting"; reason: string }
+  | { kind: "failed"; reason: string };
 
 /** fn8_types::ipc::KeyPress: one press of the save key, as the recorder saw it. */
 export interface KeyPress {
@@ -154,6 +173,8 @@ export interface CaptureConfig {
   auto_buffer: boolean;
   /** Record the desktop while no game runs; switch between desktop and games on its own. */
   desktop: boolean;
+  /** The last mode that the user selected. The recorder writes it; the app never does. */
+  buffer_mode?: BufferMode;
 }
 
 /** fn8_types::config::AudioConfig */

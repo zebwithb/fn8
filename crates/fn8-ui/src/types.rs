@@ -12,7 +12,7 @@ use fn8_types::budget::{
 use fn8_types::clip::ClipMeta;
 use fn8_types::config::{EncodeProfile, MAX_FPS};
 use fn8_types::edit::{ClipEdits, Speed};
-use fn8_types::ipc::Status;
+use fn8_types::ipc::{Screen, Status};
 use serde::{Deserialize, Serialize};
 
 use crate::error::BackendError;
@@ -310,6 +310,8 @@ pub enum ExportOutput {
 
 /// Something that happened in the recorder. The UI receives it as the
 /// Tauri event [`UI_EVENT`].
+// One event for each change, never in a hot loop: a `Box` would only change the patterns.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum UiEvent {
@@ -356,6 +358,31 @@ pub enum UiEvent {
         /// The result of the run.
         check: PcCheck,
     },
+    /// The tray of the recorder asks to show the window (`Open fn8`, `Settings`, a click on
+    /// the icon), on `screen` when it names one. The app process handles it
+    /// (`run_with_backend`); the window never gets it.
+    ShowWindow {
+        /// The screen to show, or `None` for the screen that the window shows.
+        screen: Option<Screen>,
+    },
+    /// The tray item `Exit` of the recorder: the app closes too. The app process handles it;
+    /// the window never gets it.
+    Exit,
+}
+
+impl UiEvent {
+    /// True for the events that the app process handles and the window never gets.
+    pub fn is_for_the_app(&self) -> bool {
+        matches!(self, UiEvent::ShowWindow { .. } | UiEvent::Exit)
+    }
+}
+
+/// The location of `screen` in the window (`ui/src/App.svelte`).
+pub fn screen_hash(screen: Screen) -> &'static str {
+    match screen {
+        Screen::Library => "#/library",
+        Screen::Settings => "#/settings",
+    }
 }
 
 /// Name of the Tauri event that carries a [`UiEvent`].

@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::Receiver;
 use fn8_ipc::{Client, ClientSender};
+use fn8_types::config::BufferMode;
 use fn8_types::events::RecorderState;
 use fn8_types::ipc::{Event, Request, Status};
 
@@ -489,13 +490,36 @@ fn gpu_watching_follows_the_buffer_rules_and_a_reload_applies_them_at_once() {
     app.send(&Request::SetBuffer { on: false });
     let status = app.wait_status(Duration::from_secs(2), |s| s.state == RecorderState::Off);
     assert!(!status.watching, "{status:?}");
+    assert_eq!(status.buffer_mode, BufferMode::Off);
 
-    // `auto_buffer` on again: fn8 watches for games at once.
+    // WP-R3: a reload keeps the mode. `SetBufferMode` selects `Auto`: fn8 watches for games
+    // at once; a second `Auto` changes nothing and answers with the same status.
     run.write_config(&format!("{CLIP}[capture]\nauto_buffer = true\n"));
     app.drain();
     app.send(&Request::ReloadConfig);
+    let status = app.status();
+    assert_eq!(
+        (status.state, status.buffer_mode),
+        (RecorderState::Off, BufferMode::Off)
+    );
+    app.send(&Request::SetBufferMode {
+        mode: BufferMode::Auto,
+    });
     let status = app.wait_status(Duration::from_secs(1), |s| s.watching);
-    assert_eq!(status.state, RecorderState::Off);
+    assert_eq!(
+        (status.state, status.buffer_mode),
+        (RecorderState::Off, BufferMode::Auto)
+    );
+    app.drain();
+    app.send(&Request::SetBufferMode {
+        mode: BufferMode::Auto,
+    });
+    let again = app.wait_status(Duration::from_secs(1), |_| true);
+    assert_eq!(again, status);
+    assert_eq!(
+        run.count_lines("no change, the buffer follows the games already"),
+        1
+    );
 }
 
 /// WP-H1: a GPU of a vendor without a video encoder in fn8 (simulated with

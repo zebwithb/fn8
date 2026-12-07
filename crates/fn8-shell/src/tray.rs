@@ -1,4 +1,9 @@
 //! System tray icon, context menu, and 1-second save flash for the recorder.
+//!
+//! The menu is [`MENU`] (`design/v2/spec.md` section 21.8): the title `fn8`, `Open fn8` (the
+//! default item, bold), the group `Buffer` with the radio items `Off`, `Auto` and `On`,
+//! `Settings`, `Restart` and `Exit`. A left click and a double click on the icon send
+//! [`TrayCommand::OpenApp`]; a right click opens the menu.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -6,15 +11,16 @@ use std::sync::{Arc, Once};
 
 use crossbeam_channel::Sender;
 use fn8_types::events::RecorderState;
-use muda::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
-use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
+use muda::{CheckMenuItem, ContextMenu, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateIconFromResourceEx, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA,
-    GetSystemMetrics, GetWindowLongPtrW, HWND_MESSAGE, KillTimer, LR_DEFAULTCOLOR, RegisterClassW,
-    SM_CXSMICON, SM_CYSMICON, SetTimer, SetWindowLongPtrW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_TIMER,
-    WNDCLASSW,
+    GetSystemMetrics, GetWindowLongPtrW, HMENU, HWND_MESSAGE, KillTimer, LR_DEFAULTCOLOR,
+    MENUITEMINFOW, MFT_RADIOCHECK, MIIM_FTYPE, RegisterClassW, SM_CXSMICON, SM_CYSMICON,
+    SetMenuDefaultItem, SetMenuItemInfoW, SetTimer, SetWindowLongPtrW, WINDOW_EX_STYLE,
+    WINDOW_STYLE, WM_TIMER, WNDCLASSW,
 };
 use windows::core::{PCWSTR, w};
 
@@ -26,12 +32,8 @@ const FLASH_DURATION_MS: u32 = 1_000;
 /// Win32 timer identifier used on the hidden message-only window for `Tray::flash`.
 const FLASH_TIMER_ID: usize = 1;
 
-const MENU_ID_STATUS: &str = "fn8.status";
-const MENU_ID_SAVE_NOW: &str = "fn8.save_now";
-const MENU_ID_TOGGLE_BUFFER: &str = "fn8.toggle_buffer";
-const MENU_ID_OPEN_LIBRARY: &str = "fn8.open_library";
-const MENU_ID_OPEN_SETTINGS: &str = "fn8.open_settings";
-const MENU_ID_QUIT: &str = "fn8.quit";
+/// The title of the menu: only the name. Long state text goes to the tooltip.
+pub const MENU_TITLE: &str = "fn8";
 
 const TIMER_WINDOW_CLASS: PCWSTR = w!("fn8_shell_tray_timer");
 
@@ -62,20 +64,93 @@ impl TrayIcons {
     }
 }
 
-/// Commands sent from the tray context menu to the recorder.
+pub use fn8_types::config::BufferMode;
+
+/// Commands sent from the tray to the recorder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TrayCommand {
-    /// Save a clip immediately ("Save clip (F8)").
-    SaveNow,
-    /// Toggle buffering on or off ("Buffer on").
-    ToggleBuffer,
-    /// Launch or focus the clip library UI ("Open library").
-    OpenLibrary,
-    /// Launch or focus the settings UI ("Settings").
+    /// `Open fn8`, a left click or a double click on the icon: the window of `fn8-ui.exe`.
+    OpenApp,
+    /// `Off`, `Auto` or `On` under `Buffer`.
+    SetBuffer(BufferMode),
+    /// `Settings`: the window on Settings.
     OpenSettings,
-    /// Exit the recorder ("Quit").
-    Quit,
+    /// `Restart`: the recorder starts again; the window stays.
+    Restart,
+    /// `Exit`: the recorder and the window end.
+    Exit,
 }
+
+/// One line of the tray menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuLine {
+    /// A line that takes no click.
+    Label(&'static str),
+    /// A separator line.
+    Separator,
+    /// An item that sends its command.
+    Item {
+        /// The ID of the menu item.
+        id: &'static str,
+        /// The text.
+        text: &'static str,
+        /// The command of a click.
+        command: TrayCommand,
+    },
+    /// One of the 3 states of the buffer: it has a check mark while the buffer is in it.
+    Mode {
+        /// The ID of the menu item.
+        id: &'static str,
+        /// The text.
+        text: &'static str,
+        /// The state.
+        mode: BufferMode,
+    },
+}
+
+/// The tray menu, top first.
+pub const MENU: [MenuLine; 12] = [
+    MenuLine::Label(MENU_TITLE),
+    MenuLine::Separator,
+    MenuLine::Item {
+        id: "fn8.open",
+        text: "Open fn8",
+        command: TrayCommand::OpenApp,
+    },
+    MenuLine::Separator,
+    MenuLine::Label("Buffer"),
+    MenuLine::Mode {
+        id: "fn8.buffer.off",
+        text: "Off",
+        mode: BufferMode::Off,
+    },
+    MenuLine::Mode {
+        id: "fn8.buffer.auto",
+        text: "Auto",
+        mode: BufferMode::Auto,
+    },
+    MenuLine::Mode {
+        id: "fn8.buffer.on",
+        text: "On",
+        mode: BufferMode::On,
+    },
+    MenuLine::Separator,
+    MenuLine::Item {
+        id: "fn8.settings",
+        text: "Settings",
+        command: TrayCommand::OpenSettings,
+    },
+    MenuLine::Item {
+        id: "fn8.restart",
+        text: "Restart",
+        command: TrayCommand::Restart,
+    },
+    MenuLine::Item {
+        id: "fn8.exit",
+        text: "Exit",
+        command: TrayCommand::Exit,
+    },
+];
 
 /// One image directory entry parsed from a Windows `.ico` file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -184,19 +259,35 @@ pub fn select_best_ico_entry(entries: &[IcoEntry], target_size: u32) -> Option<&
     })
 }
 
-/// Maps a tray menu item ID string to its corresponding [`TrayCommand`].
+/// The command of the menu item `id`: an item of [`MENU`], or `None`.
 pub(crate) fn menu_id_to_command(id: &str) -> Option<TrayCommand> {
-    match id {
-        MENU_ID_SAVE_NOW => Some(TrayCommand::SaveNow),
-        MENU_ID_TOGGLE_BUFFER => Some(TrayCommand::ToggleBuffer),
-        MENU_ID_OPEN_LIBRARY => Some(TrayCommand::OpenLibrary),
-        MENU_ID_OPEN_SETTINGS => Some(TrayCommand::OpenSettings),
-        MENU_ID_QUIT => Some(TrayCommand::Quit),
+    MENU.iter().find_map(|line| match *line {
+        MenuLine::Item {
+            id: item, command, ..
+        } if item == id => Some(command),
+        MenuLine::Mode { id: item, mode, .. } if item == id => Some(TrayCommand::SetBuffer(mode)),
+        _ => None,
+    })
+}
+
+/// The command of a mouse event on the icon: a left click (on release) and a double click
+/// open the app. Other buttons and moves send nothing; a right click opens the menu.
+pub(crate) fn icon_event_command(event: &TrayIconEvent) -> Option<TrayCommand> {
+    match event {
+        TrayIconEvent::Click {
+            button: MouseButton::Left,
+            button_state: MouseButtonState::Up,
+            ..
+        }
+        | TrayIconEvent::DoubleClick {
+            button: MouseButton::Left,
+            ..
+        } => Some(TrayCommand::OpenApp),
         _ => None,
     }
 }
 
-/// Default status line label when a caller passes an empty tooltip.
+/// Default tooltip when a caller passes an empty tooltip.
 pub(crate) const fn default_status_text(state: RecorderState) -> &'static str {
     match state {
         RecorderState::Off => "Off",
@@ -206,9 +297,38 @@ pub(crate) const fn default_status_text(state: RecorderState) -> &'static str {
     }
 }
 
-/// Returns whether the "Buffer on" menu check item should be checked for `state`.
-pub(crate) const fn is_buffer_checked(state: RecorderState) -> bool {
-    matches!(state, RecorderState::Buffering | RecorderState::Saving)
+/// Gives the menu of Windows the kinds of section 21.8 that `muda` has no word for: the items
+/// of the group `Buffer` are radio items (a bullet, not a check mark), and `Open fn8` is the
+/// default item (Windows draws it bold). The positions are those of [`MENU`].
+fn style_menu(hmenu: HMENU) {
+    for (position, line) in MENU.iter().enumerate() {
+        let position = position as u32;
+        match line {
+            MenuLine::Mode { .. } => {
+                let info = MENUITEMINFOW {
+                    cbSize: size_of::<MENUITEMINFOW>() as u32,
+                    fMask: MIIM_FTYPE,
+                    fType: MFT_RADIOCHECK,
+                    ..Default::default()
+                };
+                // SAFETY: `hmenu` is the popup menu of `muda` that this thread made; `info`
+                // lives for the call and sets only the type of the item at `position`.
+                if let Err(err) = unsafe { SetMenuItemInfoW(hmenu, position, true, &info) } {
+                    tracing::warn!(%err, position, "cannot make the tray item a radio item");
+                }
+            }
+            MenuLine::Item {
+                command: TrayCommand::OpenApp,
+                ..
+            } => {
+                // SAFETY: `hmenu` is the popup menu of `muda` on this thread; 1 = by position.
+                if let Err(err) = unsafe { SetMenuDefaultItem(hmenu, position, 1) } {
+                    tracing::warn!(%err, "cannot make Open fn8 the default tray item");
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 fn load_icon_from_ico(ico: &[u8]) -> Result<Icon, ShellError> {
@@ -278,8 +398,8 @@ impl DecodedIcons {
 struct TrayState {
     tray_icon: TrayIcon,
     icons: DecodedIcons,
-    status_item: MenuItem,
-    buffer_item: CheckMenuItem,
+    /// The items `Off`, `Auto` and `On`, with their state.
+    modes: Vec<(BufferMode, CheckMenuItem)>,
     current_state: RecorderState,
     /// The steady `Off` is the state `Auto`: fn8 waits for a game.
     auto: bool,
@@ -389,60 +509,64 @@ pub struct Tray {
 }
 
 impl Tray {
-    /// Creates the system tray icon and context menu on the current thread.
+    /// Creates the system tray icon and context menu ([`MENU`]) on the current thread.
     ///
-    /// Menu selections are forwarded to `tx` as [`TrayCommand`] values.
+    /// Menu selections and left clicks on the icon are forwarded to `tx` as [`TrayCommand`]
+    /// values.
     pub fn new(icons: TrayIcons, tx: Sender<TrayCommand>) -> Result<Self, ShellError> {
         let decoded = DecodedIcons::from_bytes(icons)?;
 
-        let status_item = MenuItem::with_id(
-            MENU_ID_STATUS,
-            default_status_text(RecorderState::Off),
-            false,
-            None,
-        );
-        let save_item = MenuItem::with_id(MENU_ID_SAVE_NOW, "Save clip (F8)", true, None);
-        let buffer_item =
-            CheckMenuItem::with_id(MENU_ID_TOGGLE_BUFFER, "Buffer on", true, false, None);
-        let open_library_item = MenuItem::with_id(MENU_ID_OPEN_LIBRARY, "Open library", true, None);
-        let settings_item = MenuItem::with_id(MENU_ID_OPEN_SETTINGS, "Settings", true, None);
-        let quit_item = MenuItem::with_id(MENU_ID_QUIT, "Quit", true, None);
-
         let menu = Menu::new();
-        menu.append(&status_item)?;
-        menu.append(&PredefinedMenuItem::separator())?;
-        menu.append(&save_item)?;
-        menu.append(&buffer_item)?;
-        menu.append(&PredefinedMenuItem::separator())?;
-        menu.append(&open_library_item)?;
-        menu.append(&settings_item)?;
-        menu.append(&PredefinedMenuItem::separator())?;
-        menu.append(&quit_item)?;
+        let mut modes = Vec::new();
+        for line in MENU {
+            match line {
+                MenuLine::Label(text) => menu.append(&MenuItem::new(text, false, None))?,
+                MenuLine::Separator => menu.append(&PredefinedMenuItem::separator())?,
+                MenuLine::Item { id, text, .. } => {
+                    menu.append(&MenuItem::with_id(id, text, true, None))?;
+                }
+                MenuLine::Mode { id, text, mode } => {
+                    let item = CheckMenuItem::with_id(id, text, true, false, None);
+                    menu.append(&item)?;
+                    modes.push((mode, item));
+                }
+            }
+        }
+        style_menu(HMENU(menu.hpopupmenu() as *mut std::ffi::c_void));
 
         let tray_icon = TrayIconBuilder::new()
             .with_icon(decoded.for_state(RecorderState::Off, false))
             .with_tooltip(default_status_text(RecorderState::Off))
             .with_menu(Box::new(menu))
+            .with_menu_on_left_click(false)
             .build()?;
 
         let state = Rc::new(RefCell::new(TrayState {
             tray_icon,
             icons: decoded,
-            status_item,
-            buffer_item,
+            modes,
             current_state: RecorderState::Off,
             auto: false,
         }));
 
         let (timer_hwnd, timer_ctx_ptr) = create_timer_window(&state)?;
 
-        MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
-            if let Some(cmd) = menu_id_to_command(event.id.as_ref())
-                && let Err(err) = tx.send(cmd)
-            {
+        let send = move |cmd: TrayCommand| {
+            if let Err(err) = tx.send(cmd) {
                 tracing::debug!(%err, ?cmd, "tray command receiver dropped");
             }
+        };
+        let menu_send = send.clone();
+        MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
+            if let Some(cmd) = menu_id_to_command(event.id.as_ref()) {
+                menu_send(cmd);
+            }
         })));
+        TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
+            if let Some(cmd) = icon_event_command(&event) {
+                send(cmd);
+            }
+        }));
 
         Ok(Self {
             state,
@@ -451,8 +575,8 @@ impl Tray {
         })
     }
 
-    /// Updates the tray icon, tooltip, status line, and "Buffer on" check state. `auto`: an
-    /// `Off` shows the icon of `Auto` (fn8 waits for a game).
+    /// Updates the tray icon and the tooltip. `auto`: an `Off` shows the icon of `Auto` (fn8
+    /// waits for a game). The menu title stays `fn8`.
     ///
     /// Cancels any active save flash so the new state is shown immediately.
     pub fn set_state(&self, state: RecorderState, auto: bool, tooltip: &str) {
@@ -473,8 +597,14 @@ impl Tray {
         if let Err(err) = inner.tray_icon.set_tooltip(Some(label)) {
             tracing::warn!(%err, "failed to update tray tooltip");
         }
-        inner.status_item.set_text(label);
-        inner.buffer_item.set_checked(is_buffer_checked(state));
+    }
+
+    /// Puts the check mark on the item of `mode` only. A click on a check item changes its
+    /// mark by itself, so the caller sets the mode again after each command.
+    pub fn set_buffer_mode(&self, mode: BufferMode) {
+        for (item_mode, item) in &self.state.borrow().modes {
+            item.set_checked(*item_mode == mode);
+        }
     }
 
     /// Briefly shows the saving icon for about 1 second, then restores the previous state icon.
@@ -503,6 +633,7 @@ impl Tray {
 impl Drop for Tray {
     fn drop(&mut self) {
         MenuEvent::set_event_handler(None);
+        TrayIconEvent::set_event_handler(None::<fn(TrayIconEvent)>);
 
         // SAFETY: `self.timer_hwnd` is owned by `self` on this thread. Clear `GWLP_USERDATA` and
         // kill the timer before destroying the window and reclaiming `self.timer_ctx_ptr`.
@@ -518,6 +649,7 @@ impl Drop for Tray {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tray_icon::TrayIconId;
 
     fn make_ico(entries: &[(u8, u8, u16, &[u8])]) -> Vec<u8> {
         let mut out = Vec::new();
@@ -606,27 +738,85 @@ mod tests {
         ));
     }
 
+    /// WP-R3, acceptance 5: the menu is exactly the list of the brief, in that order, the
+    /// title is `fn8`, and each item sends its own command. No item opens a file.
     #[test]
-    fn menu_ids_map_to_expected_tray_commands() {
+    fn the_menu_has_the_title_fn8_and_the_items_of_the_brief_in_order() {
+        let texts: Vec<&str> = MENU
+            .iter()
+            .filter_map(|line| match *line {
+                MenuLine::Label(text)
+                | MenuLine::Item { text, .. }
+                | MenuLine::Mode { text, .. } => Some(text),
+                MenuLine::Separator => None,
+            })
+            .collect();
         assert_eq!(
-            menu_id_to_command(MENU_ID_SAVE_NOW),
-            Some(TrayCommand::SaveNow)
+            texts,
+            [
+                "fn8", "Open fn8", "Buffer", "Off", "Auto", "On", "Settings", "Restart", "Exit"
+            ]
         );
+        assert_eq!(MENU[0], MenuLine::Label(MENU_TITLE));
+        assert_eq!(MENU_TITLE, "fn8");
+
+        let commands: Vec<(&str, TrayCommand)> = MENU
+            .iter()
+            .filter_map(|line| match *line {
+                MenuLine::Item { id, .. } | MenuLine::Mode { id, .. } => {
+                    Some((id, menu_id_to_command(id).expect("each item has a command")))
+                }
+                _ => None,
+            })
+            .collect();
         assert_eq!(
-            menu_id_to_command(MENU_ID_TOGGLE_BUFFER),
-            Some(TrayCommand::ToggleBuffer)
+            commands,
+            [
+                ("fn8.open", TrayCommand::OpenApp),
+                ("fn8.buffer.off", TrayCommand::SetBuffer(BufferMode::Off)),
+                ("fn8.buffer.auto", TrayCommand::SetBuffer(BufferMode::Auto)),
+                ("fn8.buffer.on", TrayCommand::SetBuffer(BufferMode::On)),
+                ("fn8.settings", TrayCommand::OpenSettings),
+                ("fn8.restart", TrayCommand::Restart),
+                ("fn8.exit", TrayCommand::Exit),
+            ]
         );
-        assert_eq!(
-            menu_id_to_command(MENU_ID_OPEN_LIBRARY),
-            Some(TrayCommand::OpenLibrary)
-        );
-        assert_eq!(
-            menu_id_to_command(MENU_ID_OPEN_SETTINGS),
-            Some(TrayCommand::OpenSettings)
-        );
-        assert_eq!(menu_id_to_command(MENU_ID_QUIT), Some(TrayCommand::Quit));
-        assert_eq!(menu_id_to_command(MENU_ID_STATUS), None);
+        assert_eq!(menu_id_to_command("fn8"), None);
         assert_eq!(menu_id_to_command("unknown"), None);
+    }
+
+    /// A left click (on release) and a double click on the icon open the app. A right click
+    /// and the press of a left click do not.
+    #[test]
+    fn a_left_click_and_a_double_click_open_the_app() {
+        let click = |button, button_state| TrayIconEvent::Click {
+            id: TrayIconId::new("fn8"),
+            position: tray_icon::dpi::PhysicalPosition::new(0.0, 0.0),
+            rect: tray_icon::Rect::default(),
+            button,
+            button_state,
+        };
+        let double = |button| TrayIconEvent::DoubleClick {
+            id: TrayIconId::new("fn8"),
+            position: tray_icon::dpi::PhysicalPosition::new(0.0, 0.0),
+            rect: tray_icon::Rect::default(),
+            button,
+        };
+        let open = Some(TrayCommand::OpenApp);
+        assert_eq!(
+            icon_event_command(&click(MouseButton::Left, MouseButtonState::Up)),
+            open
+        );
+        assert_eq!(icon_event_command(&double(MouseButton::Left)), open);
+        assert_eq!(
+            icon_event_command(&click(MouseButton::Left, MouseButtonState::Down)),
+            None
+        );
+        assert_eq!(
+            icon_event_command(&click(MouseButton::Right, MouseButtonState::Up)),
+            None
+        );
+        assert_eq!(icon_event_command(&double(MouseButton::Right)), None);
     }
 
     #[test]
@@ -646,11 +836,6 @@ mod tests {
         assert_eq!(icons.for_state(RecorderState::Buffering), &BUF);
         assert_eq!(icons.for_state(RecorderState::Saving), &SAV);
         assert_eq!(icons.for_state(RecorderState::Error), &ERR);
-
-        assert!(!is_buffer_checked(RecorderState::Off));
-        assert!(is_buffer_checked(RecorderState::Buffering));
-        assert!(is_buffer_checked(RecorderState::Saving));
-        assert!(!is_buffer_checked(RecorderState::Error));
 
         assert_eq!(default_status_text(RecorderState::Off), "Off");
         assert_eq!(default_status_text(RecorderState::Buffering), "Buffering");

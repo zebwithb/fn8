@@ -195,6 +195,23 @@ pub enum CaptureMode {
     Window,
 }
 
+/// The state of the buffer that the user selects (`Off`, `Auto`, `On`), the same 3 values in
+/// the tray and in the window (owner, 2026-12-07, `design/v2/spec.md` section 21.16,
+/// question 4). The recorder keeps the last one in `capture.buffer_mode`, so a restart of
+/// the recorder starts in it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BufferMode {
+    /// No buffer, and no game starts it until the user selects `Auto` or `On`.
+    Off,
+    /// The buffer follows the games: a game with focus starts it, its exit stops it (or goes
+    /// back to the desktop with `desktop`).
+    #[default]
+    Auto,
+    /// The buffer records now: the game that runs, else the desktop.
+    On,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CaptureConfig {
@@ -202,16 +219,19 @@ pub struct CaptureConfig {
     /// Highest output frame rate. The size budget can lower it to 30.
     pub max_fps: u32,
     pub cursor: bool,
-    /// The buffer follows the games (owner, 2026-12-06: "upon game detection it would be
-    /// nice if the buffer turns on or off automatically", default on): a game starts it, its
-    /// exit stops it (or goes back to the desktop with `desktop`), and a manual Off ends with
-    /// the game that runs then; the next game starts the buffer again. Off: the behavior of
-    /// earlier builds (a manual Off stops game detection until a manual On).
+    /// `Follow games` of the window with 2 cells (section 17): what the `Off` of that switch
+    /// (`Request::SetBuffer { on: false }`) does. On: an Off ends with the game that runs
+    /// then. Off: an Off holds until a manual On. The tray and `Request::SetBufferMode` do not
+    /// read it. The row goes away with the 3 cells of the window (WP-U11).
     pub auto_buffer: bool,
     /// Record the desktop while no game runs, and switch between the desktop and each game
     /// without a manual step (owner: "should switch seamlessly between games and desktop").
-    /// Off by default.
+    /// Off by default. In `Auto` only: `On` records the desktop with each value.
     pub desktop: bool,
+    /// The last state of the buffer that the user selected. The recorder writes it (only it:
+    /// the app never writes this key) and starts in it. A config of an older version has no
+    /// key: `Auto`, which is the start state of each older build.
+    pub buffer_mode: BufferMode,
 }
 
 impl Default for CaptureConfig {
@@ -222,6 +242,7 @@ impl Default for CaptureConfig {
             cursor: true,
             auto_buffer: true,
             desktop: false,
+            buffer_mode: BufferMode::Auto,
         }
     }
 }

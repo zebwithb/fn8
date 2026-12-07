@@ -172,6 +172,19 @@ mod tests {
             "stremio-shell-ng.exe",
             "fn8.exe",
             "fn8-ui.exe",
+            // WP-R3: remote desktop clients and system windows. `msrdc.exe` once armed the
+            // buffer.
+            "msrdc.exe",
+            "msrdcw.exe",
+            "mstsc.exe",
+            "vmconnect.exe",
+            "anydesk.exe",
+            "teamviewer.exe",
+            "rustdesk.exe",
+            "vncviewer.exe",
+            "consent.exe",
+            "logonui.exe",
+            "werfault.exe",
         ] {
             assert!(file.is_not_game(exe), "{exe} must be in not_games");
         }
