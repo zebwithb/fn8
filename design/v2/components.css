@@ -3855,3 +3855,446 @@ button.job-name:hover {
 .status[data-health="restarting"] {
   color: var(--text);
 }
+
+/* ---------- Speakers: the workspace Subtitles, the lanes, the panel, the voices (spec section 22) ---------- */
+
+/* The timeline while the tab Subtitles shows a clip with subtitles: one lane for each speaker, then the
+   video and the sound lanes. The UI sets --tl-top: the top of the video row, below the speaker lanes. */
+.timeline--workspace {
+  --speaker-lane-height: 24px;
+}
+
+/* The video and the sound lanes are folded: the video is one thin row, and the handles are as high as it. */
+.timeline--workspace[data-clip-lanes="folded"] {
+  --filmstrip-height: 20px;
+}
+
+.tl-row--clip > .tl-head {
+  gap: 6px;
+}
+
+/* The button that folds or unfolds a lane. aria-expanded has the state. */
+.fold-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.fold-btn:hover {
+  background: var(--control-hover);
+  color: var(--text);
+}
+
+.fold-btn .ico {
+  width: 10px;
+  height: 10px;
+}
+
+/* The lane of one speaker. Folded: 1 row with the bars of its lines. Unfolded: the height of a sound
+   lane, with the voice below the bars. */
+.tl-row--speaker {
+  height: var(--speaker-lane-height);
+}
+
+.tl-row--speaker.is-unfolded {
+  height: var(--lane-height);
+}
+
+.tl-row--speaker > .tl-body {
+  border-bottom: var(--line) solid var(--stroke);
+}
+
+/* The head of a speaker lane. Row 1: fold, the number, the name, the mark of a recognized voice, hide.
+   Row 2 (unfolded only): the count of the lines and the track of the voice. */
+.spk-head {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 0;
+}
+
+.spk-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 20px;
+}
+
+.spk-row--data {
+  padding-left: 22px;
+  color: var(--text-tertiary);
+  font: var(--font-caption);
+  white-space: nowrap;
+}
+
+.spk-row--data > :last-child {
+  margin-left: auto;
+}
+
+/* The number of a speaker: its mark in the UI, and the key that moves a line to it. No hue. */
+.spk-cell {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border: var(--line) solid var(--stroke-control);
+  color: var(--text);
+  font: var(--font-caption-strong);
+  line-height: 14px;
+}
+
+/* fn8 is not sure of the speaker of this line. */
+.spk-cell.is-unsure {
+  border-style: dashed;
+  font-weight: 400;
+}
+
+/* The name of a speaker. Enter or a double-click starts the typing. */
+.spk-name {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: var(--font-caption);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.spk-name:hover {
+  text-decoration: underline;
+}
+
+/* While the user types a name: a dashed frame and a caret, as for a line. */
+.spk-rename {
+  flex: 1;
+  min-width: 0;
+  padding: 0 var(--space-1);
+  overflow: hidden;
+  border: var(--line) dashed var(--text);
+  background: var(--control);
+  color: var(--text);
+  font: var(--font-caption);
+  line-height: 16px;
+  white-space: nowrap;
+  cursor: text;
+}
+
+/* fn8 took the name from a voice that it remembers. */
+.voice-mark {
+  display: inline-flex;
+  flex: none;
+  color: var(--text-secondary);
+}
+
+.voice-mark .ico {
+  width: 12px;
+  height: 12px;
+}
+
+/* The toggle that hides the lines of a speaker on the video: the look of the mute toggle of a sound lane. */
+.spk-hide {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 20px;
+  padding: 0;
+  border: var(--line) solid var(--stroke-control);
+  background: var(--control);
+  color: var(--text);
+}
+
+.spk-hide:hover {
+  border-color: var(--text);
+  background: var(--control-hover);
+}
+
+.spk-hide .ico {
+  width: 12px;
+  height: 12px;
+}
+
+.spk-hide[aria-pressed="true"] {
+  border-color: var(--inv);
+  background: var(--inv);
+  color: var(--on-inv);
+}
+
+/* A hidden speaker: the inverse toggle, a gray name and number, and dashed bars with no fill (.sub-bar.is-off). */
+.tl-row--speaker.is-hidden .spk-name,
+.tl-row--speaker.is-hidden .spk-cell {
+  color: var(--text-tertiary);
+}
+
+.tl-row--speaker.is-hidden .spk-cell {
+  border-color: var(--stroke);
+}
+
+/* The speaker that the right panel shows: the speaker of the selected line, or the lane that the user selected. */
+.tl-row--speaker.is-current > .spk-head {
+  background: var(--selected);
+  box-shadow: inset var(--line-strong) 0 0 var(--text);
+}
+
+.tl-row--speaker.is-current .spk-name {
+  font-weight: 700;
+}
+
+/* In an unfolded lane, the bars keep their height, and the voice is below them. */
+.tl-row--speaker.is-unfolded .sub-bar,
+.tl-row--speaker.is-unfolded .sub-drop {
+  bottom: auto;
+  height: 19px;
+}
+
+.tl-row--speaker.is-unfolded .sub-end {
+  bottom: auto;
+  height: 23px;
+}
+
+.spk-wave {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: 20px;
+  shape-rendering: crispEdges;
+  pointer-events: none;
+}
+
+/* A line whose speaker fn8 is not sure of: a dashed frame. The fill stays. */
+.sub-bar.is-unsure {
+  border-style: dashed;
+}
+
+/* A drag of a line to a different lane. The bar at its old place is an outline. The lane below the pointer
+   has a frame, and the bar shows there. */
+.sub-bar.is-moving {
+  border-style: dashed;
+  background: transparent;
+}
+
+.sub-drop {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  border: solid var(--text);
+  border-width: var(--line) 3px;
+  background: var(--selected);
+  pointer-events: none;
+}
+
+.tl-row--speaker.is-target > .tl-body {
+  outline: var(--line) dashed var(--text);
+  outline-offset: -1px;
+  background: var(--surface-hover);
+}
+
+/* The one subtitle lane of the tab Export: 2 lines that show at the same time have a bar of half the height.
+   The upper bar is the upper line on the picture. */
+.sub-bar--upper {
+  bottom: calc(50% + 1px);
+}
+
+.sub-bar--lower {
+  top: calc(50% + 1px);
+}
+
+/* The tools row of the workspace: the actions of the selected line, and one cell for each speaker. */
+.segmented--keys .segment {
+  justify-content: center;
+  min-width: 26px;
+  padding: 0 var(--space-2);
+}
+
+.tools--lines .tools-end {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+/* The speaker of the selection, in the right panel: the number, the name, the color, the voice. */
+.spk-block {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: var(--line) solid var(--stroke);
+}
+
+.spk-block .spk-name {
+  font: var(--font-body-strong);
+}
+
+.spk-block-end {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+/* The row of a recognized voice: the mark, Recognized, and the button that says that the name is wrong. */
+.spk-voice {
+  color: var(--text-secondary);
+  font: var(--font-caption);
+}
+
+.spk-voice .btn {
+  margin-left: auto;
+}
+
+/* A number and a name together: in the filter of the list and in a menu. */
+.spk-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.spk-item .ico {
+  width: 12px;
+  height: 12px;
+}
+
+.menu-item:hover .spk-cell,
+.menu-item.is-active .spk-cell {
+  border-color: var(--on-inv);
+  color: var(--on-inv);
+}
+
+/* The filter of the list of the lines: All, Unsure, or one speaker. */
+.spk-filter {
+  min-width: 72px;
+  max-width: 136px;
+  font: var(--font-caption);
+}
+
+/* The list of the lines of a clip with speakers: the start, the number of the speaker, the words. */
+.sub-list--speakers .sub-row {
+  grid-template-columns: 44px 16px minmax(0, 1fr);
+}
+
+.sub-row .spk-cell {
+  align-self: start;
+  margin-top: 2px;
+  font-weight: 400;
+}
+
+.sub-row[aria-selected="true"] .spk-cell {
+  font-weight: 700;
+}
+
+.sub-row.is-off .spk-cell {
+  border-color: var(--stroke);
+  color: var(--text-tertiary);
+}
+
+/* Settings > Subtitles: the voices that fn8 remembers. The head has the name, the count and More. */
+.voice-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-6);
+  min-height: 44px;
+  border-bottom: var(--line) solid var(--stroke-control);
+}
+
+.voice-head-end {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.voice-list {
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.settings-group--fill > .voice-list {
+  flex: 1;
+  min-height: 96px;
+  margin-right: calc(-1 * var(--scrollbar-size));
+}
+
+/* One voice: the mark, the name, the count of its clips and the day of the last one, Remove. */
+.voice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: 32px;
+  padding: 0 var(--space-2);
+  border-bottom: var(--line) solid var(--stroke);
+}
+
+.voice:hover,
+.voice:focus-within {
+  background: var(--surface-hover);
+}
+
+.voice > .ico {
+  width: 12px;
+  height: 12px;
+  color: var(--text-secondary);
+}
+
+.voice-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.voice-data {
+  flex: none;
+  color: var(--text-tertiary);
+  font: var(--font-caption);
+  white-space: nowrap;
+}
+
+.voice-remove {
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  padding: 0;
+}
+
+.voice-remove:hover {
+  background: var(--inv);
+  color: var(--on-inv);
+}
+
+.voice-remove .ico {
+  width: 10px;
+  height: 10px;
+}
+
+.voice-empty {
+  display: flex;
+  align-items: center;
+  height: 44px;
+  padding: 0 var(--space-2);
+  border-bottom: var(--line) solid var(--stroke);
+  color: var(--text-secondary);
+}

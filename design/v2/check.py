@@ -100,6 +100,22 @@ Checks:
                 off. A tooltip of the tray has 127 characters or fewer. The highlights lane
                 has a name and a count, and each mark is a button with its kind, its name and
                 its word, at its time, with 1 line to the video.
+              - speakers (spec section 22): in the workspace Subtitles, the timeline has
+                1 to 7 speaker lanes in the order of their numbers, each with its number,
+                a name, a fold button and a hide toggle with a state. A lane has a line,
+                the lines of one speaker do not overlap in time, a folded lane is 24 px
+                high, and the folded workspace is 252 px high at most (the timeline of
+                section 6 with 3 sound lanes and the subtitle lane). The player keeps
+                160 px. The list, the lanes, the filter, the cells of the tools row, the
+                speaker of the panel and the status bar agree. The picture shows the
+                lines at the playhead: 2 at most, of 2 speakers, in 2 slots that do not
+                lie on each other, each with 1 row, and no line of a hidden speaker. In
+                the one subtitle lane of the tab Export, 2 bars at the same time have
+                half the height. In the settings, the row Voice model has the button of
+                its state, and the count of the voices is the count of the rows.
+              The colors of the speakers (check 1): 7 colors, each 4.5:1 or more against
+              the black edge of the text, each 2 different by 40 or more (CIE76), and each
+              different from the default highlight color by 40 or more.
 6. self-test  Each check above gets a bad input (for example a 2 px radius, a blue text
               color, a sentence of 9 words, a tooltip that is always visible, a symbol
               button with no aria-label) and must report it. A check that cannot fail is
@@ -119,6 +135,7 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import io
+import math
 import re
 import shutil
 import struct
@@ -249,6 +266,57 @@ def contrast_problems(tokens_css: str, report: list[str] | None = None) -> list[
     return problems
 
 
+# The colors of the speakers (spec section 22.9). They are content of the video, so they are not tokens.
+SPEAKER_COLOR_COUNT = 7
+SPEAKER_CONTRAST = 4.5  # against the black edge of the text
+SPEAKER_DIFFERENCE = 40.0  # CIE76, between 2 colors and between a color and the default highlight color
+
+
+def to_lab(rgb: tuple[float, float, float]) -> tuple[float, float, float]:
+    """CIE L*a*b* (D65) of an sRGB color."""
+
+    def channel(value: float) -> float:
+        srgb = value / 255.0
+        return srgb / 12.92 if srgb <= 0.04045 else ((srgb + 0.055) / 1.055) ** 2.4
+
+    def curve(value: float) -> float:
+        return value ** (1 / 3) if value > 0.008856 else 7.787 * value + 16 / 116
+
+    red, green, blue = (channel(value) for value in rgb)
+    x = curve((0.4124564 * red + 0.3575761 * green + 0.1804375 * blue) / 0.95047)
+    y = curve(0.2126729 * red + 0.7151522 * green + 0.0721750 * blue)
+    z = curve((0.0193339 * red + 0.1191920 * green + 0.9503041 * blue) / 1.08883)
+    return 116 * y - 16, 500 * (x - y), 200 * (y - z)
+
+
+def speaker_color_problems(colors: list[tuple[str, str]], highlight: str, report: list[str] | None = None) -> list[str]:
+    """Checks the colors of the speakers at the start: `colors` gives each name and its hex value."""
+    problems: list[str] = []
+    if len(colors) != SPEAKER_COLOR_COUNT:
+        problems.append(f"speaker colors: {len(colors)} colors, a clip has {SPEAKER_COLOR_COUNT} speakers at most and each has its color")
+    values = {name: to_rgb(value, None) for name, value in colors}
+    edge = (0.0, 0.0, 0.0)
+    lowest = min((contrast(value, edge) for value in values.values()), default=0.0)
+    for name, value in values.items():
+        ratio = contrast(value, edge)
+        if ratio < SPEAKER_CONTRAST:
+            problems.append(f"speaker colors: {name} is {ratio:.2f}:1 against the black edge, the limit is {SPEAKER_CONTRAST}:1")
+        distance = math.dist(to_lab(value), to_lab(to_rgb(highlight, None)))
+        if distance < SPEAKER_DIFFERENCE:
+            problems.append(f"speaker colors: {name} and the highlight color {highlight} differ by {distance:.1f}, the limit is {SPEAKER_DIFFERENCE:g}")
+    names = list(values)
+    nearest = 999.0
+    for index, first in enumerate(names):
+        for second in names[index + 1 :]:
+            distance = math.dist(to_lab(values[first]), to_lab(values[second]))
+            nearest = min(nearest, distance)
+            if distance < SPEAKER_DIFFERENCE:
+                problems.append(f"speaker colors: {first} and {second} differ by {distance:.1f}, the limit is {SPEAKER_DIFFERENCE:g}")
+    if report is not None:
+        report.append(f"speaker colors: {len(colors)} colors, lowest contrast {lowest:.2f}:1 against the black edge, smallest difference {nearest:.1f}")
+    return problems
+
+
 # ---------------------------------------------------------------- 2. css
 
 RADIUS_DECLARATION = re.compile(r"(border(?:-[a-z]+)*-radius)\s*:\s*([^;}]+)")
@@ -376,6 +444,7 @@ NO_OVERFLOW_X = (
     ".game-head, .game-head-end, .game, .exe, "
     ".clip-output, .panel-row, .size-meter-none, .statusbar-end, .queue, .queue-head, .queue-head-end, .job, .job-end, .job-target, "
     ".panel-tabs, .sub-style, .sub-control, .sub-head, .sub-row, .sub-tools, "
+    ".spk-row, .spk-block, .spk-voice, .voice-head, .voice, "
     ".pc-finding, .pc-name, .pc-detail, .pc-levels, .pc-empty"
 )
 # Containers whose content must not be higher than the container.
@@ -975,13 +1044,17 @@ PAGE_TEST = r"""([allowedCharacters, noOverflowX, noOverflowY, isSheet, width, h
     if (count === null || Number(count.textContent) !== bars.length) {
       add(`subtitles: ${where}: the head shows ${count === null ? "no count" : count.textContent.trim()}, and the lane has ${bars.length} lines`);
     }
-    let end = -Infinity;
-    for (const bar of bars) {
-      const box = bar.getBoundingClientRect();
+    // 2 lines of 2 speakers can show at the same time (spec section 22): their bars have half the height, so
+    // they do not lie on each other. 2 bars that lie on each other are 2 lines that overlap.
+    const boxesOf = bars.map((bar) => bar.getBoundingClientRect());
+    bars.forEach((bar, index) => {
       if (bar.tagName !== "BUTTON" || nameOf(bar) === "") add(`subtitles: ${where}: a line is not a button with an accessible name (aria-label)`);
-      if (box.left < end - 1) add(`subtitles: ${where}: 2 lines overlap in time ('${nameOf(bar)}')`);
-      end = Math.max(end, box.right);
-    }
+      for (let other = 0; other < index; other += 1) {
+        const across = Math.min(boxesOf[index].right, boxesOf[other].right) - Math.max(boxesOf[index].left, boxesOf[other].left);
+        const down = Math.min(boxesOf[index].bottom, boxesOf[other].bottom) - Math.max(boxesOf[index].top, boxesOf[other].top);
+        if (across > 1 && down > 0) add(`subtitles: ${where}: 2 lines overlap in time ('${nameOf(bar)}')`);
+      }
+    });
     const chosen = bars.filter((bar) => bar.classList.contains("is-selected")).length;
     if (chosen > 1) add(`subtitles: ${where}: ${chosen} lines are selected, the limit is 1`);
     const ends = [...lane.querySelectorAll(".sub-end")];
@@ -1005,7 +1078,8 @@ PAGE_TEST = r"""([allowedCharacters, noOverflowX, noOverflowY, isSheet, width, h
     }
     const lane = editor.querySelector(".tl-row--subs");
     const list = editor.querySelector(".sub-list");
-    if (list !== null) {
+    // In the workspace Subtitles, the speaker lanes have the lines: the rule of section 22 below checks them.
+    if (list !== null && editor.querySelector(".timeline--workspace") === null) {
       const rows = [...list.querySelectorAll(".sub-row")];
       const bars = lane === null ? [] : [...lane.querySelectorAll(".sub-bar")];
       if (nameOf(list) === "") add(`subtitles: ${describe(list)}: the list of the lines has no accessible name (aria-label)`);
@@ -1566,6 +1640,220 @@ PAGE_TEST = r"""([allowedCharacters, noOverflowX, noOverflowY, isSheet, width, h
       add(`pc check: ${where}: the group Buffer has 3 lines and 1 bullet, at the state of the menu (${checked.length} bullets)`);
     }
     if (checked.some((radio) => radio.getAttribute("aria-disabled") === "true")) add(`pc check: ${where}: the line with the bullet is not gray`);
+  }
+
+  // ---- Speakers (spec section 22).
+  const SPEAKER_LIMIT = 7;
+  const WORKSPACE_LIMIT = 252;  // px: the timeline of section 6 with 3 sound lanes and the subtitle lane
+  const PLAYER_LIMIT = 160;  // px
+  const laneOf = (bar) => bar.closest(".tl-row--speaker").getAttribute("data-speaker");
+  // The timeline of the workspace: the speaker lanes, and the row of the video and the sound lanes.
+  for (const timeline of document.body.querySelectorAll(".timeline--workspace")) {
+    const where = describe(timeline);
+    const lanes = [...timeline.querySelectorAll(".tl-row--speaker")];
+    if (lanes.length < 1 || lanes.length > SPEAKER_LIMIT) add(`speakers: ${where}: the workspace has ${lanes.length} speaker lanes, it has 1 to ${SPEAKER_LIMIT}`);
+    const count = timeline.querySelector(".tl-row--ruler .tl-head [data-content]");
+    if (count === null || Number(count.textContent) !== lanes.length) {
+      add(`speakers: ${where}: the head shows ${count === null ? "no count" : count.textContent.trim()}, and the workspace has ${lanes.length} speaker lanes`);
+    }
+    let last = 0;
+    for (const lane of lanes) {
+      const number = Number(lane.getAttribute("data-speaker"));
+      const laneWhere = `${describe(lane)} '${nameOf(lane)}'`;
+      if (lane.getAttribute("role") !== "group" || nameOf(lane) === "") add(`speakers: ${laneWhere}: a speaker lane has no accessible name (role="group" with an aria-label)`);
+      if (!(number >= 1 && number <= SPEAKER_LIMIT) || number <= last) {
+        add(`speakers: ${laneWhere}: the lanes are in the order of their numbers, from 1 to ${SPEAKER_LIMIT} ('${lane.getAttribute("data-speaker")}' after ${last})`);
+      }
+      last = Math.max(last, number);
+      const cell = lane.querySelector(".tl-head .spk-cell");
+      if (cell === null || Number(cell.textContent) !== number) add(`speakers: ${laneWhere}: the head does not show the number ${number} of the speaker`);
+      const name = lane.querySelector(".tl-head .spk-name, .tl-head .spk-rename");
+      if (name === null || (name.matches(".spk-name") && name.textContent.trim() === "")) add(`speakers: ${laneWhere}: the head shows no name`);
+      const folds = [...lane.querySelectorAll(".tl-head .fold-btn")];
+      const open = lane.classList.contains("is-unfolded");
+      const high = lane.getBoundingClientRect().height;
+      if (folds.length !== 1 || folds[0].tagName !== "BUTTON" || folds[0].getAttribute("aria-expanded") !== String(open)) {
+        add(`speakers: ${laneWhere}: a lane has 1 fold button with the state of the lane (aria-expanded="${open}")`);
+      }
+      if (Math.abs(high - (open ? 44 : 24)) > 1) add(`speakers: ${laneWhere}: ${open ? "an unfolded" : "a folded"} lane is ${open ? 44 : 24} px high (${Math.round(high)} px)`);
+      const bars = [...lane.querySelectorAll(".sub-bar")];
+      const hides = [...lane.querySelectorAll(".tl-head .spk-hide")];
+      const pressed = hides.length === 1 ? hides[0].getAttribute("aria-pressed") : null;
+      if (hides.length !== 1 || hides[0].tagName !== "BUTTON" || nameOf(hides[0]) === "" || (pressed !== "true" && pressed !== "false")) {
+        add(`speakers: ${laneWhere}: a lane has 1 hide toggle: a button with a name and a pressed state (aria-pressed)`);
+      } else {
+        // A hidden speaker must look different: each bar is a dashed outline with no fill.
+        const outlines = bars.filter((bar) => {
+          const style = getComputedStyle(bar);
+          return bar.classList.contains("is-off") && style.borderTopStyle === "dashed" && /^rgba\(.*, 0\)$|^transparent$/.test(style.backgroundColor);
+        }).length;
+        if ((pressed === "true") !== lane.classList.contains("is-hidden") || outlines !== (pressed === "true" ? bars.length : 0)) {
+          add(`speakers: ${laneWhere}: the bars do not show the state of the hide toggle (hidden: each bar is a dashed outline with no fill)`);
+        }
+      }
+      if (bars.length === 0) add(`speakers: ${laneWhere}: a speaker with no line has no lane`);
+      const boxesOf = bars.map((bar) => bar.getBoundingClientRect());
+      bars.forEach((bar, index) => {
+        if (bar.tagName !== "BUTTON" || nameOf(bar) === "" || !bar.hasAttribute("data-line")) add(`speakers: ${laneWhere}: a line is not a button with a name and its number (aria-label, data-line)`);
+        for (let other = 0; other < index; other += 1) {
+          if (Math.min(boxesOf[index].right, boxesOf[other].right) - Math.max(boxesOf[index].left, boxesOf[other].left) > 1) {
+            add(`speakers: ${laneWhere}: 2 lines of one speaker overlap in time ('${nameOf(bar)}')`);
+          }
+        }
+      });
+    }
+    const chosen = [...timeline.querySelectorAll(".tl-row--speaker .sub-bar.is-selected")];
+    const ends = timeline.querySelectorAll(".sub-end").length;
+    const moves = chosen.some((bar) => bar.classList.contains("is-moving"));
+    if (chosen.length > 1 || ends !== (chosen.length === 1 && !moves ? 2 : 0)) {
+      add(`speakers: ${where}: 1 line at most is selected, and only it has 2 ends (${chosen.length} selected, ${ends} ends)`);
+    }
+    const clip = timeline.querySelector(".tl-row--clip");
+    const folded = timeline.getAttribute("data-clip-lanes") === "folded";
+    const sound = timeline.querySelectorAll(".lane").length;
+    const clipFold = clip === null ? null : clip.querySelector(".fold-btn");
+    if (clip === null || clipFold === null || clipFold.getAttribute("aria-expanded") !== String(!folded)) {
+      add(`speakers: ${where}: the row of the video has a fold button with the state of the video and the sound lanes (data-clip-lanes)`);
+    } else if (folded ? sound !== 0 || clip.getBoundingClientRect().height > 24 : sound === 0) {
+      add(`speakers: ${where}: folded, the video and the sound lanes are 1 row of 24 px at most, and unfolded, the sound lanes show (${sound} sound lanes, ${Math.round(clip.getBoundingClientRect().height)} px)`);
+    }
+    const editor = timeline.closest(".editor");
+    if (editor !== null && !isSheet) {
+      const high = timeline.getBoundingClientRect().height;
+      if (folded && lanes.every((lane) => !lane.classList.contains("is-unfolded")) && high > WORKSPACE_LIMIT) {
+        add(`speakers: ${where}: the folded workspace is ${Math.round(high)} px high, the limit is ${WORKSPACE_LIMIT} px`);
+      }
+      const player = editor.querySelector(".player");
+      if (player !== null && player.getBoundingClientRect().height < PLAYER_LIMIT) {
+        add(`speakers: ${where}: the player is ${Math.round(player.getBoundingClientRect().height)} px high, the limit is ${PLAYER_LIMIT} px`);
+      }
+    }
+  }
+
+  // An editor in the workspace: the tab, the list, the filter, the tools row, the speaker of the panel and the picture agree with the lanes.
+  for (const editor of document.body.querySelectorAll(".editor")) {
+    const timeline = editor.querySelector(".timeline--workspace");
+    if (timeline === null) continue;
+    const where = describe(timeline);
+    const panel = editor.querySelector(".panel");
+    if (panel === null || panel.getAttribute("aria-label") !== "Subtitles") add(`speakers: ${where}: the workspace shows only while the tab Subtitles shows`);
+    const mode = document.querySelector(".statusbar-mode");
+    if (mode !== null && mode.textContent.trim() !== "Subtitles") add(`speakers: ${where}: the status bar says '${mode.textContent.trim()}' in the workspace Subtitles`);
+    const bars = [...timeline.querySelectorAll(".tl-row--speaker .sub-bar")];
+    const byLine = new Map(bars.map((bar) => [bar.getAttribute("data-line"), bar]));
+    const selectedBar = bars.find((bar) => bar.classList.contains("is-selected")) || null;
+    const list = editor.querySelector(".sub-list");
+    if (list !== null) {
+      const rows = [...list.querySelectorAll(".sub-row")];
+      const filter = editor.querySelector(".spk-filter");
+      const by = filter === null ? "0" : filter.getAttribute("data-filter");
+      for (const row of rows) {
+        const line = row.getAttribute("data-line");
+        const bar = byLine.get(line);
+        const cell = row.querySelector(".spk-cell");
+        const speaker = row.getAttribute("data-speaker");
+        if (bar === undefined || laneOf(bar) !== speaker || cell === null || cell.textContent.trim() !== speaker) {
+          add(`speakers: ${describe(list)}: the row of line ${line} shows the speaker '${cell === null ? "" : cell.textContent.trim()}', and its bar is in the lane '${bar === undefined ? "" : laneOf(bar)}'`);
+        }
+        if (Number(by) > 0 && speaker !== by) add(`speakers: ${describe(list)}: the list shows the lines of speaker ${by}, and it has a line of speaker ${speaker}`);
+      }
+      const expected = Number(by) > 0 ? bars.filter((bar) => laneOf(bar) === by).length : by === "0" ? bars.length : rows.length;
+      if (rows.length !== expected) add(`speakers: ${describe(list)}: the list has ${rows.length} lines, and the lanes have ${expected}`);
+      const row = rows.find((item) => item.getAttribute("aria-selected") === "true");
+      const rowLine = row === undefined ? "" : row.getAttribute("data-line");
+      const barLine = selectedBar === null ? "" : selectedBar.getAttribute("data-line");
+      const listed = rows.some((item) => item.getAttribute("data-line") === barLine);
+      if (rowLine !== (listed ? barLine : "")) add(`speakers: ${describe(list)}: line '${rowLine}' is selected in the list, and line '${barLine}' in the lanes`);
+    }
+    const group = editor.querySelector('.tools--lines [role="radiogroup"]');
+    if (group === null) {
+      add(`speakers: ${where}: the workspace has no tools row with the cells of the speakers (.tools--lines)`);
+    } else {
+      const cells = [...group.querySelectorAll('[role="radio"]')];
+      const numbers = cells.map((cell) => cell.textContent.trim());
+      for (const lane of timeline.querySelectorAll(".tl-row--speaker")) {
+        if (!numbers.includes(lane.getAttribute("data-speaker"))) add(`speakers: ${describe(group)}: the tools row has no cell for speaker ${lane.getAttribute("data-speaker")}`);
+      }
+      if (cells.some((cell) => nameOf(cell) === "")) add(`speakers: ${describe(group)}: a cell does not name its speaker (aria-label)`);
+      const checked = cells.filter((cell) => cell.getAttribute("aria-checked") === "true").map((cell) => cell.textContent.trim()).join();
+      const want = selectedBar === null ? "" : laneOf(selectedBar);
+      if (checked !== want) add(`speakers: ${describe(group)}: the checked cell is '${checked}', and the speaker of the selected line is '${want}'`);
+      if (selectedBar === null && cells.some((cell) => !cell.disabled)) add(`speakers: ${describe(group)}: with no selected line, a cell takes no click`);
+    }
+    const current = [...timeline.querySelectorAll(".tl-row--speaker.is-current")].map((lane) => lane.getAttribute("data-speaker")).join();
+    if (selectedBar !== null && current !== laneOf(selectedBar)) add(`speakers: ${where}: the current lane is '${current}', and the selected line is a line of speaker ${laneOf(selectedBar)}`);
+    const block = editor.querySelector(".spk-block");
+    const shows = block === null ? "" : block.getAttribute("data-speaker");
+    if (shows !== current) add(`speakers: ${where}: the panel shows the speaker '${shows}', and the current lane is '${current}'`);
+    if (block !== null) {
+      const cell = block.querySelector(".spk-cell");
+      const swatches = block.querySelectorAll("[data-speaker-colors] .sub-swatch").length;
+      if (cell === null || cell.textContent.trim() !== shows) add(`speakers: ${describe(block)}: the speaker of the panel does not show its number ${shows}`);
+      if (swatches !== SPEAKER_LIMIT) add(`speakers: ${describe(block)}: the palette of a speaker has ${swatches} colors, it has ${SPEAKER_LIMIT}`);
+    }
+    const playhead = timeline.querySelector(".playhead");
+    const footage = editor.querySelector(".player .footage");
+    if (playhead !== null && footage !== null) {
+      const at = playhead.getBoundingClientRect().left + playhead.getBoundingClientRect().width / 2;
+      const live = bars
+        .filter((bar) => {
+          const box = bar.getBoundingClientRect();
+          return box.left <= at && at < box.right && !bar.closest(".tl-row--speaker").classList.contains("is-hidden");
+        })
+        .map((bar) => bar.getAttribute("data-line"))
+        .sort();
+      const shown = [...footage.querySelectorAll(".video-subs")].map((subs) => subs.getAttribute("data-line")).sort();
+      if (live.length <= 2 && live.join() !== shown.join()) {
+        add(`speakers: ${where}: the lines at the playhead that are not hidden are '${live.join()}', and the picture shows '${shown.join()}'`);
+      }
+    }
+  }
+
+  // A picture: 2 lines at most, of 2 speakers, in 2 slots that do not lie on each other, each with 1 row.
+  for (const footage of document.body.querySelectorAll(".footage")) {
+    const shown = [...footage.querySelectorAll(".video-subs")];
+    const where = describe(footage);
+    if (shown.length > 2) add(`speakers: ${where}: a picture shows ${shown.length} lines at the same time, the limit is 2`);
+    if (shown.length !== 2) continue;
+    const slots = shown.map((subs) => subs.getAttribute("data-slot")).sort().join();
+    if (slots !== "lower,upper") add(`speakers: ${where}: 2 lines at the same time have the slots lower and upper ('${slots}')`);
+    if (shown[0].getAttribute("data-speaker") === shown[1].getAttribute("data-speaker")) add(`speakers: ${where}: 2 lines at the same time are lines of 2 speakers`);
+    const [first, second] = shown.map((subs) => subs.getBoundingClientRect());
+    if (Math.min(first.bottom, second.bottom) - Math.max(first.top, second.top) > 1 && Math.min(first.right, second.right) - Math.max(first.left, second.left) > 1) {
+      add(`speakers: ${where}: 2 lines at the same time lie on each other`);
+    }
+    for (const subs of shown) {
+      const computed = getComputedStyle(subs);
+      const rows = Math.round((subs.clientHeight - parseFloat(computed.paddingTop) - parseFloat(computed.paddingBottom)) / parseFloat(computed.lineHeight));
+      if (rows > 1) add(`speakers: ${where}: a line that shows with a second line has 1 row (${rows} rows)`);
+    }
+  }
+
+  // Settings > Subtitles: the row Voice model has the button of its state, and the count of the voices is the count of the rows.
+  const VOICE_BUTTONS = { none: "Download", failed: "Download", downloading: "Cancel", ready: "Remove" };
+  for (const row of document.body.querySelectorAll("[data-voice-model]")) {
+    const state = row.getAttribute("data-voice-model");
+    const where = `${describe(row)} '${state}'`;
+    const buttons = [...row.querySelectorAll("button.btn")].map((button) => button.textContent.trim());
+    const moving = row.querySelectorAll("[role=progressbar]").length;
+    if (!(state in VOICE_BUTTONS) || buttons.length !== 1 || buttons[0] !== VOICE_BUTTONS[state] || (state === "downloading") !== (moving === 1)) {
+      add(`speakers: ${where}: the row Voice model has the 1 button of its state, and a progress bar only while the download runs ('${buttons.join("', '")}', ${moving} bars)`);
+    }
+  }
+  for (const head of document.body.querySelectorAll(".voice-head")) {
+    const list = head.nextElementSibling;
+    const voices = list !== null && list.matches(".voice-list") ? [...list.querySelectorAll(".voice")] : [];
+    const count = head.querySelector("[data-content]");
+    if (count === null || Number(count.textContent) !== voices.length || (voices.length === 0 && (list === null || !list.matches(".voice-empty")))) {
+      add(`speakers: ${describe(head)}: the head shows ${count === null ? "no count" : count.textContent.trim()} voices, and the list has ${voices.length} (with no voice, the list reads No voices)`);
+    }
+    for (const voice of voices) {
+      const name = (voice.querySelector(".voice-name") || { textContent: "" }).textContent.trim();
+      const remove = voice.querySelector("button");
+      if (name === "" || !nameOf(voice).includes(name) || remove === null || nameOf(remove) !== `Remove ${name}`) {
+        add(`speakers: ${describe(voice)} '${name}': a voice has a name, an accessible name with it, and a button Remove that names it`);
+      }
+    }
   }
 
   // ---- The boxes of the game pictures and of the swatch fills, for the pixel check.
@@ -2582,6 +2870,208 @@ PAGE_CASES += [
     ("a tray menu with the line of the highlights at its end", tray_menu(end="Highlights: on"), "the line of the highlights is line 2 of the tray menu"),
 ]
 
+# ---- Speakers (spec section 22). A workspace with 2 speakers: line 1 of the owner, line 2 of Mira. Line 2 is selected,
+# and the playhead is in it.
+
+SPK_BAR_1 = '<button class="text-bar sub-bar" type="button" data-line="1" aria-label="Line 1: go now" style="left: 10%; width: 10%"></button>'
+SPK_BAR_2 = '<button class="text-bar sub-bar is-selected" type="button" data-line="2" aria-label="Line 2: pull them in" style="left: 30%; width: 10%"></button>'
+
+
+def spk_lane(number: int = 1, name: str = "You", bars: str = SPK_BAR_1, pressed: str = "false", expanded: str = "false", cls: str = "", cell: str = "") -> str:
+    """One speaker lane of the workspace."""
+    return (
+        f'<div class="tl-row tl-row--speaker{cls}" role="group" aria-label="Speaker {number}: {name}" data-speaker="{number}">'
+        f'<div class="tl-head spk-head"><div class="spk-row"><button class="fold-btn" type="button" aria-expanded="{expanded}" aria-label="Unfold {name}">{SYMBOL}</button>'
+        f'<span class="spk-cell" data-content>{cell or number}</span><button class="spk-name" type="button" data-content>{name}</button>'
+        f'<button class="spk-hide" type="button" aria-pressed="{pressed}" aria-label="Hide {name}">{SYMBOL}</button></div></div>'
+        f'<div class="tl-body">{bars}</div></div>'
+    )
+
+
+SPK_LANE_1 = spk_lane()
+SPK_LANE_2 = spk_lane(2, "Mira", SPK_BAR_2 + SUB_ENDS, cls=" is-current")
+
+
+def spk_timeline(lanes: str = SPK_LANE_1 + SPK_LANE_2, count: str = "2", clip: str = "folded", expanded: str = "false", style: str = "", sound: str = "") -> str:
+    """The timeline of the workspace: the ruler, the speaker lanes, the row of the video, and the playhead at 35%."""
+    return (
+        f'<div class="timeline timeline--workspace" data-workspace="subtitles" data-clip-lanes="{clip}" style="--seconds: 30; --tl-top: 68px;{style}">'
+        f'<div class="tl-row tl-row--ruler"><div class="tl-head"><span class="label">Speakers</span><span class="tl-head-data" data-content>{count}</span></div>'
+        f'<div class="tl-body ruler"></div></div>{lanes}'
+        f'<div class="tl-row tl-row--video tl-row--clip" role="group" aria-label="Video and sound"><div class="tl-head">'
+        f'<button class="fold-btn" type="button" aria-expanded="{expanded}" aria-label="Unfold video and sound">{SYMBOL}</button><span class="label">Video</span></div>'
+        f'<div class="tl-body filmstrip"></div></div>{sound}<div class="tl-over"><div class="playhead" style="left: 35%"></div></div></div>'
+    )
+
+
+def spk_shown(line: int = 2, speaker: int = 2, slot: str = "single", top: str = "92%", words: str = "pull them in") -> str:
+    """One line on the picture, in the style Line."""
+    return (
+        f'<div class="video-subs" data-style="line" data-size="M" data-slot="{slot}" data-speaker="{speaker}" data-line="{line}" data-content '
+        f'style="left: 50%; top: {top}; font-size: 10px; --sub-color: #33e0ff">{words}</div>'
+    )
+
+
+def spk_picture(shown: str = "") -> str:
+    return f'<div class="player" style="flex: none; width: 320px; height: 180px"><div class="footage footage--valorant">{shown or spk_shown()}</div></div>'
+
+
+def spk_row(line: int, speaker: int, selected: str = "false", cell: str = "") -> str:
+    return (
+        f'<li class="sub-row" role="option" aria-selected="{selected}" data-line="{line}" data-speaker="{speaker}"><span data-content>0:03.0</span>'
+        f'<span class="spk-cell" data-content>{cell or speaker}</span><span data-content>words</span></li>'
+    )
+
+
+SPK_ROWS = spk_row(1, 1) + spk_row(2, 2, "true")
+
+
+def spk_cells(checked: str = "2", disabled: str = "") -> str:
+    cells = "".join(
+        f'<button class="segment" type="button" role="radio" aria-checked="{"true" if number == checked else "false"}" aria-label="Speaker {number}"{disabled}>{number}</button>'
+        for number in ("1", "2")
+    )
+    return f'<div class="tools tools--lines" role="toolbar" aria-label="Line"><div class="segmented segmented--keys" role="radiogroup" aria-label="Speaker of this line">{cells}</div></div>'
+
+
+def spk_block(speaker: str = "2", colors: int = 7) -> str:
+    swatches = "".join(
+        f'<button class="sub-swatch" type="button" role="radio" aria-checked="false" aria-label="Color {index}"><i style="background: #ffffff"></i></button>' for index in range(colors)
+    )
+    return (
+        f'<div class="spk-block" role="group" aria-label="Speaker" data-speaker="{speaker}"><span class="spk-cell" data-content>{speaker}</span>'
+        f'<div class="sub-colors" role="radiogroup" aria-label="Color" data-speaker-colors>{swatches}</div></div>'
+    )
+
+
+def spk_editor(
+    timeline: str = "",
+    rows: str = SPK_ROWS,
+    tools: str = "",
+    block: str = "",
+    shown: str = "",
+    tab: str = "Subtitles",
+    by: str = "0",
+    mode: str = "Subtitles",
+) -> str:
+    """An editor in the workspace Subtitles: the picture, the tools row, the lanes, and the panel with the speaker and the list."""
+
+    def cells(selected: str) -> str:
+        return "".join(f'<button class="panel-tab" type="button" role="tab" aria-selected="{"true" if name == selected else "false"}">{name}</button>' for name in ("Export", "Subtitles"))
+
+    return (
+        f'<div class="editor"><section class="editor-main">{spk_picture(shown)}{tools or spk_cells()}{timeline or spk_timeline()}</section>'
+        f'<aside class="panel" aria-label="{tab}"><div class="panel-tabs" role="tablist" aria-label="Panel">{cells(tab)}</div>{block or spk_block()}'
+        f'<button class="select spk-filter" type="button" aria-label="Lines of" data-filter="{by}">All</button>'
+        f'<ul class="sub-list sub-list--speakers" role="listbox" aria-label="Lines">{rows}</ul></aside></div>'
+        f'<footer class="statusbar"><span class="statusbar-mode">{mode}</span></footer>'
+    )
+
+
+def voice_rows(state: str = "ready", action: str = "Remove", count: str = "1", remove: str = "Remove Mira", empty: str = "") -> str:
+    """The row Voice model and the voices of the settings: the voice model is on the disk, and fn8 remembers 1 voice."""
+    listed = empty or (
+        '<ul class="voice-list" aria-label="Voices"><li class="voice" aria-label="Mira, 14 clips"><span class="voice-name" data-content>Mira</span>'
+        f'<button class="icon-btn voice-remove" type="button" aria-label="{remove}">{SYMBOL}</button></li></ul>'
+    )
+    return (
+        f'<div><div class="setting" data-voice-model="{state}"><div class="setting-name"><span>Voice model</span></div><div class="setting-control">'
+        f'<span data-content>38 MB</span><button class="btn" type="button">{action}</button></div></div>'
+        f'<div class="voice-head" data-voices="{count}"><div class="setting-name"><span>Voices</span><span data-content>{count}</span></div></div>{listed}</div>'
+    )
+
+
+SPK_HIDDEN_BAR = SPK_BAR_1.replace('class="text-bar sub-bar"', 'class="text-bar sub-bar is-off"')
+SPK_TWO = spk_shown() + spk_shown(1, 1, "upper", "80%", "go now")
+# Line 1 of the owner is as long as line 2 of Mira: both are at the playhead.
+SPK_BOTH = spk_timeline(spk_lane(bars=SPK_BAR_1.replace("left: 10%", "left: 30%")) + SPK_LANE_2)
+
+PAGE_CASES += [
+    ("an editor in the workspace Subtitles with 2 speakers, and the voices of the settings", spk_editor() + voice_rows(), None),
+    ("2 lines of 2 speakers at the same time on the picture", spk_editor(SPK_BOTH, shown=spk_shown(slot="lower") + spk_shown(1, 1, "upper", "80%", "go now")), None),
+    ("a hidden speaker in the workspace", spk_editor(spk_timeline(spk_lane(bars=SPK_HIDDEN_BAR, pressed="true", cls=" is-hidden") + SPK_LANE_2)), None),
+    ("2 lines of one speaker that overlap in time", spk_editor(spk_timeline(spk_lane(bars=SPK_BAR_1 + SPK_BAR_1.replace("left: 10%", "left: 15%")) + SPK_LANE_2)), "2 lines of one speaker overlap in time"),
+    ("a speaker lane with no line", spk_editor(spk_timeline(spk_lane(bars="") + SPK_LANE_2)), "a speaker with no line has no lane"),
+    (
+        "a workspace with 8 speaker lanes",
+        spk_editor(spk_timeline("".join(spk_lane(number, f"Speaker {number}", SPK_BAR_1.replace("left: 10%", f"left: {number}%").replace("width: 10%", "width: 1%")) for number in range(1, 9)), "8")),
+        "the workspace has 8 speaker lanes",
+    ),
+    ("a workspace whose head shows a wrong count of speakers", spk_editor(spk_timeline(count="3")), "the head shows 3, and the workspace has 2 speaker lanes"),
+    ("speaker lanes that are not in the order of their numbers", spk_editor(spk_timeline(SPK_LANE_2 + SPK_LANE_1)), "the lanes are in the order of their numbers"),
+    ("a speaker lane whose head shows a different number", spk_editor(spk_timeline(spk_lane(cell="5") + SPK_LANE_2)), "the head does not show the number 1"),
+    ("a folded speaker lane that is 44 px high", spk_editor(spk_timeline(spk_lane(cls=" is-unfolded") + SPK_LANE_2)), "a lane has 1 fold button with the state of the lane"),
+    (
+        "a folded speaker lane with a height of 40 px",
+        "<style>.bad { height: 40px !important; }</style>" + spk_editor(spk_timeline(spk_lane(cls=" bad") + SPK_LANE_2)),
+        "a folded lane is 24 px high (40 px)",
+    ),
+    ("a speaker lane with no hide toggle state", spk_editor(spk_timeline(spk_lane(pressed="") + SPK_LANE_2)), "a lane has 1 hide toggle"),
+    ("a hidden speaker whose bars look as the other bars", spk_editor(spk_timeline(spk_lane(pressed="true", cls=" is-hidden") + SPK_LANE_2)), "the bars do not show the state of the hide toggle"),
+    ("a selected line with no ends in the workspace", spk_editor(spk_timeline(SPK_LANE_1 + spk_lane(2, "Mira", SPK_BAR_2, cls=" is-current"))), "only it has 2 ends (1 selected, 0 ends)"),
+    ("a folded video row with a sound lane below it", spk_editor(spk_timeline(sound=GOOD_LANE)), "folded, the video and the sound lanes are 1 row"),
+    ("a video row whose fold button has the wrong state", spk_editor(spk_timeline(expanded="true")), "the row of the video has a fold button with the state"),
+    (
+        "a folded workspace that is higher than the timeline of section 6",
+        spk_editor(spk_timeline(style=" padding-bottom: 200px")),
+        "px high, the limit is 252 px",
+    ),
+    (
+        "a workspace that leaves 120 px for the player",
+        spk_editor().replace("width: 320px; height: 180px", "width: 320px; height: 120px"),
+        "the player is 120 px high, the limit is 160 px",
+    ),
+    ("a workspace while the tab Export is selected", spk_editor(tab="Export"), "the workspace shows only while the tab Subtitles shows"),
+    ("a workspace with the status bar of the editor", spk_editor(mode="Editor"), "the status bar says 'Editor' in the workspace Subtitles"),
+    ("a row of the list with the cell of a different speaker", spk_editor(rows=spk_row(1, 1, cell="2") + spk_row(2, 2, "true")), "the row of line 1 shows the speaker '2', and its bar is in the lane '1'"),
+    ("a list for one speaker with a line of a different speaker", spk_editor(by="2"), "the list shows the lines of speaker 2, and it has a line of speaker 1"),
+    ("a list with 1 line for lanes with 2 lines", spk_editor(rows=spk_row(2, 2, "true")), "the list has 1 lines, and the lanes have 2"),
+    ("a list with a selected line that the lanes do not select", spk_editor(rows=spk_row(1, 1, "true") + spk_row(2, 2)), "line '1' is selected in the list, and line '2' in the lanes"),
+    ("a workspace with no tools row for the line", spk_editor(tools="<div></div>"), "the workspace has no tools row with the cells of the speakers"),
+    ("a tools row whose checked cell is not the speaker of the line", spk_editor(tools=spk_cells("1")), "the checked cell is '1', and the speaker of the selected line is '2'"),
+    (
+        "cells that take a click with no selected line",
+        spk_editor(spk_timeline(SPK_LANE_1 + spk_lane(2, "Mira", SPK_BAR_2.replace(" is-selected", ""))), rows=SPK_ROWS.replace('aria-selected="true"', 'aria-selected="false"'), tools=spk_cells(""), block="<div></div>"),
+        "with no selected line, a cell takes no click",
+    ),
+    ("a panel that shows a different speaker", spk_editor(block=spk_block("1")), "the panel shows the speaker '1', and the current lane is '2'"),
+    ("a speaker palette with 6 colors", spk_editor(block=spk_block(colors=6)), "the palette of a speaker has 6 colors"),
+    ("a picture with a line that is not at the playhead", spk_editor(shown=spk_shown(1, 1)), "the lines at the playhead that are not hidden are '2', and the picture shows '1'"),
+    (
+        "a picture with a line of a hidden speaker",
+        spk_editor(spk_timeline(spk_lane(bars=SPK_HIDDEN_BAR.replace("left: 10%", "left: 30%"), pressed="true", cls=" is-hidden") + SPK_LANE_2), shown=SPK_TWO),
+        "the lines at the playhead that are not hidden are '2', and the picture shows '1,2'",
+    ),
+    ("3 lines at the same time on a picture", spk_picture(SPK_TWO + spk_shown(3, 3, "upper", "60%")), "a picture shows 3 lines at the same time"),
+    ("2 lines at the same time in the same slot", spk_picture(spk_shown() + spk_shown(1, 1, "single", "80%")), "2 lines at the same time have the slots lower and upper"),
+    ("2 lines at the same time of one speaker", spk_picture(spk_shown(slot="lower") + spk_shown(1, 2, "upper", "80%")), "2 lines at the same time are lines of 2 speakers"),
+    ("2 lines at the same time that lie on each other", spk_picture(spk_shown(slot="lower") + spk_shown(1, 1, "upper", "90%")), "2 lines at the same time lie on each other"),
+    (
+        "2 lines at the same time, one with 2 rows",
+        spk_picture(spk_shown(slot="lower", words="pull them in, pull them in, pull them in, pull them in, pull them in, pull them in") + spk_shown(1, 1, "upper", "60%")),
+        "a line that shows with a second line has 1 row (2 rows)",
+    ),
+    (
+        "2 full bars at the same time in the one subtitle lane",
+        sub_lane(SUB_BARS.replace("left: 30%", "left: 15%").replace('class="text-bar sub-bar"', 'class="text-bar sub-bar sub-bar--upper"')),
+        "2 lines overlap in time",
+    ),
+    (
+        "2 half bars at the same time in the one subtitle lane",
+        sub_lane(
+            SUB_BARS.replace("left: 30%", "left: 15%")
+            .replace('class="text-bar sub-bar is-selected"', 'class="text-bar sub-bar is-selected sub-bar--lower"')
+            .replace('class="text-bar sub-bar"', 'class="text-bar sub-bar sub-bar--upper"'),
+            SUB_ENDS.replace("left: 30%", "left: 15%").replace("left: 40%", "left: 25%"),
+        ),
+        None,
+    ),
+    ("a row Voice model with Remove and no voice model", voice_rows("none"), "the row Voice model has the 1 button of its state"),
+    ("a head that shows 3 voices for a list with 1 voice", voice_rows(count="3"), "the head shows 3 voices, and the list has 1"),
+    ("no voice and no text that says so", voice_rows(count="0", empty="<div></div>"), "the head shows 0 voices, and the list has 0"),
+    ("a voice whose button does not name it", voice_rows(remove="Remove"), "a voice has a name, an accessible name with it, and a button Remove that names it"),
+]
+
 
 def write_ico(path: Path, images: dict[int, list[list[tuple[int, int, int, int]]]], maker) -> None:
     data = [maker.dib_image(images[size]) for size in images]
@@ -2621,6 +3111,13 @@ def self_test(browser, folder: Path) -> list[str]:
     assert low != tokens, "the self-test did not find --text-tertiary in tokens.css"
     expect("a text token with low contrast", contrast_problems(low), "the limit is 4.5:1")
     expect("a text token in no pair", contrast_problems(tokens.replace("--focus: #ffffff;", "--focus: #ffffff;\n  --text-new: #ffffff;")), "is in no pair")
+    design = load_module(V2 / "build.py", "fn8_v2_build_colors")
+    colors, highlight = design.SPEAKER_COLORS, design.SUB_YELLOW
+    expect("the real colors of the speakers", speaker_color_problems(colors, highlight), None)
+    expect("a dark speaker color", speaker_color_problems([("Navy", "#1F2F8F"), *colors[1:]], highlight), "against the black edge, the limit is 4.5:1")
+    expect("2 speaker colors that look alike", speaker_color_problems([*colors[:6], ("Sky", "#40D8FF")], highlight), "Cyan and Sky differ by")
+    expect("a speaker color that is the highlight color", speaker_color_problems([*colors[:6], ("Yellow", highlight)], highlight), "and the highlight color")
+    expect("6 speaker colors", speaker_color_problems(colors[:6], highlight), "6 colors, a clip has 7 speakers")
 
     # 2. css
     real = {"tokens.css": tokens, "components.css": components, "mock.css": mock}
@@ -2679,6 +3176,13 @@ def self_test(browser, folder: Path) -> list[str]:
     )
     expect("a token with a hue", css_problems({**real, "tokens.css": tokens.replace("--stroke: #333333;", "--stroke: #333344;")}), "#333344, which has a hue")
     expect("a mock style with a hue outside a game picture", css_problems({**real, "mock.css": mock + "\n.sheet h1 { color: rgb(0, 95, 184); }\n"}), "has a hue")
+    speakers_rule = ".fold-btn {\n  display: inline-flex;"
+    assert speakers_rule in components, "the self-test did not find .fold-btn in components.css"
+    expect(
+        "a color literal in the rules of the speakers in components.css",
+        css_problems({**real, "components.css": components.replace(speakers_rule, ".fold-btn {\n  color: #33e0ff;\n  display: inline-flex;")}),
+        "color literal",
+    )
 
     # 3. build
     stale = folder / "stale"
@@ -2763,7 +3267,8 @@ def main() -> int:
 
     tokens = (V2 / "tokens.css").read_text(encoding="utf-8")
     report: list[str] = []
-    section("contrast", contrast_problems(tokens, report), report)
+    design = load_module(V2 / "build.py", "fn8_v2_build_colors")
+    section("contrast", contrast_problems(tokens, report) + speaker_color_problems(design.SPEAKER_COLORS, design.SUB_YELLOW, report), report)
 
     files = {
         "tokens.css": tokens,
