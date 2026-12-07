@@ -439,9 +439,8 @@ fn gpu_no_video_restarts_the_pipeline_once_then_shows_the_error_state() {
     assert_eq!(run.count_lines("fn8 restarted the buffer"), 1);
 }
 
-/// WP-G3: `Status.watching` in each state, and a reload of `capture.auto_buffer` and
-/// `capture.desktop` applies at once. With `--synthetic` the test pattern stands for the
-/// desktop; no game runs.
+/// WP-G3, WP-U11: `Status.watching` in each mode, and a reload of `capture.desktop` applies at
+/// once. With `--synthetic` the test pattern stands for the desktop; no game runs.
 #[test]
 #[ignore = "GPU: NVENC for about 10 s"]
 fn gpu_watching_follows_the_buffer_rules_and_a_reload_applies_them_at_once() {
@@ -455,9 +454,11 @@ fn gpu_watching_follows_the_buffer_rules_and_a_reload_applies_them_at_once() {
     let status = app.status();
     assert_eq!(state(&status), (RecorderState::Buffering, false, None));
 
-    // A manual Off with `auto_buffer` on (the default): fn8 watches for games.
+    // `Auto` (desktop off, the default): fn8 watches for games.
     app.drain();
-    app.send(&Request::SetBuffer { on: false });
+    app.send(&Request::SetBufferMode {
+        mode: BufferMode::Auto,
+    });
     let status = app.wait_status(Duration::from_secs(2), |s| s.state == RecorderState::Off);
     assert!(status.watching, "{status:?}");
 
@@ -478,11 +479,7 @@ fn gpu_watching_follows_the_buffer_rules_and_a_reload_applies_them_at_once() {
     let status = reload("desktop = false\n", RecorderState::Off);
     assert!(status.watching, "{status:?}");
 
-    // `auto_buffer` off: detection stays on until a manual Off, which is a real Off.
-    run.write_config(&format!("{CLIP}[capture]\nauto_buffer = false\n"));
-    app.send(&Request::ReloadConfig);
-    let status = app.status();
-    assert_eq!(state(&status), (RecorderState::Off, true, None));
+    // The Off of `SetBuffer` (an older app) is the mode `Off`: a real Off.
     app.send(&Request::SetBuffer { on: true });
     app.wait_status(Duration::from_secs(5), |s| {
         s.state == RecorderState::Buffering
@@ -494,7 +491,7 @@ fn gpu_watching_follows_the_buffer_rules_and_a_reload_applies_them_at_once() {
 
     // WP-R3: a reload keeps the mode. `SetBufferMode` selects `Auto`: fn8 watches for games
     // at once; a second `Auto` changes nothing and answers with the same status.
-    run.write_config(&format!("{CLIP}[capture]\nauto_buffer = true\n"));
+    run.write_config(&format!("{CLIP}[capture]\n"));
     app.drain();
     app.send(&Request::ReloadConfig);
     let status = app.status();

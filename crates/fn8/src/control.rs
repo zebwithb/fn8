@@ -1,7 +1,7 @@
-//! The requests that select the state of the buffer, from the tray (`Off`, `Auto`, `On`), from
-//! `Request::SetBufferMode`, and from the switch with 2 cells of the app (`Request::SetBuffer`),
-//! and their log line (`docs/workplan/WP-R3.md`, items 2, 3 and 7; `design/v2/spec.md`
-//! section 21.9).
+//! The requests that select the state of the buffer (`Off`, `Auto`, `On`), from the tray and
+//! from the 3 cells of the app (`Request::SetBufferMode`, and `Request::SetBuffer` of older
+//! apps: `on` is `On`, else `Off`), and their log line (`docs/workplan/WP-R3.md`, items 2, 3
+//! and 7; `design/v2/spec.md` section 21.9).
 //!
 //! Each request writes exactly one line: where it came from, the state before and after, or
 //! why it changed nothing. The decision uses the real pipeline ([`BufferControl::recording`])
@@ -32,33 +32,9 @@ impl Source {
     }
 }
 
-/// What the user asked for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BufferAction {
-    /// Select a mode: the tray, `Request::SetBufferMode`, and the On of the switch with 2
-    /// cells (`SetBuffer { on: true }` is the mode `On`).
-    Mode(BufferMode),
-    /// The Off of the switch with 2 cells (`SetBuffer { on: false }`), by the rules of
-    /// `capture.auto_buffer` (`GameController::manual_off`).
-    SwitchOff,
-}
-
-impl BufferAction {
-    /// The action of `SetBuffer { on }`.
-    pub fn of_switch(on: bool) -> BufferAction {
-        if on {
-            BufferAction::Mode(BufferMode::On)
-        } else {
-            BufferAction::SwitchOff
-        }
-    }
-
-    fn name(self) -> &'static str {
-        match self {
-            BufferAction::Mode(mode) => mode_name(mode),
-            BufferAction::SwitchOff => "Off (switch)",
-        }
-    }
+/// The mode of `Request::SetBuffer { on }`: `On`, else `Off`.
+pub fn mode_of_switch(on: bool) -> BufferMode {
+    if on { BufferMode::On } else { BufferMode::Off }
 }
 
 fn mode_name(mode: BufferMode) -> &'static str {
@@ -129,39 +105,32 @@ pub trait BufferControl {
     fn recording(&self) -> bool;
     /// The state that the app and the tray show now.
     fn shown(&self) -> Shown;
-    /// Does `action`: the game rules change, and the buffer follows them.
-    fn apply(&mut self, action: BufferAction);
+    /// Selects `mode`: the game rules change, and the buffer follows them.
+    fn apply(&mut self, mode: BufferMode);
 }
 
-/// Why `action` changes nothing, or `None`. Uses `recording` (the real pipeline) and the mode
-/// of the recorder. In the error state each request acts: it is the retry.
-pub fn unchanged(action: BufferAction, recording: bool, shown: &Shown) -> Option<&'static str> {
-    if matches!(shown.records, Records::Error(_)) {
+/// Why selecting `mode` changes nothing, or `None`. Uses `recording` (the real pipeline) and
+/// the mode of the recorder. In the error state each request acts: it is the retry.
+pub fn unchanged(mode: BufferMode, recording: bool, shown: &Shown) -> Option<&'static str> {
+    if matches!(shown.records, Records::Error(_)) || shown.mode != mode {
         return None;
     }
-    match action {
-        BufferAction::Mode(BufferMode::On) if recording && shown.mode == BufferMode::On => {
-            Some("the buffer records already")
-        }
-        BufferAction::Mode(BufferMode::Auto) if shown.mode == BufferMode::Auto => {
-            Some("the buffer follows the games already")
-        }
-        BufferAction::Mode(BufferMode::Off) if !recording && shown.mode == BufferMode::Off => {
-            Some("the buffer is off already")
-        }
-        BufferAction::SwitchOff if !recording => Some("no buffer runs"),
+    match mode {
+        BufferMode::On if recording => Some("the buffer records already"),
+        BufferMode::Auto => Some("the buffer follows the games already"),
+        BufferMode::Off if !recording => Some("the buffer is off already"),
         _ => None,
     }
 }
 
 /// Handles one request. Returns its one log line.
-pub fn request(control: &mut dyn BufferControl, source: Source, action: BufferAction) -> String {
+pub fn request(control: &mut dyn BufferControl, source: Source, mode: BufferMode) -> String {
     let before = control.shown();
-    let start = format!("Buffer {} from {}", action.name(), source.name());
-    if let Some(why) = unchanged(action, control.recording(), &before) {
+    let start = format!("Buffer {} from {}", mode_name(mode), source.name());
+    if let Some(why) = unchanged(mode, control.recording(), &before) {
         return format!("{start}: no change, {why}: {before}.");
     }
-    control.apply(action);
+    control.apply(mode);
     let after = control.shown();
     format!("{start}: {before} -> {after}.")
 }
@@ -174,7 +143,7 @@ mod tests {
     struct Fake {
         recording: bool,
         shown: Shown,
-        applied: Vec<BufferAction>,
+        applied: Vec<BufferMode>,
         /// The state after an apply.
         next: Shown,
     }
@@ -188,8 +157,8 @@ mod tests {
             self.shown.clone()
         }
 
-        fn apply(&mut self, action: BufferAction) {
-            self.applied.push(action);
+        fn apply(&mut self, mode: BufferMode) {
+            self.applied.push(mode);
             self.shown = self.next.clone();
             self.recording = matches!(self.next.records, Records::Game(_) | Records::Desktop);
         }
@@ -223,31 +192,31 @@ mod tests {
                     shown(On, Records::Desktop),
                 ),
                 Source::App,
-                BufferAction::Mode(On),
+                On,
                 "Buffer On from the app: Auto (records nothing) -> On (records the desktop).",
             ),
             (
-                fake(true, shown(Auto, valorant()), shown(Off, Records::Nothing)),
+                fake(true, shown(On, valorant()), shown(Off, Records::Nothing)),
                 Source::App,
-                BufferAction::SwitchOff,
-                "Buffer Off (switch) from the app: Auto (records VALORANT) -> Off (records nothing).",
+                mode_of_switch(false),
+                "Buffer Off from the app: On (records VALORANT) -> Off (records nothing).",
             ),
             (
                 fake(true, shown(On, valorant()), shown(Off, Records::Nothing)),
                 Source::Tray,
-                BufferAction::Mode(Off),
+                Off,
                 "Buffer Off from the tray: On (records VALORANT) -> Off (records nothing).",
             ),
             (
                 fake(false, shown(Off, Records::Nothing), shown(Auto, valorant())),
                 Source::Tray,
-                BufferAction::Mode(Auto),
+                Auto,
                 "Buffer Auto from the tray: Off (records nothing) -> Auto (records VALORANT).",
             ),
             (
                 fake(true, shown(On, valorant()), shown(On, valorant())),
                 Source::Tray,
-                BufferAction::Mode(On),
+                On,
                 "Buffer On from the tray: no change, the buffer records already: On (records VALORANT).",
             ),
             (
@@ -257,24 +226,24 @@ mod tests {
                     shown(Off, Records::Nothing),
                 ),
                 Source::App,
-                BufferAction::Mode(Off),
+                Off,
                 "Buffer Off from the app: no change, the buffer is off already: Off (records nothing).",
             ),
             (
                 fake(true, shown(Auto, valorant()), shown(Auto, valorant())),
                 Source::Tray,
-                BufferAction::Mode(Auto),
+                Auto,
                 "Buffer Auto from the tray: no change, the buffer follows the games already: Auto (records VALORANT).",
             ),
             (
                 fake(
                     false,
-                    shown(Auto, Records::Nothing),
-                    shown(Auto, Records::Nothing),
+                    shown(Off, Records::Nothing),
+                    shown(Off, Records::Nothing),
                 ),
                 Source::App,
-                BufferAction::SwitchOff,
-                "Buffer Off (switch) from the app: no change, no buffer runs: Auto (records nothing).",
+                mode_of_switch(false),
+                "Buffer Off from the app: no change, the buffer is off already: Off (records nothing).",
             ),
             (
                 fake(
@@ -283,12 +252,12 @@ mod tests {
                     shown(On, Records::Desktop),
                 ),
                 Source::App,
-                BufferAction::Mode(On),
+                mode_of_switch(true),
                 "Buffer On from the app: On (error: No video) -> On (records the desktop).",
             ),
         ];
-        for (mut control, source, action, want) in cases {
-            let line = request(&mut control, source, action);
+        for (mut control, source, mode, want) in cases {
+            let line = request(&mut control, source, mode);
             assert_eq!(line, want);
             assert!(!line.contains('\n'), "one line: {line}");
             let acted = !line.contains("no change");
@@ -306,8 +275,8 @@ mod tests {
             shown(On, Records::Nothing),
             shown(On, Records::Desktop),
         );
-        let line = request(&mut stale, Source::App, BufferAction::Mode(On));
-        assert_eq!(stale.applied, [BufferAction::Mode(On)]);
+        let line = request(&mut stale, Source::App, On);
+        assert_eq!(stale.applied, [On]);
         assert!(!line.contains("no change"), "{line}");
 
         let mut hidden = fake(
@@ -315,8 +284,8 @@ mod tests {
             shown(Off, Records::Desktop),
             shown(Off, Records::Nothing),
         );
-        let line = request(&mut hidden, Source::Tray, BufferAction::Mode(Off));
-        assert_eq!(hidden.applied, [BufferAction::Mode(Off)]);
+        let line = request(&mut hidden, Source::Tray, Off);
+        assert_eq!(hidden.applied, [Off]);
         assert!(!line.contains("no change"), "{line}");
     }
 
@@ -359,5 +328,98 @@ mod tests {
         for (status, want) in cases {
             assert_eq!(Shown::of(&status), want, "{status:?}");
         }
+    }
+
+    /// WP-U11 acceptance 2, the table of `design/v2/spec.md` section 21.9: each row is a
+    /// `Status`, and the bullet of the tray menu is its `buffer_mode`, also while a game or
+    /// the desktop records in `Auto`, during `Restarting` and in the error state. The rows go
+    /// to `ui/src/lib/fixtures/buffer_table.json` (`FN8_UPDATE_FIXTURES=1` writes it), and
+    /// `bun test` (`ui/src/lib/buffer.test.ts`) gives the same status to the top bar, which
+    /// must select the same cell.
+    #[test]
+    fn the_table_of_section_21_9_selects_the_same_cell_in_the_tray_and_the_window() {
+        use fn8_types::ipc::BufferHealth;
+
+        let base = Status {
+            clip_seconds: 30,
+            limit_bytes: 20_000_000,
+            encoder: "h264_nvenc 1600x900 60 fps 4.94 Mbps".into(),
+            version: "0.1.240".into(),
+            ..Status::default()
+        };
+        let row = |state, mode, game: Option<&str>| Status {
+            state,
+            buffer_mode: mode,
+            game: game.map(str::to_owned),
+            watching: state == RecorderState::Off && mode == Auto,
+            health: if matches!(state, RecorderState::Buffering | RecorderState::Saving) {
+                BufferHealth::Ok
+            } else {
+                BufferHealth::Idle
+            },
+            ..base.clone()
+        };
+        let restarting = Status {
+            health: BufferHealth::Restarting {
+                reason: "no video packet for 5 s".into(),
+            },
+            buffer_restarts: 1,
+            ..row(RecorderState::Buffering, On, Some("Valorant"))
+        };
+        let failed = |mode| Status {
+            error: Some("No video".into()),
+            health: BufferHealth::Failed {
+                reason: "no video packet for 5 s after a restart".into(),
+            },
+            buffer_restarts: 1,
+            ..row(RecorderState::Error, mode, Some("Valorant"))
+        };
+        let rows = [
+            ("auto", row(RecorderState::Off, Auto, None), Auto),
+            (
+                "auto_game",
+                row(RecorderState::Buffering, Auto, Some("Valorant")),
+                Auto,
+            ),
+            (
+                "on_game",
+                row(RecorderState::Buffering, On, Some("Valorant")),
+                On,
+            ),
+            ("on_desktop", row(RecorderState::Buffering, On, None), On),
+            (
+                "auto_desktop",
+                row(RecorderState::Buffering, Auto, None),
+                Auto,
+            ),
+            ("off", row(RecorderState::Off, Off, None), Off),
+            (
+                "saving",
+                row(RecorderState::Saving, Auto, Some("Valorant")),
+                Auto,
+            ),
+            ("restarting", restarting, On),
+            ("error_on", failed(On), On),
+            ("error_auto", failed(Auto), Auto),
+        ];
+        let mut table = Vec::new();
+        for (name, status, bullet) in rows {
+            assert_eq!(Shown::of(&status).mode, bullet, "{name}");
+            table.push(serde_json::json!({ "row": name, "status": status, "bullet": bullet }));
+        }
+
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../ui/src/lib/fixtures/buffer_table.json");
+        let expected = serde_json::to_string_pretty(&table).unwrap() + "\n";
+        if std::env::var_os("FN8_UPDATE_FIXTURES").is_some_and(|v| v == "1") {
+            std::fs::write(&path, &expected).unwrap();
+        }
+        let actual = std::fs::read_to_string(&path)
+            .unwrap_or_default()
+            .replace("\r\n", "\n");
+        assert!(
+            actual == expected,
+            "buffer_table.json is out of date: run `FN8_UPDATE_FIXTURES=1 cargo test -p fn8 table_of_section_21_9`"
+        );
     }
 }

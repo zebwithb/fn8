@@ -41,7 +41,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::buffer::{Previous, save_source};
 use crate::cli::{Args, TestFault, USAGE, restart_args};
-use crate::control::{BufferAction, BufferControl, Shown, Source, request};
+use crate::control::{BufferControl, Shown, Source, mode_of_switch, request};
 use crate::game::{ArmedGame, BufferRules, GameCommand, GameController, ScanStarter, Wanted};
 use crate::health::{Verdict, Watchdog};
 use crate::ipc::{IpcHost, IpcInput};
@@ -313,7 +313,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
 
     let run_loop = if ctrl.settings.synthetic {
         // A manual On: the test pattern stands for the desktop.
-        ctrl.games.manual_on();
+        ctrl.games.set_mode(BufferMode::On);
         match ctrl.start_recorder(BufferTarget::Synthetic) {
             Ok(status) => {
                 let fx = tray_model.on_event(TrayEvent::BufferStarted(status));
@@ -480,7 +480,6 @@ fn client_and_monitor(hwnd: isize) -> Option<(Rect, Rect)> {
 /// The buffer rules of `settings` for the game controller.
 fn buffer_rules(settings: &RunSettings) -> BufferRules {
     BufferRules {
-        auto_buffer: settings.auto_buffer,
         desktop: settings.desktop,
     }
 }
@@ -1284,7 +1283,7 @@ impl LiveController {
 
     /// True while no buffer runs and a game can start it (`Status.watching`).
     fn is_watching(&self) -> bool {
-        self.recorder.is_none() && self.games.is_enabled() && !self.games.holds_a_running_game_off()
+        self.recorder.is_none() && self.games.is_enabled()
     }
 
     /// Brings the tray and the fn8 app to the current state: the check mark of the tray (also
@@ -1323,7 +1322,7 @@ impl LiveController {
     fn buffer_request(
         &mut self,
         source: Source,
-        action: BufferAction,
+        mode: BufferMode,
         tray_model: &mut TrayStateMachine,
         tray: Option<&Tray>,
     ) {
@@ -1334,7 +1333,7 @@ impl LiveController {
                 tray,
             },
             source,
-            action,
+            mode,
         );
         say!("{line}");
         self.save_mode();
@@ -1343,7 +1342,7 @@ impl LiveController {
     /// Writes the selected mode to `capture.buffer_mode` when it changed, so a restart of the
     /// recorder starts in it. A failed write leaves one line and the running mode as it is.
     fn save_mode(&mut self) {
-        let mode = self.games.saved_mode();
+        let mode = self.games.mode();
         if mode == self.saved_mode {
             return;
         }
@@ -1401,12 +1400,11 @@ impl LiveController {
         match request {
             Request::GetStatus => self.publish_status(tray_model, tray, true),
             Request::SetBuffer { on } => {
-                let action = BufferAction::of_switch(on);
-                self.buffer_request(Source::App, action, tray_model, tray);
+                self.buffer_request(Source::App, mode_of_switch(on), tray_model, tray);
                 self.publish_status(tray_model, tray, true);
             }
             Request::SetBufferMode { mode } => {
-                self.buffer_request(Source::App, BufferAction::Mode(mode), tray_model, tray);
+                self.buffer_request(Source::App, mode, tray_model, tray);
                 self.publish_status(tray_model, tray, true);
             }
             Request::SaveNow => {
@@ -1612,7 +1610,7 @@ impl BufferControl for Requester<'_> {
         Shown::of(&self.ctrl.status(self.tray_model))
     }
 
-    fn apply(&mut self, action: BufferAction) {
+    fn apply(&mut self, mode: BufferMode) {
         let ctrl = &mut *self.ctrl;
         // A request of the user ends an error state of a buffer that no longer runs: the
         // rest state shows, unless the buffer that this request starts fails again.
@@ -1621,23 +1619,11 @@ impl BufferControl for Requester<'_> {
             let fx = self.tray_model.on_event(TrayEvent::BufferStopped);
             apply_effects(self.tray, &fx);
         }
-        let why = match action {
-            BufferAction::Mode(BufferMode::Off) => {
-                ctrl.games.set_mode(BufferMode::Off);
-                "you selected Off"
-            }
-            BufferAction::Mode(BufferMode::Auto) => {
-                ctrl.games.set_mode(BufferMode::Auto);
-                "you selected Auto"
-            }
-            BufferAction::Mode(BufferMode::On) => {
-                ctrl.games.set_mode(BufferMode::On);
-                "you selected On"
-            }
-            BufferAction::SwitchOff => {
-                ctrl.games.manual_off();
-                "you turned it off"
-            }
+        ctrl.games.set_mode(mode);
+        let why = match mode {
+            BufferMode::Off => "you selected Off",
+            BufferMode::Auto => "you selected Auto",
+            BufferMode::On => "you selected On",
         };
         ctrl.follow_games(why, self.tray_model, self.tray);
         if ctrl.recorder.is_none() && self.tray_model.state() == RecorderState::Off {
@@ -1665,8 +1651,8 @@ fn main_loop(
         while let Ok(cmd) = tray_rx.try_recv() {
             match tray_action(cmd) {
                 TrayAction::Open(screen) => ctrl.open_app(screen),
-                TrayAction::Buffer(action) => {
-                    ctrl.buffer_request(Source::Tray, action, tray_model, tray);
+                TrayAction::Buffer(mode) => {
+                    ctrl.buffer_request(Source::Tray, mode, tray_model, tray);
                 }
                 TrayAction::Restart => {
                     say!("Restart from the tray: fn8 stops and starts again. The window stays.");

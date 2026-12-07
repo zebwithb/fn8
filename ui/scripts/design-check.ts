@@ -33,11 +33,22 @@
 //      button in a state other than `save`, a Save meter that disagrees with its
 //      percent, Original on or off against the edited version, a Copy button
 //      that does not say what the state of Save needs, a job of the wrong kind;
-//    - buffer: a top bar whose recorder status and Buffer switch disagree: a
-//      state, a rest state (Auto or Off) and the word of the first cell, the
-//      switch on only while the buffer records, a source and the tag Desktop
-//      only for the desktop, a name, a symbol, aria-describedby and a title
-//      (design/v2/spec.md section 17.12);
+//    - buffer: a top bar whose recorder status and the 3 cells Off, Auto, On
+//      disagree: a state, exactly 1 selected cell that is the mode of the group
+//      and looks different, Auto selected for the status Auto, no Auto for Off,
+//      no Off while the buffer records, a source and the tag Desktop only for
+//      the desktop, a name, a symbol, aria-describedby and a title on each cell
+//      (design/v2/spec.md sections 17.12 and 21.16);
+//    - pc check (design/v2/spec.md section 21.13): a finding with no level, the
+//      wrong mark, a name over 22 or a detail over 30 characters, a short text
+//      with no title or no whole text for a screen reader, not 1 help glyph, 2
+//      buttons or a button with no name; a list with no name or not the most
+//      severe level first; counts of Found that are not those of the list; Nothing
+//      found next to a finding; Checking or a count before the first result; a
+//      Run button that is busy when idle; no time or no network in the tooltip of
+//      Last run; a line PC check of the first run with an Info finding, a button,
+//      the wrong count or mark, or Next off; a status Restarting or No video with
+//      the wrong health, mark or name;
 //    - subtitles (design/v2/spec.md section 18.17): a palette with no name or 2
 //      checked swatches, a swatch that is not a named radio button of 24 x 24 px
 //      or less inside a palette, a lane whose count, names, ends or times
@@ -451,45 +462,42 @@ function pageRules([noOverflowX, wordLimit, width, height, labelLimit, buttonNam
       problems.add(`versions: ${where}: the size badge of a done Save has the pencil, and the badge of a new clip has none (${kind})`);
     }
   }
-  // The buffer follows the games (design/v2/spec.md section 17.12): the recorder status and the Buffer switch of a top bar agree.
+  // The buffer mode (design/v2/spec.md sections 17.12 and 21.16): the recorder status and the 3 cells Off, Auto, On of a top bar agree.
   const BUFFER_STATES = ["off", "auto", "buffering", "saving", "error"];
+  const BUFFER_MODES = ["Off", "Auto", "On"];
   for (const bar of document.querySelectorAll(".topbar")) {
     const status = bar.querySelector(".status");
-    const toggle = bar.querySelector(".switch");
-    if (status === null || toggle === null) continue; // the top bar of the first run
+    const cells = bar.querySelector(".buffer-mode");
+    if (status === null || cells === null) continue; // the top bar of the first run
     const state = status.getAttribute("data-state");
-    const rest = toggle.getAttribute("data-rest");
-    if (state === null && rest === null) continue; // no recorder runs: Not running, the switch is off and disabled
+    const mode = cells.getAttribute("data-mode");
+    if (state === null && mode === null) continue; // no recorder runs: Not running or Restarting, and no cell is selected
     const full = nameOf(status);
     const where = `${describe(status)} '${full}'`;
     if (state === null || !BUFFER_STATES.includes(state)) {
       problems.add(`buffer: ${where}: the status has no state (data-state: off, auto, buffering, saving or error)`);
       continue;
     }
-    if (rest !== "auto" && rest !== "off") {
-      problems.add(`buffer: ${where}: the Buffer switch has no rest state (data-rest: auto or off)`);
+    const group = cells.querySelector('[role="radiogroup"]');
+    const radios = group === null ? [] : [...group.querySelectorAll('[role="radio"]')];
+    if (group === null || radios.map((radio) => (radio.textContent ?? "").trim()).join() !== BUFFER_MODES.join()) {
+      problems.add(`buffer: ${where}: the Buffer cells are not a group of the 3 cells Off, Auto and On`);
       continue;
     }
-    const input = toggle.querySelector<HTMLInputElement>('input[role="switch"]');
-    const first = toggle.querySelector(".switch-cell--off");
-    const second = toggle.querySelector(".switch-cell--on");
-    if (input === null || first === null || second === null) {
-      problems.add(`buffer: ${where}: the Buffer switch does not have a switch input and 2 cells`);
+    const checked = radios.filter((radio) => radio.getAttribute("aria-checked") === "true");
+    if (checked.length !== 1 || (checked[0].textContent ?? "").trim().toLowerCase() !== mode) {
+      problems.add(`buffer: ${where}: 1 cell is selected, and it is the mode of the group (data-mode: ${mode})`);
       continue;
     }
-    const word = (first.textContent ?? "").trim();
-    if (word !== (rest === "auto" ? "Auto" : "Off") || (second.textContent ?? "").trim() !== "On") {
-      problems.add(`buffer: ${where}: the first cell reads '${word}', and its rest state is ${rest}`);
+    // The selected cell is inverse: its look differs from each other cell.
+    const look = (cell: Element) => getComputedStyle(cell).backgroundColor;
+    if (radios.some((radio) => radio !== checked[0] && look(radio) === look(checked[0]))) {
+      problems.add(`buffer: ${where}: the look of the cells does not show the selected cell (${mode})`);
     }
     const records = state === "buffering" || state === "saving";
-    if (input.checked !== records) problems.add(`buffer: ${where}: the switch is ${input.checked ? "on" : "off"}, and the state is ${state}`);
-    // The bold cell of the switch is its state for the eye.
-    const bold = (cell: Element) => Number(getComputedStyle(cell).fontWeight) >= 700;
-    if (bold(second) !== input.checked || bold(first) === input.checked) {
-      problems.add(`buffer: ${where}: the look of the switch does not show its state (${input.checked ? "on" : "off"})`);
-    }
-    if (state === "auto" && rest !== "auto") problems.add(`buffer: ${where}: the status says Auto, and the first cell of the switch reads Off`);
-    if (state === "off" && rest !== "off") problems.add(`buffer: ${where}: the status says Off, and the first cell of the switch reads Auto`);
+    if (state === "auto" && mode !== "auto") problems.add(`buffer: ${where}: the status says Auto, and the selected cell is ${mode}`);
+    if (state === "off" && mode === "auto") problems.add(`buffer: ${where}: the status says Off, and the selected cell is Auto`);
+    if (records && mode === "off") problems.add(`buffer: ${where}: the buffer records, and the selected cell is Off`);
     if (state === "auto" && !/^Auto\b/.test(full)) problems.add(`buffer: ${where}: the name of the status does not say Auto`);
     if (state === "off" && !/^Off\b/.test(full)) problems.add(`buffer: ${where}: the name of the status does not say Off`);
     const source = status.getAttribute("data-source");
@@ -502,10 +510,10 @@ function pageRules([noOverflowX, wordLimit, width, height, labelLimit, buttonNam
     }
     if (source === "desktop" && !/desktop/i.test(full)) problems.add(`buffer: ${where}: the name of the status does not say that the desktop records`);
     if (status.querySelector("svg") === null) problems.add(`buffer: ${where}: the status has no symbol`);
-    if (status.id === "" || input.getAttribute("aria-describedby") !== status.id) {
-      problems.add(`buffer: ${where}: the Buffer switch does not point to the status (aria-describedby)`);
+    if (status.id === "" || group.getAttribute("aria-describedby") !== status.id) {
+      problems.add(`buffer: ${where}: the Buffer cells do not point to the status (aria-describedby)`);
     }
-    if ((toggle.getAttribute("title") ?? "").trim() === "") problems.add(`buffer: ${where}: the Buffer switch does not say what a click does (title)`);
+    if (radios.some((radio) => (radio.getAttribute("title") ?? "").trim() === "")) problems.add(`buffer: ${where}: a cell does not say what its mode does (title)`);
   }
   // Subtitles (design/v2/spec.md section 18.17): the palettes, the lane, the tabs, the list, the style, the picture, the model, the job.
   const box = (element: Element) => element.getBoundingClientRect();
@@ -703,6 +711,161 @@ function pageRules([noOverflowX, wordLimit, width, height, labelLimit, buttonNam
       problems.add(`logs: ${where}: a press has 1 time of the form 21:28:41, and a state with no press has none ('${times.join("', '")}')`);
     }
   }
+  // The PC check and the buffer health (design/v2/spec.md section 21.13, the rule `mockups: pc check` of design/v2/check.py).
+  const ownWords = (element: Element) => {
+    const copy = element.cloneNode(true) as Element;
+    for (const part of copy.querySelectorAll("[data-content], [role=tooltip], .hint, .kbd, .visually-hidden, svg")) part.remove();
+    return copy.textContent ?? "";
+  };
+  // level: [the word and the name of the mark, the class of the mark]. The order is the order of a list.
+  const PC_LEVELS: Record<string, [string, string]> = { blocks: ["Blocks", "mark--inv"], "may-affect": ["May affect", "mark--mid"], info: ["Info", ""] };
+  const PC_ORDER = Object.keys(PC_LEVELS);
+  const PC_LIMITS: [string, number][] = [
+    [".pc-name", 22],
+    [".pc-detail", 30],
+  ];
+  // A finding: a level and its mark, a name and a detail that follow the rule of the length, 1 help glyph with the fix, 1 button or none.
+  for (const row of document.querySelectorAll(".pc-finding")) {
+    const level = row.getAttribute("data-level") ?? "";
+    const title = row.querySelector(":scope > .pc-name");
+    const where = `${describe(row)} '${title?.getAttribute("title") ?? (title?.textContent ?? "").trim()}'`;
+    if (!(level in PC_LEVELS)) {
+      problems.add(`pc check: ${where}: the finding has no level (data-level: ${PC_ORDER.join(", ")})`);
+      continue;
+    }
+    const [word, markClass] = PC_LEVELS[level];
+    const marks = [...row.querySelectorAll(":scope > .mark")];
+    if (marks.length !== 1 || marks[0].getAttribute("aria-label") !== word || ["mark--inv", "mark--mid"].some((name) => marks[0].classList.contains(name) !== (name === markClass))) {
+      problems.add(`pc check: ${where}: the mark does not show the level '${word}'`);
+    }
+    for (const [selector, limit] of PC_LIMITS) {
+      const cell = row.querySelector(`:scope > ${selector}`);
+      if (cell === null) {
+        problems.add(`pc check: ${where}: the finding has no ${selector}`);
+        continue;
+      }
+      const whole = cell.getAttribute("title") ?? "";
+      const shown = (cell.querySelector('[aria-hidden="true"]') ?? cell).textContent ?? "";
+      const spoken = cell.querySelector(".visually-hidden");
+      const expected = [...whole].length <= limit ? whole : [...whole].slice(0, limit - 1).join("") + "…";
+      if (whole === "") problems.add(`pc check: ${where}: ${selector} has no title with the whole text`);
+      else if ([...shown].length > limit) problems.add(`pc check: ${where}: ${selector} shows ${[...shown].length} characters, the limit is ${limit}`);
+      else if (shown !== expected) problems.add(`pc check: ${where}: ${selector} shows '${shown}', and the rule gives '${expected}'`);
+      if (whole !== "" && shown !== whole && spoken?.textContent !== whole) problems.add(`pc check: ${where}: ${selector} has no whole text for a screen reader`);
+    }
+    const glyphs = row.querySelectorAll(":scope > .help > .help-glyph").length;
+    if (glyphs !== 1) problems.add(`pc check: ${where}: a finding has 1 help glyph with its fix (${glyphs})`);
+    const buttons = [...row.querySelectorAll(":scope > .btn")];
+    if (buttons.length > 1) problems.add(`pc check: ${where}: a finding has 1 button or none (${buttons.length})`);
+    for (const button of buttons) {
+      if ((button.getAttribute("aria-label") ?? "").trim() === "") problems.add(`pc check: ${where}: the button '${(button.textContent ?? "").trim()}' has no name that says what it opens (aria-label)`);
+    }
+  }
+  // A list: a name, 1 finding or more, and the most severe level first.
+  for (const list of document.querySelectorAll(".pc-list")) {
+    const levels = [...list.querySelectorAll(":scope > .pc-finding")].map((row) => PC_ORDER.indexOf(row.getAttribute("data-level") ?? ""));
+    if (nameOf(list) === "") problems.add(`pc check: ${describe(list)}: the list of the findings has no accessible name`);
+    if (levels.length === 0) problems.add(`pc check: ${describe(list)}: a list with no finding does not show`);
+    if (levels.some((value, index) => index > 0 && value < levels[index - 1])) problems.add(`pc check: ${describe(list)}: the list does not have the most severe level first`);
+  }
+  // The row Found: 1 count for each level, equal to the list. With no finding the place of the list says so.
+  for (const found of document.querySelectorAll("[data-pc-found]")) {
+    const state = found.getAttribute("data-pc-found");
+    const where = `${describe(found)} '${state}'`;
+    const rows = [...found.querySelectorAll(".pc-finding")];
+    const cells = [...found.querySelectorAll(".pc-level")];
+    const empty = [...found.querySelectorAll(".pc-empty")].map((element) => ownWords(element).trim());
+    if (state === "first") {
+      if (cells.length !== 0 || rows.length !== 0 || empty.join() !== "Checking") problems.add(`pc check: ${where}: before the first result, the row shows no count and no finding, and the list reads Checking`);
+      continue;
+    }
+    if (state !== "done") {
+      problems.add(`pc check: ${where}: the row Found has no state (data-pc-found: done or first)`);
+      continue;
+    }
+    if (cells.map((cell) => cell.getAttribute("data-level")).join() !== PC_ORDER.join()) {
+      problems.add(`pc check: ${where}: the row Found has 1 count for each level, in the order ${PC_ORDER.join(", ")}`);
+      continue;
+    }
+    for (const cell of cells) {
+      const [word] = PC_LEVELS[cell.getAttribute("data-level") ?? ""];
+      const count = rows.filter((row) => row.getAttribute("data-level") === cell.getAttribute("data-level")).length;
+      const shown = cell.querySelector("[data-content]");
+      if (shown === null || (shown.textContent ?? "").trim() !== String(count) || cell.getAttribute("data-count") !== String(count)) {
+        problems.add(`pc check: ${where}: the count of ${word} is ${shown === null ? "missing" : (shown.textContent ?? "").trim()}, and the list has ${count}`);
+      }
+      if (ownWords(cell).trim() !== word) problems.add(`pc check: ${where}: the count of the level ${word} has the word '${ownWords(cell).trim()}'`);
+    }
+    if (empty.length > 1 || (rows.length === 0) !== (empty.join() === "Nothing found")) {
+      problems.add(`pc check: ${where}: the list reads Nothing found only when it has no finding (${rows.length} findings, '${empty.join("', '")}')`);
+    }
+  }
+  // The row Last run: a state, the button Run that is busy only during a run, 1 time after the first result, and a tooltip that names the network.
+  for (const row of document.querySelectorAll("[data-pc-run]")) {
+    const state = row.getAttribute("data-pc-run") ?? "";
+    const where = `${describe(row)} '${state}'`;
+    const buttons = [...row.querySelectorAll<HTMLButtonElement>("button.pc-run")];
+    if (!["idle", "running", "first"].includes(state) || buttons.length !== 1) {
+      problems.add(`pc check: ${where}: the row Last run has a state (data-pc-run: idle, running or first) and 1 button Run`);
+      continue;
+    }
+    const button = buttons[0];
+    const word = (button.textContent ?? "").trim();
+    const busy = button.getAttribute("aria-busy") === "true";
+    if (button.getAttribute("aria-label") !== "Run PC check") problems.add(`pc check: ${where}: the button Run has the name 'Run PC check' ('${button.getAttribute("aria-label") ?? ""}')`);
+    if (busy !== (state !== "idle") || word !== (busy ? "Running" : "Run")) {
+      problems.add(`pc check: ${where}: the button reads Running and is busy only while a run is in progress ('${word}', busy: ${busy})`);
+    }
+    if (busy && (button.disabled || button.getAttribute("aria-disabled") !== "true")) problems.add(`pc check: ${where}: a busy button keeps the focus: aria-disabled, not disabled`);
+    const times = [...row.querySelectorAll(".setting-control [data-content]")].map((time) => (time.textContent ?? "").trim());
+    if (times.length !== (state === "first" ? 0 : 1) || times.some((time) => !PRESS_TIME.test(time))) {
+      problems.add(`pc check: ${where}: the row shows 1 time of the form 21:30:04, and none before the first result ('${times.join("', '")}')`);
+    }
+    const tip = row.querySelector('.setting-name [role="tooltip"]');
+    if (tip === null || !(tip.textContent ?? "").includes("no network")) problems.add(`pc check: ${where}: the tooltip must say that the check uses no network`);
+  }
+  // First run: the line PC check has the mark of its most severe finding, the count, no Info finding and no button in a finding. Next stays on.
+  for (const line of document.querySelectorAll("[data-pc-line]")) {
+    const state = line.getAttribute("data-pc-line");
+    const where = `${describe(line)} '${state}'`;
+    const next = line.nextElementSibling;
+    const rows = next?.matches(".pc-sub") ? [...next.querySelectorAll(".pc-finding")] : [];
+    const markName = line.querySelector(":scope > .mark")?.getAttribute("aria-label") ?? "";
+    if (rows.some((row) => row.getAttribute("data-level") === "info")) problems.add(`pc check: ${where}: the first run shows no finding of the level Info`);
+    if (rows.some((row) => row.querySelector(".btn") !== null)) problems.add(`pc check: ${where}: a finding of the first run has no button`);
+    const first = rows.length === 0 ? "" : (rows[0].getAttribute("data-level") ?? "");
+    const want = state === "running" ? "Waiting" : rows.length === 0 ? "OK" : first in PC_LEVELS ? PC_LEVELS[first][0] : "";
+    if (markName !== want) problems.add(`pc check: ${where}: the mark of the line PC check is '${want}' ('${markName}')`);
+    const count = line.querySelector("[data-content]");
+    const number = count === null ? NaN : Number(((count.textContent ?? "").trim().match(/^(\d+) found$/) ?? [])[1]);
+    if (rows.length > 5) problems.add(`pc check: ${where}: the first run shows 5 findings at most (${rows.length})`);
+    if (rows.length > 0 && number !== rows.length && !(rows.length === 5 && number > 5)) problems.add(`pc check: ${where}: the line shows the count of its findings (${rows.length} found)`);
+    const failed = document.querySelector('.check > .mark[aria-label="Failed"]') !== null;
+    if (!failed && [...document.querySelectorAll<HTMLButtonElement>(".firstrun-foot .btn--primary")].some((button) => button.disabled)) {
+      problems.add(`pc check: ${where}: a finding does not stop the first run: Next stays on`);
+    }
+  }
+  // Buffer health: the recorder status while the buffer is on and gets no video, and after a restart that did not help.
+  for (const status of document.querySelectorAll(".topbar .status[data-state]")) {
+    const health = status.getAttribute("data-health");
+    const word = ownWords(status).trim();
+    const waits = status.querySelector(".mark--wait") !== null;
+    const full = nameOf(status);
+    const where = `${describe(status)} '${full}'`;
+    if (health === null) {
+      if (waits || word === "Restarting") problems.add(`pc check: ${where}: a status that says Restarting has data-health="restarting"`);
+    } else if (health === "restarting") {
+      if (status.getAttribute("data-state") !== "buffering" || !waits || word !== "Restarting" || !/no video/i.test(full) || !/restart/i.test(full)) {
+        problems.add(`pc check: ${where}: a buffer that restarts has the state buffering, the waiting mark, the word Restarting, and a name that says no video and restarts`);
+      }
+    } else if (health === "stalled") {
+      if (status.getAttribute("data-state") !== "error" || !status.classList.contains("status--error") || !/^Error: /.test(full)) {
+        problems.add(`pc check: ${where}: a buffer whose restart did not help has the state error and a name that starts with Error`);
+      }
+    } else {
+      problems.add(`pc check: ${where}: data-health is restarting or stalled ('${health}')`);
+    }
+  }
   // Horizontal overflow of the page and of the containers that must not cut off their content.
   if (document.documentElement.scrollWidth > width) problems.add(`overflow: the page is ${document.documentElement.scrollWidth} px wide`);
   for (const element of document.querySelectorAll(noOverflowX)) {
@@ -717,7 +880,6 @@ function pageRules([noOverflowX, wordLimit, width, height, labelLimit, buttonNam
   }
 
   // ---- Highlights (design/v2/spec.md sections 20.12 and 20.14, the rule "mockups: highlights" of design/v2/check.py).
-  const ownWords = (element: Element) => [...element.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.textContent ?? "").join("");
   const add = (text: string) => problems.add(`highlights: ${text}`);
   // The 2 lists of the library: the tabs Clips and Highlights, 1 selected tab, and the list that shows agrees.
   for (const tabs of document.body.querySelectorAll(".list-tabs")) {
@@ -1339,18 +1501,14 @@ const STATES: State[] = [
     setup: async (page) => page.getByRole("button", { name: "Help: Limit" }).hover(),
   },
   { name: "settings-capture", hash: "#/settings/capture", mockup: "settings-capture" },
-  // The buffer follows the games (design/v2/spec.md section 17.2).
+  // The buffer mode Off, Auto, On (design/v2/spec.md sections 17.2 and 21.2).
   { name: "buffer-auto", scenario: "auto", hash: "#/library", mockup: "buffer-auto" },
   { name: "buffer-game", hash: "#/library", mockup: "buffer-game" },
   { name: "buffer-desktop", scenario: "desktop", hash: "#/library", mockup: "buffer-desktop" },
   { name: "buffer-off", scenario: "buffer-off", hash: "#/library", mockup: "buffer-off" },
-  {
-    name: "settings-capture-follow",
-    scenario: "auto",
-    hash: "#/settings/capture",
-    mockup: "settings-capture-follow",
-    setup: async (page) => page.getByRole("button", { name: "Help: Follow games" }).hover(),
-  },
+  { name: "buffer-on", scenario: "buffer-on", hash: "#/library", mockup: "buffer-on" },
+  { name: "buffer-restarting", scenario: "buffer-restarting", hash: "#/library", mockup: "buffer-restarting" },
+  { name: "buffer-no-video", scenario: "buffer-no-video", hash: "#/library", mockup: "buffer-no-video" },
   {
     name: "settings-capture-desktop",
     scenario: "desktop",
@@ -1358,13 +1516,8 @@ const STATES: State[] = [
     mockup: "settings-capture-desktop",
     setup: async (page) => page.getByRole("button", { name: "Help: Desktop" }).hover(),
   },
-  {
-    name: "settings-capture-follow-off",
-    scenario: "follow-off",
-    hash: "#/settings/capture",
-    mockup: "settings-capture-follow-off",
-    setup: async (page) => page.getByRole("button", { name: "Help: Follow games" }).hover(),
-  },
+  // The PC check (design/v2/spec.md section 21.2): Settings > PC check and step 1 of the first run.
+  ...PC_CHECK_STATES(),
   { name: "settings-games-now-desktop", scenario: "desktop", hash: "#/settings/games" },
   { name: "settings-games-now-auto", scenario: "auto", hash: "#/settings/games" },
   { name: "settings-audio", hash: "#/settings/audio", mockup: "settings-audio" },
@@ -1749,6 +1902,43 @@ async function startLogExport(page: Page) {
   const button = page.getByRole("button", { name: "Export logs" });
   await button.click();
   await button.filter({ hasText: "Exporting" }).waitFor();
+}
+
+/** Settings > PC check and the line PC check of the first run (design/v2/spec.md section 21.2): each state of the 5 mockups and of the sheet. */
+function PC_CHECK_STATES(): State[] {
+  const PC = "#/settings/pc-check";
+  const SHEET = "components-pc-check";
+  const list = (page: Page) => page.locator('[data-pc-found="done"]').waitFor();
+  /** `Run`, then the word of the button or the info bar that the scenario gives. */
+  const run = (done: string) => async (page: Page) => {
+    await list(page);
+    await page.getByRole("button", { name: "Run PC check" }).click();
+    await page.locator(`.pc-run:text("${done}"), .infobar:has-text("${done}")`).first().waitFor();
+  };
+  return [
+    {
+      name: "settings-pc-check",
+      hash: PC,
+      mockup: "settings-pc-check",
+      setup: async (page) => {
+        await page.locator(".pc-finding").first().waitFor();
+        await page.getByRole("button", { name: "Help: Valorant" }).hover();
+      },
+    },
+    { name: "settings-pc-check-clear", scenario: "pc-check-clear", hash: PC, mockup: "settings-pc-check-clear", setup: list },
+    { name: "settings-pc-check-running", scenario: "pc-check-running", hash: PC, mockup: "settings-pc-check-running", setup: run("Running") },
+    { name: "settings-pc-check-first", scenario: "pc-check-first", hash: PC, mockup: SHEET, setup: async (page) => page.locator('[data-pc-found="first"]').waitFor() },
+    { name: "settings-pc-check-failed", scenario: "pc-check-failed", hash: PC, mockup: SHEET, setup: run("PC check failed") },
+    { name: "settings-pc-check-long", scenario: "pc-check-long", hash: PC, mockup: SHEET, setup: list },
+    { name: "first-run-1-pc", scenario: "first-run-pc", hash: "#/setup/1", mockup: "first-run-1-pc", setup: async (page) => page.locator('[data-pc-line="done"]').waitFor() },
+    {
+      name: "first-run-1-pc-clear",
+      scenario: "first-run-pc-clear",
+      hash: "#/setup/1",
+      mockup: "first-run-1-pc-clear",
+      setup: async (page) => page.locator('[data-pc-line="done"]').waitFor(),
+    },
+  ];
 }
 
 /** The rows Last F8 and Logs (design/v2/spec.md section 19.2): each state of the 6 mockups. The tooltip of a mockup shows on keyboard focus. */
@@ -2363,19 +2553,59 @@ async function selfTest(browser: Browser, base: string): Promise<string[]> {
       `document.querySelector('.job[data-kind="save"]').setAttribute("aria-label", "Malenia, finally, Save as new, Fit 20 MB, running, 62%")`,
       `document.querySelector('.job[data-kind="save"][data-state="done"] .badge-edit').remove()`,
     ].map((inject) => ({ rule: "versions", hash: "#/library", scenario: "queue-save", queue: true, inject })),
-    // The 10 bad top bars of design/v2/spec.md section 17.12.
+    // The 13 bad top bars of design/v2/spec.md sections 17.12 and 21.16: the status and the 3 cells Off, Auto, On.
+    ...(() => {
+      /** Selects the cell `word` (and only it, unless `keep`) and writes the mode of the group. */
+      const select = (word: string, keep = false) =>
+        `{ const g = document.querySelector(".topbar .buffer-mode"); for (const c of g.querySelectorAll(".segment")) { if (c.textContent.trim() === "${word}") c.setAttribute("aria-checked", "true"); else if (!${keep}) c.setAttribute("aria-checked", "false"); } if (!${keep}) g.setAttribute("data-mode", "${word.toLowerCase()}"); }`;
+      return [
+        ["auto", select("Off")],
+        ["buffer-off", select("Auto")],
+        ["default", select("Off")],
+        ["auto", select("On", true)],
+        ["auto", `document.querySelectorAll(".topbar .segment")[2].remove()`],
+        ["auto", `document.querySelector(".topbar .status").removeAttribute("data-state")`],
+        ["default", `document.querySelector(".topbar .status").removeAttribute("data-source")`],
+        ["default", `document.querySelector(".topbar .status svg").after(Object.assign(document.createElement("span"), { className: "kind-tag", textContent: "Desktop" }))`],
+        ["desktop", `document.querySelector(".topbar .status .kind-tag").remove()`],
+        ["auto", `document.querySelector(".topbar .status").setAttribute("aria-label", "Off. Starts when a game has focus.")`],
+        ["auto", `document.querySelector('.topbar [role="radiogroup"]').removeAttribute("aria-describedby")`],
+        ["auto", `document.querySelector(".topbar .segment").removeAttribute("title")`],
+        ["auto", `{ const c = document.querySelectorAll(".topbar .segment"); c[1].style.backgroundColor = getComputedStyle(c[0]).backgroundColor; }`],
+      ].map(([scenario, inject]) => ({ rule: "buffer", hash: "#/library", scenario, inject }));
+    })(),
+    // The bad inputs of the PC check and the buffer health (design/v2/spec.md section 21.13).
+    ...(
+      [
+        [undefined, `document.querySelector(".pc-finding").removeAttribute("data-level")`],
+        [undefined, `document.querySelector(".pc-finding .mark").setAttribute("aria-label", "Info")`],
+        ["pc-check-long", `document.querySelector('.pc-finding .pc-name [aria-hidden="true"]').textContent = "The Elder Scrolls V: Skyrim"`],
+        ["pc-check-long", `document.querySelector(".pc-finding .pc-name .visually-hidden").remove()`],
+        [undefined, `document.querySelector(".pc-finding .pc-detail").removeAttribute("title")`],
+        [undefined, `document.querySelector(".pc-finding:has(.btn)").append(Object.assign(document.createElement("button"), { className: "btn", textContent: "Open" }))`],
+        [undefined, `document.querySelector(".pc-finding .help").remove()`],
+        [undefined, `{ const l = document.querySelector(".pc-list"); l.append(l.firstElementChild); }`],
+        [undefined, `document.querySelector('.pc-level[data-level="blocks"] [data-content]').textContent = "2"`],
+        [undefined, `document.querySelector(".pc-found").append(Object.assign(document.createElement("div"), { className: "pc-empty", textContent: "Nothing found" }))`],
+        ["pc-check-clear", `document.querySelector(".pc-empty span:not(.mark)").textContent = "Clear"`],
+        ["pc-check-first", `document.querySelector(".pc-empty span:not(.mark)").textContent = "Nothing found"`],
+        [undefined, `document.querySelector(".pc-run").setAttribute("aria-busy", "true")`],
+        [undefined, `document.querySelector('[data-pc-run] .setting-name [role="tooltip"]').textContent = "fn8 checks this PC."`],
+        [undefined, `document.querySelector("[data-pc-run] [data-content]").textContent = "21:30"`],
+      ] as [string | undefined, string][]
+    ).map(([scenario, inject]) => ({ rule: "pc check", hash: "#/settings/pc-check", scenario, inject })),
     ...[
-      ["auto", `{ const s = document.querySelector(".topbar .switch"); s.setAttribute("data-rest", "off"); s.querySelector(".switch-cell--off").textContent = "Off"; }`],
-      ["buffer-off", `{ const s = document.querySelector(".topbar .switch"); s.setAttribute("data-rest", "auto"); s.querySelector(".switch-cell--off").textContent = "Auto"; }`],
-      ["auto", `document.querySelector(".topbar .switch input").checked = true`],
-      ["auto", `document.querySelector(".topbar .switch-cell--off").textContent = "Off"`],
-      ["auto", `document.querySelector(".topbar .status").removeAttribute("data-state")`],
-      ["default", `document.querySelector(".topbar .status").removeAttribute("data-source")`],
-      ["default", `document.querySelector(".topbar .status svg").after(Object.assign(document.createElement("span"), { className: "kind-tag", textContent: "Desktop" }))`],
-      ["desktop", `document.querySelector(".topbar .status .kind-tag").remove()`],
-      ["auto", `document.querySelector(".topbar .status").setAttribute("aria-label", "Off. Starts when a game has focus.")`],
-      ["auto", `document.querySelector(".topbar .switch input").removeAttribute("aria-describedby")`],
-    ].map(([scenario, inject]) => ({ rule: "buffer", hash: "#/library", scenario, inject })),
+      `document.querySelector(".pc-sub .pc-finding").setAttribute("data-level", "info")`,
+      `document.querySelector(".pc-sub .pc-finding").append(Object.assign(document.createElement("button"), { className: "btn", textContent: "Open", ariaLabel: "Open Windows settings" }))`,
+      `document.querySelector('[data-pc-line] [data-content]').textContent = "9 found"`,
+      `document.querySelector('[data-pc-line] > .mark').setAttribute("aria-label", "May affect")`,
+      `document.querySelector(".firstrun-foot .btn--primary").disabled = true`,
+    ].map((inject) => ({ rule: "pc check", hash: "#/setup/1", scenario: "first-run-pc", inject })),
+    ...[
+      ["buffer-restarting", `document.querySelector(".topbar .status").removeAttribute("data-health")`],
+      ["buffer-restarting", `document.querySelector(".topbar .status").setAttribute("aria-label", "Restarting")`],
+      ["buffer-no-video", `document.querySelector(".topbar .status").setAttribute("aria-label", "No video")`],
+    ].map(([scenario, inject]) => ({ rule: "pc check", hash: "#/library", scenario, inject })),
     // The bad inputs of the subtitles (design/v2/spec.md section 18.17), on the editor of the mockups with line 4 selected.
     ...[
       `document.querySelector(".sub-swatch").style.height = "40px"`,
@@ -2490,6 +2720,9 @@ async function selfTest(browser: Browser, base: string): Promise<string[]> {
     if (hash === MALENIA) await page.locator(".save-btn").waitFor();
     if (hash === "#/settings/games") await page.locator(".game").first().waitFor();
     if (hash === "#/settings/app") await page.locator("[data-logs] .path").waitFor();
+    // The last result comes from `lastPcCheck` right after the start: wait until the row Found is past `Checking`, but `pc-check-first`.
+    if (hash === "#/settings/pc-check") await page.locator(scenario === "pc-check-first" ? "[data-pc-found]" : '[data-pc-found="done"]').waitFor();
+    if (hash === "#/setup/1") await page.locator('[data-pc-line="done"]').waitFor();
     if (queue) await openQueue(page);
     await prep?.(page);
     const clean = [...(await checkState(page)), ...errors];

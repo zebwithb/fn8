@@ -358,8 +358,10 @@ impl Library {
     /// taken gets ` (2)`, ` (3)`, ...). The clip leaves the list, is kept and touched, and keeps
     /// all its other values. It does not set the favorite. Returns the new path.
     ///
-    /// [`LibraryError::NotListed`] when the clip is not in the list. The clip folder is the
-    /// folder above the folder of the clip, so a clip of an older clip folder stays there.
+    /// [`LibraryError::NotListed`] when the clip is not in the list. [`LibraryError::NotFound`]
+    /// when the clip is not in the index, or when its file is gone (the cap moved it to the
+    /// recycler first): then nothing moves. The clip folder is the folder above the folder of
+    /// the clip, so a clip of an older clip folder stays there.
     pub fn keep(&self, path: &Path) -> Result<PathBuf, LibraryError> {
         let key = path_to_string(path);
         let mut conn = self.lock_conn()?;
@@ -384,7 +386,13 @@ impl Library {
         let dir = root.join(game_folder_for(&game));
         fs::create_dir_all(&dir)?;
         let target = free_target(&tx, &dir, path)?;
-        move_with_companions(path, &target)?;
+        if let Err(err) = move_with_companions(path, &target) {
+            // The file system is the judge: the cap moved the clip first, so it is gone.
+            if err.kind() == io::ErrorKind::NotFound && !path.exists() {
+                return Err(LibraryError::NotFound(path.to_path_buf()));
+            }
+            return Err(err.into());
+        }
         let written = tx
             .execute(
                 "UPDATE clips SET path = ?1, listed = 0, kept = 1, touched = 1 WHERE path = ?2",
@@ -454,8 +462,12 @@ impl Library {
     /// and the next oldest clip goes. Returns the paths of the clips that went, oldest first.
     ///
     /// A clip of the list whose file is no longer on the disk loses its row and counts no
-    /// more; it is not in the result. Each clip goes in its own `IMMEDIATE` transaction, so a
-    /// `Keep` of the app at the same moment wins or waits.
+    /// more; it is not in the result. No lock of the index is held while a file moves: the
+    /// recycler runs between 2 short `IMMEDIATE` transactions (read, then remove the row), so
+    /// an F8 save, a `Keep` or a [`Library::touch`] never waits for a move. The file system
+    /// is the judge between the cap and a `Keep` at the same moment: when `Keep` moved the
+    /// file first, the clip is a kept clip and is not in the result. When the cap moved it
+    /// first, `Keep` gives [`LibraryError::NotFound`] and the row goes.
     pub fn enforce_highlights_cap(
         &self,
         cap_bytes: u64,
@@ -470,25 +482,25 @@ impl Library {
         };
         let mut removed = Vec::new();
         for (key, _) in candidates {
-            let mut conn = self.lock_conn()?;
-            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if listed_bytes(&tx)? <= cap_bytes {
-                break;
-            }
-            let still_listed: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM clips WHERE path = ?1 AND listed = 1)",
-                params![&key],
-                |row| row.get(0),
-            )?;
-            if !still_listed {
-                continue;
-            }
-            let path = PathBuf::from(&key);
-            let went = if path.is_file() {
-                if recycler.recycle(&path).is_err() {
-                    // In use: the clip stays, the transaction ends with no change.
+            {
+                let conn = self.lock_conn()?;
+                if listed_bytes(&conn)? <= cap_bytes {
+                    break;
+                }
+                let still_listed: bool = conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM clips WHERE path = ?1 AND listed = 1)",
+                    params![&key],
+                    |row| row.get(0),
+                )?;
+                if !still_listed {
                     continue;
                 }
+            }
+
+            // The move, with no lock of the connection and no open transaction.
+            let path = PathBuf::from(&key);
+            let went = path.is_file() && recycler.recycle(&path).is_ok();
+            if went {
                 for companion in [tracks_path(&path), edited_path(&path)] {
                     // A companion in use stays on the disk with no row; the scan never lists
                     // it as a clip.
@@ -496,10 +508,29 @@ impl Library {
                         let _ = recycler.recycle(&companion);
                     }
                 }
-                true
-            } else {
-                false
-            };
+            } else if path.exists() {
+                // In use: the clip stays with its row.
+                continue;
+            }
+
+            let mut conn = self.lock_conn()?;
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if !went && path.exists() {
+                // A `Keep` that failed moved the file back: the clip stays with its row.
+                continue;
+            }
+            // The cap moved the file: its row goes in each case. The file was gone before
+            // the move (or `Keep` moved it first): only a row that still points to the list
+            // goes, and a row that `Keep` moved stays.
+            let goes = went
+                || tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM clips WHERE path = ?1 AND listed = 1)",
+                    params![&key],
+                    |row| row.get(0),
+                )?;
+            if !goes {
+                continue;
+            }
             remember_highlights(&tx, &key)?;
             tx.execute("DELETE FROM clips WHERE path = ?1", params![&key])?;
             tx.commit()?;

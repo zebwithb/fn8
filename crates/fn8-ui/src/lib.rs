@@ -144,15 +144,18 @@
 //!   anti_cheat`, `fix` is `null` when no action is needed. Each run ends with
 //!   [`UiEvent::PcCheck`] `{ check }` (JSON type `pc_check`). The app runs a check at its start
 //!   and when the recorder status names a new game. The log export runs one and adds the
-//!   section `PC check` to `summary.txt` and `pc_check.json` to the zip.
+//!   section `PC check` to `summary.txt` and `pc_check.json` to the zip. The button `Open` of
+//!   a finding calls `open_windows_settings(page)` with a [`WindowsSettingsPage`] (a fixed
+//!   list: `gaming_captures`).
 //! - Highlights (WP-AC8, `design/v2/spec.md` section 20; the list of `fn8_library`, section
 //!   "The list Highlights"): [`highlights`]. A card has [`LibraryClip::highlight`]
 //!   ([`ClipHighlight`]: `label`, `marks`, `listed`, `kept`) when its clip has highlight data;
 //!   [`ClipFilter::list`] ([`ClipList`] `clips` or `highlights`; absent: both lists) picks
 //!   the list, and the search also finds the label. [`StorageUsage`] counts only the list
 //!   `Clips`. The commands: `highlights_usage` → [`HighlightsUsage`] `{ used_bytes,
-//!   cap_bytes, clip_count, expiring, folder }` (the cap meter and `Expires next`: the room
-//!   of 5 clips of [`highlights::expires_room`]), `keep_clip(path)` and `unkeep_clip(path)`
+//!   cap_bytes, clip_count, expiring, over_count, over_bytes, folder }` (the cap meter,
+//!   `Expires next` with the room of 5 clips of [`highlights::expires_room`], and the info
+//!   bar `Clips expire`), `keep_clip(path)` and `unkeep_clip(path)`
 //!   (the card at its new path), `touch_clip(path)` (a selected clip; `clip not found` when
 //!   the recorder deleted it), `hold_clip(path)` and `release_clip(path)` (the editor: touch,
 //!   then "In use", [`highlights::ClipHolds`]: a handle without delete sharing, so the cap of
@@ -203,7 +206,7 @@ pub use error::BackendError;
 pub use export_queue::{ExportQueue, ExportTask, SubtitlesTask};
 pub use highlights::{ClipHighlight, ClipList, HighlightGame, HighlightsUsage};
 pub use log_export::LogExportError;
-pub use pc_check::{FindingGroup, FindingLevel, PcCheck, PcChecks, PcFinding};
+pub use pc_check::{FindingGroup, FindingLevel, PcCheck, PcChecks, PcFinding, WindowsSettingsPage};
 pub use real::{RealBackend, RealPaths, RecycleBin};
 pub use single_instance::{SingleInstanceGuard, UI_INSTANCE_MUTEX, focus_running_window};
 pub use types::{
@@ -421,6 +424,7 @@ pub fn run_with_backend(
             commands::running_programs,
             commands::pc_check,
             commands::last_pc_check,
+            commands::open_windows_settings,
             commands::scan_games,
             commands::game_programs,
             commands::check_game_folder,

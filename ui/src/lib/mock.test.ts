@@ -45,7 +45,7 @@ describe("browser mock backend", () => {
 
   test("a scenario changes the recorder state and the clips", async () => {
     expect(await new MockBackend("no-recorder").status()).toBeNull();
-    await expect(new MockBackend("no-recorder").setBuffer(true)).rejects.toThrow("not running");
+    await expect(new MockBackend("no-recorder").setBufferMode("on")).rejects.toThrow("not running");
     expect((await new MockBackend("encoder-error").status())?.error).toBe("Encoder stopped");
     expect((await new MockBackend("empty").listClips(all)).length).toBe(0);
     expect(await new MockBackend("first-run").isFirstRun()).toBe(true);

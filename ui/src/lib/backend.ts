@@ -31,9 +31,11 @@ import type {
   LevelColumn,
   LogExport,
   ModelState,
+  PcCheck,
   QueuedExport,
   RunningProgram,
   Status,
+  BufferMode,
   StorageUsage,
   SubtitlesRequest,
   SubtitlesStart,
@@ -42,6 +44,7 @@ import type {
   Transcript,
   UiEvent,
   UpdateInfo,
+  WindowsSettingsPage,
 } from "./types";
 import { levelsOf } from "./waveform";
 
@@ -49,7 +52,8 @@ import { levelsOf } from "./waveform";
 export interface Backend {
   /** `null`: the recorder is not running. */
   status(): Promise<Status | null>;
-  setBuffer(on: boolean): Promise<Status>;
+  /** Selects `Off`, `Auto` or `On` (`Request::SetBufferMode`): the 3 cells of the top bar and `Retry` of `No video`. */
+  setBufferMode(mode: BufferMode): Promise<Status>;
   saveNow(): Promise<void>;
   testHotkey(): Promise<HotkeyTestResult>;
   isFirstRun(): Promise<boolean>;
@@ -164,6 +168,12 @@ export interface Backend {
   playSaveSound(volume: number): Promise<void>;
   /** The programs that run now, for the warning `F8 clash`. */
   runningPrograms(): Promise<RunningProgram[]>;
+  /** `Run` of Settings > `PC check`: runs the check (2 s or less), keeps it, sends the event `pc_check` and returns it. */
+  pcCheck(): Promise<PcCheck>;
+  /** The result of the last run of the PC check, or `null` before the first run ends. */
+  lastPcCheck(): Promise<PcCheck | null>;
+  /** `Open` of a finding: one fixed page of the Windows settings. */
+  openWindowsSettings(page: WindowsSettingsPage): Promise<void>;
   /** The scan for the index of Settings > Games, with the settings of the config file. */
   scanGames(): Promise<GameScan>;
   /** The items of the menu `Add game`: programs with a window that fn8 does not record. */
@@ -187,7 +197,7 @@ export interface Backend {
 // Tauri converts camelCase argument names to the snake_case Rust names.
 const tauriBackend: Backend = {
   status: () => invoke("get_status"),
-  setBuffer: (on) => invoke("set_buffer", { on }),
+  setBufferMode: (mode) => invoke("set_buffer_mode", { mode }),
   saveNow: () => invoke("save_now"),
   testHotkey: () => invoke("test_hotkey"),
   isFirstRun: () => invoke("is_first_run"),
@@ -248,6 +258,9 @@ const tauriBackend: Backend = {
   startRecorder: () => invoke("start_recorder"),
   playSaveSound: (volume) => invoke("play_save_sound", { volume }),
   runningPrograms: () => invoke("running_programs"),
+  pcCheck: () => invoke("pc_check"),
+  lastPcCheck: () => invoke("last_pc_check"),
+  openWindowsSettings: (page) => invoke("open_windows_settings", { page }),
   scanGames: () => invoke("scan_games"),
   gamePrograms: () => invoke("game_programs"),
   checkGameFolder: (path) => invoke("check_game_folder", { path }),

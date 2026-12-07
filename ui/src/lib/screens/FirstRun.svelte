@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
 
-  import { app, loadConfig, refreshStatus, saveConfig } from "../app.svelte";
+  import { app, loadConfig, refreshStatus, runPcCheck, saveConfig } from "../app.svelte";
   import { backend } from "../backend";
   import Help from "../components/Help.svelte";
   import Icon from "../components/Icon.svelte";
@@ -9,9 +9,12 @@
   import Mark from "../components/Mark.svelte";
   import Slider from "../components/Slider.svelte";
   import StatusBar from "../components/StatusBar.svelte";
+  import PcFindings from "../components/PcFindings.svelte";
   import { vkLabel } from "../format";
+  import { firstRunLine, LEVELS, TIP_FIRST_RUN, TITLE_RUN } from "../pc_check";
 
-  // The first run (design/v2/spec.md section 8): 3 steps, Encoder, Limit, Key.
+  // The first run (design/v2/spec.md section 8): 3 steps, Encoder, Limit, Key. Step 1 has the line
+  // `PC check` (section 21.5): no finding stops the first run, so it does not change `blocked`.
 
   let { step }: { step: number } = $props();
 
@@ -36,6 +39,9 @@
   const recorder = $derived(app.status);
   const encoderFailed = $derived(recorder?.state === "error");
   const blocked = $derived((step === 1 && (checking || !recorder || encoderFailed)) || (step === 3 && key === "waiting"));
+  const pc = $derived(firstRunLine(app.pc.check));
+  /** The level of the most severe finding below the line, for its mark. */
+  const pcLevel = $derived(pc.shown.length > 0 ? LEVELS.find((entry) => entry.level === pc.shown[0].level) : undefined);
 
   async function check() {
     checking = true;
@@ -122,6 +128,24 @@
             {/if}
           {/if}
         </li>
+        <li class="check" data-pc-line={pc.state === "running" || app.pc.running ? "running" : "done"}>
+          {#if pc.state === "running" || app.pc.running}
+            <Mark kind="wait" />
+          {:else if pcLevel}
+            <span class={pcLevel.cls} role="img" aria-label={pcLevel.word}><Icon name={pcLevel.icon} /></span>
+          {:else}
+            <Mark kind="ok" />
+          {/if}
+          <span class="check-name">PC check</span>
+          {#if pc.shown.length > 0}
+            <span class="check-data" data-content>{pc.count} found</span>
+            <Help subject="PC check" text={TIP_FIRST_RUN} end />
+            <button class="btn" type="button" aria-label="Run PC check" title={TITLE_RUN} onclick={() => void runPcCheck()}>Run</button>
+          {/if}
+        </li>
+        {#if pc.shown.length > 0}
+          <li class="pc-sub"><PcFindings findings={pc.shown} buttons={false} /></li>
+        {/if}
       </ul>
     {:else if step === 2}
       <div class="choices" role="radiogroup" aria-label="Discord upload limit">

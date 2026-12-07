@@ -26,19 +26,18 @@
 //!   with the game (or each app on its own, WP-A6), `discord_voice`, `music` and
 //!   `microphone`. Each source also goes on its own into `tracks` (`fn8_audio::TrackSink`,
 //!   WP-A4).
-//! - `game::GameController`: pure arming rules. `new(games, BufferRules { auto_buffer,
-//!   desktop }, starter)`, `on_event(&GameEvent) -> Option<GameCommand>` (`Arm`, `Switch`,
-//!   `Disarm` of an `ArmedGame { pid, hwnd, exe }`), `manual_on()` and `manual_off()` (the
-//!   switch of the app, `SetBuffer`), `off_until_on()` and `auto()` (tray `Off` and `Auto`),
-//!   `set_rules(BufferRules)` (config reload), `wanted() -> Wanted` (`Game`, `Desktop`,
-//!   `Nothing`: what the buffer records now), `exit_watch()`, `is_enabled()` (fn8 watches for
-//!   games), `window_closed()` (the armed window closed: the game stays armed on its newer
-//!   window, else it is released), `release()`, `armed_has_focus()`,
-//!   `force_next_foreground()`, `take_notes()` (one log line for each decision, with its
-//!   reason).
-//! - `control::{request, BufferControl, BufferAction, Source, Shown}`: the requests for the
-//!   buffer from the tray and the app, each with one log line; the decision uses the real
-//!   pipeline. `Shown::of(&Status).mode()` is the check mark of the tray, the same word as
+//! - `game::GameController`: pure arming rules. `new(games, BufferRules { desktop }, mode,
+//!   starter)`, `on_event(&GameEvent) -> Option<GameCommand>` (`Arm`, `Switch`, `Disarm` of
+//!   an `ArmedGame { pid, hwnd, exe }`), `set_mode(BufferMode)` (`Off`, `Auto`, `On`: the 3
+//!   cells of the app and the tray), `mode()`, `set_rules(BufferRules)` (config reload),
+//!   `wanted() -> Wanted` (`Game`, `Desktop`, `Nothing`: what the buffer records now),
+//!   `exit_watch()`, `is_enabled()` (fn8 watches for games), `window_closed()` (the armed
+//!   window closed: the game stays armed on its newer window, else it is released),
+//!   `release()`, `armed_has_focus()`, `force_next_foreground()`, `take_notes()` (one log
+//!   line for each decision, with its reason).
+//! - `control::{request, mode_of_switch, BufferControl, Source, Shown}`: the requests for the
+//!   buffer mode from the tray and the app, each with one log line; the decision uses the
+//!   real pipeline. `Shown::of(&Status).mode` is the check mark of the tray, the same cell as
 //!   the top bar of the app.
 //! - `health::Watchdog`: the health check of a running buffer. No fresh video packet for 5 s:
 //!   one restart; a second stall: the error state (`Status.health`, `BufferHealth`).

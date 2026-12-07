@@ -43,6 +43,7 @@ import type { FontFamily, GameProgram, GameScan, GameSource, HighlightGame, High
 import { fitTarget, stableJson } from "./versions";
 import type {
   AppInfo,
+  BufferMode,
   ClipCopy,
   ClipEdits,
   ClipFilter,
@@ -62,6 +63,8 @@ import type {
   LevelColumn,
   LogExport,
   LogExportError,
+  PcCheck,
+  PcFinding,
   PressResult,
   QueuedExport,
   RunningProgram,
@@ -71,6 +74,7 @@ import type {
   TrackId,
   UiEvent,
   UpdateInfo,
+  WindowsSettingsPage,
 } from "./types";
 import { levelsOf } from "./waveform";
 
@@ -121,14 +125,27 @@ export const SCENARIOS = [
   // The clip versions (design/v2/screens/library-edited*.html, export-queue-save.html).
   "versions",
   "queue-save",
-  // The buffer follows the games (design/v2/screens/buffer-*.html, settings-capture-*.html).
-  // `auto`: fn8 waits for a game. `desktop`: Desktop is on and no game runs. `buffer-off`: Off
-  // while a game runs, from a recorder that sends no `watching`. `follow-off`: Follow games is
-  // off and the user turned the buffer off.
+  // The buffer mode Off, Auto, On (design/v2/screens/buffer-*.html, settings-capture-*.html, spec sections 17 and 21).
+  // `auto`: fn8 waits for a game. `desktop`: Desktop is on and no game runs (Auto records the desktop). `buffer-off`:
+  // the user selected Off while a game runs. `buffer-on`: the user selected On and no game runs. `buffer-restarting`:
+  // no video for 5 s, fn8 restarts the buffer. `buffer-no-video`: the restart did not help.
   "auto",
   "desktop",
   "buffer-off",
-  "follow-off",
+  "buffer-on",
+  "buffer-restarting",
+  "buffer-no-video",
+  // The PC check (design/v2/screens/settings-pc-check*.html, first-run-1-pc*.html, components-pc-check.html).
+  // The default has the 7 findings of the mockups. `pc-check-clear`: nothing found. `pc-check-running`: a run of `Run`
+  // does not end. `pc-check-first`: the first run after the start does not end. `pc-check-failed`: `Run` fails.
+  // `pc-check-long`: a long name and a long detail. `first-run-pc`, `first-run-pc-clear`: step 1 of the first run.
+  "pc-check-clear",
+  "pc-check-running",
+  "pc-check-first",
+  "pc-check-failed",
+  "pc-check-long",
+  "first-run-pc",
+  "first-run-pc-clear",
   // The subtitles (design/v2/screens/editor-subtitles*.html, settings-subtitles*.html, export-queue-subtitles.html).
   // `subtitles`: the Clutch clip has the 10 lines of the mockups. `subtitles-mix`: the old clip Flick has them.
   // `subtitles-none`: the model found no speech in the Clutch clip. `subtitles-running`: its job runs at 62%.
@@ -175,6 +192,63 @@ export const SCENARIOS = [
   "highlights-lost",
 ] as const;
 export type Scenario = (typeof SCENARIOS)[number];
+
+/** A mock run of the PC check takes this long, so `Running` shows. */
+const PC_RUN_MS = 200;
+/** The time of the last run of the mockups: Friday 4 December 2026, 21:30:04 in Amsterdam. */
+const PC_RUN_AT_MS = Date.UTC(2026, 11, 4, 20, 30, 4);
+
+/** One invented finding of the mockups of design/v2/spec.md section 21 (`build.py` PC_FINDINGS). */
+function finding(id: string, group: PcFinding["group"], level: PcFinding["level"], name: string, detail: string, fix: string | null): PcFinding {
+  return { id, group, level, name, detail, fix };
+}
+
+/** The findings of the mockups, in the order of the engine (the most severe first). */
+const PC_FINDINGS: PcFinding[] = [
+  finding("game_elevated", "hotkey", "blocks", "Valorant", "Runs as administrator", "fn8 cannot see F8 in a game that runs as administrator, so start the game without administrator rights."),
+  finding("nvidia_instant_replay", "recorders", "may_affect", "NVIDIA Instant Replay", "On · 1 encoder session", "Instant Replay records the same game, so turn it off in the NVIDIA app."),
+  finding("rivatuner", "overlays", "may_affect", "RivaTuner", "Overlay on", "RivaTuner draws in the game, so close it if a clip shows no picture."),
+  finding("save_key_taken", "hotkey", "may_affect", "F8", "Taken by another program", "A different program also acts on F8, so change the save key or free F8 there."),
+  finding("xbox_game_bar", "recorders", "may_affect", "Xbox Game Bar", "Background recording on", "Windows records in the background too, so turn it off in Settings > Gaming > Captures."),
+  finding("driver_age", "pc_state", "may_affect", "GPU driver", "14 months old · 551.23", "An old driver can make the encoder fail, so install the current NVIDIA driver."),
+  finding("vanguard", "anti_cheat", "info", "Vanguard", "Anti-cheat · runs", null),
+];
+
+/** The findings of the first run: no game runs yet, and the disk is almost full. */
+const PC_FINDINGS_FIRST_RUN: PcFinding[] = [
+  finding("disk_space", "pc_state", "blocks", "Disk", "0.4 GB free · C:", "The disk of the clip folder is almost full, so make room or change the folder in Settings > Storage."),
+  PC_FINDINGS[1],
+  PC_FINDINGS[4],
+  PC_FINDINGS[6],
+];
+
+/** The last PC check of `scenario` at the start of the app, or `null` while its first run does not end. */
+function mockPcCheck(scenario: Scenario): PcCheck | null {
+  const check = (findings: PcFinding[]): PcCheck => ({ at_ms: PC_RUN_AT_MS, findings: structuredClone(findings) });
+  switch (scenario) {
+    case "pc-check-first":
+      return null;
+    case "pc-check-clear":
+    case "first-run-pc-clear":
+      return check([]);
+    case "first-run-pc":
+      return check(PC_FINDINGS_FIRST_RUN);
+    case "pc-check-long":
+      return check([
+        finding(
+          "exclusive_fullscreen",
+          "pc_state",
+          "may_affect",
+          "The Elder Scrolls V: Skyrim Special Edition",
+          "Exclusive fullscreen on monitor 2, 2560 x 1440",
+          "Exclusive fullscreen can stop the capture, so set the game to borderless mode.",
+        ),
+        ...PC_FINDINGS,
+      ]);
+    default:
+      return check(PC_FINDINGS);
+  }
+}
 
 /** How long the mock hotkey test waits for the save key, like the recorder. */
 const HOTKEY_TEST_MS = 10_000;
@@ -267,6 +341,8 @@ export interface MockAuditLog {
   touched: string[];
   /** The clips that the editor holds now ("In use"). */
   held: string[];
+  /** The pages of `openWindowsSettings` (`Open` of a PC check finding). */
+  settingsPages: WindowsSettingsPage[];
 }
 
 /** A job of the mock export queue, with the snapshot of the config of its add. A subtitles job has the request of no export (`fit_20mb`, no copy). */
@@ -326,6 +402,7 @@ export class MockBackend implements Backend {
     logExports: 0,
     touched: [],
     held: [],
+    settingsPages: [],
   };
   private state: Status | null = structuredClone(statusFixture) as Status;
   /** The game rules of the mock recorder: what the buffer records (WP-G3). */
@@ -368,6 +445,8 @@ export class MockBackend implements Backend {
   private programPicks: (string | null)[] = [];
   /** The speech model (fn8_subtitles::ModelState): on the disk, as in the Rust MockBackend. */
   private model: ModelState = MODEL_READY;
+  /** The last PC check (`mockPcCheck`): `null` while the first run does not end. */
+  private pc: PcCheck | null = null;
   /** The transcript of each clip that a subtitles job ended for (kept outside the edits). */
   private transcripts = new Map<string, Transcript>();
   /** After `Remove`, for 8 s: `Undo` brings the model back, and `Auto subtitles` if `Remove` turned it off. */
@@ -400,6 +479,8 @@ export class MockBackend implements Backend {
         this.state = null;
         break;
       case "first-run":
+      case "first-run-pc":
+      case "first-run-pc-clear":
         this.firstRun = true;
         break;
       case "first-run-failed":
@@ -420,6 +501,7 @@ export class MockBackend implements Backend {
       case "no-game":
       case "auto":
       case "desktop":
+      case "buffer-on":
         this.state = { ...(this.state as Status), state: "off", game: null, game_path: null };
         break;
       case "capture-tool":
@@ -456,13 +538,15 @@ export class MockBackend implements Backend {
       this.clips.push(...seedList(scenario, this.clipFolder()));
       if (scenario === "highlights-lost") this.lost = MOCK_LOST;
     }
-    // The rules of WP-G3: the game of the status has focus. The scenarios of design/v2/spec.md section 17 change the rules or press Off.
+    // The rules of WP-G3 and WP-R3: the game of the status has focus. The scenarios of design/v2/spec.md sections 17 and 21 change the rules or the mode.
     if (this.scenario === "desktop") this.config.capture.desktop = true;
-    if (this.scenario === "follow-off") this.config.capture.auto_buffer = false;
-    this.games = new MockGames({ ...this.config.capture }, (game) => this.canArm(game));
+    this.games = new MockGames(this.state?.buffer_mode ?? "auto", this.config.capture.desktop, (game) => this.canArm(game));
     if (this.state?.game && this.state.game_path) this.games.gameStarts({ name: this.state.game, path: this.state.game_path });
-    if (this.scenario === "buffer-off" || this.scenario === "follow-off") this.games.manualOff();
+    if (this.scenario === "buffer-off") this.games.setMode("off");
+    if (this.scenario === "buffer-on") this.games.setMode("on");
     this.syncRecorder();
+    if (this.scenario === "buffer-restarting" || this.scenario === "buffer-no-video") this.seedHealth();
+    this.pc = mockPcCheck(this.scenario);
     this.seedPress();
     const advanced = ADVANCED_SCENARIOS[this.scenario];
     if (advanced) {
@@ -833,12 +917,14 @@ export class MockBackend implements Backend {
     return structuredClone(this.state);
   }
 
-  /** A manual On or Off: the same as the tray item `Buffer on` (WP-G3 rules in `MockGames`). */
-  async setBuffer(on: boolean): Promise<Status> {
+  /**
+   * Selects `Off`, `Auto` or `On` (the rules of `MockGames`). As the recorder: a mode that is
+   * selected already changes nothing, but in the error state each request acts (the retry).
+   */
+  async setBufferMode(mode: BufferMode): Promise<Status> {
     const status = this.recorder();
-    if (on && (status.state === "buffering" || status.state === "saving")) return structuredClone(status);
-    if (on) this.games.manualOn();
-    else this.games.manualOff();
+    if (status.state !== "error" && status.buffer_mode === mode) return structuredClone(status);
+    this.games.setMode(mode);
     this.state = { ...status, state: "off", error: null };
     this.syncRecorder();
     this.emit({ type: "status", status: structuredClone(this.state) });
@@ -874,10 +960,9 @@ export class MockBackend implements Backend {
   }
 
   /**
-   * The status after a change of the game rules (design/v2/spec.md section 17.3): a game, the
-   * desktop (`game` is `null`) or nothing. `watching` while nothing records and game detection
-   * is on; the recorder of `buffer-off` is older and sends no `watching`. The error state stays
-   * until the next manual On or Off.
+   * The status after a change of the mode or of the game rules (design/v2/spec.md sections 17.3
+   * and 21.9): a game, the desktop (`game` is `null`) or nothing, the selected mode, and
+   * `watching` while nothing records in `Auto`. The error state stays until the next request.
    */
   private syncRecorder() {
     if (this.state === null || this.state.state === "error") return;
@@ -888,9 +973,29 @@ export class MockBackend implements Backend {
       state: wanted === null ? "off" : "buffering",
       game: game?.name ?? null,
       game_path: game?.path ?? null,
-      watching: wanted === null && this.games.enabled && this.scenario !== "buffer-off",
+      watching: wanted === null && this.games.mode === "auto",
+      health: { kind: wanted === null ? "idle" : "ok" },
+      buffer_mode: this.games.mode,
     };
     this.state.highlights = highlightsStatus(this.config.highlights, this.state.game, this.lost, this.detectors);
+  }
+
+  /** The health of the `buffer-*` scenarios of spec section 21.7: no video, fn8 restarts; or the restart did not help. */
+  private seedHealth() {
+    const status = this.state as Status;
+    if (this.scenario === "buffer-restarting") {
+      this.state = { ...status, health: { kind: "restarting", reason: "no video packet for 5 s" }, buffer_restarts: 1, buffer_mode: "on" };
+    } else {
+      this.state = {
+        ...status,
+        state: "error",
+        error: "No video",
+        health: { kind: "failed", reason: "no video packet for 5 s after a restart" },
+        buffer_restarts: 1,
+        buffer_mode: "on",
+      };
+    }
+    this.games.mode = "on";
   }
 
   async saveNow(): Promise<void> {
@@ -1191,7 +1296,7 @@ export class MockBackend implements Backend {
 
   /**
    * Writes the config. Like the recorder after a reload: the status follows the size rule and
-   * the graphics card, `capture.auto_buffer` and `capture.desktop` apply at once, and an entry
+   * the graphics card, `capture.desktop` applies at once (the mode does not change), and an entry
    * of `games.deny` that fits the program of the armed game stops its buffer. The queue looks
    * at `Wait for game` again.
    */
@@ -1199,7 +1304,7 @@ export class MockBackend implements Backend {
     this.config = structuredClone(config);
     // The recorder forgets a stopped detection when the user turns the game or the highlights off.
     if (this.lost && (!config.highlights.enabled || gameIsOff(config.highlights, this.lost.game))) this.lost = null;
-    this.games.setRules({ auto_buffer: config.capture.auto_buffer, desktop: config.capture.desktop });
+    this.games.desktop = config.capture.desktop;
     this.games.recheck();
     if (this.state !== null) {
       this.syncRecorder();
@@ -1702,7 +1807,7 @@ export class MockBackend implements Backend {
 
   async startRecorder(): Promise<void> {
     this.state = { ...(structuredClone(statusFixture) as Status), state: "off", game: null, game_path: null };
-    this.games = new MockGames({ ...this.config.capture }, (game) => this.canArm(game));
+    this.games = new MockGames(this.config.capture.buffer_mode ?? "auto", this.config.capture.desktop, (game) => this.canArm(game));
     this.syncRecorder();
     this.emit({ type: "status", status: structuredClone(this.state) });
   }
@@ -1716,6 +1821,31 @@ export class MockBackend implements Backend {
       { exe: "Overwatch.exe", window: true },
       { exe: "Discord.exe", window: true },
     ]);
+  }
+
+  /**
+   * `Run`: a run of 200 ms with the same findings, then the event `pc_check`. `pc-check-running`:
+   * the run does not end. `pc-check-failed`: it fails with the text of the info bar.
+   */
+  async pcCheck(): Promise<PcCheck> {
+    if (this.scenario === "pc-check-running") return Promise.withResolvers<PcCheck>().promise;
+    const { promise: ran, resolve } = Promise.withResolvers<void>();
+    setTimeout(resolve, PC_RUN_MS);
+    await ran;
+    if (this.scenario === "pc-check-failed") throw new Error("fn8 cannot read the list of the programs that run.");
+    this.pc = { at_ms: Date.now(), findings: structuredClone(this.pc?.findings ?? mockPcCheck("default")!.findings) };
+    this.emit({ type: "pc_check", check: structuredClone(this.pc) });
+    return structuredClone(this.pc);
+  }
+
+  /** The last result; `null` in `pc-check-first`, where the first run after the start does not end. */
+  async lastPcCheck(): Promise<PcCheck | null> {
+    return structuredClone(this.pc);
+  }
+
+  /** `Open` of a finding: the mock writes the page into the audit log and opens nothing. */
+  async openWindowsSettings(page: WindowsSettingsPage): Promise<void> {
+    this.audit.settingsPages.push(page);
   }
 
   async listInputDevices(): Promise<InputDevice[]> {

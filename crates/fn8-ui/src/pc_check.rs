@@ -116,6 +116,26 @@ pub struct PcFinding {
     pub fix: Option<String>,
 }
 
+/// A page of the Windows settings that the button `Open` of a finding opens (the command
+/// `open_windows_settings`, `design/v2/spec.md` section 21.4). A fixed list: the app sends a
+/// name, never an address, so no other page and no other program can open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowsSettingsPage {
+    /// Settings > Gaming > Captures: the background recording of Xbox Game Bar (finding
+    /// `xbox_game_bar`).
+    GamingCaptures,
+}
+
+impl WindowsSettingsPage {
+    /// The `ms-settings:` address of the page.
+    pub fn address(self) -> &'static str {
+        match self {
+            Self::GamingCaptures => "ms-settings:gaming-gamedvr",
+        }
+    }
+}
+
 /// The local facts of one run. [`findings`] reads only these.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Facts {
@@ -968,6 +988,14 @@ fn parse_driver_date(text: &str) -> Option<Stamp> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The `Open` button sends a name, and each name maps to one `ms-settings:` page.
+    #[test]
+    fn each_windows_settings_page_is_a_fixed_settings_address() {
+        let page: WindowsSettingsPage = serde_json::from_str("\"gaming_captures\"").unwrap();
+        assert_eq!(page.address(), "ms-settings:gaming-gamedvr");
+        assert!(serde_json::from_str::<WindowsSettingsPage>("\"ms-settings:privacy\"").is_err());
+    }
 
     /// Facts with nothing to report but the PC state: a recorder that runs, a current driver,
     /// enough disk space and the Balanced plan.

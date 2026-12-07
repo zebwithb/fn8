@@ -11,6 +11,7 @@ import { DEFAULT_SETTINGS, exportSettings, hasAv1, predictExport, profileEncodin
 import { newEdits, validateEdits } from "./edits";
 import { followExport, originalOf } from "./exports";
 import appInfo from "./fixtures/app_info.json";
+import bufferTable from "./fixtures/buffer_table.json";
 import clips from "./fixtures/clips.json";
 import config from "./fixtures/config.json";
 import deleted from "./fixtures/deleted.json";
@@ -414,7 +415,7 @@ const checks = {
   clips: array(clipMeta),
   config: object<Config>({
     clip: object<ClipConfig>({ seconds: uint, limit_bytes: uint, profile: oneOf("fluid", "sharp", "classic"), copy_to_clipboard: bool, resolution: oneOf("auto", "720p", "1080p", "1440p", "2160p") }),
-    capture: object<CaptureConfig>({ mode: oneOf("monitor", "window"), max_fps: uint, cursor: bool, auto_buffer: bool, desktop: bool, buffer_mode: oneOf("off", "auto", "on") }),
+    capture: object<CaptureConfig>({ mode: oneOf("monitor", "window"), max_fps: uint, cursor: bool, desktop: bool, buffer_mode: oneOf("off", "auto", "on") }),
     audio: object<AudioConfig>({ source: oneOf("game_only", "system", "off"), microphone: bool, microphone_device: nullable(str), discord_voice: bool, music: bool, bitrate: uint, normalize: bool }),
     hotkey: object<HotkeyConfig>({ save_vk: uint }),
     confirm: object<ConfirmConfig>({ sound: bool, volume: uint }),
@@ -478,6 +479,9 @@ const checks = {
   edits: clipEdits,
   export_errors: array(str),
   pc_check: object<{ check: PcCheck; event: UiEvent }>({ check: pcCheck, event: uiEvent }),
+  buffer_table: array(
+    object<{ row: string; status: Status; bullet: NonNullable<Status["buffer_mode"]> }>({ row: str, status, bullet: oneOf("off", "auto", "on") }),
+  ),
   log_exports: object<{ folder: string; exports: LogExport[]; errors: LogExportError[] }>({
     folder: str,
     exports: array(object<LogExport>({ path: str, bytes: uint, copied: bool })),
@@ -540,6 +544,7 @@ const fixtures: Record<keyof typeof checks, unknown> = {
   export_errors: exportErrors,
   log_exports: logExports,
   pc_check: pcCheckFixture,
+  buffer_table: bufferTable,
   export_jobs: exportJobs,
   gpus,
   versions,
@@ -581,6 +586,9 @@ describe("Rust fixtures parse with the TypeScript types", () => {
     expect(findings.map((f) => order.indexOf(f.level))).toEqual(findings.map((f) => order.indexOf(f.level)).sort());
     expect(() => checks.pc_check({ ...pcCheckFixture, check: { ...pcCheckFixture.check, findings: [{ ...findings[0], fix: undefined }] } }, "pc_check")).toThrow("pc_check.check.findings[0].fix");
     expect(() => checks.pc_check({ ...pcCheckFixture, check: { ...pcCheckFixture.check, findings: [{ ...findings[0], level: "warning" }] } }, "pc_check")).toThrow("pc_check.check.findings[0].level");
+    // WP-U11: each kind of the buffer health is in a fixture.
+    const healths = [statusFixture, ...events.flatMap((event) => ("status" in event && event.status ? [event.status] : []))].map((s) => s.health?.kind);
+    expect(new Set(healths)).toEqual(new Set(["idle", "starting", "ok", "restarting", "failed"]));
   });
 
   test("the edits follow the rules of ClipEdits::validate in TypeScript too", () => {

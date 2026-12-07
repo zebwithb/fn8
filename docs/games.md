@@ -28,39 +28,28 @@ Notes:
 
 ## The buffer follows the games
 
-The settings are in `%APPDATA%\fn8\config.toml`, section `[capture]`.
+The buffer has one mode with 3 values, `Off`, `Auto` and `On`. The tray menu and the switch in the top bar of the app show and set the same mode (`design/v2/spec.md` sections 17 and 21.9). The recorder keeps it in `%APPDATA%\fn8\config.toml`, section `[capture]`, key `buffer_mode` (default `auto`). An old file with `auto_buffer` loads as `Auto`, and the next write drops that key.
+
+| Mode | What fn8 does |
+|---|---|
+| `Off` | No buffer. No game starts the buffer until you select `Auto` or `On`. |
+| `Auto` | A game that the rules of "How fn8 decides" arm starts the buffer. A game that has focus starts it at once. When the game ends, fn8 waits for the next game, or records the desktop if `desktop` is on. |
+| `On` | fn8 records now: the game if one runs, else the desktop. Each game then takes over. |
 
 | Setting | Default | What it does |
 |---|---|---|
-| `auto_buffer` | On | The buffer follows the games. A game starts the buffer, also after a manual Off. |
 | `desktop` | Off | fn8 records the desktop while no game runs. It switches between the desktop and each game without a click. |
 
-A manual Off or On is the tray item `Buffer on` or the `Buffer` switch in the top bar of the app.
-
-With `auto_buffer` on:
-
-1. A game that the rules of "How fn8 decides" arm starts the buffer. A manual Off before does not stop this.
-2. A manual Off stops the buffer of the game that runs now. That game starts the buffer again only after it ends and starts again. The next game starts the buffer at once.
-3. A manual Off also stops the desktop. The desktop records again after the next game, or after a manual On.
-4. When the game ends: with `desktop` on, fn8 records the desktop. With `desktop` off, the buffer stops and fn8 waits for a game.
-5. A manual On without a game records the desktop. Each game then takes over, and after each game fn8 goes back to the desktop, as if `desktop` were on. A manual Off ends this.
-
-With `auto_buffer` off (the behavior of earlier builds):
-
-1. A manual Off turns game detection off. No game starts the buffer until a manual On.
-2. A manual On without a game records the desktop until a game starts the buffer. With `desktop` off, the buffer stops when that game ends.
-3. `desktop` works as with `auto_buffer` on while game detection is on.
-
-A change of `auto_buffer` or `desktop` applies at once when fn8 reads the settings again (the app sends the reload). fn8 does not restart. `desktop` on also ends a manual Off. `auto_buffer` on turns game detection on again and starts the buffer for the game that has focus.
+A change of `desktop` applies at once when fn8 reads the settings again (the app sends the reload). fn8 does not restart. Each change of the mode and each Auto decision writes one line with its reason to `fn8.log`.
 
 The app reads the state in `Status`:
 
-| State | `state` | `watching` | `game` |
-|---|---|---|---|
-| fn8 records a game | `buffering` | `false` | The name of the game |
-| fn8 records the desktop | `buffering` | `false` | `null` |
-| fn8 waits for a game (the top bar shows `Auto`) | `off` | `true` | `null` |
-| Off: a manual Off with `auto_buffer` off | `off` | `false` | `null` |
+| State | `state` | `buffer_mode` | `watching` | `game` |
+|---|---|---|---|---|
+| fn8 records a game | `buffering` | `auto` or `on` | `false` | The name of the game |
+| fn8 records the desktop | `buffering` | `auto` or `on` | `false` | `null` |
+| fn8 waits for a game (the top bar shows `Auto`) | `off` | `auto` | `true` | `null` |
+| Off | `off` | `off` | `false` | `null` |
 
 ## Seamless switch
 

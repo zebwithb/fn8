@@ -27,8 +27,6 @@ pub struct RunSettings {
     pub capture_mode: CaptureMode,
     /// Arm on the window that has focus when fn8 starts, whatever it is (`--capture-foreground`).
     pub capture_foreground: bool,
-    /// What the Off of the switch with 2 cells does: `capture.auto_buffer`.
-    pub auto_buffer: bool,
     /// Record the desktop in `Auto` while no game runs: `capture.desktop`.
     pub desktop: bool,
     /// The mode that the recorder starts in: `capture.buffer_mode` (a reload does not change
@@ -178,7 +176,6 @@ pub fn resolve(
         games,
         capture_mode: args.capture.unwrap_or(config.capture.mode),
         capture_foreground: args.capture_foreground,
-        auto_buffer: config.capture.auto_buffer,
         desktop: config.capture.desktop,
         buffer_mode: config.capture.buffer_mode,
         seconds,
@@ -568,7 +565,6 @@ mod tests {
         config.confirm.sound = false;
         config.clip.copy_to_clipboard = false;
         config.games.auto_arm = false;
-        config.capture.auto_buffer = false;
         config.capture.desktop = true;
         assert_eq!(
             ReloadPlan::between(&old, &settings(&config)),
@@ -582,7 +578,7 @@ mod tests {
     }
 
     /// WP-R3, the first write of the mode into an older config: a config of an earlier build
-    /// (no `buffer_mode`, `auto_buffer` and other values not at their defaults, comments and
+    /// (no `buffer_mode`, the old key `auto_buffer`, other values not at their defaults, comments and
     /// an unknown key) reads as `Auto`. The write of `Off` keeps each other value, the
     /// comments and the unknown key, and the file reads back with the new mode only.
     #[test]
@@ -598,7 +594,7 @@ mod tests {
             [future]\nunknown = 7\n";
         let before: Config = toml::from_str(old).unwrap();
         assert_eq!(before.capture.buffer_mode, BufferMode::Auto);
-        assert!(!before.capture.auto_buffer && before.capture.desktop);
+        assert!(before.capture.desktop);
         assert_ne!(before, Config::default());
 
         let dir = tempfile::tempdir().unwrap();
