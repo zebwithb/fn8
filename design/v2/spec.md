@@ -3851,7 +3851,7 @@ Questions 8 to 10 come from the weak results of section 20.3. Each has one examp
 
 ## 21. The PC check, the buffer health and the tray menu (WP-D16)
 
-Status: a proposal, 2026-12-07. The owner did not see these screens. WP-PC1 builds the engine of the PC check, and WP-R3 builds the health of the buffer and the tray menu, at the same time as this design. No UI package builds these screens before the owner says yes.
+Status: approved by the owner, 2026-12-07 (form: look and the 13 words yes, the answers of section 21.16). Question 4 changes section 17: the window switch gets the 3 cells `Off`, `Auto`, `On` as the tray, and the row `Follow games` goes away. WP-PC1 (merged) and WP-R3 build the engines. WP-U11 builds these screens.
 
 The owner said: "making sure that the PC that function 8 is running on ensures that every software that is running or might be conflicting is informed to the user in some parts. So I can also check why my version is running and why my friend's one is not running well. Turning the buffer on and off also sometimes works, sometimes doesn't". And in a form: "It's just that the clipping is failing, I think we need to make sure that it is running. So maybe having some checks on that or validation ... Best would be to just have the tray icon open up the UI and that they're perfectly synced together ... right now the menu on the tray icon is like incredibly wide. I don't know why the title can only just be function eight".
 
@@ -4362,6 +4362,8 @@ More decisions:
 | Open the settings from the tray | Right-click on the icon, `Settings` |
 
 ### 21.16 Questions for the owner
+
+The owner answered all 5 in a form (2026-12-07). 1: yes. 2: a line of step 1. 3: a `Blocks` finding shows, and `Next` stays on. 4: `b`, the same 3 cells `Off`, `Auto`, `On` in the window and in the tray, and the row `Follow games` goes away. 5: one list, the most severe finding first.
 
 | # | Question | In the mockups | The other answers |
 |---|---|---|---|
