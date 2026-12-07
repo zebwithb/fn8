@@ -26,6 +26,18 @@
 //! - `SyntheticSource`: draws a moving test pattern, random noise, or a still noise picture
 //!   with motion (`SyntheticMode::Detail`) into BGRA textures on the `GpuDevice` without a
 //!   window. Tests, the spike and `fn8.exe --self-test` use it.
+//! - `RegionReader::new(&GpuDevice) -> RegionReader`: reads a rectangle of a captured BGRA
+//!   frame into memory, as a plain GPU copy (`CopySubresourceRegion` into a BGRA staging
+//!   texture of the rectangle size, then `Map`). No video processor, shader or scale.
+//!   `reader.copy(&texture, rect: Rect, time: Ticks) -> Result<(), CaptureError>` queues the
+//!   copy and returns at once; a copy that was not read is replaced.
+//!   `reader.read(&mut RegionPicture) -> Result<bool, CaptureError>` maps with
+//!   `D3D11_MAP_FLAG_DO_NOT_WAIT`: `true` when the picture of the last copy is in the
+//!   caller's buffer, `false` when no copy waits or the GPU has not finished it (call again
+//!   at the next frame). `RegionPicture { bgra, width, height, stride, time }`: row `y`
+//!   starts at byte `y * stride`; `time` is the capture time given to `copy`. Errors (empty
+//!   rectangle, rectangle not inside the texture, not `B8G8R8A8_UNORM`, texture of another
+//!   device, lost device) never panic; the reader works again after them.
 
 #![cfg(windows)]
 
@@ -35,6 +47,7 @@ mod convert;
 mod device;
 mod error;
 mod pacer;
+mod region;
 mod synthetic;
 
 pub use capture::{CaptureOptions, CaptureSession, CaptureTarget, CapturedFrame};
@@ -43,4 +56,5 @@ pub use convert::{Nv12Converter, Rect, letterbox};
 pub use device::{AdapterInfo, DeviceLock, GpuDevice, adapters};
 pub use error::CaptureError;
 pub use pacer::{FrameDecision, Pacer, Tick, TickAction};
+pub use region::{RegionPicture, RegionReader};
 pub use synthetic::{SyntheticMode, SyntheticSource};
