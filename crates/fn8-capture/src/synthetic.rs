@@ -39,15 +39,22 @@ const FEED: [f64; 4] = [0.68, 0.07, 0.32, 0.35];
 /// The grid of the rows: the picture of the rule of `fn8_highlights` (410x252).
 const GRID: (i32, i32) = (410, 252);
 
-/// The colours of the kill feed rows, as RGB bytes (the BGR values of
-/// `fn8_highlights::synthetic`).
-const DARK_ROW: [u8; 3] = [34, 36, 40];
-const PALE_YELLOW: [u8; 3] = [240, 230, 140];
+// The colours of the kill feed rows, as RGB bytes (the BGR values of
+// `fn8_highlights::synthetic`, the rule of round 3).
+/// The row (green minus red -2).
+const DARK_ROW: [u8; 3] = [36, 34, 40];
+/// The frame of the own portrait: yellow for the box, not strict yellow.
+const MARK: [u8; 3] = [236, 200, 170];
+/// The arrow at the own end of an own row: strict yellow.
+const ARROW: [u8; 3] = [240, 230, 140];
 const ALLY: [u8; 3] = [40, 200, 180];
 const ENEMY: [u8; 3] = [220, 60, 60];
+/// The weapon, and the portrait frame of other players.
 const WHITE: [u8; 3] = [255, 255, 255];
-/// The portrait colour, and the background of the whole frame.
-const PORTRAIT: [u8; 3] = [130, 110, 90];
+/// The portraits inside the rows.
+const FACE: [u8; 3] = [135, 140, 150];
+/// The background of the whole frame.
+const BACKGROUND: [u8; 3] = [130, 110, 90];
 
 /// A rectangle of the frame (left, top, right, bottom in pixels) and its RGB colour.
 pub type KillFeedFill = ([i32; 4], [u8; 3]);
@@ -104,10 +111,16 @@ impl FeedGrid {
         }
     }
 
-    /// A box 38 wide and 24 high with lines of 2 pixels in `frame`, and a portrait inside.
-    fn own_mark(&self, fills: &mut Vec<KillFeedFill>, x: i32, y: i32, frame: [u8; 3]) {
-        self.fill(fills, [x, y, x + 38, y + 24], frame);
-        self.fill(fills, [x + 2, y + 2, x + 36, y + 22], PORTRAIT);
+    /// Adds the rectangle (x0, dy0, x1, dy1) of a row whose top is at line `y` of the grid:
+    /// lines `y + dy0` to `y + dy1`.
+    fn part(
+        &self,
+        fills: &mut Vec<KillFeedFill>,
+        y: i32,
+        [x0, dy0, x1, dy1]: [i32; 4],
+        rgb: [u8; 3],
+    ) {
+        self.fill(fills, [x0, y + dy0, x1, y + dy1], rgb);
     }
 }
 
@@ -270,35 +283,40 @@ impl SyntheticSource {
     /// The fills of frame `frame` of [`SyntheticMode::KillFeed`] at `width` x `height` into
     /// `fills` (cleared first), in the order of drawing: the background, then the parts of
     /// each row that shows. The rows are the rectangles of `fn8_highlights::synthetic::Canvas`
-    /// in the kill feed region.
+    /// in the kill feed region (the table of the module `fn8_highlights::synthetic`): a row is
+    /// 24 lines high from line `12 + 27 * slot` of the grid, and ends at x 396.
     pub fn kill_feed_fills(width: u32, height: u32, frame: u64, fills: &mut Vec<KillFeedFill>) {
         fills.clear();
-        fills.push(([0, 0, width as i32, height as i32], PORTRAIT));
+        fills.push(([0, 0, width as i32, height as i32], BACKGROUND));
         let grid = FeedGrid::new(width, height);
         let at = frame % Self::KILL_FEED_PERIOD;
         for &(from, to, slot, kind) in Self::KILL_FEED_SCRIPT {
             if !(from..to).contains(&at) {
                 continue;
             }
-            let y = 11 + 27 * slot as i32;
-            grid.fill(fills, [120, y, 410, y + 24], DARK_ROW);
+            let y = 12 + 27 * slot as i32;
+            grid.part(fills, y, [116, 0, 396, 24], DARK_ROW);
             match kind {
                 Some(HighlightKind::Death) => {
-                    grid.fill(fills, [120, y, 200, y + 24], ENEMY);
-                    grid.fill(fills, [240, y, 352, y + 24], ALLY);
-                    grid.own_mark(fills, 352, y, PALE_YELLOW);
+                    grid.part(fills, y, [116, 0, 152, 24], FACE);
+                    grid.part(fills, y, [152, 0, 200, 24], ENEMY);
+                    grid.part(fills, y, [207, 8, 235, 16], WHITE);
+                    grid.part(fills, y, [240, 0, 342, 24], ALLY);
+                    grid.part(fills, y, [344, 0, 382, 24], MARK);
+                    grid.part(fills, y, [346, 2, 380, 22], FACE);
+                    grid.part(fills, y, [384, 5, 396, 19], ARROW);
                 }
-                Some(_) => {
-                    grid.own_mark(fills, 135, y, PALE_YELLOW);
-                    grid.fill(fills, [175, y, 260, y + 24], ALLY);
-                    grid.fill(fills, [300, y, 410, y + 24], ENEMY);
-                    grid.fill(fills, [370, y + 2, 406, y + 22], PORTRAIT);
-                }
-                None => {
-                    grid.own_mark(fills, 135, y, WHITE);
-                    grid.fill(fills, [175, y, 260, y + 24], ALLY);
-                    grid.fill(fills, [300, y, 410, y + 24], ENEMY);
-                    grid.own_mark(fills, 352, y, ENEMY);
+                Some(_) | None => {
+                    let own = kind.is_some();
+                    if own {
+                        grid.part(fills, y, [116, 5, 128, 19], ARROW);
+                    }
+                    grid.part(fills, y, [130, 0, 168, 24], if own { MARK } else { WHITE });
+                    grid.part(fills, y, [132, 2, 166, 22], FACE);
+                    grid.part(fills, y, [170, 0, 255, 24], ALLY);
+                    grid.part(fills, y, [262, 8, 290, 16], WHITE);
+                    grid.part(fills, y, [295, 0, 360, 24], ENEMY);
+                    grid.part(fills, y, [360, 0, 396, 24], FACE);
                 }
             }
         }
