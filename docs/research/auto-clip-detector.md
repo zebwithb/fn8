@@ -8,6 +8,8 @@ Round 3 (WP-AC12, sections 27 to 37) labels full matches, changes the kill and d
 
 Round 4 (WP-AC14, sections 39 to 48) measures the rule of round 3 and the second set of numbers on new full matches, the settings of the game that can change the kill feed, a stretched picture and a source of 1440p. Section 49 is the review of round 4 by the integrator, with the decisions.
 
+Round 5 (WP-AC15, sections 50 to 62) counts the rows that look like an own row since the patch of the game of 2026-03-17 (the player as a helper, a teammate with a yellow portrait), builds a test for them (the frame of the own portrait), and measures the rule, the second set and this candidate on 4 new full matches. The candidate does not replace the rule.
+
 Question: can fn8 find the moments that the owner chose (kill, multi-kill, ace, clutch, death) in its own recording, with no program part in the game, at a low cost?
 
 Short answer:
@@ -1199,3 +1201,342 @@ The integrator ran `eval.py` again, computed features again from the region vide
 9. A stretched picture (factor 1.33) and a source of 1440p need no change of the rule. The 1440p clip has 1 death: not enough data for death rows at 1440p.
 
 10. What the first live matches show, in the log of the recorder (section 38, point 8): each event of the second set that is not at an own row is a look-alike over 0.20 on live pictures. With an F8 press after each kill and each death, the log gives the count for each side.
+
+# Round 5 (WP-AC15)
+
+Date: 2026-12-07. Research only. No product code changed. Sections 1 to 49 stay as they are. Round 5 answers point 5 of the review of round 4 (section 49): 2 kinds of rows of today's game look like an own row, and they give the false kills of the rule. Each number of this round is a proxy (public videos), if the text does not say "private test clips". The private files of this round are in `scratch/ac15/`.
+
+## 50. Short answers
+
+1. **The decision rule of the brief says no: the candidate does not replace the rule in fn8.** On 4 new full matches (72.0 minutes, 42 kills, 26 deaths) the candidate has 4 false events and the rule has 1. The other 2 conditions are true: kills found or late 42 against 42, deaths 25 against 24, multi-kill clips equal (8 of 8 with the right count, 0 with no real multi-kill). The 3 things under test were fixed before the run, and the rows were saved before a look at a miss.
+2. The rule is better on the new matches than on part A of round 4: 0 false kills and 1 false death in 1.20 hours, 42 of 42 kills, 0 events at 15 helper rows, 1 event at 40 rows of the teammate with the yellow portrait. Round 4 had 2 false kills in 0.90 hours. On the 7 full matches of today's game together (2.10 hours) the rule has 2 false kills (0.95 for each hour) and 1 false death (0.48 for each hour). The limit is 1 for each hour.
+3. The count of the look-alikes, by eye (section 52). Rounds 4 and 5 have 31 helper rows and 76 rows of the teammate with the yellow portrait (48 as the killer, 28 as the victim). The rule gives an event at 1 of the 31 helper rows and at 2 of the 76 rows. The second set gives an event at 4 and at 7.
+4. The candidate (section 53): the own mark is the arrow and the frame of the own portrait beside the arrow. The frame test reads 3 parts of the frame: the top line, the bottom line, and the side in the lower lines of the row. An own frame has 3 parts. A helper frame is half as high as a row: it has 1 part. A yellow part inside a portrait has 1 part. A sample has the frame if 2 or more parts show. With this test the box limit is 0.20 for both sides.
+5. On the data of rounds 1 to 4 the candidate has 0 events at the 52 look-alike rows, for each box limit from 0.30 down to 0.10 (the rule: 2 events, with no frame test at a box limit of 0.10: 47 events). It finds 102 of 104 deaths (the rule: 97) and 350 of 369 kills (the rule: 350), with 1 false event (the rule: 4). 1 group of clips has 1 kill fewer than the rule (section 55).
+6. On the new matches the frame test fails (section 57). The cause: the test reads its lines at a place that comes from the box, and the box of a row with no own frame can sit 1 to 3 px off the row. The lines are then in the gap between 2 rows. The gap shows the game picture, and a pale wall or a yellow sign there passes as a frame line. 3 false deaths and 1 false kill come from this. Each of them is in the 2 matches with the teammate with the yellow portrait.
+7. After the look at the misses I measured 1 more condition (section 58): a frame line counts only if the same lines outside the end of the row are not yellow. On all data of rounds 1 to 5 this version has 0 events at look-alike rows, 1 false kill and 0 false deaths, and 5 kills fewer than the candidate. This is not a clean result: new matches must confirm it.
+8. The player with the yellow portrait (section 59): in 12.0 minutes the rule, the second set and the candidate find 7 of 7 kills and 3 of 3 deaths with 0 false events. The own frame is clear around this portrait too (box score 0.68 in the median for the kill rows).
+9. The lower box limit alone (the second set) is not safe on the new matches: 4 false deaths at rows of the teammate with the yellow portrait on pale walls, and 1 false kill. The decision of section 49, point 4 holds.
+10. For a port (section 60): the frame parts cost 0.37 ms for one box in numpy (6 numbers), and a sample has 0.56 boxes with a score of 0.20 or more. The region from x 0.68 is enough for 99% of the own kill rows: the 1% point of the left end of the own mark is 10 px inside the region.
+
+## 51. Test set of round 5
+
+| Clip | Part | Minutes | Kills | Deaths | Dead and watches (minutes) | Helper rows | Rows of the teammate with the yellow portrait (killer, victim) | Notes |
+|---|---|---|---|---|---|---|---|---|
+| j01 | B, full match | 18.0 | 9 | 8 | 2.9 | 3 | 13, 10 | The own name shows as `Me`. The uploader of h01. A map with pale walls and yellow signs. |
+| j02 | B, full match | 18.0 | 11 | 6 | 2.4 | 0 | 12, 5 | The same uploader. That teammate is a helper in 4 more rows. |
+| j03 | B, full match | 18.0 | 12 | 4 | 2.2 | 0 | no such teammate | A second uploader. Long names: many rows start at the left edge of the region. |
+| j04 | B, full match | 18.0 | 10 | 8 | 3.4 | 4 | no such teammate | A third uploader (a copy of a live stream). A thin own mark. 3 graphs of the game cover a part of row places 3 to 6. |
+| m01 | B, point 8 | 12.0 | 7 | 3 | 1.7 | 8 | the player plays this agent | The third uploader. A graph of the game covers a part of row places 4 and 5. |
+
+1. Downloads: 5 public videos, 84.0 minutes, 3.06 GB (limits: 5 videos, 100 minutes, 6 GB). No limit was passed. Time windows only, 1080p with 60 frames each second, no sound. The videos are deleted. The list is `scratch/ac15/downloads.md` (private).
+2. How the videos were found, with no video download: search results, the lists of the newest uploads of 3 channels, the thumbnail of each video and storyboard pictures. A storyboard tile is too small to see the agent with the yellow portrait. The thumbnail of some videos is a frame of the game, and the top bar shows the 5 agents of the own team. I matched the top bar portrait of that agent against the thumbnails of 315 videos and looked at the best matches.
+3. A limit of the set: only 1 uploader of full matches has such thumbnails, so both matches with the teammate with the yellow portrait (j01, j02) are from the uploader of h01 and f03. They have the same settings (the label `Me`, agent names for the other players).
+4. The plan had 3 full matches and 1 spare video. The first 3 matches have 3 helper rows in all, and the target needs 10. So the spare video became a fourth match (j04) with a player who helps often. I decided this after the labels of j01 to j03 and before a run of a rule.
+5. Each match is after the patch of 2026-03-17 (upload dates from 2026-05 to 2026-12), with the default colours and nothing over the kill feed but graphs of the game.
+6. Labels: by eye, before a run of the rule, of the second set or of the candidate on the clip.
+   1. The kill feed (6 row places) on a 2 s grid for all minutes: 2,520 tiles.
+   2. Each kill feed row 1 time at its full width: 429 row strips. The list comes from the 2 colour plates of a row (no box and no yellow test), so it is not a detector under test. I looked at each strip, and at a zoom of each row with a helper icon.
+   3. A kill or death time is the first grid tile at or after the first sample that shows the complete row. 1 label is 1 tile before the first tile that shows the row: a white flash covers that tile, and the row shows 1.0 s before it.
+   4. For each death, the small full frame and the round banner region every 3 s give the end of the round.
+7. Counts of part B (the 4 full matches): 42 kills, 26 deaths, 10.8 minutes in which the player is dead and watches, 7 helper rows, 25 and 15 rows of the teammate with the yellow portrait, 8 multi-kill clips by the labels. With m01: 49 kills, 29 deaths, 15 helper rows.
+8. Private test clips: no new clip appeared in the clip library during this work. The 2 clips of round 4 are in the data of part A.
+9. What I looked at, and when. Before the candidate was fixed: only the data of rounds 1 to 4. The file of the candidate has the time 2026-12-07 12:16:57. After that: the label sheets of the new clips. The saved run of part B has the time 12:35:45. After that: the sheet with the misses, the numbers of their samples, and sections 57 to 60. The code of parts A and B of `eval.py` did not change after the run. A later full run gives the same 90 rows of part B.
+
+## 52. The rows that look like an own row
+
+What the pictures show (pixel numbers are for the region of 410 x 252 px):
+
+1. **An own row.** A yellow frame goes around the own portrait: a top line at the first 1 or 2 lines of the row, a bottom line at lines 21 to 23, and a side at the own end of the row with the arrow outside it. In some videos the frame is a band of 10 px, in others a line of 1 to 2 px (a "thin mark"). The row is 23 lines high.
+2. **A helper row.** A teammate kills, and the player is a helper. Left of the portrait of the killer the row shows the small icon of each helper and the ability. The icon of the player is in a yellow frame with a small arrow. This frame is about 11 lines high and 20 to 40 px wide, in the upper half of the row. Below it is the game picture. The frame is 1 to 3 small icons away from the portrait of the killer.
+3. **A teammate with the yellow portrait.** The portrait of this agent has a yellow band of about 7 px at its outer edge, over the height of the row. As the killer the band is at the left end of the row. As the victim it is at the right end. There is no line above the portrait and no line below it. As a helper, the small icon of this agent shows the same yellow.
+
+The count, by eye. For the clips of rounds 1 to 4: each kill feed row 1 time (675 row strips of 8 clips) and a zoom of each row with a helper icon. The review of round 4 counted 7 helper rows in part A. I count 6: 1 of the 2 rows at 128.5 s and 129.5 s of h01 has no helper icon.
+
+| Clips | Helper rows | Yellow portrait as the killer | As the victim | As a helper icon |
+|---|---|---|---|---|
+| h01, h02, h03 (part A of round 4) | 2, 2, 2 | 10, 0, 13 | 7, 0, 6 | 1, 0, 5 |
+| p01, y01, x01, q01 (round 4) | 3, 3, 2, 2 | 0 | 0 | 0 |
+| Rounds 1 to 4, all | 16 | 23 | 13 | 6 |
+| j01, j02, j03, j04 (part B) | 3, 0, 0, 4 | 13, 12, 0, 0 | 10, 5, 0, 0 | 0, 4, 0, 0 |
+| m01 (the player plays this agent) | 8 | - | - | - |
+| Round 5, all | 15 | 25 | 15 | 4 |
+
+1. A helper row is not in each match: 2 of the 7 full matches of today's game have 0. A player who helps often has more: 8 in 12 minutes (m01), and 3 more whose helper frame is left of the region.
+2. 4 of the 7 full matches have a teammate with the yellow portrait: 17 to 23 rows in each such match.
+3. 1 of the 2 helper rows of x01 (the stretched picture) has its frame at the left edge of the region.
+
+Rows with an event:
+
+| Rows | The rule | The second set | The candidate |
+|---|---|---|---|
+| Helper rows, rounds 1 to 4 (16) | 1 | 3 | 0 |
+| Helper rows, round 5 (15) | 0 | 1 | 1 |
+| Yellow portrait as the killer, rounds 1 to 4 (23) | 1 | 2 | 0 |
+| Yellow portrait as the killer, round 5 (25) | 0 | 1 | 1 |
+| Yellow portrait as the victim, rounds 1 to 4 (13) | 0 | 0 | 0 |
+| Yellow portrait as the victim, round 5 (15) | 1 | 4 | 3 |
+
+The candidate was tuned on the rows of rounds 1 to 4. In round 5, 1 kill event of the candidate and of the second set is at 2 labelled rows (a helper row directly below a row of the yellow portrait).
+
+## 53. The candidate: the frame of the own portrait
+
+The candidate is the file `scratch/ac15/rules5.py` (private): the rule of round 3 with the changes below, and one function from the pictures to the events. A copy from before part B is beside it. Lines are counted from the top of the box (line 0). "Yellow" is the yellow map of round 1 (b* from 6), because a video codec makes thin lines pale.
+
+The steps of the frame test, for a box with the 2 plates in the right order:
+
+1. Take the arrow window of the rule: the 8 columns with the highest arrow value. Its first column is `c`.
+2. Take 30 columns of the portrait: on the kill side from `c` + 10 to `c` + 39, on the death side from `c` - 32 to `c` - 3.
+3. **Top line:** over these columns, the mean of the brighter of lines 0 and 1, minus the mean of lines 3 to 5. The line shows if this is 0.25 or more.
+4. **Bottom line:** the mean of the brightest of lines 21 to 23, minus the mean of lines 17 to 19. The line shows if this is 0.25 or more.
+5. **Lower side:** in lines 15 to 21, take the mean yellow of each column from `c` - 2 to `c` + 9. Take the best 2 columns in a row, minus the mean of the 4 columns outside them (kill side: 2 to 5 px to the left, death side: 3 to 6 px to the right). The side shows if this is 0.35 or more.
+6. The sample has the own frame if 2 or more of the 3 parts show.
+7. A strong sample has the colours, the arrow (0.20 for a kill row, 0.25 for a death row) and the own frame. A box with the colours and no own frame is a weak sample: it keeps a row alive, and it cannot confirm it.
+8. The rest is the rule: an event needs 4 samples, 2 of them strong, 3.0 s or less after the first sample of the row.
+
+Why 2 of 3 parts. An own frame can lose 1 part on a video: the head of some agents covers the top line (in part A of round 4 the top line of 10% of the own death rows is under 0.29), and a codec can remove a thin bottom line of a row that has a row below it. A helper frame has the top line only. A yellow band inside a portrait has the lower side only.
+
+Each changed number: old value, new value, reason.
+
+| # | Item | Old value (the rule) | New value (the candidate) | Reason |
+|---|---|---|---|---|
+| 1 | Own-mark test of a strong sample | The arrow | The arrow and the own frame (2 of 3 parts) | The helper icon of the player has an arrow, and the yellow band of a portrait passes as an arrow |
+| 2 | Frame line shows (new) | - | 0.25 | Rounds 1 to 4, second-best sample of each row. Own kill rows: top line 0.59 or more and bottom line 0.42 or more in 95% of the rows. Own death rows: 0.20 and 0.35. Rows of the yellow portrait: 0.17 at most. Helper rows: 0.16 at most for the bottom line. 0.20 gives the same events. 0.15 gives 1 event at a look-alike row. 0.30 loses 2 kills. |
+| 3 | Lower side shows (new) | - | 0.35 | Own kill rows 0.51 or more and own death rows 0.68 or more in 95% of the rows, helper rows 0.18 at most. Limits from 0.20 to 0.70 give 0 events at a helper row, and 0.50 loses 1 kill. |
+| 4 | Parts for an own frame (new) | - | 2 of 3 | See above |
+| 5 | Box score, kill side and death side | 0.30 | 0.20 | The first samples of some own rows have 0.21 to 0.29, so the event of the rule is late or missing. The frame test stops the rows of other players, so the box only finds the place of the row. |
+| 6 | Confirm limit | 3.0 s, in the tracker of fn8 | 3.0 s, in the rule file | No change of the events. The file is now the whole rule. |
+
+Not changed: each other number of section 30, 2 of the 4 samples strong, and the layout test.
+
+New picture features for a port: 6 numbers for each box with a score of 0.20 or more (top line, bottom line and lower side, for the kill side and for the death side). They read the yellow map that the box search has. Time: section 60.
+
+Tried on the data of rounds 1 to 4, and not used:
+
+1. One limit for the smaller of the top line and the bottom line: 0 events at look-alike rows, but 2 kills fewer than the rule in 2 groups of clips (a lost bottom line, a covered top line).
+2. Lines with a free place (the top line at lines -1 to 2, the bottom line at lines 19 to 23): 1 event at a look-alike row.
+3. The arrow value of the upper half and of the lower half of the row: a thin mark has too little yellow in the lower half.
+4. The yellow of the lower side with no reference outside it: a pale wall below a helper frame passes.
+5. 3 of the 4 samples strong: 7 kills fewer.
+
+## 54. The box limit, with the frame test
+
+The data of rounds 1 to 4 (369 kills, 104 deaths, 52 look-alike rows). One side changes, the other side stays at 0.20. "Found" is found or late, with the counting of part B.
+
+| Box limit | Kill side: kills found, false kills, events at look-alike rows | Death side: deaths found, false deaths, events at look-alike rows | No frame test, both sides: events at look-alike rows (kill, death) |
+|---|---|---|---|
+| 0.30 | 348, 1, 0 | 97, 0, 0 | 2, 0 |
+| 0.25 | 351, 1, 0 | 101, 0, 0 | 3, 0 |
+| 0.20 (the candidate) | 350, 1, 0 | 102, 0, 0 | 4, 0 |
+| 0.15 | 350, 2, 0 | 102, 0, 0 | 26, 7 |
+| 0.10 | 349, 2, 0 | 102, 0, 0 | 34, 13 |
+
+1. With the frame test, part A of round 4 has 0 events at rows of other players for each limit and each side. With no frame test it has 2, 3, 4, 21 and 25 kill events and 0, 0, 0, 7 and 13 death events (the same numbers as section 49, point 3).
+2. Deaths in the window on part A of round 4: 25, 26, 27, 27 and 27 of 27 for the death side.
+3. Under 0.20 nothing more is found, and the kill side gets 1 false kill from the older clips. So 0.20 for both sides.
+4. The same table on part B, made after the saved run (not clean): with the frame test, the death side has 1, 2, 3, 2 and 2 false deaths at rows of the yellow portrait for the 5 limits, and it finds 24, 25, 25, 26 and 26 of 26 deaths. So on the new matches no box limit makes the frame test safe.
+
+## 55. Part A: the candidate against the rule, rounds 1 to 4
+
+Each cell: kills found + late of labels, false kills; deaths found + late of labels, false deaths (the counting of part B).
+
+| Group | The rule | The second set | The candidate |
+|---|---|---|---|
+| Rounds 1 to 3, tune part | 103 + 0 of 106, 0; 19 + 1 of 20, 0 | 101 + 0, 0; 20 + 0, 0 | 103 + 0, 0; 20 + 0, 0 |
+| Rounds 1 to 3, report part, full matches | 59 + 1 of 60, 1; 31 + 0 of 36, 0 | 60 + 0, 1; 34 + 1, 0 | 60 + 0, 0; 34 + 1, 0 |
+| Rounds 1 to 3, report part, short clips | 66 + 1 of 71, 0; 2 + 0 of 2, 0 | 68 + 0, 0; 2 + 0, 0 | 68 + 0, 0; 2 + 0, 0 |
+| Round 4, part A | 31 + 0 of 31, 2; 25 + 2 of 27, 0 | 31 + 0, 4; 27 + 0, 0 | 31 + 0, 0; 27 + 0, 0 |
+| Round 4, enemy colours | 55 + 5 of 69, 1; 9 + 1 of 12, 0 | 55 + 2, 1; 10 + 1, 0 | 56 + 3, 1; 10 + 1, 0 |
+| Round 4, stretched picture | 15 + 0 of 16, 0; 6 + 0 of 6, 0 | the same | the same |
+| Round 4, source of 1440p | 12 + 0 of 14, 0; 1 + 0 of 1, 0 | the same | the same |
+| Private test clips, rounds 1 to 4 (7 clips) | 10 + 0 of 10, 0; 1 + 0 of 1, 0 | the same | the same |
+
+1. The candidate has no fewer kills and deaths than the rule in 7 of the 8 groups, and no more false events in each group.
+2. The group "enemy colours" fails by 1 kill: 59 against 60. The kill is in the montage of 2023 (y02): a screen effect covers the row, the second strong sample of the rule has an arrow value of 0.24 and no frame, and the candidate confirms the row 4.0 s after its first sample, over the confirm limit.
+3. All data of rounds 1 to 4: the rule 350 of 369 kills (7 late) with 4 false, 97 of 104 deaths (4 late) with 0 false. The candidate 350 kills (3 late) with 1 false, 102 deaths (2 late) with 0 false.
+4. This part is the tune part: the candidate was made on it.
+
+## 56. Part B: the rule, the second set and the candidate on 4 new full matches
+
+The 3 things under test, fixed before the run. The rule: `rules3.frozen.py` with the confirm limit of 3.0 s. The second set: the same with a box limit of 0.20 and 3 of the 4 samples with the arrow. The candidate: section 53. `eval.py` ran 1 time on the new matches (1.20 hours).
+
+| Target | The rule | The second set | The candidate | Limit |
+|---|---|---|---|---|
+| `Kill`: found or late | 42/42 (0 late) | 42/42 (1 late) | 42/42 (1 late) | 95% or more |
+| `Kill`: false | 0 | 1 = 0.83 for each hour | 1 = 0.83 for each hour | 1 or fewer for each hour |
+| `Death`: found or late | 24/26 = 92.3% (1 late) | 25/26 = 96.2% (2 late) | 25/26 = 96.2% (2 late) | 95% or more |
+| `Death`: false | 1 = 0.83 for each hour | 4 = 3.33 for each hour | 3 = 2.50 for each hour | 1 or fewer for each hour |
+| Events that are late | 1 | 3 | 3 | give the count |
+| Helper rows with an event | 0 of 7 | 1 of 7 | 1 of 7 | 0, with 10 rows or more |
+| Helper rows with an event, with the clip of point 8 | 0 of 15 | 1 of 15 | 1 of 15 | 0, with 10 rows or more |
+| Rows of the teammate with the yellow portrait with an event | 1 of 40 | 5 of 40 | 4 of 40 | 0, with 10 rows or more |
+| Events from a row of a teammate while the player watches | 0 in 10.8 minutes | 0 | 0 | 0, with 10 minutes or more |
+| Multi-kill clips with the default switches | 8 of 8 exist, 8 with the right count, 0 with no real multi-kill | the same | the same | 95%, 90%, 0 (8 clips: not enough data) |
+| `No detection` (black bars, layout test): false alarms | 0 in 72.0 minutes | 0 | 0 | 0 |
+
+| Match | The rule: kills, false | deaths, false | The second set: kills, false | deaths, false | The candidate: kills, false | deaths, false |
+|---|---|---|---|---|---|---|
+| j01 | 9/9, 0 | 6/8, 0 | 9/9, 1 | 7/8, 3 | 9/9, 1 | 7/8, 2 |
+| j02 | 11/11, 0 | 6/6, 1 | 11/11, 0 | 6/6, 1 | 11/11, 0 | 6/6, 1 |
+| j03 | 12/12, 0 | 4/4, 0 | 12/12, 0 | 4/4, 0 | 12/12, 0 | 4/4, 0 |
+| j04 | 10/10, 0 | 8/8, 0 | 10/10, 0 | 8/8, 0 | 10/10, 0 | 8/8, 0 |
+
+The decision rule of the brief: the candidate replaces the rule if it has fewer false events (kills and deaths together), no fewer kills and no fewer deaths (found or late), and multi-kill clips that are not worse.
+
+1. Fewer false events: no, 4 against 1.
+2. No fewer kills and deaths: yes, 42 against 42 and 25 against 24.
+3. Multi-kill clips not worse: yes, they are equal.
+4. Result: no, the rule stays.
+
+What the counts say:
+
+1. Each false event of the 3 things under test is in j01 and j02, the 2 matches with the teammate with the yellow portrait. j03 and j04 have 0 false events and each kill and each death, for all 3.
+2. The rule meets 3 of the 4 limits for kills and deaths on these matches. It fails `Death`: found or late (92.3%) by 2 deaths of 1 match, both under a screen effect (section 57).
+3. The 7 helper rows of the full matches are too few for the row of the target. With the 8 helper rows of the clip of point 8 the rule passes (0 of 15), and the second set and the candidate fail by the same event.
+4. The 7 full matches of today's game together (part A of round 4 and part B, 2.10 hours, 73 kills, 53 deaths): the rule 73 kills and 51 deaths found or late with 3 false events, the second set 73 and 52 with 9, the candidate 73 and 52 with 4. The candidate was tuned on 3 of these matches.
+
+## 57. The cause of each miss, each late event and each false event of part B
+
+The sheet with each item is `scratch/ac15/misses_B_0.jpg` (private). The numbers are from the samples of each row.
+
+| Clip, time | What | Which | Cause |
+|---|---|---|---|
+| j02, 358.0 s | false death | all 3 | A row with the teammate with the yellow portrait as the victim, in front of a pale wall. The box (0.33 to 0.37) is over the limit of the rule. For the candidate the "top line" is 0.42 to 0.65: it is the wall in the gap above the row. |
+| j01, 589.5 s | false death | the second set, the candidate | The same kind of row, with a row above it and a pale wall. The box is 3 px below the row place in the first samples and 1 px above it later: the "bottom line" (0.74 to 0.81) and then the "top line" (0.42 to 0.48) are the gaps. Box 0.22 to 0.41. |
+| j01, 845.5 s | false death | the second set, the candidate | The same kind of row, in front of a yellow sign and a pale wall. Top line 0.53, bottom line 0.29 to 0.79. Box 0.25 to 0.35. |
+| j01, 915.5 s | false death | the second set | The same kind of row on an orange wall. The frame test of the candidate stops it. |
+| j01, 504.0 s | false kill | the second set, the candidate | A row of the yellow portrait as the killer, with a helper row directly below it. The box is 3 px low, so the "bottom line" (0.52) is the top line of the helper frame of the row below. |
+| j01, 926 s | death, no event | all 3 | A white flash covers the row in 4 of its first 8 samples. The rule: at the 1 sample between the 2 flashes the box is 0.26, so the row has no sample for 3.0 s and its track ends. The second set and the candidate: the fourth sample with the row comes 3.5 s after the first, and the confirm limit of 3.0 s removes the event. |
+| j01, 1072 s | death: no event (the rule), 1.0 s late (the others) | all 3 | A blue screen effect. The first box (0.22) shows 1.0 s after the label. The box is under 0.30 for 2.0 s more and over it in 3 samples only, 1 fewer than an event needs. |
+| j02, 796 s | death, 1.5 s late | all 3 | A screen effect over the whole picture: the first box shows 1.5 s after the label. |
+| j02, 850 s | kill, 1.0 s late | the second set, the candidate | Flames over the kill feed at the first sample of the row. With the box limit of 0.20 a weak box (0.23) at the other end of the row makes it "a row with the own mark at both ends" for that sample, and the condition "a new row only below" then delays the row. The rule has the event in time. |
+
+What the causes say:
+
+1. The frame test is right about what it reads, and wrong about where it reads. The box of an own row sits on the yellow frame: its top is 2 px below the top of the row place in the median, in each full match of rounds 4 and 5. The box of a row with no frame is not held by anything: for the rows of the yellow portrait as the victim its top is 3 px below in the median, and from 1 px above to 3 px below. With a shift of 1 px or more, lines 0 to 1 or lines 21 to 23 are in the gap of 3 px between 2 rows.
+2. The gap shows the game picture. The pale walls of j01 and j02 have L 146 to 177, a* +6 to +14 and b* 20 to 34 (8-bit Lab): the yellow map of round 1 gives 0.3 to 0.8 for them. The lines of the own frames have L 162 to 224, a* -20 to +7 and b* 19 to 52 in 80% of their pixels. So the 2 groups overlap in each of the 3 numbers, and a yellow sign is yellow in each map.
+3. The data of rounds 1 to 4 did not show this: in h01 and h03 no row of the yellow portrait has a top line or a bottom line over the limit in 2 samples.
+4. The second set has the same false events and 1 more. So the lower box limit without a frame test is worse than with it, and both are worse than the rule on these matches.
+5. 1 miss of the second set and of the candidate comes from the confirm limit of 3.0 s (section 38, point 5): a flash that covers a row for 2.0 s of its first 3.5 s. A limit of 3.5 s finds it. The rule loses the same row to the flash, with each limit.
+
+## 58. After the look at the misses: a background guard (not a result of part B)
+
+This is not a clean result. I made it after the look at the misses of part B, and I measured it with the exploration tools on the stored pixels of each box (`scratch/ac15/after_B.py`), not as a rule file.
+
+The condition: a frame line counts only if the same lines, in the 12 columns outside the end of the row (kill side: left of the arrow window, death side: right of it), have less than half of its yellow. A real frame line ends at the arrow. A background does not.
+
+All data of rounds 1 to 5 (58 clips, 418 kills, 133 deaths, 107 look-alike rows):
+
+| Version | Kills found + late, false | Deaths found + late, false | Events at look-alike rows |
+|---|---|---|---|
+| The rule | 392 + 7, 4 | 119 + 5, 1 | 3 |
+| The candidate | 395 + 4, 2 | 126 + 4, 3 | 4 |
+| The candidate with the guard | 390 + 4, 1 | 126 + 4, 0 | 0 |
+
+1. The guard removes the 4 false events of the candidate in part B, and it keeps each kill and each death of part B.
+2. It costs 5 kills against the candidate: 4 in the montage of 2023 (its own mark has a wide yellow part left of the arrow window) and 1 in a full match of round 3. Against the rule it has 5 kills fewer and 6 deaths more.
+3. A limit of 0.3, 0.5 or 0.7 in place of "half" gives the same counts but 1 death.
+4. What it does not solve: an own row in front of a wall that is yellow at the lines of its frame loses its frame lines. The lower side and 1 line must then show. And the test still reads lines at a place that comes from the box.
+5. A better base for a next try: the place of the row from the 2 colour plates, not from the box. The plate band is 22 to 23 lines high and starts 2 px below the row place top for each kind of row in the clips of rounds 4 and 5 (measured: the first and the last line with half of the plate colour). With the place of the row from the plates, the frame lines are the first and the last 1 to 2 lines inside the row, and no line of a gap is read. Not built.
+
+## 59. The player with the yellow portrait (part B, point 8)
+
+m01: 12.0 minutes, the player plays the agent with the yellow portrait, 7 kills, 3 deaths, 1.7 minutes of watching.
+
+| | The rule | The second set | The candidate |
+|---|---|---|---|
+| Kills found, false | 7/7, 0 | 7/7, 0 | 7/7, 0 |
+| Deaths found, false | 3/3, 0 | 3/3, 0 | 3/3, 0 |
+| Late events | 0 | 0 | 0 |
+| Helper rows with an event | 0 of 8 | 0 of 8 | 0 of 8 |
+| Multi-kill clips | 1 of 1, right count | the same | the same |
+| `No detection`: false alarms | 0 | 0 | 0 |
+
+1. Each row has fewer than 10 cases: not enough data for the targets.
+2. The yellow inside the portrait does not make the box weak here: the box score of the own rows is 0.68 in the median for the 6 measured kill rows and 0.48 for the 3 death rows, and the own frame has 3 of 3 parts in each row.
+3. The helper icon of this player is the small icon of the agent with the yellow portrait in the yellow helper frame. 0 events at the 8 such rows for all 3. 3 more helper rows have their frame left of the region.
+4. One player and one video. A thin own mark around this portrait is not in the set.
+
+## 60. Part C: what a port needs
+
+**Time.** numpy and OpenCV, 1 thread, 800 samples of h01 and h03.
+
+| Part | Time |
+|---|---|
+| The 3 frame parts for the 2 sides of one box (6 numbers) | 0.37 ms for each box |
+| Boxes with a score of 0.20 or more in one sample | 0.56 in the mean |
+| All features of one sample: the rule, the rule with a box limit of 0.20, the candidate | 12.2 ms, 12.1 ms, 12.4 ms |
+
+The box search is the largest part, as in round 3. The frame parts read about 900 pixels of the yellow map for one box. The Rust detector has a limit of 2 ms for one sample and uses 1.3 to 1.5 ms. The time in Rust is not measured.
+
+**Numbers near a limit on compressed video.** Second-best sample of each row of part B. Own rows: the 10% point. Look-alike rows: the median, and the values of the rows with a false event.
+
+| Number | Limit | Own kill rows, own death rows | Helper rows | Rows of the yellow portrait (killer, victim) | What the log of a live match must show |
+|---|---|---|---|---|---|
+| Top line | 0.25 | 0.67, 0.46 | 0.36 (it shows) | 0.00, 0.00. Rows with a false event: 0.42 to 0.65 | The value of each sample of each event. Live lines are sharp: own rows near 1.0 are expected. |
+| Bottom line | 0.25 | 0.66, 0.52 | 0.00 | 0.02, 0.04. Rows with a false event: 0.29 to 0.81 | The same |
+| Lower side | 0.35 | 0.78, 0.85 | 0.00 (0.17 at most) | 0.74, 0.70 (it shows) | The same |
+| Box score | 0.20 | 0.42, 0.30 | 0.14 | 0.16, 0.16. Rows with a false event: 0.22 to 0.41 | The value (the log has it) |
+| Box top minus row place top | no limit | 2 px in the median | 1 px | 1 px, 3 px | The value: an own row that is not at 2 px says that the scaler of the recorder gives another place |
+
+1. Each of these numbers depends on a video codec: the frame lines are 1 to 2 px thin. On live pictures the own values can be higher and the look-alike values can stay near 0. That is not measured.
+2. The values of a gap (the game picture between 2 rows) do not depend on the codec. So the fault of section 57 can show in the live recorder too.
+3. If the log of the first live matches has the 3 frame parts and the box top of each event of the rule and of the second set, the F8 presses of the owner say for each event if it is an own row. That is a measurement of the frame test on pictures with no compression, with no label work.
+
+**The region from x 0.68.** The left end of the own mark of each own kill row that any box finds (the arrow and the colours, no other test), on all data:
+
+| Clips | Own kill rows measured | Left end of the own mark, px from the left edge of the region: smallest, 1% point, 5% point, median | Rows with the mark 20 px or less from the edge |
+|---|---|---|---|
+| Not stretched (57 clips) | 388 | -3, 10, 32, 126 | 15 |
+| Round 5 (5 clips) | 49 | 24, 24, 54, 128 | 0 |
+| Stretched by 1.33 (x01) | 15 | 12, 12, 13, 76 | 2 |
+
+1. Rows that start left of x 0.68: 1 known row of 389 in the clips that are not stretched (the row of section 43, seen by eye), and 1 row whose arrow is 3 px outside and that is found. In the stretched picture: 1 row of 16 that no box finds, and 2 more at 12 to 14 px.
+2. The x that 99% of the own kill rows need: the 1% point is 10 px inside the region, so x 0.68 is enough for 99% of the rows of pictures that are not stretched, with 10 px (0.8% of the frame width) to spare. For each row of the set the region must start at about x 0.66.
+3. Each of the rows near the edge is in the montage of 2023. The new matches have no own kill row nearer than 24 px.
+4. Helper frames are further left than own marks: 3 of the 11 helper rows of m01 and 1 of the 2 of x01 have the helper frame at or left of the edge. A helper frame outside the region cannot give a false kill.
+
+## 61. Targets (eval.py)
+
+`scratch/ac15/eval.py` (private) first prints the 3 reference rows of the brief: the rule gives 59 of 60 kills with 2 false and 31 of 36 deaths with 0 false on the full matches of the report part of round 3, and 31 of 31 with 2 false and 25 of 27 with 2 false on part A of round 4. The second set gives 31 of 31 with 4 false and 27 of 27 with 0 false on part A. Each row is the same as in the brief. With the counting of part B the same rows are: 59 found and 1 late with 1 false, 31 with 0 false; 31 with 2 false, 25 found and 2 late with 0 false; 31 with 4 false, 27 with 0 false. The features of round 5 give the events of the rule and of the second set of the stored features of rounds 3 and 4 in 53 of 53 clips. Then it prints the rows below and exits with 1.
+
+| Target (part B: 4 new full matches, 1.20 hours) | The rule | The second set | The candidate | Status of the candidate |
+|---|---|---|---|---|
+| `Kill`: found or late | 100% | 100% | 100% | pass (proxy) |
+| `Kill`: false | 0.00 for each hour | 0.83 | 0.83 | pass (proxy) |
+| `Death`: found or late | 92.3% | 96.2% | 96.2% | pass (proxy). The rule: fail (proxy) |
+| `Death`: false | 0.83 for each hour | 3.33 | 2.50 | fail (proxy). The rule: pass (proxy) |
+| Events that are late | 1 | 3 | 3 | the count |
+| Helper rows with an event | 0 of 7 | 1 of 7 | 1 of 7 | not enough data (7 rows). With the clip of point 8: 1 of 15, fail (proxy). The rule: 0 of 15, pass (proxy) |
+| Rows of the teammate with the yellow portrait with an event | 1 of 40 | 5 of 40 | 4 of 40 | fail (proxy), all 3 |
+| Events from a row of a teammate while the player watches | 0 in 10.8 minutes | 0 | 0 | pass (proxy), all 3 |
+| Multi-kill clips with the default switches | 8 of 8, 8 right, 0 with no real multi-kill | the same | the same | not enough data (8 clips) |
+| `No detection` (black bars, layout test): false alarms | 0 in 72.0 minutes | 0 | 0 | pass (proxy) |
+
+| Target (part A: the data of rounds 1 to 4, the candidate against the rule) | Result | Status |
+|---|---|---|
+| Kills and deaths found or late, each group of clips: not fewer than the rule | 7 of 8 groups. The group "enemy colours": 59 kills against 60. | fail (proxy) by 1 kill |
+| False events, each group of clips: not more than the rule | 8 of 8 groups (1 against 4 in all) | pass (proxy) |
+| The stretched picture and the 1440p clip of round 4: not worse than the rule | the same events | pass (proxy) |
+| Time of the new picture features for one sample | 0.37 ms for each box, 0.56 boxes in a sample (numpy) | measured on the prototype |
+| Private test clips of rounds 1 to 4 (7 clips) | 10 of 10 kills, 1 of 1 death, 0 false, as the rule | not enough data |
+
+## 62. What the integrator and a port must know, and what is not measured
+
+1. The decision rule says that the rule stays. I see no reason against it in the misses: the candidate fails on a fault of its own (section 57), not on the counting.
+2. The rule is at the limit for false kills, not under it with a margin: 2 in 2.10 hours on the 7 full matches of today's game (0.95 for each hour), and 1 false death. Each of the 3 is at a row of section 52. The box limit of 0.30 holds most of these rows (104 of 107 in rounds 4 and 5), but a pale wall or a yellow lamp behind a row lifts the box over it.
+3. The frame of the own portrait is the right thing to test: an own frame has 3 of 3 parts in 90% of the own rows of part B, and on the data of rounds 1 to 4 the test stops each of the 52 look-alike rows at each box limit. The fault is the place of the lines. A next round can test the guard of section 58 or the place of the row from the plates on new matches. Those matches need pale maps and a teammate with the yellow portrait.
+4. The lower box limit of 0.20 needs the frame test, and the frame test is not ready. So the death rows stay with the rule too.
+5. The confirm limit of 3.0 s cost the second set and the candidate 1 death in part B (a flash of 2.0 s). For the rule a limit of 4.0 s changes 1 kill and 1 death on all data (393 against 392 kills found, 120 against 119 deaths found). Section 38 chose 3.0 s for the buffer of the recorder. That choice is for the integrator.
+6. A log line that costs nothing and answers the open question: the 3 frame parts, the yellow outside the end of the row, and the box top minus the row place top, for each event of the rule and of the second set (section 60).
+
+Not measured:
+
+1. The live recorder: each number of this round is a proxy.
+2. New private test clips: none appeared.
+3. The helper rows of the 4 full matches (7) and the multi-kill clips (8) are under 10 cases.
+4. Both matches with the teammate with the yellow portrait are from 1 uploader. The player with the yellow portrait: 1 video of 12 minutes.
+5. The version of section 58 on matches that nobody looked at.
+6. The frame test on a source of 1440p with a helper row (2 rows in q01, both with 0 parts) and on a stretched picture.
+7. The time of the frame parts in Rust.
+8. `Ace`, `Clutch`, other game modes: not in this round.
