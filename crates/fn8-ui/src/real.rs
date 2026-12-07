@@ -2398,7 +2398,7 @@ mod tests {
         let deleted = recorder
             .replace_highlights(&newer, std::slice::from_ref(&unused))
             .unwrap();
-        assert_eq!(deleted, [unused.clone()]);
+        assert_eq!(deleted, std::slice::from_ref(&unused));
         assert!(matches!(
             backend.touch_clip(&unused),
             Err(BackendError::NotFound(_))
@@ -2433,7 +2433,11 @@ mod tests {
 
         backend.hold_clip(&oldest).unwrap();
         let gone = recorder.enforce_highlights_cap(2_000, &bin).unwrap();
-        assert_eq!(gone, [second.clone()], "the next oldest clip went");
+        assert_eq!(
+            gone,
+            std::slice::from_ref(&second),
+            "the next oldest clip went"
+        );
         assert!(oldest.is_file());
         assert!(fixture.recycler.binned(&second).is_file());
         assert_eq!(listed(&backend), ["newest", "oldest"]);
@@ -2442,7 +2446,7 @@ mod tests {
         let gone = recorder.enforce_highlights_cap(1_000, &bin).unwrap();
         assert_eq!(
             gone,
-            [oldest.clone()],
+            std::slice::from_ref(&oldest),
             "after the editor closed, the clip can go"
         );
         assert_eq!(listed(&backend), ["newest"]);
