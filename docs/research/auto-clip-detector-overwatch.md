@@ -4,6 +4,8 @@ Date: 2026-12-07. This document is research. It adds no product code. The tools 
 
 Each number from a public video is a `proxy`: the video is compressed, and it is not a frame of the fn8 recorder. `E` is an elimination, `F` is a final blow, and `D` is a death of the player.
 
+Section 18 is the review of round 1 by the integrator, with the decisions.
+
 ## 1. Short answers
 
 **Is the picture method ready for this game? No, not in round 1.** The rule was frozen. Then it ran 1 time on 4 full matches that nobody looked at before (0.89 hours).
@@ -382,3 +384,57 @@ This is research code, not the cost of a port. The Rust detector of Valorant has
 2. The order: tune part and private clip, then the frozen rule, then the labels of r1 to r4 with a copy, then 1 run with a saved output, then the look at the misses, then the changed rule with its frozen copy, then the labels of r5 with a copy, then 1 run of each rule on r5.
 3. I did not open the source code or the program files of another recorder or kill detector.
 4. Files (private): `scratch/ac16/README.md` lists each file. The proof is `eval_report_first.txt`. The run on r5 is `eval_r5_first.txt` and `eval_after_r5_first.txt`.
+
+## 18. Review of round 1 by the integrator (2026-12-07)
+
+The integrator ran `eval.py` again, ran the frozen rule file again on the region videos, counted the events with a count of its own, checked the labels with 2 scans that use no rule, and looked at the sheets. Each number is a proxy (public videos).
+
+1. What the checks say.
+   1. `eval.py` again, for the frozen rule (r1 to r4, r5, r1 to r5) and for the changed rule (the same 3 sets, the tune part, the private test clips): no line differs from the saved outputs.
+   2. The frozen rule and the changed rule are equal to their frozen copies. The labels of r1 to r4 did not change after the first run.
+   3. The order of the first run, from the file times and from the work log of the delegate. The frozen copy came 98 s after the last change of the rule. The first label sheet of the report part came 14 s after the frozen copy. The copy of the labels came 6.6 minutes after that sheet. The output of the first run came 8.6 minutes after the copy of the labels, and the sheets with the misses 49 s after the output. No label sheet, no picture for a look and no feature file of r1 to r4 is older than the frozen copy.
+   4. One change of the counting came between the frozen copy and the first run. An elimination that the game gives to the player after the death of the player is a label (2 cases, before the kill cam starts). So its event is found, and it is not an event in a span. I agree: the box is in the notice of the player. Section 4 names the 2 cases. Section 7 does not name the change.
+   5. A full run of the frozen rule file on the region videos of r1 to r5 (7,838 samples) gives the events that `eval.py` counts.
+   6. A count of my own (each label takes the nearest free event) gives the numbers of sections 8 and 10, for both rules.
+   7. The labels. The labels of the 4 matches of the first run were made in 7 minutes, so I checked them with tools of my own.
+      1. Eliminations: a scan with a plain red mask and no icon test finds a red thing at 101 of the 102 labels. The 1 other label is a real box in front of a red background. At no label, the scan gives 38 groups of 2 samples or more. I looked at each: 0 elimination boxes (parts of the maps, status notices, prompts of the game).
+      2. Deaths: a scan with a plain grey mask gives 8 groups at no label. I looked at each: 0 death boxes.
+      3. By eye, one match (r3): 20 of 20 elimination labels show an elimination box, 6 of 6 death labels show the death box, and 14 of 15 labels of an `ASSIST` box with no elimination show that box.
+      4. By eye, one match (r4): I read the kill feed 1.0 s after each of the 21 elimination labels. 21 of 21 labels (a final blow or not) agree with what I read.
+      5. Not checked by me: the final blow labels of the 3 other matches, the labels of r5 and of the tune part, the spans.
+   8. The sheets with the misses show the 33 items of the first run. What I see agrees with section 9. The 3 pictures of the parts have each name covered.
+   9. r5 and the changed rule. The work log gives this order: the labels of r5 by eye, then 7 more minutes of changes of the box tracker of the changed rule (made with r1 to r4 and the private test clip), then the frozen copy, then the run. No rule ran on r5 in that time, and no feature file of r5 existed. But the reader knew each notice of r5 at the last changes. So r5 is a first sign for the changed rule. It is not a clean proof. Read "clean for r5" in section 10 with this limit.
+   10. A correction of section 8. It says "0 errors" for the tune part and "36 errors" for the first run. The tables give 1 error for the tune part (1 elimination with no event) and 33 for the first run: 19 labels with no event and 14 false events.
+
+2. **Decision: no port follows this round.** No kind is ready, by the definition of the brief and by its purpose. With an elimination as the kill, 9 of the 44 `Multi-kill` clips of the first run have a count that is too high, and 2 clips show no real multi-kill. The label of a clip is a promise, and this rule breaks it.
+
+3. What the round says about the method, for each kind.
+   1. **Elimination.** The sign is good: one red box with the skull for each elimination, in the notice of the player only. It needs no name and no kill feed. The frozen rule found 99 of 102. Its 11 false events come from the rule, not from the sign: 5 from the box tracker, 4 from `ASSIST` boxes, 2 from the first second of the kill cam. The changed rule shows that each cause has an answer (2 false events on the same 4 matches, 0 on r5). That is not a proof. The icon test has no margin (section 10), so the next round needs a better one.
+   2. **Death.** The sign is good: the grey box. The frozen rule found 22 of 25, and each of its 5 errors has a simple cause. The changed rule made no error on 32 deaths. 7 of them are from the match that the changes did not see.
+   3. **Final blow.** It needs the test for the own row, and the rule loses too many rows: it found 33 of 46 in the first run, and 8 of 11 with the changed rule on r5.
+
+4. The direction of the owner for the own row: compare the name and the hero at the bottom left with the kill feed row.
+   1. As a test of "whose row is it", the name made no error of the kind that gives a wrong clip. 0 rows of another player passed in the 4 matches of the first run, and r5 has no false final blow. A teammate with a name of the same length and the same first letter stayed below the limit.
+   2. The rule loses final blows in 2 ways. In 2 matches it took a part of the health bar for the name (15 of the 22 misses of r1 to r5). This is a fault of the code that finds the name, and the changed rule does not have it. And a row has a low score while it comes in, so it passes up to 3.0 s late. Then the rule cannot say which box the row belongs to.
+   3. The rule did not use the hero. The hero icon of the killer is beside the name in the row, so it is an option for the next round: learn the icon from the rows that pass the name test, and forget it when the portrait at the bottom left changes. Not measured.
+   4. An option for the late rows, not measured: follow each new row of the kill feed from its first sample (a new row comes at the top), and give a row that passes the name test later the time of its first sample. The recorder permits 3.0 s for this.
+   5. The name test is necessary only if a `Kill` is a final blow. An elimination and a death need no name.
+
+5. The count of the clips is a design question, apart from the detector (section 12). With the default switches and an elimination as the kill, this game gives 43 clips for each hour: 2 eliminations in 30 s are the normal case of a team fight. From the labels of the 75 default clips: 3 kills or more give about 25 clips for each hour, and 4 or more give about 7.5. With a final blow as the kill: 16 clips for each hour, about 5 with 3 or more, and under 1 with 4 or more. For comparison, the Valorant rule gave 12 `Multi-kill` clips for each hour on 11 matches (`docs/research/auto-clip-detector.md`, section 63). The owner decides what a `Kill` is in this game, and from which count a clip is a `Multi-kill`.
+
+6. Round 2 is not started. It waits for the answers of the owner. Its plan now:
+   1. The start is the changed rule, frozen as it is.
+   2. New full matches from 3 or more uploaders who are not in this round, and 2 matches at most from one uploader. 1 clip with other team colours. Private test clips of play, if they exist.
+   3. Eliminations: a better test for the skull icon, and the first second of the kill cam.
+   4. Final blows, only if the owner wants them as the kill: points 4.3 and 4.4, and the name of the target in the box against the name of the target in the row (section 10).
+   5. The same proof: the frozen rule, then the labels with a copy, then 1 run. No change of a rule after the labels of a match. The labels get a check with a scan that uses no rule (point 1.7).
+
+7. No yes of the owner for a part of the picture is asked now. The parts can change in round 2, and no code reads them. An elimination and a death need the notice part and one band of the feed part (section 6).
+
+8. For a port, later. The index file of fn8 names the game `Overwatch` (`crates/fn8-games/index.toml`), so its detector has that name. The recorder has 1 region now, the kill feed of Valorant. A second game needs a set of regions for each game.
+
+9. Lessons.
+   1. The proof on matches that nobody looked at did its work again: the rule had 1 error on its tune part and 33 errors on the first run.
+   2. Labels by eye are a look. A rule must not change after the labels of a match that proves it. The brief of the next round says so for a spare match too.
+   3. Labels that one reader makes fast need a second check. A scan with a plain colour mask and a look at each group at no label is cheap. It found no error here.
+   4. "2 uploaders or more" was not enough: 3 of the 4 matches of the first run come from one uploader. The next brief sets the largest count for one uploader.
