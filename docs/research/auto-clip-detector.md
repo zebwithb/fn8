@@ -4,7 +4,7 @@ Date: 2026-12-07. Research only. No product code changed.
 
 Round 2 (WP-AC4, sections 12 to 25) measures ace, clutch, round boundaries, `No detection` and a changed kill and death rule on a larger set.
 
-Round 3 (WP-AC12, sections 27 to 37) labels full matches, changes the kill and death rule for the causes of section 26, and measures a moved kill feed.
+Round 3 (WP-AC12, sections 27 to 37) labels full matches, changes the kill and death rule for the causes of section 26, and measures a moved kill feed. Section 38 is the review of round 3 by the integrator, with the decisions for the port.
 
 Question: can fn8 find the moments that the owner chose (kill, multi-kill, ace, clutch, death) in its own recording, with no program part in the game, at a low cost?
 
@@ -835,7 +835,7 @@ Open points:
 4. A stretched picture (factor 1.22) gives right events and no alarm. A 4:3 picture stretched to 16:9 (factor 1.33) and a death in a stretched picture are not measured. The box widths of 38 and 41 px are for a picture that is not stretched.
 5. A performance graph of the game over row places 4 and 5 (f02): the rule found each kill and each death of f02. A row that is only at these places for its whole life is not in the set.
 6. Not measured: a colour-blind mode (the colour test needs the teal and the red of the plates), a resolution over 1080p in round 3, Swiftplay and Spike Rush with labels.
-7. Deathmatch gives events (15 kills and 10 deaths in 3 minutes). The owner chose standard matches first. The engine needs a rule for other modes.
+7. Deathmatch gives events (15 kills and 10 deaths in 3 minutes). The measurement used standard matches. The engine needs a rule for other modes.
 8. `Ace`, `Clutch` and round boundaries were not in this round.
 
 What the first match of the owner with the feature must show, because no public video can show it:
@@ -846,3 +846,43 @@ What the first match of the owner with the feature must show, because no public 
 4. A row in which the player is the helper (an assist) gives no event.
 5. `No detection` stays off for a whole match, and the layout test sees rows end at x 394 to 397 with the scaler of the recorder.
 6. The time of the detector in Rust for one sample (limit 2 ms), and the FPS cost of the read of the region.
+
+## 38. Review of round 3 by the integrator (2026-12-07)
+
+The integrator ran `eval.py` again, computed features again from the region videos, looked at the sheet with the misses, and checked labels with a scan of his own. Each number is a proxy (public videos), if the text does not say "private test clips".
+
+1. What the checks say.
+   1. `eval.py` again: exit code 1 and the same 30 lines as the delegate reports.
+   2. The rule file is equal to its copy from before the final run. The file times put its last change before the first output of the final run.
+   3. The features of 2 matches of the report part (f03 and v2: 3,648 samples), computed again from the region videos with the rule file: 0 differences to the stored features.
+   4. A copy of the tracker that records each row gives the same events as the rule on the 6 full matches.
+   5. Labels. A scan that does not use the box (the arrow value of section 30 at the 2 ends of each row of any player, 0.5 or more, all 6 row places) finds 19 of 19 labels of f01, 13 of 13 of f03 and 26 of 32 of f02. Outside the label windows it gives 21 groups of 2 or more samples. I looked at each group: 0 own rows (walls, objects of the game, rows of other players, the card of the killer). By eye on strips: the 6 labels of f02 that the scan did not find, all 13 labels of f03, and the new kill label of f01 (398 s) are real own rows. The scan cannot see an own row with an arrow value under 0.5 in each sample.
+   6. A correction of section 26: f01 has 11 kills, not 10. The kill at 398 s is under the COMBAT REPORT panel. The review of round 2 looked only at the events of the rule.
+
+2. The rule of round 3 is better than the rule of the crate in each number of the report part (section 31): 59 of 60 kills against 56, 2 false kills against 5, 31 of 36 deaths against 27, 0 false deaths against 7, 0 second events against 2, 22 of 22 multi-kill clips with the right count against 18. The rule was fixed before its final run. **Decision: a package ports the rule of round 3 with the numbers of section 30 (WP-AC13).**
+
+3. What the 2 false kills mean for the product.
+   1. The false kill of f03 is a real kill with an event 1.0 s late. The clip rule waits 4 s, so the clip is right. For the product the count is 60 of 60 kills.
+   2. The false kill of v2 (the row of a teammate on an orange wall) is a fault: 1 wrong clip `2 KILLS` in 1.03 hours with the default switches. The rule of the crate gives 1 such clip in the same hours, 3 clips with a wrong count and 1 missing clip.
+
+4. The deaths of f03. The 5 missed deaths are real own death rows with a clear outline and a clear arrow. In f03 the game shows a label of 2 letters in the place of the own name. By my reading this is a privacy setting of the game, so it is not a rare case (not verified). The box is the weak part, as section 36 says. The lower box limit of section 36 is not a clean result. **Decision: the port does not use it for clips. Round 4 (WP-AC14) confirms it on new matches. The port runs it beside the rule on the same pictures and gives its events to the log only (point 8).** f02 and f03 are not a clean report part for a later round: the delegate and I looked at their misses.
+
+5. A limit that the recorder needs, and that round 3 does not have. The recorder closes a clip when no earlier event can still come. In the rule of round 3 a row with no event can live long: 169 such rows in the 6 full matches (1.61 hours), 10 of them for more than 3 s, the longest for 4.5 s, and each stays 1.5 s more in the tracker. For this time the recorder cannot close a clip. Its buffer keeps 5 s more than the clip length, so a clip can lose its first second. Each of the 153 events of the full matches is confirmed 1.5 s (149 events) or 2.0 s (4 events) after the first sample of its row. **Decision: a row gives an event only if it is confirmed 3.0 s or less after its first sample.** Measured with this limit: no change in the 6 full matches and in the tune part. All report data: 125 of 131 kills (126 with no limit: 1 kill of a short clip is confirmed later). A limit of 4.0 s changes no count, but it leaves too little of the 5 s. I chose 3.0 s with a look at both parts, so it is not a clean number. It can only remove events.
+
+6. The layout test (test F). It fails the limit of 30 s in 1 of 4 matches. For the product the time is not the risk: with a moved kill feed the rule loses events, and no death is a kill. The risk is a false alarm, because `No detection` stops Highlights. 0 false alarms in 118.8 minutes is a proxy. **Decision: the port computes the test. The recorder writes it to the log and does not show `No detection` for it, until matches of the owner show 0 false alarms. Then the contract gets a third reason and the app gets a third tooltip.**
+
+7. Not measured, and a risk for players with other settings than the test set:
+   1. The game has a setting for the enemy colour (4 values). If it changes the colour of the enemy plate in the kill feed, the colour test of round 3 finds no own row for some values, and no test says so (not verified: round 4 finds it out). The rule of the crate has no test of the enemy colour.
+   2. A 4:3 picture stretched to 16:9 (factor 1.33): the box has another width, and the layout test does not fire for a stretched picture (section 32).
+   3. Deathmatch: 25 events in 3 minutes. With the default switches this gives many clips. No rule exists yet. This is a design question for later, not a part of the port.
+
+8. What the port adds for the first matches of the owner (section 37 asks for it):
+   1. For each event: the count of its samples, the count with the arrow, the smallest and the largest box score, arrow value and colour values of its row, and the spread of its plate boundary.
+   2. A second set of numbers (box 0.20, 3 of the 4 samples with the arrow) on the same pictures. Its events go to the log only. They never make a clip.
+   3. The state of the layout test.
+
+   In a test match the owner presses F8 after each kill and each death. The log then holds the F8 times, the events of the rule and the events of the second set: a measurement on pictures with no compression, with no label work.
+
+9. A changed sentence of section 37, point 7: the owner did not choose standard matches. The measurement used them.
+
+10. Round 4 (WP-AC14), research only: new full matches for the rule of round 3 and for the second set of numbers (both fixed before the run), the enemy colour setting, a short own name, a picture stretched by 1.33 with deaths, and a source above 1080p.
