@@ -18,7 +18,10 @@ use windows::Win32::System::ProcessStatus::{
     EmptyWorkingSet, GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
 };
 use windows::Win32::System::SystemInformation::GetLocalTime;
-use windows::Win32::System::Threading::{CreateMutexW, GetCurrentProcess, GetProcessTimes};
+use windows::Win32::System::Threading::{
+    CreateMutexW, GetCurrentProcess, GetProcessTimes, OpenProcess, PROCESS_SYNCHRONIZE,
+    WaitForSingleObject,
+};
 use windows::core::{BOOL, PCWSTR};
 
 /// The one-copy lock of fn8: a named mutex in the Windows session of the user. Only one
@@ -169,6 +172,20 @@ pub fn route_ctrl_c(tx: Sender<()>) -> anyhow::Result<()> {
     // SAFETY: `on_console_ctrl` is a valid handler for the life of the process.
     unsafe { SetConsoleCtrlHandler(Some(on_console_ctrl), true) }?;
     Ok(())
+}
+
+/// Waits until process `pid` ended, at most `limit`. A process that is gone, or that fn8
+/// cannot open, does not wait.
+pub fn wait_for_exit(pid: u32, limit: Duration) {
+    // SAFETY: opens the process for waiting only; the handle is closed below.
+    let Ok(process) = (unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) }) else {
+        return;
+    };
+    let ms = u32::try_from(limit.as_millis()).unwrap_or(u32::MAX - 1);
+    // SAFETY: `process` is a valid handle with `SYNCHRONIZE` for the wait.
+    let _ = unsafe { WaitForSingleObject(process, ms) };
+    // SAFETY: `process` came from `OpenProcess` and is closed once, here.
+    let _ = unsafe { CloseHandle(process) };
 }
 
 #[cfg(test)]

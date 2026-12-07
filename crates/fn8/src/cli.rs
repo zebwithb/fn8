@@ -19,6 +19,7 @@ Usage:
       [--library-db <path>] [--no-sound] [--no-clipboard] [--no-tray]
       [--synthetic] [--capture-foreground] [--save-after <s>] [--run-for <s>]
       [--pipe <name>] [--no-ipc] [--test-fault <kind>@<s>] [--test-vendor <id>] [--console]
+      [--after <pid>]
   fn8 --self-test
 
 Flags:
@@ -57,13 +58,16 @@ Flags:
                       example 0x8086 (tests of a GPU without a video encoder).
   --console           Print each line on the console (stdout) instead of the log file
                       %LOCALAPPDATA%\\fn8\\logs\\fn8.log (tests, and fn8 as a service).
+  --after <pid>       Wait until this process ends, at most 20 s, then start. The tray item
+                      Restart starts the new fn8 with it.
   --self-test         Test the video encoder of this PC and exit: list the GPUs, encode 3 s of
                       a test pattern (1080p60) with each codec of the GPU at two speeds into a
                       temp folder, check and delete the files, print a report. No window, no
                       screen capture, no sound, no microphone. Exit code 0 when all pass.
   --help              Show this text.
 
-Stop fn8 with Ctrl+C, the tray menu, or the Quit request on the pipe (fn8-update sends it).
+Stop fn8 with Ctrl+C, Exit in the tray menu, or the Quit request on the pipe (fn8-update sends
+it). Restart in the tray menu starts fn8 again.
 Only one fn8 runs for each user: a second copy exits with code 2.";
 
 /// A failure that `--test-fault` makes in a `--synthetic` run, so tests can check the
@@ -139,6 +143,8 @@ pub struct Args {
     pub self_test: bool,
     /// `--console`: lines to stdout, `tracing` messages to stderr, no log file.
     pub console: bool,
+    /// `--after <pid>`: wait until this process ended before the start (`Restart`).
+    pub after: Option<u32>,
     /// `--help`.
     pub help: bool,
 }
@@ -228,6 +234,7 @@ where
                 })?);
             }
             "--self-test" => parsed.self_test = true,
+            "--after" => parsed.after = Some(number(&value("--after")?, "--after")?),
             "--console" => parsed.console = true,
             "--help" | "-h" | "/?" => parsed.help = true,
             other => return Err(format!("unknown flag {other}. Run fn8 --help")),
@@ -240,6 +247,27 @@ where
         return Err("--test-vendor needs --synthetic".into());
     }
     Ok(parsed)
+}
+
+/// The flags of the copy that the tray item `Restart` starts: the flags of this copy
+/// (`args`, after the program name) without its own `--after`, and `--after <pid>` (this
+/// process).
+pub fn restart_args<I>(args: I, pid: u32) -> Vec<String>
+where
+    I: IntoIterator<Item = String>,
+{
+    let mut out = Vec::new();
+    let mut it = args.into_iter();
+    while let Some(arg) = it.next() {
+        if arg == "--after" {
+            it.next();
+        } else {
+            out.push(arg);
+        }
+    }
+    out.push("--after".into());
+    out.push(pid.to_string());
+    out
 }
 
 fn test_fault(spec: &str) -> Result<(TestFault, Duration), String> {
@@ -425,5 +453,19 @@ mod tests {
         ] {
             assert!(parse(line).is_err(), "{line} was accepted");
         }
+    }
+
+    /// The tray item `Restart` starts fn8 with the same flags and `--after <pid>`; a flag
+    /// `--after` of the old copy does not stay.
+    #[test]
+    fn restart_args_keep_the_flags_and_name_the_old_process() {
+        let old = ["--console", "--after", "7", "--seconds", "45"].map(String::from);
+        assert_eq!(
+            restart_args(old, 1234),
+            ["--console", "--seconds", "45", "--after", "1234"]
+        );
+        assert_eq!(restart_args(Vec::new(), 9), ["--after", "9"]);
+        assert_eq!(parse("--after 1234").unwrap().after, Some(1234));
+        assert!(parse("--after x").is_err());
     }
 }

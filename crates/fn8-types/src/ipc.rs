@@ -36,9 +36,51 @@ pub enum Request {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
     Status(Status),
-    ClipSaved { path: PathBuf, bytes: u64 },
+    ClipSaved {
+        path: PathBuf,
+        bytes: u64,
+    },
     HotkeyPressed,
-    Error { message: String },
+    Error {
+        message: String,
+    },
+    /// The tray of the recorder asks the connected app to show its window (`Open fn8`, a
+    /// click on the icon) on `screen` (`Settings`), or on the screen that it shows when
+    /// `screen` is `None`. An app of an older version logs the line and ignores it.
+    ShowWindow {
+        #[serde(default)]
+        screen: Option<Screen>,
+    },
+    /// The tray item `Exit`: the recorder stops, and the app closes too.
+    Exit,
+}
+
+/// A screen of the app that the tray can open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Screen {
+    Library,
+    Settings,
+}
+
+/// Whether the running buffer gets video (`docs/workplan/WP-R3.md`, item 4). JSON: an
+/// object with the tag `kind`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum BufferHealth {
+    /// No buffer runs. Also the value of a recorder of an older version.
+    #[default]
+    Idle,
+    /// The buffer runs and waits for its first video packet.
+    Starting,
+    /// Video packets arrive.
+    Ok,
+    /// No video packet came for 5 s (`reason`): fn8 started the buffer again once, and
+    /// packets arrive again. It goes back to `ok` after 60 s without a new stall.
+    Restarted { reason: String },
+    /// No video packet came again after the restart: the buffer stopped, and `state` is
+    /// `error` with the same `reason`.
+    Failed { reason: String },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,6 +111,15 @@ pub struct Status {
     /// was none. A recorder of an older version sends no such field: it reads as `None`.
     #[serde(default)]
     pub last_press: Option<KeyPress>,
+    /// Whether the running buffer gets video. A recorder of an older version sends no such
+    /// field: it reads as `idle`.
+    #[serde(default)]
+    pub health: BufferHealth,
+    /// The version of the running recorder (`version.json` next to `fn8.exe`, else the
+    /// version of the crate), for example `0.1.238`. The app starts a recorder of another
+    /// version again. A recorder of an older version sends no such field: it reads as "".
+    #[serde(default)]
+    pub version: String,
 }
 
 /// One press of the save key, as the recorder saw it (`docs/workplan/WP-LG1.md`).
@@ -227,5 +278,63 @@ mod tests {
         })
         .unwrap();
         assert_eq!(text, r#"{"kind":"save_failed","reason":"disk full"}"#);
+    }
+
+    /// WP-R3: the health and the version of the recorder, and the 2 events of the tray. An
+    /// app reads the status of an older recorder, and an older app reads the new status.
+    #[test]
+    fn health_version_and_the_tray_events_go_over_the_pipe() {
+        let old = r#"{"state":"buffering","game":null,"clip_seconds":30,"limit_bytes":20000000,"encoder":"","error":null}"#;
+        let status: Status = serde_json::from_str(old).unwrap();
+        assert_eq!((status.health, status.version.as_str()), (BufferHealth::Idle, ""));
+
+        let new = Status {
+            state: RecorderState::Error,
+            error: Some("no video packet for 5 s after a restart".into()),
+            health: BufferHealth::Failed {
+                reason: "no video packet for 5 s after a restart".into(),
+            },
+            version: "0.1.240".into(),
+            ..Status::default()
+        };
+        let text = serde_json::to_string(&Event::Status(new.clone())).unwrap();
+        assert!(
+            text.contains(r#""health":{"kind":"failed","reason":"no video packet for 5 s after a restart"}"#),
+            "{text}"
+        );
+        assert!(text.contains(r#""version":"0.1.240""#), "{text}");
+        assert_eq!(
+            serde_json::from_str::<Event>(&text).unwrap(),
+            Event::Status(new)
+        );
+        let old: OldStatus =
+            serde_json::from_str(text.replacen(r#""type":"status","#, "", 1).as_str()).unwrap();
+        assert_eq!(old.state, RecorderState::Error);
+
+        for (health, json) in [
+            (BufferHealth::Starting, r#"{"kind":"starting"}"#),
+            (BufferHealth::Ok, r#"{"kind":"ok"}"#),
+            (
+                BufferHealth::Restarted {
+                    reason: "no video packet for 5 s".into(),
+                },
+                r#"{"kind":"restarted","reason":"no video packet for 5 s"}"#,
+            ),
+        ] {
+            assert_eq!(serde_json::to_string(&health).unwrap(), json);
+        }
+
+        let show = Event::ShowWindow {
+            screen: Some(Screen::Settings),
+        };
+        assert_eq!(
+            serde_json::to_string(&show).unwrap(),
+            r#"{"type":"show_window","screen":"settings"}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<Event>(r#"{"type":"show_window"}"#).unwrap(),
+            Event::ShowWindow { screen: None }
+        );
+        assert_eq!(serde_json::to_string(&Event::Exit).unwrap(), r#"{"type":"exit"}"#);
     }
 }

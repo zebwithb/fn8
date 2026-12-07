@@ -21,10 +21,10 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CHILDID_SELF, DispatchMessageW, EVENT_SYSTEM_FOREGROUND, GetForegroundWindow, GetWindowRect,
-    GetWindowThreadProcessId, IsIconic, MSG, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx,
-    OBJID_WINDOW, PM_REMOVE, PeekMessageW, QS_ALLINPUT, TranslateMessage, WINEVENT_OUTOFCONTEXT,
-    WINEVENT_SKIPOWNPROCESS,
+    CHILDID_SELF, DispatchMessageW, EVENT_SYSTEM_FOREGROUND, GetClientRect, GetForegroundWindow,
+    GetWindowRect, GetWindowThreadProcessId, IsIconic, MSG, MWMO_INPUTAVAILABLE,
+    MsgWaitForMultipleObjectsEx, OBJID_WINDOW, PM_REMOVE, PeekMessageW, QS_ALLINPUT,
+    TranslateMessage, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
 };
 use windows::core::Error as WinError;
 
@@ -85,6 +85,19 @@ pub fn is_fullscreen(window_rect: Rect, monitor_rect: Rect) -> bool {
         && window_rect.top <= monitor_rect.top + FULLSCREEN_SLACK_PX
         && window_rect.right >= monitor_rect.right - FULLSCREEN_SLACK_PX
         && window_rect.bottom >= monitor_rect.bottom - FULLSCREEN_SLACK_PX
+}
+
+/// The smallest client area (width, height) of a window that counts as fullscreen. A smaller
+/// window is never a game of an unknown program, also when its rectangle covers the monitor:
+/// a remote desktop client measured 450 x 220 when fn8 took it for a game (WP-R3).
+const MIN_FULLSCREEN_CLIENT: (u32, u32) = (640, 360);
+
+/// The fullscreen flag of `GameEvent::Foreground`: [`is_fullscreen`] of the window rectangle,
+/// and a client area of at least [`MIN_FULLSCREEN_CLIENT`].
+fn counts_as_fullscreen(window_rect: Rect, client: (u32, u32), monitor_rect: Rect) -> bool {
+    client.0 >= MIN_FULLSCREEN_CLIENT.0
+        && client.1 >= MIN_FULLSCREEN_CLIENT.1
+        && is_fullscreen(window_rect, monitor_rect)
 }
 
 /// Returns whether the process with `pid` is running with an elevated (administrator) token.
@@ -531,7 +544,20 @@ fn is_hwnd_fullscreen(hwnd: HWND) -> bool {
         return false;
     }
 
-    is_fullscreen(Rect::from(win_rect), Rect::from(monitor_info.rcMonitor))
+    let mut client = RECT::default();
+    // SAFETY: `GetClientRect` writes the client area of `hwnd` into `client`.
+    if unsafe { GetClientRect(hwnd, &mut client) }.is_err() {
+        return false;
+    }
+    let size = (
+        (client.right - client.left).max(0) as u32,
+        (client.bottom - client.top).max(0) as u32,
+    );
+    counts_as_fullscreen(
+        Rect::from(win_rect),
+        size,
+        Rect::from(monitor_info.rcMonitor),
+    )
 }
 
 #[cfg(test)]
@@ -599,6 +625,25 @@ mod tests {
         assert!(!is_fullscreen(
             Rect::new(0, 0, 1920, 1080),
             Rect::new(0, 1080, 1920, 1080)
+        ));
+    }
+
+    /// WP-R3: a window with a client area below 640 x 360 is never fullscreen, also when its
+    /// rectangle covers the monitor. A game window of 640 x 360 or more still is.
+    #[test]
+    fn a_small_client_area_is_never_fullscreen() {
+        let monitor = Rect::new(0, 0, 2560, 1440);
+        let covers = Rect::new(0, 0, 2560, 1440);
+        assert!(!counts_as_fullscreen(covers, (450, 220), monitor));
+        assert!(!counts_as_fullscreen(covers, (639, 1440), monitor));
+        assert!(!counts_as_fullscreen(covers, (2560, 359), monitor));
+        assert!(counts_as_fullscreen(covers, (640, 360), monitor));
+        assert!(counts_as_fullscreen(covers, (2560, 1440), monitor));
+        // A large client area does not make a window fullscreen.
+        assert!(!counts_as_fullscreen(
+            Rect::new(0, 0, 1920, 1080),
+            (1920, 1080),
+            monitor
         ));
     }
 

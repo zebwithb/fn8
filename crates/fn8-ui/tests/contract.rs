@@ -1077,6 +1077,18 @@ fn fixtures_match_the_rust_types() {
                     buffer_on: false,
                     result: fn8_types::ipc::PressResult::BufferOff,
                 }),
+                health: fn8_types::ipc::BufferHealth::Idle,
+                ..status.clone()
+            }),
+        },
+        // WP-R3: the health check stopped the buffer after a second stall.
+        UiEvent::Status {
+            status: Some(Status {
+                state: RecorderState::Error,
+                error: Some("no video packet for 5 s after a restart".into()),
+                health: fn8_types::ipc::BufferHealth::Failed {
+                    reason: "no video packet for 5 s after a restart".into(),
+                },
                 ..status.clone()
             }),
         },

@@ -1,25 +1,20 @@
-//! System tray icon state machine, tooltip formatting, menu command handling, and shell helpers.
+//! System tray icon state machine, tooltip formatting, and the actions of the tray commands.
 //!
-//! All state transitions, tooltip truncation, and menu dispatch live in pure functions so unit
-//! tests can verify them without creating a visible tray icon or opening Explorer or an editor.
+//! All state transitions, tooltip truncation, and the command mapping live in pure functions
+//! so unit tests can verify them without creating a visible tray icon or starting the app.
 
-use std::fs::OpenOptions;
-use std::io::Write;
-use std::os::windows::ffi::OsStrExt;
+use std::os::windows::process::CommandExt;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
-use crate::out::say;
 use anyhow::Context;
-use fn8_shell::{Tray, TrayCommand, TrayIcons};
-use fn8_types::config::Config;
+use fn8_shell::{BufferMode, Tray, TrayCommand, TrayIcons};
 use fn8_types::events::RecorderState;
-use windows::Win32::System::Com::{
-    COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
-};
-use windows::Win32::UI::Shell::ShellExecuteW;
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-use windows::core::{PCWSTR, w};
+use fn8_types::ipc::Screen;
+use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
+
+use crate::control::BufferAction;
 
 static ICON_OFF: &[u8] = include_bytes!("../../../assets/tray/off.ico");
 static ICON_AUTO: &[u8] = include_bytes!("../../../assets/tray/auto.ico");
@@ -244,14 +239,12 @@ pub enum TrayEvent {
     VideoStopped(String),
     /// The buffer was stopped by the user.
     BufferStopped,
-    /// The user requested shutdown (Quit menu or Ctrl+C).
-    Quit,
 }
 
 /// Side effect to apply to [`fn8_shell::Tray`] after a [`TrayStateMachine`] transition.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TrayEffect {
-    /// Update the icon, tooltip, status menu line, and "Buffer on" check mark.
+    /// Update the icon and the tooltip.
     SetState {
         /// New recorder state.
         state: RecorderState,
@@ -276,7 +269,6 @@ pub struct TrayStateMachine {
     audio_label: String,
     buffer_running: bool,
     off_notice_active: bool,
-    quit_requested: bool,
     /// The reason of the last save or video error.
     error: String,
 }
@@ -294,7 +286,6 @@ impl TrayStateMachine {
             audio_label: String::new(),
             buffer_running: false,
             off_notice_active: false,
-            quit_requested: false,
             error: String::new(),
         }
     }
@@ -333,33 +324,12 @@ impl TrayStateMachine {
         &self.tooltip
     }
 
-    /// Whether the recorder buffer is currently running.
-    pub const fn is_buffer_running(&self) -> bool {
-        self.buffer_running
-    }
-
-    /// Whether the "Buffer on" tray menu item is currently checked.
-    pub const fn is_buffer_checked(&self) -> bool {
-        matches!(self.state, RecorderState::Buffering | RecorderState::Saving)
-    }
 
     /// Whether the temporary 1-second "buffer is off" error notice is active.
     pub const fn off_notice_active(&self) -> bool {
         self.off_notice_active
     }
 
-    /// Whether shutdown was requested.
-    pub const fn quit_requested(&self) -> bool {
-        self.quit_requested
-    }
-
-    /// What the buffer records and its audio, as last reported.
-    pub fn buffer_status(&self) -> BufferStatus {
-        BufferStatus {
-            label: self.label.clone(),
-            audio_label: self.audio_label.clone(),
-        }
-    }
 
     /// Returns the initial [`TrayEffect`] to push the starting state to the tray.
     pub fn initial_effect(&self) -> TrayEffect {
@@ -453,10 +423,6 @@ impl TrayStateMachine {
                 self.tooltip = self.off_tooltip();
                 vec![self.current_set_state()]
             }
-            TrayEvent::Quit => {
-                self.quit_requested = true;
-                Vec::new()
-            }
         }
     }
 
@@ -515,173 +481,78 @@ pub fn apply_effects(tray: Option<&Tray>, effects: &[TrayEffect]) {
     }
 }
 
-/// Side effects triggered by [`TrayCommand`] menu selections.
-///
-/// Abstracted behind a trait so menu-command handling can be unit-tested with a fake recorder
-/// and no OS shell calls.
-pub trait MenuTarget {
-    /// Queues a clip save. Returns `true` if the buffer was running, `false` if it was off.
-    fn save_now(&mut self) -> bool;
-    /// Stops the recorder and clears the packet ring.
-    fn stop_buffer(&mut self);
-    /// Starts the recorder, returning what it records on success or an error message on failure.
-    fn start_buffer(&mut self) -> Result<BufferStatus, String>;
-    /// Opens the clip folder in File Explorer.
-    fn open_library(&mut self) -> Result<(), String>;
-    /// Creates `%APPDATA%\fn8\config.toml` if missing and opens it with the default editor.
-    fn open_settings(&mut self) -> Result<(), String>;
-    /// Plays the error confirmation sound when sounds are enabled.
-    fn play_error_sound(&mut self);
-    /// True while no buffer runs and a game can start it (`Status.watching`): a manual Off
-    /// then shows `Auto`.
-    fn is_watching(&self) -> bool;
+/// What the recorder does for one tray command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrayAction {
+    /// Show the window of the app: on `screen`, or on the screen that it shows (`None`). The
+    /// running app gets `Event::ShowWindow`; else fn8 starts `fn8-ui.exe` ([`start_app`]).
+    Open(Option<Screen>),
+    /// A request for the buffer (`control::request` from the tray).
+    Buffer(BufferAction),
+    /// The recorder starts again: this process ends, and a new one starts after it.
+    Restart,
+    /// The recorder ends, and the app closes (`Event::Exit`).
+    Exit,
 }
 
-/// Dispatches one [`TrayCommand`] against `model` and `target`, returning the tray effects to apply.
-pub fn handle_tray_command(
-    cmd: TrayCommand,
-    model: &mut TrayStateMachine,
-    target: &mut dyn MenuTarget,
-) -> Vec<TrayEffect> {
+/// The action of `cmd`. `Settings` opens the window on Settings, never `config.toml`.
+pub fn tray_action(cmd: TrayCommand) -> TrayAction {
     match cmd {
-        TrayCommand::SaveNow => {
-            if target.save_now() {
-                Vec::new()
-            } else {
-                target.play_error_sound();
-                model.on_event(TrayEvent::SaveWhileOff)
-            }
-        }
-        TrayCommand::ToggleBuffer => {
-            if model.is_buffer_checked() {
-                target.stop_buffer();
-                if target.is_watching() {
-                    model.on_event(TrayEvent::WaitingForGame("a game".into()))
-                } else {
-                    model.on_event(TrayEvent::BufferStopped)
-                }
-            } else if model.is_buffer_running() {
-                // Buffer is still running (e.g. after a save error); restore the Buffering state.
-                let status = model.buffer_status();
-                model.on_event(TrayEvent::BufferStarted(status))
-            } else {
-                match target.start_buffer() {
-                    Ok(status) => model.on_event(TrayEvent::BufferStarted(status)),
-                    Err(reason) => {
-                        target.play_error_sound();
-                        model.on_event(TrayEvent::VideoStopped(reason))
-                    }
-                }
-            }
-        }
-        TrayCommand::OpenLibrary => {
-            if let Err(err) = target.open_library() {
-                tracing::warn!(%err, "failed to open clip folder");
-                say!("Cannot open the clip folder: {err}");
-            }
-            Vec::new()
-        }
-        TrayCommand::OpenSettings => {
-            if let Err(err) = target.open_settings() {
-                tracing::warn!(%err, "failed to open settings file");
-                say!("Cannot open the settings file: {err}");
-            }
-            Vec::new()
-        }
-        TrayCommand::Quit => model.on_event(TrayEvent::Quit),
+        TrayCommand::OpenApp => TrayAction::Open(None),
+        TrayCommand::OpenSettings => TrayAction::Open(Some(Screen::Settings)),
+        TrayCommand::SetBuffer(mode) => TrayAction::Buffer(BufferAction::of_mode(mode)),
+        TrayCommand::Restart => TrayAction::Restart,
+        TrayCommand::Exit => TrayAction::Exit,
     }
 }
 
-/// Ensures `path` exists by writing `Config::default()` serialized as TOML when missing.
-///
-/// Never overwrites an existing file.
-pub fn ensure_config_file(path: &Path) -> anyhow::Result<()> {
-    if path.exists() {
-        return Ok(());
-    }
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("cannot make the folder {}", parent.display()))?;
-    }
-    let text = toml::to_string_pretty(&Config::default())
-        .context("cannot serialize the default config")?;
-    match OpenOptions::new().write(true).create_new(true).open(path) {
-        Ok(mut file) => {
-            file.write_all(text.as_bytes())
-                .with_context(|| format!("cannot write {}", path.display()))?;
-            Ok(())
-        }
-        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
-        Err(err) => Err(err).with_context(|| format!("cannot create {}", path.display())),
+/// The file name of the app, in the folder of `fn8.exe`.
+pub const APP_EXE: &str = "fn8-ui.exe";
+
+/// The flags of `fn8-ui.exe` that open it on `screen`.
+pub fn app_args(screen: Option<Screen>) -> &'static [&'static str] {
+    match screen {
+        None => &[],
+        Some(Screen::Library) => &["--screen", "library"],
+        Some(Screen::Settings) => &["--screen", "settings"],
     }
 }
 
-/// Opens `dir` in File Explorer, creating it first if it does not exist.
-pub fn open_folder_in_explorer(dir: &Path) -> anyhow::Result<()> {
-    std::fs::create_dir_all(dir)
-        .with_context(|| format!("cannot make the folder {}", dir.display()))?;
-    Command::new("explorer.exe")
-        .arg(dir)
+/// Lets the window of the app take the focus: a click in the tray gave fn8 that right, and
+/// the app (a new process, or the running one after `Event::ShowWindow`) needs it.
+pub fn allow_app_focus() {
+    // SAFETY: a plain call without pointers; it fails when fn8 has no right to give.
+    if let Err(err) = unsafe { AllowSetForegroundWindow(ASFW_ANY) } {
+        tracing::debug!("AllowSetForegroundWindow: {err}");
+    }
+}
+
+/// Starts `fn8-ui.exe` from the folder of `exe` (this `fn8.exe`) with the flags of
+/// [`app_args`]. A running app gets the start as a second copy: it brings its window to the
+/// front and exits.
+pub fn start_app(exe: &Path, screen: Option<Screen>) -> anyhow::Result<()> {
+    let app = exe.with_file_name(APP_EXE);
+    let cwd = exe
+        .parent()
+        .and_then(Path::parent)
+        .unwrap_or_else(|| Path::new("."));
+    Command::new(&app)
+        .args(app_args(screen))
+        .current_dir(cwd)
+        .creation_flags(CREATE_NO_WINDOW.0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .spawn()
-        .with_context(|| format!("cannot start explorer.exe for {}", dir.display()))?;
+        .with_context(|| format!("cannot start {}", app.display()))?;
     Ok(())
 }
 
-/// Opens `path` with the Windows default editor on a helper STA thread so the main message loop
-/// never blocks or conflicts with COM apartment mode.
-///
-/// Falls back to `notepad.exe` if no default editor is registered for the file extension.
-pub fn open_file_in_default_editor(path: &Path) -> anyhow::Result<()> {
-    let path = path.to_path_buf();
-    std::thread::Builder::new()
-        .name("fn8-open-settings".into())
-        .spawn(move || {
-            if let Err(err) = shell_open_or_notepad(&path) {
-                tracing::warn!(%err, path = %path.display(), "failed to open settings file");
-            }
-        })
-        .context("cannot start helper thread to open settings")?;
-    Ok(())
-}
-
-fn shell_open_or_notepad(path: &Path) -> anyhow::Result<()> {
-    // SAFETY: Standard COM STA initialization on a fresh dedicated helper thread; balanced by
-    // `CoUninitialize` below when `is_ok()`.
-    let com_hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
-
-    let wide: Vec<u16> = path
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-    // SAFETY: `wide` is NUL-terminated UTF-16 and lives for the duration of `ShellExecuteW`;
-    // `w!("open")` is a valid static NUL-terminated wide string.
-    let result = unsafe {
-        ShellExecuteW(
-            None,
-            w!("open"),
-            PCWSTR(wide.as_ptr()),
-            PCWSTR::null(),
-            PCWSTR::null(),
-            SW_SHOWNORMAL,
-        )
-    };
-
-    if com_hr.is_ok() {
-        // SAFETY: Paired with the successful `CoInitializeEx` on this same thread.
-        unsafe { CoUninitialize() };
+/// Sets the check mark of the tray (no-op when `--no-tray` is active).
+pub fn show_mode(tray: Option<&Tray>, mode: BufferMode) {
+    if let Some(tray) = tray {
+        tray.set_buffer_mode(mode);
     }
-
-    // Per Win32 documentation, `ShellExecuteW` returns a value > 32 on success.
-    if (result.0 as isize) > 32 {
-        return Ok(());
-    }
-
-    Command::new("notepad.exe")
-        .arg(path)
-        .spawn()
-        .with_context(|| format!("cannot open {} in notepad.exe", path.display()))?;
-    Ok(())
 }
 
 #[cfg(test)]
@@ -804,7 +675,6 @@ mod tests {
             sm.icon().ico(),
             include_bytes!("../../../assets/tray/auto.ico").as_slice()
         );
-        assert!(!sm.is_buffer_checked());
         assert_eq!(
             fx,
             vec![TrayEffect::SetState {
@@ -858,9 +728,6 @@ mod tests {
         // Start: off.
         assert_eq!(sm.state(), RecorderState::Off);
         assert_eq!(sm.tooltip(), "fn8: off");
-        assert!(!sm.is_buffer_running());
-        assert!(!sm.is_buffer_checked());
-        assert!(!sm.quit_requested());
 
         // Waiting for a game: still off.
         let fx = sm.on_event(TrayEvent::WaitingForGame("a game".into()));
@@ -881,8 +748,6 @@ mod tests {
             "game audio + Discord voice + microphone",
         )));
         assert_eq!(sm.state(), RecorderState::Buffering);
-        assert!(sm.is_buffer_running());
-        assert!(sm.is_buffer_checked());
         assert_eq!(
             sm.tooltip(),
             "fn8: buffering Overwatch (window) | 30 s, 20 MB | game audio + Discord voice + microphone"
@@ -904,7 +769,6 @@ mod tests {
         // Save error -> error state naming the error, buffer still running.
         let fx = sm.on_event(TrayEvent::SaveError("the buffer has no clip yet".into()));
         assert_eq!(sm.state(), RecorderState::Error);
-        assert!(sm.is_buffer_running());
         assert_eq!(sm.tooltip(), "fn8: error: the buffer has no clip yet");
         assert_eq!(
             fx,
@@ -945,7 +809,6 @@ mod tests {
         // Video stopped -> error state, buffer no longer running.
         let fx = sm.on_event(TrayEvent::VideoStopped("no video packet for 2 s".into()));
         assert_eq!(sm.state(), RecorderState::Error);
-        assert!(!sm.is_buffer_running());
         assert_eq!(sm.tooltip(), "fn8: error: no video packet for 2 s");
         assert_eq!(
             fx,
@@ -962,7 +825,6 @@ mod tests {
             "system audio",
         )));
         assert_eq!(sm.state(), RecorderState::Buffering);
-        assert!(sm.is_buffer_running());
         assert_eq!(
             sm.tooltip(),
             "fn8: buffering Desktop (monitor) | 30 s, 20 MB | system audio"
@@ -972,7 +834,6 @@ mod tests {
         // Buffer toggled off -> off.
         let fx = sm.on_event(TrayEvent::BufferStopped);
         assert_eq!(sm.state(), RecorderState::Off);
-        assert!(!sm.is_buffer_running());
         assert_eq!(sm.tooltip(), "fn8: off");
         assert_eq!(
             fx,
@@ -1008,11 +869,6 @@ mod tests {
                 tooltip: "fn8: off".into(),
             }]
         );
-
-        // Quit.
-        let fx = sm.on_event(TrayEvent::Quit);
-        assert!(fx.is_empty());
-        assert!(sm.quit_requested());
     }
 
     #[test]
@@ -1117,184 +973,32 @@ mod tests {
         assert_eq!(truncate_tooltip(multiline), "fn8: error: line one line two");
     }
 
-    #[derive(Default)]
-    struct FakeRecorder {
-        running: bool,
-        /// Game detection stays on after a manual Off (`capture.auto_buffer`).
-        watching: bool,
-        ring_cleared_count: usize,
-        saves_requested: usize,
-        start_calls: usize,
-        stop_calls: usize,
-        library_opens: usize,
-        settings_opens: usize,
-        error_sounds: usize,
-        fail_next_start: Option<String>,
-    }
-
-    impl MenuTarget for FakeRecorder {
-        fn save_now(&mut self) -> bool {
-            if self.running {
-                self.saves_requested += 1;
-                true
-            } else {
-                false
-            }
-        }
-
-        fn stop_buffer(&mut self) {
-            self.stop_calls += 1;
-            self.running = false;
-            self.ring_cleared_count += 1;
-        }
-
-        fn start_buffer(&mut self) -> Result<BufferStatus, String> {
-            self.start_calls += 1;
-            if let Some(err) = self.fail_next_start.take() {
-                return Err(err);
-            }
-            self.running = true;
-            Ok(status("Overwatch (window)", "game audio + microphone"))
-        }
-
-        fn open_library(&mut self) -> Result<(), String> {
-            self.library_opens += 1;
-            Ok(())
-        }
-
-        fn open_settings(&mut self) -> Result<(), String> {
-            self.settings_opens += 1;
-            Ok(())
-        }
-
-        fn play_error_sound(&mut self) {
-            self.error_sounds += 1;
-        }
-
-        fn is_watching(&self) -> bool {
-            self.watching && !self.running
-        }
-    }
-
+    /// WP-R3, acceptance 5: each tray command maps to its action. `Settings` opens the
+    /// window on Settings (never `config.toml`), and each state of the buffer is its own
+    /// request.
     #[test]
-    fn menu_commands_control_fake_recorder() {
-        let mut sm = TrayStateMachine::new(ctx());
-        let mut fake = FakeRecorder::default();
-
-        // SaveNow while off -> does not queue save, plays error sound, sets buffer-off notice.
-        let fx = handle_tray_command(TrayCommand::SaveNow, &mut sm, &mut fake);
-        assert_eq!(fake.saves_requested, 0);
-        assert_eq!(fake.error_sounds, 1);
-        assert_eq!(sm.state(), RecorderState::Error);
-        assert_eq!(sm.tooltip(), "fn8: buffer is off");
-        assert_eq!(fx.len(), 1);
-
-        // Expire notice -> back to off.
-        sm.on_event(TrayEvent::OffNoticeExpired);
-        assert_eq!(sm.state(), RecorderState::Off);
-
-        // ToggleBuffer while off -> starts buffer.
-        let fx = handle_tray_command(TrayCommand::ToggleBuffer, &mut sm, &mut fake);
-        assert!(fake.running);
-        assert_eq!(fake.start_calls, 1);
-        assert_eq!(sm.state(), RecorderState::Buffering);
+    fn each_tray_command_maps_to_its_action() {
+        assert_eq!(tray_action(TrayCommand::OpenApp), TrayAction::Open(None));
         assert_eq!(
-            fx,
-            vec![TrayEffect::SetState {
-                state: RecorderState::Buffering,
-                icon: TrayIcon::Buffering,
-                tooltip:
-                    "fn8: buffering Overwatch (window) | 30 s, 20 MB | game audio + microphone"
-                        .into(),
-            }]
+            tray_action(TrayCommand::OpenSettings),
+            TrayAction::Open(Some(Screen::Settings))
         );
-
-        // SaveNow while buffering -> queues save, no error sound.
-        let fx = handle_tray_command(TrayCommand::SaveNow, &mut sm, &mut fake);
-        assert_eq!(fake.saves_requested, 1);
-        assert_eq!(fake.error_sounds, 1);
-        assert!(fx.is_empty());
-
-        // Save error while running, then ToggleBuffer restores Buffering without stopping.
-        sm.on_event(TrayEvent::SaveError("disk full".into()));
-        assert_eq!(sm.state(), RecorderState::Error);
-        let fx = handle_tray_command(TrayCommand::ToggleBuffer, &mut sm, &mut fake);
-        assert!(fake.running);
-        assert_eq!(fake.stop_calls, 0);
-        assert_eq!(sm.state(), RecorderState::Buffering);
-        assert_eq!(fx.len(), 1);
-
-        // ToggleBuffer while buffering -> stops buffer and clears ring.
-        let fx = handle_tray_command(TrayCommand::ToggleBuffer, &mut sm, &mut fake);
-        assert!(!fake.running);
-        assert_eq!(fake.stop_calls, 1);
-        assert_eq!(fake.ring_cleared_count, 1);
-        assert_eq!(sm.state(), RecorderState::Off);
         assert_eq!(
-            fx,
-            vec![TrayEffect::SetState {
-                state: RecorderState::Off,
-                icon: TrayIcon::Off,
-                tooltip: "fn8: off".into(),
-            }]
+            app_args(Some(Screen::Settings)),
+            ["--screen", "settings"].as_slice()
         );
-
-        // With Follow games on, a manual Off shows Auto: fn8 still waits for a game.
-        fake.watching = true;
-        handle_tray_command(TrayCommand::ToggleBuffer, &mut sm, &mut fake);
-        let fx = handle_tray_command(TrayCommand::ToggleBuffer, &mut sm, &mut fake);
-        assert_eq!(
-            fx,
-            vec![TrayEffect::SetState {
-                state: RecorderState::Off,
-                icon: TrayIcon::Auto,
-                tooltip: "fn8: auto, waits for a game".into(),
-            }]
-        );
-        fake.watching = false;
-
-        // ToggleBuffer when start fails -> error state and error sound.
-        fake.fail_next_start = Some("NVENC busy".into());
-        let fx = handle_tray_command(TrayCommand::ToggleBuffer, &mut sm, &mut fake);
-        assert!(!fake.running);
-        assert_eq!(fake.error_sounds, 2);
-        assert_eq!(sm.state(), RecorderState::Error);
-        assert_eq!(sm.tooltip(), "fn8: error: NVENC busy");
-        assert_eq!(fx.len(), 1);
-
-        // ToggleBuffer from Error (stopped) -> retries and succeeds.
-        handle_tray_command(TrayCommand::ToggleBuffer, &mut sm, &mut fake);
-        assert!(fake.running);
-        assert_eq!(sm.state(), RecorderState::Buffering);
-
-        // OpenLibrary and OpenSettings dispatch cleanly without side effects.
-        handle_tray_command(TrayCommand::OpenLibrary, &mut sm, &mut fake);
-        handle_tray_command(TrayCommand::OpenSettings, &mut sm, &mut fake);
-        assert_eq!(fake.library_opens, 1);
-        assert_eq!(fake.settings_opens, 1);
-
-        // Quit sets quit_requested.
-        handle_tray_command(TrayCommand::Quit, &mut sm, &mut fake);
-        assert!(sm.quit_requested());
-    }
-
-    #[test]
-    fn ensure_config_file_creates_defaults_and_preserves_existing() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("fn8").join("config.toml");
-
-        assert!(!path.exists());
-        ensure_config_file(&path).unwrap();
-        assert!(path.exists());
-
-        let content = std::fs::read_to_string(&path).unwrap();
-        let parsed: Config = toml::from_str(&content).unwrap();
-        assert_eq!(parsed, Config::default());
-
-        // Existing file must not be overwritten.
-        let custom = "[clip]\nseconds = 45\n";
-        std::fs::write(&path, custom).unwrap();
-        ensure_config_file(&path).unwrap();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), custom);
+        assert!(app_args(None).is_empty());
+        for (mode, action) in [
+            (BufferMode::Off, BufferAction::OffUntilOn),
+            (BufferMode::Auto, BufferAction::Auto),
+            (BufferMode::On, BufferAction::On),
+        ] {
+            assert_eq!(
+                tray_action(TrayCommand::SetBuffer(mode)),
+                TrayAction::Buffer(action)
+            );
+        }
+        assert_eq!(tray_action(TrayCommand::Restart), TrayAction::Restart);
+        assert_eq!(tray_action(TrayCommand::Exit), TrayAction::Exit);
     }
 }

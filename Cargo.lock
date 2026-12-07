@@ -1160,6 +1160,7 @@ dependencies = [
  "fn8-shell",
  "fn8-types",
  "rsmpeg",
+ "serde_json",
  "tempfile",
  "toml",
  "tracing",

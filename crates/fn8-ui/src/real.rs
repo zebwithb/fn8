@@ -3,14 +3,16 @@
 //!
 //! The recorder (`fn8.exe`) can be absent. Then [`Backend::status`] gives
 //! `None` ("not running") and the calls that need the recorder give
-//! [`BackendError::RecorderNotRunning`]. The UI never starts `fn8.exe` by itself.
+//! [`BackendError::RecorderNotRunning`]. An installed app starts `fn8.exe` again once when
+//! the running recorder has another version than the app (WP-R3); else the UI never starts
+//! `fn8.exe` by itself.
 
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use fn8_export::{ExportJob, ExportMode, ExportSettings};
 use fn8_ipc::{Client, ClientReceiver, ClientSender, IpcError};
@@ -45,6 +47,12 @@ const CONNECT_TIMEOUT: Duration = Duration::from_millis(150);
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(1);
 /// The recorder ends a hotkey test after 10 s. The UI waits a little longer.
 const HOTKEY_TEST_TIMEOUT: Duration = Duration::from_millis(10_500);
+/// The longest wait for a recorder of another version to stop after `Quit` (it finishes a
+/// running save first: at most 15 s).
+const RECORDER_QUIT_WAIT: Duration = Duration::from_secs(20);
+
+/// The app started a recorder of another version again (once for each start of the app).
+static RECORDER_RESTARTED: AtomicBool = AtomicBool::new(false);
 
 /// The files and the pipe that [`RealBackend`] uses.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -865,9 +873,10 @@ impl RecorderLink {
         };
         let shared = Arc::clone(&self.shared);
         let sink = Arc::clone(&self.sink);
+        let pipe = self.pipe.clone();
         std::thread::Builder::new()
             .name("fn8-ui-recorder".into())
-            .spawn(move || read_events(receiver, id, &shared, &sink))?;
+            .spawn(move || read_events(receiver, id, &shared, &sink, &pipe))?;
         Ok(true)
     }
 
@@ -955,6 +964,7 @@ fn read_events(
     id: u64,
     shared: &(Mutex<LinkState>, Condvar),
     sink: &Mutex<Option<EventSink>>,
+    pipe: &str,
 ) {
     let emit = |event: UiEvent| {
         let sink = lock(sink).clone();
@@ -972,6 +982,7 @@ fn read_events(
                     state.status_seq += 1;
                 }
                 changed.notify_all();
+                check_recorder_version(&status.version, mutex, pipe);
                 emit(UiEvent::Status {
                     status: Some(status),
                 });
@@ -982,6 +993,8 @@ fn read_events(
                 changed.notify_all();
             }
             Ok(Some(Event::Error { message })) => emit(UiEvent::RecorderError { message }),
+            Ok(Some(Event::ShowWindow { screen })) => emit(UiEvent::ShowWindow { screen }),
+            Ok(Some(Event::Exit)) => emit(UiEvent::Exit),
             Err(IpcError::InvalidMessage(text)) => {
                 tracing::warn!("bad line from the recorder: {text}");
             }
@@ -1004,6 +1017,62 @@ fn read_events(
     changed.notify_all();
     if closed {
         emit(UiEvent::Status { status: None });
+    }
+}
+
+/// True when an app of version `own` must start a recorder of version `recorder` again:
+/// another version, or a recorder before `Status.version` (an empty version).
+fn recorder_needs_restart(own: &str, recorder: &str) -> bool {
+    own != recorder
+}
+
+/// The version of an installed app (`version.json` in `<root>\app\`), else `None`: a
+/// development build checks no version. Read once.
+static APP_VERSION: std::sync::LazyLock<Option<String>> = std::sync::LazyLock::new(|| {
+    crate::system::install_root()?;
+    crate::system::installed_version().map(|(version, _)| version)
+});
+
+/// After an update, the window and the recorder must run the same version (WP-R3, item 8:
+/// "not fully restarting all the components"). When the recorder of the pipe `pipe` runs
+/// `recorder` and the installed app another version, the app sends `Quit` on the open
+/// connection, waits until the old recorder ended, and starts `fn8.exe` from its own folder.
+/// Once for each start of the app; each step writes a line to the log of the app.
+fn check_recorder_version(recorder: &str, state: &Mutex<LinkState>, pipe: &str) {
+    let Some(own) = APP_VERSION.as_deref() else {
+        return;
+    };
+    if !recorder_needs_restart(own, recorder) || RECORDER_RESTARTED.swap(true, Ordering::AcqRel)
+    {
+        return;
+    }
+    tracing::info!(
+        "the recorder runs version {recorder:?} and the app {own}: the app starts the recorder again"
+    );
+    if let Some(sender) = lock(state).sender.as_mut()
+        && let Err(err) = sender.send(&Request::Quit)
+    {
+        tracing::warn!("Quit to the old recorder failed: {err}");
+    }
+    let pipe = pipe.to_owned();
+    let spawned = std::thread::Builder::new()
+        .name("fn8-ui-recorder-restart".into())
+        .spawn(move || {
+            let deadline = Instant::now() + RECORDER_QUIT_WAIT;
+            while crate::system::recorder_pipe_exists(&pipe) && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            if crate::system::recorder_pipe_exists(&pipe) {
+                tracing::warn!("the old recorder did not stop: the app starts no new recorder");
+                return;
+            }
+            match crate::system::start_recorder() {
+                Ok(()) => tracing::info!("the app started the recorder {own} again"),
+                Err(err) => tracing::warn!("cannot start the recorder: {err}"),
+            }
+        });
+    if let Err(err) = spawned {
+        tracing::warn!("cannot start the recorder restart: {err}");
     }
 }
 
@@ -1404,6 +1473,8 @@ mod tests {
                 encoder: "h264_nvenc".into(),
                 error: None,
                 last_press: None,
+                health: fn8_types::ipc::BufferHealth::Idle,
+                version: String::new(),
             };
             while let Some(request) = conn.recv().unwrap() {
                 match request {
@@ -1972,5 +2043,16 @@ mod tests {
                 .unwrap();
             assert!(status.success());
         }
+    }
+
+    /// WP-R3 item 8: the app starts the recorder again for another version, and for a
+    /// recorder that sends no version (older than the field). The same version stays.
+    #[test]
+    fn a_recorder_of_another_version_is_started_again() {
+        assert!(!recorder_needs_restart("0.1.240", "0.1.240"));
+        assert!(recorder_needs_restart("0.1.240", "0.1.238"));
+        assert!(recorder_needs_restart("0.1.240", ""));
+        // A test binary is no installed app: it never starts a recorder.
+        assert_eq!(*APP_VERSION, None);
     }
 }

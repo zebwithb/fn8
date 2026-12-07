@@ -1216,6 +1216,8 @@ pub fn sample_status() -> Status {
                 bytes: 18_420_000,
             },
         }),
+        health: fn8_types::ipc::BufferHealth::Ok,
+        version: "0.1.240".into(),
     }
 }
 

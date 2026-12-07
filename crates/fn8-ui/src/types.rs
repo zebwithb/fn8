@@ -12,7 +12,7 @@ use fn8_types::budget::{
 use fn8_types::clip::ClipMeta;
 use fn8_types::config::{EncodeProfile, MAX_FPS};
 use fn8_types::edit::{ClipEdits, Speed};
-use fn8_types::ipc::Status;
+use fn8_types::ipc::{Screen, Status};
 use serde::{Deserialize, Serialize};
 
 use crate::error::BackendError;
@@ -349,6 +349,31 @@ pub enum UiEvent {
         /// The new state.
         model: ModelState,
     },
+    /// The tray of the recorder asks to show the window (`Open fn8`, `Settings`, a click on
+    /// the icon), on `screen` when it names one. The app process handles it
+    /// (`run_with_backend`); the window never gets it.
+    ShowWindow {
+        /// The screen to show, or `None` for the screen that the window shows.
+        screen: Option<Screen>,
+    },
+    /// The tray item `Exit` of the recorder: the app closes too. The app process handles it;
+    /// the window never gets it.
+    Exit,
+}
+
+impl UiEvent {
+    /// True for the events that the app process handles and the window never gets.
+    pub fn is_for_the_app(&self) -> bool {
+        matches!(self, UiEvent::ShowWindow { .. } | UiEvent::Exit)
+    }
+}
+
+/// The location of `screen` in the window (`ui/src/App.svelte`).
+pub fn screen_hash(screen: Screen) -> &'static str {
+    match screen {
+        Screen::Library => "#/library",
+        Screen::Settings => "#/settings",
+    }
 }
 
 /// Name of the Tauri event that carries a [`UiEvent`].

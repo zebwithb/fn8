@@ -39,6 +39,7 @@ fn8-library.workspace = true
 rsmpeg.workspace = true
 wasapi.workspace = true
 crossbeam-channel.workspace = true
+serde_json.workspace = true
 
 [target.'cfg(windows)'.dependencies.windows]
 workspace = true

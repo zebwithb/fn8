@@ -38,6 +38,7 @@ import type {
   AppInfo,
   AdvancedConfig,
   AudioConfig,
+  BufferHealth,
   CaptureConfig,
   ClipConfig,
   ClipCopy,
@@ -218,6 +219,20 @@ const pressResult: Check = (v, at) => {
   check(v, at);
 };
 
+const bufferHealth: Check = (v, at) => {
+  const kind = (v as { kind?: unknown } | null)?.kind;
+  const shapes: Record<BufferHealth["kind"], Check> = {
+    idle: object<Extract<BufferHealth, { kind: "idle" }>>({ kind: str }),
+    starting: object<Extract<BufferHealth, { kind: "starting" }>>({ kind: str }),
+    ok: object<Extract<BufferHealth, { kind: "ok" }>>({ kind: str }),
+    restarted: object<Extract<BufferHealth, { kind: "restarted" }>>({ kind: str, reason: str }),
+    failed: object<Extract<BufferHealth, { kind: "failed" }>>({ kind: str, reason: str }),
+  };
+  const check = shapes[kind as BufferHealth["kind"]];
+  if (!check) fail(`${at}.kind`, Object.keys(shapes).join(" | "), kind);
+  check(v, at);
+};
+
 const status = object<Status>({
   state: oneOf("off", "buffering", "saving", "error"),
   game: nullable(str),
@@ -228,6 +243,8 @@ const status = object<Status>({
   encoder: str,
   error: nullable(str),
   last_press: nullable(object<KeyPress>({ key: str, at_ms: uint, buffer_on: bool, result: pressResult })),
+  health: bufferHealth,
+  version: str,
 });
 
 const uiEvent: Check = (v, at) => {

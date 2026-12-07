@@ -23,7 +23,19 @@ export interface Status {
   error: string | null;
   /** The last press of the save key since the start of the recorder; `null` when there was none, and from an older recorder. */
   last_press: KeyPress | null;
+  /** Whether the running buffer gets video (WP-R3); an older recorder sends no field (read it as `idle`). */
+  health?: BufferHealth;
+  /** The version of the running recorder, for example "0.1.240"; an older recorder sends no field. */
+  version?: string;
 }
+
+/** fn8_types::ipc::BufferHealth: whether the running buffer gets video. `failed` comes with `state` "error" and the same reason in `error`. */
+export type BufferHealth =
+  | { kind: "idle" }
+  | { kind: "starting" }
+  | { kind: "ok" }
+  | { kind: "restarted"; reason: string }
+  | { kind: "failed"; reason: string };
 
 /** fn8_types::ipc::KeyPress: one press of the save key, as the recorder saw it. */
 export interface KeyPress {
