@@ -491,16 +491,48 @@ fn highlights_start_line(settings: &RunSettings) -> String {
 /// note needs nothing more of the main loop.
 fn note_line(note: &Note) -> bool {
     match note {
-        Note::Highlight { highlight, dropped } => {
+        Note::Highlight {
+            highlight,
+            evidence,
+            dropped,
+        } => {
             let ago = (qpc_now() - highlight.at).as_secs_f64();
             if *dropped {
                 say!(
-                    "Highlight dropped: {} {ago:.1} s ago, while no detection shows (no clip).",
+                    "Highlight dropped: {} {ago:.1} s ago, while no detection shows (no clip). Row: {evidence}.",
                     highlight.kind.title()
                 );
             } else {
-                say!("Highlight: {} {ago:.1} s ago.", highlight.kind.title());
+                say!(
+                    "Highlight: {} {ago:.1} s ago. Row: {evidence}.",
+                    highlight.kind.title()
+                );
             }
+            true
+        }
+        Note::SecondSet {
+            highlight,
+            evidence,
+        } => {
+            let ago = (qpc_now() - highlight.at).as_secs_f64();
+            say!(
+                "Highlight of the second set (box 0.20, 3 samples with the arrow; log only, no clip): {} {ago:.1} s ago. Row: {evidence}.",
+                highlight.kind.title()
+            );
+            true
+        }
+        Note::Layout { lost } => {
+            if *lost {
+                say!(
+                    "Highlights: the layout test fires: the kill feed rows end at another x (log only, Highlights stays on)."
+                );
+            } else {
+                say!("Highlights: the layout test stops (log only).");
+            }
+            true
+        }
+        Note::Totals(totals) => {
+            say!("Highlights: detector totals: {totals}.");
             true
         }
         Note::Quiet => {
@@ -1499,6 +1531,9 @@ impl LiveController {
             | Note::Region { .. }
             | Note::Bars { .. }
             | Note::Highlight { .. }
+            | Note::SecondSet { .. }
+            | Note::Layout { .. }
+            | Note::Totals(_)
             | Note::Quiet => None,
         };
         if let Some(line) = line {

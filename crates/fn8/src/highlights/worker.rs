@@ -13,7 +13,10 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use crossbeam_channel::{Receiver, Sender};
 use fn8_encode::{TapPicture, TapReceiver, TapSample};
-use fn8_highlights::{ClipPlan, ClipPlanner, FeedPicture, Highlight, KillFeedDetector, Switches};
+use fn8_highlights::{
+    ClipPlan, ClipPlanner, DetectorTotals, FeedPicture, Highlight, KillFeedDetector, RowEvidence,
+    Switches,
+};
 use fn8_types::Ticks;
 
 use crate::highlights::state::Work;
@@ -74,9 +77,28 @@ pub enum Note {
     Highlight {
         /// The highlight.
         highlight: Highlight,
+        /// The numbers of its row, for the log.
+        evidence: RowEvidence,
         /// The thread drops it.
         dropped: bool,
     },
+    /// A highlight of the second set of numbers of the detector (log only): it makes no plan,
+    /// no clip and no event for the app.
+    SecondSet {
+        /// The highlight.
+        highlight: Highlight,
+        /// The numbers of its row.
+        evidence: RowEvidence,
+    },
+    /// The layout test of the detector started (`lost`) or stopped to fire (log only: it does
+    /// not change the state of the detection).
+    Layout {
+        /// True while the test fires.
+        lost: bool,
+    },
+    /// The counts of the detector since the last flush, at a flush or at the end of the thread
+    /// (when it read a sample).
+    Totals(DetectorTotals),
     /// A picture of `width` x `height` of the region of frames of a new size, or the first
     /// picture after a start or a size that the tap did not read. `epoch`: as in
     /// [`Note::Plan`], so a fact of an old buffer does not change the state of a new one.
@@ -137,6 +159,10 @@ pub struct Worker {
     size: Option<(u32, u32)>,
     /// The last result of the black bar test.
     bars: bool,
+    /// The last result of the layout test (log only).
+    layout: bool,
+    /// The counts of the detector since the last flush, across the resets of the detector.
+    totals: DetectorTotals,
     /// The time of the last sample in an active work.
     last_sample: Option<Instant>,
     /// The count of the flushes.
@@ -155,6 +181,8 @@ impl Worker {
             work: Work::Sleep,
             size: None,
             bars: false,
+            layout: false,
+            totals: DetectorTotals::default(),
             last_sample: None,
             epoch: 0,
             waiting: Vec::new(),
@@ -221,16 +249,42 @@ impl Worker {
             }
         }
         self.reset_all(notes);
+        self.push_totals(notes);
         self.epoch += 1;
         self.last_sample = None;
         plans
     }
 
     fn reset_all(&mut self, notes: &mut Vec<Note>) {
-        self.detector.reset();
+        self.forget(notes);
         self.planner.reset();
         self.size = None;
+    }
+
+    /// The end of the thread: the totals since the last flush.
+    pub fn stop(&mut self, notes: &mut Vec<Note>) {
+        self.totals += self.detector.totals();
+        self.detector.reset();
+        self.push_totals(notes);
+    }
+
+    /// A [`Note::Totals`] with the counts since the last flush, if the detector read a sample.
+    fn push_totals(&mut self, notes: &mut Vec<Note>) {
+        let totals = std::mem::take(&mut self.totals);
+        if totals.samples > 0 {
+            notes.push(Note::Totals(totals));
+        }
+    }
+
+    /// The detector forgets its rows, its black bar window and its layout window; its counts
+    /// go into the totals.
+    fn forget(&mut self, notes: &mut Vec<Note>) {
+        self.totals += self.detector.totals();
+        self.detector.reset();
         self.clear_bars(notes);
+        if std::mem::take(&mut self.layout) {
+            notes.push(Note::Layout { lost: false });
+        }
     }
 
     fn set_work(&mut self, work: Work, now: Instant, notes: &mut Vec<Note>) {
@@ -248,9 +302,8 @@ impl Worker {
             // The black bar test goes on with the same pictures; the clip rule starts empty.
             Work::Watch if before == Work::Bars => self.planner.reset(),
             Work::Watch | Work::Shape => {
-                self.detector.reset();
+                self.forget(notes);
                 self.planner.reset();
-                self.clear_bars(notes);
             }
             Work::Bars => self.planner.reset(),
         }
@@ -266,8 +319,7 @@ impl Worker {
         let size = (picture.width, picture.height);
         if self.size != Some(size) {
             if self.size.is_some() {
-                self.detector.reset();
-                self.clear_bars(notes);
+                self.forget(notes);
             }
             self.size = Some(size);
             notes.push(Note::Region {
@@ -283,14 +335,27 @@ impl Worker {
         // next sample counts.
         let found = self.detector.sample(picture).unwrap_or_default();
         let watching = self.work == Work::Watch;
-        for highlight in found {
+        for (&highlight, &evidence) in found.iter().zip(self.detector.evidence()) {
             notes.push(Note::Highlight {
                 highlight,
+                evidence,
                 dropped: !watching,
             });
             if watching {
                 self.planner.push(highlight);
             }
+        }
+        // The second set and the layout test go to the log only.
+        for &(highlight, evidence) in self.detector.second_set() {
+            notes.push(Note::SecondSet {
+                highlight,
+                evidence,
+            });
+        }
+        let lost = self.detector.layout_lost();
+        if lost != self.layout {
+            self.layout = lost;
+            notes.push(Note::Layout { lost });
         }
         let bars = self.detector.no_detection();
         if bars != self.bars {
@@ -320,9 +385,8 @@ impl Worker {
             return;
         }
         self.last_sample = Some(now);
-        self.detector.reset();
+        self.forget(notes);
         self.size = None;
-        self.clear_bars(notes);
         notes.push(Note::NoRegion {
             width,
             height,
@@ -350,9 +414,8 @@ impl Worker {
                 .is_some_and(|at| now.saturating_duration_since(at) >= QUIET_RESET)
         {
             self.last_sample = None;
-            self.detector.reset();
+            self.forget(notes);
             self.size = None;
-            self.clear_bars(notes);
             notes.push(Note::Quiet);
         }
         self.answer(now, notes);
@@ -482,6 +545,10 @@ pub fn run<S: Samples>(
         let started;
         if let Some(command) = command {
             if matches!(command, Command::Stop) {
+                worker.stop(&mut notes);
+                for note in notes.drain(..) {
+                    notify(note);
+                }
                 return busy;
             }
             started = Instant::now();
@@ -622,7 +689,7 @@ pub fn thread_cpu_time() -> Duration {
 mod tests {
     use std::sync::Mutex;
 
-    use fn8_highlights::synthetic::Canvas;
+    use fn8_highlights::synthetic::{Canvas, Row};
     use fn8_highlights::{KillFeedRule, SAMPLE_INTERVAL, WAIT};
     use fn8_types::highlight::{HighlightKind, HighlightLabel};
 
@@ -693,7 +760,9 @@ mod tests {
         notes
             .iter()
             .filter_map(|(t, note)| match note {
-                Note::Highlight { highlight, dropped } => Some((*t, *highlight, *dropped)),
+                Note::Highlight {
+                    highlight, dropped, ..
+                } => Some((*t, *highlight, *dropped)),
                 _ => None,
             })
             .collect()
@@ -877,6 +946,148 @@ mod tests {
         assert_eq!(plan.label, HighlightLabel::Kill);
         assert_eq!(plan.marks()[0].at_ms, 29_000);
         assert!(plans(&later).is_empty(), "the F8 clip holds the kill");
+    }
+
+    /// WP-AC13, addition of 2026-12-07, test 1: a highlight of the second set of numbers (a
+    /// box score from 0.20 to 0.30) gives its log note, and no highlight, no plan and no hold of
+    /// `complete_before`.
+    #[test]
+    fn a_highlight_of_the_second_set_gives_its_note_and_no_plan() {
+        let mut worker = watching(kill_on());
+        let weak = |t: f64| {
+            let mut canvas = Canvas::new(410, 252);
+            if (10.0..15.0).contains(&t) {
+                canvas.row(0, Row::kill().weak_box());
+            }
+            canvas
+        };
+        let now = Instant::now();
+        let mut notes = Vec::new();
+        for t in times(0.0, 30.0) {
+            let canvas = weak(t);
+            let mut new = Vec::new();
+            worker.picture(&canvas.picture(secs(t)), now, &mut new);
+            // The rule has no row, so nothing waits.
+            assert_eq!(worker.detector.complete_before(), secs(t) + Ticks(1));
+            notes.extend(new.into_iter().map(|n| (t, n)));
+        }
+        let second: Vec<(f64, Highlight)> = notes
+            .iter()
+            .filter_map(|(t, n)| match n {
+                Note::SecondSet {
+                    highlight,
+                    evidence,
+                } => {
+                    assert_eq!(evidence.samples, 4);
+                    Some((*t, *highlight))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(second.len(), 1, "{notes:?}");
+        assert_eq!(
+            (second[0].1.kind, second[0].1.at),
+            (HighlightKind::Kill, secs(10.0))
+        );
+        assert!(highlights(&notes).is_empty());
+        assert!(plans(&notes).is_empty());
+
+        // A strong row gives both notes, and the highlight carries the numbers of its row.
+        let mut worker = watching(kill_on());
+        let notes = feed(&mut worker, &times(0.0, 30.0), two_kills);
+        let evidence: Vec<_> = notes
+            .iter()
+            .filter_map(|(_, n)| match n {
+                Note::Highlight { evidence, .. } => Some(*evidence),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(evidence.len(), 2);
+        assert!(evidence.iter().all(|e| e.samples == 4 && e.strong == 4));
+        let second = notes
+            .iter()
+            .filter(|(_, n)| matches!(n, Note::SecondSet { .. }))
+            .count();
+        assert_eq!(second, 2);
+        assert_eq!(plans(&notes).len(), 2);
+    }
+
+    /// WP-AC13, addition of 2026-12-07, test 1: the layout test gives a log note when it starts
+    /// and when it stops, and it changes no work and gives no `Bars` note.
+    #[test]
+    fn a_change_of_the_layout_test_gives_its_note_and_no_change_of_the_work() {
+        let mut worker = watching(kill_on());
+        // Rows of other players 38 px to the right of their usual place for 15 s, then at
+        // their usual place.
+        let notes = feed(&mut worker, &times(0.0, 25.0), |t| {
+            let dx = if t < 15.0 { 38 } else { 0 };
+            let mut canvas = Canvas::new(410, 252);
+            canvas.row(0, Row::other().moved(dx));
+            canvas.row(1, Row::other().moved(dx));
+            canvas
+        });
+        let layout: Vec<(f64, bool)> = notes
+            .iter()
+            .filter_map(|(t, n)| match n {
+                Note::Layout { lost } => Some((*t, *lost)),
+                _ => None,
+            })
+            .collect();
+        // The 20th sample with a row fires it; the 4th good sample stops it.
+        assert_eq!(layout, [(9.5, true), (16.5, false)]);
+        assert_eq!(worker.work(), Work::Watch);
+        assert!(!notes.iter().any(|(_, n)| matches!(n, Note::Bars { .. })));
+        assert!(plans(&notes).is_empty() && highlights(&notes).is_empty());
+
+        // A reset of the detector while the test fires ends it with a note.
+        let mut worker = watching(kill_on());
+        feed(&mut worker, &times(0.0, 12.0), |_| {
+            let mut canvas = Canvas::new(410, 252);
+            canvas.row(0, Row::other().moved(38));
+            canvas
+        });
+        let mut notes = Vec::new();
+        worker.set_work(Work::Shape, Instant::now(), &mut notes);
+        assert_eq!(notes, [Note::Layout { lost: false }]);
+    }
+
+    /// WP-AC13, addition of 2026-12-07, test 1: the totals of the detector come at a flush,
+    /// counted across the resets of the detector, and at the end of the thread.
+    #[test]
+    fn the_totals_come_at_a_flush_and_at_the_end() {
+        let mut worker = watching(kill_on());
+        feed(&mut worker, &times(0.0, 20.0), two_kills);
+        // A quiet moment resets the detector; its counts stay in the totals.
+        let mut notes = Vec::new();
+        worker.quiet(Instant::now() + QUIET_RESET, &mut notes);
+        assert!(notes.contains(&Note::Quiet));
+        feed(&mut worker, &times(20.0, 30.0), two_kills);
+        let (reply, _answer) = crossbeam_channel::bounded(1);
+        let mut notes = Vec::new();
+        worker.command(Command::Flush(reply), Instant::now(), &mut notes);
+        let totals: Vec<_> = notes
+            .iter()
+            .filter_map(|n| match n {
+                Note::Totals(t) => Some(*t),
+                _ => None,
+            })
+            .collect();
+        let [t] = totals.as_slice() else {
+            panic!("{notes:?}");
+        };
+        assert_eq!(t.samples, 60);
+        // The kill of 10.0 s; the row of 19.0 s starts again after the reset at 20.0 s and
+        // gives its kill at 20.0 s.
+        assert_eq!(t.highlights, 2);
+        assert_eq!(t.second_set, 2);
+
+        // No sample since the flush: no totals at the end. Samples: totals at the end.
+        let mut notes = Vec::new();
+        worker.stop(&mut notes);
+        assert!(notes.is_empty(), "{notes:?}");
+        feed(&mut worker, &times(40.0, 42.0), two_kills);
+        worker.stop(&mut notes);
+        assert!(matches!(notes.as_slice(), [Note::Totals(t)] if t.samples == 4));
     }
 
     /// One sample of the test source.

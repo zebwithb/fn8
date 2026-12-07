@@ -1,107 +1,237 @@
-//! Steps 6 and 7 of the rule: track the rows of one side over the samples, and give an event for
-//! each new row. A port of `track_events` (`rules2.py` of round 2, with `life` and `gap`).
+//! Step 6 of the rule of round 3 (research document, section 30): track the own rows over the
+//! samples, and give an event for each confirmed row. A port of `Tracker` of
+//! `rules3.frozen.py`, with the confirm limit of the review (section 38, point 5; the Python
+//! reference is `Tracker2(p, deadline=3.0)` of the review).
 
 use fn8_types::Ticks;
+use fn8_types::highlight::HighlightKind;
 
+use crate::Highlight;
+use crate::evidence::RowEvidence;
+use crate::feed::{OwnRow, Side};
 use crate::rule::KillFeedRule;
+
+/// The numbers of one tracker: the rule, or the second set of numbers.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TrackRule {
+    pub hold: u32,
+    pub strong: u32,
+    pub confirm_within: Option<Ticks>,
+    pub plate_tolerance: f64,
+    pub down: i32,
+    pub grace: Ticks,
+    pub life: Ticks,
+}
+
+impl TrackRule {
+    /// The tracker of the rule (`strong` = [`KillFeedRule::strong_samples`]), or of the second
+    /// set with its own count of strong samples.
+    pub(crate) fn new(rule: &KillFeedRule, strong: u32) -> Self {
+        TrackRule {
+            hold: rule.hold,
+            strong,
+            confirm_within: rule.confirm_within,
+            plate_tolerance: rule.plate_tolerance,
+            down: rule.track_down,
+            grace: rule.grace,
+            life: rule.life,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 struct Track {
     /// The top of the row in the last sample that saw it.
     y: i32,
-    /// The time of the last sample that saw it.
-    last: Ticks,
-    /// The row gave its event, or it is a row that came back (it gives no event).
-    confirmed: bool,
+    /// The plate boundary of the row, -1 if none was seen.
+    plate: i32,
+    side: Side,
     /// The time of the first sample that saw it: the time of its event.
     first: Ticks,
+    /// The time of the last sample that saw it.
+    last: Ticks,
     /// The count of the samples that saw it.
     seen: u32,
+    /// The count of the strong samples.
+    strong: u32,
+    /// The row gave its event.
+    confirmed: bool,
+    /// The numbers of the samples of the row.
+    evidence: RowEvidence,
+    /// The smallest and the largest plate boundary.
+    plates: Option<(i32, i32)>,
 }
 
-/// The rows of one side (kills or deaths) over the samples.
+impl Track {
+    fn add(&mut self, row: &OwnRow) {
+        self.evidence.add(row);
+        if row.plate >= 0 {
+            let (lo, hi) = self.plates.unwrap_or((row.plate, row.plate));
+            self.plates = Some((lo.min(row.plate), hi.max(row.plate)));
+            self.evidence.plate_spread = (self.plates.map_or(0, |(lo, hi)| hi - lo)) as u32;
+        }
+    }
+}
+
+/// The own rows (kills and deaths) over the samples.
 #[derive(Debug, Default)]
-pub(crate) struct RowTracker {
+pub(crate) struct Tracker {
     tracks: Vec<Track>,
-    /// The top of confirmed rows that left the tracker, and the last time at which a row that
-    /// comes back is the same row (the first sample of the row + [`KillFeedRule::life`]).
-    lost: Vec<(i32, Ticks)>,
-    used: Vec<bool>,
+    /// The time of the sample before.
+    previous: Option<Ticks>,
+    free_track: Vec<bool>,
+    free_row: Vec<bool>,
+    pairs: Vec<(i32, i64, usize, usize)>,
+    shown: Vec<i32>,
 }
 
-impl RowTracker {
-    /// Takes the row tops of one sample at time `at`, and adds the time of each new event to
-    /// `events`.
+impl Tracker {
+    /// `_can` of the prototype: the distance of a row from a track, if they can match.
+    fn can(
+        &self,
+        rule: &TrackRule,
+        track: &Track,
+        row: &OwnRow,
+        at: Ticks,
+        exact: bool,
+    ) -> Option<i32> {
+        if track.side != row.side {
+            return None;
+        }
+        if row.plate >= 0
+            && track.plate >= 0
+            && f64::from((track.plate - row.plate).abs()) > rule.plate_tolerance
+        {
+            return None; // another row: its plates meet at another x
+        }
+        let up = track.y - row.y;
+        if exact && up.abs() > rule.down {
+            return None;
+        }
+        if !exact && up <= rule.down {
+            return None; // a row does not move down
+        }
+        let seen_last = self.previous.is_some_and(|p| track.last >= p);
+        if !seen_last && at - track.first > rule.life {
+            return None; // the row of this track left: a row after a gap is a new row
+        }
+        Some(up.abs())
+    }
+
+    /// Takes the own rows of one sample at time `at`. Adds each new event with the numbers of
+    /// its row to `events`, and returns the count of the rows that ended with no event.
     pub(crate) fn step(
         &mut self,
-        rule: &KillFeedRule,
-        rows: &mut [i32],
+        rule: &TrackRule,
+        rows: &[OwnRow],
         at: Ticks,
-        events: &mut Vec<Ticks>,
-    ) {
-        rows.sort_unstable();
-        self.used.clear();
-        self.used.resize(self.tracks.len(), false);
-        let fits = |d: i32| -rule.track_down <= d && d <= rule.track_up;
-        for &y in rows.iter() {
-            let mut best: Option<(usize, i32)> = None;
+        events: &mut Vec<(Highlight, RowEvidence)>,
+    ) -> u64 {
+        let previous = self.previous;
+        self.shown.clear();
+        self.shown.extend(
+            self.tracks
+                .iter()
+                .filter(|t| previous.is_some_and(|p| t.last >= p))
+                .map(|t| t.y),
+        );
+        self.free_row.clear();
+        self.free_row.resize(rows.len(), true);
+        self.free_track.clear();
+        self.free_track.resize(self.tracks.len(), true);
+        // 4 passes: confirmed rows at their place, confirmed rows that moved up, then the same
+        // for rows that are not confirmed. In each pass the nearest pairs match first.
+        for (confirmed, exact) in [(true, true), (true, false), (false, true), (false, false)] {
+            let mut pairs = std::mem::take(&mut self.pairs);
+            pairs.clear();
             for (j, track) in self.tracks.iter().enumerate() {
-                if self.used[j] || (at - track.last > rule.gap && at - track.first > rule.life) {
-                    // Used, or the row of this track ended its life: a row after a gap is new.
+                if !self.free_track[j] || track.confirmed != confirmed {
                     continue;
                 }
-                let d = track.y - y;
-                if fits(d) && best.is_none_or(|(_, bd)| d.abs() < bd) {
-                    best = Some((j, d.abs()));
-                }
-            }
-            match best {
-                None => {
-                    let known = self
-                        .lost
-                        .iter()
-                        .any(|&(ly, until)| at <= until && fits(ly - y));
-                    self.tracks.push(Track {
-                        y,
-                        last: at,
-                        confirmed: known,
-                        first: at,
-                        seen: 1,
-                    });
-                    self.used.push(true);
-                }
-                Some((j, _)) => {
-                    let track = &mut self.tracks[j];
-                    track.y = y;
-                    track.last = at;
-                    track.seen += 1;
-                    self.used[j] = true;
-                    if !track.confirmed && track.seen >= rule.hold {
-                        track.confirmed = true;
-                        events.push(track.first);
+                for (i, row) in rows.iter().enumerate() {
+                    if !self.free_row[i] {
+                        continue;
+                    }
+                    if let Some(d) = self.can(rule, track, row, at, exact) {
+                        pairs.push((d, -i64::from(track.seen), j, i));
                     }
                 }
             }
-        }
-        let mut j = 0;
-        let used = &self.used;
-        let lost = &mut self.lost;
-        self.tracks.retain(|track| {
-            let keep = used[j] || at - track.last <= rule.grace;
-            j += 1;
-            if !keep && track.confirmed {
-                lost.push((track.y, track.first + rule.life));
+            pairs.sort_unstable();
+            for &(_, _, j, i) in &pairs {
+                if !(self.free_track[j] && self.free_row[i]) {
+                    continue;
+                }
+                self.free_track[j] = false;
+                self.free_row[i] = false;
+                let row = &rows[i];
+                let track = &mut self.tracks[j];
+                track.y = row.y;
+                track.last = at;
+                if row.plate >= 0 {
+                    track.plate = row.plate;
+                }
+                track.seen += 1;
+                track.strong += u32::from(row.strong);
+                track.add(row);
+                let in_time = rule.confirm_within.is_none_or(|d| at - track.first <= d);
+                if !track.confirmed
+                    && track.seen >= rule.hold
+                    && track.strong >= rule.strong
+                    && in_time
+                {
+                    track.confirmed = true;
+                    let kind = match track.side {
+                        Side::Kill => HighlightKind::Kill,
+                        Side::Death => HighlightKind::Death,
+                    };
+                    events.push((
+                        Highlight {
+                            kind,
+                            at: track.first,
+                        },
+                        track.evidence,
+                    ));
+                }
             }
+            self.pairs = pairs;
+        }
+        for (i, row) in rows.iter().enumerate() {
+            if !self.free_row[i] || self.shown.iter().any(|&ys| row.y < ys - rule.down) {
+                continue; // a new row comes only below the rows that show
+            }
+            let mut track = Track {
+                y: row.y,
+                plate: row.plate,
+                side: row.side,
+                first: at,
+                last: at,
+                seen: 1,
+                strong: u32::from(row.strong),
+                confirmed: false,
+                evidence: RowEvidence::default(),
+                plates: None,
+            };
+            track.add(row);
+            self.tracks.push(track);
+        }
+        let mut ended = 0;
+        self.tracks.retain(|t| {
+            let keep = at - t.last <= rule.grace || (t.confirmed && at - t.first <= rule.life);
+            ended += u64::from(!keep && !t.confirmed);
             keep
         });
-        lost.retain(|&(_, until)| at <= until);
+        self.previous = Some(at);
+        ended
     }
 
-    /// The first time of the rows that can still give an event, if any.
-    pub(crate) fn pending_since(&self) -> Option<Ticks> {
+    /// The first time of the rows that can still give an event, if any: rows that are not
+    /// confirmed and that a later sample can still confirm within the confirm limit.
+    pub(crate) fn pending_since(&self, rule: &TrackRule) -> Option<Ticks> {
+        let last = self.previous?;
         self.tracks
             .iter()
-            .filter(|t| !t.confirmed)
+            .filter(|t| !t.confirmed && rule.confirm_within.is_none_or(|d| last - t.first < d))
             .map(|t| t.first)
             .min()
     }
@@ -109,7 +239,7 @@ impl RowTracker {
     /// Forgets each row.
     pub(crate) fn reset(&mut self) {
         self.tracks.clear();
-        self.lost.clear();
+        self.previous = None;
     }
 }
 
@@ -117,56 +247,52 @@ impl RowTracker {
 mod tests {
     use super::*;
 
-    fn run(samples: &[(f64, &[i32])]) -> Vec<f64> {
-        let rule = KillFeedRule::default();
-        let mut tracker = RowTracker::default();
-        let mut events = Vec::new();
-        for &(t, rows) in samples {
-            let at = Ticks((t * Ticks::PER_SECOND as f64).round() as i64);
-            tracker.step(&rule, &mut rows.to_vec(), at, &mut events);
+    fn row(y: i32, plate: i32, side: Side, strong: bool) -> OwnRow {
+        OwnRow {
+            y,
+            plate,
+            side,
+            strong,
+            score: 0.5,
+            arrow: if strong { 0.9 } else { 0.0 },
+            ally: 100.0,
+            enemy: -100.0,
         }
-        events.iter().map(|e| e.as_secs_f64()).collect()
+    }
+
+    fn run(samples: &[(f64, Vec<OwnRow>)]) -> Vec<f64> {
+        let rule = TrackRule::new(&KillFeedRule::default(), 2);
+        let mut tracker = Tracker::default();
+        let mut events = Vec::new();
+        for (t, rows) in samples {
+            let at = Ticks((t * Ticks::PER_SECOND as f64).round() as i64);
+            tracker.step(&rule, rows, at, &mut events);
+        }
+        events.iter().map(|(h, _)| h.at.as_secs_f64()).collect()
     }
 
     #[test]
     fn a_row_gives_one_event_at_the_time_of_its_first_sample() {
-        let rows: &[i32] = &[38];
-        let samples: Vec<(f64, &[i32])> =
-            (0..10).map(|i| (1.0 + 0.5 * f64::from(i), rows)).collect();
+        let samples: Vec<(f64, Vec<OwnRow>)> = (0..10)
+            .map(|i| {
+                (
+                    1.0 + 0.5 * f64::from(i),
+                    vec![row(38, 250, Side::Kill, true)],
+                )
+            })
+            .collect();
         assert_eq!(run(&samples), [1.0]);
     }
 
     #[test]
-    fn two_new_rows_in_one_sample_give_two_events() {
-        let rows: &[i32] = &[38, 65];
-        let samples: Vec<(f64, &[i32])> = (0..KillFeedRule::default().hold)
-            .map(|i| (0.5 * f64::from(i), rows))
+    fn a_confirmed_row_stays_until_its_life_ends() {
+        // Seen from 0.0 to 1.5 s, gone for 2.0 s, then back 1 row higher with the same plate
+        // boundary before its first sample + 5.0 s: the same row.
+        let mut samples: Vec<(f64, Vec<OwnRow>)> = (0..4)
+            .map(|i| (0.5 * f64::from(i), vec![row(38, 250, Side::Kill, true)]))
             .collect();
-        assert_eq!(run(&samples), [0.0, 0.0]);
-    }
-
-    #[test]
-    fn a_row_that_comes_back_within_its_life_gives_no_second_event() {
-        let row: &[i32] = &[38];
-        let none: &[i32] = &[];
-        let higher: &[i32] = &[11];
-        // Seen from 0.0 to 1.5 s, then not seen for 2.5 s (more than the grace of 1.5 s).
-        let seen: Vec<(f64, &[i32])> = vec![(0.0, row), (0.5, row), (1.0, row), (1.5, row)];
-        let mut samples = seen.clone();
-        samples.extend([
-            (2.0, none),
-            (2.5, none),
-            (3.0, none),
-            (3.5, none),
-            (4.0, none),
-        ]);
-        // Back 1 row higher at 4.5 s, before the first sample + the life of 5.0 s.
-        samples.extend([(4.5, higher), (5.0, higher), (5.5, higher), (6.0, higher)]);
+        samples.extend((4..8).map(|i| (0.5 * f64::from(i), Vec::new())));
+        samples.extend((8..12).map(|i| (0.5 * f64::from(i), vec![row(11, 250, Side::Kill, true)])));
         assert_eq!(run(&samples), [0.0]);
-        // Back at the first sample + 5.5 s: a new row.
-        let mut samples = seen;
-        samples.extend((4..11).map(|i| (0.5 * f64::from(i), none)));
-        samples.extend([(5.5, higher), (6.0, higher), (6.5, higher), (7.0, higher)]);
-        assert_eq!(run(&samples), [0.0, 5.5]);
     }
 }

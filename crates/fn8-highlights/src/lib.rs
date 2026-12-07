@@ -1,7 +1,7 @@
 //! Highlights: fn8 finds kills and deaths of the player in its own recording, and saves a clip by
 //! itself (`design/v2/spec.md` section 20, `docs/research/auto-clip-detector.md`). Work packages
-//! WP-AC3 (`docs/workplan/WP-AC3.md`) and WP-AC11 (`docs/workplan/WP-AC11.md`: the rule changes
-//! of round 2).
+//! WP-AC3 (`docs/workplan/WP-AC3.md`), WP-AC11 (the rule of round 2) and WP-AC13
+//! (`docs/workplan/WP-AC13.md`: the rule of round 3, sections 27 to 38).
 //!
 //! The owner (2026-12-07): "new feature: auto-clipping, how do existing  software implement it
 //! and how can we make it better?", then "Yes. fn8 may read this part of the picture." (the kill
@@ -12,8 +12,8 @@
 //!
 //! # API
 //!
-//! Part 1, the kill feed detector for Valorant (a port of the measured rule of section 4 of the
-//! research document, steps 1 to 7, with the 4 changes of section 14, round 2):
+//! Part 1, the kill feed detector for Valorant (a port of the measured rule of round 3, section
+//! 30 of the research document, `rules3.frozen.py`, with the 3 additions of section 38):
 //!
 //! - [`FEED_REGION`]: the part of a 16:9 frame that the detector reads (x 0.68 to 1.00, y 0.07
 //!   to 0.42). [`FeedRegion::pixels`] gives the crop for a capture size (614x378 at 1080p,
@@ -21,25 +21,58 @@
 //! - [`FeedPicture`] `{ bgra, width, height, stride, at }`: one picture of the region in BGRA,
 //!   with its capture time. Any size: the detector scales it to the size of the rule (410x252).
 //! - [`KillFeedDetector::new`]`(`[`KillFeedRule`]`, `[`BlackBarRule`]`)` (or `default()`: the
-//!   measured numbers). [`KillFeedDetector::sample`] takes one
-//!   picture and gives zero or more [`Highlight`] `{ kind, at }` (kind `Kill` or `Death`, `at` =
-//!   the capture time of the first of the 4 samples that confirm the row). It uses the capture
-//!   times, so a late or a missing sample is not an error. [`KillFeedDetector::complete_before`]:
-//!   each highlight with an earlier time is already out (give it to [`ClipPlanner::poll`]).
-//!   [`KillFeedDetector::no_detection`]: the black bar test (part 3). [`KillFeedDetector::reset`]
-//!   forgets the rows: call it when the game or the capture changes.
-//! - [`KillFeedRule`]: each number of the rule, with the measured values as the default.
-//!   [`BlackBarRule`]: the numbers of the black bar test.
+//!   measured numbers). [`KillFeedDetector::sample`] takes one picture and gives zero or more
+//!   [`Highlight`] `{ kind, at }` (kind `Kill` or `Death`, `at` = the capture time of the first
+//!   sample of the row; the row is confirmed in its 4th sample). It uses the capture times, so a
+//!   late or a missing sample is not an error. [`KillFeedDetector::complete_before`]: each
+//!   highlight with an earlier time is already out (give it to [`ClipPlanner::poll`]); it is
+//!   never more than 3.0 s before the last sample. [`KillFeedDetector::no_detection`]: the
+//!   black bar test (part 3). [`KillFeedDetector::reset`] forgets the rows and the totals: call
+//!   it when the game or the capture changes.
+//! - [`KillFeedDetector::evidence`]` -> &[`[`RowEvidence`]`]`: the numbers of the row of each
+//!   highlight of the last `sample`, in the same order. [`RowEvidence`] is `Copy`, with a
+//!   `Display` of 1 log line.
+//! - [`KillFeedDetector::second_set`]` -> &[(`[`Highlight`]`, `[`RowEvidence`]`)]`: the
+//!   highlights of the second set of numbers in the last `sample` (log only, never a clip).
+//! - [`KillFeedDetector::layout_lost`]` -> bool`: the layout test (test F of "No detection"),
+//!   log only. [`KillFeedDetector::totals`]` -> `[`DetectorTotals`]: the counts since the last
+//!   reset, with a `Display` of 1 log line.
+//! - [`KillFeedRule`]: each number of the rule, with the measured values as the default;
+//!   [`SecondSet`] and [`LayoutRule`] are parts of it. [`BlackBarRule`]: the numbers of the black
+//!   bar test.
 //!
-//! The 4 changes of round 2 (section 14; old value, new value):
+//! The rule of round 3 in short (section 30):
 //!
-//! 1. Row life: none (a lost row was the same row for 4 s) -> 5.0 s ([`KillFeedRule::life`],
-//!    [`KillFeedRule::gap`] 0.6 s).
-//! 2. Second kill test: none -> score 0.42 and ally colour 0.80, no side test
-//!    ([`KillFeedRule::second_kill_score`], [`KillFeedRule::second_kill_ally`]).
-//! 3. Hold: 3 samples (1.0 s) -> 4 samples (1.5 s) ([`KillFeedRule::hold`]).
-//! 4. A row with the own mark on both sides: a kill and a death -> neither
-//!    ([`KillFeedRule::self_row`] 10 px).
+//! 1. The box: the best hollow pale-yellow box in each of the first 6 row places, 1 px above to
+//!    3 px below the row top ([`KillFeedRule::slot_above`], [`KillFeedRule::slot_below`]),
+//!    score 0.30 or more ([`KillFeedRule::box_score`]).
+//! 2. The colours: windows of 24 px of green minus red beside the box. A kill box has the ally
+//!    window (+30 or more) and then the enemy window (-40 or less) to its right, a death box to
+//!    its left. The side comes from this order, not from the x of the box. Both: a row with the
+//!    own mark at both ends, neither a kill nor a death.
+//! 3. The arrow: the strict yellow map (b* from 20) at the own end minus the gaps above and
+//!    below the row. 0.20 (kill) or 0.25 (death) or more: a strong sample; less: a weak sample.
+//! 4. The plate boundary: the x where the 2 plates meet. A row keeps it for its whole life.
+//! 5. The tracker: the same side and the same plate boundary (1 px), 4 passes, a row can move
+//!    up by any distance, a new row only below the rows that show. A row with 4 samples, 2 of
+//!    them strong, gives 1 highlight with the time of its first sample.
+//! 6. The layout test: rows of any player end at x 388 to 404; in 60 s, 20 samples with a row
+//!    and 10% or less good samples fire it.
+//!
+//! The 3 additions of the review (section 38):
+//!
+//! 1. The confirm limit (point 5): a row gives a highlight only if it is confirmed 3.0 s or less
+//!    after its first sample ([`KillFeedRule::confirm_within`]).
+//! 2. The second set of numbers (points 4 and 8): box 0.20 and 3 of the 4 samples with the
+//!    arrow, beside the rule on the same pictures ([`KillFeedRule::second_set`],
+//!    [`KillFeedDetector::second_set`]). Log only.
+//! 3. The numbers of each highlight and the totals (point 8): [`RowEvidence`],
+//!    [`DetectorTotals`].
+//!
+//! Removed numbers of round 2: the strong box (0.50), the side test (0.20, 0.35), the ally
+//! fraction and its strip (0.20, 0.50, 28 px), the second kill test (0.42, 0.80), the fixed x of
+//! a death box (0.955 to 0.985), the search of 5 px each way, the move up of at most 34 px, and
+//! the gap of 0.6 s of the row life.
 //!
 //! Part 2, the clip rule (spec section 20.3, rules 1 to 9, and "F8 and a highlight"):
 //!
@@ -75,6 +108,9 @@
 //! - `synthetic::Canvas::new(width, height)`: a BGRA picture of the region in any size, with no
 //!   row. `kill_row(slot)`, `death_row(slot)` and `other_row(slot)` draw an own kill row, an own
 //!   death row and a row of other players at row place `slot` (0 to 5, from the top).
+//!   `row(slot, synthetic::Row)` draws a row of `Row::kill()`, `Row::death()`, `Row::other()`
+//!   or `Row::both_ends()`, changed with `moved(dx)`, `no_arrow()`, `weak_box()` or
+//!   `plate_moved(dx)`. `Row::fills(slot)` gives its rectangles (`synthetic::Fill`).
 //!   `fill(x0, y0, x1, y1, bgr)` fills a rectangle of the 410x252 grid
 //!   (`synthetic::GRID_WIDTH` x `synthetic::GRID_HEIGHT`), scaled to the canvas.
 //! - `bgra()`, `width()`, `height()` and `stride()` give the picture. `picture(at)` gives it as a
@@ -86,9 +122,11 @@
 mod bars;
 mod clips;
 mod detector;
+mod evidence;
 mod feed;
 mod games;
 mod lab;
+mod layout;
 mod picture;
 mod region;
 mod rule;
@@ -102,12 +140,13 @@ pub mod synthetic;
 pub use bars::BlackBarRule;
 pub use clips::{ClipPlan, ClipPlanner, LEAD, ListedClip, Switches, WAIT, replaced};
 pub use detector::KillFeedDetector;
+pub use evidence::{DetectorTotals, RowEvidence};
 pub use games::{GameDetector, detector_for, games, watch_state};
 pub use picture::{FeedPicture, PictureError};
 pub use region::{
     ASPECT_TOLERANCE, FEED_REGION, FeedRegion, PixelRect, SAMPLE_INTERVAL, is_16_by_9,
 };
-pub use rule::KillFeedRule;
+pub use rule::{KillFeedRule, LayoutRule, SecondSet};
 
 use fn8_types::Ticks;
 use fn8_types::highlight::HighlightKind;
