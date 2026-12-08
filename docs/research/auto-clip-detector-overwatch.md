@@ -1,4 +1,4 @@
-# Auto-clip detector for Overwatch 2: measurement, round 1 (WP-AC16)
+# Auto-clip detector for Overwatch 2: measurement, rounds 1 and 2 (WP-AC16, WP-AC17)
 
 Date: 2026-12-07. This document is research. It adds no product code. The tools and the data are in `scratch/ac16/` (private, not in git).
 
@@ -7,6 +7,8 @@ Each number from a public video is a `proxy`: the video is compressed, and it is
 Section 18 is the review of round 1 by the integrator, with the decisions.
 
 Sections 19 to 34 are round 2 (WP-AC17, 2026-12-08): the final blow from the kill feed, the death box, and a proof on 6 new matches.
+
+Section 35 is the review of round 2 by the integrator, with the decisions.
 
 ## 1. Short answers
 
@@ -800,4 +802,60 @@ Views: 0 F and 0 D events in 9.9 minutes of spans of the report part (kill cam, 
 2. The order: the tune part, the fixed rule file (18:56:54 UTC), the label sheets and the labels of the report clips, the label check with no rule, the copy of the labels (19:36:40), the stored numbers of the last clip, the 1 run (19:38:49), then the look at the misses, the extra clips, the measurements of section 26 and part C.
 3. I did not open the source code or the program files of another recorder or kill detector.
 4. Files (private): `scratch/ac17/README.md` lists each file, and `NOTES.md` has the order of the work. The proof is `eval_report_first.txt`. The rule is `rules_ow2.py` with its fixed copy. The labels are `labels.json` with the copy `labels_report_before_run.json`. The sheet with the misses is `misses_report_0.jpg`. The list of the downloads is `downloads.md`.
+
+## 35. Review of round 2 by the integrator (2026-12-08)
+
+The integrator ran `eval.py` again from a copy of the data, ran the fixed rule file again on the region videos, counted the events with a count of its own, checked the labels with 2 scans that use no rule and by eye, read the work log of the delegate, and looked at the sheets. Each number from a public video is a proxy.
+
+1. What the checks say.
+   1. `eval.py` again for 7 sets (the report part, the tune part, the private test clips of round 1, n3, x1, x2, and p5 to p7): no line differs from the saved outputs.
+   2. The rule file is equal to its fixed copy. The labels are equal to their copy from before the run, and the labels of the first 4 clips are the same in the 2 copies. 3 tools changed between the fixed copy and the run: `core.py` and `cache2.py` (the label `start`, for the preview at the start of n4) and `eval.py` (the source of the count of the rows of other players). Section 33 names each change, and the output of the tune part stayed the same.
+   3. The order, from the work log of the delegate (768 items) and from the file times. The fixed copy came 2 minutes 53 s after the last change of the rule file. At the fixed copy, no sheet, no scan file and no stored number of a new clip existed. The first label sheet came 42 s later. n3 left the report part 7 minutes after the fixed copy: after its first sheet, and 35 minutes before the run. The private test clips p5 to p7 were opened 23 minutes after the fixed copy. n6 was chosen from the data about the video and from small preview pictures, 27 minutes before the run. No rule ran on a new clip before the 1 run, and no rule file changed after the fixed copy. The pause of 20.6 hours came before the fixed copy. At the pause, no clip of round 2 had a sheet.
+   4. The uploaders, from the channel of each video (a query of my own): the 5 videos of the report part come from 4 uploaders, 2 videos at most from one, and none of them is an uploader of round 1. n3, x1 and x2 come from 3 more uploaders.
+   5. A full run of the fixed rule file on the region videos gives the events that `eval.py` counts: the 5 report clips and p5 to p7, each in the 2 phases (16 runs).
+   6. A count of my own (each label takes the nearest free event) gives the numbers of section 24, in the 2 phases.
+   7. The labels.
+      1. Eliminations: a scan with a plain red mask finds a red thing at 143 of the 149 labels. The 6 other labels are real boxes by eye. At no label, the scan gives 24 groups of 2 samples or more. I looked at each: 0 elimination boxes with no label.
+      2. Deaths: a scan with a plain grey mask finds a grey thing at 31 of the 37 labels. The 6 other labels are real boxes by eye. At no label, the scan gives 16 groups. I looked at each: 0 death boxes with no label.
+      3. By eye, the 2 matches with false events (n4 and n6): I read the kill feed 1.5 s after each elimination label. 57 labels can be read, and 57 agree with what I read: 20 final blows of the player and 37 eliminations that a teammate finished. 2 more labels are eliminations after the death of the player, below the open scoreboard. 10 of 10 death labels show the death box.
+      4. Not checked by me: the final blow labels of n1, n2 and n5, the spans, and the labels of the extra clips.
+   8. The 74 rows that the rule took as own rows: I looked at the tile of each. 60 are rows of the player, and 14 are rows of other players (12 in n4, 2 in n6). This is the count of section 24.
+   9. The sheet with the misses agrees with section 25. The pictures of the 3 parts have each name covered.
+   10. The table of section 26, checked in another way: the fixed rule file with no cut of the name picture (1 number of `P` changed), on the region videos of the 5 report clips. F is 54 of 54 with 1 false event in one phase and 0 in the other. D and E do not change. With no cut, the lowest top score of a row of the player at a label is 0.65, and the highest top score of a row of another player is 0.47. With the cuts, the 14 rows of other players that passed have 0.61 to 0.70.
+   11. The width test of the death box has a margin in English. The 93 death boxes of the report part, the tune part, n3 and x1 are 288 to 420 px wide. The limits are 240 and 422 px.
+
+2. What the report does not say.
+   1. **The test of the view fails on a bright scene, and a recording of fn8 shows it.** The delegate ran each private test clip from a cold start: the rule had no name picture at the start of a clip. In a session the rule has it. p7 shows the Play of the Game of the player. It was saved 99 s after p6, in the same session. I ran the fixed rule on p6 and then on p7, and I kept the state of the rule. The result is 1 false F in p7, in each phase, with the cuts and with no cut. The cause: the replay shows the row of the player and the elimination box again, and the bar line reads 0.24 to 0.55 in the first 3.5 s of the clip (limit 0.70). The scene below the dark band is bright there, so the line is not brighter than the lines beside it. Then the scene is dark, and the rule finds the bar line. The 2 E events of p7 in section 28 have the same cause. So the target "0 events in the spans" holds for the public videos (9.9 and 9.6 minutes). It does not hold for the 1 recording of fn8 that has such a view.
+   2. **The second change of section 31 is not enough.** With no cut, 5 rows of the player come a second time in play in the report part (one phase). 1 of them gives the false F, and it first shows at line 188 of the feed part. The 4 others have no box near them, and they first show at lines 187, 103, 64 and 61. The top place of the kill feed is at lines 61 to 66. Of the 55 rows of the player at a label, 7 first show at another line: 5 at the second place, 1 at the third place and 1 above the top place. A final blow that comes in the same sample as another one starts at a lower place. So the place of a row cannot tell a known row from a new row. A next round needs another test for a known row, for example the picture right of the name against the rows of the last 8.5 s.
+   3. **F needs an E event for its box.** In p6 the row of the last final blow passes in each phase (top scores 0.83 and 0.87). In one phase the rule gives no E for its box, the fifth box in 10 s, so it gives no F. This is the "6 of 7 in the other phase" of section 28. In the report part the rule found 138 of 149 eliminations, and no missed box was the box of a final blow. A larger set will have such a case.
+   4. **D uses the same bar line** (no D if a bar line showed 4.0 s or less before the box). Point 2.1 says that the rule can lose this line. No false D came from it in this round, and no recording of fn8 with a death is in the data.
+
+3. **Decision: no port follows this round.** F is not ready, by the definition of the brief and by its purpose. The rule makes 21 `Multi-kill` clips on the report part, and 4 of them show no real multi-kill. The label of a clip is a promise.
+
+4. **D is ready by the definition of the brief, and I agree with its numbers. I start no port of D alone.**
+   1. A port is one package: a second detector, a set of regions for each game, a rule for a capture of the monitor (point 8), the yes of the owner for each part, and a package with its checks. F needs the same package later, with 2 more parts.
+   2. The switch `Death` is off by default. A port of D alone changes nothing for a user who did not turn it on.
+   3. D has 1 miss in 37 deaths with a limit of 95%, so a second miss fails the limit. D has no number from a recording of fn8, and it has the limits of point 2.4 and of section 30 (the language).
+   4. The owner can decide for a port of D now. The question goes to the owner with this review.
+
+5. A third round is not started. It waits for the word of the owner. Its plan now:
+   1. The start is the fixed rule of round 2.
+   2. 3 changes, measured first on the data of rounds 1 and 2 (not clean): no cut of the name picture, a test for a known row (point 2.2), and a test of the view that holds on a bright scene (point 2.1), for example the dark band above the line.
+   3. The private test clips of one session run in their order, and the rule keeps its state. Each recording of fn8 that shows a view in which the player does not play is in the proof, with the target of 0 events.
+   4. The proof: 6 or more new full matches from 3 or more uploaders who are not in rounds 1 and 2, with 2 matches at most from one uploader. 1 match or more with a name picture of 80 px or less. The same order: the fixed rule file, the labels with a copy, the scan with no rule, then 1 run.
+   5. For each part of the rule that has 1 case as its reason: 1 run with the part and 1 run with no such part, on all data.
+   6. E is a target only if the owner changes what a `Kill` is in this game.
+
+6. No yes of the owner for a part of the picture is asked now. No code reads the parts.
+
+7. A fact for the question of section 18, point 5. In p6 the game shows its line for 5 kills: the player has 5 eliminations in 10 s. 2 of them are final blows. With a final blow as the kill, the clip of this moment gets the label `2 kills`.
+
+8. For a port, later (more points for section 18, point 8). In a test session of the recorder with this game in exclusive fullscreen, the recorder changed from the window of the game to the monitor. This is the fallback of the recorder. The capture size then changed each time the game lost the focus. A port must decide what the detector does while the monitor shows the desktop, and the parts must follow the capture size.
+
+9. Lessons.
+   1. The proof on matches that nobody looked at did its work a second time for this game: the tune part had 0 false final blows, and the 1 run had 8.
+   2. The cut of the name picture was in the rule since round 1, for 1 case (a badge before the name). No round measured what it costs. With no cut, no final blow is lost in 13 matches. Point 5.5 is the answer.
+   3. A cold start for each clip hid a fault that needs the state of a session.
+   4. 3 private test clips of 30 s showed 2 faults that 14 public matches did not show (points 2.1 and 2.3). A recording of fn8 is the test that counts.
+   5. The pause did no harm to the proof. The work log shows the order of each step.
 
