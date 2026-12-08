@@ -6,6 +6,8 @@ Each number from a public video is a `proxy`: the video is compressed, and it is
 
 Section 18 is the review of round 1 by the integrator, with the decisions.
 
+Sections 19 to 34 are round 2 (WP-AC17, 2026-12-08): the final blow from the kill feed, the death box, and a proof on 6 new matches.
+
 ## 1. Short answers
 
 **Is the picture method ready for this game? No, not in round 1.** The rule was frozen. Then it ran 1 time on 4 full matches that nobody looked at before (0.89 hours).
@@ -438,3 +440,364 @@ The integrator ran `eval.py` again, ran the frozen rule file again on the region
    2. Labels by eye are a look. A rule must not change after the labels of a match that proves it. The brief of the next round says so for a spare match too.
    3. Labels that one reader makes fast need a second check. A scan with a plain colour mask and a look at each group at no label is cheap. It found no error here.
    4. "2 uploaders or more" was not enough: 3 of the 4 matches of the first run come from one uploader. The next brief sets the largest count for one uploader.
+
+## 19. Round 2 (WP-AC17): short answers
+
+Date: 2026-12-08. Round 2 is research. It adds no product code. The tools and the data are in `scratch/ac17/` (private, not in git). Each number from a public video is a `proxy`. A `Kill` is a final blow (decision of the owner, 2026-12-07), so this round has 2 targets: F and D.
+
+The rule was fixed. Then it ran 1 time on 6 new full matches from 4 uploaders (5 videos, 1.28 hours) that nobody looked at before.
+
+| Kind | Found | Late | False | Events in the spans in which the player does not play | Limit | Result |
+|---|---|---|---|---|---|---|
+| F, final blow | 54 of 54 (100%) | 0 | 8 (6.26 for each hour) | 0 in 9.9 minutes | 95% found, 1 false for each hour, 0 in the spans | **not ready**: too many false events |
+| D, death | 36 of 37 (97.3%) | 0 | 0 | 0 in 9.9 minutes | the same | **ready**, by the definition of the brief |
+
+1. **F is not ready.** The rule finds each final blow. But it gives 8 false final blows, and 7 of them are eliminations that a teammate finished. All 8 are in 2 of the 6 matches (2 videos, n4 and n6). 4 of the 17 `Multi-kill` clips that the rule makes show no real multi-kill.
+2. **The cause is one part of the name test.** The test compares the name picture whole, and also with 14, 28 and 42 px cut off its left end. This part is in the rule since round 1. With a short name picture, the rest after the cut is 2 or 3 letters, and the end of the name of another player reaches the limit. 14 rows of other players passed as own rows (0 in the tune part). 13 of the 14 passed with 42 px cut off, and 1 with 28 px.
+3. **D is ready** for the game in English: 1 death of 37 is lost in 1 of the 2 phases of the samples (the player opens the scoreboard 0.5 s after the death, and an effect crosses the box in the 1 sample that shows it). In the 1 Korean clip the rule finds 0 of 10 deaths: the sentence in the box is shorter there, and the box is narrower than the limit (section 30).
+4. **Not clean, after the look at the misses** (section 26): with no cut of the name picture, the same data gives F 54 of 54 with 1 false event on the report part, and 92 of 92 with 0 false events on the tune part. The highest name score of a row of another player is then 0.46 in the 13 matches, and the lowest top score of an own row is 0.60. This is a measurement on matches that I looked at. It is not a proof. The rule file did not change, and I added no match.
+5. **The hint of the owner** (the name and the hero at the bottom left against the row of the kill feed). The name finds each own row, and it is also the part that failed. The hero icon makes 16 of 56 rows pass earlier, and it saves 1 final blow of 54. No row of another player passed by the icon in 13 matches (section 27).
+6. **The parts of the picture:** 3 parts, together 10.5% of the frame (11.6% in round 1), 1.67 MB for each second at 1080p (section 29).
+7. The integrator decides. My reading: no port of F from this round. D alone can be ported. A third round for F needs only the change of point 4, a rule for an own row that the row tracker sees 2 times (section 31), and new matches.
+
+## 20. Round 2: the test set
+
+**Tune part** (to build and to tune): the 8 matches of round 1 (t1 to t3, r1 to r5, 1.74 hours: 185 E, 92 F, 49 D, 9.6 minutes of spans) and the 4 private test clips of round 1.
+
+**Report part** (the proof): 6 matches in 5 videos, from 4 uploaders who are not in round 1. The videos have upload dates from 2026-11-12 to 2026-12-06, 1080p, 60 frames each second, 5 players in each team, the default colours.
+
+| Clip | Uploader | Counted minutes | Role of the hero | E | F | D | Seconds in which the player does not play | Notes |
+|---|---|---|---|---|---|---|---|---|
+| n1 | Y | 17.3 | support | 34 | 6 | 9 | 125.5 | 9 boxes of objects, 1 row of an object with the name of the player, 10 `ASSIST` boxes with no elimination box |
+| n2 | Y | 13.7 | tank | 32 | 18 | 6 | 97.0 | the same player as n1 |
+| n4 | G | 16.0 | support, then tank | 32 | 16 | 4 | 94.0 | 2 short matches of one player (8.4 and 6.6 minutes). The game hides the name of the player. |
+| n5 | Z | 15.2 | damage (2 heroes) | 25 | 10 | 12 | 175.5 | 1 change of the hero in the match. A counter of the uploader covers the top right corner of the frame. |
+| n6 | C | 14.5 | support | 26 | 4 | 6 | 103.0 | a badge before the name in the name plate. The picture is less sharp. 19 `ASSIST` boxes. |
+| All | 4 | 76.7 | 3 roles | 149 | 54 | 37 | 595.0 (9.9 minutes) | |
+
+1. The counts that the brief asks for are reached: 54 final blows (40 or more), 37 deaths (20 or more), 9.9 minutes in which the player does not play (8 or more), 4 uploaders (3 or more), 2 matches at most from one uploader, heroes of 3 roles, 1 match with a change of the hero.
+2. No report match has a player name of 5 letters or fewer. The name pictures are 71 to 106 px wide. The 1 public match with a name of 5 letters is an extra clip (n3).
+3. Other labels: 15 boxes of objects, 39 `ASSIST` boxes with no elimination box of the same target, 8 eliminations that the game gives after the death of the player, 31 multi-kill lines of the game.
+4. **Extra clips** (information, rows apart, section 28): n3 (a full match with a custom enemy colour, yellow), x1 (a custom colour of the own team, pink), x2 (the game in Korean), and 3 new private test clips of 30 s (p5 to p7, 1920 x 1080).
+5. The labels: by eye from sheets (the notice part each 1 s, the notice and the kill feed at full size at each elimination, the top left of the frame after each death). Then a check with a scan that uses no rule (plain colour masks for red and grey things in the notice part, and each new row of the kill feed). For the 5 report clips: 149 E labels, 6 with no red thing near (real boxes on a red or bright background, or below the open scoreboard), 35 red groups at no label, and 0 of them is an elimination box. 37 D labels, 6 with no grey thing near (real boxes), 17 grey groups at no label, and 0 of them is a death box. The row scan found 227 rows with the colour of the own team at the left and 126 with the enemy colour. 34 of its tiles show the name of the player, and each is the row of an F label or the labelled row of an object. The scan found no label error. It has a tile for only 23 of the 54 F labels, so it is a weak check for a missing F label.
+6. Limits: 8 videos (8 permitted), 115.0 minutes (130 permitted), 0.65 GB for the largest download (3 GB permitted), no sound.
+
+## 21. Round 2: the rule that was fixed
+
+File: `scratch/ac17/rules_ow2.py`, fixed copy `rules_ow2.frozen.py` (sha256 starts with `f036f1ae`, file time 2026-12-08 18:56:54 UTC). One function, `events_from_pictures`, gives the events from the pictures of the 3 parts. Each number is in one table (`P`). All sizes are for a frame of 1080 lines. The rule scales each part to this size. It takes 2 samples each second of the notice part and the feed part, and 1 each second of the hud part.
+
+1. **Colour maps of the notice part.** Red map: red 125 or more, red minus green 70 or more, blue minus green -20 or more, red minus blue 35 or more. Grey map: each colour 185 or more, largest minus smallest 40 or less. For each line, the rule takes the run of the box colour from the centre column to the 2 sides. Lines with the same run make a box of 24 to 34 lines.
+2. **Elimination box.** Red, 84 to 300 px wide, with white text. Icon score = width of the icon / height of the icon + the white part of its 4 corners. The skull has 1.30 or more (mean of the samples from 0.5 s after the first sample). A box tracker by place follows each box. The rule gives E 0.5 s after the first sample. E is information only: the rule uses the box as a check for F.
+3. **Object.** A red box of 301 to 422 px with the skull, 1.0 s after its first sample.
+4. **Views.** A bar line is a line with 70% or more of its columns light, in lines 60 to 140 of the feed part, in 2 samples in a row. A weak bar line has 45%. No E if a bar line showed from 4.0 s before the box to its event, or a weak bar line from 0.5 s before the box.
+5. **Death box.** Grey, 240 to 422 px wide, with dark text in 6 or more groups of columns (letters). The rule gives D at the first sample. No second D for 6.0 s. No D if a bar line showed 4.0 s or less before the box.
+6. **Name picture.** As in round 1: the rule turns the hud part by 3.6 degrees, makes a map of white, and keeps the low values (30th percentile) of the last 12 samples. The lowest group of lines with text, 8 to 18 lines high, from line 28 of the part or lower, 18 px wide or more, is the name. The first name must stay for 3 s. Another name takes its place only after 30 s. The picture stays in memory. It goes to no file and no log.
+7. **Places of the name.** While a red box shows, and for 3.0 s after it, the rule compares the name picture with the map of white of the feed part (a normalized correlation: the name picture whole, and with 14, 28 and 42 px cut off its left end, if 30 px or more stay). Each place with a score of 0.35 or more, whose name ends at column 485 or left of it, is the place of a row. One place for each 20 lines.
+8. **Row tracker.** A place is the same row as in the sample before if the right end of the name is at the same x (2 px) and at the same y or lower (6 px higher is permitted). If the name score crosses 0.60 between the 2 samples, the picture right of the name must also be the same (score 0.5 or more). If it is not, the place is a new row. A row with no place in 3 samples in a row is gone. A row lives 8.5 s at most.
+9. **Hero icon.** The window of 50 x 34 px that starts 5 px right of the end of the name. The rule learns it from a row with a name score of 0.70 or more, and it keeps 2 icons (a hero with 2 forms, or the hero before a change). The icon score is the best normalized correlation of a stored window without its border of 3 px in the window of the row (7 x 7 shifts).
+10. **Own row.** A row is an own row if a sample has a name score of 0.60 or more, or a name score of 0.45 or more with an icon score of 0.60 or more, 3.0 s or less after the first sample of the row.
+11. **Final blow.** An own row waits 1.5 s after its first sample. Then it takes the nearest box in time that no row has, from 2.0 s before to 1.5 s after its first sample. An elimination box gives F. The box of an object gives no event. If each elimination box in this window has a row already, the row gives F too. A row with no elimination box in its window gives no event. The time of F is the first sample of the row.
+
+Which settings of the game change each test: steps 1 to 3 use the enemy colour of the game (a fixed red). Step 5 uses a fixed grey and the width of a sentence, so the language changes it. Steps 4 and 6 to 11 use shapes, places and the name picture: the colours of the teams do not change them. Step 6 needs the name plate at its default place. Steps 7 to 11 need the kill feed (`Kill Feed Display` on).
+
+## 22. Round 2: the changes against the rule to start from
+
+The rule to start from is the changed rule of round 1 (`rules_after.frozen.py`, sha256 starts with `b0fc170a`). `eval.py` first runs a copy of it and gives the 3 known rows of section 10 again (E 101 of 102 with 2 false, F 43 of 46, D 25 of 25. E 20 of 21, F 8 of 11, D 7 of 7. E 61 of 62, F 35 of 35, D 17 of 17): the copy is proven.
+
+| No. | Old | New | Reason |
+|---|---|---|---|
+| 1 | F is an elimination box with a new own row in its window. An own row is a place of the name picture with a score of 0.60 or more. Its time is the first sample with 0.60 or more. | The rule follows each place of the name picture with a score of 0.35 or more as a row, from its first sample (the row tracker). A row that passes the own-row test 3.0 s or less after its first sample is an own row from its first sample. | A row has a low name score in its first samples, so it passed up to 3.0 s late, outside the window of its box. |
+| 2 | The own-row test is the name alone (0.60). | The name (0.60), or the name with 0.45 or more and the hero icon of the player right of the name (0.60). | The second half of the hint of the owner. The test passes earlier for a blurred row. |
+| 3 | The same row in a later sample: the right end of the name is at the same x (6 px), at the same y or lower. | 2 px. A row with no place in 3 samples in a row is gone. At a jump of the name score over 0.60, the picture right of the name must stay the same (0.5). | The names of 2 rows often end at the same x. A place of another row took the track of an own row, and the own row came again as a new row with a second event. |
+| 4 | F takes the time of its elimination box. | F takes the time of the first sample of its row. An own row waits 1.5 s, then it takes the nearest free box in time. If each elimination box in the window has a row, the row is an F too. | With the tracker, the row is the sign of a final blow, and the box is the check. The wait lets each box near the row get its kind. 2 rows with 1 box: the box tracker lost a box in a fight with 3 eliminations in 2 s (1 case in the tune part). |
+| 5 | The rule reads the kill feed while a red box shows, and for 2.0 s after it. | 3.0 s after it. | A row can pass 3.0 s after its first sample. |
+| 6 | The feed part is x 0.660 to 0.999 (651 x 216 px). A name that ends right of column 600 is the name of the target. | The feed part is x 0.660 to 0.941 (540 x 216 px). A place that ends right of column 485 is not read. | The rule reads only the side of the killer. The largest x of the end of an own name is 417 in the tune part, and the icon window ends 55 px right of it. |
+| 7 | A grey box gives D when it shows 0.5 s after its first sample. | A grey box is a death box only if it has 6 or more groups of columns with dark text. It gives D at its first sample. | A player who opens the scoreboard at the death covers the box after 0.5 to 0.75 s. The rule to start from lost 2 of 49 deaths in 1 of the 2 phases. The text test stops the white flash that the wait was for (a flash has 1 group, a death box has 21 or more). |
+| 8 | A weak bar line is 50% of the columns of one line. | 45%. | The feed part is narrower. The bar of the first second of the kill cam has 0.47 to 0.50 in it. In play, 2 of 13,014 pairs of samples reach 0.45. |
+
+Not changed: the notice part, the hud part, the name picture, the cuts of the name picture (step 7), the red map, the grey map, the box tracker, the icon score of the red boxes (1.30), the bar line.
+
+## 23. Round 2: part A, the measurements on the tune part
+
+All numbers of this section are from the 8 matches of round 1 (92 F labels). They are not clean.
+
+1. **Where the final blows went.** At the places of the rule of round 1, 99 rows show the name of the player. The score reaches 0.60 at 0.0 s after the first sample for 68 rows, 0.5 s for 17, 1.0 s for 6, 1.5 s for 3, 2.5 s for 3 and 3.0 s for 2. The cause is the public video: the picture of a new row is blurred for up to 1.5 s.
+2. **The row tracker.** It follows 92 of 92 own rows from their first sample. The time of F minus its label (the 1 s tile of the box): -1.00 to +1.50 s, median 0. 6 F labels have 2 rows (a split), and the second row gives no event. 3 wrong joins were found and removed with change 3.
+3. **F from the kill feed alone against F from the row and the box.** The kill feed alone: 92 of 92 with 1 false event (an own row that moves when the match ends). The row with its box: 92 of 92 with 0 false events. The box removes 14 own rows that are not a final blow in play: 4 rows of objects, and 10 real own rows in the Play of the Game, in the kill cam or after the death of the player. The box also gives the check "the game showed an elimination to the player". On the extra clip x1, the box removes 7 rows that show a revive by the player (section 28).
+4. **The hero icon.** By the name alone, 63 rows pass at 0.0 s, 13 at 0.5 s, 8 at 1.0 s and 8 later (up to 3.0 s). With the icon: 82, 7, 2 and 1 (2.5 s). With no icon the rule also finds 92 of 92, and the largest delay is 3.0 s in place of 2.5 s. The 598 rows of other players have an icon score of 0.58 or less, and 0 samples with a name score of 0.45 or more and an icon score of 0.50 or more. The rule sees a change of the hero with the next own row that has a name score of 0.70 or more: it learns the new icon there. It does not read the portrait.
+5. **Helper icons.** The small pictures beside the hero icon of a killer are the hero icons of the helpers, smaller and in a frame. The hero icon of the player shows at 589 groups of places that are not the icon window of an own row. 64 of them have a place of the name on their line, and 17 have it directly left of the icon. By eye, each of the 17 is a row of the player with a low name score. 0 are rows of a teammate.
+6. **The name of the target.** A compare of the name in the box with the name in the row (as pictures) needs the wide feed part. At a limit of 0.5 it joins 71 of 83 final blows to their box, and it also joins 71 of 75 eliminations that a teammate finished to the row of the teammate. It makes no number better. It is not used.
+7. **The margin of the name test for each match** (lowest top score of an own row / highest score of a row of another player): t3 0.82 / 0.50, t1 0.83 / 0.50, t2 0.86 / 0.50, r1 0.78 / 0.59, r2 0.82 / none, r3 0.82 / 0.37, r4 0.79 / 0.37, r5 0.67 / 0.40. The report part did not keep this margin (section 25).
+8. **The name picture.** The rule has it 5 to 42 s after the start of the video (t3 42, t1 5, t2 6, r1 18, r2 39, r3 39, r4 40, r5 36). A final blow before that time is lost: 1 of 8 in a private test clip, 0 in the 8 matches. No part of the picture goes to a file or a log.
+9. **Deaths.** With D at the first sample and the text test, both phases of the samples find 49 of 49. A death with no killer (a fall, the own weapon) is not in the data: each span in which the player does not play starts after a death box. No case of a teammate who brings the player back is in the data. A narrower grey box cannot be permitted without a new test: a notice of the game for a perk is a grey box with text, 162 to 180 px wide (23 in the 8 matches).
+10. **The views.** 0 F and 0 D events in 9.6 minutes of spans (kill cam, view of a teammate, Play of the Game). The own rows of a Play of the Game of the player give no second event: they have no elimination box in play.
+11. **One event for one moment.** F comes 1.5 s after the first sample of its row for 90 events, 2.0 s for 1 and 2.5 s for 1. D comes at its first sample.
+12. **The full run.** `events_from_pictures` on the region videos gives the events of the replay of the stored numbers that `eval.py` counts (2 matches of the tune part and 1 private test clip, and each of the 5 report clips after the run).
+
+Counts of samples just below and just above each limit (2 samples each second, both phases together):
+
+| Test | Limit | Tune part | Report part |
+|---|---|---|---|
+| Name score, own rows in their first 3.0 s | 0.60 | 68 from 0.55 to 0.60, 62 from 0.60 to 0.65, of 1,453 | 174 and 193 of 1,174 |
+| Name score with the icon, the same samples | 0.45 | 15 from 0.40 to 0.45, 24 from 0.45 to 0.50 | 21 and 44 |
+| Icon score, own rows, samples with a name score under 0.60 | 0.60 | 0 from 0.50 to 0.70, 24 under 0.50, of 159 | 64 from 0.50 to 0.60, 2 from 0.60 to 0.70, 173 under 0.50, of 353 |
+| Icon score, rows that never reach a name score of 0.60, samples with a name score of 0.45 or more | 0.60 | highest 0.534, of 1,433 | 3 from 0.60 to 0.70 (rows that pass with the icon), highest 0.679, of 1,335 |
+| Picture right of the name, at a jump of the name score over 0.60 | 0.5 | 103 right joins, each 0.60 or more (the 3 wrong joins before change 3: 0.22 to 0.37) | 258, 2 from 0.50 to 0.60, 0 under 0.50 |
+| Icon score of a red box (the skull) | 1.30 | 23 from 1.25 to 1.30, 43 from 1.30 to 1.35, of 2,652 | 22 and 18 of 1,897 |
+| Groups of text columns of a grey box | 6 | 24 or more in each of 430 samples | 21 or more in each of 326 samples |
+
+The name score and the icon score have many samples near their limits, and more in the report part: the rows of n4 and n6 are less sharp. The skull score has no margin (as in round 1). The text test of the death box has a wide margin.
+
+## 24. Round 2: results of the fixed rule
+
+The order: the rule file was fixed (18:56:54 UTC). The first label sheet of a new clip came 42 s later. The labels and the label check of 4 clips followed, then a first copy of the labels (19:21:39), then the stored numbers of these 4 clips. The labels and the label check of the last clip (n6) came next, then the last copy of the labels (19:36:40), the stored numbers of n6, and the 1 run (19:38:49, `eval_report_first.txt`). The labels of the 4 clips are the same in the 2 copies. No event and no count of a new clip was looked at before the last copy. No rule file changed after the fixed copy. No second run exists.
+
+### Targets, the report part (`eval.py report`, the first and only run)
+
+| Target | Value | Limit | Result |
+|---|---|---|---|
+| F: found or late | 54 of 54 (54 found, 0 late) | 95% or more | pass (proxy) |
+| F: false | 8 in 1.28 h, 6.26 for each hour | 1 or fewer for each hour | **FAIL** (proxy) |
+| D: found or late | 36 of 37, 97.3% (36 found, 0 late) | 95% or more | pass (proxy) |
+| D: false | 0 in 1.28 h | 1 or fewer for each hour | pass (proxy) |
+| Events that are late (F and D) | 0 | give the count | |
+| Events in the spans in which the player does not play (F and D) | 0 in 9.9 minutes | 0, with 8 minutes or more | pass (proxy) |
+| Rows of another player that the rule takes as an own row | 14 of 319 rows of other players (12 in n4, 2 in n6). 8 give an F. 6 have no elimination box and give no event. | 0 | **FAIL** (proxy) |
+| An elimination with the final blow of a teammate that the rule gives as F | 7 of 96 | 0 | **FAIL** (proxy) |
+| `Multi-kill` clips, the default switches, F as the kill | 17 of 17 exist, 16 with the right count (1 too high), 4 more clips with no real multi-kill | 95% exist, 90% right, 0 with no real multi-kill | **FAIL** (proxy) |
+| Delay from the first sample of the sign to the event | F 1.5 s for each of the 62 events, D 0.0 s | 3.0 s or less | pass (proxy) |
+| The time of F (the first sample of its row) minus its label (the 1 s tile of its box) | -0.50 to +1.50 s, median 0.00 s, 54 pairs | give the difference | |
+| E, information | 138 found, 0 late, of 149. 1 false (0.78 for each hour). 0 in the spans. | give the counts | |
+| The other phase of 2 samples each second, information | F 54 of 54 with 8 false. D 37 of 37 with 0 false. E 137 found and 1 late of 149, with 0 false. | | |
+| 4 samples each second, information | F 54 of 54 with 9 false. D 37 of 37 with 0 false. E 137 of 149 with 1 false. | give the counts | |
+
+1. The count "14 rows of another player" is by eye: I looked at each of the 74 rows that the rule took as an own row (56 by the name alone, 18 with the hero icon). 60 are rows of the player: 54 at an F label, 1 row of an object, 1 in the Play of the Game and 4 that the tracker saw a second time. The count "319 rows of other players" is from the row scan of the label check, so it is a rough count.
+2. For each clip: n1 F 6 of 6 with 0 false, D 9 of 9. n2 F 18 of 18 with 0 false, D 6 of 6. n4 F 16 of 16 with 7 false, D 4 of 4. n5 F 10 of 10 with 0 false, D 12 of 12. n6 F 4 of 4 with 1 false, D 5 of 6. No D event is false.
+3. A full run of the fixed rule file on the region videos of the 5 clips gives the events that `eval.py` counts.
+
+### Targets, the tune part (the new rule against the rule to start from)
+
+| Target | New rule | Rule to start from | Limit | Result |
+|---|---|---|---|---|
+| F: found or late | 92 of 92 | 86 of 92 | not fewer | pass (proxy) |
+| D: found or late | 49 of 49 | 49 of 49 | not fewer | pass (proxy) |
+| False events (F and D) | 0 | 0 | not more | pass (proxy) |
+
+E, information: 182 of 185 with 2 false for each rule. The other phase and 4 samples each second give F 92 and D 49 too. The private test clips of round 1: F 7 of 8 (the first kill comes before the rule has the name picture).
+
+### When is a kind ready
+
+1. **F: not ready.** It fails the limit for false events (6.26 against 1 for each hour).
+2. **D: ready.** It meets its 2 limits and has 0 events in the spans. Limits of this statement: 1 miss in 1 of the 2 phases, and the Korean clip (section 28).
+
+## 25. Round 2: the cause of each miss and each false event
+
+The sheet with each item is `scratch/ac17/misses_report_0.jpg`. The sheets with each row that the rule took as an own row are `scratch/ac17/sheets/ownrows_0.png` and `ownrows_1.png` (private).
+
+### F: 8 false events, 0 misses
+
+| Count | Clip | What shows | Cause |
+|---|---|---|---|
+| 6 | n4 | An elimination box of the player, and the row of a teammate who made the final blow | The row of the teammate passes the name test with a top score of 0.64 to 0.68. |
+| 1 | n4 | 2 rows of teammates near 1 elimination box | The second row passes too. With no free box it takes the box of the first row (change 4). |
+| 1 | n6 | An elimination box of the player, and the row of a teammate | The row passes with a top score of 0.61. |
+
+1. **The cause of all 8: the cut of the name picture** (step 7 of the rule). The rule tries the name picture whole, and with 14, 28 and 42 px cut off its left end. The cut is in the rule since round 1, for a badge before the name in the name plate. In n4 the name picture is 75 px wide, so 33 px stay after the largest cut: 2 or 3 letters. In n6 it is 95 px wide, and 53 px stay. The end of the name of another player then reaches 0.61 to 0.70.
+2. Of the 14 rows of other players that passed, 13 matched with 42 px cut off and 1 with 28 px (47 px stay). All 14 passed by the name alone. None passed by the icon.
+3. The tune part did not show this fault. There the highest score of a row of another player is 0.59, and no row passes with less than 40 px of the name picture: its shortest name pictures are 54 px (40 px stay) and 71 px (43 px stay). n4 is the first match in which 33 px stay.
+4. In n4 the game hides the name of the player: the name plate and the rows of the player show the word of that option, and the names of the other players show as usual. The rows of the player pass (16 of 16). The word is short, so this option makes the fault of point 1 more probable. It is not a second cause.
+5. The margin of the name test for each match (lowest top score of a row of the player that passes at a label / highest top score of a row of another player, `t_nc2.py`): n1 0.85 / 0.50, n2 0.77 / 0.46, n4 0.75 / 0.70, n5 0.77 / 0.55, n6 0.70 / 0.65. A limit between the 2 values exists in each match, but no fixed limit is good for all: 0.72 loses 2 final blows of the tune part.
+
+### D: 1 miss, 0 false events
+
+n6, 289 s: the death box shows fully in 1 sample (289.0 s), and the beam of an effect crosses it there. At 289.5 s the scoreboard covers it, because the player holds the scoreboard key. The other phase of the samples finds this death (37 of 37).
+
+### E (information): 11 not found, 1 false
+
+1. 6 are eliminations that the game gives after the death of the player, in a view with the bar or below the open scoreboard. The rule gives no E in such a view. These are labels by the counting of round 1.
+2. 1 box came 1 s before the death of the player, and its event came when the bar of the kill cam showed.
+3. 1: 2 boxes 1 s apart, the second at the place of the first. The box tracker joined them.
+4. 1: a pale box on a bright background. 2: a box on a red part of the weapon of the hero. The red map finds no box.
+5. The false event: the box of an object, 282 px wide, under the 301 px of an object.
+6. None of the 12 has an F label, so they changed no F number.
+
+## 26. Round 2: after the look at the misses (not clean)
+
+**Read this section with care.** These numbers are from the matches of the report part after I looked at them. They are not a proof. No rule file changed: the fixed rule stays the result of this round. I added no match. The tool `t_nc.py` runs the tracker part of the fixed rule on stored numbers that keep the places of the name picture for each cut apart (`cache3.py`). With all 4 cuts it gives the events of the first run again (17 clips, 2 phases).
+
+| Name test | Tune part: F | Tune part: false F (other phase) | Report part: F | Report part: false F (other phase) |
+|---|---|---|---|---|
+| The fixed rule: whole, and 14, 28, 42 px cut off | 92 of 92 | 0 (0) | 54 of 54 | 8 (8) |
+| Whole, and 14, 28 px | 92 of 92 | 0 (0) | 54 of 54 | 2 (1) |
+| Whole, and 14 px | 92 of 92 | 0 (0) | 54 of 54 | 1 (0) |
+| Whole only (no cut) | 92 of 92 | 0 (1) | 54 of 54 | 1 (0) |
+| A cut only if 60 px or more stay | 92 of 92 | 0 (0) | 54 of 54 | 0 (0) |
+| A cut only if 50 px or more stay | 92 of 92 | 0 (0) | 54 of 54 | 1 (1) |
+| A cut only if 0.70 of the width stays | 92 of 92 | 0 (0) | 54 of 54 | 1 (0) |
+| All cuts, the name alone needs 0.72 | 90 of 92 | 0 (0) | 54 of 54 | 2 (1) |
+| All cuts, the name alone needs 0.75 | 90 of 92 | 1 (0) | 54 of 54 | 2 (1) |
+
+The private test clips (p1, p5, p6, p7): F 14 of 15 for each line, and 0 false events for each line but the last (1).
+
+1. **The cut is not necessary in this data.** With no cut, no final blow is lost in the 13 matches and in the private test clips, also not in the 2 clips with a badge before the name.
+2. **With no cut the name test has a margin.** The highest top score of a row of another player is 0.46 in the 13 matches. The lowest top score of a row of the player that passes at a label is 0.60 (r5), then 0.65 (n6), and 0.71 or more in the 11 other matches (`t_nc2.py`: each row at a label, the second row of a split too). With the fixed rule the 2 values meet: 0.70 for a row of another player in n4, and 0.61 for a row of the player in r5.
+3. The line "60 px or more stay" has 0 false events, but it has no margin: rows of other players reach 0.59 and 0.60 in n6. It passes by chance. I do not propose it.
+4. A higher limit for the name alone is not the answer: it loses final blows before it removes the false events.
+5. **A second cause shows when the first is gone:** an own row that the tracker sees 2 times. The row loses its place for 1 sample (an effect crosses it), the name score jumps, and the picture right of the name does not pass the check of change 3. The row then comes again as a new row, some seconds after its real first sample. If an elimination that a teammate finished shows a box at that time, the rule gives a false F. 1 case in the report part and 1 in the tune part, each in 1 of the 2 phases. In the first run, 4 own rows came a second time, and none had a box near it. A new row comes at the top of the kill feed, so a "new" row at a lower place is a known row. This test is not built.
+6. The 2 changes for a third round are thus small: no cut of the name picture, and no event for a row that first shows below the top rows. Only new matches can prove them.
+
+## 27. Round 2: the name and the hero
+
+The hint of the owner: match the name and the hero at the bottom left with the row at the top right.
+
+**The name half.**
+
+1. It finds each own row: 92 of 92 final blows in the tune part, 54 of 54 in the report part, 14 of 15 in the private test clips (the 1 other comes before the rule has the name picture).
+2. It is the part that failed in the proof: 14 rows of other players passed, each by the name alone, each through the cut of the name picture (section 25). In round 1 it let 0 rows of other players pass in 4 matches. That result did not hold on new matches.
+3. It does not need the letters: it works for the word that the game shows when it hides the name (n4), and for a custom enemy colour (n3, with the kill feed alone: 13 of 13). It fails for a name in Korean letters: the rule finds no name picture (section 28).
+4. A name of 4 letters (36 px, private test clips p1 and p6): the own rows have top scores of 0.70 or more, and the rows of other players 0.52 or less. No public match with a name of 5 letters or fewer is in the report part.
+
+**The hero half.**
+
+1. The hero icon is in the row, directly right of the name. The rule needs no stored picture of a hero: it learns the icon from the rows of the player.
+2. It makes rows pass earlier. Report part, the 56 rows that pass at an F label: by the name alone 31 pass at 0.0 s, 12 at 0.5 s, 7 at 1.0 s, 3 at 1.5 s, 1 at 2.0 s, 1 at 2.5 s and 1 at 4.5 s. With the icon: 47, 4, 3 and 2 (1.5 s). 18 of the 74 own rows of the report part passed with the icon (24 of 106 in the tune part).
+3. It saves 1 final blow of 54: with no icon the rule finds 53 of 54 in the report part, with the same 8 false events. In the tune part the icon changes no count (92 of 92 with it and with no icon), only the delay.
+4. It made no error: 0 rows of another player passed by the icon in the 13 matches. The hero of the player also shows as a helper icon in rows of teammates, at another place and smaller, and no such row passed.
+5. The margin is smaller on the new matches. Report part: of 353 samples of own rows with a low name score, 64 have an icon score from 0.50 to 0.60, just below the limit (0 of 159 in the tune part). A row that never passes has 0 samples with a name score of 0.45 or more and an icon score of 0.60 or more, in both parts.
+6. A change of the hero: n5 has 1 change in the match, and n4 has another hero in its second match. The rule found each final blow after the change (6 and 9). The first own row after a change must pass by the name.
+7. The icon cannot repair the name test: it is learned from rows that pass by the name. A row of another player with a name score of 0.70 or more would give the rule a wrong icon. The highest such score in the first run is 0.696 (n4), just under that limit.
+
+**Together:** the name says whose row it is, and the icon makes the answer come earlier. The box says that the game gave an elimination to the player in play. F needs all 3.
+
+## 28. Round 2: the extra clips (information)
+
+| Clip | What | E | F | D | What the numbers say |
+|---|---|---|---|---|---|
+| n3 | Public match, 10.5 minutes, a custom enemy colour (yellow), a name of 5 letters | 0 of 29 | 0 of 13 | 3 of 3, 0 false | The red map finds no box, so the rule gives no E and no F. With the kill feed alone, the rule finds 13 of 13 final blows, and it gives 6 false events for the rows of a mech of an enemy. The name test does not need the colour. |
+| x1 | Public video, 12.5 minutes, a custom colour of the own team (pink), a support hero with 0 eliminations | no label | no label, 0 events | 4 of 4, 0 false | The rule takes 7 rows as own rows, and each is a real row of the player: a revive of a teammate. None has an elimination box, so none gives an event. The kill feed alone gives 8 false F here. |
+| x2 | Public match, 11.1 minutes, the game in Korean, a name in Korean letters | 10 of 10, 2 false | 0 of 5 | 0 of 10 | The death box is about 205 px wide, under the limit of 240 px. The rule never has a name picture: the letters give a group of 6 lines in the map of white, under the limit of 8. |
+| p5, p6, p7 | Private test clips, 30 s each, 1920 x 1080 | 8 of 9, 2 false | 7 of 7, 0 false | no label | The other phase finds 6 of 7 (the row of 1 final blow gets no box in that phase). p7 is the Play of the Game of the player and menus: 0 F and 0 D events. Its 2 E events are in a span. |
+
+1. The spans in which the player does not play are not labelled for x1 and x2.
+2. What the lower quality of a recording does to the name test: p5 to p7 are recordings of about 5 Mbit/s. The own rows of the private test clips have top name scores of 0.83 or more (p5), 0.83 or more (p6) and 0.70 or more (p1, 1600 x 900), and the rows of other players reach 0.52 at most. In these clips the rows pass at their first sample: 14 of 15 at 0.0 s and 1 at 0.5 s. The blur of a new row for up to 1.5 s is a property of the public videos.
+3. I found no public clip with a colour blind preset of the game. The 2 clips with custom colours take its place.
+
+## 29. Round 2: the parts of the picture and the cost
+
+### The parts (final for the fixed rule)
+
+| Part | Fractions of the frame (x0, y0, x1, y1) | 1080p | 1440p | Rate | Bytes for each second at 1080p | Bytes for each second at 1440p | What it is for |
+|---|---|---|---|---|---|---|---|
+| notice | 0.390, 0.675, 0.610, 0.858 | 422 x 198 | 563 x 264 | 2 | 668,448 | 1,189,056 | D, and the elimination box (the check for F) |
+| feed | 0.660, 0.025, 0.941, 0.225 | 540 x 216 | 719 x 288 | 2 | 933,120 | 1,656,576 | F: the side of the killer of the first rows of the kill feed (name and hero icon). The bar line of the views. |
+| hud | 0.102, 0.870, 0.239, 0.930 | 263 x 65 | 351 x 86 | 1 | 68,380 | 120,744 | the name of the player |
+
+1. Together: 10.5% of the frame (11.6% in round 1), 1.67 MB for each second at 1080p and 2.97 MB at 1440p (4 bytes for each pixel). Only the feed part changed: it is 111 px narrower, because the rule reads only the side of the killer.
+2. D alone needs the notice part and the band of the bar line (lines 60 to 140 of the feed part, 540 x 81 px). It needs no name and no hud part.
+3. Each part needs a yes of the owner. One picture for each part from a public video, with each player name covered, is in `scratch/ac17/parts/` (`part_notice.png`, `part_feed.png`, `part_hud.png`, and `parts_all.png` with the 3 parts on one sheet).
+
+### The cost
+
+Python with numpy and OpenCV, 1 thread, 1,001 samples of one match of the tune part (`cost2.py`). 175 of the 1,001 samples read the kill feed.
+
+| Picture feature | Pixels that it reads | Size of each compare | Mean | 95% of the samples |
+|---|---|---|---|---|
+| Boxes of the notice part (2 colour maps, runs, text, icon) | 83,556 | no compare | 2.04 ms | 3.17 ms |
+| Bar line | 43,740 (81 lines of the feed part) | no compare | 0.31 ms | 0.47 ms |
+| Map of white of the feed part (only in a sample that reads the kill feed) | 116,640 | no compare | 7.92 ms | 9.74 ms |
+| Name test (only in a sample that reads the kill feed) | the map of white | the name picture (105 x 11 px, 1,155 px) at 89,816 places, 4 times for the 4 cuts | 15.43 ms | 18.84 ms |
+| Icon windows of the rows | 1,700 for each row | no compare | 0.18 ms | 2.73 ms |
+| One icon compare | 1,700 | 1,232 px at 49 shifts | 0.06 ms | 0.08 ms |
+| Name picture from the hud part (1 each second) | 17,095 | no compare | 4.74 ms | 6.16 ms |
+| Row tracker and decisions | numbers only | | 0.05 ms | 0.24 ms |
+| **One sample, all features** | | | 7.81 ms | 29.67 ms |
+| A sample that reads the kill feed | | | 29.61 ms | 36.70 ms |
+| A sample that does not read it | | | 4.62 ms | 8.21 ms |
+
+1. Round 1 had 12.2 ms for one sample and 47.5 ms for a sample that reads the kill feed (the name test 38.6 ms). The narrow feed part makes the name test smaller. It is still the cost.
+2. With no cut of the name picture (section 26) the name test is 1 compare in place of 4: 3.5 ms against 13.7 ms on 121 samples of the same match.
+3. Not built: a limit of the name test to the places where a row can be. Computed counts for one sample that reads the kill feed: 415 million multiply-adds now, 104 million with no cut, and about 15 million with no cut and 5 row places of 7 lines each (13,335 places). The map of white is then necessary for these lines only.
+4. This is research code. The Rust detector of Valorant has a limit of 2 ms for one sample. The time of a port is not measured.
+
+## 30. Round 2: what breaks it, `No detection`, the log line
+
+### What breaks it (the table of section 11 again, with what this round measured)
+
+| Setting or case | What the rule does | Measured in round 2 |
+|---|---|---|
+| A custom enemy colour (yellow) | The red map finds no box: E 0 of 29, F 0 of 13. D 3 of 3 (the death box is grey). The name test works: the kill feed alone finds 13 of 13. | yes: 1 match (n3), proxy |
+| A custom colour of the own team (pink) | D 4 of 4. The name test finds the rows of the player (7 rows of a revive, 0 events). | yes: 1 video (x1) with 0 eliminations, proxy. E and F are not measured there. |
+| A colour blind preset of the game | | not measured: no public clip found |
+| Language: Korean | E 10 of 10 with 2 false. D 0 of 10: the box is about 205 px wide, under 240 px. F 0 of 5: no name picture for a name in Korean letters. | yes: 1 match (x2), proxy |
+| A short name | 4 letters (36 px): F 9 of 10 in 2 private test clips, 0 false. The 1 other comes before the name picture. Rows of other players reach 0.52 against 0.70 for the own rows. | yes: private test clips only. No public match of the report part has a name of 5 letters or fewer. |
+| A short name picture with the cut of 42 px | Rows of other players pass: 12 in n4 (75 px), 2 in n6 (95 px) | yes: the cause of the 8 false F |
+| The mode that hides the name of the player | The name plate and the kill feed show the same word. F 16 of 16 found. The word is short (75 px). | yes: 1 video with 2 matches (n4), proxy. The option that hides the names of the other players is not measured. |
+| A badge before the name in the name plate | F found: 4 of 4 (n6), 2 of 2 (p6) | yes |
+| A change of the hero | F 6 of 6 after a change in the match (n5), 9 of 9 with another hero in the next match (n4) | yes |
+| The scoreboard opens 0.5 s after the death | D lost in 1 of the 2 phases: 1 of 37 | yes |
+| An elimination box on a red or a bright background | E lost: 3 of 149. None of the 3 is a final blow. | yes |
+| A picture of the uploader over the top right corner (20 of the 540 columns of the feed part) | No effect seen: F 10 of 10, 0 false (n5) | yes: 1 match |
+| A row that shows a revive by the player | An own row with no elimination box: no event | yes: 7 rows (x1) |
+| A recording of about 5 Mbit/s | F 7 of 7, 0 false. Own rows at a label 0.83 or more, other rows 0.52 or less. | yes: 3 private test clips of 30 s |
+| `Kill Feed Display` off, HDR, a frame that is not 16:9, the render scale, a resolution that is not 1080p | | not measured |
+
+Views: 0 F and 0 D events in 9.9 minutes of spans of the report part (kill cam, view of a teammate, Play of the Game, the break between 2 rounds, the hero select screen) and in 9.6 minutes of the tune part. In the Play of the Game the rule took 4 rows as own rows (1 of the player, 3 of teammates through the cut). None has a box in play, so none gave an event.
+
+### `No detection` (the 2 ideas of section 11, no test built)
+
+1. **The name picture.** In the 5 report videos the rule has the name picture 5 to 10 s after the first picture of play. In the extra clips: 22 s (n3), 31 s (x1), and never in 11.9 minutes for the name in Korean letters (x2). A state `No detection` after 120 s of a running game with no name picture is right for x2: no F is possible there. It does not cover another enemy colour: n3 has a name picture and no box.
+2. **Eliminations with no final blow.** This idea does not hold for a support hero. Section 11 says that 35% or more of the eliminations of each match are final blows. In the report part the share is 18% (n1, 6 of 34) and 15% (n6, 4 of 26). The longest run of elimination labels with no final blow label is 12 (n1), 10 (n6), 7 (n5), 5 (n4) and 3 (n2). The longest run of E events of the rule with no F event is 9, 7, 4, 2 and 2. A limit of 10 is too near to 9. The idea needs the role of the hero, or a much longer run.
+3. A sign that this round shows, not built: own rows with no red box. With a custom enemy colour (n3) the kill feed has 19 rows with the name of the player and the notice part has 0 red boxes. The fixed rule cannot see this, because it reads the kill feed only near a red box.
+
+### The log line of an event (numbers only)
+
+1. F: the time of the first sample of the row, the delay, the x of the end of the name and the y of the row (px in the part), the name score at the pass and the top name score, the icon score, how the row passed (1 the name, 2 the name with the icon), the time of the box minus the time of the row, 1 if the box was free and 2 if another row had it, the value of the bar line.
+2. D: the time, the width of the box, the count of the text groups, the value of the bar line.
+3. E, if the port logs it: the time, the width of the box, its place in the stack, the icon score, the value of the bar line.
+4. Never in a log or a file: the name picture, an icon window, a part of them, or a picture of the game. The width of the name picture tells the length of the name. I left it out. The integrator decides if a log can have it.
+
+## 31. Round 2: open points
+
+1. **F needs a third round.** The start is the fixed rule with 2 changes: no cut of the name picture, and no event for a row that first shows below the top rows of the kill feed (section 26). The proof needs new matches from 3 uploaders or more. 2 of the 6 matches of this round failed, so 6 matches are not too many.
+2. **D can be ported alone, if the integrator wants it.** It needs the notice part and the band of the bar line, with a yes of the owner for each. A port must know that the width limit of 240 px fails in Korean, and that 1 death of 37 was lost in 1 of the 2 phases.
+3. **Another enemy colour stops E and F.** The rule uses a fixed red. A test of the shape of the box with no fixed colour is not built. Another recorder that reads the picture says the same thing about its own detection (section 11).
+4. **Names that are not in Latin letters.** The rule that finds the name picture uses a height of 8 lines of white. Korean letters gave 6.
+5. **The first seconds.** The rule has the name picture 5 to 10 s after the first picture of play. A final blow before that time is lost (1 of 15 in the private test clips).
+6. **The skull icon** has no margin (section 23). It did not cost an F in this round: 0 of the 8 false F came from an `ASSIST` box.
+7. **The yes of the owner** for 3 parts of the picture (section 29), or for 1 part and 1 band if only D is ported.
+8. **`No detection`:** the idea with the eliminations does not hold for a support hero (section 30).
+
+## 32. Round 2: not measured
+
+1. A full match from the fn8 recorder. The private test clips are 30 s long: 15 final blow labels and 0 death labels. D has no number from an fn8 recording.
+2. The 2 changes of section 26 on matches that nobody looked at.
+3. A colour blind preset of the game, HDR, a frame that is not 16:9, the render scale, a resolution that is not 1080p in a public video, `Kill Feed Display` off.
+4. Languages that are not English or Korean. The option that hides the names of the other players.
+5. A death with no killer, and a teammate who brings the player back: no case in 14 matches.
+6. A public match with a player name of 5 letters or fewer in the report part.
+7. The spans in which the player does not play in the extra clips x1 and x2.
+8. 6 players in each team, other modes, console.
+9. The time of the rule in Rust.
+
+## 33. Round 2: where the work differs from the brief, and the pause
+
+1. **The pause.** The run was paused from 2026-12-07 22:10 UTC to 2026-12-08 18:46 UTC. At the pause, part A was in work, no rule file was fixed, and 2 background jobs stopped: a download and a build of stored numbers. Done again after the pause: the download of n4 (I deleted the partial file and downloaded the window again), and the build of the stored numbers of r4, r5 and the private test clips of round 1. Part A was then finished, and the rule file was fixed after the pause.
+2. **n3 is not a report match.** Its first label sheet showed a custom enemy colour, and the brief asks for the default colours. The small preview pictures of the choice did not show a notice. I moved it to the extra clips before a run of a rule, and I did not use the planned spare (the same uploader). The eighth video (n6, a fourth uploader) took its place. I chose n6 after the labels of the 4 other clips and before a run of a rule on a report match. The rule file was fixed before each of these steps.
+3. **n4** has 2 short matches (8.4 and 6.6 minutes), not 1 match of 10 minutes or more. It starts with a preview of the uploader (37 s of cuts of later scenes). The preview is not counted, and the rule does not get its pictures. For this, 2 tools changed after the fixed rule file and before the run (`core.py`, `cache2.py`: the label `start`). The rule file did not change, and the output of `eval.py tune` stayed the same. A run from second 0 gives 5 events in the preview, and 6 false F in place of 7 in the counted time of n4. The game hides the name of the player in this video.
+4. **n5** has a counter of the uploader over the top right corner of the frame. It covers 20 of the 540 columns of the feed part, at the side of the target. The brief asks for nothing over the kill feed.
+5. **n6** is a window of a longer video. It starts in play and ends in play after 14.5 minutes: I did not verify that its first second is the start of the match.
+6. **No report match has a name of 5 letters or fewer** (the 1 match with such a name is n3).
+7. **Tools changed after the fixed rule file** (never the rule file): `eval.py` (the count of the rows of other players reads the output of the label scan), and after the run `run2.py` (it starts at the label `start`, as the stored numbers do). After the run I added `cache3.py`, `t_nc.py`, `t_nc2.py`, `t_cut.py` and `ownrows.py` for sections 25 and 26.
+8. **The count of the rows of other players that passed (14) is by eye**, from a sheet with each row that the rule took as an own row. `eval.py` prints the list of these rows. It cannot know whose row it is.
+9. **The labels were made fast:** the 6 matches and the extra clips in 39 minutes, by one reader. The scan with no rule found no error (section 20).
+10. **The extra clip with other team colours** has custom colours, not a colour blind preset. The spans of x1 and x2 are not labelled.
+11. **Part C, the cost:** the name test is limited by the narrow feed part only. A limit to the row places is computed, not built.
+12. Section 26 is a measurement after the look at the misses. It is marked "not clean". No rule file changed, and no match was added for it.
+
+## 34. Round 2: method and files
+
+1. Offline, Python (numpy, OpenCV), CPU only. No GPU code, no live capture, no sound, no microphone. No text reader and no stored picture of the game. Each long job ran with low priority.
+2. The order: the tune part, the fixed rule file (18:56:54 UTC), the label sheets and the labels of the report clips, the label check with no rule, the copy of the labels (19:36:40), the stored numbers of the last clip, the 1 run (19:38:49), then the look at the misses, the extra clips, the measurements of section 26 and part C.
+3. I did not open the source code or the program files of another recorder or kill detector.
+4. Files (private): `scratch/ac17/README.md` lists each file, and `NOTES.md` has the order of the work. The proof is `eval_report_first.txt`. The rule is `rules_ow2.py` with its fixed copy. The labels are `labels.json` with the copy `labels_report_before_run.json`. The sheet with the misses is `misses_report_0.jpg`. The list of the downloads is `downloads.md`.
+
