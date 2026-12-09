@@ -1318,6 +1318,7 @@ def settings_audio() -> str:
         + setting("Discord voice", "Adds the voice chat of Discord to each clip.", switch("Discord voice", True))
         + setting("Microphone", "Adds the default microphone, which fn8 opens only while the buffer is on.", switch("Microphone", True))
         + setting("Loudness", "fn8 sets each saved clip to a common loudness.", switch("Loudness", True))
+        + setting("Balance", "fn8 makes the game, the voices and the music about equally loud in each saved clip.", switch("Balance", False))
         + setting("Bitrate", "A higher value leaves less of the size limit for the picture.", select("128 kbps", "Bitrate")),
     )
 
