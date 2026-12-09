@@ -230,11 +230,18 @@ export const SCENARIOS = [
   "highlights-first",
   "highlights-unsupported",
   "highlights-lost",
+  // A test hook of the thumbs check (WP-U14), off by default: each clip except the newest has a cached picture
+  // (`thumb`, an invented plain picture). `sendThumbReady(path)` gives a clip its picture with the event `thumb_ready`.
+  "thumbs",
 ] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
 /** A mock run of the PC check takes this long, so `Running` shows. */
 const PC_RUN_MS = 200;
+
+/** The cached picture of the `thumbs` hook: an invented plain picture of 640 x 360 (a data URL). */
+const MOCK_THUMB = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="#2f4f6f"/></svg>')}`;
+
 /** The time of the last run of the mockups: Friday 4 December 2026, 21:30:04 in Amsterdam. */
 const PC_RUN_AT_MS = Date.UTC(2026, 11, 4, 20, 30, 4);
 
@@ -506,6 +513,8 @@ export class MockBackend implements Backend {
   private lost: LostDetection | null = null;
   /** The games with a detector (fn8_ui::backend::mock_highlight_games). */
   private detectors: HighlightGame[] = MOCK_HIGHLIGHT_GAMES;
+  /** The cached picture of each clip that has one (the `thumbs` hook only). */
+  private thumbs = new Map<string, string>();
 
   /** `scenario`: a name of `SCENARIOS`. `theme`: the `ui.theme` of the mock config. */
   constructor(scenario: string | null = null, theme: string | null = null) {
@@ -612,6 +621,10 @@ export class MockBackend implements Backend {
       // library-edited.html: 2 clips with an edited version for Fit 20 MB.
       this.seedVersion("Malenia, finally", 12_000, 46_000, { kind: "fit_20mb" });
       this.seedVersion("Clutch 1v3 on Ascent", 4_000, 24_000, { kind: "fit_20mb" });
+    }
+    if (this.scenario === "thumbs") {
+      const newest = Math.max(...this.clips.map((clip) => clip.created_unix_ms));
+      for (const clip of this.clips) if (clip.created_unix_ms !== newest) this.thumbs.set(clip.path, MOCK_THUMB);
     }
     this.seedSubtitles();
   }
@@ -924,13 +937,15 @@ export class MockBackend implements Backend {
     return clip;
   }
 
-  /** The card of the original `clip`: the facts of its current version, its edited version and its last target (fn8_ui::LibraryClip::new). */
+  /** The card of the original `clip`: the facts of its current version, its edited version and its last target (fn8_ui::LibraryClip::new), and its cached picture (the `thumbs` hook only). */
   private card(clip: ClipMeta): ClipMeta {
     const version = this.versions.get(clip.path);
     const last_target = structuredClone(this.targets.get(clip.path) ?? null);
-    if (!version) return structuredClone({ ...clip, edited: null, last_target });
+    const thumb = this.thumbs.get(clip.path);
+    const picture = thumb === undefined ? {} : { thumb };
+    if (!version) return structuredClone({ ...clip, edited: null, last_target, ...picture });
     const up_to_date = editsMatch(this.edits.get(clip.path) ?? null, version.edits, clip.duration_ms);
-    return structuredClone({ ...clip, ...version.facts, edited: { path: version.path, up_to_date, original: factsOf(clip), target: version.target }, last_target });
+    return structuredClone({ ...clip, ...version.facts, edited: { path: version.path, up_to_date, original: factsOf(clip), target: version.target }, last_target, ...picture });
   }
 
   /** The current version file of each clip of `paths`. */
@@ -2151,6 +2166,12 @@ export class MockBackend implements Backend {
     this.programPicks.push(...programs);
   }
 
+  /** The `thumbs` hook: the cache made the picture of the clip at `path` (fn8_ui UiEvent::ThumbReady). For the headless checks. */
+  sendThumbReady(path: string) {
+    this.thumbs.set(this.find(path).path, MOCK_THUMB);
+    this.emit({ type: "thumb_ready", path, thumb: MOCK_THUMB });
+  }
+
   async pickFolder(): Promise<string | null> {
     return this.folderPicks.length > 0 ? (this.folderPicks.shift() ?? null) : "D:\\Clips";
   }
@@ -2165,9 +2186,9 @@ export class MockBackend implements Backend {
     return () => this.handlers.delete(handler);
   }
 
-  /** Every mock clip plays the same short sample video (mock-public/sample.webm). */
-  mediaUrl(): string {
-    return `${import.meta.env.BASE_URL}sample.webm`;
+  /** Every mock clip plays the same short sample video (mock-public/sample.webm). A picture of the `thumbs` hook is its own data URL. */
+  mediaUrl(path: string): string {
+    return path.startsWith("data:") ? path : `${import.meta.env.BASE_URL}sample.webm`;
   }
 }
 

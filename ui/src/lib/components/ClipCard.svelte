@@ -127,7 +127,7 @@
   onfocus={(event) => event.target === event.currentTarget && onfocus()}
 >
   <div class="thumb">
-    <Thumb path={clip.edited?.path ?? clip.path} />
+    <Thumb path={clip.edited?.path ?? clip.path} thumb={clip.thumb} />
     <label class="thumb-cell thumb-select">
       <input
         class="visually-hidden"

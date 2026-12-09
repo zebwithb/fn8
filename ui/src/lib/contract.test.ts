@@ -335,6 +335,7 @@ const uiEvent: Check = (v, at) => {
     subtitle_model: object<Extract<UiEvent, { type: "subtitle_model" }>>({ type: str, model: (m, path) => modelState(m, path) }),
     voice_model: object<Extract<UiEvent, { type: "voice_model" }>>({ type: str, model: (m, path) => modelState(m, path) }),
     pc_check: object<Extract<UiEvent, { type: "pc_check" }>>({ type: str, check: pcCheck }),
+    thumb_ready: object<Extract<UiEvent, { type: "thumb_ready" }>>({ type: str, path: str, thumb: str }),
   };
   const check = shapes[type as UiEvent["type"]];
   if (!check) fail(`${at}.type`, Object.keys(shapes).join(" | "), type);
@@ -375,6 +376,7 @@ const clipMeta = object<ClipMeta>({
   edited: nullable(object<EditedVersion>({ path: str, up_to_date: bool, original: fileFacts, target: nullable(exportTarget) })),
   last_target: nullable(exportTarget),
   highlight: optional(object<ClipHighlight>({ label: nullable(highlightLabel), marks: array(highlightMark), listed: bool, kept: bool })),
+  thumb: optional(str),
 });
 
 const clipCopy: Check = (v, at) => {

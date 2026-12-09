@@ -618,6 +618,9 @@
         flash(newPaths, event.path);
       } else if (event.type === "recorder_error") {
         saveError = event.message;
+      } else if (event.type === "thumb_ready") {
+        // The new picture of a card (WP-U14): the same card, its <img> replaces the video frame.
+        for (const clip of [...clips, ...all]) if (clip.path === event.path) clip.thumb = event.thumb;
       }
     });
     void backend.highlightGames().then((found) => (detectors = found));
