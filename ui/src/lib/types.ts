@@ -704,7 +704,7 @@ export interface TrackAudio {
   channels: number;
   /** The clip time of the first sample. */
   startMs: number;
-  /** The loudness gain of the saved mix (`fn8_gain_db`). */
+  /** The gain of this track in the saved mix: the gain of the mix (`fn8_gain_db`), and with `Balance` also the gain of the track. */
   gainDb: number;
   /** Interleaved samples, full level 1.0. */
   samples: Float32Array;

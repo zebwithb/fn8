@@ -255,8 +255,9 @@ pub trait Backend: Send + Sync {
     fn set_clip_edits(&self, path: &Path, edits: Option<&ClipEdits>) -> Result<(), BackendError>;
 
     /// The waveform of track `track` of the clip at `path` (spec section 6.13): `columns`
-    /// equal parts of the clip, each `(peak_db, rms_db)` with the loudness gain of the saved
-    /// mix (`fn8_gain_db`) applied. Computed once for each clip, track and column count.
+    /// equal parts of the clip, each `(peak_db, rms_db)` with the total gain of the track in
+    /// the saved mix applied (its gain of `Balance` plus the gain of the mix,
+    /// `fn8_media::TrackGains::total_db`). Computed once for each clip, track and column count.
     fn track_levels(
         &self,
         path: &Path,
