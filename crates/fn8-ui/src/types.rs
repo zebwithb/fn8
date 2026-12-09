@@ -935,8 +935,9 @@ pub struct TrackAudio {
     /// The clip time of the first sample in milliseconds (the time after the first video
     /// frame).
     pub start_ms: f64,
-    /// The loudness gain in dB that the saved mix has (`fn8_gain_db`): the player applies it
-    /// before the volume of the lane.
+    /// The total gain of the track in dB in the saved mix: its gain of `Balance`
+    /// (`fn8_gain_db_<track>`, 0 when the file has no such key) plus the gain of the mix
+    /// (`fn8_gain_db`). The player applies it before the volume of the lane.
     pub gain_db: f64,
     /// Interleaved samples with [`TrackAudio::channels`] channels, full level 1.0.
     pub samples: Vec<f32>,
