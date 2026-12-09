@@ -378,7 +378,7 @@ mod tests {
     #[test]
     fn normalize_flag_overrides_the_config() {
         let mut config = Config::default();
-        assert!(config.audio.normalize);
+        config.audio.normalize = true;
         let off = Args {
             normalize: Some(false),
             ..Args::default()
@@ -583,7 +583,7 @@ mod tests {
         // Loudness, sound, clipboard, games and the buffer rules apply without a restart of
         // anything (the buffer rules through the game controller).
         let mut config = old_config.clone();
-        config.audio.normalize = false;
+        config.audio.normalize = !config.audio.normalize;
         config.confirm.sound = false;
         config.clip.copy_to_clipboard = false;
         config.games.auto_arm = false;

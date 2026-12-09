@@ -582,7 +582,7 @@ More rules:
 
 1. The section `Save` replaces the sections Hotkey and Confirmation. The section `App` replaces Startup, Appearance and About. The row `Tray icon` (information only) is gone. The version is in the status bar.
 2. `Discord voice` is disabled when `Source` is `System` or `Off`. Its tooltip is then: `System audio already has the voice chat.`
-3. `Loudness` is disabled when `Source` is `Off` and `Microphone` is off. The row `Bitrate` is gone: the row `Audio bitrate` of the group `Advanced` sets `audio.bitrate` (section 15.4).
+3. `Loudness` is off by default (the owner, 2026-12-09. Before that it was on). It is disabled when `Source` is `Off` and `Microphone` is off. The row `Bitrate` is gone: the row `Audio bitrate` of the group `Advanced` sets `audio.bitrate` (section 15.4).
 4. The rows `Always` and `Never` are gone (WP-D8). The index replaces them: a program that the user adds is a row with the source `Added`, a switch and a cross. Section 14 gives each control and the config change that it makes.
 5. `Key`, `Change`: the key has a dashed frame, and the buttons are replaced by `Cancel` with the hint `Esc`. The tooltip is: `Press the new key, or press Esc to cancel.`
 6. The warnings of the save key and the results of `Test` are info bars below the row (section 10.5).
