@@ -1,9 +1,12 @@
 # Changelog
 
-## 0.1.333
+## 0.1.341
 
+- `Highlights` works in Overwatch 2 now: fn8 saves a clip when the game shows `DOUBLE KILL` or more. The label has the count of the game, from `2 kills` to `6 kills`.
+- In Overwatch 2, `Death` finds your deaths, and `Kill` finds no single kill yet.
+- In Overwatch 2, fn8 reads 2 small parts of its own recording 4 times each second. The game text must be English.
 - `Highlights`: fn8 saves a clip by itself when you get a multi-kill in Valorant. Turn on `Save highlights` in Settings > Highlights. `Kill` and `Death` have their own switches.
-- fn8 reads only the kill feed of its own recording. Nothing runs in the game.
+- In Valorant, fn8 reads only the kill feed of its own recording. Nothing runs in a game.
 - The library has 2 lists: `Clips` and `Highlights`. `Keep` (K) keeps a highlight for good.
 - `Highlights` has a size cap (10 GB at first). The oldest ones go to the Recycle Bin.
 - The editor marks each kill and each death of a clip. N and Shift+N jump between the marks.
