@@ -56,12 +56,13 @@ impl FeedPicture<'_> {
 }
 
 /// The source pixels and their weights for each pixel of one axis of the output (area
-/// resampling: each output pixel is the mean of the source area that it covers). Each output
-/// pixel has `per` entries; the unused entries have the weight 0.
+/// resampling: each output pixel is the mean of the source area that it covers). Output pixel
+/// `o` reads the `per` source pixels from `first[o]`, with the weights `weight[o * per..][..per]`;
+/// the unused entries have the weight 0.
 #[derive(Debug, Default)]
 struct Taps {
     per: usize,
-    index: Vec<u32>,
+    first: Vec<u32>,
     weight: Vec<u16>,
 }
 
@@ -111,17 +112,21 @@ impl Taps {
             }
             pixels.push(taps);
         }
-        let per = pixels.iter().map(Vec::len).max().unwrap_or(0);
+        // One window of consecutive source pixels for each output pixel: 2 taps on the same
+        // pixel (the last pixel, clamped) add their weights, so each sum stays the same.
+        let span = |pixel: &[(u32, u16)]| (pixel[pixel.len() - 1].0 - pixel[0].0 + 1) as usize;
+        let per = pixels.iter().map(|p| span(p)).max().unwrap_or(0);
         let mut taps = Taps {
             per,
-            index: Vec::with_capacity(per * pixels.len()),
-            weight: Vec::with_capacity(per * pixels.len()),
+            first: Vec::with_capacity(pixels.len()),
+            weight: vec![0; per * pixels.len()],
         };
-        for pixel in pixels {
-            for k in 0..per {
-                let (index, weight) = pixel.get(k).copied().unwrap_or((pixel[0].0, 0));
-                taps.index.push(index);
-                taps.weight.push(weight);
+        for (o, pixel) in pixels.iter().enumerate() {
+            // The window ends inside the source.
+            let first = pixel[0].0.min(source - per as u32);
+            taps.first.push(first);
+            for &(index, weight) in pixel {
+                taps.weight[o * per + (index - first) as usize] += weight;
             }
         }
         taps
@@ -175,15 +180,15 @@ impl Scaler {
         let (rows_per, columns_per) = (self.rows.per, self.columns.per);
         for oy in 0..rows.min(self.output.1 as usize) {
             self.line.fill(0);
-            let taps = oy * rows_per..(oy + 1) * rows_per;
-            for (&index, &weight) in self.rows.index[taps.clone()]
+            let first = self.rows.first[oy] as usize;
+            for (k, &weight) in self.rows.weight[oy * rows_per..][..rows_per]
                 .iter()
-                .zip(&self.rows.weight[taps])
+                .enumerate()
             {
                 if weight == 0 {
                     continue;
                 }
-                let row = &picture.bgra[index as usize * picture.stride..][..sw * 4];
+                let row = &picture.bgra[(first + k) * picture.stride..][..sw * 4];
                 for (acc, &px) in self.line.iter_mut().zip(row) {
                     *acc += u16::from(px) * weight;
                 }
@@ -192,14 +197,15 @@ impl Scaler {
             let (dst, _) = dst.as_chunks_mut::<3>();
             let (line, _) = self.line.as_chunks::<4>();
             match columns_per {
+                1 => columns::<1>(&self.columns, line, dst),
                 2 => columns::<2>(&self.columns, line, dst),
                 3 => columns::<3>(&self.columns, line, dst),
                 4 => columns::<4>(&self.columns, line, dst),
                 _ => {
-                    let index = self.columns.index.chunks_exact(columns_per);
                     let weight = self.columns.weight.chunks_exact(columns_per);
-                    for ((d, index), weight) in dst.iter_mut().zip(index).zip(weight) {
-                        *d = column(line, index, weight);
+                    for ((d, &first), weight) in dst.iter_mut().zip(&self.columns.first).zip(weight)
+                    {
+                        *d = column(&line[first as usize..][..columns_per], weight);
                     }
                 }
             }
@@ -209,25 +215,26 @@ impl Scaler {
 
 /// The horizontal pass of one output row with `N` taps for each output pixel.
 fn columns<const N: usize>(taps: &Taps, line: &[[u16; 4]], dst: &mut [[u8; 3]]) {
-    let index = taps.index.as_chunks::<N>().0;
     let weight = taps.weight.as_chunks::<N>().0;
-    for ((d, index), weight) in dst.iter_mut().zip(index).zip(weight) {
-        *d = column(line, index, weight);
+    for ((d, &first), weight) in dst.iter_mut().zip(&taps.first).zip(weight) {
+        let window = line[first as usize..]
+            .first_chunk::<N>()
+            .expect("the window of an output pixel ends inside the source");
+        *d = column(window, weight);
     }
 }
 
-/// One output pixel of the horizontal pass.
+/// One output pixel of the horizontal pass from the window of its source pixels (B, G and R:
+/// the alpha channel is not read).
 #[inline(always)]
-fn column(line: &[[u16; 4]], index: &[u32], weight: &[u16]) -> [u8; 3] {
-    let mut sum = [1u32 << (2 * WEIGHT_BITS - 1); 4];
-    for (&i, &wt) in index.iter().zip(weight) {
-        let src = line[i as usize];
-        for c in 0..4 {
+fn column(window: &[[u16; 4]], weight: &[u16]) -> [u8; 3] {
+    let mut sum = [1u32 << (2 * WEIGHT_BITS - 1); 3];
+    for (src, &wt) in window.iter().zip(weight) {
+        for c in 0..3 {
             sum[c] += u32::from(src[c]) * u32::from(wt);
         }
     }
-    let px = sum.map(|v| (v >> (2 * WEIGHT_BITS)) as u8);
-    [px[0], px[1], px[2]]
+    sum.map(|v| (v >> (2 * WEIGHT_BITS)) as u8)
 }
 
 #[cfg(test)]

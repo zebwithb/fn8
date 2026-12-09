@@ -251,12 +251,12 @@ impl LineMaps {
 /// A morphology pass with a square of `k` pixels (anchor `k / 2`) and the operation `op`
 /// (`u8::min` for an erode, `u8::max` for a dilate): first along the lines into `tmp`, then
 /// along the columns into `out`. A window that leaves the picture uses only its pixels inside.
-fn morph(
+fn morph<F: Fn(u8, u8) -> u8 + Copy>(
     src: &[u8],
     w: usize,
     h: usize,
     k: usize,
-    op: fn(u8, u8) -> u8,
+    op: F,
     tmp: &mut Vec<u8>,
     out: &mut Vec<u8>,
 ) {
@@ -265,17 +265,19 @@ fn morph(
     tmp.resize(w * h, 0);
     out.clear();
     out.resize(w * h, 0);
-    for y in 0..h {
-        let line = &src[y * w..][..w];
-        for x in 0..w {
+    for (line, dst) in src.chunks_exact(w).zip(tmp.chunks_exact_mut(w)) {
+        for (x, d) in dst.iter_mut().enumerate() {
             let window = &line[x.saturating_sub(before)..(x + after + 1).min(w)];
-            tmp[y * w + x] = window.iter().copied().reduce(op).unwrap_or(0);
+            *d = window.iter().fold(window[0], |a, &b| op(a, b));
         }
     }
-    for y in 0..h {
+    for (y, dst) in out.chunks_exact_mut(w).enumerate() {
         let (a, b) = (y.saturating_sub(before), (y + after + 1).min(h));
-        for x in 0..w {
-            out[y * w + x] = (a..b).map(|yy| tmp[yy * w + x]).reduce(op).unwrap_or(0);
+        dst.copy_from_slice(&tmp[a * w..][..w]);
+        for line in tmp[(a + 1) * w..b * w].chunks_exact(w) {
+            for (d, &v) in dst.iter_mut().zip(line) {
+                *d = op(*d, v);
+            }
         }
     }
 }
