@@ -20,6 +20,15 @@ jobs:
       - name: FFmpeg, libclang, RIFE (pinned)
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev-setup.ps1
       - uses: oven-sh/setup-bun@v2
+      - name: sherpa-onnx libraries (the Rust cache drops them)
+        run: |
+          # The build script of sherpa-onnx-sys unpacks the libraries into target\sherpa-onnx-prebuilt.
+          # Swatinem/rust-cache keeps the result of that build script, but it empties this folder, so
+          # the tests do not link (LNK1181: sherpa-onnx-c-api.lib). Without the library, drop the
+          # result: the build script runs again and unpacks the pinned archive of dev-setup.ps1.
+          if (-not (Get-ChildItem target\sherpa-onnx-prebuilt -Recurse -Filter sherpa-onnx-c-api.lib -ErrorAction SilentlyContinue)) {
+            Remove-Item target\debug\build\sherpa-onnx-sys -Recurse -Force -ErrorAction SilentlyContinue
+          }
       - name: Rust checks
         run: |
           cargo fmt --all --check
