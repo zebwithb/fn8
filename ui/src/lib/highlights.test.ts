@@ -89,15 +89,28 @@ describe("the rules of the screens against the engine", () => {
     };
     // Each state of the fixture, in its order: off, idle, unsupported, game_off, watching, idle with no kind on.
     expect(rust.states.map((s) => s.state)).toEqual(["off", "idle", "unsupported", "game_off", "watching", "idle"]);
-    expect(rowsOf(1)).toEqual([["VALORANT", "ready", false, true, false]]);
+    expect(rowsOf(1)).toEqual([
+      ["VALORANT", "ready", false, true, false],
+      ["Overwatch", "ready", false, true, false],
+    ]);
     expect(rowsOf(2)).toEqual([
       ["ELDEN RING", "unsupported", true, false, true],
       ["VALORANT", "ready", false, true, false],
+      ["Overwatch", "ready", false, true, false],
     ]);
-    expect(rowsOf(3)).toEqual([["VALORANT", "off", false, false, false]]);
-    expect(rowsOf(4)).toEqual([["VALORANT", "watching", true, true, false]]);
+    expect(rowsOf(3)).toEqual([
+      ["VALORANT", "off", false, false, false],
+      ["Overwatch", "ready", false, true, false],
+    ]);
+    expect(rowsOf(4)).toEqual([
+      ["VALORANT", "watching", true, true, false],
+      ["Overwatch", "ready", false, true, false],
+    ]);
     // `idle` with a game that records shows as Ready.
-    expect(rowsOf(5)).toEqual([["VALORANT", "ready", false, true, false]]);
+    expect(rowsOf(5)).toEqual([
+      ["VALORANT", "ready", false, true, false],
+      ["Overwatch", "ready", false, true, false],
+    ]);
   });
 
   test("No detection: the row, the sign of the top bar, and the info bar with the tooltip of its reason", () => {
