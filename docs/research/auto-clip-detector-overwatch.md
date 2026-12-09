@@ -10,6 +10,8 @@ Sections 19 to 34 are round 2 (WP-AC17, 2026-12-08): the final blow from the kil
 
 Section 35 is the review of round 2 by the integrator, with the decisions.
 
+Sections 36 to 51 are round 3 (WP-AC18, 2026-12-09): the multi-kill of the game (M) and the death (D), a view test that holds on a bright scene, and a proof on 11 new matches from 7 uploaders. The tools and the data of round 3 are in `scratch/ac18/` (private, not in git).
+
 ## 1. Short answers
 
 **Is the picture method ready for this game? No, not in round 1.** The rule was frozen. Then it ran 1 time on 4 full matches that nobody looked at before (0.89 hours).
@@ -859,3 +861,431 @@ The integrator ran `eval.py` again from a copy of the data, ran the fixed rule f
    4. 3 private test clips of 30 s showed 2 faults that 14 public matches did not show (points 2.1 and 2.3). A recording of fn8 is the test that counts.
    5. The pause did no harm to the proof. The work log shows the order of each step.
 
+## 36. Round 3 (WP-AC18): short answers
+
+Round 3 measures the 2 events that the owner asked for on 2026-12-08: M, a multi-kill of the game (the line `DOUBLE KILL` to `SEXTUPLE KILL`), and D, a death of the player. The rule was fixed before the first label sheet of a new match. It ran 1 time on the report part: 10 new videos with 11 matches and 1 short window, from 7 uploaders who are not in rounds 1 and 2, 2.23 hours, 26 moments, 64 deaths. Each number from a public video is a proxy.
+
+1. **M (multi-kill of the game): not ready.** Found 24 of 26 (92.3%, the limit is 95%), 0 late, 0 false in 2.23 hours. The level is right for 24 of 24. 0 events in the spans in which the player does not play. The row is 1 moment short of the limit.
+   1. Miss 1: a line on a pale blue and white scene. 1 of its samples has a level, and the rule needs 2. The other phase of the samples finds this moment, and 4 samples each second find it.
+   2. Miss 2: the game gave the line 1 s after the death of the player, while the top band of the view of a teammate was in the picture. The rule gives no M in a view. No test tells this line from a line that a kill cam shows again (section 42).
+   3. The other phase: 24 found and 1 late of 26 (96.2%), 0 false, each level right. 4 samples each second: 25 found of 26 (96.2%), 0 false, each level right. These 2 rows are information.
+2. **D (death): ready.** Found 64 of 64, 0 late, 0 false in 2.23 hours. 0 events in the spans. The other phase and 4 samples each second give the same counts.
+3. **The views.** 0 events of M and D in 22.5 minutes of spans, with 4 views of a Play of the Game of the player, 64 spans in which the player is dead (kill cam and view of a teammate), and the breaks between rounds. 0 events in the views of the recordings of fn8, each session run in its order with the state kept. The view test stopped 25 lines and 2 death boxes that a view showed again (a kill cam shows the death box of the killer too), and the line of miss 2.
+4. **The `Multi-kill` clips** (the clip rule of the design): 23 of 25 exist (92%, the limit is 95%), 22 with the right count (88%, the limit is 90%), 0 with no real multi-kill. The 2 clips that do not exist are the 2 misses. The 1 wrong count is a clip of 30 s with 2 moments of the game (3 and 2 kills): the rule says `5 kills`, the labels say `4 kills`, and the game showed 3 and 2.
+5. **The sign for M is the line alone.** The chain of the elimination boxes was measured and not used: on the tune part it gives a wrong level for 9 of 32 moments and a moment that the game did not show (section 40).
+6. **The parts of the picture:** 2 parts with 110,016 pixels at 1080p (round 2: 3 parts with 217,291 pixels). The notice part, and a band of 540 x 49 pixels at the top right for the view test. No kill feed part and no name plate part: the rule reads no name.
+7. **What the integrator must decide:**
+   1. M is 1 moment under its limit with 2 samples each second, and over it with the other phase or with 4 samples each second. By the fixed rule of the brief it is not ready.
+   2. A moment after the death of the player is lost by this method: 1 of 26 on the report part.
+   3. A clip with 2 moments gets the sum of their kills as its label. The design does not say what this label must be.
+   4. 1 report match, and 2 matches of rounds 1 and 2, show no multi-kill line at all (a switch of the game, or an older build). M has no sign there.
+
+## 37. Round 3: the test set
+
+### The tune part (not clean)
+
+The 13 matches of rounds 1 and 2 (3.01 hours, 41 moments, 86 deaths), the 3 extra clips of round 2 and the 7 private test clips. The labels of round 2 have each line of the game. 1 label was added in this round: a `DOUBLE KILL` line after a death, below the open scoreboard.
+
+### The report part (clean: nobody looked at these videos before the rule was fixed)
+
+Public videos with upload dates from 2026-09-17 to 2026-12-08, 1080p, a standard mode with 5 players in each team, English, the default colours. The letters are the uploaders. None of them is in rounds 1 and 2.
+
+| Clip | Uploader | Hero role, mode | Minutes | Moments (top levels) | Deaths | Eliminations | Not in play (min) | Notes |
+|---|---|---|---|---|---|---|---|---|
+| m2 | A | damage, ranked | 13.3 | 3 (2, 2, 2) | 5 | 28 | 1.5 | Ends with the Play of the Game of the player. The weapon of the hero covers a corner of the notice part. |
+| m3 | B | support, ranked | 14.0 | 0 | 1 | 14 | 2.4 | This recording shows no multi-kill line and no number in the box. |
+| m5 | C | damage, ranked | 16.1 | 3 (2, 2, 2) | 10 | 22 | 2.8 | 1 moment 1 s after a death. |
+| m6 | G | tank, not ranked | 11.5 | 1 (2) | 6 | 10 | 2.8 | |
+| m7 | G | support, not ranked | 11.4 | 1 (3) | 6 | 12 | 2.4 | A map with snow. A controller prompt. |
+| m8 | H | damage, not ranked | 14.9 | 4 (2, 3, 2, 2) | 10 | 21 | 3.0 | A white and blue map. 1 moment after a death. |
+| m9 | H | damage, then tank, not ranked | 11.7 | 1 (2) | 9 | 9 | 2.3 | Pale scenes in daylight. |
+| m10 | D | damage, ranked | 10.4 | 2 (2, 3) | 7 | 17 | 1.9 | A map with bright scenes. |
+| m11 | E | support, not ranked | 15.3 | 9 (2, 2, 2, 3, 2, 2, 3, 3, 2) | 1 | 45 | 1.5 | 2 matches in 1 video (5.8 and 8.3 minutes of play). Each ends with the Play of the Game of the player. |
+| m12 | A | tank, ranked | 15.0 | 2 (2, 2) | 9 | 26 | 2.0 | The first 15 minutes of a match of 22.7 minutes. Another player than m2. A picture of the uploader at the left edge of the frame. |
+| w1 | H | | 0.4 | 0 | 0 | 0 | 0.4 | A window of 26 s: a saved Play of the Game of the player. |
+| Total | 7 uploaders | 3 roles | 133.9 | 26 (20 of level 2, 6 of level 3) | 64 | 204 | 22.9 | |
+
+1. Counts against the limits of the brief: 26 moments (25 or more), 64 deaths (20 or more), 22.9 minutes in 88 spans in which the player does not play (10 or more), 4 views of a Play of the Game of the player (3 or more), 7 uploaders (4 or more), 2 matches at most from one uploader, heroes of 3 roles, 4 matches on maps with bright scenes (m7, m8, m9, m10).
+2. The spans by the kind of their view: 64 spans in which the player is dead (kill cam and view of a teammate, 11.5 minutes), 13 breaks between rounds and hero select screens (4.6 minutes), 7 ends of a match with the Play of the Game of another player (4.7 minutes), 4 views of a Play of the Game of the player (2.0 minutes).
+3. Things in the labels that look like an event of the player and are not: 28 lines that a view shows again (kill cam and Play of the Game), 48 boxes of a kill cam (among them 2 death boxes of the killer), 37 boxes of a Play of the Game, 40 `ASSIST` boxes, 33 boxes of objects.
+4. The labels were made by eye from sheets with 1 tile for each second, and checked with a scan that uses no rule (plain colour masks for red box shapes, grey box shapes and a line-like thing). Each group of the scan at no label was looked at: no label was missing. On pale scenes this scan does not find each grey box, so there the labels rest on the sheets.
+5. Extra clip of round 3 (information, apart): m1 (uploader A, 16.5 minutes, 4 moments, 16 deaths). The enemy colour in this video is yellow, so it is not in the report part. This was decided at its first label sheet, before a run.
+6. No new private test clip exists (the folder was listed again before the run: 7 clips, as in round 2).
+7. Downloads: 12 videos, 150.4 minutes, picture only. The largest file was 676 MB, and 1 file was on the disk at one time.
+
+## 38. Round 3: the rule that was fixed
+
+File: `scratch/ac18/rules_ow3.py`, fixed copy `rules_ow3.frozen.py` (sha256 starts with `f582315e`, copied 2026-12-09 01:00:16 UTC). One function, `events_from_pictures`, gives the events from the pictures of 2 parts. Each number is in one table (`P`). All sizes are for a frame of 1080 lines. The rule scales each part to this size. It takes 2 samples each second of each part. It has no kill feed part, no name picture and no hero icon.
+
+1. **Colour maps and boxes of the notice part.** No change against round 2 (section 21, steps 1, 2 and 5): the red map, the grey map, the runs from the centre column, boxes of 24 to 34 lines. An elimination box is red, 84 to 300 px wide, with a skull icon (icon score 1.30 or more). A death box is grey, 240 to 422 px wide, with dark text in 6 or more groups of columns.
+2. **Stroke pixels of the line place.** The line place is the lines 24 to 68 and the columns 91 to 330 of the notice part (240 x 45 px). The rule takes the smallest colour value of each pixel. A stroke pixel has 150 or more, and it is 25 or more above the opening of this picture with a square of 7 x 7 px (a top-hat). So thin light strokes count on each background, and a light area gives no strokes.
+3. **The group.** A stroke column has 3 or more stroke pixels in the lines 34 to 58 (the 25 lines of the letters). The stroke columns 30 px or less from the centre column, and each next stroke column 18 px or less away, make one group.
+4. **The shape of a line.** The group is a multi-kill line if all of this is true:
+   1. 21 or more of the 25 lines have strokes (4 px, or 4% of the width of the group). The first line with strokes is line 32 to 36, the last is line 54 to 60.
+   2. The share of stroke pixels in the group is 0.18 to 0.60.
+   3. The icon: in the 38 columns from 4 px left of the group, 8 or more stroke pixels are above the letters (lines 24 to 32, the stars) and 12 or more are below the letters (lines 60 to 67, the lower point of the icon).
+   4. The 20 columns left of the group have 6 or fewer stroke pixels.
+   5. It is not a light pill: if more than 0.70 of the pixels of the group are light (150 or more), fewer than 0.46 of these light pixels are within 8 levels of their median.
+5. **The level.** The level is the width of the group (the icon and the English words): 139 to 149 px is level 3, 152 to 162 is level 2, 166 to 176 is level 6, 180 to 189 is level 5, 190 to 201 is level 4. Each end of the group must be 4.5 px or less from its place for this level (the middle of the line is column 209.0). A line of 136 to 204 px with no such level is "a line with no level".
+6. **The view.** The band part is the frame lines 108 to 156 in the columns 0.660 to 0.941 of the width (540 x 49 px). For each of the frame lines 112 to 153, the rule compares the mean of the 3 lines from 1 line below it with the mean of the 3 lines up to 2 lines above it, column by column. A column has a step if the lower value is larger by 25% of itself and by 6 levels or more. The step share of the sample is the largest share of columns with a step in one line. A step share of 0.90 or more is the lower edge of the top band of a view that is not the play of the player. 2 such samples in a row set the time of the last view.
+7. **The moment (M).** A moment starts with the first sample of a line (with a level or with no level). A level is known when 2 samples 1.5 s or less apart show it, with no other level between them. The rule gives M for the first known level, with the time of the first sample of the moment. It gives M again, with the same time, for each higher known level. Before its first M, a moment starts again if no line shows for more than 1.0 s. After its first M, it ends if no line shows for more than 3.0 s. 2 samples with a lower level are a new moment. A moment gives no first M later than 3.0 s after its first sample.
+8. **No M in a view.** The rule gives no M if a sample of the moment up to that M shows the edge (step 6), or if the time of the last view is 4.0 s or less before it.
+9. **Death (D).** A death box gives D at its first sample. No second D for 6.0 s. No D if the time of the last view is 4.0 s or less before the first sample of the box. One sample with the edge does not stop a D.
+10. **Elimination (E, information).** A red box with the skull gives E 0.5 s after its first sample, with the box tracker of round 2. No E in a view (as M). M does not use E.
+
+Which settings of the game change each test: step 1 uses the enemy colour of the game for E (a fixed red) and a fixed grey and the width of a sentence for D, so the enemy colour changes E, and the language changes D. Steps 2 to 4 use light strokes and their shape: no fixed colour. Step 5 uses the widths of the English words, so the language changes the level. Step 6 uses a relation of brightness, no colour. A switch of the game can remove the line (section 37, m3): then M has no sign.
+
+## 39. Round 3: the changes against the rule to start from
+
+The rule to start from is the fixed rule of round 2 (`rules_ow2.frozen.py`, sha256 starts with `f036f1ae`). `eval.py` first runs a copy of it and gives the 2 known rows of section 24 again (E 138 of 149 with 1 false, D 36 of 37 with 0 false): the copy is proven.
+
+| No. | Old | New | Reason |
+|---|---|---|---|
+| 1 | Events E, F and D. A `Multi-kill` was 2 or more F in 30 s. | Events M, D and E. M is the multi-kill line of the game. | The decision of the owner of 2026-12-08. |
+| 2 | No test for the line. | The line test (section 38, steps 2 to 4). | The line is white slanted text, 25 lines high, with an icon at its left end that is higher than the text. The first elimination box at the same place has text of 15 to 19 lines and no such icon. |
+| 3 | | The level from the width of the group, with a test of its 2 ends (step 5). | The icon and the words together are centred, and the words have another width for each level. With no test of the 2 ends, a light edge of the scene makes a group wider: 2 to 3 moments of the tune data get level 6 for a real 2. |
+| 4 | | The test for a light pill (step 4.5). | The grey pill `PERK EQUIPPED!` shows at the place of the line. The gaps of its dark text pass the shape tests as a line of level 3 (42 samples). With no such test: 2 to 4 false M on the tune data. |
+| 5 | | The moment (step 7). | One event for one moment, and the level goes up in the same moment. 2 samples for a level: a single sample can show a wrong level. 1.5 s between them: on a light scene the rule does not find the line in each sample. |
+| 6 | The view test was the bar line: a line of the feed part with 70% of its columns 5 levels brighter than the pixels 2 lines above and below it, in 2 samples in a row. | The step at the lower edge of the top band (step 6). | On a bright scene the thin light line is not brighter than the scene below it (section 35, point 2.1). The step holds on a bright scene and on a dark scene. |
+| 7 | No E from 4.0 s after a bar line, or 0.5 s after a weak bar line. No D from 4.0 s after a bar line. | Steps 8 to 10. | One view test for each kind. One sample with the edge does not stop a D: the death box of the player can show for the first time in the first picture of the kill cam, when the scoreboard was open before (n5, 180 s). |
+| 8 | The feed part (540 x 216 px) and the hud part (263 x 65 px). | The band part (540 x 49 px). No feed part, no hud part. | M and D do not read the kill feed and the name. |
+| 9 | The kill feed part of the rule (the name picture, the row tracker, the hero icon, F) and the boxes of objects in the tracker. | Removed. | Not needed for M and D. |
+
+Not changed: the notice part, the red map, the grey map, the boxes, the icon score of the red boxes (1.30), the box tracker, the death box (width, text groups, D at its first sample, no second D for 6.0 s).
+
+## 40. Round 3: part A, the 2 signs of M
+
+All numbers of sections 40 to 42 are from the data of rounds 1 and 2. They are not clean.
+
+### The line (sign 2)
+
+1. **The place and the shape.** The letters are in the lines 34 to 58 of the notice part (frame lines 763 to 787). The icon and the words together are centred on the middle of the frame: the middle of the group is at column 208 to 210.5 of the notice part in each video. The icon is a skull in a diamond. Its lower point is below the letters, and its stars are above them.
+2. **The stars.** By eye, on private test clips (levels 2 to 6) and on 1 public match (levels 2 to 4): 2, 3, 4 and 5 stars for the levels 2 to 5. Level 6 has 5 stars and a sixth star on the skull. At 1080p one star is 5 to 6 px wide: the rule cannot count them. The width of the star row, for 90% of the samples with a level: 12 to 15 px at level 2 (326 samples), 15 to 19 px at level 3 (132 samples), 21 to 26 px at level 4 (54 samples), 25 to 28 px at level 5 (23 samples). Level 6 has 9 samples with a median of 27 px. So the star row tells 2, 3 and "4 or more". The rule does not use it (a lower limit for each level changed no result on all data): it is a number for the log.
+3. **The level is the width.** The group (icon and words) is 139 to 149 px wide at level 3 (`TRIPLE KILL`, 103 samples, median 144), 152 to 162 at level 2 (`DOUBLE KILL`, 311 samples, median 157), 166 to 176 at level 6 (22 samples of 1 private test clip, median 172), 180 to 189 at level 5 (14 samples, median 187) and 190 to 201 at level 4 (28 samples, 194 to 199, median 196). The public videos and the recordings of fn8 give the same widths. 57 samples at a line label pass the shape tests with a width between 2 levels.
+4. **What looks like a line.** The first elimination box (text 15 to 19 lines high, no icon above and below). The pill `PERK EQUIPPED!` (step 4.5). The death box in Korean (a flat light box). In play in the 10 matches with labelled spans, more than 2 s from a line label: 0 samples pass as a line with a level, and 3 single samples pass as a line with no level.
+5. **On which backgrounds the rule loses the line.** On a light scene (snow, a white wall, a bright sky, an effect): the letters are white, and their red glow is weak. Of the 41 moments of the 13 matches, 4 are lost or late for this cause: 1 on a white scene, 3 in the 1 video that is less sharp. The rule finds the line in 495 of the 733 samples at a line label.
+
+### The chain of the boxes (sign 1)
+
+1. **The window of the game**, with 4 samples each second (the 11 matches with the line, the E events of the rule, first sample to first sample): a line label is at 41 of 43 pairs under 3.5 s (the 2 others are in the 1 video that is less sharp, and 1 of them is a false E), at 11 of 12 pairs from 3.5 to 4.25 s, at 0 of 7 pairs from 4.25 to 5.0 s, and at 2 of 39 pairs from 5 to 8 s (both in 1 match). So the window is about 4.25 s, and 19 of the 62 pairs under 5 s are 0.75 s or less from it.
+2. **The chain as a rule** (a moment at the second E of a chain, each E 3.0 s or less after the E before it, the level is the count): 32 and 33 of 41 moments found or late in the 2 phases, 1 false, the level right for 23 of 32 and 26 of 33. With 3.5 s: 33 and 35 of 41, 2 false. With 4.0 s: 36 and 39 of 41, 2 and 4 false.
+3. The faults of the chain: a box that the rule does not find breaks it or lowers the level. A box that is no elimination and passes as one makes it longer (1 moment with level 5 for a real 2). The game does not show a line for each pair near 4 s. 2 recordings of rounds 1 and 2 (and 1 of round 3) show no line at all: there the chain gives moments that the game did not show.
+
+### Alone and together (the 11 matches with the line, 41 moments, phase 0 and phase 1; `signs.txt`)
+
+| Sign | Found or late | False | Level right |
+|---|---|---|---|
+| The line alone | 35 and 36 of 41 | 0 and 0 | 35 of 35 and 36 of 36 |
+| The chain alone (3.0 s) | 32 and 33 of 41 | 1 and 1 | 23 of 32 and 26 of 33 |
+| The line, and the chain where the line gives no moment | 38 and 40 of 41 | 1 and 1 | 37 of 38 and 40 of 40 |
+
+**Decision: M is the line alone.** The chain finds 3 to 4 moments more, but it gives 1 moment with no line of the game in 2.5 hours and 1 label `5 kills` for a real double kill. The owner asked for the count that the game shows, and for no clip with no real multi-kill.
+
+## 41. Round 3: part A, the view test
+
+1. **What a view looks like.** The kill cam, the view of a teammate, the Play of the Game and the screens after it have a dark half-transparent band at the top of the frame. Its lower edge is at frame line 112 to 127 (Play of the Game and the end of a match), 133 to 135 (the screens after it) and 136 to 151 (kill cam and view of a teammate). Below the edge each column is brighter than above it.
+2. **The old test** (the thin light line at the edge) needs a scene that is darker than the line. In the private test clip p7 it reads 0.24 to 0.55 for 3.5 s (limit 0.70).
+3. **The step** holds on a bright scene and on a dark scene. Counts for each kind of view (10 matches with labelled spans, 4 pictures each second): Play of the Game of the player 44 pictures with the band, each 0.95 or more. Play of the Game of another player and the end of the match: 631 pictures, each 0.95 or more. Kill cam and view of a teammate: 1,551 pictures at 0.90 or more (40 of them under 0.95), and 61 pictures from 0.80 to 0.90 (the band comes in or goes out). The break between 2 rounds, the hero select screen and the screens with no band: 0 pictures at 0.80 or more (these views show no notice).
+4. **In play:** 2 of 27,946 pictures have 0.90 or more, and 8 have 0.80 to 0.90. No 2 samples in a row.
+5. **The margin:** the limit is 0.90. Views: 40 of 2,226 pictures with the band are under 0.95. Play: the highest value in 2 samples in a row is under 0.90.
+6. **p6 and p7 in their order, with one detector:** p6 gives its moment with level 5 in each phase. p7 gives 0 events in each phase. The view test stops 7 and 6 things in p7 (boxes and lines of the Play of the Game).
+7. **Which background breaks it:** a black picture (no step: nothing shows then), and a scene with a straight dark edge above a light area at the lines 112 to 153 of the right half (2 of 27,946 pictures: 2 such samples in a row stop M and D for 4 s). The first 0.5 s of a kill cam (the band comes in): no M came through in 3.0 hours with 86 deaths, and 20 lines of a view were stopped.
+8. **Measured and not chosen:** the thin light line as a second test beside the step changes no M and no D on all data, so the band part is only 49 lines high. A limit of 0.80 or 0.97 changes no M and no D. "1 sample is a view" loses 1 death.
+
+## 42. Round 3: part A, the other measurements on the tune part
+
+### The targets of the tune part (the 13 matches of rounds 1 and 2, 3.01 hours, 41 moments, 86 deaths, each row a proxy, not clean)
+
+| Target | The fixed rule | Limit | Result |
+|---|---|---|---|
+| M: found or late | 35 of 41 (34 found, 1 late), 85.4% | give the counts | |
+| M: false | 0 | give the counts | |
+| M: the level of a found moment is right | 35 of 35 | give the counts | |
+| D: found or late, against the rule of round 2 | 85 of 86 against 85 of 86 | not fewer | pass |
+| False D events, against the rule of round 2 | 0 against 0 | not more | pass |
+| Events in the spans (19.5 minutes) | 0 | | |
+| The other phase | M 33 found and 3 late, 0 false, level 36 of 36. D 86 of 86, 0 false. | | |
+| 4 samples each second | M 36 found and 2 late, 0 false, level 38 of 38. D 86 of 86, 0 false. | | |
+| `Multi-kill` clips | 33 of 38 exist, 32 with the right count, 0 with no real multi-kill | | |
+| E (information) | 320 of 334 found, 4 false | | |
+
+The 6 moments that the rule does not find on the tune part: 1 line on a white scene (late in the other phase), 3 lines on light scenes in the 1 video that is less sharp, 1 line that shows for 0.75 s before a black picture (after the death of the player), and 1 line below the open scoreboard (after the death of the player). So the tune part itself does not reach 95% for M.
+
+### Eliminations and moments after the death of the player
+
+1. The tune part has 10 eliminations after the death of the player. 6 show their box before the top band of the kill cam comes: the rule finds them. 4 show their box with the band: the rule gives no E.
+2. 2 of the 41 moments come after the death. The rule finds none of the 2 (their causes are above, not the view test).
+3. **No test exists.** The box and the line of the player look the same as the notices that a kill cam shows again: the same place, the same size, the same colours. The number in the box is no sign: the kill cam shows boxes with a number and boxes with no number. So the rule gives no M while a view shows. It loses each moment whose line starts when the band shows already.
+
+### Deaths
+
+1. D on the tune part: 85 of 86 with 0 false in phase 0, 86 of 86 in the other phase. The rule of round 2 gives the same counts.
+2. The 1 miss is the miss of round 2 (section 25): an effect crosses the death box, and the scoreboard covers it 0.5 s later. The numbers of the new rule there: no grey box of 240 px or more at 289.0 s, a death box of 368 px at 289.25 s, no box from 289.5 s. Phase 0 has the samples at 289.0 and 289.5 s. The other phase finds this death, as in round 2. The new view test does not change it.
+3. With "1 sample with the edge is a view", the rule loses 1 more death (the first picture of the kill cam has the first picture of the death box). So a D needs 2 view samples before it to be stopped.
+
+### Custom colours and languages (the extra clips of round 2, information, proxy)
+
+| Clip | M | D | Cause |
+|---|---|---|---|
+| n3: a custom enemy colour (yellow boxes) | 3 of 3 found, each level right, 0 false | 3 of 3 | The line stays red and white with this setting, and the rule reads strokes and no colour. E: 0 of 29 (the red map). |
+| x1: a custom colour of the own team | 0 moments in the labels, 0 events | 4 of 4 | |
+| x2: Korean | 0 moments in play in the labels, 0 events. The lines of this clip are all in a kill cam. | 0 of 10 | The death box is about 205 px wide, under the limit of 240 px. |
+
+1. **The language changes the level.** `DOUBLE KILL` in Korean letters is 176 to 177 px wide: the upper limit of level 6 in English. Outside a view the rule can give level 6 for it (1 of its 13 samples reads level 6, 12 read a line with no level). The width of the star row (14 to 15 px there, a median of 27 px at a real level 6) can show this fault. It is not in the rule.
+2. A colour blind preset of the game: not measured (no public clip found).
+
+### Each part of the rule with 1 case or few cases as its reason: with the part and with no such part
+
+All data: the 13 matches, the 3 extra clips and the private test clips. 44 moments, 93 deaths. The 2 numbers are phase 0 and phase 1.
+
+| Part | With the part | With no such part, or with another number |
+|---|---|---|
+| The rule | M 38 and 39 of 44 found or late, 0 false, each level right. D 92 and 93 of 93. 0 M in the Korean clip. | |
+| The test for a light pill | | 2 and 4 false M. 5 and 6 M in the Korean clip (the death box there passes as a line). |
+| The test of the 2 ends of the group | | 2 and 0 false M. 3 and 2 moments with level 6 for a real 2. |
+| A moment starts again after 1.0 s with no line, before its first M | | With 3.0 s: 38 and 37 of 44, 0 and 1 false. |
+| 2 samples with a lower level are a new moment | | No change. Kept: the game shows a lower level only for a new moment. |
+| A level needs 2 samples, 1.5 s or less apart | | 2 samples in a row: 34 and 36 of 44. |
+| A moment ends after 3.0 s with no line | | With 1.5 s: 1 false M and 1 wrong level in phase 0, and 1 moment of a private test clip cut into 3. |
+| The limits of the shape (stars 8, lower point 12, height 21) | | Stricter (14, 56 lines, 22): 37 and 38 of 44. |
+| 2 view samples for a view | | 1 sample: D 92 and 92 of 93. No change of M. |
+| The limit 0.90 of the step share | | 0.80 and 0.97: no change of M and D. |
+
+Removed before the fixed copy, because the result was the same with and with no such part on all data: a cut of the group at columns that cross the whole height, a lower limit for the width of the star row for each level, a weaker second view test, and the bar line of round 2 as a second view test.
+
+### Samples near each limit (all data, 43,808 pictures, 733 at a line label)
+
+| Test | Limit | Just below | Just above |
+|---|---|---|---|
+| Lines of the letters with strokes | 21 | 6 samples at 19 to 20 | 6 at 21 to 23 (of 558 at a line label) |
+| Stroke share | 0.18 | 5 at 0.14 to 0.18 | 21 at 0.18 to 0.22 |
+| Stroke pixels above the letters (stars) | 8 | 7 at 4 to 7 | 8 at 8 to 12 |
+| Stroke pixels below the letters (icon) | 12 | 3 at 8 to 11 | 40 at 12 to 16 |
+| Flat share of a light group (the pill test) | 0.46 | lines on a light scene: 27 samples, the highest 0.36 | pills in play: 35 samples, the lowest 0.558 |
+| The 2 ends of the group | 4.5 px | 11 at 3.5 to 4.5 | 9 at 4.5 to 5.5 (of 478) |
+| Width for level 2 | 152 to 162 px | 311 samples: 7 in the lowest 2 px, 3 in the highest 2 px | |
+| Width for level 3 | 139 to 149 px | 103 samples: 6 and 2 | |
+| Width for levels 4, 5, 6 | 190 to 201, 180 to 189, 166 to 176 px | 28, 14 and 22 samples (few clips: 1 private test clip for level 6) | |
+| Step share in play | 0.90 | 8 pictures at 0.80 to 0.90 | 2 at 0.90 or more (of 27,946) |
+
+The levels 3 and 2 are 3 px apart (149 and 152), and 2 and 6 are 4 px apart (162 and 166). 57 samples at a line label are between 2 levels: the rule gives no level for them and waits for the next sample. Which background breaks each test: a light scene breaks the stroke tests (the line is lost). A light edge of the scene beside the line breaks the test of the 2 ends (no level for this sample). A scene that is light and flat behind a line can pass 0.46 (not seen: the highest is 0.36).
+
+### Each recording of fn8 in the order of its session
+
+The 7 private test clips are 6 sessions. The rule keeps its state inside a session. M: 3 of 3 moments found with their levels (6, 4 and 5), in each phase. D: 0 deaths in these clips, 0 events. In the session of 2 clips, the second clip shows the Play of the Game of the player on a bright scene: 0 events in each phase. With the rule of round 2 and the kept state, this clip gave a false event (section 35, point 2.1).
+
+## 43. Round 3: results of the fixed rule
+
+The first and only run on the report part (`scratch/ac18/eval_report_first.txt`). 2 samples each second, phase 0. Each row is a proxy.
+
+| Target (the report part) | Result | Limit | |
+|---|---|---|---|
+| M: found or late | 24 of 26 = 92.3% (24 found, 0 late) | 95% or more | FAIL |
+| M: false | 0 in 2.23 hours | 1 or fewer for each hour | pass |
+| M: the level of a found moment is right | 24 of 24 | 90% or more | pass |
+| D: found or late | 64 of 64 (64 found, 0 late) | 95% or more | pass |
+| D: false | 0 in 2.23 hours | 1 or fewer for each hour | pass |
+| Events in the spans in which the player does not play (M and D) | 0 in 22.5 minutes, with 4 views of a Play of the Game of the player | 0, with 10 minutes or more and 3 views or more | pass |
+| Events in the views of the recordings of fn8, each session in its order | 0 (the other phase: 0) | 0 | pass |
+| Events that are late | 0 | give the count | |
+| Delay from the first sample of the sign to the event | 1.5 s at most. First M of a moment: 17 at 0.5 s, 5 at 1.0 s, 2 at 1.5 s. M of a higher level: 4 at 0.5 s. D: 0.0 s. | 3.0 s or less for each event | pass |
+| `Multi-kill` clips with the default switches | 23 of 25 exist (92%), 22 with the right count (88%), 0 with no real multi-kill | 95% exist, 90% right, 0 with no real multi-kill | FAIL |
+| E: found, late, false (information) | 199 found, 0 late of 204, 2 false | give the counts | |
+
+The spans, for each kind of view (M and D events / minutes): Play of the Game of the player 0 / 1.9. Play of the Game of another player and the end of the match 0 / 4.5. Dead (kill cam and view of a teammate) 0 / 11.5. Break between 2 rounds and hero select 0 / 4.6. The last 2.0 s of each clip are not counted, so the total is 22.5 minutes of the 22.9 minutes in the labels.
+
+| The same rows (information) | M | D | E | Largest delay of M | `Multi-kill` clips |
+|---|---|---|---|---|---|
+| 2 samples each second, the other phase | 24 found and 1 late of 26, 0 false, level 25 of 25, 0 in the spans | 64 of 64, 0 false, 0 in the spans | 197 found and 1 late of 204, 2 false | 3.0 s | 24 of 25 exist, 23 right, 0 with no real multi-kill |
+| 4 samples each second | 25 found and 0 late of 26, 0 false, level 25 of 25, 0 in the spans | 64 of 64, 0 false, 0 in the spans | 200 found of 204, 4 false | 1.8 s | 24 of 25 exist, 23 right, 0 with no real multi-kill |
+
+For each report clip (moments found of the labels, deaths found of the labels): m2 3 of 3 and 5 of 5. m3 0 of 0 and 1 of 1. m5 2 of 3 and 10 of 10. m6 1 of 1 and 6 of 6. m7 1 of 1 and 6 of 6. m8 3 of 4 and 10 of 10. m9 1 of 1 and 9 of 9. m10 2 of 2 and 7 of 7. m11 9 of 9 and 1 of 1. m12 2 of 2 and 9 of 9.
+
+**Ready for a port, by the rule of the brief:**
+
+- **M: not ready.** Found 92.3% against 95%. False, the level, the spans and the views of the recordings of fn8 meet their limits.
+- **D: ready.**
+
+A full run of the one function of the rule file from the region videos gives the same events as the stored numbers that `eval.py` counts: 22 of 22 runs (11 clips, 2 phases).
+
+The tune part with the fixed rule is in section 42. The private test clips: M 3 of 3 with the levels 6, 4 and 5, 0 events in the view. The extra clip of round 3 with the yellow enemy colour (m1): M 3 found and 1 late of 4, each level right, 0 false. D 16 of 16, 0 false. E 0 of 29.
+
+### Numbers of the report part from the stored pictures (after the run, 32,127 pictures)
+
+1. The line: 469 samples at a line label. 333 pass as a line: 300 with a level, 33 with no level. Level 2: 246 samples, 154 to 162 px wide, median 157 (limits 152 to 162). Level 3: 53 samples, 141 to 146 px, median 144 (limits 139 to 149). 1 sample has the width of level 5 (187 px) for a real level 2: a single sample gives no event.
+2. In play, outside the labels: 0 samples pass as a line with a level, and 4 single samples pass as a line with no level.
+3. The step share of the band part in play: 5 of 24,984 pictures at 0.90 or more, 5 from 0.80 to 0.90, and no 2 samples in a row.
+4. The step share in the views: Play of the Game of the player 220 pictures with the band, each 0.95 or more. Play of the Game of another player and the end of the match: 542, each 0.95 or more. Dead: 1,544 at 0.90 or more (7 of them under 0.95) and 18 from 0.80 to 0.90. The hero select screen: 36 pictures at 0.95 or more (this screen can have a dark band at its top, and it shows no notice). The other pictures of the spans show no band (black pictures, screens with no band, the scoreboard).
+5. What the view test stopped: 26 M, 2 D and 82 E (22, 3 and 81 in the other phase). 1 of the 26 M is miss 2 of section 44, and 25 are lines that a view showed again. The D are death boxes of the killer that the kill cam shows when a teammate kills the killer.
+
+## 44. Round 3: the cause of each miss and each false event
+
+The sheet with each item is `scratch/ac18/misses_report_0.jpg` (private).
+
+### M and D (the targets)
+
+| Kind | Clip, time | What the picture shows | Cause |
+|---|---|---|---|
+| M miss | m8, 289 s | `DOUBLE KILL`, then `TRIPLE KILL` 1 s later, on a pale blue and white scene | The samples of phase 0, each 0.5 s: a line with no level (171 px: a light edge at the left end), no line (0 stroke pixels above the letters), the change of the line, no line (135 px: the icon is lost), level 3, a line with no level (179 px). 1 sample with a level, and the rule needs 2. The other phase has 4 samples with a level and finds the moment with level 3. |
+| M miss | m5, 526 s | `DOUBLE KILL` with 2 boxes of the player, 1 s after the death box | The top band of the view of a teammate shows from 525.75 s (step share 1.00). The line starts at 526.25 s. The rule gives no M in a view. |
+
+No late M, no false M, no wrong level. No miss, no late event and no false event of D.
+
+In the other phase, 1 M is late (m2, 639 s): on a light scene 4 of 7 samples lose the stars or the icon, and the first 2 samples with a level are 2.0 s apart. The moment starts again and comes 1.75 s after its label.
+
+### The `Multi-kill` clips
+
+2 clips do not exist: the 2 misses. 1 clip has `5 kills` for `4 kills` (m11): 2 moments of the game, 24 s apart, with 3 and 2 kills, are in one clip of 30 s. The level of each moment is right. The rule puts the kills of a moment at the time of its line, because it does not know the time of the first kill. So the clip window has all 5 kills, and in the labels the first kill is 1 s before the window. The tune part has 1 case of the same kind.
+
+### E (information)
+
+| Kind | Clip, time | Cause |
+|---|---|---|
+| 4 misses | m5 526 s (2), m5 847 s, m2 66 s | Boxes of the player 1 to 2 s after the death box, with the top band in the picture. No E in a view. |
+| 1 miss | m10, 72 s | The third box of a stack on a light scene, while the line changes. |
+| 1 false | m8, 564 s | A box of the kill cam. The player had the scoreboard open in the kill cam: the band part read 0.00 for 5.5 s, and 0.69 in the sample of the box. The view test saw no view. |
+| 1 false | m12, 396 s | A box stays 6 s at the end of a round, and the tracker gives a second E for it. |
+
+### After the look at the misses (not clean, the rule file did not change)
+
+1. **A try for miss 1,** measured on all labels and not proposed: "a line with no level, 1.5 s or less before or after a sample with a level, makes this level known". Report part: 24 found and 1 late of 26 in phase 0, 0 false. But the other phase gets 1 false M and 1 wrong level (a single sample with the width of level 5 for a real level 2). Tune part: 35 found and 2 late of 41, 0 false, and 1 clip with a count that is too low. So this change moves the fault to the other phase. Part A had measured the same idea on the tune part and had not put it into the rule.
+2. **What finds miss 1 with no change of the rule:** 4 samples each second (25 of 26 on the report part, 38 of 41 found or late on the tune part, 0 false on each). More samples need a new yes of the owner.
+3. **Miss 2 has no repair in the picture.** A next round can ask the owner if a multi-kill after the death can be lost.
+4. **The scoreboard in a kill cam** hides the top band. On all data this gave 1 false E and no M or D event: the scoreboard covers the notice too. The risk is the 1 s after the scoreboard closes. A test for the scoreboard is not measured.
+5. **The first picture of a kill cam can have no band.** In m8 the kill cam shows the `DOUBLE KILL` line of the killer for 0.75 s before the band comes. 1 sample has level 2 and no band. No event came: a level needs 2 samples, and the second one has the band. A death box of the killer in such a picture would give a false D. Not seen on all data (150 deaths with a kill cam or a view of a teammate).
+
+## 45. Round 3: the parts of the picture and the cost
+
+### The parts (final for this rule)
+
+| Part | Fractions of the frame (x0, y0, x1, y1) | Pixels at 1080p | Pixels at 1440p | Rate | Bytes each second at 1080p (4 bytes for a pixel) | What it is for |
+|---|---|---|---|---|---|---|
+| notice | 0.390, 0.675, 0.610, 0.858 | 422 x 198 (83,556) | 564 x 264 (148,896) | 2 each second | 668,448 | The multi-kill line (M), the death box (D), the elimination boxes (E, information). The same part as in rounds 1 and 2. |
+| band | 0.660, 0.100, 0.941, 0.1454 | 540 x 49 (26,460) | 719 x 65 (46,735) | 2 each second | 211,680 | The lower edge of the dark top band of a view that is not the play of the player. |
+
+1. The rule of round 2 read 3 parts with 217,291 pixels at 1080p. This rule reads 2 parts with 110,016 pixels. The kill feed part and the name plate part are gone.
+2. The band part is the right part of the band only. It is inside the kill feed part of round 2 (49 of its 216 lines). In play it can show the first row of the kill feed (hero icons and names of players). The rule reads only brightness steps between lines from it.
+3. The notice part shows names of other players in the elimination boxes and in the death box. The rule reads no name.
+4. Pictures for the form of the owner, each name covered: `scratch/ac18/parts/` (the notice part with a line and 2 boxes, the notice part with a death box, the band part in play and in a view, and the whole frame with the 2 parts as rectangles). They are private files: they are frames of the game.
+5. At 1440p the rule scales each part to the size of 1080p. A frame of another shape than 16:9 is not measured.
+
+### The cost (numpy and OpenCV, 1 thread, 1,001 samples of 1 match of the tune part)
+
+| Picture feature | Pixels that it reads | Mean | 95% of the samples under |
+|---|---|---|---|
+| The boxes of the notice part (2 colour maps, runs, text groups, icon score) | 83,556 | 2.88 ms | 4.95 ms |
+| The line: stroke pixels and the numbers of the line place | 10,800 | 0.68 ms | 1.11 ms |
+| The level from these numbers | 0 | 0.001 ms | 0.002 ms |
+| The view: the step of the band part | 26,460 | 2.55 ms | 4.21 ms |
+| The tracker and the decisions | 0 | 0.03 ms | 0.05 ms |
+| One sample, all features | 110,016 | 6.14 ms | 9.50 ms |
+
+1. The Rust detector of Valorant has a limit of 2 ms for one sample. This rule in Rust: not measured.
+2. The rule of round 2 needed 7.81 ms for one sample (mean) and 29.67 ms for 95% of the samples (section 29). The sample that reads the kill feed is gone.
+3. The step of the band part is a Python loop over 42 lines: most of its 2.55 ms is the loop. It is one pass with 2 sums for each column.
+4. The boxes are the code of round 2. The line reads 13% of the notice part.
+5. A port that needs M and D only can skip the red map and the skull icon (E). Then the boxes need the grey map only. This cut is not measured.
+
+## 46. Round 3: what breaks it, and `No detection`
+
+### What breaks it (the table of section 30 again, for M and D, with what this round measured)
+
+| Setting or case | What the rule does | Measured in round 3 |
+|---|---|---|
+| A custom enemy colour (yellow) | M works: the line stays red and white, and the rule reads strokes. 3 of 3 (n3) and 3 found with 1 late of 4 (m1), each level right. D 3 of 3 and 16 of 16. E 0 of 58: the boxes are yellow. | yes: 2 matches, proxy |
+| A custom colour of the own team | D 4 of 4. No moment in the clip. | yes: 1 video (x1), proxy |
+| A colour blind preset of the game | | not measured: no public clip found |
+| Language: Korean | D 0 of 10: the death box is about 205 px wide, under 240 px. The line `DOUBLE KILL` in Korean letters is 176 to 177 px wide, at the upper limit of level 6 (166 to 176 px): of its 13 samples, 1 reads level 6 and 12 read a line with no level. The lines of this clip are all in a kill cam, so the rule gave 0 M. | yes: 1 match (x2), proxy. M in play in another language: not measured. |
+| The game shows no multi-kill line (a switch of the game, or an older build) | M has no sign. 0 events. | yes: 1 report match with 14 eliminations and 0 lines, and 2 matches of rounds 1 and 2 |
+| A line on a white or pale scene | The stroke tests lose the icon or the stars in some samples. Report part: 1 of 26 moments lost in 1 phase. Tune part: 4 of 41 lost or late (3 in the 1 video that is less sharp). | yes |
+| A line that the game gives after the death, when the top band shows already | M lost: 1 of 26 on the report part. On the tune part the 2 moments after a death are lost for other causes. A line that starts before the band is found (1 on the report part). | yes |
+| A kill cam shows the notices of the killer: boxes, lines, and the death box of the killer | Stopped by the view test: 25 lines and 2 death boxes on the report part, 20 lines and 1 death box on the tune part and the extra clips. 0 events. | yes |
+| The first 0.75 s of a kill cam with no top band | 1 sample with a line of level 2 and no band. No event: a level needs 2 samples. A death box of the killer in such a picture would be a false D. | yes: 1 case seen, 0 events in 150 deaths |
+| The scoreboard open in a kill cam | The scoreboard covers the top band and the notice. The view test sees no view. 1 false E in the second after the scoreboard closed. 0 M and D events. | yes: 1 case |
+| The Play of the Game of the player on a bright scene | 0 events: 4 views on the report part, 1 on the tune part, 1 recording of fn8 with the state of its session | yes |
+| The scoreboard opens 0.5 s after the death | D lost in 1 phase: 1 of 86 on the tune part. Report part: 0 of 64 lost in each phase. | yes |
+| A grey prompt of the game with dark text at the place of the death box (`HOLD F1 TO VIEW HERO DETAILS`) | No D event: 6 prompts in 3 report matches | yes |
+| The light pill `PERK EQUIPPED!` at the place of the line | No M event with the pill test. With no such test: 2 to 4 false M on the tune part. | yes |
+| A hero whose weapon or body is in the notice part, an emote with the camera behind the hero | M 4 of 4 and D 11 of 11 in the 2 matches with this case (m2, m7) | yes: 2 matches |
+| A picture of the uploader at the left edge, chat text at the right edge, a controller prompt | No effect seen (m12, m2, m7): outside the 2 parts | yes |
+| A video with 59.6 to 59.94 frames each second | No effect seen (4 report clips) | yes |
+| A resolution that is not 1080p, a frame that is not 16:9, HDR, the render scale, a moved HUD | | not measured |
+
+### `No detection`: which sign tells the rule that it cannot work (numbers from the events of the fixed rule, no test built)
+
+1. **Another enemy colour: an M with no E before it.** In the 2 matches with a yellow enemy colour, each of the 7 moments of the rule has no E in the 6 s before it. In all other clips, 0 of 59 moments of the rule have no E before them. So 2 moments with no E before them is a clear sign. With this setting M and D work, and only E is blind.
+2. **The line of the game is off: pairs of E with no M.** In the 3 matches with no line, each pair of E events 3.0 s or less apart has no M: 8 of 8, 4 of 4 and 1 of 1 pairs. But in the 1 video of the tune part that is less sharp, 5 pairs in a row have no M, because the rule lost the lines. And 5 of the 10 report videos have 0 or 1 pairs of E events 3.0 s or less apart in the whole video. So this sign is not safe: it needs many pairs, and it cannot tell "the line is off" from "the rule does not see the line".
+3. **A language that is not English:** the width of the line gives a level, and the width of the star row gives another. For `DOUBLE KILL` in Korean letters the line is as wide as level 6 (176 to 177 px), and the star row is as wide as 2 stars (14 to 15 px, against a median of 27 px at level 6). Measured on 13 samples of 1 clip. And the death box is under 240 px wide in each of the 10 deaths of this clip.
+4. **A moved or scaled HUD, another resolution:** no sign measured.
+5. The state `No detection` of the design needs a rule for when it shows. This round gives no number for a time limit.
+
+## 47. Round 3: the log line, and notes for the port
+
+### The log line of an event (numbers only)
+
+1. M: the time of the first sample of the moment, the time of the event, the delay, the level, the width of the group, the place of its left end and of its right end (px of the part), the width of the star row, the stroke share, the light share and the flat share (the pill test), the step share of the band part at the event, the count of lines of the letters with strokes.
+2. D: the time, the width of the box, the count of the text groups, the step share of the band part.
+3. E, if the port logs it: the time, the width of the box, its place in the stack, the icon score, the step share.
+4. Never in a log or a file: a picture of a part, or a piece of it. The width of an elimination box tells the length of the name of another player. The integrator decides if a log can have it.
+
+### How a moment becomes kill events
+
+1. The rule gives M with a level L at the time t of the event. The sample time of the first line of the moment is t0. The time of the first sample of a later, higher level is its own event.
+2. `eval.py` (`rule_kills`) makes the kill events of a moment in this way, and the clip rule of the design (`design/v2/spec.md`, section 20.3) then gives the clips of the row `Multi-kill clips`: the first M of a moment with level L gives L kill events at t0. Each later M of the same moment with a higher level gives 1 kill event for each new level, 0.5 s before the time of this M. So the count of the kill events of a moment is its top level, and the label of the clip (`3 kills`) is the level of the game.
+3. The rule does not know the time of the first kill of a moment. By the window of the game (section 40), the kill before the first line is 4.25 s or less before it. The clip of the design is 30 s long and ends 4 s after the last kill event, so this kill is in the picture of the clip.
+4. A moment of the rule is over when no line shows for 3.0 s. Each M comes 3.0 s or less after the first sample of its line or of its level (the rule gives no later M). So a clip that ends 4 s after the last kill is complete when the recorder keeps 5 s more than the clip length.
+5. On the tune data the first M of a moment comes 0.5 to 2.0 s after the first sample of its line (26 of 35 at 0.5 s), and an M of a higher level 0.5 to 1.0 s after the first sample of this level. In the other phase the largest delay is 3.0 s.
+6. The state of the rule must live for the session, not for one clip: the time of the last view, an open moment, the time of the last D. A cold start in the middle of a Play of the Game is the fault of section 35, point 2.1.
+
+### Monitor capture, and a game with no focus (section 35, point 8)
+
+1. The rule needs the frame of the game, at 16:9, with its HUD at the default places. With a capture of the monitor, another window over the game changes the parts. The rule cannot see this.
+2. No sign of "this is the game" in the 2 parts was measured. No test is built.
+3. The recorder knows which window has the focus and which rectangle the game has. The port must give no events while the game has no focus or while its window is not the whole captured frame. This is a need of the port, not a part of the rule.
+4. Not measured: a desktop picture in the 2 parts. A dark bar above a light window at the frame lines 112 to 153 would read as a view, and the rule then gives no event.
+
+## 48. Round 3: open points
+
+1. **M is 1 moment under its limit.** 24 of 26 with 2 samples each second in phase 0. 25 of 26 (found or late) in the other phase, and 25 of 26 with 4 samples each second. The integrator decides if M is ported. The owner decides if the rate can be 4 samples each second: the notice part then costs 1,336,896 bytes each second at 1080p, and the band part can stay at 2.
+2. **A multi-kill after the death of the player.** The method loses it when its line starts in a view: 1 of 26 on the report part. The owner can decide if this is a fault or a rule of the product.
+3. **The label of a clip with 2 moments.** The clip rule of the design counts the kills in the clip. The game counted each moment apart. The design must say which count the label shows.
+4. **No multi-kill line in the recording.** 3 of the 24 matches of the 3 rounds show no line. The cause is not known (a switch of the game, or an older build). With no line, fn8 makes no `Multi-kill` clip, and no safe sign tells this state (section 46).
+5. **The time of the first kill of a moment.** The rule gives the time of the line. The first kill is up to 4.25 s before it. The port must not cut it off.
+6. **The scoreboard in a kill cam, and the first picture of a kill cam with no band** (section 44): 0 events of M and D on all data, 1 false E. A next round can measure a test for the scoreboard.
+7. **Another language.** The level is the width of the English words. The widths of the other languages of the game are not measured. A port for English only must show `No detection` for other languages, and the sign for it is not built.
+8. **The levels 4 to 6** have no clean proof: the report part has 20 moments of level 2 and 6 of level 3.
+9. **E is information only.** 199 of 204 found and 2 false on the report part. The skull test has no margin (section 23). If a later product part needs E, it needs its own round.
+
+## 49. Round 3: not measured
+
+1. The rule in Rust, and its time for one sample (the limit of the Valorant detector is 2 ms).
+2. A resolution that is not 1080p, a frame that is not 16:9, HDR, the render scale, a moved or scaled HUD.
+3. A colour blind preset of the game, and a custom colour for the multi-kill line (if the game has one). 2 matches with a yellow enemy colour are measured.
+4. A language that is not English, for M in play. The Korean clip has its lines in a kill cam.
+5. The levels 4, 5 and 6 on new matches: the report part has the levels 2 and 3 only. The widths of the levels 4 to 6 come from the tune part and from the private test clips (level 6: 1 clip).
+6. The switch of the game, or the build of the game, that removes the multi-kill line (1 report match and 2 matches of rounds 1 and 2 show no line).
+7. A capture of the monitor with another window over the game, and a game with no focus.
+8. A recording of fn8 of a full match. The private test clips are 30 s long.
+9. Modes with other team sizes, and the modes that are not a standard mode.
+10. The star count as a second sign for the level: the width of the star row is measured on the tune part only.
+
+## 50. Round 3: where the work differs from the brief
+
+1. **1 video is not in the report part, and 1 planned video was not downloaded.** The first label sheet of m1 showed a yellow enemy colour, so m1 became an extra clip. After the labels of 4 matches (m3, m6, m8, m5), and before a run of a rule on a report match, the plan of the downloads changed: the second video of uploader B was not downloaded, because the first one (m3) shows no multi-kill line. m12 and the window w1 came in. The changed plan was written down before the download of m12 and w1 and before the run. No match was added after the run.
+2. **3 videos are from uploader A.** This channel shows other players. The 2 report matches (m2, m12) and the extra clip (m1) are 3 different players. G and H have 2 matches each, and H has the window w1 too.
+3. **m11 has 2 matches that are shorter than 10 minutes** (5.8 and 8.3 minutes of play). **m12 is the first 15 minutes of a longer match,** not a full match. So the report part has 10 full matches (8 of them with 10 minutes or more of video) and 1 part of a match.
+4. **m3 shows no multi-kill line** and no number in the elimination box. It stays in the report part: its video has the default colours. It has 0 moments, 1 death and 2.4 minutes of spans.
+5. **Frame rates:** 4 report videos have 59.6 to 59.94 frames each second, not 60.
+6. **Hero roles:** the plan said that m7 is a tank match. It is a support hero. The report part has 3 roles (4 videos with a damage hero, 3 with a support hero, 2 with a tank hero, 1 with a damage hero and then a tank hero).
+7. **A fault of a tool, found before the run:** the list of the report clips took the report matches of round 2 too (their labels keep the word of their round). A count of the labels showed it. 1 line of the counting tool was repaired before the run. The copy of the tools from the minute of the fixed rule has the fault. The rule file did not change.
+8. **The scan of the labels got 1 more condition** after its first run on m3 (the line-like thing must have white letters in 21 of 29 lines). It is a tool for the labels, not the rule.
+9. **The output of the tune part** was first saved 2 minutes before the fixed copy of the rule file, with the rule in its final state. It was made again after the copy: the same numbers.
+10. **Level 6 and the star count** were checked on private test clips only. The stars cannot be counted at 1080p (section 40), so the rule does not use them.
+11. **`eval.py` gives the row of the clips with each elimination of a moment as a kill** in this way: for the labels, the elimination before the first line, and 1 kill for each higher line. For the rule, the kills of section 47.
+
+## 51. Round 3: method and files
+
+1. The order of the work, with times, is in `scratch/ac18/NOTES.md`. The rule file was fixed before the first label sheet of a new match. The labels were made by eye and checked with a scan that uses no rule. A copy of the labels was saved. Then the rule ran 1 time on the report part. The look at the misses came after it. The rule file did not change after its fixed copy.
+2. `scratch/ac18/README.md` lists each file: the rule and its fixed copy, the labels and their copy from before the run, the output of the label scan, `eval.py` and its saved outputs, the label sheets, the sheet with each miss, the pictures of the parts, the list of the downloads, and the copies of the tools from the minute of the fixed copy.
+3. The private data of rounds 1 and 2 was read in place and not changed. The private test clips were read and not changed.
+4. Each number of sections 36, 43 and 44 is from the saved output of `eval.py`. Each number from a public video is a proxy.
