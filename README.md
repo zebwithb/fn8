@@ -1,8 +1,15 @@
-<img src="assets/app/fn8.svg" width="64" height="64" alt="">
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/banner/fn8-dark.svg">
+    <img src="assets/banner/fn8-light.svg" width="100%" alt="fn8. Press F8. Keep the last 30 seconds.">
+  </picture>
+</p>
 
-# fn8
-
-Press F8. Keep the last 30 seconds. Share it on Discord.
+<p align="center">
+  <a href="https://github.com/zebwithb/fn8/releases/latest"><img src="https://img.shields.io/github/v/release/zebwithb/fn8?style=flat-square&label=release&labelColor=000000&color=555555" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-555555?style=flat-square&labelColor=000000" alt="Windows 10 and 11">
+  <img src="https://img.shields.io/badge/license-MIT%20or%20Apache--2.0-555555?style=flat-square&labelColor=000000" alt="License: MIT or Apache-2.0">
+</p>
 
 A lean game clip recorder for Windows, written in Rust. It captures the game window on the GPU, keeps the last 30 s in memory, and saves an MP4 that fits Discord's upload limit.
 
