@@ -35,6 +35,7 @@ use crate::export_queue::{ExportTask, SubtitlesTask};
 use crate::highlights::{
     ClipHighlight, ClipHolds, HighlightGame, HighlightsUsage, detector_games, expires_room,
 };
+use crate::thumbs::{THUMB_FOLDER, Thumbs, real_maker};
 use crate::types::{
     ClipFilter, DeletedClip, ExportOutput, ExportRequest, ExportTarget, GpuInfo, HotkeyTestResult,
     InputDevice, LibraryClip, StorageUsage, TrackAudio, UiEvent, vk_to_label,
@@ -2603,5 +2604,240 @@ mod tests {
         );
         backend.release_clip(&newest);
         fs::rename(&kept, fixture.dir.path().join("moved.mp4")).unwrap();
+    }
+
+    /// The folder of the cached pictures of `fixture`.
+    fn thumb_folder(fixture: &Fixture) -> PathBuf {
+        fixture
+            .paths
+            .library_db
+            .parent()
+            .unwrap()
+            .join(THUMB_FOLDER)
+    }
+
+    /// The backend of `fixture` with the thumbnail maker `make` instead of FFmpeg.
+    fn with_maker(fixture: &Fixture, make: MakeThumb) -> RealBackend {
+        let mut backend = fixture.backend();
+        backend.thumbs = Thumbs::start(
+            thumb_folder(fixture),
+            Arc::clone(&backend.recorder.sink),
+            make,
+        );
+        backend
+    }
+
+    /// The picture name of the file at `path` now.
+    fn picture_name(path: &Path) -> String {
+        let meta = fs::metadata(path).unwrap();
+        thumb_name(path, meta.len(), meta.modified().unwrap())
+    }
+
+    /// The `ThumbReady` events of `backend`: (clip, picture).
+    fn thumb_events(backend: &RealBackend) -> mpsc::Receiver<(PathBuf, PathBuf)> {
+        let (sender, events) = mpsc::channel();
+        backend.subscribe(Arc::new(move |event| {
+            if let UiEvent::ThumbReady { path, thumb } = event {
+                let _ = sender.send((path, thumb));
+            }
+        }));
+        events
+    }
+
+    const THUMB_LIMIT: Duration = Duration::from_secs(10);
+
+    #[test]
+    fn list_gives_the_picture_of_the_version_that_the_card_shows() {
+        let fixture = Fixture::new();
+        let clips = sample(&fixture.paths.default_clip_folder);
+        let folder = thumb_folder(&fixture);
+        fs::create_dir_all(&folder).unwrap();
+        // Valorant 2 has an edited version.
+        let edited_clip = &clips[1].path;
+        let edited_file = fn8_library::edited_path(edited_clip);
+        fs::write(&edited_file, b"edited render").unwrap();
+        Library::open(
+            &fixture.paths.library_db,
+            &fixture.paths.default_clip_folder,
+        )
+        .unwrap()
+        .set_edited(
+            edited_clip,
+            Some(&Render {
+                duration_ms: 20_000,
+                width: 1280,
+                height: 720,
+                fps: 60,
+                limit_bytes: Some(20_000_000),
+                edits: ClipEdits::new(20_000),
+                target: None,
+            }),
+        )
+        .unwrap();
+        // The pictures of Valorant 1, and of both files of Valorant 2.
+        for file in [&clips[0].path, edited_clip, &edited_file] {
+            fs::write(folder.join(picture_name(file)), b"jpeg").unwrap();
+        }
+        let backend = with_maker(&fixture, Arc::new(|_| Err("no picture".into())));
+
+        let list = backend.list_clips(&ClipFilter::default()).unwrap();
+        let thumb = |path: &Path| list.iter().find(|c| c.path == path).unwrap().thumb.clone();
+        assert_eq!(
+            thumb(&clips[0].path),
+            Some(folder.join(picture_name(&clips[0].path)))
+        );
+        assert_eq!(
+            thumb(edited_clip),
+            Some(folder.join(picture_name(&edited_file))),
+            "the card shows the edited version"
+        );
+        assert_eq!(thumb(&clips[2].path), None);
+        assert_eq!(thumb(&clips[3].path), None);
+        backend.thumbs.wait_idle(THUMB_LIMIT);
+    }
+
+    #[test]
+    fn list_queues_each_clip_without_a_picture_once_newest_first() {
+        let fixture = Fixture::new();
+        let clips = sample(&fixture.paths.default_clip_folder);
+        let folder = thumb_folder(&fixture);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join(picture_name(&clips[0].path)), b"jpeg").unwrap();
+        // The maker tells when it starts and waits for a go for each picture.
+        let (started, starts) = mpsc::channel::<PathBuf>();
+        let (go, gate) = mpsc::channel::<()>();
+        let gate = Mutex::new(gate);
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&calls);
+        let backend = with_maker(
+            &fixture,
+            Arc::new(move |file| {
+                seen.lock().unwrap().push(file.to_path_buf());
+                let _ = started.send(file.to_path_buf());
+                let _ = lock(&gate).recv_timeout(THUMB_LIMIT);
+                Ok(b"jpeg".to_vec())
+            }),
+        );
+        let events = thumb_events(&backend);
+
+        backend.list_clips(&ClipFilter::default()).unwrap();
+        let first = starts.recv_timeout(THUMB_LIMIT).unwrap();
+        // A second list while the worker runs queues nothing twice.
+        backend.list_clips(&ClipFilter::default()).unwrap();
+        for _ in 0..3 {
+            go.send(()).unwrap();
+        }
+        let made: Vec<(PathBuf, PathBuf)> = (0..3)
+            .map(|_| events.recv_timeout(THUMB_LIMIT).unwrap())
+            .collect();
+        backend.thumbs.wait_idle(THUMB_LIMIT);
+
+        let newest_first = vec![
+            clips[3].path.clone(),
+            clips[1].path.clone(),
+            clips[2].path.clone(),
+        ];
+        assert_eq!(first, newest_first[0]);
+        assert_eq!(
+            made.iter()
+                .map(|(clip, _)| clip.clone())
+                .collect::<Vec<_>>(),
+            newest_first
+        );
+        assert_eq!(*calls.lock().unwrap(), newest_first, "each clip once");
+        for (clip, thumb) in &made {
+            assert_eq!(*thumb, folder.join(picture_name(clip)));
+            assert!(thumb.is_file());
+        }
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 4);
+        let list = backend.list_clips(&ClipFilter::default()).unwrap();
+        assert!(list.iter().all(|card| card.thumb.is_some()));
+        assert!(events.try_recv().is_err(), "no more events");
+    }
+
+    /// A log writer into memory.
+    #[derive(Clone)]
+    struct LogWriter(Arc<Mutex<Vec<u8>>>);
+
+    impl io::Write for LogWriter {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_clip_that_fails_warns_once_and_the_next_clip_gets_its_picture() {
+        let fixture = Fixture::new();
+        let clips = sample(&fixture.paths.default_clip_folder);
+        let broken = clips[1].path.clone();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&calls);
+        let failing = broken.clone();
+        let maker: MakeThumb = Arc::new(move |file| {
+            seen.lock().unwrap().push(file.to_path_buf());
+            if file == failing {
+                Err("the decoder gave no frame".into())
+            } else {
+                Ok(b"jpeg".to_vec())
+            }
+        });
+        // `tracing` caches for all threads whether a log line is on. With 1 live dispatcher it
+        // asks only the dispatcher of the thread that reaches the line first: the worker of
+        // another test (no log) would turn the line off. With 2, the cache asks each of them.
+        let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+        let log = LogWriter(Arc::default());
+        let writer = log.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        let backend = tracing::subscriber::with_default(subscriber, || with_maker(&fixture, maker));
+        let events = thumb_events(&backend);
+
+        backend.list_clips(&ClipFilter::default()).unwrap();
+        let made: Vec<PathBuf> = (0..3)
+            .map(|_| events.recv_timeout(THUMB_LIMIT).unwrap().0)
+            .collect();
+        backend.thumbs.wait_idle(THUMB_LIMIT);
+        // The next list does not try the failed clip again.
+        backend.list_clips(&ClipFilter::default()).unwrap();
+        backend.thumbs.wait_idle(THUMB_LIMIT);
+
+        assert_eq!(
+            made,
+            [&clips[3], &clips[2], &clips[0]].map(|c| c.path.clone())
+        );
+        assert_eq!(
+            calls
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|p| **p == broken)
+                .count(),
+            1,
+            "no second try in the same run"
+        );
+        assert!(events.try_recv().is_err(), "no event for the failed clip");
+        let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        let warnings: Vec<&str> = text.lines().filter(|l| l.contains("WARN")).collect();
+        assert_eq!(warnings.len(), 1, "{text}");
+        assert!(warnings[0].contains("the decoder gave no frame"), "{text}");
+        let info: Vec<&str> = text
+            .lines()
+            .filter(|l| l.contains("INFO") && l.contains("thumbnails:"))
+            .collect();
+        assert_eq!(info.len(), 1, "{text}");
+        assert!(
+            info[0].contains("3 made") && info[0].contains("1 failed"),
+            "{text}"
+        );
+        for name in ["Valorant", "Rocket League", "Elden Ring"] {
+            assert!(!info[0].contains(name), "no clip name at info: {}", info[0]);
+        }
     }
 }
