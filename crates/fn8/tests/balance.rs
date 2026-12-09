@@ -224,27 +224,22 @@ fn source(id: TrackId, seconds: f64, hz: &[f64], amp: f64, on: f64, phase: f64) 
     out
 }
 
-/// The 4 sources of a game clip of `seconds`: a quiet game (+30 dB), the voices of friends,
-/// music, the microphone (mono). `click`: the level of a click of 1 sample at 0.25 s of each
-/// second in the game (0 for none); with it the rule takes steps.
-fn game_sources(seconds: f64, click: f32) -> Vec<(TrackId, Vec<f32>)> {
-    let mut game = source(
-        TrackId::Game,
-        seconds,
-        &[220.0, 330.0, 554.0],
-        0.0015,
-        0.5,
-        0.0,
-    );
-    if click > 0.0 {
-        let mut f = at(0.25);
-        while f < game.len() / 2 {
-            game[f * 2..f * 2 + 2].fill(click);
-            f += at(1.0);
-        }
-    }
+/// The 4 sources of a game clip of `seconds` in tones: a quiet game (+30 dB), the voices of
+/// friends, music, the microphone (mono). Tones keep the waveform SNR of AAC high, so a gain
+/// wrong by 1 dB shows in test 8.
+fn game_sources(seconds: f64) -> Vec<(TrackId, Vec<f32>)> {
     vec![
-        (TrackId::Game, game),
+        (
+            TrackId::Game,
+            source(
+                TrackId::Game,
+                seconds,
+                &[220.0, 330.0, 554.0],
+                0.0015,
+                0.5,
+                0.0,
+            ),
+        ),
         (
             TrackId::Discord,
             source(
@@ -263,6 +258,53 @@ fn game_sources(seconds: f64, click: f32) -> Vec<(TrackId, Vec<f32>)> {
         (
             TrackId::Mic,
             source(TrackId::Mic, seconds, &[2_500.0], 0.05, 0.7, 0.6),
+        ),
+    ]
+}
+
+/// One source of a cost clip: white noise at `amp` in bursts of `on` seconds at the start of
+/// each second (from `phase` seconds). A pure tone is the slowest case of the AAC encoder (its
+/// scale factor search), so the cost uses broadband sound, as game sound is.
+fn noise_source(id: TrackId, seconds: f64, amp: f32, on: f64, phase: f64, seed: u64) -> Vec<f32> {
+    let channels = usize::from(id.channels());
+    let mut state = seed;
+    let mut out = Vec::with_capacity(at(seconds) * channels);
+    for f in 0..at(seconds) {
+        let sound = (f as f64 / f64::from(SR) + phase).rem_euclid(1.0) < on;
+        for _ in 0..channels {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let unit = (state >> 40) as f32 / (1u64 << 23) as f32 - 1.0;
+            out.push(if sound { amp * unit } else { 0.0 });
+        }
+    }
+    out
+}
+
+/// The 4 sources of a cost clip of `seconds`: a quiet game (+30 dB) with a click of 1 sample
+/// at `click` at 0.25 s of each second (the rule then takes steps), the voices of friends,
+/// music, the microphone (mono).
+fn noise_sources(seconds: f64, click: f32) -> Vec<(TrackId, Vec<f32>)> {
+    let mut game = noise_source(TrackId::Game, seconds, 0.002, 0.5, 0.0, 71);
+    let mut f = at(0.25);
+    while f < game.len() / 2 {
+        game[f * 2..f * 2 + 2].fill(click);
+        f += at(1.0);
+    }
+    vec![
+        (TrackId::Game, game),
+        (
+            TrackId::Discord,
+            noise_source(TrackId::Discord, seconds, 0.06, 0.6, 0.3, 72),
+        ),
+        (
+            TrackId::Music,
+            noise_source(TrackId::Music, seconds, 0.004, 0.8, 0.1, 73),
+        ),
+        (
+            TrackId::Mic,
+            noise_source(TrackId::Mic, seconds, 0.03, 0.7, 0.6, 74),
         ),
     ]
 }
@@ -525,7 +567,7 @@ fn with_click(mut sources: Vec<(TrackId, Vec<f32>)>, seconds: f64) -> Vec<(Track
 fn a_save_with_balance_mixes_the_tracks_with_their_gains() {
     let dir = tempfile::tempdir().unwrap();
     let library = Library::open(&dir.path().join("lib.db"), dir.path()).unwrap();
-    let clip = ring_clip(6, with_click(game_sources(6.0, 0.0), 4.0), 0.5);
+    let clip = ring_clip(6, with_click(game_sources(6.0), 4.0), 0.5);
     let saved = save(&clip, &library, &target(dir.path(), 6, false, true));
     assert!(outcome(&saved).applied);
     assert!(saved.loudness.is_none());
@@ -541,7 +583,7 @@ fn a_save_with_balance_mixes_the_tracks_with_their_gains() {
 fn the_switches_keep_or_replace_the_live_sound() {
     let dir = tempfile::tempdir().unwrap();
     let library = Library::open(&dir.path().join("lib.db"), dir.path()).unwrap();
-    let clip = ring_clip(4, game_sources(4.0, 0.0), 0.5);
+    let clip = ring_clip(4, game_sources(4.0), 0.5);
 
     let off = save(
         &clip,
@@ -586,7 +628,7 @@ fn the_switches_keep_or_replace_the_live_sound() {
 fn a_balanced_clip_over_its_limit_drops_gops_and_keeps_its_time() {
     let dir = tempfile::tempdir().unwrap();
     let library = Library::open(&dir.path().join("lib.db"), dir.path()).unwrap();
-    let clip = ring_clip(6, with_click(game_sources(6.0, 0.0), 4.5), 0.5);
+    let clip = ring_clip(6, with_click(game_sources(6.0), 4.5), 0.5);
     let full = save(
         &clip,
         &library,
@@ -622,7 +664,7 @@ fn cost_balance_save_time() {
     for seconds in [30u32, 60, 120] {
         let dir = tempfile::tempdir().unwrap();
         let library = Library::open(&dir.path().join("lib.db"), dir.path()).unwrap();
-        let clip = ring_clip(seconds, game_sources(f64::from(seconds), 0.03), 0.05);
+        let clip = ring_clip(seconds, noise_sources(f64::from(seconds), 0.05), 0.05);
         let targets = [
             target(&dir.path().join("off"), seconds, false, false),
             target(&dir.path().join("normalize"), seconds, true, false),
@@ -762,9 +804,9 @@ fn private_owner_clips_match_the_reference() {
         );
     }
     println!(
-        "{passed} of {} clips pass. Largest difference: gain {gain:.4} dB, source loudness \
-         {source_lufs:.4} LU, mix gain {mix_gain:.4} dB, result loudness {lufs:.4} LU, last \
-         share {share:.5}",
+        "{passed} of {} clips pass. Largest difference: gain {gain:.2e} dB, source loudness \
+         {source_lufs:.2e} LU, mix gain {mix_gain:.2e} dB, result loudness {lufs:.2e} LU, last \
+         share {share:.2e}",
         numbers.as_object().unwrap().len()
     );
     assert_eq!(passed, numbers.as_object().unwrap().len());
