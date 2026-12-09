@@ -50,6 +50,8 @@ use fn8_types::Ticks;
 
 use crate::FeedPicture;
 
+pub mod overwatch;
+
 /// The width of the grid of [`Canvas::fill`]: the width of the picture of the rule.
 pub const GRID_WIDTH: i32 = 410;
 /// The height of the grid of [`Canvas::fill`]: the height of the picture of the rule.

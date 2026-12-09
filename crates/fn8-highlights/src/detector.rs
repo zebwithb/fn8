@@ -188,6 +188,12 @@ impl KillFeedDetector {
         self.layout.fires()
     }
 
+    /// The counts since the last reset or the last call, and a new count from 0 (the rows
+    /// stay).
+    pub(crate) fn take_totals(&mut self) -> DetectorTotals {
+        std::mem::take(&mut self.totals)
+    }
+
     /// The counts since the last [`KillFeedDetector::reset`].
     pub fn totals(&self) -> DetectorTotals {
         self.totals
