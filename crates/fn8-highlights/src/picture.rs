@@ -2,9 +2,10 @@
 
 use fn8_types::Ticks;
 
-/// One picture of the kill feed region ([`crate::FEED_REGION`]) in BGRA, 8 bits for each channel,
-/// in the size of the capture (614x378 at 1080p, 819x504 at 1440p). The alpha channel is not
-/// read.
+/// One picture of a part of the frame that a detector reads ([`crate::PicturePart`]: the kill
+/// feed region of Valorant, the notice part or the band part of Overwatch 2) in BGRA, 8 bits
+/// for each channel, in the size of the capture (the kill feed of Valorant: 614x378 at 1080p,
+/// 819x504 at 1440p). The alpha channel is not read.
 #[derive(Clone, Copy, Debug)]
 pub struct FeedPicture<'a> {
     /// The pixels, row after row. Row `y` starts at byte `y * stride`.
@@ -31,6 +32,10 @@ pub enum PictureError {
     /// The capture time is not later than the time of the last sample.
     #[error("the capture time is not later than the last sample")]
     Time,
+    /// The pictures of one sample are not one picture for each part of the game, or they have
+    /// other capture times.
+    #[error("the pictures of the sample do not match the parts of the game")]
+    Parts,
 }
 
 impl FeedPicture<'_> {
@@ -84,8 +89,25 @@ impl Taps {
             }
             // The weights add up to exactly 2^8: the largest weight takes the rounding error.
             let sum: u16 = taps.iter().map(|t| t.1).sum();
-            if let Some(largest) = taps.iter_mut().max_by_key(|t| t.1) {
-                largest.1 = (largest.1 + (1 << WEIGHT_BITS)) - sum;
+            let largest = taps.iter().map(|t| t.1).max().unwrap_or(0);
+            if !taps.is_empty() && sum <= largest + (1 << WEIGHT_BITS) {
+                if let Some(largest) = taps.iter_mut().max_by_key(|t| t.1) {
+                    largest.1 = (largest.1 + (1 << WEIGHT_BITS)) - sum;
+                }
+            } else {
+                // A large reduction (for example 564 to 10 pixels): the rounding error is
+                // larger than the largest weight. Each weight is the rounded end of its source
+                // area minus the rounded start, so the weights add up to exactly 2^8.
+                taps.clear();
+                let mut s = start.floor();
+                while s < end {
+                    let from = ((start.max(s) - start) / scale * one).round() as u16;
+                    let to = ((end.min(s + 1.0) - start) / scale * one).round() as u16;
+                    if to > from {
+                        taps.push(((s as u32).min(source - 1), to - from));
+                    }
+                    s += 1.0;
+                }
             }
             pixels.push(taps);
         }

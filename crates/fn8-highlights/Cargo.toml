@@ -1,6 +1,6 @@
 [package]
 name = "fn8-highlights"
-description = "Highlights of fn8: the kill feed detector for Valorant and the clip rule that turns highlights into clips. No GPU, no Windows call, no file access."
+description = "Highlights of fn8: the detectors of Valorant and Overwatch 2 and the clip rule that turns highlights into clips. No GPU, no Windows call, no file access."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -18,5 +18,6 @@ serde_json.workspace = true
 workspace = true
 
 [features]
-# Synthetic kill feed pictures for the tests of other crates (the module `synthetic`).
+# Synthetic pictures of the parts of the games for the tests of other crates (the module
+# `synthetic`).
 synthetic = []
