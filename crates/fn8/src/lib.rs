@@ -85,11 +85,13 @@
 //!   `BalanceStep::Failed(error)`: the clip then keeps its live sound) holds what
 //!   it did, `PendingTracks::gains: fn8_media::TrackGains` the gains for the tracks file, and
 //!   `SavedClip::balance_line() -> Option<String>` the log line of the whole report.
-//! - `saver::{Saver, SaveQueue, SaveWork, PressStart}`: the save thread `fn8-save`, one save
-//!   at a time, and F8 comes first (WP-AC7, part 2.4): an F8 press during an automatic save
-//!   starts its save when the running save ends; a plan waits; an F8 save goes before each
-//!   plan that waits; a second F8 press while an F8 save runs or waits is busy, as before.
-//!   `Saver::press_busy` is `saving` in `Status.state`: never for an automatic save.
+//! - `saver::{Saver, SaveQueue, SaveWork, PressStart, TracksSender}`: three save workers:
+//!   `fn8-save` (F8 saves, normal priority), `fn8-auto-save` (automatic highlight saves,
+//!   background mode), and `fn8-tracks` (separate audio tracks, background mode). An F8
+//!   press starts at once even while an automatic save or a tracks job runs; while an F8
+//!   save writes its clip, `fn8-auto-save` and `fn8-tracks` start no new job; a second F8
+//!   press while an F8 save runs or waits is busy. `Saver::press_busy` is `saving` in
+//!   `Status.state`: never for an automatic save or a tracks job.
 //! - `highlights` (WP-AC7, `design/v2/spec.md` section 20; WP-AC19: Overwatch 2): with
 //!   `highlights.enabled`, the recorder watches the parts of the picture of the game that
 //!   records and saves clips by itself.

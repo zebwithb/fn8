@@ -19,8 +19,8 @@ use fn8_capture::{CaptureTarget, SyntheticMode, qpc_now};
 use fn8_encode::{PipelineStats, RegionTap};
 use fn8_highlights::{ClipPlan, GameDetector, LogOnly, SAMPLE_INTERVAL, Switches, detector_for};
 use fn8_input::{FULLSCREEN_SLACK_PX, GameWatcher, HotkeyListener, Rect};
-use fn8_library::Library;
-use fn8_media::TrackRing;
+use fn8_library::{Library, LibraryError};
+use fn8_media::{TrackRing, write_tracks};
 use fn8_ring::{PacketRing, RingStats};
 use fn8_shell::{BufferMode, Sounds, Tray, TrayCommand, copy_file_to_clipboard};
 use fn8_types::Ticks;
@@ -28,13 +28,14 @@ use fn8_types::config::{AudioSource, CaptureMode, GamesConfig};
 use fn8_types::events::{GameEvent, InputEvent, RecorderState};
 use fn8_types::highlight::DetectionState;
 use fn8_types::ipc::{BufferHealth, Event, PressResult, Request, Screen, Status};
+use fn8_types::tracks::tracks_path;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
     ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
 };
 use windows::Win32::System::Threading::{
     CREATE_NO_WINDOW, CreateEventW, GetCurrentThread, INFINITE, SetEvent, SetThreadPriority,
-    THREAD_MODE_BACKGROUND_BEGIN, THREAD_MODE_BACKGROUND_END,
+    THREAD_MODE_BACKGROUND_BEGIN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetClientRect, MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW,
@@ -60,8 +61,10 @@ use crate::recorder::{
     AudioInput, Fault, Health, Recorder, RecorderConfig, SYNTHETIC_SIZE, VideoInput,
     monitor_of_window, release_device,
 };
-use crate::save::{CutClip, NoClip, SaveTarget, SavedClip, cut_clip, save_clip, save_stopped_clip};
-use crate::saver::{PressStart, SaveWork, Saver};
+use crate::save::{
+    CutClip, NoClip, PendingTracks, SaveTarget, SavedClip, cut_clip, save_clip_file,
+};
+use crate::saver::{PressStart, SaveWork, Saver, TracksSender};
 use crate::settings::{
     DESKTOP_NAME, ReloadPlan, RunSettings, config_path, load_config, resolve, save_buffer_mode,
     size_limit,
@@ -271,7 +274,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
             notes_wake.signal();
         }),
     )?;
-    let listed_tx = event_tx;
+    let listed_tx = event_tx.clone();
     let listed_wake = Arc::clone(&wake);
     let list = ListThread::start(
         Box::new(RecycleBin),
@@ -283,7 +286,13 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     let detection = Detection::new(&settings.highlights);
     say!("{}", highlights_start_line(&settings));
 
-    let device = AudioDevice::new(watch_audio_devices(&settings));
+    let device = AudioDevice::new(
+        watch_audio_devices(&settings),
+        settings.audio.microphone,
+        settings.audio.microphone_device.as_deref(),
+        event_tx.clone(),
+        Arc::clone(&wake),
+    );
 
     let start_mode = settings.buffer_mode;
     let mut games = GameController::new(
@@ -322,6 +331,8 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         sounds,
         highlight_sounds,
         device,
+        event_tx,
+        wake: Arc::clone(&wake),
         games,
         watcher,
         hotkey: Some(hotkey),
@@ -571,21 +582,21 @@ fn note_line(note: &Note) -> bool {
     }
 }
 
-/// Starts the save thread. An F8 save sends `MainEvent::SaveDone`; an automatic save that
-/// failed sends `MainEvent::AutoFailed`. Each failed save counts in `failures` (the exit
-/// code).
+/// Starts the save workers (`fn8-save`, `fn8-auto-save`, and `fn8-tracks`). An F8 save sends
+/// `MainEvent::SaveDone`; an automatic save that failed sends `MainEvent::AutoFailed`. Each
+/// failed save counts in `failures` (the exit code).
 fn start_saver(
     events: Sender<MainEvent>,
     wake: Arc<WakeEvent>,
     failures: Arc<AtomicU64>,
-) -> anyhow::Result<Saver<SaveJob, AutoJob>> {
-    Saver::start(
-        |work: SaveWork<SaveJob, AutoJob>| match work {
+) -> anyhow::Result<Saver<SaveJob, AutoJob, TracksJob>> {
+    Saver::start_with_tracks(
+        |work: SaveWork<SaveJob, AutoJob>, tracks: &TracksSender<TracksJob>| match work {
             SaveWork::Press(job) => {
-                let (report, failed) = job.run();
+                let (report, failed) = job.run(tracks);
                 (Some(report), failed.then(String::new))
             }
-            SaveWork::Auto(job) => (None, job.run()),
+            SaveWork::Auto(job) => (None, job.run(tracks)),
         },
         move |(report, failure): (Option<SaveReport>, Option<String>)| {
             if let Some(reason) = &failure {
@@ -599,6 +610,7 @@ fn start_saver(
             }
             wake.signal();
         },
+        TracksJob::run,
     )
 }
 
@@ -773,6 +785,8 @@ enum MainEvent {
     AutoFailed(String),
     /// The list thread finished an automatic save: the replace and the cap ran.
     HighlightListed(ListDone),
+    /// Windows reported an audio endpoint change (or a test fault injected one).
+    AudioDeviceChanged,
 }
 
 /// Runs each scan of the installed games on a thread of its own (never on a capture, encode,
@@ -932,13 +946,15 @@ struct LiveController {
     /// (`buffer::Previous`).
     previous: Option<Previous>,
     library: Arc<Library>,
-    saver: Saver<SaveJob, AutoJob>,
+    saver: Saver<SaveJob, AutoJob, TracksJob>,
     /// The count of the failed saves (the exit code).
     failures: Arc<AtomicU64>,
     sounds: Option<Arc<Sounds>>,
     /// The sounds of an automatic save: only with `highlights.sound`.
     highlight_sounds: Option<Arc<Sounds>>,
     device: AudioDevice,
+    event_tx: Sender<MainEvent>,
+    wake: Arc<WakeEvent>,
     games: GameController,
     watcher: Option<GameWatcher>,
     hotkey: Option<HotkeyListener>,
@@ -1112,7 +1128,8 @@ impl LiveController {
             self.save_at = self.settings.save_after.map(|d| now + d);
         }
         self.next_status = Some(now + STATUS_EVERY);
-        self.next_device_check = Some(now + DEVICE_CHECK_EVERY);
+        self.next_device_check =
+            (!self.device.has_notifications()).then_some(now + DEVICE_CHECK_EVERY);
         self.next_video_check = Some(now + VIDEO_CHECK_EVERY);
         self.hinted = self.settings.synthetic;
         self.watchdog = Some(Watchdog::new(now));
@@ -1427,9 +1444,11 @@ impl LiveController {
     /// of the game is gone ([`Self::window_gone`]) the tap and the detection thread stop, with
     /// no change of the state.
     fn check_window(&mut self) {
-        let fills = self.monitor_game().is_none_or(|game| {
-            client_and_monitor(game.hwnd)
-                .is_none_or(|(client, monitor)| window_fills_monitor(client, monitor))
+        let rect = self
+            .monitor_game()
+            .map(|game| client_and_monitor(game.hwnd));
+        let fills = rect.is_none_or(|opt| {
+            opt.is_none_or(|(client, monitor)| window_fills_monitor(client, monitor))
         });
         if let Some(line) = self
             .detection
@@ -1437,7 +1456,7 @@ impl LiveController {
         {
             say!("{line}");
         }
-        let gone = self.window_gone();
+        let gone = rect.is_some_and(|opt| opt.is_none()) && !self.games.armed_has_focus();
         if let Some(line) = self.detection.set_window_gone(gone) {
             say!("{line}");
         }
@@ -1880,8 +1899,7 @@ impl LiveController {
     /// app when it changed, or always with `force`. A new error also goes out as
     /// `Event::Error`.
     fn publish_status(&mut self, tray_model: &TrayStateMachine, tray: Option<&Tray>, force: bool) {
-        let status = self.status(tray_model);
-        let mode = status.buffer_mode;
+        let mode = self.games.mode();
         if force || self.shown_mode != Some(mode) {
             show_mode(tray, mode);
             self.shown_mode = Some(mode);
@@ -1889,9 +1907,10 @@ impl LiveController {
         let Some(ipc) = &self.ipc else {
             return;
         };
-        if !force && !ipc.is_connected() {
+        if !ipc.is_connected() {
             return;
         }
+        let status = self.status(tray_model);
         if !force && self.last_sent.as_ref() == Some(&status) {
             return;
         }
@@ -1904,6 +1923,46 @@ impl LiveController {
             ipc.send(Event::Error { message });
         }
         self.last_sent = Some(status);
+    }
+
+    /// Checks whether the running audio capture must restart (after an endpoint notification,
+    /// a fallback poll tick, or an audio stream failure).
+    fn check_audio_restart(
+        &mut self,
+        check_device: bool,
+        tray_model: &mut TrayStateMachine,
+        tray: Option<&Tray>,
+    ) {
+        let device_changed = if check_device {
+            self.device.changed(
+                self.settings.audio.microphone,
+                self.settings.audio.microphone_device.as_deref(),
+            )
+        } else {
+            None
+        };
+        if let Some(rec) = &mut self.recorder {
+            let why = if let Some(change) = device_changed {
+                Some(change)
+            } else if rec.audio_failed() {
+                Some("The audio capture stopped with an error")
+            } else {
+                None
+            };
+            if let Some(why) = why {
+                let start = Instant::now();
+                rec.restart_audio();
+                say!(
+                    "{why}. fn8 restarted the audio capture in {} ms. Audio: {}.",
+                    start.elapsed().as_millis(),
+                    rec.audio_label()
+                );
+                let fx = tray_model.on_event(TrayEvent::AudioUpdated {
+                    audio_label: rec.audio_label().to_string(),
+                });
+                apply_effects(tray, &fx);
+            }
+        }
     }
 
     /// Handles one request for the buffer from the tray or the app and writes its one line
@@ -2059,7 +2118,22 @@ impl LiveController {
             (true, None) => Some(Arc::new(Sounds::new(SAVED_WAV, ERROR_WAV))),
         };
         if watch_audio_devices(&new) != watch_audio_devices(&self.settings) {
-            self.device = AudioDevice::new(watch_audio_devices(&new));
+            self.device = AudioDevice::new(
+                watch_audio_devices(&new),
+                new.audio.microphone,
+                new.audio.microphone_device.as_deref(),
+                self.event_tx.clone(),
+                Arc::clone(&self.wake),
+            );
+            if self.recorder.is_some() {
+                self.next_device_check = (!self.device.has_notifications())
+                    .then_some(Instant::now() + DEVICE_CHECK_EVERY);
+            }
+        } else if new.audio.microphone != self.settings.audio.microphone
+            || new.audio.microphone_device != self.settings.audio.microphone_device
+        {
+            self.device
+                .sync_chosen(new.audio.microphone, new.audio.microphone_device.as_deref());
         }
         let highlights_changed = new.highlights != self.settings.highlights
             || new.highlight_sound != self.settings.highlight_sound;
@@ -2399,6 +2473,9 @@ fn main_loop(
                     replaced: done.replaced,
                     expired: done.expired,
                 }),
+                MainEvent::AudioDeviceChanged => {
+                    ctrl.check_audio_restart(true, tray_model, tray);
+                }
             }
         }
 
@@ -2479,6 +2556,7 @@ fn main_loop(
                 Health::Running => {
                     ctrl.check_window();
                     ctrl.apply_work();
+                    ctrl.check_audio_restart(false, tray_model, tray);
                 }
                 Health::SwitchedToMonitor(reason) => {
                     say!(
@@ -2596,32 +2674,7 @@ fn main_loop(
 
         if ctrl.recorder.is_some() && ctrl.next_device_check.is_some_and(|at| now >= at) {
             ctrl.next_device_check = Some(now + DEVICE_CHECK_EVERY);
-            let device_changed = ctrl.device.changed(
-                ctrl.settings.audio.microphone,
-                ctrl.settings.audio.microphone_device.as_deref(),
-            );
-            if let Some(rec) = &mut ctrl.recorder {
-                let why = if let Some(change) = device_changed {
-                    Some(change)
-                } else if rec.audio_failed() {
-                    Some("The audio capture stopped with an error")
-                } else {
-                    None
-                };
-                if let Some(why) = why {
-                    let start = Instant::now();
-                    rec.restart_audio();
-                    say!(
-                        "{why}. fn8 restarted the audio capture in {} ms. Audio: {}.",
-                        start.elapsed().as_millis(),
-                        rec.audio_label()
-                    );
-                    let fx = tray_model.on_event(TrayEvent::AudioUpdated {
-                        audio_label: rec.audio_label().to_string(),
-                    });
-                    apply_effects(tray, &fx);
-                }
-            }
+            ctrl.check_audio_restart(true, tray_model, tray);
         }
 
         ctrl.report_missing_microphone();
@@ -2834,9 +2887,14 @@ fn play_error(sounds: &Option<Arc<Sounds>>, volume: u8) {
 }
 
 /// Watches the IDs of the default audio output and input devices, and the state of the
-/// chosen microphone.
+/// chosen microphone, via `IMMNotificationClient` (with automatic fallback to 1 s polling if
+/// COM notification registration fails).
 struct AudioDevice {
     enumerator: Option<wasapi::DeviceEnumerator>,
+    /// Active `IMMNotificationClient` registration; unregisters automatically on `Drop`.
+    registration: Option<wasapi::DeviceEventRegistration>,
+    /// Main-loop wakeup channel used by `inject_change` (test faults).
+    notify: (Sender<MainEvent>, Arc<WakeEvent>),
     /// The last output and input device IDs.
     last: [Option<String>; 2],
     /// The chosen microphone and whether it was active at the last call.
@@ -2847,10 +2905,19 @@ struct AudioDevice {
 
 impl AudioDevice {
     /// `watch` false gives a watcher that reports only injected changes (audio off or
-    /// synthetic).
-    fn new(watch: bool) -> AudioDevice {
+    /// synthetic). When `watch` is true, registers an `IMMNotificationClient` whose callbacks
+    /// do nothing except send `MainEvent::AudioDeviceChanged` and signal `wake`.
+    fn new(
+        watch: bool,
+        microphone: bool,
+        chosen: Option<&str>,
+        events: Sender<MainEvent>,
+        wake: Arc<WakeEvent>,
+    ) -> AudioDevice {
         let mut device = AudioDevice {
             enumerator: None,
+            registration: None,
+            notify: (events.clone(), Arc::clone(&wake)),
             last: [None, None],
             chosen: None,
             injected: false,
@@ -2868,7 +2935,58 @@ impl AudioDevice {
             device.current(wasapi::Direction::Render),
             device.current(wasapi::Direction::Capture),
         ];
+        device.sync_chosen(microphone, chosen);
+        if let Some(enumerator) = &device.enumerator {
+            let mut callbacks = wasapi::DeviceEventCallbacks::new();
+            let tx1 = events.clone();
+            let w1 = Arc::clone(&wake);
+            callbacks.set_default_device_callback(move |_, _, _| {
+                let _ = tx1.send(MainEvent::AudioDeviceChanged);
+                w1.signal();
+            });
+            let tx2 = events.clone();
+            let w2 = Arc::clone(&wake);
+            callbacks.set_device_state_callback(move |_, _| {
+                let _ = tx2.send(MainEvent::AudioDeviceChanged);
+                w2.signal();
+            });
+            let tx3 = events.clone();
+            let w3 = Arc::clone(&wake);
+            callbacks.set_device_added_callback(move |_| {
+                let _ = tx3.send(MainEvent::AudioDeviceChanged);
+                w3.signal();
+            });
+            callbacks.set_device_removed_callback(move |_| {
+                let _ = events.send(MainEvent::AudioDeviceChanged);
+                wake.signal();
+            });
+            match enumerator.register_notification_callback(callbacks) {
+                Ok(reg) => device.registration = Some(reg),
+                Err(e) => {
+                    tracing::warn!(
+                        "audio endpoint notifications unavailable, falling back to 1 s poll: {e}"
+                    );
+                }
+            }
+        }
         device
+    }
+
+    /// True when Windows `IMMNotificationClient` callbacks are active (no 1 s COM poll needed).
+    fn has_notifications(&self) -> bool {
+        self.registration.is_some()
+    }
+
+    /// Refreshes the tracked chosen microphone state after a config reload.
+    fn sync_chosen(&mut self, microphone: bool, chosen: Option<&str>) {
+        let Some(enumerator) = self.enumerator.as_ref() else {
+            self.chosen = None;
+            return;
+        };
+        self.chosen = chosen.filter(|_| microphone).map(|id| {
+            let active = fn8_audio::is_endpoint_active(enumerator, id);
+            (id.to_owned(), active)
+        });
     }
 
     /// The ID of the default device, without opening it.
@@ -2880,9 +2998,11 @@ impl AudioDevice {
             .ok()
     }
 
-    /// Makes the next [`AudioDevice::changed`] call return true (tests).
+    /// Makes the next [`AudioDevice::changed`] call return true (tests) and wakes the loop.
     fn inject_change(&mut self) {
         self.injected = true;
+        let _ = self.notify.0.send(MainEvent::AudioDeviceChanged);
+        self.notify.1.signal();
     }
 
     /// Why the audio must start again, or `None`:
@@ -2956,24 +3076,19 @@ struct SaveJob {
 }
 
 impl SaveJob {
-    /// Saves one clip, copies it to the clipboard and plays the sound, then writes its separate
-    /// tracks. Returns the report and whether the save counts as a failure for the process
-    /// exit code.
-    fn run(self) -> (SaveReport, bool) {
-        let save = if self.wait {
-            save_clip
-        } else {
-            save_stopped_clip
-        };
-        let saved = save(
+    /// Saves one clip, copies it to the clipboard and plays the sound immediately, adds its
+    /// row to the library, and hands off separate tracks to `fn8-tracks`. Returns the report
+    /// and whether the save counts as a failure for the process exit code.
+    fn run(self, tracks: &TracksSender<TracksJob>) -> (SaveReport, bool) {
+        let saved = save_clip_file(
             &self.ring,
             &self.tracks,
-            &self.library,
             &self.target,
             self.press,
+            self.wait,
         );
-        let clip = match saved {
-            Ok(clip) => clip,
+        let (mut clip, meta) = match saved {
+            Ok(pair) => pair,
             Err(e) => {
                 let reason = format!("{e:#}");
                 say!("Save failed: {reason}");
@@ -2987,18 +3102,31 @@ impl SaveJob {
                 return (report, true);
             }
         };
-        let mut result = self.confirm(&clip);
-        if let Some(line) = clip.balance_line() {
-            say!("{line}");
+        let (mut report, failed) = finish_f8_save(
+            &clip,
+            || self.confirm(&clip),
+            || {
+                self.library
+                    .add(&meta)
+                    .context("the clip is saved, but the library index failed")
+            },
+            || play_error(&self.sounds, self.volume),
+        );
+        if failed && report.clip.is_none() {
+            return (report, true);
         }
         if self.describe {
-            result.0.describe = Some((clip.path.clone(), clip.start, self.press));
+            report.describe = Some((clip.path.clone(), clip.start, self.press));
         }
-        // After the save line, the sound and the clipboard: the tracks file does not delay them.
-        if let Err(e) = clip.write_tracks(&self.library) {
-            say!("The separate tracks were not saved: {e:#}");
+        if let Some(pending) = clip.tracks.take() {
+            tracks.push(TracksJob {
+                clip_path: clip.path,
+                pending,
+                library: self.library,
+                highlight: false,
+            });
         }
-        result
+        (report, failed)
     }
 
     /// The save line, the clipboard copy and the sound for `clip`.
@@ -3048,8 +3176,108 @@ impl SaveJob {
     }
 }
 
-/// One automatic save for the save thread: the packets of a plan, cut when the plan arrived,
-/// with the settings at that time.
+/// Runs user confirmation (`confirm`: clipboard + save sound) before indexing in SQLite
+/// (`add_row`), keeping `Event::ClipSaved` (`report.clip`) gated on a committed library row.
+fn finish_f8_save(
+    clip: &SavedClip,
+    confirm: impl FnOnce() -> (SaveReport, bool),
+    add_row: impl FnOnce() -> anyhow::Result<()>,
+    on_index_error_sound: impl FnOnce(),
+) -> (SaveReport, bool) {
+    let result = confirm();
+    if let Some(line) = clip.balance_line() {
+        say!("{line}");
+    }
+    if let Err(e) = add_row() {
+        let reason = format!("{e:#}");
+        say!("Save failed: {reason}");
+        if result.0.error.is_none() {
+            on_index_error_sound();
+        }
+        let report = SaveReport {
+            clip: None,
+            error: Some(reason),
+            no_frames: false,
+            describe: None,
+        };
+        return (report, true);
+    }
+    result
+}
+
+/// Separate-tracks encode job for the background `fn8-tracks` worker thread.
+struct TracksJob {
+    clip_path: PathBuf,
+    pending: PendingTracks,
+    library: Arc<Library>,
+    highlight: bool,
+}
+
+impl TracksJob {
+    /// Writes `<clip>.tracks.m4a` and updates the library row. If the clip was removed or
+    /// renamed before this job runs (or while it encodes), writes no tracks file and raises
+    /// no error dialog (a log line only).
+    fn run(self) {
+        if !self.clip_path.is_file() {
+            say!(
+                "The separate tracks were skipped: {} is no longer on disk.",
+                self.clip_path.display()
+            );
+            return;
+        }
+        let out = tracks_path(&self.clip_path);
+        let written = match write_tracks(
+            &self.pending.audio,
+            self.pending.origin,
+            self.pending.gains,
+            &out,
+        ) {
+            Ok(Some(written)) => written,
+            Ok(None) => return,
+            Err(e) => {
+                if !self.clip_path.is_file() {
+                    say!(
+                        "The separate tracks were skipped: {} is no longer on disk.",
+                        self.clip_path.display()
+                    );
+                } else if self.highlight {
+                    say!("The separate tracks of the highlight were not saved: {e:#}");
+                } else {
+                    say!("The separate tracks were not saved: {e:#}");
+                }
+                return;
+            }
+        };
+        if !self.clip_path.is_file() {
+            let _ = std::fs::remove_file(&out);
+            say!(
+                "The separate tracks were skipped: {} is no longer on disk.",
+                self.clip_path.display()
+            );
+            return;
+        }
+        match self.library.set_tracks(&self.clip_path, &written.tracks) {
+            Ok(()) => {}
+            Err(LibraryError::NotFound(_)) => {
+                let _ = std::fs::remove_file(&out);
+                say!(
+                    "The separate tracks were skipped: {} is no longer in the library.",
+                    self.clip_path.display()
+                );
+            }
+            Err(e) => {
+                if self.highlight {
+                    say!("The separate tracks of the highlight were not indexed: {e:#}");
+                } else {
+                    say!("The separate tracks were saved, but the library index failed: {e:#}");
+                }
+            }
+        }
+    }
+}
+
+/// One automatic save for the `fn8-auto-save` thread: the packets of a plan, cut when the
+/// plan arrived, with the settings at that time.
 struct AutoJob {
     cut: CutClip,
     plan: ClipPlan,
@@ -3068,15 +3296,11 @@ struct AutoJob {
 }
 
 impl AutoJob {
-    /// Writes the clip in the background mode of the thread (a low priority for the CPU and
-    /// the disk), adds its row, writes its tracks file, and gives it to the list thread. No
-    /// clipboard, no tray, no `Event::ClipSaved`. Returns the reason of a failed save: then
-    /// fn8 replaces nothing and applies no cap, and plays no sound.
-    fn run(self) -> Option<String> {
-        // SAFETY: changes the CPU and the I/O priority of the calling thread only; the
-        // pseudo handle is valid. The END below gives the next F8 save the normal priority.
-        let background =
-            unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };
+    /// Writes the clip on the background `fn8-auto-save` thread, adds its row, hands off its
+    /// tracks file to `fn8-tracks`, and gives it to the list thread. No clipboard, no tray, no
+    /// `Event::ClipSaved`. Returns the reason of a failed save: then fn8 replaces nothing and
+    /// applies no cap, and plays no sound.
+    fn run(self, tracks: &TracksSender<TracksJob>) -> Option<String> {
         let saved = save_highlight(
             self.cut,
             &self.plan,
@@ -3086,12 +3310,17 @@ impl AutoJob {
             self.since,
         );
         let saved = match saved {
-            Ok(AutoSaved::Saved { clip, saved }) => {
+            Ok(AutoSaved::Saved { clip, mut saved }) => {
                 if let Some(line) = saved.balance_line() {
                     say!("{line}");
                 }
-                if let Err(e) = saved.write_tracks(&self.library) {
-                    say!("The separate tracks of the highlight were not saved: {e:#}");
+                if let Some(pending) = saved.tracks.take() {
+                    tracks.push(TracksJob {
+                        clip_path: saved.path,
+                        pending,
+                        library: Arc::clone(&self.library),
+                        highlight: true,
+                    });
                 }
                 Ok(Some(clip))
             }
@@ -3101,10 +3330,6 @@ impl AutoJob {
             }
             Err(e) => Err(format!("{e:#}")),
         };
-        if background.is_ok() {
-            // SAFETY: as above; it ends the background mode that this thread began.
-            let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END) };
-        }
         match saved {
             Ok(Some(clip)) => {
                 if let Some(sounds) = &self.sounds {
@@ -3220,7 +3445,8 @@ mod tests {
             volume: 0,
             list: Some(list_tx),
         };
-        let reason = job.run().expect("the save fails");
+        let tracks = TracksSender::from_fn(|_| {});
+        let reason = job.run(&tracks).expect("the save fails");
         assert!(reason.contains("cannot make the folder"), "{reason}");
         assert!(list_rx.try_recv().is_err(), "no replace and no cap");
         assert!(library.all_highlights().unwrap().is_empty());
@@ -3234,5 +3460,113 @@ mod tests {
         assert_eq!(version_of(None), env!("CARGO_PKG_VERSION"));
         assert_eq!(version_of(Some("not json")), env!("CARGO_PKG_VERSION"));
         assert_eq!(version_of(Some("{}")), env!("CARGO_PKG_VERSION"));
+    }
+
+    /// Finding 8: user confirmation (clipboard + save sound) runs before `library.add`, and
+    /// `Event::ClipSaved` (`report.clip`) is emitted only after `library.add` succeeds.
+    #[test]
+    fn confirm_runs_before_library_add_and_clip_saved_requires_index_success() {
+        use std::cell::RefCell;
+
+        let clip = SavedClip {
+            path: PathBuf::from(r"C:\clips\Test\clip.mp4"),
+            bytes: 1_234,
+            limit_bytes: Some(20_000_000),
+            duration: Ticks::from_secs(4),
+            start: Ticks::ZERO,
+            gops_dropped: 0,
+            over_limit: false,
+            audio_packets: 10,
+            loudness: None,
+            balance: None,
+            save_time: Duration::from_millis(50),
+            tracks: None,
+        };
+        let order = RefCell::new(Vec::new());
+        let (report, failed) = finish_f8_save(
+            &clip,
+            || {
+                order.borrow_mut().push("confirm");
+                (
+                    SaveReport {
+                        clip: Some((clip.path.clone(), clip.bytes)),
+                        error: None,
+                        no_frames: false,
+                        describe: None,
+                    },
+                    false,
+                )
+            },
+            || {
+                order.borrow_mut().push("library.add");
+                Ok(())
+            },
+            || order.borrow_mut().push("error_sound"),
+        );
+        assert_eq!(*order.borrow(), ["confirm", "library.add"]);
+        assert!(!failed);
+        assert_eq!(report.clip, Some((clip.path.clone(), clip.bytes)));
+        assert!(report.error.is_none());
+
+        // When `library.add` fails, `confirm` still ran first, and `report.clip` is cleared so
+        // `Event::ClipSaved` does not fire without a committed library row.
+        let fail_order = RefCell::new(Vec::new());
+        let (report, failed) = finish_f8_save(
+            &clip,
+            || {
+                fail_order.borrow_mut().push("confirm");
+                (
+                    SaveReport {
+                        clip: Some((clip.path.clone(), clip.bytes)),
+                        error: None,
+                        no_frames: false,
+                        describe: None,
+                    },
+                    false,
+                )
+            },
+            || {
+                fail_order.borrow_mut().push("library.add");
+                anyhow::bail!("sqlite busy")
+            },
+            || fail_order.borrow_mut().push("error_sound"),
+        );
+        assert_eq!(
+            *fail_order.borrow(),
+            ["confirm", "library.add", "error_sound"]
+        );
+        assert!(failed);
+        assert!(report.clip.is_none());
+        assert!(report.error.unwrap().contains("sqlite busy"));
+    }
+
+    /// Finding 1.3: a clip removed before `fn8-tracks` runs gets no tracks file and no error.
+    #[test]
+    fn tracks_job_skips_deleted_clip_without_writing_tracks_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Arc::new(Library::open(&dir.path().join("lib.db"), dir.path()).unwrap());
+        let (ring, tracks_ring, press) = crate::save::tests::make_quiet_ring_clip(2);
+        let target = SaveTarget {
+            out_dir: dir.path().to_path_buf(),
+            game_name: "Overwatch".into(),
+            seconds: 2,
+            limit_bytes: Some(20_000_000),
+            normalize: false,
+            balance: false,
+        };
+        let (mut saved, _meta) =
+            save_clip_file(&ring, &tracks_ring, &target, press, false).unwrap();
+        let pending = saved.tracks.take().expect("clip has tracks");
+        // Delete the clip before `TracksJob` runs.
+        std::fs::remove_file(&saved.path).unwrap();
+        let out = tracks_path(&saved.path);
+        TracksJob {
+            clip_path: saved.path,
+            pending,
+            library,
+            highlight: false,
+        }
+        .run();
+        assert!(!out.exists(), "no tracks file written for a deleted clip");
     }
 }

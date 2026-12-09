@@ -109,20 +109,29 @@ pub fn mux_clip(clip: &ClipPackets, out: &Path) -> Result<MuxStats, MediaError> 
 
 /// Muxes `clip` to `out` and makes the file fit `limit_bytes` if it can.
 ///
-/// While the muxed file is larger than `limit_bytes`, removes the oldest GOP (and the
-/// audio before the new first keyframe) and muxes again, at most [`MAX_GOPS_DROPPED`]
-/// times. Every attempt writes `<out>.part`. Only the last attempt is renamed to `out`.
-/// If the file is still too large after the last attempt, or no GOP is left to remove,
-/// `out` holds the last attempt and `over_limit` is `true`. On an error, no
-/// `<out>.part` remains and `out` is not written.
+/// Before writing to disk, removes leading GOPs in memory while a strict lower bound of the
+/// MP4 file size already exceeds `limit_bytes` (at most [`MAX_GOPS_DROPPED`] times). Then
+/// muxes to `<out>.part` and, if the actual file is still larger than `limit_bytes`, drops
+/// additional oldest GOPs and re-muxes up to [`MAX_GOPS_DROPPED`] total drops. Only the last
+/// attempt is renamed to `out`. If the file is still too large after the last attempt, or no
+/// GOP is left to remove, `out` holds the last attempt and `over_limit` is `true`. On an
+/// error, no `<out>.part` remains and `out` is not written.
 pub fn save_within_limit(
     mut clip: ClipPackets,
     out: &Path,
     limit_bytes: u64,
 ) -> Result<SaveOutcome, MediaError> {
+    validate_clip(&clip)?;
     let part = part_path(out)?;
     with_part_cleanup(&part, || {
         let mut gops_dropped = 0u32;
+        while gops_dropped < MAX_GOPS_DROPPED && strict_min_mp4_bytes(&clip) > limit_bytes {
+            let Some(next_key) = clip.video.iter().skip(1).position(|p| p.keyframe) else {
+                break;
+            };
+            clip.video.drain(..=next_key);
+            gops_dropped += 1;
+        }
         let mut stats = write_part(&clip, &part)?;
         while stats.bytes > limit_bytes && gops_dropped < MAX_GOPS_DROPPED {
             let Some(next_key) = clip.video.iter().skip(1).position(|p| p.keyframe) else {
@@ -140,6 +149,39 @@ pub fn save_within_limit(
             over_limit: stats.bytes > limit_bytes,
         })
     })
+}
+
+/// Strict lower bound on the final MP4 file size for `clip` in bytes.
+///
+/// Never overestimates the real MP4 size: every kept video packet contributes its payload
+/// (minus 2 bytes for a possible stripped AV1 temporal delimiter OBU) plus 4 bytes in `stsz`,
+/// and every kept audio packet (`time >= clip.video[0].time`) contributes its payload plus
+/// 4 bytes in `stsz`. Fixed MP4 container headers (`ftyp`, `mdat`, `moov`/`trak`/`stsd`) are
+/// omitted so this bound stays strictly below the actual written file size.
+fn strict_min_mp4_bytes(clip: &ClipPackets) -> u64 {
+    let Some(first_video) = clip.video.first() else {
+        return 0;
+    };
+    let origin = first_video.time;
+    let video_per_pkt_net: u64 = match clip.info.video.codec {
+        VideoCodec::H264 => 4, // 4-byte stsz entry
+        VideoCodec::Av1 => 2,  // 4-byte stsz entry minus up to 2-byte stripped temporal delimiter
+    };
+    let video_bytes: u64 = clip
+        .video
+        .iter()
+        .map(|p| p.data.len() as u64 + video_per_pkt_net)
+        .sum();
+    let audio_bytes: u64 = if clip.info.audio.is_some() {
+        clip.audio
+            .iter()
+            .filter(|p| p.time >= origin)
+            .map(|p| p.data.len() as u64 + 4)
+            .sum()
+    } else {
+        0
+    };
+    video_bytes.saturating_add(audio_bytes)
 }
 
 /// Runs `work`. If it fails, removes `part` so that no partial file remains.
@@ -236,7 +278,288 @@ pub(crate) fn part_path(out: &Path) -> Result<PathBuf, MediaError> {
     Ok(out.with_file_name(part_name))
 }
 
+/// Fast-start layout strategy for [`mux_to_part_with_mode`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FastStartMode {
+    /// Reserve exact estimated `moov` space at the front so `av_write_trailer` writes `moov`
+    /// in place with zero file copy.
+    ReservedMoov(usize),
+    /// Classic two-pass `+faststart` fallback when the reserved space was too small.
+    TwoPassFaststart,
+}
+
+/// Builds and sorts rebased video and audio packets in decode order across streams, with
+/// monotonic per-stream decode timestamps (`dts_in`) verified.
+fn prepare_packets<'a>(
+    clip: &'a ClipPackets,
+    kept_audio: &[&'a Packet],
+    v_in_tb: ffi::AVRational,
+    default_v_dur: i64,
+    has_audio: bool,
+    a_in_tb: ffi::AVRational,
+    default_a_dur: i64,
+) -> (Vec<PreparedPacket<'a>>, i64) {
+    let origin = clip.video[0].time;
+    let ticks_tb = ffi::AVRational {
+        num: 1,
+        den: Ticks::PER_SECOND as i32,
+    };
+    let mut prepared = Vec::with_capacity(clip.video.len() + kept_audio.len());
+    let v0_pts = clip.video[0].pts;
+    let mut max_video_end_pts = 0i64;
+
+    for vp in &clip.video {
+        let pts_in = vp.pts - v0_pts;
+        let dts_in = (vp.dts - v0_pts).min(pts_in);
+        let dur_in = if vp.duration > 0 {
+            vp.duration
+        } else {
+            default_v_dur
+        };
+        max_video_end_pts = max_video_end_pts.max(pts_in + dur_in);
+        // SAFETY: Pure rational rescale.
+        let sort_ticks = unsafe { ffi::av_rescale_q(dts_in, v_in_tb, ticks_tb) };
+        prepared.push(PreparedPacket {
+            stream_index: 0,
+            packet: vp.as_ref(),
+            pts_in,
+            dts_in,
+            dur_in,
+            sort_ticks,
+        });
+    }
+
+    if has_audio && !kept_audio.is_empty() {
+        let a0 = kept_audio[0];
+        let a0_offset_ticks = (a0.time - origin).0.max(0);
+        // SAFETY: Pure rational rescale from QPC ticks (`1/10_000_000`) to `a_in_tb`.
+        let a0_start_in_tb = unsafe { ffi::av_rescale_q(a0_offset_ticks, ticks_tb, a_in_tb) };
+
+        for ap in kept_audio {
+            let pts_in = a0_start_in_tb + (ap.pts - a0.pts);
+            let dts_in = (a0_start_in_tb + (ap.dts - a0.dts)).min(pts_in);
+            let dur_in = if ap.duration > 0 {
+                ap.duration
+            } else {
+                default_a_dur
+            };
+            // SAFETY: Pure rational rescale.
+            let sort_ticks = unsafe { ffi::av_rescale_q(dts_in, a_in_tb, ticks_tb) };
+            prepared.push(PreparedPacket {
+                stream_index: 1,
+                packet: ap,
+                pts_in,
+                dts_in,
+                dur_in,
+                sort_ticks,
+            });
+        }
+    }
+
+    prepared.sort_by_key(|item| (item.sort_ticks, item.stream_index, item.dts_in));
+    (prepared, max_video_end_pts)
+}
+
+/// Estimates the `moov` atom size for `prepared` plus a 4 KB safety cushion (keeping unused
+/// `free` padding well below 16 KB while preventing `ENOSPC` during `av_write_trailer`).
+fn estimate_reserved_moov_size(
+    prepared: &[PreparedPacket<'_>],
+    video_extradata_len: usize,
+    audio_extradata_len: usize,
+    has_audio: bool,
+) -> usize {
+    let mut pkt_count = [0usize; 2];
+    let mut keyframes = 0usize;
+    let mut stts_runs = [0usize; 2];
+    let mut last_dur: [Option<i64>; 2] = [None, None];
+    let mut ctts_runs = 0usize;
+    let mut has_ctts = false;
+    let mut last_ctts: Option<i64> = None;
+    let mut chunks = [0usize; 2];
+    let mut stsc_entries = [0usize; 2];
+    let mut last_chunk_len: [Option<usize>; 2] = [None, None];
+    let mut cur_stream: Option<usize> = None;
+    let mut cur_run_len = 0usize;
+    let mut payload_bytes = 0u64;
+
+    let flush_run = |stream: usize,
+                     run_len: usize,
+                     chunks: &mut [usize; 2],
+                     stsc_entries: &mut [usize; 2],
+                     last_chunk_len: &mut [Option<usize>; 2]| {
+        chunks[stream] += 1;
+        if last_chunk_len[stream] != Some(run_len) {
+            stsc_entries[stream] += 1;
+            last_chunk_len[stream] = Some(run_len);
+        }
+    };
+
+    for item in prepared {
+        let s = item.stream_index;
+        pkt_count[s] += 1;
+        payload_bytes = payload_bytes.saturating_add(item.packet.data.len() as u64);
+        if s == 0 {
+            if item.packet.keyframe {
+                keyframes += 1;
+            }
+            let offset = item.pts_in - item.dts_in;
+            if offset != 0 {
+                has_ctts = true;
+            }
+            if last_ctts != Some(offset) {
+                ctts_runs += 1;
+                last_ctts = Some(offset);
+            }
+        }
+        if last_dur[s] != Some(item.dur_in) {
+            stts_runs[s] += 1;
+            last_dur[s] = Some(item.dur_in);
+        }
+        if cur_stream == Some(s) {
+            cur_run_len += 1;
+        } else {
+            if let Some(prev_s) = cur_stream {
+                flush_run(
+                    prev_s,
+                    cur_run_len,
+                    &mut chunks,
+                    &mut stsc_entries,
+                    &mut last_chunk_len,
+                );
+            }
+            cur_stream = Some(s);
+            cur_run_len = 1;
+        }
+    }
+    if let Some(prev_s) = cur_stream {
+        flush_run(
+            prev_s,
+            cur_run_len,
+            &mut chunks,
+            &mut stsc_entries,
+            &mut last_chunk_len,
+        );
+    }
+
+    // Use 8-byte `co64` entries only if payload nears the 32-bit MP4 offset limit.
+    let co_entry = if payload_bytes >= 3_500_000_000 { 8 } else { 4 };
+    let fixed_boxes = 1_536usize + video_extradata_len + audio_extradata_len;
+    let video_tables = 4 * pkt_count[0]
+        + 4 * keyframes
+        + 8 * stts_runs[0]
+        + if has_ctts { 8 * ctts_runs } else { 0 }
+        + 12 * stsc_entries[0]
+        + co_entry * chunks[0];
+    let audio_tables = if has_audio {
+        4 * pkt_count[1] + 8 * stts_runs[1] + 12 * stsc_entries[1] + co_entry * chunks[1]
+    } else {
+        0
+    };
+    // 4 KB cushion: guarantees `reserved - actual >= 8` (for the `free` box header) while
+    // keeping unused padding well under 16 KB.
+    let margin = 4_096usize;
+    fixed_boxes + video_tables + audio_tables + margin
+}
+
 fn mux_to_part(clip: &ClipPackets, part: &Path) -> Result<MuxStats, MediaError> {
+    let origin = clip.video[0].time;
+    let v_info = &clip.info.video;
+    let v_in_tb = to_av_rational(v_info.time_base);
+    let v_fps = to_av_rational(v_info.fps);
+    let v_inv_fps = ffi::AVRational {
+        num: v_fps.den,
+        den: v_fps.num,
+    };
+    // SAFETY: `av_rescale_q` is a pure arithmetic function on `AVRational` values.
+    let default_v_dur = unsafe { ffi::av_rescale_q(1, v_inv_fps, v_in_tb) }.max(1);
+
+    let kept_audio: Vec<&Packet> = clip
+        .audio
+        .iter()
+        .map(std::sync::Arc::as_ref)
+        .filter(|p| p.time >= origin)
+        .collect();
+    let has_audio = clip.info.audio.is_some() && !kept_audio.is_empty();
+    let (a_in_tb, default_a_dur, a_extradata_len) = match (&clip.info.audio, has_audio) {
+        (Some(a_info), true) => {
+            let tb = to_av_rational(a_info.time_base);
+            let sample_tb = ffi::AVRational {
+                num: 1,
+                den: a_info.sample_rate as i32,
+            };
+            // SAFETY: Pure rational rescale.
+            let dur = unsafe { ffi::av_rescale_q(1024, sample_tb, tb) }.max(1);
+            (tb, dur, a_info.extradata.len())
+        }
+        _ => (
+            ffi::AVRational {
+                num: 1,
+                den: 48_000,
+            },
+            1024,
+            0,
+        ),
+    };
+
+    let (prepared, max_video_end_pts) = prepare_packets(
+        clip,
+        &kept_audio,
+        v_in_tb,
+        default_v_dur,
+        has_audio,
+        a_in_tb,
+        default_a_dur,
+    );
+    let reserved = estimate_reserved_moov_size(
+        &prepared,
+        v_info.extradata.len(),
+        a_extradata_len,
+        has_audio,
+    );
+
+    match mux_prepared_to_part(
+        clip,
+        &prepared,
+        max_video_end_pts,
+        v_in_tb,
+        has_audio,
+        a_in_tb,
+        kept_audio.len(),
+        part,
+        FastStartMode::ReservedMoov(reserved),
+    ) {
+        Ok(stats) => Ok(stats),
+        Err(err) => {
+            tracing::warn!(
+                "reserved_moov_size ({reserved} B) failed ({err}); falling back to +faststart"
+            );
+            mux_prepared_to_part(
+                clip,
+                &prepared,
+                max_video_end_pts,
+                v_in_tb,
+                has_audio,
+                a_in_tb,
+                kept_audio.len(),
+                part,
+                FastStartMode::TwoPassFaststart,
+            )
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn mux_prepared_to_part(
+    clip: &ClipPackets,
+    prepared: &[PreparedPacket<'_>],
+    max_video_end_pts: i64,
+    v_in_tb: ffi::AVRational,
+    has_audio: bool,
+    a_in_tb: ffi::AVRational,
+    kept_audio_len: usize,
+    part: &Path,
+    mode: FastStartMode,
+) -> Result<MuxStats, MediaError> {
     let part_str = part
         .to_str()
         .ok_or_else(|| MediaError::InvalidOutputPath(part.to_path_buf()))?;
@@ -245,7 +568,7 @@ fn mux_to_part(clip: &ClipPackets, part: &Path) -> Result<MuxStats, MediaError> 
 
     let mut fmt_ctx: *mut ffi::AVFormatContext = ptr::null_mut();
     // SAFETY: `c_url` and `c"mp4"` are valid NUL-terminated C strings; passing `c_url`
-    // populates `(*fmt_ctx).url`, which `movenc`'s `+faststart` second pass requires.
+    // populates `(*fmt_ctx).url`, which `movenc`'s `+faststart` fallback requires.
     let alloc_ret = unsafe {
         ffi::avformat_alloc_output_context2(
             &raw mut fmt_ctx,
@@ -271,7 +594,6 @@ fn mux_to_part(clip: &ClipPackets, part: &Path) -> Result<MuxStats, MediaError> 
         ));
     }
 
-    let origin = clip.video[0].time;
     let ticks_tb = ffi::AVRational {
         num: 1,
         den: Ticks::PER_SECOND as i32,
@@ -279,14 +601,7 @@ fn mux_to_part(clip: &ClipPackets, part: &Path) -> Result<MuxStats, MediaError> 
 
     // Configure video stream (stream index 0).
     let v_info = &clip.info.video;
-    let v_in_tb = to_av_rational(v_info.time_base);
     let v_fps = to_av_rational(v_info.fps);
-    let v_inv_fps = ffi::AVRational {
-        num: v_fps.den,
-        den: v_fps.num,
-    };
-    // SAFETY: `av_rescale_q` is a pure arithmetic function on `AVRational` values.
-    let default_v_dur = unsafe { ffi::av_rescale_q(1, v_inv_fps, v_in_tb) }.max(1);
 
     // SAFETY: `guard.fmt_ctx` is a valid output context; `avformat_new_stream` appends stream 0.
     let video_stream = unsafe { ffi::avformat_new_stream(guard.fmt_ctx, ptr::null()) };
@@ -323,30 +638,8 @@ fn mux_to_part(clip: &ClipPackets, part: &Path) -> Result<MuxStats, MediaError> 
         set_codecpar_extradata(par, &v_info.extradata)?;
     }
 
-    // Filter audio packets to `time >= origin` (`clip.video[0].time`).
-    let kept_audio: Vec<&Packet> = clip
-        .audio
-        .iter()
-        .map(std::sync::Arc::as_ref)
-        .filter(|p| p.time >= origin)
-        .collect();
-
     let mut audio_stream: *mut ffi::AVStream = ptr::null_mut();
-    let mut a_in_tb = ffi::AVRational {
-        num: 1,
-        den: 48_000,
-    };
-    let mut default_a_dur = 1024i64;
-
-    if let (Some(a_info), false) = (&clip.info.audio, kept_audio.is_empty()) {
-        a_in_tb = to_av_rational(a_info.time_base);
-        let sample_tb = ffi::AVRational {
-            num: 1,
-            den: a_info.sample_rate as i32,
-        };
-        // SAFETY: Pure rational rescale.
-        default_a_dur = unsafe { ffi::av_rescale_q(1024, sample_tb, a_in_tb) }.max(1);
-
+    if let (Some(a_info), true) = (&clip.info.audio, has_audio) {
         // SAFETY: `guard.fmt_ctx` is valid; creates stream 1 for AAC audio.
         audio_stream = unsafe { ffi::avformat_new_stream(guard.fmt_ctx, ptr::null()) };
         if audio_stream.is_null() {
@@ -391,20 +684,35 @@ fn mux_to_part(clip: &ClipPackets, part: &Path) -> Result<MuxStats, MediaError> 
         return Err(ffmpeg_err("avio_open", io_ret));
     }
 
-    // Write MP4 header with `movflags=+faststart`.
+    // Write MP4 header with either single-pass `reserved_moov_size` or `+faststart` fallback.
     let mut opts: *mut ffi::AVDictionary = ptr::null_mut();
-    // SAFETY: Setting dictionary key `movflags=+faststart` and calling `avformat_write_header`,
-    // then freeing any remaining dictionary entries regardless of outcome.
+    let reserved_cstr = match mode {
+        FastStartMode::ReservedMoov(bytes) => Some(
+            CString::new(bytes.to_string())
+                .map_err(|_| MediaError::InvalidConfig("invalid reserved_moov_size".into()))?,
+        ),
+        FastStartMode::TwoPassFaststart => None,
+    };
+    // SAFETY: Setting dictionary key and calling `avformat_write_header`, then freeing any
+    // remaining dictionary entries regardless of outcome.
     let hdr_ret = unsafe {
-        let dict_ret = ffi::av_dict_set(
-            &raw mut opts,
-            c"movflags".as_ptr(),
-            c"+faststart".as_ptr(),
-            0,
-        );
+        let dict_ret = match &reserved_cstr {
+            Some(val) => ffi::av_dict_set(
+                &raw mut opts,
+                c"reserved_moov_size".as_ptr(),
+                val.as_ptr(),
+                0,
+            ),
+            None => ffi::av_dict_set(
+                &raw mut opts,
+                c"movflags".as_ptr(),
+                c"+faststart".as_ptr(),
+                0,
+            ),
+        };
         if dict_ret < 0 {
             ffi::av_dict_free(&raw mut opts);
-            return Err(ffmpeg_err("av_dict_set(movflags)", dict_ret));
+            return Err(ffmpeg_err("av_dict_set", dict_ret));
         }
         let ret = ffi::avformat_write_header(guard.fmt_ctx, &raw mut opts);
         ffi::av_dict_free(&raw mut opts);
@@ -424,71 +732,18 @@ fn mux_to_part(clip: &ClipPackets, part: &Path) -> Result<MuxStats, MediaError> 
         a_in_tb
     };
 
-    // Prepare rebased video and audio packets and sort by decode time.
-    let mut prepared = Vec::with_capacity(clip.video.len() + kept_audio.len());
-    let v0_pts = clip.video[0].pts;
-    let mut max_video_end_pts = 0i64;
-
-    for vp in &clip.video {
-        let pts_in = vp.pts - v0_pts;
-        let dts_in = (vp.dts - v0_pts).min(pts_in);
-        let dur_in = if vp.duration > 0 {
-            vp.duration
-        } else {
-            default_v_dur
-        };
-        max_video_end_pts = max_video_end_pts.max(pts_in + dur_in);
-        // SAFETY: Pure rational rescale.
-        let sort_ticks = unsafe { ffi::av_rescale_q(dts_in, v_in_tb, ticks_tb) };
-        prepared.push(PreparedPacket {
-            stream_index: 0,
-            packet: vp.as_ref(),
-            pts_in,
-            dts_in,
-            dur_in,
-            sort_ticks,
-        });
-    }
-
-    if !audio_stream.is_null() && !kept_audio.is_empty() {
-        let a0 = kept_audio[0];
-        let a0_offset_ticks = (a0.time - origin).0.max(0);
-        // SAFETY: Pure rational rescale from QPC ticks (`1/10_000_000`) to `a_in_tb`.
-        let a0_start_in_tb = unsafe { ffi::av_rescale_q(a0_offset_ticks, ticks_tb, a_in_tb) };
-
-        for ap in &kept_audio {
-            let pts_in = a0_start_in_tb + (ap.pts - a0.pts);
-            let dts_in = (a0_start_in_tb + (ap.dts - a0.dts)).min(pts_in);
-            let dur_in = if ap.duration > 0 {
-                ap.duration
-            } else {
-                default_a_dur
-            };
-            // SAFETY: Pure rational rescale.
-            let sort_ticks = unsafe { ffi::av_rescale_q(dts_in, a_in_tb, ticks_tb) };
-            prepared.push(PreparedPacket {
-                stream_index: 1,
-                packet: ap,
-                pts_in,
-                dts_in,
-                dur_in,
-                sort_ticks,
-            });
-        }
-    }
-
-    prepared.sort_by_key(|item| (item.sort_ticks, item.stream_index));
-
     let in_tbs = [v_in_tb, a_in_tb];
     let out_tbs = [v_out_tb, a_out_tb];
     let mut last_dts: [Option<i64>; 2] = [None, None];
 
-    for item in &prepared {
+    for item in prepared {
         let s = item.stream_index;
         let payload = &item.packet.data;
 
-        // SAFETY: `av_new_packet` allocates a refcounted buffer with FFmpeg input padding;
-        // `av_interleaved_write_frame` consumes and resets `guard.pkt` on every call.
+        // SAFETY: `av_new_packet` allocates a refcounted buffer with FFmpeg input padding.
+        // `prepared` is already sorted in decode order across streams and `last_dts` enforces
+        // strictly increasing per-stream DTS, so `av_write_frame` avoids internal interleaver
+        // buffering; `av_packet_unref` releases the packet buffer after every call.
         let write_ret = unsafe {
             let alloc_pkt_ret = ffi::av_new_packet(guard.pkt, payload.len() as i32);
             if alloc_pkt_ret < 0 {
@@ -521,14 +776,17 @@ fn mux_to_part(clip: &ClipPackets, part: &Path) -> Result<MuxStats, MediaError> 
             }
             last_dts[s] = Some((*guard.pkt).dts);
 
-            ffi::av_interleaved_write_frame(guard.fmt_ctx, guard.pkt)
+            let ret = ffi::av_write_frame(guard.fmt_ctx, guard.pkt);
+            ffi::av_packet_unref(guard.pkt);
+            ret
         };
         if write_ret < 0 {
-            return Err(ffmpeg_err("av_interleaved_write_frame", write_ret));
+            return Err(ffmpeg_err("av_write_frame", write_ret));
         }
     }
 
-    // Write trailer (executes `+faststart` second pass to move `moov` before `mdat`).
+    // Write trailer (writes `moov` directly into the reserved front space, or runs the
+    // `+faststart` second pass when in fallback mode).
     // SAFETY: Header was written on `guard.fmt_ctx`, so `av_write_trailer` is valid.
     let trailer_ret = unsafe { ffi::av_write_trailer(guard.fmt_ctx) };
     if trailer_ret < 0 {
@@ -548,7 +806,7 @@ fn mux_to_part(clip: &ClipPackets, part: &Path) -> Result<MuxStats, MediaError> 
         audio_packets: if audio_stream.is_null() {
             0
         } else {
-            kept_audio.len()
+            kept_audio_len
         },
     })
 }
@@ -582,4 +840,187 @@ pub(crate) unsafe fn set_codecpar_extradata(
         (*par).extradata_size = data.len() as i32;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use bytes::Bytes;
+    use fn8_types::media::{AudioStreamInfo, StreamInfo, StreamKind, VideoStreamInfo};
+
+    use super::*;
+
+    fn synthetic_packet(
+        stream: StreamKind,
+        pts: i64,
+        dts: i64,
+        duration: i64,
+        keyframe: bool,
+        time: Ticks,
+        payload_len: usize,
+    ) -> Arc<Packet> {
+        Arc::new(Packet {
+            stream,
+            data: Bytes::from(vec![0xAAu8; payload_len]),
+            pts,
+            dts,
+            duration,
+            keyframe,
+            time,
+        })
+    }
+
+    /// Decision 4.3: `prepare_packets` always produces packets in non-decreasing decode order
+    /// for each stream (even when input packets share the same rounded QPC tick or arrive with
+    /// interleaved audio), so `av_write_frame` with per-stream strict DTS clamping is safe.
+    #[test]
+    fn prepared_packets_are_in_decode_order_per_stream() {
+        let t0 = Ticks::from_secs(100);
+        let v_tb = Rational::new(1, 60);
+        let a_tb = Rational::new(1, 48_000);
+
+        // Video packets including a pair that shares the same rounded tick, plus interleaved audio.
+        let video = vec![
+            synthetic_packet(StreamKind::Video, 0, 0, 1, true, t0, 100),
+            synthetic_packet(StreamKind::Video, 2, 2, 1, false, t0 + Ticks(333_333), 50),
+            synthetic_packet(StreamKind::Video, 1, 1, 1, false, t0 + Ticks(166_666), 50),
+            synthetic_packet(StreamKind::Video, 3, 3, 1, false, t0 + Ticks(500_000), 50),
+        ];
+        let audio = vec![
+            synthetic_packet(StreamKind::Audio, 0, 0, 1024, true, t0 + Ticks(100_000), 40),
+            synthetic_packet(
+                StreamKind::Audio,
+                2048,
+                2048,
+                1024,
+                true,
+                t0 + Ticks(526_666),
+                40,
+            ),
+            synthetic_packet(
+                StreamKind::Audio,
+                1024,
+                1024,
+                1024,
+                true,
+                t0 + Ticks(313_333),
+                40,
+            ),
+        ];
+        let clip = ClipPackets {
+            info: StreamInfo {
+                video: VideoStreamInfo {
+                    codec: VideoCodec::H264,
+                    width: 1920,
+                    height: 1080,
+                    fps: Rational::new(60, 1),
+                    time_base: v_tb,
+                    extradata: Bytes::new(),
+                    bitrate: 5_000_000,
+                },
+                audio: Some(AudioStreamInfo {
+                    codec: AudioCodec::AacLc,
+                    sample_rate: 48_000,
+                    channels: 2,
+                    time_base: a_tb,
+                    extradata: Bytes::new(),
+                    bitrate: 128_000,
+                }),
+            },
+            video,
+            audio,
+        };
+        let kept_audio: Vec<&Packet> = clip.audio.iter().map(Arc::as_ref).collect();
+        let (prepared, max_end) = prepare_packets(
+            &clip,
+            &kept_audio,
+            to_av_rational(v_tb),
+            1,
+            true,
+            to_av_rational(a_tb),
+            1024,
+        );
+        assert_eq!(prepared.len(), 7);
+        assert_eq!(max_end, 4);
+
+        let mut prev_global_ticks = i64::MIN;
+        let mut prev_stream_dts = [i64::MIN; 2];
+        for item in &prepared {
+            assert!(
+                item.sort_ticks >= prev_global_ticks,
+                "global sort order broken: {} < {}",
+                item.sort_ticks,
+                prev_global_ticks
+            );
+            prev_global_ticks = item.sort_ticks;
+            assert!(
+                item.dts_in >= prev_stream_dts[item.stream_index],
+                "stream {} decode order broken: {} < {}",
+                item.stream_index,
+                item.dts_in,
+                prev_stream_dts[item.stream_index]
+            );
+            prev_stream_dts[item.stream_index] = item.dts_in;
+        }
+    }
+
+    /// Decision 4.1: `strict_min_mp4_bytes` accounts for both video and kept audio payloads
+    /// and strictly drops as leading GOPs are removed.
+    #[test]
+    fn strict_min_mp4_bytes_tracks_kept_payloads() {
+        let t0 = Ticks::from_secs(10);
+        let mut clip = ClipPackets {
+            info: StreamInfo {
+                video: VideoStreamInfo {
+                    codec: VideoCodec::H264,
+                    width: 1920,
+                    height: 1080,
+                    fps: Rational::new(60, 1),
+                    time_base: Rational::new(1, 60),
+                    extradata: Bytes::new(),
+                    bitrate: 5_000_000,
+                },
+                audio: Some(AudioStreamInfo {
+                    codec: AudioCodec::AacLc,
+                    sample_rate: 48_000,
+                    channels: 2,
+                    time_base: Rational::new(1, 48_000),
+                    extradata: Bytes::new(),
+                    bitrate: 128_000,
+                }),
+            },
+            video: vec![
+                synthetic_packet(StreamKind::Video, 0, 0, 1, true, t0, 1_000),
+                synthetic_packet(StreamKind::Video, 1, 1, 1, false, t0 + Ticks(166_666), 500),
+                synthetic_packet(
+                    StreamKind::Video,
+                    60,
+                    60,
+                    1,
+                    true,
+                    t0 + Ticks::from_secs(1),
+                    800,
+                ),
+            ],
+            audio: vec![
+                synthetic_packet(StreamKind::Audio, 0, 0, 1024, true, t0 - Ticks(100), 200),
+                synthetic_packet(StreamKind::Audio, 1024, 1024, 1024, true, t0, 300),
+                synthetic_packet(
+                    StreamKind::Audio,
+                    48_000,
+                    48_000,
+                    1024,
+                    true,
+                    t0 + Ticks::from_secs(1),
+                    400,
+                ),
+            ],
+        };
+        // Audio packet before t0 is ignored; video (1000+500+800 + 3*4) + audio (300+400 + 2*4).
+        assert_eq!(strict_min_mp4_bytes(&clip), 2312 + 708);
+        // After dropping first GOP (origin becomes t0 + 1 s), only the last video & audio remain.
+        clip.video.drain(..2);
+        assert_eq!(strict_min_mp4_bytes(&clip), 804 + 404);
+    }
 }

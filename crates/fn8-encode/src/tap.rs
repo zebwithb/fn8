@@ -162,6 +162,8 @@ struct Slot {
     sample: Option<Sample>,
     /// The picture buffers of a sample that the receiver gave back.
     free: Option<Vec<RegionPicture>>,
+    /// Set by [`TapReceiver::waker`] to wake a blocked wait immediately without a sample.
+    woken: bool,
 }
 
 /// The state that the tap, its receiver and the video threads share.
@@ -308,25 +310,57 @@ pub struct TapReceiver {
 }
 
 impl TapReceiver {
-    /// The next sample, or `None` when none comes in `timeout`.
-    pub fn recv_timeout(&self, timeout: Duration) -> Option<TapSample> {
-        let deadline = Instant::now() + timeout;
+    /// Returns a wake handle that interrupts a blocked [`Self::recv_timeout`] or
+    /// [`Self::recv_wait`] call immediately, with no lost wakeup if called just before waiting.
+    pub fn waker(&self) -> Arc<dyn Fn() + Send + Sync> {
+        let shared = Arc::clone(&self.shared);
+        Arc::new(move || {
+            let mut slot = shared.slot();
+            slot.woken = true;
+            drop(slot);
+            shared.ready.notify_all();
+        })
+    }
+
+    /// The next sample, or `None` when [`Self::waker`] wakes the wait or `timeout` elapses
+    /// (`None` timeout sleeps until a sample or a wake arrives).
+    pub fn recv_wait(&self, timeout: Option<Duration>) -> Option<TapSample> {
+        let deadline = timeout.map(|d| Instant::now() + d);
         let mut slot = self.shared.slot();
         loop {
             if let Some(sample) = slot.sample.take() {
                 return Some(self.wrap(sample));
             }
-            let now = Instant::now();
-            if now >= deadline {
+            if std::mem::take(&mut slot.woken) {
                 return None;
             }
-            slot = self
-                .shared
-                .ready
-                .wait_timeout(slot, deadline - now)
-                .unwrap_or_else(|p| p.into_inner())
-                .0;
+            match deadline {
+                Some(until) => {
+                    let now = Instant::now();
+                    if now >= until {
+                        return None;
+                    }
+                    slot = self
+                        .shared
+                        .ready
+                        .wait_timeout(slot, until - now)
+                        .unwrap_or_else(|p| p.into_inner())
+                        .0;
+                }
+                None => {
+                    slot = self
+                        .shared
+                        .ready
+                        .wait(slot)
+                        .unwrap_or_else(|p| p.into_inner());
+                }
+            }
         }
+    }
+
+    /// The next sample, or `None` when none comes in `timeout` (or a wake arrives).
+    pub fn recv_timeout(&self, timeout: Duration) -> Option<TapSample> {
+        self.recv_wait(Some(timeout))
     }
 
     /// The sample that waits now, if one waits.

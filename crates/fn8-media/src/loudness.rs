@@ -381,11 +381,11 @@ fn compute_gain_db(measured_lufs: f64, peak_dbfs: f64, target: LoudnessTarget) -
 /// The coefficients of one biquad section (normalized: `a0 = 1`).
 #[derive(Clone, Copy)]
 pub(crate) struct BiquadCoeffs {
-    b0: f64,
-    b1: f64,
-    b2: f64,
-    a1: f64,
-    a2: f64,
+    pub(crate) b0: f64,
+    pub(crate) b1: f64,
+    pub(crate) b2: f64,
+    pub(crate) a1: f64,
+    pub(crate) a2: f64,
 }
 
 /// One biquad section in direct form II, with its state.
@@ -404,6 +404,39 @@ impl Biquad {
             w1: 0.0,
             w2: 0.0,
         }
+    }
+
+    /// Returns the section's normalized coefficients.
+    #[inline]
+    pub(crate) const fn coeffs(&self) -> BiquadCoeffs {
+        self.c
+    }
+
+    /// Returns the internal delay state `(w1, w2)`.
+    #[inline]
+    pub(crate) const fn state(&self) -> (f64, f64) {
+        (self.w1, self.w2)
+    }
+
+    /// Replaces the internal delay state `(w1, w2)`.
+    #[inline]
+    pub(crate) fn set_state(&mut self, w1: f64, w2: f64) {
+        self.w1 = w1;
+        self.w2 = w2;
+    }
+
+    /// True when the delay state has decayed below `1e-30`, so further zero input produces
+    /// negligible output (below -600 dBFS).
+    #[inline]
+    pub(crate) fn is_settled(&self) -> bool {
+        self.w1.abs() < 1e-30 && self.w2.abs() < 1e-30
+    }
+
+    /// Zeros the delay state after settling.
+    #[inline]
+    pub(crate) fn clear_state(&mut self) {
+        self.w1 = 0.0;
+        self.w2 = 0.0;
     }
 
     /// Filters one sample.
