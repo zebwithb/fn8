@@ -28,17 +28,9 @@ pub(crate) struct DeathBox {
     pub groups: u32,
 }
 
-/// The maps and the work buffers of the death box search, kept between samples.
+/// The work buffers of the death box search, kept between samples.
 #[derive(Debug, Default)]
 pub(crate) struct NoticeMaps {
-    /// The grey map (the box colour).
-    grey: Vec<bool>,
-    /// The second grey map (the grey between the letters).
-    grey2: Vec<bool>,
-    /// The dark map (the text).
-    dark: Vec<bool>,
-    /// One line of the grey map after the closing.
-    closed: Vec<bool>,
     /// The run of the box colour left of the centre column (with it), for each line.
     left: Vec<i32>,
     /// The run of the box colour right of the centre column, for each line.
@@ -47,6 +39,26 @@ pub(crate) struct NoticeMaps {
     bands: Vec<(u32, u32, i32)>,
     widths: Vec<i32>,
     found: Vec<DeathBox>,
+}
+
+/// The grey map (the box colour): the smallest colour value is [`OverwatchRule::grey_min`] or
+/// more, and the spread is [`OverwatchRule::grey_spread`] or less.
+const GREY: u8 = 1;
+/// The second grey map (the grey between the letters).
+const GREY2: u8 = 2;
+/// The dark map (the text).
+const DARK: u8 = 4;
+
+/// The maps of one BGR pixel: [`GREY`], [`GREY2`] and [`DARK`]. The search reads them only at
+/// the pixels that it walks, so most pixels of a picture are never read.
+fn maps(rule: &OverwatchRule, px: &[u8]) -> u8 {
+    let mn = px[0].min(px[1]).min(px[2]);
+    let mx = px[0].max(px[1]).max(px[2]);
+    let range = i32::from(mx) - i32::from(mn);
+    let spread = i32::from(rule.grey_spread);
+    (u8::from(mn >= rule.grey_min && range <= spread) * GREY)
+        | (u8::from(mn >= rule.grey2_min && range <= 2 * spread) * GREY2)
+        | (u8::from(mx <= rule.dark) * DARK)
 }
 
 impl NoticeMaps {
@@ -65,35 +77,17 @@ impl NoticeMaps {
         if c >= w || h == 0 {
             return;
         }
-        let n = w * h;
-        self.grey.resize(n, false);
-        self.grey2.resize(n, false);
-        self.dark.resize(n, false);
-        let spread = i32::from(rule.grey_spread);
-        for (i, px) in bgr[..n * 3].as_chunks::<3>().0.iter().enumerate() {
-            let mn = px[0].min(px[1]).min(px[2]);
-            let mx = px[0].max(px[1]).max(px[2]);
-            let range = i32::from(mx) - i32::from(mn);
-            self.grey[i] = mn >= rule.grey_min && range <= spread;
-            self.grey2[i] = mn >= rule.grey2_min && range <= 2 * spread;
-            self.dark[i] = mx <= rule.dark;
-        }
+        let pixel = |y: usize, x: usize| maps(rule, &bgr[(y * w + x) * 3..][..3]);
 
         // `_runs`: the closing of each line with a line of 2 * gap + 1 pixels, then the run of
         // the box colour from the centre column to the left (with it) and to the right.
         self.left.clear();
         self.right.clear();
-        self.closed.resize(w, false);
+        let gap = rule.gap as usize;
         for y in 0..h {
-            close(
-                &self.grey[y * w..][..w],
-                rule.gap as usize,
-                &mut self.closed,
-            );
-            let left = self.closed[..=c].iter().rev().take_while(|&&v| v).count();
-            let right = self.closed[c + 1..].iter().take_while(|&&v| v).count();
-            self.left.push(left as i32);
-            self.right.push(right as i32);
+            let grey = |x: usize| pixel(y, x) & GREY != 0;
+            self.left.push(run(w, grey, c, gap, false) as i32);
+            self.right.push(run(w, grey, c + 1, gap, true) as i32);
         }
 
         self.found.clear();
@@ -151,9 +145,9 @@ impl NoticeMaps {
                 for x in x0..=x1 {
                     let mut any = false;
                     for y in m0..m1 {
-                        let at = y * w + x;
-                        let t = self.dark[at];
-                        cover += usize::from(self.grey2[at] || t);
+                        let f = pixel(y, x);
+                        let t = f & DARK != 0;
+                        cover += usize::from(f & (GREY2 | DARK) != 0);
                         text += usize::from(t);
                         any |= t;
                     }
@@ -194,33 +188,52 @@ impl NoticeMaps {
     }
 }
 
-/// The closing of one line of a mask with a line of `2 * gap + 1` pixels (OpenCV `dilate`,
-/// then `erode`; the pixels outside the line count for neither): a gap of `2 * gap` pixels or
-/// less between 2 runs, and a gap of `gap` pixels or less at an end of the line, close. No
-/// pixel of the mask opens.
-fn close(mask: &[bool], gap: usize, out: &mut [bool]) {
-    out.copy_from_slice(mask);
-    let n = mask.len();
-    let mut x = 0;
+/// The run of the closed grey map of one line from column `from`: to the left (with `from`)
+/// or to the right, up to the first pixel that the closing leaves open. The closing is OpenCV
+/// `dilate`, then `erode` with a line of `2 * gap + 1` pixels (the pixels outside the line
+/// count for neither): a gap of `2 * gap` pixels or less between 2 runs of the map, and a gap
+/// of `gap` pixels or less at an end of the line, close; no pixel of the map opens.
+fn run(n: usize, set: impl Fn(usize) -> bool, from: usize, gap: usize, right: bool) -> usize {
+    // A gap of this many pixels or more never closes: the scans stop there.
+    let never = 2 * gap + 1;
+    let mut count = 0;
+    let mut x = from;
     while x < n {
-        if mask[x] {
-            x += 1;
+        if set(x) {
+            count += 1;
+        } else {
+            // The gap that holds `x`: from `a` to `b`, both included.
+            let mut a = x;
+            while a > 0 && !set(a - 1) && x - a + 1 < never {
+                a -= 1;
+            }
+            let mut b = x;
+            while b + 1 < n && !set(b + 1) && b - a + 1 < never {
+                b += 1;
+            }
+            let len = b - a + 1;
+            let closes = len < never
+                && match (a == 0, b == n - 1) {
+                    (true, true) => false,
+                    (true, false) | (false, true) => len <= gap,
+                    (false, false) => true,
+                };
+            if !closes {
+                break;
+            }
+            // The rest of the gap in the direction of the run.
+            let (rest, next) = if right {
+                (b - x + 1, b + 1)
+            } else {
+                (x - a + 1, a.wrapping_sub(1))
+            };
+            count += rest;
+            x = next;
             continue;
         }
-        let start = x;
-        while x < n && !mask[x] {
-            x += 1;
-        }
-        let len = x - start;
-        let fills = match (start == 0, x == n) {
-            (true, true) => false,
-            (true, false) | (false, true) => len <= gap,
-            (false, false) => len <= 2 * gap,
-        };
-        if fills {
-            out[start..x].fill(true);
-        }
+        x = if right { x + 1 } else { x.wrapping_sub(1) };
     }
+    count
 }
 
 /// `_bands`: groups of lines that follow each other, are `ok`, and have a run on one side
@@ -272,21 +285,26 @@ fn median(sorted: &[i32]) -> i32 {
 mod tests {
     use super::*;
 
-    /// The closing equals a dilate and an erode with a line of 7 pixels (the pixels outside
-    /// the line count for neither), for each line of 12 pixels.
+    /// The runs of the closed map equal the runs of `_runs` of the reference (a dilate and an
+    /// erode with a line of 7 pixels, the pixels outside the line count for neither), for each
+    /// line of 12 pixels and each start column.
     #[test]
-    fn the_closing_equals_dilate_then_erode() {
+    fn the_runs_equal_dilate_then_erode() {
         let n = 12usize;
-        let mut out = vec![false; n];
         for bits in 0u32..1 << n {
             let mask: Vec<bool> = (0..n).map(|i| bits >> i & 1 == 1).collect();
+            let set = |x: usize| mask[x];
             let window = |x: usize| x.saturating_sub(3)..(x + 4).min(n);
             let dilated: Vec<bool> = (0..n).map(|x| mask[window(x)].iter().any(|&v| v)).collect();
-            let want: Vec<bool> = (0..n)
+            let closed: Vec<bool> = (0..n)
                 .map(|x| dilated[window(x)].iter().all(|&v| v))
                 .collect();
-            close(&mask, 3, &mut out);
-            assert_eq!(out, want, "{mask:?}");
+            for c in 0..n {
+                let left = closed[..=c].iter().rev().take_while(|&&v| v).count();
+                assert_eq!(run(n, set, c, 3, false), left, "{mask:?} left of {c}");
+                let right = closed[c..].iter().take_while(|&&v| v).count();
+                assert_eq!(run(n, set, c, 3, true), right, "{mask:?} right from {c}");
+            }
         }
     }
 

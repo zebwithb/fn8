@@ -14,6 +14,9 @@ pub(crate) fn gray(b: u8, g: u8, r: u8) -> u8 {
 #[derive(Debug, Default)]
 pub(crate) struct BandMaps {
     gray: Vec<u8>,
+    /// For each line `y`: the sum of the grey values of the lines `y` to `y + step_up - 1`,
+    /// for each column (whole numbers: exact in `f32`).
+    sums: Vec<f32>,
 }
 
 impl BandMaps {
@@ -36,29 +39,36 @@ impl BandMaps {
         );
         let (n, gap) = (rule.step_up as usize, rule.step_gap as usize);
         let (mut best, mut at) = (0u32, rule.band_rows.0);
-        if n == 0 || w == 0 {
+        if n == 0 || w == 0 || n > h {
             return (best, at);
         }
-        let mean = |from: usize, x: usize| {
-            let sum: f32 = (from..from + n)
-                .map(|y| f32::from(self.gray[y * w + x]))
-                .sum();
-            sum / n as f32
-        };
+        self.sums.clear();
+        self.sums.resize((h - n + 1) * w, 0.0);
+        for (y, sum) in self.sums.chunks_exact_mut(w).enumerate() {
+            for line in self.gray[y * w..(y + n) * w].chunks_exact(w) {
+                for (s, &g) in sum.iter_mut().zip(line) {
+                    *s += f32::from(g);
+                }
+            }
+        }
+        let count = n as f32;
         for y in rule.band_rows.0 as usize..rule.band_rows.1 as usize {
             // The lines above the edge and below it must be inside the picture.
             if y < gap + n || y + gap + n > h {
                 continue;
             }
-            let count = (0..w)
-                .filter(|&x| {
-                    let above = mean(y - gap - n, x);
-                    let below = mean(y + gap, x);
+            let above = &self.sums[(y - gap - n) * w..][..w];
+            let below = &self.sums[(y + gap) * w..][..w];
+            let steps = above
+                .iter()
+                .zip(below)
+                .filter(|&(&a, &b)| {
+                    let (above, below) = (a / count, b / count);
                     below - above >= rule.step_min.max(rule.step_rel * below)
                 })
                 .count() as u32;
-            if count > best {
-                best = count;
+            if steps > best {
+                best = steps;
                 at = y as u32;
             }
         }

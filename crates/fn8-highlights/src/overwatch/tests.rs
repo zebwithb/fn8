@@ -657,7 +657,9 @@ fn shares_round_as_python_rounds() {
 /// Test 22: one sample of the 2 parts at the sizes of a 2560 x 1440 frame, with a line of level
 /// 3 and a death box, takes 1 ms or less (the lower quartile of 200 samples, a release build).
 /// The pictures have noise in each pixel, so that no 2 neighbours are the same. It prints the
-/// median, the time at 1920 x 1080, and the time of each part of the work. Run:
+/// median and the time at 1920 x 1080 (no scale). Measured at WP-AC19 (means of 300 samples at
+/// 1440p): the scale of the notice part 0.40 ms, the scale of the band part 0.13 ms, the
+/// death boxes 0.05 ms, the line 0.15 ms, the view test 0.05 ms. Run:
 /// `scripts\low.cmd cargo test -p fn8-highlights --release -- --ignored cost_`.
 #[test]
 #[ignore = "cost: a release build on this PC"]
