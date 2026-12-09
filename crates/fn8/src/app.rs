@@ -1550,7 +1550,8 @@ impl LiveController {
                 game_name: name,
                 seconds,
                 limit_bytes,
-                normalize: self.settings.audio.normalize,
+                normalize: self.settings.audio.loudness_step(),
+                balance: self.settings.audio.balance,
             },
             since: now,
             sounds: self.highlight_sounds.clone(),
@@ -1747,7 +1748,8 @@ impl LiveController {
                 game_name: source.name,
                 seconds: source.seconds,
                 limit_bytes: source.limit_bytes,
-                normalize: self.settings.audio.normalize,
+                normalize: self.settings.audio.loudness_step(),
+                balance: self.settings.audio.balance,
             },
             clipboard: self.settings.clipboard,
             sounds: self.sounds.clone(),
@@ -2986,6 +2988,9 @@ impl SaveJob {
             }
         };
         let mut result = self.confirm(&clip);
+        if let Some(line) = clip.balance_line() {
+            say!("{line}");
+        }
         if self.describe {
             result.0.describe = Some((clip.path.clone(), clip.start, self.press));
         }
@@ -3082,6 +3087,9 @@ impl AutoJob {
         );
         let saved = match saved {
             Ok(AutoSaved::Saved { clip, saved }) => {
+                if let Some(line) = saved.balance_line() {
+                    say!("{line}");
+                }
                 if let Err(e) = saved.write_tracks(&self.library) {
                     say!("The separate tracks of the highlight were not saved: {e:#}");
                 }
@@ -3205,6 +3213,7 @@ mod tests {
                 seconds: 30,
                 limit_bytes: Some(20_000_000),
                 normalize: false,
+                balance: false,
             },
             since: last,
             sounds: None,

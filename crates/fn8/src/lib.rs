@@ -77,6 +77,14 @@
 //!   `SavedClip::start` is the time of its first video frame (the time zero of its marks).
 //!   `SavedClip::summary()` is the console line. After that line,
 //!   `SavedClip::write_tracks(library)` writes `<clip name>.tracks.m4a` and its index tracks.
+//!   WP-A8, `Balance`: `SaveTarget { .., normalize, balance }` (`normalize` from
+//!   `AudioConfig::loudness_step()`, `balance` from `audio.balance` or `--balance on|off`).
+//!   With `balance` on, `write_clip` runs `fn8_media::balance_audio` on the cut (before the
+//!   size check) in place of the loudness step; `SavedClip::balance: Option<BalanceStep>`
+//!   (`BalanceStep::NoTracks`, `BalanceStep::Ran(fn8_media::BalanceOutcome)`, or
+//!   `BalanceStep::Failed(error)`: the clip then keeps its live sound) holds what
+//!   it did, `PendingTracks::gains: fn8_media::TrackGains` the gains for the tracks file, and
+//!   `SavedClip::balance_line() -> Option<String>` the log line of the whole report.
 //! - `saver::{Saver, SaveQueue, SaveWork, PressStart}`: the save thread `fn8-save`, one save
 //!   at a time, and F8 comes first (WP-AC7, part 2.4): an F8 press during an automatic save
 //!   starts its save when the running save ends; a plan waits; an F8 save goes before each

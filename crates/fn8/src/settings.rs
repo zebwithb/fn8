@@ -42,7 +42,8 @@ pub struct RunSettings {
     pub profile: EncodeProfile,
     /// Capture the mouse cursor.
     pub cursor: bool,
-    /// Audio settings of the config, with `--mic`, `--discord` and `--normalize` applied.
+    /// Audio settings of the config, with `--mic`, `--discord`, `--normalize` and `--balance`
+    /// applied. A save reads `normalize` through `AudioConfig::loudness_step`.
     /// `--synthetic` ignores the capture sources and records a test tone. The recorder takes
     /// the AAC bitrate from `encode.audio_bitrate`, not from `audio.bitrate`.
     pub audio: AudioConfig,
@@ -164,6 +165,9 @@ pub fn resolve(
     }
     if let Some(normalize) = args.normalize {
         audio.normalize = normalize;
+    }
+    if let Some(balance) = args.balance {
+        audio.balance = balance;
     }
     let mut config = config.clone();
     if let Some(limit) = args.limit_bytes {
@@ -393,6 +397,31 @@ mod tests {
         assert!(resolve(&config, &on, env, same).unwrap().audio.normalize);
     }
 
+    /// `--balance` sets `audio.balance` for the run, with the rules of `--normalize`; with both
+    /// on, the loudness step does not run (`AudioConfig::loudness_step`).
+    #[test]
+    fn balance_flag_overrides_the_config() {
+        let mut config = Config::default();
+        config.audio.balance = true;
+        let off = Args {
+            balance: Some(false),
+            ..Args::default()
+        };
+        assert!(!resolve(&config, &off, env, same).unwrap().audio.balance);
+
+        config.audio.balance = false;
+        config.audio.normalize = true;
+        let on = Args {
+            balance: Some(true),
+            ..Args::default()
+        };
+        let audio = resolve(&config, &on, env, same).unwrap().audio;
+        assert!(audio.balance && audio.normalize);
+        assert!(!audio.loudness_step());
+        let neither = resolve(&config, &Args::default(), env, same).unwrap().audio;
+        assert!(!neither.balance && neither.loudness_step());
+    }
+
     #[test]
     fn config_switches_stay_off_without_flags() {
         let mut config = Config::default();
@@ -580,10 +609,11 @@ mod tests {
             assert!(plan.restart_audio && !plan.rebuild, "{config:?}");
         }
 
-        // Loudness, sound, clipboard, games and the buffer rules apply without a restart of
-        // anything (the buffer rules through the game controller).
+        // Loudness, Balance, sound, clipboard, games and the buffer rules apply without a
+        // restart of anything (the buffer rules through the game controller).
         let mut config = old_config.clone();
         config.audio.normalize = !config.audio.normalize;
+        config.audio.balance = !config.audio.balance;
         config.confirm.sound = false;
         config.clip.copy_to_clipboard = false;
         config.games.auto_arm = false;

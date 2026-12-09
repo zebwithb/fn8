@@ -15,7 +15,7 @@ the game ends.
 
 Usage:
   fn8 [--game <exe name>] [--capture window|monitor] [--mic on|off] [--discord on|off]
-      [--normalize on|off] [--seconds N] [--limit-mb N] [--out-dir <path>]
+      [--normalize on|off] [--balance on|off] [--seconds N] [--limit-mb N] [--out-dir <path>]
       [--library-db <path>] [--no-sound] [--no-clipboard] [--no-tray]
       [--synthetic] [--synthetic-size <w>x<h>] [--kill-feed] [--overwatch] [--capture-foreground]
       [--save-after <s>] [--run-for <s>] [--pipe <name>] [--no-ipc]
@@ -33,6 +33,9 @@ Flags:
   --discord on|off    Mix Discord voice chat into the clip, as its own track (config:
                       audio.discord_voice, default on). The music apps: audio.music, default on.
   --normalize on|off  Even out the clip loudness on save (config: audio.normalize, default off).
+                      It has no effect while --balance is on.
+  --balance on|off    Make the game, the voices and the music about equally loud in each saved
+                      clip (config: audio.balance, default off).
   --seconds N         Clip length in seconds (config: clip.seconds, default 30).
   --limit-mb N        Size limit of a clip in MB, 1 MB = 1,000,000 bytes (config: clip.limit_bytes,
                       default 20; at most 50 without Advanced mode).
@@ -152,6 +155,8 @@ pub struct Args {
     pub discord: Option<bool>,
     /// `--normalize on|off`: even out the clip loudness on save.
     pub normalize: Option<bool>,
+    /// `--balance on|off`: make the sources of each saved clip about equally loud.
+    pub balance: Option<bool>,
     /// `--save-after`: save one clip this long after the buffer started.
     pub save_after: Option<Duration>,
     /// `--run-for`: stop this long after fn8 started.
@@ -230,6 +235,7 @@ where
             "--normalize" => {
                 parsed.normalize = Some(on_off(&value("--normalize")?, "--normalize")?)
             }
+            "--balance" => parsed.balance = Some(on_off(&value("--balance")?, "--balance")?),
             "--save-after" => {
                 parsed.save_after = Some(seconds(&value("--save-after")?, "--save-after")?)
             }
@@ -432,6 +438,15 @@ mod tests {
         assert_eq!(parse("").unwrap().normalize, None);
         assert!(parse("--normalize").is_err());
         assert!(parse("--normalize maybe").is_err());
+    }
+
+    #[test]
+    fn balance_flag_takes_on_or_off() {
+        assert_eq!(parse("--balance off").unwrap().balance, Some(false));
+        assert_eq!(parse("--balance ON").unwrap().balance, Some(true));
+        assert_eq!(parse("").unwrap().balance, None);
+        assert!(parse("--balance").is_err());
+        assert!(parse("--balance maybe").is_err());
     }
 
     #[test]

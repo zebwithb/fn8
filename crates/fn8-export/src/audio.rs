@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use bytes::Bytes;
-use fn8_media::{AacEncoder, decode_track, read_tracks};
+use fn8_media::{AacEncoder, LIMIT_CEILING, decode_track, limit, read_tracks};
 use fn8_types::Ticks;
 use fn8_types::edit::{ClipEdits, Speed};
 use fn8_types::media::{AudioChunk, AudioCodec, AudioStreamInfo, Packet, Rational, StreamKind};
@@ -29,12 +29,6 @@ use crate::timeline::Span;
 const ENCODE_CHUNK_FRAMES: usize = 48_000;
 /// Samples per channel of each frame into `atempo`.
 const TEMPO_CHUNK_FRAMES: usize = 4096;
-/// The peak limit of an edited export: -1 dBFS (`design/v2/spec.md` section 13.4 rule 6).
-pub(crate) const LIMIT_CEILING: f32 = 0.891_250_9;
-/// The limiter looks this far ahead and behind a peak, in milliseconds.
-const LIMIT_LOOKAHEAD_MS: u32 = 5;
-/// The time constant of the limiter release, in seconds.
-const LIMIT_RELEASE_SECONDS: f64 = 0.08;
 /// Encodes after the first one when the decoded AAC peak is above the ceiling.
 const LIMIT_ATTEMPTS: u32 = 2;
 
@@ -142,9 +136,10 @@ pub(crate) fn build(
 /// The audio of a re-encode with `edits` over `spans`. `None` if the source has no audio
 /// track.
 ///
-/// - A lane with a gain or a mute: the sum of the tracks of the tracks file, each with the
-///   stored loudness gain and its lane gain; a muted lane adds nothing. A mono track goes to
-///   each channel, as in the recorder mix. Without the tracks file: [`ExportError::InvalidJob`].
+/// - A lane with a gain or a mute: the sum of the tracks of the tracks file, each with its
+///   stored gain (`TrackGains::total_db`: the gain of the track of `Balance` plus the gain of
+///   the mix) and its lane gain; a muted lane adds nothing. A mono track goes to each channel,
+///   as in the recorder mix. Without the tracks file: [`ExportError::InvalidJob`].
 /// - Else the clip sound with `mix_gain_db`, or silence with `mix_muted`.
 /// - Then each span with a speed goes through `atempo`, each span gets its exact length in
 ///   the export, and the result is limited at -1 dBFS, then encoded at `bitrate` (at most
@@ -332,7 +327,8 @@ fn db_to_gain(db: f64) -> f32 {
     10f64.powf(db / 20.0) as f32
 }
 
-/// The track mix of the tracks file of `source` for each span, at `sr` with `channels`.
+/// The track mix of the tracks file of `source` for each span, at `sr` with `channels`: each
+/// track with its stored gain (the gain of the track and of the mix) and its lane gain.
 fn mix_tracks(
     source: &Source,
     spans: &[Span],
@@ -382,7 +378,7 @@ fn mix_tracks(
                 ),
             });
         }
-        let gain = db_to_gain(file.gain_db + f64::from(lane_db));
+        let gain = db_to_gain(file.gains.total_db(info.id) + f64::from(lane_db));
         let track_channels = usize::from(track.info.channels.max(1));
         let frames = (track.samples.len() / track_channels) as i64;
         let offset =
@@ -456,59 +452,6 @@ fn atempo(samples: &[f32], sr: u32, channels: u16, factor: f64) -> Result<Vec<f3
     graph.push(None)?;
     collect(&mut graph)?;
     Ok(out)
-}
-
-/// Limits the interleaved `samples` to `ceiling` with a look-ahead limiter: the gain falls
-/// smoothly over 5 ms before a peak, so each sample stays at or below `ceiling`, and rises
-/// again with a release of 80 ms. Samples that stay below `ceiling` do not change.
-pub(crate) fn limit(samples: &mut [f32], channels: usize, sr: u32, ceiling: f32) {
-    let frames = samples.len() / channels.max(1);
-    if samples.iter().all(|s| s.abs() <= ceiling) {
-        return;
-    }
-    let needed: Vec<f32> = samples
-        .chunks_exact(channels)
-        .map(|frame| {
-            let peak = frame.iter().fold(0f32, |m, s| m.max(s.abs()));
-            if peak > ceiling { ceiling / peak } else { 1.0 }
-        })
-        .collect();
-    let reach = (sr * LIMIT_LOOKAHEAD_MS / 1000).max(1) as usize;
-    // The lowest needed gain within `reach` frames on each side (a monotonic queue).
-    let mut low = vec![1f32; frames];
-    let mut queue: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
-    for i in 0..frames + reach {
-        if i < frames {
-            while queue.back().is_some_and(|&b| needed[b] >= needed[i]) {
-                queue.pop_back();
-            }
-            queue.push_back(i);
-        }
-        if i >= reach {
-            let center = i - reach;
-            while queue.front().is_some_and(|&f| f + 2 * reach < i) {
-                queue.pop_front();
-            }
-            low[center] = queue.front().map_or(1.0, |&f| needed[f]);
-        }
-    }
-    // The mean of `low` over the same window: smooth, and at a peak at or below its need,
-    // because each value in the window of a peak includes that peak.
-    let mut sums = vec![0f64; frames + 1];
-    for i in 0..frames {
-        sums[i + 1] = sums[i] + f64::from(low[i]);
-    }
-    let coef = (1.0 - (-1.0 / (f64::from(sr) * LIMIT_RELEASE_SECONDS)).exp()) as f32;
-    let mut gain = 1f32;
-    for i in 0..frames {
-        let from = i.saturating_sub(reach);
-        let to = (i + reach + 1).min(frames);
-        let smooth = ((sums[to] - sums[from]) / (to - from) as f64) as f32;
-        gain = smooth.min(gain + (1.0 - gain) * coef);
-        for s in &mut samples[i * channels..(i + 1) * channels] {
-            *s = (*s * gain).clamp(-ceiling, ceiling);
-        }
-    }
 }
 
 fn read_packets(
@@ -802,34 +745,183 @@ fn encode(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
 
+    use fn8_media::{TrackGains, TrackRing, write_tracks};
+    use fn8_types::edit::TrackMix;
+    use fn8_types::tracks::TrackId;
+
+    use super::*;
+    use crate::probe::probe;
+    use crate::timeline::spans;
+
+    /// The gains of the tracks file of [`balanced_clip`], as `Balance` stores them.
+    const GAME_DB: f64 = 12.0;
+    const MIC_DB: f64 = -4.0;
+    const MIX_DB: f64 = -2.0;
+
+    /// The pinned FFmpeg program of `scripts/dev-setup.ps1`.
+    fn ffmpeg() -> PathBuf {
+        let base = std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA is set");
+        PathBuf::from(base)
+            .join("fn8-dev")
+            .join("ffmpeg-8.1.3-lgpl-shared-20261130")
+            .join("bin")
+            .join("ffmpeg.exe")
+    }
+
+    /// A clip of 3 s as fn8 saves it with `Balance`: H.264 (the software encoder OpenH264, no
+    /// GPU), AAC at 256 kbps, and its tracks file with a gain for each track and for the mix.
+    /// The tracks: `Game` loud noise (stereo), `Mic` a 1 kHz tone (mono).
+    fn balanced_clip(dir: &Path) -> PathBuf {
+        let clip = dir.join("Clip.mp4");
+        let out = Command::new(ffmpeg())
+            .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y"])
+            .args(["-f", "lavfi", "-i", "color=c=gray:s=320x240:r=30:d=3"])
+            .args([
+                "-f",
+                "lavfi",
+                "-i",
+                "anoisesrc=d=3:c=pink:r=48000:a=0.05,aformat=channel_layouts=stereo",
+            ])
+            .args([
+                "-c:v",
+                "libopenh264",
+                "-g",
+                "30",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "256k",
+            ])
+            .args(["-shortest"])
+            .arg(&clip)
+            .output()
+            .expect("start FFmpeg");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let ring = TrackRing::new(Ticks::from_secs(10));
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        for chunk in 0..300i64 {
+            let mut game = Vec::with_capacity(960);
+            let mut mic = Vec::with_capacity(480);
+            for n in 0..480 {
+                for _ in 0..2 {
+                    seed = seed
+                        .wrapping_mul(6_364_136_223_846_793_005)
+                        .wrapping_add(1_442_695_040_888_963_407);
+                    game.push(0.5 * ((seed >> 40) as f32 / (1u64 << 23) as f32 - 1.0));
+                }
+                let t = (chunk * 480 + n) as f32 / 48_000.0;
+                mic.push(0.5 * (std::f32::consts::TAU * 1_000.0 * t).sin());
+            }
+            let time = Ticks::from_millis(chunk * 10);
+            for (id, channels, samples) in [(TrackId::Game, 2, game), (TrackId::Mic, 1, mic)] {
+                ring.push(
+                    id,
+                    &AudioChunk {
+                        time,
+                        sample_rate: 48_000,
+                        channels,
+                        samples,
+                    },
+                );
+            }
+        }
+        let gains = TrackGains::mix_only(MIX_DB)
+            .with_track(TrackId::Game, GAME_DB)
+            .with_track(TrackId::Mic, MIC_DB);
+        write_tracks(
+            &ring.clip(Ticks::ZERO, Ticks::from_secs(3)),
+            Ticks::ZERO,
+            gains,
+            &tracks_path(&clip),
+        )
+        .unwrap()
+        .expect("the tracks have sound");
+        clip
+    }
+
+    fn lane(id: TrackId, gain_db: i8) -> TrackMix {
+        TrackMix {
+            id,
+            gain_db,
+            muted: false,
+        }
+    }
+
+    /// WP-A8 test 15: the export of a clip saved with `Balance`, with the `Game` lane at
+    /// -6 dB, sums the tracks with their stored gains and the lane volume, then limits the sum.
+    /// The sum fails when `mix_tracks` drops the gain of a track (12 dB on `Game`).
     #[test]
-    fn the_limiter_holds_the_ceiling_and_leaves_quiet_sound_alone() {
-        let sr = 48_000u32;
-        // 1 kHz stereo at 0.3, with a burst at 2.0 from 0.5 s to 0.51 s.
-        let mut samples = Vec::new();
-        for i in 0..sr {
-            let t = f64::from(i) / f64::from(sr);
-            let level = if (0.5..0.51).contains(&t) { 2.0 } else { 0.3 };
-            let v = (level * (2.0 * std::f64::consts::PI * 1000.0 * t).sin()) as f32;
-            samples.extend([v, v]);
+    fn an_edited_export_applies_the_stored_gain_of_each_track() {
+        let dir = tempfile::tempdir().unwrap();
+        let clip = balanced_clip(dir.path());
+        let source = probe(&clip).unwrap();
+        let mut edits = ClipEdits::new(3_000);
+        edits.tracks = vec![lane(TrackId::Game, -6), lane(TrackId::Mic, 0)];
+        let spans = spans(&edits.kept_segments(), 30);
+        let cancel = AtomicBool::new(false);
+        let parts = mix_tracks(&source, &spans, &edits, 48_000, 2, &cancel).unwrap();
+        let path = tracks_path(&clip);
+        let game = decode_track(&path, TrackId::Game).unwrap();
+        let mic = decode_track(&path, TrackId::Mic).unwrap();
+        assert_eq!((game.start, mic.start), (Ticks::ZERO, Ticks::ZERO));
+        let g = db_to_gain(GAME_DB + MIX_DB - 6.0);
+        let m = db_to_gain(MIC_DB + MIX_DB);
+        let sum = &parts[0];
+        let frames = sum.len() / 2;
+        assert!(frames >= 143_000, "{frames} frames");
+        let mut worst = 0f32;
+        for i in 0..frames.min(mic.samples.len()) {
+            for c in 0..2 {
+                let want = g * game.samples[i * 2 + c] + m * mic.samples[i];
+                worst = worst.max((sum[i * 2 + c] - want).abs());
+            }
         }
-        let original = samples.clone();
-        limit(&mut samples, 2, sr, LIMIT_CEILING);
-        let peak = samples.iter().fold(0f32, |m, s| m.max(s.abs()));
-        assert!(peak <= LIMIT_CEILING, "peak {peak}");
-        // More than the look-ahead before the burst: unchanged.
-        let before = (0.49 * f64::from(sr)) as usize * 2;
-        assert_eq!(&samples[..before], &original[..before]);
-        // 0.4 s after the burst the release is done.
-        let after = (0.91 * f64::from(sr)) as usize * 2;
-        for (a, b) in samples[after..].iter().zip(&original[after..]) {
-            assert!((a - b).abs() <= 0.003, "{a} vs {b}");
+        assert!(worst < 1e-6, "the sum differs by {worst}");
+
+        // The export: the limited sum, encoded. Its peak is the peak of the limited sum.
+        let mut limited = sum.clone();
+        limit(&mut limited, 2, 48_000, LIMIT_CEILING);
+        assert_ne!(&limited, sum, "the sum is loud enough for the limiter");
+        let out = build_edited(&source, &spans, &edits, 256_000, &cancel)
+            .unwrap()
+            .unwrap();
+        assert!(!out.copied);
+        let peak = decoded_peak(&out).unwrap();
+        let want = limited.iter().fold(0f32, |p, s| p.max(s.abs()));
+        let db = 20.0 * (peak / want).log10();
+        println!("export peak {peak}, limited sum peak {want}: {db:+.2} dB");
+        assert!(db.abs() < 1.0, "{db} dB");
+    }
+
+    /// WP-A8 test 16: the export of that clip with no level change copies the sound packets
+    /// of the clip (the saved mix of `Balance`).
+    #[test]
+    fn an_export_without_a_level_change_copies_the_saved_mix() {
+        let dir = tempfile::tempdir().unwrap();
+        let clip = balanced_clip(dir.path());
+        let source = probe(&clip).unwrap();
+        let mut edits = ClipEdits::new(3_000);
+        edits.tracks = vec![lane(TrackId::Game, 0), lane(TrackId::Mic, 0)];
+        assert!(sound_unchanged(&edits));
+        let cancel = AtomicBool::new(false);
+        let out = build(&source, &[(0.0, 3.0)], Coder::Quality, 256_000, &cancel)
+            .unwrap()
+            .unwrap();
+        assert!(out.copied);
+        // The copy starts at the first packet of the clip time (the source has a priming
+        // packet before time zero).
+        let (_, _, packets) = open_clip_audio(&source, &cancel).unwrap().unwrap();
+        let clip_packets: Vec<&RawPacket> = packets.iter().filter(|p| p.position >= 0).collect();
+        assert!(out.packets.len() + 1 >= clip_packets.len() && out.packets.len() > 100);
+        for (copy, original) in out.packets.iter().zip(clip_packets) {
+            assert_eq!(copy.data, original.data);
         }
-        // Sound below the ceiling does not change at all.
-        let mut quiet = original[..before].to_vec();
-        limit(&mut quiet, 2, sr, LIMIT_CEILING);
-        assert_eq!(quiet, &original[..before]);
     }
 }

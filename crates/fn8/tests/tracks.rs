@@ -22,7 +22,9 @@ use fn8::win::cpu_time;
 use fn8_audio::{MultiStreamMixer, TrackSink};
 use fn8_capture::{SyntheticMode, qpc_now};
 use fn8_library::Library;
-use fn8_media::{AacEncoder, AacSink, TrackRing, decode_track, read_tracks, write_tracks};
+use fn8_media::{
+    AacEncoder, AacSink, TrackGains, TrackRing, decode_track, read_tracks, write_tracks,
+};
 use fn8_ring::PacketRing;
 use fn8_types::Ticks;
 use fn8_types::config::{Config, EncodeProfile};
@@ -59,6 +61,7 @@ fn target(dir: &Path, seconds: u32) -> SaveTarget {
         seconds,
         limit_bytes: Some(LIMIT),
         normalize: true,
+        balance: false,
     }
 }
 
@@ -269,10 +272,15 @@ fn check_tracks(with: &SavedClip, without: &SavedClip, library: &Library, expect
     let report = with.loudness.expect("normalization ran");
     assert!(report.applied, "{report:?}");
     assert!(
-        (file.gain_db - report.gain_db).abs() < 0.01,
+        (file.gains.mix_db() - report.gain_db).abs() < 0.01,
         "{file:?} {report:?}"
     );
-    let gain = 10f32.powf(file.gain_db as f32 / 20.0);
+    assert!(
+        TrackId::ALL
+            .iter()
+            .all(|&id| file.gains.track_db(id).is_none())
+    );
+    let gain = 10f32.powf(file.gains.mix_db() as f32 / 20.0);
     let mixed: Vec<f32> = sum.iter().map(|v| v * gain).collect();
     let (from, len) = (96_000usize, 9_600usize);
     let lag = (-1_100isize..=1_100)
@@ -291,7 +299,8 @@ fn check_tracks(with: &SavedClip, without: &SavedClip, library: &Library, expect
     let level = rms_db(&mixed[from..from + len]) - rms_db(&mix_left[from..from + len]);
     println!(
         "gain {:+.2} dB (mix {:+.2} dB), summed tracks vs mix: {level:+.3} dB, lag {lag} samples",
-        file.gain_db, report.gain_db
+        file.gains.mix_db(),
+        report.gain_db
     );
     assert!(level.abs() <= 1.0);
     assert!(
@@ -798,7 +807,9 @@ fn measure_track_cpu_and_ring_memory() {
     let from = MEASURE_T0 + Ticks::from_secs(30);
     let clip = ring.clip(from, MEASURE_T0 + Ticks::from_secs(60));
     let before = cpu_time();
-    let written = write_tracks(&clip, from, 0.0, &out).unwrap().unwrap();
+    let written = write_tracks(&clip, from, TrackGains::default(), &out)
+        .unwrap()
+        .unwrap();
     let burst = cpu_time() - before;
     println!(
         "after the save line: encoding the tracks file of a 30 s clip takes {:.0} ms of CPU \

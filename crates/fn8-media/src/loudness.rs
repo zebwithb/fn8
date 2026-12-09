@@ -378,8 +378,9 @@ fn compute_gain_db(measured_lufs: f64, peak_dbfs: f64, target: LoudnessTarget) -
     Some(gain_db)
 }
 
+/// The coefficients of one biquad section (normalized: `a0 = 1`).
 #[derive(Clone, Copy)]
-struct BiquadCoeffs {
+pub(crate) struct BiquadCoeffs {
     b0: f64,
     b1: f64,
     b2: f64,
@@ -387,15 +388,17 @@ struct BiquadCoeffs {
     a2: f64,
 }
 
+/// One biquad section in direct form II, with its state.
 #[derive(Clone, Copy)]
-struct Biquad {
+pub(crate) struct Biquad {
     c: BiquadCoeffs,
     w1: f64,
     w2: f64,
 }
 
 impl Biquad {
-    const fn new(c: BiquadCoeffs) -> Self {
+    /// A section with `c` and an empty state.
+    pub(crate) const fn new(c: BiquadCoeffs) -> Self {
         Self {
             c,
             w1: 0.0,
@@ -403,8 +406,9 @@ impl Biquad {
         }
     }
 
+    /// Filters one sample.
     #[inline]
-    fn process(&mut self, x: f64) -> f64 {
+    pub(crate) fn process(&mut self, x: f64) -> f64 {
         let w0 = x - self.c.a1 * self.w1 - self.c.a2 * self.w2;
         let y = self.c.b0 * w0 + self.c.b1 * self.w1 + self.c.b2 * self.w2;
         self.w2 = self.w1;
@@ -435,7 +439,7 @@ fn filter_and_weight_frame(
 }
 
 /// ITU-R BS.1770-4 Stage 1 (acoustic head high-shelf) and Stage 2 (RLB high-pass) coefficients.
-fn k_weight_coeffs(sample_rate: u32) -> (BiquadCoeffs, BiquadCoeffs) {
+pub(crate) fn k_weight_coeffs(sample_rate: u32) -> (BiquadCoeffs, BiquadCoeffs) {
     if sample_rate == 48_000 {
         // Exact ITU-R BS.1770-4 Table 1 coefficients for 48 kHz.
         let stage1 = BiquadCoeffs {
@@ -527,7 +531,7 @@ fn channel_weights(channels: u16) -> Vec<f64> {
 }
 
 /// Applies the ITU-R BS.1770-4 absolute (-70 LUFS) and relative (-10 LU) gates.
-fn gated_loudness_lufs(block_energies: &[f64]) -> f64 {
+pub(crate) fn gated_loudness_lufs(block_energies: &[f64]) -> f64 {
     if block_energies.is_empty() {
         return f64::NEG_INFINITY;
     }

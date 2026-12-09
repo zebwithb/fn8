@@ -1,5 +1,6 @@
 //! One save: ring to MP4 under the size limit, then the library index. After the save line,
-//! the separate tracks file next to the clip (WP-A4).
+//! the separate tracks file next to the clip (WP-A4). With `audio.balance` the save makes
+//! the sources of the clip about equally loud before the mux (WP-A8).
 //!
 //! A save has 2 steps: [`cut_clip`] takes the packets of the clip from the rings (the lock
 //! of a ring is held only while it clones `Arc`s), and [`write_clip`] writes the MP4. An F8
@@ -13,8 +14,8 @@ use anyhow::Context;
 use fn8_capture::qpc_now;
 use fn8_library::{Library, clip_path};
 use fn8_media::{
-    ClipTracks, LoudnessReport, LoudnessTarget, TrackRing, TracksWritten, normalize_audio,
-    save_within_limit, write_tracks,
+    BalanceOutcome, BalanceRule, ClipTracks, LoudnessReport, LoudnessTarget, TrackGains, TrackRing,
+    TracksWritten, balance_audio, normalize_audio, save_within_limit, write_tracks,
 };
 use fn8_ring::PacketRing;
 use fn8_types::Ticks;
@@ -39,8 +40,13 @@ pub struct SaveTarget {
     /// Size limit in bytes, or `None` for no size limit (Advanced: a fixed bitrate or
     /// constant quality). Without a limit the save drops no GOP.
     pub limit_bytes: Option<u64>,
-    /// Even out the audio loudness before the mux (`audio.normalize`).
+    /// Even out the audio loudness before the mux: `AudioConfig::loudness_step` (the switch
+    /// `audio.normalize`, which has no effect while `balance` is on).
     pub normalize: bool,
+    /// Make the sources of the clip about equally loud before the mux (`audio.balance`,
+    /// WP-A8): the rule of `fn8_media::balance_audio` on the separate tracks of the clip, and
+    /// 1 encode of the new mix. While it is on, `normalize` has no effect.
+    pub balance: bool,
 }
 
 /// The save error when the ring holds no clip at the press: no video, or no keyframe in the
@@ -82,10 +88,25 @@ pub struct SavedClip {
     pub audio_packets: usize,
     /// Audio loudness measurement and gain when normalization ran.
     pub loudness: Option<LoudnessReport>,
+    /// What `Balance` did, or `None` when `audio.balance` is off.
+    pub balance: Option<BalanceStep>,
     /// From the key press to the renamed file on disk.
     pub save_time: Duration,
     /// The separate tracks for [`SavedClip::write_tracks`], or `None` when the clip has none.
     pub tracks: Option<PendingTracks>,
+}
+
+/// What `Balance` (`audio.balance`, WP-A8) did at a save.
+#[derive(Clone, Debug, PartialEq)]
+pub enum BalanceStep {
+    /// The clip has no live sound or no separate track: it keeps its live sound, and no
+    /// loudness step runs.
+    NoTracks,
+    /// The rule ran: its numbers, and whether the clip got the new mix.
+    Ran(BalanceOutcome),
+    /// The rule failed with this error. The clip keeps its live sound, and no loudness step
+    /// runs: a save gives its clip also when the rule cannot run.
+    Failed(String),
 }
 
 /// The separate tracks of a saved clip, before they are on disk.
@@ -96,21 +117,36 @@ pub struct PendingTracks {
     /// The QPC time of the first video frame of the MP4 (after the GOPs that the size check
     /// dropped): the time zero of the tracks.
     pub origin: Ticks,
-    /// The loudness gain in dB that the normalization applied to the mix, `0` for none.
-    pub gain_db: f64,
+    /// The gains for the metadata of the tracks file: the gain of the mix (of
+    /// `audio.normalize` or of `Balance`, `0` for none) and the gain of each track that
+    /// `Balance` gave.
+    pub gains: TrackGains,
 }
 
 impl SavedClip {
     /// The console line for this clip: path, size against the limit (or `no limit`),
-    /// duration, GOPs dropped, audio loudness/gain when normalized, and the save time.
+    /// duration, GOPs dropped, audio loudness/gain when normalized or a short part for
+    /// `Balance`, and the save time. [`SavedClip::balance_line`] gives the whole report of
+    /// `Balance`.
     pub fn summary(&self) -> String {
-        let audio_part = match self.loudness {
-            Some(r) if r.measured_lufs.is_finite() && r.measured_lufs >= -70.0 => {
+        let audio_part = match (&self.balance, self.loudness) {
+            (Some(BalanceStep::NoTracks), _) => " | balance: no tracks".to_string(),
+            (Some(BalanceStep::Failed(_)), _) => " | balance failed".to_string(),
+            (Some(BalanceStep::Ran(b)), _) if !b.applied => " | balance: no change".to_string(),
+            (Some(BalanceStep::Ran(b)), _) => {
+                let result = b
+                    .report
+                    .mix
+                    .lufs
+                    .map_or_else(|| "silent".to_string(), |l| format!("{l:.1} LUFS"));
+                format!(" | balance {result}, mix {:+.1} dB", b.report.mix.gain_db)
+            }
+            (None, Some(r)) if r.measured_lufs.is_finite() && r.measured_lufs >= -70.0 => {
                 let gain = if r.gain_db == 0.0 { 0.0 } else { r.gain_db };
                 format!(" | audio {:.1} LUFS {:+.1} dB", r.measured_lufs, gain)
             }
-            Some(_) => " | audio silent +0.0 dB".to_string(),
-            None => String::new(),
+            (None, Some(_)) => " | audio silent +0.0 dB".to_string(),
+            (None, None) => String::new(),
         };
         format!(
             "Saved {} | {:.2} / {}{} | {:.2} s | {} GOPs dropped{} | saved in {} ms",
@@ -140,7 +176,7 @@ impl SavedClip {
             return Ok(None);
         };
         let out = tracks_path(&self.path);
-        let Some(written) = write_tracks(&pending.audio, pending.origin, pending.gain_db, &out)
+        let Some(written) = write_tracks(&pending.audio, pending.origin, pending.gains, &out)
             .with_context(|| format!("cannot write {}", out.display()))?
         else {
             return Ok(None);
@@ -149,6 +185,32 @@ impl SavedClip {
             .set_tracks(&self.path, &written.tracks)
             .context("the tracks file is saved, but the library index failed")?;
         Ok(Some(written))
+    }
+
+    /// The log line of `Balance` with its whole report and its times, or `None` when
+    /// `audio.balance` is off. For example `Balance: Game -49.8 LUFS +28.4 dB, Discord -21.7
+    /// LUFS +1.7 dB, Music silent | sum -17.5 LUFS, mix +1.5 dB after 0 steps, limiter 0.00% |
+    /// result -20.1 LUFS, peak -1.0 dBFS | rule 38 ms, encode 290 ms`.
+    pub fn balance_line(&self) -> Option<String> {
+        Some(match self.balance.as_ref()? {
+            BalanceStep::NoTracks => {
+                "Balance: the clip has no separate tracks, so it keeps its live sound.".to_string()
+            }
+            BalanceStep::Ran(b) if b.applied => format!(
+                "Balance: {} | rule {} ms, encode {} ms",
+                b.report,
+                b.rule_time.as_millis(),
+                b.encode_time.as_millis()
+            ),
+            BalanceStep::Ran(b) => format!(
+                "Balance: {} | rule {} ms, no encode: the rule changes nothing, the clip keeps its live sound",
+                b.report,
+                b.rule_time.as_millis()
+            ),
+            BalanceStep::Failed(error) => {
+                format!("Balance: the rule failed, so the clip keeps its live sound: {error}")
+            }
+        })
     }
 }
 
@@ -235,8 +297,10 @@ pub fn cut_clip(
 }
 
 /// Writes `cut` as the MP4 `path` under the size limit of `target` (the oldest GOPs go
-/// first), after the loudness step when `target.normalize` is set. Returns the clip and the
-/// row for the index; it writes no row. The save time counts from `since`.
+/// first). Before the mux: with `target.balance` the rule of `Balance` (the sources about
+/// equally loud, 1 encode of the new mix, measured over the whole cut before the size check
+/// drops a GOP); else the loudness step when `target.normalize` is set. Returns the clip and
+/// the row for the index; it writes no row. The save time counts from `since`.
 pub fn write_clip(
     cut: CutClip,
     path: &Path,
@@ -255,13 +319,31 @@ pub fn write_clip(
         .filter(|p| p.keyframe)
         .map(|p| p.time)
         .collect();
-    let loudness = if target.normalize && !clip.audio.is_empty() {
-        Some(
-            normalize_audio(&mut clip, LoudnessTarget::default())
-                .context("cannot normalize the clip audio")?,
-        )
+    let (loudness, balance) = if target.balance {
+        // `balance_audio` changes the clip only after its last step that can fail. So after
+        // an error the clip still has its live sound, and the save goes on with it.
+        let step = match balance_audio(&mut clip, &track_audio, &BalanceRule::default()) {
+            Ok(Some(outcome)) => BalanceStep::Ran(outcome),
+            Ok(None) => BalanceStep::NoTracks,
+            Err(e) => BalanceStep::Failed(e.to_string()),
+        };
+        (None, Some(step))
+    } else if target.normalize && !clip.audio.is_empty() {
+        let report = normalize_audio(&mut clip, LoudnessTarget::default())
+            .context("cannot normalize the clip audio")?;
+        (Some(report), None)
     } else {
-        None
+        (None, None)
+    };
+    let gains = match &balance {
+        Some(BalanceStep::Ran(b)) => b
+            .report
+            .sources
+            .iter()
+            .fold(TrackGains::mix_only(b.report.mix.gain_db), |gains, s| {
+                gains.with_track(s.id, s.gain_db)
+            }),
+        _ => TrackGains::mix_only(loudness.filter(|r| r.applied).map_or(0.0, |r| r.gain_db)),
     };
     let audio_packets = clip.audio.len();
     if let Some(dir) = path.parent() {
@@ -304,11 +386,12 @@ pub fn write_clip(
         over_limit: outcome.over_limit,
         audio_packets,
         loudness,
+        balance,
         save_time,
-        tracks: (!track_audio.tracks.is_empty()).then(|| PendingTracks {
+        tracks: (!track_audio.tracks.is_empty()).then_some(PendingTracks {
             audio: track_audio,
             origin: start,
-            gain_db: loudness.filter(|r| r.applied).map_or(0.0, |r| r.gain_db),
+            gains,
         }),
     };
     Ok((saved, meta))
@@ -342,6 +425,7 @@ pub(crate) mod tests {
                 gain_db: 29.0,
                 applied: true,
             }),
+            balance: None,
             save_time: Duration::from_millis(180),
             tracks: None,
         };
@@ -367,6 +451,59 @@ pub(crate) mod tests {
             "{}",
             clip.summary()
         );
+
+        // `Balance`: a short part in the save line, the whole report in its own line.
+        use fn8_media::{BalanceReport, LimiterShare, MixReport, SourceReport};
+        use fn8_types::tracks::TrackId;
+        let source = |id, lufs, real, gain_db| SourceReport {
+            id,
+            lufs,
+            floor_db: -140.0,
+            seconds: 3.0,
+            real,
+            gain_db,
+        };
+        let report = BalanceReport {
+            sources: vec![
+                source(TrackId::Game, Some(-49.8), true, 28.4),
+                source(TrackId::Discord, Some(-21.7), true, 1.7),
+                source(TrackId::Music, None, false, 0.0),
+                source(TrackId::Mic, Some(-38.0), false, 0.0),
+            ],
+            mix: MixReport {
+                sum_lufs: Some(-17.5),
+                gain_db: 1.5,
+                steps: 0,
+                shares: vec![LimiterShare {
+                    share: 0.0031,
+                    complete: true,
+                }],
+                lufs: Some(-20.1),
+                peak_dbfs: Some(-1.0),
+            },
+        };
+        clip.balance = Some(BalanceStep::Ran(BalanceOutcome {
+            report,
+            applied: true,
+            rule_time: Duration::from_millis(38),
+            encode_time: Duration::from_millis(290),
+        }));
+        assert!(
+            clip.summary()
+                .ends_with(" | 0 GOPs dropped | balance -20.1 LUFS, mix +1.5 dB | saved in 180 ms"),
+            "{}",
+            clip.summary()
+        );
+        assert_eq!(
+            clip.balance_line().unwrap(),
+            "Balance: Game -49.8 LUFS +28.4 dB, Discord -21.7 LUFS +1.7 dB, Music silent, Mic \
+             -38.0 LUFS +0.0 dB (no real sound) | sum -17.5 LUFS, mix +1.5 dB after 0 steps, \
+             limiter 0.31% | result -20.1 LUFS, peak -1.0 dBFS | rule 38 ms, encode 290 ms"
+        );
+        clip.balance = Some(BalanceStep::NoTracks);
+        assert!(clip.summary().contains(" | balance: no tracks | "));
+        clip.balance = None;
+        assert_eq!(clip.balance_line(), None);
     }
 
     /// A ring with a clip of `seconds` and a track ring with the same audio as the `Game` track.
@@ -555,6 +692,7 @@ pub(crate) mod tests {
             seconds: 4,
             limit_bytes: Some(20_000_000),
             normalize: true,
+            balance: false,
         };
         let saved_on = save_clip(&ring, &tracks, &library, &target_on, press).unwrap();
         let rep = saved_on.loudness.expect("loudness report present");
@@ -575,7 +713,8 @@ pub(crate) mod tests {
         assert_eq!(written.tracks, game);
         assert_eq!(library.get(&saved_on.path).unwrap().unwrap().tracks, game);
         let file = read_tracks(&tracks_path(&saved_on.path)).unwrap();
-        assert!((file.gain_db - rep.gain_db).abs() < 0.01, "{file:?}");
+        assert!((file.gains.mix_db() - rep.gain_db).abs() < 0.01, "{file:?}");
+        assert_eq!(file.gains.track_db(TrackId::Game), None);
 
         let target_off = SaveTarget {
             out_dir: dir.path().join("off"),
@@ -583,13 +722,14 @@ pub(crate) mod tests {
             seconds: 4,
             limit_bytes: Some(20_000_000),
             normalize: false,
+            balance: false,
         };
         let saved_off = save_clip(&ring, &tracks, &library, &target_off, press).unwrap();
         assert!(saved_off.loudness.is_none());
         assert!(!saved_off.summary().contains("audio"));
         saved_off.write_tracks(&library).unwrap().unwrap();
         let file = read_tracks(&tracks_path(&saved_off.path)).unwrap();
-        assert_eq!(file.gain_db, 0.0);
+        assert_eq!(file.gains.mix_db(), 0.0);
 
         // Tight limit below full clip size still drops GOPs and stays within `limit_bytes`.
         let tight_limit = (saved_on.bytes * 80) / 100;
@@ -599,6 +739,7 @@ pub(crate) mod tests {
             seconds: 4,
             limit_bytes: Some(tight_limit),
             normalize: true,
+            balance: false,
         };
         let saved_tight = save_clip(&ring, &tracks, &library, &target_tight, press).unwrap();
         assert!(saved_tight.gops_dropped >= 1);
@@ -867,6 +1008,7 @@ pub(crate) mod tests {
             seconds,
             limit_bytes: Some(limit_bytes),
             normalize: true,
+            balance: false,
         };
         let started = Instant::now();
         let saved =

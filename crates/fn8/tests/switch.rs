@@ -110,6 +110,7 @@ impl Buffer {
             seconds: source.seconds,
             limit_bytes: source.limit_bytes,
             normalize: false,
+            balance: false,
         };
         let save = if source.wait {
             save_clip

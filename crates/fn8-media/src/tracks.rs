@@ -18,6 +18,7 @@ use fn8_types::tracks::{GAIN_METADATA_KEY, LEVEL_FLOOR_DB, TrackId, TrackInfo};
 use rsmpeg::ffi;
 
 use crate::aac::AacEncoder;
+use crate::balance::{PcmPart, PcmSamples, SourcePcm, frames_at};
 use crate::error::{MediaError, ffmpeg_err};
 use crate::loudness::decode_aac_packets;
 use crate::mux::{
@@ -209,6 +210,49 @@ pub struct ClipTracks {
     pub end: Ticks,
 }
 
+impl ClipTracks {
+    /// The sound of each track for [`crate::balance`]: each block of the ring is a part with
+    /// its 16-bit samples (no copy). A block starts at its frame after `start` (rounded to
+    /// the nearest frame). A block that starts less than 1 frame from the end of the block
+    /// before it follows that block with no gap, as [`TrackRing::push`] defines it and as the
+    /// tracks file has it: the ring starts a new block each second, and 2 blocks that each
+    /// round to their own nearest frame can leave a hole of 1 frame between them.
+    pub fn sources(&self, start: Ticks) -> Vec<SourcePcm<'_>> {
+        self.tracks
+            .iter()
+            .map(|track| {
+                let ch = usize::from(track.channels);
+                let sr = track.sample_rate;
+                let one_frame = frame_time(Ticks::ZERO, 1, sr);
+                // The frame and the time after the last sample of the block before.
+                let mut end: Option<(i64, Ticks)> = None;
+                let parts = track
+                    .blocks
+                    .iter()
+                    .map(|block| {
+                        let at = match end {
+                            Some((at, time)) if (block.time - time).0.abs() < one_frame.0 => at,
+                            _ => frames_at(block.time - start, sr),
+                        };
+                        let frames = block.samples.len() / ch;
+                        end = Some((at + frames as i64, frame_time(block.time, frames, sr)));
+                        PcmPart {
+                            at,
+                            samples: PcmSamples::I16(&block.samples),
+                        }
+                    })
+                    .collect();
+                SourcePcm {
+                    id: track.id,
+                    sample_rate: sr,
+                    channels: track.channels,
+                    parts,
+                }
+            })
+            .collect()
+    }
+}
+
 /// The sound of one track.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TrackPcm {
@@ -298,10 +342,57 @@ pub struct TracksWritten {
     pub tracks: Vec<TrackInfo>,
 }
 
+/// The gains of a tracks file (`fn8_types::tracks`): the gain of the whole mix
+/// ([`GAIN_METADATA_KEY`]) and the gain of each track that `audio.balance` applied
+/// ([`TrackId::gain_key`]). A reader applies [`TrackGains::total_db`] to a track: the gain of
+/// the mix alone is not the gain of a track.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TrackGains {
+    mix_db: f64,
+    tracks: [Option<f64>; 4],
+}
+
+impl TrackGains {
+    /// The gains of a clip without `audio.balance`: `mix_db` for the mix (the gain of
+    /// `audio.normalize`, or 0), no gain of a track. The file gets no key of a track.
+    pub const fn mix_only(mix_db: f64) -> TrackGains {
+        TrackGains {
+            mix_db,
+            tracks: [None; 4],
+        }
+    }
+
+    /// These gains with `db` for track `id` (the file gets its key).
+    pub const fn with_track(mut self, id: TrackId, db: f64) -> TrackGains {
+        self.tracks[id.index()] = Some(db);
+        self
+    }
+
+    /// The gain in dB that a reader applies to track `id` before its lane volume: the gain of
+    /// the track plus the gain of the mix. The sum of the tracks, each with this gain, gives
+    /// the mix of the clip.
+    pub fn total_db(&self, id: TrackId) -> f64 {
+        self.mix_db + self.track_db(id).unwrap_or(0.0)
+    }
+
+    /// The gain in dB of the whole mix (`fn8_gain_db`). It is part of each
+    /// [`TrackGains::total_db`]; use it alone only to show or check the mix gain.
+    pub const fn mix_db(&self) -> f64 {
+        self.mix_db
+    }
+
+    /// The gain in dB of track `id` alone, or `None` when the file has no key for it (a file
+    /// from before `audio.balance`, or a clip saved with it off: the gain is 0).
+    pub const fn track_db(&self, id: TrackId) -> Option<f64> {
+        self.tracks[id.index()]
+    }
+}
+
 /// Writes the tracks file `out` (`fn8_types::tracks::tracks_path` of the clip): one AAC track
 /// for each track of `tracks` that has sound from `origin`, the QPC time of the first video
 /// frame of the clip (its time zero), to `tracks.end`. Each track has the title of its
-/// [`TrackId`]. The file metadata `fn8_gain_db` is `gain_db`, the loudness gain of the mix.
+/// [`TrackId`]. The file metadata holds `gains`: `fn8_gain_db` the gain of the mix, and
+/// [`TrackId::gain_key`] the gain of each track that has one (a number such as `+3.50`).
 ///
 /// Encodes the tracks ([`AacEncoder::new_track`]), writes `<out>.part` and renames it to
 /// `out`. Returns `None` and writes nothing when no track has sound in that time. On an
@@ -309,7 +400,7 @@ pub struct TracksWritten {
 pub fn write_tracks(
     tracks: &ClipTracks,
     origin: Ticks,
-    gain_db: f64,
+    gains: TrackGains,
     out: &Path,
 ) -> Result<Option<TracksWritten>, MediaError> {
     let mut encoded = Vec::with_capacity(tracks.tracks.len());
@@ -328,7 +419,7 @@ pub fn write_tracks(
     }
     let part = part_path(out)?;
     with_part_cleanup(&part, || {
-        mux_tracks(&kept, origin, gain_db, &part)?;
+        mux_tracks(&kept, origin, gains, &part)?;
         let bytes = std::fs::metadata(&part)
             .map_err(|source| MediaError::Io {
                 path: part.clone(),
@@ -375,7 +466,7 @@ struct PreparedTrackPacket<'a> {
 fn mux_tracks(
     kept: &[(&EncodedTrack, Vec<&Packet>)],
     origin: Ticks,
-    gain_db: f64,
+    gains: TrackGains,
     part: &Path,
 ) -> Result<(), MediaError> {
     let part_str = part
@@ -410,14 +501,17 @@ fn mux_tracks(
         ));
     }
 
-    let gain_key = CString::new(GAIN_METADATA_KEY).expect("the key has no NUL");
     // SAFETY: `guard.fmt_ctx` is a valid output context; its `metadata` is FFmpeg-owned.
     unsafe {
-        dict_set(
-            &raw mut (*guard.fmt_ctx).metadata,
-            &gain_key,
-            &format!("{gain_db:+.2}"),
-        )?;
+        let metadata = &raw mut (*guard.fmt_ctx).metadata;
+        let gain_key = CString::new(GAIN_METADATA_KEY).expect("the key has no NUL");
+        dict_set(metadata, &gain_key, &format!("{:+.2}", gains.mix_db))?;
+        for id in TrackId::ALL {
+            if let Some(db) = gains.track_db(id) {
+                let key = CString::new(id.gain_key()).expect("the key has no NUL");
+                dict_set(metadata, &key, &format!("{db:+.2}"))?;
+            }
+        }
     }
 
     let mut streams = Vec::with_capacity(kept.len());
@@ -576,8 +670,8 @@ fn mux_tracks(
 pub struct TracksFileInfo {
     /// The tracks in file order.
     pub tracks: Vec<TrackInfo>,
-    /// The loudness gain in dB that `audio.normalize` applied to the mix.
-    pub gain_db: f64,
+    /// The gains: the gain of the mix and of each track ([`TrackGains::total_db`]).
+    pub gains: TrackGains,
     /// The length of the file from the clip time zero.
     pub duration: Ticks,
 }
@@ -689,20 +783,33 @@ fn dict_get(dict: *const ffi::AVDictionary, key: &CStr) -> Option<String> {
     }
 }
 
-/// Reads the tracks, the gain and the length of the tracks file `path`.
+/// Reads the tracks, the gains and the length of the tracks file `path`. A file without the
+/// key of a track has no gain for that track (0 dB).
 pub fn read_tracks(path: &Path) -> Result<TracksFileInfo, MediaError> {
     let file = InputFile::open(path)?;
-    let gain_key = CString::new(GAIN_METADATA_KEY).expect("the key has no NUL");
+    let number = |key: &str| -> Option<f64> {
+        let key = CString::new(key).expect("the key has no NUL");
+        // SAFETY: `file.ctx` is open.
+        let metadata = unsafe { (*file.ctx).metadata };
+        dict_get(metadata, &key).and_then(|v| v.trim().parse::<f64>().ok())
+    };
+    let mix_db = number(GAIN_METADATA_KEY).ok_or_else(|| {
+        MediaError::InvalidConfig(format!(
+            "{} has no {GAIN_METADATA_KEY} metadata",
+            path.display()
+        ))
+    })?;
+    let gains =
+        TrackId::ALL
+            .into_iter()
+            .fold(TrackGains::mix_only(mix_db), |gains, id| {
+                match number(id.gain_key()) {
+                    Some(db) => gains.with_track(id, db),
+                    None => gains,
+                }
+            });
     // SAFETY: `file.ctx` is open.
-    let (metadata, duration) = unsafe { ((*file.ctx).metadata, (*file.ctx).duration) };
-    let gain_db = dict_get(metadata, &gain_key)
-        .and_then(|v| v.trim().parse::<f64>().ok())
-        .ok_or_else(|| {
-            MediaError::InvalidConfig(format!(
-                "{} has no {GAIN_METADATA_KEY} metadata",
-                path.display()
-            ))
-        })?;
+    let duration = unsafe { (*file.ctx).duration };
     // SAFETY: Pure rational rescale from `AV_TIME_BASE` units.
     let duration = unsafe {
         ffi::av_rescale_q(
@@ -716,7 +823,7 @@ pub fn read_tracks(path: &Path) -> Result<TracksFileInfo, MediaError> {
     };
     Ok(TracksFileInfo {
         tracks: file.tracks().into_iter().map(|(_, info)| info).collect(),
-        gain_db,
+        gains,
         duration: Ticks(duration),
     })
 }
