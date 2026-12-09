@@ -1,6 +1,6 @@
 # Clip sound balance: the sources and the friends (WP-A7)
 
-Status: research, 2026-12-09. No product code changed. The data are the 14 clips of the owner that have a tracks file, named `c01` to `c14` (oldest first). The clips, the examples, the tables and the tools stay on the PC of the owner, outside git. Section 11 is the review by the integrator. It corrects the level of the microphone (3 LU, point 2.1) and the cause in section 4.4 (point 2.3).
+Status: research, 2026-12-09. Sections 1 to 11 changed no product code. The data are the 14 clips of the owner that have a tracks file, named `c01` to `c14` (oldest first). The clips, the examples, the tables and the tools stay on the PC of the owner, outside git. Section 11 is the review by the integrator. It corrects the level of the microphone (3 LU, point 2.1) and the cause in section 4.4 (point 2.3). Section 12 is the build of the rule for the sources (`Balance`) after the owner heard the examples, and its review.
 
 ## 1. The question and the answer
 
@@ -452,3 +452,46 @@ The integrator checked the work with its own tools (private, outside git). Each 
       4. The switches of the encoder at a save (point 2.4).
    3. The place stays as section 8.4 advises: at a save, from the sound of the track ring, with 1 encode. Not measured: the save time in fn8, and the cost of the encode at the automatic saves of Highlights.
    4. From now on, a level of a source is its level as the source plays in the mix, on 2 channels.
+
+## 12. The build: `Balance` (2026-12-09)
+
+The owner heard 6 files of the listening set and answered. Then 2 packages built the rule for the sources: WP-A8 (the engine) and WP-U13 (the switch in Settings). Each number in this section is from a run of the integrator, if the text does not say other. A waveform SNR is a proxy, as in section 4.
+
+1. The answers of the owner.
+   1. The game against the voices: "Files 2 and 3 are both good. I hear no clear difference." File 2 had `S-eq`, and file 3 had `S-voice`. The owner did not choose file 1, the recording.
+   2. Each friend equally loud: "I hear no difference." So rule F1 is not built.
+   3. The game alone with +30 dB: "Good."
+   4. Then: "Build the rule for the sources (my advice). Agents build it into fn8. I get a test package and test 1 session." The switch has the name `Balance`.
+
+2. Decisions of the integrator before the build.
+   1. The product rule is `S-eq` with each source measured as it plays (point 2.1 of section 11): the rule of the files that the owner heard. No number changed. Point 4.2 of section 11 asked for 4 measurements before a build. They did not run, because the owner heard this rule and chose it. They stay open for a later change of the rule.
+   2. A fact about step 7 of rule S, from the reference on the 14 clips. The loop ends only when the limiter changes no sample at all: after 1 to 8 steps of 1 dB. One peak over the ceiling counts as about 0.9 s of changed samples, because the release ends slowly and the test counts each change over 1e-7. That is more than 1% of a clip of 30 s. So the rule changes a clip by plain gains only, and the results are at -24 to -18 LUFS, with peaks at -2.0 to -1.1 dBFS.
+   3. The place is the save of a clip (`fn8::save::write_clip`), before the size check. The key press and the automatic save of Highlights both pass there. The rule reads the 16-bit sound of the track ring, and fn8 encodes the new mix 1 time with the coder `fast` and intensity stereo off (point 2.4 of section 11).
+   4. `audio.balance` is off by default. While it is on, `audio.normalize` has no effect (`AudioConfig::loudness_step`).
+   5. The tracks file keeps each track as recorded. Its metadata holds the gain of the mix (`fn8_gain_db`) and the gain of each track (`fn8_gain_db_game`, `_discord`, `_music`, `_mic`). The export and the app apply both to a track. So the editor shows and plays the balanced levels, as the clip plays. A file with no track key reads as before.
+
+3. What the review checked.
+   1. The rule against the reference on the 14 clips of the owner: 14 of 14 pass. The steps are equal (1 to 8), and each source has the same answer of the test for real sound. The largest differences: a gain 2.2e-13 dB, the mix gain 3.7e-7 dB, the loudness of the result 3.6e-7 LU, the last share of the limiter 0.
+   2. The 6 test clips made by code. The reference of the integrator gives the constants of the test (the largest difference is 0.00004 dB, the rounding of the constants).
+   3. A null test with the sound that the owner heard. For the 4 clips of the listening set, the mix of the Rust rule is the `S-eq` listening file times 1 gain: -0.01 dB for 3 clips, and -1.02 dB for `c09`, whose file was made 1 LU quieter (point 3.2 of section 11). The rest after the fit is 35 to 43 dB under the mix. That rest is the AAC coding of the listening file. So fn8 makes the sound that the owner heard.
+   4. The limiter moved to `fn8-media` and became 1 streaming pass. The test keeps a copy of the code of before the move, and the integrator compared that copy with the old code (equal text). On 3 hash sounds, 8 shapes and 300 sounds from a fixed seed the output is equal bit for bit, and the count of the changed values is the count on a limited copy.
+   5. The save (tests of the package, run again). The sound of a clip with `Balance` is the sum of the tracks with the gains of the report: a waveform SNR of 48.8 dB against the sum of the test, and 27.6 dB at most with 1 gain wrong by 1 dB (numbers of the delegate, the limit is 38 dB). A click is at its time within 1 ms. The tracks decode to the same samples as with `Balance` off. With both switches off the clip has the live packets, byte for byte.
+   6. The cost, in a release build, while a game ran on the same PC (so the numbers are high and noisy). The save of a clip of 30 s with 4 tracks and 256 kbps sound, the median of 5: 27 ms with no sound step, 557 ms with `Loudness`, 619 ms with `Balance`. A clip of 60 s: 1009 ms and 1205 ms. A clip of 120 s: 3292 ms and 2746 ms. The rule alone takes 135 ms for 30 s. Section 8.1 guessed 20 to 50 ms.
+   7. The switch. The check of the row passes. 6 wrong versions of the row give 9 failures of that check.
+
+4. What the review changed.
+   1. A save with `Balance` gave no clip when the rule failed. Now the clip keeps its live sound, and the save line says `balance failed`.
+   2. The rule placed each block of the track ring at its own nearest frame. 2 blocks whose times differ by a part of a frame could leave a hole of 1 frame. A block that starts less than 1 frame from the end of the block before it now follows that block with no gap. [INFERENCE, from the code of the mixer] The blocks of 1 recording have times on 1 frame grid, so the hole needed a new start of the sound capture inside the clip.
+   3. 3 doc comments said that the app gives a track the loudness gain of the mix. It gives the total gain of the track.
+
+5. Where the product rule differs from the reference.
+   1. The limiter of fn8 computes in 32-bit floats. After a limited peak its gain stops about 0.001 dB under 1 and stays there. So each later sample over about -61 dBFS counts as changed, and 1 limited peak before the last 1% of a clip gives a step. The reference computes in 64-bit floats, and there 1 peak counts as about 0.9 s. For a clip of 30 s both give the same steps (14 of 14 clips, 6 of 6 test clips). [INFERENCE, not run] For a clip of 120 s the reference accepts 1 limited peak (0.9 s is 0.75% of it), and fn8 takes 1 more step of 1 dB.
+   2. A track that starts late. fn8 places it at its time. The reference starts each decoded track at 0. No clip of the owner has such a track.
+   3. The gap fill of the speech test is 12 frames (0.24 s), as the reference code rounds it.
+
+6. Not verified.
+   1. Nobody heard a clip that fn8 made with the rule. The owner decides in a test session.
+   2. The FPS cost of a save with the rule while a game runs: about 0.1 s of rule and 0.4 s of encode on 1 core for a clip of 30 s. The automatic saves of Highlights have the same cost.
+   3. The recorder with the rule on a real game.
+   4. A save of a clip of 60 s or more takes more than 1 s with the rule.
+   5. The 4 points of section 11, point 4.2: the level of the result, a peak limit for each source, the encoder switches by ear, and the test of F1.
