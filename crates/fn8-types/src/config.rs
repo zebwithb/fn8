@@ -288,8 +288,11 @@ pub struct AudioConfig {
     /// [`DEFAULT_AUDIO_BITRATE`].
     pub bitrate: u32,
     /// Raise or lower the clip sound to a common loudness when a clip is saved (one gain for
-    /// the whole clip, never above the peak ceiling). Games and voice apps often render far
-    /// below what the owner hears after mixer software such as SteelSeries Sonar. On by default.
+    /// the whole clip, never above the peak ceiling). The step decodes the sound of the clip
+    /// and encodes it a second time. Off by default. The owner (2026-12-09): "loudness should
+    /// be default off, might mess it up too much". With it off, a clip keeps the level that
+    /// each program renders. That level can be far below what the owner hears after mixer
+    /// software such as SteelSeries Sonar.
     pub normalize: bool,
 }
 
@@ -302,7 +305,7 @@ impl Default for AudioConfig {
             discord_voice: true,
             music: true,
             bitrate: DEFAULT_AUDIO_BITRATE,
-            normalize: true,
+            normalize: false,
         }
     }
 }
@@ -615,7 +618,7 @@ mod tests {
         assert_eq!(c.hotkey.save_vk, VK_F8);
         assert!(c.audio.microphone);
         assert!(c.audio.discord_voice);
-        assert!(c.audio.normalize);
+        assert!(!c.audio.normalize);
         assert_eq!(c.storage.cap_bytes, None);
         assert!(c.updates.check_online);
         assert!(!c.subtitles.auto);

@@ -369,7 +369,7 @@ answer = 42
                 discord_voice: false,
                 music: false,
                 bitrate: 96_000,
-                normalize: false,
+                normalize: true,
             },
             hotkey: HotkeyConfig { save_vk: 0x78 },
             confirm: ConfirmConfig {
@@ -516,7 +516,7 @@ microphone = false
 microphone_device = \"{0.0.1.00000000}.{fn8-test-mic}\"
 discord_voice = false
 bitrate = 96000
-normalize = false
+normalize = true
 
 [hotkey]
 save_vk = 120 # F9

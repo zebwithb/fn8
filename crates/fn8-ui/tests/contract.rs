@@ -883,7 +883,7 @@ microphone = false
 microphone_device = \"{0.0.1.00000000}.{fn8-test-mic}\"
 discord_voice = false
 bitrate = 96000
-normalize = false
+normalize = true
 
 [hotkey]
 save_vk = 120 # F9

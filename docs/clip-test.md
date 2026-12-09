@@ -146,7 +146,7 @@ Add these flags to the command of Part B, step 1:
 | `--no-tray` | No system tray icon. |
 | `--mic off` | No microphone in the clip. |
 | `--discord off` | No Discord voice chat in the clip. |
-| `--normalize off` | Do not adjust the clip volume on save. |
+| `--normalize on` | Set each clip to a common loudness on save. Off by default. |
 
 When fn8 records a game, the clip has the sound of that game and the Discord voice chat. Other sound of the PC stays out. Your microphone is also in the clip, unless you add `--mic off`.
 
