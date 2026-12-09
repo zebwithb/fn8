@@ -46,7 +46,7 @@
   },
   "ui": {
     "theme": "dark",
-    "wait_for_game": false,
+    "wait_for_game": true,
     "subtitle_style": null,
     "subtitles_workspace": {
       "clip_lanes_unfolded": false,

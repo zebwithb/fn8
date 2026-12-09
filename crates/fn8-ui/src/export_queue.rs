@@ -10,8 +10,9 @@
 //!   job starts.
 //! - [`ExportQueue::retry`]: a failed or cancelled job joins the end of the queue again with
 //!   the request and the config of its first add. The old row goes away.
-//! - `Wait for game` (`ui.wait_for_game`, owner yes 2026-12-06): while it is on and the
-//!   recorder records a game (the state is buffering or saving, and the status names a game),
+//! - `Wait for game` (`ui.wait_for_game`, owner yes 2026-12-06, on by default since 2026-12-09):
+//!   while it is on and the recorder records a game (the state is buffering or saving, and the
+//!   status names a game),
 //!   no new job starts; a running job finishes. The worker looks again each second and at each
 //!   [`ExportQueue::wake`]. [`ExportQueue::run_now`] lets the jobs that wait at that moment
 //!   start, also while the game records.
@@ -1228,6 +1229,11 @@ mod tests {
         /// `fakes[i]`.
         fn new(fakes: &[Fake]) -> Self {
             let backend = Arc::new(MockBackend::new());
+            // The sample status records a game. The bench tests the queue without `Wait for
+            // game` (on by default); a test turns it on with [`Bench::wait_for_game`].
+            let mut config = backend.read_config().unwrap();
+            config.ui.wait_for_game = false;
+            backend.write_config(&config).unwrap();
             let sample: Vec<LibraryClip> = backend
                 .list_clips(&ClipFilter::default())
                 .unwrap()
@@ -2479,8 +2485,7 @@ mod tests {
             "off by default"
         );
         auto_on(&bench);
-        let config = bench.backend.read_config().unwrap();
-        assert!(!config.ui.wait_for_game);
+        bench.wait_for_game(false);
         let status = bench.backend.status().unwrap().unwrap();
         assert!(status.game.is_some(), "the sample status records a game");
         let before = bench.backend.clip(&clip).unwrap();

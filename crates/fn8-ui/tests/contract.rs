@@ -995,7 +995,7 @@ fn old_settings_survive_the_advanced_settings() {
     config.clip.resolution = Resolution::P1080;
     config.advanced.enabled = true;
     config.advanced.size_mode = SizeMode::Quality;
-    config.ui.wait_for_game = true;
+    config.ui.wait_for_game = false;
     write_config_file(&path, &config).unwrap();
 
     let reloaded = read_config_file(&path).unwrap();

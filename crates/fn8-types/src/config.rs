@@ -411,13 +411,13 @@ pub enum Theme {
 }
 
 /// Settings that only `fn8-ui.exe` reads. The recorder ignores them.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UiConfig {
     pub theme: Theme,
     /// The export queue starts no job while fn8 records a game, so an export never lowers
-    /// the FPS (`Wait for game`, design v2 section 15.14; owner yes 2026-12-06). Off by
-    /// default.
+    /// the FPS (`Wait for game`, design v2 section 15.14; owner yes 2026-12-06). On by
+    /// default (owner 2026-12-09). A stored `false` stays.
     pub wait_for_game: bool,
     /// The last subtitle style that the user set (`design/v2/spec.md` section 18.8 rule 8).
     /// New subtitles get it. `None`: the default style.
@@ -425,6 +425,17 @@ pub struct UiConfig {
     /// The layout of the workspace `Subtitles` (section 22.4 rule 6). A fold is no edit of a
     /// clip: the next clip opens the workspace with this layout.
     pub subtitles_workspace: SubtitlesWorkspace,
+}
+
+impl Default for UiConfig {
+    fn default() -> Self {
+        UiConfig {
+            theme: Theme::default(),
+            wait_for_game: true,
+            subtitle_style: None,
+            subtitles_workspace: SubtitlesWorkspace::default(),
+        }
+    }
 }
 
 /// The folds of the workspace `Subtitles` (section 22.5). At first, each lane is folded.

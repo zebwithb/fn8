@@ -410,6 +410,12 @@ interface MockVersion {
   target: ExportTarget;
 }
 
+/** The config with `Wait for game` off (the mock's sample status records a game). */
+function withoutWaitForGame(config: Config): Config {
+  config.ui.wait_for_game = false;
+  return config;
+}
+
 /** True for an unfinished Save of the clip at `path` (fn8_ui export_queue `Entry::is_save_of`). */
 function isSaveOf(job: MockJob, path: string): boolean {
   return job.request.output === "save" && job.request.clip_path === path && (job.info.state.kind === "queued" || job.info.state.kind === "running");
@@ -457,7 +463,9 @@ export class MockBackend implements Backend {
   /** The originals of the clips (`edited` and `last_target` stay `null` here: `card` adds them). */
   private clips: ClipMeta[] = structuredClone(clipsFixture) as ClipMeta[];
   private deleted = new Map<string, ClipMeta>();
-  private config: Config = structuredClone(configFixture) as Config;
+  // The sample status records a game, and `Wait for game` is on by default: the mock turns it
+  // off so its jobs run, as the Rust test bench of the queue does (`queue-waiting` turns it on).
+  private config: Config = withoutWaitForGame(structuredClone(configFixture) as Config);
   private firstRun = false;
   private handlers = new Set<(event: UiEvent) => void>();
   private scenarioSent = false;
