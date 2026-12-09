@@ -103,7 +103,7 @@ pub use encoder::{HwFrame, VideoEncoder};
 pub use error::EncodeError;
 pub use pipeline::{PipelineStats, VideoPipeline};
 pub use settings::{
-    EncoderFamily, EncoderOptions, EncoderSettings, QualityScale, RateControl, VENDOR_AMD,
-    VENDOR_NVIDIA, quality_ceiling,
+    EncoderFamily, EncoderOptions, EncoderSettings, NvencPreset, QualityScale, RateControl,
+    VENDOR_AMD, VENDOR_NVIDIA, quality_ceiling,
 };
 pub use tap::{MAX_RECTS, RegionTap, TapPicture, TapReceiver, TapRects, TapSample, TapStats};

@@ -246,10 +246,7 @@ fn capture_one_frame(
     let session = CaptureSession::start(
         device,
         target,
-        CaptureOptions {
-            cursor,
-            output_fps: 60,
-        },
+        CaptureOptions::new(cursor, 60),
         move |frame| {
             let _ = tx.try_send(frame);
         },

@@ -165,6 +165,68 @@ pub struct EncoderOptions {
     pub private: Vec<(&'static str, String)>,
 }
 
+/// Explicit NVENC preset (`p1` fastest to `p7` slowest) for tests and A/B experiments.
+///
+/// When [`EncoderSettings::nvenc_preset`] is `None`, [`EncoderSettings::speed`] chooses the
+/// preset (`Fast` -> `p3`, `Balanced` -> `p5`, `Slow` -> `p7`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum NvencPreset {
+    /// Fastest preset (`p1`).
+    P1,
+    /// Very fast preset (`p2`).
+    P2,
+    /// Fast preset (`p3`).
+    P3,
+    /// Medium preset (`p4`).
+    P4,
+    /// Balanced preset (`p5`, the default).
+    P5,
+    /// Slower preset (`p6`).
+    P6,
+    /// Slowest preset (`p7`).
+    P7,
+}
+
+impl NvencPreset {
+    /// All NVENC presets from `p1` to `p7`.
+    pub const ALL: [Self; 7] = [
+        Self::P1,
+        Self::P2,
+        Self::P3,
+        Self::P4,
+        Self::P5,
+        Self::P6,
+        Self::P7,
+    ];
+
+    /// The FFmpeg `preset` option value (`"p1"` to `"p7"`).
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::P1 => "p1",
+            Self::P2 => "p2",
+            Self::P3 => "p3",
+            Self::P4 => "p4",
+            Self::P5 => "p5",
+            Self::P6 => "p6",
+            Self::P7 => "p7",
+        }
+    }
+
+    /// Parses `"p1"` through `"p7"` (ASCII case-insensitive).
+    pub fn parse(text: &str) -> Option<Self> {
+        match text.to_ascii_lowercase().as_str() {
+            "p1" => Some(Self::P1),
+            "p2" => Some(Self::P2),
+            "p3" => Some(Self::P3),
+            "p4" => Some(Self::P4),
+            "p5" => Some(Self::P5),
+            "p6" => Some(Self::P6),
+            "p7" => Some(Self::P7),
+            _ => None,
+        }
+    }
+}
+
 /// Encoder settings.
 ///
 /// Fixed by fn8 (`docs/PLAN.md` section 5.4): VBR with `maxrate` = `bitrate` and `bufsize` =
@@ -186,6 +248,8 @@ pub struct EncoderSettings {
     pub b_frames: u32,
     /// Encoder speed against quality.
     pub speed: EncoderSpeed,
+    /// Optional explicit NVENC preset override (`p1`..`p7`). `None` uses `speed` (default `p5`).
+    pub nvenc_preset: Option<NvencPreset>,
 }
 
 impl EncoderSettings {
@@ -199,6 +263,7 @@ impl EncoderSettings {
             gop_frames: output.fps,
             b_frames: 0,
             speed: EncoderSpeed::Balanced,
+            nvenc_preset: None,
         }
     }
 
@@ -235,14 +300,15 @@ impl EncoderSettings {
         let mut set = |key: &'static str, value: &str| private.push((key, value.to_string()));
         match self.family {
             EncoderFamily::Nvenc => {
-                set(
-                    "preset",
+                let preset = self.nvenc_preset.map_or(
                     match self.speed {
                         EncoderSpeed::Fast => "p3",
                         EncoderSpeed::Balanced => "p5",
                         EncoderSpeed::Slow => "p7",
                     },
+                    NvencPreset::as_str,
                 );
+                set("preset", preset);
                 set("tune", "hq");
                 set("rc", "vbr");
                 if let RateControl::Quality(q) = self.rate {
@@ -606,5 +672,30 @@ mod tests {
             .validate()
             .is_err()
         );
+    }
+
+    #[test]
+    fn explicit_nvenc_presets_p1_to_p7_are_reachable() {
+        for (preset, expected) in NvencPreset::ALL
+            .into_iter()
+            .zip(["p1", "p2", "p3", "p4", "p5", "p6", "p7"])
+        {
+            assert_eq!(NvencPreset::parse(expected), Some(preset));
+            let settings = EncoderSettings {
+                nvenc_preset: Some(preset),
+                ..EncoderSettings::new(
+                    EncoderFamily::Nvenc,
+                    output(1920, 1080, 60),
+                    RateControl::Bitrate(4_938_666),
+                )
+            };
+            let options = settings.options();
+            assert!(
+                pairs(&options).contains(&("preset", expected)),
+                "{preset:?}"
+            );
+        }
+        assert_eq!(NvencPreset::parse("p0"), None);
+        assert_eq!(NvencPreset::parse("p8"), None);
     }
 }

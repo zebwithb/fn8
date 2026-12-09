@@ -32,14 +32,19 @@
 //!   `explorer.exe`: its own sound would bring theirs.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use fn8_types::tracks::TrackId;
 use wasapi::{AudioSessionManager, DeviceEnumerator, Direction, SessionState};
+use windows::Win32::System::Threading::{
+    GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN,
+};
 
 use crate::discord::{
-    AppRoot, ProcessInfo, find_app_roots, find_discord_roots, is_discord_exe,
-    list_running_processes,
+    AppRoot, ProcessInfo, find_app_roots, is_discord_exe, list_running_processes,
 };
 
 /// Executable names of the apps whose sound goes into the `Music` track: music players and
@@ -232,6 +237,35 @@ impl<'a> ProcessTree<'a> {
     fn depth(&self, pid: u32) -> usize {
         self.chain(pid).count()
     }
+
+    /// Finds the root processes matching `is_member` using this tree's existing PID map,
+    /// avoiding rebuilding a separate `HashMap` per category.
+    fn find_roots(
+        &self,
+        processes: &[ProcessInfo],
+        is_member: impl Fn(&str) -> bool,
+    ) -> Vec<AppRoot> {
+        let mut roots: Vec<AppRoot> = processes
+            .iter()
+            .filter(|p| p.pid != 0 && is_member(&p.exe))
+            .filter(|p| {
+                if p.parent_pid == p.pid {
+                    return true;
+                }
+                match self.get(p.parent_pid) {
+                    Some(parent) => !parent.exe.eq_ignore_ascii_case(&p.exe),
+                    None => true,
+                }
+            })
+            .map(|p| AppRoot {
+                pid: p.pid,
+                exe: p.exe.clone(),
+            })
+            .collect();
+        roots.sort_by_key(|r| r.pid);
+        roots.dedup_by_key(|r| r.pid);
+        roots
+    }
 }
 
 /// The app trees to attach, each with its track, so that no app is in two tracks.
@@ -266,14 +300,14 @@ pub fn route_sources(
     };
 
     if rules.discord {
-        for root in find_discord_roots(processes) {
+        for root in tree.find_roots(processes, is_discord_exe) {
             if tree.class(root.pid, rules.own_pid) == AppClass::Discord {
                 take(root.pid, &root.exe, TrackId::Discord, &mut taken);
             }
         }
     }
     if rules.music {
-        for root in find_music_roots(processes) {
+        for root in tree.find_roots(processes, is_music_exe) {
             if tree.class(root.pid, rules.own_pid) == AppClass::Music {
                 take(root.pid, &root.exe, TrackId::Music, &mut taken);
             }
@@ -318,16 +352,143 @@ pub fn route_sources(
 /// What the capture reads of the system: the processes and the audio sessions. Live: a
 /// process snapshot and the session lists of the render devices. Tests use a fake.
 pub(crate) trait SystemView {
-    /// The running processes. Empty when the snapshot fails.
+    /// The running processes synchronously. Empty when the snapshot fails.
     fn processes(&mut self) -> Vec<ProcessInfo>;
+    /// Requests a background process scan when supported. Returns `true` if queued
+    /// asynchronously (delivered later by [`SystemView::poll_processes`]), or `false` to
+    /// fall back to [`SystemView::processes`].
+    fn request_processes(&mut self) -> bool {
+        false
+    }
+    /// Returns a completed asynchronous process snapshot if one is ready.
+    fn poll_processes(&mut self) -> Option<Vec<ProcessInfo>> {
+        None
+    }
     /// The audio sessions of all active render devices.
     fn sessions(&mut self) -> Vec<AudioSession>;
+}
+
+struct ScanShared {
+    state: Mutex<ScanState>,
+    wake: Condvar,
+    ready: AtomicBool,
+}
+
+struct ScanState {
+    stop: bool,
+    requested: u64,
+    latest: Option<Vec<ProcessInfo>>,
+}
+
+/// Low-priority background thread that runs `CreateToolhelp32Snapshot` off `fn8-audio`.
+struct BackgroundProcessScanner {
+    shared: Arc<ScanShared>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl BackgroundProcessScanner {
+    fn spawn<F>(mut scan: F) -> Result<Self, std::io::Error>
+    where
+        F: FnMut() -> Vec<ProcessInfo> + Send + 'static,
+    {
+        let shared = Arc::new(ScanShared {
+            state: Mutex::new(ScanState {
+                stop: false,
+                requested: 0,
+                latest: None,
+            }),
+            wake: Condvar::new(),
+            ready: AtomicBool::new(false),
+        });
+        let worker_shared = Arc::clone(&shared);
+        let worker = thread::Builder::new()
+            .name("fn8-audio-scan".to_owned())
+            .spawn(move || {
+                // SAFETY: Setting the current thread to background scheduling mode is valid
+                // for any thread; if Windows rejects it, we continue at normal priority.
+                let _ =
+                    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };
+                let mut seen = 0u64;
+                loop {
+                    let target = {
+                        let mut guard = worker_shared
+                            .state
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner());
+                        while !guard.stop && guard.requested == seen {
+                            guard = worker_shared
+                                .wake
+                                .wait(guard)
+                                .unwrap_or_else(|p| p.into_inner());
+                        }
+                        if guard.stop {
+                            return;
+                        }
+                        guard.requested
+                    };
+                    let processes = scan();
+                    {
+                        let mut guard = worker_shared
+                            .state
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner());
+                        if guard.stop {
+                            return;
+                        }
+                        guard.latest = Some(processes);
+                        worker_shared.ready.store(true, Ordering::Release);
+                    }
+                    seen = target;
+                }
+            })?;
+        Ok(Self {
+            shared,
+            worker: Some(worker),
+        })
+    }
+
+    fn request(&self) {
+        let mut guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        guard.requested = guard.requested.wrapping_add(1);
+        self.shared.wake.notify_one();
+    }
+
+    fn poll(&self) -> Option<Vec<ProcessInfo>> {
+        if !self.shared.ready.load(Ordering::Acquire) {
+            return None;
+        }
+        let mut guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        self.shared.ready.store(false, Ordering::Release);
+        guard.latest.take()
+    }
+}
+
+impl Drop for BackgroundProcessScanner {
+    fn drop(&mut self) {
+        {
+            let mut guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+            guard.stop = true;
+            self.shared.wake.notify_all();
+        }
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+fn scan_live_processes() -> Vec<ProcessInfo> {
+    list_running_processes().unwrap_or_else(|err| {
+        tracing::warn!("failed to enumerate processes for the app scan: {err}");
+        Vec::new()
+    })
 }
 
 /// The live [`SystemView`]. Create and use it on the audio thread (COM objects).
 pub(crate) struct LiveView {
     managers: Vec<AudioSessionManager>,
     devices_due: Option<Instant>,
+    scanner: Option<BackgroundProcessScanner>,
+    scanner_failed: bool,
 }
 
 impl LiveView {
@@ -336,6 +497,8 @@ impl LiveView {
         LiveView {
             managers: Vec::new(),
             devices_due: None,
+            scanner: None,
+            scanner_failed: false,
         }
     }
 
@@ -365,10 +528,33 @@ impl LiveView {
 
 impl SystemView for LiveView {
     fn processes(&mut self) -> Vec<ProcessInfo> {
-        list_running_processes().unwrap_or_else(|err| {
-            tracing::warn!("failed to enumerate processes for the app scan: {err}");
-            Vec::new()
-        })
+        scan_live_processes()
+    }
+
+    fn request_processes(&mut self) -> bool {
+        if self.scanner.is_none() && !self.scanner_failed {
+            match BackgroundProcessScanner::spawn(scan_live_processes) {
+                Ok(scanner) => self.scanner = Some(scanner),
+                Err(err) => {
+                    tracing::warn!(
+                        "cannot start background process scanner ({err}); scanning on audio thread"
+                    );
+                    self.scanner_failed = true;
+                }
+            }
+        }
+        if let Some(scanner) = &self.scanner {
+            scanner.request();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn poll_processes(&mut self) -> Option<Vec<ProcessInfo>> {
+        self.scanner
+            .as_ref()
+            .and_then(BackgroundProcessScanner::poll)
     }
 
     fn sessions(&mut self) -> Vec<AudioSession> {
@@ -436,6 +622,11 @@ impl AppPlanner for AppRouter {
     fn wanted(&mut self, now: Instant, keep: &[u32], force: bool) -> Option<Vec<AppSource>> {
         let due = |at: Option<Instant>| force || at.is_none_or(|at| now >= at);
         let mut changed = false;
+        if let Some(processes) = self.view.poll_processes() {
+            self.processes = processes;
+            changed = true;
+        }
+        let initial_scan = self.process_due.is_none();
         let mut scan_processes = due(self.process_due);
         if self.rules.desktop && due(self.session_due) {
             self.session_due = Some(now + SESSION_POLL_INTERVAL);
@@ -457,8 +648,10 @@ impl AppPlanner for AppRouter {
         }
         if scan_processes {
             self.process_due = Some(now + PROCESS_RESCAN_INTERVAL);
-            self.processes = self.view.processes();
-            changed = true;
+            if initial_scan || !self.view.request_processes() {
+                self.processes = self.view.processes();
+                changed = true;
+            }
         }
         changed.then(|| route_sources(&self.processes, &self.sessions, keep, &self.rules))
     }
@@ -760,5 +953,90 @@ mod tests {
                 .is_some()
         );
         assert_eq!(view.borrow().session_reads, 0);
+    }
+
+    struct AsyncFakeView {
+        initial: Vec<ProcessInfo>,
+        scanner: BackgroundProcessScanner,
+    }
+
+    impl SystemView for AsyncFakeView {
+        fn processes(&mut self) -> Vec<ProcessInfo> {
+            self.initial.clone()
+        }
+
+        fn request_processes(&mut self) -> bool {
+            self.scanner.request();
+            true
+        }
+
+        fn poll_processes(&mut self) -> Option<Vec<ProcessInfo>> {
+            self.scanner.poll()
+        }
+
+        fn sessions(&mut self) -> Vec<AudioSession> {
+            Vec::new()
+        }
+    }
+
+    #[test]
+    fn background_scanner_runs_off_audio_thread_and_delivers_updates() {
+        let caller_id = thread::current().id();
+        let scan_thread_id = Arc::new(Mutex::new(None));
+        let recorded_id = Arc::clone(&scan_thread_id);
+        let updated = {
+            let mut list = desktop();
+            list.push(p(777, 100, "DiscordPTB.exe"));
+            list
+        };
+        let scanner = BackgroundProcessScanner::spawn(move || {
+            *recorded_id.lock().unwrap() = Some(thread::current().id());
+            updated.clone()
+        })
+        .expect("spawn scanner");
+        let view = AsyncFakeView {
+            initial: desktop(),
+            scanner,
+        };
+        let mut router = AppRouter::new(rules(Some(220), false), Box::new(view));
+        let t0 = Instant::now();
+
+        // First call scans synchronously so startup attaches initial sources immediately.
+        let initial = router
+            .wanted(t0, &[], true)
+            .expect("initial scan routes immediately");
+        assert_eq!(initial.len(), 3);
+        assert!(scan_thread_id.lock().unwrap().is_none());
+
+        // 5 s later: queues background scan without blocking; poll picks up the new DiscordPTB.
+        assert!(
+            router
+                .wanted(t0 + PROCESS_RESCAN_INTERVAL, &[], false)
+                .is_none()
+        );
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut delivered = None;
+        while Instant::now() < deadline {
+            if let Some(sources) = router.wanted(
+                t0 + PROCESS_RESCAN_INTERVAL + Duration::from_millis(10),
+                &[],
+                false,
+            ) {
+                delivered = Some(sources);
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        let delivered = delivered.expect("background scan must deliver updated sources");
+        assert!(
+            delivered
+                .iter()
+                .any(|s| s.pid == 777 && s.track == TrackId::Discord)
+        );
+        let worker_id = scan_thread_id.lock().unwrap().expect("background scan ran");
+        assert_ne!(
+            worker_id, caller_id,
+            "process scan must run off the caller (audio) thread"
+        );
     }
 }

@@ -430,6 +430,13 @@ impl VideoEncoder {
         Ok(())
     }
 
+    /// True when the next [`VideoEncoder::encode`] call will repeat the last sent frame
+    /// because the bitrate guard is over budget. Callers can skip allocating a pool frame and
+    /// converting the new picture on that tick.
+    pub fn will_hold(&self) -> bool {
+        self.output.guard.over() && self.has_last
+    }
+
     /// Frames that the bitrate budget replaced with a repeat of the last frame, so far.
     pub fn frames_held(&self) -> u64 {
         self.frames_held

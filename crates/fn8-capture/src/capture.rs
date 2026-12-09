@@ -65,13 +65,63 @@ impl CaptureTarget {
     }
 }
 
+/// Ratio of WGC `MinUpdateInterval` to the output frame interval (`1 / output_fps`).
+///
+/// The default is `1 / 2` (half the output frame interval, e.g. 8.33 ms at 60 fps).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UpdateIntervalRatio {
+    /// Numerator of the ratio (must be non-zero).
+    pub num: u32,
+    /// Denominator of the ratio (must be non-zero).
+    pub den: u32,
+}
+
+impl UpdateIntervalRatio {
+    /// Default ratio: half of the output frame interval (`1 / 2`).
+    pub const DEFAULT: Self = Self { num: 1, den: 2 };
+
+    /// Creates a ratio `num / den`, returning `None` when either value is zero.
+    pub const fn new(num: u32, den: u32) -> Option<Self> {
+        if num == 0 || den == 0 {
+            None
+        } else {
+            Some(Self { num, den })
+        }
+    }
+
+    /// Computes `MinUpdateInterval` in 100 ns ticks for `output_fps`.
+    pub fn interval_ticks(self, output_fps: u32) -> i64 {
+        (i128::from(Ticks::PER_SECOND) * i128::from(self.num)
+            / (i128::from(output_fps) * i128::from(self.den))) as i64
+    }
+}
+
+impl Default for UpdateIntervalRatio {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
 /// Capture settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CaptureOptions {
     /// Draw the mouse cursor into the frames.
     pub cursor: bool,
-    /// The output frame rate. WGC sends at most about 2 frames per output frame.
+    /// The output frame rate.
     pub output_fps: u32,
+    /// Ratio of WGC `MinUpdateInterval` to the output frame interval. Defaults to `1 / 2`.
+    pub min_update_interval_ratio: UpdateIntervalRatio,
+}
+
+impl CaptureOptions {
+    /// Default capture options for `output_fps` (`MinUpdateInterval` = half the frame interval).
+    pub const fn new(cursor: bool, output_fps: u32) -> Self {
+        Self {
+            cursor,
+            output_fps,
+            min_update_interval_ratio: UpdateIntervalRatio::DEFAULT,
+        }
+    }
 }
 
 /// One frame from Windows.Graphics.Capture.
@@ -142,6 +192,12 @@ impl CaptureSession {
                 "output fps must not be zero".into(),
             ));
         }
+        if options.min_update_interval_ratio.num == 0 || options.min_update_interval_ratio.den == 0
+        {
+            return Err(CaptureError::InvalidArgument(
+                "min_update_interval_ratio must have non-zero numerator and denominator".into(),
+            ));
+        }
         let item = target.item()?;
         let winrt_device = device.winrt_device()?;
         let size = item.Size()?;
@@ -162,10 +218,10 @@ impl CaptureSession {
             session.SetIsCursorCaptureEnabled(options.cursor)?;
         }
         if property_present("MinUpdateInterval") {
-            let half_interval = Ticks::PER_SECOND / i64::from(options.output_fps) / 2;
-            session.SetMinUpdateInterval(TimeSpan {
-                Duration: half_interval,
-            })?;
+            let interval = options
+                .min_update_interval_ratio
+                .interval_ticks(options.output_fps);
+            session.SetMinUpdateInterval(TimeSpan { Duration: interval })?;
         } else {
             tracing::info!("MinUpdateInterval is not available (Windows build before 26100)");
         }
@@ -280,5 +336,35 @@ fn init_winrt() {
     // returns an error, which is fine: WGC works from any apartment.
     if let Err(e) = unsafe { RoInitialize(RO_INIT_MULTITHREADED) } {
         tracing::debug!("RoInitialize: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn update_interval_ratio_defaults_to_half_and_computes_ticks() {
+        assert_eq!(UpdateIntervalRatio::default(), UpdateIntervalRatio::DEFAULT);
+        assert_eq!(
+            UpdateIntervalRatio::DEFAULT,
+            UpdateIntervalRatio { num: 1, den: 2 }
+        );
+        assert_eq!(UpdateIntervalRatio::new(0, 2), None);
+        assert_eq!(UpdateIntervalRatio::new(1, 0), None);
+        assert_eq!(
+            UpdateIntervalRatio::DEFAULT.interval_ticks(60),
+            Ticks::PER_SECOND / 60 / 2
+        );
+        assert_eq!(
+            UpdateIntervalRatio::new(3, 4).unwrap().interval_ticks(60),
+            125_000
+        );
+        assert_eq!(
+            UpdateIntervalRatio::new(4, 5).unwrap().interval_ticks(60),
+            133_333
+        );
+        let opts = CaptureOptions::new(true, 144);
+        assert_eq!(opts.min_update_interval_ratio, UpdateIntervalRatio::DEFAULT);
     }
 }

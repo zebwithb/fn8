@@ -62,36 +62,45 @@ pub struct RingStats {
     pub keyframes: usize,
 }
 
+/// Maximum audio span kept before the first video keyframe arrives.
+const MAX_AUDIO_WITHOUT_KEYFRAME: Ticks = Ticks::from_secs(2);
+
 #[derive(Debug)]
 struct RingState {
     clip_length: Ticks,
-    packets: VecDeque<Arc<Packet>>,
+    video: VecDeque<Arc<Packet>>,
+    audio: VecDeque<Arc<Packet>>,
     keyframe_times: VecDeque<Ticks>,
     stream_info: Option<StreamInfo>,
     bytes: usize,
-    video_packets: usize,
     last_video_time: Option<Ticks>,
+    last_audio_time: Option<Ticks>,
+    audio_out_of_order: bool,
 }
 
 impl RingState {
     fn new(clip_length: Ticks) -> Self {
         Self {
             clip_length: clip_length.max(Ticks::ZERO),
-            packets: VecDeque::new(),
+            video: VecDeque::new(),
+            audio: VecDeque::new(),
             keyframe_times: VecDeque::new(),
             stream_info: None,
             bytes: 0,
-            video_packets: 0,
             last_video_time: None,
+            last_audio_time: None,
+            audio_out_of_order: false,
         }
     }
 
     fn clear_packets(&mut self) {
-        self.packets.clear();
+        self.video.clear();
+        self.audio.clear();
         self.keyframe_times.clear();
         self.bytes = 0;
-        self.video_packets = 0;
         self.last_video_time = None;
+        self.last_audio_time = None;
+        self.audio_out_of_order = false;
     }
 
     fn video_span(&self) -> Ticks {
@@ -120,9 +129,8 @@ impl RingState {
             self.keyframe_times.push_back(pkt_time);
         }
 
-        self.packets.push_back(Arc::new(packet));
+        self.video.push_back(Arc::new(packet));
         self.bytes += payload_len;
-        self.video_packets += 1;
         self.last_video_time = Some(
             self.last_video_time
                 .map_or(pkt_time, |last| last.max(pkt_time)),
@@ -143,9 +151,23 @@ impl RingState {
             return;
         }
 
+        let pkt_time = packet.time;
+        if self.last_audio_time.is_some_and(|last| pkt_time < last) {
+            self.audio_out_of_order = true;
+        }
+        let newest_audio = self
+            .last_audio_time
+            .map_or(pkt_time, |last| last.max(pkt_time));
+        self.last_audio_time = Some(newest_audio);
+
         let payload_len = packet.data.len();
-        self.packets.push_back(Arc::new(packet));
+        self.audio.push_back(Arc::new(packet));
         self.bytes += payload_len;
+
+        if self.keyframe_times.is_empty() {
+            let cutoff = Ticks(newest_audio.0.saturating_sub(MAX_AUDIO_WITHOUT_KEYFRAME.0));
+            self.remove_audio_before(cutoff);
+        }
     }
 
     fn evict_excess_gops(&mut self) {
@@ -171,58 +193,52 @@ impl RingState {
 
     fn evict_front_gop(&mut self) {
         self.keyframe_times.pop_front();
-        let new_front_time = *self
-            .keyframe_times
-            .front()
-            .expect("evict_front_gop requires at least 2 keyframes to remain");
 
-        let mut kept_audio: Vec<Arc<Packet>> = Vec::new();
         let mut removed_first_kf = false;
         let mut recompute_last_video = false;
 
-        while let Some(front) = self.packets.front() {
-            if front.stream == StreamKind::Video && front.keyframe {
+        while let Some(front) = self.video.front() {
+            if front.keyframe {
                 if removed_first_kf {
                     break;
                 }
                 removed_first_kf = true;
             }
 
-            let pkt = self.packets.pop_front().expect("front was checked");
-            if pkt.stream == StreamKind::Audio && pkt.time >= new_front_time {
-                kept_audio.push(pkt);
-            } else {
-                self.bytes -= pkt.data.len();
-                if pkt.stream == StreamKind::Video {
-                    self.video_packets -= 1;
-                    if Some(pkt.time) == self.last_video_time {
-                        recompute_last_video = true;
-                    }
-                }
+            let pkt = self.video.pop_front().expect("front was checked");
+            self.bytes -= pkt.data.len();
+            if Some(pkt.time) == self.last_video_time {
+                recompute_last_video = true;
             }
         }
 
-        for pkt in kept_audio.into_iter().rev() {
-            self.packets.push_front(pkt);
-        }
-
         if recompute_last_video {
-            self.last_video_time = self
-                .packets
-                .iter()
-                .filter(|p| p.stream == StreamKind::Video)
-                .map(|p| p.time)
-                .max();
+            self.last_video_time = self.video.iter().map(|p| p.time).max();
         }
     }
 
     fn remove_audio_before(&mut self, cutoff: Ticks) {
-        if self.packets.len() == self.video_packets {
+        if self.audio.is_empty() {
             return;
         }
+        if !self.audio_out_of_order {
+            while let Some(front) = self.audio.front() {
+                if front.time < cutoff {
+                    let pkt = self.audio.pop_front().expect("front was checked");
+                    self.bytes -= pkt.data.len();
+                } else {
+                    break;
+                }
+            }
+            if self.audio.is_empty() {
+                self.last_audio_time = None;
+            }
+            return;
+        }
+
         let mut removed_bytes = 0usize;
-        self.packets.retain(|pkt| {
-            if pkt.stream == StreamKind::Audio && pkt.time < cutoff {
+        self.audio.retain(|pkt| {
+            if pkt.time < cutoff {
                 removed_bytes += pkt.data.len();
                 false
             } else {
@@ -230,14 +246,28 @@ impl RingState {
             }
         });
         self.bytes -= removed_bytes;
+
+        let mut prev: Option<Ticks> = None;
+        let mut sorted = true;
+        for pkt in &self.audio {
+            if prev.is_some_and(|p| pkt.time < p) {
+                sorted = false;
+                break;
+            }
+            prev = Some(pkt.time);
+        }
+        if sorted {
+            self.audio_out_of_order = false;
+            self.last_audio_time = prev;
+        }
     }
 }
 
 /// Thread-safe RAM ring buffer of encoded video and audio packets.
 ///
-/// Uses a single mutex around a `VecDeque<Arc<Packet>>`. Eviction purges whole
-/// GOPs from the front while preserving at least two video keyframes and keeping
-/// the front video packet on a keyframe.
+/// Uses a single mutex around separate video and audio `VecDeque<Arc<Packet>>` queues.
+/// Eviction purges whole GOPs from the front while preserving at least two video keyframes
+/// and keeping the front video packet on a keyframe.
 #[derive(Debug)]
 pub struct PacketRing {
     inner: Mutex<RingState>,
@@ -283,20 +313,16 @@ impl PacketRing {
         let state = self.lock();
         let info = state.stream_info.clone().ok_or(RingError::NoStreamInfo)?;
 
-        if state.video_packets == 0 {
+        if state.video.is_empty() {
             return Err(RingError::Empty);
         }
 
         let (kf_idx, start_time) = state
-            .packets
+            .video
             .iter()
             .enumerate()
             .find_map(|(idx, pkt)| {
-                if pkt.stream == StreamKind::Video
-                    && pkt.keyframe
-                    && pkt.time >= window_start
-                    && pkt.time <= press
-                {
+                if pkt.keyframe && pkt.time >= window_start && pkt.time <= press {
                     Some((idx, pkt.time))
                 } else {
                     None
@@ -304,29 +330,22 @@ impl PacketRing {
             })
             .ok_or(RingError::NoKeyframeInWindow)?;
 
-        let remaining = state.packets.len() - kf_idx;
-        let mut video = Vec::with_capacity(remaining.min(state.video_packets));
-        let mut audio = Vec::new();
-        let mut video_done = false;
-
-        for (idx, pkt) in state.packets.iter().enumerate() {
-            match pkt.stream {
-                StreamKind::Video => {
-                    if idx >= kf_idx && !video_done {
-                        if pkt.time <= press {
-                            video.push(Arc::clone(pkt));
-                        } else {
-                            video_done = true;
-                        }
-                    }
-                }
-                StreamKind::Audio => {
-                    if pkt.time >= start_time && pkt.time <= press {
-                        audio.push(Arc::clone(pkt));
-                    }
-                }
+        let remaining = state.video.len() - kf_idx;
+        let mut video = Vec::with_capacity(remaining);
+        for pkt in state.video.iter().skip(kf_idx) {
+            if pkt.time <= press {
+                video.push(Arc::clone(pkt));
+            } else {
+                break;
             }
         }
+
+        let audio = state
+            .audio
+            .iter()
+            .filter(|pkt| pkt.time >= start_time && pkt.time <= press)
+            .map(Arc::clone)
+            .collect();
 
         Ok(ClipPackets { info, video, audio })
     }
@@ -377,7 +396,7 @@ impl PacketRing {
     pub fn stats(&self) -> RingStats {
         let state = self.lock();
         RingStats {
-            packets: state.packets.len(),
+            packets: state.video.len() + state.audio.len(),
             bytes: state.bytes,
             video_span: state.video_span(),
             keyframes: state.keyframe_times.len(),
