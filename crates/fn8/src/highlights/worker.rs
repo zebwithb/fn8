@@ -1,6 +1,7 @@
-//! The detection thread (`fn8-highlights`): it owns the kill feed detector and the clip rule,
-//! takes the samples of the region tap, and gives the plans of the automatic clips to the
-//! main loop (WP-AC7, part 1).
+//! The detection thread (`fn8-highlights`): it owns the detector of the game that records
+//! (`fn8_highlights::GameWatch`) and the clip rule, takes the samples of the region tap, and
+//! gives the plans of the automatic clips to the main loop (WP-AC7, part 1; the detector of the
+//! game: WP-AC19).
 //!
 //! [`Worker`] is the pure core: each sample, command and quiet moment gives zero or more
 //! [`Note`]s. [`run`] is the loop of the thread over any [`Samples`] source (the tap of the
@@ -14,18 +15,19 @@ use anyhow::Context;
 use crossbeam_channel::{Receiver, Sender};
 use fn8_encode::{TapPicture, TapReceiver, TapSample};
 use fn8_highlights::{
-    ClipPlan, ClipPlanner, DetectorTotals, FeedPicture, Highlight, KillFeedDetector, RowEvidence,
-    Switches,
+    ClipPlan, ClipPlanner, Evidence, FeedPicture, GameDetector, GameWatch, Highlight, LogOnly,
+    MAX_PARTS, Switches, Totals,
 };
 use fn8_types::Ticks;
 
 use crate::highlights::state::Work;
 
-/// After this time with no sample in an active work, the detector forgets its rows (a stall
-/// of the video: the next rows are new rows).
+/// After this time with no sample in an active work, the detector forgets its state (a stall
+/// of the video: the next signs are new signs).
 pub const QUIET_RESET: Duration = Duration::from_secs(2);
-/// A described F8 clip waits at most this long for the rows that the detector did not
-/// confirm yet (a row needs 1.5 to 2.0 s).
+/// A described F8 clip waits at most this long for the signs that the detector did not
+/// confirm yet (a row of Valorant needs 1.5 to 2.0 s, a level of the line of Overwatch 2 up to
+/// 3.0 s).
 pub const DESCRIBE_WAIT: Duration = Duration::from_secs(3);
 /// The longest wait of the thread for a sample before it reads its commands again.
 const POLL: Duration = Duration::from_millis(50);
@@ -42,10 +44,13 @@ pub enum Command {
         /// The clip length.
         length: Ticks,
     },
+    /// The game that the buffer records, with its detector (`None`: no game with a detector).
+    /// A new game makes a new detector; the counts of the old one come as a [`Note::Totals`].
+    Game(Option<&'static GameDetector>),
     /// An F8 save of the clip that ends at this capture time (the press).
     ManualSave(Ticks),
     /// The label and the highlights of the F8 clip from `start` to `end`: a
-    /// [`Note::Described`] with the same `id` comes when the detector confirmed the rows up
+    /// [`Note::Described`] with the same `id` comes when the detector confirmed the signs up
     /// to `end`, at the latest after [`DESCRIBE_WAIT`].
     Describe {
         /// The number that the answer carries.
@@ -77,36 +82,33 @@ pub enum Note {
     Highlight {
         /// The highlight.
         highlight: Highlight,
-        /// The numbers of its row, for the log.
-        evidence: RowEvidence,
+        /// The numbers of the sign of the highlight, for the log.
+        evidence: Evidence,
         /// The thread drops it.
         dropped: bool,
     },
-    /// A highlight of the second set of numbers of the detector (log only): it makes no plan,
-    /// no clip and no event for the app.
-    SecondSet {
-        /// The highlight.
-        highlight: Highlight,
-        /// The numbers of its row.
-        evidence: RowEvidence,
-    },
+    /// A thing of the detector for the log only (a highlight of the second set of Valorant, a
+    /// sign that the rule of Overwatch 2 stopped): it makes no plan, no clip and no event for
+    /// the app.
+    LogOnly(LogOnly),
     /// The layout test of the detector started (`lost`) or stopped to fire (log only: it does
     /// not change the state of the detection).
     Layout {
         /// True while the test fires.
         lost: bool,
     },
-    /// The counts of the detector since the last flush, at a flush or at the end of the thread
-    /// (when it read a sample).
-    Totals(DetectorTotals),
-    /// A picture of `width` x `height` of the region of frames of a new size, or the first
-    /// picture after a start or a size that the tap did not read. `epoch`: as in
-    /// [`Note::Plan`], so a fact of an old buffer does not change the state of a new one.
+    /// The counts of the detector since the last flush, at a flush, at a change of the game or
+    /// at the end of the thread (when it read a sample).
+    Totals(Totals),
+    /// The pictures of the parts of frames of a new size, or the first pictures after a start
+    /// or a size that the tap did not read: the size of each picture, in the order of the parts.
+    /// `epoch`: as in [`Note::Plan`], so a fact of an old buffer does not change the state of a
+    /// new one.
     Region {
-        /// The width of the picture.
-        width: u32,
-        /// The height of the picture.
-        height: u32,
+        /// The width and the height of each picture.
+        sizes: Vec<(u32, u32)>,
+        /// The interval of the samples of the game.
+        interval: Ticks,
         /// The count of the flushes before it.
         epoch: u64,
     },
@@ -126,7 +128,7 @@ pub enum Note {
         /// The count of the flushes before it.
         epoch: u64,
     },
-    /// No sample for [`QUIET_RESET`]: the detector forgot its rows.
+    /// No sample for [`QUIET_RESET`]: the detector forgot its state.
     Quiet,
     /// The answer to [`Command::Describe`]: the label and the highlights of the clip, or
     /// `None` when it shows no highlight whose switch is on.
@@ -147,22 +149,23 @@ struct Waiting {
     until: Instant,
 }
 
-/// The core of the detection thread: the detector, the clip rule and the state of the work.
+/// The core of the detection thread: the detector of the game, the clip rule and the state of
+/// the work.
 #[derive(Debug)]
 pub struct Worker {
-    detector: KillFeedDetector,
+    /// The detector of the game that records (`None`: no game with a detector).
+    watch: Option<GameWatch>,
     planner: ClipPlanner,
     switches: Switches,
     length: Ticks,
     work: Work,
-    /// The size of the last picture, `None` after a start, a reset or a `NoRegion`.
-    size: Option<(u32, u32)>,
+    /// The size of each picture of the last sample; empty after a start, a reset or a
+    /// `NoRegion`.
+    sizes: Vec<(u32, u32)>,
     /// The last result of the black bar test.
     bars: bool,
     /// The last result of the layout test (log only).
     layout: bool,
-    /// The counts of the detector since the last flush, across the resets of the detector.
-    totals: DetectorTotals,
     /// The time of the last sample in an active work.
     last_sample: Option<Instant>,
     /// The count of the flushes.
@@ -171,18 +174,18 @@ pub struct Worker {
 }
 
 impl Worker {
-    /// A worker that sleeps, with the switches and the clip length of the settings.
+    /// A worker that sleeps, with the switches and the clip length of the settings, and no
+    /// game ([`Command::Game`] gives it one).
     pub fn new(switches: Switches, length: Ticks) -> Worker {
         Worker {
-            detector: KillFeedDetector::default(),
+            watch: None,
             planner: ClipPlanner::new(switches, length),
             switches,
             length,
             work: Work::Sleep,
-            size: None,
+            sizes: Vec::new(),
             bars: false,
             layout: false,
-            totals: DetectorTotals::default(),
             last_sample: None,
             epoch: 0,
             waiting: Vec::new(),
@@ -192,6 +195,11 @@ impl Worker {
     /// The work now.
     pub fn work(&self) -> Work {
         self.work
+    }
+
+    /// The game of the detector now.
+    pub fn game(&self) -> Option<&'static GameDetector> {
+        self.watch.as_ref().map(GameWatch::game)
     }
 
     /// Handles one command (not [`Command::Stop`], which ends the loop).
@@ -207,6 +215,7 @@ impl Worker {
                     self.planner = ClipPlanner::new(switches, length);
                 }
             }
+            Command::Game(game) => self.set_game(game, notes),
             Command::ManualSave(press) => {
                 if self.work == Work::Watch {
                     self.planner.manual_save(press);
@@ -238,6 +247,19 @@ impl Worker {
         }
     }
 
+    /// A new game: the counts of the old detector, then a new detector for the game (no
+    /// change for the same game). The clip rule starts empty.
+    fn set_game(&mut self, game: Option<&'static GameDetector>, notes: &mut Vec<Note>) {
+        if self.game().map(|g| g.game) == game.map(|g| g.game) {
+            return;
+        }
+        self.forget(notes);
+        self.push_totals(notes);
+        self.watch = game.map(GameWatch::new);
+        self.planner.reset();
+        self.sizes.clear();
+    }
+
     /// The plans of the open groups (only while watching), then a reset of the detector and
     /// the clip rule. Each waiting F8 clip gets its answer first.
     fn flush(&mut self, notes: &mut Vec<Note>) -> Vec<ClipPlan> {
@@ -258,29 +280,30 @@ impl Worker {
     fn reset_all(&mut self, notes: &mut Vec<Note>) {
         self.forget(notes);
         self.planner.reset();
-        self.size = None;
+        self.sizes.clear();
     }
 
     /// The end of the thread: the totals since the last flush.
     pub fn stop(&mut self, notes: &mut Vec<Note>) {
-        self.totals += self.detector.totals();
-        self.detector.reset();
         self.push_totals(notes);
     }
 
     /// A [`Note::Totals`] with the counts since the last flush, if the detector read a sample.
     fn push_totals(&mut self, notes: &mut Vec<Note>) {
-        let totals = std::mem::take(&mut self.totals);
-        if totals.samples > 0 {
-            notes.push(Note::Totals(totals));
+        if let Some(watch) = &mut self.watch {
+            let totals = watch.take_totals();
+            if totals.samples() > 0 {
+                notes.push(Note::Totals(totals));
+            }
         }
     }
 
-    /// The detector forgets its rows, its black bar window and its layout window; its counts
-    /// go into the totals.
+    /// The detector forgets its state, its black bar window and its layout window; its counts
+    /// stay for the totals.
     fn forget(&mut self, notes: &mut Vec<Note>) {
-        self.totals += self.detector.totals();
-        self.detector.reset();
+        if let Some(watch) = &mut self.watch {
+            watch.reset();
+        }
         self.clear_bars(notes);
         if std::mem::take(&mut self.layout) {
             notes.push(Note::Layout { lost: false });
@@ -310,54 +333,65 @@ impl Worker {
         self.answer(now, notes);
     }
 
-    /// One picture of the region (a new picture, or the last one again for a `Repeat`).
-    pub fn picture(&mut self, picture: &FeedPicture, now: Instant, notes: &mut Vec<Note>) {
+    /// The pictures of the parts of one sample (new pictures, or the last ones again for a
+    /// `Repeat`), one for each part of the game, in their order.
+    pub fn picture(&mut self, pictures: &[FeedPicture], now: Instant, notes: &mut Vec<Note>) {
         if self.work == Work::Sleep {
             return;
         }
+        let Some(interval) = self.watch.as_ref().map(|w| w.game().interval) else {
+            return;
+        };
         self.last_sample = Some(now);
-        let size = (picture.width, picture.height);
-        if self.size != Some(size) {
-            if self.size.is_some() {
+        let new_size = self.sizes.len() != pictures.len()
+            || self
+                .sizes
+                .iter()
+                .zip(pictures)
+                .any(|(&size, p)| size != (p.width, p.height));
+        if new_size {
+            if !self.sizes.is_empty() {
                 self.forget(notes);
             }
-            self.size = Some(size);
+            self.sizes.clear();
+            self.sizes
+                .extend(pictures.iter().map(|p| (p.width, p.height)));
             notes.push(Note::Region {
-                width: size.0,
-                height: size.1,
+                sizes: self.sizes.clone(),
+                interval,
                 epoch: self.epoch,
             });
         }
         if self.work == Work::Shape {
             return;
         }
-        // A picture that the detector cannot read gives no highlight: the rows stay, and the
-        // next sample counts.
-        let found = self.detector.sample(picture).unwrap_or_default();
+        let Some(watch) = &mut self.watch else {
+            return;
+        };
         let watching = self.work == Work::Watch;
-        for (&highlight, &evidence) in found.iter().zip(self.detector.evidence()) {
-            notes.push(Note::Highlight {
-                highlight,
-                evidence,
-                dropped: !watching,
-            });
-            if watching {
-                self.planner.push(highlight);
+        // A sample that the detector cannot read gives no highlight: the state stays, and the
+        // next sample counts.
+        if let Ok(found) = watch.sample(pictures) {
+            for &(highlight, evidence) in found {
+                notes.push(Note::Highlight {
+                    highlight,
+                    evidence,
+                    dropped: !watching,
+                });
+                if watching {
+                    self.planner.push(highlight);
+                }
             }
         }
-        // The second set and the layout test go to the log only.
-        for &(highlight, evidence) in self.detector.second_set() {
-            notes.push(Note::SecondSet {
-                highlight,
-                evidence,
-            });
-        }
-        let lost = self.detector.layout_lost();
+        // The things for the log only and the layout test change no work.
+        notes.extend(watch.log_only().iter().map(|&item| Note::LogOnly(item)));
+        let lost = watch.layout_lost();
+        let bars = watch.no_detection();
+        let complete = watch.complete_before();
         if lost != self.layout {
             self.layout = lost;
             notes.push(Note::Layout { lost });
         }
-        let bars = self.detector.no_detection();
         if bars != self.bars {
             self.bars = bars;
             notes.push(Note::Bars {
@@ -366,7 +400,6 @@ impl Worker {
             });
         }
         if watching {
-            let complete = self.detector.complete_before();
             while let Some(plan) = self.planner.poll(complete) {
                 notes.push(Note::Plan {
                     plan,
@@ -386,7 +419,7 @@ impl Worker {
         }
         self.last_sample = Some(now);
         self.forget(notes);
-        self.size = None;
+        self.sizes.clear();
         notes.push(Note::NoRegion {
             width,
             height,
@@ -404,7 +437,7 @@ impl Worker {
         }
     }
 
-    /// No sample came: after [`QUIET_RESET`] in an active work the detector forgets its rows
+    /// No sample came: after [`QUIET_RESET`] in an active work the detector forgets its state
     /// (the clip rule keeps its open group: the ring goes on). Late F8 clips get their
     /// answer.
     pub fn quiet(&mut self, now: Instant, notes: &mut Vec<Note>) {
@@ -415,18 +448,21 @@ impl Worker {
         {
             self.last_sample = None;
             self.forget(notes);
-            self.size = None;
+            self.sizes.clear();
             notes.push(Note::Quiet);
         }
         self.answer(now, notes);
     }
 
-    /// Answers each waiting F8 clip whose rows are all confirmed, or whose wait is over.
+    /// Answers each waiting F8 clip whose signs are all confirmed, or whose wait is over.
     fn answer(&mut self, now: Instant, notes: &mut Vec<Note>) {
         if self.waiting.is_empty() {
             return;
         }
-        let complete = self.detector.complete_before();
+        let complete = self
+            .watch
+            .as_ref()
+            .map_or(Ticks(i64::MAX), GameWatch::complete_before);
         let watching = self.work == Work::Watch;
         let mut i = 0;
         while i < self.waiting.len() {
@@ -457,9 +493,9 @@ impl Worker {
 /// One sample of a region tap, with the picture type of the source.
 #[derive(Debug)]
 pub enum Sample<P> {
-    /// A new picture.
+    /// New pictures.
     Picture(P),
-    /// The last picture again at this time (a still screen).
+    /// The last pictures again at this time (a still screen).
     Repeat(Ticks),
     /// No rectangle for frames of this size.
     NoRegion {
@@ -470,11 +506,56 @@ pub enum Sample<P> {
     },
 }
 
-/// A picture of the region that the thread keeps until the next picture comes.
+/// The pictures of the parts of one sample as the detector reads them: 1 to
+/// [`MAX_PARTS`], with no allocation.
+#[derive(Clone, Copy, Debug)]
+pub struct Pictures<'a> {
+    len: usize,
+    items: [FeedPicture<'a>; MAX_PARTS],
+}
+
+impl<'a> Pictures<'a> {
+    /// No picture.
+    pub fn new() -> Pictures<'a> {
+        let none = FeedPicture {
+            bgra: &[],
+            width: 0,
+            height: 0,
+            stride: 0,
+            at: Ticks::ZERO,
+        };
+        Pictures {
+            len: 0,
+            items: [none; MAX_PARTS],
+        }
+    }
+
+    /// Adds a picture; a picture after the first [`MAX_PARTS`] is dropped.
+    pub fn push(&mut self, picture: FeedPicture<'a>) {
+        if self.len < MAX_PARTS {
+            self.items[self.len] = picture;
+            self.len += 1;
+        }
+    }
+
+    /// The pictures in their order.
+    pub fn as_slice(&self) -> &[FeedPicture<'a>] {
+        &self.items[..self.len]
+    }
+}
+
+impl Default for Pictures<'_> {
+    fn default() -> Self {
+        Pictures::new()
+    }
+}
+
+/// The pictures of a sample that the thread keeps until the next sample comes.
 pub trait RegionImage: Send {
-    /// The picture as the detector reads it, with the capture time `at`.
-    fn feed(&self, at: Ticks) -> FeedPicture<'_>;
-    /// The capture time of the picture.
+    /// The pictures as the detector reads them, one for each part, with the capture time
+    /// `at`.
+    fn pictures(&self, at: Ticks) -> Pictures<'_>;
+    /// The capture time of the pictures.
     fn time(&self) -> Ticks;
 }
 
@@ -487,14 +568,18 @@ pub trait Samples: Send {
 }
 
 impl RegionImage for TapPicture {
-    fn feed(&self, at: Ticks) -> FeedPicture<'_> {
-        FeedPicture {
-            bgra: &self.bgra,
-            width: self.width,
-            height: self.height,
-            stride: self.stride,
-            at,
+    fn pictures(&self, at: Ticks) -> Pictures<'_> {
+        let mut out = Pictures::new();
+        for p in TapPicture::pictures(self) {
+            out.push(FeedPicture {
+                bgra: &p.bgra,
+                width: p.width,
+                height: p.height,
+                stride: p.stride,
+                at,
+            });
         }
+        out
     }
 
     fn time(&self) -> Ticks {
@@ -559,10 +644,13 @@ pub fn run<S: Samples>(
             match sample {
                 Some(Sample::Picture(picture)) => {
                     let image = last.insert(picture);
-                    worker.picture(&image.feed(image.time()), started, &mut notes);
+                    let pictures = image.pictures(image.time());
+                    worker.picture(pictures.as_slice(), started, &mut notes);
                 }
                 Some(Sample::Repeat(time)) => match &last {
-                    Some(image) => worker.picture(&image.feed(time), started, &mut notes),
+                    Some(image) => {
+                        worker.picture(image.pictures(time).as_slice(), started, &mut notes)
+                    }
                     None => worker.quiet(started, &mut notes),
                 },
                 Some(Sample::NoRegion { width, height }) => {
@@ -689,8 +777,9 @@ pub fn thread_cpu_time() -> Duration {
 mod tests {
     use std::sync::Mutex;
 
+    use fn8_highlights::synthetic::overwatch::{PartCanvas, edge, level_line};
     use fn8_highlights::synthetic::{Canvas, Row};
-    use fn8_highlights::{KillFeedRule, SAMPLE_INTERVAL, WAIT};
+    use fn8_highlights::{KillFeedRule, SAMPLE_INTERVAL, StopKind, WAIT, detector_for};
     use fn8_types::highlight::{HighlightKind, HighlightLabel};
 
     use super::*;
@@ -740,7 +829,7 @@ mod tests {
         for &t in samples {
             let canvas = picture(t);
             let mut notes = Vec::new();
-            worker.picture(&canvas.picture(secs(t)), now, &mut notes);
+            worker.picture(&[canvas.picture(secs(t))], now, &mut notes);
             out.extend(notes.into_iter().map(|n| (t, n)));
         }
         out
@@ -768,9 +857,16 @@ mod tests {
             .collect()
     }
 
+    /// A worker that watches Valorant (the game of the kill feed of [`Canvas`]).
     fn watching(switches: Switches) -> Worker {
         let mut worker = Worker::new(switches, Ticks::from_secs(30));
-        worker.set_work(Work::Watch, Instant::now(), &mut Vec::new());
+        let mut notes = Vec::new();
+        worker.command(
+            Command::Game(detector_for("VALORANT")),
+            Instant::now(),
+            &mut notes,
+        );
+        worker.set_work(Work::Watch, Instant::now(), &mut notes);
         worker
     }
 
@@ -966,18 +1062,16 @@ mod tests {
         for t in times(0.0, 30.0) {
             let canvas = weak(t);
             let mut new = Vec::new();
-            worker.picture(&canvas.picture(secs(t)), now, &mut new);
+            worker.picture(&[canvas.picture(secs(t))], now, &mut new);
             // The rule has no row, so nothing waits.
-            assert_eq!(worker.detector.complete_before(), secs(t) + Ticks(1));
+            let watch = worker.watch.as_ref().unwrap();
+            assert_eq!(watch.complete_before(), secs(t) + Ticks(1));
             notes.extend(new.into_iter().map(|n| (t, n)));
         }
         let second: Vec<(f64, Highlight)> = notes
             .iter()
             .filter_map(|(t, n)| match n {
-                Note::SecondSet {
-                    highlight,
-                    evidence,
-                } => {
+                Note::LogOnly(LogOnly::SecondSet(highlight, evidence)) => {
                     assert_eq!(evidence.samples, 4);
                     Some((*t, *highlight))
                 }
@@ -998,7 +1092,10 @@ mod tests {
         let evidence: Vec<_> = notes
             .iter()
             .filter_map(|(_, n)| match n {
-                Note::Highlight { evidence, .. } => Some(*evidence),
+                Note::Highlight {
+                    evidence: Evidence::Row(evidence),
+                    ..
+                } => Some(*evidence),
                 _ => None,
             })
             .collect();
@@ -1006,7 +1103,7 @@ mod tests {
         assert!(evidence.iter().all(|e| e.samples == 4 && e.strong == 4));
         let second = notes
             .iter()
-            .filter(|(_, n)| matches!(n, Note::SecondSet { .. }))
+            .filter(|(_, n)| matches!(n, Note::LogOnly(LogOnly::SecondSet(..))))
             .count();
         assert_eq!(second, 2);
         assert_eq!(plans(&notes).len(), 2);
@@ -1068,7 +1165,7 @@ mod tests {
         let totals: Vec<_> = notes
             .iter()
             .filter_map(|n| match n {
-                Note::Totals(t) => Some(*t),
+                Note::Totals(Totals::Valorant(t)) => Some(*t),
                 _ => None,
             })
             .collect();
@@ -1087,18 +1184,250 @@ mod tests {
         assert!(notes.is_empty(), "{notes:?}");
         feed(&mut worker, &times(40.0, 42.0), two_kills);
         worker.stop(&mut notes);
-        assert!(matches!(notes.as_slice(), [Note::Totals(t)] if t.samples == 4));
+        assert!(matches!(notes.as_slice(), [Note::Totals(t)] if t.samples() == 4));
+    }
+
+    /// The 2 parts of Overwatch 2 at 1080p: a line of `level` (0: none) in the notice part,
+    /// and the edge of a view in the band part.
+    fn overwatch_parts(level: u8, view: bool) -> (PartCanvas, PartCanvas) {
+        let mut notice = PartCanvas::notice(422, 198);
+        if level > 0 {
+            notice.draw(&level_line(level));
+        }
+        let mut band = PartCanvas::band(540, 49);
+        if view {
+            band.draw(&edge());
+        }
+        (notice, band)
+    }
+
+    /// Feeds the 2 parts of Overwatch 2 at 4 samples each second from `from` to `to` (not
+    /// included) to `worker`, with `parts(t)` for each sample, and gives each note with the
+    /// time of its sample.
+    fn feed_overwatch(
+        worker: &mut Worker,
+        from: f64,
+        to: f64,
+        parts: impl Fn(f64) -> (u8, bool),
+    ) -> Vec<(f64, Note)> {
+        let now = Instant::now();
+        let mut out = Vec::new();
+        let mut t = from;
+        while t < to - 1e-9 {
+            let (level, view) = parts(t);
+            let (notice, band) = overwatch_parts(level, view);
+            let mut notes = Vec::new();
+            worker.picture(
+                &[notice.picture(secs(t)), band.picture(secs(t))],
+                now,
+                &mut notes,
+            );
+            out.extend(notes.into_iter().map(|n| (t, n)));
+            t += 0.25;
+        }
+        out
+    }
+
+    /// A worker that watches Overwatch 2 with the default switches (`Multi-kill` on).
+    fn watching_overwatch() -> Worker {
+        let mut worker = Worker::new(Switches::default(), Ticks::from_secs(30));
+        let mut notes = Vec::new();
+        worker.command(
+            Command::Game(detector_for("Overwatch")),
+            Instant::now(),
+            &mut notes,
+        );
+        worker.set_work(Work::Watch, Instant::now(), &mut notes);
+        worker
+    }
+
+    /// WP-AC19, test 14: the kills of a moment of the line of Overwatch 2 (level 2, then level
+    /// 3) give 1 plan with the label of the level and 3 marks; each kill has the numbers of
+    /// its line.
+    #[test]
+    fn the_kills_of_a_moment_give_1_plan_with_the_label_of_the_level() {
+        let mut worker = watching_overwatch();
+        let notes = feed_overwatch(&mut worker, 0.0, 30.0, |t| {
+            let level = if (10.0..11.0).contains(&t) {
+                2
+            } else if (11.0..12.5).contains(&t) {
+                3
+            } else {
+                0
+            };
+            (level, false)
+        });
+        let regions: Vec<&Note> = notes
+            .iter()
+            .map(|(_, n)| n)
+            .filter(|n| matches!(n, Note::Region { .. }))
+            .collect();
+        assert_eq!(
+            regions,
+            [&Note::Region {
+                sizes: vec![(422, 198), (540, 49)],
+                interval: Ticks::from_millis(250),
+                epoch: 0,
+            }]
+        );
+        let found = highlights(&notes);
+        let kills: Vec<Ticks> = found.iter().map(|(_, h, _)| h.at).collect();
+        assert_eq!(kills, [secs(10.0), secs(10.0), secs(11.0)]);
+        assert!(notes.iter().all(|(_, n)| match n {
+            Note::Highlight { evidence, .. } => matches!(evidence, Evidence::MultiKill(_)),
+            _ => true,
+        }));
+        let plans = plans(&notes);
+        assert_eq!(plans.len(), 1, "{plans:?}");
+        assert_eq!(plans[0].1.label, HighlightLabel::Kills { count: 3 });
+        assert_eq!(plans[0].1.marks().len(), 3);
+        assert_eq!(plans[0].1.end, secs(11.0) + WAIT);
+    }
+
+    /// WP-AC19, test 14: a line in a view gives its stopped note (log only) and no highlight
+    /// and no plan.
+    #[test]
+    fn a_stopped_sign_gives_its_note_and_no_plan() {
+        let mut worker = watching_overwatch();
+        let notes = feed_overwatch(&mut worker, 0.0, 20.0, |t| {
+            let level = if (10.0..11.0).contains(&t) { 2 } else { 0 };
+            (level, (9.0..12.0).contains(&t))
+        });
+        let stopped: Vec<(StopKind, u8)> = notes
+            .iter()
+            .filter_map(|(_, n)| match n {
+                Note::LogOnly(LogOnly::Stopped(s)) => Some((s.kind, s.level)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(stopped, [(StopKind::MultiKillInView, 2)]);
+        assert!(highlights(&notes).is_empty());
+        assert!(plans(&notes).is_empty());
+        assert!(!notes.iter().any(|(_, n)| matches!(n, Note::Bars { .. })));
+    }
+
+    /// The window of the game is gone while fn8 records the monitor (the game closes): the
+    /// main loop gives the work `Sleep` before the flush of the stop, because the last
+    /// pictures showed the desktop. Then the open group gives no plan. A flush alone gives
+    /// the plan.
+    #[test]
+    fn the_work_sleep_before_a_flush_gives_no_plan_for_the_open_group() {
+        let line = |t: f64| (if (10.0..11.0).contains(&t) { 2 } else { 0 }, false);
+        let mut worker = watching_overwatch();
+        let notes = feed_overwatch(&mut worker, 9.0, 12.0, line);
+        assert_eq!(highlights(&notes).len(), 2);
+        assert!(plans(&notes).is_empty());
+        let (reply, answer) = crossbeam_channel::bounded(1);
+        worker.command(Command::Flush(reply), Instant::now(), &mut Vec::new());
+        assert_eq!(answer.try_recv().unwrap().len(), 1);
+
+        let mut worker = watching_overwatch();
+        feed_overwatch(&mut worker, 9.0, 12.0, line);
+        let mut notes = Vec::new();
+        worker.command(Command::Work(Work::Sleep), Instant::now(), &mut notes);
+        let (reply, answer) = crossbeam_channel::bounded(1);
+        worker.command(Command::Flush(reply), Instant::now(), &mut notes);
+        assert!(answer.try_recv().unwrap().is_empty());
+        assert!(!notes.iter().any(|n| matches!(n, Note::Plan { .. })));
+    }
+
+    /// WP-AC19, test 14: a change of the game gives a new detector (the counts of the old one
+    /// first), and the totals of Overwatch 2 come at a flush.
+    #[test]
+    fn a_change_of_the_game_gives_a_new_detector_and_the_totals_come_at_a_flush() {
+        let mut worker = watching(kill_on());
+        feed(&mut worker, &times(0.0, 12.0), two_kills);
+        let mut notes = Vec::new();
+        worker.command(
+            Command::Game(detector_for("Overwatch")),
+            Instant::now(),
+            &mut notes,
+        );
+        assert!(
+            matches!(notes.as_slice(), [Note::Totals(Totals::Valorant(t))] if t.samples == 24),
+            "{notes:?}"
+        );
+        assert_eq!(worker.game().map(|g| g.game), Some("Overwatch"));
+        // The same game again: the same detector.
+        let mut notes = Vec::new();
+        worker.command(
+            Command::Game(detector_for("overwatch")),
+            Instant::now(),
+            &mut notes,
+        );
+        assert!(notes.is_empty());
+        let notes = feed_overwatch(&mut worker, 20.0, 25.0, |t| {
+            let level = if (20.0..21.0).contains(&t) { 2 } else { 0 };
+            (level, false)
+        });
+        assert_eq!(highlights(&notes).len(), 2);
+        let (reply, _answer) = crossbeam_channel::bounded(1);
+        let mut notes = Vec::new();
+        worker.command(Command::Flush(reply), Instant::now(), &mut notes);
+        let [Note::Totals(Totals::Overwatch(t))] = notes.as_slice() else {
+            panic!("{notes:?}");
+        };
+        assert_eq!(
+            (t.samples, t.level_samples, t.kills, t.moments),
+            (20, 4, 2, 1)
+        );
+        // No game: no detector work, and no totals.
+        let mut notes = Vec::new();
+        worker.command(Command::Game(None), Instant::now(), &mut notes);
+        assert!(notes.is_empty(), "{notes:?}");
+        let notes = feed_overwatch(&mut worker, 30.0, 32.0, |_| (2, false));
+        assert!(notes.is_empty(), "{notes:?}");
+    }
+
+    /// The BGRA picture of one part of a sample of the test source.
+    struct TestPart {
+        bgra: Vec<u8>,
+        width: u32,
+        height: u32,
+    }
+
+    /// The part of the kill feed of Valorant.
+    fn kill_feed_parts(canvas: &Canvas) -> Arc<Vec<TestPart>> {
+        Arc::new(vec![TestPart {
+            bgra: canvas.bgra().to_vec(),
+            width: canvas.width(),
+            height: canvas.height(),
+        }])
+    }
+
+    /// The 2 parts of Overwatch 2.
+    fn overwatch_test_parts(notice: &PartCanvas, band: &PartCanvas) -> Arc<Vec<TestPart>> {
+        Arc::new(
+            [notice, band]
+                .iter()
+                .map(|c| TestPart {
+                    bgra: c.bgra().to_vec(),
+                    width: c.width(),
+                    height: c.height(),
+                })
+                .collect(),
+        )
     }
 
     /// One sample of the test source.
     struct TestImage {
-        canvas: Arc<Canvas>,
+        parts: Arc<Vec<TestPart>>,
         time: Ticks,
     }
 
     impl RegionImage for TestImage {
-        fn feed(&self, at: Ticks) -> FeedPicture<'_> {
-            self.canvas.picture(at)
+        fn pictures(&self, at: Ticks) -> Pictures<'_> {
+            let mut out = Pictures::new();
+            for part in self.parts.iter() {
+                out.push(FeedPicture {
+                    bgra: &part.bgra,
+                    width: part.width,
+                    height: part.height,
+                    stride: part.width as usize * 4,
+                    at,
+                });
+            }
+            out
         }
 
         fn time(&self) -> Ticks {
@@ -1148,13 +1477,14 @@ mod tests {
             "a sleeping thread reads no sample"
         );
 
+        thread.send(Command::Game(detector_for("VALORANT")));
         thread.send(Command::Work(Work::Watch));
         // A kill row that stays on a still screen: 1 picture, then only `Repeat` samples.
         let mut still = Canvas::new(410, 252);
         still.kill_row(2);
         samples_tx
             .send(Sample::Picture(TestImage {
-                canvas: Arc::new(still),
+                parts: kill_feed_parts(&still),
                 time: secs(10.0),
             }))
             .unwrap();
@@ -1186,15 +1516,16 @@ mod tests {
         thread.stop();
     }
 
-    /// WP-AC7, part 1.7: with 2 pictures of 819x504 each second for 60 s (the kill feed
-    /// region at 1440p, with rows that come and go), the CPU time of the thread is 0.5% of one
-    /// core or less. Run in a release build: `scripts\low.cmd cargo test -p fn8 --release
-    /// --lib -- --ignored cost_`.
-    #[test]
-    #[ignore = "cost: 60 s of real time, a release build"]
-    fn cost_the_thread_uses_half_a_percent_of_one_core_or_less() {
-        const SECONDS: u64 = 60;
-        const LIMIT: f64 = 0.005;
+    /// The CPU share of the thread for `game` over `seconds` of samples, 1 each `interval`, of
+    /// the picture sets of `parts` (each set for 8 samples, in turn), and the count of the
+    /// highlights. The share is the larger of the CPU time that Windows counted (at its clock
+    /// ticks) and the busy wall time of the work (an upper bound of the CPU time).
+    fn thread_cost(
+        game: &str,
+        parts: &[Arc<Vec<TestPart>>],
+        interval: Duration,
+        seconds: u64,
+    ) -> (f64, usize) {
         let (samples_tx, samples) = crossbeam_channel::bounded(1);
         let calls = Arc::new(Mutex::new(0));
         let (notes_tx, notes) = crossbeam_channel::unbounded();
@@ -1210,36 +1541,23 @@ mod tests {
             }),
         )
         .unwrap();
+        thread.send(Command::Game(detector_for(game)));
         thread.send(Command::Work(Work::Watch));
-        // 4 pictures with other rows, so the detector does its full work in each sample.
-        let pictures: Vec<Arc<Canvas>> = (0..4u32)
-            .map(|i| {
-                let mut canvas = Canvas::new(819, 504);
-                canvas.other_row(i % 3);
-                if i % 2 == 0 {
-                    canvas.kill_row(4);
-                }
-                Arc::new(canvas)
-            })
-            .collect();
-        let interval = Duration::from_millis(500);
         let start = Instant::now();
-        let count = SECONDS * 2;
+        let count = (Duration::from_secs(seconds).as_nanos() / interval.as_nanos()) as u64;
         for i in 0..count {
             let due = start + interval * i as u32;
             std::thread::sleep(due.saturating_duration_since(Instant::now()));
             samples_tx
                 .send(Sample::Picture(TestImage {
-                    canvas: Arc::clone(&pictures[(i / 8 % 4) as usize]),
-                    time: secs(i as f64 / 2.0),
+                    parts: Arc::clone(&parts[(i / 8) as usize % parts.len()]),
+                    time: Ticks(i as i64 * interval.as_nanos() as i64 / 100),
                 }))
                 .unwrap();
         }
         std::thread::sleep(interval);
         let cost = thread.stop();
         let wall = start.elapsed();
-        // The larger of the CPU time that Windows counted (at its clock ticks) and the busy
-        // wall time of the work (an upper bound of the CPU time).
         let used = cost.cpu.max(cost.busy);
         let share = used.as_secs_f64() / wall.as_secs_f64();
         let found = notes
@@ -1247,11 +1565,63 @@ mod tests {
             .filter(|n| matches!(n, Note::Highlight { .. }))
             .count();
         println!(
-            "{count} samples of 819x504 in {wall:?}: thread CPU {:?}, busy {:?}; the larger is {:.3}% of one core; {found} highlights",
+            "{game}: {count} samples in {wall:?}: thread CPU {:?}, busy {:?}; the larger is {:.3}% of one core; {found} highlights",
             cost.cpu,
             cost.busy,
             share * 100.0
         );
+        (share, found)
+    }
+
+    /// WP-AC7, part 1.7: with 2 pictures of 819x504 each second for 60 s (the kill feed
+    /// region at 1440p, with rows that come and go), the CPU time of the thread is 0.5% of one
+    /// core or less. Run in a release build: `scripts\low.cmd cargo test -p fn8 --release
+    /// --lib -- --ignored cost_`.
+    #[test]
+    #[ignore = "cost: 60 s of real time, a release build"]
+    fn cost_the_thread_uses_half_a_percent_of_one_core_or_less() {
+        const LIMIT: f64 = 0.005;
+        // 4 pictures with other rows, so the detector does its full work in each sample.
+        let parts: Vec<Arc<Vec<TestPart>>> = (0..4u32)
+            .map(|i| {
+                let mut canvas = Canvas::new(819, 504);
+                canvas.other_row(i % 3);
+                if i % 2 == 0 {
+                    canvas.kill_row(4);
+                }
+                kill_feed_parts(&canvas)
+            })
+            .collect();
+        let (share, found) = thread_cost("VALORANT", &parts, Duration::from_millis(500), 60);
+        assert!(found > 0, "the detector worked");
+        assert!(
+            share <= LIMIT,
+            "the thread used {:.3}% of one core, limit {:.1}%",
+            share * 100.0,
+            LIMIT * 100.0
+        );
+    }
+
+    /// WP-AC19, test 23: with the 2 parts of Overwatch 2 at 1440p (564x264 and 719x65), 4
+    /// samples each second for 60 s, with a multi-kill line and a death box that come and go,
+    /// the CPU time of the thread is 0.5% of one core or less (the limit of Valorant). Run in a
+    /// release build: `scripts\low.cmd cargo test -p fn8 --release --lib -- --ignored cost_`.
+    #[test]
+    #[ignore = "cost: 60 s of real time, a release build"]
+    fn cost_the_thread_with_overwatch_uses_half_a_percent_of_one_core_or_less() {
+        const LIMIT: f64 = 0.005;
+        let parts: Vec<Arc<Vec<TestPart>>> = (0..4u8)
+            .map(|i| {
+                let mut notice = PartCanvas::notice(564, 264);
+                if i % 2 == 0 {
+                    notice.draw(&level_line(2 + i));
+                } else {
+                    notice.draw(&fn8_highlights::synthetic::overwatch::death_box());
+                }
+                overwatch_test_parts(&notice, &PartCanvas::band(719, 65))
+            })
+            .collect();
+        let (share, found) = thread_cost("Overwatch", &parts, Duration::from_millis(250), 60);
         assert!(found > 0, "the detector worked");
         assert!(
             share <= LIMIT,

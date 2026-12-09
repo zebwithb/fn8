@@ -17,7 +17,7 @@ use anyhow::Context;
 use crossbeam_channel::{Receiver, Sender, select};
 use fn8_capture::{CaptureTarget, SyntheticMode, qpc_now};
 use fn8_encode::{PipelineStats, RegionTap};
-use fn8_highlights::{ClipPlan, SAMPLE_INTERVAL, Switches};
+use fn8_highlights::{ClipPlan, GameDetector, LogOnly, SAMPLE_INTERVAL, Switches, detector_for};
 use fn8_input::{FULLSCREEN_SLACK_PX, GameWatcher, HotkeyListener, Rect};
 use fn8_library::Library;
 use fn8_media::TrackRing;
@@ -50,7 +50,9 @@ use crate::highlights::auto::{AutoSaved, save_highlight};
 use crate::highlights::list::{ListDone, ListJob, ListThread, RecycleBin};
 use crate::highlights::state::{Detection, Work};
 use crate::highlights::worker::{Command as HighlightCommand, HighlightThread, Note};
-use crate::highlights::{FLUSH_WAIT, KILL_FEED_GAME, RING_MARGIN, feed_rect};
+use crate::highlights::{
+    FLUSH_WAIT, KILL_FEED_GAME, OVERWATCH_GAME, RING_MARGIN, game_rects, parts_line,
+};
 use crate::ipc::{IpcHost, IpcInput};
 use crate::out::say;
 use crate::press::{PressLog, PressTarget, SaveStart, on_save_key};
@@ -251,9 +253,10 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     let failures = Arc::new(AtomicU64::new(0));
     let saver = start_saver(event_tx.clone(), Arc::clone(&wake), Arc::clone(&failures))?;
 
-    // The highlights: one region tap for each buffer of the run, its thread, and the thread
-    // of the list `Highlights`.
-    let (tap, tap_receiver) = RegionTap::new(SAMPLE_INTERVAL, feed_rect);
+    // The highlights: one region tap for each buffer of the run (it reads the parts of the
+    // game that records: `LiveController::set_tap_game`), its thread, and the thread of the
+    // list `Highlights`.
+    let (tap, tap_receiver) = RegionTap::with_rects(SAMPLE_INTERVAL, |_, _| None);
     let notes_tx = event_tx.clone();
     let notes_wake = Arc::clone(&wake);
     let highlights = HighlightThread::start(
@@ -353,6 +356,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         setup_cpu: Duration::ZERO,
         first_scan_pending,
         tap,
+        tap_game: None,
         highlights: Some(highlights),
         list: Some(list),
         detection,
@@ -499,25 +503,29 @@ fn note_line(note: &Note) -> bool {
             let ago = (qpc_now() - highlight.at).as_secs_f64();
             if *dropped {
                 say!(
-                    "Highlight dropped: {} {ago:.1} s ago, while no detection shows (no clip). Row: {evidence}.",
+                    "Highlight dropped: {} {ago:.1} s ago, while no detection shows (no clip). {evidence}.",
                     highlight.kind.title()
                 );
             } else {
                 say!(
-                    "Highlight: {} {ago:.1} s ago. Row: {evidence}.",
+                    "Highlight: {} {ago:.1} s ago. {evidence}.",
                     highlight.kind.title()
                 );
             }
             true
         }
-        Note::SecondSet {
-            highlight,
-            evidence,
-        } => {
+        Note::LogOnly(LogOnly::SecondSet(highlight, evidence)) => {
             let ago = (qpc_now() - highlight.at).as_secs_f64();
             say!(
                 "Highlight of the second set (box 0.20, 3 samples with the arrow; log only, no clip): {} {ago:.1} s ago. Row: {evidence}.",
                 highlight.kind.title()
+            );
+            true
+        }
+        Note::LogOnly(LogOnly::Stopped(stopped)) => {
+            let ago = (qpc_now() - stopped.at).as_secs_f64();
+            say!(
+                "Highlights: the rule stopped a sign {ago:.1} s ago (log only, no clip): {stopped}."
             );
             true
         }
@@ -536,12 +544,24 @@ fn note_line(note: &Note) -> bool {
             true
         }
         Note::Quiet => {
-            say!("Highlights: no picture of the kill feed for 2 s; the detector forgets its rows.");
+            say!("Highlights: no picture of the parts for 2 s; the detector forgets its state.");
             true
         }
-        Note::Region { width, height, .. } => {
+        Note::Region {
+            sizes, interval, ..
+        } => {
+            let list: Vec<String> = sizes.iter().map(|(w, h)| format!("{w}x{h}")).collect();
             say!(
-                "Highlights: the tap reads the kill feed as a picture of {width}x{height}, 2 times each second."
+                "Highlights: the tap reads {} {} as {} of {}, {} times each second.",
+                sizes.len(),
+                if sizes.len() == 1 { "part" } else { "parts" },
+                if sizes.len() == 1 {
+                    "a picture"
+                } else {
+                    "pictures"
+                },
+                list.join(" and "),
+                Ticks::PER_SECOND / interval.0.max(1)
             );
             false
         }
@@ -975,6 +995,8 @@ struct LiveController {
     first_scan_pending: bool,
     /// The region tap of the highlights: each buffer of the run gets it.
     tap: RegionTap,
+    /// The game whose parts the tap reads now.
+    tap_game: Option<&'static GameDetector>,
     /// The detection thread (`None` after the stop).
     highlights: Option<HighlightThread>,
     /// The thread of the list `Highlights` (`None` after the stop).
@@ -999,6 +1021,8 @@ impl LiveController {
             BufferTarget::Synthetic => {
                 let (name, mode) = if self.settings.kill_feed {
                     (KILL_FEED_GAME, SyntheticMode::KillFeed)
+                } else if self.settings.overwatch {
+                    (OVERWATCH_GAME, SyntheticMode::Overwatch)
                 } else {
                     ("Test", SyntheticMode::Pattern)
                 };
@@ -1288,13 +1312,17 @@ impl LiveController {
     }
 
     /// The game that the buffer records, for the highlights: the armed game, `VALORANT` for
-    /// the kill feed of `--kill-feed`, or `None` (the desktop, the test pattern, no buffer).
+    /// the kill feed of `--kill-feed`, `Overwatch` for the parts of `--overwatch`, or `None`
+    /// (the desktop, the test pattern, no buffer).
     fn highlight_game(&self) -> Option<String> {
         self.recorder.as_ref()?;
         match &self.target {
             Some(BufferTarget::Game(game)) => Some(game.name.clone()),
             Some(BufferTarget::Synthetic) if self.settings.kill_feed => {
                 Some(KILL_FEED_GAME.to_owned())
+            }
+            Some(BufferTarget::Synthetic) if self.settings.overwatch => {
+                Some(OVERWATCH_GAME.to_owned())
             }
             _ => None,
         }
@@ -1326,8 +1354,9 @@ impl LiveController {
     }
 
     /// The state of the highlights for the buffer that runs now (after a start, a switch or
-    /// a stop): the game, the window of a monitor capture, the log line of the read
-    /// rectangle, and the work of the tap and the thread.
+    /// a stop): the game and its detector, the parts and the interval of the tap, the window
+    /// of a monitor capture, the log line of the read rectangles, and the work of the tap and
+    /// the thread.
     fn watch_buffer(&mut self) {
         self.send_rule();
         let game = self.highlight_game();
@@ -1337,31 +1366,37 @@ impl LiveController {
         {
             say!("{line}");
         }
+        let detector = game.as_deref().and_then(detector_for);
+        self.set_tap_game(detector);
         if self.detection.work() != Work::Sleep
-            && let Some(rec) = &self.recorder
+            && let (Some(rec), Some(detector)) = (&self.recorder, detector)
         {
             let (width, height) = rec.source_size();
-            match feed_rect(width, height) {
-                Some(rect) => say!(
-                    "Highlights: fn8 reads the kill feed at {}x{} ({}, {}) of the {width}x{height} picture.",
-                    rect.width(),
-                    rect.height(),
-                    rect.left,
-                    rect.top
-                ),
-                None => say!(
-                    "Highlights: the picture is {width}x{height}, not 16:9: fn8 reads no kill feed."
-                ),
-            }
+            say!("{}", parts_line(detector, width, height));
         }
         self.check_window();
         self.apply_work();
     }
 
-    /// `picture_shape` for a monitor capture: the window of the game must fill the monitor
-    /// that the buffer records, else the kill feed is not where fn8 reads it.
-    fn check_window(&mut self) {
-        let fills = match (&self.recorder, &self.target) {
+    /// The detector of the game that records: the tap reads its parts at its interval (from
+    /// its next tick, with no new pipeline), and the detection thread makes its detector.
+    fn set_tap_game(&mut self, detector: Option<&'static GameDetector>) {
+        if let Some(detector) = detector
+            && self.tap_game.map(|g| g.game) != Some(detector.game)
+        {
+            self.tap
+                .set_rects(detector.interval, move |w, h| game_rects(detector, w, h));
+            self.tap_game = Some(detector);
+        }
+        if let Some(thread) = &self.highlights {
+            thread.send(HighlightCommand::Game(detector));
+        }
+    }
+
+    /// The game of a buffer that records a monitor, while the highlights know the game (a game
+    /// in exclusive fullscreen records the monitor).
+    fn monitor_game(&self) -> Option<&ArmedGame> {
+        match (&self.recorder, &self.target) {
             (Some(rec), Some(BufferTarget::Game(game)))
                 if !matches!(
                     rec.video_input(),
@@ -1371,15 +1406,39 @@ impl LiveController {
                     }
                 ) && self.detection.game().is_some() =>
             {
-                client_and_monitor(game.hwnd)
-                    .is_none_or(|(client, monitor)| window_fills_monitor(client, monitor))
+                Some(game)
             }
-            _ => true,
-        };
+            _ => None,
+        }
+    }
+
+    /// True when the buffer records a monitor, no window has the handle of its game, and the
+    /// game has no focus: the game closes, and the monitor shows the desktop until the game
+    /// ends. A game that made its window again has the focus, so it is not gone.
+    fn window_gone(&self) -> bool {
+        self.monitor_game()
+            .is_some_and(|game| client_and_monitor(game.hwnd).is_none())
+            && !self.games.armed_has_focus()
+    }
+
+    /// `picture_shape` for a monitor capture: the window of the game must fill the monitor
+    /// that the buffer records, else the parts are not where fn8 reads them. This holds for
+    /// each game (a game in exclusive fullscreen records the monitor). And while the window
+    /// of the game is gone ([`Self::window_gone`]) the tap and the detection thread stop, with
+    /// no change of the state.
+    fn check_window(&mut self) {
+        let fills = self.monitor_game().is_none_or(|game| {
+            client_and_monitor(game.hwnd)
+                .is_none_or(|(client, monitor)| window_fills_monitor(client, monitor))
+        });
         if let Some(line) = self
             .detection
             .set_window_fills(fills, Instant::now(), unix_ms())
         {
+            say!("{line}");
+        }
+        let gone = self.window_gone();
+        if let Some(line) = self.detection.set_window_gone(gone) {
             say!("{line}");
         }
     }
@@ -1402,6 +1461,14 @@ impl LiveController {
     /// recorder). Each plan is saved from the ring that holds it now; a ring that has no
     /// clip for it gives one log line.
     fn highlight_flush(&mut self, why: &str) {
+        // A buffer that records a monitor stops after the window of its game closed: its last
+        // pictures showed the desktop, so the detection thread forgets its open groups first.
+        if self.window_gone() {
+            if let Some(line) = self.detection.set_window_gone(true) {
+                say!("{line}");
+            }
+            self.apply_work();
+        }
         let Some(thread) = &self.highlights else {
             return;
         };
@@ -1531,7 +1598,7 @@ impl LiveController {
             | Note::Region { .. }
             | Note::Bars { .. }
             | Note::Highlight { .. }
-            | Note::SecondSet { .. }
+            | Note::LogOnly(_)
             | Note::Layout { .. }
             | Note::Totals(_)
             | Note::Quiet => None,
@@ -1763,7 +1830,8 @@ impl LiveController {
         };
         let (mut game, game_path) = status_game(game);
         if game.is_none() {
-            // `--kill-feed`: the test pattern counts as the game of the highlights.
+            // `--kill-feed`, `--overwatch`: the test pattern counts as the game of the
+            // highlights.
             game = self.highlight_game();
         }
         let health = match (&self.watchdog, &self.failure) {

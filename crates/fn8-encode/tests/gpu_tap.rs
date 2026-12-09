@@ -1,6 +1,7 @@
-//! GPU tests for the region tap of the video pipeline (WP-AC9). They use the synthetic source
-//! and the real encoder: no window and no screen capture. The GPU work of the tap is the plain
-//! copy of `fn8_capture::RegionReader`. Run them with
+//! GPU tests for the region tap of the video pipeline (WP-AC9, and 2 rectangles of one frame and
+//! a change while the tap lives: WP-AC19). They use the synthetic source and the real encoder:
+//! no window and no screen capture. The GPU work of the tap is the plain copy of
+//! `fn8_capture::RegionReader`, one reader for each rectangle. Run them with
 //! `cargo test -p fn8-encode --test gpu_tap -- --ignored --nocapture`.
 #![cfg(windows)]
 
@@ -11,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use fn8_capture::{GpuDevice, Rect, SyntheticMode};
 use fn8_encode::{
-    EncoderFamily, EncoderSettings, PipelineStats, RateControl, RegionTap, TapReceiver, TapSample,
-    VideoPipeline,
+    EncoderFamily, EncoderSettings, PipelineStats, RateControl, RegionTap, TapReceiver, TapRects,
+    TapSample, VideoPipeline,
 };
 use fn8_types::Ticks;
 use fn8_types::budget::OutputFormat;
@@ -297,6 +298,179 @@ fn gpu_tap_exact_pixels() {
             AREA.height()
         );
     }
+}
+
+/// The 2 parts of Overwatch 2 at 1080p (`fn8_highlights`: the notice part and the band part).
+const NOTICE_1080: Rect = rect(749, 729, 422, 198);
+const BAND_1080: Rect = rect(1267, 108, 540, 49);
+const QUARTER_SECOND: Ticks = Ticks(Ticks::PER_SECOND / 4);
+
+/// The frame of `SyntheticMode::Pattern` that each picture of a sample shows: the frame of the
+/// packet with the time of the sample, minus up to `missed` ticks. `None` when no such frame
+/// gives each picture byte for byte.
+fn frame_of(
+    pictures: &[(Rect, usize, Vec<u8>)],
+    pts: u64,
+    missed: u64,
+    (w, h): (u32, u32),
+) -> Option<u64> {
+    (0..=missed.min(pts)).map(|k| pts - k).find(|&frame| {
+        [25u8, 26].iter().any(|&bg| {
+            pictures.iter().all(|(area, stride, bgra)| {
+                let row = area.width() as usize * 4;
+                (area.top..area.bottom).all(|y| {
+                    let start = (y - area.top) as usize * stride;
+                    let want: Vec<u8> = (area.left..area.right)
+                        .flat_map(|x| pattern_pixel(frame, x, y, w, h, bg))
+                        .collect();
+                    bgra[start..start + row] == want[..]
+                })
+            })
+        })
+    })
+}
+
+/// WP-AC19, tests 12 and 13: a tap of 2 rectangles at 0.25 s gives 1 sample in each interval,
+/// with 1 picture of each rectangle, of one frame, with 1 time; the pixels of each picture are
+/// the pixels of its rectangle in the frame of its packet.
+#[test]
+#[ignore = "GPU"]
+fn gpu_tap_two_rectangles_of_one_frame() {
+    let _gpu = gpu_lock();
+    let device = GpuDevice::new_high_performance().unwrap();
+    let (tap, rx) = RegionTap::with_rects(QUARTER_SECOND, |w, h| {
+        ((w, h) == (1920, 1080)).then(|| TapRects::new(&[NOTICE_1080, BAND_1080]).unwrap())
+    });
+    tap.set_on(true);
+    let sink = Arc::new(TimesSink::default());
+    let pipeline = start(&device, (1920, 1080), Arc::clone(&sink), Some(&tap));
+    let mut samples = Vec::new();
+    let mut others = Vec::new();
+    receive(&rx, Duration::from_secs(4), |sample| match sample {
+        TapSample::Picture(p) => samples.push(
+            p.pictures()
+                .iter()
+                .map(|q| (q.width, q.height, q.stride, q.time, q.bgra.clone()))
+                .collect::<Vec<_>>(),
+        ),
+        other => others.push(format!("{other:?}")),
+    });
+    let stats = pipeline.stop().unwrap();
+    let tap_stats = tap.stats();
+    println!("pipeline: {stats:?}");
+    println!("tap: {tap_stats:?}");
+    assert!(others.is_empty(), "other samples: {others:?}");
+    assert!(
+        (15..=17).contains(&samples.len()),
+        "{} samples in 4 s",
+        samples.len()
+    );
+    assert_eq!(tap_stats.errors, 0);
+    assert_eq!(tap_stats.copies, 2 * tap_stats.pictures);
+    let pts_by_time = sink.pts_by_time();
+    let mut times = Vec::new();
+    for sample in &samples {
+        assert_eq!(sample.len(), 2);
+        assert_eq!((sample[0].0, sample[0].1), (422, 198));
+        assert_eq!((sample[1].0, sample[1].1), (540, 49));
+        let time = sample[0].3;
+        assert_eq!(sample[1].3, time, "2 times in one sample");
+        let pts = *pts_by_time
+            .get(&time)
+            .unwrap_or_else(|| panic!("no packet has the time {time:?}")) as u64;
+        let pictures: Vec<(Rect, usize, Vec<u8>)> = [NOTICE_1080, BAND_1080]
+            .iter()
+            .zip(sample)
+            .map(|(area, p)| (*area, p.2, p.4.clone()))
+            .collect();
+        let frame = frame_of(&pictures, pts, stats.ticks_missed, (1920, 1080));
+        assert!(
+            frame.is_some(),
+            "packet {pts}: the pictures are not of one frame"
+        );
+        times.push(time);
+    }
+    for pair in times.windows(2) {
+        assert!(
+            pair[1] - pair[0] >= QUARTER_SECOND,
+            "samples {pair:?} too close"
+        );
+    }
+    println!(
+        "{} samples of 2 rectangles, each of one frame, byte for byte",
+        samples.len()
+    );
+}
+
+/// WP-AC19, test 12: a change of the rectangles and of the interval while the tap is on. The
+/// pipeline keeps running; the samples after the change have the new rectangles at the new
+/// interval, and no `Repeat` comes before the first picture of the new rectangles.
+#[test]
+#[ignore = "GPU"]
+fn gpu_tap_change_of_the_rectangles_while_on() {
+    let _gpu = gpu_lock();
+    let device = GpuDevice::new_high_performance().unwrap();
+    let (tap, rx) = tap_for(1920, 1080, FEED_1080);
+    tap.set_on(true);
+    let sink = Arc::new(TimesSink::default());
+    let pipeline = start(&device, (1920, 1080), Arc::clone(&sink), Some(&tap));
+    let mut before = 0;
+    receive(&rx, Duration::from_secs(2), |sample| {
+        if let TapSample::Picture(p) = sample {
+            assert_eq!(p.pictures().len(), 1);
+            before += 1;
+        }
+    });
+    let changed = Instant::now();
+    tap.set_rects(QUARTER_SECOND, |w, h| {
+        ((w, h) == (1920, 1080)).then(|| TapRects::new(&[NOTICE_1080, BAND_1080]).unwrap())
+    });
+    // (seconds after the change, kind, count of pictures, time)
+    let mut after = Vec::new();
+    receive(&rx, Duration::from_secs(3), |sample| {
+        let at = changed.elapsed().as_secs_f64();
+        match sample {
+            TapSample::Picture(p) => after.push((at, "picture", p.pictures().len(), p.time)),
+            TapSample::Repeat { time } => after.push((at, "repeat", 0, time)),
+            TapSample::NoRegion { time, .. } => after.push((at, "no region", 0, time)),
+        }
+    });
+    let stats = pipeline.stop().unwrap();
+    println!("pipeline: {stats:?}");
+    println!("tap: {:?}", tap.stats());
+    println!("{before} samples of 1 rectangle at 0.5 s before the change");
+    let first = after
+        .iter()
+        .position(|s| s.1 == "picture" && s.2 == 2)
+        .unwrap_or_else(|| panic!("no picture of the new rectangles: {after:?}"));
+    println!(
+        "the first picture of the 2 rectangles came {:.3} s after the change; {} samples in 3 s",
+        after[first].0,
+        after.len()
+    );
+    assert!((3..=5).contains(&before), "{before} samples in 2 s");
+    // At most 1 sample of the old rectangle that was handed over before the change, and no
+    // repeat before the first picture of the new rectangles.
+    assert!(first <= 1, "{after:?}");
+    assert!(
+        after[..first].iter().all(|s| s.1 == "picture" && s.2 == 1),
+        "{after:?}"
+    );
+    assert!(after[first].0 < 0.5, "{after:?}");
+    let new = &after[first..];
+    assert!(
+        new.iter().all(|s| s.1 == "picture" && s.2 == 2),
+        "{after:?}"
+    );
+    assert!(
+        (10..=13).contains(&new.len()),
+        "{} samples in 3 s: {after:?}",
+        new.len()
+    );
+    for pair in new.windows(2) {
+        assert!(pair[1].3 - pair[0].3 >= QUARTER_SECOND, "{pair:?}");
+    }
+    assert_eq!(tap.stats().errors, 0);
 }
 
 /// Test 5: off gives no sample, on again gives a picture in 1 s or less, a second pipeline

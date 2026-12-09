@@ -58,6 +58,51 @@ impl FeedRegion {
     }
 }
 
+/// How the fractions of a [`PicturePart`] become pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Cut {
+    /// The left edge, the top edge, the width and the height, each rounded down
+    /// ([`FeedRegion::pixels`]): the kill feed region of Valorant.
+    Down(FeedRegion),
+    /// The left, top, right and bottom edges as fractions of the frame; each edge is the
+    /// fraction times the frame size, rounded to the nearest pixel (a tie to the even pixel,
+    /// as `round` of Python): the cutter of the reference of Overwatch 2.
+    Nearest([f64; 4]),
+}
+
+/// One part of the frame that a detector reads. The recorder copies only these pixels from the
+/// GPU, and the detector of the game gets one picture of each part for each sample, in the
+/// order of [`crate::GameDetector::parts`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PicturePart {
+    /// The name of the part for the log (`kill feed`, `notice`, `band`).
+    pub name: &'static str,
+    /// The place of the part in a frame.
+    pub cut: Cut,
+}
+
+impl PicturePart {
+    /// The pixels of the part in a frame of `width` x `height`.
+    pub fn pixels(&self, width: u32, height: u32) -> PixelRect {
+        match self.cut {
+            Cut::Down(region) => region.pixels(width, height),
+            Cut::Nearest([x0, y0, x1, y1]) => {
+                let edge = |size: u32, fraction: f64| {
+                    (f64::from(size) * fraction).round_ties_even().max(0.0) as u32
+                };
+                let (left, top) = (edge(width, x0), edge(height, y0));
+                let (right, bottom) = (edge(width, x1), edge(height, y1));
+                PixelRect {
+                    x: left,
+                    y: top,
+                    width: right.saturating_sub(left),
+                    height: bottom.saturating_sub(top),
+                }
+            }
+        }
+    }
+}
+
 /// The largest relative difference between the aspect of a capture and 16:9 that still counts as
 /// 16:9 (1%). 1366x768 (0.05% off) is 16:9. 16:10 (10% off), 4:3 and 21:9 are not.
 pub const ASPECT_TOLERANCE: f64 = 0.01;

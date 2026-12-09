@@ -1,14 +1,18 @@
 //! Highlights: fn8 finds kills and deaths of the player in its own recording, and saves a clip by
-//! itself (`design/v2/spec.md` section 20, `docs/research/auto-clip-detector.md`). Work packages
-//! WP-AC3 (`docs/workplan/WP-AC3.md`), WP-AC11 (the rule of round 2) and WP-AC13
-//! (`docs/workplan/WP-AC13.md`: the rule of round 3, sections 27 to 38).
+//! itself (`design/v2/spec.md` section 20, `docs/research/auto-clip-detector.md`,
+//! `docs/research/auto-clip-detector-overwatch.md`). Work packages WP-AC3
+//! (`docs/workplan/WP-AC3.md`), WP-AC11 (the rule of round 2), WP-AC13
+//! (`docs/workplan/WP-AC13.md`: the rule of round 3, sections 27 to 38) and WP-AC19
+//! (`docs/workplan/WP-AC19.md`: Overwatch 2).
 //!
 //! The owner (2026-12-07): "new feature: auto-clipping, how do existing  software implement it
 //! and how can we make it better?", then "Yes. fn8 may read this part of the picture." (the kill
-//! feed region, 2 times each second) and "Step 1 now: Kill, Multi-kill and Death."
+//! feed region, 2 times each second) and "Step 1 now: Kill, Multi-kill and Death." For Overwatch 2
+//! (2026-12-09): "Build it now." and "Yes, 4 times each second." (2 parts of the picture).
 //!
 //! This crate has no `unsafe`, no GPU code, no Windows call, no file access and no thread. The
-//! recorder reads the kill feed region from the GPU 2 times each second and calls it.
+//! recorder reads the parts of the picture of the game that records from the GPU
+//! ([`GameDetector::parts`], at [`GameDetector::interval`]) and calls it.
 //!
 //! # API
 //!
@@ -91,15 +95,34 @@
 //! Part 3, what fn8 supports, and the detection state:
 //!
 //! - [`detector_for`]`(game)`: the [`GameDetector`] of a game by the name that the recorder
-//!   knows (`Status.game`, for example `VALORANT`), with the kinds that it gives now.
+//!   knows (`Status.game`: `VALORANT`, `Overwatch`), with the kinds that it gives now
+//!   (`kinds`), the parts of the frame that its detector reads (`parts`: 1 to [`MAX_PARTS`]
+//!   [`PicturePart`] `{ name, cut }`; [`PicturePart::pixels`]`(width, height) -> `[`PixelRect`];
+//!   [`Cut::Down`] for the kill feed region of Valorant, [`Cut::Nearest`] for the parts of
+//!   Overwatch 2: each edge rounded to the nearest pixel), and the time between 2 samples
+//!   (`interval`: 0.5 s for Valorant, 0.25 s for Overwatch 2).
 //! - [`is_16_by_9`]`(width, height)`: test A of "No detection" (tolerance
-//!   [`ASPECT_TOLERANCE`]). Test B (black bars) runs inside the detector.
-//! - [`games`]: each game with a detector, for the list `Games` of Settings > Highlights.
-//!   [`GameDetector::has_work`]: a kind that the detector gives has its switch on.
+//!   [`ASPECT_TOLERANCE`]). Test B (black bars) runs inside the detector of Valorant; Overwatch 2
+//!   has test A only.
+//! - [`games`]: each game with a detector, for the list `Games` of Settings > Highlights
+//!   (Valorant, then Overwatch 2). [`GameDetector::has_work`]: a kind that the detector gives
+//!   has its switch on.
 //! - [`watch_state`]`(config, game)`: the `DetectionState` of `Status.highlights` for the
 //!   settings (`fn8_types::config::HighlightsConfig`) and the game that records. The recorder
 //!   gives `Lost` in the place of `Watching` while a test of "No detection" fails.
 //!   `Switches::from(&config)` gives the 5 switches.
+//! - [`GameWatch::new`]`(&'static GameDetector)`: the one front of the recorder, for each game.
+//!   [`GameWatch::sample`]`(&[`[`FeedPicture`]`]) -> Result<&[(`[`Highlight`]`, `[`Evidence`]`)],
+//!   `[`PictureError`]`>` takes one picture of each part (in the order of `parts`, one capture
+//!   time) and gives the highlights with their numbers ([`Evidence`]: `Row`, `MultiKill` or
+//!   `Death`, each with a `Display` of 1 log line). [`GameWatch::log_only`]` -> &[`[`LogOnly`]`]`:
+//!   the things of the same sample for the log only (the second set of Valorant, the signs that
+//!   the rule of Overwatch 2 stopped). [`GameWatch::complete_before`],
+//!   [`GameWatch::no_detection`] (the black bar test; false for Overwatch 2),
+//!   [`GameWatch::layout_lost`] (Valorant, log only), [`GameWatch::reset`] (forgets the state,
+//!   keeps the counts) and [`GameWatch::take_totals`]` -> `[`Totals`] (the counts since the last
+//!   call, with a `Display` of 1 log line). A sample with a wrong count of pictures or with 2
+//!   capture times gives [`PictureError::Parts`].
 //!
 //! Part 4, synthetic pictures for tests (Cargo feature `synthetic`, off by default, no
 //! dependency). The module `synthetic` draws kill feed pictures, so that the tests of the
@@ -115,6 +138,44 @@
 //!   (`synthetic::GRID_WIDTH` x `synthetic::GRID_HEIGHT`), scaled to the canvas.
 //! - `bgra()`, `width()`, `height()` and `stride()` give the picture. `picture(at)` gives it as a
 //!   [`FeedPicture`] with the capture time `at`.
+//! - `synthetic::overwatch`: the 2 parts of Overwatch 2, drawn with rectangles of their grid at
+//!   1080p (`NOTICE_GRID` 422x198, `BAND_GRID` 540x49): `PartCanvas::notice(w, h)`,
+//!   `PartCanvas::band(w, h)`, `draw(&[Fill])`, `with(&[Fill])`, `picture(at)`; the rectangles
+//!   `level_line(level)`, `line(left, right, stars)`, `line_ends(level)`, `side_strokes(left)`,
+//!   `death_box()`, `grey_box()`, `pill()` and `edge()` (the table of the module).
+//!
+//! Part 5, the detector of Overwatch 2 (a port of the fixed rule of round 3,
+//! `rules_ow3.frozen.py`, research document section 38, with the decisions of WP-AC19). It reads
+//! 2 parts: the notice part (x 0.390 to 0.610, y 0.675 to 0.858: 422x198 at 1080p) and the band
+//! part (x 0.660 to 0.941, y 0.100 to 0.1454: 540x49), 4 times each second, and scales each to
+//! its size at 1080p. The rule in short:
+//!
+//! 1. The multi-kill line of the game (`DOUBLE KILL` to `SEXTUPLE KILL`): thin light strokes
+//!    (the smallest colour value 150 or more, and 25 or more above the opening with a square of
+//!    7 x 7 px) in the line place of the notice part. The stroke columns around the centre
+//!    column make one group. It is a line if 21 or more of the 25 lines of the letters have
+//!    strokes, its stroke share is 0.18 to 0.60, the icon has stars above and a point below the
+//!    letters, the 20 columns left of it are empty, and it is not a light pill. The level is
+//!    the width of the group (the English words), with each end at its place.
+//! 2. A moment starts with the first sample of a line. A level is known when 2 samples 1.5 s or
+//!    less apart show it. The first known level L gives L `Kill` with the time of the first
+//!    sample of the moment; a higher level gives 1 `Kill` for each new level with the time of
+//!    the first of its 2 samples. 2 samples of a lower level are a new moment. No first level
+//!    later than 3.0 s after the first sample (`M too late`).
+//! 3. A death box (a grey box of 240 to 422 px with 6 or more groups of dark text, centred)
+//!    gives `Death` at its first sample; no second `Death` for 6.0 s.
+//! 4. The view test: the lower edge of the dark top band of a view (kill cam, view of a
+//!    teammate, Play of the Game) in the band part, in 2 samples in a row. No kill while a view
+//!    shows or 4.0 s after it (`M in a view`), no death 4.0 s after it (`D in a view`).
+//!
+//! - [`OverwatchDetector::new`]`(`[`OverwatchRule`]`)` (or `default()`: the measured numbers).
+//!   [`OverwatchDetector::sample`]`(notice, band) -> Result<Vec<`[`Highlight`]`>,
+//!   `[`PictureError`]`>`; [`OverwatchDetector::evidence`]` -> &[`[`Evidence`]`]` (one
+//!   [`MultiKillEvidence`] or [`DeathEvidence`] for each highlight);
+//!   [`OverwatchDetector::stopped`]` -> &[`[`Stopped`]`]` (`{ kind: `[`StopKind`]`, first, at,
+//!   level, step }`); [`OverwatchDetector::complete_before`] (never more than 3.0 s before the
+//!   last sample); [`OverwatchDetector::totals`]` -> `[`OverwatchTotals`];
+//!   [`OverwatchDetector::reset`].
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -127,10 +188,12 @@ mod feed;
 mod games;
 mod lab;
 mod layout;
+mod overwatch;
 mod picture;
 mod region;
 mod rule;
 mod tracker;
+mod watch;
 
 #[cfg(test)]
 mod private_parity;
@@ -141,12 +204,18 @@ pub use bars::BlackBarRule;
 pub use clips::{ClipPlan, ClipPlanner, LEAD, ListedClip, Switches, WAIT, replaced};
 pub use detector::KillFeedDetector;
 pub use evidence::{DetectorTotals, RowEvidence};
-pub use games::{GameDetector, detector_for, games, watch_state};
+pub use games::{GameDetector, MAX_PARTS, detector_for, games, watch_state};
+pub use overwatch::{
+    DeathEvidence, MultiKillEvidence, OverwatchDetector, OverwatchRule, OverwatchTotals, StopKind,
+    Stopped,
+};
 pub use picture::{FeedPicture, PictureError};
 pub use region::{
-    ASPECT_TOLERANCE, FEED_REGION, FeedRegion, PixelRect, SAMPLE_INTERVAL, is_16_by_9,
+    ASPECT_TOLERANCE, Cut, FEED_REGION, FeedRegion, PicturePart, PixelRect, SAMPLE_INTERVAL,
+    is_16_by_9,
 };
 pub use rule::{KillFeedRule, LayoutRule, SecondSet};
+pub use watch::{Evidence, GameWatch, LogOnly, Totals};
 
 use fn8_types::Ticks;
 use fn8_types::highlight::HighlightKind;

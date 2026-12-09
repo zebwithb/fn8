@@ -63,6 +63,10 @@ pub struct RunSettings {
     /// With `synthetic`: the test pattern is the kill feed of the synthetic video, and the
     /// buffer counts as the game `VALORANT` for the highlights (`--kill-feed`).
     pub kill_feed: bool,
+    /// With `synthetic`: the test pattern shows the 2 parts of Overwatch 2 of the synthetic
+    /// video, and the buffer counts as the game `Overwatch` for the highlights
+    /// (`--overwatch`).
+    pub overwatch: bool,
     /// With `synthetic`: the size of the synthetic video (`--synthetic-size`).
     pub synthetic_size: Option<(u32, u32)>,
     /// Save one clip this long after the buffer started (`--save-after`).
@@ -201,6 +205,7 @@ pub fn resolve(
         library_db: absolute(&library_db),
         synthetic: args.synthetic,
         kill_feed: args.kill_feed,
+        overwatch: args.overwatch,
         synthetic_size: args.synthetic_size,
         save_after: args.save_after,
         run_for: args.run_for,

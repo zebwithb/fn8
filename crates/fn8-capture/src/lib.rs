@@ -24,11 +24,15 @@
 //! - `Nv12Converter`: `ID3D11VideoProcessor` blit from a BGRA texture of any size into an NV12
 //!   texture of the `OutputFormat` size. Keeps the aspect ratio with black bars. BT.709 limited range.
 //! - `SyntheticSource`: draws a moving test pattern, random noise, a still noise picture
-//!   with motion (`SyntheticMode::Detail`), or a kill feed of Valorant on a script of frame
+//!   with motion (`SyntheticMode::Detail`), a kill feed of Valorant on a script of frame
 //!   numbers (`SyntheticMode::KillFeed`, WP-AC7: `SyntheticSource::KILL_FEED_SCRIPT`,
-//!   `KILL_FEED_PERIOD`, `KILL_FEED_FPS`, and `kill_feed_fills` for the rectangles of a frame,
-//!   drawn with `ClearView` only) into BGRA textures on the `GpuDevice` without a window.
-//!   Tests, the spike and `fn8.exe --self-test` use it.
+//!   `KILL_FEED_PERIOD`, `KILL_FEED_FPS`, and `kill_feed_fills` for the rectangles of a frame),
+//!   or the 2 parts of the picture of Overwatch 2 on a script of frame numbers
+//!   (`SyntheticMode::Overwatch`, WP-AC19: `SyntheticSource::OVERWATCH_SCRIPT` of
+//!   `OverwatchRow = (from, to, OverwatchSign)` with `OverwatchSign::{Line(level), DeathBox,
+//!   View}`, `OVERWATCH_PERIOD`, and `overwatch_fills` for the rectangles of the 2 parts of a
+//!   frame), each drawn with `ClearView` only, into BGRA textures on the `GpuDevice` without a
+//!   window. Tests, the spike and `fn8.exe --self-test` use it.
 //! - `RegionReader::new(&GpuDevice) -> RegionReader`: reads a rectangle of a captured BGRA
 //!   frame into memory, as a plain GPU copy (`CopySubresourceRegion` into a BGRA staging
 //!   texture of the rectangle size, then `Map`). No video processor, shader or scale.
@@ -60,4 +64,4 @@ pub use device::{AdapterInfo, DeviceLock, GpuDevice, adapters};
 pub use error::CaptureError;
 pub use pacer::{FrameDecision, Pacer, Tick, TickAction};
 pub use region::{RegionPicture, RegionReader};
-pub use synthetic::{SyntheticMode, SyntheticSource};
+pub use synthetic::{OverwatchRow, OverwatchSign, SyntheticMode, SyntheticSource};
