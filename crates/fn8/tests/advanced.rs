@@ -77,6 +77,7 @@ fn save(recorder: &Recorder, dir: &Path, seconds: u32, limit_bytes: Option<u64>)
         seconds,
         limit_bytes,
         normalize: false,
+        balance: false,
     };
     save_clip(
         recorder.ring(),

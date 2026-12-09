@@ -146,7 +146,8 @@ Add these flags to the command of Part B, step 1:
 | `--no-tray` | No system tray icon. |
 | `--mic off` | No microphone in the clip. |
 | `--discord off` | No Discord voice chat in the clip. |
-| `--normalize on` | Set each clip to a common loudness on save. Off by default. |
+| `--normalize on` | Set each clip to a common loudness on save. Off by default. No effect while `--balance on` is set. |
+| `--balance on` | fn8 makes the game, the voices and the music about equally loud in each saved clip. Off by default. The separate tracks stay as recorded. The log line `Balance:` after each save gives the numbers. |
 
 When fn8 records a game, the clip has the sound of that game and the Discord voice chat. Other sound of the PC stays out. Your microphone is also in the clip, unless you add `--mic off`.
 
