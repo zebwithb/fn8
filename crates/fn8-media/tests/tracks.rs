@@ -2,7 +2,7 @@
 
 use std::f64::consts::TAU;
 
-use fn8_media::{TrackRing, decode_track, read_tracks, track_levels, write_tracks};
+use fn8_media::{TrackGains, TrackRing, decode_track, read_tracks, track_levels, write_tracks};
 use fn8_types::Ticks;
 use fn8_types::media::AudioChunk;
 use fn8_types::tracks::{TrackId, TrackInfo, tracks_path};
@@ -54,7 +54,10 @@ fn tracks_file_has_titled_tracks_gain_offsets_and_levels() {
     push_tone(&ring, TrackId::Mic, 2_500.0, T0, 4);
 
     let tracks = ring.clip(T0, T0 + Ticks::from_secs(10));
-    let written = write_tracks(&tracks, T0, 3.5, &out).unwrap().unwrap();
+    let gains = TrackGains::mix_only(3.5)
+        .with_track(TrackId::Game, 28.4)
+        .with_track(TrackId::Mic, -12.114);
+    let written = write_tracks(&tracks, T0, gains, &out).unwrap().unwrap();
     assert!(out.is_file());
     assert!(!out.with_extension("m4a.part").exists());
     assert_eq!(written.bytes, std::fs::metadata(&out).unwrap().len());
@@ -69,7 +72,13 @@ fn tracks_file_has_titled_tracks_gain_offsets_and_levels() {
 
     let info = read_tracks(&out).unwrap();
     assert_eq!(info.tracks, expected);
-    assert!((info.gain_db - 3.5).abs() < 1e-9);
+    // The gains of WP-A8: the mix, each track with a key, the total of each track.
+    assert!((info.gains.mix_db() - 3.5).abs() < 1e-9);
+    assert_eq!(info.gains.track_db(TrackId::Game), Some(28.4));
+    assert_eq!(info.gains.track_db(TrackId::Mic), Some(-12.11));
+    assert_eq!(info.gains.track_db(TrackId::Discord), None);
+    assert!((info.gains.total_db(TrackId::Game) - 31.9).abs() < 1e-9);
+    assert!((info.gains.total_db(TrackId::Discord) - 3.5).abs() < 1e-9);
     let ms = info.duration.as_millis();
     assert!((4_000..=4_100).contains(&ms), "duration {ms} ms");
 
@@ -111,15 +120,26 @@ fn sound_before_time_zero_is_dropped_gaps_are_silence_and_no_sound_writes_no_fil
 
     // Time zero after all sound: nothing to write.
     assert_eq!(
-        write_tracks(&tracks, T0 + Ticks::from_secs(5), 0.0, &out).unwrap(),
+        write_tracks(
+            &tracks,
+            T0 + Ticks::from_secs(5),
+            TrackGains::default(),
+            &out
+        )
+        .unwrap(),
         None
     );
     assert!(!out.exists());
 
     // Time zero 1 s in: the track starts at 0 and lasts about 1 s.
-    let written = write_tracks(&tracks, T0 + Ticks::from_secs(1), 0.0, &out)
-        .unwrap()
-        .unwrap();
+    let written = write_tracks(
+        &tracks,
+        T0 + Ticks::from_secs(1),
+        TrackGains::default(),
+        &out,
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(written.tracks, vec![TrackInfo::new(TrackId::Game, 2)]);
     let game = decode_track(&out, TrackId::Game).unwrap();
     assert!(
@@ -129,7 +149,7 @@ fn sound_before_time_zero_is_dropped_gaps_are_silence_and_no_sound_writes_no_fil
     );
     let seconds = game.samples.len() as f64 / 2.0 / 48_000.0;
     assert!((0.95..1.1).contains(&seconds), "{seconds} s");
-    assert!(read_tracks(&out).unwrap().gain_db.abs() < 1e-9);
+    assert!(read_tracks(&out).unwrap().gains.mix_db().abs() < 1e-9);
     assert!(matches!(
         decode_track(&out, TrackId::Mic),
         Err(fn8_media::MediaError::TrackNotFound { .. })
@@ -139,7 +159,9 @@ fn sound_before_time_zero_is_dropped_gaps_are_silence_and_no_sound_writes_no_fil
     // sound after it stays in time. The clip ends at 3.5 s.
     push_tone(&ring, TrackId::Game, 440.0, T0 + Ticks::from_secs(3), 2);
     let tracks = ring.clip(T0, T0 + Ticks::from_millis(3_500));
-    write_tracks(&tracks, T0, 0.0, &out).unwrap().unwrap();
+    write_tracks(&tracks, T0, TrackGains::default(), &out)
+        .unwrap()
+        .unwrap();
     let game = decode_track(&out, TrackId::Game).unwrap();
     let left: Vec<f32> = game.samples.iter().step_by(2).copied().collect();
     let seconds = left.len() as f64 / 48_000.0;
@@ -183,9 +205,14 @@ fn music_is_the_third_track_and_old_files_read_by_title() {
         push_tone(&ring, id, hz, T0, 2);
     }
     let out = dir.path().join("Four.tracks.m4a");
-    let written = write_tracks(&ring.clip(T0, T0 + Ticks::from_secs(2)), T0, 0.0, &out)
-        .unwrap()
-        .unwrap();
+    let written = write_tracks(
+        &ring.clip(T0, T0 + Ticks::from_secs(2)),
+        T0,
+        TrackGains::default(),
+        &out,
+    )
+    .unwrap()
+    .unwrap();
     let four: Vec<TrackInfo> = TrackId::ALL
         .iter()
         .map(|&id| TrackInfo::new(id, id.channels()))
@@ -212,17 +239,29 @@ fn music_is_the_third_track_and_old_files_read_by_title() {
         push_tone(&old_ring, *id, *hz, T0, 2);
     }
     let old = dir.path().join("Three.tracks.m4a");
-    write_tracks(&old_ring.clip(T0, T0 + Ticks::from_secs(2)), T0, 0.0, &old)
-        .unwrap()
-        .unwrap();
+    write_tracks(
+        &old_ring.clip(T0, T0 + Ticks::from_secs(2)),
+        T0,
+        TrackGains::mix_only(2.0),
+        &old,
+    )
+    .unwrap()
+    .unwrap();
+    let file = read_tracks(&old).unwrap();
     assert_eq!(
-        read_tracks(&old).unwrap().tracks,
+        file.tracks,
         vec![
             TrackInfo::new(TrackId::Game, 2),
             TrackInfo::new(TrackId::Discord, 2),
             TrackInfo::new(TrackId::Mic, 1),
         ]
     );
+    // WP-A8 test 18: a file without the key of a track (each file from before WP-A8) gives
+    // each track the gain 0 and the total of the mix gain alone.
+    for id in TrackId::ALL {
+        assert_eq!(file.gains.track_db(id), None);
+        assert_eq!(file.gains.total_db(id), 2.0);
+    }
     let mic = decode_track(&old, TrackId::Mic).unwrap();
     assert_eq!(mic.info.channels, 1);
     let window = &mic.samples[24_000..72_000];

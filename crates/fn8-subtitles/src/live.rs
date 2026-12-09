@@ -319,9 +319,14 @@ fn live_a_clip_job_reads_mic_and_discord_from_its_tracks_file() {
     let clip = dir.path().join("Valorant").join("Flick.mp4");
     std::fs::create_dir_all(clip.parent().unwrap()).unwrap();
     let tracks = ring.clip(Ticks::ZERO, Ticks::from_secs(20));
-    fn8_media::write_tracks(&tracks, Ticks::ZERO, 0.0, &tracks_path(&clip))
-        .unwrap()
-        .expect("the tracks have sound");
+    fn8_media::write_tracks(
+        &tracks,
+        Ticks::ZERO,
+        fn8_media::TrackGains::default(),
+        &tracks_path(&clip),
+    )
+    .unwrap()
+    .expect("the tracks have sound");
 
     let voices = crate::ClipVoices {
         clip,

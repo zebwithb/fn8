@@ -800,7 +800,8 @@ impl Backend for RealBackend {
             return Ok(levels.clone());
         }
         let file = self.tracks_file(path, track)?;
-        let gain_db = fn8_media::read_tracks(&file)?.gain_db as f32;
+        // The total gain of the track: its gain of `Balance` (if any) and the gain of the mix.
+        let gain_db = fn8_media::read_tracks(&file)?.gains.total_db(track) as f32;
         let levels: Vec<(f32, f32)> = fn8_media::track_levels(&file, track, columns)?
             .into_iter()
             .map(|(peak, rms)| (peak + gain_db, rms + gain_db))
@@ -811,7 +812,7 @@ impl Backend for RealBackend {
 
     fn decode_track(&self, path: &Path, track: TrackId) -> Result<TrackAudio, BackendError> {
         let file = self.tracks_file(path, track)?;
-        let gain_db = fn8_media::read_tracks(&file)?.gain_db;
+        let gain_db = fn8_media::read_tracks(&file)?.gains.total_db(track);
         let decoded = fn8_media::decode_track(&file, track)?;
         Ok(TrackAudio {
             sample_rate: decoded.sample_rate,
@@ -1772,8 +1773,11 @@ mod tests {
 
     /// Writes a 2 s tracks file next to `clip` with fn8-media: Game is a 1 kHz tone at half
     /// level in the first second and silent after it, Mic is silent and then a tone at a
-    /// quarter level. The saved mix had a loudness gain of +2 dB.
-    fn write_synthetic_tracks(clip: &Path) -> Vec<fn8_types::tracks::TrackInfo> {
+    /// quarter level. The file holds `gains`.
+    fn write_synthetic_tracks(
+        clip: &Path,
+        gains: fn8_media::TrackGains,
+    ) -> Vec<fn8_types::tracks::TrackInfo> {
         use fn8_types::media::AudioChunk;
 
         let ring = fn8_media::TrackRing::new(Ticks::from_secs(10));
@@ -1797,18 +1801,22 @@ mod tests {
             ring.push(TrackId::Mic, &chunk(1, if first { 0.0 } else { 0.25 }));
         }
         let tracks = ring.clip(Ticks::ZERO, Ticks::from_secs(2));
-        fn8_media::write_tracks(&tracks, Ticks::ZERO, 2.0, &tracks_path(clip))
+        fn8_media::write_tracks(&tracks, Ticks::ZERO, gains, &tracks_path(clip))
             .unwrap()
             .expect("both tracks have sound")
             .tracks
     }
 
+    /// The levels and the sound of a track carry the total gain of the track: the gain of the
+    /// mix (+2 dB here), and with `Balance` the gain of the track too (WP-A8 test 17). A file
+    /// without the key of a track gives the values of before WP-A8.
     #[test]
     fn track_levels_and_sound_come_from_the_tracks_file() {
         let fixture = Fixture::new();
         let folder = &fixture.paths.default_clip_folder;
         let clip = sample(folder)[0].path.clone();
-        let tracks = write_synthetic_tracks(&clip);
+        let mix_only = fn8_media::TrackGains::mix_only(2.0);
+        let tracks = write_synthetic_tracks(&clip, mix_only);
         Library::open(&fixture.paths.library_db, folder)
             .unwrap()
             .set_tracks(&clip, &tracks)
@@ -1835,7 +1843,7 @@ mod tests {
             Err(BackendError::NotFound(_))
         ));
 
-        write_synthetic_tracks(&clip);
+        write_synthetic_tracks(&clip, mix_only);
         let sound = backend.decode_track(&clip, TrackId::Game).unwrap();
         assert_eq!((sound.sample_rate, sound.channels), (48_000, 2));
         assert!((sound.gain_db - 2.0).abs() < 1e-9);
@@ -1848,6 +1856,21 @@ mod tests {
             TrackAudio::HEADER_BYTES + sound.samples.len() * 4
         );
         assert_eq!(bytes[..4], 48_000u32.to_le_bytes());
+
+        // A clip saved with `Balance`: Game +6 dB and Mic -3 dB, the mix +2 dB.
+        let balanced = mix_only
+            .with_track(TrackId::Game, 6.0)
+            .with_track(TrackId::Mic, -3.0);
+        write_synthetic_tracks(&clip, balanced);
+        let backend = fixture.backend();
+        let game = backend.track_levels(&clip, TrackId::Game, 4).unwrap();
+        let mic = backend.track_levels(&clip, TrackId::Mic, 4).unwrap();
+        assert!(near(game[0].0, 2.0) && near(game[0].1, -1.0), "{game:?}");
+        assert!(near(mic[3].0, -13.0) && near(mic[3].1, -16.0), "{mic:?}");
+        let game = backend.decode_track(&clip, TrackId::Game).unwrap();
+        let mic = backend.decode_track(&clip, TrackId::Mic).unwrap();
+        assert!((game.gain_db - 8.0).abs() < 1e-9, "{}", game.gain_db);
+        assert!((mic.gain_db - (-1.0)).abs() < 1e-9, "{}", mic.gain_db);
     }
 
     #[test]
