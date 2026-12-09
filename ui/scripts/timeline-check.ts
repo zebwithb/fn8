@@ -76,7 +76,11 @@ try {
   await page.locator(".size-meter").waitFor();
 
   const playheadMs = () =>
-    page.locator(".playhead-grab").evaluate((element, duration) => (parseFloat((element as HTMLElement).style.left) / 100) * duration, DURATION_MS);
+    page.locator(".playhead-grab").evaluate((element, duration) => {
+      const over = element.parentElement!.getBoundingClientRect();
+      const line = element.querySelector(".playhead")!.getBoundingClientRect();
+      return ((line.left + line.width / 2 - over.left) / over.width) * duration;
+    }, DURATION_MS);
   const handles = () =>
     Promise.all(["Clip start", "Clip end"].map((name) => page.getByRole("slider", { name }).getAttribute("aria-valuenow")));
 
@@ -153,7 +157,11 @@ try {
   const bars = subs.locator(".sub-bar");
   const lineCount = () => bars.count();
   const subsPlayhead = () =>
-    subs.locator(".playhead-grab").evaluate((element) => (parseFloat((element as HTMLElement).style.left) / 100) * 30_000);
+    subs.locator(".playhead-grab").evaluate((element) => {
+      const over = element.parentElement!.getBoundingClientRect();
+      const line = element.querySelector(".playhead")!.getBoundingClientRect();
+      return ((line.left + line.width / 2 - over.left) / over.width) * 30_000;
+    });
   const endOf = async () => Number(await subs.getByRole("slider", { name: "Line end" }).getAttribute("aria-valuenow")) * 1000;
   const startOf = async () => Number(await subs.getByRole("slider", { name: "Line start" }).getAttribute("aria-valuenow")) * 1000;
   /** A change of the speakers goes through the backend: wait until `count` lines show. */
@@ -341,7 +349,12 @@ try {
   await marks.locator(".tl-row--highlights .highlight-mark").first().waitFor();
   const markHandles = () => Promise.all(["Clip start", "Clip end"].map((name) => marks.getByRole("slider", { name }).getAttribute("aria-valuenow")));
   const handlesFirst = await markHandles();
-  const markPlayhead = () => marks.locator(".playhead-grab").evaluate((element) => (parseFloat((element as HTMLElement).style.left) / 100) * 30_000);
+  const markPlayhead = () =>
+    marks.locator(".playhead-grab").evaluate((element) => {
+      const over = element.parentElement!.getBoundingClientRect();
+      const line = element.querySelector(".playhead")!.getBoundingClientRect();
+      return ((line.left + line.width / 2 - over.left) / over.width) * 30_000;
+    });
   const buttons = marks.locator(".highlight-mark");
   const names = await buttons.evaluateAll((all) => all.map((mark) => mark.getAttribute("aria-label")));
   expect(JSON.stringify(names) === JSON.stringify(["Kill at 0:19.0", "Kill at 0:22.4", "Kill at 0:26.0"]), `the marks are ${names.join(", ")}`);
@@ -367,6 +380,47 @@ try {
   expect(Math.abs((await markPlayhead()) - 19_000) <= FRAME_MS, `2 Shift+N from 0:26.0 put the playhead at ${await markPlayhead()} ms, expected 19000`);
   expect(JSON.stringify(await markHandles()) === JSON.stringify(handlesFirst), `the highlights lane moved the clip handles: ${handlesFirst} to ${await markHandles()}`);
   console.log(`highlights: 3 marks within 2 px, 3 lines to the video, click 0:22.4, N -> 0:26.0, Shift+N -> 0:19.0`);
+
+  // 7. Debounced size prediction during a trim handle drag (WP-PF3 Finding 7):
+  // 30 rapid pointer moves over ~500 ms must trigger <= 15 predictExport calls (not > 150).
+  const dragPage = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await dragPage.goto(`${base}?theme=dark${MALENIA}`);
+  await dragPage.locator(".size-meter").waitFor();
+  await dragPage.waitForTimeout(300);
+  await dragPage.evaluate(() => {
+    const mock = window.fn8Mock as unknown as {
+      predictExport: (...args: unknown[]) => Promise<unknown>;
+      __predictCount?: number;
+    };
+    const orig = mock.predictExport.bind(mock);
+    mock.__predictCount = 0;
+    mock.predictExport = (...args: unknown[]) => {
+      mock.__predictCount = (mock.__predictCount ?? 0) + 1;
+      return orig(...args);
+    };
+  });
+  const endHandle = (await dragPage.locator(".handle--end").boundingBox())!;
+  const dragTimeline = (await dragPage.locator(".tl-over").boundingBox())!;
+  const predictCalls = await dragPage.evaluate(
+    async ({ startX, y, span }) => {
+      const handle = document.querySelector<HTMLElement>(".handle--end")!;
+      handle.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: startX, clientY: y, pointerId: 1 }));
+      for (let step = 1; step <= 30; step += 1) {
+        const x = startX - (span * step) / 30;
+        window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: x, clientY: y, pointerId: 1 }));
+        await new Promise((resolve) => setTimeout(resolve, 16));
+      }
+      window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: startX - span, clientY: y, pointerId: 1 }));
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      return (window.fn8Mock as unknown as { __predictCount: number }).__predictCount;
+    },
+    { startX: endHandle.x + endHandle.width / 2, y: endHandle.y + endHandle.height / 2, span: dragTimeline.width * 0.25 },
+  );
+  const endAfter = Number(await dragPage.getByRole("slider", { name: "Clip end" }).getAttribute("aria-valuenow"));
+  expect(endAfter < 50, `drag did not move Clip end handle: ${endAfter}`);
+  expect(predictCalls > 0 && predictCalls <= 15, `30-step handle drag fired ${predictCalls} predictExport calls, expected 1..15`);
+  console.log(`drag debounce: 30 handle moves over ~480 ms (end -> ${endAfter}s) -> ${predictCalls} predictExport calls (limit <= 15)`);
+  await dragPage.close();
 } finally {
   await browser.close();
   await server.close();

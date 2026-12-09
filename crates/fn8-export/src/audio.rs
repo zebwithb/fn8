@@ -7,6 +7,7 @@
 //! sound with its `Mix` lane), then `atempo` for a range with a speed (the pitch stays) and
 //! the exact length of the range in the export, then a limiter at -1 dBFS, then AAC.
 
+use std::path::Path;
 use std::ptr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,13 +17,13 @@ use fn8_media::{AacEncoder, LIMIT_CEILING, decode_track, limit, read_tracks};
 use fn8_types::Ticks;
 use fn8_types::edit::{ClipEdits, Speed};
 use fn8_types::media::{AudioChunk, AudioCodec, AudioStreamInfo, Packet, Rational, StreamKind};
-use fn8_types::tracks::tracks_path;
+use fn8_types::tracks::{LEVEL_FLOOR_DB, tracks_path};
 use rsmpeg::ffi;
 
 use crate::ExportError;
 use crate::av::{AvPacket, CodecContext, Frame, Input, check, ffmpeg_error, open_codec, q2d};
 use crate::graph::Graph;
-use crate::probe::{AudioTrack, Source};
+use crate::probe::{AudioTrack, Source, probe};
 use crate::timeline::Span;
 
 /// Samples of input that the AAC encoder receives per call.
@@ -80,6 +81,69 @@ fn sample_ranges(ranges: &[(f64, f64)], sr: u32) -> Vec<(i64, i64)> {
     ranges
         .iter()
         .map(|&(start, end)| ((start * sr).round() as i64, (end * sr).round() as i64))
+        .collect()
+}
+
+/// The waveform of the mixed audio track inside `path` in `columns` equal parts of the clip
+/// length (from video time zero), for the `Mix` lane of an older clip without a tracks file.
+/// Each entry is `(peak_db, rms_db)`, in dB below full level and not below [`LEVEL_FLOOR_DB`].
+pub fn mix_levels(path: &Path, columns: usize) -> Result<Vec<(f32, f32)>, ExportError> {
+    if columns == 0 {
+        return Ok(Vec::new());
+    }
+    let source = probe(path)?;
+    let cancel = AtomicBool::new(false);
+    let Some((track, input, packets)) = open_clip_audio(&source, &cancel)? else {
+        return Ok(vec![(LEVEL_FLOOR_DB, LEVEL_FLOOR_DB); columns]);
+    };
+    let span_frames = ms_to_samples(u64::from(source.info.duration_ms), track.sample_rate).max(1);
+    let samples = decode_ranges(&input, track, &packets, &[(0, span_frames)], &cancel)?;
+    Ok(levels_from_samples(
+        &samples,
+        usize::from(track.channels.max(1)),
+        span_frames as usize,
+        columns,
+    ))
+}
+
+fn levels_from_samples(
+    samples: &[f32],
+    channels: usize,
+    span_frames: usize,
+    columns: usize,
+) -> Vec<(f32, f32)> {
+    let span = span_frames.max(1) as u128;
+    let mut peak = vec![0f32; columns];
+    let mut sum_sq = vec![0f64; columns];
+    let mut count = vec![0u64; columns];
+    for (frame_idx, frame) in samples.chunks_exact(channels).enumerate() {
+        let column =
+            ((frame_idx as u128 * columns as u128) / span).min(columns as u128 - 1) as usize;
+        for &s in frame {
+            let a = s.abs();
+            if a > peak[column] {
+                peak[column] = a;
+            }
+            sum_sq[column] += f64::from(s) * f64::from(s);
+        }
+        count[column] += channels as u64;
+    }
+    let to_db = |linear: f64| {
+        if linear > 0.0 {
+            ((20.0 * linear.log10()) as f32).max(LEVEL_FLOOR_DB)
+        } else {
+            LEVEL_FLOOR_DB
+        }
+    };
+    (0..columns)
+        .map(|c| {
+            let rms = if count[c] == 0 {
+                0.0
+            } else {
+                (sum_sq[c] / count[c] as f64).sqrt()
+            };
+            (to_db(f64::from(peak[c])), to_db(rms))
+        })
         .collect()
 }
 
@@ -923,5 +987,23 @@ mod tests {
         for (copy, original) in out.packets.iter().zip(clip_packets) {
             assert_eq!(copy.data, original.data);
         }
+    }
+
+    #[test]
+    fn mix_levels_measures_the_clip_audio_without_tracks_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let clip = balanced_clip(dir.path());
+        let cols = mix_levels(&clip, 24).unwrap();
+        assert_eq!(cols.len(), 24);
+        assert!(
+            cols.iter()
+                .all(|&(peak, rms)| peak >= rms && rms >= LEVEL_FLOOR_DB && peak <= 1.0),
+            "{cols:?}"
+        );
+        assert!(
+            cols.iter().any(|&(peak, _)| peak > -20.0),
+            "expected audible signal in balanced clip: {cols:?}"
+        );
+        assert!(mix_levels(&clip, 0).unwrap().is_empty());
     }
 }

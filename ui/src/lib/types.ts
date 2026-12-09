@@ -832,7 +832,9 @@ export type UiEvent =
   /** A run of the PC check ended: at the start of the app, at a game start, and after `pc_check` and `export_logs`. */
   | { type: "pc_check"; check: PcCheck }
   /** The cache made the picture of the clip `path` (WP-U14): the card shows `thumb`. `path` is the clip of the card. */
-  | { type: "thumb_ready"; path: string; thumb: string };
+  | { type: "thumb_ready"; path: string; thumb: string }
+  /** A background library scan added or removed clips on disk: the library refreshes. */
+  | { type: "library_changed" };
 
 /** fn8_ui::FindingLevel: how much a finding matters. The list is in this order: `blocks` first. */
 export type FindingLevel = "blocks" | "may_affect" | "info";

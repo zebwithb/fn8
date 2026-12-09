@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
+import { coalesceListClips } from "./backend";
 import { predictExport } from "./budget";
 import { newEdits } from "./edits";
 import { followExport } from "./exports";
@@ -129,6 +130,31 @@ describe("browser mock backend", () => {
     const crop = { ...request, edits: { ...edits, crop_9x16: 0.5 } };
     expect(predictExport(crop).output.width).toBe(506);
     expect(() => predictExport({ ...crop, target: { kind: "original" }, keyframe_copy: true })).toThrow("Save copy");
+  });
+
+  test("getClip fetches a single clip card or null", async () => {
+    const mock = new MockBackend();
+    const first = (await mock.listClips(all))[0];
+    expect(await mock.getClip(first.path)).toEqual(first);
+    expect(await mock.getClip("C:\\Users\\Sam\\Videos\\fn8\\missing.mp4")).toBeNull();
+  });
+
+  test("startup listClips coalesces identical in-tick queries into 1 IPC call instead of 3", async () => {
+    const mock = new MockBackend();
+    let ipcCalls = 0;
+    const listClips = coalesceListClips(async (filter) => {
+      ipcCalls += 1;
+      return mock.listClips(filter);
+    });
+    // Library startup calls filter() and unfiltered in Promise.all with identical arguments;
+    // watchExports no longer issues an extra readClipNames() call at startup.
+    const initialFilter: ClipFilter = { game: null, favorites_only: false, query: null, sort: "newest", list: "clips" };
+    const [found, everything] = await Promise.all([listClips(initialFilter), listClips({ ...initialFilter })]);
+    expect(ipcCalls).toBe(1);
+    expect(found).toEqual(everything);
+    // A subsequent call in a later microtask queries fresh data.
+    await listClips(initialFilter);
+    expect(ipcCalls).toBe(2);
   });
 });
 

@@ -163,10 +163,14 @@ try {
   const samples = await page.evaluate(async () => {
     const out: { t: number; ms: number; rate: number; video: number }[] = [];
     const grab = document.querySelector<HTMLElement>(".playhead-grab")!;
+    const over = grab.parentElement!;
     const video = document.querySelector<HTMLVideoElement>(".player video")!;
     const started = performance.now();
     while (performance.now() - started < 5_000) {
-      out.push({ t: performance.now(), ms: (parseFloat(grab.style.left) / 100) * 60_000, rate: video.playbackRate, video: video.currentTime * 1000 });
+      const overRect = over.getBoundingClientRect();
+      const lineRect = grab.querySelector<HTMLElement>(".playhead")!.getBoundingClientRect();
+      const ms = ((lineRect.left + lineRect.width / 2 - overRect.left) / overRect.width) * 60_000;
+      out.push({ t: performance.now(), ms, rate: video.playbackRate, video: video.currentTime * 1000 });
       const { promise, resolve } = Promise.withResolvers<void>();
       setTimeout(resolve, 20);
       await promise;

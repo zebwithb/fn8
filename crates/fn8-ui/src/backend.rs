@@ -127,6 +127,18 @@ pub trait Backend: Send + Sync {
     /// Return clip folder usage and configured storage cap.
     fn storage_usage(&self) -> Result<StorageUsage, BackendError>;
 
+    /// Root folder where clips are stored (for the asset protocol scope), without scanning
+    /// the folder or querying SQLite.
+    fn clip_folder(&self) -> PathBuf {
+        self.storage_usage()
+            .map(|usage| usage.clip_folder)
+            .unwrap_or_default()
+    }
+
+    /// Start the session's folder scan on a low-priority background thread after the window
+    /// opens, emitting [`UiEvent::LibraryChanged`] only when clips were added or removed.
+    fn scan_library_in_background(&self) {}
+
     /// Toggle or set the favorite flag on the clip at `path`.
     fn set_favorite(&self, path: &Path, favorite: bool) -> Result<LibraryClip, BackendError>;
 
@@ -264,6 +276,15 @@ pub trait Backend: Send + Sync {
         track: TrackId,
         columns: usize,
     ) -> Result<Vec<(f32, f32)>, BackendError>;
+
+    /// The waveform of the mixed audio inside the clip file `path` itself (for older clips
+    /// without a tracks file): `columns` equal parts of the clip, each `(peak_db, rms_db)`.
+    fn mix_levels(&self, path: &Path, columns: usize) -> Result<Vec<(f32, f32)>, BackendError> {
+        let _ = (path, columns);
+        Err(BackendError::InvalidInput(
+            "mix_levels is not supported by this backend".into(),
+        ))
+    }
 
     /// The decoded sound of track `track` of the clip at `path`, for the player (spec section
     /// 13.4 rule 10).
@@ -639,6 +660,17 @@ impl Backend for MockBackend {
         })
     }
 
+    fn clip_folder(&self) -> PathBuf {
+        let configured = self.read_config().ok().and_then(|c| c.storage.folder);
+        configured.unwrap_or_else(|| {
+            self.state
+                .lock()
+                .expect("mock backend mutex poisoned")
+                .clip_folder
+                .clone()
+        })
+    }
+
     fn set_favorite(&self, path: &Path, favorite: bool) -> Result<LibraryClip, BackendError> {
         let mut state = self.state.lock().expect("mock backend mutex poisoned");
         state.clip_mut(path)?.favorite = favorite;
@@ -972,6 +1004,12 @@ impl Backend for MockBackend {
         let state = self.state.lock().expect("mock backend mutex poisoned");
         state.track(path, track)?;
         Ok(sample_levels(track, columns))
+    }
+
+    fn mix_levels(&self, path: &Path, columns: usize) -> Result<Vec<(f32, f32)>, BackendError> {
+        let state = self.state.lock().expect("mock backend mutex poisoned");
+        state.clip(path)?;
+        Ok(sample_levels(TrackId::Game, columns))
     }
 
     fn decode_track(&self, path: &Path, track: TrackId) -> Result<TrackAudio, BackendError> {

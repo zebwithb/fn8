@@ -34,6 +34,9 @@ export class Player {
   private contextStart = 0;
   private volume = 0.7;
   private silent = false;
+  private lastEmitAt = -Infinity;
+  private lastEmitMs = Number.NaN;
+  private readonly frameIntervalMs: number;
   playing = false;
 
   constructor(
@@ -45,7 +48,25 @@ export class Player {
     /** Play started or stopped. */
     private readonly onPlaying: (playing: boolean) => void,
     private readonly makeContext: () => AudioContext = () => new AudioContext(),
-  ) {}
+    /** Video frame rate used to cap UI playhead/clock updates (at most 1 per video frame). */
+    fps = 60,
+  ) {
+    this.frameIntervalMs = 1000 / Math.max(fps || 60, 1);
+  }
+
+  private onVisibility = () => {
+    if (typeof document !== "undefined" && document.hidden) this.pause();
+  };
+
+  private emitTime(ms: number, now: number, force = false) {
+    if (!force) {
+      if (now - this.lastEmitAt < this.frameIntervalMs * 0.9) return;
+      if (Math.abs(ms - this.lastEmitMs) < 0.5) return;
+    }
+    this.lastEmitAt = now;
+    this.lastEmitMs = ms;
+    this.onTime(ms);
+  }
 
   /** Play from clip time `fromMs`. Outside the export, play starts at the first kept part. */
   async play(fromMs: number) {
@@ -70,8 +91,15 @@ export class Player {
     this.video.currentTime = position.ms / 1000;
     this.video.playbackRate = SPEED_FACTOR[position.speed];
     this.playing = true;
+    this.lastEmitAt = -Infinity;
+    this.lastEmitMs = Number.NaN;
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", this.onVisibility);
+      document.addEventListener("visibilitychange", this.onVisibility);
+    }
     this.onPlaying(true);
     await this.video.play().catch(() => {});
+    if (!this.playing) return;
     cancelAnimationFrame(this.frame);
     this.frame = requestAnimationFrame(this.follow);
   }
@@ -80,6 +108,9 @@ export class Player {
   pause() {
     if (!this.playing) return;
     this.playing = false;
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", this.onVisibility);
+    }
     cancelAnimationFrame(this.frame);
     this.stopSound();
     this.video.pause();
@@ -147,7 +178,7 @@ export class Player {
     this.graph = null;
   }
 
-  private follow = () => {
+  private follow = (now: number = performance.now()) => {
     if (!this.playing) return;
     if (this.lanes.kind === "tracks" && this.context) {
       const outMs = this.outStartMs + Math.max(this.context.currentTime - this.contextStart, 0) * 1000;
@@ -159,7 +190,7 @@ export class Player {
       const rate = SPEED_FACTOR[position.speed];
       if (this.video.playbackRate !== rate) this.video.playbackRate = rate;
       if (Math.abs(this.video.currentTime * 1000 - position.ms) > DRIFT_MS) this.video.currentTime = position.ms / 1000;
-      this.onTime(position.ms);
+      this.emitTime(position.ms, now);
     } else {
       const ms = this.video.currentTime * 1000;
       if (!isKept(this.edits, ms)) {
@@ -172,7 +203,7 @@ export class Player {
       }
       const rate = SPEED_FACTOR[this.edits.parts[partIndexAt(this.edits, ms)].speed];
       if (this.video.playbackRate !== rate) this.video.playbackRate = rate;
-      this.onTime(ms);
+      this.emitTime(ms, now);
     }
     this.frame = requestAnimationFrame(this.follow);
   };

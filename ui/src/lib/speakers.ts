@@ -234,12 +234,17 @@ export interface ShownLine {
 }
 
 /** The lines that the picture shows at clip time `ms`, the lower slot first: the answer of the engine for the player. */
-export function shownAt(edits: ClipEdits, ms: number): ShownLine[] {
+export function shownAt(
+  edits: ClipEdits,
+  ms: number,
+  placed: PlacedLine[] = placedLines(edits),
+  kept: { start_ms: number; end_ms: number }[] = keptSegments(edits),
+): ShownLine[] {
   const subtitles = edits.subtitles;
-  if (!subtitles || !keptSegments(edits).some((s) => ms >= s.start_ms && ms < s.end_ms)) return [];
+  if (!subtitles || !kept.some((s) => ms >= s.start_ms && ms < s.end_ms)) return [];
   const pop = subtitles.style.kind === "pop";
   const highlight = subtitles.style.highlight;
-  return placedLines(edits)
+  return placed
     .filter((p) => ms >= p.start_ms && ms < p.end_ms)
     .map((p) => {
       const line = subtitles.lines[p.line];

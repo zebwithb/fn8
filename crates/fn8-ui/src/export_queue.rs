@@ -69,9 +69,9 @@ use crate::types::{
     has_edits,
 };
 
-/// While each queued job waits for the game, the worker looks at the recorder again after
-/// this time.
-const GAME_CHECK: Duration = Duration::from_secs(1);
+/// Slow fallback interval when a job waits and the recorder pipe is not connected.
+/// While connected, the worker wakes only on [`ExportQueue::wake`].
+const DISCONNECTED_GAME_CHECK: Duration = Duration::from_secs(15);
 
 /// The longest time that [`ExportQueue::revert_to_original`] waits for a running `Save` of the
 /// clip to stop. A cancelled export stops within 1 s.
@@ -130,6 +130,9 @@ struct QueueState {
     next_id: u64,
     /// True after [`ExportQueue::shutdown`]: no new job, and the worker ends.
     closed: bool,
+    /// Incremented on every wake so a wake that arrives while `game_state()` runs without the
+    /// lock is never lost before `wake.wait(...)`.
+    wake_seq: u64,
 }
 
 impl QueueState {
@@ -286,6 +289,7 @@ impl ExportQueue {
                     jobs: Vec::new(),
                     next_id: 1,
                     closed: false,
+                    wake_seq: 0,
                 }),
                 wake: Condvar::new(),
                 sink: Mutex::new(None),
@@ -584,6 +588,10 @@ impl ExportQueue {
     /// Let the worker look at the config and the recorder status again: the status or the
     /// config changed.
     pub fn wake(&self) {
+        {
+            let mut state = lock(&self.shared.state);
+            state.wake_seq = state.wake_seq.wrapping_add(1);
+        }
         self.shared.wake.notify_all();
     }
 
@@ -640,6 +648,7 @@ impl ExportQueue {
         {
             let mut state = lock(&self.shared.state);
             state.closed = true;
+            state.wake_seq = state.wake_seq.wrapping_add(1);
             for entry in &mut state.jobs {
                 entry.cancel.store(true, Ordering::Relaxed);
                 if entry.info.state == ExportState::Queued {
@@ -659,7 +668,7 @@ impl ExportQueue {
     /// A job joined: start the worker, wake it, send the list.
     fn started(&self) -> Result<(), BackendError> {
         self.start_worker()?;
-        self.shared.wake.notify_all();
+        self.wake();
         self.shared.emit();
         Ok(())
     }
@@ -672,7 +681,10 @@ impl ExportQueue {
             *worker = Some(
                 std::thread::Builder::new()
                     .name("fn8-export-queue".into())
-                    .spawn(move || shared.work())?,
+                    .spawn(move || {
+                        crate::system::set_below_normal("fn8-export-queue");
+                        shared.work();
+                    })?,
             );
         }
         Ok(())
@@ -703,32 +715,36 @@ impl Shared {
         }
     }
 
-    /// (A game records now, `Wait for game` is on). A game records while the recorder is
-    /// buffering or saving and its status names a game. An error of the config or the pipe
-    /// counts as no game and off.
-    fn game_state(&self) -> (bool, bool) {
+    /// (A game records now, `Wait for game` is on, recorder pipe is connected). A game records
+    /// while the recorder is buffering or saving and its status names a game. An error of the
+    /// config or the pipe counts as no game, off, and not connected.
+    fn game_state(&self) -> (bool, bool, bool) {
         let waits = self
             .backend
             .read_config()
             .is_ok_and(|config| config.ui.wait_for_game);
-        let records = self.backend.status().ok().flatten().is_some_and(|status| {
+        let status = self.backend.status().ok().flatten();
+        let connected = status.is_some();
+        let records = status.is_some_and(|status| {
             matches!(
                 status.state,
                 RecorderState::Buffering | RecorderState::Saving
             ) && status.game.is_some()
         });
-        (records, waits)
+        (records, waits, connected)
     }
 
     /// The next job to run: the oldest queued job that may start. An export or a subtitles
     /// job from the editor waits for the game while `Wait for game` is on, unless `Run now`
     /// let it go. An automatic subtitles job waits while a game records or another job runs or
-    /// waits. Waits for a job, or, while each queued job waits, looks again each
-    /// [`GAME_CHECK`]. `None`: the app exits.
+    /// waits. Waits on [`Shared::wake`] while the recorder pipe is connected (or falls back to
+    /// [`DISCONNECTED_GAME_CHECK`] when disconnected), and releases any loaded subtitle model
+    /// before waiting for a game. `None`: the app exits.
     fn next_job(&self) -> Option<(u64, Work, Arc<AtomicBool>, u32)> {
         let mut state = lock(&self.state);
         // The answer of `game_state` for this pass: read without the lock of the list.
-        let mut game: Option<(bool, bool)> = None;
+        let mut game: Option<((bool, bool, bool), u64)> = None;
+        let mut released_for_game = false;
         loop {
             if state.closed {
                 return None;
@@ -740,14 +756,24 @@ impl Shared {
                     .wait(state)
                     .unwrap_or_else(PoisonError::into_inner);
                 game = None;
+                released_for_game = false;
                 continue;
             }
-            let Some((records, waits)) = game else {
+            let Some(((records, waits, connected), seq)) = game else {
+                let seq = state.wake_seq;
                 drop(state);
-                game = Some(self.game_state());
+                let checked = self.game_state();
                 state = lock(&self.state);
+                if state.wake_seq != seq {
+                    continue;
+                }
+                game = Some((checked, seq));
                 continue;
             };
+            if state.wake_seq != seq {
+                game = None;
+                continue;
+            }
             let blocked = records && waits;
             let busy = state
                 .jobs
@@ -777,12 +803,29 @@ impl Shared {
                     total_ms,
                 ));
             }
-            state = self
-                .wake
-                .wait_timeout(state, GAME_CHECK)
-                .unwrap_or_else(PoisonError::into_inner)
-                .0;
+            // Finding 8: drop loaded ONNX models (~1.05 GB RAM) before waiting for a game.
+            if records && !released_for_game {
+                drop(state);
+                self.backend.release_subtitle_model();
+                released_for_game = true;
+                state = lock(&self.state);
+                if state.wake_seq != seq {
+                    game = None;
+                }
+                continue;
+            }
+            state = if connected {
+                self.wake
+                    .wait(state)
+                    .unwrap_or_else(PoisonError::into_inner)
+            } else {
+                self.wake
+                    .wait_timeout(state, DISCONNECTED_GAME_CHECK)
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .0
+            };
             game = None;
+            released_for_game = false;
         }
     }
 
@@ -1614,8 +1657,8 @@ mod tests {
         bench.wait_for_game(true);
         let first = bench.add(0);
         let second = bench.add(1);
-        // More than 2 looks of the worker (each second): the jobs still wait.
-        std::thread::sleep(GAME_CHECK * 2 + Duration::from_millis(300));
+        // Wait briefly: the jobs stay queued without polling.
+        std::thread::sleep(Duration::from_millis(250));
         assert_eq!(bench.state(first), ExportState::Queued);
         assert_eq!(bench.state(second), ExportState::Queued);
         assert!(bench.ran().is_empty());
@@ -1625,14 +1668,15 @@ mod tests {
         assert_eq!(bench.ran(), bench.clips[..2]);
         // A job after `Run now` waits for the game again.
         let third = bench.add(2);
-        std::thread::sleep(GAME_CHECK + Duration::from_millis(300));
+        std::thread::sleep(Duration::from_millis(250));
         assert_eq!(bench.state(third), ExportState::Queued);
 
-        // The game ends: the buffer is off, and the queue goes on within one look.
+        // The game ends: the buffer is off, and the wake starts the queue at once.
         bench.backend.set_buffer(false).unwrap();
         let ended = Instant::now();
+        bench.queue.wake();
         bench.wait_all_finished();
-        assert!(ended.elapsed() <= GAME_CHECK + Duration::from_millis(500));
+        assert!(ended.elapsed() <= Duration::from_secs(1));
         assert!(matches!(bench.state(third), ExportState::Done { .. }));
     }
 
@@ -1646,7 +1690,7 @@ mod tests {
         bench.gate.store(true, Ordering::Relaxed);
         bench.wait(|jobs| jobs[0].state.is_finished());
         assert!(matches!(bench.state(first), ExportState::Done { .. }));
-        std::thread::sleep(GAME_CHECK + Duration::from_millis(300));
+        std::thread::sleep(Duration::from_millis(250));
         assert_eq!(bench.state(second), ExportState::Queued);
         // Off again: the job starts at the next wake.
         bench.wait_for_game(false);
@@ -2502,7 +2546,7 @@ mod tests {
             "an automatic job does not keep the app open"
         );
         bench.queue.run_now();
-        std::thread::sleep(GAME_CHECK + Duration::from_millis(500));
+        std::thread::sleep(Duration::from_millis(250));
         assert_eq!(
             bench.state(id),
             ExportState::Queued,
@@ -2550,7 +2594,7 @@ mod tests {
         let export = bench.add(1);
         bench.wait(|jobs| matches!(jobs[0].state, ExportState::Running { .. }));
         let auto = bench.queue.clip_saved(&bench.clips[0]).unwrap().unwrap();
-        std::thread::sleep(GAME_CHECK + Duration::from_millis(300));
+        std::thread::sleep(Duration::from_millis(250));
         assert_eq!(
             bench.state(auto),
             ExportState::Queued,
@@ -2569,5 +2613,384 @@ mod tests {
         assert_eq!(jobs[0].clip_path, bench.clips[1]);
         assert_eq!(jobs[0].kind, JobKind::AutoSubtitles);
         restarted.shutdown();
+    }
+
+    #[test]
+    fn export_worker_runs_below_normal_priority() {
+        use windows::Win32::System::Threading::THREAD_PRIORITY_BELOW_NORMAL;
+
+        let backend = Arc::new(MockBackend::new());
+        let mut config = backend.read_config().unwrap();
+        config.ui.wait_for_game = false;
+        backend.write_config(&config).unwrap();
+        let clip = backend.list_clips(&ClipFilter::default()).unwrap()[0].clone();
+        let priority = Arc::new(Mutex::new(None));
+        let slot = Arc::clone(&priority);
+        let queue = ExportQueue::with_runner(
+            backend,
+            Arc::new(move |task, _, _| {
+                *lock(&slot) = Some(crate::system::current_thread_priority());
+                Ok(made(&task.request.clip_path))
+            }),
+        );
+        queue
+            .add(ExportRequest {
+                clip_path: clip.path.clone(),
+                edits: ClipEdits::new(clip.duration_ms),
+                target: ExportTarget::Fit20Mb,
+                copy_to_clipboard: false,
+                keyframe_copy: false,
+                output: ExportOutput::SaveAsNew,
+            })
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while lock(&priority).is_none() {
+            assert!(Instant::now() < deadline, "worker did not run");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(*lock(&priority), Some(THREAD_PRIORITY_BELOW_NORMAL.0));
+        queue.shutdown();
+    }
+
+    /// Counting wrapper over [`MockBackend`] for testing idle polling and subtitle model release.
+    struct SpyBackend {
+        inner: Arc<MockBackend>,
+        config_reads: AtomicUsize,
+        releases: AtomicUsize,
+        sub_started: Mutex<Option<std::sync::mpsc::Sender<()>>>,
+        sub_gate: AtomicBool,
+    }
+
+    impl SpyBackend {
+        fn new() -> Arc<Self> {
+            Arc::new(Self {
+                inner: Arc::new(MockBackend::new()),
+                config_reads: AtomicUsize::new(0),
+                releases: AtomicUsize::new(0),
+                sub_started: Mutex::new(None),
+                sub_gate: AtomicBool::new(true),
+            })
+        }
+    }
+
+    impl Backend for SpyBackend {
+        fn status(&self) -> Result<Option<fn8_types::ipc::Status>, BackendError> {
+            self.inner.status()
+        }
+        fn set_buffer(&self, on: bool) -> Result<fn8_types::ipc::Status, BackendError> {
+            self.inner.set_buffer(on)
+        }
+        fn set_buffer_mode(
+            &self,
+            mode: fn8_types::config::BufferMode,
+        ) -> Result<fn8_types::ipc::Status, BackendError> {
+            self.inner.set_buffer_mode(mode)
+        }
+        fn save_now(&self) -> Result<(), BackendError> {
+            self.inner.save_now()
+        }
+        fn test_hotkey(&self) -> Result<crate::HotkeyTestResult, BackendError> {
+            self.inner.test_hotkey()
+        }
+        fn is_first_run(&self) -> Result<bool, BackendError> {
+            self.inner.is_first_run()
+        }
+        fn complete_first_run(&self, limit_bytes: u64) -> Result<Config, BackendError> {
+            self.inner.complete_first_run(limit_bytes)
+        }
+        fn list_clips(&self, filter: &ClipFilter) -> Result<Vec<LibraryClip>, BackendError> {
+            self.inner.list_clips(filter)
+        }
+        fn clip(&self, path: &Path) -> Result<LibraryClip, BackendError> {
+            self.inner.clip(path)
+        }
+        fn storage_usage(&self) -> Result<crate::StorageUsage, BackendError> {
+            self.inner.storage_usage()
+        }
+        fn set_favorite(&self, path: &Path, favorite: bool) -> Result<LibraryClip, BackendError> {
+            self.inner.set_favorite(path, favorite)
+        }
+        fn set_title(
+            &self,
+            path: &Path,
+            title: Option<String>,
+        ) -> Result<LibraryClip, BackendError> {
+            self.inner.set_title(path, title)
+        }
+        fn rename_clip(&self, path: &Path, new_stem: &str) -> Result<LibraryClip, BackendError> {
+            self.inner.rename_clip(path, new_stem)
+        }
+        fn delete_clip(&self, path: &Path) -> Result<crate::DeletedClip, BackendError> {
+            self.inner.delete_clip(path)
+        }
+        fn undo_delete(&self, path: &Path) -> Result<LibraryClip, BackendError> {
+            self.inner.undo_delete(path)
+        }
+        fn copy_to_clipboard(&self, paths: &[PathBuf]) -> Result<(), BackendError> {
+            self.inner.copy_to_clipboard(paths)
+        }
+        fn start_drag(&self, paths: &[PathBuf]) -> Result<Vec<PathBuf>, BackendError> {
+            self.inner.start_drag(paths)
+        }
+        fn open_folder(&self, path: &Path) -> Result<(), BackendError> {
+            self.inner.open_folder(path)
+        }
+        fn highlights_usage(&self) -> Result<crate::HighlightsUsage, BackendError> {
+            self.inner.highlights_usage()
+        }
+        fn keep_clip(&self, path: &Path) -> Result<LibraryClip, BackendError> {
+            self.inner.keep_clip(path)
+        }
+        fn unkeep_clip(&self, path: &Path) -> Result<LibraryClip, BackendError> {
+            self.inner.unkeep_clip(path)
+        }
+        fn touch_clip(&self, path: &Path) -> Result<(), BackendError> {
+            self.inner.touch_clip(path)
+        }
+        fn hold_clip(&self, path: &Path) -> Result<(), BackendError> {
+            self.inner.hold_clip(path)
+        }
+        fn release_clip(&self, path: &Path) {
+            self.inner.release_clip(path)
+        }
+        fn highlight_games(&self) -> Vec<crate::HighlightGame> {
+            self.inner.highlight_games()
+        }
+        fn read_config(&self) -> Result<Config, BackendError> {
+            self.config_reads.fetch_add(1, Ordering::SeqCst);
+            self.inner.read_config()
+        }
+        fn write_config(&self, config: &Config) -> Result<Config, BackendError> {
+            self.inner.write_config(config)
+        }
+        fn check_export(&self, request: &ExportRequest) -> Result<(), BackendError> {
+            self.inner.check_export(request)
+        }
+        fn run_export(
+            &self,
+            task: &ExportTask,
+            progress: &dyn Fn(f32),
+            cancel: &AtomicBool,
+        ) -> Result<LibraryClip, BackendError> {
+            self.inner.run_export(task, progress, cancel)
+        }
+        fn revert_to_original(&self, path: &Path) -> Result<LibraryClip, BackendError> {
+            self.inner.revert_to_original(path)
+        }
+        fn swap_clipboard(&self, clip: &Path) -> Result<bool, BackendError> {
+            self.inner.swap_clipboard(clip)
+        }
+        fn smooth_available(&self) -> bool {
+            self.inner.smooth_available()
+        }
+        fn clip_edits(&self, path: &Path) -> Result<Option<ClipEdits>, BackendError> {
+            self.inner.clip_edits(path)
+        }
+        fn set_clip_edits(
+            &self,
+            path: &Path,
+            edits: Option<&ClipEdits>,
+        ) -> Result<(), BackendError> {
+            self.inner.set_clip_edits(path, edits)
+        }
+        fn track_levels(
+            &self,
+            path: &Path,
+            track: fn8_types::tracks::TrackId,
+            columns: usize,
+        ) -> Result<Vec<(f32, f32)>, BackendError> {
+            self.inner.track_levels(path, track, columns)
+        }
+        fn decode_track(
+            &self,
+            path: &Path,
+            track: fn8_types::tracks::TrackId,
+        ) -> Result<crate::TrackAudio, BackendError> {
+            self.inner.decode_track(path, track)
+        }
+        fn config_path(&self) -> Option<PathBuf> {
+            self.inner.config_path()
+        }
+        fn list_input_devices(&self) -> Result<Vec<crate::InputDevice>, BackendError> {
+            self.inner.list_input_devices()
+        }
+        fn list_gpus(&self) -> Result<Vec<crate::GpuInfo>, BackendError> {
+            self.inner.list_gpus()
+        }
+        fn transcript(&self, path: &Path) -> Result<Option<Transcript>, BackendError> {
+            self.inner.transcript(path)
+        }
+        fn set_transcript(
+            &self,
+            path: &Path,
+            transcript: Option<&Transcript>,
+        ) -> Result<(), BackendError> {
+            self.inner.set_transcript(path, transcript)
+        }
+        fn mark_auto_subtitles(&self, path: &Path) -> Result<(), BackendError> {
+            self.inner.mark_auto_subtitles(path)
+        }
+        fn pending_auto_subtitles(&self) -> Result<Vec<PathBuf>, BackendError> {
+            self.inner.pending_auto_subtitles()
+        }
+        fn subtitle_model(&self) -> ModelState {
+            self.inner.subtitle_model()
+        }
+        fn download_subtitle_model(&self) -> ModelState {
+            self.inner.download_subtitle_model()
+        }
+        fn cancel_subtitle_model_download(&self) {
+            self.inner.cancel_subtitle_model_download()
+        }
+        fn remove_subtitle_model(&self) -> Result<ModelState, BackendError> {
+            self.inner.remove_subtitle_model()
+        }
+        fn undo_remove_subtitle_model(&self) -> Result<ModelState, BackendError> {
+            self.inner.undo_remove_subtitle_model()
+        }
+        fn run_subtitles(
+            &self,
+            task: &SubtitlesTask,
+            progress: &dyn Fn(JobProgress),
+            cancel: &AtomicBool,
+        ) -> Result<Transcript, BackendError> {
+            if let Some(tx) = lock(&self.sub_started).take() {
+                let _ = tx.send(());
+            }
+            while !self.sub_gate.load(Ordering::Relaxed) {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(BackendError::Cancelled);
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            self.inner.run_subtitles(task, progress, cancel)
+        }
+        fn voice_model(&self) -> ModelState {
+            self.inner.voice_model()
+        }
+        fn download_voice_model(&self) -> ModelState {
+            self.inner.download_voice_model()
+        }
+        fn cancel_voice_model_download(&self) {
+            self.inner.cancel_voice_model_download()
+        }
+        fn remove_voice_model(&self) -> Result<ModelState, BackendError> {
+            self.inner.remove_voice_model()
+        }
+        fn undo_remove_voice_model(&self) -> Result<ModelState, BackendError> {
+            self.inner.undo_remove_voice_model()
+        }
+        fn run_split(
+            &self,
+            task: &SubtitlesTask,
+            lines: &mut [SubtitleLine],
+            known: &[fn8_subtitles::VoiceCandidate],
+            exclusions: &[fn8_subtitles::Exclusion],
+            progress: &dyn Fn(JobProgress),
+            cancel: &AtomicBool,
+        ) -> Result<VoiceSplit, BackendError> {
+            self.inner
+                .run_split(task, lines, known, exclusions, progress, cancel)
+        }
+        fn voices(&self) -> &VoiceStore {
+            self.inner.voices()
+        }
+        fn release_subtitle_model(&self) {
+            self.releases.fetch_add(1, Ordering::SeqCst);
+            self.inner.release_subtitle_model();
+        }
+    }
+
+    #[test]
+    fn waiting_worker_does_not_poll_config_while_connected() {
+        let spy = SpyBackend::new();
+        let clip = spy.list_clips(&ClipFilter::default()).unwrap()[0].clone();
+        // Default mock status records a game and `wait_for_game` is true by default.
+        let queue = ExportQueue::with_runner(
+            spy.clone(),
+            Arc::new(|task, _, _| Ok(made(&task.request.clip_path))),
+        );
+        queue
+            .add(ExportRequest {
+                clip_path: clip.path.clone(),
+                edits: ClipEdits::new(clip.duration_ms),
+                target: ExportTarget::Fit20Mb,
+                copy_to_clipboard: false,
+                keyframe_copy: false,
+                output: ExportOutput::SaveAsNew,
+            })
+            .unwrap();
+        // Let the worker enter the waiting state and check `game_state()` once.
+        std::thread::sleep(Duration::from_millis(150));
+        let before_idle = spy.config_reads.load(Ordering::SeqCst);
+        // Idle for > 2 s: previously the 1 s poll read config twice; now it must read 0 times.
+        std::thread::sleep(Duration::from_millis(2_200));
+        let after_idle = spy.config_reads.load(Ordering::SeqCst);
+        assert_eq!(
+            after_idle,
+            before_idle,
+            "worker polled read_config {} extra times while waiting for a game",
+            after_idle - before_idle
+        );
+        queue.shutdown();
+    }
+
+    #[test]
+    fn subtitle_model_is_released_before_waiting_for_a_game() {
+        let spy = SpyBackend::new();
+        // Start with no game running so Job 1 begins immediately.
+        spy.inner.set_buffer(false).unwrap();
+        let clips = spy.list_clips(&ClipFilter::default()).unwrap();
+        // Pick two clips that have voice tracks (clips[0] and clips[1]).
+        let (tx, rx) = std::sync::mpsc::channel();
+        *lock(&spy.sub_started) = Some(tx);
+        spy.sub_gate.store(false, Ordering::Relaxed);
+        let queue = ExportQueue::new(spy.clone());
+        let first = match queue
+            .start_subtitles(SubtitlesRequest {
+                clip_path: clips[0].path.clone(),
+            })
+            .unwrap()
+        {
+            SubtitlesStart::Queued { id } => id,
+            other => panic!("expected queued job, got {other:?}"),
+        };
+        let second = match queue
+            .start_subtitles(SubtitlesRequest {
+                clip_path: clips[1].path.clone(),
+            })
+            .unwrap()
+        {
+            SubtitlesStart::Queued { id } => id,
+            other => panic!("expected queued job, got {other:?}"),
+        };
+        rx.recv_timeout(Duration::from_secs(5))
+            .expect("job 1 started");
+        // A game starts while Job 1 is running (`wait_for_game` is on by default).
+        spy.inner.set_buffer(true).unwrap();
+        assert_eq!(spy.releases.load(Ordering::SeqCst), 0);
+        // Let Job 1 finish; Job 2 stays queued waiting for the game.
+        spy.sub_gate.store(true, Ordering::Relaxed);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !queue
+            .list()
+            .iter()
+            .any(|j| j.id == first && j.state.is_finished())
+        {
+            assert!(Instant::now() < deadline, "job 1 did not finish");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // Wait for the worker to release the subtitle model before entering the game wait.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while spy.releases.load(Ordering::SeqCst) == 0 {
+            assert!(
+                Instant::now() < deadline,
+                "subtitle model was not released before waiting for game"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let second_job = queue.list().into_iter().find(|j| j.id == second).unwrap();
+        assert_eq!(second_job.state, ExportState::Queued);
+        queue.shutdown();
     }
 }

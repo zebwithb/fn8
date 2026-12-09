@@ -119,6 +119,16 @@ input.visually-hidden {
 
 .clip-card {
   cursor: pointer;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 240px auto 210px;
+}
+
+.clip-card:has(.card-menu),
+.clip-card:focus-within,
+.clip-card.is-focus,
+.clip-card.is-selected,
+.clip-card.is-new {
+  content-visibility: visible;
 }
 
 .clip-card:focus-visible {
@@ -301,11 +311,16 @@ input.visually-hidden {
   display: none;
 }
 
+.tl-over {
+  contain: layout style;
+}
+
 /* The whole playhead is a drag target: the square and the line, 11 px wide, through each row. */
 .playhead-grab {
   position: absolute;
   top: 0;
   bottom: 0;
+  left: 0;
   z-index: 2;
   width: 11px;
   margin-left: -5px;

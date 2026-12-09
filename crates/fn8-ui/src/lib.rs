@@ -290,13 +290,14 @@ pub fn run_with_backend(
 ) -> Result<(), tauri::Error> {
     let app_state = AppState::new(Arc::clone(&backend), updated);
     let start_screen = std::sync::Mutex::new(screen);
+    let scan_backend = std::sync::Mutex::new(Some(Arc::clone(&backend)));
 
     let app = tauri::Builder::default()
         .manage(app_state)
         .manage(CloseRule::default())
         .manage(PcChecks::default())
         .setup(move |app| {
-            let folder = backend.storage_usage()?.clip_folder;
+            let folder = backend.clip_folder();
             app.asset_protocol_scope().allow_directory(&folder, true)?;
             // The cached pictures of the clip cards (WP-U14), not the folders below.
             if let Some(thumbs) = backend.thumb_folder() {
@@ -360,15 +361,24 @@ pub fn run_with_backend(
             Ok(())
         })
         .on_page_load(move |webview, payload| {
-            // `--screen`: the first page load opens that screen.
-            if payload.event() == tauri::webview::PageLoadEvent::Finished
-                && let Some(screen) = start_screen
+            if payload.event() == tauri::webview::PageLoadEvent::Finished {
+                // Start the first folder scan after the window opens, on a background thread.
+                if let Some(backend) = scan_backend
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .take()
-                && let Err(err) = webview.eval(open_screen_script(screen))
-            {
-                tracing::warn!("cannot open the screen {screen:?}: {err}");
+                {
+                    backend.scan_library_in_background();
+                }
+                // `--screen`: the first page load opens that screen.
+                if let Some(screen) = start_screen
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take()
+                    && let Err(err) = webview.eval(open_screen_script(screen))
+                {
+                    tracing::warn!("cannot open the screen {screen:?}: {err}");
+                }
             }
         })
         .on_window_event(|window, event| {
@@ -409,6 +419,7 @@ pub fn run_with_backend(
             commands::is_first_run,
             commands::complete_first_run,
             commands::list_clips,
+            commands::get_clip,
             commands::get_storage_usage,
             commands::set_favorite,
             commands::set_title,
@@ -460,6 +471,7 @@ pub fn run_with_backend(
             commands::get_clip_edits,
             commands::set_clip_edits,
             commands::track_levels,
+            commands::mix_levels,
             commands::decode_track,
             commands::app_info,
             commands::set_frame_theme,

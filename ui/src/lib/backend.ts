@@ -49,7 +49,24 @@ import type {
   UpdateInfo,
   WindowsSettingsPage,
 } from "./types";
-import { levelsOf } from "./waveform";
+
+/**
+ * Coalesces identical `listClips` calls issued within the same microtask (for example,
+ * `Promise.all` asking for both filtered and unfiltered lists when no filter is active).
+ * Any call after an `await` runs in a later microtask and always queries fresh data.
+ */
+export function coalesceListClips(fetchClips: (filter: ClipFilter) => Promise<ClipMeta[]>): (filter: ClipFilter) => Promise<ClipMeta[]> {
+  const inTick = new Map<string, Promise<ClipMeta[]>>();
+  return (filter: ClipFilter) => {
+    const key = JSON.stringify([filter.game ?? null, filter.favorites_only, filter.query ?? null, filter.sort, filter.list ?? null]);
+    const existing = inTick.get(key);
+    if (existing) return existing.then((clips) => clips.slice());
+    const pending = fetchClips(filter);
+    inTick.set(key, pending);
+    queueMicrotask(() => inTick.delete(key));
+    return pending;
+  };
+}
 
 /** Mirror of the Rust `Backend` trait and the Windows commands, plus the media URL of a clip. */
 export interface Backend {
@@ -62,6 +79,8 @@ export interface Backend {
   isFirstRun(): Promise<boolean>;
   completeFirstRun(limitBytes: number): Promise<Config>;
   listClips(filter: ClipFilter): Promise<ClipMeta[]>;
+  /** One clip card by its path, or `null` when it is not in the library. */
+  getClip(path: string): Promise<ClipMeta | null>;
   storageUsage(): Promise<StorageUsage>;
   setFavorite(path: string, favorite: boolean): Promise<ClipMeta>;
   setTitle(path: string, title: string | null): Promise<ClipMeta>;
@@ -219,6 +238,8 @@ export interface Backend {
   readonly isMock: boolean;
 }
 
+const tauriListClips = coalesceListClips((filter) => invoke("list_clips", { filter }));
+
 // Tauri converts camelCase argument names to the snake_case Rust names.
 const tauriBackend: Backend = {
   status: () => invoke("get_status"),
@@ -227,7 +248,8 @@ const tauriBackend: Backend = {
   testHotkey: () => invoke("test_hotkey"),
   isFirstRun: () => invoke("is_first_run"),
   completeFirstRun: (limitBytes) => invoke("complete_first_run", { limitBytes }),
-  listClips: (filter) => invoke("list_clips", { filter }),
+  listClips: (filter) => tauriListClips(filter),
+  getClip: (path) => invoke("get_clip", { path }),
   storageUsage: () => invoke("get_storage_usage"),
   setFavorite: (path, favorite) => invoke("set_favorite", { path, favorite }),
   setTitle: (path, title) => invoke("set_title", { path, title }),
@@ -279,7 +301,7 @@ const tauriBackend: Backend = {
   getClipEdits: (path) => invoke("get_clip_edits", { path }),
   setClipEdits: (path, edits) => invoke("set_clip_edits", { path, edits }),
   trackLevels: (path, track, columns) => invoke("track_levels", { path, track, columns }),
-  mixLevels: (path, durationMs, columns) => mediaLevels(convertFileSrc(path), durationMs, columns),
+  mixLevels: (path, _durationMs, columns) => invoke("mix_levels", { path, columns }),
   decodeTrack: async (path, track) => parseTrackAudio(await invoke<ArrayBuffer>("decode_track", { path, track })),
   appInfo: () => invoke("app_info"),
   checkUpdate: (manual) => invoke("check_update", { manual }),
@@ -328,20 +350,4 @@ function mockFromAddress(): MockBackend {
   const mock = new MockBackend(params.get("mock"), params.get("theme"));
   window.fn8Mock = mock;
   return mock;
-}
-
-/**
- * The waveform of the sound of a media file: the browser decodes it (an OfflineAudioContext,
- * so no sound stream opens). The asset protocol permits the fetch for the window origin.
- */
-export async function mediaLevels(url: string, durationMs: number, columns: number): Promise<LevelColumn[]> {
-  const bytes = await (await fetch(url)).arrayBuffer();
-  const decoded = await new OfflineAudioContext(1, 1, 48_000).decodeAudioData(bytes);
-  const channels = decoded.numberOfChannels;
-  const samples = new Float32Array(decoded.length * channels);
-  for (let c = 0; c < channels; c += 1) {
-    const data = decoded.getChannelData(c);
-    for (let i = 0; i < data.length; i += 1) samples[i * channels + c] = data[i];
-  }
-  return levelsOf({ sampleRate: decoded.sampleRate, channels, startMs: 0, gainDb: 0, samples }, durationMs, columns);
 }

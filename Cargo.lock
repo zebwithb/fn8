@@ -1375,6 +1375,7 @@ dependencies = [
  "fn8-shell",
  "fn8-subtitles",
  "fn8-types",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2",

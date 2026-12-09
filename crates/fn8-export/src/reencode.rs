@@ -1105,6 +1105,7 @@ pub(crate) fn encode_video(
         let decoder = std::thread::Builder::new()
             .name("fn8-export-decode".into())
             .spawn_scoped(scope, move || {
+                crate::run::set_below_normal("fn8-export-decode");
                 let mut pictures =
                     Pictures::open(source, edits.spans, edits.crop, picture, &device)?;
                 while let Some(message) = pictures.next(cancel)? {

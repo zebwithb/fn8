@@ -164,6 +164,7 @@
   } = $props();
 
   let over = $state<HTMLElement | null>(null);
+  let overWidth = $state(0);
   let strip = $state<HTMLElement | null>(null);
   const canvases: HTMLCanvasElement[] = $state([]);
   type Drag =
@@ -382,15 +383,26 @@
     else setEnd(Math.round(next));
   }
 
-  /** The waveform columns follow the width of the lane bodies. */
+  /** The waveform columns and playhead transform width follow the lane bodies. */
   onMount(() => {
-    if (!strip) return;
-    const observer = new ResizeObserver(([entry]) => oncolumns(Math.max(1, Math.round(entry.contentRect.width / COLUMN_PX))));
-    observer.observe(strip);
-    return () => observer.disconnect();
+    const observers: ResizeObserver[] = [];
+    if (strip) {
+      const observer = new ResizeObserver(([entry]) => oncolumns(Math.max(1, Math.round(entry.contentRect.width / COLUMN_PX))));
+      observer.observe(strip);
+      observers.push(observer);
+    }
+    if (over) {
+      overWidth = over.clientWidth;
+      const observer = new ResizeObserver(([entry]) => {
+        overWidth = entry.contentRect.width;
+      });
+      observer.observe(over);
+      observers.push(observer);
+    }
+    return () => observers.forEach((observer) => observer.disconnect());
   });
 
-  /** Draw 12 frames at equal time steps from a video that is not in the page. */
+  /** Draw 12 frames snapped to whole seconds (keyframe aligned for 1 s GOP fn8 clips). */
   onMount(() => {
     const video = document.createElement("video");
     video.muted = true;
@@ -405,9 +417,15 @@
     video.addEventListener(
       "loadeddata",
       async () => {
+        const maxSecond = Math.max(Math.floor(video.duration - 0.05), 0);
+        let lastTime = -1;
         for (let index = 0; index < FRAMES && !stopped; index += 1) {
           const wanted = ((index + 0.5) * durationMs) / FRAMES / 1000;
-          await seek(Math.min(wanted, Math.max(video.duration - 0.05, 0)));
+          const time = Math.min(Math.round(wanted), maxSecond);
+          if (time !== lastTime && Math.abs(video.currentTime - time) > 0.001) {
+            await seek(time);
+          }
+          lastTime = time;
           const canvas = canvases[index];
           if (!canvas || stopped) continue;
           canvas.width = 160;
@@ -829,7 +847,12 @@
         <div class="ghost" style:left={percent(ghost.start_ms)} style:width={percent(ghost.end_ms - ghost.start_ms)} title="Quick cut uses this range"></div>
       {/each}
     {/if}
-    <div class="playhead-grab" aria-hidden="true" style:left={percent(playheadMs)} onpointerdown={(event) => grab(event, "playhead", false)}>
+    <div
+      class="playhead-grab"
+      aria-hidden="true"
+      style:transform="translateX({(playheadMs / durationMs) * overWidth}px)"
+      onpointerdown={(event) => grab(event, "playhead", false)}
+    >
       <div class="playhead"></div>
     </div>
   </div>
