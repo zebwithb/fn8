@@ -122,6 +122,8 @@ pub struct RealBackend {
     /// Puts files on the clipboard: [`crate::clipboard::copy_files`]. The tests of this
     /// module put a function here that leaves the clipboard of the PC alone.
     copy_files: fn(&[PathBuf]) -> Result<(), BackendError>,
+    /// The cached pictures of the clip cards and their worker thread (WP-U14).
+    thumbs: Thumbs,
 }
 
 impl RealBackend {
@@ -138,6 +140,11 @@ impl RealBackend {
             .unwrap_or(Path::new("."))
             .to_path_buf();
         let models_dir = data_dir.join("models");
+        let thumbs = Thumbs::start(
+            data_dir.join(THUMB_FOLDER),
+            Arc::clone(&recorder.sink),
+            real_maker(),
+        );
         Ok(Self {
             paths,
             library: Mutex::new(LibraryState {
@@ -156,6 +163,7 @@ impl RealBackend {
             voices: VoiceStore::open(data_dir.join(VOICES_FILE)),
             holds: ClipHolds::default(),
             copy_files: crate::clipboard::copy_files,
+            thumbs,
         })
     }
 
@@ -384,28 +392,31 @@ impl Backend for RealBackend {
 
     fn list_clips(&self, filter: &ClipFilter) -> Result<Vec<LibraryClip>, BackendError> {
         let library = self.library()?;
-        let all: Vec<LibraryClip> = match library.records() {
-            Ok(records) => records.iter().map(LibraryClip::from_record).collect(),
+        let (all, complete): (Vec<LibraryClip>, bool) = match library.records() {
+            Ok(records) => (records.iter().map(LibraryClip::from_record).collect(), true),
             // Stored edits that this build cannot read must not hide the library.
             Err(LibraryError::Edits(err)) => {
                 tracing::warn!("stored edits do not read, the list shows no versions: {err}");
-                library
+                let cards = library
                     .list(&fn8_library::ClipFilter::default())?
                     .into_iter()
                     .map(LibraryClip::from)
-                    .collect()
+                    .collect();
+                (cards, false)
             }
             Err(err) => return Err(err.into()),
         };
         let mut highlights: HashMap<PathBuf, fn8_library::ClipHighlights> =
             library.all_highlights()?.into_iter().collect();
-        let all = all
+        let mut all: Vec<LibraryClip> = all
             .into_iter()
             .map(|card| {
                 let data = highlights.remove(&card.meta.path);
                 card.with_highlight(highlight_of(data))
             })
             .collect();
+        // The pictures of the cards; the cards without one queue their clip (WP-U14).
+        self.thumbs.attach(&mut all, complete);
         Ok(filter.apply(all))
     }
 
@@ -1014,6 +1025,10 @@ impl Backend for RealBackend {
         }));
         *lock(&self.recorder.sink) = Some(sink);
     }
+
+    fn thumb_folder(&self) -> Option<PathBuf> {
+        Some(self.thumbs.folder().to_path_buf())
+    }
 }
 
 /// The Windows Recycle Bin. Undo takes the newest item of the bin that came
@@ -1324,6 +1339,7 @@ fn check_recorder_version(recorder: &str, state: &Mutex<LinkState>, pipe: &str) 
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::sync::mpsc;
     use std::time::Instant;
 
     use fn8_ipc::Server;
@@ -1332,6 +1348,7 @@ mod tests {
     use super::*;
     use crate::export_queue::ExportQueue;
     use crate::highlights::ClipList;
+    use crate::thumbs::{MakeThumb, thumb_name};
     use crate::types::{ClipSort, ExportState, ExportTarget, QueuedExport};
     use fn8_types::highlight::{HighlightKind, HighlightLabel, HighlightMark};
 
@@ -2101,10 +2118,20 @@ mod tests {
                 folder.join("Synthetic 1 (20 MB 2).mp4")
             ]
         );
-        let listed = backend.list_clips(&ClipFilter::default()).unwrap();
+        // Without the pictures of the cache: the worker can make one between 2 lists.
+        let listed: Vec<LibraryClip> = backend
+            .list_clips(&ClipFilter::default())
+            .unwrap()
+            .into_iter()
+            .map(|card| LibraryClip {
+                thumb: None,
+                ..card
+            })
+            .collect();
         // The source card is unchanged, with the target of its last export.
         assert!(listed.contains(&LibraryClip {
             last_target: Some(ExportTarget::Fit20Mb),
+            thumb: None,
             ..original.clone()
         }));
         for clip in &made {
@@ -2115,7 +2142,10 @@ mod tests {
                 (clip.game.as_str(), clip.duration_ms),
                 ("Synthetic", 10_000)
             );
-            assert!(listed.contains(clip));
+            assert!(listed.contains(&LibraryClip {
+                thumb: None,
+                ..clip.clone()
+            }));
         }
         for job in &jobs {
             // The progress of the job: its running states, without the repeats of the events

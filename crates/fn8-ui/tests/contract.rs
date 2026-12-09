@@ -1213,6 +1213,13 @@ fn fixtures_match_the_rust_types() {
             replaced: vec![highlights.join("Valorant 2026-12-07 21-44-03.mp4")],
             expired: 2,
         },
+        // WP-U14: the worker made the picture of a card.
+        UiEvent::ThumbReady {
+            path: first.clone(),
+            thumb: PathBuf::from(
+                r"C:\Users\Sam\AppData\Local\fn8\thumbs\3f9a1c27b84e60d5a2c1e9f07b3d8a46.jpg",
+            ),
+        },
     ];
     let info = AppInfo {
         version: "0.1.412".into(),
