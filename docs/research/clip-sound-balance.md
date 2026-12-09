@@ -1,6 +1,6 @@
 # Clip sound balance: the sources and the friends (WP-A7)
 
-Status: research, 2026-12-09. No product code changed. The data are the 14 clips of the owner that have a tracks file, named `c01` to `c14` (oldest first). The clips, the examples, the tables and the tools stay on the PC of the owner, outside git.
+Status: research, 2026-12-09. No product code changed. The data are the 14 clips of the owner that have a tracks file, named `c01` to `c14` (oldest first). The clips, the examples, the tables and the tools stay on the PC of the owner, outside git. Section 11 is the review by the integrator. It corrects the level of the microphone (3 LU, point 2.1) and the cause in section 4.4 (point 2.3).
 
 ## 1. The question and the answer
 
@@ -402,7 +402,7 @@ Not measured: the save time in a release build of fn8 with a game running, the F
 
 ## 9. What is not measured
 
-1. The sound by ear. No person heard the examples. Each claim about an audible fault uses a number as a proxy (section 4: waveform SNR; section 6: the detector of F1).
+1. The sound by ear. No person heard the examples. Each claim about an audible fault uses a number as a proxy (section 4: waveform SNR. Section 6: the detector of F1).
 2. A rule with 1 gain for each friend (C.2.3): the data cannot tell friends apart (section 3.4).
 3. Music: the `Music` track has no sound in any clip.
 4. A PC with no mixer program, where the game can be louder than the friends.
@@ -416,3 +416,39 @@ Not measured: the save time in a release build of fn8 with a game running, the F
 1. Which file sounds best in example 01: `C` (all sources the same), `C2` (the voices 6 over the game) or `B` (today)? Advice: `C`, the variant of the fixed choice, unless the friends are harder to hear in `C` than in `C2`. The numbers are only 1 failure apart. Example: `01-C-sources.m4a` against `01-C2-sources-voices.m4a`.
 2. Does `D` (each voice the same) sound worse than `C` anywhere, for example a word that jumps or noise in a pause? Advice: if not, keep F1. Example: `01-D-friends.m4a` against `01-C-sources.m4a`, and `02-D-friends.m4a` against `02-C-sources.m4a`.
 3. Is the game too loud in `05-C-sources.m4a` (the game raised by 29.7 dB), or does the end of a sound that fades out sound grainy? Advice: if it sounds good, keep the cap of +30 dB. Example: `05-C-sources.m4a` against `05-B-loudness.m4a`.
+
+## 11. Review by the integrator (2026-12-09)
+
+The integrator checked the work with its own tools (private, outside git). Each number in this section is from a run of the integrator. A waveform SNR is a proxy, as in section 4.
+
+1. What holds.
+   1. The data. The levels of section 3.2 agree with the levels that the integrator measured before the package (the brief, point 1 of "What is known").
+   2. The examples. For each of the 20 files, FFmpeg `ebur128` gives the loudness and the peak of the index, and the length is the length of the tracks of the clip. A least-squares fit of each decoded file to the decoded tracks of its clip gives the gain of each source in the file. Each gain is the gain of the rule within 0.1 dB. Example `01-C`: the game +28.40 dB, the friends +4.02 dB, the microphone +8.99 dB. The rule gives +30.0, +5.6 and +10.6 dB with a mix gain of -1.6 dB.
+   3. Rule F1 in the files. The same fit in windows of 1 s shows 1 gain for each utterance, and no change inside an utterance. In `01-D` the 5 utterances of the friends get +1.3 to +12.6 dB, and they then play within 0.2 LU of each other.
+   4. The limiter. The port of the delegate does the same steps as `fn8_export::audio::limit`: the need of each frame, the lowest need in the window, the mean over the same window, the release, the clamp.
+   5. Section 4.1 follows from the step of 16 bits: an error of -101.1 dBFS RMS, and -71.1 dBFS after +30 dB.
+   6. Section 4.2, again with other sound. A game-like sound made by other code: 6.3 dB with the gain after the encoder, and 6.3 dB with the gain first. The game track of `c12`: 17.7 dB and 18.7 dB. So the gain after the encoder of a track costs 1 dB or less.
+   7. The clip folder of the owner did not change: the same 33 files, sizes and times before and after the run. The branch holds only this document, and the document names no game, no clip time and no person.
+   8. The order of the work, by the times of the files. The file of the rules changed last at 12:19 UTC. The first run of a rule on a clip (`c09`) ended at 12:20 UTC. The full run ended at 12:34 UTC. The examples were made from 12:39 UTC. So no rule changed after a run. The times in the notes of the delegate are not clock times: they span 2 hours, and the run took 34 minutes. For the limits there is only the note of the delegate, because the file that counts them changed last at 12:34 UTC. No limit makes a rule pass.
+
+2. What the review corrects.
+   1. **The microphone plays 3 LU louder than the tables say.** The microphone track has 1 channel, and the rule measures the track alone. In the mix the track plays on both channels, and BS.1770-4 then reads 3.0 LU more. So rule S put the microphone 3 LU over its target. In `01-C` the friends play at -21.7 LUFS and the microphone at -18.6 LUFS (the table of section 7 says -21.6). Add 3.0 LU to each level of `Mic` in sections 3.2, 6.2 and 7, and in the brief. In the recording of `c09` the owner is 2 LU under the friends, not 5.
+   2. The rules again, with the microphone measured as it plays (3 changed lines in a copy of the rule file). These numbers are not clean, because the rule changed after its first run. `S-eq` passes limit 5 in 14 of 14 clips: in `c03` the limiter changes 0% of the samples (1.77% before). Its results are -24 to -18 LUFS. `S-voice` fails limit 5 in `c03` (2.0%). `S-eq` + F1 keeps 3 failures of limit 2: `c03` Discord (15.8 to 8.6 LU), and the spread over all clips (Discord 8.5 LU, Mic 4.6 LU).
+   3. **Section 4.4 names the wrong cause.** The loss is real on real sound. The sum of the tracks of `c09` with the gain of `Loudness` (+9.3 dB), at 256 kbps: 1 encode with `twoloop` gives 45.8 dB. The second encode with `fast` leaves 35.2 dB, with 17 dB in band 9 and 7 dB in band 10. But 1 encode with `fast` of the same sound, with the gain first, gives 34.5 dB. And with intensity stereo off (`aac_is` 0) the second encode leaves 43.7 dB. So the cause is the intensity stereo of the coder `fast` on a loud mix, not the second generation. On the sound made by code of the integrator, the second encode costs 0.5 dB.
+   4. So the advice of section 8.4 needs 1 more condition: the 1 encode at a save must not use `fast` with its default switches. 3 sounds at 256 kbps: the recording of `c09` with the gain of `Loudness`, and 2 decoded files of a rule. `fast`: 34.5, 26.0 and 26.4 dB, with 8 to 16 dB in bands 9 and 10. `fast` with intensity stereo off: 48.0, 34.5 and 34.5 dB, with 24 to 38 dB in bands 9 and 10. `twoloop`: 46.3, 29.8 and 34.3 dB. The time of 1 FFmpeg run for 29 s of sound: 341 to 354 ms for `fast` with intensity stereo off, and 507 to 804 ms for `twoloop`. The same switch is a candidate for the second encode of `Loudness` (`AacEncoder::new_fast`). Nobody heard the difference.
+
+3. The listening set for the owner (private). The integrator made it with the tools of the delegate and 2 changes.
+   1. Each source is measured as it plays (point 2.1).
+   2. The files of one example have the same loudness, so that only the balance differs: a plain gain for each file, and no limiter for it. In the first examples `C`, `C2` and `D` were up to 2 LU apart and 1.6 to 4.7 LU under `B`, and a louder file often sounds better.
+   3. 16 files: 4 examples, each with the recording, `S-eq`, `S-voice` and `S-eq` + F1. The checks of point 1.2 ran on each file. Each source plays within 0.35 LU of the level in the index. The files of an example are within 0.1 LU of each other. No file clips.
+   4. The owner gets 3 questions, each with its own clip. The game against the voices: `c10` as recorded, with `S-eq` and with `S-voice`. Each friend equally loud: `c09` with `S-eq`, with and without F1. The game alone with +30 dB: `c12`, the file `05-C` of the delegate.
+
+4. Decisions of the integrator.
+   1. No rule goes into fn8 before the owner answers by ear.
+   2. If the owner wants a rule, a next package measures 4 points before a build.
+      1. The level of the result. With the microphone measured as it plays, step 7 of rule S leaves the result 2 to 8 LU under -16 LUFS.
+      2. A peak limit for each source.
+      3. A test that keeps a short sound that is not a voice out of F1.
+      4. The switches of the encoder at a save (point 2.4).
+   3. The place stays as section 8.4 advises: at a save, from the sound of the track ring, with 1 encode. Not measured: the save time in fn8, and the cost of the encode at the automatic saves of Highlights.
+   4. From now on, a level of a source is its level as the source plays in the mix, on 2 channels.
