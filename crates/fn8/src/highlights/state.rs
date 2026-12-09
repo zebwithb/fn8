@@ -60,6 +60,9 @@ pub struct Detection {
     frames: Option<(u32, u32)>,
     /// The buffer records a monitor, and the game window does not fill it.
     window: bool,
+    /// The buffer records a monitor, the window of the game is gone and the game has no focus
+    /// (the game closes): the monitor shows the desktop, not the game.
+    gone: bool,
     /// The last result of the black bar test.
     bars: bool,
     /// The result of the black bar test that the state shows.
@@ -80,6 +83,7 @@ impl Detection {
             game: None,
             frames: None,
             window: false,
+            gone: false,
             bars: false,
             bars_shown: false,
             bars_changed: None,
@@ -107,8 +111,12 @@ impl Detection {
         self.game.as_deref()
     }
 
-    /// The work of the detection thread for the state now.
+    /// The work of the detection thread for the state now. While the window of the game is
+    /// gone ([`Detection::set_window_gone`]) the thread sleeps: the state does not change.
     pub fn work(&self) -> Work {
+        if self.gone {
+            return Work::Sleep;
+        }
         match (self.state, self.reason) {
             (DetectionState::Watching, _) => Work::Watch,
             (DetectionState::Lost, None) => Work::Bars,
@@ -142,6 +150,7 @@ impl Detection {
         self.game = game.map(str::to_owned);
         self.frames = None;
         self.window = false;
+        self.gone = false;
         self.bars = false;
         self.bars_shown = false;
         self.bars_changed = None;
@@ -165,6 +174,30 @@ impl Detection {
     pub fn set_window_fills(&mut self, fills: bool, now: Instant, now_ms: u64) -> Option<String> {
         self.window = !fills;
         self.update(now, now_ms)
+    }
+
+    /// The buffer records a monitor, and the window of the game is gone while the game has no
+    /// focus (`true`): the game closes, and the monitor shows the desktop until the buffer
+    /// stops. A page with text on the desktop can look like a notice of a game, so the tap
+    /// and the detection thread stop, and the open groups give no clip. This is no lost
+    /// detection: the state and `Status.highlights` do not change, and no info bar shows.
+    /// Returns the log line of a change that stops or starts the work.
+    pub fn set_window_gone(&mut self, gone: bool) -> Option<String> {
+        if gone == self.gone {
+            return None;
+        }
+        let before = self.work();
+        self.gone = gone;
+        let game = self.game.as_deref().unwrap_or("the game");
+        match (before == self.work(), gone) {
+            (true, _) => None,
+            (false, true) => Some(format!(
+                "Highlights: the window of {game} is gone, and fn8 records the monitor: fn8 reads no part of the picture, and the open highlights give no clip."
+            )),
+            (false, false) => Some(format!(
+                "Highlights: {game} has the focus again: fn8 reads the picture again."
+            )),
+        }
     }
 
     /// The result of the black bar test changed.
@@ -366,6 +399,40 @@ mod tests {
             d.status().lost.map(|l| l.reason),
             Some(LostReason::BlackBars)
         );
+    }
+
+    /// The window of the game is gone while fn8 records the monitor (the game closes, and the
+    /// monitor shows the desktop): the work stops, the state stays, and this is no lost
+    /// detection.
+    #[test]
+    fn a_window_that_is_gone_stops_the_work_and_is_no_lost_detection() {
+        let t0 = Instant::now();
+        let mut d = Detection::new(&on());
+        d.set_game(Some(GAME), t0, 0);
+        assert_eq!(
+            (d.state(), d.work()),
+            (DetectionState::Watching, Work::Watch)
+        );
+        let line = d.set_window_gone(true).unwrap();
+        assert!(line.contains("is gone") && line.contains(GAME), "{line}");
+        assert_eq!(
+            (d.state(), d.work()),
+            (DetectionState::Watching, Work::Sleep)
+        );
+        assert_eq!(d.status().lost, None);
+        assert!(d.set_window_gone(true).is_none());
+        // The game made its window again and has the focus: the work goes on.
+        assert!(d.set_window_gone(false).unwrap().contains("again"));
+        assert_eq!(d.work(), Work::Watch);
+        // A new buffer starts with no fact of the window.
+        d.set_window_gone(true);
+        d.set_game(Some(GAME), t0, 1_000);
+        assert_eq!(d.work(), Work::Watch);
+        // With no work to stop, the fact gives no log line.
+        d.set_window_fills(false, t0, 2_000);
+        assert_eq!(d.work(), Work::Sleep);
+        assert!(d.set_window_gone(true).is_none());
+        assert!(d.set_window_gone(false).is_none());
     }
 
     /// A change between `Watching` and `Lost` by the black bar test comes at most 1 time in

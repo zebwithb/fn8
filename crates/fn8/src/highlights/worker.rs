@@ -1306,6 +1306,31 @@ mod tests {
         assert!(!notes.iter().any(|(_, n)| matches!(n, Note::Bars { .. })));
     }
 
+    /// The window of the game is gone while fn8 records the monitor (the game closes): the
+    /// main loop gives the work `Sleep` before the flush of the stop, because the last
+    /// pictures showed the desktop. Then the open group gives no plan. A flush alone gives
+    /// the plan.
+    #[test]
+    fn the_work_sleep_before_a_flush_gives_no_plan_for_the_open_group() {
+        let line = |t: f64| (if (10.0..11.0).contains(&t) { 2 } else { 0 }, false);
+        let mut worker = watching_overwatch();
+        let notes = feed_overwatch(&mut worker, 9.0, 12.0, line);
+        assert_eq!(highlights(&notes).len(), 2);
+        assert!(plans(&notes).is_empty());
+        let (reply, answer) = crossbeam_channel::bounded(1);
+        worker.command(Command::Flush(reply), Instant::now(), &mut Vec::new());
+        assert_eq!(answer.try_recv().unwrap().len(), 1);
+
+        let mut worker = watching_overwatch();
+        feed_overwatch(&mut worker, 9.0, 12.0, line);
+        let mut notes = Vec::new();
+        worker.command(Command::Work(Work::Sleep), Instant::now(), &mut notes);
+        let (reply, answer) = crossbeam_channel::bounded(1);
+        worker.command(Command::Flush(reply), Instant::now(), &mut notes);
+        assert!(answer.try_recv().unwrap().is_empty());
+        assert!(!notes.iter().any(|n| matches!(n, Note::Plan { .. })));
+    }
+
     /// WP-AC19, test 14: a change of the game gives a new detector (the counts of the old one
     /// first), and the totals of Overwatch 2 come at a flush.
     #[test]

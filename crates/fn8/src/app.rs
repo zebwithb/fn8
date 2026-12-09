@@ -1393,11 +1393,10 @@ impl LiveController {
         }
     }
 
-    /// `picture_shape` for a monitor capture: the window of the game must fill the monitor
-    /// that the buffer records, else the parts are not where fn8 reads them. This holds for
-    /// each game (a game in exclusive fullscreen records the monitor).
-    fn check_window(&mut self) {
-        let fills = match (&self.recorder, &self.target) {
+    /// The game of a buffer that records a monitor, while the highlights know the game (a game
+    /// in exclusive fullscreen records the monitor).
+    fn monitor_game(&self) -> Option<&ArmedGame> {
+        match (&self.recorder, &self.target) {
             (Some(rec), Some(BufferTarget::Game(game)))
                 if !matches!(
                     rec.video_input(),
@@ -1407,15 +1406,39 @@ impl LiveController {
                     }
                 ) && self.detection.game().is_some() =>
             {
-                client_and_monitor(game.hwnd)
-                    .is_none_or(|(client, monitor)| window_fills_monitor(client, monitor))
+                Some(game)
             }
-            _ => true,
-        };
+            _ => None,
+        }
+    }
+
+    /// True when the buffer records a monitor, no window has the handle of its game, and the
+    /// game has no focus: the game closes, and the monitor shows the desktop until the game
+    /// ends. A game that made its window again has the focus, so it is not gone.
+    fn window_gone(&self) -> bool {
+        self.monitor_game()
+            .is_some_and(|game| client_and_monitor(game.hwnd).is_none())
+            && !self.games.armed_has_focus()
+    }
+
+    /// `picture_shape` for a monitor capture: the window of the game must fill the monitor
+    /// that the buffer records, else the parts are not where fn8 reads them. This holds for
+    /// each game (a game in exclusive fullscreen records the monitor). And while the window
+    /// of the game is gone ([`Self::window_gone`]) the tap and the detection thread stop, with
+    /// no change of the state.
+    fn check_window(&mut self) {
+        let fills = self.monitor_game().is_none_or(|game| {
+            client_and_monitor(game.hwnd)
+                .is_none_or(|(client, monitor)| window_fills_monitor(client, monitor))
+        });
         if let Some(line) = self
             .detection
             .set_window_fills(fills, Instant::now(), unix_ms())
         {
+            say!("{line}");
+        }
+        let gone = self.window_gone();
+        if let Some(line) = self.detection.set_window_gone(gone) {
             say!("{line}");
         }
     }
@@ -1438,6 +1461,14 @@ impl LiveController {
     /// recorder). Each plan is saved from the ring that holds it now; a ring that has no
     /// clip for it gives one log line.
     fn highlight_flush(&mut self, why: &str) {
+        // A buffer that records a monitor stops after the window of its game closed: its last
+        // pictures showed the desktop, so the detection thread forgets its open groups first.
+        if self.window_gone() {
+            if let Some(line) = self.detection.set_window_gone(true) {
+                say!("{line}");
+            }
+            self.apply_work();
+        }
         let Some(thread) = &self.highlights else {
             return;
         };
