@@ -8,6 +8,9 @@
 //    `advanced.enabled` changes).
 // 4. The custom limit refuses 51 MB with Advanced off (the field and the config give 50 MB) and
 //    accepts 500 MB with Advanced on.
+// 5. Settings > Audio: the rows end with Loudness, Balance. Balance is off with its tooltip. A click
+//    on Balance sets only `audio.balance`, disables Loudness (its state stays) and changes its
+//    tooltip. A second click undoes it. With Source Off and Microphone off, both are disabled.
 // No page error and no console error. Run: bun run settings-check. Exit code 1 on a failure.
 
 import { resolve } from "node:path";
@@ -21,6 +24,9 @@ const ROOT = resolve(import.meta.dir, "..");
 const TIME_LIMIT_MS = 60_000;
 const BASIC_ROWS = ["Length", "Limit", "Resolution", "Profile", "Auto copy"];
 const ADVANCED_ROWS = ["Size", "Floor", "Max FPS", "Audio bitrate", "Speed", "GPU", "Encoder"];
+const BALANCE_TIP = "fn8 makes the game, the voices and the music about equally loud in each saved clip.";
+const LOUDNESS_TIP = "fn8 sets each saved clip to a common loudness.";
+const LOUDNESS_BALANCED_TIP = "Balance already sets the loudness of each clip.";
 
 const deadline = setTimeout(() => {
   console.error(`Time limit of ${TIME_LIMIT_MS / 1000} s reached.`);
@@ -42,6 +48,11 @@ const rows = (page: Page) => page.locator(".settings-group .setting-name > span:
 const segments = (page: Page, name: string) => page.getByRole("radiogroup", { name, exact: true }).getByRole("radio").allTextContents();
 const config = (page: Page) => page.evaluate(() => window.fn8Mock!.readConfig()) as Promise<Config>;
 const advancedSwitch = (page: Page) => page.getByRole("switch", { name: "Advanced" });
+/** The tooltip of the row `name` of the open section. */
+const tooltip = async (page: Page, name: string) =>
+  (await page.locator(".setting", { has: page.locator(".setting-name > span:first-child", { hasText: new RegExp(`^${name}$`) }) }).locator(".tip").textContent())?.trim() ?? "";
+/** The config without `audio.balance`, as JSON. */
+const withoutBalance = (c: Config) => JSON.stringify({ ...c, audio: { ...c.audio, balance: null } });
 
 /** The rows of Settings > Capture; then back to Settings > Clip. The hash keeps the mock backend and its config. */
 async function capturedRows(page: Page): Promise<string[]> {
@@ -118,6 +129,42 @@ try {
   expect(JSON.stringify(off.audio) === JSON.stringify(before.audio), "the audio settings changed");
   expect((await capturedRows(page)).includes("Max FPS"), "Advanced off again: Capture has no Max FPS");
   console.log(`settings-check: Advanced off ${BASIC_ROWS.length} rows, on ${BASIC_ROWS.length + ADVANCED_ROWS.length} rows, 51 MB refused, Speed Fast Balanced Slow`);
+
+  // 5. Settings > Audio: the switch Balance.
+  await page.evaluate(() => (location.hash = "#/settings/audio"));
+  await page.locator(".settings-group[aria-label=Audio] .setting").first().waitFor();
+  const audioRows = await rows(page);
+  expect(JSON.stringify(audioRows.slice(-2)) === JSON.stringify(["Loudness", "Balance"]), `Audio: rows ${JSON.stringify(audioRows)}`);
+  const balance = page.getByRole("switch", { name: "Balance", exact: true });
+  const loudness = page.getByRole("switch", { name: "Loudness", exact: true });
+  expect((await balance.isChecked()) === false, "Balance is on in the mock settings");
+  expect((await tooltip(page, "Balance")) === BALANCE_TIP, `Balance tooltip: ${await tooltip(page, "Balance")}`);
+  expect((await tooltip(page, "Loudness")) === LOUDNESS_TIP, `Loudness tooltip: ${await tooltip(page, "Loudness")}`);
+  const loudnessOn = await loudness.isChecked();
+  const beforeBalance = await config(page);
+  await balance.check({ force: true });
+  await page.waitForFunction(async () => (await window.fn8Mock!.readConfig()).audio.balance === true);
+  const balanced = await config(page);
+  expect(withoutBalance(balanced) === withoutBalance(beforeBalance), "Balance on changed another value");
+  expect(await loudness.isDisabled(), "Balance on: Loudness is enabled");
+  expect((await loudness.isChecked()) === loudnessOn, "Balance on: Loudness changed its state");
+  expect((await tooltip(page, "Loudness")) === LOUDNESS_BALANCED_TIP, `Balance on: Loudness tooltip ${await tooltip(page, "Loudness")}`);
+  await balance.uncheck({ force: true });
+  await page.waitForFunction(async () => (await window.fn8Mock!.readConfig()).audio.balance === false);
+  expect(JSON.stringify(await config(page)) === JSON.stringify(beforeBalance), "Balance off: the config differs from before");
+  expect(!(await loudness.isDisabled()), "Balance off: Loudness is disabled");
+  expect((await loudness.isChecked()) === loudnessOn, "Balance off: Loudness changed its state");
+  expect((await tooltip(page, "Loudness")) === LOUDNESS_TIP, `Balance off: Loudness tooltip ${await tooltip(page, "Loudness")}`);
+  // 5e. Source Off and Microphone off: Balance and Loudness are disabled.
+  await page.getByRole("radiogroup", { name: "Source", exact: true }).getByRole("radio", { name: "Off" }).click();
+  await page.getByRole("switch", { name: "Microphone", exact: true }).uncheck({ force: true });
+  await page.waitForFunction(async () => {
+    const audio = (await window.fn8Mock!.readConfig()).audio;
+    return audio.source === "off" && !audio.microphone;
+  });
+  expect(await balance.isDisabled(), "audio off: Balance is enabled");
+  expect(await loudness.isDisabled(), "audio off: Loudness is enabled");
+  console.log(`settings-check: Audio ${audioRows.length} rows, Balance on and off, audio off disables Balance and Loudness`);
 } catch (err) {
   failures.push(`step: ${err instanceof Error ? err.message.split("\n")[0] : String(err)}`);
 } finally {

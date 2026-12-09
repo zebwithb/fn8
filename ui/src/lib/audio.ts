@@ -6,7 +6,10 @@
 import { SPEED_FACTOR, outputSegments, type OutputSegment } from "./edits";
 import type { ClipEdits, TrackAudio } from "./types";
 
-/** Reads the bytes of the command `decode_track` (fn8_ui::TrackAudio::to_bytes). */
+/**
+ * Reads the bytes of the command `decode_track` (fn8_ui::TrackAudio::to_bytes). `gainDb` is the gain
+ * of this track in the saved mix (`fn8_gain_db`): the gain of the mix, and with `Balance` also the gain of the track.
+ */
 export function parseTrackAudio(bytes: ArrayBuffer): TrackAudio {
   const view = new DataView(bytes);
   const header = 24;
@@ -88,7 +91,7 @@ export interface MixLane {
   buffer: AudioBuffer;
   /** The clip time of the first sample of `buffer`. */
   startMs: number;
-  /** The loudness gain of the saved mix (`fn8_gain_db`), applied first. */
+  /** The gain of this track in the saved mix (`fn8_gain_db`): the gain of the mix, and with `Balance` also the gain of the track. Applied first. */
   fileGainDb: number;
   gainDb: number;
   muted: boolean;

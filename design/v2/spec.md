@@ -557,6 +557,7 @@ Section 10.6 gives the tooltip of each row.
 | Audio | `Microphone` | Switch | `audio.microphone` |
 | Audio | `Mic device` | Select: `Default · <name>`, then each active input device by its full Windows name. Disabled while `Microphone` is off. A saved device that is not connected shows a warning mark and `Missing`. | `audio.microphone_device` (new, WP-A5) |
 | Audio | `Loudness` | Switch | `audio.normalize` (new) |
+| Audio | `Balance` | Switch | `audio.balance` (new, WP-A8) |
 | Save | `Key` | The key, `Change`, `Test` | `hotkey.save_vk` |
 | Save | `Sound` | Switch | `confirm.sound` |
 | Save | `Volume` | Slider, the number, Play (symbol) | `confirm.volume` |
@@ -589,7 +590,7 @@ More rules:
 
 1. The section `Save` replaces the sections Hotkey and Confirmation. The section `App` replaces Startup, Appearance and About. The row `Tray icon` (information only) is gone. The version is in the status bar.
 2. `Discord voice` is disabled when `Source` is `System` or `Off`. Its tooltip is then: `System audio already has the voice chat.`
-3. `Loudness` is off by default (the owner, 2026-12-09. Before that it was on). It is disabled when `Source` is `Off` and `Microphone` is off. The row `Bitrate` is gone: the row `Audio bitrate` of the group `Advanced` sets `audio.bitrate` (section 15.4).
+3. `Loudness` is off by default (the owner, 2026-12-09. Before that it was on). It is disabled when `Source` is `Off` and `Microphone` is off. `Balance` is off by default (the owner, 2026-12-09). It is disabled when `Source` is `Off` and `Microphone` is off. While `Balance` is on, `Loudness` is disabled and keeps its stored value: the app does not change `audio.normalize`. Its tooltip is then: `Balance already sets the loudness of each clip.` The row `Bitrate` is gone: the row `Audio bitrate` of the group `Advanced` sets `audio.bitrate` (section 15.4).
 4. The rows `Always` and `Never` are gone (WP-D8). The index replaces them: a program that the user adds is a row with the source `Added`, a switch and a cross. Section 14 gives each control and the config change that it makes.
 5. `Key`, `Change`: the key has a dashed frame, and the buttons are replaced by `Cancel` with the hint `Esc`. The tooltip is: `Press the new key, or press Esc to cancel.`
 6. The warnings of the save key and the results of `Test` are info bars below the row (section 10.5).
@@ -797,7 +798,8 @@ Section 21.4 adds the info bar `PC check failed` of Settings > `PC check`. Secti
 | Audio | `Discord voice` | | `Adds the voice chat of Discord to each clip.` |
 | Audio | `Microphone` | | `Adds the microphone, which fn8 opens only while the buffer is on.` |
 | Audio | `Mic device` | `Default · <name>`, `Missing` | `The microphone that fn8 adds to each clip.` When missing: `This microphone is not connected, so fn8 records the default device.` |
-| Audio | `Loudness` | | `fn8 sets each saved clip to a common loudness.` |
+| Audio | `Loudness` | | `fn8 sets each saved clip to a common loudness.` While `Balance` is on: `Balance already sets the loudness of each clip.` |
+| Audio | `Balance` | | `fn8 makes the game, the voices and the music about equally loud in each saved clip.` |
 | Save | `Key` | `Change`, `Test`, `Cancel` | `The game also receives this key.` |
 | Save | `Sound` | | `fn8 plays a short sound when the clip is on the disk.` |
 | Save | `Volume` | | `The volume of the save sound and the error sound.` |
@@ -971,7 +973,7 @@ Packages: WP-X1 (export engine, cuts), WP-A4 (separate tracks), WP-U3 (builds th
 2. `fn8-export` has kept segments and one target (`ExportJob`). Cuts fit that form. Speed, crop, text and the track mix need more fields (WP-X2).
 3. `plan()` must give the predicted size for the edits: the length after the speed, and the picture size after the crop. The UI shows only what `plan()` returns.
 4. `Save copy` with several kept parts is `ExportMode::KeyframeCopy` with several segments. [INFERENCE] `Save copy` with a changed track volume can copy the video and encode only the mixed sound. If WP-X2 cannot do that, disable `Save copy` for a volume or mute change, and add `track volume` to the tooltip of section 6.6.
-5. The separate tracks must have the same gain as the saved mix (the loudness gain of `audio.normalize`), or fn8 must store that gain. If not, rule 4 of section 6.13 is false.
+5. The separate tracks hold the sound as recorded. fn8 stores the gain of the saved mix in the tracks file: the loudness gain of `audio.normalize`, or with `Balance` the mix gain and the gain of each track. The player and the export apply these gains below the volume of a lane. If not, rule 4 of section 6.13 is false.
 6. The export does not apply the loudness rule again: the user set the levels. It limits the mix at -1 dBFS.
 7. The UI needs the levels of each track: for each column, the peak and the average level (RMS). For example `levels(clip, track, columns) -> [(peak_db, rms_db)]`, computed one time and kept. At 728 px a lane has 243 columns.
 8. [INFERENCE] Text needs no font code in the export: the UI can draw each text item to a transparent picture, and the export lays it on the video. The font is Cascadia Mono Bold, which Windows 11 has.
