@@ -90,6 +90,23 @@ impl AacEncoder {
         Self::open(sample_rate, channels, bitrate, c"fast", &[])
     }
 
+    /// The encoder of the new mix of `Balance` at a save (WP-A8): the `fast` coder with
+    /// intensity stereo off (`aac_is` 0) and each other switch at its default. Intensity
+    /// stereo of the `fast` coder costs the most on a loud mix: the integrator measured a
+    /// waveform SNR of 48.0 / 34.5 / 34.5 dB for 3 sounds at 256 kbps with this encoder,
+    /// against 34.5 / 26.0 / 26.4 dB with [`AacEncoder::new_fast`] and 46.3 / 29.8 / 34.3 dB
+    /// with `twoloop`, in 341 to 354 ms for 29 s of sound
+    /// (`docs/research/clip-sound-balance.md` section 11, point 2.4).
+    pub fn new_mix(sample_rate: u32, channels: u16, bitrate: u32) -> Result<Self, MediaError> {
+        Self::open(
+            sample_rate,
+            channels,
+            bitrate,
+            c"fast",
+            &[(c"aac_is", c"0")],
+        )
+    }
+
     /// The encoder of the separate tracks (WP-A4), which runs on the save thread after the
     /// save line: the `fast` coder without PNS, TNS, intensity stereo and mid/side stereo, for
     /// the shortest CPU burst (about 6 ms of CPU for each second of 96 kbps stereo sound).
