@@ -1386,3 +1386,9 @@ The owner chose a port (section 52, point 10). WP-AC19 built it. This section sa
    5. The kills of one line have 1 time. The clip rule counts them, and the key N of the editor goes to the next time.
 
 5. Not measured: a frame of the fn8 recorder in a match, the FPS of the game, and a game language other than English. A capture that is not 1920 x 1080 is scaled with the scaler of the crate, not with the scaler of the reference: this is not measured too. The first match of the owner gives the log lines of point 1.6 and the capture sizes.
+
+6. The checks after the merge, with the test package (version 0.1.341: the installed version and this port).
+   1. The capture size. The log of the last session of the owner with this game shows a capture of 2560 x 1440 from a window, and later a capture of 1920 x 1080 from the monitor. So both sizes can occur in a match, and no test set has a real frame of 2560 x 1440.
+   2. A proxy for that size, by the integrator. Each part of the 11 clips of the report part was made larger to its size in a 2560 x 1440 frame (cubic) and smaller again (area). The reference rule then ran with 4 samples each second. The row is the row of the pictures of 1920 x 1080: M 25 found and 0 late of 26 with 0 false, each level right, and D 64 of 64 with 0 false. The proxy adds blur to each picture. It is not a real frame of that size.
+   3. The cost again, by the integrator, with the release build of the package: one sample 0.76 ms at the sizes of a 2560 x 1440 frame and 0.29 ms at 1920 x 1080. The detection thread used 0.34% of one core in 60 s. The recorder with the highlights on against off, 4 runs: -0.07 points of CPU (no cost that this test can see), 0 more missed ticks, +8.5 MB of memory.
+   4. The recorder of the package ran with the test video of this game for 30 s: 3 kills from 1 line of the levels 2 and 3, 1 clip with the label `3 kills`, 1 death, 1 sign that the rule stopped, and the totals.
