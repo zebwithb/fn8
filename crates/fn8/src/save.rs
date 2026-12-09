@@ -104,6 +104,9 @@ pub enum BalanceStep {
     NoTracks,
     /// The rule ran: its numbers, and whether the clip got the new mix.
     Ran(BalanceOutcome),
+    /// The rule failed with this error. The clip keeps its live sound, and no loudness step
+    /// runs: a save gives its clip also when the rule cannot run.
+    Failed(String),
 }
 
 /// The separate tracks of a saved clip, before they are on disk.
@@ -128,6 +131,7 @@ impl SavedClip {
     pub fn summary(&self) -> String {
         let audio_part = match (&self.balance, self.loudness) {
             (Some(BalanceStep::NoTracks), _) => " | balance: no tracks".to_string(),
+            (Some(BalanceStep::Failed(_)), _) => " | balance failed".to_string(),
             (Some(BalanceStep::Ran(b)), _) if !b.applied => " | balance: no change".to_string(),
             (Some(BalanceStep::Ran(b)), _) => {
                 let result = b
@@ -203,6 +207,9 @@ impl SavedClip {
                 b.report,
                 b.rule_time.as_millis()
             ),
+            BalanceStep::Failed(error) => {
+                format!("Balance: the rule failed, so the clip keeps its live sound: {error}")
+            }
         })
     }
 }
@@ -313,11 +320,12 @@ pub fn write_clip(
         .map(|p| p.time)
         .collect();
     let (loudness, balance) = if target.balance {
-        let step = match balance_audio(&mut clip, &track_audio, &BalanceRule::default())
-            .context("cannot balance the clip sound")?
-        {
-            Some(outcome) => BalanceStep::Ran(outcome),
-            None => BalanceStep::NoTracks,
+        // `balance_audio` changes the clip only after its last step that can fail. So after
+        // an error the clip still has its live sound, and the save goes on with it.
+        let step = match balance_audio(&mut clip, &track_audio, &BalanceRule::default()) {
+            Ok(Some(outcome)) => BalanceStep::Ran(outcome),
+            Ok(None) => BalanceStep::NoTracks,
+            Err(e) => BalanceStep::Failed(e.to_string()),
         };
         (None, Some(step))
     } else if target.normalize && !clip.audio.is_empty() {

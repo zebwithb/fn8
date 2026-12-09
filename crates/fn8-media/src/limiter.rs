@@ -317,6 +317,10 @@ mod tests {
         ] {
             let mut x = limiter_signal(96_000, channels, seed);
             assert_eq!(bits_hash(&x), input);
+            // The code of before the move gives this output too.
+            let mut old = x.clone();
+            limit_before_move(&mut old, channels, 48_000, ceiling);
+            assert_eq!(bits_hash(&old), output, "the code of before the move");
             limit(&mut x, channels, 48_000, ceiling);
             assert_eq!(
                 bits_hash(&x),
@@ -391,6 +395,60 @@ mod tests {
                 bits_hash(&x),
                 bits_hash(&want),
                 "{frames} frames, peaks {peaks:?}"
+            );
+        }
+    }
+
+    /// The streaming pass against the whole-array limiter on 300 sounds from a fixed seed:
+    /// lengths around the window of the limiter, 1 or 2 channels, 0 to 6 peaks at any place,
+    /// 2 ceilings, a gain on the input of the count. The samples are equal bit for bit, and
+    /// the count of the changed values is the count on a limited copy.
+    #[test]
+    fn the_streaming_pass_equals_the_whole_array_limiter_on_many_sounds() {
+        let mut state = 2026u64;
+        // 24 bits.
+        let mut next = move || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (state >> 40) as u32
+        };
+        for case in 0..300 {
+            let channels = 1 + (next() % 2) as usize;
+            let frames = 1 + (next() % 3_000) as usize;
+            let level = (next() % 700) as f32 / 1_000.0;
+            let ceiling = if next() % 2 == 0 { LIMIT_CEILING } else { 0.5 };
+            let mut x: Vec<f32> = (0..frames * channels)
+                .map(|_| level * (next() as f32 / (1u32 << 23) as f32 - 1.0))
+                .collect();
+            for _ in 0..next() % 7 {
+                let at = next() as usize % x.len();
+                x[at] = 0.9 + (next() % 2_100) as f32 / 1_000.0;
+            }
+            let scale = 0.5 + (next() % 1_500) as f32 / 1_000.0;
+            let mut scaled: Vec<f32> = x.iter().map(|s| s * scale).collect();
+            let before = scaled.clone();
+            limit_before_move(&mut scaled, channels, 48_000, ceiling);
+            let changed = scaled
+                .iter()
+                .zip(&before)
+                .filter(|(a, b)| (*a - *b).abs() > 1e-7)
+                .count();
+            assert_eq!(
+                limiter_changes(&x, channels, 48_000, ceiling, scale, 1e-7, usize::MAX),
+                LimiterCount {
+                    changed,
+                    complete: true
+                },
+                "case {case}: {frames} frames, {channels} channels, scale {scale}"
+            );
+            let mut want = x.clone();
+            limit_before_move(&mut want, channels, 48_000, ceiling);
+            limit(&mut x, channels, 48_000, ceiling);
+            assert_eq!(
+                bits_hash(&x),
+                bits_hash(&want),
+                "case {case}: {frames} frames, {channels} channels"
             );
         }
     }
