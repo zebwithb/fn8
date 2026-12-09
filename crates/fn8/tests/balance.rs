@@ -622,6 +622,54 @@ fn the_switches_keep_or_replace_the_live_sound() {
     assert_eq!(both_packets, mp4_audio(&alone.path).packets);
 }
 
+/// A rule that fails must not cost the clip: the save gives the clip with its live sound and
+/// says so, and no loudness step runs. Here a track has another sample rate than the clip
+/// sound, which the rule refuses.
+#[test]
+fn a_failed_rule_keeps_the_clip_with_its_live_sound() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = Library::open(&dir.path().join("lib.db"), dir.path()).unwrap();
+    let clip = ring_clip(4, game_sources(4.0), 0.5);
+    clip.tracks.push(
+        TrackId::Music,
+        &AudioChunk {
+            time: clip.t0 + Ticks::from_secs(1),
+            sample_rate: 44_100,
+            channels: 2,
+            samples: vec![0.1; 44_100 * 2],
+        },
+    );
+    let saved = save(&clip, &library, &target(dir.path(), 4, true, true));
+    let Some(BalanceStep::Failed(error)) = &saved.balance else {
+        panic!("{:?}", saved.balance);
+    };
+    assert!(error.contains("44100 Hz"), "{error}");
+    assert!(saved.loudness.is_none(), "the loudness step ran");
+    assert!(
+        saved.summary().contains(" | balance failed | "),
+        "{}",
+        saved.summary()
+    );
+    assert!(
+        saved
+            .balance_line()
+            .unwrap()
+            .contains("keeps its live sound")
+    );
+    let live: Vec<Vec<u8>> = clip
+        .ring
+        .clip(clip.press, Ticks::from_secs(4))
+        .unwrap()
+        .audio
+        .iter()
+        .filter(|p| p.time >= saved.start)
+        .map(|p| p.data.to_vec())
+        .collect();
+    assert_eq!(mp4_audio(&saved.path).packets, live);
+    let gains = saved.tracks.as_ref().expect("the clip has tracks").gains;
+    assert_eq!(gains, TrackGains::mix_only(0.0));
+}
+
 /// Test 13: a clip over its size limit with `Balance`: the file fits the limit, and tests 9
 /// and 10 hold for it.
 #[test]

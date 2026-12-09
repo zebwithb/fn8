@@ -763,7 +763,8 @@ pub struct BalanceOutcome {
 /// bitrate of the live sound; the live packets are not used. The tracks stay as they are.
 ///
 /// `None` (the clip keeps its live sound): the clip has no live sound or no track. With
-/// [`BalanceOutcome::applied`] false the clip keeps its live sound too.
+/// [`BalanceOutcome::applied`] false the clip keeps its live sound too. After an error `clip`
+/// is unchanged: the rule changes it only after its last step that can fail.
 pub fn balance_audio(
     clip: &mut ClipPackets,
     tracks: &ClipTracks,

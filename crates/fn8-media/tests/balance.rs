@@ -407,6 +407,43 @@ fn a_save_keeps_the_live_sound_when_the_rule_changes_nothing() {
     );
 }
 
+/// The ring starts a new block each second. A block that starts less than 1 frame from the
+/// end of the block before it follows that block with no gap in the new mix: the mix of a
+/// ring whose block times differ by a part of a frame is the mix of a ring with exact
+/// times, sample for sample. With each block at its own nearest frame, the second block
+/// here (0.45 and 0.55 of a frame after a whole frame) starts 1 frame late.
+#[test]
+fn a_block_that_follows_within_a_frame_leaves_no_hole_in_the_mix() {
+    let game = noise(TrackId::Game, 2.0, 0.05, 81, |_| true);
+    // The time of each of the 2 chunks of 1 s, in ticks of 100 ns after its whole second.
+    let mix = |offsets: [i64; 2]| {
+        let ring = TrackRing::new(Ticks::from_secs(200));
+        for (i, (chunk, offset)) in game.samples.chunks(at(1.0) * 2).zip(offsets).enumerate() {
+            ring.push(
+                TrackId::Game,
+                &AudioChunk {
+                    time: T0 + Ticks::from_secs(i as i64) + Ticks(offset),
+                    sample_rate: SR,
+                    channels: 2,
+                    samples: chunk.to_vec(),
+                },
+            );
+        }
+        let tracks = ring.clip(T0, T0 + Ticks::from_secs(3));
+        let sources = tracks.sources(T0);
+        assert_eq!(sources[0].parts.len(), 2, "1 block for each second");
+        let balanced = balance(&sources, SR, at(2.0), &BalanceRule::default()).unwrap();
+        (sources[0].parts[1].at, balanced.mix)
+    };
+    let (exact_at, exact) = mix([0, 0]);
+    let (moved_at, moved) = mix([94, 115]);
+    assert_eq!((exact_at, moved_at), (48_000, 48_000));
+    assert!(
+        moved == exact,
+        "the mix has a hole or a shift at the block border"
+    );
+}
+
 /// 30 s of the 4 sources of a game clip in the track ring: a quiet game with a click each
 /// second (+30 dB; the clicks make the rule take steps), voices of friends, music, the
 /// microphone.

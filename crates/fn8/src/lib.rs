@@ -81,7 +81,8 @@
 //!   `AudioConfig::loudness_step()`, `balance` from `audio.balance` or `--balance on|off`).
 //!   With `balance` on, `write_clip` runs `fn8_media::balance_audio` on the cut (before the
 //!   size check) in place of the loudness step; `SavedClip::balance: Option<BalanceStep>`
-//!   (`BalanceStep::NoTracks` or `BalanceStep::Ran(fn8_media::BalanceOutcome)`) holds what
+//!   (`BalanceStep::NoTracks`, `BalanceStep::Ran(fn8_media::BalanceOutcome)`, or
+//!   `BalanceStep::Failed(error)`: the clip then keeps its live sound) holds what
 //!   it did, `PendingTracks::gains: fn8_media::TrackGains` the gains for the tracks file, and
 //!   `SavedClip::balance_line() -> Option<String>` the log line of the whole report.
 //! - `saver::{Saver, SaveQueue, SaveWork, PressStart}`: the save thread `fn8-save`, one save

@@ -211,24 +211,43 @@ pub struct ClipTracks {
 }
 
 impl ClipTracks {
-    /// The sound of each track for [`crate::balance`]: each block of the ring is a part that
-    /// starts at its frame after `start` (rounded to the nearest frame), with its 16-bit
-    /// samples (no copy).
+    /// The sound of each track for [`crate::balance`]: each block of the ring is a part with
+    /// its 16-bit samples (no copy). A block starts at its frame after `start` (rounded to
+    /// the nearest frame). A block that starts less than 1 frame from the end of the block
+    /// before it follows that block with no gap, as [`TrackRing::push`] defines it and as the
+    /// tracks file has it: the ring starts a new block each second, and 2 blocks that each
+    /// round to their own nearest frame can leave a hole of 1 frame between them.
     pub fn sources(&self, start: Ticks) -> Vec<SourcePcm<'_>> {
         self.tracks
             .iter()
-            .map(|track| SourcePcm {
-                id: track.id,
-                sample_rate: track.sample_rate,
-                channels: track.channels,
-                parts: track
+            .map(|track| {
+                let ch = usize::from(track.channels);
+                let sr = track.sample_rate;
+                let one_frame = frame_time(Ticks::ZERO, 1, sr);
+                // The frame and the time after the last sample of the block before.
+                let mut end: Option<(i64, Ticks)> = None;
+                let parts = track
                     .blocks
                     .iter()
-                    .map(|block| PcmPart {
-                        at: frames_at(block.time - start, track.sample_rate),
-                        samples: PcmSamples::I16(&block.samples),
+                    .map(|block| {
+                        let at = match end {
+                            Some((at, time)) if (block.time - time).0.abs() < one_frame.0 => at,
+                            _ => frames_at(block.time - start, sr),
+                        };
+                        let frames = block.samples.len() / ch;
+                        end = Some((at + frames as i64, frame_time(block.time, frames, sr)));
+                        PcmPart {
+                            at,
+                            samples: PcmSamples::I16(&block.samples),
+                        }
                     })
-                    .collect(),
+                    .collect();
+                SourcePcm {
+                    id: track.id,
+                    sample_rate: sr,
+                    channels: track.channels,
+                    parts,
+                }
             })
             .collect()
     }
