@@ -921,7 +921,7 @@ fn acceptance_5_aac_encoder_1s_sine() {
     let info = enc.info();
     assert_eq!(info.sample_rate, 48_000);
     assert_eq!(info.channels, 2);
-    assert_eq!(info.bitrate, 128_000);
+    assert_eq!(info.bitrate, DEFAULT_AAC_BITRATE);
     assert!(
         !info.extradata.is_empty(),
         "AAC AudioSpecificConfig extradata required"

@@ -760,13 +760,14 @@ describe("TypeScript budget port", () => {
     for (const { request, profile, av1, settings, prediction } of cases) {
       const port = predictExport(request, profileEncoding(profile, av1), caseSettings(settings));
       const at = JSON.stringify({ edits: request.edits, target: request.target, keyframe_copy: request.keyframe_copy });
-      // Same picture, frame rate and export length; bytes and time within 1%.
-      expect({ output: port.output, output_ms: port.output_ms, limit: port.limit_bytes, fits: port.fits_limit, video: port.video_bitrate === null, at }).toEqual({
+      // Same picture, frame rate, export length and audio bitrate; bytes and time within 1%.
+      expect({ output: port.output, output_ms: port.output_ms, limit: port.limit_bytes, fits: port.fits_limit, video: port.video_bitrate === null, audio: port.audio_bitrate, at }).toEqual({
         output: prediction.output,
         output_ms: prediction.output_ms,
         limit: prediction.limit_bytes,
         fits: prediction.fits_limit,
         video: prediction.video_bitrate === null,
+        audio: prediction.audio_bitrate,
         at,
       });
       expect({ bytes: withinOnePercent(port.predicted_bytes, prediction.predicted_bytes), at }).toEqual({ bytes: true, at });

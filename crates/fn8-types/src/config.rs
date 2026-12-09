@@ -283,7 +283,9 @@ pub struct AudioConfig {
     /// i would like to split them all"; Music gets its own track and is in the clip mix by
     /// default (form, 2026-12-06).
     pub music: bool,
-    /// AAC bitrate in bits per second.
+    /// AAC bitrate of the clip sound in bits per second. The recorder and the export use it
+    /// only while Advanced mode is on ([`Config::clip_encode`]). Default:
+    /// [`DEFAULT_AUDIO_BITRATE`].
     pub bitrate: u32,
     /// Raise or lower the clip sound to a common loudness when a clip is saved (one gain for
     /// the whole clip, never above the peak ceiling). Games and voice apps often render far
@@ -741,7 +743,8 @@ mod tests {
         assert_eq!(limit.clip_encode().size, SizeRule::Bitrate(20_000_000));
     }
 
-    /// The defaults reproduce the encode of earlier builds.
+    /// The defaults reproduce the encode of earlier builds. One value changed since then: the
+    /// sound is 256 kbps, not 128 kbps (2026-12-09).
     #[test]
     fn default_encode_is_the_old_behavior() {
         let e = Config::default().clip_encode();

@@ -1,4 +1,4 @@
-//! Generates a 1600 x 900, 60 fps H.264 High + AAC-LC 128 kbps test clip through
+//! Generates a 1600 x 900, 60 fps H.264 High + AAC-LC 256 kbps test clip through
 //! `fn8_media::save_within_limit`.
 //!
 //! ```text

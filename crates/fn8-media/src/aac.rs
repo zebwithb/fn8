@@ -14,7 +14,7 @@ use rsmpeg::ffi;
 
 use crate::error::{MediaError, ffmpeg_err};
 
-/// Default AAC-LC target bitrate in bits per second (128 kbps).
+/// Default AAC-LC target bitrate in bits per second ([`DEFAULT_AUDIO_BITRATE`]: 256 kbps).
 pub const DEFAULT_AAC_BITRATE: u32 = DEFAULT_AUDIO_BITRATE;
 
 /// AAC-LC frame size in samples per channel.
@@ -79,7 +79,7 @@ impl AacEncoder {
     /// Opens FFmpeg's native `aac` (AAC-LC) encoder for interleaved float input, with its
     /// default `twoloop` coder (best quality, for the live stream).
     ///
-    /// A `bitrate` of `0` selects [`DEFAULT_AAC_BITRATE`] (128 kbps).
+    /// A `bitrate` of `0` selects [`DEFAULT_AAC_BITRATE`].
     pub fn new(sample_rate: u32, channels: u16, bitrate: u32) -> Result<Self, MediaError> {
         Self::open(sample_rate, channels, bitrate, c"twoloop", &[])
     }

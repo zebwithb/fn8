@@ -63492,5 +63492,64 @@
       "fits_limit": true,
       "estimated_ms": 3286
     }
+  },
+  {
+    "request": {
+      "source_width": 2560,
+      "source_height": 1440,
+      "source_fps": 60,
+      "source_bytes": 1500000000,
+      "source_duration_ms": 30000,
+      "edits": {
+        "start_ms": 0,
+        "end_ms": 30000,
+        "parts": [
+          {
+            "start_ms": 0,
+            "end_ms": 30000,
+            "removed": false,
+            "speed": "1x"
+          }
+        ],
+        "crop_9x16": null,
+        "texts": [],
+        "tracks": [],
+        "mix_gain_db": 0,
+        "mix_muted": false,
+        "smooth": false
+      },
+      "target": {
+        "kind": "bitrate",
+        "video_bitrate": 20000000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "audio_bitrate": 320000,
+      "keyframe_copy": false
+    },
+    "profile": "sharp",
+    "av1": true,
+    "settings": null,
+    "prediction": {
+      "target": {
+        "kind": "bitrate",
+        "video_bitrate": 20000000,
+        "max_height": null,
+        "max_fps": null
+      },
+      "output_ms": 30000,
+      "limit_bytes": null,
+      "predicted_bytes": 75990000,
+      "video_bitrate": 20000000,
+      "audio_bitrate": 256000,
+      "output": {
+        "width": 2560,
+        "height": 1440,
+        "fps": 60,
+        "below_quality_floor": false
+      },
+      "fits_limit": true,
+      "estimated_ms": 4414
+    }
   }
 ]

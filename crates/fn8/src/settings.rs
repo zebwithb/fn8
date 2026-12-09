@@ -498,7 +498,7 @@ mod tests {
         config.advanced.size_mode = SizeMode::Quality;
         config.advanced.encoder_speed = EncoderSpeed::Slow;
         config.capture.max_fps = 144;
-        config.audio.bitrate = 256_000;
+        config.audio.bitrate = 320_000;
         assert_eq!(
             ReloadPlan::between(&old, &settings(&config)),
             ReloadPlan::default()
@@ -511,7 +511,7 @@ mod tests {
         let mut config = Config::default();
         config.clip.limit_bytes = 1_000_000_000;
         config.capture.max_fps = 144;
-        config.audio.bitrate = 256_000;
+        config.audio.bitrate = 192_000;
         config.advanced.size_mode = SizeMode::Quality;
         config.advanced.encoder_speed = EncoderSpeed::Fast;
         config.advanced.gpu = Some("AMD Radeon RX 7800 XT".into());
@@ -519,7 +519,10 @@ mod tests {
         assert_eq!(off.encode, config.clip_encode());
         assert_eq!(off.encode.size, SizeRule::Limit(50_000_000));
         assert_eq!(off.encode.rule.max_fps, 60);
-        assert_eq!(off.encode.audio_bitrate, 128_000);
+        assert_eq!(
+            off.encode.audio_bitrate,
+            fn8_types::budget::DEFAULT_AUDIO_BITRATE
+        );
         assert_eq!(off.encode.speed, EncoderSpeed::Balanced);
         assert_eq!(off.encode.gpu, None);
         assert_eq!(off.limit_bytes(), Some(50_000_000));
@@ -542,7 +545,7 @@ mod tests {
         assert_eq!(on.encode, config.clip_encode());
         assert_eq!(on.encode.size, SizeRule::Quality(80));
         assert_eq!(on.encode.rule.max_fps, 144);
-        assert_eq!(on.encode.audio_bitrate, 256_000);
+        assert_eq!(on.encode.audio_bitrate, 192_000);
         assert_eq!(on.encode.speed, EncoderSpeed::Fast);
         assert_eq!(on.encode.gpu.as_deref(), Some("AMD Radeon RX 7800 XT"));
         assert_eq!(on.limit_bytes(), None);

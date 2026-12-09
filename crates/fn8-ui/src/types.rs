@@ -1448,8 +1448,11 @@ mod tests {
         assert_eq!(p.limit_bytes, None);
         assert_eq!(p.video_bitrate, Some(20_000_000));
         assert!(p.fits_limit);
-        // 30 s of 20 Mbps video and 128 kbps audio, plus 1 KB/s.
-        assert_eq!(p.predicted_bytes, 75_510_000);
+        // 30 s of 20 Mbps video and the default audio bitrate, plus 1 KB/s.
+        assert_eq!(
+            p.predicted_bytes,
+            (20_000_000 + u64::from(DEFAULT_AUDIO_BITRATE)) * 30 / 8 + 30_000
+        );
         let quality = ExportTarget::Quality {
             quality: 80,
             max_height: Some(1080),

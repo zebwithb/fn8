@@ -13,7 +13,11 @@ pub const DISCORD_NITRO_BASIC_LIMIT_BYTES: u64 = 50_000_000;
 /// overshoot and MP4 overhead (about 1 KB/s).
 pub const SIZE_MARGIN: f64 = 0.95;
 
-pub const DEFAULT_AUDIO_BITRATE: u32 = 128_000;
+/// The AAC bitrate of the clip sound: the value while Advanced mode is off, and the default of
+/// `audio.bitrate`. The owner (2026-12-09): "would like to set the default sound quality to
+/// 256 (double current default)". Before that it was 128 kbps. The 128 kbps more come out of
+/// the size budget ([`video_bitrate`]): 2.6% of the video bitrate at 20 MB and 30 s.
+pub const DEFAULT_AUDIO_BITRATE: u32 = 256_000;
 
 /// Lowest H.264 quality fn8 accepts before it lowers the resolution or the frame rate.
 /// WP-Q2 (`docs/research/1080p60-budget.md`): H.264 at 1080p60 below this value is not
@@ -287,23 +291,23 @@ mod tests {
     fn bitrate_matches_plan_table() {
         assert_eq!(
             video_bitrate(MB20, 15, DEFAULT_AUDIO_BITRATE),
-            Some(10_005_333)
+            Some(9_877_333)
         );
         assert_eq!(
             video_bitrate(MB20, 30, DEFAULT_AUDIO_BITRATE),
-            Some(4_938_666)
+            Some(4_810_666)
         );
         assert_eq!(
             video_bitrate(MB20, 60, DEFAULT_AUDIO_BITRATE),
-            Some(2_405_333)
+            Some(2_277_333)
         );
         assert_eq!(
             video_bitrate(MB50, 30, DEFAULT_AUDIO_BITRATE),
-            Some(12_538_666)
+            Some(12_410_666)
         );
         assert_eq!(
             video_bitrate(MB50, 60, DEFAULT_AUDIO_BITRATE),
-            Some(6_205_333)
+            Some(6_077_333)
         );
     }
 
@@ -423,7 +427,7 @@ mod tests {
                 "{encoding:?}"
             );
         }
-        // 20 MB for 120 s is 0.041 at 720p30: below the H.264 floor only.
+        // 20 MB for 120 s is 0.037 at 720p30: below the H.264 floor only.
         let bitrate = video_bitrate(MB20, 120, DEFAULT_AUDIO_BITRATE).unwrap();
         assert!(
             pick_output(1920, 1080, bitrate, OutputRule::auto(60), CLASSIC).below_quality_floor
@@ -455,14 +459,14 @@ mod tests {
                 out(1920, 1080, 60)
             );
         }
-        // H.264 at 1080p60 and 4.94 Mbps is 0.0397 bpp: under its floor of 0.05.
+        // H.264 at 1080p60 and 4.81 Mbps is 0.0387 bpp: under its floor of 0.05.
         let classic = pick_output(2560, 1440, b30, p1080, CLASSIC);
         assert_eq!(
             (classic.width, classic.height, classic.fps),
             (1920, 1080, 60)
         );
         assert!(classic.below_quality_floor);
-        // 60 s in 20 MB: 0.019 bpp at 1080p60, under the AV1 floor, still 1080p60.
+        // 60 s in 20 MB: 0.018 bpp at 1080p60, under the AV1 floor, still 1080p60.
         let long = pick_output(2560, 1440, b60, p1080, FLUID);
         assert_eq!((long.width, long.height, long.fps), (1920, 1080, 60));
         assert!(long.below_quality_floor);
@@ -483,7 +487,7 @@ mod tests {
     #[test]
     fn floor_override_and_constant_quality() {
         let b60 = video_bitrate(MB20, 60, DEFAULT_AUDIO_BITRATE).unwrap();
-        // 0.02 bpp: 1080p60 has 0.0193 (no), 900p60 has 0.0278 (yes).
+        // 0.02 bpp: 1080p60 has 0.0183 (no), 900p60 has 0.0264 (yes).
         let low_floor = OutputRule {
             min_bits_per_pixel: Some(0.02),
             ..OutputRule::auto(60)
