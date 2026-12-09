@@ -31,6 +31,91 @@ pub enum SyntheticMode {
     /// `fn8_highlights::synthetic::Canvas` (WP-AC7). The right edge of the frame is not
     /// black, so the black bar test of the detector does not fire.
     KillFeed,
+    /// The 2 parts of the picture of Overwatch 2 that its detector reads (the notice part: x
+    /// 0.390 to 0.610, y 0.675 to 0.858; the band part: x 0.660 to 0.941, y 0.100 to 0.1454),
+    /// on a flat background, over the moving square and the frame counter of `Pattern` (the
+    /// parts are drawn last, so the square never crosses them). The signs follow
+    /// [`SyntheticSource::OVERWATCH_SCRIPT`] by the frame number. The rectangles are the
+    /// rectangles of `fn8_highlights::synthetic::overwatch` (WP-AC19).
+    Overwatch,
+}
+
+/// A sign of the game in [`SyntheticSource::OVERWATCH_SCRIPT`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OverwatchSign {
+    /// The multi-kill line of this level (2 to 6) in the notice part.
+    Line(u8),
+    /// A death box in the notice part.
+    DeathBox,
+    /// The edge of the dark top band of a view in the band part.
+    View,
+}
+
+/// One sign of [`SyntheticSource::OVERWATCH_SCRIPT`]: the first frame and the frame after the
+/// last frame inside one period, and the sign.
+pub type OverwatchRow = (u64, u64, OverwatchSign);
+
+/// The notice part of [`SyntheticMode::Overwatch`]: its edges as fractions of the frame (left,
+/// top, right, bottom; each edge rounded to the nearest pixel), and its grid (its size at
+/// 1080p): the values of `fn8_highlights` (the game `Overwatch`).
+const OW_NOTICE: ([f64; 4], (i32, i32)) = ([0.39, 0.675, 0.61, 0.858], (422, 198));
+/// The band part of [`SyntheticMode::Overwatch`].
+const OW_BAND: ([f64; 4], (i32, i32)) = ([0.66, 0.1, 0.941, 0.1454], (540, 49));
+// The colours of the parts, as RGB bytes (the BGR values of
+// `fn8_highlights::synthetic::overwatch`).
+/// The background of the notice part.
+const OW_NOTICE_BACKGROUND: [u8; 3] = [60, 70, 80];
+/// The background of the band part: a scene in play.
+const OW_BAND_BACKGROUND: [u8; 3] = [110, 120, 130];
+/// The letters, the stars and the icon of the line.
+const OW_WHITE: [u8; 3] = [255, 255, 255];
+const OW_GREY_BOX: [u8; 3] = [210, 210, 210];
+const OW_DARK_TEXT: [u8; 3] = [40, 40, 40];
+/// The dark top band of a view.
+const OW_TOP_BAND: [u8; 3] = [30, 30, 30];
+
+/// One part of the frame of [`SyntheticMode::Overwatch`] and the scale of its grid.
+struct PartGrid {
+    /// Left, top, width and height of the part in pixels.
+    part: [u32; 4],
+    scale: (f64, f64),
+}
+
+impl PartGrid {
+    fn new(width: u32, height: u32, (edges, grid): ([f64; 4], (i32, i32))) -> PartGrid {
+        let edge = |size: u32, f: f64| (f64::from(size) * f).round_ties_even() as u32;
+        let (left, top) = (edge(width, edges[0]), edge(height, edges[1]));
+        let (right, bottom) = (edge(width, edges[2]), edge(height, edges[3]));
+        let part = [left, top, right - left, bottom - top];
+        PartGrid {
+            part,
+            scale: (
+                f64::from(part[2]) / f64::from(grid.0),
+                f64::from(part[3]) / f64::from(grid.1),
+            ),
+        }
+    }
+
+    /// Adds the rectangle (x0, y0, x1, y1) of the grid with an RGB colour. The corners scale
+    /// and round as in `fn8_highlights::synthetic::overwatch::PartCanvas::draw`, and parts
+    /// outside the part are cut.
+    fn fill(&self, fills: &mut Vec<KillFeedFill>, [x0, y0, x1, y1]: [i32; 4], rgb: [u8; 3]) {
+        let px = |v: i32, scale: f64, max: u32| {
+            ((f64::from(v) * scale).round() as i64).clamp(0, i64::from(max)) as i32
+        };
+        let (x0, x1) = (
+            px(x0, self.scale.0, self.part[2]),
+            px(x1, self.scale.0, self.part[2]),
+        );
+        let (y0, y1) = (
+            px(y0, self.scale.1, self.part[3]),
+            px(y1, self.scale.1, self.part[3]),
+        );
+        if x1 > x0 && y1 > y0 {
+            let (left, top) = (self.part[0] as i32, self.part[1] as i32);
+            fills.push(([left + x0, top + y0, left + x1, top + y1], rgb));
+        }
+    }
 }
 
 /// The kill feed region of [`SyntheticMode::KillFeed`] in fractions of the frame (x, y, width,
@@ -231,7 +316,7 @@ impl SyntheticSource {
                 ))?);
                 source.noise = Vec::new();
             }
-            SyntheticMode::Pattern | SyntheticMode::KillFeed => {}
+            SyntheticMode::Pattern | SyntheticMode::KillFeed | SyntheticMode::Overwatch => {}
         }
         Ok(source)
     }
@@ -255,6 +340,7 @@ impl SyntheticSource {
             SyntheticMode::Noise => self.draw_noise(slot),
             SyntheticMode::Detail => self.draw_detail(slot),
             SyntheticMode::KillFeed => self.draw_kill_feed(slot),
+            SyntheticMode::Overwatch => self.draw_overwatch(slot),
         }
         self.frame += 1;
         &self.textures[slot].0
@@ -318,6 +404,107 @@ impl SyntheticSource {
                     grid.part(fills, y, [295, 0, 360, 24], ENEMY);
                     grid.part(fills, y, [360, 0, 396, 24], FACE);
                 }
+            }
+        }
+    }
+
+    /// The script of [`SyntheticMode::Overwatch`]: it repeats each
+    /// [`Self::OVERWATCH_PERIOD`] frames, with the frame numbers of [`Self::KILL_FEED_FPS`]
+    /// frames each second. In each period of 24 s: a multi-kill line of level 2 from 7.0 s that
+    /// goes to level 3 at 8.5 s and ends at 10.5 s (3 kills), a death box from 14.0 s to
+    /// 17.0 s, and a view from 18.0 s to 22.0 s (the band with its edge) in which a line of
+    /// level 2 shows from 19.0 s to 21.0 s (a line that a kill cam shows again: no kill).
+    pub const OVERWATCH_SCRIPT: &'static [OverwatchRow] = &[
+        (420, 510, OverwatchSign::Line(2)),
+        (510, 630, OverwatchSign::Line(3)),
+        (840, 1020, OverwatchSign::DeathBox),
+        (1080, 1320, OverwatchSign::View),
+        (1140, 1260, OverwatchSign::Line(2)),
+    ];
+
+    /// The frames of one period of [`Self::OVERWATCH_SCRIPT`] (24 s).
+    pub const OVERWATCH_PERIOD: u64 = 1440;
+
+    /// The fills of the 2 parts of frame `frame` of [`SyntheticMode::Overwatch`] at `width` x
+    /// `height` into `fills` (cleared first), in the order of drawing: the background of the
+    /// notice part and of the band part, then the signs that show. The rectangles are those of
+    /// `fn8_highlights::synthetic::overwatch` (the table of that module) in the grid of each
+    /// part at 1080p (422x198 and 540x49), scaled to the part.
+    pub fn overwatch_fills(width: u32, height: u32, frame: u64, fills: &mut Vec<KillFeedFill>) {
+        fills.clear();
+        let notice = PartGrid::new(width, height, OW_NOTICE);
+        let band = PartGrid::new(width, height, OW_BAND);
+        notice.fill(
+            fills,
+            [0, 0, OW_NOTICE.1.0, OW_NOTICE.1.1],
+            OW_NOTICE_BACKGROUND,
+        );
+        band.fill(fills, [0, 0, OW_BAND.1.0, OW_BAND.1.1], OW_BAND_BACKGROUND);
+        let at = frame % Self::OVERWATCH_PERIOD;
+        for &(from, to, sign) in Self::OVERWATCH_SCRIPT {
+            if !(from..to).contains(&at) {
+                continue;
+            }
+            match sign {
+                OverwatchSign::Line(level) => {
+                    let (left, right) = match level {
+                        2 => (131, 287),
+                        3 => (138, 281),
+                        4 => (112, 306),
+                        5 => (117, 301),
+                        _ => (124, 294),
+                    };
+                    let mut x = left;
+                    while x + 1 < right {
+                        notice.fill(fills, [x, 34, x + 2, 59], OW_WHITE);
+                        x += 4;
+                    }
+                    notice.fill(fills, [right - 1, 34, right + 1, 59], OW_WHITE);
+                    for k in 0..i32::from(level.min(5)) {
+                        notice.fill(
+                            fills,
+                            [left + 2 + 5 * k, 26, left + 4 + 5 * k, 31],
+                            OW_WHITE,
+                        );
+                    }
+                    notice.fill(fills, [left + 10, 60, left + 12, 68], OW_WHITE);
+                }
+                OverwatchSign::DeathBox => {
+                    notice.fill(fills, [62, 120, 362, 148], OW_GREY_BOX);
+                    for i in 0..8 {
+                        notice.fill(fills, [100 + 30 * i, 130, 104 + 30 * i, 139], OW_DARK_TEXT);
+                    }
+                }
+                OverwatchSign::View => band.fill(fills, [0, 0, 540, 30], OW_TOP_BAND),
+            }
+        }
+    }
+
+    /// The background, the moving square and the frame counter, then the 2 parts of Overwatch
+    /// 2 on top.
+    fn draw_overwatch(&mut self, slot: usize) {
+        Self::overwatch_fills(self.width, self.height, self.frame, &mut self.fills);
+        let rtv = &self.textures[slot].1;
+        let background = BACKGROUND.map(|c| f32::from(c) / 255.0);
+        // SAFETY: `rtv` is a render target view of this device; no rect: the whole texture.
+        unsafe {
+            self.context.ClearView(
+                rtv,
+                &[background[0], background[1], background[2], 1.0],
+                None,
+            );
+        }
+        self.draw_marks(rtv);
+        for &([left, top, right, bottom], rgb) in &self.fills {
+            let color = rgb.map(|c| f32::from(c) / 255.0);
+            // SAFETY: `rtv` is a render target view of this device; each rect is inside the
+            // texture (the fills are clamped to the parts, and the parts are inside the frame).
+            unsafe {
+                self.context.ClearView(
+                    rtv,
+                    &[color[0], color[1], color[2], 1.0],
+                    Some(&[rect(left, top, right, bottom)]),
+                );
             }
         }
     }
