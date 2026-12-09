@@ -134,7 +134,7 @@ The folder also has one `.bench.json` (report), `.frames.json` (all frame times 
 2. `fn8-bench` is not a real game. The owner tests in `docs/PLAN.md` section 7 (`scripts/perf-ab.ps1` in real games) stay necessary.
 3. `--present offscreen` is for development only. It does not change the screen, so it does not measure the capture cost.
 
-## 9. The test flag of the highlights (`--kill-feed`)
+## 9. The test flags of the highlights (`--kill-feed`, `--overwatch`)
 
 `fn8.exe --synthetic --kill-feed` saves automatic clips with no game and with no injection (WP-AC7). The integrator uses it to check a package before the owner plays.
 
@@ -151,5 +151,24 @@ The folder also has one `.bench.json` (report), `.frames.json` (all frame times 
    fn8.exe --synthetic --kill-feed --console --no-tray --no-ipc --pipe fn8-check --no-sound --no-clipboard --mic off --run-for 60 --out-dir <temp folder>\clips --library-db <temp folder>\library.db
    ```
 
-7. The lines of the run show each step: `Highlights: watching VALORANT.`, `Highlights: fn8 reads the kill feed at 614x378 (1305, 75) of the 1920x1080 picture.`, `Highlight: Kill 1.6 s ago.`, `Highlight clip 2 kills: ...`, `Highlight saved: VALORANT ... | 2 kills | 1 replaced | 0 expired`.
+7. The lines of the run show each step: `Highlights: watching VALORANT.`, `Highlights: fn8 reads 1 part of the 1920x1080 picture, 2 times each second: 614x378 at (1305, 75).`, `Highlights: the tap reads 1 part as a picture of 614x378, 2 times each second.`, `Highlight: Kill 1.6 s ago. Row: ...`, `Highlight clip 2 kills: ...`, `Highlight saved: VALORANT ... | 2 kills | 1 replaced | 0 expired`.
 8. The tests of `crates/fn8/tests/highlights.rs` (`gpu_` tests) run this flag end to end, and the third leg of `scripts/auto-fps-ab.ps1` runs it next to `fn8-bench`.
+
+### The flag `--overwatch` (WP-AC19)
+
+`fn8.exe --synthetic --overwatch` does the same for Overwatch 2. It does not go with `--kill-feed`.
+
+1. The synthetic video shows the 2 parts of the picture that fn8 reads in Overwatch 2: the notice part (x 0.390 to 0.610, y 0.675 to 0.858: 422x198 at (749, 729) at 1080p) and the band part (x 0.660 to 0.941, y 0.100 to 0.1454: 540x49 at (1267, 108)). The source draws them with `ClearView` and rectangles only, over the moving square and the frame counter, so the square never crosses them. The rectangles are the synthetic pictures of the detector (`fn8_highlights::synthetic::overwatch`).
+2. The signs follow a fixed script by the frame number (`fn8_capture::SyntheticSource::OVERWATCH_SCRIPT`), each 24 s at 60 frames each second: a multi-kill line of level 2 from 7.0 s that goes to level 3 at 8.5 s and ends at 10.5 s (3 kills: 2 at 7.0 s, 1 at 8.5 s), a death box from 14.0 s to 17.0 s, and a view from 18.0 s to 22.0 s (the dark top band in the band part) in which a line of level 2 shows from 19.0 s to 21.0 s.
+3. The buffer counts as the game `Overwatch` for the highlights. The tap reads the 2 parts 4 times each second.
+4. With `highlights.enabled = true` and the default switches (`Multi-kill` on, `Kill` and `Death` off), each period gives 1 clip `3 KILLS` with 3 marks. The death gives a highlight in the log and no clip (its switch is off). The line in the view gives no highlight: the rule stops it (log only).
+5. A run of the integrator is the run of point 6 above with `--overwatch` in the place of `--kill-feed`, and the config lines `[highlights]`, `enabled = true`.
+6. The lines of the run:
+   1. `Highlights: watching Overwatch.`
+   2. `Highlights: fn8 reads 2 parts of the 1920x1080 picture, 4 times each second: 422x198 at (749, 729), 540x49 at (1267, 108).`
+   3. `Highlights: the tap reads 2 parts as pictures of 422x198 and 540x49, 4 times each second.`
+   4. `Highlight: Kill 1.6 s ago. Line: multi-kill line level 2 (kill 1 of 2), delay 0.25 s, group 157 px (131 to 287), stars 7 px, strokes 0.510, light 0.510, flat 1.000, letter lines 25, step 0.000.` (1 line for each kill), and `Highlight: Death 0.3 s ago. Box: death box 300 px, 8 text groups, text 0.096, step 0.000.`
+   5. `Highlights: the rule stopped a sign 0.4 s ago (log only, no clip): M in a view: level 2, from the first sample 0.25 s, step 1.000.`
+   6. `Highlight clip 3 kills: 3 highlights, ...` and `Highlight saved: Overwatch ... | 3 kills | ...`.
+   7. At a flush and at the stop: `Highlights: detector totals: ... samples, ... with a line, ... with a level, ... with the edge of a view; ... moments, ... known levels, ... kills, ... deaths; stopped: ... M in a view, ... M too late, ... D in a view.`
+7. The test `gpu_overwatch_a_multi_kill_line_gives_1_clip_3_kills_and_the_view_none` of `crates/fn8/tests/highlights.rs` runs this flag end to end, and `gpu_proxy_overwatch_...` measures its cost against the same flag with the highlights off.

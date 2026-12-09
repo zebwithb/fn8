@@ -1312,7 +1312,10 @@ fn start_video(
         }
         (VideoInput::Synthetic { mode, size }, tap) => {
             let (width, height) = match mode {
-                SyntheticMode::Pattern | SyntheticMode::Detail | SyntheticMode::KillFeed => size,
+                SyntheticMode::Pattern
+                | SyntheticMode::Detail
+                | SyntheticMode::KillFeed
+                | SyntheticMode::Overwatch => size,
                 SyntheticMode::Noise => (size.0 / 2, size.1 / 2),
             };
             match tap {

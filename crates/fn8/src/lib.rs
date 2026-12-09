@@ -82,14 +82,18 @@
 //!   starts its save when the running save ends; a plan waits; an F8 save goes before each
 //!   plan that waits; a second F8 press while an F8 save runs or waits is busy, as before.
 //!   `Saver::press_busy` is `saving` in `Status.state`: never for an automatic save.
-//! - `highlights` (WP-AC7, `design/v2/spec.md` section 20): with `highlights.enabled`, the
-//!   recorder watches the kill feed of the game that records and saves clips by itself.
+//! - `highlights` (WP-AC7, `design/v2/spec.md` section 20; WP-AC19: Overwatch 2): with
+//!   `highlights.enabled`, the recorder watches the parts of the picture of the game that
+//!   records and saves clips by itself.
 //!   - Each buffer gets the one `fn8_encode::RegionTap` of the run
 //!     (`Recorder::start_with_tap(config, Some(&tap), highlights::RING_MARGIN)`; the ring
 //!     keeps the clip length + 5 s while `Save highlights` is on at the start of the
-//!     buffer). The tap reads `highlights::feed_rect(width, height)`: the kill feed region
-//!     of a 16:9 frame (`fn8_highlights::FEED_REGION`), nothing for another shape. It is off
-//!     unless the state needs pictures (`highlights::state::Work::tap_on`).
+//!     buffer). For the game that records, the tap reads `highlights::game_rects(game, width,
+//!     height)` (the parts of `fn8_highlights::GameDetector::parts`: the kill feed of
+//!     Valorant, or the notice part and the band part of Overwatch 2; nothing for a frame
+//!     that is not 16:9) at the interval of the game (`tap.set_rects`, no new pipeline). It
+//!     is off unless the state needs pictures (`highlights::state::Work::tap_on`). The log
+//!     line `highlights::parts_line` names each rectangle and the rate.
 //!   - `highlights::state::Detection`: the pure state of `Status.highlights` (spec 20.6):
 //!     `fn8_highlights::watch_state` for the game that records, `Lost` with
 //!     `picture_shape` (the tap gives `NoRegion`, or the buffer records a monitor that the
@@ -98,11 +102,12 @@
 //!     off, no detector work), `Watch`, `Bars` (detector on, no plan), `Shape` (tap on with
 //!     no rectangle: no GPU read, no detector work).
 //!   - `highlights::worker::{HighlightThread, Worker, Command, Note}`: the thread
-//!     `fn8-highlights` (below normal priority) owns the detector and the clip rule
-//!     (`fn8_highlights::{KillFeedDetector, ClipPlanner}`), keeps the last tap picture
-//!     (`Repeat` samples it again with the new time), and gives each plan to the main loop
-//!     with the count of the flushes before it (its epoch). `HighlightThread::flush`: the
-//!     plans of the open groups at a stop or a change of the buffer, then a reset.
+//!     `fn8-highlights` (below normal priority) owns the detector of the game
+//!     (`fn8_highlights::GameWatch`, a new one for each game: `Command::Game`) and the clip
+//!     rule (`fn8_highlights::ClipPlanner`), keeps the last tap pictures (`Repeat` samples
+//!     them again with the new time), and gives each plan to the main loop with the count of
+//!     the flushes before it (its epoch). `HighlightThread::flush`: the plans of the open
+//!     groups at a stop or a change of the buffer, then a reset.
 //!   - `highlights::auto::save_highlight`: the automatic save on the save thread, in the
 //!     background mode of the thread; the label and the marks describe the file that
 //!     exists. No clipboard, no `Event::ClipSaved`, no tray change, no `saving`, no
@@ -114,11 +119,14 @@
 //!     `Event::HighlightSaved`. The labels of F8 clips (`Library::set_highlights`).
 //!   - The tray: line 2 of the menu (`tray::highlights_line`) and the end of the tooltip
 //!     (`tray::HighlightTip`). The log lines start with `Highlights:` (a state, the read
-//!     rectangle, a quiet tap) or `Highlight` (a highlight, a plan, a save, a save that
-//!     fn8 did not make).
-//!   - The test flag `--kill-feed` (with `--synthetic`): the synthetic video shows the kill
-//!     feed of `fn8_capture::SyntheticMode::KillFeed`, and the buffer counts as the game
-//!     `VALORANT` (`highlights::KILL_FEED_GAME`). `--synthetic-size <w>x<h>` sets its size.
+//!     rectangles, a sign that the rule stopped (log only), the totals, a quiet tap) or
+//!     `Highlight` (a highlight with its numbers, a plan, a save, a save that fn8 did not
+//!     make).
+//!   - The test flags `--kill-feed` and `--overwatch` (with `--synthetic`): the synthetic
+//!     video shows the kill feed of `fn8_capture::SyntheticMode::KillFeed` or the 2 parts of
+//!     `fn8_capture::SyntheticMode::Overwatch`, and the buffer counts as the game `VALORANT`
+//!     (`highlights::KILL_FEED_GAME`) or `Overwatch` (`highlights::OVERWATCH_GAME`).
+//!     `--synthetic-size <w>x<h>` sets its size.
 //! - `synthetic_audio`: the test tones (game 440 Hz, Discord 1000 Hz, mic 2500 Hz) through the
 //!   mixer of the live capture (`ToneMixer`, `SyntheticAudio`, `SyntheticSources`).
 //! - `app::run(Args) -> anyhow::Result<ExitCode>`: the program. One copy per user

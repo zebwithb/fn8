@@ -17,7 +17,7 @@ Usage:
   fn8 [--game <exe name>] [--capture window|monitor] [--mic on|off] [--discord on|off]
       [--normalize on|off] [--seconds N] [--limit-mb N] [--out-dir <path>]
       [--library-db <path>] [--no-sound] [--no-clipboard] [--no-tray]
-      [--synthetic] [--synthetic-size <w>x<h>] [--kill-feed] [--capture-foreground]
+      [--synthetic] [--synthetic-size <w>x<h>] [--kill-feed] [--overwatch] [--capture-foreground]
       [--save-after <s>] [--run-for <s>] [--pipe <name>] [--no-ipc]
       [--test-fault <kind>@<s>] [--test-vendor <id>] [--console] [--after <pid>]
   fn8 --self-test
@@ -53,6 +53,12 @@ Flags:
                       from the GPU, the detector finds the rows, and fn8 saves the clips into
                       the folder Highlights of the clip folder (tests of the highlights, and
                       the third leg of scripts\\auto-fps-ab.ps1).
+  --overwatch         With --synthetic only: the test pattern shows the 2 parts of the picture
+                      that fn8 reads in Overwatch 2, on a fixed script (a multi-kill line of
+                      level 2 that goes to level 3, a death box, and a view in which a line
+                      shows again, each 24 s), and the buffer counts as the game Overwatch for
+                      the highlights (tests of the highlights of Overwatch 2). Not with
+                      --kill-feed.
   --capture-foreground
                       Record the window that has focus when fn8 starts, also if it is no game
                       (tests).
@@ -137,6 +143,9 @@ pub struct Args {
     /// `--kill-feed`: the test pattern is a kill feed, and the buffer counts as `VALORANT`
     /// for the highlights.
     pub kill_feed: bool,
+    /// `--overwatch`: the test pattern shows the 2 parts of Overwatch 2, and the buffer counts
+    /// as `Overwatch` for the highlights.
+    pub overwatch: bool,
     /// `--mic on|off`: mix the microphone into the clip.
     pub mic: Option<bool>,
     /// `--discord on|off`: mix Discord voice chat into the clip.
@@ -215,6 +224,7 @@ where
             "--synthetic" => parsed.synthetic = true,
             "--synthetic-size" => parsed.synthetic_size = Some(size(&value("--synthetic-size")?)?),
             "--kill-feed" => parsed.kill_feed = true,
+            "--overwatch" => parsed.overwatch = true,
             "--mic" => parsed.mic = Some(on_off(&value("--mic")?, "--mic")?),
             "--discord" => parsed.discord = Some(on_off(&value("--discord")?, "--discord")?),
             "--normalize" => {
@@ -266,6 +276,12 @@ where
     }
     if parsed.kill_feed && !parsed.synthetic {
         return Err("--kill-feed needs --synthetic".into());
+    }
+    if parsed.overwatch && !parsed.synthetic {
+        return Err("--overwatch needs --synthetic".into());
+    }
+    if parsed.overwatch && parsed.kill_feed {
+        return Err("--overwatch and --kill-feed exclude each other".into());
     }
     if parsed.synthetic_size.is_some() && !parsed.synthetic {
         return Err("--synthetic-size needs --synthetic".into());
@@ -494,6 +510,17 @@ mod tests {
         ] {
             assert!(parse(line).is_err(), "{line} was accepted");
         }
+    }
+
+    /// WP-AC19: the test flag of Overwatch 2 needs `--synthetic`, and it does not go with
+    /// `--kill-feed`.
+    #[test]
+    fn overwatch_parses_with_synthetic_only() {
+        let args = parse("--synthetic --overwatch --synthetic-size 2560x1440").unwrap();
+        assert!(args.overwatch && !args.kill_feed);
+        assert!(!parse("--synthetic").unwrap().overwatch);
+        assert!(parse("--overwatch").is_err());
+        assert!(parse("--synthetic --overwatch --kill-feed").is_err());
     }
 
     #[test]

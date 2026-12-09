@@ -1,11 +1,13 @@
-//! End-to-end tests of the highlights in `fn8.exe` (WP-AC7, tests 7 and 8).
+//! End-to-end tests of the highlights in `fn8.exe` (WP-AC7, tests 7 and 8; WP-AC19, tests 16
+//! and 24: Overwatch 2).
 //!
-//! Each test starts its own `fn8.exe` with `--synthetic --kill-feed`: the synthetic video
-//! shows the kill feed of `fn8_capture::SyntheticMode::KillFeed`, drawn with `ClearView` only,
-//! and the buffer counts as the game `VALORANT`. The region tap reads the kill feed from the
-//! GPU; nothing is injected. No tray, no sound, no clipboard, the microphone off, a pipe name
-//! of its own, its own `APPDATA`, and its clips in a temp folder under `scratch/wp-ac7`. The
-//! tests use NVENC: run them one at a time,
+//! Each test starts its own `fn8.exe` with `--synthetic --kill-feed` (the synthetic video
+//! shows the kill feed of `fn8_capture::SyntheticMode::KillFeed`, and the buffer counts as the
+//! game `VALORANT`) or `--synthetic --overwatch` (the 2 parts of
+//! `fn8_capture::SyntheticMode::Overwatch`, the game `Overwatch`), drawn with `ClearView`
+//! only. The region tap reads the parts from the GPU; nothing is injected. No tray, no sound,
+//! no clipboard, the microphone off, a pipe name of its own, its own `APPDATA`, and its clips
+//! in a temp folder under `scratch/wp-ac7`. The tests use NVENC: run them one at a time,
 //! `scripts\low.cmd cargo test -p fn8 --test highlights -- --ignored --test-threads=1`.
 #![cfg(windows)]
 
@@ -66,13 +68,19 @@ fn collect(stream: impl Read + Send + 'static, lines: &Lines) {
 impl Run {
     /// Starts `fn8.exe --synthetic --kill-feed` with `config` as its `config.toml`.
     fn start(tag: &str, config: &str, run_for: u32, extra: &[&str]) -> Run {
+        Run::start_game("--kill-feed", tag, config, run_for, extra)
+    }
+
+    /// Starts `fn8.exe --synthetic <game>` (`--kill-feed` or `--overwatch`) with `config` as
+    /// its `config.toml`.
+    fn start_game(game: &str, tag: &str, config: &str, run_for: u32, extra: &[&str]) -> Run {
         let dir = scratch();
         let appdata = dir.path().join("appdata");
         std::fs::create_dir_all(appdata.join("fn8")).unwrap();
         std::fs::write(appdata.join("fn8").join("config.toml"), config).unwrap();
         let pipe = unique_pipe(tag);
         let mut child = Command::new(env!("CARGO_BIN_EXE_fn8"))
-            .args(["--synthetic", "--kill-feed", "--console", "--no-tray"])
+            .args(["--synthetic", game, "--console", "--no-tray"])
             .args([
                 "--mic",
                 "off",
@@ -412,6 +420,90 @@ fn gpu_a_picture_that_is_not_16_by_9_gives_lost_picture_shape_and_no_clip() {
     assert!(run.line_with("Highlight:").is_none(), "no detector work");
 }
 
+/// The time of the first frame of sign `index` of the script of Overwatch 2, in seconds from
+/// the first frame of the source.
+fn sign_seconds(index: usize) -> f64 {
+    SyntheticSource::OVERWATCH_SCRIPT[index].0 as f64 / f64::from(SyntheticSource::KILL_FEED_FPS)
+}
+
+/// WP-AC19, test 16: the 2 parts of Overwatch 2 of the synthetic video with the default
+/// switches (`Multi-kill` on). fn8 saves 1 clip `3 KILLS` with 3 marks within 0.6 s of the
+/// line of level 2 (2 kills) and of level 3 (1 kill), and no clip for the line in the view.
+/// The log has the line of the parts, the lines of the highlights with a `Death` (its switch
+/// is off: no clip), 1 line of a sign that the rule stopped, and the totals.
+#[test]
+#[ignore = "GPU: NVENC and the region tap for about 26 s"]
+fn gpu_overwatch_a_multi_kill_line_gives_1_clip_3_kills_and_the_view_none() {
+    let config = "[highlights]\nenabled = true\n";
+    let mut run = Run::start_game("--overwatch", "overwatch", config, 26, &[]);
+    run.wait_line("Buffer on:", Duration::from_secs(20));
+    let mut app = App::connect(&run.pipe);
+    let mut seen = Vec::new();
+    app.send(&Request::GetStatus);
+    let status = app.wait(Duration::from_secs(5), &mut seen, |e| match e {
+        Event::Status(s) => Some(s.clone()),
+        _ => None,
+    });
+    assert_eq!(
+        status.highlights.state,
+        DetectionState::Watching,
+        "{status:?}"
+    );
+    assert_eq!(status.game.as_deref(), Some("Overwatch"));
+    let path = app.wait(Duration::from_secs(30), &mut seen, |e| match e {
+        Event::HighlightSaved { path, .. } => Some(path.clone()),
+        _ => None,
+    });
+    assert_eq!(run.wait_exit(Duration::from_secs(40)), Some(0));
+    while let Ok(event) = app.events.try_recv() {
+        seen.push(event);
+    }
+    for line in run.lines_with("Highlight") {
+        println!("log: {line}");
+    }
+    let saved = seen
+        .iter()
+        .filter(|e| matches!(e, Event::HighlightSaved { .. }))
+        .count();
+    assert_eq!(saved, 0, "1 clip only: {seen:?}");
+    assert!(
+        run.line_with(
+            "Highlights: fn8 reads 2 parts of the 1920x1080 picture, 4 times each second: 422x198 at (749, 729), 540x49 at (1267, 108)."
+        )
+        .is_some()
+    );
+    assert_eq!(run.lines_with("Highlight: Kill").len(), 3);
+    assert_eq!(run.lines_with("Highlight: Death").len(), 1);
+    let stopped = run.lines_with("the rule stopped a sign");
+    assert_eq!(stopped.len(), 1, "{stopped:?}");
+    assert!(stopped[0].contains("M in a view: level 2"), "{stopped:?}");
+    assert!(run.line_with("Highlights: detector totals:").is_some());
+
+    let library = run.library();
+    let row = library.highlights(&path).unwrap().unwrap();
+    assert_eq!(row.label, Some(HighlightLabel::Kills { count: 3 }));
+    assert_eq!(row.marks.len(), 3, "{row:?}");
+    let start = first_frame_number(&path) as f64 / f64::from(SyntheticSource::KILL_FEED_FPS);
+    // The script: level 2 from sign 0, level 3 from sign 1.
+    for (mark, want) in row
+        .marks
+        .iter()
+        .zip([sign_seconds(0), sign_seconds(0), sign_seconds(1)])
+    {
+        let got = f64::from(mark.at_ms) / 1000.0;
+        let want = want - start;
+        println!(
+            "mark {:?} at {got:.3} s, the line at {want:.3} s",
+            mark.kind
+        );
+        assert_eq!(mark.kind, HighlightKind::Kill);
+        assert!(
+            (got - want).abs() <= MARK_TOLERANCE,
+            "mark at {got:.3} s, line at {want:.3} s"
+        );
+    }
+}
+
 /// The numbers of one proxy run.
 #[derive(Debug)]
 struct Proxy {
@@ -435,11 +527,13 @@ fn number_after(line: &str, key: &str) -> f64 {
         .unwrap_or_else(|_| panic!("a number after {key} in {line}"))
 }
 
-/// One run of 60 s of the kill feed at 2560x1440, 60 frames each second.
-fn proxy_run(tag: &str, highlights: bool) -> Proxy {
+/// One run of 60 s of the synthetic video of `game` (`--kill-feed` or `--overwatch`) at
+/// 2560x1440, 60 frames each second.
+fn proxy_run(game: &str, tag: &str, highlights: bool) -> Proxy {
     const SECONDS: u32 = 60;
     let config = format!("[highlights]\nenabled = {highlights}\nkill = true\n");
-    let mut run = Run::start(
+    let mut run = Run::start_game(
+        game,
         tag,
         &config,
         SECONDS,
@@ -467,28 +561,22 @@ fn proxy_run(tag: &str, highlights: bool) -> Proxy {
     }
 }
 
-/// WP-AC7, test 8 (proxies, part 8.4): the synthetic kill feed at 2560x1440, 60 frames each
-/// second, runs of 60 s with the highlights off and on (an automatic save about each 12 s),
-/// in the order off, on, off, on. Limits on the mean of the 2 runs of each side: the CPU of
-/// the recorder is at most 0.3% of all cores higher, `ticks_missed` at most 2 higher, the
-/// working set at most 16 MB higher. The CPU time of one run of the recorder varies by about
-/// 2 s on this PC with no change (0.2% of 16 cores, measured at WP-AC7), so a single pair
-/// can pass or fail by chance: the mean of 2 pairs has less of that noise. These are proxies:
-/// no game, no screen capture.
-#[test]
-#[ignore = "GPU: NVENC for 4 runs of about 62 s"]
-fn gpu_proxy_the_highlights_cost_little_cpu_no_ticks_and_little_memory() {
+/// The proxy runs of `game` in the order off, on, off, on, and their limits on the mean of
+/// the 2 runs of each side: the CPU of the recorder at most 0.3% of all cores higher,
+/// `ticks_missed` at most 2 higher, the working set at most 16 MB higher, and `min_saves` or
+/// more automatic saves in each run with the highlights on.
+fn proxy_pairs(game: &str, min_saves: usize) {
     let mut off = Vec::new();
     let mut on = Vec::new();
     for pair in 0..2 {
-        off.push(proxy_run(&format!("proxy-off-{pair}"), false));
-        on.push(proxy_run(&format!("proxy-on-{pair}"), true));
+        off.push(proxy_run(game, &format!("proxy-off-{pair}"), false));
+        on.push(proxy_run(game, &format!("proxy-on-{pair}"), true));
     }
     for (i, run) in off.iter().enumerate() {
-        println!("PROXY highlights off, run {i}: {run:?}");
+        println!("PROXY {game} highlights off, run {i}: {run:?}");
     }
     for (i, run) in on.iter().enumerate() {
-        println!("PROXY highlights on, run {i}:  {run:?}");
+        println!("PROXY {game} highlights on, run {i}:  {run:?}");
     }
     let mean = |runs: &[Proxy], value: fn(&Proxy) -> f64| {
         runs.iter().map(value).sum::<f64>() / runs.len() as f64
@@ -497,17 +585,38 @@ fn gpu_proxy_the_highlights_cost_little_cpu_no_ticks_and_little_memory() {
     let ticks = mean(&on, |r| r.ticks_missed as f64) - mean(&off, |r| r.ticks_missed as f64);
     let ram = mean(&on, |r| r.ram_mb) - mean(&off, |r| r.ram_mb);
     println!(
-        "PROXY difference of the means: CPU {cpu_points:+.3} points of all cores (limit 0.3), ticks missed {ticks:+.1} (limit 2), working set {ram:+.1} MB (limit 16), encode mean {:.3} ms off, {:.3} ms on, automatic saves {:.1}",
+        "PROXY {game} difference of the means: CPU {cpu_points:+.3} points of all cores (limit 0.3), ticks missed {ticks:+.1} (limit 2), working set {ram:+.1} MB (limit 16), encode mean {:.3} ms off, {:.3} ms on, automatic saves {:.1}",
         mean(&off, |r| r.encode_mean_ms),
         mean(&on, |r| r.encode_mean_ms),
         mean(&on, |r| r.saves as f64)
     );
     assert!(off.iter().all(|r| r.saves == 0));
     assert!(
-        on.iter().all(|r| r.saves >= 3),
+        on.iter().all(|r| r.saves >= min_saves),
         "the highlights saved too few clips: {on:?}"
     );
     assert!(cpu_points <= 0.3, "CPU {cpu_points:+.3} points");
     assert!(ticks <= 2.0, "ticks missed {ticks:+.1}");
     assert!(ram <= 16.0, "working set {ram:+.1} MB");
+}
+
+/// WP-AC7, test 8 (proxies, part 8.4): the synthetic kill feed at 2560x1440, 60 frames each
+/// second, runs of 60 s with the highlights off and on (an automatic save about each 12 s),
+/// in the order off, on, off, on. The limits of [`proxy_pairs`]. The CPU time of one run of the
+/// recorder varies by about 2 s on this PC with no change (0.2% of 16 cores, measured at
+/// WP-AC7), so a single pair can pass or fail by chance: the mean of 2 pairs has less of that
+/// noise. These are proxies: no game, no screen capture.
+#[test]
+#[ignore = "GPU: NVENC for 4 runs of about 62 s"]
+fn gpu_proxy_the_highlights_cost_little_cpu_no_ticks_and_little_memory() {
+    proxy_pairs("--kill-feed", 3);
+}
+
+/// WP-AC19, test 24: the same proxy for the 2 parts of Overwatch 2 (2 rectangles, 4 samples
+/// each second; a multi-kill line each 24 s), with the limits of the test of Valorant and 2
+/// automatic saves or more in each run with the highlights on.
+#[test]
+#[ignore = "GPU: NVENC for 4 runs of about 62 s"]
+fn gpu_proxy_overwatch_the_highlights_cost_little_cpu_no_ticks_and_little_memory() {
+    proxy_pairs("--overwatch", 2);
 }

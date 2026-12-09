@@ -15,13 +15,15 @@ use fn8_types::highlight::{DetectionState, HighlightsStatus, LostDetection, Lost
 /// time (WP-AC7, part 5.4). The shape test applies at once.
 pub const BARS_HOLD: Duration = Duration::from_secs(10);
 
-/// What the detection thread does, and whether the tap reads the kill feed.
+/// What the detection thread does, and whether the tap reads the parts of the picture of the
+/// game.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Work {
     /// No detection: the tap is off, and the thread waits for a command.
     Sleep,
-    /// `Watching`: the tap reads the kill feed 2 times each second, the detector finds the
-    /// highlights, and the clip rule gives the plans of the automatic clips.
+    /// `Watching`: the tap reads the parts of the game at its interval (the kill feed of
+    /// Valorant 2 times each second, the 2 parts of Overwatch 2 4 times each second), the
+    /// detector finds the highlights, and the clip rule gives the plans of the automatic clips.
     Watch,
     /// `Lost` with the reason `black_bars`: the detector runs, so that the black bar test can
     /// end, but the thread drops each highlight and gives no plan.
