@@ -40,6 +40,11 @@
 //!   fall on AAC frame borders and the audio bitrate stays, else re-encoded with
 //!   `fn8_media::AacEncoder`. The audio bitrate of the settings only lowers the source bitrate.
 //! - [`smooth_available`]: true when the Smooth helper files are present.
+//! - [`thumbnail`] (WP-U14): the picture of a clip card. `thumbnail(clip: &Path, max_width: u32)
+//!   -> Result<Thumbnail, ExportError>`: the key frame at 1 s (or the last one before) as a
+//!   JPEG, `max_width` wide or less, with an even height. 1 packet into a software decoder with
+//!   1 thread (`libdav1d`, `h264`), `swscale`, `mjpeg`: no GPU. The clip opens as a Rust `File`
+//!   (it shares delete), so a rename or a delete of the clip during the read succeeds.
 //!
 //! # The edits in the re-encode
 //!
@@ -124,6 +129,7 @@ mod reencode;
 mod run;
 mod smooth;
 mod text;
+mod thumb;
 mod timeline;
 
 use std::path::PathBuf;
@@ -140,6 +146,7 @@ pub use plan::{
 pub use run::{MAX_SIZE_RETRIES, export, plan};
 pub use smooth::smooth_available;
 pub use text::{FontFamily, font_families};
+pub use thumb::{Thumbnail, thumbnail};
 
 /// What the result must fit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
