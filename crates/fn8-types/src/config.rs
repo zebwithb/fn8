@@ -294,6 +294,17 @@ pub struct AudioConfig {
     /// each program renders. That level can be far below what the owner hears after mixer
     /// software such as SteelSeries Sonar.
     pub normalize: bool,
+    /// Make the sources of a clip about equally loud when the clip is saved. The game, the
+    /// voice chat of Discord, the music and the microphone each get one gain for the whole
+    /// clip, from the separate tracks of the clip (rule S of
+    /// `docs/research/clip-sound-balance.md`). fn8 then mixes the tracks again and encodes
+    /// the sound of the clip one time. The tracks file keeps each source as recorded, and its
+    /// metadata holds the gains (`fn8_types::tracks`). Off by default. The owner
+    /// (2026-12-09): "normalizing sound night be better for example different speaker volumes
+    /// but still equalized". After the owner heard examples: "Build the rule for the
+    /// sources", with the name `Balance`. While it is on, `normalize` has no effect
+    /// ([`AudioConfig::loudness_step`]), because the rule also sets the loudness of the clip.
+    pub balance: bool,
 }
 
 impl Default for AudioConfig {
@@ -306,7 +317,17 @@ impl Default for AudioConfig {
             music: true,
             bitrate: DEFAULT_AUDIO_BITRATE,
             normalize: false,
+            balance: false,
         }
+    }
+}
+
+impl AudioConfig {
+    /// `true` when the loudness step of `normalize` runs at a save: `normalize` is on and
+    /// `balance` is off. The recorder reads `normalize` only through this method, so a
+    /// settings file with both keys on gives the balance alone.
+    pub fn loudness_step(&self) -> bool {
+        self.normalize && !self.balance
     }
 }
 
@@ -755,5 +776,22 @@ mod tests {
         assert_eq!(e.rule, OutputRule::auto(60));
         assert_eq!(e.audio_bitrate, DEFAULT_AUDIO_BITRATE);
         assert_eq!(e.speed, EncoderSpeed::Balanced);
+    }
+
+    /// `Balance` also sets the loudness of the clip, so `Loudness` has no effect while it is on.
+    #[test]
+    fn balance_turns_the_loudness_step_off() {
+        let mut audio = AudioConfig::default();
+        assert!(
+            !audio.balance,
+            "off by default (the owner's form, 2026-12-09)"
+        );
+        assert!(!audio.loudness_step());
+        audio.normalize = true;
+        assert!(audio.loudness_step());
+        audio.balance = true;
+        assert!(!audio.loudness_step());
+        audio.normalize = false;
+        assert!(!audio.loudness_step());
     }
 }

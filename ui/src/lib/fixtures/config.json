@@ -20,7 +20,8 @@
     "discord_voice": true,
     "music": true,
     "bitrate": 128000,
-    "normalize": true
+    "normalize": true,
+    "balance": false
   },
   "hotkey": {
     "save_vk": 119

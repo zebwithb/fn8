@@ -1018,6 +1018,7 @@ fn old_settings_survive_the_advanced_settings() {
             "advanced.quality",
             "advanced.size_mode",
             "advanced.video_bitrate",
+            "audio.balance",
             "audio.music",
             "capture.desktop",
             "clip.resolution",

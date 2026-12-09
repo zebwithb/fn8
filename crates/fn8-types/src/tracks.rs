@@ -11,9 +11,17 @@
 //! - Each track has the same time zero as the video of the MP4 (an edit list moves a track
 //!   that starts later).
 //! - The `handler_name` of a track (its title in FFmpeg and in players) is its [`TrackId::title`].
-//! - The file metadata [`GAIN_METADATA_KEY`] holds the loudness gain in dB that
-//!   `audio.normalize` applied to the mix (`0` when it applied none). The tracks hold the
-//!   sound before this gain: the sum of the tracks with this gain gives the mix.
+//! - The file metadata [`GAIN_METADATA_KEY`] holds the gain in dB of the whole mix: the
+//!   loudness gain that `audio.normalize` applied, or the mix gain of `audio.balance` (`0`
+//!   when no gain applied).
+//! - The file metadata [`TrackId::gain_key`] of a track holds the gain in dB that
+//!   `audio.balance` applied to this track before the mix. A file without this key has the
+//!   gain `0` for this track: each file from before `audio.balance`, and each clip that was
+//!   saved with it off.
+//! - The tracks hold the sound before each gain. The sum of the tracks, each with its own
+//!   gain, with the gain of the mix, gives the mix. With `audio.balance` the mix also went
+//!   through the limiter of the export at -1 dBFS. The sum is then equal to the mix outside
+//!   the few samples that the limiter changed.
 
 use std::path::{Path, PathBuf};
 
@@ -22,7 +30,8 @@ use serde::{Deserialize, Serialize};
 /// The end of the file name of the tracks file: `<clip name>.tracks.m4a`.
 pub const TRACKS_SUFFIX: &str = ".tracks.m4a";
 
-/// The file metadata key of the loudness gain in dB (a decimal number, for example `+3.50`).
+/// The file metadata key of the gain of the whole mix in dB (a decimal number, for example
+/// `+3.50`).
 pub const GAIN_METADATA_KEY: &str = "fn8_gain_db";
 
 /// The lowest level in dB that a level reading gives. Silence reads as this value.
@@ -112,6 +121,18 @@ impl TrackId {
             TrackId::Mic => 3,
         }
     }
+
+    /// The file metadata key of the gain in dB that `audio.balance` applied to this track
+    /// before the mix (a decimal number, for example `+28.40`): [`GAIN_METADATA_KEY`], `_`
+    /// and the JSON name of the track.
+    pub const fn gain_key(self) -> &'static str {
+        match self {
+            TrackId::Game => "fn8_gain_db_game",
+            TrackId::Discord => "fn8_gain_db_discord",
+            TrackId::Music => "fn8_gain_db_music",
+            TrackId::Mic => "fn8_gain_db_mic",
+        }
+    }
 }
 
 /// One track of the tracks file, as `ClipMeta::tracks` lists it.
@@ -176,5 +197,12 @@ mod tests {
         let info = TrackInfo::new(TrackId::Mic, 1);
         let json = serde_json::to_string(&info).unwrap();
         assert_eq!(json, r#"{"id":"mic","title":"Mic","channels":1}"#);
+        for id in TrackId::ALL {
+            let name = serde_json::to_string(&id).unwrap();
+            assert_eq!(
+                id.gain_key(),
+                format!("{GAIN_METADATA_KEY}_{}", name.trim_matches('"'))
+            );
+        }
     }
 }

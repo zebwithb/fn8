@@ -263,6 +263,8 @@ export interface AudioConfig {
   bitrate: number;
   /** Even out the clip loudness on save. */
   normalize: boolean;
+  /** Make the game, the voices, the music and the microphone about equally loud on save. While it is on, `normalize` has no effect. */
+  balance: boolean;
 }
 
 /** fn8_types::config::HotkeyConfig */
