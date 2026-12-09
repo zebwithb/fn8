@@ -394,6 +394,23 @@ fn prediction_cases(clips: &[ClipMeta]) -> Vec<PredictionCase> {
             requests.push((request, settings.clone()));
         }
     }
+    // The same source with 320 kbps sound, in the default settings: an export lowers the sound
+    // to the default audio bitrate. So this case fails when the default of the contract and
+    // its copy in the UI (`ui/src/lib/budget.ts`) differ.
+    requests.push((
+        ExportPredictionRequest {
+            source_width: 2560,
+            source_height: 1440,
+            source_fps: 60,
+            source_bytes: 1_500_000_000,
+            source_duration_ms: 30_000,
+            edits: trim(30_000, 0, 30_000),
+            target: advanced_targets[2],
+            audio_bitrate: 320_000,
+            keyframe_copy: false,
+        },
+        None,
+    ));
     let mut cases = Vec::new();
     for (request, settings) in requests {
         let index = cases.len();

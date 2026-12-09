@@ -40,7 +40,7 @@ Assumptions (the owner did not decide these yet):
 | Color conversion | `ID3D11VideoProcessor`: one blit scales and converts BGRA to NV12. | The frame stays on the GPU. Backsight, Hindsight and Rewind all use it. |
 | Video encoder | FFmpeg 8 LGPL shared DLLs with D3D11 hardware frames, through the raw FFI of `rsmpeg`: `h264_nvenc` and `av1_nvenc` on NVIDIA, `h264_amf` and `av1_amf` on AMD (section 5.4). | No copy from the GPU texture. Full control of bitrate and keyframes. NVENC and AMF are legal in an LGPL build and need no extra download. Intel uses the same API later. |
 | MP4 mux | libavformat from the same FFmpeg, with `movflags=+faststart`. | FFmpeg is already loaded for the encoder, so one dependency does both jobs. The pure-Rust `muxide` crate is the fallback if fn8 stops using FFmpeg. |
-| Audio | `wasapi` process loopback for the game process. Optional microphone. One mixed AAC-LC track at 128 kbps (FFmpeg `aac` encoder). | Players praise game-only audio in Steam Game Recording. Discord plays only the first audio track. |
+| Audio | `wasapi` process loopback for the game process. Optional microphone. One mixed AAC-LC track at 256 kbps (FFmpeg `aac` encoder). | Players praise game-only audio in Steam Game Recording. Discord plays only the first audio track. |
 | Ring buffer | Encoded packets in RAM. Eviction removes whole GOPs and keeps at least 2 keyframes (the OBS design). GOP = 1 s. | A save is a copy of packet references plus a remux. There is no re-encode. |
 | Size fit | Encode the ring at the target bitrate. After the mux, measure the file. If it is too large, remove the oldest GOP and mux again. | The size limit becomes a check that can fail, not a hope. |
 | Hotkey | Raw Input with `RIDEV_INPUTSINK` on a message-only window. | Raw Input only listens. `RegisterHotKey` (used by the `global-hotkey` crate) takes F8 away from the game. |
@@ -178,7 +178,7 @@ flowchart TB
     WGC --> PACE["QPC pacer<br/>1 frame per tick"]
     PACE --> VP["ID3D11VideoProcessor<br/>scale + NV12"]
     VP --> NVENC["h264_nvenc<br/>D3D11 frames, no copy"]
-    WAS["WASAPI game loopback<br/>+ optional mic"] --> AAC["AAC 128 kbps"]
+    WAS["WASAPI game loopback<br/>+ optional mic"] --> AAC["AAC 256 kbps"]
     NVENC --> RING["RAM ring buffer<br/>packets, 1 s GOPs"]
     AAC --> RING
     F8["F8 via Raw Input"] --> SAVE["Save thread<br/>mux MP4 + size check"]
@@ -300,27 +300,27 @@ The budget guard must not trigger in normal play. The recorder logs `frames_held
 2. Open `AudioClient::new_application_loopback_client(pid, true)`. The `true` includes child processes.
 3. Request 48 kHz, 32-bit float, stereo, with automatic conversion. In this mode `get_mixformat` does not work.
 4. Read the QPC timestamp of each buffer. Insert silence where packets are missing, because loopback sends nothing during silence.
-5. Mix the microphone in, if the setting is on (default off). Encode one AAC-LC track at 128 kbps.
+5. Mix the microphone in, if the setting is on (default off). Encode one AAC-LC track at 256 kbps.
 
 If process loopback fails, fn8 records all system audio. The tray tooltip shows "Audio: system".
 
 ### 5.6 Size budget
 
-Video bitrate = limit_bytes × 8 × 0.95 / clip_seconds − 128,000.
+Video bitrate = limit_bytes × 8 × 0.95 / clip_seconds − 256,000. The 256,000 is the sound of the clip in bits per second (128,000 until 2026-12-09).
 
 The 0.95 margin covers the encoder buffer overshoot and about 1 KB/s of MP4 overhead. The output format is the largest one with at least 0.05 bits per pixel per frame. fn8 tries every height at 60 fps first, then every height at 30 fps. fn8 never scales up. `fn8_types::budget` implements this rule, and its tests pin this table.
 
 | Limit | Clip length | Video bitrate | Output from a 1080p game | Output from a 1440p game |
 |---|---|---|---|---|
-| 20 MB | 15 s | 10.0 Mbps | 1080p60 | 1080p60 |
-| 20 MB | 30 s | 4.94 Mbps | 900p60 | 900p60 |
-| 20 MB | 60 s | 2.41 Mbps | 900p30 | 900p30 |
-| 50 MB | 30 s | 12.5 Mbps | 1080p60 | 1440p60 |
-| 50 MB | 60 s | 6.21 Mbps | 900p60 | 900p60 |
+| 20 MB | 15 s | 9.88 Mbps | 1080p60 | 1080p60 |
+| 20 MB | 30 s | 4.81 Mbps | 900p60 | 900p60 |
+| 20 MB | 60 s | 2.28 Mbps | 900p30 | 900p30 |
+| 50 MB | 30 s | 12.4 Mbps | 1080p60 | 1440p60 |
+| 50 MB | 60 s | 6.08 Mbps | 900p60 | 900p60 |
 
 [INFERENCE] The 0.05 threshold is a start value. M2 tunes it with real clips that the owner watches.
 
-Ring memory: 12.5 Mbps × 31 s = about 49 MB. 4.94 Mbps × 31 s = about 19 MB.
+Ring memory: 12.4 Mbps × 31 s = about 48 MB. 4.81 Mbps × 31 s = about 19 MB.
 
 ### 5.7 Ring buffer and save
 

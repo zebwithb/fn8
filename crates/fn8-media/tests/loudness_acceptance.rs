@@ -425,13 +425,15 @@ fn run_ffmpeg_ebur128(ffmpeg: &Path, samples: &[f32]) -> f64 {
 #[test]
 fn acceptance_1_loudness_matches_ffmpeg_ebur128_within_half_lu() {
     // Reference values measured with pinned FFmpeg 8.1.3 `ebur128` (also cross-checked live
-    // below whenever `%LOCALAPPDATA%\fn8-dev\...\ffmpeg.exe` is present).
+    // below whenever `%LOCALAPPDATA%\fn8-dev\...\ffmpeg.exe` is present). The AAC values belong
+    // to the default audio bitrate: 256 kbps since 2026-12-09. At 128 kbps the pink noise read
+    // -27.9 LUFS and the gated signal -27.6 LUFS.
     const REF_PCM_SINE_LUFS: f64 = -23.0;
     const REF_AAC_SINE_LUFS: f64 = -23.0;
     const REF_PCM_PINK_LUFS: f64 = -27.3;
-    const REF_AAC_PINK_LUFS: f64 = -27.9;
+    const REF_AAC_PINK_LUFS: f64 = -27.6;
     const REF_PCM_GATED_LUFS: f64 = -27.4;
-    const REF_AAC_GATED_LUFS: f64 = -27.6;
+    const REF_AAC_GATED_LUFS: f64 = -27.7;
 
     let cases: [(&str, Vec<f32>, u32, f64, f64); 3] = [
         (

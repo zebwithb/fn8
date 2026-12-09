@@ -32,8 +32,8 @@ export const NORMAL_MAX_LIMIT_BYTES = DISCORD_NITRO_BASIC_LIMIT_BYTES;
 export const NORMAL_MAX_FPS = 60;
 /** The highest frame rate fn8 records or exports. */
 export const MAX_FPS = 240;
-/** The audio bitrate without Advanced mode. */
-export const DEFAULT_AUDIO_BITRATE = 128_000;
+/** The audio bitrate without Advanced mode, and the default of `audio.bitrate` (fn8_types::budget::DEFAULT_AUDIO_BITRATE). */
+export const DEFAULT_AUDIO_BITRATE = 256_000;
 /** The most bits per pixel of the `Limit` size mode (fn8_types::budget::MAX_BITS_PER_PIXEL). */
 export const MAX_BITS_PER_PIXEL = 0.2;
 const SIZE_MARGIN = 0.95;
@@ -123,7 +123,7 @@ const clamp = (value: number, low: number, high: number) => Math.min(Math.max(va
 
 /**
  * fn8_types::config::Config::clip_encode. With Advanced off, each advanced field has its
- * default, the limit is at most 50 MB, the frame rate at most 60 and the audio 128 kbps.
+ * default, the limit is at most 50 MB, the frame rate at most 60 and the audio 256 kbps.
  */
 export function clipEncode(config: Config): ClipEncode {
   const on = config.advanced.enabled;

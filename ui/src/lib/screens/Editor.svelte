@@ -5,7 +5,7 @@
   import { app, claimJob, CONFIRM_MS, doneSnack, errorText, jobName, loadConfig, markReverted, saveConfig, showSnack } from "../app.svelte";
   import { audioBuffer } from "../audio";
   import { backend } from "../backend";
-  import { clipEncode, resolutionHeight, snapSegments, targetLimit } from "../budget";
+  import { clipEncode, DEFAULT_AUDIO_BITRATE, resolutionHeight, snapSegments, targetLimit } from "../budget";
   import Help from "../components/Help.svelte";
   import Icon from "../components/Icon.svelte";
   import InfoBar from "../components/InfoBar.svelte";
@@ -321,7 +321,7 @@
 
   const encode = $derived(app.config ? clipEncode(app.config) : null);
   const advancedOn = $derived(app.config?.advanced.enabled ?? false);
-  const audioBitrate = $derived(encode?.audio_bitrate ?? 128_000);
+  const audioBitrate = $derived(encode?.audio_bitrate ?? DEFAULT_AUDIO_BITRATE);
   const clipLimit = $derived(clip?.limit_bytes ?? null);
   /** The highest limit of the field `Limit`: 50 MB, or 10000 MB with Advanced on. */
   const maxCustomMb = $derived(advancedOn ? 10_000 : 50);

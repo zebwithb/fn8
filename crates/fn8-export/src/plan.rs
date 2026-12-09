@@ -724,7 +724,8 @@ mod tests {
 
     #[test]
     fn fit_20mb_matches_the_plan_table() {
-        // docs/PLAN.md section 5.6: 20 MB, 30 s from 1600 x 900 is 4.94 Mbps at 900p60.
+        // The size budget (docs/PLAN.md section 5.6) with the 128 kbps sound of this source:
+        // 20 MB, 30 s from 1600 x 900 is 4.94 Mbps at 900p60.
         let source = source_1600x900(60_000_000, 30_000);
         let plan = classic(
             &source,
@@ -1050,7 +1051,7 @@ mod tests {
         for p in [&gb, &mb100] {
             assert!(p.fits_limit && p.predicted_bytes <= p.limit_bytes.unwrap());
         }
-        // 50 MB is a normal limit: no cap, the budget of the plan table.
+        // 50 MB is a normal limit: no cap, the size budget with the 128 kbps sound of the source.
         assert_eq!(plan(50_000_000).video_bitrate, Some(12_538_666));
     }
 

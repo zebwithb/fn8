@@ -1388,7 +1388,7 @@ With `Advanced` on:
 3. 7 rows show below the head, in this order: `Size`, `Floor`, `Max FPS`, `Audio bitrate`, `Speed`, `GPU`, `Encoder`. The first 4 rows set the picture and the size. The last 3 rows are about the encoder.
 4. The row `Max FPS` of the section Capture does not show. The row of `Advanced` is the control of the same field, with the same name and 5 values.
 
-One more change, for `Advanced` on and off: the row `Bitrate` of the section Audio is gone. The contract uses 128 kbps while `Advanced` is off, so the row had no effect. With `Advanced` on, `Audio bitrate` is the control.
+One more change, for `Advanced` on and off: the row `Bitrate` of the section Audio is gone. The contract uses 256 kbps while `Advanced` is off, so the row had no effect. With `Advanced` on, `Audio bitrate` is the control.
 
 The section fits the pane: with `Advanced` on it is 624 px high in a pane of 732 px (window 1280 x 800), so the pane does not scroll.
 
@@ -1407,7 +1407,7 @@ Each change writes `config.toml` at once. "Remove the key" gives the default of 
 | `Floor` | Segments | `Auto`, `Custom` | `Auto` removes the key `advanced.min_bits_per_pixel` | `Auto` |
 | `Floor`, with `Custom` | Number field and `bpp` | 0.005 to 0.200, step 0.005 | `advanced.min_bits_per_pixel` | The floor of the codec |
 | `Max FPS` | Segments | 30, 60, 120, 144, 240 | `capture.max_fps` | 60 |
-| `Audio bitrate` | Select | 96, 128, 160, 192, 256, 320 kbps | `audio.bitrate` = kbps x 1,000 | 128 kbps |
+| `Audio bitrate` | Select | 96, 128, 160, 192, 256, 320 kbps | `audio.bitrate` = kbps x 1,000 | 256 kbps |
 | `Speed` | Segments | `Fast`, `Balanced`, `Slow` | `advanced.encoder_speed` = `"fast"`, `"balanced"`, `"slow"` | `Balanced` |
 | `GPU` | Select | `Auto`, then each graphics card | `Auto` removes the key `advanced.gpu`. A graphics card writes its name (the DXGI description). | `Auto` |
 | `Encoder` | Data | `Status.encoder` | None | |
