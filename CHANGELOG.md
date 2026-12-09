@@ -1,7 +1,10 @@
 # Changelog
 
-## 0.1.341
+## 0.1.352
 
+- `Balance` (Settings > Audio): fn8 makes the game, the voices and the music about equally loud in each saved clip. It is off at first. While it is on, `Loudness` has no effect.
+- The sound of a clip is 256 kbps by default (128 kbps before). With `Advanced` on, `Audio bitrate` keeps your value.
+- `Loudness` is off by default. fn8 then saves the sound as recorded. If you had it on, it stays on.
 - `Highlights` works in Overwatch 2 now: fn8 saves a clip when the game shows `DOUBLE KILL` or more. The label has the count of the game, from `2 kills` to `6 kills`.
 - In Overwatch 2, `Death` finds your deaths, and `Kill` finds no single kill yet.
 - In Overwatch 2, fn8 reads 2 small parts of its own recording 4 times each second. The game text must be English.
