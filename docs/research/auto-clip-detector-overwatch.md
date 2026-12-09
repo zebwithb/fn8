@@ -1,4 +1,4 @@
-# Auto-clip detector for Overwatch 2: measurement, rounds 1 and 2 (WP-AC16, WP-AC17)
+# Auto-clip detector for Overwatch 2: measurement, rounds 1 to 3 (WP-AC16, WP-AC17, WP-AC18)
 
 Date: 2026-12-07. This document is research. It adds no product code. The tools and the data are in `scratch/ac16/` (private, not in git).
 
@@ -11,6 +11,8 @@ Sections 19 to 34 are round 2 (WP-AC17, 2026-12-08): the final blow from the kil
 Section 35 is the review of round 2 by the integrator, with the decisions.
 
 Sections 36 to 51 are round 3 (WP-AC18, 2026-12-09): the multi-kill of the game (M) and the death (D), a view test that holds on a bright scene, and a proof on 11 new matches from 7 uploaders. The tools and the data of round 3 are in `scratch/ac18/` (private, not in git).
+
+Section 52 is the review of round 3 by the integrator, with the decisions.
 
 ## 1. Short answers
 
@@ -1289,3 +1291,60 @@ In the other phase, 1 M is late (m2, 639 s): on a light scene 4 of 7 samples los
 2. `scratch/ac18/README.md` lists each file: the rule and its fixed copy, the labels and their copy from before the run, the output of the label scan, `eval.py` and its saved outputs, the label sheets, the sheet with each miss, the pictures of the parts, the list of the downloads, and the copies of the tools from the minute of the fixed copy.
 3. The private data of rounds 1 and 2 was read in place and not changed. The private test clips were read and not changed.
 4. Each number of sections 36, 43 and 44 is from the saved output of `eval.py`. Each number from a public video is a proxy.
+
+## 52. Review of round 3 by the integrator (2026-12-09)
+
+The integrator ran `eval.py` again from a copy of the data, ran the fixed rule file again on the region videos, counted the events with a count of its own, checked the labels with 3 scans that use no rule and by eye, read the work log of the delegate, and looked at the sheets. Each number from a public video is a proxy.
+
+1. What the checks say.
+   1. `eval.py` again for 5 sets (the report part, the tune part, the private test clips, the extra clips, m1): no line differs from the saved outputs. The run wrote nothing into the copy.
+   2. The rule file is equal to its fixed copy. The labels are equal to their copy from before the run. 2 tools changed after the fixed copy: the list of the report clips (1 line) and the label scan (1 more condition). Section 50 names each. The labels of the tune part have 1 added line label against round 2 (n6, 290 s: a line after the death of the player). The notes of the labels name it.
+   3. The order, from the work log of the delegate (857 items) and from the file times. The fixed copy came 2 minutes 8 s after the last change of the rule file. At the fixed copy, no sheet, no scan file and no stored number of a new clip existed. The first label sheet came 20 s later. The plan of the downloads changed 12 minutes after the fixed copy, after the labels of 4 matches. The stored numbers of the report clips were made from 18 minutes after the fixed copy. The copy of the labels came 7 s before the 1 run, 57 minutes after the fixed copy. No rule file changed after the fixed copy. The commands of the work log show no look at an event or at a number of the rule on a report clip before the 1 run. No new private test clip came in the round.
+   4. The uploaders, from the channel of each video (a query of my own): the 12 videos of round 3 come from 7 uploaders. None of them is one of the 11 uploaders of rounds 1 and 2. The report part has 2 matches at most from one uploader, and the window w1.
+   5. A full run of the fixed rule file on the region videos gives the events that `eval.py` counts: the 11 report clips in the 2 phases, and m1 (23 runs).
+   6. A count of my own (each label takes the nearest free event) gives the numbers of section 43: at 2 samples each second in the 2 phases, and at 4 samples each second. It gives the rows of the tune part and of the private test clips too.
+   7. The labels.
+      1. Multi-kill lines: I looked at each of the 26 moments of the report part, the notice part at 5 times. Each label agrees with the picture, in time and in level. A scan that uses no line test (the first elimination box sits at the lower place while a line shows) finds such a group at each of the 32 line labels. In play it gives 1 group at no label: 2 boxes of another kind above the elimination box, and no line. 2 pairs of elimination labels are 3 s or less apart with no line label. One is in m3 (point 2.1). At the other one the 2 boxes are 4 s apart by eye, and no line shows.
+      2. Deaths: a scan with a plain grey mask finds a grey thing at 50 of the 64 labels. The 14 other labels are real death boxes on pale scenes, by eye. In play the scan gives 30 groups at no label. I looked at each: 0 death boxes with no label.
+      3. The 4 views of a Play of the Game of the player: I looked at the whole frame. Each shows the dark top band, and the game shows the line of the player again. The rule stopped 6 M and 12 E in these views, and it gave 0 events.
+      4. Not checked by me: the elimination labels by eye (E is information, and 33 groups of a plain red scan in play are open), the ends of the spans, the 14 grey groups in the spans, and the cost number. My full runs took 6 to 8 ms for each sample, with the read of the video.
+   8. The fault of section 35, point 2.1, is repaired. I ran the fixed rule on p6 and then on p7, with the gap of the session, and the rule kept its state. p6 gives its moment with the levels of the game up to 5. p7 gives 0 events in each phase. The view test reads a step share of 1.0 in each of the first 15 samples of p7. The old bar line read 0.24 to 0.55 there.
+   9. The view test costs almost nothing in play (a count of my own, from the stored numbers of the report part). 6 of 13,243 samples in play have the step, in 110 minutes. Outside 5 s around a span, no 2 such samples follow each other. So the test stops M for 1 sample, and it never stops D. In the spans the step shows in 61% of the samples while the player is dead, and in 46% of the samples of a Play of the Game of the player. The hold of 4.0 s covers the gaps.
+   10. The sheet with the misses agrees with section 44. The pictures of the 2 parts have each name covered.
+   11. The work log has 1 stop of a process by its number. The process list of the delegate, 18 s before, shows this number as its own job at low priority. No other process was stopped.
+
+2. What the report does not say.
+   1. **The 3 recordings with no line are probably older recordings.** In each of them (r1, t2, m3) the elimination box has no number. I looked at 3 moments in each. The patch of 2026-08-11 brought the number and the line together (section 2). The patch notes name a switch for the team status indicator, and they name no switch for the line or for the number. The uploads are from the day of the patch, from 25 days after it and from 102 days after it. So a recording from before the patch is the probable cause. This is not proven, and I found no sign of a switch that removes the line. An elimination box with no number in play can be a sign of this state for a later round. It is not measured.
+   2. **The limit of 95% and 26 moments.** 1 miss is 96.2%, and 2 misses are 92.3%. So 1 moment decides between ready and not ready. A 95% range for 24 of 26 is about 76% to 98%. The brief asked for 25 moments or more. That is too few for this limit. This is a fault of the brief, not of the work.
+   3. **All moments together.** The tune part is not clean, and its share is lower than the share of the report part. With 2 samples each second the rule finds 59 of 67 moments, found or late (88%). With 4 samples each second it finds 63 of 67 (94%). At each rate it gives 0 false M and 0 false D in 5.24 hours, and each level of a found moment is right. Deaths: 149 of 150 at 2 samples each second, 150 of 150 at 4.
+   4. **The 8 misses at 2 samples each second have 2 causes.** 5 lines are on light scenes, 3 of them in the one video that is less sharp. 3 lines come after the death of the player: 1 with the top band of a view in the picture, 1 that shows for 0.75 s before a black picture, and 1 below the open scoreboard. At 4 samples each second 4 misses stay: 2 on light scenes in the less sharp video, and 2 after the death. 1 more line after the death is found (m8, 334 s: the band came after the line).
+   5. **The row of 4 samples each second is not a fixed rule.** The brief fixed 2 samples each second. On the report part alone, 4 samples each second give 25 of 26, above the limit. A choice of this rate now is a choice with knowledge of the result.
+   6. **The cause of the 1 wrong count of a clip** (section 43: `5 kills` for `4 kills`). `eval.py` puts each kill of the first line of a moment at the first sample of the line. The first elimination of this moment was 3 s before its line, and the second clip started 1 s after it. So the clip counts a kill that it does not show. The detector is right there. The port must put the first kill of a moment before its line (section 47: 4.25 s or less).
+
+3. **D is ready,** by the definition of the brief: 64 of 64 found, 0 false, 0 events in the spans, 0 events in the views of the recordings of fn8.
+
+4. **M is not ready by the definition of the brief:** 24 of 26 found, and the limit is 95%. It meets each other limit: 0 false, the level right in 24 of 24, 0 events in the spans, 0 events in the views of the recordings of fn8. It misses the limit by 1 moment (point 2.2). The row of the clips fails for the same 2 moments: 23 of 25 `Multi-kill` clips exist, and 0 clips show no real multi-kill.
+
+5. **I start no port and no fourth round.** Each waits for the word of the owner. The question goes to the owner with this review, with the pictures of the 2 parts.
+
+6. My advice to the owner is one package for M and D with 4 samples each second, and then a test in a match of the owner. The reasons:
+   1. No false event of M or D came in 5.24 hours. A miss costs 1 clip, and the hotkey stays.
+   2. The misses have 2 known causes (point 2.4). Neither gives a wrong clip.
+   3. A fourth round on public video cannot measure what is open: the picture of the fn8 recorder, the cost in Rust, and a session of the owner.
+   4. The other choice is a fourth round first: the rule with 4 samples each second as the fixed rule, on new matches with 60 moments or more.
+
+7. Not a part of a port now: the single `Kill` (a final blow, section 35), E, and a language other than English.
+
+8. For the brief of a port, more than section 47 says.
+   1. The yes of the owner for the 2 parts and for the rate comes first. No code reads the parts before it.
+   2. The port leaves out the elimination box. M and D do not use it.
+   3. The first kill of a moment goes before its line (point 2.6).
+   4. A multi-kill that ends after the death of the player can be lost (point 2.4). The product text must not promise each multi-kill.
+   5. The levels 4 to 6 have no clean proof. They are in 3 private test clips of the tune work only.
+
+9. Lessons.
+   1. A limit in percent needs a count of moments that fits it. With 26 moments, a limit of 95% is "1 miss or 0". The next brief gives the count of misses that the limit permits, and plans the moments for it.
+   2. The proof on matches that nobody looked at held this time: the report part is not worse than the tune part, and no false event came. This is the first round of this game with that result.
+   3. The patch notes of the publisher answered a question that the pictures left open (point 2.1). A report must read them before it writes "the cause is not known".
+   4. The run of the clips of one session with one state is now a part of `eval.py`, and it shows the repair of the fault that a cold start hid in round 2.
+   5. The delegate named each change of its plan itself (section 50), and the work log agrees with it.
