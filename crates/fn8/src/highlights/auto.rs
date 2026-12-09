@@ -145,7 +145,57 @@ mod tests {
             seconds: 30,
             limit_bytes: Some(20_000_000),
             normalize: false,
+            balance: false,
         }
+    }
+
+    /// WP-A8 test 14: the automatic save of Highlights with `audio.balance` on runs the rule
+    /// of `Balance` (the same `write_clip` as the save of a key press), and its tracks file
+    /// gets the gains.
+    #[test]
+    fn an_automatic_save_with_balance_runs_the_rule() {
+        use fn8_media::read_tracks;
+        use fn8_types::tracks::{TrackId, tracks_path};
+
+        use crate::save::BalanceStep;
+
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::open(&dir.path().join("lib.db"), dir.path()).unwrap();
+        let (ring, tracks, last) = make_quiet_ring_clip(4);
+        let switches = Switches {
+            kill: true,
+            ..Switches::default()
+        };
+        let plan = ClipPlan {
+            start: last - Ticks::from_secs(30),
+            end: last,
+            label: HighlightLabel::Kill,
+            highlights: vec![kill(last - Ticks::from_secs(2))],
+        };
+        let cut = cut_clip(&ring, &tracks, plan.end, plan.end - plan.start).unwrap();
+        let target = SaveTarget {
+            balance: true,
+            ..target(dir.path())
+        };
+        let AutoSaved::Saved { saved, .. } =
+            save_highlight(cut, &plan, &switches, &library, &target, last).unwrap()
+        else {
+            panic!("no clip");
+        };
+        let Some(BalanceStep::Ran(outcome)) = &saved.balance else {
+            panic!("{:?}", saved.balance);
+        };
+        assert!(outcome.applied, "{}", outcome.report);
+        assert!(saved.loudness.is_none());
+        let game = outcome
+            .report
+            .gain_db(TrackId::Game)
+            .expect("the game track");
+        assert!(saved.balance_line().unwrap().starts_with("Balance: Game "));
+        saved.write_tracks(&library).unwrap().unwrap();
+        let gains = read_tracks(&tracks_path(&saved.path)).unwrap().gains;
+        assert!((gains.mix_db() - outcome.report.mix.gain_db).abs() < 0.006);
+        assert!((gains.track_db(TrackId::Game).unwrap() - game).abs() < 0.006);
     }
 
     /// A plan whose clip starts before the buffer: the file starts at the first keyframe of
