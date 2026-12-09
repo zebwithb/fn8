@@ -819,9 +819,22 @@
             micDevice,
           )}
           {#snippet loudness()}
-            <Switch aria="Loudness" checked={c.audio.normalize} disabled={audioOff} onchange={(on) => update((next) => (next.audio.normalize = on))} />
+            <Switch
+              aria="Loudness"
+              checked={c.audio.normalize}
+              disabled={audioOff || c.audio.balance}
+              onchange={(on) => update((next) => (next.audio.normalize = on))}
+            />
           {/snippet}
-          {@render row("Loudness", "fn8 sets each saved clip to a common loudness.", loudness)}
+          {@render row(
+            "Loudness",
+            c.audio.balance ? "Balance already sets the loudness of each clip." : "fn8 sets each saved clip to a common loudness.",
+            loudness,
+          )}
+          {#snippet balance()}
+            <Switch aria="Balance" checked={c.audio.balance} disabled={audioOff} onchange={(on) => update((next) => (next.audio.balance = on))} />
+          {/snippet}
+          {@render row("Balance", "fn8 makes the game, the voices and the music about equally loud in each saved clip.", balance)}
         {:else if current === "Save"}
           {#snippet key()}
             <span class="keycap" class:keycap--listening={listening || testing} data-content>{vkLabel(c.hotkey.save_vk)}</span>

@@ -155,7 +155,7 @@ export interface Backend {
   getClipEdits(path: string): Promise<ClipEdits | null>;
   /** Store the edits of a clip; `null` removes them. */
   setClipEdits(path: string, edits: ClipEdits | null): Promise<void>;
-  /** The waveform of one track in `columns` columns, with the loudness gain of the saved mix. */
+  /** The waveform of one track in `columns` columns, with the gain of this track in the saved mix (the gain of the mix, and with `Balance` also the gain of the track). */
   trackLevels(path: string, track: TrackId, columns: number): Promise<LevelColumn[]>;
   /** The waveform of the sound of the clip file itself: the `Mix` lane of an old clip. */
   mixLevels(path: string, durationMs: number, columns: number): Promise<LevelColumn[]>;
