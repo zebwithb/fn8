@@ -421,6 +421,13 @@
           "kill",
           "death"
         ]
+      },
+      {
+        "game": "Overwatch",
+        "kinds": [
+          "kill",
+          "death"
+        ]
       }
     ],
     "mock": [
