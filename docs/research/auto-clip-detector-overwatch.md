@@ -14,6 +14,8 @@ Sections 36 to 51 are round 3 (WP-AC18, 2026-12-09): the multi-kill of the game 
 
 Section 52 is the review of round 3 by the integrator, with the decisions.
 
+Section 53 is the port of the rule of round 3 to fn8 (WP-AC19, 2026-12-09) and its review by the integrator.
+
 ## 1. Short answers
 
 **Is the picture method ready for this game? No, not in round 1.** The rule was frozen. Then it ran 1 time on 4 full matches that nobody looked at before (0.89 hours).
@@ -1350,3 +1352,37 @@ The integrator ran `eval.py` again from a copy of the data, ran the fixed rule f
    5. The delegate named each change of its plan itself (section 50), and the work log agrees with it.
 
 10. **The answer of the owner (2026-12-09, after this review).** The owner chose a port now: "Build it now. 1 agent builds Multi-kill and Death for Overwatch 2 into fn8. You get a test package and test 1 match." And for the picture: "Yes, 4 times each second. fn8 found 63 of 67. It reads fewer pixels each second than in Valorant." So fn8 has the yes for the 2 parts of section 45, 4 times each second, and for no other part of the picture of this game. The port is WP-AC19 (`docs/workplan/WP-AC19.md`). It ships M under the limit of the brief of round 3: the match of the owner is the proof that counts.
+
+## 53. The port to fn8 (WP-AC19) and its review by the integrator (2026-12-09)
+
+The owner chose a port (section 52, point 10). WP-AC19 built it. This section says what the port is, how it was proven equal to the rule of round 3, what the review found, and what is not measured. Each number from a public video is a proxy.
+
+1. What the port is.
+   1. The detector of this game is in `crates/fn8-highlights/src/overwatch/`. It is a port of the fixed rule of round 3 for M and D: the death box, the multi-kill line, the view test and the state between samples. The red boxes are not a part of it. No number of the rule changed.
+   2. fn8 reads the 2 parts of section 45, 4 times each second. Each edge of a part is the fraction times the frame size, rounded to the nearest pixel. At 1920 x 1080 the parts are 422 x 198 px at (749, 729) and 540 x 49 px at (1267, 108).
+   3. A line of the level L gives L kills. The first known level of a moment gives its kills at the first sample of the moment. A higher level gives 1 kill for each new level, at the first of the 2 samples that made it known. fn8 gives no single kill in this game.
+   4. The recorder closes a clip with the value `complete_before` of the detector. Each later highlight has a time that is not before this value, and the value is never more than 3.0 s before the last sample.
+   5. The region tap of the recorder reads 1 to 4 rectangles of one frame, with one reader for each rectangle. The recorder takes the parts and the interval from the game that records.
+   6. The log has 1 line for each highlight with its numbers, 1 line for each sign that the rule stopped, and the totals of the detector.
+
+2. The proof that the port is the rule. The delegate ran it on the private data, and the integrator ran it again.
+   1. The grey value: 0 of 16,777,216 colours differ from the reference.
+   2. The state part, on the stored numbers of each sample: 35 clips, 89,447 samples, 105 runs (4 samples each second, and 2 samples each second in the 2 phases). The runs give 790 events and 157 stopped signs, with 0 differences. The integrator got the same counts.
+   3. The picture part. The delegate ran each of the 35 clips: 0 differences in the boxes, the line numbers, the level and the step, and 268 of 268 events are equal. The integrator ran 8 of the clips again (17,785 samples): 0 differences, and each output is equal to the output of the delegate.
+   4. The rows from the events of the port with 4 samples each second, by a count of the integrator. The report part: M 25 found and 0 late of 26 with 0 false, each level right, and D 64 of 64 with 0 false. The tune part: M 36 found and 2 late of 41, and D 86 of 86. m1: M 3 found and 1 late of 4, and D 16 of 16. The private test clips: M 3 of 3, and 0 events in the clip of the Play of the Game after the clip of its session. These are the rows of the reference.
+
+3. The cost, with pictures made by code on the PC of the owner.
+   1. One sample of the 2 parts at the sizes of a 2560 x 1440 frame: 0.76 ms (the lower quartile of 200 samples, limit 1 ms). At 1920 x 1080: 0.29 ms.
+   2. The detection thread of the recorder: 0.40% of one core (limit 0.5%).
+   3. The recorder with the highlights on against off, 4 runs: +0.06 points of CPU, 0 more missed ticks, +8.5 MB of memory.
+   4. The calls of the tap on the video thread, from the GPU tests that the integrator ran: 0.29 ms at most for a copy, 0.43 ms at most for a read, and 1.04 ms at most for the first copy of a size.
+   5. Not measured: the FPS of a game.
+
+4. What the review found.
+   1. **A page with text on the desktop gives a death box.** The death box of the rule is a light box with dark text. The integrator made 2,750 pictures of a page with text by code. 1,453 of them give a death box in the reference rule, and 0 give a line. This counts for a game in exclusive fullscreen, because fn8 then records the monitor. The monitor shows the desktop when the player changes to another window and when the game closes.
+   2. The recorder already stops the detection while the window of the game does not fill the monitor, and the open groups then give no clip. It did not stop while the window was gone at the end of the game, and the stop of the buffer saved the open groups. The fix of the review: while no window has the handle of the game and the game has no focus, the tap and the detection thread stop, and the open groups give no clip. The state does not change, because this is no lost detection. A game that made its window again has the focus, so its detection goes on.
+   3. Not measured: the menus of the game outside a match. A light panel with dark text in a menu can give a death. The switch `Death` is off by default, and the log shows each death that fn8 saw.
+   4. The scaler of the crate changed for the cost. The integrator compared it with the scaler before the change on 1,434 pictures of 478 size pairs (162,522,747 bytes): 0 bytes differ. A test now pins 12 outputs by their hash. So the pictures of the rule of Valorant do not change.
+   5. The kills of one line have 1 time. The clip rule counts them, and the key N of the editor goes to the next time.
+
+5. Not measured: a frame of the fn8 recorder in a match, the FPS of the game, and a game language other than English. A capture that is not 1920 x 1080 is scaled with the scaler of the crate, not with the scaler of the reference: this is not measured too. The first match of the owner gives the log lines of point 1.6 and the capture sizes.
