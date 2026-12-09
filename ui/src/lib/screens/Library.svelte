@@ -22,8 +22,12 @@
   import { followExport, originalOf } from "../exports";
   import { dayKey, dayLabel, limitMb, mb, storageText, timeOfDay, vkLabel } from "../format";
   import { emptyTip, isListed, tabsShown } from "../highlights";
+  import { ReadyThumbs } from "../thumbs";
   import type { BufferMode, ClipEdits, ClipFilter, ClipList, ClipMeta, ClipSort, HighlightGame, HighlightsUsage, StorageUsage } from "../types";
   import { fitTarget } from "../versions";
+
+  /** The pictures of the `thumb_ready` events that a list answer does not have yet. */
+  const readyThumbs = new ReadyThumbs();
 
   /** `Retry` of an error bar: asks for the mode that the user selected again (`On` after an `Off`), which restarts the buffer. */
   function retry(mode: BufferMode) {
@@ -145,6 +149,7 @@
         backend.highlightsUsage().catch(() => null),
         backend.storageUsage(),
       ]);
+      readyThumbs.fill(found, everything);
       clips = found;
       all = everything;
       usage = usageNow;
@@ -620,6 +625,8 @@
         saveError = event.message;
       } else if (event.type === "thumb_ready") {
         // The new picture of a card (WP-U14): the same card, its <img> replaces the video frame.
+        // A list answer that is on its way can be older than this event: `refresh` fills it.
+        readyThumbs.add(event.path, event.thumb);
         for (const clip of [...clips, ...all]) if (clip.path === event.path) clip.thumb = event.thumb;
       }
     });

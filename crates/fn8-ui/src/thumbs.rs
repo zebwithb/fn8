@@ -560,4 +560,33 @@ mod tests {
         thumbs.attach(&mut again, false);
         assert_eq!(again[0].thumb, Some(folder.join(name)));
     }
+
+    /// "A game must not feel it": the thread that makes the pictures runs in the background
+    /// mode of Windows, or at the lowest priority.
+    #[test]
+    fn the_worker_makes_its_pictures_below_the_normal_priority() {
+        use windows::Win32::System::Threading::{
+            GetCurrentThread, GetThreadPriority, THREAD_PRIORITY_NORMAL,
+        };
+        let dir = temp_dir();
+        let (sender, priorities) = std::sync::mpsc::channel();
+        let make: MakeThumb = Arc::new(move |_| {
+            // SAFETY: the pseudo handle of this thread; a plain read.
+            let priority = unsafe { GetThreadPriority(GetCurrentThread()) };
+            let _ = sender.send(priority);
+            Ok(b"jpeg".to_vec())
+        });
+        let thumbs = Thumbs::start(dir.path().join(THUMB_FOLDER), Arc::default(), make);
+        let mut cards = vec![card(
+            &dir.path().join("clips").join("Valorant 1.mp4"),
+            1,
+            b"a",
+        )];
+        thumbs.attach(&mut cards, false);
+        let priority = priorities.recv_timeout(LIMIT).unwrap();
+        assert!(
+            priority < THREAD_PRIORITY_NORMAL.0,
+            "the worker thread has the priority {priority}"
+        );
+    }
 }

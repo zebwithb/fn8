@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The library shows its pictures at once, also after a switch from a game: fn8 keeps one small picture of each clip.
+
 ## 0.1.352
 
 - `Balance` (Settings > Audio): fn8 makes the game, the voices and the music about equally loud in each saved clip. It is off at first. While it is on, `Loudness` has no effect.

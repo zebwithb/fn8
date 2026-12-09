@@ -6,6 +6,8 @@
 //    (naturalWidth > 0) and no <video>.
 // 3. The event `thumb_ready` for the card without a picture: the card gets the <img>, its
 //    <video> goes away, and the card element is the same DOM node as before.
+// 4. A list answer that is older than the event `thumb_ready` does not take the picture away.
+// 5. A picture that does not load gives the video frame again.
 // No page error and no console error. Run: bun run thumbs-check. Exit code 1 on a failure.
 
 import { resolve } from "node:path";
@@ -27,6 +29,14 @@ const failures: string[] = [];
 const expect = (ok: boolean, text: string) => {
   if (!ok) failures.push(text);
 };
+
+/** The mock with the private parts that steps 4 and 5 use, and the gate of step 4. */
+interface Hooked {
+  listClips: (filter: unknown) => Promise<unknown>;
+  emit: (event: unknown) => void;
+  release: () => void;
+  answers: number;
+}
 
 const server = await createServer({ root: ROOT, mode: "mock", logLevel: "warn", server: { port: 0, strictPort: false, host: "127.0.0.1" } });
 await server.listen();
@@ -115,6 +125,45 @@ try {
     );
     expect(same, "thumb_ready: the card is not the same DOM node");
     console.log("thumbs-check: thumb_ready, the same card shows the img and no video");
+    await page.close();
+  }
+  {
+    // 4. A list answer that is older than the event. The library asks for its lists (a save), the
+    //    lists wait, the event `thumb_ready` arrives, then the old lists arrive: the picture stays.
+    const page = await open("thumbs");
+    const listed = await clips(page);
+    const path = listed.find((clip) => clip.thumb === undefined)?.path ?? "";
+    expect(path !== "", "old answer: no clip without a picture");
+    await page.evaluate((p) => {
+      const mock = window.fn8Mock as unknown as Hooked;
+      const list = mock.listClips.bind(mock);
+      const gate = Promise.withResolvers<void>();
+      mock.release = gate.resolve;
+      mock.answers = 0;
+      mock.listClips = async (filter) => {
+        const answer = await list(filter);
+        await gate.promise;
+        mock.answers += 1;
+        return answer;
+      };
+      mock.emit({ type: "clip_saved", path: p, bytes: 1 });
+    }, path);
+    await page.evaluate((p) => window.fn8Mock!.sendThumbReady(p), path);
+    await page.waitForFunction((p) => [...document.querySelectorAll<HTMLElement>(".clip-card")].find((c) => c.dataset.path === p)?.querySelector(".thumb img") != null, path, { timeout: 10_000 });
+    await page.evaluate(() => (window.fn8Mock as unknown as Hooked).release());
+    await page.waitForFunction(() => (window.fn8Mock as unknown as Hooked).answers >= 2, null, { timeout: 10_000 });
+    await page.waitForTimeout(300);
+    const late = (await cards(page)).find((card) => card.path === path);
+    expect(late !== undefined && late.imgs === 1 && late.loaded && late.videos === 0, `old answer: ${path} has ${JSON.stringify(late)}`);
+    console.log("thumbs-check: an older list answer keeps the picture of the event");
+
+    // 5. A picture that does not load: the card shows the video frame again, and no broken picture.
+    const other = listed.find((clip) => clip.thumb !== undefined)?.path ?? "";
+    await page.evaluate((p) => (window.fn8Mock as unknown as Hooked).emit({ type: "thumb_ready", path: p, thumb: "data:image/jpeg;base64,AAAA" }), other);
+    await page.waitForFunction((p) => [...document.querySelectorAll<HTMLElement>(".clip-card")].find((c) => c.dataset.path === p)?.querySelector(".thumb video") != null, other, { timeout: 10_000 }).catch(() => null);
+    const fallen = (await cards(page)).find((card) => card.path === other);
+    expect(fallen !== undefined && fallen.imgs === 0 && fallen.videos === 1, `broken picture: ${other} has ${JSON.stringify(fallen)}`);
+    console.log("thumbs-check: a picture that does not load gives the video frame");
     await page.close();
   }
 } catch (err) {
