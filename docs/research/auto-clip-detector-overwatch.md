@@ -1319,7 +1319,7 @@ The integrator ran `eval.py` again from a copy of the data, ran the fixed rule f
    3. **All moments together.** The tune part is not clean, and its share is lower than the share of the report part. With 2 samples each second the rule finds 59 of 67 moments, found or late (88%). With 4 samples each second it finds 63 of 67 (94%). At each rate it gives 0 false M and 0 false D in 5.24 hours, and each level of a found moment is right. Deaths: 149 of 150 at 2 samples each second, 150 of 150 at 4.
    4. **The 8 misses at 2 samples each second have 2 causes.** 5 lines are on light scenes, 3 of them in the one video that is less sharp. 3 lines come after the death of the player: 1 with the top band of a view in the picture, 1 that shows for 0.75 s before a black picture, and 1 below the open scoreboard. At 4 samples each second 4 misses stay: 2 on light scenes in the less sharp video, and 2 after the death. 1 more line after the death is found (m8, 334 s: the band came after the line).
    5. **The row of 4 samples each second is not a fixed rule.** The brief fixed 2 samples each second. On the report part alone, 4 samples each second give 25 of 26, above the limit. A choice of this rate now is a choice with knowledge of the result.
-   6. **The cause of the 1 wrong count of a clip** (section 43: `5 kills` for `4 kills`). `eval.py` puts each kill of the first line of a moment at the first sample of the line. The first elimination of this moment was 3 s before its line, and the second clip started 1 s after it. So the clip counts a kill that it does not show. The detector is right there. The port must put the first kill of a moment before its line (section 47: 4.25 s or less).
+   6. **The cause of the 1 wrong count of a clip** (section 43: `5 kills` for `4 kills`). `eval.py` puts each kill of the first line of a moment at the first sample of the line. The first elimination of this moment was 3 s before its line, and the second clip started 1 s after it. So the clip counts a kill that it does not show. The detector is right there. A port can put the first kill before its line (section 47: 4.25 s or less). But then a line that starts now can give a kill with a time 4.25 s back, so the recorder must wait 4 s or more before it closes a clip, and its ring keeps only 5 s more than a clip. So the port keeps the times of `eval.py` (point 8.3). The count of a clip with 2 moments can be 1 too high: 1 of 25 clips in this round.
 
 3. **D is ready,** by the definition of the brief: 64 of 64 found, 0 false, 0 events in the spans, 0 events in the views of the recordings of fn8.
 
@@ -1338,7 +1338,7 @@ The integrator ran `eval.py` again from a copy of the data, ran the fixed rule f
 8. For the brief of a port, more than section 47 says.
    1. The yes of the owner for the 2 parts and for the rate comes first. No code reads the parts before it.
    2. The port leaves out the elimination box. M and D do not use it.
-   3. The first kill of a moment goes before its line (point 2.6).
+   3. The kills of a moment keep the time of its line, as in `eval.py`. The port does not put the first kill before the line (point 2.6).
    4. A multi-kill that ends after the death of the player can be lost (point 2.4). The product text must not promise each multi-kill.
    5. The levels 4 to 6 have no clean proof. They are in 3 private test clips of the tune work only.
 
@@ -1348,3 +1348,5 @@ The integrator ran `eval.py` again from a copy of the data, ran the fixed rule f
    3. The patch notes of the publisher answered a question that the pictures left open (point 2.1). A report must read them before it writes "the cause is not known".
    4. The run of the clips of one session with one state is now a part of `eval.py`, and it shows the repair of the fault that a cold start hid in round 2.
    5. The delegate named each change of its plan itself (section 50), and the work log agrees with it.
+
+10. **The answer of the owner (2026-12-09, after this review).** The owner chose a port now: "Build it now. 1 agent builds Multi-kill and Death for Overwatch 2 into fn8. You get a test package and test 1 match." And for the picture: "Yes, 4 times each second. fn8 found 63 of 67. It reads fewer pixels each second than in Valorant." So fn8 has the yes for the 2 parts of section 45, 4 times each second, and for no other part of the picture of this game. The port is WP-AC19 (`docs/workplan/WP-AC19.md`). It ships M under the limit of the brief of round 3: the match of the owner is the proof that counts.
