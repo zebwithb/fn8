@@ -161,7 +161,8 @@ pub struct EditedVersion {
 
 /// One clip of the library as its card shows it (WP-L2): one card for the original and its
 /// edited version. The JSON is the JSON of [`ClipMeta`] with the fields `edited`,
-/// `last_target` and, for a clip with highlight data, `highlight`.
+/// `last_target`, for a clip with highlight data `highlight`, and for a clip with a cached
+/// picture `thumb` (WP-U14).
 ///
 /// `path` is the original, the ID of the clip in every command. The size, length, picture,
 /// frame rate and limit are the facts of the current version: the edited version when it
@@ -181,6 +182,11 @@ pub struct LibraryClip {
     /// each other clip.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub highlight: Option<ClipHighlight>,
+    /// The cached picture of the version that the card shows (the edited version when the
+    /// clip has one), a JPEG in `thumbs` next to `library.db` (WP-U14). Absent while the
+    /// picture does not exist: the card then shows the frame of a video player.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thumb: Option<PathBuf>,
 }
 
 impl Deref for LibraryClip {
@@ -199,6 +205,7 @@ impl From<ClipMeta> for LibraryClip {
             edited: None,
             last_target: None,
             highlight: None,
+            thumb: None,
         }
     }
 }
@@ -218,6 +225,7 @@ impl LibraryClip {
                 edited: None,
                 last_target,
                 highlight: None,
+                thumb: None,
             };
         };
         let original = FileFacts::of(&meta);
@@ -244,6 +252,7 @@ impl LibraryClip {
             }),
             last_target,
             highlight: None,
+            thumb: None,
         }
     }
 
@@ -419,6 +428,15 @@ pub enum UiEvent {
     /// The tray item `Exit` of the recorder: the app closes too. The app process handles it;
     /// the window never gets it.
     Exit,
+    /// The worker of the cache made the picture of the clip `path` (WP-U14): the card shows
+    /// `thumb` instead of the frame of a video player. `path` is the clip of the card (the
+    /// original), also when the picture shows its edited version.
+    ThumbReady {
+        /// The clip of the card.
+        path: PathBuf,
+        /// The new picture file.
+        thumb: PathBuf,
+    },
 }
 
 impl UiEvent {

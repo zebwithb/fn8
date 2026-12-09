@@ -27,6 +27,7 @@ fn8-media.workspace = true
 fn8-types.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 tauri = { workspace = true, features = ["protocol-asset"] }
 thiserror.workspace = true
 toml.workspace = true

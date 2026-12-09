@@ -178,6 +178,8 @@ export interface ClipMeta {
   last_target: ExportTarget | null;
   /** The label, the marks and the list of a clip with highlight data; absent for each other clip. */
   highlight?: ClipHighlight;
+  /** The cached picture of the version that the card shows (WP-U14, a JPEG of fn8-ui); absent while it does not exist. The mock sends none. */
+  thumb?: string;
 }
 
 /** fn8_ui::FileFacts: the size, length, picture and limit of one file of a clip. */
@@ -828,7 +830,9 @@ export type UiEvent =
   /** The voice model changed (WP-SB4): each whole percent of a download, and each end. */
   | { type: "voice_model"; model: ModelState }
   /** A run of the PC check ended: at the start of the app, at a game start, and after `pc_check` and `export_logs`. */
-  | { type: "pc_check"; check: PcCheck };
+  | { type: "pc_check"; check: PcCheck }
+  /** The cache made the picture of the clip `path` (WP-U14): the card shows `thumb`. `path` is the clip of the card. */
+  | { type: "thumb_ready"; path: string; thumb: string };
 
 /** fn8_ui::FindingLevel: how much a finding matters. The list is in this order: `blocks` first. */
 export type FindingLevel = "blocks" | "may_affect" | "info";

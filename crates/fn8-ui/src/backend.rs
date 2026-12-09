@@ -375,6 +375,13 @@ pub trait Backend: Send + Sync {
     fn subscribe(&self, sink: EventSink) {
         drop(sink);
     }
+
+    /// The folder of the cached pictures of the clip cards (WP-U14,
+    /// [`crate::LibraryClip::thumb`]), which the window may read. `None`: the backend makes no
+    /// pictures (the mock).
+    fn thumb_folder(&self) -> Option<PathBuf> {
+        None
+    }
 }
 
 /// Snapshot of side-effect calls recorded by [`MockBackend`] for automated tests.

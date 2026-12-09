@@ -1377,6 +1377,7 @@ dependencies = [
  "fn8-types",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tempfile",

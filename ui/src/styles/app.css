@@ -73,8 +73,9 @@ input.visually-hidden {
   color: var(--text-tertiary);
 }
 
-/* Pictures: a video frame fills the thumbnail and the filmstrip cell. */
+/* Pictures: a video frame or a cached picture fills the thumbnail, and a frame the filmstrip cell. */
 .thumb video,
+.thumb img,
 .frame canvas {
   position: absolute;
   inset: 0;

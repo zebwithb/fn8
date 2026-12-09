@@ -185,6 +185,14 @@
 //!   game, kinds }` of `fn8_highlights::games`). A copy and a drag-out touch each clip first;
 //!   an export job and a subtitles job touch and hold their clip while they read it; `Keep`,
 //!   rename and delete release the hold for their own move and hold the new path again.
+//! - Thumbnails (WP-U14): `thumbs` (crate-private). A card has [`LibraryClip::thumb`] (JSON
+//!   `thumb`, absent without a picture): a cached JPEG of the version that the card shows, in
+//!   `thumbs` next to `library.db`, made by `fn8_export::thumbnail` on the CPU in one background
+//!   thread (Windows background mode, 1 picture at a time, the newest clip first). Only
+//!   `list_clips` of [`RealBackend`] fills it and queues the clips without a picture; each new
+//!   picture sends [`UiEvent::ThumbReady`] `{ path, thumb }` (JSON type `thumb_ready`; `path` is
+//!   the clip of the card). [`Backend::thumb_folder`] is the folder that the asset protocol
+//!   serves (not recursive). The mock makes no pictures.
 //!
 //! The frontend lives in `ui/`. `ui/src/lib/types.ts` mirrors the JSON of
 //! these types, and `tests/contract.rs` writes the fixtures that its tests read.
@@ -212,6 +220,7 @@ mod shell_icons;
 pub mod single_instance;
 pub mod speakers;
 mod system;
+mod thumbs;
 pub mod types;
 mod window;
 pub mod window_icon;
@@ -289,6 +298,10 @@ pub fn run_with_backend(
         .setup(move |app| {
             let folder = backend.storage_usage()?.clip_folder;
             app.asset_protocol_scope().allow_directory(&folder, true)?;
+            // The cached pictures of the clip cards (WP-U14), not the folders below.
+            if let Some(thumbs) = backend.thumb_folder() {
+                app.asset_protocol_scope().allow_directory(&thumbs, false)?;
+            }
 
             let handle = app.handle().clone();
             let sink: EventSink = Arc::new(move |event: UiEvent| {
