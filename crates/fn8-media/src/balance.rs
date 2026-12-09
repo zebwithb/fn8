@@ -144,15 +144,6 @@ impl PcmSamples<'_> {
             PcmSamples::F32(s) => s.len(),
         }
     }
-
-    /// Sample `i` at full level 1.0 (`i16` as the tracks file encoder reads it).
-    #[inline]
-    fn at(&self, i: usize) -> f32 {
-        match self {
-            PcmSamples::I16(s) => f32::from(s[i]) * (1.0 / f32::from(i16::MAX)),
-            PcmSamples::F32(s) => s[i],
-        }
-    }
 }
 
 /// One part of a track: interleaved samples from frame `at` of the clip window on.
@@ -194,28 +185,70 @@ impl<'a> SourcePcm<'a> {
         }
     }
 
-    /// Calls `f` with each frame of the window `0..frames` (silence where no part is), the
-    /// value of each channel in `[0]` and `[1]` (`[1]` is 0 for 1 channel).
-    fn for_each_frame(&self, frames: usize, mut f: impl FnMut([f32; 2])) {
+    /// Calls `f` with the runs of the window `0..frames` in time order: silence where no part
+    /// is, else the samples of a part (interleaved, the channels of the track).
+    fn for_each_run(&self, frames: usize, mut f: impl FnMut(Run<'_>)) {
         let ch = usize::from(self.channels);
         let mut next = 0usize;
         for part in &self.parts {
             let len = (part.samples.len() / ch) as i64;
             let from = part.at.max(next as i64).min(frames as i64);
             let to = (part.at + len).clamp(from, frames as i64);
-            for _ in next as i64..from {
-                f([0.0; 2]);
+            if from as usize > next {
+                f(Run::Silence(from as usize - next));
             }
-            for frame in from..to {
-                let i = (frame - part.at) as usize * ch;
-                let left = part.samples.at(i);
-                let right = if ch == 2 { part.samples.at(i + 1) } else { 0.0 };
-                f([left, right]);
+            if to > from {
+                let range = (from - part.at) as usize * ch..(to - part.at) as usize * ch;
+                f(match part.samples {
+                    PcmSamples::I16(s) => Run::I16(&s[range]),
+                    PcmSamples::F32(s) => Run::F32(&s[range]),
+                });
             }
             next = to as usize;
         }
-        for _ in next..frames {
-            f([0.0; 2]);
+        if frames > next {
+            f(Run::Silence(frames - next));
+        }
+    }
+}
+
+/// One run of the window of a source ([`SourcePcm::for_each_run`]).
+enum Run<'a> {
+    /// This many frames of digital silence.
+    Silence(usize),
+    /// 16-bit samples of the track ring.
+    I16(&'a [i16]),
+    /// Float samples.
+    F32(&'a [f32]),
+}
+
+/// A 16-bit sample at full level 1.0, as the encoder of the tracks file reads it.
+#[inline]
+fn from_i16(s: i16) -> f32 {
+    f32::from(s) * (1.0 / f32::from(i16::MAX))
+}
+
+/// Adds `samples` (`ch` channels) times `gain` to the stereo `mix` from its first frame. A
+/// track with 1 channel plays on both channels.
+#[inline]
+fn add_to_mix<T: Copy>(
+    mix: &mut [f32],
+    samples: &[T],
+    ch: usize,
+    gain: f32,
+    value: impl Fn(T) -> f32,
+) {
+    let out = mix.as_chunks_mut::<2>().0.iter_mut();
+    if ch == 2 {
+        for (frame, &[left, right]) in out.zip(samples.as_chunks::<2>().0) {
+            frame[0] += value(left) * gain;
+            frame[1] += value(right) * gain;
+        }
+    } else {
+        for (frame, &x) in out.zip(samples) {
+            let v = value(x) * gain;
+            frame[0] += v;
+            frame[1] += v;
         }
     }
 }
@@ -361,54 +394,130 @@ struct Measured {
     levels: Vec<f64>,
 }
 
-/// The meter pass over one source: K-weighting (BS.1770-4) of each channel of the track, the
-/// 20 ms frame levels from the channels of the track itself, and the integrated loudness as
-/// the track plays (a track with 1 channel on 2 channels: twice its power).
-fn measure(source: &SourcePcm<'_>, frames: usize, rule: &BalanceRule) -> Measured {
-    let sr = source.sample_rate;
-    let (s1, s2) = k_weight_coeffs(sr);
-    let mut filters = [(Biquad::new(s1), Biquad::new(s2)); 2];
-    let ch = usize::from(source.channels);
-    let played = if ch == 1 { 2.0 } else { 1.0 };
-    let frame_len = ((rule.frame_seconds * f64::from(sr)) as usize).max(1);
-    let step_len = (sr / 10).max(1) as usize;
-    let mut levels = Vec::with_capacity(frames / frame_len + 1);
-    let mut steps = Vec::with_capacity(frames / step_len + 1);
-    let (mut frame_sum, mut frame_n) = (0f64, 0usize);
-    let (mut step_sum, mut step_n) = (0f64, 0usize);
-    source.for_each_frame(frames, |values| {
-        let mut power = 0f64;
-        for (c, (a, b)) in filters.iter_mut().enumerate().take(ch) {
-            let y = b.process(a.process(f64::from(values[c])));
-            power += y * y;
-        }
-        frame_sum += power;
-        frame_n += 1;
-        if frame_n == frame_len {
-            let mean = frame_sum / frame_len as f64;
+/// The running sums of the meter of one track: the K-weighting filters of its channels, the
+/// power of the 20 ms frame and of the 100 ms step that run.
+struct Meter {
+    filters: [(Biquad, Biquad); 2],
+    /// 2 for a track with 1 channel: its power as it plays on 2 channels.
+    played: f64,
+    frame_len: usize,
+    step_len: usize,
+    frame_sum: f64,
+    frame_n: usize,
+    step_sum: f64,
+    step_n: usize,
+    levels: Vec<f64>,
+    steps: Vec<f64>,
+}
+
+impl Meter {
+    /// Adds the K-weighted power of one frame (summed over the channels of the track).
+    #[inline]
+    fn push(&mut self, power: f64) {
+        self.frame_sum += power;
+        self.frame_n += 1;
+        if self.frame_n == self.frame_len {
+            let mean = self.frame_sum / self.frame_len as f64;
             let level = if mean > 0.0 {
                 -0.691 + 10.0 * mean.log10()
             } else {
                 f64::NEG_INFINITY
             };
-            levels.push(level.max(-140.0));
-            (frame_sum, frame_n) = (0.0, 0);
+            self.levels.push(level.max(-140.0));
+            (self.frame_sum, self.frame_n) = (0.0, 0);
         }
-        step_sum += power * played;
-        step_n += 1;
-        if step_n == step_len {
-            steps.push(step_sum);
-            (step_sum, step_n) = (0.0, 0);
+        self.step_sum += power * self.played;
+        self.step_n += 1;
+        if self.step_n == self.step_len {
+            self.steps.push(self.step_sum);
+            (self.step_sum, self.step_n) = (0.0, 0);
         }
-    });
+    }
+
+    #[inline]
+    fn stereo(&mut self, left: f32, right: f32) {
+        let [(a0, b0), (a1, b1)] = &mut self.filters;
+        let l = b0.process(a0.process(f64::from(left)));
+        let r = b1.process(a1.process(f64::from(right)));
+        self.push(l * l + r * r);
+    }
+
+    #[inline]
+    fn mono(&mut self, x: f32) {
+        let (a, b) = &mut self.filters[0];
+        let y = b.process(a.process(f64::from(x)));
+        self.push(y * y);
+    }
+
+    /// Feeds `samples` (`ch` channels) through the meter.
+    #[inline]
+    fn feed<T: Copy>(&mut self, samples: &[T], ch: usize, value: impl Fn(T) -> f32) {
+        if ch == 2 {
+            for &[left, right] in samples.as_chunks::<2>().0 {
+                self.stereo(value(left), value(right));
+            }
+        } else {
+            for &x in samples {
+                self.mono(value(x));
+            }
+        }
+    }
+
+    /// A meter for a track with `ch` channels at `sample_rate`, with the frame length of
+    /// `rule`.
+    fn new(sample_rate: u32, ch: usize, rule: &BalanceRule) -> Meter {
+        let (s1, s2) = k_weight_coeffs(sample_rate);
+        Meter {
+            filters: [(Biquad::new(s1), Biquad::new(s2)); 2],
+            played: if ch == 1 { 2.0 } else { 1.0 },
+            frame_len: ((rule.frame_seconds * f64::from(sample_rate)) as usize).max(1),
+            step_len: (sample_rate / 10).max(1) as usize,
+            frame_sum: 0.0,
+            frame_n: 0,
+            step_sum: 0.0,
+            step_n: 0,
+            levels: Vec::new(),
+            steps: Vec::new(),
+        }
+    }
+}
+
+/// The integrated loudness (BS.1770-4: blocks of 400 ms each 100 ms, the absolute and the
+/// relative gate) from the K-weighted power of the 100 ms steps of `step_len` frames, each
+/// times `power_gain`.
+fn integrated(steps: &[f64], step_len: usize, power_gain: f64) -> f64 {
     let block = 4.0 * step_len as f64;
     let blocks: Vec<f64> = steps
         .windows(4)
-        .map(|w| (w[0] + w[1] + w[2] + w[3]) / block)
+        .map(|w| (w[0] + w[1] + w[2] + w[3]) / block * power_gain)
         .collect();
+    gated_loudness_lufs(&blocks)
+}
+
+/// The meter pass over one source: K-weighting (BS.1770-4) of each channel of the track, the
+/// 20 ms frame levels from the channels of the track itself, and the integrated loudness as
+/// the track plays (a track with 1 channel on 2 channels: twice its power).
+fn measure(source: &SourcePcm<'_>, frames: usize, rule: &BalanceRule) -> Measured {
+    let ch = usize::from(source.channels);
+    let mut meter = Meter::new(source.sample_rate, ch, rule);
+    meter.levels.reserve(frames / meter.frame_len + 1);
+    meter.steps.reserve(frames / meter.step_len + 1);
+    source.for_each_run(frames, |run| match run {
+        Run::Silence(n) => {
+            for _ in 0..n {
+                if ch == 2 {
+                    meter.stereo(0.0, 0.0);
+                } else {
+                    meter.mono(0.0);
+                }
+            }
+        }
+        Run::I16(s) => meter.feed(s, ch, from_i16),
+        Run::F32(s) => meter.feed(s, ch, |x| x),
+    });
     Measured {
-        lufs: gated_loudness_lufs(&blocks),
-        levels,
+        lufs: integrated(&meter.steps, meter.step_len, 1.0),
+        levels: meter.levels,
     }
 }
 
@@ -512,7 +621,9 @@ fn linear(db: f64) -> f32 {
 ///    more than [`BalanceRule::limiter_share`] of the sample values, the mix gain goes down
 ///    by [`BalanceRule::step_db`] ([`BalanceRule::max_steps`] times at most). A step counts
 ///    the changed values without a copy and stops counting at the limit.
-/// 4. The mix with its gain through the limiter: the result.
+/// 4. The mix with its gain through the limiter: the result. When the last step changes no
+///    value, the limiter has nothing to do, and the loudness of the result comes from the
+///    K-weighted steps of the sum times the power of the gain (no second meter pass).
 ///
 /// Errors: a source with another sample rate, or with 0 or more than 2 channels.
 pub fn balance(
@@ -539,16 +650,30 @@ pub fn balance(
     let mut mix = vec![0f32; frames * 2];
     for (source, report) in sources.iter().zip(&reports) {
         let gain = linear(report.gain_db);
-        let mut out = mix.as_chunks_mut::<2>().0.iter_mut();
-        let stereo = source.channels == 2;
-        source.for_each_frame(frames, |[left, right]| {
-            let frame = out.next().expect("one mix frame for each frame");
-            frame[0] += left * gain;
-            frame[1] += if stereo { right } else { left } * gain;
+        let ch = usize::from(source.channels);
+        let mut at = 0usize;
+        source.for_each_run(frames, |run| {
+            let out = &mut mix[at * 2..];
+            at += match run {
+                Run::Silence(n) => n,
+                Run::I16(s) => {
+                    add_to_mix(out, s, ch, gain, from_i16);
+                    s.len() / ch
+                }
+                Run::F32(s) => {
+                    add_to_mix(out, s, ch, gain, |x| x);
+                    s.len() / ch
+                }
+            };
         });
     }
 
-    let (sum, _) = measure_loudness(&mix, sample_rate, 2)?;
+    // The sum: its loudness from the 100 ms steps of the meter (kept for the result) and its
+    // peak.
+    let mut meter = Meter::new(sample_rate, 2, rule);
+    meter.feed(&mix, 2, |x| x);
+    let sum = integrated(&meter.steps, meter.step_len, 1.0);
+    let sum_peak = mix.iter().fold(0f32, |m, s| m.max(s.abs()));
     let sum_lufs = sum.is_finite().then_some(sum);
     let mut gain_db = sum_lufs.map_or(0.0, |s| {
         (rule.mix_lufs - s).clamp(rule.mix_gain_db.0, rule.mix_gain_db.1)
@@ -586,8 +711,22 @@ pub fn balance(
     for s in &mut mix {
         *s *= scale;
     }
-    limit(&mut mix, 2, sample_rate, rule.ceiling);
-    let (result, peak) = measure_loudness(&mix, sample_rate, 2)?;
+    let unchanged = shares.last().is_some_and(|s| s.complete && s.share == 0.0);
+    let (result, peak) = if unchanged {
+        // The limiter changes no value: the result is the sum times its gain. Its steps are
+        // the steps of the sum times the power of the gain; the gates run on them again.
+        let power = f64::from(scale) * f64::from(scale);
+        let peak = f64::from(sum_peak * scale);
+        let peak = if peak > 0.0 {
+            20.0 * peak.log10()
+        } else {
+            f64::NEG_INFINITY
+        };
+        (integrated(&meter.steps, meter.step_len, power), peak)
+    } else {
+        limit(&mut mix, 2, sample_rate, rule.ceiling);
+        measure_loudness(&mix, sample_rate, 2)?
+    };
     let report = BalanceReport {
         sources: reports,
         mix: MixReport {
