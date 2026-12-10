@@ -995,7 +995,7 @@ button.switch {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>fn8 Motion Design — Section 23 Interactive Demo</title>
+<title>fn8 Motion · Section 23 Interactive Demo</title>
 <style>
 {tokens_css}
 
