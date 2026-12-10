@@ -147,6 +147,7 @@ One line of 36 px: a mark, a title of 1 to 3 words, data (optional), a help glyp
 1. Hover, press, focus, menus, tooltips and screen changes have no animation (0 ms).
 2. Only a progress fill moves (100 ms, linear). With `prefers-reduced-motion: reduce` it does not move.
 3. The times of `design/spec.md` for states stay: 2 s for `Copied` and for a new card, 4 s for a snackbar, 8 s with `Undo`.
+4. Proposal (waiting for the owner): section 23 replaces this section when the owner approves it and WP-MO2 builds it.
 
 ## 4. Tray
 
@@ -4998,3 +4999,131 @@ Each question has the answer of the mockups first. The owner can answer with the
 5. The progress of the voice split is an estimate of the engine (WP-SB4): the panel shows `~84%` and `~24.1/30.0 s · Discord`, and the progress bar has the text `About 84%` for a screen reader.
 6. The checks: `bun test` (the slots, the changes, the first write of section 22.18 decision 5), `bun run design-check` (each mockup of this section next to the app, dark and light, with the rules of section 22.16), and `bun run timeline-check` (7 speaker lanes, the heights at 1280 x 800, a fold and an unfold, the player that keeps 160 px, the keys 1 to 7, U, J, X, Shift+Enter, H, Shift+H and Ctrl+Z).
 7. Not proven: nobody used the build with a real voice model, a real party in Discord, or a real pointer and keyboard. The owner tests a package.
+
+## 23. Motion in the fn8 window (WP-MO1, proposal)
+
+Status: WP-MO1 result, 2026-12-10. Waiting for the owner. Reader: the owner and WP-MO2 (builds this section in `ui/` and `design/v2/tokens.css` after the owner approves it).
+
+The owner asked on 2026-12-10: "what i want to do is add clean, responsive and fast animations to the app". The look stays black and white, monospace, square corners (`border-radius: 0`), modern terminal and minimal. When the owner approves this section, it replaces section 3.11. Until then, section 3.11 stays active.
+
+Interactive demo (self-contained, dark and light, 4 variants, no network): `design/v2/motion/demo.html`.
+
+### 23.1 Tokens
+
+Every variant changes only these 8 tokens in `tokens.css`. No place has per-variant rules.
+
+| Token | `Off` (and reduced motion) | `Snap` | `Quick` (recommended) | `Calm` | Use |
+|---|---|---|---|---|---|
+| `--dur-fast` | `0ms` | `60ms` | `100ms` | `140ms` | Progress `scaleX`, fold chevron turn, `Copied` check wipe, tooltip reveal |
+| `--dur-enter` | `0ms` | `80ms` | `130ms` | `180ms` | Menus (`...`), popovers (`Queue`, `Keys`, `Wheel`), snackbar in, new clip card and new queue row reveal |
+| `--dur-exit` | `0ms` | `60ms` | `100ms` | `130ms` | Menus, popovers, snackbar out, cleared queue rows out |
+| `--dur-move` | `0ms` | `90ms` | `150ms` | `200ms` | Segmented and switch indicator glide, queue FLIP, grid FLIP, timeline lane fold FLIP, workspace swap |
+| `--dur-screen` | `0ms` | `110ms` | `180ms` | `240ms` | Library to Editor shared-element View Transition (and back) |
+| `--ease-out` | `linear` | `linear` | `cubic-bezier(0.2, 0, 0, 1)` | `cubic-bezier(0.16, 1, 0.3, 1)` | Entrances, FLIP moves, indicator glides, screen morph |
+| `--ease-in` | `linear` | `linear` | `cubic-bezier(0.4, 0, 1, 1)` | `cubic-bezier(0.4, 0, 1, 1)` | Exits (menus, popovers, snackbar, removed rows) |
+| `--ease-linear` | `linear` | `linear` | `linear` | `linear` | Progress fills (`scaleX`) and opacity cross-fades |
+
+Changes to existing tokens in `design/v2/tokens.css`:
+
+| Existing token | Action | Reason |
+|---|---|---|
+| `--dur-instant` (`0ms`) | Keep | Hover, press, focus, selection, drag, initial load and scroll stay instant. |
+| `--dur-progress` (`100ms`) | Replace with `--dur-fast` | The 2 progress fills (`.progress-fill` and `.queue-meter-fill`) move from `width` to `transform: scaleX()` and use `--dur-fast` with `--ease-linear`. |
+| `--dur-confirm` (`2000ms`) | Keep | State lifetime for `Copied` and the 2 px frame of a new card. Not an animation duration. |
+| `--dur-snackbar` (`4000ms`) | Keep | State lifetime of a snackbar. Unchanged under reduced motion. |
+| `--dur-undo` (`8000ms`) | Keep | State lifetime of a snackbar with `Undo`. Unchanged under reduced motion. |
+| `--dur-tray-flash` (`1000ms`) | Keep | State lifetime of the tray `saving` flash. Unchanged under reduced motion. |
+
+Reduced motion (`@media (prefers-reduced-motion: reduce)`) and `:root[data-motion="off"]` set all 5 animated duration tokens (`--dur-fast`, `--dur-enter`, `--dur-exit`, `--dur-move`, `--dur-screen`) to `0ms`. Script reads one helper before calling `document.startViewTransition` or Svelte `flip` so reduced motion runs zero animations.
+
+### 23.2 Rules (binding)
+
+1. Animate only a response to the user or a change of state. Never fade in elements on initial load or on scroll.
+2. Zero work while idle. No `infinite` animation, no keyframe loop and no decorative `requestAnimationFrame` loop. An idle fn8 window repaints nothing (`docs/research/perf-audit-ui.md`, section 2, item 2).
+3. Compositor properties only: `transform`, `opacity` and `clip-path`. Never animate `width`, `height`, `left`, `top`, `right`, `bottom`, `margin`, `padding`, `border-width`, `background-color`, `box-shadow` or `filter`.
+4. Input never waits for an animation. A click, key or hover reacts in the same frame. Every animation can be interrupted mid-flight and starts from the current state.
+5. Hover and press stay instant (`0ms`).
+6. No floaty springs, no bounce and no overshoot. Every `cubic-bezier(x1, y1, x2, y2)` keeps `0 <= y1 <= 1` and `0 <= y2 <= 1`.
+7. Grayscale only and square corners (`border-radius: 0`) during every frame of every animation. No glow, no blur, no shadow loops and no animated gradients.
+8. No new npm dependency. WP-MO2 uses CSS transitions, Svelte 5 built-ins (`svelte/transition`, `svelte/animate` with `flip`) and the same-document View Transitions API (`document.startViewTransition` in Chromium / WebView2).
+9. `prefers-reduced-motion: reduce` gives `0ms` for all 8 places.
+
+### 23.3 Places that move (8 places, most useful first)
+
+| # | Place | Why it helps the user | Motion and properties | Tokens | Primitive for WP-MO2 |
+|---|---|---|---|---|---|
+| 1 | Screen change: Library to Editor (and back) | Keeps spatial continuity between the clicked clip card and the player so the user never loses track of which clip opened. | Shared-element morph on `view-transition-name: clip-picture` (`.thumb` to `.picture` and back); chrome does an opacity cross-fade. A second navigation calls `skipTransition()` first. | `--dur-screen`, `--dur-fast`, `--ease-out`, `--ease-linear` | `document.startViewTransition` in `App.svelte` |
+| 2 | Selected cell of a segmented control or switch (`Off`/`Auto`/`On`, `Off`/`On`, speaker `1` to `7`) | Confirms direction and active value on click or arrow key without color or glow. | One inverse indicator behind the cells glides with `transform: translateX() scaleX()`. Text weight and color flip on the click frame. Interruptible mid-glide. | `--dur-move`, `--ease-out` | CSS `transform` indicator in `Segmented.svelte` and `Switch.svelte` |
+| 3 | Menus (`...`), popovers (`Queue`, `Keys`), tooltips (`?`) and the `Wheel` popover | Anchors the floating surface to the control that opened it instead of popping a detached box. | Directional rectangular shutter wipe (`clip-path: inset(0 0 100% 0)` down, `inset(100% 0 0 0)` up) plus `opacity: 0` to `1`. Tooltips use `--dur-fast`. | `--dur-enter`, `--dur-exit`, `--dur-fast`, `--ease-out`, `--ease-in` | CSS / Svelte transition on `.menu`, `.queue`, `.keys-list`, `.wheel-pop`, `.tip` |
+| 4 | Snackbar in and out | Draws quiet peripheral attention above the status bar without pulling focus. | Enters with `transform: translateX(-50%) translateY(6px)` + `clip-path: inset(100% 0 0 0)` + `opacity: 0` to resting state; retracts downward on close or expiry. | `--dur-enter`, `--dur-exit`, `--ease-out`, `--ease-in` | Svelte custom compositor transition in `Snackbar.svelte` |
+| 5 | Export queue rows: add, finish, reorder, clear | Shows a finished job moving below the divider and the next queued job promoting to the top without forcing the user to re-read every row. | Reordering rows slide with `transform: translateY()` (FLIP); added rows wipe in with `clip-path` + `opacity`; cleared rows exit with `opacity: 0` + `transform: translateX(8px)`. Moving rows keep an opaque surface background. | `--dur-move`, `--dur-enter`, `--dur-exit`, `--ease-out`, `--ease-in` | Svelte `animate:flip` + compositor transitions in `Queue.svelte` |
+| 6 | New clip card after F8 | Shows the new clip landing at the top left of `TODAY` and shows where the older cards moved. | Sibling cards shift to their new grid cells with FLIP `transform: translate(dx, dy)`; the new card wipes in with `clip-path: inset(0 0 100% 0)` + `opacity: 0` and holds its 2 px `.is-new` frame for `--dur-confirm` (2 s). | `--dur-enter`, `--dur-move`, `--ease-out` | Svelte `animate:flip` + shutter transition in `Library.svelte` |
+| 7 | Timeline: fold and unfold of speaker and clip lanes, and the `Subtitles` workspace | Keeps track of vertical lane shifts when folding a speaker (`24 px` / `44 px`), folding video and sound lanes (`20 px`), or switching tabs (`Export` / `Subtitles`). | Zero `height` animation. The DOM snaps to target height in 1 frame: `.fold-btn .ico` turns `transform: rotate(0deg)` to `90deg`; the revealed waveform or lane wipes in with `clip-path`; lower lanes slide with FLIP `transform: translateY()`; active panel tab underline slides with `transform: translateX() scaleX()`. | `--dur-fast`, `--dur-move`, `--ease-out` | CSS `transform` + FLIP in `Timeline.svelte` and `SubtitlesPanel.svelte` |
+| 8 | Progress fills and `Copied` confirmation | Removes the last 2 layout-animating `width` transitions and gives crisp feedback on `Copy`. | `.progress-fill` and `.queue-meter-fill` use `width: 100%`, `transform-origin: left center` and `transform: scaleX(var(--progress))`. The check icon of `Copied` wipes left-to-right (`clip-path: inset(0 100% 0 0)` to `inset(0)`) for 1 run; button stays `Copied` for `--dur-confirm` (2 s). | `--dur-fast`, `--ease-linear`, `--ease-out` | CSS `scaleX` + single-run `@keyframes check-wipe` |
+
+Boundary with performance packages (WP-PF): the playhead `left` to `transform` optimization in `Timeline.svelte` belongs to WP-PF, not WP-MO1 or WP-MO2.
+
+### 23.4 What does not move (`0ms`)
+
+1. Hover, press, active state and focus outlines (`:hover`, `:active`, `:focus-visible`).
+2. Initial screen mount when `fn8-ui.exe` opens, and scrolling the clip grid, games list or settings.
+3. Direct manipulation: dragging trim handles, splits, crop frame, text items, sliders and playhead scrubbing.
+4. Multi-select card highlights (`Space`, `Ctrl+click`, `Shift+click`) and search match highlights.
+5. Idle recorder status, `Saving` indicator and error info bars (never pulse or blink).
+
+### 23.5 Variants
+
+The owner compares 4 presets (3 motion variants and `Off` as the reference) in `design/v2/motion/demo.html`. Every preset changes only the 8 tokens in section 23.1.
+
+| Variant | Range | Curve | Character |
+|---|---|---|---|
+| `Off` | `0ms` | `linear` | Reference (current section 3.11 and `prefers-reduced-motion: reduce`). |
+| `Snap` | `60` to `110 ms` | `linear` | Most terminal and mechanical: crisp linear shutter with zero deceleration tail. |
+| `Quick` (recommended) | `100` to `180 ms` | `cubic-bezier(0.2, 0, 0, 1)` | Fast and responsive with sharp deceleration into place and zero overshoot. Recommended default. |
+| `Calm` | `140` to `240 ms` | `cubic-bezier(0.16, 1, 0.3, 1)` | Slightly longer spatial continuity for shared-element and FLIP moves, still under 250 ms with zero overshoot. |
+
+The demo page (`design/v2/motion/demo.html`) works in a 1000 px frame with no server, dark theme first, a `Light` toggle (`T`), variant keys `1` to `4`, a `0.25x` slow-inspection toggle (`S`), and dedicated replay buttons and keys (`E`, `B`, `M`, `N`, `Q`, `F`, `L`, `P`) for all 8 places.
+
+### 23.6 Change to section 3.11 (proposal, waiting for the owner)
+
+When the owner approves this section and picks a variant, section 3.11 becomes:
+
+1. Hover, press, focus, selection, drag, initial load and scroll have no animation (`--dur-instant: 0ms`).
+2. Only the 8 state-change places of section 23.3 move, using only compositor properties (`transform`, `opacity`, `clip-path`), the 8 motion tokens of section 23.1, and zero idle loops.
+3. Every animation is interruptible and never blocks input.
+4. `prefers-reduced-motion: reduce` (and `Motion: Off` if approved in Settings > App) sets all 5 animated duration tokens to `0ms`.
+5. State lifetimes stay unchanged: 2 s for `Copied` and a new card (`--dur-confirm`), 4 s for a snackbar (`--dur-snackbar`), 8 s with `Undo` (`--dur-undo`), and 1 s for the tray flash (`--dur-tray-flash`).
+
+### 23.7 Check rules for WP-MO2
+
+WP-MO2 adds these 8 checks to `design/v2/check.py` and `ui/scripts/design-check.ts`, together with one self-test bad input for each check so every check is proven to fail when its limit is exceeded.
+
+| # | Rule | Fails when | Self-test bad input |
+|---|---|---|---|
+| 1 | `motion-property` | Any CSS `transition`, `transition-property` or `@keyframes` declaration in product styles animates a property outside `{transform, opacity, clip-path, none}` (for example `all`, `width`, `height`, `left`, `top`, `margin`, `padding`, `background-color`, `box-shadow`, `filter`). | `.progress-fill { transition: width var(--dur-fast) linear; }` and `.card { transition: all var(--dur-enter) linear; }` |
+| 2 | `motion-duration` | Any product CSS rule uses a non-zero literal duration instead of an approved `--dur-*` token, or any motion duration token (excluding state lifetimes) exceeds `--dur-screen` or `300ms`. | `.menu { transition: opacity 400ms linear; }` and `:root { --dur-screen: 450ms; }` |
+| 3 | `motion-idle` | Any stylesheet uses `infinite` in an `animation` or `animation-iteration-count` rule, or an idle screen in the headless browser has `document.getAnimations().length > 0` after settling. | `@keyframes blink { 50% { opacity: 0.4; } } .status { animation: blink 1s linear infinite; }` |
+| 4 | `motion-curve` | Any `cubic-bezier(x1, y1, x2, y2)` has `y1 < 0`, `y1 > 1`, `y2 < 0` or `y2 > 1` (overshoot or spring bounce), or a product rule uses a raw timing curve outside `tokens.css` instead of `--ease-out`, `--ease-in`, `--ease-linear` or `linear`. | `:root { --ease-out: cubic-bezier(0.34, 1.56, 0.64, 1); }` |
+| 5 | `motion-reduced` | `@media (prefers-reduced-motion: reduce)` in `tokens.css` omits any of `--dur-fast`, `--dur-enter`, `--dur-exit`, `--dur-move` or `--dur-screen` as `0ms`, or any of those 5 tokens computes to non-zero under `emulateMedia({ reducedMotion: "reduce" })`. | Removing `--dur-move: 0ms;` from `@media (prefers-reduced-motion: reduce)` |
+| 6 | `motion-grayscale` | Any `@keyframes` block, `::view-transition*` rule or animated state introduces a color with `R != G` or `G != B` (outside `.footage`, `.sub-swatch > i`, `.wheel-cell` and `.wheel-preview`), or introduces a `box-shadow` or `filter` glow. | `@keyframes flash { from { color: #3b82f6; } to { color: #ffffff; } }` |
+| 7 | `motion-instant-input` | Any `:hover`, `:active` or `.is-hover` rule declares a non-zero `transition-duration` or `animation`. | `.btn:hover { transition: opacity var(--dur-fast) linear; }` |
+| 8 | `motion-no-load-stagger` | Any screen (`Library`, `Editor`, `Settings`, `FirstRun`) has active entrance animations (`document.getAnimations().length > 0`) on initial mount without user interaction. | `.clip-card { animation: card-in var(--dur-enter) var(--ease-out); }` on mount |
+
+### 23.8 Files in `design/v2/motion/`
+
+1. `design/v2/motion/demo.html`: one self-contained interactive showcase (inline CSS and JS, zero network requests, under 300 KB).
+2. `design/v2/motion/build_demo.py`: reproducible generator that builds `demo.html` from `tokens.css`, `components.css`, `screens/mock.css` and `build.py`.
+3. `design/v2/motion/verify_demo.py`: headless Chromium verifier (checks zero radius, grayscale, monospace font, zero overflow at 1000 px, zero idle animations, reduced-motion zero override, static CSS motion rules) and mid-motion PNG frame capture.
+4. `design/v2/motion/frame-1-screen-morph.png`, `frame-2-segmented-and-surfaces.png`, `frame-3-queue-and-f8-flip.png`: mid-motion frames captured in headless Chromium at 1000 px width.
+
+### 23.9 Questions for the owner
+
+Each question lists the recommended choice first (`A`). Reply with the letters.
+
+| # | Question | A (recommended) | Other choices |
+|---|---|---|---|
+| 1 | Which motion variant feels best in `demo.html`? | `Quick` (100 to 180 ms, sharp ease-out `cubic-bezier(0.2, 0, 0, 1)`) | `B`: `Snap` (60 to 110 ms, `linear`). `C`: `Calm` (140 to 240 ms, deeper ease-out). `D`: `Off` (keep 0 ms everywhere). |
+| 2 | Add a `Motion` switch (`Off` / `On`) in `Settings > App` below `Theme`? | Yes: `Motion` switch (`Off` / `On`, default `On`; Windows reduced motion still forces `Off`). | `B`: No setting in fn8; follow Windows `prefers-reduced-motion: reduce` only. |
+| 3 | Keep the Library to Editor shared-element morph (place 1)? | Yes: the clicked clip card morphs into the player with `document.startViewTransition`. | `B`: Fast opacity cross-fade only (`--dur-fast`). `C`: Instant `0ms` screen change. |
+| 4 | Keep timeline lane fold and `Subtitles` workspace motion (place 7)? | Yes: chevron rotation, waveform wipe and FLIP lane shift (zero height animation). | `B`: Chevron rotation only; lanes snap at `0ms`. `C`: Instant `0ms` in the timeline. |
+| 5 | Keep the clip grid FLIP shift when a new clip arrives after F8 (place 6)? | Yes: sibling cards FLIP-shift and the new card wipes in with its 2 s frame. | `B`: New card wipes in only; sibling cards snap. `C`: Instant `0ms` with the 2 s frame as today. |
