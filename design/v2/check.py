@@ -3435,7 +3435,7 @@ def self_test(browser, folder: Path) -> list[str]:
         ),
         encoding="utf-8",
     )
-    expect("motion-no-load-stagger: entrance animation on mount", inspect_page(browser, stagger_page.as_uri(), "dark", stack), "motion-no-load-stagger:")
+    expect("motion-no-load-stagger: entrance animation on mount", inspect_page(browser, stagger_page.as_uri(), "dark", font_stack(tokens)), "motion-no-load-stagger:")
     # Browser self-test for motion-reduced (rule 5 computed 0ms under emulate_media)
     rm_page = browser.new_page(viewport={"width": WIDTH, "height": HEIGHT})
     try:
