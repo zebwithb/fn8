@@ -733,6 +733,15 @@ impl TapRunner {
         }
     }
 
+    /// The video thread stops: read the copy that waits, so each copy gives its picture (the
+    /// pacer timer ends a wait at once on a stop, before the tick that would read it).
+    pub(crate) fn finish(&mut self) {
+        if self.active && self.reading {
+            self.read();
+            self.sender.flush();
+        }
+    }
+
     fn resize(&mut self, size: (u32, u32), time: Ticks) {
         self.size = Some(size);
         let (width, height) = size;

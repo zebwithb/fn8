@@ -697,6 +697,9 @@ impl Setup {
                 .held
                 .store(self.encoder.frames_held(), Ordering::Relaxed);
         }
+        if let Some(tap) = tap.as_mut() {
+            tap.finish();
+        }
         drop(self.input);
         self.encoder.flush(sink)
     }
