@@ -114,9 +114,18 @@
   --lane-text-height: 20px; /* the lane of the text items */
   --handle-label-room: 24px; /* below the lanes: the times of the 2 trim handles */
 
-  /* ---- Motion: a state changes at once. Only a progress fill moves. ---- */
-  --dur-instant: 0ms; /* hover, press, focus, menu, screen change */
-  --dur-progress: 100ms; /* width of a progress fill */
+  /* ---- Motion (spec section 23): Quick variant ---- */
+  --dur-instant: 0ms; /* hover, press, focus, selection, drag, initial load, scroll */
+  --dur-fast: 100ms; /* progress scaleX, Copied check wipe, tooltip reveal */
+  --dur-enter: 130ms; /* menus, popovers, snackbar in, new card & queue row reveal */
+  --dur-exit: 100ms; /* menus, popovers, snackbar out, cleared queue rows out */
+  --dur-move: 150ms; /* segmented/switch indicator glide, queue FLIP, grid FLIP */
+  --dur-screen: 180ms; /* Library to Editor shared-element View Transition (and back) */
+  --ease-out: cubic-bezier(0.2, 0, 0, 1); /* sharp deceleration, zero overshoot */
+  --ease-in: cubic-bezier(0.4, 0, 1, 1); /* sharp exit */
+  --ease-linear: linear; /* progress fills and opacity cross-fades */
+
+  /* State lifetimes (not animation durations; unchanged under reduced motion) */
   --dur-confirm: 2000ms; /* "Copied" state of a Copy button, frame of a new card */
   --dur-snackbar: 4000ms; /* snackbar lifetime */
   --dur-undo: 8000ms; /* lifetime of a snackbar with Undo */
@@ -160,8 +169,24 @@
   --lane-dim: rgba(255, 255, 255, 0.72);
 }
 
+:root[data-motion="off"] {
+  --dur-fast: 0ms;
+  --dur-enter: 0ms;
+  --dur-exit: 0ms;
+  --dur-move: 0ms;
+  --dur-screen: 0ms;
+  --ease-out: linear;
+  --ease-in: linear;
+  --ease-linear: linear;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  :root {
-    --dur-progress: 0ms;
+  :root,
+  :root[data-motion] {
+    --dur-fast: 0ms;
+    --dur-enter: 0ms;
+    --dur-exit: 0ms;
+    --dur-move: 0ms;
+    --dur-screen: 0ms;
   }
 }
