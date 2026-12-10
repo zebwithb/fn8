@@ -415,6 +415,11 @@ pub enum Theme {
 #[serde(default)]
 pub struct UiConfig {
     pub theme: Theme,
+    /// Short moves when a state changes (`Motion`, `design/v2/spec.md` section 23.10). The owner
+    /// (2026-12-10): "what i want to do is add clean, responsive and fast animations to the app",
+    /// with a `Motion` switch in Settings > App, on by default. Windows reduced motion still
+    /// forces `0ms`.
+    pub motion: bool,
     /// The export queue starts no job while fn8 records a game, so an export never lowers
     /// the FPS (`Wait for game`, design v2 section 15.14; owner yes 2026-12-06). On by
     /// default (owner 2026-12-09). A stored `false` stays.
@@ -431,6 +436,7 @@ impl Default for UiConfig {
     fn default() -> Self {
         UiConfig {
             theme: Theme::default(),
+            motion: true,
             wait_for_game: true,
             subtitle_style: None,
             subtitles_workspace: SubtitlesWorkspace::default(),
@@ -872,5 +878,15 @@ mod tests {
         assert!(!audio.loudness_step());
         audio.normalize = false;
         assert!(!audio.loudness_step());
+    }
+
+    /// `ui.motion` is on by default (`design/v2/spec.md` section 23.10), and a stored `false`
+    /// stays when parsed back.
+    #[test]
+    fn ui_motion_defaults_true_and_reads_false() {
+        let def: Config = toml::from_str("").unwrap();
+        assert!(def.ui.motion);
+        let off: Config = toml::from_str("[ui]\nmotion = false\n").unwrap();
+        assert!(!off.ui.motion);
     }
 }

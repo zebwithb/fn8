@@ -302,6 +302,8 @@ export interface GamesConfig {
 /** fn8_types::config::UiConfig. Only fn8-ui reads it. */
 export interface UiConfig {
   theme: Theme;
+  /** Short moves when a state changes (`Motion`, design/v2/spec.md section 23.10). On by default; Windows reduced motion still forces 0 ms. */
+  motion: boolean;
   /** The export queue starts no job while fn8 records a game. */
   wait_for_game: boolean;
   /** The last subtitle style that the user set: new subtitles get it. `null`: the default style. */
