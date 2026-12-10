@@ -285,7 +285,7 @@ fn row_seconds(index: usize, period: u64) -> f64 {
 /// the clip `KILL`, then the clip `2 KILLS` that replaces it: a file in `Highlights\` of the
 /// clip folder, its row has the label `2 KILLS` and 2 marks within 0.6 s of the times of the
 /// rows of the script, the first clip is gone, and `Event::HighlightSaved` names it. An F8
-/// press during the automatic save gives its clip too, after it.
+/// press during the automatic save starts at once on its own thread and gives its clip too.
 #[test]
 #[ignore = "GPU: NVENC and the region tap for about 30 s"]
 fn gpu_two_kills_9_s_apart_give_kill_then_2_kills_that_replaces_it_and_f8_waits() {
@@ -341,8 +341,8 @@ fn gpu_two_kills_9_s_apart_give_kill_then_2_kills_that_replaces_it_and_f8_waits(
     };
     assert!(
         run.line_with("An automatic save runs: the F8 save starts when it ends")
-            .is_some(),
-        "the F8 press did not come during the automatic save"
+            .is_none(),
+        "F8 must start at once rather than waiting behind an automatic save"
     );
     assert!(f8_bytes > 0 && f8.exists() && !f8.starts_with(run.clips().join("Highlights")));
     // No `saving` status and no `ClipSaved` for an automatic save.

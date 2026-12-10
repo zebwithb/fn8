@@ -260,8 +260,8 @@ fn make_sine_chunk(
     }
 }
 
-/// Parses all top-level ISO-BMFF box FourCCs from an MP4 file on disk.
-fn parse_top_level_boxes(path: &Path) -> Vec<[u8; 4]> {
+/// Parses all top-level ISO-BMFF `(FourCC, size)` pairs from an MP4 file on disk.
+fn parse_top_level_box_sizes(path: &Path) -> Vec<([u8; 4], u64)> {
     let bytes = std::fs::read(path).expect("read MP4 bytes");
     let mut boxes = Vec::new();
     let mut offset = 0usize;
@@ -280,11 +280,19 @@ fn parse_top_level_boxes(path: &Path) -> Vec<[u8; 4]> {
             );
             size32
         };
-        boxes.push(fourcc);
+        boxes.push((fourcc, box_size));
         offset = offset.checked_add(box_size as usize).unwrap();
     }
     assert_eq!(offset, bytes.len(), "MP4 boxes must tile the entire file");
     boxes
+}
+
+/// Parses all top-level ISO-BMFF box FourCCs from an MP4 file on disk.
+fn parse_top_level_boxes(path: &Path) -> Vec<[u8; 4]> {
+    parse_top_level_box_sizes(path)
+        .into_iter()
+        .map(|(fourcc, _)| fourcc)
+        .collect()
 }
 
 struct ProbedMp4 {
@@ -1077,4 +1085,48 @@ fn gpu_nvenc_round_trip() {
     assert_eq!(probed.audio_codec_id, ffi::AV_CODEC_ID_AAC);
     assert!(probed.first_video_keyframe);
     assert!((probed.video_duration_s - 3.0).abs() <= (1.0 / 60.0) + 1e-4);
+}
+
+/// WP-PF2 Decision 4.2: `reserved_moov_size` places `moov` before `mdat` in a single pass
+/// while keeping unused `free` padding strictly under 16 KB.
+#[test]
+fn reserved_moov_places_moov_before_mdat_with_under_16kb_unused_space() {
+    let fps = 30u32;
+    let seconds = 4u32;
+    let t0 = Ticks::from_secs(10);
+    let (video_info, video_pkts) =
+        encode_synthetic_h264(c"h264_mf", 320, 240, fps, fps, 800_000, fps * seconds, t0);
+    let mut aac = AacEncoder::new(48_000, 2, DEFAULT_AAC_BITRATE).unwrap();
+    let audio_info = aac.info();
+    let chunk = make_sine_chunk(t0, 48_000, 2, seconds as usize * 48_000);
+    let mut audio_raw = aac.encode(&chunk).unwrap();
+    audio_raw.extend(aac.flush().unwrap());
+
+    let clip = ClipPackets {
+        info: StreamInfo {
+            video: video_info,
+            audio: Some(audio_info),
+        },
+        video: video_pkts,
+        audio: audio_raw.into_iter().map(Arc::new).collect(),
+    };
+    let dir = TempDir::new().unwrap();
+    let out_path = dir.path().join("reserved_moov.mp4");
+    let stats = mux_clip(&clip, &out_path).unwrap();
+    assert!(stats.bytes > 0);
+
+    let boxes = parse_top_level_box_sizes(&out_path);
+    let moov_pos = boxes.iter().position(|(b, _)| b == b"moov").unwrap();
+    let mdat_pos = boxes.iter().position(|(b, _)| b == b"mdat").unwrap();
+    assert!(moov_pos < mdat_pos, "boxes: {boxes:?}");
+
+    let free_bytes: u64 = boxes
+        .iter()
+        .filter(|(b, _)| b == b"free")
+        .map(|(_, sz)| *sz)
+        .sum();
+    assert!(
+        free_bytes > 0 && free_bytes < 16_384,
+        "expected single-pass reserved_moov_size free padding in 1..16384 B, got {free_bytes} B (boxes: {boxes:?})"
+    );
 }

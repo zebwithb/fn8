@@ -262,8 +262,47 @@ fn gpu_profiles_save_av1_and_h264_clips_under_the_limit_that_play() {
         clips.push(clip);
     }
     for clip in &clips {
+        // Decision 4.2: single-pass `moov_size` leaves `free` padding strictly under 16 KB.
+        let free_bytes = free_box_bytes(&clip.path);
+        println!("{} free box: {free_bytes} bytes", clip.path.display());
+        assert!(
+            free_bytes < 16_384,
+            "unused free space {free_bytes} B >= 16 KB in {}",
+            clip.path.display()
+        );
         check_playback(&clip.path, PROFILE_LIMIT);
     }
+}
+
+/// Sum of top-level `free` box sizes in an MP4 file.
+fn free_box_bytes(path: &Path) -> u64 {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let mut fh = std::fs::File::open(path).unwrap();
+    let len = fh.metadata().unwrap().len();
+    let mut offset = 0u64;
+    let mut free = 0u64;
+    let mut hdr = [0u8; 8];
+    while offset + 8 <= len {
+        fh.seek(SeekFrom::Start(offset)).unwrap();
+        fh.read_exact(&mut hdr).unwrap();
+        let size32 = u32::from_be_bytes(hdr[0..4].try_into().unwrap()) as u64;
+        let box_size = if size32 == 1 {
+            let mut ext = [0u8; 8];
+            fh.read_exact(&mut ext).unwrap();
+            u64::from_be_bytes(ext)
+        } else if size32 == 0 {
+            len - offset
+        } else {
+            size32
+        };
+        if &hdr[4..8] == b"free" {
+            free += box_size;
+        }
+        offset += box_size;
+    }
+    assert_eq!(offset, len);
+    free
 }
 
 #[test]

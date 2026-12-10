@@ -1181,7 +1181,16 @@ pub(crate) struct TracksColumns {
 
 impl TracksColumns {
     /// Reads the size of the tracks file of `meta` (outside the lock of the index).
+    ///
+    /// Skips the filesystem stat when `meta.tracks` is empty (such as a fresh save before
+    /// the background tracks worker writes `<clip>.tracks.m4a`).
     pub(crate) fn of(meta: &ClipMeta) -> Self {
+        if meta.tracks.is_empty() {
+            return Self {
+                tracks: String::new(),
+                bytes: 0,
+            };
+        }
         let bytes = tracks_file_bytes(&meta.path);
         let tracks = if bytes > 0 {
             encode_tracks(&meta.tracks)

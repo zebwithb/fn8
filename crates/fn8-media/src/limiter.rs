@@ -20,9 +20,22 @@ pub const LIMIT_RELEASE_SECONDS: f64 = 0.08;
 /// again with a release of 80 ms. Samples that stay below `ceiling` do not change.
 pub fn limit(samples: &mut [f32], channels: usize, sr: u32, ceiling: f32) {
     let channels = channels.max(1);
-    let Some(first) = first_over(samples, channels, ceiling, 1.0) else {
+    let Some(first) = first_over_from(samples, channels, ceiling, 1.0, 0) else {
         return;
     };
+    limit_from(samples, channels, sr, ceiling, first);
+}
+
+/// Limits `samples` starting from a known `first` frame over `ceiling` (all earlier frames
+/// must already satisfy `|s| <= ceiling`).
+pub(crate) fn limit_from(
+    samples: &mut [f32],
+    channels: usize,
+    sr: u32,
+    ceiling: f32,
+    first: usize,
+) {
+    let channels = channels.max(1);
     let mut apply = Apply { samples, ceiling };
     run(&mut apply, channels, sr, ceiling, 1.0, first);
 }
@@ -51,12 +64,35 @@ pub fn limiter_changes(
     epsilon: f32,
     stop_above: usize,
 ) -> LimiterCount {
+    limiter_changes_from(
+        samples, channels, sr, ceiling, scale, epsilon, stop_above, 0,
+    )
+    .0
+}
+
+/// Like [`limiter_changes`], but starts scanning for the first frame over `ceiling` at
+/// `start_frame` (caller guarantees no earlier frame exceeds `ceiling` at `scale`), and also
+/// returns the first frame found over `ceiling` (if any).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn limiter_changes_from(
+    samples: &[f32],
+    channels: usize,
+    sr: u32,
+    ceiling: f32,
+    scale: f32,
+    epsilon: f32,
+    stop_above: usize,
+    start_frame: usize,
+) -> (LimiterCount, Option<usize>) {
     let channels = channels.max(1);
-    let Some(first) = first_over(samples, channels, ceiling, scale) else {
-        return LimiterCount {
-            changed: 0,
-            complete: true,
-        };
+    let Some(first) = first_over_from(samples, channels, ceiling, scale, start_frame) else {
+        return (
+            LimiterCount {
+                changed: 0,
+                complete: true,
+            },
+            None,
+        );
     };
     let mut count = Count {
         samples,
@@ -66,18 +102,28 @@ pub fn limiter_changes(
         changed: 0,
     };
     let complete = run(&mut count, channels, sr, ceiling, scale, first);
-    LimiterCount {
-        changed: count.changed,
-        complete,
-    }
+    (
+        LimiterCount {
+            changed: count.changed,
+            complete,
+        },
+        Some(first),
+    )
 }
 
-/// The first frame with a value of `|s * scale| > ceiling`.
-fn first_over(samples: &[f32], channels: usize, ceiling: f32, scale: f32) -> Option<usize> {
-    samples
-        .iter()
+/// The first frame at or after `start_frame` with a value of `|s * scale| > ceiling`.
+fn first_over_from(
+    samples: &[f32],
+    channels: usize,
+    ceiling: f32,
+    scale: f32,
+    start_frame: usize,
+) -> Option<usize> {
+    let offset = start_frame.saturating_mul(channels);
+    let tail = samples.get(offset..)?;
+    tail.iter()
         .position(|&s| (s * scale).abs() > ceiling)
-        .map(|i| i / channels)
+        .map(|i| (offset + i) / channels)
 }
 
 /// The sound of one limiter pass. The pass reads frames ahead of the frame that gets its gain.
@@ -95,11 +141,21 @@ struct Apply<'a> {
 }
 
 impl Frames for Apply<'_> {
+    #[inline]
     fn samples(&self) -> &[f32] {
         self.samples
     }
 
+    #[inline]
     fn gain(&mut self, range: std::ops::Range<usize>, _scale: f32, gain: f32) -> bool {
+        if gain == 1.0 {
+            for s in &mut self.samples[range] {
+                if s.abs() > self.ceiling {
+                    *s = s.clamp(-self.ceiling, self.ceiling);
+                }
+            }
+            return true;
+        }
         for s in &mut self.samples[range] {
             *s = (*s * gain).clamp(-self.ceiling, self.ceiling);
         }
@@ -117,11 +173,22 @@ struct Count<'a> {
 }
 
 impl Frames for Count<'_> {
+    #[inline]
     fn samples(&self) -> &[f32] {
         self.samples
     }
 
+    #[inline]
     fn gain(&mut self, range: std::ops::Range<usize>, scale: f32, gain: f32) -> bool {
+        if gain == 1.0 {
+            for &s in &self.samples[range] {
+                let x = s * scale;
+                if x.abs() - self.ceiling > self.epsilon {
+                    self.changed += 1;
+                }
+            }
+            return self.changed <= self.stop_above;
+        }
         for &s in &self.samples[range] {
             let x = s * scale;
             if ((x * gain).clamp(-self.ceiling, self.ceiling) - x).abs() > self.epsilon {
@@ -155,37 +222,51 @@ fn run(
     let coef = (1.0 - (-1.0 / (f64::from(sr) * LIMIT_RELEASE_SECONDS)).exp()) as f32;
     let start = first.saturating_sub(reach);
     let base = start.saturating_sub(reach);
-    // `sums[k % ring]`: the sum of the lows of the frames before `k`, for the last `ring`
-    // values of `k` above `base`.
-    let ring = 2 * reach + 2;
+    // Power-of-two ring buffer for prefix sums: avoids 4 integer divisions per frame.
+    let ring = (2 * reach + 2).next_power_of_two();
+    let mask = ring - 1;
     let mut sums = vec![0f64; ring];
-    let sum_at = |sums: &[f64], k: usize| {
-        if k <= base { k as f64 } else { sums[k % ring] }
-    };
+    let sum_at =
+        |sums: &[f64], k: usize| -> f64 { if k <= base { k as f64 } else { sums[k & mask] } };
     let mut queue: VecDeque<(usize, f32)> = VecDeque::with_capacity(2 * reach + 2);
     let mut gain = 1f32;
     // The next frame that gets its gain.
     let mut next = base.saturating_sub(reach);
+    let two_reach = 2 * reach;
     for i in start..total + reach {
         if i < total {
-            let peak = frames.samples()[i * channels..(i + 1) * channels]
-                .iter()
-                .fold(0f32, |m, &s| m.max((s * scale).abs()));
-            let need = if peak > ceiling { ceiling / peak } else { 1.0 };
-            while queue.back().is_some_and(|&(_, b)| b >= need) {
-                queue.pop_back();
+            let samples = frames.samples();
+            let peak = if channels == 2 {
+                let idx = i * 2;
+                (samples[idx] * scale)
+                    .abs()
+                    .max((samples[idx + 1] * scale).abs())
+            } else if channels == 1 {
+                (samples[i] * scale).abs()
+            } else {
+                samples[i * channels..(i + 1) * channels]
+                    .iter()
+                    .fold(0f32, |m, &s| m.max((s * scale).abs()))
+            };
+            // Frames with `need == 1.0` never lower the sliding minimum (empty queue defaults
+            // to 1.0), so skipping them leaves `queue` empty across all quiet stretches.
+            if peak > ceiling {
+                let need = ceiling / peak;
+                while queue.back().is_some_and(|&(_, b)| b >= need) {
+                    queue.pop_back();
+                }
+                queue.push_back((i, need));
             }
-            queue.push_back((i, need));
         }
         if i < reach {
             continue;
         }
         let center = i - reach;
-        while queue.front().is_some_and(|&(f, _)| f + 2 * reach < i) {
+        while queue.front().is_some_and(|&(f, _)| f + two_reach < i) {
             queue.pop_front();
         }
         let low = queue.front().map_or(1.0, |&(_, need)| need);
-        sums[(center + 1) % ring] = sum_at(&sums, center) + f64::from(low);
+        sums[(center + 1) & mask] = sum_at(&sums, center) + f64::from(low);
         // Each frame whose window ends at `center` (or the last frames) has its mean now.
         let last = if center + 1 == total {
             total

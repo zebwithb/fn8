@@ -29,8 +29,9 @@ pub const QUIET_RESET: Duration = Duration::from_secs(2);
 /// confirm yet (a row of Valorant needs 1.5 to 2.0 s, a level of the line of Overwatch 2 up to
 /// 3.0 s).
 pub const DESCRIBE_WAIT: Duration = Duration::from_secs(3);
-/// The longest wait of the thread for a sample before it reads its commands again.
-const POLL: Duration = Duration::from_millis(50);
+/// Fallback poll timeout used only by custom [`Samples`] sources that do not provide a
+/// [`Samples::waker`].
+const FALLBACK_POLL: Duration = Duration::from_millis(50);
 
 /// A command of the main loop for the detection thread.
 #[derive(Debug)]
@@ -454,6 +455,20 @@ impl Worker {
         self.answer(now, notes);
     }
 
+    /// The earliest timer deadline (`QUIET_RESET` after the last sample, or the earliest
+    /// pending `Command::Describe` timeout), or `None` when no timer is active.
+    pub fn next_deadline(&self) -> Option<Instant> {
+        let quiet = matches!(self.work, Work::Watch | Work::Bars)
+            .then_some(self.last_sample)
+            .flatten()
+            .map(|at| at + QUIET_RESET);
+        let describe = self.waiting.iter().map(|w| w.until).min();
+        match (quiet, describe) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
     /// Answers each waiting F8 clip whose signs are all confirmed, or whose wait is over.
     fn answer(&mut self, now: Instant, notes: &mut Vec<Note>) {
         if self.waiting.is_empty() {
@@ -563,8 +578,19 @@ pub trait RegionImage: Send {
 pub trait Samples: Send {
     /// The picture type.
     type Image: RegionImage;
-    /// The next sample, or `None` after `timeout`.
+    /// The next sample, or `None` after `timeout` (or a wake).
     fn recv(&mut self, timeout: Duration) -> Option<Sample<Self::Image>>;
+    /// The next sample, sleeping until a sample, a wake, or `timeout` (`None`: wait until a
+    /// sample or a wake arrives). Defaults to bounded [`Self::recv`] with [`FALLBACK_POLL`].
+    fn recv_wait(&mut self, timeout: Option<Duration>) -> Option<Sample<Self::Image>> {
+        self.recv(timeout.unwrap_or(FALLBACK_POLL))
+    }
+    /// Optional wake handle that interrupts a blocked [`Self::recv_wait`] immediately when a
+    /// command is sent. When `Some`, the worker sleeps until its exact next deadline with no
+    /// 50 ms poll.
+    fn waker(&self) -> Option<Arc<dyn Fn() + Send + Sync>> {
+        None
+    }
 }
 
 impl RegionImage for TapPicture {
@@ -591,25 +617,36 @@ impl Samples for TapReceiver {
     type Image = TapPicture;
 
     fn recv(&mut self, timeout: Duration) -> Option<Sample<TapPicture>> {
-        Some(match self.recv_timeout(timeout)? {
+        self.recv_wait(Some(timeout))
+    }
+
+    fn recv_wait(&mut self, timeout: Option<Duration>) -> Option<Sample<TapPicture>> {
+        Some(match TapReceiver::recv_wait(self, timeout)? {
             TapSample::Picture(picture) => Sample::Picture(picture),
             TapSample::Repeat { time } => Sample::Repeat(time),
             TapSample::NoRegion { width, height, .. } => Sample::NoRegion { width, height },
         })
     }
+
+    fn waker(&self) -> Option<Arc<dyn Fn() + Send + Sync>> {
+        Some(TapReceiver::waker(self))
+    }
 }
 
-/// The loop of the detection thread. It reads its commands, then waits at most 50 ms for a
-/// sample, while its work is not [`Work::Sleep`]; in `Sleep` it waits only for a command and
-/// reads no sample. It keeps the last picture until the next one comes, so the tap works
-/// with 2 buffers. Each note goes to `notify`. It returns at [`Command::Stop`] or when the
-/// command channel closes, with its busy time: the wall time of its work, not of its waits.
+/// The loop of the detection thread. While its work is [`Work::Sleep`], it blocks on the
+/// command channel and reads no sample. Otherwise it reads pending commands and then sleeps
+/// until the next sample, a command wakeup (when the source provides [`Samples::waker`]), or
+/// [`Worker::next_deadline`]. It keeps the last picture until the next one comes, so the tap
+/// works with 2 buffers. Each note goes to `notify`. It returns at [`Command::Stop`] or when
+/// the command channel closes, with its busy time: the wall time of its work, not of its
+/// waits.
 pub fn run<S: Samples>(
     mut source: S,
     commands: &Receiver<Command>,
     mut worker: Worker,
     notify: &dyn Fn(Note),
 ) -> Duration {
+    let has_waker = source.waker().is_some();
     let mut last: Option<S::Image> = None;
     let mut notes = Vec::new();
     let mut busy = Duration::ZERO;
@@ -639,7 +676,20 @@ pub fn run<S: Samples>(
             started = Instant::now();
             worker.command(command, started, &mut notes);
         } else {
-            let sample = source.recv(POLL);
+            let now = Instant::now();
+            let wait = match worker.next_deadline() {
+                Some(deadline) => {
+                    let left = deadline.saturating_duration_since(now);
+                    Some(if has_waker {
+                        left
+                    } else {
+                        left.min(FALLBACK_POLL)
+                    })
+                }
+                None if has_waker => None,
+                None => Some(FALLBACK_POLL),
+            };
+            let sample = source.recv_wait(wait);
             started = Instant::now();
             match sample {
                 Some(Sample::Picture(picture)) => {
@@ -657,7 +707,11 @@ pub fn run<S: Samples>(
                     last = None;
                     worker.no_region(width, height, started, &mut notes);
                 }
-                None => worker.quiet(started, &mut notes),
+                None => {
+                    if worker.next_deadline().is_some_and(|d| started >= d) {
+                        worker.quiet(started, &mut notes);
+                    }
+                }
             }
         }
         for note in notes.drain(..) {
@@ -681,6 +735,7 @@ pub struct ThreadCost {
 /// The detection thread of the recorder.
 pub struct HighlightThread {
     commands: Sender<Command>,
+    wake: Option<Arc<dyn Fn() + Send + Sync>>,
     thread: Option<JoinHandle<ThreadCost>>,
 }
 
@@ -693,6 +748,7 @@ impl HighlightThread {
         length: Ticks,
         notify: Arc<dyn Fn(Note) + Send + Sync>,
     ) -> anyhow::Result<HighlightThread> {
+        let wake = source.waker();
         let (commands, receiver) = crossbeam_channel::unbounded();
         let thread = std::thread::Builder::new()
             .name("fn8-highlights".into())
@@ -712,13 +768,21 @@ impl HighlightThread {
             .context("cannot start the highlights thread")?;
         Ok(HighlightThread {
             commands,
+            wake,
             thread: Some(thread),
         })
     }
 
-    /// Sends `command` to the thread.
+    fn wake_worker(&self) {
+        if let Some(wake) = &self.wake {
+            wake();
+        }
+    }
+
+    /// Sends `command` to the thread and wakes it immediately if waiting for a sample.
     pub fn send(&self, command: Command) {
         let _ = self.commands.send(command);
+        self.wake_worker();
     }
 
     /// The plans of the open groups, then the detector and the clip rule forget everything.
@@ -727,12 +791,14 @@ impl HighlightThread {
     pub fn flush(&self, timeout: Duration) -> Option<Vec<ClipPlan>> {
         let (reply, answer) = crossbeam_channel::bounded(1);
         self.commands.send(Command::Flush(reply)).ok()?;
+        self.wake_worker();
         answer.recv_timeout(timeout).ok()
     }
 
     /// Ends the thread and returns its cost.
     pub fn stop(mut self) -> ThreadCost {
         let _ = self.commands.send(Command::Stop);
+        self.wake_worker();
         self.thread
             .take()
             .and_then(|thread| thread.join().ok())
@@ -743,6 +809,7 @@ impl HighlightThread {
 impl Drop for HighlightThread {
     fn drop(&mut self) {
         let _ = self.commands.send(Command::Stop);
+        self.wake_worker();
     }
 }
 
@@ -1435,18 +1502,75 @@ mod tests {
         }
     }
 
-    /// A source of samples that a test sends, and that counts the calls of `recv`.
+    /// A source of samples that a test sends, and that counts the calls and timeouts of `recv`.
     struct TestSource {
         samples: Receiver<Sample<TestImage>>,
+        wake_tx: Sender<()>,
+        wake_rx: Receiver<()>,
         calls: Arc<Mutex<u32>>,
+        timeouts: Arc<Mutex<u32>>,
+    }
+
+    impl TestSource {
+        fn new(
+            samples: Receiver<Sample<TestImage>>,
+            calls: Arc<Mutex<u32>>,
+        ) -> (Self, Arc<Mutex<u32>>) {
+            let (wake_tx, wake_rx) = crossbeam_channel::unbounded();
+            let timeouts = Arc::new(Mutex::new(0));
+            (
+                TestSource {
+                    samples,
+                    wake_tx,
+                    wake_rx,
+                    calls,
+                    timeouts: Arc::clone(&timeouts),
+                },
+                timeouts,
+            )
+        }
     }
 
     impl Samples for TestSource {
         type Image = TestImage;
 
         fn recv(&mut self, timeout: Duration) -> Option<Sample<TestImage>> {
+            self.recv_wait(Some(timeout))
+        }
+
+        fn recv_wait(&mut self, timeout: Option<Duration>) -> Option<Sample<TestImage>> {
             *self.calls.lock().unwrap() += 1;
-            self.samples.recv_timeout(timeout).ok()
+            if let Ok(sample) = self.samples.try_recv() {
+                return Some(sample);
+            }
+            if self.wake_rx.try_recv().is_ok() {
+                return None;
+            }
+            match timeout {
+                Some(dur) => {
+                    crossbeam_channel::select! {
+                        recv(self.samples) -> msg => msg.ok(),
+                        recv(self.wake_rx) -> _ => None,
+                        default(dur) => {
+                            *self.timeouts.lock().unwrap() += 1;
+                            None
+                        }
+                    }
+                }
+                None => {
+                    crossbeam_channel::select! {
+                        recv(self.samples) -> msg => msg.ok(),
+                        recv(self.wake_rx) -> _ => None,
+                    }
+                }
+            }
+        }
+
+        fn waker(&self) -> Option<Arc<dyn Fn() + Send + Sync>> {
+            let tx = self.wake_tx.clone();
+            Some(Arc::new(move || {
+                let _ = tx.send(());
+            }))
         }
     }
 
@@ -1457,12 +1581,10 @@ mod tests {
     fn the_thread_sleeps_and_a_repeat_ends_a_wait_on_a_still_picture() {
         let (samples_tx, samples) = crossbeam_channel::unbounded();
         let calls = Arc::new(Mutex::new(0));
+        let (source, _) = TestSource::new(samples, Arc::clone(&calls));
         let (notes_tx, notes) = crossbeam_channel::unbounded();
         let thread = HighlightThread::start(
-            TestSource {
-                samples,
-                calls: Arc::clone(&calls),
-            },
+            source,
             kill_on(),
             Ticks::from_secs(30),
             Arc::new(move |note| {
@@ -1528,12 +1650,10 @@ mod tests {
     ) -> (f64, usize) {
         let (samples_tx, samples) = crossbeam_channel::bounded(1);
         let calls = Arc::new(Mutex::new(0));
+        let (source, _) = TestSource::new(samples, Arc::clone(&calls));
         let (notes_tx, notes) = crossbeam_channel::unbounded();
         let thread = HighlightThread::start(
-            TestSource {
-                samples,
-                calls: Arc::clone(&calls),
-            },
+            source,
             Switches::default(),
             Ticks::from_secs(30),
             Arc::new(move |note| {
@@ -1628,6 +1748,92 @@ mod tests {
             "the thread used {:.3}% of one core, limit {:.1}%",
             share * 100.0,
             LIMIT * 100.0
+        );
+    }
+
+    /// Finding 6: while watching a game with samples arriving at 2 Hz for 1 s, the worker
+    /// sleeps until the next sample with zero timeout wakeups (no 50 ms poll).
+    #[test]
+    fn active_worker_has_zero_timeout_polls_at_2hz() {
+        let (samples_tx, samples) = crossbeam_channel::unbounded();
+        let calls = Arc::new(Mutex::new(0));
+        let (source, timeouts) = TestSource::new(samples, Arc::clone(&calls));
+        let (notes_tx, _notes) = crossbeam_channel::unbounded();
+        let thread = HighlightThread::start(
+            source,
+            kill_on(),
+            Ticks::from_secs(30),
+            Arc::new(move |note| {
+                let _ = notes_tx.send(note);
+            }),
+        )
+        .unwrap();
+        thread.send(Command::Game(detector_for("VALORANT")));
+        thread.send(Command::Work(Work::Watch));
+
+        let canvas = Canvas::new(410, 252);
+        let parts = kill_feed_parts(&canvas);
+        for i in 0..3u32 {
+            samples_tx
+                .send(Sample::Picture(TestImage {
+                    parts: Arc::clone(&parts),
+                    time: secs(1.0 + f64::from(i) * 0.5),
+                }))
+                .unwrap();
+            if i < 2 {
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(
+            *timeouts.lock().unwrap(),
+            0,
+            "expected zero timeout wakeups during 2 Hz sampling"
+        );
+        thread.stop();
+    }
+
+    /// Finding 6: with a real `TapReceiver` and no incoming samples, `Flush` and `Stop` wake
+    /// the sleeping worker immediately with zero lost wakeups.
+    #[test]
+    fn tap_receiver_wakes_immediately_on_flush_and_stop() {
+        use fn8_encode::RegionTap;
+
+        let (_tap, receiver) = RegionTap::with_rects(SAMPLE_INTERVAL, |_, _| None);
+        let (notes_tx, _notes) = crossbeam_channel::unbounded();
+        let thread = HighlightThread::start(
+            receiver,
+            kill_on(),
+            Ticks::from_secs(30),
+            Arc::new(move |note| {
+                let _ = notes_tx.send(note);
+            }),
+        )
+        .unwrap();
+        thread.send(Command::Game(detector_for("VALORANT")));
+        thread.send(Command::Work(Work::Watch));
+        // Let the worker enter the indefinite `TapReceiver::recv_wait(None)` sleep.
+        std::thread::sleep(Duration::from_millis(40));
+
+        // Repeat Flush several times back-to-back to catch any lost-wakeup race.
+        for _ in 0..5 {
+            let started = Instant::now();
+            assert_eq!(thread.flush(Duration::from_millis(500)), Some(Vec::new()));
+            assert!(
+                started.elapsed() < Duration::from_millis(100),
+                "Flush waited {:?}",
+                started.elapsed()
+            );
+        }
+
+        // Stop must also wake immediately from the sleeping wait.
+        std::thread::sleep(Duration::from_millis(20));
+        let started = Instant::now();
+        thread.stop();
+        assert!(
+            started.elapsed() < Duration::from_millis(100),
+            "Stop waited {:?}",
+            started.elapsed()
         );
     }
 }

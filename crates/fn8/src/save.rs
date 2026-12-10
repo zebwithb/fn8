@@ -220,6 +220,32 @@ fn format_mb(bytes: u64) -> String {
     text.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
+/// Saves the `seconds` before `press` from `ring` as an MP4 and returns the saved clip and
+/// its library metadata without touching `library` yet.
+///
+/// When `wait` is `true`, waits at most [`PACKET_WAIT`] for a video packet after `press`.
+/// Callers that run clipboard copy and save sound before `library.add` use this step so
+/// SQLite never delays user confirmation.
+pub fn save_clip_file(
+    ring: &PacketRing,
+    tracks: &TrackRing,
+    target: &SaveTarget,
+    press: Ticks,
+    wait: bool,
+) -> anyhow::Result<(SavedClip, ClipMeta)> {
+    if wait && !ring.wait_for(press, PACKET_WAIT) {
+        tracing::warn!("no video packet after the key press within 1 s; the clip ends earlier");
+    }
+    let cut = cut_clip(
+        ring,
+        tracks,
+        press,
+        Ticks::from_secs(i64::from(target.seconds)),
+    )?;
+    let path = clip_path(&target.out_dir, &target.game_name, local_stamp());
+    write_clip(cut, &path, target, press)
+}
+
 /// Saves the `seconds` before `press` from `ring` as an MP4 and adds it to `library`.
 ///
 /// Steps (`docs/PLAN.md` section 5.7): wait at most 1 s for a video packet after the
@@ -233,10 +259,11 @@ pub fn save_clip(
     target: &SaveTarget,
     press: Ticks,
 ) -> anyhow::Result<SavedClip> {
-    if !ring.wait_for(press, PACKET_WAIT) {
-        tracing::warn!("no video packet after the key press within 1 s; the clip ends earlier");
-    }
-    save_stopped_clip(ring, tracks, library, target, press)
+    let (saved, meta) = save_clip_file(ring, tracks, target, press, true)?;
+    library
+        .add(&meta)
+        .context("the clip is saved, but the library index failed")?;
+    Ok(saved)
 }
 
 /// [`save_clip`] without the wait for a video packet after `press`: for the ring of a
@@ -248,14 +275,7 @@ pub fn save_stopped_clip(
     target: &SaveTarget,
     press: Ticks,
 ) -> anyhow::Result<SavedClip> {
-    let cut = cut_clip(
-        ring,
-        tracks,
-        press,
-        Ticks::from_secs(i64::from(target.seconds)),
-    )?;
-    let path = clip_path(&target.out_dir, &target.game_name, local_stamp());
-    let (saved, meta) = write_clip(cut, &path, target, press)?;
+    let (saved, meta) = save_clip_file(ring, tracks, target, press, false)?;
     library
         .add(&meta)
         .context("the clip is saved, but the library index failed")?;

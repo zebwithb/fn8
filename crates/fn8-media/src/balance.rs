@@ -22,7 +22,7 @@ use fn8_types::tracks::TrackId;
 
 use crate::aac::AacEncoder;
 use crate::error::MediaError;
-use crate::limiter::{LIMIT_CEILING, limit, limiter_changes};
+use crate::limiter::{LIMIT_CEILING, LimiterCount, limit_from, limiter_changes_from};
 use crate::loudness::{Biquad, gated_loudness_lufs, k_weight_coeffs, measure_loudness};
 use crate::tracks::{ClipTracks, DecodedTrack};
 
@@ -411,11 +411,12 @@ struct Meter {
 }
 
 impl Meter {
-    /// Adds the K-weighted power of one frame (summed over the channels of the track).
+    /// Commits `count` frames with summed K-weighted `power` (guaranteed not to cross a frame
+    /// or step boundary).
     #[inline]
-    fn push(&mut self, power: f64) {
+    fn commit_block(&mut self, count: usize, power: f64) {
         self.frame_sum += power;
-        self.frame_n += 1;
+        self.frame_n += count;
         if self.frame_n == self.frame_len {
             let mean = self.frame_sum / self.frame_len as f64;
             let level = if mean > 0.0 {
@@ -427,40 +428,301 @@ impl Meter {
             (self.frame_sum, self.frame_n) = (0.0, 0);
         }
         self.step_sum += power * self.played;
-        self.step_n += 1;
+        self.step_n += count;
         if self.step_n == self.step_len {
             self.steps.push(self.step_sum);
             (self.step_sum, self.step_n) = (0.0, 0);
         }
     }
 
+    /// True when the active biquad states have decayed below `1e-30`.
     #[inline]
-    fn stereo(&mut self, left: f32, right: f32) {
-        let [(a0, b0), (a1, b1)] = &mut self.filters;
-        let l = b0.process(a0.process(f64::from(left)));
-        let r = b1.process(a1.process(f64::from(right)));
-        self.push(l * l + r * r);
-    }
-
-    #[inline]
-    fn mono(&mut self, x: f32) {
-        let (a, b) = &mut self.filters[0];
-        let y = b.process(a.process(f64::from(x)));
-        self.push(y * y);
-    }
-
-    /// Feeds `samples` (`ch` channels) through the meter.
-    #[inline]
-    fn feed<T: Copy>(&mut self, samples: &[T], ch: usize, value: impl Fn(T) -> f32) {
+    fn is_settled(&self, ch: usize) -> bool {
+        let ch0 = self.filters[0].0.is_settled() && self.filters[0].1.is_settled();
         if ch == 2 {
-            for &[left, right] in samples.as_chunks::<2>().0 {
-                self.stereo(value(left), value(right));
+            ch0 && self.filters[1].0.is_settled() && self.filters[1].1.is_settled()
+        } else {
+            ch0
+        }
+    }
+
+    /// Clears active biquad states once settled.
+    #[inline]
+    fn clear_state(&mut self, ch: usize) {
+        self.filters[0].0.clear_state();
+        self.filters[0].1.clear_state();
+        if ch == 2 {
+            self.filters[1].0.clear_state();
+            self.filters[1].1.clear_state();
+        }
+    }
+
+    /// Advances `levels` and `steps` by `rem` zero-power frames in O(1) once the filters have
+    /// settled.
+    fn advance_settled_silence(&mut self, rem: usize) {
+        if rem == 0 {
+            return;
+        }
+        if self.frame_n > 0 {
+            let need = self.frame_len - self.frame_n;
+            if rem < need {
+                self.frame_n += rem;
+            } else {
+                let mean = self.frame_sum / self.frame_len as f64;
+                let level = if mean > 0.0 {
+                    -0.691 + 10.0 * mean.log10()
+                } else {
+                    f64::NEG_INFINITY
+                };
+                self.levels.push(level.max(-140.0));
+                self.frame_sum = 0.0;
+                let left = rem - need;
+                let full = left / self.frame_len;
+                self.levels.resize(self.levels.len() + full, -140.0);
+                self.frame_n = left % self.frame_len;
             }
         } else {
-            for &x in samples {
-                self.mono(value(x));
+            let full = rem / self.frame_len;
+            self.levels.resize(self.levels.len() + full, -140.0);
+            self.frame_n = rem % self.frame_len;
+        }
+
+        if self.step_n > 0 {
+            let need = self.step_len - self.step_n;
+            if rem < need {
+                self.step_n += rem;
+            } else {
+                self.steps.push(self.step_sum);
+                self.step_sum = 0.0;
+                let left = rem - need;
+                let full = left / self.step_len;
+                self.steps.resize(self.steps.len() + full, 0.0);
+                self.step_n = left % self.step_len;
+            }
+        } else {
+            let full = rem / self.step_len;
+            self.steps.resize(self.steps.len() + full, 0.0);
+            self.step_n = rem % self.step_len;
+        }
+    }
+
+    /// Feeds `n` silent frames: runs biquads only until filter state decays below `1e-30`,
+    /// then advances the remaining blocks in O(1).
+    fn feed_silence(&mut self, mut n: usize, ch: usize) {
+        if n == 0 {
+            return;
+        }
+        if self.is_settled(ch) {
+            self.clear_state(ch);
+            self.advance_settled_silence(n);
+            return;
+        }
+        let c1 = self.filters[0].0.coeffs();
+        let c2 = self.filters[0].1.coeffs();
+        let (mut l1_w1, mut l1_w2) = self.filters[0].0.state();
+        let (mut l2_w1, mut l2_w2) = self.filters[0].1.state();
+        let (mut r1_w1, mut r1_w2) = self.filters[1].0.state();
+        let (mut r2_w1, mut r2_w2) = self.filters[1].1.state();
+
+        while n > 0 {
+            let settled = l1_w1.abs() < 1e-30
+                && l1_w2.abs() < 1e-30
+                && l2_w1.abs() < 1e-30
+                && l2_w2.abs() < 1e-30
+                && (ch != 2
+                    || (r1_w1.abs() < 1e-30
+                        && r1_w2.abs() < 1e-30
+                        && r2_w1.abs() < 1e-30
+                        && r2_w2.abs() < 1e-30));
+            if settled {
+                (l1_w1, l1_w2, l2_w1, l2_w2) = (0.0, 0.0, 0.0, 0.0);
+                if ch == 2 {
+                    (r1_w1, r1_w2, r2_w1, r2_w2) = (0.0, 0.0, 0.0, 0.0);
+                }
+                self.filters[0].0.set_state(l1_w1, l1_w2);
+                self.filters[0].1.set_state(l2_w1, l2_w2);
+                self.filters[1].0.set_state(r1_w1, r1_w2);
+                self.filters[1].1.set_state(r2_w1, r2_w2);
+                self.advance_settled_silence(n);
+                return;
+            }
+            let until_frame = self.frame_len - self.frame_n;
+            let until_step = self.step_len - self.step_n;
+            let chunk = n.min(until_frame).min(until_step).min(256);
+            let mut power = 0.0_f64;
+            if ch == 2 {
+                for _ in 0..chunk {
+                    let l1_w0 = -c1.a1 * l1_w1 - c1.a2 * l1_w2;
+                    let l1_y = c1.b0 * l1_w0 + c1.b1 * l1_w1 + c1.b2 * l1_w2;
+                    l1_w2 = l1_w1;
+                    l1_w1 = l1_w0;
+                    let l2_w0 = l1_y - c2.a1 * l2_w1 - c2.a2 * l2_w2;
+                    let yl = c2.b0 * l2_w0 + c2.b1 * l2_w1 + c2.b2 * l2_w2;
+                    l2_w2 = l2_w1;
+                    l2_w1 = l2_w0;
+
+                    let r1_w0 = -c1.a1 * r1_w1 - c1.a2 * r1_w2;
+                    let r1_y = c1.b0 * r1_w0 + c1.b1 * r1_w1 + c1.b2 * r1_w2;
+                    r1_w2 = r1_w1;
+                    r1_w1 = r1_w0;
+                    let r2_w0 = r1_y - c2.a1 * r2_w1 - c2.a2 * r2_w2;
+                    let yr = c2.b0 * r2_w0 + c2.b1 * r2_w1 + c2.b2 * r2_w2;
+                    r2_w2 = r2_w1;
+                    r2_w1 = r2_w0;
+
+                    power += yl * yl + yr * yr;
+                }
+            } else {
+                for _ in 0..chunk {
+                    let l1_w0 = -c1.a1 * l1_w1 - c1.a2 * l1_w2;
+                    let l1_y = c1.b0 * l1_w0 + c1.b1 * l1_w1 + c1.b2 * l1_w2;
+                    l1_w2 = l1_w1;
+                    l1_w1 = l1_w0;
+                    let l2_w0 = l1_y - c2.a1 * l2_w1 - c2.a2 * l2_w2;
+                    let yl = c2.b0 * l2_w0 + c2.b1 * l2_w1 + c2.b2 * l2_w2;
+                    l2_w2 = l2_w1;
+                    l2_w1 = l2_w0;
+                    power += yl * yl;
+                }
+            }
+            self.commit_block(chunk, power);
+            n -= chunk;
+        }
+
+        self.filters[0].0.set_state(l1_w1, l1_w2);
+        self.filters[0].1.set_state(l2_w1, l2_w2);
+        self.filters[1].0.set_state(r1_w1, r1_w2);
+        self.filters[1].1.set_state(r2_w1, r2_w2);
+    }
+
+    /// Feeds `samples` (`ch` channels) through the meter in branchless chunks with
+    /// register-local biquad states.
+    #[inline]
+    fn feed<T: Copy>(&mut self, samples: &[T], ch: usize, value: impl Fn(T) -> f32) {
+        let c1 = self.filters[0].0.coeffs();
+        let c2 = self.filters[0].1.coeffs();
+        let (mut l1_w1, mut l1_w2) = self.filters[0].0.state();
+        let (mut l2_w1, mut l2_w2) = self.filters[0].1.state();
+
+        if ch == 2 {
+            let (mut r1_w1, mut r1_w2) = self.filters[1].0.state();
+            let (mut r2_w1, mut r2_w2) = self.filters[1].1.state();
+            let mut pairs = samples.as_chunks::<2>().0;
+            while !pairs.is_empty() {
+                let until_frame = self.frame_len - self.frame_n;
+                let until_step = self.step_len - self.step_n;
+                let chunk_len = pairs.len().min(until_frame).min(until_step);
+                let (chunk, rest) = pairs.split_at(chunk_len);
+                pairs = rest;
+                let mut power = 0.0_f64;
+                for &[left, right] in chunk {
+                    let xl = f64::from(value(left));
+                    let xr = f64::from(value(right));
+
+                    let l1_w0 = xl - c1.a1 * l1_w1 - c1.a2 * l1_w2;
+                    let l1_y = c1.b0 * l1_w0 + c1.b1 * l1_w1 + c1.b2 * l1_w2;
+                    l1_w2 = l1_w1;
+                    l1_w1 = l1_w0;
+                    let l2_w0 = l1_y - c2.a1 * l2_w1 - c2.a2 * l2_w2;
+                    let yl = c2.b0 * l2_w0 + c2.b1 * l2_w1 + c2.b2 * l2_w2;
+                    l2_w2 = l2_w1;
+                    l2_w1 = l2_w0;
+
+                    let r1_w0 = xr - c1.a1 * r1_w1 - c1.a2 * r1_w2;
+                    let r1_y = c1.b0 * r1_w0 + c1.b1 * r1_w1 + c1.b2 * r1_w2;
+                    r1_w2 = r1_w1;
+                    r1_w1 = r1_w0;
+                    let r2_w0 = r1_y - c2.a1 * r2_w1 - c2.a2 * r2_w2;
+                    let yr = c2.b0 * r2_w0 + c2.b1 * r2_w1 + c2.b2 * r2_w2;
+                    r2_w2 = r2_w1;
+                    r2_w1 = r2_w0;
+
+                    power += yl * yl + yr * yr;
+                }
+                self.commit_block(chunk_len, power);
+            }
+            self.filters[1].0.set_state(r1_w1, r1_w2);
+            self.filters[1].1.set_state(r2_w1, r2_w2);
+        } else {
+            let mut rest = samples;
+            while !rest.is_empty() {
+                let until_frame = self.frame_len - self.frame_n;
+                let until_step = self.step_len - self.step_n;
+                let chunk_len = rest.len().min(until_frame).min(until_step);
+                let (chunk, tail) = rest.split_at(chunk_len);
+                rest = tail;
+                let mut power = 0.0_f64;
+                for &x in chunk {
+                    let xl = f64::from(value(x));
+                    let l1_w0 = xl - c1.a1 * l1_w1 - c1.a2 * l1_w2;
+                    let l1_y = c1.b0 * l1_w0 + c1.b1 * l1_w1 + c1.b2 * l1_w2;
+                    l1_w2 = l1_w1;
+                    l1_w1 = l1_w0;
+                    let l2_w0 = l1_y - c2.a1 * l2_w1 - c2.a2 * l2_w2;
+                    let yl = c2.b0 * l2_w0 + c2.b1 * l2_w1 + c2.b2 * l2_w2;
+                    l2_w2 = l2_w1;
+                    l2_w1 = l2_w0;
+                    power += yl * yl;
+                }
+                self.commit_block(chunk_len, power);
             }
         }
+        self.filters[0].0.set_state(l1_w1, l1_w2);
+        self.filters[0].1.set_state(l2_w1, l2_w2);
+    }
+
+    /// Feeds the stereo `f32` mix in one pass: computes only the 100 ms loudness `steps` (the
+    /// mix never uses 20 ms `levels`) and returns the sample peak `max(|s|)`.
+    fn feed_mix_and_peak(&mut self, samples: &[f32]) -> f32 {
+        let c1 = self.filters[0].0.coeffs();
+        let c2 = self.filters[0].1.coeffs();
+        let (mut l1_w1, mut l1_w2) = self.filters[0].0.state();
+        let (mut l2_w1, mut l2_w2) = self.filters[0].1.state();
+        let (mut r1_w1, mut r1_w2) = self.filters[1].0.state();
+        let (mut r2_w1, mut r2_w2) = self.filters[1].1.state();
+
+        let pairs = samples.as_chunks::<2>().0;
+        let step_len = self.step_len;
+        self.steps.reserve(pairs.len() / step_len);
+        let mut peak = 0.0_f32;
+        let mut iter = pairs.chunks_exact(step_len);
+        for block in iter.by_ref() {
+            let mut power = 0.0_f64;
+            for &[left, right] in block {
+                peak = peak.max(left.abs()).max(right.abs());
+                let xl = f64::from(left);
+                let xr = f64::from(right);
+
+                let l1_w0 = xl - c1.a1 * l1_w1 - c1.a2 * l1_w2;
+                let l1_y = c1.b0 * l1_w0 + c1.b1 * l1_w1 + c1.b2 * l1_w2;
+                l1_w2 = l1_w1;
+                l1_w1 = l1_w0;
+                let l2_w0 = l1_y - c2.a1 * l2_w1 - c2.a2 * l2_w2;
+                let yl = c2.b0 * l2_w0 + c2.b1 * l2_w1 + c2.b2 * l2_w2;
+                l2_w2 = l2_w1;
+                l2_w1 = l2_w0;
+
+                let r1_w0 = xr - c1.a1 * r1_w1 - c1.a2 * r1_w2;
+                let r1_y = c1.b0 * r1_w0 + c1.b1 * r1_w1 + c1.b2 * r1_w2;
+                r1_w2 = r1_w1;
+                r1_w1 = r1_w0;
+                let r2_w0 = r1_y - c2.a1 * r2_w1 - c2.a2 * r2_w2;
+                let yr = c2.b0 * r2_w0 + c2.b1 * r2_w1 + c2.b2 * r2_w2;
+                r2_w2 = r2_w1;
+                r2_w1 = r2_w0;
+
+                power += yl * yl + yr * yr;
+            }
+            self.steps.push(power);
+        }
+        for &[left, right] in iter.remainder() {
+            peak = peak.max(left.abs()).max(right.abs());
+        }
+        self.filters[0].0.set_state(l1_w1, l1_w2);
+        self.filters[0].1.set_state(l2_w1, l2_w2);
+        self.filters[1].0.set_state(r1_w1, r1_w2);
+        self.filters[1].1.set_state(r2_w1, r2_w2);
+        peak
     }
 
     /// A meter for a track with `ch` channels at `sample_rate`, with the frame length of
@@ -503,15 +765,7 @@ fn measure(source: &SourcePcm<'_>, frames: usize, rule: &BalanceRule) -> Measure
     meter.levels.reserve(frames / meter.frame_len + 1);
     meter.steps.reserve(frames / meter.step_len + 1);
     source.for_each_run(frames, |run| match run {
-        Run::Silence(n) => {
-            for _ in 0..n {
-                if ch == 2 {
-                    meter.stereo(0.0, 0.0);
-                } else {
-                    meter.mono(0.0);
-                }
-            }
-        }
+        Run::Silence(n) => meter.feed_silence(n, ch),
         Run::I16(s) => meter.feed(s, ch, from_i16),
         Run::F32(s) => meter.feed(s, ch, |x| x),
     });
@@ -669,11 +923,10 @@ pub fn balance(
     }
 
     // The sum: its loudness from the 100 ms steps of the meter (kept for the result) and its
-    // peak.
+    // peak in a single pass.
     let mut meter = Meter::new(sample_rate, 2, rule);
-    meter.feed(&mix, 2, |x| x);
+    let sum_peak = meter.feed_mix_and_peak(&mix);
     let sum = integrated(&meter.steps, meter.step_len, 1.0);
-    let sum_peak = mix.iter().fold(0f32, |m, s| m.max(s.abs()));
     let sum_lufs = sum.is_finite().then_some(sum);
     let mut gain_db = sum_lufs.map_or(0.0, |s| {
         (rule.mix_lufs - s).clamp(rule.mix_gain_db.0, rule.mix_gain_db.1)
@@ -682,16 +935,33 @@ pub fn balance(
     // A count over this many values is a share over the limit.
     let stop_above = (rule.limiter_share * total as f64).floor() as usize;
     let mut shares = Vec::new();
-    loop {
-        let count = limiter_changes(
-            &mix,
-            2,
-            sample_rate,
-            rule.ceiling,
-            linear(gain_db),
-            rule.changed_by,
-            stop_above,
-        );
+    let mut first_hint = 0usize;
+    let monotonic = rule.step_db >= 0.0;
+    let last_first_over = loop {
+        let scale = linear(gain_db);
+        let (count, first_over) = if sum_peak * scale <= rule.ceiling.next_down() {
+            (
+                LimiterCount {
+                    changed: 0,
+                    complete: true,
+                },
+                None,
+            )
+        } else {
+            limiter_changes_from(
+                &mix,
+                2,
+                sample_rate,
+                rule.ceiling,
+                scale,
+                rule.changed_by,
+                stop_above,
+                if monotonic { first_hint } else { 0 },
+            )
+        };
+        if monotonic && let Some(frame) = first_over {
+            first_hint = frame;
+        }
         let share = if total == 0 {
             0.0
         } else {
@@ -703,13 +973,15 @@ pub fn balance(
         });
         if (count.complete && share <= rule.limiter_share) || shares.len() > rule.max_steps as usize
         {
-            break;
+            break first_over;
         }
         gain_db -= rule.step_db;
-    }
+    };
     let scale = linear(gain_db);
-    for s in &mut mix {
-        *s *= scale;
+    if scale != 1.0 {
+        for s in &mut mix {
+            *s *= scale;
+        }
     }
     let unchanged = shares.last().is_some_and(|s| s.complete && s.share == 0.0);
     let (result, peak) = if unchanged {
@@ -724,7 +996,9 @@ pub fn balance(
         };
         (integrated(&meter.steps, meter.step_len, power), peak)
     } else {
-        limit(&mut mix, 2, sample_rate, rule.ceiling);
+        if let Some(first) = last_first_over {
+            limit_from(&mut mix, 2, sample_rate, rule.ceiling, first);
+        }
         measure_loudness(&mix, sample_rate, 2)?
     };
     let report = BalanceReport {
