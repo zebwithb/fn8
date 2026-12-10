@@ -27,6 +27,7 @@ const ADVANCED_ROWS = ["Size", "Floor", "Max FPS", "Audio bitrate", "Speed", "GP
 const BALANCE_TIP = "fn8 makes the game, the voices and the music about equally loud in each saved clip.";
 const LOUDNESS_TIP = "fn8 sets each saved clip to a common loudness.";
 const LOUDNESS_BALANCED_TIP = "Balance already sets the loudness of each clip.";
+const MOTION_TIP = "Short moves when a state changes, and Windows reduced motion turns them off.";
 
 const deadline = setTimeout(() => {
   console.error(`Time limit of ${TIME_LIMIT_MS / 1000} s reached.`);
@@ -165,6 +166,26 @@ try {
   expect(await balance.isDisabled(), "audio off: Balance is enabled");
   expect(await loudness.isDisabled(), "audio off: Loudness is enabled");
   console.log(`settings-check: Audio ${audioRows.length} rows, Balance on and off, audio off disables Balance and Loudness`);
+
+  // 6. Settings > App: the switch Motion below Theme.
+  await page.evaluate(() => (location.hash = "#/settings/app"));
+  await page.locator(".settings-group[aria-label=App] .setting").first().waitFor();
+  const appRows = await rows(page);
+  const themeIdx = appRows.indexOf("Theme");
+  expect(themeIdx >= 0 && appRows[themeIdx + 1] === "Motion", `App: expected Motion directly below Theme, got ${JSON.stringify(appRows)}`);
+  const motionSwitch = page.getByRole("switch", { name: "Motion", exact: true });
+  expect((await motionSwitch.isChecked()) === true, "Motion is off by default");
+  expect((await tooltip(page, "Motion")) === MOTION_TIP, `Motion tooltip: ${await tooltip(page, "Motion")}`);
+  expect((await page.evaluate(() => document.documentElement.dataset.motion)) === "on", "data-motion is not 'on' by default");
+  await motionSwitch.uncheck({ force: true });
+  await page.waitForFunction(async () => (await window.fn8Mock!.readConfig()).ui.motion === false);
+  expect((await page.evaluate(() => document.documentElement.dataset.motion)) === "off", "Motion off did not set data-motion='off'");
+  expect((await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--dur-screen").trim())) === "0ms", "Motion off did not zero --dur-screen");
+  await motionSwitch.check({ force: true });
+  await page.waitForFunction(async () => (await window.fn8Mock!.readConfig()).ui.motion === true);
+  expect((await page.evaluate(() => document.documentElement.dataset.motion)) === "on", "Motion on did not restore data-motion='on'");
+  expect((await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--dur-screen").trim())) === "180ms", "Motion on did not restore --dur-screen=180ms");
+  console.log(`settings-check: App ${appRows.length} rows, Motion below Theme, off/on updates data-motion and tokens immediately`);
 } catch (err) {
   failures.push(`step: ${err instanceof Error ? err.message.split("\n")[0] : String(err)}`);
 } finally {

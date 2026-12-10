@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
 
   import { app, lastSettingsSection, loadConfig, showSnack, toggleQueue, watchExports, watchModel, watchPcCheck, watchStatus, watchUpdates } from "./lib/app.svelte";
   import { backend } from "./lib/backend";
+  import { skipScreenTransition, startScreenTransition } from "./lib/motion";
   import Snackbar from "./lib/components/Snackbar.svelte";
   import TopBar from "./lib/components/TopBar.svelte";
   import Editor from "./lib/screens/Editor.svelte";
@@ -35,12 +36,17 @@
   let systemDark = $state(matchMedia("(prefers-color-scheme: dark)").matches);
 
   const theme = $derived(app.config?.ui.theme ?? "dark");
+  const motion = $derived(app.config?.ui.motion ?? true);
   const dark = $derived(theme === "dark" || (theme === "system" && systemDark));
   const tab = $derived(route.screen === "settings" ? "settings" : route.screen === "setup" ? "setup" : "library");
 
   $effect(() => {
     document.documentElement.dataset.theme = dark ? "dark" : "light";
     void backend.setFrameTheme(dark).catch(() => {});
+  });
+
+  $effect(() => {
+    document.documentElement.dataset.motion = motion ? "on" : "off";
   });
 
   /** Global keys: Ctrl+1 Library, Ctrl+, Settings, ? the Keys list, Q the queue, Esc closes the Keys list. */
@@ -56,16 +62,45 @@
       toggleQueue();
       if (!app.queueOpen) document.querySelector<HTMLElement>(".queue-btn")?.focus();
     } else if (event.key === "Escape" && app.keysOpen) app.keysOpen = false;
-    else return;
+    else if (event.key === "Escape" && route.screen !== "editor" && parse(location.hash).screen === "editor") {
+      location.hash = "#/library";
+    } else return;
     event.preventDefault();
     event.stopImmediatePropagation();
   }
 
   onMount(() => {
     const onHash = () => {
-      route = parse(location.hash);
-      app.keysOpen = false;
-      app.queueOpen = false;
+      const prev = route;
+      const next = parse(location.hash);
+      const toEditor = prev.screen === "library" && next.screen === "editor";
+      const toLibrary = prev.screen === "editor" && next.screen === "library";
+      const clipPath = toEditor ? next.path : toLibrary ? prev.path : null;
+      startScreenTransition(
+        async () => {
+          route = next;
+          app.keysOpen = false;
+          app.queueOpen = false;
+          await tick();
+        },
+        {
+          morph: toEditor || toLibrary,
+          fromEl: () =>
+            toEditor && clipPath
+              ? document.querySelector(`.clip-card[data-path="${CSS.escape(clipPath)}"] .thumb`)
+              : toLibrary
+                ? document.querySelector(".editor .picture")
+                : null,
+          findToEl: () => {
+            const el = toEditor
+              ? document.querySelector(".editor .picture")
+              : toLibrary && clipPath
+                ? document.querySelector(`.clip-card[data-path="${CSS.escape(clipPath)}"] .thumb`)
+                : null;
+            return el && el.getBoundingClientRect().width > 0 ? el : null;
+          },
+        },
+      );
     };
     const scheme = matchMedia("(prefers-color-scheme: dark)");
     const onScheme = () => (systemDark = scheme.matches);
@@ -99,6 +134,7 @@
       stopModel();
       stopPcCheck();
       stopLibrary();
+      skipScreenTransition();
     };
   });
 </script>

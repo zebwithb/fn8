@@ -1,10 +1,12 @@
 <script lang="ts">
+  import { flip } from "svelte/animate";
   import { onMount, tick } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
 
   import { app, claimJob, CONFIRM_MS, doneSnack, errorText, markReverted, runPcCheck, showSnack } from "../app.svelte";
   import { modeOf, noVideoView } from "../buffer";
   import { backend } from "../backend";
+  import { cardShutterIn, easeOut, motionDuration } from "../motion";
   import CapMeter from "../components/CapMeter.svelte";
   import ClipCard from "../components/ClipCard.svelte";
   import Help from "../components/Help.svelte";
@@ -95,6 +97,9 @@
   let renamingPath = $state<string | null>(null);
   let copiedPath = $state<string | null>(null);
   const newPaths = new SvelteSet<string>();
+  /** True briefly during an F8 / highlight save refresh so sibling cards FLIP-shift into their new grid cells. */
+  let flipGrid = $state(false);
+  let flipTimer: number | undefined;
   /** The export job of each card with a Fit (`-1` while the queue takes it), for its foot and its Cancel. */
   const fitJobs = new SvelteMap<string, number>();
   let lastDeleted: ClipMeta[] = [];
@@ -141,7 +146,7 @@
     return { game, favorites_only: favoritesOnly && list === "clips", query: query.trim() || null, sort, list };
   }
 
-  async function refresh() {
+  async function refresh(arrivalPaths: string[] = []) {
     try {
       const [found, everything, usageNow, storageNow] = await Promise.all([
         backend.listClips(filter()),
@@ -150,6 +155,12 @@
         backend.storageUsage(),
       ]);
       readyThumbs.fill(found, everything);
+      if (arrivalPaths.length > 0) {
+        flipGrid = true;
+        clearTimeout(flipTimer);
+        flipTimer = window.setTimeout(() => (flipGrid = false), motionDuration("move") + 50);
+        for (const p of arrivalPaths) flash(newPaths, p);
+      }
       clips = found;
       all = everything;
       usage = usageNow;
@@ -464,9 +475,8 @@
     const fresh = known === null ? [] : done.filter((job) => !known.has(job.id));
     if (fresh.length === 0) return;
     // The card of the result shows the frame of a new clip for 2 s (spec section 16.8 rule 6).
-    void refresh().then(() => {
-      for (const job of fresh) if (job.state.kind === "done") flash(newPaths, job.state.clip.path);
-    });
+    const paths = fresh.flatMap((job) => (job.state.kind === "done" ? [job.state.clip.path] : []));
+    void refresh(paths);
   });
 
   function toggle(clip: ClipMeta) {
@@ -612,15 +622,13 @@
   onMount(() => {
     const stop = backend.onEvent(async (event) => {
       if (event.type === "clip_saved") {
-        await refresh();
-        flash(newPaths, event.path);
+        await refresh([event.path]);
         const clip = all.find((c) => c.path === event.path);
         if (clip && isOver(clip)) overNotice = clip;
       } else if (event.type === "highlight_saved") {
         // No snackbar and no sound (spec section 20.8): the new card is the sign. A replaced card
         // goes away, and the counts and the meter follow.
-        await refresh();
-        flash(newPaths, event.path);
+        await refresh([event.path]);
       } else if (event.type === "recorder_error") {
         saveError = event.message;
       } else if (event.type === "thumb_ready") {
@@ -634,6 +642,7 @@
     window.addEventListener("keydown", onWindowKey);
     return () => {
       stop();
+      clearTimeout(flipTimer);
       window.removeEventListener("keydown", onWindowKey);
     };
   });
@@ -686,7 +695,7 @@
         {#if storage.cap_bytes !== null}
           {@const percent = Math.min(100, (storage.used_bytes / storage.cap_bytes) * 100)}
           <div class="progress" role="progressbar" aria-label="Storage" aria-valuenow={Math.round(percent)} aria-valuemin="0" aria-valuemax="100">
-            <div class="progress-fill" style:width="{percent}%"></div>
+            <div class="progress-fill" style:--progress={percent / 100}></div>
           </div>
         {/if}
       </div>
@@ -862,34 +871,41 @@
             aria-label={grouped ? group.label : "Clips"}
           >
             {#each group.clips as clip (clip.path)}
-              <ClipCard
-                {clip}
-                limit={clip.limit_bytes}
-                {query}
-                selected={selected.has(clip.path)}
-                expiring={expiring.has(clip.path)}
-                isNew={newPaths.has(clip.path)}
-                copied={copiedPath === clip.path}
-                fit={fitOf(clip)}
-                renaming={renamingPath === clip.path}
-                focusable={focusPath === clip.path}
-                menu={menuPath === clip.path ? menuFor(clip) : null}
-                onactivate={(event) => activate(clip, event)}
-                onfavorite={() => favorite([clip])}
-                onmore={() => (menuPath = menuPath === clip.path ? null : clip.path)}
-                onmenuclose={(chosen) => {
-                  menuPath = null;
-                  if (!chosen) void focusCard(clip.path);
-                }}
-                oncopy={() => copy([clip.path])}
-                onkeep={() => keep([clip])}
-                onfit={() => fit([clip])}
-                oncancelfit={() => cancelFit(clip)}
-                onrename={(title) => rename(clip, title)}
-                ondragstart={(event) => dragStart(clip, event)}
-                onfocus={() => (focusPath = clip.path)}
-                onkeydown={(event: KeyboardEvent) => onGridKey(event, clip)}
-              />
+              <div
+                class="clip-slot"
+                role="presentation"
+                animate:flip={{ duration: () => (flipGrid ? motionDuration("move") : 0), easing: easeOut }}
+                in:cardShutterIn={{ enabled: newPaths.has(clip.path) }}
+              >
+                <ClipCard
+                  {clip}
+                  limit={clip.limit_bytes}
+                  {query}
+                  selected={selected.has(clip.path)}
+                  expiring={expiring.has(clip.path)}
+                  isNew={newPaths.has(clip.path)}
+                  copied={copiedPath === clip.path}
+                  fit={fitOf(clip)}
+                  renaming={renamingPath === clip.path}
+                  focusable={focusPath === clip.path}
+                  menu={menuPath === clip.path ? menuFor(clip) : null}
+                  onactivate={(event) => activate(clip, event)}
+                  onfavorite={() => favorite([clip])}
+                  onmore={() => (menuPath = menuPath === clip.path ? null : clip.path)}
+                  onmenuclose={(chosen) => {
+                    menuPath = null;
+                    if (!chosen) void focusCard(clip.path);
+                  }}
+                  oncopy={() => copy([clip.path])}
+                  onkeep={() => keep([clip])}
+                  onfit={() => fit([clip])}
+                  oncancelfit={() => cancelFit(clip)}
+                  onrename={(title) => rename(clip, title)}
+                  ondragstart={(event) => dragStart(clip, event)}
+                  onfocus={() => (focusPath = clip.path)}
+                  onkeydown={(event: KeyboardEvent) => onGridKey(event, clip)}
+                />
+              </div>
             {/each}
           </div>
         {/each}

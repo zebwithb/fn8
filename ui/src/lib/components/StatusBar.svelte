@@ -48,7 +48,7 @@
         bind:this={queueButton}
         onclick={() => toggleQueue()}
         >Queue{#if queue.kind === "todo"}<span class="queue-count" data-content>{queue.count}</span><span class="queue-meter" aria-hidden="true"
-              ><span class="queue-meter-fill" style:width="{queue.percent}%"></span></span
+              ><span class="queue-meter-fill" style:--progress={queue.percent / 100}></span></span
             ><span data-content>{queue.percent}%</span>{:else if queue.kind === "waiting"}<span class="queue-count" data-content>{queue.count}</span><Icon
               name="more"
             />{:else if queue.kind === "failed"}<Icon name="cross" /><span data-content>{queue.count}</span>{:else if queue.kind === "done"}<Icon

@@ -372,6 +372,177 @@ def css_problems(files: dict[str, str]) -> list[str]:
     return problems
 
 
+# ---------------------------------------------------------------- 2b. motion (spec section 23.7 + 23.10 answer 4)
+
+MOTION_ALLOWED_PROPS = {"transform", "opacity", "clip-path", "none"}
+MOTION_DURATION_TOKENS = ("--dur-fast", "--dur-enter", "--dur-exit", "--dur-move", "--dur-screen")
+MOTION_STATE_LIFETIMES = {"--dur-instant", "--dur-confirm", "--dur-snackbar", "--dur-undo", "--dur-tray-flash"}
+MOTION_MAX_MS = 300.0
+TIMELINE_SELECTOR_RE = re.compile(
+    r"(?:^|[\s,>+~(])(?:\.timeline\b|\.tl-|\.lane(?:[\s.,:>+~[]|$)|\.spk-|\.sub-bar|\.sub-end|\.fold-btn|\.panel-tab|\.filmstrip|\.playhead|\.handle\b|\.ruler\b|\.wave\b|\.cut-|\.speed\b|\.text-bar|\.highlight-mark|\.highlight-line)"
+)
+HOVER_ACTIVE_RE = re.compile(r":hover\b|:active\b|\.is-hover\b")
+LITERAL_TIME_RE = re.compile(r"(?<![a-zA-Z0-9_-])(\d*\.?\d+)(ms|s)\b", re.I)
+RAW_TIMING_RE = re.compile(r"\b(?:cubic-bezier\s*\(|steps\s*\(|ease-in-out|ease-in|ease-out|ease)\b")
+KEYFRAMES_RE = re.compile(r"@keyframes\s+([a-zA-Z0-9_-]+)\s*\{((?:[^{}]|\{[^{}]*\})*)\}", re.S)
+
+
+def parse_ms(value: str) -> float | None:
+    match = re.fullmatch(r"\s*(\d*\.?\d+)(ms|s)\s*", value, re.I)
+    if not match:
+        return None
+    amount = float(match.group(1))
+    return amount * 1000.0 if match.group(2).lower() == "s" else amount
+
+
+def iter_css_rules(css: str) -> list[tuple[str, str]]:
+    """Returns top-level and nested (selector, body) pairs, excluding @keyframes inner frames."""
+    no_kf = KEYFRAMES_RE.sub("", css)
+    return [(sel.strip(), body) for sel, body in RULE.findall(no_kf)]
+
+
+def motion_problems(files: dict[str, str]) -> list[str]:
+    """Checks the static motion rules of spec section 23.7 and 23.10 answer 4 across CSS files.
+
+    `files` maps file name (e.g. 'tokens.css', 'components.css', 'app.css', 'Timeline.svelte') to CSS text.
+    """
+    problems: list[str] = []
+
+    for name, raw in files.items():
+        text = strip_comments(raw)
+        is_tokens = name.endswith("tokens.css")
+        is_timeline_file = name in ("Timeline.svelte", "SubtitlesPanel.svelte")
+
+        # Rule 5 (motion-reduced) & Rule 2 (motion-duration token bounds) on tokens.css
+        if is_tokens:
+            root_tokens = parse_block(text, ":root") if ":root" in text else {}
+            screen_ms = parse_ms(root_tokens.get("--dur-screen", ""))
+            for tok, val in root_tokens.items():
+                if not tok.startswith("--dur-") or tok in MOTION_STATE_LIFETIMES:
+                    continue
+                ms = parse_ms(val)
+                if ms is None:
+                    problems.append(f"motion-duration: {name}: {tok} has non-time value '{val}'")
+                    continue
+                if ms > MOTION_MAX_MS:
+                    problems.append(f"motion-duration: {name}: {tok} is {val}, above {int(MOTION_MAX_MS)}ms")
+                if screen_ms is not None and ms > screen_ms:
+                    problems.append(f"motion-duration: {name}: {tok} ({val}) exceeds --dur-screen ({root_tokens['--dur-screen']})")
+
+            rm_match = re.search(r"@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)\s*\{((?:[^{}]|\{[^{}]*\})*)\}", text, flags=re.S)
+            if not rm_match:
+                problems.append(f"motion-reduced: {name}: missing @media (prefers-reduced-motion: reduce) block")
+            else:
+                rm_body = rm_match.group(1)
+                for tok in MOTION_DURATION_TOKENS:
+                    if not re.search(rf"{re.escape(tok)}\s*:\s*0m?s\b", rm_body):
+                        problems.append(f"motion-reduced: {name}: {tok} is not set to 0ms in @media (prefers-reduced-motion: reduce)")
+
+            off_match = re.search(r':root\[data-motion="off"\]\s*\{([^}]*)\}', text, flags=re.S)
+            if not off_match:
+                problems.append(f"motion-reduced: {name}: missing :root[data-motion=\"off\"] block")
+            else:
+                off_body = off_match.group(1)
+                for tok in MOTION_DURATION_TOKENS:
+                    if not re.search(rf"{re.escape(tok)}\s*:\s*0m?s\b", off_body):
+                        problems.append(f"motion-reduced: {name}: {tok} is not set to 0ms in :root[data-motion=\"off\"]")
+
+        # Rule 4 (motion-curve): check every cubic-bezier for overshoot (0 <= y1, y2 <= 1)
+        for bm in re.finditer(r"cubic-bezier\(\s*([-\d.]+)\s*,\s*([-\d.]+)\s*,\s*([-\d.]+)\s*,\s*([-\d.]+)\s*\)", text):
+            y1, y2 = float(bm.group(2)), float(bm.group(4))
+            if not (0.0 <= y1 <= 1.0 and 0.0 <= y2 <= 1.0):
+                problems.append(f"motion-curve: {name}: overshoot curve {bm.group(0)} (y1={y1}, y2={y2})")
+
+        # Rule 3 (motion-idle): no `infinite` anywhere in animation rules
+        for decl in re.finditer(r"\b(animation(?:-iteration-count)?)\s*:\s*([^;{}]+)", text):
+            if re.search(r"\binfinite\b", decl.group(2)):
+                problems.append(f"motion-idle: {name}: '{decl.group(1)}: {decl.group(2).strip()}' uses infinite")
+
+        # Inspect @keyframes blocks: Rule 1 (motion-property) and Rule 6 (motion-grayscale)
+        for km in KEYFRAMES_RE.finditer(text):
+            kname, kbody = km.group(1), km.group(2)
+            for decl in re.finditer(r"([a-z-]+)\s*:\s*([^;{}]+)", kbody):
+                prop, val = decl.group(1).strip(), decl.group(2).strip()
+                if prop not in MOTION_ALLOWED_PROPS:
+                    problems.append(f"motion-property: {name}: @keyframes {kname} animates '{prop}'")
+                if prop in ("box-shadow", "filter", "backdrop-filter") and val != "none":
+                    problems.append(f"motion-grayscale: {name}: @keyframes {kname} introduces '{prop}: {val}'")
+                for lit in hue_literals(val):
+                    problems.append(f"motion-grayscale: {name}: @keyframes {kname} introduces hue {lit}")
+            if is_timeline_file:
+                problems.append(f"motion-timeline-instant: {name}: @keyframes {kname} is not allowed in timeline styles")
+
+        # Inspect regular rules
+        for selector, body in iter_css_rules(text):
+            decls = [(m.group(1).strip(), m.group(2).strip()) for m in re.finditer(r"([a-z-]+)\s*:\s*([^;{}]+)", body)]
+            is_vt = "::view-transition" in selector
+            is_hover_active = bool(HOVER_ACTIVE_RE.search(selector))
+            is_timeline_sel = is_timeline_file or bool(TIMELINE_SELECTOR_RE.search(selector))
+
+            for prop, val in decls:
+                if is_vt:
+                    if prop in ("box-shadow", "filter", "backdrop-filter") and val != "none":
+                        problems.append(f"motion-grayscale: {name}: '{selector}' introduces '{prop}: {val}'")
+                    for lit in hue_literals(val):
+                        problems.append(f"motion-grayscale: {name}: '{selector}' introduces hue {lit}")
+
+                if prop in ("transition", "transition-property"):
+                    if val != "none":
+                        if is_timeline_sel:
+                            problems.append(f"motion-timeline-instant: {name}: '{selector}' declares '{prop}: {val}'")
+                        for part in val.split(","):
+                            toks = part.strip().split()
+                            if not toks:
+                                continue
+                            target = toks[0]
+                            if target not in MOTION_ALLOWED_PROPS:
+                                problems.append(f"motion-property: {name}: '{selector}' transitions '{target}' in '{val}'")
+
+                if prop in ("transition", "transition-duration", "animation", "animation-duration"):
+                    if is_timeline_sel and val != "none":
+                        if not (prop.endswith("-duration") and parse_ms(val) == 0.0):
+                            problems.append(f"motion-timeline-instant: {name}: '{selector}' declares '{prop}: {val}'")
+                    if is_hover_active and val != "none":
+                        has_nonzero = bool(re.search(r"var\(--dur-(?!instant\b)[a-z-]+\)", val)) or any(
+                            float(tm.group(1)) > 0 for tm in LITERAL_TIME_RE.finditer(val)
+                        )
+                        if has_nonzero or (prop == "animation" and val != "none"):
+                            problems.append(f"motion-instant-input: {name}: '{selector}' declares '{prop}: {val}'")
+                    if not is_tokens:
+                        for tm in LITERAL_TIME_RE.finditer(val):
+                            if float(tm.group(1)) > 0:
+                                problems.append(f"motion-duration: {name}: '{selector}' uses literal duration '{tm.group(0)}' instead of a --dur-* token")
+                        stripped = re.sub(r"var\(--[a-z0-9-]+\)", "", val)
+                        if RAW_TIMING_RE.search(stripped):
+                            problems.append(f"motion-curve: {name}: '{selector}' uses raw timing curve in '{prop}: {val}' instead of a --ease-* token")
+
+                if prop in ("transition-timing-function", "animation-timing-function") and not is_tokens:
+                    stripped = re.sub(r"var\(--[a-z0-9-]+\)", "", val)
+                    if RAW_TIMING_RE.search(stripped):
+                        problems.append(f"motion-curve: {name}: '{selector}' uses raw timing curve '{val}' instead of a --ease-* token")
+
+    return problems
+
+
+def load_ui_style_files() -> dict[str, str]:
+    """Loads the app's CSS files and timeline component <style> blocks for motion checks."""
+    repo = DESIGN.parent
+    styles = repo / "ui" / "src" / "styles"
+    out: dict[str, str] = {}
+    for fname in ("tokens.css", "components.css", "app.css"):
+        path = styles / fname
+        if path.exists():
+            out[fname] = path.read_text(encoding="utf-8")
+    for svelte_name in ("Timeline.svelte", "SubtitlesPanel.svelte"):
+        path = repo / "ui" / "src" / "lib" / "components" / svelte_name
+        if path.exists():
+            raw = path.read_text(encoding="utf-8")
+            style_blocks = "\n".join(re.findall(r"<style[^>]*>(.*?)</style>", raw, flags=re.S))
+            if style_blocks.strip():
+                out[svelte_name] = style_blocks
+    return out
+
+
 # ---------------------------------------------------------------- 3. build
 
 
@@ -1927,6 +2098,9 @@ def inspect_page(browser, url: str, theme: str, stack: str, shot: Path | None = 
         is_sheet = page.evaluate("() => document.body.hasAttribute('data-sheet')")
         found, boxes = page.evaluate(PAGE_TEST, [ALLOWED_CHARACTERS, NO_OVERFLOW_X, NO_OVERFLOW_Y, is_sheet, WIDTH, HEIGHT, stack, WORD_LIMITS])
         problems += found
+        mount_anims = page.evaluate("() => document.getAnimations().filter(a => a.playState === 'running').length")
+        if mount_anims > 0:
+            problems.append(f"motion-no-load-stagger: {mount_anims} running animation(s) on initial mount")
         png = page.screenshot(full_page=bool(is_sheet))
         pixel_problem = hue_pixel_problem(png, boxes)
         if pixel_problem:
@@ -3238,6 +3412,45 @@ def self_test(browser, folder: Path) -> list[str]:
         "color literal",
     )
 
+    # 2b. motion (spec section 23.7 + 23.10 answer 4: 9 rules, each with its self-test bad input)
+    ui_styles = load_ui_style_files()
+    expect("the real UI styles (motion)", motion_problems(ui_styles), None)
+    expect("motion-property: width transition", motion_problems({**ui_styles, "app.css": ui_styles["app.css"] + "\n.progress-fill { transition: width var(--dur-fast) linear; }\n"}), "motion-property:")
+    expect("motion-property: all transition", motion_problems({**ui_styles, "app.css": ui_styles["app.css"] + "\n.card { transition: all var(--dur-enter) linear; }\n"}), "motion-property:")
+    expect("motion-duration: literal 400ms", motion_problems({**ui_styles, "app.css": ui_styles["app.css"] + "\n.menu { transition: opacity 400ms linear; }\n"}), "motion-duration:")
+    expect("motion-duration: token over 300ms", motion_problems({**ui_styles, "tokens.css": ui_styles["tokens.css"].replace("--dur-screen: 180ms;", "--dur-screen: 450ms;")}), "motion-duration:")
+    expect("motion-idle: infinite animation", motion_problems({**ui_styles, "app.css": ui_styles["app.css"] + "\n@keyframes blink { 50% { opacity: 0.4; } } .status { animation: blink var(--dur-fast) linear infinite; }\n"}), "motion-idle:")
+    expect("motion-curve: overshoot bezier", motion_problems({**ui_styles, "tokens.css": ui_styles["tokens.css"].replace("cubic-bezier(0.2, 0, 0, 1)", "cubic-bezier(0.34, 1.56, 0.64, 1)")}), "motion-curve:")
+    expect("motion-curve: raw ease-out outside tokens.css", motion_problems({**ui_styles, "app.css": ui_styles["app.css"] + "\n.menu { transition: opacity var(--dur-enter) ease-out; }\n"}), "motion-curve:")
+    expect("motion-reduced: missing --dur-move: 0ms", motion_problems({**ui_styles, "tokens.css": ui_styles["tokens.css"].replace("    --dur-move: 0ms;\n", "")}), "motion-reduced:")
+    expect("motion-grayscale: blue in @keyframes", motion_problems({**ui_styles, "app.css": ui_styles["app.css"] + "\n@keyframes flash { from { color: #3b82f6; } to { color: #ffffff; } }\n"}), "motion-grayscale:")
+    expect("motion-instant-input: hover transition", motion_problems({**ui_styles, "app.css": ui_styles["app.css"] + "\n.btn:hover { transition: opacity var(--dur-fast) linear; }\n"}), "motion-instant-input:")
+    expect("motion-timeline-instant: transition on timeline", motion_problems({**ui_styles, "app.css": ui_styles["app.css"] + "\n.fold-btn .ico { transition: transform var(--dur-fast) var(--ease-out); }\n"}), "motion-timeline-instant:")
+    # Browser self-test for motion-no-load-stagger (rule 8)
+    stagger_page = folder / "case-stagger.html"
+    stagger_page.write_text(
+        FIXTURE.format(
+            v2=V2.as_uri(),
+            body='<style>@keyframes card-in { from { opacity: 0; } to { opacity: 1; } } .clip-card { animation: card-in 5s linear; }</style><div class="clip-card">Card</div>',
+        ),
+        encoding="utf-8",
+    )
+    expect("motion-no-load-stagger: entrance animation on mount", inspect_page(browser, stagger_page.as_uri(), "dark", font_stack(tokens)), "motion-no-load-stagger:")
+    # Browser self-test for motion-reduced (rule 5 computed 0ms under emulate_media)
+    rm_page = browser.new_page(viewport={"width": WIDTH, "height": HEIGHT})
+    try:
+        rm_page.emulate_media(reduced_motion="reduce")
+        rm_html = folder / "case-reduced.html"
+        rm_html.write_text(FIXTURE.format(v2=V2.as_uri(), body="<p>OK</p>"), encoding="utf-8")
+        rm_page.goto(rm_html.as_uri(), wait_until="load")
+        rm_vals = rm_page.evaluate(
+            '() => ["--dur-fast", "--dur-enter", "--dur-exit", "--dur-move", "--dur-screen"].map(k => [k, getComputedStyle(document.documentElement).getPropertyValue(k).trim()])'
+        )
+        rm_probs = [f"motion-reduced: {k}={v}" for k, v in rm_vals if v not in ("0ms", "0s")]
+        expect("motion-reduced: all 5 tokens compute to 0ms under reduced motion", rm_probs, None)
+    finally:
+        rm_page.close()
+
     # 3. build
     stale = folder / "stale"
     shutil.copytree(SCREENS, stale)
@@ -3331,6 +3544,9 @@ def main() -> int:
     }
     uses = sum(len(re.findall(r"var\(--", files[name])) for name in COMPONENT_FILES)
     section("css", css_problems(files), [f"{' and '.join(COMPONENT_FILES)}: {uses} token uses, no color literal, no radius"])
+
+    ui_styles = load_ui_style_files()
+    section("motion", motion_problems(ui_styles), [f"{len(ui_styles)} UI style sources checked against 9 motion rules"])
 
     section("build", build_problems(SCREENS), [])
 

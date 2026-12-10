@@ -3,6 +3,7 @@
 
   import { duration, fileName, format, limitMb, mb, timeOfDay } from "../format";
   import { cardLabel, isListed } from "../highlights";
+  import { isMotionEnabled } from "../motion";
   import type { ClipMeta } from "../types";
   import Highlight from "./Highlight.svelte";
   import Icon from "./Icon.svelte";
@@ -213,7 +214,7 @@
       <div class="card-progress">
         <span data-content>{Math.round(fit.part * 100)}%</span>
         <div class="progress" role="progressbar" aria-valuenow={Math.round(fit.part * 100)} aria-valuemin="0" aria-valuemax="100" aria-label="Fit {limitMb(limit ?? 0)} MB">
-          <div class="progress-fill" style:width="{fit.part * 100}%"></div>
+          <div class="progress-fill" style:--progress={fit.part}></div>
         </div>
       </div>
     {/if}
@@ -254,7 +255,7 @@
         >
       {:else if copied}
         <button class="btn" type="button" tabindex={inner} aria-live="polite" onclick={(event) => event.stopPropagation()}
-          ><Icon name="check" />Copied</button
+          ><span class="copied-ico" class:is-entering={isMotionEnabled()}><Icon name="check" /></span>Copied</button
         >
       {:else}
         <button

@@ -1038,6 +1038,7 @@ fn old_settings_survive_the_advanced_settings() {
             "subtitles.auto",
             "subtitles.own_name",
             "subtitles.remember_voices",
+            "ui.motion",
             "ui.subtitles_workspace",
             "ui.wait_for_game",
         ],

@@ -144,10 +144,11 @@ One line of 36 px: a mark, a title of 1 to 3 words, data (optional), a help glyp
 
 ### 3.11 Motion
 
-1. Hover, press, focus, menus, tooltips and screen changes have no animation (0 ms).
-2. Only a progress fill moves (100 ms, linear). With `prefers-reduced-motion: reduce` it does not move.
-3. The times of `design/spec.md` for states stay: 2 s for `Copied` and for a new card, 4 s for a snackbar, 8 s with `Undo`.
-4. Proposal (waiting for the owner): section 23 replaces this section when the owner approves it and WP-MO2 builds it.
+1. Hover, press, focus, selection, drag, initial load, scroll and the timeline (folds, workspace swap, panel tabs) have no animation (`--dur-instant: 0ms`).
+2. Only the 7 state-change places of section 23.3 (places 1 to 6 and 8) move, using only compositor properties (`transform`, `opacity`, `clip-path`), the 8 `Quick` motion tokens of section 23.1, and zero idle loops.
+3. Every animation is interruptible and never blocks input.
+4. `prefers-reduced-motion: reduce` and `Motion: Off` (`ui.motion = false` in Settings > App) set all 5 animated duration tokens to `0ms`.
+5. State lifetimes stay unchanged: 2 s for `Copied` and a new card (`--dur-confirm`), 4 s for a snackbar (`--dur-snackbar`), 8 s with `Undo` (`--dur-undo`), and 1 s for the tray flash (`--dur-tray-flash`).
 
 ## 4. Tray
 
@@ -5000,9 +5001,9 @@ Each question has the answer of the mockups first. The owner can answer with the
 6. The checks: `bun test` (the slots, the changes, the first write of section 22.18 decision 5), `bun run design-check` (each mockup of this section next to the app, dark and light, with the rules of section 22.16), and `bun run timeline-check` (7 speaker lanes, the heights at 1280 x 800, a fold and an unfold, the player that keeps 160 px, the keys 1 to 7, U, J, X, Shift+Enter, H, Shift+H and Ctrl+Z).
 7. Not proven: nobody used the build with a real voice model, a real party in Discord, or a real pointer and keyboard. The owner tests a package.
 
-## 23. Motion in the fn8 window (WP-MO1, proposal)
+## 23. Motion in the fn8 window (WP-MO1, WP-MO2)
 
-Status: approved by the owner on 2026-12-10 (answers in section 23.10). WP-MO2 builds it. Reader: WP-MO2 (builds this section in `ui/` and `design/v2/tokens.css`).
+Status: approved by the owner on 2026-12-10 (answers in section 23.10) and built in WP-MO2 (section 23.11). Section 3.11 now reflects this build.
 
 The owner asked on 2026-12-10: "what i want to do is add clean, responsive and fast animations to the app". The look stays black and white, monospace, square corners (`border-radius: 0`), modern terminal and minimal. When the owner approves this section, it replaces section 3.11. Until then, section 3.11 stays active.
 
@@ -5070,6 +5071,7 @@ Boundary with performance packages (WP-PF): the playhead `left` to `transform` o
 3. Direct manipulation: dragging trim handles, splits, crop frame, text items, sliders and playhead scrubbing.
 4. Multi-select card highlights (`Space`, `Ctrl+click`, `Shift+click`) and search match highlights.
 5. Idle recorder status, `Saving` indicator and error info bars (never pulse or blink).
+6. The timeline (speaker and clip lane folds, the `Subtitles` workspace swap, and the panel tabs).
 
 ### 23.5 Variants
 
@@ -5139,3 +5141,19 @@ Each question lists the recommended choice first (`A`). Reply with the letters.
 | 5 | Yes: the other cards shift and the new card wipes in | Place 6 is built with `animate:flip` and the shutter. |
 
 So 7 of the 8 places of section 23.3 move (1 to 6 and 8). Section 23.4 gets one more line: the timeline (folds, the workspace swap, the panel tabs) does not move.
+
+### 23.11 The build (WP-MO2)
+
+1. Tokens (`ui/src/styles/tokens.css`, `design/v2/tokens.css`): the 8 `Quick` tokens of section 23.1 replace `--dur-progress`. `:root[data-motion="off"]` and `@media (prefers-reduced-motion: reduce)` set all 5 animated durations to `0ms`. State lifetimes stay unchanged.
+2. Helper (`ui/src/lib/motion.ts`): reads `data-motion` and `prefers-reduced-motion`, returns token durations in ms, provides compositor-only Svelte transitions (`shutter`, `snackTransition`, `queueRowIn`, `queueRowOut`, `cardShutterIn`) and `syncIndicator`, and wraps `document.startViewTransition` with `skipTransition()` before each new navigation.
+3. The 7 built places:
+   - Place 1 (`App.svelte`): Library to Editor shared-element View Transition (`view-transition-name: clip-picture`) and back, with `::view-transition { pointer-events: none; }` so input never waits.
+   - Place 2 (`Segmented.svelte`, `Switch.svelte`, speaker `1` to `7` in `Editor.svelte`): sliding inverse indicator (`transform: translateX() scaleX()`).
+   - Place 3 (`Menu.svelte`, `Queue.svelte`, `KeysList.svelte`, `ColorWheel.svelte`, `.tip` in `app.css`): directional `clip-path` + `opacity` shutter.
+   - Place 4 (`Snackbar.svelte`): bottom-edge `transform` + `clip-path` + `opacity` reveal and retract.
+   - Place 5 (`Queue.svelte`): `animate:flip` row reorder with opaque `.job` surface, shutter row enter, and slide+fade row exit.
+   - Place 6 (`Library.svelte`): `animate:flip` grid shift and new-card shutter wipe on F8 and highlight saves, keeping the 2 s `.is-new` frame.
+   - Place 8 (`components.css`, `app.css`, `CapMeter.svelte`, `ClipCard.svelte`, `Editor.svelte`, `Library.svelte`, `Queue.svelte`, `Settings.svelte`, `StatusBar.svelte`, `SubtitlesPanel.svelte`, `VoicesSection.svelte`): all progress fills moved from `width` to `transform: scaleX(var(--progress))`, plus single-run `check-wipe` on `Copied`.
+   - Place 7 is not built (`Timeline.svelte` and `SubtitlesPanel.svelte` keep `0ms`).
+4. Setting (`ui.motion`, default `true`): added to `UiConfig` in `crates/fn8-types/src/config.rs`, persisted in `crates/fn8-ui/src/config_store.rs`, covered in `crates/fn8-ui/tests/contract.rs`, `ui/src/lib/types.ts`, `ui/src/lib/contract.test.ts` and `ui/src/lib/fixtures/config.json`. The `Motion` switch sits below `Theme` in `Settings > App` (`Settings.svelte` and `design/v2/screens/settings-app*.html`) and updates `data-motion` on `<html>` at once.
+5. Checks (`design/v2/check.py`, `ui/scripts/design-check.ts`, `ui/scripts/settings-check.ts`): all 8 rules of section 23.7 plus `motion-timeline-instant` (9 rules total), each with self-test bad inputs that fail, plus headless checks for 0 idle animations after 1 s, 0 animations on mount, 0 ms tokens and 0 animations under reduced motion and `ui.motion = false`, and mid-flight click+`Esc` interruption.

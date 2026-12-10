@@ -140,12 +140,14 @@ pub fn update_config_toml(existing_toml: &str, config: &Config) -> Result<String
 
     let UiConfig {
         theme,
+        motion,
         wait_for_game,
         subtitle_style,
         subtitles_workspace,
     } = ui;
     let t = section(root, "ui");
     set(t, "theme", Some(edit_value(theme)?));
+    set(t, "motion", Some(edit_value(motion)?));
     set(t, "wait_for_game", Some(edit_value(wait_for_game)?));
     set(
         t,
@@ -391,6 +393,7 @@ answer = 42
             },
             ui: UiConfig {
                 theme: Theme::Light,
+                motion: false,
                 wait_for_game: true,
                 subtitle_style: Some(SubtitleStyle {
                     kind: SubtitleKind::Pop,
@@ -755,5 +758,24 @@ check_online = false
         assert_eq!(old.capture.buffer_mode, BufferMode::Auto);
         let text = update_config_toml(USER_FILE, &changed_config()).unwrap();
         assert!(!text.contains("buffer_mode"), "{text}");
+    }
+
+    /// WP-MO2 step 4: writing `ui.motion = false` persists the key and reads back `false`.
+    /// Fails if the writer drops `ui.motion`.
+    #[test]
+    fn ui_motion_false_persists_through_write_and_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let mut config = Config::default();
+        assert!(config.ui.motion);
+        config.ui.motion = false;
+        let written = write_config_file(&path, &config).unwrap();
+        assert!(
+            written.contains("motion = false"),
+            "writer dropped ui.motion:\n{written}"
+        );
+        let reloaded = read_config_file(&path).unwrap();
+        assert!(!reloaded.ui.motion);
+        assert_eq!(reloaded, config);
     }
 }

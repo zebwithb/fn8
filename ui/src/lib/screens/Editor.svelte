@@ -60,6 +60,7 @@
   import { followExport, originalOf } from "../exports";
   import { approxTime, clock, dateText, duration, exportFailure, fileName, format, limitMb, mb, seconds, timeOfDay } from "../format";
   import { cardLabel, isListed } from "../highlights";
+  import { syncIndicator } from "../motion";
   import { Player, type PlayerLanes } from "../player";
   import type {
     ClipEdits,
@@ -1267,8 +1268,32 @@
     else if (trackIds[index]) commit(setTrack(edits, trackIds[index], patch), key);
   }
 
+  let speakerSeg = $state<HTMLElement | null>(null);
+  let speakerPill = $state<HTMLElement | null>(null);
+  let prevSpeakerCell: number | null = null;
+
+  $effect(() => {
+    const activeNumber = workspace && selectedSubLine ? lineSpeaker(selectedSubLine) : null;
+    void allSpeakers.length;
+    const animate = prevSpeakerCell !== null && activeNumber !== null && prevSpeakerCell !== activeNumber;
+    prevSpeakerCell = activeNumber;
+    const seg = speakerSeg;
+    const pill = speakerPill;
+    void tick().then(() => {
+      const active = activeNumber === null ? null : (seg?.querySelector<HTMLElement>('.segment[aria-checked="true"]') ?? null);
+      syncIndicator(pill, active, animate);
+    });
+  });
+
   function onWindowKey(event: KeyboardEvent) {
-    if (!clip || app.keysOpen || event.defaultPrevented || menuOpen || renaming) return;
+    if (app.keysOpen || event.defaultPrevented || menuOpen || renaming) return;
+    if (!clip) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        location.hash = "#/library";
+      }
+      return;
+    }
     const target = event.target as HTMLElement;
     const typing = target instanceof HTMLInputElement && (target.type === "text" || target.type === "number");
     const ctrl = event.ctrlKey || event.metaKey;
@@ -1556,11 +1581,12 @@
   $effect(() => {
     if (!playerBox || !clip) return;
     const aspect = clip.width / clip.height;
-    const observer = new ResizeObserver(([entry]) => {
-      const { width, height } = entry.contentRect;
+    const size = (width: number, height: number) => {
       pictureW = Math.min(width, height * aspect);
       pictureH = pictureW / aspect;
-    });
+    };
+    size(playerBox.clientWidth, playerBox.clientHeight);
+    const observer = new ResizeObserver(([entry]) => size(entry.contentRect.width, entry.contentRect.height));
     observer.observe(playerBox);
     return () => observer.disconnect();
   });
@@ -1843,7 +1869,8 @@
           <div class="tool-group">
             <span class="label">Speaker</span>
             <Help subject="Speaker" text="A key from 1 to 7 moves the selected line to that speaker, and New adds a speaker." />
-            <div class="segmented segmented--keys" role="radiogroup" aria-label="Speaker of this line">
+            <div class="segmented segmented--keys is-motion" role="radiogroup" aria-label="Speaker of this line" aria-disabled={!line || undefined} bind:this={speakerSeg}>
+              <span class="motion-pill" aria-hidden="true" bind:this={speakerPill}></span>
               {#each allSpeakers as speaker (speaker.number)}
                 {@const name = speakerLabel(speaker, ownName)}
                 <button
@@ -2197,7 +2224,7 @@
               aria-live="polite"
               aria-label="Save: running, {percent}%"
               ><span class="btn-state"><Icon name="play" /><span data-content>{percent}%</span></span><span class="queue-meter" aria-hidden="true"
-                ><span class="queue-meter-fill" style:width="{percent}%"></span></span
+                ><span class="queue-meter-fill" style:--progress={percent / 100}></span></span
               ></button
             >
           {/if}

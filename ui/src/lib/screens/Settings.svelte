@@ -927,7 +927,7 @@
                 {#if model.state === "downloading"}
                   {@const percent = downloadPercent(model)}
                   <div class="progress model-progress" role="progressbar" aria-label="Download progress" aria-valuenow={percent} aria-valuemin="0" aria-valuemax="100">
-                    <div class="progress-fill" style:width="{percent}%"></div>
+                    <div class="progress-fill" style:--progress={percent / 100}></div>
                   </div>
                   <span data-content>{Math.round(model.done_bytes / 1_000_000)}/{Math.round(model.total_bytes / 1_000_000)} MB</span>
                   <button class="btn" type="button" onclick={() => modelAction(() => backend.cancelSubtitleModelDownload())}>Cancel</button>
@@ -1014,6 +1014,17 @@
             />
           {/snippet}
           {@render row("Theme", "Dark is black and light is white.", theme)}
+          {#snippet motion()}
+            <Switch
+              aria="Motion"
+              checked={c.ui.motion}
+              onchange={(on) => {
+                document.documentElement.dataset.motion = on ? "on" : "off";
+                void update((next) => (next.ui.motion = on));
+              }}
+            />
+          {/snippet}
+          {@render row("Motion", "Short moves when a state changes, and Windows reduced motion turns them off.", motion)}
           {#snippet configFile()}
             <span class="path" data-content>{info?.config_path ?? ""}</span>
             <button class="btn" type="button" disabled={!info?.config_path} onclick={() => backend.openConfig()}>Open</button>
