@@ -2556,7 +2556,9 @@ fn main_loop(
                 Health::Running => {
                     ctrl.check_window();
                     ctrl.apply_work();
-                    ctrl.check_audio_restart(false, tray_model, tray);
+                    if ctrl.next_device_check.is_none() {
+                        ctrl.check_audio_restart(false, tray_model, tray);
+                    }
                 }
                 Health::SwitchedToMonitor(reason) => {
                     say!(
@@ -2998,11 +3000,14 @@ impl AudioDevice {
             .ok()
     }
 
-    /// Makes the next [`AudioDevice::changed`] call return true (tests) and wakes the loop.
+    /// Makes the next [`AudioDevice::changed`] call return true (tests). Wakes the loop
+    /// directly when endpoint notifications replace the 1 s poll timer.
     fn inject_change(&mut self) {
         self.injected = true;
-        let _ = self.notify.0.send(MainEvent::AudioDeviceChanged);
-        self.notify.1.signal();
+        if self.has_notifications() {
+            let _ = self.notify.0.send(MainEvent::AudioDeviceChanged);
+            self.notify.1.signal();
+        }
     }
 
     /// Why the audio must start again, or `None`:

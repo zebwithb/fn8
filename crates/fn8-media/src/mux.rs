@@ -697,12 +697,7 @@ fn mux_prepared_to_part(
     // remaining dictionary entries regardless of outcome.
     let hdr_ret = unsafe {
         let dict_ret = match &reserved_cstr {
-            Some(val) => ffi::av_dict_set(
-                &raw mut opts,
-                c"reserved_moov_size".as_ptr(),
-                val.as_ptr(),
-                0,
-            ),
+            Some(val) => ffi::av_dict_set(&raw mut opts, c"moov_size".as_ptr(), val.as_ptr(), 0),
             None => ffi::av_dict_set(
                 &raw mut opts,
                 c"movflags".as_ptr(),
@@ -715,7 +710,13 @@ fn mux_prepared_to_part(
             return Err(ffmpeg_err("av_dict_set", dict_ret));
         }
         let ret = ffi::avformat_write_header(guard.fmt_ctx, &raw mut opts);
+        let unconsumed = !opts.is_null();
         ffi::av_dict_free(&raw mut opts);
+        if ret >= 0 && unconsumed && reserved_cstr.is_some() {
+            return Err(MediaError::InvalidConfig(
+                "mp4 muxer did not recognize option 'moov_size'".into(),
+            ));
+        }
         ret
     };
     if hdr_ret < 0 {

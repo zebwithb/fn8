@@ -881,7 +881,7 @@ fn reencode_with_gain(
     peak_ceiling_dbfs: f64,
     measured_peak_dbfs: f64,
 ) -> Result<(AudioStreamInfo, Vec<Arc<Packet>>), MediaError> {
-    let mut encoder = AacEncoder::new_fast(info.sample_rate, info.channels, info.bitrate)?;
+    let mut encoder = AacEncoder::new_mix(info.sample_rate, info.channels, info.bitrate)?;
     let new_info = encoder.info();
 
     let gain_linear = 10.0_f64.powf(gain_db / 20.0);

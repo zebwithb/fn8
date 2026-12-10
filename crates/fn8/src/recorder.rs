@@ -1058,7 +1058,7 @@ impl Recorder {
         if bitrate == 0 {
             return Ok(None);
         }
-        let encoder = AacEncoder::new(fn8_audio::SAMPLE_RATE, fn8_audio::CHANNELS, bitrate)?;
+        let encoder = AacEncoder::new_mix(fn8_audio::SAMPLE_RATE, fn8_audio::CHANNELS, bitrate)?;
         let info = encoder.info();
         let ring: Arc<dyn PacketSink> = self.ring.clone();
         let input = Arc::new(TrackInput {
@@ -1360,5 +1360,95 @@ mod tests {
         for i in 1..100u64 {
             assert!(!busy.update(at(i * 500), true, i));
         }
+    }
+
+    /// WP-PF2 Decision 2.4: measures CPU time of the live AAC encoder (`AacEncoder::new`
+    /// before vs `AacEncoder::new_mix` after) for 30 s of stereo broadband audio at 256 kbps.
+    #[test]
+    #[ignore = "measurement: run in a release build"]
+    fn measure_live_aac_encoder_30s_256kbps() {
+        use fn8_types::media::AudioChunk;
+
+        const SR: u32 = 48_000;
+        const BITRATE: u32 = 256_000;
+        const SECONDS: usize = 30;
+        let frames = SR as usize * SECONDS;
+        let mut samples = Vec::with_capacity(frames * 2);
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        for n in 0..frames {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            let noise = (seed >> 40) as f32 / (1u64 << 23) as f32 - 1.0;
+            let t = n as f32 / SR as f32;
+            let chord = (std::f32::consts::TAU * 220.0 * t).sin()
+                + 0.5 * (std::f32::consts::TAU * 330.0 * t).sin()
+                + 0.3 * (std::f32::consts::TAU * 554.0 * t).sin();
+            samples.push(0.05 * chord + 0.06 * noise);
+            samples.push(0.04 * chord - 0.06 * noise);
+        }
+        let chunk = AudioChunk {
+            time: Ticks::ZERO,
+            sample_rate: SR,
+            channels: 2,
+            samples,
+        };
+
+        let run_once = |mix: bool| -> (Duration, Duration, usize) {
+            let mut enc = if mix {
+                AacEncoder::new_mix(SR, 2, BITRATE).unwrap()
+            } else {
+                AacEncoder::new(SR, 2, BITRATE).unwrap()
+            };
+            let cpu0 = crate::win::cpu_time();
+            let wall0 = Instant::now();
+            let mut pkts = enc.encode(&chunk).unwrap().len();
+            pkts += enc.flush().unwrap().len();
+            (
+                crate::win::cpu_time().saturating_sub(cpu0),
+                wall0.elapsed(),
+                pkts,
+            )
+        };
+
+        // Warm up both paths once.
+        let _ = run_once(false);
+        let _ = run_once(true);
+
+        let (mut before_cpu, mut after_cpu) = (Vec::new(), Vec::new());
+        let (mut before_wall, mut after_wall) = (Vec::new(), Vec::new());
+        for i in 0..5 {
+            if i % 2 == 0 {
+                let (c, w, _) = run_once(false);
+                before_cpu.push(c);
+                before_wall.push(w);
+                let (c, w, _) = run_once(true);
+                after_cpu.push(c);
+                after_wall.push(w);
+            } else {
+                let (c, w, _) = run_once(true);
+                after_cpu.push(c);
+                after_wall.push(w);
+                let (c, w, _) = run_once(false);
+                before_cpu.push(c);
+                before_wall.push(w);
+            }
+        }
+        let median_ms = |v: &mut [Duration]| {
+            v.sort();
+            v[v.len() / 2].as_secs_f64() * 1e3
+        };
+        let b_cpu = median_ms(&mut before_cpu);
+        let a_cpu = median_ms(&mut after_cpu);
+        let b_wall = median_ms(&mut before_wall);
+        let a_wall = median_ms(&mut after_wall);
+        println!(
+            "live AAC 30 s stereo 256 kbps: before (AacEncoder::new) CPU {b_cpu:.1} ms (wall {b_wall:.1} ms) -> after (AacEncoder::new_mix) CPU {a_cpu:.1} ms (wall {a_wall:.1} ms) | speedup {:.2}x",
+            b_wall / a_wall.max(0.001)
+        );
+        assert!(
+            a_wall < b_wall,
+            "expected new_mix ({a_wall:.1} ms) faster than new ({b_wall:.1} ms)"
+        );
     }
 }
