@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.463
+
+- The window moves: short, quick moves when something changes. A clip card grows into the player, a new F8 clip slides in, menus and the queue open and close, the selected switch cell slides. The timeline stays instant.
+- `Motion` in Settings > App turns it off. Windows reduced motion also turns it off.
+
 ## 0.1.448
 
 - The library shows its pictures at once, also after a switch from a game: fn8 keeps one small picture of each clip.
