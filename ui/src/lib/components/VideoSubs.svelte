@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { untrack } from "svelte";
+
+  import { keptSegments } from "../edits";
   import { lineSpeaker, placedLines, shownAt, SLOT_GAP_EM } from "../speakers";
   import { blockPosition, isDark, pieceAt, pieces, placeBlock, SUB_HEIGHT, WIDTH_LIMIT } from "../subtitles";
   import type { ClipEdits, SubtitlePosition } from "../types";
@@ -39,9 +42,11 @@
   const subtitles = $derived(edits.subtitles);
   const style = $derived(subtitles?.style);
   const canvas = document.createElement("canvas");
-  const shown = $derived(subtitles ? shownAt(edits, playheadMs) : []);
+  /** Computed only when `edits` changes, never per playback frame. */
+  const kept = $derived(keptSegments(edits));
+  const placed = $derived(subtitles ? placedLines(edits) : []);
   /** The placed lines have 2 or more speakers: a group of 1 word in Word pop keeps the color of its speaker (section 22.8 rule 8). */
-  const several = $derived(subtitles ? new Set(placedLines(edits).map((p) => lineSpeaker(subtitles.lines[p.line]))).size > 1 : false);
+  const several = $derived(subtitles ? new Set(placed.map((p) => lineSpeaker(subtitles.lines[p.line]))).size > 1 : false);
   const font = $derived(previewFont ?? style?.font ?? "");
   const emPx = $derived(style ? SUB_HEIGHT[style.kind][style.size] * pictureH : 0);
   const exportW = $derived(frame ? frame.width * pictureW : pictureW);
@@ -49,26 +54,55 @@
   const position = $derived(style ? blockPosition(style) : { x: 0.5, y: 0.5 });
   const left = $derived((frame ? frame.left + position.x * frame.width : position.x) * 100);
 
-  /** Each line at the playhead with the rows of its piece, measured with the font of the style, and its place. */
-  const blocks = $derived.by(() => {
-    if (!subtitles || !style || emPx <= 0) return [];
+  /** Cached line wrapping per placed line: re-measures only when edits, font, or picture size change. */
+  const measured = $derived.by(() => {
+    const map = new Map<number, number[][][]>();
+    if (!subtitles || !style || emPx <= 0 || placed.length === 0) return map;
     const context = canvas.getContext("2d");
     if (context) context.font = `700 ${emPx}px ${family}`;
     const width = (text: string) => context?.measureText(text).width ?? text.length * emPx * 0.6;
     const space = width(" ");
+    const maxW = WIDTH_LIMIT * exportW;
+    for (const entry of placed) {
+      const line = subtitles.lines[entry.line];
+      map.set(entry.line, pieces(style.kind, line.words.length, (i) => width(line.words[i].text), space, maxW, entry.shared ? 1 : 2));
+    }
+    return map;
+  });
+
+  /** Compact primitive signature of the active lines/words at `playheadMs`, so `blocks` stays untouched between word changes. */
+  const activeKey = $derived.by(() => {
+    if (!subtitles || !style || emPx <= 0) return "";
+    const list = shownAt(edits, playheadMs, placed, kept);
+    if (list.length === 0) return "";
+    return list
+      .map((entry) => {
+        const line = subtitles.lines[entry.line];
+        const rows = pieceAt(line, measured.get(entry.line) ?? [], playheadMs);
+        const firstWord = rows[0]?.[0] ?? -1;
+        return `${entry.line}:${entry.slot}:${entry.shared ? 1 : 0}:${entry.color}:${entry.current_word ?? -1}:${entry.word_color ?? ""}:${firstWord}:${rows.length}`;
+      })
+      .join("|");
+  });
+
+  /** Each line at the playhead with the rows of its piece, measured with the font of the style, and its place. */
+  const blocks = $derived.by(() => {
+    if (!subtitles || !style || emPx <= 0 || !activeKey) return [];
+    const ms = untrack(() => playheadMs);
+    const shown = shownAt(edits, ms, placed, kept);
     const gap = SLOT_GAP_EM * emPx;
     const bottom = position.y * pictureH;
-    return shown.map((placed) => {
-      const line = subtitles.lines[placed.line];
-      const list = pieces(style.kind, line.words.length, (i) => width(line.words[i].text), space, WIDTH_LIMIT * exportW, placed.shared ? 1 : 2);
-      const rows = pieceAt(line, list, playheadMs);
+    return shown.map((entry) => {
+      const line = subtitles.lines[entry.line];
+      const list = measured.get(entry.line) ?? [];
+      const rows = pieceAt(line, list, ms);
       const words = rows.flat();
       // A group of 1 word with 2 or more speakers keeps the color of its speaker: it has no second word to differ from.
-      const highlight = several && words.length === 1 ? placed.color : (placed.word_color ?? style.highlight);
-      const now = style.kind === "pop" && placed.current_word !== null ? placed.current_word : -1;
+      const highlight = several && words.length === 1 ? entry.color : (entry.word_color ?? style.highlight);
+      const now = style.kind === "pop" && entry.current_word !== null ? entry.current_word : -1;
       const high = rows.length * 1.2 * emPx;
-      const top = placed.slot === "lower" ? bottom : bottom - gap - high >= 0 ? bottom - gap : bottom + gap;
-      return { placed, line, rows, now, highlight, top: (top / pictureH) * 100, slot: placed.shared ? placed.slot : "single" };
+      const top = entry.slot === "lower" ? bottom : bottom - gap - high >= 0 ? bottom - gap : bottom + gap;
+      return { placed: entry, line, rows, now, highlight, top: (top / pictureH) * 100, slot: entry.shared ? entry.slot : "single" };
     });
   });
 

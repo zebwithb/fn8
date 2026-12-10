@@ -437,6 +437,8 @@ pub enum UiEvent {
         /// The new picture file.
         thumb: PathBuf,
     },
+    /// A background library scan added or removed clips on disk: the library refreshes.
+    LibraryChanged,
 }
 
 impl UiEvent {

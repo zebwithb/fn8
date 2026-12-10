@@ -120,6 +120,10 @@
   const TRACK_ORDER: TrackId[] = ["game", "discord", "music", "mic"];
   /** The edits wait this long after the last change before fn8 stores them. */
   const SAVE_DELAY_MS = 400;
+  /** Size predictions debounce by this long during drags so pointer moves do not flood IPC. */
+  const PREDICT_DELAY_MS = 50;
+  /** Binary-search tooltip predictions wait until edits settle for this long. */
+  const LONGEST_DELAY_MS = 200;
   /** A Cascadia Mono character is about this part of its font size wide. */
   const CHAR_WIDTH = 0.6;
   /** The lowest player in the workspace (spec section 22.5 rule 6). */
@@ -475,10 +479,11 @@
   }
 
   /** The longest whole-second export length for which `ok` is true. */
-  async function longest(e: ClipEdits, t: ExportTarget, ok: (p: ExportPrediction) => boolean): Promise<number | null> {
+  async function longest(e: ClipEdits, t: ExportTarget, ok: (p: ExportPrediction) => boolean, expectedRun: number): Promise<number | null> {
     let low = 0;
     let high = Math.floor(outputMs(e) / 1000);
     while (low < high) {
+      if (expectedRun !== run) return null;
       const middle = Math.ceil((low + high) / 2);
       const req = request(truncateOutput(e, middle * 1000), t);
       if (req && ok(await backend.predictExport(req))) low = middle;
@@ -487,37 +492,64 @@
     return low > 0 ? low : null;
   }
 
-  // New predictions when the edits or the target change. A late answer for
-  // old values must not replace a newer one.
+  // New predictions when the edits or the target change. Debounced during drags so
+  // rapid pointer moves do not flood `predict_export` IPC calls; initial load runs at once.
   let run = 0;
+  let predictTimer: number | undefined;
+  let longestTimer: number | undefined;
+  let hasPredicted = false;
   $effect(() => {
     if (!clip) return;
     const id = ++run;
     const e = exportEdits;
     const copyable = cutsOnly;
     const custom = target;
+    const activeKind = kind;
     const kinds = TARGETS.map((t) => t.kind);
+    clearTimeout(predictTimer);
+    clearTimeout(longestTimer);
     if (!valid) {
       predictions = {};
       copyPrediction = null;
       return;
     }
-    void (async () => {
+    const execute = async () => {
       try {
         const results = await Promise.all(kinds.map((k) => backend.predictExport(request(e, k === "custom" ? custom : ({ kind: k } as ExportTarget))!)));
         const copy = copyable ? await backend.predictExport(request(e, { kind: "original" }, true)!) : null;
         if (id !== run) return;
+        hasPredicted = true;
         predictions = Object.fromEntries(kinds.map((k, index) => [k, results[index]]));
         copyPrediction = copy;
-        const selected = results[kinds.indexOf(kind)];
-        const selectedLimit = limitFor(kind);
-        fitsSeconds =
-          selectedLimit !== null && selected.predicted_bytes > selectedLimit ? await longest(e, selected.target, (p) => p.predicted_bytes <= selectedLimit) : null;
-        keeps60Seconds = selected.output.fps === 30 ? await longest(e, selected.target, (p) => p.output.fps >= 60) : null;
+        const selected = results[kinds.indexOf(activeKind)];
+        const selectedLimit = limitFor(activeKind);
+        const needsFits = selectedLimit !== null && selected.predicted_bytes > selectedLimit;
+        const needs60 = selected.output.fps === 30;
+        if (!needsFits) fitsSeconds = null;
+        if (!needs60) keeps60Seconds = null;
+        if (needsFits || needs60) {
+          longestTimer = window.setTimeout(() => {
+            void (async () => {
+              const nextFits = needsFits ? await longest(e, selected.target, (p) => p.predicted_bytes <= selectedLimit!, id) : null;
+              if (id !== run) return;
+              const next60 = needs60 ? await longest(e, selected.target, (p) => p.output.fps >= 60, id) : null;
+              if (id !== run) return;
+              fitsSeconds = nextFits;
+              keeps60Seconds = next60;
+            })();
+          }, LONGEST_DELAY_MS);
+        }
       } catch (err) {
         console.warn(errorText(err));
       }
-    })();
+    };
+    if (!hasPredicted) {
+      void execute();
+    } else {
+      predictTimer = window.setTimeout(() => {
+        void execute();
+      }, PREDICT_DELAY_MS);
+    }
   });
 
   // fn8 stores the edits a short time after the last change (spec section 6.8 rule 1).
@@ -932,8 +964,25 @@
     else video.currentTime = at / 1000;
   }
 
+  let tracksStarted = false;
+  function startTrackDecode() {
+    if (tracksStarted || !clip || closed) return;
+    tracksStarted = true;
+    const targetPath = clip.path;
+    const ids = trackIds;
+    for (const id of ids) {
+      void backend
+        .decodeTrack(targetPath, id)
+        .then((audio) => {
+          if (!closed) tracksAudio = { ...tracksAudio, [id]: { buffer: audioBuffer(audio), startMs: audio.startMs, gainDb: audio.gainDb } };
+        })
+        .catch((err) => console.warn(errorText(err)));
+    }
+  }
+
   function togglePlay() {
     if (!player) return;
+    startTrackDecode();
     if (player.playing) player.pause();
     else void player.play(playheadMs);
   }
@@ -1281,8 +1330,7 @@
 
   onMount(() => {
     void (async () => {
-      const clips = await backend.listClips({ game: null, favorites_only: false, query: null, sort: "newest" });
-      const listed = clips.find((c) => c.path === path);
+      const listed = await backend.getClip(path);
       if (!listed) {
         missing = true;
         return;
@@ -1350,12 +1398,6 @@
       } else kind = first.kind;
       // The edited version is the render of the stored edits: its key, for the state `saved`.
       if (listed.edited?.up_to_date && listed.edited.target) rendered = renderKey(loadedEdits, found.duration_ms, listed.edited.target);
-      for (const id of ids) {
-        void backend
-          .decodeTrack(found.path, id)
-          .then((audio) => (tracksAudio = { ...tracksAudio, [id]: { buffer: audioBuffer(audio), startMs: audio.startMs, gainDb: audio.gainDb } }))
-          .catch((err) => console.warn(errorText(err)));
-      }
     })();
     void backend
       .smoothAvailable()
@@ -1367,6 +1409,8 @@
       if (heldPath !== null) void backend.releaseClip(heldPath);
       window.removeEventListener("keydown", onWindowKey);
       clearTimeout(saveTimer);
+      clearTimeout(predictTimer);
+      clearTimeout(longestTimer);
       clearTimeout(newTimer);
       clearTimeout(styleTimer);
       void pendingSave?.();
@@ -1490,6 +1534,8 @@
       playerLanes,
       (ms) => (playheadMs = ms),
       (on) => (playing = on),
+      undefined,
+      clip.fps,
     );
   });
   $effect(() => {
@@ -1621,6 +1667,8 @@
             preload="auto"
             bind:this={video}
             onclick={togglePlay}
+            onloadeddata={() => requestAnimationFrame(() => startTrackDecode())}
+            onerror={() => startTrackDecode()}
             onseeked={() => video && !playing && (playheadMs = video.currentTime * 1000)}
           ></video>
           {#if frame}

@@ -290,6 +290,7 @@ fn run(
                     let worker = std::thread::Builder::new()
                         .name("fn8-export-audio".into())
                         .spawn_scoped(scope, || {
+                            set_below_normal("fn8-export-audio");
                             reencode_audio(source, job, &spans, plan.audio_bitrate, cancel)
                         });
                     let videos = encode_video(source, &edits, &settings, gpu, progress, cancel);
@@ -374,4 +375,47 @@ fn write(
     let stats = mux_clip(&clip, part)?;
     let duration_ms = (stats.duration.0 * 1000 / Ticks::PER_SECOND).clamp(0, i64::from(u32::MAX));
     Ok((stats.bytes, duration_ms as u32))
+}
+
+/// Lower the calling thread to below-normal Windows priority so export helpers stay behind a
+/// running game on CPU scheduling.
+pub(crate) fn set_below_normal(name: &str) {
+    use windows::Win32::System::Threading::{
+        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+    };
+
+    // SAFETY: `GetCurrentThread` returns the pseudo-handle of the calling thread, which needs no close.
+    let result = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
+    if let Err(err) = result {
+        tracing::warn!("cannot lower the priority of {name}: {err}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use windows::Win32::System::Threading::{
+        GetCurrentThread, GetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+    };
+
+    use super::*;
+
+    #[test]
+    fn helper_threads_run_below_normal_priority() {
+        for name in ["fn8-export-decode", "fn8-export-audio"] {
+            let priority = std::thread::Builder::new()
+                .name(name.into())
+                .spawn(move || {
+                    set_below_normal(name);
+                    // SAFETY: `GetCurrentThread` returns the calling thread pseudo-handle.
+                    unsafe { GetThreadPriority(GetCurrentThread()) }
+                })
+                .unwrap()
+                .join()
+                .unwrap();
+            assert_eq!(
+                priority, THREAD_PRIORITY_BELOW_NORMAL.0,
+                "{name} priority was {priority}"
+            );
+        }
+    }
 }

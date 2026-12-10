@@ -226,7 +226,6 @@ export function watchExports(): () => void {
     (jobs) => takeJobs(jobs),
     () => undefined,
   );
-  void readClipNames();
   return stop;
 }
 

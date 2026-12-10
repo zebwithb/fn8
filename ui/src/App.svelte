@@ -31,6 +31,7 @@
 
   let route = $state(parse(location.hash));
   let ready = $state(false);
+  let libraryVersion = $state(0);
   let systemDark = $state(matchMedia("(prefers-color-scheme: dark)").matches);
 
   const theme = $derived(app.config?.ui.theme ?? "dark");
@@ -76,6 +77,9 @@
     const stopExports = watchExports();
     const stopModel = watchModel();
     const stopPcCheck = watchPcCheck();
+    const stopLibrary = backend.onEvent((event) => {
+      if (event.type === "library_changed") libraryVersion += 1;
+    });
     void Promise.all([loadConfig(), backend.isFirstRun(), backend.takeUpdated().catch(() => null)]).then(([, first, updated]) => {
       if (first && route.screen !== "setup") location.hash = "#/setup/1";
       else if (updated) {
@@ -94,6 +98,7 @@
       stopExports();
       stopModel();
       stopPcCheck();
+      stopLibrary();
     };
   });
 </script>
@@ -110,7 +115,9 @@
     {:else if route.screen === "setup"}
       <FirstRun step={route.step} />
     {:else}
-      <Library />
+      {#key libraryVersion}
+        <Library />
+      {/key}
     {/if}
   {/if}
   <Snackbar />

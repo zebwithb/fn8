@@ -139,6 +139,7 @@ use fn8_types::config::{ClipEncode, Config, EncodeProfile, EncoderSpeed, SizeRul
 use fn8_types::edit::{ClipEdits, KeptSegment};
 use fn8_types::media::VideoCodec;
 
+pub use audio::mix_levels;
 pub use error::ExportError;
 pub use plan::{
     CropArea, crop_area, kept_ms, plan_source, retry_bitrate, snap_segments, whole_second_keyframes,

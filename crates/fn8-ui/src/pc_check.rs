@@ -844,23 +844,34 @@ impl PcChecks {
     }
 }
 
+/// Spawns `fn8-ui-pc-check` at below-normal Windows priority so PC checks stay behind a running
+/// game.
+fn spawn_pc_check_thread(
+    run: impl FnOnce() + Send + 'static,
+) -> std::io::Result<std::thread::JoinHandle<()>> {
+    std::thread::Builder::new()
+        .name("fn8-ui-pc-check".into())
+        .spawn(move || {
+            crate::system::set_below_normal("fn8-ui-pc-check");
+            run();
+        })
+}
+
 /// Runs a check on a thread of its own when no check runs, then sends the event `pc_check`
 /// to the window. For the start of the app and a game start.
 pub fn run_in_background(app: tauri::AppHandle) {
     use tauri::{Emitter, Manager};
 
-    let spawned = std::thread::Builder::new()
-        .name("fn8-ui-pc-check".into())
-        .spawn(move || {
-            let state = app.state::<crate::AppState>();
-            let Some(check) = app.state::<PcChecks>().try_run(state.backend()) else {
-                return;
-            };
-            tracing::info!("PC check: {} findings", check.findings.len());
-            if let Err(err) = app.emit(crate::UI_EVENT, crate::UiEvent::PcCheck { check }) {
-                tracing::warn!("cannot send the PC check to the window: {err}");
-            }
-        });
+    let spawned = spawn_pc_check_thread(move || {
+        let state = app.state::<crate::AppState>();
+        let Some(check) = app.state::<PcChecks>().try_run(state.backend()) else {
+            return;
+        };
+        tracing::info!("PC check: {} findings", check.findings.len());
+        if let Err(err) = app.emit(crate::UI_EVENT, crate::UiEvent::PcCheck { check }) {
+            tracing::warn!("cannot send the PC check to the window: {err}");
+        }
+    });
     if let Err(err) = spawned {
         tracing::warn!("cannot start the PC check: {err}");
     }
@@ -1429,5 +1440,23 @@ mod tests {
         for bad in ["", "2024-09-10", "13-1-2024", "1-1", "1-1-2024-1", "a-b-c"] {
             assert_eq!(parse_driver_date(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn pc_check_background_thread_runs_below_normal_priority() {
+        use std::sync::mpsc;
+        use windows::Win32::System::Threading::THREAD_PRIORITY_BELOW_NORMAL;
+
+        let (tx, rx) = mpsc::channel();
+        let handle = spawn_pc_check_thread(move || {
+            tx.send(crate::system::current_thread_priority()).unwrap();
+        })
+        .unwrap();
+        let priority = rx.recv().unwrap();
+        handle.join().unwrap();
+        assert_eq!(
+            priority, THREAD_PRIORITY_BELOW_NORMAL.0,
+            "fn8-ui-pc-check priority was {priority}"
+        );
     }
 }

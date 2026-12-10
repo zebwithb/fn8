@@ -94,7 +94,9 @@ pub fn get_status(state: State<'_, AppState>) -> CommandResult<Option<Status>> {
 /// Turn the ring buffer on or off.
 #[tauri::command(async)]
 pub fn set_buffer(state: State<'_, AppState>, on: bool) -> CommandResult<Status> {
-    text(state.backend().set_buffer(on))
+    let status = text(state.backend().set_buffer(on))?;
+    state.exports().wake();
+    Ok(status)
 }
 
 /// Select the state of the buffer: `off`, `auto` or `on` (`Request::SetBufferMode`).
@@ -103,7 +105,9 @@ pub fn set_buffer_mode(
     state: State<'_, AppState>,
     mode: fn8_types::config::BufferMode,
 ) -> CommandResult<Status> {
-    text(state.backend().set_buffer_mode(mode))
+    let status = text(state.backend().set_buffer_mode(mode))?;
+    state.exports().wake();
+    Ok(status)
 }
 
 /// Save a clip now.
@@ -137,6 +141,16 @@ pub fn list_clips(
     filter: Option<ClipFilter>,
 ) -> CommandResult<Vec<LibraryClip>> {
     text(state.backend().list_clips(&filter.unwrap_or_default()))
+}
+
+/// One clip card by its path, or `null` when the clip is not in the library.
+#[tauri::command(async)]
+pub fn get_clip(state: State<'_, AppState>, path: PathBuf) -> CommandResult<Option<LibraryClip>> {
+    match state.backend().clip(&path) {
+        Ok(clip) => Ok(Some(clip)),
+        Err(BackendError::NotFound(_)) => Ok(None),
+        Err(err) => Err(err.to_string()),
+    }
 }
 
 /// Clip folder usage and storage cap.
@@ -289,7 +303,7 @@ pub fn write_config(
 ) -> CommandResult<Config> {
     let saved = text(state.backend().write_config(&config))?;
     state.exports().wake();
-    let folder = text(state.backend().storage_usage())?.clip_folder;
+    let folder = state.backend().clip_folder();
     window
         .asset_protocol_scope()
         .allow_directory(&folder, true)
@@ -603,6 +617,17 @@ pub fn track_levels(
     text(state.backend().track_levels(&path, track, columns))
 }
 
+/// The waveform of the mixed audio inside an older clip without a tracks file: `columns` pairs
+/// `[peak_db, rms_db]`.
+#[tauri::command(async)]
+pub fn mix_levels(
+    state: State<'_, AppState>,
+    path: PathBuf,
+    columns: usize,
+) -> CommandResult<Vec<(f32, f32)>> {
+    text(state.backend().mix_levels(&path, columns))
+}
+
 /// The decoded sound of one track as raw bytes ([`crate::TrackAudio::to_bytes`]): the
 /// frontend receives an `ArrayBuffer`.
 #[tauri::command(async)]
@@ -615,23 +640,40 @@ pub fn decode_track(
     Ok(Response::new(audio.to_bytes()))
 }
 
-/// The newest version that is newer than the installed one, or `null`: a
-/// complete package in the local update or download folder, and when the
-/// check goes online ([`crate::system::online_check`]) the newest signed
-/// release on GitHub. The window asks at the start and once an hour
-/// (`manual` false) and on a click of `Check` (`manual` true).
-#[tauri::command(async)]
-pub fn check_update(state: State<'_, AppState>, manual: bool) -> CommandResult<Option<UpdateInfo>> {
-    let updates = text(state.backend().read_config())?.updates;
+/// Run `check_update` through `run(online)`, skipping completely (no `fn8-update.exe` process)
+/// when the check is automatic and a game runs.
+fn check_update_with(
+    backend: &dyn Backend,
+    manual: bool,
+    run: impl FnOnce(bool) -> Result<Option<UpdateInfo>, BackendError>,
+) -> Result<Option<UpdateInfo>, BackendError> {
     let game_runs = !manual
-        && state
-            .backend()
+        && backend
             .status()
             .ok()
             .flatten()
             .is_some_and(|status| status.game.is_some());
-    let online = crate::system::online_check(manual, &updates, game_runs);
-    text(crate::system::check_update(online))
+    if game_runs {
+        return Ok(None);
+    }
+    let updates = backend.read_config()?.updates;
+    let online = crate::system::online_check(manual, &updates, false);
+    run(online)
+}
+
+/// The newest version that is newer than the installed one, or `null`: a
+/// complete package in the local update or download folder, and when the
+/// check goes online ([`crate::system::online_check`]) the newest signed
+/// release on GitHub. The window asks at the start and once an hour
+/// (`manual` false) and on a click of `Check` (`manual` true). Automatic
+/// checks run no update work while a game runs.
+#[tauri::command(async)]
+pub fn check_update(state: State<'_, AppState>, manual: bool) -> CommandResult<Option<UpdateInfo>> {
+    text(check_update_with(
+        state.backend(),
+        manual,
+        crate::system::check_update,
+    ))
 }
 
 /// `Install` of the info bar `Update ready`. `online` (the release on GitHub):
@@ -903,4 +945,54 @@ pub fn pick_program(window: WebviewWindow) -> CommandResult<Option<PathBuf>> {
         crate::system::PickKind::Program,
         None,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use super::*;
+    use crate::backend::MockBackend;
+
+    #[test]
+    fn automatic_check_update_starts_no_updater_while_a_game_runs() {
+        let mock = MockBackend::new();
+        // The default mock status has a running game (`Valorant`).
+        assert!(mock.status().unwrap().unwrap().game.is_some());
+
+        let spawned = AtomicBool::new(false);
+        let result = check_update_with(&mock, false, |_online| {
+            spawned.store(true, Ordering::SeqCst);
+            Ok(None)
+        })
+        .unwrap();
+        assert!(result.is_none());
+        assert!(
+            !spawned.load(Ordering::SeqCst),
+            "automatic check must not start fn8-update.exe during a game"
+        );
+
+        // Manual click on Check still runs online even while a game runs.
+        let mut saw_online = None;
+        check_update_with(&mock, true, |online| {
+            saw_online = Some(online);
+            Ok(None)
+        })
+        .unwrap();
+        assert_eq!(saw_online, Some(true));
+
+        // When no game runs, automatic check runs with the configured online setting.
+        mock.set_buffer(false).unwrap();
+        assert!(mock.status().unwrap().unwrap().game.is_none());
+        let mut auto_online = None;
+        check_update_with(&mock, false, |online| {
+            auto_online = Some(online);
+            Ok(None)
+        })
+        .unwrap();
+        assert_eq!(
+            auto_online,
+            Some(mock.read_config().unwrap().updates.check_online)
+        );
+    }
 }

@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 
-import { deinterleave, laneGain, stretch } from "./audio";
+import { deinterleave, laneGain, parseTrackAudio, stretch } from "./audio";
+import { newEdits } from "./edits";
 import { mockTrackAudio } from "./mock";
+import { Player } from "./player";
 import type { TrackAudio } from "./types";
 import { LEVEL_FLOOR_DB, dbText, gainText, keptPeakDb, levelsOf, wavePath } from "./waveform";
 
@@ -86,5 +88,150 @@ describe("sound of the player", () => {
       [1, 3],
       [2, 4],
     ]);
+  });
+
+  test("parseTrackAudio parses 30 s of 48 kHz stereo in under 1 ms with exact header and samples", () => {
+    const sampleRate = 48_000;
+    const channels = 2;
+    const sampleCount = sampleRate * channels * 30;
+    const buffer = new ArrayBuffer(24 + sampleCount * 4);
+    const view = new DataView(buffer);
+    view.setUint32(0, sampleRate, true);
+    view.setUint32(4, channels, true);
+    view.setFloat64(8, 125.5, true);
+    view.setFloat64(16, -3.25, true);
+    const expected = new Float32Array(buffer, 24, sampleCount);
+    expected[0] = 0.25;
+    expected[1] = -0.5;
+    expected[sampleCount - 1] = 0.75;
+
+    // Warmup then measure average over 5 parses.
+    parseTrackAudio(buffer);
+    const t0 = performance.now();
+    let parsed!: TrackAudio;
+    for (let i = 0; i < 5; i += 1) parsed = parseTrackAudio(buffer);
+    const avgMs = (performance.now() - t0) / 5;
+
+    expect(parsed.sampleRate).toBe(sampleRate);
+    expect(parsed.channels).toBe(channels);
+    expect(parsed.startMs).toBe(125.5);
+    expect(parsed.gainDb).toBe(-3.25);
+    expect(parsed.samples.length).toBe(sampleCount);
+    expect(parsed.samples[0]).toBe(0.25);
+    expect(parsed.samples[1]).toBe(-0.5);
+    expect(parsed.samples[sampleCount - 1]).toBe(0.75);
+    expect(avgMs).toBeLessThan(1.0);
+  });
+
+  test("Player pauses when document becomes hidden and throttles onTime to video fps", async () => {
+    const prevDocument = globalThis.document;
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevCaf = globalThis.cancelAnimationFrame;
+    const prevGainNode = (globalThis as Record<string, unknown>).GainNode;
+    const prevCompNode = (globalThis as Record<string, unknown>).DynamicsCompressorNode;
+
+    const listeners = new Map<string, Set<() => void>>();
+    let hidden = false;
+    const fakeDocument = {
+      get hidden() {
+        return hidden;
+      },
+      addEventListener(type: string, fn: () => void) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type)!.add(fn);
+      },
+      removeEventListener(type: string, fn: () => void) {
+        listeners.get(type)?.delete(fn);
+      },
+    };
+    const rafQueue: ((now: number) => void)[] = [];
+    let rafId = 0;
+
+    class FakeParam {
+      value = 1;
+      setValueAtTime(v: number) {
+        this.value = v;
+      }
+    }
+    class FakeNode {
+      gain = new FakeParam();
+      connect() {}
+      disconnect() {}
+    }
+    const fakeContext = {
+      currentTime: 0,
+      destination: new FakeNode(),
+      async resume() {},
+      async close() {},
+      createMediaElementSource() {
+        return new FakeNode();
+      },
+    } as unknown as AudioContext;
+
+    let pausedCount = 0;
+    const fakeVideo = {
+      currentTime: 0,
+      playbackRate: 1,
+      muted: false,
+      async play() {},
+      pause() {
+        pausedCount += 1;
+      },
+    } as unknown as HTMLVideoElement;
+
+    Object.assign(globalThis, {
+      document: fakeDocument,
+      requestAnimationFrame: (cb: (now: number) => void) => {
+        rafQueue.push(cb);
+        return ++rafId;
+      },
+      cancelAnimationFrame: () => {
+        rafQueue.length = 0;
+      },
+      GainNode: FakeNode,
+      DynamicsCompressorNode: FakeNode,
+    });
+
+    try {
+      const times: number[] = [];
+      const states: boolean[] = [];
+      const player = new Player(
+        fakeVideo,
+        newEdits(10_000),
+        { kind: "mix", gainDb: 0, muted: false },
+        (ms) => times.push(ms),
+        (on) => states.push(on),
+        () => fakeContext,
+        30,
+      );
+      await player.play(0);
+      expect(player.playing).toBe(true);
+
+      // Simulate 1 second of 240 Hz rAF ticks (240 ticks, 4.167 ms apart) on a 30 fps clip.
+      for (let i = 0; i < 240; i += 1) {
+        const now = i * (1000 / 240);
+        fakeVideo.currentTime = now / 1000;
+        const cb = rafQueue.shift();
+        if (cb) cb(now);
+      }
+      expect(times.length).toBeGreaterThanOrEqual(25);
+      expect(times.length).toBeLessThanOrEqual(35);
+
+      // Hiding the page pauses playback immediately.
+      hidden = true;
+      for (const fn of listeners.get("visibilitychange") ?? []) fn();
+      expect(player.playing).toBe(false);
+      expect(pausedCount).toBe(1);
+      expect(states).toEqual([true, false]);
+      player.destroy();
+    } finally {
+      Object.assign(globalThis, {
+        document: prevDocument,
+        requestAnimationFrame: prevRaf,
+        cancelAnimationFrame: prevCaf,
+        GainNode: prevGainNode,
+        DynamicsCompressorNode: prevCompNode,
+      });
+    }
   });
 });

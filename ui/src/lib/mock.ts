@@ -1170,6 +1170,11 @@ export class MockBackend implements Backend {
     return config;
   }
 
+  async getClip(path: string): Promise<ClipMeta | null> {
+    const clip = this.clips.find((c) => c.path === path);
+    return clip ? this.card(clip) : null;
+  }
+
   async listClips(filter: ClipFilter): Promise<ClipMeta[]> {
     const game = filter.game?.trim().toLowerCase() || null;
     const query = filter.query?.trim().toLowerCase() || null;

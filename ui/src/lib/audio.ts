@@ -6,6 +6,8 @@
 import { SPEED_FACTOR, outputSegments, type OutputSegment } from "./edits";
 import type { ClipEdits, TrackAudio } from "./types";
 
+const LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+
 /**
  * Reads the bytes of the command `decode_track` (fn8_ui::TrackAudio::to_bytes). `gainDb` is the gain
  * of this track in the saved mix (`fn8_gain_db`): the gain of the mix, and with `Balance` also the gain of the track.
@@ -13,9 +15,15 @@ import type { ClipEdits, TrackAudio } from "./types";
 export function parseTrackAudio(bytes: ArrayBuffer): TrackAudio {
   const view = new DataView(bytes);
   const header = 24;
-  const count = Math.floor((bytes.byteLength - header) / 4);
-  const samples = new Float32Array(count);
-  for (let i = 0; i < count; i += 1) samples[i] = view.getFloat32(header + i * 4, true);
+  const count = Math.max(0, Math.floor((bytes.byteLength - header) / 4));
+  let samples: Float32Array;
+  if (LITTLE_ENDIAN) {
+    // `header` is 24 (4-byte aligned), so a zero-copy view reads the little-endian f32 payload directly.
+    samples = new Float32Array(bytes, header, count);
+  } else {
+    samples = new Float32Array(count);
+    for (let i = 0; i < count; i += 1) samples[i] = view.getFloat32(header + i * 4, true);
+  }
   return {
     sampleRate: view.getUint32(0, true),
     channels: view.getUint32(4, true),

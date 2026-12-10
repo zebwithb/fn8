@@ -298,6 +298,29 @@ pub fn play_save_sound(volume: u8) {
     SOUNDS.play_saved(volume.min(100));
 }
 
+/// Lower the calling thread to below-normal Windows priority so UI background work stays behind
+/// a running game.
+pub fn set_below_normal(name: &str) {
+    use windows::Win32::System::Threading::{
+        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+    };
+
+    // SAFETY: `GetCurrentThread` returns the pseudo-handle of the calling thread, which needs no close.
+    let result = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
+    if let Err(err) = result {
+        tracing::warn!("cannot lower the priority of {name}: {err}");
+    }
+}
+
+/// The Windows thread priority of the calling thread.
+#[cfg(test)]
+pub fn current_thread_priority() -> i32 {
+    use windows::Win32::System::Threading::{GetCurrentThread, GetThreadPriority};
+
+    // SAFETY: `GetCurrentThread` returns the pseudo-handle of the calling thread.
+    unsafe { GetThreadPriority(GetCurrentThread()) }
+}
+
 /// The programs that run now, by executable name, sorted, without
 /// duplicates. `window` is true when one of its processes has a visible
 /// top-level window with a title.

@@ -47,6 +47,41 @@ const MAX_LEVEL_COLUMNS: usize = 4096;
 
 /// The waveforms that this session computed: (clip, track, columns).
 type LevelCache = HashMap<(PathBuf, TrackId, usize), Vec<(f32, f32)>>;
+/// The mixed-audio waveforms that this session computed: (clip, columns).
+type MixLevelCache = HashMap<(PathBuf, usize), Vec<(f32, f32)>>;
+
+/// File metadata snapshot used to detect external edits to `config.toml`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FileStamp {
+    exists: bool,
+    len: u64,
+    modified: Option<SystemTime>,
+}
+
+/// Cached parsed config paired with the file stamp it was read from.
+struct ConfigCache {
+    stamp: FileStamp,
+    config: Config,
+}
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    match std::fs::metadata(path) {
+        Ok(meta) => Some(FileStamp {
+            exists: true,
+            len: meta.len(),
+            modified: meta.modified().ok(),
+        }),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Some(FileStamp {
+            exists: false,
+            len: 0,
+            modified: None,
+        }),
+        Err(_) => None,
+    }
+}
+
+/// Busy timeout for the read-only storage count connection (matches `fn8_library`).
+const STORAGE_BUSY_TIMEOUT: Duration = Duration::from_millis(2_000);
 
 /// How long a connect attempt waits for the pipe of the recorder.
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(150);
@@ -91,21 +126,22 @@ impl RealPaths {
     }
 }
 
-/// The library and whether this session scanned its folder.
-struct LibraryState {
-    library: Arc<Library>,
-    scanned: bool,
-}
-
 /// [`Backend`] with the real data of the user.
 pub struct RealBackend {
     paths: RealPaths,
-    library: Mutex<LibraryState>,
+    library: Mutex<Arc<Library>>,
+    /// Dedicated read-only SQLite connection for 1-query [`Backend::storage_usage`] counts.
+    storage_conn: Mutex<rusqlite::Connection>,
+    /// Cached parsed `config.toml` checked against file time and size.
+    config_cache: Mutex<Option<ConfigCache>>,
+    #[cfg(test)]
+    config_reads: std::sync::atomic::AtomicUsize,
     recycler: Arc<dyn Recycler>,
     /// The clips that this session deleted, with their edits and edited versions, for Undo.
     deleted: Mutex<HashMap<PathBuf, ClipRecord>>,
     recorder: RecorderLink,
     levels: Mutex<LevelCache>,
+    mix_levels_cache: Mutex<MixLevelCache>,
     /// The transcripts of the clips that this session deleted, for Undo.
     deleted_transcripts: Mutex<HashMap<PathBuf, Transcript>>,
     /// The speech model in `models` next to the library (`%LOCALAPPDATA%\fn8\models`).
@@ -129,11 +165,23 @@ pub struct RealBackend {
 
 impl RealBackend {
     /// Open the library for the clip folder of the config at `paths.config`.
-    /// The folder scan runs on the first clip list.
+    /// The folder scan runs asynchronously via [`Backend::scan_library_in_background`].
     pub fn new(paths: RealPaths, recycler: Arc<dyn Recycler>) -> Result<Self, BackendError> {
         let config = read_config_file(&paths.config)?;
+        let initial_cache = file_stamp(&paths.config).map(|stamp| ConfigCache {
+            stamp,
+            config: config.clone(),
+        });
         let folder = clip_folder(&config, &paths);
         let library = Library::open(&paths.library_db, &folder)?;
+        let storage_conn = rusqlite::Connection::open_with_flags(
+            &paths.library_db,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .map_err(|err| BackendError::Library(LibraryError::Db(err)))?;
+        storage_conn
+            .busy_timeout(STORAGE_BUSY_TIMEOUT)
+            .map_err(|err| BackendError::Library(LibraryError::Db(err)))?;
         let recorder = RecorderLink::new(paths.pipe.clone());
         let data_dir = paths
             .library_db
@@ -148,14 +196,16 @@ impl RealBackend {
         );
         Ok(Self {
             paths,
-            library: Mutex::new(LibraryState {
-                library: Arc::new(library),
-                scanned: false,
-            }),
+            library: Mutex::new(Arc::new(library)),
+            storage_conn: Mutex::new(storage_conn),
+            config_cache: Mutex::new(initial_cache),
+            #[cfg(test)]
+            config_reads: std::sync::atomic::AtomicUsize::new(1),
             recycler,
             deleted: Mutex::new(HashMap::new()),
             recorder,
             levels: Mutex::new(HashMap::new()),
+            mix_levels_cache: Mutex::new(HashMap::new()),
             deleted_transcripts: Mutex::new(HashMap::new()),
             models: Arc::new(ModelManager::new(ModelStore::new(models_dir.clone()))),
             engine: Mutex::new(None),
@@ -173,22 +223,16 @@ impl RealBackend {
         Self::new(RealPaths::from_env()?, Arc::new(RecycleBin))
     }
 
-    /// The library. The first call of the session scans the clip folder, so
-    /// files that were added or removed outside fn8 show correctly.
+    /// Run a folder scan now and emit [`UiEvent::LibraryChanged`] if clips were added or removed.
+    /// Returns true when the scan added or removed at least one clip.
+    pub fn scan_library(&self) -> Result<bool, BackendError> {
+        let library = self.library()?;
+        scan_library_inner(&library, &self.recorder.sink)
+    }
+
+    /// The library handle, without triggering a synchronous folder scan.
     fn library(&self) -> Result<Arc<Library>, BackendError> {
-        let mut state = lock(&self.library);
-        if !state.scanned {
-            let report = state.library.scan()?;
-            for failure in &report.failed {
-                tracing::warn!(
-                    "library scan skipped {}: {}",
-                    failure.path.display(),
-                    failure.reason
-                );
-            }
-            state.scanned = true;
-        }
-        Ok(Arc::clone(&state.library))
+        Ok(Arc::clone(&lock(&self.library)))
     }
 
     fn clip(&self, library: &Library, path: &Path) -> Result<ClipMeta, BackendError> {
@@ -260,6 +304,27 @@ impl RealBackend {
         }
         Ok((library, source))
     }
+}
+
+/// Reconcile `library` with MP4 files on disk and emit [`UiEvent::LibraryChanged`] only when
+/// clips were added or removed.
+fn scan_library_inner(
+    library: &Library,
+    sink: &Mutex<Option<EventSink>>,
+) -> Result<bool, BackendError> {
+    let report = library.scan()?;
+    for failure in &report.failed {
+        tracing::warn!(
+            "library scan skipped {}: {}",
+            failure.path.display(),
+            failure.reason
+        );
+    }
+    let changed = !report.added.is_empty() || !report.removed.is_empty();
+    if changed && let Some(sink) = lock(sink).clone() {
+        sink(UiEvent::LibraryChanged);
+    }
+    Ok(changed)
 }
 
 /// The clip folder of `config`, or the default folder.
@@ -427,22 +492,50 @@ impl Backend for RealBackend {
     }
 
     /// The storage of the list `Clips`: the list `Highlights` has its own cap
-    /// ([`Backend::highlights_usage`]).
+    /// ([`Backend::highlights_usage`]). Counts clips and bytes in 1 SQLite query.
     fn storage_usage(&self) -> Result<StorageUsage, BackendError> {
         let config = self.read_config()?;
-        let library = self.library()?;
-        let listed = library
-            .all_highlights()?
-            .iter()
-            .filter(|(_, data)| data.listed)
-            .count();
-        let all = library.list(&fn8_library::ClipFilter::default())?.len();
+        let (clip_count, used_bytes): (usize, u64) = {
+            let conn = lock(&self.storage_conn);
+            let (count, sum): (i64, i64) = conn
+                .query_row(
+                    "SELECT COUNT(*), COALESCE(SUM(bytes + tracks_bytes + edited_bytes), 0) \
+                     FROM clips WHERE listed = 0",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .map_err(|err| BackendError::Library(LibraryError::Db(err)))?;
+            (
+                usize::try_from(count).unwrap_or(0),
+                u64::try_from(sum).unwrap_or(0),
+            )
+        };
         Ok(StorageUsage {
-            used_bytes: library.total_bytes()?,
+            used_bytes,
             cap_bytes: config.storage.cap_bytes,
-            clip_count: all.saturating_sub(listed),
-            clip_folder: library.clip_root().to_path_buf(),
+            clip_count,
+            clip_folder: self.clip_folder(),
         })
+    }
+
+    fn clip_folder(&self) -> PathBuf {
+        lock(&self.library).clip_root().to_path_buf()
+    }
+
+    fn scan_library_in_background(&self) {
+        let library = Arc::clone(&lock(&self.library));
+        let sink = Arc::clone(&self.recorder.sink);
+        let spawned = std::thread::Builder::new()
+            .name("fn8-ui-library-scan".into())
+            .spawn(move || {
+                crate::system::set_below_normal("fn8-ui-library-scan");
+                if let Err(err) = scan_library_inner(&library, &sink) {
+                    tracing::warn!("background library scan failed: {err}");
+                }
+            });
+        if let Err(err) = spawned {
+            tracing::warn!("cannot start the background library scan: {err}");
+        }
     }
 
     fn set_favorite(&self, path: &Path, favorite: bool) -> Result<LibraryClip, BackendError> {
@@ -643,18 +736,49 @@ impl Backend for RealBackend {
     }
 
     fn read_config(&self) -> Result<Config, BackendError> {
-        read_config_file(&self.paths.config)
+        let stamp = file_stamp(&self.paths.config);
+        if let Some(ref stamp) = stamp {
+            let cache = lock(&self.config_cache);
+            if let Some(cached) = cache.as_ref()
+                && cached.stamp == *stamp
+            {
+                return Ok(cached.config.clone());
+            }
+        }
+        let config = read_config_file(&self.paths.config)?;
+        #[cfg(test)]
+        self.config_reads.fetch_add(1, Ordering::Relaxed);
+        if let Some(stamp) = file_stamp(&self.paths.config) {
+            *lock(&self.config_cache) = Some(ConfigCache {
+                stamp,
+                config: config.clone(),
+            });
+        }
+        Ok(config)
     }
 
     fn write_config(&self, config: &Config) -> Result<Config, BackendError> {
         write_config_file(&self.paths.config, config)?;
+        if let Some(stamp) = file_stamp(&self.paths.config) {
+            *lock(&self.config_cache) = Some(ConfigCache {
+                stamp,
+                config: config.clone(),
+            });
+        } else {
+            *lock(&self.config_cache) = None;
+        }
         let folder = clip_folder(config, &self.paths);
-        {
+        let moved = {
             let mut state = lock(&self.library);
-            if state.library.clip_root() != folder {
-                state.library = Arc::new(Library::open(&self.paths.library_db, &folder)?);
-                state.scanned = false;
+            if state.clip_root() != folder {
+                *state = Arc::new(Library::open(&self.paths.library_db, &folder)?);
+                true
+            } else {
+                false
             }
+        };
+        if moved {
+            self.scan_library_in_background();
         }
         match self.recorder.send_if_connected(&Request::ReloadConfig) {
             Ok(()) | Err(BackendError::RecorderNotRunning) => {}
@@ -819,6 +943,23 @@ impl Backend for RealBackend {
             .map(|(peak, rms)| (peak + gain_db, rms + gain_db))
             .collect();
         lock(&self.levels).insert(key, levels.clone());
+        Ok(levels)
+    }
+
+    fn mix_levels(&self, path: &Path, columns: usize) -> Result<Vec<(f32, f32)>, BackendError> {
+        if columns == 0 || columns > MAX_LEVEL_COLUMNS {
+            return Err(BackendError::InvalidInput(format!(
+                "{columns} waveform columns: use 1 to {MAX_LEVEL_COLUMNS}"
+            )));
+        }
+        let key = (path.to_path_buf(), columns);
+        if let Some(levels) = lock(&self.mix_levels_cache).get(&key) {
+            return Ok(levels.clone());
+        }
+        let library = self.library()?;
+        self.clip(&library, path)?;
+        let levels = fn8_export::mix_levels(path, columns)?;
+        lock(&self.mix_levels_cache).insert(key, levels.clone());
         Ok(levels)
     }
 
@@ -2084,6 +2225,7 @@ mod tests {
 
     /// The library entry of `path`, after the scan.
     fn scanned(backend: &RealBackend, path: &Path) -> LibraryClip {
+        backend.scan_library().unwrap();
         backend
             .list_clips(&ClipFilter::default())
             .unwrap()
@@ -2839,5 +2981,133 @@ mod tests {
         for name in ["Valorant", "Rocket League", "Elden Ring"] {
             assert!(!info[0].contains(name), "no clip name at info: {}", info[0]);
         }
+    }
+
+    #[test]
+    fn clip_folder_and_storage_usage_scale_without_scanning_and_scan_emits_only_on_change() {
+        let fixture = Fixture::new();
+        let library = Library::open(
+            &fixture.paths.library_db,
+            &fixture.paths.default_clip_folder,
+        )
+        .unwrap();
+        // Add 496 more regular clips (500 total) plus 10 listed highlights.
+        for i in 0..496 {
+            let clip = ClipMeta {
+                path: fixture
+                    .paths
+                    .default_clip_folder
+                    .join("Valorant")
+                    .join(format!("Clip {i:04}.mp4")),
+                game: "Valorant".into(),
+                created_unix_ms: 1_796_400_000_000 + i64::from(i) * 1000,
+                duration_ms: 30_000,
+                bytes: 1_000_000,
+                limit_bytes: Some(20_000_000),
+                width: 1600,
+                height: 900,
+                fps: 60,
+                favorite: false,
+                title: None,
+                tracks: Vec::new(),
+            };
+            library.add(&clip).unwrap();
+        }
+        let hl_dir = fixture.paths.default_clip_folder.join("Highlights");
+        fs::create_dir_all(&hl_dir).unwrap();
+        for i in 0..10 {
+            let path = hl_dir.join(format!("Valorant {i:02}.mp4"));
+            fs::write(&path, b"not a real mp4").unwrap();
+            let clip = ClipMeta {
+                path,
+                game: "Valorant".into(),
+                created_unix_ms: 1_796_500_000_000 + i64::from(i) * 1000,
+                duration_ms: 30_000,
+                bytes: 2_000_000,
+                limit_bytes: Some(20_000_000),
+                width: 1600,
+                height: 900,
+                fps: 60,
+                favorite: false,
+                title: None,
+                tracks: Vec::new(),
+            };
+            library
+                .add_highlight(&clip, HighlightLabel::Kill, &[])
+                .unwrap();
+        }
+
+        let backend = fixture.backend();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink_events = Arc::clone(&events);
+        backend.subscribe(Arc::new(move |event| {
+            sink_events.lock().unwrap().push(event);
+        }));
+
+        let start = Instant::now();
+        let folder = backend.clip_folder();
+        let folder_elapsed = start.elapsed();
+        assert_eq!(folder, fixture.paths.default_clip_folder);
+        assert!(
+            folder_elapsed < Duration::from_millis(5),
+            "clip_folder took {folder_elapsed:?}"
+        );
+
+        let usage = backend.storage_usage().unwrap();
+        assert_eq!(usage.clip_count, 500, "counts only non-listed clips");
+        assert_eq!(usage.used_bytes, 98_800_000 + 496 * 1_000_000);
+        assert!(
+            events.lock().unwrap().is_empty(),
+            "clip_folder and storage_usage must not trigger a scan"
+        );
+
+        // Scan removes the 496 virtual rows without files on disk -> emits LibraryChanged.
+        assert!(backend.scan_library().unwrap());
+        assert!(
+            events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|e| matches!(e, UiEvent::LibraryChanged))
+        );
+        events.lock().unwrap().clear();
+
+        // Second scan finds no changes -> emits nothing.
+        assert!(!backend.scan_library().unwrap());
+        assert!(
+            events.lock().unwrap().is_empty(),
+            "unchanged scan must not emit LibraryChanged"
+        );
+    }
+
+    #[test]
+    fn read_config_uses_cache_and_picks_up_writes_and_hand_edits() {
+        let fixture = Fixture::new();
+        let backend = fixture.backend();
+        let reads_after_new = backend.config_reads.load(Ordering::Relaxed);
+        assert_eq!(reads_after_new, 1);
+
+        // Repeated reads when config.toml is unchanged hit the cache (0 disk reads).
+        let first = backend.read_config().unwrap();
+        let second = backend.read_config().unwrap();
+        assert_eq!(first, second);
+        assert_eq!(backend.config_reads.load(Ordering::Relaxed), 1);
+
+        // write_config updates the cache directly (0 extra disk reads, new value returned at once).
+        let mut updated = first.clone();
+        updated.clip.seconds = 45;
+        backend.write_config(&updated).unwrap();
+        assert_eq!(backend.read_config().unwrap().clip.seconds, 45);
+        assert_eq!(backend.config_reads.load(Ordering::Relaxed), 1);
+
+        // External hand edit (changes file size and/or mtime) shows immediately on next read.
+        let mut text = fs::read_to_string(&fixture.paths.config).unwrap();
+        text = text.replace("seconds = 45", "seconds = 120 # edited by hand");
+        fs::write(&fixture.paths.config, text).unwrap();
+        assert_eq!(backend.read_config().unwrap().clip.seconds, 120);
+        assert_eq!(backend.config_reads.load(Ordering::Relaxed), 2);
+        // Subsequent read hits cache again.
+        assert_eq!(backend.read_config().unwrap().clip.seconds, 120);
+        assert_eq!(backend.config_reads.load(Ordering::Relaxed), 2);
     }
 }
