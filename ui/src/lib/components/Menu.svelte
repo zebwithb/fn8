@@ -17,6 +17,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
 
+  import { shutter } from "../motion";
   import Icon from "./Icon.svelte";
 
   // A menu that a button opens. The item with the focus is inverse. Up and
@@ -95,7 +96,19 @@
   });
 </script>
 
-<div class="menu" class:menu--end={end} class:menu--up={up} class:menu--list={list} role="menu" aria-label={aria} bind:this={menu} tabindex="-1" {onkeydown}>
+<div
+  class="menu"
+  class:menu--end={end}
+  class:menu--up={up}
+  class:menu--list={list}
+  role="menu"
+  aria-label={aria}
+  bind:this={menu}
+  tabindex="-1"
+  {onkeydown}
+  in:shutter={{ dir: up ? "up" : "down" }}
+  out:shutter={{ dir: up ? "up" : "down", exit: true }}
+>
   {#each items as item, index (index)}
     {#if item === null}
       <div class="menu-separator" role="separator"></div>

@@ -1017,9 +1017,12 @@ input:checked + .check-mark .ico,
 }
 
 .progress-fill {
+  width: 100%;
   height: 100%;
   background: var(--text);
-  transition: width var(--dur-progress) linear;
+  transform-origin: left center;
+  transform: scaleX(var(--progress, 0));
+  transition: transform var(--dur-fast) var(--ease-linear);
 }
 
 .progress::after {
@@ -2937,9 +2940,12 @@ button.game-remove:hover {
 
 .queue-meter-fill {
   display: block;
+  width: 100%;
   height: 100%;
   background: var(--text);
-  transition: width var(--dur-progress) linear;
+  transform-origin: left center;
+  transform: scaleX(var(--progress, 0));
+  transition: transform var(--dur-fast) var(--ease-linear);
 }
 
 /* ---------- Export queue: the list ---------- */
@@ -3010,6 +3016,7 @@ button.game-remove:hover {
   height: 32px;
   padding: 0 var(--space-2) 0 var(--space-3);
   border-bottom: var(--line) solid var(--stroke);
+  background: var(--surface-raised);
 }
 
 .job:last-child {

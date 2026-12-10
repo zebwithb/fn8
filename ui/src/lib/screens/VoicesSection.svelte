@@ -112,7 +112,7 @@
       {#if model.state === "downloading"}
         {@const percent = downloadPercent(model)}
         <div class="progress model-progress" role="progressbar" aria-label="Download progress" aria-valuenow={percent} aria-valuemin="0" aria-valuemax="100">
-          <div class="progress-fill" style:width="{percent}%"></div>
+          <div class="progress-fill" style:--progress={percent / 100}></div>
         </div>
         <span data-content>{tenthMb(model.done_bytes)}/{tenthMb(model.total_bytes)} MB</span>
         <button class="btn" type="button" onclick={() => modelAction(() => backend.cancelVoiceModelDownload())}>Cancel</button>

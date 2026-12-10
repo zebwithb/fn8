@@ -1,9 +1,11 @@
 <script lang="ts">
+  import { flip } from "svelte/animate";
   import { onMount, tick } from "svelte";
 
   import { app, CONFIRM_MS, errorText, jobName, saveConfig, showSnack, toggleQueue } from "../app.svelte";
   import { backend } from "../backend";
   import { exportFailure, targetText } from "../format";
+  import { easeOut, isMotionEnabled, motionDuration, queueRowIn, queueRowOut, shutter } from "../motion";
   import { SUBTITLES_FAILED } from "../subtitles";
   import type { QueuedExport } from "../types";
   import Help from "./Help.svelte";
@@ -181,7 +183,16 @@
   });
 </script>
 
-<div class="queue" role="dialog" aria-label="Queue" tabindex="-1" bind:this={root} {onkeydown}>
+<div
+  class="queue"
+  role="dialog"
+  aria-label="Queue"
+  tabindex="-1"
+  bind:this={root}
+  {onkeydown}
+  in:shutter={{ dir: "up" }}
+  out:shutter={{ dir: "up", exit: true }}
+>
   <header class="queue-head">
     <h2 class="label">Queue</h2>
     <span class="queue-total" data-content>{ordered.length}</span>
@@ -216,6 +227,9 @@
           aria-label={label(job)}
           tabindex={job.id === active ? 0 : -1}
           onfocusin={() => (active = job.id)}
+          animate:flip={{ duration: () => motionDuration("move"), easing: easeOut }}
+          in:queueRowIn
+          out:queueRowOut
         >
           {#if state.kind === "running"}
             <Mark kind="run" />
@@ -244,7 +258,7 @@
             {#if state.kind === "running"}
               {@const percent = percentOf(job)}
               <div class="progress" role="progressbar" aria-label={job.kind === "export" ? "Export progress" : "Subtitles progress"} aria-valuenow={percent} aria-valuemin="0" aria-valuemax="100">
-                <div class="progress-fill" style:width="{percent}%"></div>
+                <div class="progress-fill" style:--progress={percent / 100}></div>
               </div>
               <span class="job-percent" data-content>{percent}%</span>
             {:else if state.kind === "queued"}
@@ -254,7 +268,7 @@
             {:else if state.kind === "done"}
               <SizeBadge bytes={state.clip.bytes} limit={state.clip.limit_bytes} edited={job.output === "save" && state.clip.edited !== null} />
               <button class="btn" type="button" title="Copy (Ctrl+C)" tabindex="-1" onclick={() => copy(job)}
-                >{#if copiedId === job.id}<Icon name="check" />Copied{:else}Copy{/if}</button
+                >{#if copiedId === job.id}<span class="copied-ico" class:is-entering={isMotionEnabled()}><Icon name="check" /></span>Copied{:else}Copy{/if}</button
               >
               <button class="btn" type="button" title="Folder (O)" tabindex="-1" onclick={() => folder(job)}>Folder</button>
             {:else if state.kind === "failed"}

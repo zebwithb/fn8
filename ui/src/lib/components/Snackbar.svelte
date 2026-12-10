@@ -1,5 +1,6 @@
 <script lang="ts">
   import { app, closeSnack, pauseSnack, resumeSnack } from "../app.svelte";
+  import { snackTransition } from "../motion";
   import Icon from "./Icon.svelte";
   import SizeBadge from "./SizeBadge.svelte";
 
@@ -13,6 +14,8 @@
     <div
       class="snackbar"
       role="status"
+      in:snackTransition
+      out:snackTransition={{ exit: true }}
       onmouseenter={pauseSnack}
       onmouseleave={resumeSnack}
       onfocusin={pauseSnack}

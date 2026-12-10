@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
 
+  import { shutter } from "../motion";
   import { CELLS, cellColor, cellOf, cellPath, cellText, moveCell, nearestCell, type WheelCell } from "../wheel";
 
   // The color wheel of a color control (design/v2/spec.md section 22.19, question 3): a popover
@@ -57,7 +58,16 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -- the keys of the popover: Esc closes it from each control -->
-<div class="wheel-pop" role="dialog" aria-label="Wheel: {name}" tabindex="-1" bind:this={pop} onkeydown={(event) => event.key === "Escape" && onkeydown(event)}>
+<div
+  class="wheel-pop"
+  role="dialog"
+  aria-label="Wheel: {name}"
+  tabindex="-1"
+  bind:this={pop}
+  onkeydown={(event) => event.key === "Escape" && onkeydown(event)}
+  in:shutter={{ dir: "down" }}
+  out:shutter={{ dir: "down", exit: true }}
+>
   <svg
     class="wheel-face"
     viewBox="0 0 100 100"

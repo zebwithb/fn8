@@ -15,6 +15,6 @@
   <span class="label">Cap<Help subject="Cap" text={TIPS.capMeter} up /></span>
   <span data-content>{meter.text}</span>
   <div class="progress" role="progressbar" aria-label="Highlights" aria-valuenow={Math.round(meter.percent)} aria-valuemin="0" aria-valuemax="100">
-    <div class="progress-fill" style:width="{meter.percent}%"></div>
+    <div class="progress-fill" style:--progress={meter.percent / 100}></div>
   </div>
 </div>

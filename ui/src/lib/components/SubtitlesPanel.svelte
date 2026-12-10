@@ -297,7 +297,7 @@
       <span data-content>{estimate ? "~" : ""}{percent}%</span>
     </div>
     <div class="progress" role="progressbar" aria-valuenow={percent} aria-valuemin="0" aria-valuemax="100" aria-valuetext={estimate ? `About ${percent}%` : undefined} aria-label={aria}>
-      <div class="progress-fill" style:width="{percent}%"></div>
+      <div class="progress-fill" style:--progress={percent / 100}></div>
     </div>
     <div class="size-meter-format"><span data-content>{data}</span></div>
   </div>
