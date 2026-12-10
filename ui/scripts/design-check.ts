@@ -496,7 +496,10 @@ function pageRules([noOverflowX, wordLimit, width, height, labelLimit, buttonNam
       continue;
     }
     // The selected cell is inverse: its look differs from each other cell.
-    const look = (cell: Element) => getComputedStyle(cell).backgroundColor;
+    const look = (cell: Element) => {
+      const style = getComputedStyle(cell);
+      return `${style.backgroundColor}|${style.color}|${style.fontWeight}`;
+    };
     if (radios.some((radio) => radio !== checked[0] && look(radio) === look(checked[0]))) {
       problems.add(`buffer: ${where}: the look of the cells does not show the selected cell (${mode})`);
     }
@@ -2980,7 +2983,7 @@ async function selfTest(browser: Browser, base: string): Promise<string[]> {
       `document.querySelector('.job[data-state="running"]').setAttribute("aria-label", "Job 1, Save as new, Fit 20 MB, running")`,
       `document.querySelector('.job[data-state="running"] .mark').setAttribute("aria-label", "OK")`,
       `document.querySelector('.job[data-state="running"] [role=progressbar]').removeAttribute("role")`,
-      `document.querySelector('.job[data-state="running"] .progress-fill').style.width = "20%"`,
+      `{ const f = document.querySelector('.job[data-state="running"] .progress-fill'); f.style.transition = "none"; f.style.setProperty("--progress", "0.2"); }`,
       `document.querySelector('.job[data-state="running"] .job-cancel').setAttribute("aria-label", "Cancel")`,
       `{ const b = document.createElement("button"); b.className = "icon-btn job-cancel"; b.setAttribute("aria-label", "Cancel Ceiling shot"); document.querySelector('.job[data-state="done"] .job-end').append(b); }`,
       `document.querySelector(".queue-btn").setAttribute("aria-expanded", "false")`,
@@ -3019,7 +3022,7 @@ async function selfTest(browser: Browser, base: string): Promise<string[]> {
         ["auto", `document.querySelector(".topbar .status").setAttribute("aria-label", "Off. Starts when a game has focus.")`],
         ["auto", `document.querySelector('.topbar [role="radiogroup"]').removeAttribute("aria-describedby")`],
         ["auto", `document.querySelector(".topbar .segment").removeAttribute("title")`],
-        ["auto", `{ const c = document.querySelectorAll(".topbar .segment"); c[1].style.backgroundColor = getComputedStyle(c[0]).backgroundColor; }`],
+        ["auto", `{ const c = document.querySelectorAll(".topbar .segment"); const s = getComputedStyle(c[0]); c[1].style.backgroundColor = s.backgroundColor; c[1].style.color = s.color; c[1].style.fontWeight = s.fontWeight; }`],
       ].map(([scenario, inject]) => ({ rule: "buffer", hash: "#/library", scenario, inject }));
     })(),
     // The bad inputs of the PC check and the buffer health (design/v2/spec.md section 21.13).
@@ -3121,7 +3124,7 @@ async function selfTest(browser: Browser, base: string): Promise<string[]> {
       `document.querySelector(".video-subs .is-now").classList.remove("is-now")`,
     ].map((inject) => ({ rule: "subtitles", hash: CLUTCH, scenario: "subtitles-pop", prep: lineFour, inject })),
     ...[
-      `document.querySelector(".sub-job .progress-fill").style.width = "20%"`,
+      `{ const f = document.querySelector(".sub-job .progress-fill"); f.style.transition = "none"; f.style.setProperty("--progress", "0.2"); }`,
       `document.querySelector(".sub-job .size-meter-figure span").textContent = "50%"`,
       `document.querySelector(".sub-job").removeAttribute("data-state")`,
     ].map((inject) => ({ rule: "subtitles", hash: CLUTCH, scenario: "subtitles-download", prep: subtitlesTab, inject })),
@@ -3167,7 +3170,7 @@ async function selfTest(browser: Browser, base: string): Promise<string[]> {
       `document.querySelector(".clip-card").setAttribute("aria-label", "Valorant, 30 seconds")`,
       `document.querySelector(".card-foot .keep-btn").remove()`,
       `document.querySelector(".thumb-select").after(Object.assign(document.createElement("button"), { className: "thumb-cell thumb-fav", ariaLabel: "Favorite" }))`,
-      `document.querySelector(".cap-meter .progress-fill").style.width = "90%"`,
+      `{ const f = document.querySelector(".cap-meter .progress-fill"); f.style.transition = "none"; f.style.setProperty("--progress", "0.9"); }`,
       `document.querySelector(".clip-card").classList.add("is-expiring")`,
     ].map((inject) => ({ rule: "highlights", hash: "#/library", scenario: "highlights", prep: highlightsTab, inject })),
     ...[
@@ -3246,6 +3249,320 @@ async function sideBySide(browser: Browser, name: string, mockup: string, theme:
   await page.close();
 }
 
+// ---- Motion checks (design/v2/spec.md section 23.7 + 23.10 answer 4 + WP-MO2 acceptances 1-4) ----
+
+const MOTION_ALLOWED_PROPS = new Set(["transform", "opacity", "clip-path", "none"]);
+const MOTION_DURATION_TOKENS = ["--dur-fast", "--dur-enter", "--dur-exit", "--dur-move", "--dur-screen"] as const;
+const MOTION_STATE_LIFETIMES = new Set(["--dur-instant", "--dur-confirm", "--dur-snackbar", "--dur-undo", "--dur-tray-flash"]);
+const TIMELINE_SELECTOR_RE =
+  /(?:^|[\s,>+~(])(?:\.timeline\b|\.tl-|\.lane(?:[\s.,:>+~[]|$)|\.spk-|\.sub-bar|\.sub-end|\.fold-btn|\.panel-tab|\.filmstrip|\.playhead|\.handle\b|\.ruler\b|\.wave\b|\.cut-|\.speed\b|\.text-bar|\.highlight-mark|\.highlight-line)/;
+const HOVER_ACTIVE_RE = /:hover\b|:active\b|\.is-hover\b/;
+const LITERAL_TIME_RE = /(?<![a-zA-Z0-9_-])(\d*\.?\d+)(ms|s)\b/gi;
+const RAW_TIMING_RE = /\b(?:cubic-bezier\s*\(|steps\s*\(|ease-in-out|ease-in|ease-out|ease)\b/;
+const KEYFRAMES_RE = /@keyframes\s+([a-zA-Z0-9_-]+)\s*\{((?:[^{}]|\{[^{}]*\})*)\}/gs;
+const CSS_RULE_RE = /([^{}]+)\{([^{}]*)\}/g;
+
+function parseCssMs(raw: string): number | null {
+  const m = /^\s*(\d*\.?\d+)(ms|s)\s*$/i.exec(raw);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return m[2].toLowerCase() === "s" ? n * 1000 : n;
+}
+
+function cssHueLiterals(text: string): string[] {
+  const found: string[] = [];
+  for (const m of text.matchAll(/#([0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b/g)) {
+    const d = m[1];
+    const [r, g, b] = d.length <= 4 ? [d[0], d[1], d[2]] : [d.slice(0, 2), d.slice(2, 4), d.slice(4, 6)];
+    if (!(r.toLowerCase() === g.toLowerCase() && g.toLowerCase() === b.toLowerCase())) found.push(m[0]);
+  }
+  for (const m of text.matchAll(/rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/g)) {
+    if (!(m[1] === m[2] && m[2] === m[3])) found.push(`${m[0]})`);
+  }
+  for (const m of text.matchAll(/\b(?:hsla?|hwb|lab|lch|oklab|oklch|color|color-mix)\(/g)) found.push(`${m[0]}...)`);
+  return found;
+}
+
+function motionCssProblems(files: Record<string, string>): string[] {
+  const problems: string[] = [];
+  for (const [name, raw] of Object.entries(files)) {
+    const text = raw.replace(/\/\*[\s\S]*?\*\//g, "");
+    const isTokens = name.endsWith("tokens.css");
+    const isTimelineFile = name === "Timeline.svelte" || name === "SubtitlesPanel.svelte";
+
+    if (isTokens) {
+      const rootMatch = /(?:^|\})\s*:root\s*\{([^}]*)\}/.exec(text);
+      const rootTokens: Record<string, string> = {};
+      if (rootMatch) {
+        for (const m of rootMatch[1].matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g)) rootTokens[m[1]] = m[2].trim();
+      }
+      const screenMs = parseCssMs(rootTokens["--dur-screen"] ?? "");
+      for (const [tok, val] of Object.entries(rootTokens)) {
+        if (!tok.startsWith("--dur-") || MOTION_STATE_LIFETIMES.has(tok)) continue;
+        const ms = parseCssMs(val);
+        if (ms === null) {
+          problems.push(`motion-duration: ${name}: ${tok} has non-time value '${val}'`);
+          continue;
+        }
+        if (ms > 300) problems.push(`motion-duration: ${name}: ${tok} is ${val}, above 300ms`);
+        if (screenMs !== null && ms > screenMs) problems.push(`motion-duration: ${name}: ${tok} (${val}) exceeds --dur-screen`);
+      }
+      const rmMatch = /@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)\s*\{((?:[^{}]|\{[^{}]*\})*)\}/.exec(text);
+      if (!rmMatch) problems.push(`motion-reduced: ${name}: missing @media (prefers-reduced-motion: reduce)`);
+      else {
+        for (const tok of MOTION_DURATION_TOKENS) {
+          if (!new RegExp(`${tok}\\s*:\\s*0m?s\\b`).test(rmMatch[1])) problems.push(`motion-reduced: ${name}: ${tok} missing 0ms in reduced-motion block`);
+        }
+      }
+      const offMatch = /:root\[data-motion="off"\]\s*\{([^}]*)\}/.exec(text);
+      if (!offMatch) problems.push(`motion-reduced: ${name}: missing :root[data-motion="off"]`);
+      else {
+        for (const tok of MOTION_DURATION_TOKENS) {
+          if (!new RegExp(`${tok}\\s*:\\s*0m?s\\b`).test(offMatch[1])) problems.push(`motion-reduced: ${name}: ${tok} missing 0ms in [data-motion="off"]`);
+        }
+      }
+    }
+
+    for (const bm of text.matchAll(/cubic-bezier\(\s*([-\d.]+)\s*,\s*([-\d.]+)\s*,\s*([-\d.]+)\s*,\s*([-\d.]+)\s*\)/g)) {
+      const y1 = Number(bm[2]);
+      const y2 = Number(bm[4]);
+      if (y1 < 0 || y1 > 1 || y2 < 0 || y2 > 1) problems.push(`motion-curve: ${name}: overshoot ${bm[0]}`);
+    }
+
+    for (const decl of text.matchAll(/\b(animation(?:-iteration-count)?)\s*:\s*([^;{}]+)/g)) {
+      if (/\binfinite\b/.test(decl[2])) problems.push(`motion-idle: ${name}: '${decl[1]}: ${decl[2].trim()}' uses infinite`);
+    }
+
+    for (const km of text.matchAll(KEYFRAMES_RE)) {
+      const [, kname, kbody] = km;
+      for (const decl of kbody.matchAll(/([a-z-]+)\s*:\s*([^;{}]+)/g)) {
+        const prop = decl[1].trim();
+        const val = decl[2].trim();
+        if (!MOTION_ALLOWED_PROPS.has(prop)) problems.push(`motion-property: ${name}: @keyframes ${kname} animates '${prop}'`);
+        if ((prop === "box-shadow" || prop === "filter" || prop === "backdrop-filter") && val !== "none") {
+          problems.push(`motion-grayscale: ${name}: @keyframes ${kname} sets '${prop}: ${val}'`);
+        }
+        for (const lit of cssHueLiterals(val)) problems.push(`motion-grayscale: ${name}: @keyframes ${kname} introduces hue ${lit}`);
+      }
+      if (isTimelineFile) problems.push(`motion-timeline-instant: ${name}: @keyframes ${kname} in timeline`);
+    }
+
+    const noKf = text.replace(KEYFRAMES_RE, "");
+    for (const rm of noKf.matchAll(CSS_RULE_RE)) {
+      const selector = rm[1].trim();
+      const body = rm[2];
+      const isVt = selector.includes("::view-transition");
+      const isHoverActive = HOVER_ACTIVE_RE.test(selector);
+      const isTimelineSel = isTimelineFile || TIMELINE_SELECTOR_RE.test(selector);
+      for (const decl of body.matchAll(/([a-z-]+)\s*:\s*([^;{}]+)/g)) {
+        const prop = decl[1].trim();
+        const val = decl[2].trim();
+        if (isVt) {
+          if ((prop === "box-shadow" || prop === "filter" || prop === "backdrop-filter") && val !== "none") {
+            problems.push(`motion-grayscale: ${name}: '${selector}' sets '${prop}: ${val}'`);
+          }
+          for (const lit of cssHueLiterals(val)) problems.push(`motion-grayscale: ${name}: '${selector}' introduces hue ${lit}`);
+        }
+        if ((prop === "transition" || prop === "transition-property") && val !== "none") {
+          if (isTimelineSel) problems.push(`motion-timeline-instant: ${name}: '${selector}' declares '${prop}: ${val}'`);
+          for (const part of val.split(",")) {
+            const target = part.trim().split(/\s+/)[0];
+            if (target && !MOTION_ALLOWED_PROPS.has(target)) problems.push(`motion-property: ${name}: '${selector}' transitions '${target}'`);
+          }
+        }
+        if (prop === "transition" || prop === "transition-duration" || prop === "animation" || prop === "animation-duration") {
+          if (isTimelineSel && val !== "none" && !(prop.endsWith("-duration") && parseCssMs(val) === 0)) {
+            problems.push(`motion-timeline-instant: ${name}: '${selector}' declares '${prop}: ${val}'`);
+          }
+          if (isHoverActive && val !== "none") {
+            const hasNonZero = /var\(--dur-(?!instant\b)[a-z-]+\)/.test(val) || [...val.matchAll(LITERAL_TIME_RE)].some((m) => Number(m[1]) > 0);
+            if (hasNonZero || prop === "animation") problems.push(`motion-instant-input: ${name}: '${selector}' declares '${prop}: ${val}'`);
+          }
+          if (!isTokens) {
+            for (const m of val.matchAll(LITERAL_TIME_RE)) {
+              if (Number(m[1]) > 0) problems.push(`motion-duration: ${name}: '${selector}' uses literal '${m[0]}'`);
+            }
+            const stripped = val.replace(/var\(--[a-z0-9-]+\)/g, "");
+            if (RAW_TIMING_RE.test(stripped)) problems.push(`motion-curve: ${name}: '${selector}' uses raw timing curve in '${prop}: ${val}'`);
+          }
+        }
+        if ((prop === "transition-timing-function" || prop === "animation-timing-function") && !isTokens) {
+          const stripped = val.replace(/var\(--[a-z0-9-]+\)/g, "");
+          if (RAW_TIMING_RE.test(stripped)) problems.push(`motion-curve: ${name}: '${selector}' uses raw timing curve '${val}'`);
+        }
+      }
+    }
+  }
+  return problems;
+}
+
+async function motionChecks(browser: Browser, base: string): Promise<string[]> {
+  const failures: string[] = [];
+
+  // 1. Static CSS checks on the real app styles + timeline component styles.
+  const uiFiles: Record<string, string> = {
+    "tokens.css": await readFile(resolve(ROOT, "src/styles/tokens.css"), "utf8"),
+    "components.css": await readFile(resolve(ROOT, "src/styles/components.css"), "utf8"),
+    "app.css": await readFile(resolve(ROOT, "src/styles/app.css"), "utf8"),
+  };
+  for (const svelteName of ["Timeline.svelte", "SubtitlesPanel.svelte"]) {
+    const raw = await readFile(resolve(ROOT, `src/lib/components/${svelteName}`), "utf8");
+    const style = [...raw.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((m) => m[1]).join("\n");
+    if (style.trim()) uiFiles[svelteName] = style;
+  }
+  const realStatic = motionCssProblems(uiFiles);
+  failures.push(...realStatic);
+
+  // Self-test bad inputs for all 8 static motion rules.
+  const staticBadCases: [string, Record<string, string>, string][] = [
+    ["motion-property", { ...uiFiles, "app.css": `${uiFiles["app.css"]}\n.progress-fill { transition: width var(--dur-fast) linear; }\n` }, "motion-property:"],
+    ["motion-property", { ...uiFiles, "app.css": `${uiFiles["app.css"]}\n.card { transition: all var(--dur-enter) linear; }\n` }, "motion-property:"],
+    ["motion-duration", { ...uiFiles, "app.css": `${uiFiles["app.css"]}\n.menu { transition: opacity 400ms linear; }\n` }, "motion-duration:"],
+    ["motion-duration", { ...uiFiles, "tokens.css": uiFiles["tokens.css"].replace("--dur-screen: 180ms;", "--dur-screen: 450ms;") }, "motion-duration:"],
+    ["motion-idle", { ...uiFiles, "app.css": `${uiFiles["app.css"]}\n@keyframes blink { 50% { opacity: 0.4; } } .status { animation: blink var(--dur-fast) linear infinite; }\n` }, "motion-idle:"],
+    ["motion-curve", { ...uiFiles, "tokens.css": uiFiles["tokens.css"].replace("cubic-bezier(0.2, 0, 0, 1)", "cubic-bezier(0.34, 1.56, 0.64, 1)") }, "motion-curve:"],
+    ["motion-curve", { ...uiFiles, "app.css": `${uiFiles["app.css"]}\n.menu { transition: opacity var(--dur-enter) ease-out; }\n` }, "motion-curve:"],
+    ["motion-reduced", { ...uiFiles, "tokens.css": uiFiles["tokens.css"].replace("    --dur-move: 0ms;\r\n", "").replace("    --dur-move: 0ms;\n", "") }, "motion-reduced:"],
+    ["motion-grayscale", { ...uiFiles, "app.css": `${uiFiles["app.css"]}\n@keyframes flash { from { color: #3b82f6; } to { color: #ffffff; } }\n` }, "motion-grayscale:"],
+    ["motion-instant-input", { ...uiFiles, "app.css": `${uiFiles["app.css"]}\n.btn:hover { transition: opacity var(--dur-fast) linear; }\n` }, "motion-instant-input:"],
+    ["motion-timeline-instant", { ...uiFiles, "app.css": `${uiFiles["app.css"]}\n.fold-btn .ico { transition: transform var(--dur-fast) var(--ease-out); }\n` }, "motion-timeline-instant:"],
+  ];
+  for (const [rule, files, needle] of staticBadCases) {
+    const found = motionCssProblems(files);
+    if (!found.some((p) => p.startsWith(needle))) failures.push(`self-test ${rule}: did not report bad input`);
+  }
+
+  // 2. Browser Rule 8 (motion-no-load-stagger) & Rule 3 (motion-idle after 1 s) on Library, Editor, Settings, FirstRun.
+  const screens: [string, string, string | undefined, string][] = [
+    ["Library", "#/library", undefined, ".clip-card"],
+    ["Editor", MALENIA, undefined, ".editor"],
+    ["Settings", "#/settings/app", undefined, ".setting"],
+    ["FirstRun", "#/setup/1", "first-run", ".firstrun"],
+  ];
+  for (const [label, hash, scenario, waitSel] of screens) {
+    const pageErrors: string[] = [];
+    const page = await openState(browser, base, { name: `motion-mount ${label}`, hash, scenario }, "dark", pageErrors);
+    await page.locator(waitSel).first().waitFor();
+    const mountAnims = await page.evaluate(() => document.getAnimations().length);
+    if (mountAnims > 0) failures.push(`motion-no-load-stagger: ${label} had ${mountAnims} animation(s) on initial mount`);
+    if (label !== "FirstRun") {
+      await page.waitForTimeout(1000);
+      const idleAnims = await page.evaluate(() => document.getAnimations().length);
+      if (idleAnims > 0) failures.push(`motion-idle: ${label} had ${idleAnims} animation(s) after 1 s idle`);
+    }
+    failures.push(...pageErrors);
+    await page.context().close();
+  }
+
+  // Self-test browser Rule 8 (motion-no-load-stagger) and Rule 3 (motion-idle) bad inputs.
+  {
+    const page = await openState(browser, base, { name: "self-test motion-mount", hash: "#/library" }, "dark", []);
+    await page.locator(".clip-card").first().waitFor();
+    await page.addStyleTag({ content: "@keyframes card-in { from { opacity: 0; } to { opacity: 1; } } .clip-card { animation: card-in 5s linear; }" });
+    const count = await page.evaluate(() => document.getAnimations().length);
+    if (count === 0) failures.push("self-test motion-no-load-stagger: injected mount animation was not detected");
+    await page.context().close();
+  }
+  {
+    const page = await openState(browser, base, { name: "self-test motion-idle", hash: "#/library" }, "dark", []);
+    await page.locator(".clip-card").first().waitFor();
+    await page.addStyleTag({ content: "@keyframes blink { 50% { opacity: 0.4; } } .status { animation: blink 1s linear infinite; }" });
+    const count = await page.evaluate(() => document.getAnimations().length);
+    if (count === 0) failures.push("self-test motion-idle: injected infinite animation was not detected");
+    await page.context().close();
+  }
+
+  // 3. Acceptance 3: reducedMotion="reduce" AND ui.motion=false -> all 5 tokens 0ms, clicks start 0 animations.
+  for (const mode of ["reduced-media", "setting-off"] as const) {
+    const pageErrors: string[] = [];
+    const page = await openState(browser, base, { name: `motion-off ${mode}`, hash: "#/library" }, "dark", pageErrors);
+    if (mode === "reduced-media") {
+      await page.emulateMedia({ reducedMotion: "reduce" });
+    } else {
+      await page.evaluate(() => (location.hash = "#/settings/app"));
+      await page.locator(".settings-group[aria-label=App] .setting").first().waitFor();
+      await page.getByRole("switch", { name: "Motion", exact: true }).uncheck({ force: true });
+      await page.waitForFunction(() => document.documentElement.dataset.motion === "off");
+      await page.evaluate(() => (location.hash = "#/library"));
+    }
+    await page.locator(".clip-card").first().waitFor();
+    await page.waitForTimeout(50);
+
+    const tokenVals = await page.evaluate((tokens) => {
+      const s = getComputedStyle(document.documentElement);
+      return tokens.map((k) => [k, s.getPropertyValue(k).trim()] as [string, string]);
+    }, [...MOTION_DURATION_TOKENS]);
+    for (const [tok, val] of tokenVals) {
+      if (val !== "0ms" && val !== "0s") failures.push(`motion-reduced (${mode}): ${tok} computed to '${val}', expected 0ms`);
+    }
+
+    // Track any animation started during clicks on Queue, More (...), and a clip card.
+    const started = async (action: () => Promise<void>) => {
+      await action();
+      return page.evaluate(() => document.getAnimations().length);
+    };
+    const qAnims = await started(async () => {
+      await page.locator(".queue-btn").click();
+      await page.locator(".queue").waitFor();
+    });
+    if (qAnims > 0) failures.push(`motion-reduced (${mode}): clicking Queue started ${qAnims} animation(s)`);
+    await page.keyboard.press("Escape");
+    await page.locator(".queue").waitFor({ state: "detached" });
+
+    const moreAnims = await started(async () => {
+      await page.locator(".clip-card .thumb-more").first().click({ force: true });
+      await page.locator(".menu").waitFor();
+    });
+    if (moreAnims > 0) failures.push(`motion-reduced (${mode}): clicking ... started ${moreAnims} animation(s)`);
+    await page.keyboard.press("Escape");
+
+    const cardAnims = await started(async () => {
+      await page.locator(".clip-card").first().click();
+      await page.locator(".editor").waitFor();
+    });
+    if (cardAnims > 0) failures.push(`motion-reduced (${mode}): clicking a clip card started ${cardAnims} animation(s)`);
+    failures.push(...pageErrors);
+    await page.context().close();
+  }
+
+  // 4. Acceptance 4: Interruption — 2 clicks on a clip card and Esc within 50 ms leave Library shown, 0 errors, next-frame click works.
+  {
+    const pageErrors: string[] = [];
+    const page = await openState(browser, base, { name: "motion-interrupt", hash: "#/library" }, "dark", pageErrors);
+    await page.locator(".clip-card").first().waitFor();
+    // 2 rapid clicks on a clip card + Escape within 50 ms.
+    await page.evaluate(() => {
+      const card = document.querySelector<HTMLElement>(".clip-card");
+      card?.click();
+      window.setTimeout(() => card?.click(), 10);
+      window.setTimeout(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })), 25);
+    });
+    await page.waitForTimeout(300);
+    const hashAfterEsc = await page.evaluate(() => location.hash);
+    if (hashAfterEsc !== "#/library") failures.push(`motion-interrupt: expected #/library after 2 clicks + Esc, got '${hashAfterEsc}'`);
+    const gridCount = await page.locator(".clip-grid").count();
+    if (gridCount === 0) failures.push("motion-interrupt: Library grid not shown after Esc");
+    // A new click in the next frame works and opens Editor cleanly.
+    await page.evaluate(
+      () =>
+        new Promise<void>((res) =>
+          requestAnimationFrame(() => {
+            document.querySelector<HTMLElement>(".clip-card")?.click();
+            res();
+          }),
+        ),
+    );
+    await page.locator(".editor").waitFor({ timeout: 5_000 });
+    const editorHash = await page.evaluate(() => location.hash);
+    if (!editorHash.startsWith("#/editor/")) failures.push(`motion-interrupt: next-frame click did not open Editor ('${editorHash}')`);
+    failures.push(...pageErrors);
+    await page.context().close();
+  }
+
+  console.log(`motion checks: 9 rules + 13 self-tests + idle/reduced/interrupt verified (${failures.length} problem(s))`);
+  return failures;
+}
+
 const errors: string[] = [];
 await rm(OUT, { recursive: true, force: true });
 await mkdir(`${OUT}/app`, { recursive: true });
@@ -3265,6 +3582,7 @@ const browser = await chromium.launch({ channel: "msedge", headless: true, args:
 let checked = 0;
 try {
   errors.push(...(await selfTest(browser, base)));
+  if (!ONLY) errors.push(...(await motionChecks(browser, base)));
   for (const state of STATES.filter((s) => s.name.includes(ONLY))) {
     for (const theme of THEMES) {
       const pageErrors: string[] = [];
