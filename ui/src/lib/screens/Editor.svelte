@@ -2,7 +2,7 @@
   import { onMount, tick } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
 
-  import { app, claimJob, CONFIRM_MS, doneSnack, errorText, jobName, loadConfig, markReverted, saveConfig, showSnack } from "../app.svelte";
+  import { app, claimJob, CONFIRM_MS, doneSnack, errorText, jobName, loadConfig, markReverted, saveConfig, showSnack, stepEditorClip } from "../app.svelte";
   import { audioBuffer } from "../audio";
   import { backend } from "../backend";
   import { clipEncode, DEFAULT_AUDIO_BITRATE, resolutionHeight, snapSegments, targetLimit } from "../budget";
@@ -61,6 +61,7 @@
   import { approxTime, clock, dateText, duration, exportFailure, fileName, format, limitMb, mb, seconds, timeOfDay } from "../format";
   import { cardLabel, isListed } from "../highlights";
   import { syncIndicator } from "../motion";
+  import { neighborPath } from "../navigation";
   import { Player, type PlayerLanes } from "../player";
   import type {
     ClipEdits,
@@ -232,9 +233,14 @@
   let video = $state<HTMLVideoElement | null>(null);
   let playerBox = $state<HTMLElement | null>(null);
   let moreButton = $state<HTMLButtonElement | null>(null);
+  let titleButton = $state<HTMLButtonElement | null>(null);
   let titleInput = $state<HTMLInputElement | null>(null);
   let textInput = $state<HTMLInputElement | null>(null);
   let player = $state.raw<Player | null>(null);
+
+  /** Previous and next clip paths from the Library grid order (spec section 24). Both are null when opened with no list. */
+  const prevPath = $derived(neighborPath(app.library.editorOrder, app.library.editorIndex, -1));
+  const nextPath = $derived(neighborPath(app.library.editorOrder, app.library.editorIndex, 1));
 
   const durationMs = $derived(clip?.duration_ms ?? 1);
   const frameMs = $derived(1000 / (clip?.fps || 60));
@@ -1213,18 +1219,35 @@
     }
   }
 
-  async function finishRename(save: boolean) {
+  async function finishRename(save: boolean, refocus = false) {
     if (!clip || !renaming) return;
     renaming = false;
+    const targetClip = clip;
     const title = titleInput?.value.trim() || null;
-    if (save && title !== clip.title) {
+    if (save && title !== targetClip.title) {
       try {
-        card = await backend.setTitle(clip.path, title);
-        clip = originalOf(card);
+        const updated = await backend.setTitle(targetClip.path, title);
+        if (!closed) {
+          card = updated;
+          clip = originalOf(updated);
+        }
       } catch {
-        showSnack({ icon: "cross", text: "Failed" });
+        if (!closed) showSnack({ icon: "cross", text: "Failed" });
       }
     }
+    if (refocus && !closed) {
+      await tick();
+      titleButton?.focus();
+    }
+  }
+
+  /** Step to the previous or next clip in the Library order, leaving by the same rules as Esc (spec section 24). */
+  function stepClip(delta: -1 | 1) {
+    if (neighborPath(app.library.editorOrder, app.library.editorIndex, delta) === null) return;
+    if (renaming) void finishRename(true);
+    if (editingText) endTyping();
+    if (editingLine) endTypingLine();
+    stepEditorClip(app.library.editorIndex + delta);
   }
 
   async function remove() {
@@ -1291,11 +1314,17 @@
       if (event.key === "Escape") {
         event.preventDefault();
         location.hash = "#/library";
+      } else if ((event.key === "PageUp" || event.key === "PageDown") && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) {
+        event.preventDefault();
+        stepClip(event.key === "PageUp" ? -1 : 1);
       }
       return;
     }
     const target = event.target as HTMLElement;
-    const typing = target instanceof HTMLInputElement && (target.type === "text" || target.type === "number");
+    const typing =
+      (target instanceof HTMLInputElement && (target.type === "text" || target.type === "number" || target.type === "search")) ||
+      target instanceof HTMLTextAreaElement ||
+      target.isContentEditable;
     const ctrl = event.ctrlKey || event.metaKey;
     const control = target.closest("button, [role=radio], [role=switch], input, [role=slider], [role=listbox]") !== null;
     const key = event.key;
@@ -1314,7 +1343,9 @@
       else if (chosenSpeaker !== null) chosenSpeaker = null;
       else location.hash = "#/library";
     } else if (typing || ctrl || event.altKey) return;
-    else if (event.shiftKey && /^Digit[1-3]$/.test(event.code)) {
+    else if ((key === "PageUp" || key === "PageDown") && !event.shiftKey && !editingText && !editingLine && renamingSpeaker === null) {
+      stepClip(key === "PageUp" ? -1 : 1);
+    } else if (event.shiftKey && /^Digit[1-3]$/.test(event.code)) {
       const index = Number(event.code.slice(5)) - 1;
       const lane = lanes[index];
       if (lane) setLane(index, { muted: !lane.muted });
@@ -1612,6 +1643,8 @@
   <div class="editor">
     <header class="editor-header">
       <a class="icon-btn" href="#/library" aria-label="Library" title="Library (Esc)"><Icon name="back" /><span class="hint">Esc</span></a>
+      <button class="btn" type="button" title="Previous clip (PageUp)" disabled={prevPath === null} onclick={() => stepClip(-1)}>Prev<span class="hint">PgUp</span></button>
+      <button class="btn" type="button" title="Next clip (PageDown)" disabled={nextPath === null} onclick={() => stepClip(1)}>Next<span class="hint">PgDn</span></button>
       <div class="editor-heading">
         {#if renaming}
           <input
@@ -1624,13 +1657,28 @@
             bind:this={titleInput}
             onkeydown={(event) => {
               event.stopPropagation();
-              if (event.key === "Enter") void finishRename(true);
-              if (event.key === "Escape") void finishRename(false);
+              if (event.key === "Enter") {
+                event.preventDefault();
+                void finishRename(true, true);
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                void finishRename(false, true);
+              }
             }}
-            onblur={() => finishRename(true)}
+            onblur={() => void finishRename(true)}
           />
         {:else}
-          <h1 class="editor-title" data-content>{c.title ?? c.game}</h1>
+          <h1 class="editor-title">
+            <button
+              class="editor-title-btn"
+              type="button"
+              data-content
+              aria-label="Rename {c.title ?? c.game}"
+              title="Rename (F2)"
+              bind:this={titleButton}
+              onclick={() => (renaming = true)}>{c.title ?? c.game}</button
+            >
+          </h1>
         {/if}
         <p class="editor-meta" data-content>
           {c.game} · {dateText(c.created_unix_ms)}, {timeOfDay(c.created_unix_ms)} · {duration(c.duration_ms)} · {format(c.width, c.height, c.fps)}

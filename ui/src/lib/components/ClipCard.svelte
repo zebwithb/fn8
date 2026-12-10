@@ -112,6 +112,7 @@
 
 <div
   class="clip-card"
+  class:is-focus={focusable}
   class:is-selected={selected}
   class:is-new={isNew}
   class:is-expiring={expiring}

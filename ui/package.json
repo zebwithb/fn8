@@ -18,7 +18,8 @@
     "settings-check": "bun run scripts/settings-check.ts",
     "versions-check": "bun run scripts/versions-check.ts",
     "buffer-check": "bun run scripts/buffer-check.ts",
-    "thumbs-check": "bun run scripts/thumbs-check.ts"
+    "thumbs-check": "bun run scripts/thumbs-check.ts",
+    "nav-check": "bun run scripts/nav-check.ts"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0"

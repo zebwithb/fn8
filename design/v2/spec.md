@@ -292,7 +292,7 @@ Section 22 adds the speakers: while the tab `Subtitles` shows a clip with subtit
 
 ### 6.1 Layout
 
-1. Header, 44 px: Back (arrow with the hint `Esc`), the title, one line of data (`Elden Ring · Thu 3 Dec, 23:05 · 1:00 · 1600 x 900 · 60 fps`), the size badge, `Copy` with the hint `Ctrl+C`, and `More`. The size badge and `Copy` show the version of the clip (section 16.5).
+1. Header, 44 px: Back (arrow with the hint `Esc`), `Prev` with the hint `PgUp`, `Next` with the hint `PgDn`, the clip name as a button that starts an inline rename (section 24), one line of data (`Elden Ring · Thu 3 Dec, 23:05 · 1:00 · 1600 x 900 · 60 fps`), the size badge, `Copy` with the hint `Ctrl+C`, and `More`. The size badge and `Copy` show the version of the clip (section 16.5).
 2. `More` opens: `Favorite` (or `Unfavorite`), `Rename`, `Folder`, `Quick cut` (section 16.7), `Reset edits`, separator, `Delete`. These actions are not buttons in the header.
 3. Left, from top to bottom: the player, the transport row (28 px), the tools row (28 px), the timeline.
 4. Right, 320 px: the export panel. Section 18.4 gives this panel 2 tabs: `Export` and `Subtitles`.
@@ -880,6 +880,7 @@ Keys list of the editor (version 2.1). The 8 rows from `S` to Ctrl+Y are new. Th
 | Ctrl+Enter | `Export` | |
 | Ctrl+S | `Save copy` | |
 | Ctrl+C | `Copy` | |
+| PageUp/PageDown | `Prev/Next` | Previous or next clip in the list that opened the editor (section 24) |
 | Esc | `Back` | With a text item: section 6.12 rule 8 |
 
 No new key is a key of version 2. The keys of the `More` menu also stay free: F (`Favorite`), F2 (`Rename`), Del (`Delete`, which deletes the clip). Thus `Remove` uses X and not Del. S, C and X have no Ctrl, so they are different from Ctrl+S, Ctrl+C and the cut command of Windows (Ctrl+X, not used). Shift+1-3 are different from 1-4. The UI reads the position of a key (`KeyboardEvent.code`), so `[`, `]` and Shift+1 work on each keyboard layout.
@@ -5157,3 +5158,75 @@ So 7 of the 8 places of section 23.3 move (1 to 6 and 8). Section 23.4 gets one 
    - Place 7 is not built (`Timeline.svelte` and `SubtitlesPanel.svelte` keep `0ms`).
 4. Setting (`ui.motion`, default `true`): added to `UiConfig` in `crates/fn8-types/src/config.rs`, persisted in `crates/fn8-ui/src/config_store.rs`, covered in `crates/fn8-ui/tests/contract.rs`, `ui/src/lib/types.ts`, `ui/src/lib/contract.test.ts` and `ui/src/lib/fixtures/config.json`. The `Motion` switch sits below `Theme` in `Settings > App` (`Settings.svelte` and `design/v2/screens/settings-app*.html`) and updates `data-motion` on `<html>` at once.
 5. Checks (`design/v2/check.py`, `ui/scripts/design-check.ts`, `ui/scripts/settings-check.ts`): all 8 rules of section 23.7 plus `motion-timeline-instant` (9 rules total), each with self-test bad inputs that fail, plus headless checks for 0 idle animations after 1 s, 0 animations on mount, 0 ms tokens and 0 animations under reduced motion and `ui.motion = false`, and mid-flight click+`Esc` interruption.
+
+## 24. Editor navigation and inline rename by clip name (WP-NV1)
+
+Status: approved by the owner (form, 2026-12-10) and built in WP-NV1.
+
+The owner said on 2026-12-10: "when i'm in highlights, and press back, it goes to the library, making me click on highlights again and navigate to the clip i was watching. would be nice to rename clips, navigate to the next clip after watching it."
+
+Binding choices from the owner's form:
+
+1. Back (the header button and `Esc`) returns to the same list (`Clips` or `Highlights`), with the same game filter, search, sort and favorites filter, and focuses the card of the clip that was open.
+2. Click the clip name in the editor header to rename it (the same inline rename that `F2` and `More` > `Rename` start).
+3. `Prev` and `Next` buttons in the editor header (keys `PageUp` and `PageDown`). Nothing jumps by itself (no automatic jump at the end of a clip, no `Play next` switch).
+
+### 24.1 New words
+
+| Word | Where | Hint | `title` | Meaning |
+|---|---|---|---|---|
+| `Prev` | Editor header, after Back | `PgUp` | `Previous clip (PageUp)` | Open the previous clip in the list order |
+| `Next` | Editor header, after `Prev` | `PgDn` | `Next clip (PageDown)` | Open the next clip in the list order |
+| `Prev/Next` | Editor `Keys` list | `PageUp/PageDown` | | Previous or next clip in the list order |
+
+### 24.2 Editor header layout
+
+Height 44 px. From left to right:
+
+1. Back: arrow with the hint `Esc`.
+2. `Prev` with the hint `PgUp`. Disabled on the first clip of the order and when the editor opened with no list.
+3. `Next` with the hint `PgDn`. Disabled on the last clip of the order and when the editor opened with no list.
+4. Heading (`.editor-heading`): the clip name (`.editor-title` > `button.editor-title-btn`, `data-content`) and the metadata line (`.editor-meta`, `data-content`).
+5. Optional highlight tag, size badge, optional `Keep` (`K`), `Copy` (`Ctrl+C`), and `More`.
+
+Rules for the clip name button (`.editor-title-btn`):
+
+1. Looks like plain title text at rest (transparent background, zero border, zero padding, zero radius, no new icon).
+2. Shows its rename affordance only on `:hover` and `:focus-visible` with a grayscale underline (`text-decoration: underline; text-underline-offset: 2px;`), instant (`0ms`).
+3. `aria-label` names the action and the clip (`Rename <title or game>`). `title` reads `Rename (F2)`.
+4. A click starts the same inline rename input (`.input--title`) that `F2` and `More` > `Rename` start, with the same `Enter` (save), `Esc` (cancel) and blur (save) rules.
+
+### 24.3 Library state survival and Back focus
+
+1. The Library stores `list`, `game`, `searchText`, `query`, `sort`, `favoritesOnly`, `expiresOnly` and `focusPath` in shared app state (`ui/src/lib/app.svelte.ts`) so they survive unmounting the Library while the Editor is open.
+2. When the Library opens a clip, it stores the ordered clip paths of the visible grid (`editorOrder`), the index of the open clip (`editorIndex`), and `returnPath` / `returnIndex`.
+3. Leaving the Editor via Back or `Esc` restores the Library list and filters, focuses the card of the clip that was open (`returnPath`), and scrolls it into view (`block: "nearest"`).
+4. If the clip that was open left the list (deleted, kept out of `Highlights`, or expired), the Library focuses the card at its old index, or the last card if that index is past the end.
+5. Back keeps the shared-element View Transition of place 1 (section 23.3): the returning card is scrolled into view before the transition takes its snapshot so the morph lands on the visible card.
+
+### 24.4 Prev and Next behavior
+
+1. `Prev` (`PageUp`) opens `editorOrder[editorIndex - 1]`. `Next` (`PageDown`) opens `editorOrder[editorIndex + 1]`.
+2. There is no wrap: `Prev` is disabled at index `0` and `Next` is disabled at the last index.
+3. When the Editor opens without a list (a hash typed by hand, a snackbar `Edit`, or the export queue), `editorOrder` is empty and both `Prev` and `Next` are disabled.
+4. Back after `Prev` or `Next` presses focuses the clip that is open now, not the first clip that opened the Editor.
+5. `Prev` and `Next` leave the clip by the same rules as `Esc`: pending debounced edits flush to the backend on unmount, a highlight hold releases, an open rename saves on blur, and a running Save job keeps running in the queue. There is no confirmation dialog.
+6. `Prev` and `Next` are not a new motion place (section 23): the clip changes at once with no View Transition.
+
+### 24.5 Keys
+
+Added to the `Keys` list of the editor (`EDITOR_KEYS` and `WORKSPACE_KEYS`, right before `Esc` `Back`):
+
+| Key | Text | What it does |
+|---|---|---|
+| PageUp/PageDown | `Prev/Next` | Open the previous or next clip in the Library order |
+
+1. `PageUp` and `PageDown` do nothing at the ends of the order or when the Editor opened with no list.
+2. `PageUp` and `PageDown` must not fire while the user types (clip rename field, subtitle text field, text overlay field, speaker name field, custom number fields, search).
+3. No key conflict: `PageUp` and `PageDown` were unused in the editor.
+
+### 24.6 Checks (WP-NV1)
+
+1. Unit tests (`ui/src/lib/navigation.test.ts`, `ui/src/lib/editor_keys.test.ts`): `Prev`/`Next` bounds and no-wrap, no-list disabled, return-focus fallback when a clip leaves the list, and `PageUp`/`PageDown` in `EDITOR_KEYS` and `WORKSPACE_KEYS` with zero conflicts.
+2. Headless browser check (`ui/scripts/nav-check.ts`, `bun run nav-check`): verifies `Highlights` + game filter + 3rd card + `Esc` focus and viewport visibility, 2 `Next` presses + `Esc` focusing the 5th card, `Prev`/`Next` disabled at first/last and without a list, `PageUp`/`PageDown` ignored at ends and while renaming, click-name inline rename persisting back to the Library card, and deleted-clip index fallback.
+3. `python design/v2/check.py`, `bun run design-check`, `bun run timeline-check`, `bun run settings-check` and all motion checks of section 23.7 keep passing.

@@ -3,10 +3,11 @@
   import { onMount, tick } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
 
-  import { app, claimJob, CONFIRM_MS, doneSnack, errorText, markReverted, runPcCheck, showSnack } from "../app.svelte";
+  import { app, claimJob, CONFIRM_MS, doneSnack, errorText, markReverted, openClipFromList, runPcCheck, showSnack } from "../app.svelte";
   import { modeOf, noVideoView } from "../buffer";
   import { backend } from "../backend";
   import { cardShutterIn, easeOut, motionDuration } from "../motion";
+  import { resolveReturnFocus } from "../navigation";
   import CapMeter from "../components/CapMeter.svelte";
   import ClipCard from "../components/ClipCard.svelte";
   import Help from "../components/Help.svelte";
@@ -70,21 +71,15 @@
   const TIP_CAP = "Over the cap, fn8 moves the oldest clips to the Recycle Bin, but favorites stay.";
   const TIP_NO_CAP = "No storage cap is set, so fn8 never deletes clips.";
 
+  /** Shared library view state that outlives unmounting the Library while the Editor is open (spec section 24). */
+  const view = app.library;
+
   let all = $state<ClipMeta[]>([]);
   let clips = $state<ClipMeta[]>([]);
   let loaded = $state(false);
   let storage = $state<StorageUsage | null>(null);
-  let game = $state<string | null>(null);
-  let favoritesOnly = $state(false);
-  let searchText = $state("");
-  let query = $state("");
-  let sort = $state<ClipSort>("newest");
-  /** The list that shows (UI state: the window opens on Clips). */
-  let list = $state<ClipList>("clips");
   /** The cap meter and the clips that expire next; `null` until read. */
   let usage = $state<HighlightsUsage | null>(null);
-  /** `Expires next` is pressed: the grid shows only these clips. */
-  let expiresOnly = $state(false);
   /** The games with a detector, for the text of the empty list. */
   let detectors = $state<HighlightGame[]>([]);
   /** The new paths of the clips of the last `Keep`, for its `Undo`. */
@@ -92,7 +87,6 @@
 
   const selected = new SvelteSet<string>();
   let anchor: string | null = null;
-  let focusPath = $state<string | null>(null);
   let menuPath = $state<string | null>(null);
   let renamingPath = $state<string | null>(null);
   let copiedPath = $state<string | null>(null);
@@ -120,13 +114,13 @@
     for (const clip of all) counts.set(clip.game, (counts.get(clip.game) ?? 0) + 1);
     return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   });
-  const favoriteCount = $derived(all.filter((clip) => clip.favorite && (game === null || clip.game === game)).length);
+  const favoriteCount = $derived(all.filter((clip) => clip.favorite && (view.game === null || clip.game === view.game)).length);
   /** The 2 tabs show while Save highlights is on or the list Highlights has a clip (spec section 20.5). */
   const tabs = $derived(tabsShown(app.config?.highlights, usage?.clip_count ?? 0));
-  const expiring = $derived(new Set(list === "highlights" ? (usage?.expiring ?? []) : []));
+  const expiring = $derived(new Set(view.list === "highlights" ? (usage?.expiring ?? []) : []));
   /** The cards of the grid: with `Expires next` pressed, only the clips that expire next. */
-  const shown = $derived(expiresOnly ? clips.filter((clip) => expiring.has(clip.path)) : clips);
-  const grouped = $derived(sort === "newest" || sort === "oldest");
+  const shown = $derived(view.expiresOnly ? clips.filter((clip) => expiring.has(clip.path)) : clips);
+  const grouped = $derived(view.sort === "newest" || view.sort === "oldest");
   const groups = $derived.by(() => {
     if (!grouped) return [{ key: "all", label: "", clips: shown }];
     const result: { key: string; label: string; clips: ClipMeta[] }[] = [];
@@ -143,17 +137,22 @@
   const key = $derived(vkLabel(app.config?.hotkey.save_vk ?? 0x77));
 
   function filter(): ClipFilter {
-    return { game, favorites_only: favoritesOnly && list === "clips", query: query.trim() || null, sort, list };
+    return { game: view.game, favorites_only: view.favoritesOnly && view.list === "clips", query: view.query.trim() || null, sort: view.sort, list: view.list };
   }
 
+  let refreshRun = 0;
+
   async function refresh(arrivalPaths: string[] = []) {
+    const run = ++refreshRun;
+    const activeList = view.list;
     try {
       const [found, everything, usageNow, storageNow] = await Promise.all([
         backend.listClips(filter()),
-        backend.listClips({ game: null, favorites_only: false, query: null, sort: "newest", list }),
+        backend.listClips({ game: null, favorites_only: false, query: null, sort: "newest", list: activeList }),
         backend.highlightsUsage().catch(() => null),
         backend.storageUsage(),
       ]);
+      if (run !== refreshRun) return;
       readyThumbs.fill(found, everything);
       if (arrivalPaths.length > 0) {
         flipGrid = true;
@@ -167,8 +166,19 @@
       storage = storageNow;
       loaded = true;
       for (const path of [...selected]) if (!found.some((clip) => clip.path === path)) selected.delete(path);
-      if (focusPath === null || !found.some((clip) => clip.path === focusPath)) focusPath = found[0]?.path ?? null;
+      const expiringNow = new Set(activeList === "highlights" ? (usageNow?.expiring ?? []) : []);
+      const visible = view.expiresOnly && expiringNow.size > 0 ? found.filter((clip) => expiringNow.has(clip.path)) : found;
+      const visiblePaths = visible.map((clip) => clip.path);
+      if (view.returnPath !== null || view.returnIndex >= 0) {
+        const target = resolveReturnFocus(visiblePaths, view.returnPath, view.returnIndex);
+        view.returnPath = null;
+        view.returnIndex = -1;
+        await focusCard(target);
+      } else if (view.focusPath === null || !visiblePaths.includes(view.focusPath)) {
+        view.focusPath = visiblePaths[0] ?? null;
+      }
     } catch (err) {
+      if (run !== refreshRun) return;
       showSnack({ icon: "cross", text: "Failed" });
       console.warn(errorText(err));
     }
@@ -176,30 +186,31 @@
 
   // The grid follows the filter. The search text applies 150 ms after the last key.
   $effect(() => {
-    void [game, favoritesOnly, query, sort, list];
+    void [view.game, view.favoritesOnly, view.query, view.sort, view.list];
     void refresh();
   });
   $effect(() => {
-    const text = searchText;
-    const timer = setTimeout(() => (query = text), SEARCH_DELAY_MS);
+    const text = view.searchText;
+    if (text === view.query) return;
+    const timer = setTimeout(() => (view.query = text), SEARCH_DELAY_MS);
     return () => clearTimeout(timer);
   });
   // With Save highlights off and an empty list, the library is the library of section 5.
   $effect(() => {
-    if (!tabs && list === "highlights") showList("clips");
+    if (loaded && !tabs && view.list === "highlights") showList("clips");
   });
   $effect(() => {
-    if (expiresOnly && expiring.size === 0) expiresOnly = false;
+    if (loaded && view.expiresOnly && expiring.size === 0) view.expiresOnly = false;
   });
 
   /** H, or a tab: the other list shows, with all its games. */
   function showList(next: ClipList) {
-    if (next === list) return;
-    list = next;
-    game = null;
-    expiresOnly = false;
+    if (next === view.list) return;
+    view.list = next;
+    view.game = null;
+    view.expiresOnly = false;
     selected.clear();
-    focusPath = null;
+    view.focusPath = null;
   }
 
   /**
@@ -226,7 +237,7 @@
         console.warn(errorText(err));
       }
     }
-    focusPath = next?.path ?? null;
+    view.focusPath = next?.path ?? null;
     await refresh();
     if (kept.length === 0) {
       showSnack({ icon: "cross", text: "Failed" });
@@ -234,7 +245,7 @@
     }
     lastKept = kept;
     showSnack({ icon: "check", text: "Kept", detail: kept.length > 1 ? `${kept.length} clips` : undefined, undo: true, action: { label: "Undo", hint: "Ctrl+Z", run: unkeep } });
-    await focusCard(focusPath);
+    await focusCard(view.focusPath);
   }
 
   /** `Undo` of `Keep`: the clips are in the list Highlights again, at their old places. */
@@ -275,7 +286,10 @@
   }
 
   function edit(clip: ClipMeta) {
-    location.hash = `#/editor/${encodeURIComponent(clip.path)}`;
+    openClipFromList(
+      clip.path,
+      groups.flatMap((group) => group.clips.map((c) => c.path)),
+    );
   }
 
   async function copy(paths: string[]) {
@@ -324,10 +338,10 @@
     }
     if (deleted.length === 0) return;
     lastDeleted = deleted;
-    focusPath = next?.path ?? null;
+    view.focusPath = next?.path ?? null;
     await refresh();
     showSnack({ icon: null, text: "Deleted", undo: true, action: { label: "Undo", hint: "Ctrl+Z", run: undo } });
-    await focusCard(focusPath);
+    await focusCard(view.focusPath);
   }
 
   async function undo() {
@@ -499,7 +513,7 @@
   }
 
   function activate(clip: ClipMeta, event: MouseEvent) {
-    focusPath = clip.path;
+    view.focusPath = clip.path;
     if (event.shiftKey) selectRange(clip);
     else if (event.ctrlKey || event.metaKey || selected.size > 0) toggle(clip);
     else edit(clip);
@@ -517,12 +531,21 @@
   }
 
   async function focusCard(path: string | null) {
-    focusPath = path;
+    view.focusPath = path;
     await tick();
     if (path === null) return;
     const card = scroller?.querySelector<HTMLElement>(`.clip-card[data-path="${CSS.escape(path)}"]`);
-    card?.focus();
-    card?.scrollIntoView({ block: "nearest" });
+    if (!card) return;
+    card.scrollIntoView({ block: "nearest" });
+    card.focus();
+    // Cards above with `content-visibility: auto` may resize once revealed on the next frame;
+    // re-align after layout settles so the focused card stays completely inside the viewport.
+    requestAnimationFrame(() => {
+      if (card.isConnected && view.focusPath === path) card.scrollIntoView({ block: "nearest" });
+      requestAnimationFrame(() => {
+        if (card.isConnected && view.focusPath === path) card.scrollIntoView({ block: "nearest" });
+      });
+    });
   }
 
   function columns(): number {
@@ -553,8 +576,8 @@
     } else if (event.key === "Enter") edit(clip);
     else if (event.key === " ") toggle(clip);
     else if (ctrl && event.key.toLowerCase() === "c") void copy(selected.size > 0 ? selection.map((c) => c.path) : [clip.path]);
-    else if (!ctrl && event.key.toLowerCase() === "k" && list === "highlights") void keep(selected.size > 0 ? selection : [clip]);
-    else if (!ctrl && event.key.toLowerCase() === "f" && list === "clips") void favorite(selected.size > 0 ? selection : [clip]);
+    else if (!ctrl && event.key.toLowerCase() === "k" && view.list === "highlights") void keep(selected.size > 0 ? selection : [clip]);
+    else if (!ctrl && event.key.toLowerCase() === "f" && view.list === "clips") void favorite(selected.size > 0 ? selection : [clip]);
     else if (event.key === "F2") renamingPath = clip.path;
     else if (event.key === "Delete") void remove(selected.size > 0 ? selection : [clip]);
     else if ((event.shiftKey && event.key === "F10") || event.key === "ContextMenu") menuPath = clip.path;
@@ -577,8 +600,8 @@
     } else if (ctrl && event.key.toLowerCase() === "z" && !typing && lastDeleted.length > 0) {
       void undo();
     } else if (!ctrl && !event.altKey && event.key.toLowerCase() === "h" && !typing && tabs) {
-      showList(list === "clips" ? "highlights" : "clips");
-    } else if (!ctrl && !event.altKey && event.key.toLowerCase() === "k" && !typing && list === "highlights" && selected.size > 0) {
+      showList(view.list === "clips" ? "highlights" : "clips");
+    } else if (!ctrl && !event.altKey && event.key.toLowerCase() === "k" && !typing && view.list === "highlights" && selected.size > 0) {
       void keep(selection);
     } else if ((event.key === "/" && !typing) || (ctrl && event.key.toLowerCase() === "f")) {
       search?.focus();
@@ -596,27 +619,27 @@
     if (event.key !== "Escape") return;
     event.preventDefault();
     event.stopPropagation();
-    if (searchText !== "") {
-      searchText = "";
-      query = "";
-    } else void focusCard(focusPath);
+    if (view.searchText !== "") {
+      view.searchText = "";
+      view.query = "";
+    } else void focusCard(view.focusPath);
   }
 
   function onGameKey(event: KeyboardEvent) {
     const names: (string | null)[] = [null, ...games.map(([name]) => name)];
-    const at = names.indexOf(game);
+    const at = names.indexOf(view.game);
     const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
     if (step === 0) return;
     event.preventDefault();
-    game = names[Math.min(Math.max(at + step, 0), names.length - 1)];
+    view.game = names[Math.min(Math.max(at + step, 0), names.length - 1)];
     void tick().then(() => gameList?.querySelector<HTMLElement>('[aria-current="true"]')?.focus());
   }
 
   function clearFilters() {
-    searchText = "";
-    query = "";
-    favoritesOnly = false;
-    game = null;
+    view.searchText = "";
+    view.query = "";
+    view.favoritesOnly = false;
+    view.game = null;
   }
 
   onMount(() => {
@@ -651,7 +674,7 @@
 <div class="library-body">
   <aside class="sidebar" aria-label={tabs ? "Lists and games" : "Games"}>
     {#if tabs}
-      <ListTabs {list} counts={{ clips: storage?.clip_count ?? 0, highlights: usage?.clip_count ?? 0 }} onselect={showList} />
+      <ListTabs list={view.list} counts={{ clips: storage?.clip_count ?? 0, highlights: usage?.clip_count ?? 0 }} onselect={showList} />
     {/if}
     <nav class="sidebar-section">
       <span class="label">Games</span>
@@ -660,11 +683,11 @@
           <a
             class="nav-item"
             href="#/library"
-            aria-current={game === null ? "true" : undefined}
-            tabindex={game === null ? 0 : -1}
+            aria-current={view.game === null ? "true" : undefined}
+            tabindex={view.game === null ? 0 : -1}
             onclick={(event) => {
               event.preventDefault();
-              game = null;
+              view.game = null;
             }}
             onkeydown={onGameKey}><span>All games</span><span class="nav-count" data-content>{all.length}</span></a
           >
@@ -674,11 +697,11 @@
             <a
               class="nav-item"
               href="#/library"
-              aria-current={game === name ? "true" : undefined}
-              tabindex={game === name ? 0 : -1}
+              aria-current={view.game === name ? "true" : undefined}
+              tabindex={view.game === name ? 0 : -1}
               onclick={(event) => {
                 event.preventDefault();
-                game = name;
+                view.game = name;
               }}
               onkeydown={onGameKey}><span data-content>{name}</span><span class="nav-count" data-content>{count}</span></a
             >
@@ -686,7 +709,7 @@
         {/each}
       </ul>
     </nav>
-    {#if list === "highlights" && usage}
+    {#if view.list === "highlights" && usage}
       <CapMeter {usage} />
     {:else if storage}
       <div class="storage">
@@ -702,8 +725,8 @@
     {/if}
   </aside>
 
-  <section class="library-main" aria-label={list === "highlights" ? "Highlights" : "Clips"} data-list={tabs ? list : undefined}>
-    {#if loaded && all.length === 0 && list === "highlights"}
+  <section class="library-main" aria-label={view.list === "highlights" ? "Highlights" : "Clips"} data-list={tabs ? view.list : undefined}>
+    {#if loaded && all.length === 0 && view.list === "highlights"}
       <div class="empty">
         <span class="highlight-hero"><Icon name="highlight" /></span>
         <p class="empty-line">No highlights yet<Help subject="No highlights yet" text={emptyTip(detectors)} /></p>
@@ -718,7 +741,7 @@
         <button class="btn" type="button" onclick={() => (location.hash = "#/settings/save/test")}>Test {key}</button>
       </div>
     {:else}
-      {#if selected.size > 0 && list === "highlights"}
+      {#if selected.size > 0 && view.list === "highlights"}
         <div class="toolbar toolbar--selection" role="toolbar" aria-label="Selected clips">
           <span class="selection-count"><span data-content>{selection.length}</span>selected</span>
           <span class="toolbar-count" data-content>{mb(selection.reduce((sum, clip) => sum + clip.bytes, 0))} MB</span>
@@ -768,34 +791,34 @@
           </div>
         </div>
       {:else}
-        <div class="toolbar" role="toolbar" aria-label={list === "highlights" ? "Highlights" : "Clips"}>
+        <div class="toolbar" role="toolbar" aria-label={view.list === "highlights" ? "Highlights" : "Clips"}>
           <label class="search">
             <span class="kbd">/</span>
             <input
               type="text"
               placeholder="Search"
-              aria-label={list === "highlights" ? "Search highlights" : "Search clips"}
-              bind:value={searchText}
+              aria-label={view.list === "highlights" ? "Search highlights" : "Search clips"}
+              bind:value={view.searchText}
               bind:this={search}
               onkeydown={onSearchKey}
             />
           </label>
-          <Select options={SORTS} value={sort} aria="Sort" onchange={(value) => (sort = value)} />
-          {#if list === "clips"}
+          <Select options={SORTS} value={view.sort} aria="Sort" onchange={(value) => (view.sort = value)} />
+          {#if view.list === "clips"}
             <button
               class="btn"
               type="button"
-              aria-pressed={favoritesOnly}
+              aria-pressed={view.favoritesOnly}
               aria-label="Favorites only"
               title="Favorites only"
-              onclick={() => (favoritesOnly = !favoritesOnly)}><Icon name={favoritesOnly ? "star" : "star-off"} /><span data-content>{favoriteCount}</span></button
+              onclick={() => (view.favoritesOnly = !view.favoritesOnly)}><Icon name={view.favoritesOnly ? "star" : "star-off"} /><span data-content>{favoriteCount}</span></button
             >
           {:else if expiring.size > 0}
-            <button class="btn expires-btn" type="button" aria-pressed={expiresOnly} title="Only the clips that expire next" onclick={() => (expiresOnly = !expiresOnly)}
+            <button class="btn expires-btn" type="button" aria-pressed={view.expiresOnly} title="Only the clips that expire next" onclick={() => (view.expiresOnly = !view.expiresOnly)}
               >Expires next<span data-content>{expiring.size}</span></button
             >
           {/if}
-          {#if query.trim() || expiresOnly}
+          {#if view.query.trim() || view.expiresOnly}
             <div class="toolbar-end"><span class="toolbar-count" data-content>{shown.length}/{all.length}</span></div>
           {/if}
         </div>
@@ -880,14 +903,14 @@
                 <ClipCard
                   {clip}
                   limit={clip.limit_bytes}
-                  {query}
+                  query={view.query}
                   selected={selected.has(clip.path)}
                   expiring={expiring.has(clip.path)}
                   isNew={newPaths.has(clip.path)}
                   copied={copiedPath === clip.path}
                   fit={fitOf(clip)}
                   renaming={renamingPath === clip.path}
-                  focusable={focusPath === clip.path}
+                  focusable={view.focusPath === clip.path}
                   menu={menuPath === clip.path ? menuFor(clip) : null}
                   onactivate={(event) => activate(clip, event)}
                   onfavorite={() => favorite([clip])}
@@ -902,7 +925,7 @@
                   oncancelfit={() => cancelFit(clip)}
                   onrename={(title) => rename(clip, title)}
                   ondragstart={(event) => dragStart(clip, event)}
-                  onfocus={() => (focusPath = clip.path)}
+                  onfocus={() => (view.focusPath = clip.path)}
                   onkeydown={(event: KeyboardEvent) => onGridKey(event, clip)}
                 />
               </div>
@@ -913,9 +936,9 @@
     {/if}
   </section>
 </div>
-{#if app.keysOpen}<KeysList items={keysOf(list, tabs)} />{/if}
+{#if app.keysOpen}<KeysList items={keysOf(view.list, tabs)} />{/if}
 <StatusBar mode={selected.size > 0 ? "Select" : "Library"}>
-  {#if list === "highlights" && usage}
+  {#if view.list === "highlights" && usage}
     {@const folder = usage.folder}
     <button class="link path" type="button" aria-label="Open folder" title="Open folder" data-content onclick={() => backend.openFolder(folder)}>{folder}</button>
   {:else if storage}

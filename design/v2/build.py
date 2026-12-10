@@ -659,6 +659,7 @@ EDITOR_KEYS = [
     ("Ctrl+Enter", "Export"),
     ("Ctrl+S", "Save copy"),
     ("Ctrl+C", "Copy"),
+    ("PageUp/PageDown", "Prev/Next"),
     ("Esc", "Back"),
 ]
 
@@ -996,9 +997,11 @@ def editor(
     header = (
         '<header class="editor-header">'
         f'<a class="icon-btn" href="library.html" aria-label="Library" title="Library (Esc)">{ico("back")}{hint("Esc")}</a>'
-        f'<div class="editor-heading"><h1 class="editor-title" data-content>{clip_title}</h1><p class="editor-meta" data-content>{meta}</p></div>'
-        f"{clip_badge}{copy or button('Copy', 'Ctrl+C')}{more or icon_button('more', 'More', attrs=OPENS_MENU)}"
-        "</header>"
+        + button("Prev", "PgUp", attrs='title="Previous clip (PageUp)"')
+        + button("Next", "PgDn", attrs='title="Next clip (PageDown)"')
+        + f'<div class="editor-heading"><h1 class="editor-title"><button class="editor-title-btn" type="button" data-content aria-label="Rename {escape(clip_title)}" title="Rename (F2)">{clip_title}</button></h1><p class="editor-meta" data-content>{meta}</p></div>'
+        + f"{clip_badge}{copy or button('Copy', 'Ctrl+C')}{more or icon_button('more', 'More', attrs=OPENS_MENU)}"
+        + "</header>"
     )
     main = (
         '<section class="editor-main" aria-label="Player">'
@@ -2346,11 +2349,12 @@ COPIES = {
     "save": ("Save, then copy (Ctrl+C)", True),
 }
 
-VERSION_KEYS = [row for row in EDITOR_KEYS if row[1] not in ("Export", "Save copy", "Copy", "Back")] + [
+VERSION_KEYS = [row for row in EDITOR_KEYS if row[1] not in ("Export", "Save copy", "Copy", "Prev/Next", "Back")] + [
     ("Ctrl+S", "Save"),
     ("Ctrl+Shift+S", "Save as new"),
     ("Ctrl+C", "Copy"),
     ("Q", "Queue"),
+    ("PageUp/PageDown", "Prev/Next"),
     ("Esc", "Back"),
 ]
 

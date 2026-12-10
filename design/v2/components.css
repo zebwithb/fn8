@@ -1406,9 +1406,28 @@ button.thumb-cell.is-hover {
 .editor-title {
   flex: none;
   max-width: 60%;
-  overflow: hidden;
   font: var(--font-subtitle);
+}
+
+.editor-title-btn {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
   text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.editor-title-btn:hover,
+.editor-title-btn:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .editor-meta {

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
 
-  import { app, lastSettingsSection, loadConfig, showSnack, toggleQueue, watchExports, watchModel, watchPcCheck, watchStatus, watchUpdates } from "./lib/app.svelte";
+  import { app, lastSettingsSection, loadConfig, showSnack, syncEditorNav, toggleQueue, watchExports, watchModel, watchPcCheck, watchStatus, watchUpdates } from "./lib/app.svelte";
   import { backend } from "./lib/backend";
   import { skipScreenTransition, startScreenTransition } from "./lib/motion";
   import Snackbar from "./lib/components/Snackbar.svelte";
@@ -73,6 +73,7 @@
     const onHash = () => {
       const prev = route;
       const next = parse(location.hash);
+      syncEditorNav(next.screen, next.screen === "editor" ? next.path : undefined);
       const toEditor = prev.screen === "library" && next.screen === "editor";
       const toLibrary = prev.screen === "editor" && next.screen === "library";
       const clipPath = toEditor ? next.path : toLibrary ? prev.path : null;
@@ -92,12 +93,21 @@
                 ? document.querySelector(".editor .picture")
                 : null,
           findToEl: () => {
-            const el = toEditor
-              ? document.querySelector(".editor .picture")
-              : toLibrary && clipPath
-                ? document.querySelector(`.clip-card[data-path="${CSS.escape(clipPath)}"] .thumb`)
-                : null;
-            return el && el.getBoundingClientRect().width > 0 ? el : null;
+            if (toEditor) {
+              const el = document.querySelector(".editor .picture");
+              return el && el.getBoundingClientRect().width > 0 ? el : null;
+            }
+            if (toLibrary && clipPath) {
+              const card = document.querySelector<HTMLElement>(`.clip-card[data-path="${CSS.escape(clipPath)}"]`);
+              if (!card) return null;
+              // Bring the returning card into view before the View Transition captures its snapshot (spec section 24).
+              card.scrollIntoView({ block: "nearest" });
+              void card.getBoundingClientRect();
+              card.scrollIntoView({ block: "nearest" });
+              const thumb = card.querySelector(".thumb");
+              return thumb && thumb.getBoundingClientRect().width > 0 ? thumb : null;
+            }
+            return null;
           },
         },
       );
