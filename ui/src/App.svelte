@@ -62,7 +62,9 @@
       toggleQueue();
       if (!app.queueOpen) document.querySelector<HTMLElement>(".queue-btn")?.focus();
     } else if (event.key === "Escape" && app.keysOpen) app.keysOpen = false;
-    else return;
+    else if (event.key === "Escape" && route.screen !== "editor" && parse(location.hash).screen === "editor") {
+      location.hash = "#/library";
+    } else return;
     event.preventDefault();
     event.stopImmediatePropagation();
   }

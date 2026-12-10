@@ -3506,15 +3506,17 @@ async function motionChecks(browser: Browser, base: string): Promise<string[]> {
       await page.locator(".queue").waitFor();
     });
     if (qAnims > 0) failures.push(`motion-reduced (${mode}): clicking Queue started ${qAnims} animation(s)`);
-    await page.keyboard.press("Escape");
+    await page.locator(".queue-btn").click();
     await page.locator(".queue").waitFor({ state: "detached" });
 
     const moreAnims = await started(async () => {
-      await page.locator(".clip-card .thumb-more").first().click({ force: true });
+      await page.locator(".clip-card").first().hover();
+      await page.locator(".clip-card .thumb-more").first().click();
       await page.locator(".menu").waitFor();
     });
     if (moreAnims > 0) failures.push(`motion-reduced (${mode}): clicking ... started ${moreAnims} animation(s)`);
     await page.keyboard.press("Escape");
+    await page.locator(".menu").waitFor({ state: "detached" });
 
     const cardAnims = await started(async () => {
       await page.locator(".clip-card").first().click();

@@ -258,6 +258,7 @@ export function startScreenTransition(update: () => void | Promise<void>, option
   let vt: ViewTransition;
   try {
     vt = document.startViewTransition(async () => {
+      if (gen !== navGeneration) return;
       clearVtPicture();
       await update();
       if (gen !== navGeneration) return;
