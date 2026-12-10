@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.468
+
+- Back from a clip returns to the same list (`Clips` or `Highlights`), with the same game, search and sort. The clip you watched is selected and in view.
+- `Prev` and `Next` in the editor open the clip before or after it in that list (PageUp, PageDown).
+- A click on the clip name in the editor renames it (F2 still works).
+
 ## 0.1.463
 
 - The window moves: short, quick moves when something changes. A clip card grows into the player, a new F8 clip slides in, menus and the queue open and close, the selected switch cell slides. The timeline stays instant.
