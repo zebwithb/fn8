@@ -5002,7 +5002,7 @@ Each question has the answer of the mockups first. The owner can answer with the
 
 ## 23. Motion in the fn8 window (WP-MO1, proposal)
 
-Status: WP-MO1 result, 2026-12-10. Waiting for the owner. Reader: the owner and WP-MO2 (builds this section in `ui/` and `design/v2/tokens.css` after the owner approves it).
+Status: approved by the owner on 2026-12-10 (answers in section 23.10). WP-MO2 builds it. Reader: WP-MO2 (builds this section in `ui/` and `design/v2/tokens.css`).
 
 The owner asked on 2026-12-10: "what i want to do is add clean, responsive and fast animations to the app". The look stays black and white, monospace, square corners (`border-radius: 0`), modern terminal and minimal. When the owner approves this section, it replaces section 3.11. Until then, section 3.11 stays active.
 
@@ -5127,3 +5127,15 @@ Each question lists the recommended choice first (`A`). Reply with the letters.
 | 3 | Keep the Library to Editor shared-element morph (place 1)? | Yes: the clicked clip card morphs into the player with `document.startViewTransition`. | `B`: Fast opacity cross-fade only (`--dur-fast`). `C`: Instant `0ms` screen change. |
 | 4 | Keep timeline lane fold and `Subtitles` workspace motion (place 7)? | Yes: chevron rotation, waveform wipe and FLIP lane shift (zero height animation). | `B`: Chevron rotation only; lanes snap at `0ms`. `C`: Instant `0ms` in the timeline. |
 | 5 | Keep the clip grid FLIP shift when a new clip arrives after F8 (place 6)? | Yes: sibling cards FLIP-shift and the new card wipes in with its 2 s frame. | `B`: New card wipes in only; sibling cards snap. `C`: Instant `0ms` with the 2 s frame as today. |
+
+### 23.10 The owner's answers (form, 2026-12-10, binding)
+
+| # | Answer | Effect on the build |
+|---|---|---|
+| 1 | `Quick` | The `Quick` column of section 23.1 is the token set of the app. `Snap` and `Calm` are not built. |
+| 2 | Yes: a `Motion` switch in Settings > App, On by default | New setting `ui.motion` (default `true`). `Off` sets `:root[data-motion="off"]` (all 5 animated durations `0ms`). Windows reduced motion still gives `0ms` with the switch On. |
+| 3 | Yes: the clip card grows into the player | Place 1 is built with `document.startViewTransition`. |
+| 4 | `C`: instant in the timeline | Place 7 is NOT built. Timeline fold, unfold and the `Subtitles` workspace stay `0ms`, as today. |
+| 5 | Yes: the other cards shift and the new card wipes in | Place 6 is built with `animate:flip` and the shutter. |
+
+So 7 of the 8 places of section 23.3 move (1 to 6 and 8). Section 23.4 gets one more line: the timeline (folds, the workspace swap, the panel tabs) does not move.
