@@ -3,6 +3,11 @@
 ## Unreleased
 
 - The library shows its pictures at once, also after a switch from a game: fn8 keeps one small picture of each clip.
+- A save is faster: a 30 s clip with `Loudness` or `Balance` takes about 0.4 s (0.5 to 0.9 s before). F8 never waits for a highlight save or for the separate tracks.
+- The recorder uses less processor time: the sound encoder takes about half the time, with the same sound. The video pacer misses no frame on an idle desktop.
+- A minimized game no longer makes the memory of fn8 grow.
+- `Wait for game` is on by default: an export starts after the game. If you turned it off, it stays off.
+- The app costs less beside a game: exports run at low priority, no update check runs during a game, and the window opens without a library scan first.
 
 ## 0.1.352
 
