@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.448
 
 - The library shows its pictures at once, also after a switch from a game: fn8 keeps one small picture of each clip.
 - A save is faster: a 30 s clip with `Loudness` or `Balance` takes about 0.4 s (0.5 to 0.9 s before). F8 never waits for a highlight save or for the separate tracks.
