@@ -1683,6 +1683,7 @@ def settings_app() -> str:
         "App",
         setting("Startup", "fn8 starts in the tray with Windows and opens no window.", switch("Startup", False))
         + setting("Theme", "Dark is black and light is white.", select("Dark", "Theme"))
+        + setting("Motion", "Short moves when a state changes, and Windows reduced motion turns them off.", switch("Motion", True))
         + setting("Config", "A change applies at once, and fn8 keeps the comments in the file.", data(CONFIG_PATH, "path") + button("Open")),
     )
 
@@ -4237,6 +4238,7 @@ def app_rows(press: str = "saved", logs: str = "idle", path: str = LOG_FOLDER, t
     return (
         setting("Startup", "fn8 starts in the tray with Windows and opens no window.", switch("Startup", True))
         + setting("Theme", "Dark is black and light is white.", select("Dark", "Theme"))
+        + setting("Motion", "Short moves when a state changes, and Windows reduced motion turns them off.", switch("Motion", True))
         + setting("Config", "A change applies at once, and fn8 keeps the comments in the file.", data(LOG_CONFIG, "path") + button("Open"))
         + press_row(press, tip_open=tip == "press")
         + logs_row(logs, path, tip_open=tip == "logs")
