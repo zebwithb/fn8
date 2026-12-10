@@ -31,13 +31,15 @@ describe("the key table of the editor", () => {
         owner.set(key, action);
       }
     }
-    // The keys of the subtitles (spec section 18.15) and the keys that they must not take.
-    for (const key of ["u", "Up", "Down", "Enter", "Shift+Enter", "j", "x", "s", "i", "o", "Ctrl+Enter"]) {
+    // The keys of the subtitles (spec section 18.15), Prev/Next (section 24) and the keys that they must not take.
+    for (const key of ["u", "Up", "Down", "Enter", "Shift+Enter", "j", "x", "s", "i", "o", "PageUp", "PageDown", "Ctrl+Enter"]) {
       if (key === "Ctrl+Enter") expect(owner.has(key)).toBe(false);
       else expect(owner.has(key)).toBe(true);
     }
     expect(owner.get("x")).toBe("Remove");
     expect(owner.get("s")).toBe("Split");
+    expect(owner.get("PageUp")).toBe("Prev/Next");
+    expect(owner.get("PageDown")).toBe("Prev/Next");
   });
 
   test("the 5 rows of the subtitles follow the row of T", () => {

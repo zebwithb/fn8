@@ -4,6 +4,7 @@
 import { backend } from "./backend";
 import { exportFailure, fileStem, timeOfDay } from "./format";
 import type { IconName } from "./icons";
+import { defaultLibraryView } from "./navigation";
 import type { ClipMeta, Config, ModelState, PcCheck, QueuedExport, Status, UpdateInfo } from "./types";
 import { type CheckState, type DownloadState, UpdateChecker } from "./update_check";
 
@@ -82,7 +83,64 @@ export const app = $state({
     /** The error text of the last run that failed, or `null`. */
     error: null as string | null,
   },
+  /** Library list/filter state and Editor Prev/Next order that survive navigating between screens (spec section 24). */
+  library: defaultLibraryView(),
 });
+
+/** Pending navigation intent so `syncEditorNav` knows when an editor route came from the Library or Prev/Next. */
+let editorNavIntent: { path: string; order: string[]; index: number } | null = null;
+
+/** Open `path` in the editor from the Library grid `order` (spec section 24). */
+export function openClipFromList(path: string, order: string[]) {
+  const index = order.indexOf(path);
+  const copy = [...order];
+  editorNavIntent = { path, order: copy, index };
+  app.library.editorOrder = copy;
+  app.library.editorIndex = index;
+  app.library.returnPath = path;
+  app.library.returnIndex = index;
+  app.library.focusPath = path;
+  location.hash = `#/editor/${encodeURIComponent(path)}`;
+}
+
+/** Open `app.library.editorOrder[nextIndex]` from the Editor's `Prev` or `Next` control. */
+export function stepEditorClip(nextIndex: number) {
+  const order = app.library.editorOrder;
+  const nextPath = order[nextIndex];
+  if (nextPath === undefined) return;
+  editorNavIntent = { path: nextPath, order, index: nextIndex };
+  app.library.editorIndex = nextIndex;
+  app.library.returnPath = nextPath;
+  app.library.returnIndex = nextIndex;
+  app.library.focusPath = nextPath;
+  location.hash = `#/editor/${encodeURIComponent(nextPath)}`;
+}
+
+/**
+ * Sync the editor's list order on route changes: keep the list when opened from the Library or
+ * stepped via Prev/Next, clear it when opened outside a list (typed hash, snackbar `Edit`, Queue).
+ */
+export function syncEditorNav(screen: string, path?: string) {
+  if (screen === "editor" && path !== undefined) {
+    if (editorNavIntent && editorNavIntent.path === path) {
+      app.library.editorOrder = editorNavIntent.order;
+      app.library.editorIndex = editorNavIntent.index;
+      app.library.returnPath = path;
+      app.library.returnIndex = editorNavIntent.index;
+      editorNavIntent = null;
+    } else {
+      editorNavIntent = null;
+      app.library.editorOrder = [];
+      app.library.editorIndex = -1;
+      app.library.returnPath = path;
+      app.library.returnIndex = -1;
+    }
+  } else {
+    editorNavIntent = null;
+    app.library.editorOrder = [];
+    app.library.editorIndex = -1;
+  }
+}
 
 /** The section of Settings that was open last, as its address part (`clip` at first). */
 export function lastSettingsSection(): string {
