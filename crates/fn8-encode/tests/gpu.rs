@@ -3,14 +3,19 @@
 //! `cargo test -p fn8-encode -- --ignored --test-threads=1`.
 #![cfg(windows)]
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use fn8_capture::{GpuDevice, Nv12Converter, SyntheticMode, SyntheticSource};
-use fn8_encode::{EncoderFamily, EncoderSettings, RateControl, VideoEncoder};
+use fn8_encode::{
+    EncoderFamily, EncoderSettings, NvencPreset, RateControl, VideoEncoder, VideoPipeline,
+};
 use fn8_types::Ticks;
-use fn8_types::budget::OutputFormat;
-use fn8_types::config::EncoderSpeed;
+use fn8_types::budget::{
+    DEFAULT_AUDIO_BITRATE, DISCORD_FREE_LIMIT_BYTES, OutputFormat, OutputRule, pick_output,
+    video_bitrate,
+};
+use fn8_types::config::{EncodeProfile, EncoderSpeed};
 use fn8_types::media::{Packet, PacketSink, VideoCodec, VideoStreamInfo};
 
 #[derive(Default)]
@@ -293,6 +298,112 @@ fn gpu_encoder_speeds_measure_the_encode_time() {
     }
     println!("| Encoder | Speed | Mean ms per frame | p95 ms | Mbps |");
     println!("|---|---|---|---|---|");
+    for row in rows {
+        println!("{row}");
+    }
+}
+
+/// WP-PF1 finding 9: `VideoPipeline` skips `get_frame` and `VideoProcessorBlt` when
+/// `VideoEncoder::will_hold()` is true on noise over the 20 MB / 30 s budget, while keeping
+/// `PipelineStats` counts consistent and the stream inside the byte limit.
+#[test]
+#[ignore = "GPU"]
+fn gpu_pipeline_noise_budget_holds_and_keeps_stats() {
+    let device = GpuDevice::new_high_performance().unwrap();
+    let family = EncoderFamily::for_vendor(device.vendor_id()).expect("an NVIDIA or AMD GPU");
+    let bitrate = video_bitrate(DISCORD_FREE_LIMIT_BYTES, 30, DEFAULT_AUDIO_BITRATE).unwrap();
+    let settings =
+        EncoderSettings::new(family, output(1600, 900, 60), RateControl::Bitrate(bitrate));
+    let sink = Arc::new(VecSink::default());
+    let pipeline = VideoPipeline::start_synthetic(
+        &device,
+        1600,
+        900,
+        SyntheticMode::Noise,
+        &settings,
+        sink.clone(),
+    )
+    .unwrap();
+    std::thread::sleep(Duration::from_secs(4));
+    let stats = pipeline.stop().unwrap();
+    let packets = sink.0.lock().unwrap();
+    println!("pipeline noise stats: {stats:?}, packets {}", packets.len());
+    assert!(
+        stats.frames_held > 0,
+        "noise at 20 MB / 30 s budget should trigger budget guard holds"
+    );
+    assert_eq!(
+        packets.len() as u64,
+        stats.frames_encoded + stats.frames_repeated,
+        "every encoded or repeated tick produces one packet"
+    );
+    assert_eq!(
+        stats.ticks_missed, 0,
+        "high-res waitable timer should not miss 60 fps ticks"
+    );
+    assert!(packets[0].keyframe);
+    let bytes: u64 = packets.iter().map(|p| p.data.len() as u64).sum();
+    let seconds = packets.len() as f64 / 60.0;
+    let limit = ((f64::from(bitrate) * (seconds + 1.0)) / 8.0) as u64;
+    assert!(
+        bytes <= limit,
+        "noise stream {bytes} bytes exceeded budget limit {limit} over {seconds:.2} s"
+    );
+}
+
+/// WP-PF1 finding 2: measure encode call time (mean and p95) of NVENC `p3`, `p4`, and `p5`
+/// at the 20 MB / 30 s budget for both `h264_nvenc` and `av1_nvenc`.
+#[test]
+#[ignore = "GPU"]
+fn gpu_nvenc_presets_p3_p4_p5_at_20mb_30s() {
+    let family = family();
+    assert_eq!(family, EncoderFamily::Nvenc, "preset test is for NVENC");
+    let bitrate = video_bitrate(DISCORD_FREE_LIMIT_BYTES, 30, DEFAULT_AUDIO_BITRATE).unwrap();
+    let mut rows = Vec::new();
+    for (codec, profile) in [
+        (VideoCodec::H264, EncodeProfile::Classic),
+        (VideoCodec::Av1, EncodeProfile::Fluid),
+    ] {
+        let out = pick_output(
+            1920,
+            1080,
+            bitrate,
+            OutputRule::auto(60),
+            profile.encoding(true),
+        );
+        for preset in [NvencPreset::P3, NvencPreset::P4, NvencPreset::P5] {
+            let settings = EncoderSettings {
+                codec,
+                nvenc_preset: Some(preset),
+                ..EncoderSettings::new(family, out, RateControl::Bitrate(bitrate))
+            };
+            let run = encode_synthetic(SyntheticMode::Detail, (1920, 1080), settings, 600);
+            assert_stream(&run.packets, 600, 60, 60);
+            let bytes: usize = run.packets.iter().map(|p| p.data.len()).sum();
+            let mut ms: Vec<f64> = run
+                .encode_times
+                .iter()
+                .map(|d| d.as_secs_f64() * 1000.0)
+                .collect();
+            ms.sort_by(f64::total_cmp);
+            let mean = ms.iter().sum::<f64>() / ms.len() as f64;
+            let p95 = ms[ms.len() * 95 / 100];
+            rows.push(format!(
+                "| `{}` | `{}` | {}x{}@{} | {:.3} | {:.3} | {:.2} | {} |",
+                settings.encoder_name(),
+                preset.as_str(),
+                out.width,
+                out.height,
+                out.fps,
+                mean,
+                p95,
+                bytes as f64 * 8.0 / 10.0 / 1e6,
+                run.frames_held
+            ));
+        }
+    }
+    println!("| Encoder | Preset | Output | Mean ms | p95 ms | Mbps | Held |");
+    println!("|---|---|---|---|---|---|---|");
     for row in rows {
         println!("{row}");
     }

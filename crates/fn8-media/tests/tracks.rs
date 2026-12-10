@@ -2,9 +2,15 @@
 
 use std::f64::consts::TAU;
 
-use fn8_media::{TrackGains, TrackRing, decode_track, read_tracks, track_levels, write_tracks};
+use fn8_media::{
+    BalanceRule, TrackGains, TrackRing, balance, balance_audio, decode_track, read_tracks,
+    track_levels, write_tracks,
+};
 use fn8_types::Ticks;
-use fn8_types::media::AudioChunk;
+use fn8_types::media::{
+    AudioChunk, AudioCodec, AudioStreamInfo, ClipPackets, Packet, Rational, StreamInfo, StreamKind,
+    VideoCodec, VideoStreamInfo,
+};
 use fn8_types::tracks::{TrackId, TrackInfo, tracks_path};
 
 const T0: Ticks = Ticks::from_secs(1_000);
@@ -270,4 +276,208 @@ fn music_is_the_third_track_and_old_files_read_by_title() {
         decode_track(&old, TrackId::Music),
         Err(fn8_media::MediaError::TrackNotFound { .. })
     ));
+}
+
+fn push_constant(ring: &TrackRing, id: TrackId, value: f32, start: Ticks, millis: usize) {
+    let channels = id.channels();
+    let frames_per_chunk = 480usize;
+    let chunks = millis / 10;
+    let samples = vec![value; frames_per_chunk * usize::from(channels)];
+    for chunk in 0..chunks {
+        ring.push(
+            id,
+            &AudioChunk {
+                time: start + Ticks::from_millis(chunk as i64 * 10),
+                sample_rate: 48_000,
+                channels,
+                samples: samples.clone(),
+            },
+        );
+    }
+}
+
+fn push_tone_ms(ring: &TrackRing, id: TrackId, hz: f64, start: Ticks, millis: usize) {
+    let channels = id.channels();
+    let frames_per_chunk = 480usize;
+    let chunks = millis / 10;
+    for chunk in 0..chunks {
+        let mut samples = Vec::with_capacity(frames_per_chunk * usize::from(channels));
+        for n in 0..frames_per_chunk {
+            let i = chunk * frames_per_chunk + n;
+            let v = (AMPLITUDE * (TAU * hz * i as f64 / 48_000.0).sin()) as f32;
+            samples.extend(std::iter::repeat_n(v, usize::from(channels)));
+        }
+        ring.push(
+            id,
+            &AudioChunk {
+                time: start + Ticks::from_millis(chunk as i64 * 10),
+                sample_rate: 48_000,
+                channels,
+                samples,
+            },
+        );
+    }
+}
+
+/// WP-PF1 finding 7: silent blocks store a frame count instead of zero samples, while
+/// `write_tracks`, `balance`, and `balance_audio` give the exact same bytes as PCM zero blocks.
+#[test]
+fn silent_blocks_use_zero_sample_bytes_and_match_pcm_zeros_byte_for_byte() {
+    // 1. 35 s of silence across all 4 default tracks stores 0 sample bytes.
+    let silent_ring = TrackRing::new(Ticks::from_secs(35));
+    for id in TrackId::ALL {
+        push_constant(&silent_ring, id, 0.0, T0, 35_000);
+    }
+    assert_eq!(silent_ring.bytes(), 0);
+    let silent_clip = silent_ring.clip(T0, T0 + Ticks::from_secs(35));
+    assert_eq!(silent_clip.tracks.len(), TrackId::ALL.len());
+
+    // 2. Compare exact 0.0 (compacted into Silence blocks) against 1e-9 (rounds to 0i16 inside
+    // Pcm blocks) across mixed silence/tone transitions, gaps, and an all-silent track.
+    let fill = |ring: &TrackRing, zero_sample: f32| {
+        // Game: tone -> silence -> gap (200 ms) -> tone.
+        push_tone_ms(ring, TrackId::Game, 440.0, T0, 1_200);
+        push_constant(
+            ring,
+            TrackId::Game,
+            zero_sample,
+            T0 + Ticks::from_millis(1_200),
+            600,
+        );
+        push_tone_ms(
+            ring,
+            TrackId::Game,
+            440.0,
+            T0 + Ticks::from_millis(2_000),
+            1_500,
+        );
+
+        // Discord: silence -> tone -> silence (crosses 1 s block boundaries).
+        push_constant(ring, TrackId::Discord, zero_sample, T0, 500);
+        push_tone_ms(
+            ring,
+            TrackId::Discord,
+            1_000.0,
+            T0 + Ticks::from_millis(500),
+            1_500,
+        );
+        push_constant(
+            ring,
+            TrackId::Discord,
+            zero_sample,
+            T0 + Ticks::from_millis(2_000),
+            1_500,
+        );
+
+        // Music: completely silent for the entire clip.
+        push_constant(ring, TrackId::Music, zero_sample, T0, 3_500);
+
+        // Mic (mono): tone then long silence.
+        push_tone_ms(ring, TrackId::Mic, 2_500.0, T0, 500);
+        push_constant(
+            ring,
+            TrackId::Mic,
+            zero_sample,
+            T0 + Ticks::from_millis(500),
+            3_000,
+        );
+    };
+
+    let compact = TrackRing::new(Ticks::from_secs(35));
+    let pcm_zeros = TrackRing::new(Ticks::from_secs(35));
+    fill(&compact, 0.0);
+    fill(&pcm_zeros, 1e-9);
+
+    assert!(
+        compact.bytes() < pcm_zeros.bytes(),
+        "compact ({}) should use fewer bytes than pcm_zeros ({})",
+        compact.bytes(),
+        pcm_zeros.bytes()
+    );
+
+    let origin = T0 + Ticks::from_millis(250);
+    let end = T0 + Ticks::from_millis(3_250);
+    let clip_compact = compact.clip(origin, end);
+    let clip_pcm = pcm_zeros.clip(origin, end);
+
+    let dir = tempfile::tempdir().unwrap();
+    let out_compact = dir.path().join("compact.tracks.m4a");
+    let out_pcm = dir.path().join("pcm.tracks.m4a");
+    let gains = TrackGains::mix_only(1.5).with_track(TrackId::Game, 2.0);
+    let written_compact = write_tracks(&clip_compact, origin, gains, &out_compact)
+        .unwrap()
+        .unwrap();
+    let written_pcm = write_tracks(&clip_pcm, origin, gains, &out_pcm)
+        .unwrap()
+        .unwrap();
+    assert_eq!(written_compact, written_pcm);
+    assert_eq!(
+        std::fs::read(&out_compact).unwrap(),
+        std::fs::read(&out_pcm).unwrap(),
+        ".tracks.m4a must be byte-for-byte identical"
+    );
+
+    let rule = BalanceRule::default();
+    let frames = 3 * 48_000;
+    let balanced_compact = balance(&clip_compact.sources(origin), 48_000, frames, &rule).unwrap();
+    let balanced_pcm = balance(&clip_pcm.sources(origin), 48_000, frames, &rule).unwrap();
+    assert_eq!(balanced_compact.report, balanced_pcm.report);
+    assert_eq!(balanced_compact.mix, balanced_pcm.mix);
+
+    let make_clip = || ClipPackets {
+        info: StreamInfo {
+            video: VideoStreamInfo {
+                codec: VideoCodec::H264,
+                width: 1920,
+                height: 1080,
+                fps: Rational::new(60, 1),
+                time_base: Rational::new(1, 60),
+                extradata: bytes::Bytes::from_static(&[1, 2, 3, 4]),
+                bitrate: 5_000_000,
+            },
+            audio: Some(AudioStreamInfo {
+                codec: AudioCodec::AacLc,
+                sample_rate: 48_000,
+                channels: 2,
+                time_base: Rational::new(1, 48_000),
+                extradata: bytes::Bytes::from_static(&[0x11, 0x90]),
+                bitrate: 256_000,
+            }),
+        },
+        video: vec![
+            std::sync::Arc::new(Packet {
+                stream: StreamKind::Video,
+                data: bytes::Bytes::from_static(&[0; 16]),
+                pts: 0,
+                dts: 0,
+                duration: 1,
+                keyframe: true,
+                time: origin,
+            }),
+            std::sync::Arc::new(Packet {
+                stream: StreamKind::Video,
+                data: bytes::Bytes::from_static(&[0; 16]),
+                pts: 180,
+                dts: 180,
+                duration: 1,
+                keyframe: false,
+                time: end,
+            }),
+        ],
+        audio: Vec::new(),
+    };
+
+    let mut pkt_compact = make_clip();
+    let mut pkt_pcm = make_clip();
+    let outcome_compact = balance_audio(&mut pkt_compact, &clip_compact, &rule).unwrap();
+    let outcome_pcm = balance_audio(&mut pkt_pcm, &clip_pcm, &rule).unwrap();
+    assert_eq!(outcome_compact, outcome_pcm);
+    assert_eq!(pkt_compact.audio.len(), pkt_pcm.audio.len());
+    for (a, b) in pkt_compact.audio.iter().zip(pkt_pcm.audio.iter()) {
+        assert_eq!(a.pts, b.pts);
+        assert_eq!(a.dts, b.dts);
+        assert_eq!(a.duration, b.duration);
+        assert_eq!(a.time, b.time);
+        assert_eq!(a.data, b.data, "balanced clip AAC packet bytes must match");
+    }
 }

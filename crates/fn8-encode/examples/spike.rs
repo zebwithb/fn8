@@ -3,7 +3,9 @@
 //!
 //! ```text
 //! cargo run -p fn8-encode --example spike -- --seconds 10 --out scratch/spike.mp4 [--synthetic] [--noise]
-//!     [--speed fast|balanced|slow] [--bitrate <bits per second>] [--stats-json <file.json>]
+//!     [--speed fast|balanced|slow] [--preset p1..p7] [--codec h264|av1]
+//!     [--min-update-ratio <num/den>] [--gpu-priority <-7..7>]
+//!     [--bitrate <bits per second>] [--stats-json <file.json>]
 //! ```
 //!
 //! Without `--synthetic`, the spike captures the primary monitor. That needs the environment
@@ -43,8 +45,13 @@ mod spike {
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
-    use fn8_capture::{CaptureTarget, GpuDevice, Nv12Converter, SyntheticMode, SyntheticSource};
-    use fn8_encode::{EncoderFamily, EncoderSettings, RateControl, VideoEncoder, VideoPipeline};
+    use fn8_capture::{
+        CaptureTarget, GPU_THREAD_PRIORITY_MAX, GPU_THREAD_PRIORITY_MIN, GpuDevice, Nv12Converter,
+        SyntheticMode, SyntheticSource, UpdateIntervalRatio,
+    };
+    use fn8_encode::{
+        EncoderFamily, EncoderSettings, NvencPreset, RateControl, VideoEncoder, VideoPipeline,
+    };
     use fn8_types::Ticks;
     use fn8_types::budget::{
         DEFAULT_AUDIO_BITRATE, DISCORD_FREE_LIMIT_BYTES, OutputRule, pick_output, video_bitrate,
@@ -72,8 +79,40 @@ mod spike {
         synthetic: bool,
         noise: bool,
         speed: EncoderSpeed,
+        preset: Option<NvencPreset>,
+        codec: Option<VideoCodec>,
+        min_update_ratio: UpdateIntervalRatio,
+        gpu_priority: i32,
         bitrate: u32,
         stats_json: Option<PathBuf>,
+    }
+
+    fn parse_ratio(text: &str) -> Result<UpdateIntervalRatio, Failure> {
+        if let Some((n, d)) = text.split_once('/') {
+            let num: u32 = n
+                .trim()
+                .parse()
+                .map_err(|_| Failure::Usage(format!("invalid ratio numerator in {text}")))?;
+            let den: u32 = d
+                .trim()
+                .parse()
+                .map_err(|_| Failure::Usage(format!("invalid ratio denominator in {text}")))?;
+            UpdateIntervalRatio::new(num, den)
+                .ok_or_else(|| Failure::Usage(format!("ratio must be positive: {text}")))
+        } else {
+            let f: f64 = text
+                .trim()
+                .parse()
+                .map_err(|_| Failure::Usage(format!("invalid --min-update-ratio {text}")))?;
+            if !(f.is_finite() && f > 0.0 && f <= 2.0) {
+                return Err(Failure::Usage(format!(
+                    "--min-update-ratio must be in (0, 2]: {text}"
+                )));
+            }
+            let num = (f * 1000.0).round() as u32;
+            UpdateIntervalRatio::new(num, 1000)
+                .ok_or_else(|| Failure::Usage(format!("ratio must be positive: {text}")))
+        }
     }
 
     fn parse_args() -> Result<Args, Failure> {
@@ -85,6 +124,10 @@ mod spike {
             synthetic: false,
             noise: false,
             speed: EncoderSpeed::Balanced,
+            preset: None,
+            codec: None,
+            min_update_ratio: UpdateIntervalRatio::DEFAULT,
+            gpu_priority: 0,
             bitrate: default_bitrate,
             stats_json: None,
         };
@@ -110,6 +153,34 @@ mod spike {
                         "slow" => EncoderSpeed::Slow,
                         other => return Err(Failure::Usage(format!("unknown speed {other}"))),
                     };
+                }
+                "--preset" => {
+                    let raw = value("--preset")?;
+                    args.preset = Some(
+                        NvencPreset::parse(&raw)
+                            .ok_or_else(|| Failure::Usage(format!("unknown preset {raw}")))?,
+                    );
+                }
+                "--codec" => {
+                    args.codec = Some(match value("--codec")?.to_ascii_lowercase().as_str() {
+                        "h264" => VideoCodec::H264,
+                        "av1" => VideoCodec::Av1,
+                        other => return Err(Failure::Usage(format!("unknown codec {other}"))),
+                    });
+                }
+                "--min-update-ratio" => {
+                    args.min_update_ratio = parse_ratio(&value("--min-update-ratio")?)?;
+                }
+                "--gpu-priority" => {
+                    let p: i32 = value("--gpu-priority")?
+                        .parse()
+                        .map_err(|_| Failure::Usage("--gpu-priority needs an integer".into()))?;
+                    if !(GPU_THREAD_PRIORITY_MIN..=GPU_THREAD_PRIORITY_MAX).contains(&p) {
+                        return Err(Failure::Usage(format!(
+                            "--gpu-priority must be {GPU_THREAD_PRIORITY_MIN} to {GPU_THREAD_PRIORITY_MAX}"
+                        )));
+                    }
+                    args.gpu_priority = p;
                 }
                 "--bitrate" => {
                     args.bitrate = value("--bitrate")?
@@ -252,7 +323,11 @@ mod spike {
                 "live capture records the screen. Set FN8_ALLOW_LIVE_CAPTURE=1 to allow it, or use --synthetic".into(),
             ));
         }
-        let device = GpuDevice::new_high_performance().map_err(run_error)?;
+        let device = if args.gpu_priority == 0 {
+            GpuDevice::new_high_performance().map_err(run_error)?
+        } else {
+            GpuDevice::new_high_performance_with_priority(args.gpu_priority).map_err(run_error)?
+        };
         let family = EncoderFamily::for_vendor(device.vendor_id()).ok_or_else(|| {
             Failure::Run(format!(
                 "no video encoder on this GPU ({})",
@@ -304,19 +379,25 @@ mod spike {
     }
 
     fn settings_for(family: EncoderFamily, args: &Args, source: (u32, u32)) -> EncoderSettings {
+        let encoding = match args.codec {
+            Some(VideoCodec::Av1) => EncodeProfile::Fluid.encoding(true),
+            Some(VideoCodec::H264) | None => EncodeProfile::Classic.encoding(true),
+        };
         let output = pick_output(
             source.0,
             source.1,
             args.bitrate,
             OutputRule::auto(MAX_FPS),
-            EncodeProfile::Classic.encoding(true),
+            encoding,
         );
         let settings = EncoderSettings {
+            codec: encoding.codec,
             speed: args.speed,
+            nvenc_preset: args.preset,
             ..EncoderSettings::new(family, output, RateControl::Bitrate(args.bitrate))
         };
         println!(
-            "source {}x{}, output {}x{} at {} fps, {} bps, {} {:?}",
+            "source {}x{}, output {}x{} at {} fps, {} bps, {} {:?}{}",
             source.0,
             source.1,
             output.width,
@@ -324,7 +405,9 @@ mod spike {
             output.fps,
             args.bitrate,
             settings.encoder_name(),
-            args.speed
+            args.speed,
+            args.preset
+                .map_or(String::new(), |p| format!(" (preset {})", p.as_str()))
         );
         settings
     }
@@ -413,8 +496,15 @@ mod spike {
         let target = CaptureTarget::primary_monitor();
         let settings = settings_for(family, args, target.source_size().map_err(run_error)?);
         let pipeline_sink: Arc<dyn PacketSink> = sink.clone();
-        let pipeline = VideoPipeline::start(device, target, true, &settings, pipeline_sink)
-            .map_err(run_error)?;
+        let pipeline = VideoPipeline::start_with_update_ratio(
+            device,
+            target,
+            true,
+            args.min_update_ratio,
+            &settings,
+            pipeline_sink,
+        )
+        .map_err(run_error)?;
         let nvenc_open_ms = pipeline.encoder_open_time().as_secs_f64() * 1000.0;
         println!("encoder open: {nvenc_open_ms:.0} ms");
         let info = pipeline.stream_info().clone();

@@ -120,31 +120,69 @@ pub struct GpuDevice {
     vendor_id: u32,
 }
 
+/// Valid range for DXGI GPU thread priority (`IDXGIDevice::SetGPUThreadPriority`).
+pub const GPU_THREAD_PRIORITY_MIN: i32 = -7;
+/// Highest valid value for DXGI GPU thread priority (`IDXGIDevice::SetGPUThreadPriority`).
+pub const GPU_THREAD_PRIORITY_MAX: i32 = 7;
+
+fn validate_gpu_thread_priority(priority: i32) -> Result<i32, CaptureError> {
+    if (GPU_THREAD_PRIORITY_MIN..=GPU_THREAD_PRIORITY_MAX).contains(&priority) {
+        Ok(priority)
+    } else {
+        Err(CaptureError::InvalidArgument(format!(
+            "gpu thread priority {priority} must be between {GPU_THREAD_PRIORITY_MIN} and {GPU_THREAD_PRIORITY_MAX}"
+        )))
+    }
+}
+
 impl GpuDevice {
     /// Creates the device on the high-performance adapter (the discrete GPU on hybrid laptops).
     pub fn new_high_performance() -> Result<GpuDevice, CaptureError> {
+        Self::new_high_performance_with_priority(0)
+    }
+
+    /// Creates the device on the high-performance adapter with an optional DXGI GPU thread
+    /// priority (`-7..=7`). Value `0` leaves the Windows default unchanged without calling
+    /// `IDXGIDevice::SetGPUThreadPriority`.
+    pub fn new_high_performance_with_priority(
+        gpu_thread_priority: i32,
+    ) -> Result<GpuDevice, CaptureError> {
+        let priority = validate_gpu_thread_priority(gpu_thread_priority)?;
         // SAFETY: plain factory creation without flags.
         let factory: IDXGIFactory6 = unsafe { CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)) }?;
         // SAFETY: index 0 is the first adapter in high-performance order.
         let adapter: IDXGIAdapter1 =
             unsafe { factory.EnumAdapterByGpuPreference(0, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE) }?;
-        Self::on_adapter(&adapter)
+        Self::on_adapter(&adapter, priority)
     }
 
     /// Creates the device on the hardware adapter whose description is `description`
     /// (ASCII case and outer spaces do not count), or `None` when no such adapter is present.
     pub fn new_on(description: &str) -> Result<Option<GpuDevice>, CaptureError> {
+        Self::new_on_with_priority(description, 0)
+    }
+
+    /// Like [`GpuDevice::new_on`], with an optional DXGI GPU thread priority (`-7..=7`).
+    /// Value `0` leaves the Windows default unchanged without calling `SetGPUThreadPriority`.
+    pub fn new_on_with_priority(
+        description: &str,
+        gpu_thread_priority: i32,
+    ) -> Result<Option<GpuDevice>, CaptureError> {
+        let priority = validate_gpu_thread_priority(gpu_thread_priority)?;
         let wanted = description.trim();
         let found = hardware_adapters()?
             .into_iter()
             .find(|(_, info)| info.description.trim().eq_ignore_ascii_case(wanted));
         match found {
-            Some((adapter, _)) => Self::on_adapter(&adapter).map(Some),
+            Some((adapter, _)) => Self::on_adapter(&adapter, priority).map(Some),
             None => Ok(None),
         }
     }
 
-    fn on_adapter(adapter: &IDXGIAdapter1) -> Result<GpuDevice, CaptureError> {
+    fn on_adapter(
+        adapter: &IDXGIAdapter1,
+        gpu_thread_priority: i32,
+    ) -> Result<GpuDevice, CaptureError> {
         // SAFETY: `adapter` is a valid adapter.
         let desc = unsafe { adapter.GetDesc1() }?;
         let adapter_name = description(&desc);
@@ -175,6 +213,28 @@ impl GpuDevice {
         // SAFETY: `multithread` belongs to the new device. The return value is the old state.
         unsafe {
             let _ = multithread.SetMultithreadProtected(true);
+        }
+        if gpu_thread_priority != 0 {
+            match device.cast::<IDXGIDevice>() {
+                Ok(dxgi) => {
+                    // SAFETY: `dxgi` is a valid DXGI view of the newly created D3D11 device,
+                    // and `gpu_thread_priority` was validated to be within `-7..=7`.
+                    if let Err(e) = unsafe { dxgi.SetGPUThreadPriority(gpu_thread_priority) } {
+                        tracing::warn!(
+                            priority = gpu_thread_priority,
+                            "SetGPUThreadPriority failed: {e}"
+                        );
+                    } else {
+                        tracing::info!(priority = gpu_thread_priority, "GPU thread priority set");
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        priority = gpu_thread_priority,
+                        "cannot cast D3D11 device to IDXGIDevice for priority: {e}"
+                    );
+                }
+            }
         }
         tracing::info!(adapter = %adapter_name, vendor = desc.VendorId, "D3D11 device created");
         Ok(GpuDevice {
@@ -245,5 +305,19 @@ impl Drop for DeviceLock<'_> {
     fn drop(&mut self) {
         // SAFETY: pairs the Enter in `GpuDevice::lock`.
         unsafe { self.multithread.Leave() };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gpu_thread_priority_range_is_validated() {
+        for p in GPU_THREAD_PRIORITY_MIN..=GPU_THREAD_PRIORITY_MAX {
+            assert_eq!(validate_gpu_thread_priority(p).unwrap(), p);
+        }
+        assert!(validate_gpu_thread_priority(GPU_THREAD_PRIORITY_MIN - 1).is_err());
+        assert!(validate_gpu_thread_priority(GPU_THREAD_PRIORITY_MAX + 1).is_err());
     }
 }

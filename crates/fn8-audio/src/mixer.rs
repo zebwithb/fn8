@@ -45,17 +45,58 @@ fn add_samples(
         accum.resize(needed_samples, 0.0);
     }
     let base_idx = offset_frames * out_ch;
+    let (head, tail) = accum.as_mut_slices();
+    let head_len = head.len();
     if in_ch == out_ch {
-        for (i, &s) in src.iter().enumerate() {
-            accum[base_idx + i] += sanitize_input(s);
+        let len = src.len();
+        if base_idx >= head_len {
+            let start = base_idx - head_len;
+            for (d, &s) in tail[start..start + len].iter_mut().zip(src) {
+                *d += sanitize_input(s);
+            }
+        } else {
+            let first = (head_len - base_idx).min(len);
+            for (d, &s) in head[base_idx..base_idx + first]
+                .iter_mut()
+                .zip(&src[..first])
+            {
+                *d += sanitize_input(s);
+            }
+            if first < len {
+                let rem = len - first;
+                for (d, &s) in tail[..rem].iter_mut().zip(&src[first..]) {
+                    *d += sanitize_input(s);
+                }
+            }
         }
     } else {
-        for (f_idx, frame) in src.chunks_exact(in_ch).enumerate() {
-            let dst_base = base_idx + f_idx * out_ch;
-            for ch in 0..out_ch {
-                let s = frame.get(ch).copied().unwrap_or(frame[0]);
-                accum[dst_base + ch] += sanitize_input(s);
+        let mut dst_idx = base_idx;
+        for frame in src.chunks_exact(in_ch) {
+            if dst_idx + out_ch <= head_len {
+                let dst = &mut head[dst_idx..dst_idx + out_ch];
+                for (ch, d) in dst.iter_mut().enumerate() {
+                    let s = frame.get(ch).copied().unwrap_or(frame[0]);
+                    *d += sanitize_input(s);
+                }
+            } else if dst_idx >= head_len {
+                let start = dst_idx - head_len;
+                let dst = &mut tail[start..start + out_ch];
+                for (ch, d) in dst.iter_mut().enumerate() {
+                    let s = frame.get(ch).copied().unwrap_or(frame[0]);
+                    *d += sanitize_input(s);
+                }
+            } else {
+                for ch in 0..out_ch {
+                    let s = frame.get(ch).copied().unwrap_or(frame[0]);
+                    let idx = dst_idx + ch;
+                    if idx < head_len {
+                        head[idx] += sanitize_input(s);
+                    } else {
+                        tail[idx - head_len] += sanitize_input(s);
+                    }
+                }
             }
+            dst_idx += out_ch;
         }
     }
 }
@@ -906,5 +947,68 @@ mod tests {
         mixer.emit_until_split(t0 + Ticks::from_millis(40), &mut out, &mut later);
         assert_eq!(later[1][0].time, t0 + Ticks::from_millis(30));
         assert!(later[1][0].samples.iter().all(|&v| v == 0.0));
+    }
+
+    #[test]
+    fn add_samples_handles_wrapped_vecdeque_for_matching_and_mismatched_channels() {
+        // Force a VecDeque with non-empty head and tail slices, including an odd head length
+        // so a stereo frame straddles the wrap boundary.
+        let make_wrapped = |len: usize, odd_head: bool| {
+            let mut d = VecDeque::with_capacity(16);
+            d.extend(std::iter::repeat_n(0.0f32, 11 + usize::from(odd_head)));
+            d.drain(..(7 + usize::from(odd_head)));
+            d.resize(len, 0.0);
+            assert!(
+                !d.as_slices().0.is_empty() && !d.as_slices().1.is_empty(),
+                "expected wrapped VecDeque"
+            );
+            d
+        };
+
+        // Matching channels (2 -> 2) spanning head + tail.
+        let mut accum = make_wrapped(16, false);
+        let src: Vec<f32> = (0..12).map(|i| (i as f32 + 1.0) * 0.1).collect();
+        add_samples(&mut accum, 1, 7, &src, 2, 2);
+        let got: Vec<f32> = accum.iter().copied().collect();
+        assert_eq!(&got[..2], &[0.0, 0.0]);
+        for (g, e) in got[2..14].iter().zip(&src) {
+            assert!((g - e).abs() < 1e-6);
+        }
+        assert_eq!(&got[14..], &[0.0, 0.0]);
+
+        // Matching channels starting wholly inside the tail slice.
+        let mut accum_tail = make_wrapped(16, false);
+        let head_frames = accum_tail.as_slices().0.len().div_ceil(2);
+        let tail_src = [0.5f32, -0.25, 0.75, -0.5];
+        add_samples(
+            &mut accum_tail,
+            head_frames,
+            head_frames + 2,
+            &tail_src,
+            2,
+            2,
+        );
+        let got_tail: Vec<f32> = accum_tail.iter().copied().collect();
+        for (g, e) in got_tail[head_frames * 2..head_frames * 2 + 4]
+            .iter()
+            .zip(&tail_src)
+        {
+            assert!((g - e).abs() < 1e-6);
+        }
+
+        // Mismatched channels (mono -> stereo) with a frame straddling the wrap boundary.
+        let mut accum_mono = make_wrapped(16, true);
+        let mono_src = [0.2f32, 0.4, 0.6, 0.8, f32::NAN, 200.0];
+        add_samples(&mut accum_mono, 1, 7, &mono_src, 1, 2);
+        let got_mono: Vec<f32> = accum_mono.iter().copied().collect();
+        let expected = [
+            0.0, 0.0, 0.2, 0.2, 0.4, 0.4, 0.6, 0.6, 0.8, 0.8, 0.0, 0.0, 100.0, 100.0, 0.0, 0.0,
+        ];
+        for (g, e) in got_mono.iter().zip(&expected) {
+            assert!(
+                (g - e).abs() < 1e-6,
+                "got {got_mono:?}, expected {expected:?}"
+            );
+        }
     }
 }

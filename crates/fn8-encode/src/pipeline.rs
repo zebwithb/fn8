@@ -5,12 +5,17 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use fn8_capture::{
-    CaptureOptions, CaptureSession, CaptureTarget, CapturedFrame, FrameDecision, GpuDevice,
-    Nv12Converter, Pacer, SyntheticMode, SyntheticSource, Tick, TickAction, qpc_now,
+    CaptureOptions, CaptureSession, CaptureTarget, CapturedFrame, GpuDevice, Nv12Converter, Pacer,
+    SyntheticMode, SyntheticSource, Tick, TickAction, UpdateIntervalRatio, qpc_now,
 };
 use fn8_types::Ticks;
 use fn8_types::media::{PacketSink, VideoStreamInfo};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
+use windows::Win32::System::Threading::{
+    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateEventW, CreateWaitableTimerExW, INFINITE,
+    SetEvent, SetWaitableTimerEx, TIMER_ALL_ACCESS, WaitForMultipleObjects,
+};
 
 use crate::tap::{RegionTap, TapRunner};
 use crate::{EncodeError, EncoderSettings, HwFrame, VideoEncoder};
@@ -81,17 +86,115 @@ impl Counters {
     }
 }
 
-/// State that the WGC callback and the pipeline thread share.
-struct Shared {
-    pacer: Pacer,
-    frame: Option<CapturedFrame>,
+/// Manual-reset Win32 event used to wake the pacer timer immediately on pipeline stop.
+struct StopEvent(HANDLE);
+
+// SAFETY: Win32 event handles are thread-safe kernel objects; `SetEvent` and
+// `WaitForMultipleObjects` may run concurrently from different threads while open.
+unsafe impl Send for StopEvent {}
+// SAFETY: as above.
+unsafe impl Sync for StopEvent {}
+
+impl StopEvent {
+    fn new() -> Result<Self, windows::core::Error> {
+        // SAFETY: creates an unnamed, initially unsignaled manual-reset event.
+        let handle = unsafe { CreateEventW(None, true, false, None)? };
+        Ok(Self(handle))
+    }
+
+    fn signal(&self) {
+        // SAFETY: `self.0` is a valid event handle owned by `Self`.
+        let _ = unsafe { SetEvent(self.0) };
+    }
+
+    fn raw(&self) -> HANDLE {
+        self.0
+    }
+}
+
+impl Drop for StopEvent {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` is owned by `Self` (shared via `Arc`) and closed once when dropped.
+        let _ = unsafe { CloseHandle(self.0) };
+    }
+}
+
+/// High-resolution waitable timer (`CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`) paired with a
+/// stop event. Falls back to `std::thread::sleep` if the timer cannot be created.
+struct PacerTimer {
+    timer: Option<HANDLE>,
+    stop_event: Option<Arc<StopEvent>>,
+}
+
+impl PacerTimer {
+    fn new(stop_event: Option<Arc<StopEvent>>) -> Self {
+        let timer = if stop_event.is_some() {
+            // SAFETY: creates an unnamed high-resolution waitable timer with no global timer
+            // resolution change (`timeBeginPeriod` is never called).
+            match unsafe {
+                CreateWaitableTimerExW(
+                    None,
+                    None,
+                    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                    TIMER_ALL_ACCESS.0,
+                )
+            } {
+                Ok(handle) => Some(handle),
+                Err(e) => {
+                    tracing::warn!(
+                        "high-resolution waitable timer unavailable ({e}); falling back to thread sleep"
+                    );
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        Self { timer, stop_event }
+    }
+
+    /// Waits for `wait` (100 ns QPC ticks) or until `stop_event` is signaled.
+    /// Returns `true` if woken by `stop_event`.
+    fn wait(&self, wait: Ticks) -> bool {
+        if wait <= Ticks::ZERO {
+            return false;
+        }
+        if let (Some(timer), Some(stop_event)) = (self.timer, self.stop_event.as_ref()) {
+            let due_time = -wait.0;
+            // SAFETY: `timer` is a valid waitable timer handle; `due_time` is negative
+            // (relative 100 ns units) and no completion routine is used.
+            let armed =
+                unsafe { SetWaitableTimerEx(timer, &due_time, 0, None, None, None, 0) }.is_ok();
+            if armed {
+                let handles = [stop_event.raw(), timer];
+                // SAFETY: both handles remain valid for the duration of this wait.
+                let result = unsafe { WaitForMultipleObjects(&handles, false, INFINITE) };
+                return result == WAIT_OBJECT_0;
+            }
+        }
+        std::thread::sleep(Duration::from_nanos(wait.0 as u64 * 100));
+        false
+    }
+}
+
+impl Drop for PacerTimer {
+    fn drop(&mut self) {
+        if let Some(timer) = self.timer.take() {
+            // SAFETY: `timer` was created by `CreateWaitableTimerExW` and is owned by `Self`.
+            let _ = unsafe { CloseHandle(timer) };
+        }
+    }
 }
 
 /// Where a [`VideoPipeline`] gets its frames.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Source {
     /// Windows.Graphics.Capture of a monitor or a window.
-    Capture { target: CaptureTarget, cursor: bool },
+    Capture {
+        target: CaptureTarget,
+        cursor: bool,
+        min_update_interval_ratio: UpdateIntervalRatio,
+    },
     /// A [`SyntheticSource`] that draws one new frame on every output tick.
     Synthetic {
         width: u32,
@@ -107,6 +210,7 @@ enum Source {
 /// packet `time`.
 pub struct VideoPipeline {
     stop: Arc<AtomicBool>,
+    stop_event: Option<Arc<StopEvent>>,
     counters: Arc<Counters>,
     info: VideoStreamInfo,
     open_time: Duration,
@@ -125,7 +229,34 @@ impl VideoPipeline {
     ) -> Result<VideoPipeline, EncodeError> {
         Self::start_source(
             device,
-            Source::Capture { target, cursor },
+            Source::Capture {
+                target,
+                cursor,
+                min_update_interval_ratio: UpdateIntervalRatio::DEFAULT,
+            },
+            settings,
+            sink,
+            None,
+        )
+    }
+
+    /// Like [`VideoPipeline::start`], with an explicit [`UpdateIntervalRatio`] for WGC
+    /// `MinUpdateInterval` experiments.
+    pub fn start_with_update_ratio(
+        device: &GpuDevice,
+        target: CaptureTarget,
+        cursor: bool,
+        min_update_interval_ratio: UpdateIntervalRatio,
+        settings: &EncoderSettings,
+        sink: Arc<dyn PacketSink>,
+    ) -> Result<VideoPipeline, EncodeError> {
+        Self::start_source(
+            device,
+            Source::Capture {
+                target,
+                cursor,
+                min_update_interval_ratio,
+            },
             settings,
             sink,
             None,
@@ -143,7 +274,11 @@ impl VideoPipeline {
         sink: Arc<dyn PacketSink>,
         tap: &RegionTap,
     ) -> Result<VideoPipeline, EncodeError> {
-        let source = Source::Capture { target, cursor };
+        let source = Source::Capture {
+            target,
+            cursor,
+            min_update_interval_ratio: UpdateIntervalRatio::DEFAULT,
+        };
         Self::start_source(device, source, settings, sink, Some(tap))
     }
 
@@ -193,11 +328,21 @@ impl VideoPipeline {
         tap: Option<&RegionTap>,
     ) -> Result<VideoPipeline, EncodeError> {
         let stop = Arc::new(AtomicBool::new(false));
+        let stop_event = match StopEvent::new() {
+            Ok(event) => Some(Arc::new(event)),
+            Err(e) => {
+                tracing::warn!(
+                    "cannot create video stop event ({e}); falling back to thread sleep"
+                );
+                None
+            }
+        };
         let counters = Arc::new(Counters::default());
         let (ready_tx, ready_rx) = mpsc::channel();
         let device = device.clone();
         let settings = *settings;
         let thread_stop = Arc::clone(&stop);
+        let thread_stop_event = stop_event.clone();
         let thread_counters = Arc::clone(&counters);
         let tap = tap.cloned();
         let thread = std::thread::Builder::new()
@@ -209,7 +354,8 @@ impl VideoPipeline {
                         let _ = ready_tx
                             .send(Ok((setup.encoder.stream_info(), setup.encoder.open_time())));
                         let tap = tap.map(|tap| TapRunner::new(&device, &tap));
-                        setup.run(&thread_stop, &thread_counters, sink.as_ref(), tap)
+                        let timer = PacerTimer::new(thread_stop_event);
+                        setup.run(&thread_stop, &timer, &thread_counters, sink.as_ref(), tap)
                     }
                     Err(e) => {
                         let _ = ready_tx.send(Err(e));
@@ -223,6 +369,7 @@ impl VideoPipeline {
         match ready_rx.recv() {
             Ok(Ok((info, open_time))) => Ok(VideoPipeline {
                 stop,
+                stop_event,
                 counters,
                 info,
                 open_time,
@@ -267,6 +414,9 @@ impl VideoPipeline {
 
     fn finish(&mut self) -> Result<(), EncodeError> {
         self.stop.store(true, Ordering::Release);
+        if let Some(stop_event) = &self.stop_event {
+            stop_event.signal();
+        }
         match self.thread.take() {
             Some(thread) => thread.join().map_err(|_| EncodeError::ThreadPanicked)?,
             None => Ok(()),
@@ -311,7 +461,8 @@ impl NewFrame {
 /// The frame input of the pipeline thread.
 enum Input {
     Capture {
-        shared: Arc<Mutex<Shared>>,
+        pending: Arc<Mutex<Option<CapturedFrame>>>,
+        pacer: Pacer,
         session: CaptureSession,
     },
     Synthetic {
@@ -325,16 +476,14 @@ impl Input {
         device: &GpuDevice,
         target: CaptureTarget,
         cursor: bool,
+        min_update_interval_ratio: UpdateIntervalRatio,
         fps: u32,
         counters: &Arc<Counters>,
     ) -> Result<Input, EncodeError> {
-        let shared = Arc::new(Mutex::new(Shared {
-            pacer: Pacer::new(qpc_now(), fps),
-            frame: None,
-        }));
+        let pending: Arc<Mutex<Option<CapturedFrame>>> = Arc::new(Mutex::new(None));
         // The pool starts at the target size, as in `CaptureSession::start`.
         let mut pool_size = target.source_size()?;
-        let callback_shared = Arc::clone(&shared);
+        let callback_pending = Arc::clone(&pending);
         let callback_counters = Arc::clone(counters);
         let session = CaptureSession::start(
             device,
@@ -342,6 +491,7 @@ impl Input {
             CaptureOptions {
                 cursor,
                 output_fps: fps,
+                min_update_interval_ratio,
             },
             move |frame| {
                 let content = frame.content_size();
@@ -351,16 +501,26 @@ impl Input {
                         .pool_recreated
                         .fetch_add(1, Ordering::Relaxed);
                 }
-                let mut shared = callback_shared.lock().unwrap_or_else(|p| p.into_inner());
+                let replaced = {
+                    let mut slot = callback_pending.lock().unwrap_or_else(|p| p.into_inner());
+                    slot.replace(frame)
+                };
                 callback_counters.captured.fetch_add(1, Ordering::Relaxed);
-                if shared.pacer.on_frame() == FrameDecision::ReplacesPending {
+                if replaced.is_some() {
                     callback_counters.dropped.fetch_add(1, Ordering::Relaxed);
+                    // Drop the replaced frame (WinRT Close()) after releasing the mutex.
+                    drop(replaced);
                 }
-                // The replaced frame drops here and goes back to the WGC pool.
-                shared.frame = Some(frame);
             },
         )?;
-        Ok(Input::Capture { shared, session })
+        // Anchor the pacer after WinRT/WGC session startup so startup latency does not count
+        // as missed ticks before the pacing loop begins.
+        let pacer = Pacer::new(qpc_now(), fps);
+        Ok(Input::Capture {
+            pending,
+            pacer,
+            session,
+        })
     }
 
     fn is_closed(&self) -> bool {
@@ -372,19 +532,24 @@ impl Input {
 
     fn next_tick_time(&self) -> Ticks {
         match self {
-            Input::Capture { shared, .. } => lock(shared).pacer.next_tick_time(),
-            Input::Synthetic { pacer, .. } => pacer.next_tick_time(),
+            Input::Capture { pacer, .. } | Input::Synthetic { pacer, .. } => pacer.next_tick_time(),
         }
     }
 
     /// The tick at `now`, if one is due, and the new frame to encode on it.
     fn tick(&mut self, now: Ticks, counters: &Counters) -> Option<(Tick, Option<NewFrame>)> {
         match self {
-            Input::Capture { shared, .. } => {
-                let mut shared = lock(shared);
-                let tick = shared.pacer.on_tick(now)?;
+            Input::Capture { pending, pacer, .. } => {
+                if now < pacer.next_tick_time() {
+                    return None;
+                }
+                let frame = pending.lock().unwrap_or_else(|p| p.into_inner()).take();
+                if frame.is_some() {
+                    pacer.on_frame();
+                }
+                let tick = pacer.on_tick(now)?;
                 let frame = if tick.action == TickAction::New {
-                    shared.frame.take().map(NewFrame::Captured)
+                    frame.map(NewFrame::Captured)
                 } else {
                     None
                 };
@@ -410,10 +575,6 @@ impl Input {
     }
 }
 
-fn lock(shared: &Mutex<Shared>) -> std::sync::MutexGuard<'_, Shared> {
-    shared.lock().unwrap_or_else(|p| p.into_inner())
-}
-
 struct Setup {
     encoder: VideoEncoder,
     converter: Nv12Converter,
@@ -431,20 +592,27 @@ impl Setup {
         let output = settings.output;
         let converter = Nv12Converter::new(device, output.width, output.height)?;
         let input = match source {
-            Source::Capture { target, cursor } => {
-                Input::capture(device, target, cursor, output.fps, counters)?
-            }
+            Source::Capture {
+                target,
+                cursor,
+                min_update_interval_ratio,
+            } => Input::capture(
+                device,
+                target,
+                cursor,
+                min_update_interval_ratio,
+                output.fps,
+                counters,
+            )?,
             Source::Synthetic {
                 width,
                 height,
                 mode,
             } => {
+                let source = SyntheticSource::new(device, width, height, mode)?;
                 let mut pacer = Pacer::new(qpc_now(), output.fps);
                 pacer.on_frame();
-                Input::Synthetic {
-                    source: SyntheticSource::new(device, width, height, mode)?,
-                    pacer,
-                }
+                Input::Synthetic { source, pacer }
             }
         };
         Ok(Setup {
@@ -457,6 +625,7 @@ impl Setup {
     fn run(
         mut self,
         stop: &AtomicBool,
+        timer: &PacerTimer,
         counters: &Counters,
         sink: &dyn PacketSink,
         mut tap: Option<TapRunner>,
@@ -467,8 +636,11 @@ impl Setup {
                 return Err(EncodeError::CaptureClosed);
             }
             let wait = self.input.next_tick_time() - qpc_now();
-            if wait > Ticks::ZERO {
-                std::thread::sleep(Duration::from_nanos(wait.0 as u64 * 100));
+            if wait > Ticks::ZERO && timer.wait(wait) {
+                break;
+            }
+            if stop.load(Ordering::Acquire) {
+                break;
             }
             let Some((tick, frame)) = self.input.tick(qpc_now(), counters) else {
                 continue;
@@ -483,16 +655,33 @@ impl Setup {
                 if let Some(tap) = tap.as_mut() {
                     tap.tick(tick.time, Some((frame.texture(), (width, height))));
                 }
-                let mut hw = self.encoder.get_frame()?;
-                self.converter
-                    .blit(frame.texture(), width, height, hw.texture(), hw.index())?;
-                // The blit and the copy of the tap are queued; WGC may reuse the buffer now.
-                drop(frame);
-                let started = Instant::now();
-                self.encoder.encode(&mut hw, pts, tick.time, sink)?;
-                counters.add_encode_time(started.elapsed());
-                counters.encoded.fetch_add(1, Ordering::Relaxed);
-                last = Some(hw);
+                if self.encoder.will_hold()
+                    && let Some(hw) = last.as_mut()
+                {
+                    // Budget guard will repeat the last sent frame; release the captured frame
+                    // immediately and skip allocating an NV12 pool frame and running the blit.
+                    drop(frame);
+                    let started = Instant::now();
+                    self.encoder.encode(hw, pts, tick.time, sink)?;
+                    counters.add_encode_time(started.elapsed());
+                    counters.encoded.fetch_add(1, Ordering::Relaxed);
+                } else {
+                    let mut hw = self.encoder.get_frame()?;
+                    self.converter.blit(
+                        frame.texture(),
+                        width,
+                        height,
+                        hw.texture(),
+                        hw.index(),
+                    )?;
+                    // The blit and the copy of the tap are queued; WGC may reuse the buffer now.
+                    drop(frame);
+                    let started = Instant::now();
+                    self.encoder.encode(&mut hw, pts, tick.time, sink)?;
+                    counters.add_encode_time(started.elapsed());
+                    counters.encoded.fetch_add(1, Ordering::Relaxed);
+                    last = Some(hw);
+                }
             } else {
                 if let Some(tap) = tap.as_mut() {
                     tap.tick(tick.time, None);
@@ -510,5 +699,55 @@ impl Setup {
         }
         drop(self.input);
         self.encoder.flush(sink)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pacer_timer_wakes_immediately_on_stop_event() {
+        let stop = Arc::new(StopEvent::new().expect("create stop event"));
+        let timer = PacerTimer::new(Some(Arc::clone(&stop)));
+        assert!(timer.timer.is_some(), "high-resolution timer should open");
+        let signaler = Arc::clone(&stop);
+        let handle = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            signaler.signal();
+        });
+        let started = Instant::now();
+        let stopped = timer.wait(Ticks::from_secs(5));
+        let elapsed = started.elapsed();
+        handle.join().unwrap();
+        assert!(stopped, "stop event must wake wait");
+        assert!(
+            elapsed < Duration::from_millis(500),
+            "stop wakeup took {elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn pacer_timer_paces_60fps_and_144fps_without_missing_ticks() {
+        let stop = Arc::new(StopEvent::new().expect("create stop event"));
+        let timer = PacerTimer::new(Some(stop));
+        assert!(timer.timer.is_some(), "high-resolution timer should open");
+
+        for (fps, ticks) in [(60u32, 120u64), (144u32, 288u64)] {
+            let mut pacer = Pacer::new(qpc_now(), fps);
+            let mut missed = 0u64;
+            let mut count = 0u64;
+            while count < ticks {
+                let wait = pacer.next_tick_time() - qpc_now();
+                if wait > Ticks::ZERO {
+                    assert!(!timer.wait(wait));
+                }
+                if let Some(tick) = pacer.on_tick(qpc_now()) {
+                    missed += tick.missed;
+                    count += 1;
+                }
+            }
+            assert_eq!(missed, 0, "{fps} fps missed {missed} ticks");
+        }
     }
 }

@@ -89,15 +89,20 @@ fn assert_ring_invariants(ring: &PacketRing, clip_length: Ticks, keyframes_pushe
     let state = ring.lock();
 
     // 1. stats().packets and stats().bytes match actual deque contents.
-    assert_eq!(stats.packets, state.packets.len());
-    let actual_bytes: usize = state.packets.iter().map(|p| p.data.len()).sum();
+    assert_eq!(stats.packets, state.video.len() + state.audio.len());
+    let actual_bytes: usize = state
+        .video
+        .iter()
+        .chain(state.audio.iter())
+        .map(|p| p.data.len())
+        .sum();
     assert_eq!(
         stats.bytes, actual_bytes,
         "stats().bytes must equal the exact sum of payload sizes"
     );
 
     // 2. Front video packet (if any) is always a keyframe.
-    let front_video = state.packets.iter().find(|p| p.stream == StreamKind::Video);
+    let front_video = state.video.front();
     if let Some(fv) = front_video {
         assert!(
             fv.keyframe,
@@ -106,11 +111,7 @@ fn assert_ring_invariants(ring: &PacketRing, clip_length: Ticks, keyframes_pushe
         );
 
         // No audio packet may be older than the front video keyframe.
-        for pkt in state
-            .packets
-            .iter()
-            .filter(|p| p.stream == StreamKind::Audio)
-        {
+        for pkt in &state.audio {
             assert!(
                 pkt.time >= fv.time,
                 "audio packet at {:?} is older than front video keyframe at {:?}",
@@ -118,14 +119,17 @@ fn assert_ring_invariants(ring: &PacketRing, clip_length: Ticks, keyframes_pushe
                 fv.time
             );
         }
+    } else if let (Some(first), Some(last)) = (state.audio.front(), state.audio.back()) {
+        assert!(
+            last.time - first.time <= crate::MAX_AUDIO_WITHOUT_KEYFRAME,
+            "audio span without keyframe exceeded 2 s: {:?}..{:?}",
+            first.time,
+            last.time
+        );
     }
 
     // 3. Keyframe count matches deque and keeps at least 2 keyframes once 2 were pushed.
-    let actual_keyframes = state
-        .packets
-        .iter()
-        .filter(|p| p.stream == StreamKind::Video && p.keyframe)
-        .count();
+    let actual_keyframes = state.video.iter().filter(|p| p.keyframe).count();
     assert_eq!(stats.keyframes, actual_keyframes);
     assert_eq!(state.keyframe_times.len(), actual_keyframes);
     if keyframes_pushed >= 2 {
@@ -150,22 +154,20 @@ fn assert_ring_invariants(ring: &PacketRing, clip_length: Ticks, keyframes_pushe
 
     // 5. Video and audio streams remain in monotonic decode order.
     let mut prev_video_dts: Option<i64> = None;
-    let mut prev_audio_dts: Option<i64> = None;
-    for pkt in &state.packets {
-        match pkt.stream {
-            StreamKind::Video => {
-                if let Some(prev) = prev_video_dts {
-                    assert!(pkt.dts >= prev, "video decode order violated");
-                }
-                prev_video_dts = Some(pkt.dts);
-            }
-            StreamKind::Audio => {
-                if let Some(prev) = prev_audio_dts {
-                    assert!(pkt.dts >= prev, "audio decode order violated");
-                }
-                prev_audio_dts = Some(pkt.dts);
-            }
+    for pkt in &state.video {
+        assert_eq!(pkt.stream, StreamKind::Video);
+        if let Some(prev) = prev_video_dts {
+            assert!(pkt.dts >= prev, "video decode order violated");
         }
+        prev_video_dts = Some(pkt.dts);
+    }
+    let mut prev_audio_dts: Option<i64> = None;
+    for pkt in &state.audio {
+        assert_eq!(pkt.stream, StreamKind::Audio);
+        if let Some(prev) = prev_audio_dts {
+            assert!(pkt.dts >= prev, "audio decode order violated");
+        }
+        prev_audio_dts = Some(pkt.dts);
     }
 }
 
@@ -312,42 +314,31 @@ proptest! {
                     let state = ring.lock();
                     let window_start = Ticks(press.0.saturating_sub(length.0));
                     let expected_first_kf = state
-                        .packets
+                        .video
                         .iter()
-                        .find(|p| {
-                            p.stream == StreamKind::Video
-                                && p.keyframe
-                                && p.time >= window_start
-                                && p.time <= press
-                        })
+                        .find(|p| p.keyframe && p.time >= window_start && p.time <= press)
                         .expect("matching keyframe must exist");
                     assert_eq!(clip.video[0].time, expected_first_kf.time);
                     assert_eq!(clip.video[0].pts, expected_first_kf.pts);
 
                     let expected_audio_count = state
-                        .packets
+                        .audio
                         .iter()
-                        .filter(|p| {
-                            p.stream == StreamKind::Audio
-                                && p.time >= expected_first_kf.time
-                                && p.time <= press
-                        })
+                        .filter(|p| p.time >= expected_first_kf.time && p.time <= press)
                         .count();
                     assert_eq!(clip.audio.len(), expected_audio_count);
                 }
                 Err(RingError::Empty) => {
-                    assert_eq!(ring.lock().video_packets, 0);
+                    assert!(ring.lock().video.is_empty());
                 }
                 Err(RingError::NoKeyframeInWindow) => {
                     let state = ring.lock();
                     if length.0 >= 0 {
                         let window_start = Ticks(press.0.saturating_sub(length.0));
-                        let any_kf = state.packets.iter().any(|p| {
-                            p.stream == StreamKind::Video
-                                && p.keyframe
-                                && p.time >= window_start
-                                && p.time <= press
-                        });
+                        let any_kf = state
+                            .video
+                            .iter()
+                            .any(|p| p.keyframe && p.time >= window_start && p.time <= press);
                         assert!(
                             !any_kf,
                             "returned NoKeyframeInWindow even though a matching keyframe exists"
@@ -891,4 +882,65 @@ fn concurrent_producers_and_clip_loop_no_deadlock_or_broken_rules() {
     // Final invariant check after all threads stopped.
     let total_kfs = ((video_frames - 1) / GOP_FRAMES + 1) as usize;
     assert_ring_invariants(&ring, clip_length, total_kfs);
+}
+
+#[test]
+fn audio_without_video_keyframe_is_bounded_and_keeps_recent_packets() {
+    let ring = PacketRing::new(Ticks::from_secs(30));
+    ring.set_stream_info(sample_stream_info());
+
+    // Push 10 minutes of 256 kbps AAC audio (~683 bytes per 1024-sample frame at 48 kHz)
+    // with no video keyframe arriving.
+    let packets_for_10_min = (10 * 60 * AUDIO_SAMPLE_RATE / AUDIO_FRAME_SAMPLES) + 1;
+    let payload_size = 683;
+    for idx in 0..packets_for_10_min {
+        ring.push(make_audio_packet(idx, payload_size));
+    }
+
+    let stats = ring.stats();
+    assert_eq!(stats.keyframes, 0);
+    assert!(
+        stats.bytes <= 100_000,
+        "10 minutes of audio with no video leaked {} bytes (limit 100000)",
+        stats.bytes
+    );
+    assert!(
+        stats.bytes >= 50_000,
+        "expected roughly 2 s of recent audio to be kept, got {} bytes",
+        stats.bytes
+    );
+
+    // When the first video keyframe arrives 500 ms before the newest audio packet,
+    // all audio at or after that keyframe must remain available for clipping.
+    let newest_audio_time = audio_time(packets_for_10_min - 1);
+    let first_kf_time = newest_audio_time - Ticks::from_millis(500);
+    let first_kf_frame = 600 * VIDEO_FPS;
+    ring.push(Packet {
+        stream: StreamKind::Video,
+        data: Bytes::from(vec![0xAB; 512]),
+        pts: first_kf_frame,
+        dts: first_kf_frame,
+        duration: 1,
+        keyframe: true,
+        time: first_kf_time,
+    });
+    assert_ring_invariants(&ring, Ticks::from_secs(30), 1);
+
+    let clip = ring
+        .clip(newest_audio_time, Ticks::from_secs(5))
+        .expect("clip should succeed after first keyframe");
+    assert_eq!(clip.video.len(), 1);
+    assert!(
+        clip.audio.len() >= 20,
+        "expected ~0.5 s of audio (~23 packets) at or after the first keyframe, got {}",
+        clip.audio.len()
+    );
+    assert!(
+        clip.audio.iter().all(|p| p.time >= first_kf_time),
+        "audio older than first keyframe must be pruned"
+    );
+    assert_eq!(
+        clip.audio.last().expect("non-empty audio").time,
+        newest_audio_time
+    );
 }

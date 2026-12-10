@@ -57,10 +57,14 @@ mod pacer;
 mod region;
 mod synthetic;
 
-pub use capture::{CaptureOptions, CaptureSession, CaptureTarget, CapturedFrame};
+pub use capture::{
+    CaptureOptions, CaptureSession, CaptureTarget, CapturedFrame, UpdateIntervalRatio,
+};
 pub use clock::qpc_now;
 pub use convert::{Nv12Converter, Rect, letterbox};
-pub use device::{AdapterInfo, DeviceLock, GpuDevice, adapters};
+pub use device::{
+    AdapterInfo, DeviceLock, GPU_THREAD_PRIORITY_MAX, GPU_THREAD_PRIORITY_MIN, GpuDevice, adapters,
+};
 pub use error::CaptureError;
 pub use pacer::{FrameDecision, Pacer, Tick, TickAction};
 pub use region::{RegionPicture, RegionReader};

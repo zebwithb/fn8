@@ -45,11 +45,36 @@ fn frames_between(from: Ticks, to: Ticks, sample_rate: u32) -> usize {
     (ticks * i128::from(sample_rate) / i128::from(Ticks::PER_SECOND)) as usize
 }
 
-/// Contiguous interleaved 16-bit samples from `time` on.
+/// The sample storage of one block of a track.
+#[derive(Debug, PartialEq, Eq)]
+enum BlockSamples {
+    /// Contiguous interleaved 16-bit samples.
+    Pcm(Vec<i16>),
+    /// Digital silence: `frames` frames of zero samples, stored without allocating sample memory.
+    Silence { frames: usize },
+}
+
+/// Contiguous interleaved 16-bit samples (or digital silence) from `time` on.
 #[derive(Debug, PartialEq, Eq)]
 struct PcmBlock {
     time: Ticks,
-    samples: Vec<i16>,
+    samples: BlockSamples,
+}
+
+impl PcmBlock {
+    fn frames(&self, channels: usize) -> usize {
+        match &self.samples {
+            BlockSamples::Pcm(samples) => samples.len() / channels,
+            BlockSamples::Silence { frames } => *frames,
+        }
+    }
+
+    fn bytes(&self) -> usize {
+        match &self.samples {
+            BlockSamples::Pcm(samples) => samples.len() * size_of::<i16>(),
+            BlockSamples::Silence { .. } => 0,
+        }
+    }
 }
 
 /// The sound of the separate tracks during the recording, as 16-bit PCM in blocks of up to
@@ -72,7 +97,7 @@ impl PcmTrack {
     /// The time after the last sample.
     fn end(&self) -> Option<Ticks> {
         let last = self.blocks.back()?;
-        let frames = last.samples.len() / usize::from(self.channels);
+        let frames = last.frames(usize::from(self.channels));
         Some(frame_time(last.time, frames, self.sample_rate))
     }
 }
@@ -108,42 +133,93 @@ impl TrackRing {
             };
         }
         let ch = usize::from(chunk.channels);
-        let block_len = BLOCK_SECONDS * chunk.sample_rate as usize * ch;
+        let block_frames = BLOCK_SECONDS * chunk.sample_rate as usize;
+        let block_len = block_frames * ch;
         let one_frame = frame_time(Ticks::ZERO, 1, chunk.sample_rate);
         let follows = track
             .end()
             .is_some_and(|end| (chunk.time - end).0.abs() < one_frame.0);
-        let mut rest = chunk.samples.as_slice();
-        let mut time = chunk.time;
-        while !rest.is_empty() {
-            let open = match track.blocks.back_mut().and_then(Arc::get_mut) {
-                Some(block) if follows && block.samples.len() < block_len => Some(block),
-                _ => None,
-            };
-            let block = match open {
-                Some(block) => block,
-                None => {
-                    track.blocks.push_back(Arc::new(PcmBlock {
-                        time,
-                        samples: Vec::with_capacity(block_len),
-                    }));
-                    Arc::get_mut(track.blocks.back_mut().expect("just pushed"))
-                        .expect("a new block is not shared")
-                }
-            };
-            let take = (block_len - block.samples.len()).min(rest.len());
-            block.samples.extend(
-                rest[..take]
-                    .iter()
-                    .map(|&s| (s.clamp(-1.0, 1.0) * f32::from(i16::MAX)).round() as i16),
-            );
-            rest = &rest[take..];
-            time = frame_time(time, take / ch, chunk.sample_rate);
+        let is_silent =
+            chunk.samples.len().is_multiple_of(ch) && chunk.samples.iter().all(|&s| s == 0.0);
+        if is_silent {
+            let mut rest_frames = chunk.samples.len() / ch;
+            let mut time = chunk.time;
+            while rest_frames > 0 {
+                let appended = match track.blocks.back_mut().and_then(Arc::get_mut) {
+                    Some(block) if follows => match &mut block.samples {
+                        BlockSamples::Silence { frames } if *frames < block_frames => {
+                            let take = (block_frames - *frames).min(rest_frames);
+                            *frames += take;
+                            Some(take)
+                        }
+                        BlockSamples::Pcm(samples) if samples.len() < block_len => {
+                            let take = ((block_len - samples.len()) / ch).min(rest_frames);
+                            if take > 0 {
+                                samples.resize(samples.len() + take * ch, 0);
+                                Some(take)
+                            } else {
+                                None
+                            }
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let taken = match appended {
+                    Some(taken) => taken,
+                    None => {
+                        let take = block_frames.min(rest_frames);
+                        track.blocks.push_back(Arc::new(PcmBlock {
+                            time,
+                            samples: BlockSamples::Silence { frames: take },
+                        }));
+                        take
+                    }
+                };
+                rest_frames -= taken;
+                time = frame_time(time, taken, chunk.sample_rate);
+            }
+        } else {
+            let mut rest = chunk.samples.as_slice();
+            let mut time = chunk.time;
+            while !rest.is_empty() {
+                let open = match track.blocks.back_mut().and_then(Arc::get_mut) {
+                    Some(block) if follows => match &mut block.samples {
+                        BlockSamples::Pcm(samples) if samples.len() < block_len => Some(samples),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let samples = match open {
+                    Some(samples) => samples,
+                    None => {
+                        track.blocks.push_back(Arc::new(PcmBlock {
+                            time,
+                            samples: BlockSamples::Pcm(Vec::with_capacity(block_len)),
+                        }));
+                        match &mut Arc::get_mut(track.blocks.back_mut().expect("just pushed"))
+                            .expect("a new block is not shared")
+                            .samples
+                        {
+                            BlockSamples::Pcm(samples) => samples,
+                            BlockSamples::Silence { .. } => unreachable!(),
+                        }
+                    }
+                };
+                let take = (block_len - samples.len()).min(rest.len());
+                samples.extend(
+                    rest[..take]
+                        .iter()
+                        .map(|&s| (s.clamp(-1.0, 1.0) * f32::from(i16::MAX)).round() as i16),
+                );
+                rest = &rest[take..];
+                time = frame_time(time, take / ch, chunk.sample_rate);
+            }
         }
         let cutoff = chunk.time - self.keep;
         while track.blocks.len() > 1 {
             let front = &track.blocks[0];
-            let frames = front.samples.len() / ch;
+            let frames = front.frames(ch);
             if frame_time(front.time, frames, track.sample_rate) < cutoff {
                 track.blocks.pop_front();
             } else {
@@ -162,7 +238,7 @@ impl TrackRing {
         self.lock()
             .values()
             .flat_map(|t| t.blocks.iter())
-            .map(|b| b.samples.len() * size_of::<i16>())
+            .map(|b| b.bytes())
             .sum()
     }
 
@@ -180,7 +256,7 @@ impl TrackRing {
                         .blocks
                         .iter()
                         .filter(|b| {
-                            let frames = b.samples.len() / ch;
+                            let frames = b.frames(ch);
                             b.time <= end && frame_time(b.time, frames, track.sample_rate) > start
                         })
                         .cloned()
@@ -229,16 +305,19 @@ impl ClipTracks {
                 let parts = track
                     .blocks
                     .iter()
-                    .map(|block| {
+                    .filter_map(|block| {
                         let at = match end {
                             Some((at, time)) if (block.time - time).0.abs() < one_frame.0 => at,
                             _ => frames_at(block.time - start, sr),
                         };
-                        let frames = block.samples.len() / ch;
+                        let frames = block.frames(ch);
                         end = Some((at + frames as i64, frame_time(block.time, frames, sr)));
-                        PcmPart {
-                            at,
-                            samples: PcmSamples::I16(&block.samples),
+                        match &block.samples {
+                            BlockSamples::Pcm(samples) => Some(PcmPart {
+                                at,
+                                samples: PcmSamples::I16(samples),
+                            }),
+                            BlockSamples::Silence { .. } => None,
                         }
                     })
                     .collect();
@@ -276,7 +355,7 @@ impl TrackPcm {
         let mut state: Option<(AacEncoder, Ticks)> = None;
         let mut packets = Vec::new();
         for block in &self.blocks {
-            let frames = block.samples.len() / ch;
+            let frames = block.frames(ch);
             let skip = frames_between(block.time, origin, sr).min(frames);
             let stop = frames_between(block.time, end, sr).min(frames);
             if skip >= stop {
@@ -302,10 +381,13 @@ impl TrackPcm {
                     (encoder, next)
                 }
             };
-            let samples = block.samples[skip * ch..stop * ch]
-                .iter()
-                .map(|&s| f32::from(s) * scale)
-                .collect();
+            let samples = match &block.samples {
+                BlockSamples::Pcm(pcm) => pcm[skip * ch..stop * ch]
+                    .iter()
+                    .map(|&s| f32::from(s) * scale)
+                    .collect(),
+                BlockSamples::Silence { .. } => vec![0.0; (stop - skip) * ch],
+            };
             packets.extend(encoder.encode(&AudioChunk {
                 time,
                 sample_rate: sr,
@@ -1031,14 +1113,21 @@ mod tests {
         assert_eq!((game.sample_rate, game.channels), (48_000, 2));
         let times: Vec<Ticks> = game.blocks.iter().map(|b| b.time).collect();
         assert_eq!(times, [Ticks::from_secs(3), Ticks::from_secs(4)]);
-        assert_eq!(game.blocks[0].samples[0], -8192);
-        assert_eq!(clip.tracks[1].blocks[0].samples[0], 16384);
+        assert!(matches!(
+            &game.blocks[0].samples,
+            BlockSamples::Pcm(samples) if samples[0] == -8192
+        ));
+        assert!(matches!(
+            &clip.tracks[1].blocks[0].samples,
+            BlockSamples::Pcm(samples) if samples[0] == 16384
+        ));
 
         // A block that a clip holds stays as it is: the next chunk starts a new block.
         ring.push(TrackId::Game, &chunk(5_000, 2, 0.0));
         let held = ring.clip(Ticks::from_millis(5_000), Ticks::from_secs(10));
         ring.push(TrackId::Game, &chunk(5_010, 2, 0.0));
-        assert_eq!(held.tracks[0].blocks[0].samples.len(), 480 * 2);
+        assert_eq!(held.tracks[0].blocks[0].frames(2), 480);
+        assert_eq!(held.tracks[0].blocks[0].bytes(), 0);
         let after = ring.clip(Ticks::from_millis(5_000), Ticks::from_secs(10));
         let times: Vec<Ticks> = after.tracks[0].blocks.iter().map(|b| b.time).collect();
         assert_eq!(times, [Ticks::from_secs(5), Ticks::from_millis(5_010)]);
