@@ -218,7 +218,7 @@ export function waitForElement(find: () => Element | null, cancelled: () => bool
       }
     };
     const observer = new MutationObserver(check);
-    observer.observe(document.body, { childList: true, subtree: true });
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["style"] });
     const timer = window.setTimeout(() => finish(cancelled() ? null : find()), timeoutMs);
   });
 }

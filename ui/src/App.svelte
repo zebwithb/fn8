@@ -91,12 +91,14 @@
               : toLibrary
                 ? document.querySelector(".editor .picture")
                 : null,
-          findToEl: () =>
-            toEditor
+          findToEl: () => {
+            const el = toEditor
               ? document.querySelector(".editor .picture")
               : toLibrary && clipPath
                 ? document.querySelector(`.clip-card[data-path="${CSS.escape(clipPath)}"] .thumb`)
-                : null,
+                : null;
+            return el && el.getBoundingClientRect().width > 0 ? el : null;
+          },
         },
       );
     };

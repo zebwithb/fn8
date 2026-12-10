@@ -1581,11 +1581,12 @@
   $effect(() => {
     if (!playerBox || !clip) return;
     const aspect = clip.width / clip.height;
-    const observer = new ResizeObserver(([entry]) => {
-      const { width, height } = entry.contentRect;
+    const size = (width: number, height: number) => {
       pictureW = Math.min(width, height * aspect);
       pictureH = pictureW / aspect;
-    });
+    };
+    size(playerBox.clientWidth, playerBox.clientHeight);
+    const observer = new ResizeObserver(([entry]) => size(entry.contentRect.width, entry.contentRect.height));
     observer.observe(playerBox);
     return () => observer.disconnect();
   });
