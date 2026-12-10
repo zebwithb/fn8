@@ -25,7 +25,11 @@ They are fixed. If one cannot hold, stop and write why.
    1. `write_tracks` runs on its own worker thread in background mode (`THREAD_MODE_BACKGROUND_BEGIN`), after the clip, the sound and the clipboard. `SaveDone` and the next F8 do not wait for it. While an F8 save writes its clip, the tracks worker starts no new job.
    2. An automatic highlight save (`AutoJob`) runs on its own thread in background mode, apart from the F8 save thread. An F8 press during a highlight save starts at once.
    3. Shutdown waits for a running tracks job or ends it cleanly. A clip that is gone before its tracks job runs gets no tracks file and no error dialog (a log line only).
-2. Finding 3: do NOT change the AAC coder (`new_fast` stays in `reencode_with_gain`) and do NOT encode in parallel chunks. The owner listens to examples first, and chunk seams can click.
+2. Finding 3 and finding 5 of `perf-audit-recorder.md`: the AAC coder. The owner listened to 2 level-matched files of a real clip at 256 kbps (`twoloop` against `fast` with `aac_is=0`) and answered "same" (2026-12-10). Thus:
+   1. The live encoder of the recorder (`Recorder::try_start_audio`, `crates/fn8/src/recorder.rs`) uses `AacEncoder::new_mix` instead of `AacEncoder::new`.
+   2. `reencode_with_gain` (`Loudness`) uses `AacEncoder::new_mix` instead of `AacEncoder::new_fast`.
+   3. Do NOT encode in parallel chunks: chunk seams can click.
+   4. Measure the CPU time of the live encoder for 30 s of stereo at 256 kbps before and after (a small test or example), and keep the onset and A/V sync tests green.
 3. Finding 4: `Balance` is faster with the exact same result. `private_owner_clips_match_the_reference` (it needs the owner's clips: run it if the fixture path exists, else say that it did not run) and all `balance` tests stay green. Report `rule_time` before and after from `cost_balance_save_time`.
 4. Finding 5: the mux.
    1. Drop leading GOPs in memory when a strict lower bound of the file size is already over the limit, before any write.
