@@ -993,6 +993,8 @@ mod tests {
     fn mix_levels_measures_the_clip_audio_without_tracks_file() {
         let dir = tempfile::tempdir().unwrap();
         let clip = balanced_clip(dir.path());
+        // Remove the companion tracks file to verify mix_levels reads directly from the MP4.
+        let _ = std::fs::remove_file(tracks_path(&clip));
         let cols = mix_levels(&clip, 24).unwrap();
         assert_eq!(cols.len(), 24);
         assert!(
@@ -1000,8 +1002,10 @@ mod tests {
                 .all(|&(peak, rms)| peak >= rms && rms >= LEVEL_FLOOR_DB && peak <= 1.0),
             "{cols:?}"
         );
+        // `balanced_clip` uses a=0.05 pink noise (~-32 dB peak, ~-43 dB RMS).
         assert!(
-            cols.iter().any(|&(peak, _)| peak > -20.0),
+            cols.iter()
+                .all(|&(peak, rms)| peak > -40.0 && rms > LEVEL_FLOOR_DB + 5.0),
             "expected audible signal in balanced clip: {cols:?}"
         );
         assert!(mix_levels(&clip, 0).unwrap().is_empty());

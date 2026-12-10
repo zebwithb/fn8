@@ -2657,6 +2657,7 @@ mod tests {
         inner: Arc<MockBackend>,
         config_reads: AtomicUsize,
         releases: AtomicUsize,
+        recording_game: AtomicBool,
         sub_started: Mutex<Option<std::sync::mpsc::Sender<()>>>,
         sub_gate: AtomicBool,
     }
@@ -2667,6 +2668,7 @@ mod tests {
                 inner: Arc::new(MockBackend::new()),
                 config_reads: AtomicUsize::new(0),
                 releases: AtomicUsize::new(0),
+                recording_game: AtomicBool::new(true),
                 sub_started: Mutex::new(None),
                 sub_gate: AtomicBool::new(true),
             })
@@ -2675,7 +2677,17 @@ mod tests {
 
     impl Backend for SpyBackend {
         fn status(&self) -> Result<Option<fn8_types::ipc::Status>, BackendError> {
-            self.inner.status()
+            let mut status = self.inner.status()?;
+            if let Some(status) = status.as_mut() {
+                if self.recording_game.load(Ordering::SeqCst) {
+                    status.state = RecorderState::Buffering;
+                    status.game = Some("Valorant".into());
+                } else {
+                    status.state = RecorderState::Off;
+                    status.game = None;
+                }
+            }
+            Ok(status)
         }
         fn set_buffer(&self, on: bool) -> Result<fn8_types::ipc::Status, BackendError> {
             self.inner.set_buffer(on)
@@ -2939,7 +2951,7 @@ mod tests {
     fn subtitle_model_is_released_before_waiting_for_a_game() {
         let spy = SpyBackend::new();
         // Start with no game running so Job 1 begins immediately.
-        spy.inner.set_buffer(false).unwrap();
+        spy.recording_game.store(false, Ordering::SeqCst);
         let clips = spy.list_clips(&ClipFilter::default()).unwrap();
         // Pick two clips that have voice tracks (clips[0] and clips[1]).
         let (tx, rx) = std::sync::mpsc::channel();
@@ -2967,7 +2979,7 @@ mod tests {
         rx.recv_timeout(Duration::from_secs(5))
             .expect("job 1 started");
         // A game starts while Job 1 is running (`wait_for_game` is on by default).
-        spy.inner.set_buffer(true).unwrap();
+        spy.recording_game.store(true, Ordering::SeqCst);
         assert_eq!(spy.releases.load(Ordering::SeqCst), 0);
         // Let Job 1 finish; Job 2 stays queued waiting for the game.
         spy.sub_gate.store(true, Ordering::Relaxed);
