@@ -1,6 +1,6 @@
 # WP-AC20: measure Highlights on 4:3 and 16:10 pictures (Valorant and Overwatch 2): where each part of the picture goes, and a proof on matches in these shapes
 
-Lane: Fable 5.2, thinking high (omp). Depends on: `docs/research/auto-clip-detector.md` (Valorant), `docs/research/auto-clip-detector-overwatch.md` (Overwatch 2, sections 36 to 53), `crates/fn8-highlights/src/region.rs`, `bars.rs`, `games.rs` and the design `design/v2/spec.md` section 20. No product code. Nothing else of Highlights runs at the same time.
+Lane: Opus 5.5, thinking high (omp; owner 2026-12-11: "use opus instead"). Depends on: `docs/research/auto-clip-detector.md` (Valorant), `docs/research/auto-clip-detector-overwatch.md` (Overwatch 2, sections 36 to 53), `crates/fn8-highlights/src/region.rs`, `bars.rs`, `games.rs` and the design `design/v2/spec.md` section 20. No product code. Nothing else of Highlights runs at the same time.
 
 ## Goal
 
