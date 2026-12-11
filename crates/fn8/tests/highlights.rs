@@ -425,11 +425,11 @@ fn gpu_a_21_by_9_picture_gives_lost_picture_shape_and_no_clip() {
     assert!(run.line_with("Highlights: picture").is_none(), "no place");
 }
 
-/// WP-AC21: the synthetic kill feed of Valorant at 1440x1080 (4:3), read at the place `fill`
-/// (614x378 at (825, 75)), gives the highlights of 1920x1080: the clip `KILL`, then the clip
-/// `2 KILLS` that replaces it, with 2 marks within 0.6 s of the rows of the script, 2 own kills
-/// and 1 own death in the log, the log line of the place and its 2 strips, and no lost
-/// detection (the strips of the synthetic video are not black). The synthetic video draws its
+/// WP-AC21 and WP-AC22: the synthetic kill feed of Valorant at 1440x1080 (4:3), read at the
+/// place `fill` (614x378 at (825, 75)), gives the highlights of 1920x1080: the clip `KILL`,
+/// then the clip `2 KILLS` that replaces it, with 2 marks within 0.6 s of the rows of the
+/// script, 2 own kills and 1 own death in the log, the log line of the place (1 part, no
+/// strips), and no lost detection. The synthetic video draws its
 /// kill feed at the fractions of a 16:9 frame (460x378 at (979, 75)), inside the place: the
 /// CPU twin `highlights::tests::the_synthetic_video_at_4_by_3_gives_the_rows_of_the_script_at_the_place_fill`
 /// finds the rows of the script in the same pictures.
@@ -469,7 +469,7 @@ fn gpu_a_4_by_3_picture_gives_the_highlights_of_16_by_9_at_the_place_fill() {
     }
     assert!(
         run.line_with(
-            "Highlights: picture 1440x1080 (1.333), place fill (measured, proxy): fn8 reads 1 part, 2 times each second: 614x378 at (825, 75). The bar test above and below reads 2 strips: 1440x8 at (0, 63), 1440x8 at (0, 1008)."
+            "Highlights: picture 1440x1080 (1.333), place fill (measured, proxy): fn8 reads 1 part, 2 times each second: 614x378 at (825, 75)."
         )
         .is_some()
     );

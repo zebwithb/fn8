@@ -1,6 +1,6 @@
-//! The place of the parts of a detector in a frame of each shape that it reads, and the strips
-//! of the bar test above and below the picture (WP-AC21, `docs/research/auto-clip-shapes.md`,
-//! sections 4 and 9).
+//! The place of the parts of a detector in a frame of each shape that it reads (WP-AC21,
+//! `docs/research/auto-clip-shapes.md`, section 4). fn8 reads the parts only, at each shape
+//! (WP-AC22: no strips above and below the picture).
 //!
 //! A 16:9 frame keeps the place of the parts at their fractions of the frame, pixel for pixel.
 //! A 4:3 or a 16:10 frame gets the place of the research document when its game has that
@@ -84,13 +84,8 @@ impl FrameShape {
     }
 }
 
-/// The rows of each strip of the bar test above and below the picture (at most the rows of
-/// the bar).
-pub const BAR_STRIP_ROWS: u32 = 8;
-
 /// The place of the parts of a game in a frame of one size: the rectangles that the recorder
-/// reads, in their order (the parts of [`crate::GameDetector::parts`], then the 2 strips of the
-/// bar test above and below the picture, for each shape that is not 16:9).
+/// reads, in the order of [`crate::GameDetector::parts`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Place {
     /// The width of the frame.
@@ -101,7 +96,6 @@ pub struct Place {
     pub shape: FrameShape,
     rects: [PixelRect; MAX_PARTS],
     parts: usize,
-    strips: usize,
     /// The left edge and the width of each part as fractions of the frame width, not rounded.
     spans: [(f64, f64); MAX_PARTS],
 }
@@ -113,11 +107,7 @@ impl Place {
     pub(crate) fn of(game: &GameDetector, width: u32, height: u32) -> Option<Place> {
         let shape = *game.shapes.iter().find(|s| s.matches(width, height))?;
         let parts = game.parts.len();
-        if parts == 0 {
-            return None;
-        }
-        let strips = if shape.aspect == (16, 9) { 0 } else { 2 };
-        if parts + strips > MAX_PARTS {
+        if parts == 0 || parts > MAX_PARTS {
             return None;
         }
         let (w, h) = (f64::from(width), f64::from(height));
@@ -133,7 +123,6 @@ impl Place {
             shape,
             rects: [empty; MAX_PARTS],
             parts,
-            strips,
             spans: [(0.0, 0.0); MAX_PARTS],
         };
         for (i, part) in game.parts.iter().enumerate() {
@@ -160,53 +149,19 @@ impl Place {
             place.rects[i] = rect;
             place.spans[i] = span;
         }
-        if strips == 2 {
-            // The bars of a 16:9 picture in the middle of the frame: the rows above
-            // y = (H - W x 9/16) / 2, and the same rows at the bottom. Each strip is the whole
-            // width, in the middle rows of its bar.
-            let bar = ((h - w * 9.0 / 16.0) / 2.0 + 1e-6).floor().max(0.0) as u32;
-            let rows = bar.min(BAR_STRIP_ROWS);
-            if rows == 0 {
-                return None;
-            }
-            let top = (bar - rows) / 2;
-            place.rects[parts] = PixelRect {
-                x: 0,
-                y: top,
-                width,
-                height: rows,
-            };
-            place.rects[parts + 1] = PixelRect {
-                x: 0,
-                y: height - bar + top,
-                width,
-                height: rows,
-            };
-        }
         let inside = |r: &PixelRect| {
             r.width > 0
                 && r.height > 0
                 && u64::from(r.x) + u64::from(r.width) <= u64::from(width)
                 && u64::from(r.y) + u64::from(r.height) <= u64::from(height)
         };
-        place.rects().iter().all(inside).then_some(place)
-    }
-
-    /// The rectangles that the recorder reads, in their order: the parts, then the strips.
-    pub fn rects(&self) -> &[PixelRect] {
-        &self.rects[..self.parts + self.strips]
+        place.parts().iter().all(inside).then_some(place)
     }
 
     /// The rectangles of the parts of the game, in the order of
-    /// [`crate::GameDetector::parts`].
+    /// [`crate::GameDetector::parts`]: the rectangles that the recorder reads.
     pub fn parts(&self) -> &[PixelRect] {
         &self.rects[..self.parts]
-    }
-
-    /// The 2 strips of the bar test above and below the picture (the strip above first), or
-    /// none for a 16:9 frame.
-    pub fn strips(&self) -> &[PixelRect] {
-        &self.rects[self.parts..self.parts + self.strips]
     }
 
     /// The left edge and the width of part `part` as fractions of the frame width, not
@@ -220,9 +175,9 @@ impl Place {
         f64::from(self.width) / f64::from(self.height.max(1))
     }
 
-    /// True if the pictures of one sample have the sizes of [`Place::rects`], in their order.
+    /// True if the pictures of one sample have the sizes of [`Place::parts`], in their order.
     pub fn fits(&self, sizes: impl IntoIterator<Item = (u32, u32)>) -> bool {
-        let mut rects = self.rects().iter();
+        let mut rects = self.parts().iter();
         for (width, height) in sizes {
             match rects.next() {
                 Some(r) if (r.width, r.height) == (width, height) => {}
@@ -310,7 +265,7 @@ mod tests {
     }
 
     /// Each 16:9 size keeps its place of before WP-AC21, pixel for pixel: the fractions of
-    /// each part, no strip, `measured`.
+    /// each part, `measured`.
     #[test]
     fn each_16_by_9_size_keeps_its_place() {
         for (w, h) in [
@@ -324,7 +279,6 @@ mod tests {
                 let place = game.place(w, h).unwrap();
                 assert_eq!(place.shape.place, "16:9");
                 assert_eq!(place.shape.status, PlaceStatus::Measured);
-                assert!(place.strips().is_empty());
                 let want: Vec<PixelRect> = game.parts.iter().map(|p| p.pixels(w, h)).collect();
                 assert_eq!(place.parts(), want, "{} {w}x{h}", game.game);
                 for (i, part) in game.parts.iter().enumerate() {
@@ -418,42 +372,20 @@ mod tests {
         assert!(checked > 4000, "{checked}");
     }
 
-    /// The strips of the bar test: the whole width, 8 rows in the middle of the rows above
-    /// y = (H - W x 9/16) / 2, and the same rows at the bottom. The parts and the strips fit
-    /// the 4 rectangles of the tap.
+    /// A place of a 4:3 or a 16:10 frame holds the parts only: fn8 reads no other pixel of the
+    /// frame (WP-AC22: the owner said no to the strips above and below the picture).
     #[test]
-    fn the_strips_lie_in_the_bars_of_a_16_by_9_picture() {
-        let strips = |game: &GameDetector, w, h| {
-            game.place(w, h)
-                .unwrap()
-                .strips()
-                .iter()
-                .map(whxy)
-                .collect::<Vec<_>>()
-        };
-        // 1440x1080: bars of 135 rows; 1920x1200: bars of 60 rows.
-        assert_eq!(
-            strips(valorant(), 1440, 1080),
-            [(1440, 8, 0, 63), (1440, 8, 0, 1008)]
-        );
-        assert_eq!(
-            strips(overwatch(), 1920, 1200),
-            [(1920, 8, 0, 26), (1920, 8, 0, 1166)]
-        );
+    fn a_place_holds_the_parts_only() {
         let place = valorant().place(1440, 1080).unwrap();
-        assert_eq!(place.rects().len(), 3);
-        assert!(place.fits([(614, 378), (1440, 8), (1440, 8)]));
-        assert!(!place.fits([(614, 378)]));
-        assert!(!place.fits([(614, 378), (1440, 8), (1440, 9)]));
+        assert_eq!(place.parts().len(), 1);
+        assert!(place.fits([(614, 378)]));
+        assert!(!place.fits([(614, 378), (1440, 8), (1440, 8)]));
+        assert!(!place.fits([(614, 379)]));
+        assert!(!place.fits([]));
         for game in games() {
             for (w, h) in [(1440, 1080), (1920, 1200), (1280, 800), (1024, 768)] {
                 if let Some(place) = game.place(w, h) {
-                    assert!(place.rects().len() <= MAX_PARTS);
-                    let bar = (f64::from(h) - f64::from(w) * 9.0 / 16.0) / 2.0;
-                    for s in place.strips() {
-                        let bottom = f64::from(s.y + s.height);
-                        assert!(bottom <= bar || f64::from(s.y) >= f64::from(h) - bar);
-                    }
+                    assert_eq!(place.parts().len(), game.parts.len(), "{w}x{h}");
                 }
             }
         }

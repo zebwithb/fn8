@@ -44,10 +44,9 @@ pub const OVERWATCH_GAME: &str = "Overwatch";
 pub const FLUSH_WAIT: Duration = Duration::from_millis(500);
 
 /// The rectangles that the region tap reads in frames of `width` x `height` for `game`: the
-/// rectangles of its place ([`GameDetector::place`]: the parts of its detector, in their order,
-/// then the 2 strips of the bar test above and below for a frame that is not 16:9), or `None`
-/// for a frame of a shape that the game has no place for (the tap then gives `NoRegion`, and
-/// the state is `Lost` with `picture_shape`).
+/// rectangles of its place ([`GameDetector::place`]: the parts of its detector, in their
+/// order), or `None` for a frame of a shape that the game has no place for (the tap then gives
+/// `NoRegion`, and the state is `Lost` with `picture_shape`).
 pub fn game_rects(game: &GameDetector, width: u32, height: u32) -> Option<TapRects> {
     let place = game.place(width, height)?;
     let mut rects = [Rect {
@@ -56,7 +55,7 @@ pub fn game_rects(game: &GameDetector, width: u32, height: u32) -> Option<TapRec
         right: 0,
         bottom: 0,
     }; fn8_highlights::MAX_PARTS];
-    for (rect, p) in rects.iter_mut().zip(place.rects()) {
+    for (rect, p) in rects.iter_mut().zip(place.parts()) {
         *rect = Rect {
             left: p.x,
             top: p.y,
@@ -64,7 +63,7 @@ pub fn game_rects(game: &GameDetector, width: u32, height: u32) -> Option<TapRec
             bottom: p.y + p.height,
         };
     }
-    TapRects::new(&rects[..place.rects().len()])
+    TapRects::new(&rects[..place.parts().len()])
 }
 
 /// The content size of the frames of the last call of the region function of the tap
@@ -92,17 +91,9 @@ impl FrameSize {
 
 /// The log line of a place, 1 time for each capture size (numbers only), for example
 /// `Highlights: picture 1440x1080 (1.333), place fill (measured, proxy): fn8 reads 1 part, 2
-/// times each second: 614x378 at (825, 75). The bar test above and below reads 2 strips:
-/// 1440x8 at (0, 63), 1440x8 at (0, 1008).` A place with the status `guess` says so in a
+/// times each second: 614x378 at (825, 75).` A place with the status `guess` says so in a
 /// second sentence, so that the first live match at that shape checks it.
 pub fn parts_line(place: &Place, interval: Ticks) -> String {
-    let list = |rects: &[fn8_highlights::PixelRect]| {
-        rects
-            .iter()
-            .map(|r| format!("{}x{} at ({}, {})", r.width, r.height, r.x, r.y))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
     let parts = place.parts();
     let rate = Ticks::PER_SECOND / interval.0.max(1);
     let mut line = format!(
@@ -114,16 +105,12 @@ pub fn parts_line(place: &Place, interval: Ticks) -> String {
         place.shape.status,
         parts.len(),
         if parts.len() == 1 { "part" } else { "parts" },
-        list(parts)
+        parts
+            .iter()
+            .map(|r| format!("{}x{} at ({}, {})", r.width, r.height, r.x, r.y))
+            .collect::<Vec<_>>()
+            .join(", ")
     );
-    let strips = place.strips();
-    if !strips.is_empty() {
-        line.push_str(&format!(
-            " The bar test above and below reads {} strips: {}.",
-            strips.len(),
-            list(strips)
-        ));
-    }
     if place.shape.status == PlaceStatus::Guess {
         line.push_str(" The place is a guess: no match at this shape proves it yet.");
     }
@@ -158,9 +145,9 @@ mod tests {
         })
     }
 
-    /// WP-AC21: the tap reads the kill feed region of a 16:9 frame as before, the place `fill`
-    /// of a 4:3 and of a 16:10 frame with the 2 strips of the bar test above and below, and
-    /// nothing in a frame of another shape (21:9, 5:4).
+    /// WP-AC21 and WP-AC22: the tap reads the kill feed region of a 16:9 frame as before, the
+    /// place `fill` of a 4:3 and of a 16:10 frame (no strips above and below), and nothing in
+    /// a frame of another shape (21:9, 5:4).
     #[test]
     fn the_tap_reads_the_place_of_each_shape_of_valorant() {
         assert_eq!(
@@ -173,20 +160,20 @@ mod tests {
         );
         assert_eq!(
             rects(valorant(), 1440, 1080).unwrap(),
-            [(614, 378, 825, 75), (1440, 8, 0, 63), (1440, 8, 0, 1008)]
+            [(614, 378, 825, 75)]
         );
         assert_eq!(
             rects(valorant(), 1920, 1200).unwrap(),
-            [(682, 420, 1237, 84), (1920, 8, 0, 26), (1920, 8, 0, 1166)]
+            [(682, 420, 1237, 84)]
         );
         assert_eq!(rects(valorant(), 2560, 1080), None);
         assert_eq!(rects(valorant(), 1280, 1024), None);
         assert_eq!(rects(valorant(), 0, 0), None);
     }
 
-    /// WP-AC19, part C, and WP-AC21: the tap reads the 2 parts of Overwatch 2 with the yes of
-    /// the owner at their fractions of a 16:9 frame, at the place `16:10` of a 16:10 frame
-    /// with the 2 strips, and nothing in a 4:3 frame. The log line names the size, the place,
+    /// WP-AC19, part C, WP-AC21 and WP-AC22: the tap reads the 2 parts of Overwatch 2 with the
+    /// yes of the owner at their fractions of a 16:9 frame, at the place `16:10` of a 16:10
+    /// frame (no strips), and nothing in a 4:3 frame. The log line names the size, the place,
     /// its status, each rectangle and the rate.
     #[test]
     fn the_tap_reads_the_2_parts_of_overwatch() {
@@ -200,12 +187,7 @@ mod tests {
         );
         assert_eq!(
             rects(overwatch(), 1920, 1200).unwrap(),
-            [
-                (422, 198, 749, 849),
-                (540, 49, 1267, 108),
-                (1920, 8, 0, 26),
-                (1920, 8, 0, 1166)
-            ]
+            [(422, 198, 749, 849), (540, 49, 1267, 108)]
         );
         assert_eq!(rects(overwatch(), 1440, 1080), None);
         assert_eq!(rects(overwatch(), 2560, 1080), None);
@@ -221,11 +203,11 @@ mod tests {
         );
         assert_eq!(
             line(valorant(), 1440, 1080),
-            "Highlights: picture 1440x1080 (1.333), place fill (measured, proxy): fn8 reads 1 part, 2 times each second: 614x378 at (825, 75). The bar test above and below reads 2 strips: 1440x8 at (0, 63), 1440x8 at (0, 1008)."
+            "Highlights: picture 1440x1080 (1.333), place fill (measured, proxy): fn8 reads 1 part, 2 times each second: 614x378 at (825, 75)."
         );
         assert_eq!(
             line(overwatch(), 1920, 1200),
-            "Highlights: picture 1920x1200 (1.600), place 16:10 (guess): fn8 reads 2 parts, 4 times each second: 422x198 at (749, 849), 540x49 at (1267, 108). The bar test above and below reads 2 strips: 1920x8 at (0, 26), 1920x8 at (0, 1166). The place is a guess: no match at this shape proves it yet."
+            "Highlights: picture 1920x1200 (1.600), place 16:10 (guess): fn8 reads 2 parts, 4 times each second: 422x198 at (749, 849), 540x49 at (1267, 108). The place is a guess: no match at this shape proves it yet."
         );
         assert!(line(valorant(), 1920, 1200).contains("place fill (guess)"));
     }
@@ -454,9 +436,9 @@ mod tests {
 
     /// WP-AC21, the CPU twin of the GPU test `gpu_a_4_by_3_picture_gives_the_highlights_of_16_by_9_at_the_place_fill`:
     /// the synthetic video at 1440x1080 (its kill feed at the fractions of a 16:9 frame,
-    /// 460x378 at (979, 75), inside the place `fill` 614x378 at (825, 75)), cut to the 3
-    /// rectangles of the tap, gives the own rows of the script at their times in 2 periods, as
-    /// at 1920x1080. The bar tests do not fire.
+    /// 460x378 at (979, 75), inside the place `fill` 614x378 at (825, 75)), cut to the 1
+    /// rectangle of the tap, gives the own rows of the script at their times in 2 periods, as
+    /// at 1920x1080. The black bar test does not fire.
     #[test]
     fn the_synthetic_video_at_4_by_3_gives_the_rows_of_the_script_at_the_place_fill() {
         let fps = u64::from(SyntheticSource::KILL_FEED_FPS);
@@ -469,7 +451,7 @@ mod tests {
         for frame in (0..2 * period).step_by((fps / 2) as usize) {
             SyntheticSource::kill_feed_fills(width, height, frame, &mut fills);
             let pictures = tap_pictures(valorant(), width, height, &fills);
-            assert_eq!(pictures.len(), 3);
+            assert_eq!(pictures.len(), 1);
             let at = Ticks(frame as i64 * Ticks::PER_SECOND / fps as i64);
             let pictures: Vec<FeedPicture> = pictures
                 .iter()

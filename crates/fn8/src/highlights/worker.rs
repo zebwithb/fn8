@@ -1404,14 +1404,13 @@ mod tests {
     }
 
     /// The kill feed of [`two_kills`] at a frame of `frame`: a canvas at the size of the place
-    /// of Valorant, then each strip of the place in the gray `strip(t)` (BGRA). Feeds the
-    /// samples at `times` to `worker` with the frame size and gives each note with its time.
+    /// of Valorant. Feeds the samples at `times` to `worker` with the frame size and gives
+    /// each note with its time.
     fn feed_at(
         worker: &mut Worker,
         frame: (u32, u32),
         samples: &[f64],
         picture: impl Fn(f64, (u32, u32)) -> Canvas,
-        strip: impl Fn(f64) -> u8,
     ) -> Vec<(f64, Note)> {
         let place = detector_for("VALORANT")
             .unwrap()
@@ -1422,26 +1421,7 @@ mod tests {
         let mut out = Vec::new();
         for &t in samples {
             let canvas = picture(t, (part.width, part.height));
-            let strips: Vec<(Vec<u8>, u32, u32)> = place
-                .strips()
-                .iter()
-                .map(|r| {
-                    let v = strip(t);
-                    (
-                        [v, v, v, 255].repeat((r.width * r.height) as usize),
-                        r.width,
-                        r.height,
-                    )
-                })
-                .collect();
-            let mut pictures = vec![canvas.picture(secs(t))];
-            pictures.extend(strips.iter().map(|(bgra, w, h)| FeedPicture {
-                bgra,
-                width: *w,
-                height: *h,
-                stride: *w as usize * 4,
-                at: secs(t),
-            }));
+            let pictures = [canvas.picture(secs(t))];
             let mut notes = Vec::new();
             worker.picture(&pictures, Some(frame), now, &mut notes);
             out.extend(notes.into_iter().map(|n| (t, n)));
@@ -1472,58 +1452,26 @@ mod tests {
             .unwrap()
     }
 
-    /// WP-AC21: a 4:3 frame (1440x1080) gives the place `fill` and the 2 strips in its
-    /// `Region` note, and the kill feed at that place gives the highlights and the plans of a
-    /// 16:9 frame (1920x1080). The bar tests do not fire.
+    /// WP-AC21 and WP-AC22: a 4:3 frame (1440x1080) gives the place `fill` with 1 picture (no
+    /// strips) in its `Region` note, and the kill feed at that place gives the highlights and
+    /// the plans of a 16:9 frame (1920x1080). The black bar test does not fire.
     #[test]
     fn a_4_by_3_frame_gives_the_place_fill_and_the_highlights_of_16_by_9() {
         let run = |frame| {
             let mut worker = watching(kill_on());
-            feed_at(&mut worker, frame, &times(0.0, 30.0), two_kills_at, |_| 100)
+            feed_at(&mut worker, frame, &times(0.0, 30.0), two_kills_at)
         };
         let wide = run((1920, 1080));
         let fill = run((1440, 1080));
         let (place, pictures) = region(&wide);
         assert_eq!((place.unwrap().shape.place, pictures), ("16:9", 1));
         let (place, pictures) = region(&fill);
-        assert_eq!((place.unwrap().shape.place, pictures), ("fill", 3));
+        assert_eq!((place.unwrap().shape.place, pictures), ("fill", 1));
         assert_eq!(highlights(&fill).len(), 2);
         assert_eq!(highlights(&wide), highlights(&fill));
         assert_eq!(plans(&fill).len(), 2);
         assert_eq!(plans(&wide), plans(&fill));
         assert!(!fill.iter().any(|(_, n)| matches!(n, Note::Bars { .. })));
-    }
-
-    /// WP-AC21: black strips above and below while the kill feed moves (a 16:9 picture in a
-    /// 4:3 frame, the setting `Letterbox`) give `Note::Bars` after 10 s: the state is then
-    /// `Lost` with `black_bars`.
-    #[test]
-    fn black_strips_above_and_below_give_the_note_of_the_black_bars() {
-        let moving = |t: f64, (w, h): (u32, u32)| {
-            let mut canvas = Canvas::new(w, h);
-            let seed = (t * 2.0) as u32;
-            for y in (0..252).step_by(6) {
-                for x in (0..410).step_by(6) {
-                    let v = ((x as u32 * 31 + y as u32 * 17 + seed * 101) % 200) as u8 + 30;
-                    canvas.fill(x, y, x + 6, y + 6, [v, v, v]);
-                }
-            }
-            canvas
-        };
-        let mut worker = watching(kill_on());
-        let notes = feed_at(&mut worker, (1440, 1080), &times(0.0, 15.0), moving, |_| 0);
-        let bars: Vec<(f64, bool)> = notes
-            .iter()
-            .filter_map(|(t, n)| match n {
-                Note::Bars { bars, .. } => Some((*t, *bars)),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(bars, [(9.5, true)]);
-        // The same pictures with strips that are not black: no note.
-        let mut worker = watching(kill_on());
-        let notes = feed_at(&mut worker, (1440, 1080), &times(0.0, 15.0), moving, |_| 60);
-        assert!(!notes.iter().any(|(_, n)| matches!(n, Note::Bars { .. })));
     }
 
     /// WP-AC19, test 14: a line in a view gives its stopped note (log only) and no highlight

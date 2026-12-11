@@ -1,30 +1,22 @@
-//! The black bar tests of "No detection".
+//! Test B of "No detection" (research document, section 5): black bars at the sides. A 4:3
+//! game in a 16:9 capture has black bars at the left and at the right. The kill feed region
+//! holds the right edge of the frame, so the test reads the right 5% of the frame inside the
+//! region picture, and the motion in the part of the region left of it. It reads the rows that
+//! the kill feed rule reads (y 0.07 to 0.31 of the frame with the measured numbers). The
+//! columns come from the place of the region in the frame (WP-AC21: the place `fill` of a 4:3
+//! or 16:10 frame is wider than the 16:9 region).
 //!
-//! Test B (research document, section 5): black bars at the sides. A 4:3 game in a 16:9 capture
-//! has black bars at the left and at the right. The kill feed region holds the right edge of the
-//! frame, so the test reads the right 5% of the frame inside the region picture, and the motion
-//! in the part of the region left of it. It reads the rows that the kill feed rule reads (y 0.07
-//! to 0.31 of the frame with the measured numbers). The columns come from the place of the
-//! region in the frame (WP-AC21: the place `fill` of a 4:3 or 16:10 frame is wider than the
-//! 16:9 region).
-//!
-//! The bar test above and below (WP-AC21, `docs/research/auto-clip-shapes.md` section 9, point
-//! 2): a 16:9 picture in a 4:3 or a 16:10 frame (the setting `Letterbox`) has black bars above
-//! and below it, and the parts are then not at their place. The recorder reads 2 strips of the
-//! whole width in the rows above y = (H - W x 9/16) / 2 and in the same rows at the bottom
-//! ([`crate::Place::strips`]). The test fires when both strips are black and flat while the
-//! first part moves, with the window, the share and the minimum span of test B.
+//! fn8 has no bar test above and below the picture (WP-AC22: the owner said no to the strips).
+//! A 16:9 picture with black bars above and below it gives missed events, with no warning.
 
 use std::collections::VecDeque;
 
 use fn8_types::Ticks;
 
-use crate::picture::FeedPicture;
 use crate::region::FEED_REGION;
 
-/// The numbers of the black bar tests. The defaults are the numbers of the measured test B, on
-/// the region picture instead of a 480x270 picture of the whole frame. The bar test above and
-/// below uses the same numbers, except `bar_from_x` and `motion_to_x`.
+/// The numbers of the black bar test. The defaults are the numbers of the measured test B, on
+/// the region picture instead of a 480x270 picture of the whole frame.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BlackBarRule {
     /// The left edge of the bar, as a fraction of the frame width (the right 5%). Default 0.95.
@@ -69,85 +61,7 @@ impl Default for BlackBarRule {
     }
 }
 
-/// The window of a bar test: the samples of the last [`BlackBarRule::window`], each with a
-/// bar and motion or not.
-#[derive(Debug, Default)]
-struct HitWindow {
-    /// The time of each sample of the window, and whether it had a black bar with motion.
-    window: VecDeque<(Ticks, bool)>,
-    /// The time of the first sample after a reset.
-    since: Option<Ticks>,
-    fires: bool,
-}
-
-impl HitWindow {
-    fn push(&mut self, rule: &BlackBarRule, at: Ticks, hit: bool) {
-        self.window.push_back((at, hit));
-        while self
-            .window
-            .front()
-            .is_some_and(|&(t, _)| at - t >= rule.window)
-        {
-            self.window.pop_front();
-        }
-        let since = *self.since.get_or_insert(at);
-        let hits = self.window.iter().filter(|&&(_, hit)| hit).count();
-        self.fires = at - since >= rule.min_span
-            && self.window.len() >= rule.min_samples
-            && hits as f64 >= rule.share * self.window.len() as f64;
-    }
-
-    fn reset(&mut self) {
-        self.window.clear();
-        self.since = None;
-        self.fires = false;
-    }
-}
-
-/// The mean absolute change between 2 lists of luma values of the same length (0 when the
-/// lengths differ: the first sample, or a new size).
-fn motion(previous: &[u8], current: &[u8]) -> f64 {
-    if previous.len() != current.len() || current.is_empty() {
-        return 0.0;
-    }
-    let change: u64 = previous
-        .iter()
-        .zip(current)
-        .map(|(&a, &b)| u64::from(a.abs_diff(b)))
-        .sum();
-    change as f64 / current.len() as f64
-}
-
-/// The sum, the sum of squares and the count of luma values: black and flat when the mean is
-/// below [`BlackBarRule::dark_luma`] and the standard deviation below
-/// [`BlackBarRule::flat_luma`]. Integer sums: the same numbers as sums of floats (each value
-/// is a whole number far below 2^53), at a lower cost.
-#[derive(Clone, Copy, Debug, Default)]
-struct LumaStats {
-    sum: u64,
-    squares: u64,
-    count: u64,
-}
-
-impl LumaStats {
-    fn add(&mut self, v: u8) {
-        let v = u64::from(v);
-        self.sum += v;
-        self.squares += v * v;
-        self.count += 1;
-    }
-
-    fn black(&self, rule: &BlackBarRule) -> bool {
-        self.count > 0 && {
-            let count = self.count as f64;
-            let mean = self.sum as f64 / count;
-            let std = (self.squares as f64 / count - mean * mean).max(0.0).sqrt();
-            mean < rule.dark_luma && std < rule.flat_luma
-        }
-    }
-}
-
-/// The state of test B (black bars at the sides).
+/// The state of the black bar test.
 #[derive(Debug)]
 pub(crate) struct BlackBars {
     rule: BlackBarRule,
@@ -156,18 +70,17 @@ pub(crate) struct BlackBars {
     /// The luma of the part that must move, in the last sample.
     previous: Vec<u8>,
     current: Vec<u8>,
-    window: HitWindow,
+    /// The time of each sample of the window, and whether it had a black bar with motion.
+    window: VecDeque<(Ticks, bool)>,
+    /// The time of the first sample after a reset.
+    since: Option<Ticks>,
+    fires: bool,
 }
 
 /// The luma of a BGR pixel, as OpenCV `COLOR_BGR2GRAY` computes it for 8 bits.
 fn luma(px: &[u8; 3]) -> u8 {
     ((u32::from(px[2]) * 4899 + u32::from(px[1]) * 9617 + u32::from(px[0]) * 1868 + 8192) >> 14)
         as u8
-}
-
-/// The luma of the BGR bytes of a BGRA pixel.
-fn luma4(px: &[u8; 4]) -> u8 {
-    luma(&[px[0], px[1], px[2]])
 }
 
 impl BlackBars {
@@ -178,7 +91,9 @@ impl BlackBars {
             span: (FEED_REGION.x, FEED_REGION.width),
             previous: Vec::new(),
             current: Vec::new(),
-            window: HitWindow::default(),
+            window: VecDeque::new(),
+            since: None,
+            fires: false,
         }
     }
 
@@ -200,95 +115,63 @@ impl BlackBars {
         let bar = column(self.rule.bar_from_x);
         let moving = column(self.rule.motion_to_x);
 
-        let mut stats = LumaStats::default();
+        let (mut sum, mut squares, mut count) = (0.0f64, 0.0f64, 0usize);
         self.current.clear();
         for y in 0..rows {
             let row = &picture[y * width * 3..][..width * 3];
             let (pixels, _) = row.as_chunks::<3>();
             for px in &pixels[bar..] {
-                stats.add(luma(px));
+                let v = f64::from(luma(px));
+                sum += v;
+                squares += v * v;
+                count += 1;
             }
             self.current.extend(pixels[..moving].iter().map(luma));
         }
-        let black = stats.black(&self.rule);
-        let motion = motion(&self.previous, &self.current);
+        let black = count > 0 && {
+            let mean = sum / count as f64;
+            let std = (squares / count as f64 - mean * mean).max(0.0).sqrt();
+            mean < self.rule.dark_luma && std < self.rule.flat_luma
+        };
+        let motion = if self.previous.len() == self.current.len() && !self.current.is_empty() {
+            let change: u64 = self
+                .previous
+                .iter()
+                .zip(&self.current)
+                .map(|(&a, &b)| u64::from(a.abs_diff(b)))
+                .sum();
+            change as f64 / self.current.len() as f64
+        } else {
+            0.0
+        };
         std::mem::swap(&mut self.previous, &mut self.current);
+
         self.window
-            .push(&self.rule, at, black && motion > self.rule.motion);
+            .push_back((at, black && motion > self.rule.motion));
+        while self
+            .window
+            .front()
+            .is_some_and(|&(t, _)| at - t >= self.rule.window)
+        {
+            self.window.pop_front();
+        }
+        let since = *self.since.get_or_insert(at);
+        let hits = self.window.iter().filter(|&&(_, hit)| hit).count();
+        self.fires = at - since >= self.rule.min_span
+            && self.window.len() >= self.rule.min_samples
+            && hits as f64 >= self.rule.share * self.window.len() as f64;
     }
 
     /// True if the last sample completed a window with black bars and motion.
     pub(crate) fn fires(&self) -> bool {
-        self.window.fires
+        self.fires
     }
 
     pub(crate) fn reset(&mut self) {
         self.previous.clear();
-        self.window.reset();
-    }
-}
-
-/// The step in pixels (in x and in y) between the pixels of the first part that the bar test
-/// above and below compares for motion.
-const MOTION_STEP: usize = 8;
-
-/// The state of the bar test above and below the picture.
-#[derive(Debug)]
-pub(crate) struct EdgeBars {
-    rule: BlackBarRule,
-    /// The luma of each [`MOTION_STEP`]-th pixel of the first part, in the last sample.
-    previous: Vec<u8>,
-    current: Vec<u8>,
-    window: HitWindow,
-}
-
-impl EdgeBars {
-    pub(crate) fn new(rule: BlackBarRule) -> Self {
-        Self {
-            rule,
-            previous: Vec::new(),
-            current: Vec::new(),
-            window: HitWindow::default(),
-        }
-    }
-
-    /// Takes the strips above and below the picture and the picture of the first part of one
-    /// sample (checked pictures) at time `at`.
-    pub(crate) fn sample(&mut self, strips: &[FeedPicture], moving: &FeedPicture, at: Ticks) {
-        let black = !strips.is_empty()
-            && strips.iter().all(|strip| {
-                let mut stats = LumaStats::default();
-                for y in 0..strip.height as usize {
-                    let row = &strip.bgra[y * strip.stride..][..strip.width as usize * 4];
-                    let (pixels, _) = row.as_chunks::<4>();
-                    for px in pixels {
-                        stats.add(luma4(px));
-                    }
-                }
-                stats.black(&self.rule)
-            });
-        self.current.clear();
-        for y in (0..moving.height as usize).step_by(MOTION_STEP) {
-            let row = &moving.bgra[y * moving.stride..][..moving.width as usize * 4];
-            let (pixels, _) = row.as_chunks::<4>();
-            self.current
-                .extend(pixels.iter().step_by(MOTION_STEP).map(luma4));
-        }
-        let motion = motion(&self.previous, &self.current);
-        std::mem::swap(&mut self.previous, &mut self.current);
-        self.window
-            .push(&self.rule, at, black && motion > self.rule.motion);
-    }
-
-    /// True if the last sample completed a window with black bars above and below the picture
-    /// and motion in it.
-    pub(crate) fn fires(&self) -> bool {
-        self.window.fires
-    }
-
-    pub(crate) fn reset(&mut self) {
-        self.previous.clear();
-        self.window.reset();
+        self.window.clear();
+        self.since = None;
+        self.fires = false;
     }
 }
 
@@ -296,7 +179,7 @@ impl EdgeBars {
 mod tests {
     use super::*;
     use crate::synthetic::Canvas;
-    use crate::{GameDetector, GameWatch, KillFeedDetector, PixelRect, detector_for};
+    use crate::{FeedPicture, GameWatch, KillFeedDetector, PixelRect, detector_for};
 
     fn secs(s: f64) -> Ticks {
         Ticks::from_millis((s * 1000.0).round() as i64)
@@ -369,167 +252,56 @@ mod tests {
             .collect()
     }
 
-    /// Feeds 40 samples, 2 each second, of the frame `pixel(x, y, seed)` (one seed for each
-    /// sample) at `width` x `height` to a watch of `game` with the place of that size. Gives
-    /// the time of the first sample at which a black bar test fires.
-    fn first_fire(
-        game: &'static GameDetector,
-        (width, height): (u32, u32),
-        pixel: impl Fn(u32, u32, u32) -> u8,
-    ) -> Option<f64> {
-        let place = game.place(width, height).unwrap();
+    /// With a place, a sample needs one picture of each part of the place, at its size and
+    /// with one capture time. The 2 strips of WP-AC21 are not part of a sample any more.
+    #[test]
+    fn a_sample_needs_one_picture_of_each_part_of_the_place() {
+        let game = detector_for("Overwatch").unwrap();
+        let place = game.place(1920, 1200).unwrap();
         let mut watch = GameWatch::new(game);
         watch.set_place(Some(place));
-        (0..40u32).find_map(|i| {
-            let at = secs(f64::from(i) * 0.5);
-            let pictures = cut(place.rects(), |x, y| pixel(x, y, i));
-            let pictures: Vec<FeedPicture> = pictures
-                .iter()
-                .map(|(bgra, width, height)| FeedPicture {
-                    bgra,
-                    width: *width,
-                    height: *height,
-                    stride: *width as usize * 4,
-                    at,
-                })
-                .collect();
-            watch.sample(&pictures).unwrap();
-            watch.no_detection().then_some(f64::from(i) * 0.5)
-        })
-    }
-
-    /// The bar test above and below (section 9, point 2): a 16:9 picture that moves, with black
-    /// bars above and below it (the setting `Letterbox`), fires after 10 s at 4:3 and at 16:10
-    /// in both games. A full 4:3 or 16:10 picture, a full picture with a black top only, and a
-    /// still letterbox picture do not fire.
-    #[test]
-    fn the_bar_test_above_and_below_fires_on_a_letterbox_picture_only() {
-        let valorant = detector_for("VALORANT").unwrap();
-        let overwatch = detector_for("Overwatch").unwrap();
-        for (game, (w, h)) in [
-            (valorant, (1440, 1080)),
-            (valorant, (1920, 1200)),
-            (overwatch, (1920, 1200)),
-        ] {
-            let bar = (f64::from(h) - f64::from(w) * 9.0 / 16.0) / 2.0;
-            let in_bar = |y: u32| f64::from(y) < bar || f64::from(y) >= f64::from(h) - bar;
-            let letterbox = |x, y, seed| if in_bar(y) { 0 } else { noise(x, y, seed) };
-            assert_eq!(
-                first_fire(game, (w, h), letterbox),
-                Some(9.5),
-                "{} {w}x{h} letterbox",
-                game.game
-            );
-            assert_eq!(first_fire(game, (w, h), noise), None, "{w}x{h} full");
-            let black_top = |x, y, seed| {
-                if f64::from(y) < bar {
-                    0
-                } else {
-                    noise(x, y, seed)
-                }
-            };
-            assert_eq!(
-                first_fire(game, (w, h), black_top),
-                None,
-                "{w}x{h} top only"
-            );
-            let still = |x, y, _| letterbox(x, y, 7);
-            assert_eq!(first_fire(game, (w, h), still), None, "{w}x{h} still");
+        let pictures = cut(place.parts(), |x, y| noise(x, y, 1));
+        let strip = cut(
+            &[PixelRect {
+                x: 0,
+                y: 26,
+                width: 1920,
+                height: 8,
+            }],
+            |_, _| 0,
+        );
+        fn picture((bgra, width, height): &(Vec<u8>, u32, u32), at: Ticks) -> FeedPicture<'_> {
+            FeedPicture {
+                bgra,
+                width: *width,
+                height: *height,
+                stride: *width as usize * 4,
+                at,
+            }
         }
-    }
-
-    /// With a place, a sample needs one picture of each rectangle of the place, at its size.
-    #[test]
-    fn a_sample_without_the_strips_of_the_place_is_an_error() {
-        let game = detector_for("VALORANT").unwrap();
-        let place = game.place(1440, 1080).unwrap();
-        let mut watch = GameWatch::new(game);
-        watch.set_place(Some(place));
-        let pictures = cut(place.rects(), |x, y| noise(x, y, 1));
-        let picture = |i: usize, at: Ticks| FeedPicture {
-            bgra: &pictures[i].0,
-            width: pictures[i].1,
-            height: pictures[i].2,
-            stride: pictures[i].1 as usize * 4,
-            at,
-        };
+        let at = secs(0.5);
         assert_eq!(
-            watch.sample(&[picture(0, secs(0.0))]).err(),
+            watch.sample(&[picture(&pictures[0], at)]).err(),
             Some(crate::PictureError::Parts)
         );
-        let later = secs(0.5);
-        let odd_time = [picture(0, later), picture(1, later), picture(2, secs(0.6))];
+        let with_strip = [
+            picture(&pictures[0], at),
+            picture(&pictures[1], at),
+            picture(&strip[0], at),
+        ];
+        assert_eq!(
+            watch.sample(&with_strip).err(),
+            Some(crate::PictureError::Parts)
+        );
+        let odd_time = [picture(&pictures[0], at), picture(&pictures[1], secs(0.6))];
         assert_eq!(
             watch.sample(&odd_time).err(),
             Some(crate::PictureError::Parts)
         );
-        let all = [picture(0, later), picture(1, later), picture(2, later)];
+        let all = [picture(&pictures[0], at), picture(&pictures[1], at)];
         assert!(watch.sample(&all).is_ok());
         // A place of another game counts as none: the parts of the game only.
-        let overwatch = detector_for("Overwatch").unwrap().place(1920, 1200);
-        watch.set_place(overwatch);
+        watch.set_place(detector_for("VALORANT").unwrap().place(1440, 1080));
         assert_eq!(watch.place(), None);
-        assert!(watch.sample(&[picture(0, secs(1.0))]).is_ok());
-    }
-
-    /// The cost of the bar test above and below for one sample at the largest frame of the
-    /// shapes (2560x1600: 2 strips of 2560x8 and the place `fill` of 910x560 for the motion) is
-    /// 0.1 ms or less (the lower quartile of 200 samples, a release build). The limit keeps
-    /// Overwatch 2 at 2560x1600 under its limit of 1 ms for one sample: its mean without this
-    /// test was 0.84 ms (research document section 9, point 4). Run:
-    /// `scripts\low.cmd cargo test -p fn8-highlights --release -- --ignored cost_`.
-    #[test]
-    #[ignore = "cost: a release build on this PC"]
-    fn cost_the_bar_test_above_and_below_is_0_1_ms_or_less() {
-        if cfg!(debug_assertions) {
-            panic!("run the cost test with --release");
-        }
-        let place = detector_for("VALORANT").unwrap().place(2560, 1600).unwrap();
-        let samples: Vec<Vec<(Vec<u8>, u32, u32)>> = (0..4u32)
-            .map(|seed| {
-                cut(place.rects(), |x, y| {
-                    if !(80..1520).contains(&y) {
-                        (noise(x, y, seed) % 3) + 1
-                    } else {
-                        noise(x, y, seed)
-                    }
-                })
-            })
-            .collect();
-        let mut edges = EdgeBars::new(BlackBarRule::default());
-        let mut times = Vec::with_capacity(200);
-        for i in 0..220u32 {
-            let at = secs(f64::from(i) * 0.5);
-            let pictures: Vec<FeedPicture> = samples[(i % 4) as usize]
-                .iter()
-                .map(|(bgra, width, height)| FeedPicture {
-                    bgra,
-                    width: *width,
-                    height: *height,
-                    stride: *width as usize * 4,
-                    at,
-                })
-                .collect();
-            let start = std::time::Instant::now();
-            edges.sample(&pictures[1..], &pictures[0], at);
-            let took = start.elapsed();
-            std::hint::black_box(edges.fires());
-            if i >= 20 {
-                times.push(took.as_secs_f64() * 1000.0);
-            }
-        }
-        assert!(edges.fires(), "the strips are black and the part moves");
-        times.sort_by(f64::total_cmp);
-        let lower_quartile = times[times.len() / 4];
-        let median = times[times.len() / 2];
-        println!(
-            "the bar test above and below at 2560x1600: lower quartile {lower_quartile:.4} ms, median {median:.4} ms, fastest {:.4} ms, slowest {:.4} ms",
-            times[0],
-            times[times.len() - 1]
-        );
-        assert!(
-            lower_quartile <= 0.1,
-            "the lower quartile {lower_quartile:.4} ms is over the limit of 0.1 ms"
-        );
     }
 }
