@@ -173,10 +173,18 @@ impl KillFeedDetector {
 
     /// True while the black bar test fires (test B of "No detection"): the right 5% of the
     /// frame was black and flat in 80% of the last 10 s while the picture left of it moved. Test
-    /// A (the capture size) is [`crate::is_16_by_9`]. The layout test is apart:
+    /// A (the capture shape) is [`crate::GameDetector::place`]. The layout test is apart:
     /// [`KillFeedDetector::layout_lost`].
     pub fn no_detection(&self) -> bool {
         self.bars.fires()
+    }
+
+    /// The place of the region picture in the frame for the black bar test: its left edge and
+    /// its width as fractions of the frame width ([`crate::Place::span`]). The default is the
+    /// 16:9 region ([`crate::FEED_REGION`]: 0.68 and 0.32). A new place resets the black bar
+    /// test.
+    pub fn set_span(&mut self, left: f64, width: f64) {
+        self.bars.set_span(left, width);
     }
 
     /// True while the layout test fires (test F of "No detection", section 32): the last 60 s

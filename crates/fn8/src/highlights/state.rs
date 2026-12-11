@@ -7,7 +7,7 @@
 
 use std::time::{Duration, Instant};
 
-use fn8_highlights::watch_state;
+use fn8_highlights::{detector_for, watch_state};
 use fn8_types::config::HighlightsConfig;
 use fn8_types::highlight::{DetectionState, HighlightsStatus, LostDetection, LostReason};
 
@@ -28,9 +28,9 @@ pub enum Work {
     /// `Lost` with the reason `black_bars`: the detector runs, so that the black bar test can
     /// end, but the thread drops each highlight and gives no plan.
     Bars,
-    /// `Lost` with the reason `picture_shape` from the tap (the frames are not 16:9): the tap
-    /// stays on with no rectangle, so it makes no GPU read. The thread runs no detector; it
-    /// only sees when the frames are 16:9 again.
+    /// `Lost` with the reason `picture_shape` from the tap (the frames have a shape that the
+    /// game has no place for): the tap stays on with no rectangle, so it makes no GPU read. The
+    /// thread runs no detector; it only sees when the frames have a shape of the game again.
     Shape,
 }
 
@@ -44,7 +44,8 @@ impl Work {
 /// Why the picture has the wrong shape.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Shape {
-    /// The frames are `width` x `height`, not 16:9 (the `NoRegion` sample of the tap).
+    /// The frames are `width` x `height`, a shape with no place (the `NoRegion` sample of the
+    /// tap).
     Frames(u32, u32),
     /// The buffer records a monitor, and the window of the game does not fill it.
     Window,
@@ -56,7 +57,7 @@ pub struct Detection {
     config: HighlightsConfig,
     /// The game that the buffer records, as `Status.game`.
     game: Option<String>,
-    /// The frames are not 16:9: their size.
+    /// The frames have a shape with no place: their size.
     frames: Option<(u32, u32)>,
     /// The buffer records a monitor, and the game window does not fill it.
     window: bool,
@@ -283,14 +284,19 @@ impl Detection {
             (DetectionState::Unsupported, _) => format!("Highlights: {game} has no detector."),
             (DetectionState::GameOff, _) => format!("Highlights: off for {game}."),
             (DetectionState::Watching, _) => format!("Highlights: watching {game}."),
-            (DetectionState::Lost, Some(Shape::Frames(width, height))) => format!(
-                "Highlights: no detection in {game} (picture_shape): the frames are {width}x{height}, not 16:9. fn8 saves no highlight."
-            ),
+            (DetectionState::Lost, Some(Shape::Frames(width, height))) => {
+                let shapes = detector_for(game)
+                    .map_or_else(|| "16:9".to_owned(), |detector| detector.shape_names());
+                let aspect = f64::from(width) / f64::from(height.max(1));
+                format!(
+                    "Highlights: no detection in {game} (picture_shape): the frames are {width}x{height} ({aspect:.3}), not {shapes}. fn8 saves no highlight."
+                )
+            }
             (DetectionState::Lost, Some(Shape::Window)) => format!(
                 "Highlights: no detection in {game} (picture_shape): fn8 records the monitor, and the game window does not fill it. fn8 saves no highlight."
             ),
             (DetectionState::Lost, None) => format!(
-                "Highlights: no detection in {game} (black_bars): the picture has black bars at its sides. fn8 saves no highlight."
+                "Highlights: no detection in {game} (black_bars): the picture has black bars at its sides, or above and below it. fn8 saves no highlight."
             ),
         }
     }
@@ -336,7 +342,7 @@ mod tests {
         assert_eq!(d.work(), Work::Watch);
         assert_eq!(line.as_deref(), Some("Highlights: watching VALORANT."));
         // On, the detection stopped.
-        d.set_frames(Some((1440, 1080)), t0, 5);
+        d.set_frames(Some((2560, 1080)), t0, 5);
         assert_eq!(d.state(), DetectionState::Lost);
         assert_eq!(d.work(), Work::Shape);
         // On, the user turned the game off.
@@ -358,16 +364,17 @@ mod tests {
     }
 
     /// The 2 reasons of `Lost`: the shape of the picture (from the tap or from the window) at
-    /// once, and the black bars of the detector.
+    /// once, and the black bars of the detector. The line of the shape names the shapes that
+    /// the game reads.
     #[test]
     fn lost_has_the_reason_picture_shape_or_black_bars() {
         let t0 = Instant::now();
         let mut d = Detection::new(&on());
         d.set_game(Some(GAME), t0, 0);
-        let line = d.set_frames(Some((1440, 1080)), t0, 1_000).unwrap();
-        assert!(
-            line.contains("picture_shape") && line.contains("1440x1080"),
-            "{line}"
+        let line = d.set_frames(Some((2560, 1080)), t0, 1_000).unwrap();
+        assert_eq!(
+            line,
+            "Highlights: no detection in VALORANT (picture_shape): the frames are 2560x1080 (2.370), not 16:9, 4:3 or 16:10. fn8 saves no highlight."
         );
         let status = d.status();
         assert_eq!(status.state, DetectionState::Lost);
@@ -393,7 +400,10 @@ mod tests {
         assert_eq!(d.state(), DetectionState::Watching);
 
         let line = d.set_bars(true, at(t0, 1), 5_000).unwrap();
-        assert!(line.contains("black_bars"), "{line}");
+        assert!(
+            line.contains("black_bars") && line.contains("above and below"),
+            "{line}"
+        );
         assert_eq!(d.work(), Work::Bars);
         assert_eq!(
             d.status().lost.map(|l| l.reason),
