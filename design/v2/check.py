@@ -113,6 +113,17 @@ Checks:
                 the one subtitle lane of the tab Export, 2 bars at the same time have
                 half the height. In the settings, the row Voice model has the button of
                 its state, and the count of the voices is the count of the rows.
+              - mic level (spec section 25): the row Mic level of Settings > Audio is right
+                below Mic device and has a state. The bar is a meter (not a control, no
+                keyboard focus) with the name Mic level, the range -60 to 0 dB, and 30
+                cells of 2 dB. Only the last 3 cells are near the limit, and they look
+                different (a hatch). While the bar moves, the lit cells start at the left
+                and agree with the level, the peak mark is 1 cell above them, 1 readout
+                (hidden from a screen reader) gives the peak, and Loud is an inverse cell
+                that shows only while the peak mark is in the top cell. A bar with no sound
+                has a dashed frame, no lit cell, and the word and the mark of its state in
+                1 element with role="status". In way 1 the bar moves only while the buffer
+                records, and the state Off shows exactly while Microphone is off.
               The colors of the speakers (check 1): 7 colors, each 4.5:1 or more against
               the black edge of the text, each 2 different by 40 or more (CIE76), and each
               different from the default highlight color by 40 or more.
@@ -2047,6 +2058,112 @@ PAGE_TEST = r"""([allowedCharacters, noOverflowX, noOverflowY, isSheet, width, h
     if (preview.closest(".wheel-pop[role=dialog]") === null) add(`wheel: ${describe(preview)}: a preview square is outside the popover of a wheel`);
   }
 
+  // ---- Mic level (spec section 25): the row Mic level of Settings > Audio.
+  const MIC_CELLS = 30;
+  const MIC_FLOOR = -60;
+  const MIC_HOT = 3;
+  const micCells = (db) => (db <= MIC_FLOOR ? 0 : Math.min(MIC_CELLS, Math.ceil((db - MIC_FLOOR) / 2)));
+  // state: [the name of the mark, the word]. In the state "live" the bar moves and the row has no state word.
+  const MIC_STATES = {
+    "live": ["", ""], "muted": ["Warning", "Muted"], "reconnecting": ["Waiting", "Reconnecting"], "failed": ["Failed", "Cannot open"],
+    "buffer-off": ["", "Buffer off"], "off": ["", "Off"], "not-running": ["", "Not running"],
+  };
+  const recorderState = (document.querySelector(".topbar .status[data-state]") || { getAttribute: () => "" }).getAttribute("data-state");
+  // The computed color of --inv, for the inverse cell Loud.
+  const inverseFill = () => {
+    const probe = document.createElement("span");
+    probe.style.background = "var(--inv)";
+    document.body.append(probe);
+    const fill = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return fill;
+  };
+  for (const row of document.body.querySelectorAll("[data-mic]")) {
+    const state = row.getAttribute("data-mic") || "";
+    const where = `${describe(row)} '${state}'`;
+    if (!(state in MIC_STATES)) {
+      add(`mic: ${where}: the row Mic level has no state (data-mic: ${Object.keys(MIC_STATES).join(", ")})`);
+      continue;
+    }
+    const label = row.querySelector(".setting-name > span");
+    if (label === null || label.textContent.trim() !== "Mic level") add(`mic: ${where}: the row has the name Mic level`);
+    const meters = [...row.querySelectorAll(".mic-meter")];
+    if (meters.length !== 1) {
+      add(`mic: ${where}: the row has 1 bar (${meters.length})`);
+      continue;
+    }
+    const meter = meters[0];
+    const now = Number(meter.getAttribute("aria-valuenow"));
+    const spoken = meter.getAttribute("aria-valuetext") || "";
+    if (meter.getAttribute("role") !== "meter" || nameOf(meter) !== "Mic level" || meter.getAttribute("aria-valuemin") !== String(MIC_FLOOR)
+      || meter.getAttribute("aria-valuemax") !== "0" || !Number.isInteger(now) || now < MIC_FLOOR || now > 0 || spoken === "") {
+      add(`mic: ${where}: the bar is a meter with the name Mic level, the range -60 to 0 and a value with a text`);
+    }
+    if (meter.tabIndex >= 0) add(`mic: ${where}: the bar is not a control: it takes no keyboard focus`);
+    const cells = [...meter.querySelectorAll(".mic-cell")];
+    const lit = cells.filter((cell) => cell.classList.contains("is-lit"));
+    const peaks = cells.filter((cell) => cell.classList.contains("is-peak"));
+    if (cells.length !== MIC_CELLS) add(`mic: ${where}: the bar has ${MIC_CELLS} cells (${cells.length})`);
+    if (lit.some((cell, index) => cells.indexOf(cell) !== index)) add(`mic: ${where}: the lit cells start at the left, with no gap`);
+    if (cells.some((cell, index) => cell.classList.contains("mic-cell--hot") !== (index >= cells.length - MIC_HOT))) add(`mic: ${where}: only the last ${MIC_HOT} cells are near the limit (mic-cell--hot)`);
+    const cold = cells.find((cell, index) => index < cells.length - MIC_HOT && !cell.matches(".is-lit, .is-peak"));
+    const hot = cells.find((cell, index) => index >= cells.length - MIC_HOT && !cell.matches(".is-lit, .is-peak"));
+    if (cold && hot && getComputedStyle(hot).backgroundImage === getComputedStyle(cold).backgroundImage) add(`mic: ${where}: a cell near the limit must look different (a hatch) while it is not lit`);
+    if (cold && lit.length && getComputedStyle(lit[0]).backgroundColor === getComputedStyle(cold).backgroundColor) add(`mic: ${where}: a lit cell must look different from a cell that is not lit`);
+    const status = [...row.querySelectorAll('.mic-state[role="status"]')];
+    const readouts = [...row.querySelectorAll(".mic-readout")];
+    const louds = [...row.querySelectorAll(".mic-loud")];
+    const [markName, word] = MIC_STATES[state];
+    if (status.length !== 1) {
+      add(`mic: ${where}: the row has 1 state word in an element with role="status" (${status.length}), so a screen reader hears a change of the state once`);
+    } else {
+      const shown = [...status[0].childNodes].filter((node) => !(node.nodeType === 1 && node.matches(".mark"))).map((node) => node.textContent).join("").trim();
+      const marks = [...status[0].querySelectorAll(".mark")].map((item) => item.getAttribute("aria-label") || "");
+      if (shown !== word) add(`mic: ${where}: the state reads '${word}' ('${shown}')`);
+      if (marks.join() !== markName) add(`mic: ${where}: the mark of this state is '${markName || "none"}' ('${marks.join("', '") || "none"}')`);
+    }
+    if (state === "live") {
+      const level = Number(meter.getAttribute("data-level"));
+      const top = micCells(now);
+      const loud = top === MIC_CELLS;
+      if (!meter.hasAttribute("data-level") || !Number.isInteger(level) || level > now) {
+        add(`mic: ${where}: a bar that moves has its level (data-level) at or below the peak mark (aria-valuenow)`);
+      } else if (lit.length !== micCells(level)) {
+        add(`mic: ${where}: ${lit.length} lit cells, and the level ${level} dB gives ${micCells(level)}`);
+      }
+      const expected = top > lit.length ? 1 : 0;
+      if (peaks.length !== expected || (expected === 1 && cells.indexOf(peaks[0]) !== top - 1)) add(`mic: ${where}: the peak mark is the cell of ${now} dB (cell ${top}), alone above the lit cells`);
+      if (readouts.length !== 1 || readouts[0].textContent.trim() !== `${now} dB` || readouts[0].getAttribute("aria-hidden") !== "true") {
+        add(`mic: ${where}: a bar that moves has 1 readout of the peak mark, '${now} dB', hidden from a screen reader`);
+      }
+      if (louds.length !== (loud ? 1 : 0)) add(`mic: ${where}: Loud shows only while the peak mark is in the top cell (peak ${now} dB, ${louds.length} Loud)`);
+      for (const item of louds) {
+        if (item.getAttribute("aria-hidden") !== "true" || getComputedStyle(item).backgroundColor !== inverseFill()) {
+          add(`mic: ${where}: Loud is an inverse cell (--inv), hidden from a screen reader: the value of the meter says it`);
+        }
+      }
+      const text = `${now} dB${loud ? ", loud" : ""}`;
+      if (spoken !== text) add(`mic: ${where}: the text of the value is '${text}' ('${spoken}')`);
+      if (meter.classList.contains("mic-meter--idle")) add(`mic: ${where}: a bar that moves has a solid frame`);
+      if (row.getAttribute("data-mic-source") !== "app" && recorderState !== "" && recorderState !== "buffering") {
+        add(`mic: ${where}: the recorder reads the microphone only while the buffer records (status '${recorderState}')`);
+      }
+    } else {
+      if (lit.length || peaks.length || readouts.length || louds.length) add(`mic: ${where}: a bar with no sound has no lit cell, no peak mark, no readout and no Loud`);
+      if (now !== MIC_FLOOR || spoken !== word) add(`mic: ${where}: a bar with no sound has the value -60 and the text '${word}' (${now}, '${spoken}')`);
+      if (!meter.classList.contains("mic-meter--idle") || getComputedStyle(meter).borderTopStyle !== "dashed") add(`mic: ${where}: a bar with no sound has a dashed frame`);
+      if (state === "buffer-off" && recorderState === "buffering") add(`mic: ${where}: the state Buffer off shows while the buffer records`);
+    }
+    const group = row.closest(".settings-group");
+    if (group !== null) {
+      const before = row.previousElementSibling;
+      const beforeName = before === null ? null : before.querySelector(".setting-name > span");
+      if (beforeName === null || beforeName.textContent.trim() !== "Mic device") add(`mic: ${where}: the row Mic level is right below Mic device`);
+      const microphone = group.querySelector('input[role="switch"][aria-label="Microphone"]');
+      if (microphone !== null && (state === "off") !== !microphone.checked) add(`mic: ${where}: the state Off shows exactly while the switch Microphone is off`);
+    }
+  }
+
   // ---- The boxes of the game pictures, of the swatch fills and of the wheel, for the pixel check.
   const boxes = [...document.querySelectorAll(".footage")].map((footage) => {
     const box = footage.getBoundingClientRect();
@@ -3301,6 +3418,93 @@ PAGE_CASES += [
 ]
 
 
+# ---- Mic level (spec section 25): rows that pass the mic check. A case below changes one thing in them.
+
+NO_OVERFLOW_X += ", .mic-text"
+
+MIC_HELP = (
+    '<span class="help"><button class="help-glyph" type="button" aria-label="Help: Mic level" aria-describedby="tip-mic">?</button>'
+    '<span class="tip" role="tooltip" id="tip-mic">The sound that the buffer gets from this microphone.</span></span>'
+)
+MIC_WARNING = f'<span class="mark mark--mid" role="img" aria-label="Warning">{SYMBOL}</span>'
+MIC_STATUS = '<span class="mic-state" role="status"></span>'
+# Speech: the bar at -14 dB (23 cells), the peak mark at -9 dB (cell 26).
+MIC_LIVE = 'role="meter" aria-label="Mic level" aria-valuemin="-60" aria-valuemax="0" aria-valuenow="-9" aria-valuetext="-9 dB" data-level="-14"'
+MIC_LIVE_END = '<span class="mic-readout" aria-hidden="true" data-content>-9 dB</span>' + MIC_STATUS
+# A loud peak: the bar at -3 dB (29 cells), the peak mark at -1 dB (cell 30, the top cell).
+MIC_LOUD = 'role="meter" aria-label="Mic level" aria-valuemin="-60" aria-valuemax="0" aria-valuenow="-1" aria-valuetext="-1 dB, loud" data-level="-3"'
+MIC_LOUD_TAG = '<span class="mic-loud" aria-hidden="true">Loud</span>'
+MIC_LOUD_END = '<span class="mic-readout" aria-hidden="true" data-content>-1 dB</span>' + MIC_LOUD_TAG + MIC_STATUS
+MIC_MUTED = 'role="meter" aria-label="Mic level" aria-valuemin="-60" aria-valuemax="0" aria-valuenow="-60" aria-valuetext="Muted"'
+MIC_MUTED_END = f'<span class="mic-state" role="status">{MIC_WARNING}<span>Muted</span></span>'
+MIC_IDLE = "mic-meter mic-meter--idle"
+
+
+def mic_cells(lit: int = 0, peak: int = 0, hot: int = 3) -> str:
+    """The 30 cells of a bar: `lit` cells from the left, the peak mark in cell `peak`, and `hot` cells near the limit."""
+    cells = []
+    for index in range(1, 31):
+        classes = "mic-cell" + (" mic-cell--hot" if index > 30 - hot else "")
+        classes += " is-lit" if index <= lit else " is-peak" if index == peak else ""
+        cells.append(f'<i class="{classes}"></i>')
+    return f'<span class="mic-cells" aria-hidden="true">{"".join(cells)}</span>'
+
+
+def mic_row(state: str = "live", meter: str = MIC_LIVE, cells: str = "", end: str = MIC_LIVE_END, cls: str = "mic-meter") -> str:
+    """The row Mic level. Without `cells`: the cells of speech."""
+    return (
+        f'<div class="setting" style="width: 640px" data-mic="{state}"><div class="setting-name"><span>Mic level</span>{MIC_HELP}</div>'
+        f'<div class="setting-control"><div class="mic-text">{end}</div><div class="{cls}" {meter}>{cells or mic_cells(23, 26)}</div></div></div>'
+    )
+
+
+def mic_group(microphone: bool = True, device: bool = True, row: str = "") -> str:
+    """A part of Settings > Audio: the switch Microphone, the row Mic device, and the row Mic level."""
+    switch = f'<label class="switch"><input class="visually-hidden" type="checkbox" role="switch" aria-label="Microphone"{" checked" if microphone else ""}>{SWITCH_CELLS}</label>'
+    device_row = '<div class="setting"><div class="setting-name"><span>Mic device</span></div><div class="setting-control"></div></div>' if device else ""
+    return (
+        '<section class="settings-group" aria-label="Audio"><div class="setting"><div class="setting-name"><span>Microphone</span></div>'
+        f'<div class="setting-control">{switch}</div></div>{device_row}{row or mic_row()}</section>'
+    )
+
+
+MIC_MUTED_ROW = mic_row("muted", MIC_MUTED, mic_cells(), MIC_MUTED_END, MIC_IDLE)
+MIC_OFF_ROW = mic_row("off", MIC_MUTED.replace("Muted", "Off"), mic_cells(), MIC_STATUS.replace("></span>", "><span>Off</span></span>"), MIC_IDLE)
+AUTO_STATUS = '<header class="topbar"><div class="status" data-state="auto" role="status" aria-label="Auto">Auto</div></header>'
+
+PAGE_CASES += [
+    ("a row Mic level with speech", mic_row(), None),
+    ("a row Mic level with a loud peak", mic_row(meter=MIC_LOUD, cells=mic_cells(29, 30), end=MIC_LOUD_END), None),
+    ("a row Mic level that is muted", MIC_MUTED_ROW, None),
+    ("Settings > Audio with the row Mic level below Mic device", mic_group(), None),
+    ("Settings > Audio with Microphone off", mic_group(False, row=MIC_OFF_ROW), None),
+    ("a bar with too few lit cells for its level", mic_row(cells=mic_cells(20, 26)), "20 lit cells, and the level -14 dB gives 23"),
+    ("a bar with a gap at the left", mic_row(cells=mic_cells(23, 26).replace(" is-lit", "", 1)), "the lit cells start at the left"),
+    ("a peak mark in the wrong cell", mic_row(cells=mic_cells(23, 28)), "the peak mark is the cell of -9 dB (cell 26)"),
+    ("Loud with the peak mark below the top cell", mic_row(end=MIC_LIVE_END + MIC_LOUD_TAG), "Loud shows only while the peak mark is in the top cell"),
+    ("a peak mark in the top cell with no Loud", mic_row(meter=MIC_LOUD, cells=mic_cells(29, 30), end=MIC_LIVE_END.replace("-9 dB", "-1 dB")), "Loud shows only while the peak mark is in the top cell"),
+    ("Loud that is not inverse", mic_row(meter=MIC_LOUD, cells=mic_cells(29, 30), end=MIC_LOUD_END.replace('aria-hidden="true">Loud', 'aria-hidden="true" style="background: var(--control)">Loud')), "Loud is an inverse cell"),
+    ("a loud value with no word loud for a screen reader", mic_row(meter=MIC_LOUD.replace("-1 dB, loud", "-1 dB"), cells=mic_cells(29, 30), end=MIC_LOUD_END), "the text of the value is '-1 dB, loud'"),
+    ("a readout that a screen reader reads at each update", mic_row(end=MIC_LIVE_END.replace(' aria-hidden="true"', "")), "hidden from a screen reader"),
+    ("a readout that is not the peak mark", mic_row(end=MIC_LIVE_END.replace("-9 dB", "-14 dB")), "1 readout of the peak mark, '-9 dB'"),
+    ("a bar that takes the keyboard focus", mic_row(meter=MIC_LIVE + ' tabindex="0"'), "it takes no keyboard focus"),
+    ("a bar that is not a meter", mic_row(meter=MIC_LIVE.replace('role="meter"', 'role="img"')), "the bar is a meter with the name Mic level"),
+    ("a bar with no cells near the limit", mic_row(cells=mic_cells(23, 26, hot=0)), "only the last 3 cells are near the limit"),
+    ("cells near the limit with no hatch", "<style>.mic-cell--hot { background: var(--sunken); }</style>" + mic_row(), "must look different (a hatch)"),
+    ("a muted bar with lit cells", mic_row("muted", MIC_MUTED, mic_cells(5), MIC_MUTED_END, MIC_IDLE), "a bar with no sound has no lit cell"),
+    ("a muted bar with a different word", mic_row("muted", MIC_MUTED, mic_cells(), MIC_MUTED_END.replace("Muted", "Silent"), MIC_IDLE), "the state reads 'Muted' ('Silent')"),
+    ("a muted bar with the mark of a failure", mic_row("muted", MIC_MUTED, mic_cells(), MIC_MUTED_END.replace("Warning", "Failed"), MIC_IDLE), "the mark of this state is 'Warning' ('Failed')"),
+    ("a muted bar with a solid frame", mic_row("muted", MIC_MUTED, mic_cells(), MIC_MUTED_END), "a bar with no sound has a dashed frame"),
+    ("a muted bar that a screen reader reads as a level", mic_row("muted", MIC_MUTED.replace('aria-valuetext="Muted"', 'aria-valuetext="-60 dB"'), mic_cells(), MIC_MUTED_END, MIC_IDLE), "has the value -60 and the text 'Muted'"),
+    ("a state word with no live region", mic_row("muted", MIC_MUTED, mic_cells(), MIC_MUTED_END.replace(' role="status"', ""), MIC_IDLE), 'an element with role="status"'),
+    ("a row Mic level with an unknown state", mic_row("dead"), "the row Mic level has no state"),
+    ("a bar that moves while the buffer does not record (way 1)", AUTO_STATUS + mic_row(), "the recorder reads the microphone only while the buffer records"),
+    ("a bar in the state Off while Microphone is on", mic_group(row=MIC_OFF_ROW), "the state Off shows exactly while the switch Microphone is off"),
+    ("a bar that moves while Microphone is off", mic_group(False), "the state Off shows exactly while the switch Microphone is off"),
+    ("a row Mic level that is not below Mic device", mic_group(device=False), "the row Mic level is right below Mic device"),
+]
+
+
 def write_ico(path: Path, images: dict[int, list[list[tuple[int, int, int, int]]]], maker) -> None:
     data = [maker.dib_image(images[size]) for size in images]
     directory = struct.pack("<HHH", 0, 1, len(images))
@@ -3409,6 +3613,13 @@ def self_test(browser, folder: Path) -> list[str]:
     expect(
         "a color literal in the rules of the speakers in components.css",
         css_problems({**real, "components.css": components.replace(speakers_rule, ".fold-btn {\n  color: #33e0ff;\n  display: inline-flex;")}),
+        "color literal",
+    )
+    mic_rule = ".mic-text {\n  display: flex;"
+    assert mic_rule in components, "the self-test did not find .mic-text in components.css"
+    expect(
+        "a color literal in the rules of the mic level in components.css",
+        css_problems({**real, "components.css": components.replace(mic_rule, ".mic-text {\n  color: #3b82f6;\n  display: flex;")}),
         "color literal",
     )
 

@@ -7003,6 +7003,297 @@ PAGES.update(
 )
 
 
+# ---------------------------------------------------------------- mic level (spec section 25, WP-D18)
+
+# The bar: MIC_CELLS cells of MIC_STEP_DB dB, from MIC_FLOOR_DB at the left to 0 dB at the right.
+# Cell k (1 to 30) covers the levels above -60 + 2 (k - 1) dB, up to -60 + 2 k dB.
+MIC_CELLS = 30
+MIC_STEP_DB = 2
+MIC_FLOOR_DB = -60
+# The last 3 cells (above -6 dB) are hatched while they are not lit: near the limit.
+MIC_HOT = 3
+# The bar rises at once and falls at most this many dB in 1 update (10 updates each second: 40 dB/s).
+MIC_FALL_DB = 4
+# The peak mark holds the highest level for this many updates (2 s), then it goes to the bar.
+MIC_HOLD = 20
+
+TIP_MICROPHONE = "Adds the microphone, which fn8 opens only while the buffer is on."
+TIP_MICROPHONE_APP = "Adds the microphone, which fn8 opens while the buffer is on or while this page is open."
+TIP_MIC_DEVICE = "The microphone that fn8 adds to each clip."
+TIP_MIC_LEVEL = "The sound that the buffer gets from this microphone, so each clip has this level."
+TIP_MIC_LEVEL_APP = "The sound of this microphone, also with the buffer off, while this page is open."
+TIP_MIC_LOUD = "The voice is near the limit and can distort, so lower the gain of the microphone."
+
+# state: (the kind of the mark, the word, the tooltip). "live": the bar moves, and the row has no state word.
+MIC_STATES = {
+    "live": ("", "", TIP_MIC_LEVEL),
+    "muted": ("warning", "Muted", "The microphone sends only silence for 10 s, so check its mute button and the microphone access of Windows."),
+    "reconnecting": ("wait", "Reconnecting", "The microphone stopped, so fn8 opens it again, and clips have no voice until then."),
+    "failed": ("fail", "Cannot open", "fn8 cannot open a microphone and tries again every 2 s, so check the cable and Mic device."),
+    "buffer-off": ("", "Buffer off", "fn8 reads the microphone only while the buffer records, so the bar moves while a game runs."),
+    "off": ("", "Off", "Microphone is off, so clips have no voice."),
+    "not-running": ("", "Not running", "The recorder is not running, so fn8 cannot read the microphone."),
+}
+
+MIC_DEVICE = "Default · Headset Mic"
+
+
+def mic_cells_lit(db: int) -> int:
+    """The count of the lit cells for a level in dB (an integer from -60 to 0)."""
+    if db <= MIC_FLOOR_DB:
+        return 0
+    return min(MIC_CELLS, math.ceil((db - MIC_FLOOR_DB) / MIC_STEP_DB))
+
+
+def mic_ballistics(peaks: list[int]) -> list[tuple[int, int]]:
+    """The bar and the peak mark after each update. `peaks`: the peak of each 100 ms window in dB, as the recorder sends it.
+
+    The bar rises at once and falls at most MIC_FALL_DB in 1 update. The peak mark takes each higher level at once,
+    holds it for MIC_HOLD updates, then goes to the bar.
+    """
+    shown = peak = MIC_FLOOR_DB
+    age = 0
+    frames = []
+    for value in peaks:
+        shown = max(value, shown - MIC_FALL_DB, MIC_FLOOR_DB)
+        if value >= peak:
+            peak, age = value, 0
+        else:
+            age += 1
+            if age >= MIC_HOLD:
+                peak, age = shown, 0
+        frames.append((shown, max(peak, shown)))
+    return frames
+
+
+def mic_meter(level: int | None, peak: int | None, spoken: str) -> str:
+    """The bar. `level`: the bar in dB, None while no sound comes. `peak`: the peak mark in dB. `spoken`: aria-valuetext."""
+    lit = mic_cells_lit(level) if level is not None else 0
+    top = mic_cells_lit(peak) if peak is not None else 0
+    cells = []
+    for index in range(1, MIC_CELLS + 1):
+        classes = "mic-cell" + (" mic-cell--hot" if index > MIC_CELLS - MIC_HOT else "")
+        classes += " is-lit" if index <= lit else " is-peak" if index == top else ""
+        cells.append(f'<i class="{classes}"></i>')
+    if level is None:
+        values = f'aria-valuenow="{MIC_FLOOR_DB}" aria-valuetext="{spoken}"'
+        return (
+            f'<div class="mic-meter mic-meter--idle" role="meter" aria-label="Mic level" aria-valuemin="{MIC_FLOOR_DB}" aria-valuemax="0" {values}>'
+            f'<span class="mic-cells" aria-hidden="true">{"".join(cells)}</span></div>'
+        )
+    return (
+        f'<div class="mic-meter" role="meter" aria-label="Mic level" aria-valuemin="{MIC_FLOOR_DB}" aria-valuemax="0" '
+        f'aria-valuenow="{peak}" aria-valuetext="{spoken}" data-level="{level}"><span class="mic-cells" aria-hidden="true">{"".join(cells)}</span></div>'
+    )
+
+
+def mic_control(state: str = "live", level: int = MIC_FLOOR_DB, peak: int | None = None) -> str:
+    """The control of the row Mic level: Loud and the readout, or the state word, then the bar.
+
+    The bar is at the right edge, as each other control of Settings. `level` and `peak` count only in the state "live".
+    The readout is the peak mark in dB. The part at the left of the bar has a fixed width, so that a word never moves the bar.
+    """
+    kind, word, _ = MIC_STATES[state]
+    if state != "live":
+        status = f'<span class="mic-state" role="status">{mark(kind) if kind else ""}<span>{word}</span></span>'
+        return f'<div class="mic-text">{status}</div>' + mic_meter(None, None, word)
+    top = max(level, peak if peak is not None else level)
+    loud = mic_cells_lit(top) == MIC_CELLS
+    spoken = f"{top} dB" + (", loud" if loud else "")
+    end = (
+        '<span class="mic-state" role="status"></span>'
+        + ('<span class="mic-loud" aria-hidden="true">Loud</span>' if loud else "")
+        + f'<span class="mic-readout" aria-hidden="true" data-content>{top} dB</span>'
+    )
+    return f'<div class="mic-text">{end}</div>' + mic_meter(level, top, spoken)
+
+
+def mic_row(state: str = "live", level: int = MIC_FLOOR_DB, peak: int | None = None, tip_open: bool = False, tip: str = "", source: str = "") -> str:
+    """The row Mic level, right below Mic device. `tip`: a tooltip other than that of the state. `source`: "app" for way 2."""
+    text = tip or MIC_STATES[state][2]
+    if state == "live" and not tip and mic_cells_lit(max(level, peak if peak is not None else level)) == MIC_CELLS:
+        text = TIP_MIC_LOUD
+    attrs = f'data-mic="{state}"' + (f' data-mic-source="{source}"' if source else "")
+    return sub_setting("Mic level", text, mic_control(state, level, peak), attrs, tip_open=tip_open)
+
+
+def mic_device(value: str = MIC_DEVICE, disabled: bool = False) -> str:
+    """The select of Mic device. It is disabled while Microphone is off, as in the build."""
+    return (
+        f'<button class="select" type="button" aria-haspopup="listbox" aria-label="Mic device"{" disabled" if disabled else ""}>'
+        f"{data(value)}{ico('down')}</button>"
+    )
+
+
+def audio_rows(mic: str, microphone: bool = True, device: str = MIC_DEVICE, microphone_tip: str = TIP_MICROPHONE, microphone_open: bool = False) -> str:
+    """Settings > Audio as it is built (WP-U13), with the row Mic level below Mic device. `mic`: the row Mic level."""
+    return (
+        setting("Source", "Game keeps music players and browsers out of the clip.", segmented(["Game", "System", "Off"], "Game", "Source"))
+        + setting("Discord voice", "Adds the voice chat of Discord to each clip.", switch("Discord voice", True))
+        + setting("Microphone", microphone_tip, switch("Microphone", microphone), tip_open=microphone_open)
+        + setting("Mic device", TIP_MIC_DEVICE, mic_device(device, disabled=not microphone))
+        + mic
+        + setting("Loudness", "fn8 sets each saved clip to a common loudness.", switch("Loudness", False))
+        + setting("Balance", "fn8 makes the game, the voices and the music about equally loud in each saved clip.", switch("Balance", False))
+    )
+
+
+def mic_view(title: str, mic: str, view: str = "game", **rows) -> str:
+    """Settings > Audio. `view`: the top bar of section 17 ("game": a game records, "auto": fn8 waits for a game)."""
+    return settings("Audio", audio_rows(mic, **rows), title=title, top=buffer_topbar("settings", view), sections=PC_SECTIONS, queue=QUEUE_IDLE)
+
+
+def settings_audio_mic() -> str:
+    """A game records and the owner speaks: the bar, the peak mark and the readout. The tooltip is open."""
+    return mic_view("Settings, Audio, Mic level, speech", mic_row("live", -14, -9, tip_open=True))
+
+
+def settings_audio_mic_silence() -> str:
+    """A game records and the owner says nothing: the noise of the room lights 2 cells."""
+    return mic_view("Settings, Audio, Mic level, silence", mic_row("live", -57))
+
+
+def settings_audio_mic_loud() -> str:
+    """A loud peak: the top cell is lit, and Loud shows while the peak mark is in it."""
+    return mic_view("Settings, Audio, Mic level, loud", mic_row("live", -3, -1, tip_open=True))
+
+
+def settings_audio_mic_muted() -> str:
+    """The microphone sends only silence for 10 s."""
+    return mic_view("Settings, Audio, Mic level, muted", mic_row("muted", tip_open=True))
+
+
+def settings_audio_mic_reconnecting() -> str:
+    """The stream stopped (a read error, or 2 s with no packet), and the recorder opens it again."""
+    return mic_view("Settings, Audio, Mic level, reconnecting", mic_row("reconnecting", tip_open=True))
+
+
+def settings_audio_mic_cannot_open() -> str:
+    """No microphone is connected, or it does not open: the recorder tries again every 2 s."""
+    return mic_view("Settings, Audio, Mic level, cannot open", mic_row("failed", tip_open=True), device="Default")
+
+
+def settings_audio_mic_buffer_off() -> str:
+    """Way 1: fn8 waits for a game, so the recorder reads no microphone, and the bar stays still."""
+    return mic_view("Settings, Audio, Mic level, buffer off", mic_row("buffer-off", tip_open=True), view="auto")
+
+
+def settings_audio_mic_off() -> str:
+    """Microphone is off: Mic device is disabled, and the bar is still."""
+    return mic_view("Settings, Audio, Mic level, microphone off", mic_row("off"), microphone=False)
+
+
+def settings_audio_mic_app() -> str:
+    """Way 2: the app reads the microphone while this page is open, also with the buffer off. The tooltip of Microphone changes."""
+    return mic_view(
+        "Settings, Audio, Mic level, the app reads the microphone",
+        mic_row("live", -18, -12, tip=TIP_MIC_LEVEL_APP, source="app"),
+        view="auto",
+        microphone_tip=TIP_MICROPHONE_APP,
+        microphone_open=True,
+    )
+
+
+# 1 word, then silence: the peak of each 100 ms window in dB (synthetic data).
+MIC_WORD = [-57, -20, -9, -12, -15] + [-57] * 25
+# The frames of the sheet: (update, what the frame shows).
+MIC_WORD_FRAMES = [
+    (0, "0.0 s: silence, the noise of the room"),
+    (1, "0.1 s: the word starts, the bar rises at once"),
+    (2, "0.2 s: the loudest part of the word"),
+    (3, "0.3 s: the bar falls 4 dB, the peak mark stays"),
+    (5, "0.5 s: silence again, the bar falls 4 dB each update"),
+    (8, "0.8 s"),
+    (12, "1.2 s: the bar is almost down"),
+    (22, "2.2 s: after 2 s, the peak mark goes to the bar"),
+]
+
+
+def components_mic() -> str:
+    """Each state of section 25 on one sheet."""
+
+    def rows(label: str, content: str, room: int = 0) -> str:
+        return specimen(label, f'<div style="width: 640px; padding-bottom: {room}px">{content}</div>')
+
+    def state(label: str, name: str) -> str:
+        return row(rows(label, mic_row(name, tip_open=True), 56))
+
+    def frame(label: str, level: int, peak: int) -> str:
+        return specimen(label, f'<div class="setting-control" style="justify-content: flex-start">{mic_control("live", level, peak)}</div>')
+
+    frames = mic_ballistics(MIC_WORD)
+    lines = "".join(
+        doc("span", label) + f'<div class="setting-control" style="justify-content: flex-start">{mic_control("live", *frames[update])}</div>'
+        for update, label in MIC_WORD_FRAMES
+    )
+    strip = specimen(
+        "The same bar at 8 moments: the left edge stays, so the eye sees the rise and the fall",
+        f'<div style="display: grid; grid-template-columns: 440px auto; gap: 6px 16px; align-items: center">{lines}</div>',
+    )
+    head = "".join(doc("th", text) for text in ("State", "When (data of section 25.10)", "Bar", "Word and mark"))
+    table_rows = [
+        ("Live", "Status.mic = open, the buffer records", "Moves", "None. Loud while the peak mark is in the top cell."),
+        ("Muted", "Status.mic = muted: only silent packets, or only zeros, for 10 s", "Still, dashed", "Muted, the exclamation mark"),
+        ("Reconnecting", "Status.mic = reopening: a read error, or 2 s with no packet", "Still, dashed", "Reconnecting, the waiting mark"),
+        ("Cannot open", "Status.mic = failed: the open failed, a retry every 2 s", "Still, dashed", "Cannot open, the inverse cross"),
+        ("Buffer off", "Way 1: the buffer does not record (Off, or Auto with no game)", "Still, dashed", "Buffer off"),
+        ("Off", "audio.microphone = false", "Still, dashed", "Off"),
+        ("Not running", "The app has no connection to the recorder", "Still, dashed", "Not running"),
+    ]
+    table = "".join("<tr>" + "".join(doc("td", cell) for cell in cells) + "</tr>" for cells in table_rows)
+    body = (
+        doc("h1", "fn8 v2 components: mic level")
+        + doc(
+            "p",
+            "Settings > Audio gets the row Mic level, right below Mic device. The bar shows the sound that the buffer gets from the microphone, "
+            "10 times each second, so the owner sees that each clip gets the voice. The bar is not a control. "
+            'Add "#light" to the address for the light theme.',
+            "sheet-lead",
+        )
+        + doc("h2", "The bar: 30 cells of 2 dB, from -60 dB at the left to 0 dB at the right. The 3 hatched cells are above -6 dB: near the limit.")
+        + row(rows("Silence: the noise of a room lights 2 cells", mic_row("live", -57)))
+        + row(rows("Speech: the bar, the peak mark of the last 2 s, and the peak as a number", mic_row("live", -14, -9)))
+        + row(rows("A loud peak: the top cell is lit, and the inverse cell Loud shows while the peak mark is in it", mic_row("live", -3, -1)))
+        + row(rows("Only zeros: no cell is lit, and the number reads -60 dB. After 10 s the state is Muted.", mic_row("live", -60)))
+        + doc("h2", "Each state with no sound, with its tooltip: the frame of the bar is dashed")
+        + state("Muted", "muted")
+        + state("Reconnecting", "reconnecting")
+        + state("Cannot open", "failed")
+        + state("Buffer off (way 1)", "buffer-off")
+        + state("Microphone is off", "off")
+        + state("The recorder does not run", "not-running")
+        + doc("h2", "Motion: 1 word, then silence. 1 update each 100 ms. No CSS transition: each update sets the cells.")
+        + row(strip)
+        + doc("h2", "A change of Mic device: the recorder opens the new microphone")
+        + row(
+            frame("The old microphone", -22, -16),
+            specimen("Up to the first sound of the new one", f'<div class="setting-control" style="justify-content: flex-start">{mic_control("reconnecting")}</div>'),
+            frame("The new microphone", -26, -26),
+        )
+        + doc("h2", "Way 2 (question 1, B): the app reads the microphone while this page is open, also with the buffer off")
+        + row(rows("The tooltip says it", mic_row("live", -18, -12, tip=TIP_MIC_LEVEL_APP, source="app", tip_open=True), 56))
+        + doc("h2", "The states")
+        + f'<table class="sheet-table"><thead><tr>{head}</tr></thead><tbody>{table}</tbody></table>'
+    )
+    return page("Components: mic level", body, sheet=True)
+
+
+PAGES.update(
+    {
+        "settings-audio-mic": ("Settings: Audio, Mic level, speech", "The bar moves when you speak", settings_audio_mic),
+        "settings-audio-mic-silence": ("Settings: Audio, Mic level, silence", "The noise of the room", settings_audio_mic_silence),
+        "settings-audio-mic-loud": ("Settings: Audio, Mic level, loud", "A peak near the limit: Loud", settings_audio_mic_loud),
+        "settings-audio-mic-muted": ("Settings: Audio, Mic level, muted", "Only silence for 10 s", settings_audio_mic_muted),
+        "settings-audio-mic-reconnecting": ("Settings: Audio, Mic level, reconnecting", "The stream stopped, fn8 opens it again", settings_audio_mic_reconnecting),
+        "settings-audio-mic-cannot-open": ("Settings: Audio, Mic level, cannot open", "No microphone opens, a retry every 2 s", settings_audio_mic_cannot_open),
+        "settings-audio-mic-buffer-off": ("Settings: Audio, Mic level, buffer off", "Way 1: the bar moves only while the buffer records", settings_audio_mic_buffer_off),
+        "settings-audio-mic-off": ("Settings: Audio, Mic level, microphone off", "Microphone is off", settings_audio_mic_off),
+        "settings-audio-mic-app": ("Settings: Audio, Mic level, way 2", "The app reads the microphone while this page is open", settings_audio_mic_app),
+        "components-mic": ("Components: mic level", "The bar, each state, the motion, a device change and way 2", components_mic),
+    }
+)
+
+
 def index() -> str:
     links = "".join(
         f'<a href="{name}.html" data-doc><span><b>{title}</b><br><span class="dim">{note}</span></span><span class="dim">{name}.html</span></a>'
