@@ -3,9 +3,8 @@
 ## 0.1.479
 
 - Highlights work on more screen shapes: Valorant at 4:3 (stretched) and at 16:10, and Overwatch at 16:10. The 16:10 places are a first guess: the log says `(guess)` until a match proves them. Other shapes still show `No detection`.
-- A game picture with black bars above and below it shows `No detection` (black bars), as bars at the sides did.
 - The microphone comes back by itself when its stream stops during a session (for example when mixer software restarts its devices). Before, the `Mic` track stayed silent for the rest of the session.
-- When the window capture fails, fn8 records 1 monitor, never all monitors side by side.
+- When a game makes a new window (for example at the switch to exclusive fullscreen), fn8 finds it and records the window. If the window capture still fails, fn8 records 1 monitor, never all monitors side by side.
 
 ## 0.1.468
 
