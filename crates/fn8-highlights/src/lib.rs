@@ -2,17 +2,20 @@
 //! itself (`design/v2/spec.md` section 20, `docs/research/auto-clip-detector.md`,
 //! `docs/research/auto-clip-detector-overwatch.md`). Work packages WP-AC3
 //! (`docs/workplan/WP-AC3.md`), WP-AC11 (the rule of round 2), WP-AC13
-//! (`docs/workplan/WP-AC13.md`: the rule of round 3, sections 27 to 38) and WP-AC19
-//! (`docs/workplan/WP-AC19.md`: Overwatch 2).
+//! (`docs/workplan/WP-AC13.md`: the rule of round 3, sections 27 to 38), WP-AC19
+//! (`docs/workplan/WP-AC19.md`: Overwatch 2) and WP-AC21 (`docs/workplan/WP-AC21.md`: 4:3 and
+//! 16:10 frames).
 //!
 //! The owner (2026-12-07): "new feature: auto-clipping, how do existing  software implement it
 //! and how can we make it better?", then "Yes. fn8 may read this part of the picture." (the kill
 //! feed region, 2 times each second) and "Step 1 now: Kill, Multi-kill and Death." For Overwatch 2
-//! (2026-12-09): "Build it now." and "Yes, 4 times each second." (2 parts of the picture).
+//! (2026-12-09): "Build it now." and "Yes, 4 times each second." (2 parts of the picture). For
+//! other shapes (2026-12-11): "keep it to the most common matches, 4:3 and 16:10 should be added"
+//! and "can't we just guess where the ui is going to be?".
 //!
 //! This crate has no `unsafe`, no GPU code, no Windows call, no file access and no thread. The
-//! recorder reads the parts of the picture of the game that records from the GPU
-//! ([`GameDetector::parts`], at [`GameDetector::interval`]) and calls it.
+//! recorder reads the parts of the picture of the game that records from the GPU, at their
+//! place in the frame ([`GameDetector::place`], at [`GameDetector::interval`]) and calls it.
 //!
 //! # API
 //!
@@ -101,9 +104,25 @@
 //!   [`Cut::Down`] for the kill feed region of Valorant, [`Cut::Nearest`] for the parts of
 //!   Overwatch 2: each edge rounded to the nearest pixel), and the time between 2 samples
 //!   (`interval`: 0.5 s for Valorant, 0.25 s for Overwatch 2).
-//! - [`is_16_by_9`]`(width, height)`: test A of "No detection" (tolerance
-//!   [`ASPECT_TOLERANCE`]). Test B (black bars) runs inside the detector of Valorant; Overwatch 2
-//!   has test A only.
+//! - [`GameDetector::place`]`(width, height) -> Option<`[`Place`]`>`: test A of "No detection"
+//!   and the place of the parts (WP-AC21, `docs/research/auto-clip-shapes.md`). Each game has
+//!   its [`FrameShape`]s (`shapes`: `aspect`, `place`, `rule`, `status`), each matched within
+//!   [`ASPECT_TOLERANCE`]: Valorant 16:9 (`16:9`, `measured`), 4:3 (`fill`,
+//!   `measured, proxy`) and 16:10 (`fill`, `guess`); Overwatch 2 16:9 (`16:9`, `measured`) and
+//!   16:10 (`16:10`, `guess`). [`PlaceRule`]: `Fractions` (the parts at their fractions of a
+//!   16:9 frame, pixel for pixel as before WP-AC21), `Height` (the part of a 16:9 frame of the
+//!   same height, moved to the right edge) and `Width` (the part of a 16:9 frame of the same
+//!   width, fixed to the top or the bottom [`Edge`]). [`PlaceStatus`] has a `Display` for the
+//!   log. `None`: another shape (`picture_shape`). [`Place::rects`]: what the recorder reads,
+//!   the parts ([`Place::parts`]), then for a shape that is not 16:9 the 2 strips of the bar
+//!   test above and below the picture ([`Place::strips`]: the whole width, at most
+//!   [`BAR_STRIP_ROWS`] rows in the middle of the rows above y = (H - W x 9/16) / 2 and of the
+//!   same rows at the bottom). [`Place::span`] gives the columns of test B. [`Place::fits`]
+//!   compares the sizes of the pictures of a sample. [`GameDetector::shape_names`] gives the
+//!   aspects for a text. [`is_16_by_9`]`(width, height)`: the 16:9 shape alone.
+//! - Test B (black bars at the sides) runs inside the detector of Valorant, with its columns
+//!   from the place ([`KillFeedDetector::set_span`]). The bar test above and below runs in
+//!   [`GameWatch`] for each game with a place with strips. Both give the reason `black_bars`.
 //! - [`games`]: each game with a detector, for the list `Games` of Settings > Highlights
 //!   (Valorant, then Overwatch 2). [`GameDetector::has_work`]: a kind that the detector gives
 //!   has its switch on.
@@ -112,17 +131,20 @@
 //!   gives `Lost` in the place of `Watching` while a test of "No detection" fails.
 //!   `Switches::from(&config)` gives the 5 switches.
 //! - [`GameWatch::new`]`(&'static GameDetector)`: the one front of the recorder, for each game.
+//!   [`GameWatch::set_place`]`(Option<`[`Place`]`>)`: the place of the frames that come now
+//!   (`None`: the parts only, at the place of a 16:9 frame).
 //!   [`GameWatch::sample`]`(&[`[`FeedPicture`]`]) -> Result<&[(`[`Highlight`]`, `[`Evidence`]`)],
 //!   `[`PictureError`]`>` takes one picture of each part (in the order of `parts`, one capture
-//!   time) and gives the highlights with their numbers ([`Evidence`]: `Row`, `MultiKill` or
-//!   `Death`, each with a `Display` of 1 log line). [`GameWatch::log_only`]` -> &[`[`LogOnly`]`]`:
-//!   the things of the same sample for the log only (the second set of Valorant, the signs that
-//!   the rule of Overwatch 2 stopped). [`GameWatch::complete_before`],
-//!   [`GameWatch::no_detection`] (the black bar test; false for Overwatch 2),
-//!   [`GameWatch::layout_lost`] (Valorant, log only), [`GameWatch::reset`] (forgets the state,
-//!   keeps the counts) and [`GameWatch::take_totals`]` -> `[`Totals`] (the counts since the last
-//!   call, with a `Display` of 1 log line). A sample with a wrong count of pictures or with 2
-//!   capture times gives [`PictureError::Parts`].
+//!   time; with a place, then one picture of each strip) and gives the highlights with their
+//!   numbers ([`Evidence`]: `Row`, `MultiKill` or `Death`, each with a `Display` of 1 log
+//!   line). [`GameWatch::log_only`]` -> &[`[`LogOnly`]`]`: the things of the same sample for the
+//!   log only (the second set of Valorant, the signs that the rule of Overwatch 2 stopped).
+//!   [`GameWatch::complete_before`], [`GameWatch::no_detection`] (test B of Valorant, or the
+//!   bar test above and below), [`GameWatch::layout_lost`] (Valorant, log only),
+//!   [`GameWatch::reset`] (forgets the state, keeps the counts and the place) and
+//!   [`GameWatch::take_totals`]` -> `[`Totals`] (the counts since the last call, with a
+//!   `Display` of 1 log line). A sample with a wrong count of pictures, a size that is not the
+//!   size of the place, or 2 capture times gives [`PictureError::Parts`].
 //!
 //! Part 4, synthetic pictures for tests (Cargo feature `synthetic`, off by default, no
 //! dependency). The module `synthetic` draws kill feed pictures, so that the tests of the
@@ -190,6 +212,7 @@ mod lab;
 mod layout;
 mod overwatch;
 mod picture;
+mod place;
 mod region;
 mod rule;
 mod tracker;
@@ -210,6 +233,7 @@ pub use overwatch::{
     Stopped,
 };
 pub use picture::{FeedPicture, PictureError};
+pub use place::{BAR_STRIP_ROWS, Edge, FrameShape, Place, PlaceRule, PlaceStatus};
 pub use region::{
     ASPECT_TOLERANCE, Cut, FEED_REGION, FeedRegion, PicturePart, PixelRect, SAMPLE_INTERVAL,
     is_16_by_9,

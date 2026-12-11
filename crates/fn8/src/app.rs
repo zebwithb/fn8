@@ -50,9 +50,9 @@ use crate::health::{Verdict, Watchdog};
 use crate::highlights::auto::{AutoSaved, save_highlight};
 use crate::highlights::list::{ListDone, ListJob, ListThread, RecycleBin};
 use crate::highlights::state::{Detection, Work};
-use crate::highlights::worker::{Command as HighlightCommand, HighlightThread, Note};
+use crate::highlights::worker::{Command as HighlightCommand, HighlightThread, Note, TapSource};
 use crate::highlights::{
-    FLUSH_WAIT, KILL_FEED_GAME, OVERWATCH_GAME, RING_MARGIN, game_rects, parts_line,
+    FLUSH_WAIT, FrameSize, KILL_FEED_GAME, OVERWATCH_GAME, RING_MARGIN, game_rects, parts_line,
 };
 use crate::ipc::{IpcHost, IpcInput};
 use crate::out::say;
@@ -260,10 +260,11 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     // game that records: `LiveController::set_tap_game`), its thread, and the thread of the
     // list `Highlights`.
     let (tap, tap_receiver) = RegionTap::with_rects(SAMPLE_INTERVAL, |_, _| None);
+    let tap_frames = Arc::new(FrameSize::default());
     let notes_tx = event_tx.clone();
     let notes_wake = Arc::clone(&wake);
     let highlights = HighlightThread::start(
-        tap_receiver,
+        TapSource::new(tap_receiver, Arc::clone(&tap_frames)),
         Switches::from(&settings.highlights),
         Ticks::from_secs(i64::from(settings.seconds)),
         Arc::new(move |note: Note| {
@@ -367,6 +368,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         setup_cpu: Duration::ZERO,
         first_scan_pending,
         tap,
+        tap_frames,
         tap_game: None,
         highlights: Some(highlights),
         list: Some(list),
@@ -559,21 +561,28 @@ fn note_line(note: &Note) -> bool {
             true
         }
         Note::Region {
-            sizes, interval, ..
+            sizes,
+            place,
+            interval,
+            ..
         } => {
-            let list: Vec<String> = sizes.iter().map(|(w, h)| format!("{w}x{h}")).collect();
-            say!(
-                "Highlights: the tap reads {} {} as {} of {}, {} times each second.",
-                sizes.len(),
-                if sizes.len() == 1 { "part" } else { "parts" },
-                if sizes.len() == 1 {
-                    "a picture"
-                } else {
-                    "pictures"
-                },
-                list.join(" and "),
-                Ticks::PER_SECOND / interval.0.max(1)
-            );
+            if let Some(place) = place {
+                say!("{}", parts_line(place, *interval));
+            } else {
+                let list: Vec<String> = sizes.iter().map(|(w, h)| format!("{w}x{h}")).collect();
+                say!(
+                    "Highlights: the tap reads {} {} as {} of {}, {} times each second.",
+                    sizes.len(),
+                    if sizes.len() == 1 { "part" } else { "parts" },
+                    if sizes.len() == 1 {
+                        "a picture"
+                    } else {
+                        "pictures"
+                    },
+                    list.join(" and "),
+                    Ticks::PER_SECOND / interval.0.max(1)
+                );
+            }
             false
         }
         Note::Plan { .. } | Note::NoRegion { .. } | Note::Bars { .. } | Note::Described { .. } => {
@@ -1011,6 +1020,9 @@ struct LiveController {
     first_scan_pending: bool,
     /// The region tap of the highlights: each buffer of the run gets it.
     tap: RegionTap,
+    /// The frame size of the last call of the region function of the tap, for the detection
+    /// thread (the place of the parts of the pictures that follow).
+    tap_frames: Arc<FrameSize>,
     /// The game whose parts the tap reads now.
     tap_game: Option<&'static GameDetector>,
     /// The detection thread (`None` after the stop).
@@ -1372,8 +1384,8 @@ impl LiveController {
 
     /// The state of the highlights for the buffer that runs now (after a start, a switch or
     /// a stop): the game and its detector, the parts and the interval of the tap, the window
-    /// of a monitor capture, the log line of the read rectangles, and the work of the tap and
-    /// the thread.
+    /// of a monitor capture, and the work of the tap and the thread. The detection thread logs
+    /// the place of the parts for each frame size (`Note::Region`).
     fn watch_buffer(&mut self) {
         self.send_rule();
         let game = self.highlight_game();
@@ -1385,24 +1397,22 @@ impl LiveController {
         }
         let detector = game.as_deref().and_then(detector_for);
         self.set_tap_game(detector);
-        if self.detection.work() != Work::Sleep
-            && let (Some(rec), Some(detector)) = (&self.recorder, detector)
-        {
-            let (width, height) = rec.source_size();
-            say!("{}", parts_line(detector, width, height));
-        }
         self.check_window();
         self.apply_work();
     }
 
-    /// The detector of the game that records: the tap reads its parts at its interval (from
-    /// its next tick, with no new pipeline), and the detection thread makes its detector.
+    /// The detector of the game that records: the tap reads the rectangles of its place at its
+    /// interval (from its next tick, with no new pipeline), and the detection thread makes its
+    /// detector. The region function writes the frame size for the detection thread.
     fn set_tap_game(&mut self, detector: Option<&'static GameDetector>) {
         if let Some(detector) = detector
             && self.tap_game.map(|g| g.game) != Some(detector.game)
         {
-            self.tap
-                .set_rects(detector.interval, move |w, h| game_rects(detector, w, h));
+            let frames = Arc::clone(&self.tap_frames);
+            self.tap.set_rects(detector.interval, move |w, h| {
+                frames.set(w, h);
+                game_rects(detector, w, h)
+            });
             self.tap_game = Some(detector);
         }
         if let Some(thread) = &self.highlights {

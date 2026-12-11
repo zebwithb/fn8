@@ -388,13 +388,14 @@ fn gpu_two_kills_9_s_apart_give_kill_then_2_kills_that_replaces_it_and_f8_waits(
     }
 }
 
-/// WP-AC7, test 7: a synthetic video that is not 16:9 (1440x1080) gives the state `lost`
-/// with the reason `picture_shape`, and no clip, also when its kill feed shows 2 own kills.
+/// WP-AC7, test 7, with the shape of WP-AC21: a synthetic video of a shape that Valorant has
+/// no place for (2560x1080, 21:9) gives the state `lost` with the reason `picture_shape`, and
+/// no clip, also when its kill feed shows 2 own kills.
 #[test]
 #[ignore = "GPU: NVENC for about 25 s"]
-fn gpu_a_picture_that_is_not_16_by_9_gives_lost_picture_shape_and_no_clip() {
+fn gpu_a_21_by_9_picture_gives_lost_picture_shape_and_no_clip() {
     let config = "[highlights]\nenabled = true\nkill = true\ndeath = true\n";
-    let mut run = Run::start("shape", config, 25, &["--synthetic-size", "1440x1080"]);
+    let mut run = Run::start("shape", config, 25, &["--synthetic-size", "2560x1080"]);
     run.wait_line("Buffer on:", Duration::from_secs(20));
     let app = App::connect(&run.pipe);
     let mut seen = Vec::new();
@@ -416,8 +417,88 @@ fn gpu_a_picture_that_is_not_16_by_9_gives_lost_picture_shape_and_no_clip() {
         "{seen:?}"
     );
     assert!(!run.clips().join("Highlights").exists());
-    assert!(run.line_with("not 16:9").is_some());
+    assert!(
+        run.line_with("the frames are 2560x1080 (2.370), not 16:9, 4:3 or 16:10")
+            .is_some()
+    );
     assert!(run.line_with("Highlight:").is_none(), "no detector work");
+    assert!(run.line_with("Highlights: picture").is_none(), "no place");
+}
+
+/// WP-AC21: the synthetic kill feed of Valorant at 1440x1080 (4:3), read at the place `fill`
+/// (614x378 at (825, 75)), gives the highlights of 1920x1080: the clip `KILL`, then the clip
+/// `2 KILLS` that replaces it, with 2 marks within 0.6 s of the rows of the script, 2 own kills
+/// and 1 own death in the log, the log line of the place and its 2 strips, and no lost
+/// detection (the strips of the synthetic video are not black). The synthetic video draws its
+/// kill feed at the fractions of a 16:9 frame (460x378 at (979, 75)), inside the place: the
+/// CPU twin `highlights::tests::the_synthetic_video_at_4_by_3_gives_the_rows_of_the_script_at_the_place_fill`
+/// finds the rows of the script in the same pictures.
+#[test]
+#[ignore = "GPU: NVENC and the region tap for about 30 s"]
+fn gpu_a_4_by_3_picture_gives_the_highlights_of_16_by_9_at_the_place_fill() {
+    let config = "[highlights]\nenabled = true\nkill = true\n";
+    let mut run = Run::start("fill", config, 30, &["--synthetic-size", "1440x1080"]);
+    run.wait_line("Buffer on:", Duration::from_secs(20));
+    let mut app = App::connect(&run.pipe);
+    let mut seen = Vec::new();
+    app.send(&Request::GetStatus);
+    let status = app.wait(Duration::from_secs(5), &mut seen, |e| match e {
+        Event::Status(s) => Some(s.clone()),
+        _ => None,
+    });
+    assert_eq!(
+        status.highlights.state,
+        DetectionState::Watching,
+        "{status:?}"
+    );
+    let first = app.wait(Duration::from_secs(25), &mut seen, |e| match e {
+        Event::HighlightSaved { path, .. } => Some(path.clone()),
+        _ => None,
+    });
+    let (path, replaced) = app.wait(Duration::from_secs(20), &mut seen, |e| match e {
+        Event::HighlightSaved { path, replaced, .. } => Some((path.clone(), replaced.clone())),
+        _ => None,
+    });
+    assert_eq!(replaced, vec![first.clone()]);
+    assert_eq!(run.wait_exit(Duration::from_secs(40)), Some(0));
+    while let Ok(event) = app.events.try_recv() {
+        seen.push(event);
+    }
+    for line in run.lines_with("Highlight") {
+        println!("log: {line}");
+    }
+    assert!(
+        run.line_with(
+            "Highlights: picture 1440x1080 (1.333), place fill (measured, proxy): fn8 reads 1 part, 2 times each second: 614x378 at (825, 75). The bar test above and below reads 2 strips: 1440x8 at (0, 63), 1440x8 at (0, 1008)."
+        )
+        .is_some()
+    );
+    assert_eq!(run.lines_with("Highlight: Kill").len(), 2);
+    assert_eq!(run.lines_with("Highlight: Death").len(), 1);
+    assert!(run.line_with("(black_bars)").is_none());
+    assert!(run.line_with("(picture_shape)").is_none());
+
+    let library = run.library();
+    let row = library.highlights(&path).unwrap().unwrap();
+    assert_eq!(row.label, Some(HighlightLabel::Kills { count: 2 }));
+    assert_eq!(row.marks.len(), 2, "{row:?}");
+    let start = first_frame_number(&path) as f64 / f64::from(SyntheticSource::KILL_FEED_FPS);
+    let kills: Vec<usize> = SyntheticSource::KILL_FEED_SCRIPT
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row.3 == Some(HighlightKind::Kill))
+        .map(|(i, _)| i)
+        .collect();
+    for (mark, &index) in row.marks.iter().zip(&kills) {
+        let want = row_seconds(index, 0) - start;
+        let got = f64::from(mark.at_ms) / 1000.0;
+        println!("mark {:?} at {got:.3} s, the row at {want:.3} s", mark.kind);
+        assert_eq!(mark.kind, HighlightKind::Kill);
+        assert!(
+            (got - want).abs() <= MARK_TOLERANCE,
+            "mark at {got:.3} s, row at {want:.3} s"
+        );
+    }
 }
 
 /// The time of the first frame of sign `index` of the script of Overwatch 2, in seconds from
@@ -468,7 +549,7 @@ fn gpu_overwatch_a_multi_kill_line_gives_1_clip_3_kills_and_the_view_none() {
     assert_eq!(saved, 0, "1 clip only: {seen:?}");
     assert!(
         run.line_with(
-            "Highlights: fn8 reads 2 parts of the 1920x1080 picture, 4 times each second: 422x198 at (749, 729), 540x49 at (1267, 108)."
+            "Highlights: picture 1920x1080 (1.778), place 16:9 (measured): fn8 reads 2 parts, 4 times each second: 422x198 at (749, 729), 540x49 at (1267, 108)."
         )
         .is_some()
     );

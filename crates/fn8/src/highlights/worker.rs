@@ -16,10 +16,11 @@ use crossbeam_channel::{Receiver, Sender};
 use fn8_encode::{TapPicture, TapReceiver, TapSample};
 use fn8_highlights::{
     ClipPlan, ClipPlanner, Evidence, FeedPicture, GameDetector, GameWatch, Highlight, LogOnly,
-    MAX_PARTS, Switches, Totals,
+    MAX_PARTS, Place, Switches, Totals,
 };
 use fn8_types::Ticks;
 
+use crate::highlights::FrameSize;
 use crate::highlights::state::Work;
 
 /// After this time with no sample in an active work, the detector forgets its state (a stall
@@ -102,18 +103,22 @@ pub enum Note {
     /// at the end of the thread (when it read a sample).
     Totals(Totals),
     /// The pictures of the parts of frames of a new size, or the first pictures after a start
-    /// or a size that the tap did not read: the size of each picture, in the order of the parts.
-    /// `epoch`: as in [`Note::Plan`], so a fact of an old buffer does not change the state of a
-    /// new one.
+    /// or a size that the tap did not read: the size of each picture, in the order of the
+    /// rectangles of the tap, and the place of the frames (`None`: the source gave no frame
+    /// size, or the place of the frame size does not fit the pictures). `epoch`: as in
+    /// [`Note::Plan`], so a fact of an old buffer does not change the state of a new one.
     Region {
         /// The width and the height of each picture.
         sizes: Vec<(u32, u32)>,
+        /// The place of the parts in the frames ([`GameDetector::place`]).
+        place: Option<Place>,
         /// The interval of the samples of the game.
         interval: Ticks,
         /// The count of the flushes before it.
         epoch: u64,
     },
-    /// The tap reads no rectangle for frames of this size (they are not 16:9).
+    /// The tap reads no rectangle for frames of this size (a shape that the game has no place
+    /// for).
     NoRegion {
         /// The content width of the frames.
         width: u32,
@@ -163,6 +168,8 @@ pub struct Worker {
     /// The size of each picture of the last sample; empty after a start, a reset or a
     /// `NoRegion`.
     sizes: Vec<(u32, u32)>,
+    /// The frame size of the last sample, from the source.
+    frame: Option<(u32, u32)>,
     /// The last result of the black bar test.
     bars: bool,
     /// The last result of the layout test (log only).
@@ -185,6 +192,7 @@ impl Worker {
             length,
             work: Work::Sleep,
             sizes: Vec::new(),
+            frame: None,
             bars: false,
             layout: false,
             last_sample: None,
@@ -334,9 +342,17 @@ impl Worker {
         self.answer(now, notes);
     }
 
-    /// The pictures of the parts of one sample (new pictures, or the last ones again for a
-    /// `Repeat`), one for each part of the game, in their order.
-    pub fn picture(&mut self, pictures: &[FeedPicture], now: Instant, notes: &mut Vec<Note>) {
+    /// The pictures of one sample (new pictures, or the last ones again for a `Repeat`), one
+    /// for each rectangle that the tap reads, in their order, from frames of the size `frame`
+    /// (`None`: not known; the pictures are then the parts of the game only). A new size gives
+    /// the detector the place of the parts in the frame ([`GameWatch::set_place`]).
+    pub fn picture(
+        &mut self,
+        pictures: &[FeedPicture],
+        frame: Option<(u32, u32)>,
+        now: Instant,
+        notes: &mut Vec<Note>,
+    ) {
         if self.work == Work::Sleep {
             return;
         }
@@ -344,7 +360,8 @@ impl Worker {
             return;
         };
         self.last_sample = Some(now);
-        let new_size = self.sizes.len() != pictures.len()
+        let new_size = frame != self.frame
+            || self.sizes.len() != pictures.len()
             || self
                 .sizes
                 .iter()
@@ -357,8 +374,17 @@ impl Worker {
             self.sizes.clear();
             self.sizes
                 .extend(pictures.iter().map(|p| (p.width, p.height)));
+            self.frame = frame;
+            let mut place = None;
+            if let Some(watch) = &mut self.watch {
+                place = frame
+                    .and_then(|(width, height)| watch.game().place(width, height))
+                    .filter(|p| p.fits(self.sizes.iter().copied()));
+                watch.set_place(place);
+            }
             notes.push(Note::Region {
                 sizes: self.sizes.clone(),
+                place,
                 interval,
                 epoch: self.epoch,
             });
@@ -591,6 +617,11 @@ pub trait Samples: Send {
     fn waker(&self) -> Option<Arc<dyn Fn() + Send + Sync>> {
         None
     }
+    /// The size of the frames of the last [`Sample::Picture`] (`None`: not known; the
+    /// pictures are then the parts of the game only, at the place of a 16:9 frame).
+    fn frame(&self) -> Option<(u32, u32)> {
+        None
+    }
 }
 
 impl RegionImage for TapPicture {
@@ -613,7 +644,23 @@ impl RegionImage for TapPicture {
     }
 }
 
-impl Samples for TapReceiver {
+/// The samples of the region tap of the recorder, with the frame size of the last call of its
+/// region function ([`FrameSize`]: the region function of the tap writes it before the tap
+/// copies the pictures of that size).
+pub struct TapSource {
+    receiver: TapReceiver,
+    frames: Arc<FrameSize>,
+}
+
+impl TapSource {
+    /// The samples of `receiver`, with the frame size that the region function of its tap
+    /// writes into `frames`.
+    pub fn new(receiver: TapReceiver, frames: Arc<FrameSize>) -> TapSource {
+        TapSource { receiver, frames }
+    }
+}
+
+impl Samples for TapSource {
     type Image = TapPicture;
 
     fn recv(&mut self, timeout: Duration) -> Option<Sample<TapPicture>> {
@@ -621,7 +668,7 @@ impl Samples for TapReceiver {
     }
 
     fn recv_wait(&mut self, timeout: Option<Duration>) -> Option<Sample<TapPicture>> {
-        Some(match TapReceiver::recv_wait(self, timeout)? {
+        Some(match self.receiver.recv_wait(timeout)? {
             TapSample::Picture(picture) => Sample::Picture(picture),
             TapSample::Repeat { time } => Sample::Repeat(time),
             TapSample::NoRegion { width, height, .. } => Sample::NoRegion { width, height },
@@ -629,7 +676,11 @@ impl Samples for TapReceiver {
     }
 
     fn waker(&self) -> Option<Arc<dyn Fn() + Send + Sync>> {
-        Some(TapReceiver::waker(self))
+        Some(self.receiver.waker())
+    }
+
+    fn frame(&self) -> Option<(u32, u32)> {
+        self.frames.get()
     }
 }
 
@@ -648,6 +699,8 @@ pub fn run<S: Samples>(
 ) -> Duration {
     let has_waker = source.waker().is_some();
     let mut last: Option<S::Image> = None;
+    // The frame size of `last`.
+    let mut last_frame: Option<(u32, u32)> = None;
     let mut notes = Vec::new();
     let mut busy = Duration::ZERO;
     loop {
@@ -693,14 +746,18 @@ pub fn run<S: Samples>(
             started = Instant::now();
             match sample {
                 Some(Sample::Picture(picture)) => {
+                    last_frame = source.frame();
                     let image = last.insert(picture);
                     let pictures = image.pictures(image.time());
-                    worker.picture(pictures.as_slice(), started, &mut notes);
+                    worker.picture(pictures.as_slice(), last_frame, started, &mut notes);
                 }
                 Some(Sample::Repeat(time)) => match &last {
-                    Some(image) => {
-                        worker.picture(image.pictures(time).as_slice(), started, &mut notes)
-                    }
+                    Some(image) => worker.picture(
+                        image.pictures(time).as_slice(),
+                        last_frame,
+                        started,
+                        &mut notes,
+                    ),
                     None => worker.quiet(started, &mut notes),
                 },
                 Some(Sample::NoRegion { width, height }) => {
@@ -865,14 +922,7 @@ mod tests {
     /// The pictures of a kill feed: an own kill row at row place 0 from 10.0 s to 15.0 s, and
     /// one at row place 1 from 19.0 s to 24.0 s (9 s apart), as the samples of 2 each second.
     fn two_kills(at: f64) -> Canvas {
-        let mut canvas = Canvas::new(410, 252);
-        if (10.0..15.0).contains(&at) {
-            canvas.kill_row(0);
-        }
-        if (19.0..24.0).contains(&at) {
-            canvas.kill_row(1);
-        }
-        canvas
+        two_kills_at(at, (410, 252))
     }
 
     /// The sample times from `from` to `to` (not included), 2 each second.
@@ -896,7 +946,7 @@ mod tests {
         for &t in samples {
             let canvas = picture(t);
             let mut notes = Vec::new();
-            worker.picture(&[canvas.picture(secs(t))], now, &mut notes);
+            worker.picture(&[canvas.picture(secs(t))], None, now, &mut notes);
             out.extend(notes.into_iter().map(|n| (t, n)));
         }
         out
@@ -1129,7 +1179,7 @@ mod tests {
         for t in times(0.0, 30.0) {
             let canvas = weak(t);
             let mut new = Vec::new();
-            worker.picture(&[canvas.picture(secs(t))], now, &mut new);
+            worker.picture(&[canvas.picture(secs(t))], None, now, &mut new);
             // The rule has no row, so nothing waits.
             let watch = worker.watch.as_ref().unwrap();
             assert_eq!(watch.complete_before(), secs(t) + Ticks(1));
@@ -1286,6 +1336,7 @@ mod tests {
             let mut notes = Vec::new();
             worker.picture(
                 &[notice.picture(secs(t)), band.picture(secs(t))],
+                Some((1920, 1080)),
                 now,
                 &mut notes,
             );
@@ -1333,6 +1384,7 @@ mod tests {
             regions,
             [&Note::Region {
                 sizes: vec![(422, 198), (540, 49)],
+                place: detector_for("Overwatch").unwrap().place(1920, 1080),
                 interval: Ticks::from_millis(250),
                 epoch: 0,
             }]
@@ -1349,6 +1401,129 @@ mod tests {
         assert_eq!(plans[0].1.label, HighlightLabel::Kills { count: 3 });
         assert_eq!(plans[0].1.marks().len(), 3);
         assert_eq!(plans[0].1.end, secs(11.0) + WAIT);
+    }
+
+    /// The kill feed of [`two_kills`] at a frame of `frame`: a canvas at the size of the place
+    /// of Valorant, then each strip of the place in the gray `strip(t)` (BGRA). Feeds the
+    /// samples at `times` to `worker` with the frame size and gives each note with its time.
+    fn feed_at(
+        worker: &mut Worker,
+        frame: (u32, u32),
+        samples: &[f64],
+        picture: impl Fn(f64, (u32, u32)) -> Canvas,
+        strip: impl Fn(f64) -> u8,
+    ) -> Vec<(f64, Note)> {
+        let place = detector_for("VALORANT")
+            .unwrap()
+            .place(frame.0, frame.1)
+            .unwrap();
+        let part = place.parts()[0];
+        let now = Instant::now();
+        let mut out = Vec::new();
+        for &t in samples {
+            let canvas = picture(t, (part.width, part.height));
+            let strips: Vec<(Vec<u8>, u32, u32)> = place
+                .strips()
+                .iter()
+                .map(|r| {
+                    let v = strip(t);
+                    (
+                        [v, v, v, 255].repeat((r.width * r.height) as usize),
+                        r.width,
+                        r.height,
+                    )
+                })
+                .collect();
+            let mut pictures = vec![canvas.picture(secs(t))];
+            pictures.extend(strips.iter().map(|(bgra, w, h)| FeedPicture {
+                bgra,
+                width: *w,
+                height: *h,
+                stride: *w as usize * 4,
+                at: secs(t),
+            }));
+            let mut notes = Vec::new();
+            worker.picture(&pictures, Some(frame), now, &mut notes);
+            out.extend(notes.into_iter().map(|n| (t, n)));
+        }
+        out
+    }
+
+    /// [`two_kills`] in a canvas of `size`.
+    fn two_kills_at(at: f64, (w, h): (u32, u32)) -> Canvas {
+        let mut canvas = Canvas::new(w, h);
+        if (10.0..15.0).contains(&at) {
+            canvas.kill_row(0);
+        }
+        if (19.0..24.0).contains(&at) {
+            canvas.kill_row(1);
+        }
+        canvas
+    }
+
+    /// The place of the first `Region` note and the count of its pictures.
+    fn region(notes: &[(f64, Note)]) -> (Option<Place>, usize) {
+        notes
+            .iter()
+            .find_map(|(_, n)| match n {
+                Note::Region { place, sizes, .. } => Some((*place, sizes.len())),
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    /// WP-AC21: a 4:3 frame (1440x1080) gives the place `fill` and the 2 strips in its
+    /// `Region` note, and the kill feed at that place gives the highlights and the plans of a
+    /// 16:9 frame (1920x1080). The bar tests do not fire.
+    #[test]
+    fn a_4_by_3_frame_gives_the_place_fill_and_the_highlights_of_16_by_9() {
+        let run = |frame| {
+            let mut worker = watching(kill_on());
+            feed_at(&mut worker, frame, &times(0.0, 30.0), two_kills_at, |_| 100)
+        };
+        let wide = run((1920, 1080));
+        let fill = run((1440, 1080));
+        let (place, pictures) = region(&wide);
+        assert_eq!((place.unwrap().shape.place, pictures), ("16:9", 1));
+        let (place, pictures) = region(&fill);
+        assert_eq!((place.unwrap().shape.place, pictures), ("fill", 3));
+        assert_eq!(highlights(&fill).len(), 2);
+        assert_eq!(highlights(&wide), highlights(&fill));
+        assert_eq!(plans(&fill).len(), 2);
+        assert_eq!(plans(&wide), plans(&fill));
+        assert!(!fill.iter().any(|(_, n)| matches!(n, Note::Bars { .. })));
+    }
+
+    /// WP-AC21: black strips above and below while the kill feed moves (a 16:9 picture in a
+    /// 4:3 frame, the setting `Letterbox`) give `Note::Bars` after 10 s: the state is then
+    /// `Lost` with `black_bars`.
+    #[test]
+    fn black_strips_above_and_below_give_the_note_of_the_black_bars() {
+        let moving = |t: f64, (w, h): (u32, u32)| {
+            let mut canvas = Canvas::new(w, h);
+            let seed = (t * 2.0) as u32;
+            for y in (0..252).step_by(6) {
+                for x in (0..410).step_by(6) {
+                    let v = ((x as u32 * 31 + y as u32 * 17 + seed * 101) % 200) as u8 + 30;
+                    canvas.fill(x, y, x + 6, y + 6, [v, v, v]);
+                }
+            }
+            canvas
+        };
+        let mut worker = watching(kill_on());
+        let notes = feed_at(&mut worker, (1440, 1080), &times(0.0, 15.0), moving, |_| 0);
+        let bars: Vec<(f64, bool)> = notes
+            .iter()
+            .filter_map(|(t, n)| match n {
+                Note::Bars { bars, .. } => Some((*t, *bars)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(bars, [(9.5, true)]);
+        // The same pictures with strips that are not black: no note.
+        let mut worker = watching(kill_on());
+        let notes = feed_at(&mut worker, (1440, 1080), &times(0.0, 15.0), moving, |_| 60);
+        assert!(!notes.iter().any(|(_, n)| matches!(n, Note::Bars { .. })));
     }
 
     /// WP-AC19, test 14: a line in a view gives its stopped note (log only) and no highlight
@@ -1802,7 +1977,7 @@ mod tests {
         let (_tap, receiver) = RegionTap::with_rects(SAMPLE_INTERVAL, |_, _| None);
         let (notes_tx, _notes) = crossbeam_channel::unbounded();
         let thread = HighlightThread::start(
-            receiver,
+            TapSource::new(receiver, Arc::new(FrameSize::default())),
             kill_on(),
             Ticks::from_secs(30),
             Arc::new(move |note| {

@@ -82,16 +82,37 @@ pub struct PicturePart {
 }
 
 impl PicturePart {
-    /// The pixels of the part in a frame of `width` x `height`.
+    /// The pixels of the part in a frame of `width` x `height`, at the fractions of the frame
+    /// (the place of a 16:9 frame).
     pub fn pixels(&self, width: u32, height: u32) -> PixelRect {
-        match self.cut {
-            Cut::Down(region) => region.pixels(width, height),
+        self.cut
+            .pixels_in((f64::from(width), f64::from(height)), (0.0, 0.0))
+    }
+}
+
+impl Cut {
+    /// The pixels of the cut in a picture of `basis` (width, height, not rounded) whose top
+    /// left corner is at `offset` in the frame. A [`Cut::Down`] rounds each value down (float
+    /// errors below 1e-6 of a pixel do not count), a [`Cut::Nearest`] rounds each edge to the
+    /// nearest pixel (a tie to the even pixel). With the basis of the frame and no offset this
+    /// is [`PicturePart::pixels`].
+    pub(crate) fn pixels_in(&self, basis: (f64, f64), offset: (f64, f64)) -> PixelRect {
+        let (bw, bh) = basis;
+        let (dx, dy) = offset;
+        match *self {
+            Cut::Down(region) => {
+                let down = |v: f64| (v + 1e-6).floor().max(0.0) as u32;
+                PixelRect {
+                    x: down(bw * region.x + dx),
+                    y: down(bh * region.y + dy),
+                    width: down(bw * region.width),
+                    height: down(bh * region.height),
+                }
+            }
             Cut::Nearest([x0, y0, x1, y1]) => {
-                let edge = |size: u32, fraction: f64| {
-                    (f64::from(size) * fraction).round_ties_even().max(0.0) as u32
-                };
-                let (left, top) = (edge(width, x0), edge(height, y0));
-                let (right, bottom) = (edge(width, x1), edge(height, y1));
+                let edge = |v: f64| v.round_ties_even().max(0.0) as u32;
+                let (left, top) = (edge(bw * x0 + dx), edge(bh * y0 + dy));
+                let (right, bottom) = (edge(bw * x1 + dx), edge(bh * y1 + dy));
                 PixelRect {
                     x: left,
                     y: top,
@@ -101,21 +122,39 @@ impl PicturePart {
             }
         }
     }
+
+    /// The left edge and the width of the cut as fractions of the width of a 16:9 frame (not
+    /// rounded).
+    pub(crate) fn x_fractions(&self) -> (f64, f64) {
+        match *self {
+            Cut::Down(region) => (region.x, region.width),
+            Cut::Nearest([x0, _, x1, _]) => (x0, x1 - x0),
+        }
+    }
 }
 
-/// The largest relative difference between the aspect of a capture and 16:9 that still counts as
-/// 16:9 (1%). 1366x768 (0.05% off) is 16:9. 16:10 (10% off), 4:3 and 21:9 are not.
+/// The largest relative difference between the aspect of a capture and the aspect of a shape
+/// (16:9, 4:3, 16:10) that still counts as that shape (1%). 1366x768 (0.05% off) is 16:9.
+/// 16:10 is 10% off 16:9, and 4:3 is 17% off 16:10.
 pub const ASPECT_TOLERANCE: f64 = 0.01;
 
-/// Test A of "No detection" (research document, section 5): true if a capture of `width` x
-/// `height` is 16:9 within [`ASPECT_TOLERANCE`]. The detector reads fixed fractions of a 16:9
-/// frame, so the recorder shows "No detection" for a capture that is not 16:9.
-pub fn is_16_by_9(width: u32, height: u32) -> bool {
-    if width == 0 || height == 0 {
+/// True if a capture of `width` x `height` has the aspect `shape` (width, height) within
+/// [`ASPECT_TOLERANCE`].
+pub(crate) fn has_aspect(width: u32, height: u32, shape: (u32, u32)) -> bool {
+    if width == 0 || height == 0 || shape.0 == 0 || shape.1 == 0 {
         return false;
     }
     let aspect = f64::from(width) / f64::from(height);
-    (aspect / (16.0 / 9.0) - 1.0).abs() <= ASPECT_TOLERANCE
+    let want = f64::from(shape.0) / f64::from(shape.1);
+    (aspect / want - 1.0).abs() <= ASPECT_TOLERANCE
+}
+
+/// True if a capture of `width` x `height` is 16:9 within [`ASPECT_TOLERANCE`]. Each detector
+/// reads a 16:9 frame at the fractions of its parts; the other shapes that a detector reads
+/// are in [`crate::GameDetector::shapes`], and [`crate::GameDetector::place`] is test A of
+/// "No detection".
+pub fn is_16_by_9(width: u32, height: u32) -> bool {
+    has_aspect(width, height, (16, 9))
 }
 
 #[cfg(test)]

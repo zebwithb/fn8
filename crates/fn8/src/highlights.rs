@@ -20,11 +20,12 @@ pub mod list;
 pub mod state;
 pub mod worker;
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use fn8_capture::Rect;
 use fn8_encode::TapRects;
-use fn8_highlights::{GameDetector, is_16_by_9};
+use fn8_highlights::{GameDetector, Place, PlaceStatus};
 use fn8_types::Ticks;
 
 /// The ring of a buffer with `Save highlights` on keeps this much video more than the clip
@@ -43,21 +44,19 @@ pub const OVERWATCH_GAME: &str = "Overwatch";
 pub const FLUSH_WAIT: Duration = Duration::from_millis(500);
 
 /// The rectangles that the region tap reads in frames of `width` x `height` for `game`: the
-/// parts of the picture of its detector ([`GameDetector::parts`]), in their order, or `None`
-/// for frames that are not 16:9 (the tap then gives `NoRegion`, and the state is `Lost` with
-/// `picture_shape`).
+/// rectangles of its place ([`GameDetector::place`]: the parts of its detector, in their order,
+/// then the 2 strips of the bar test above and below for a frame that is not 16:9), or `None`
+/// for a frame of a shape that the game has no place for (the tap then gives `NoRegion`, and
+/// the state is `Lost` with `picture_shape`).
 pub fn game_rects(game: &GameDetector, width: u32, height: u32) -> Option<TapRects> {
-    if !is_16_by_9(width, height) {
-        return None;
-    }
+    let place = game.place(width, height)?;
     let mut rects = [Rect {
         left: 0,
         top: 0,
         right: 0,
         bottom: 0,
     }; fn8_highlights::MAX_PARTS];
-    for (rect, part) in rects.iter_mut().zip(game.parts) {
-        let p = part.pixels(width, height);
+    for (rect, p) in rects.iter_mut().zip(place.rects()) {
         *rect = Rect {
             left: p.x,
             top: p.y,
@@ -65,30 +64,70 @@ pub fn game_rects(game: &GameDetector, width: u32, height: u32) -> Option<TapRec
             bottom: p.y + p.height,
         };
     }
-    TapRects::new(&rects[..game.parts.len()])
+    TapRects::new(&rects[..place.rects().len()])
 }
 
-/// The log line of the parts that the tap reads for `game` in frames of `width` x `height`,
-/// for example `Highlights: fn8 reads 2 parts of the 1920x1080 picture, 4 times each second:
-/// 422x198 at (749, 729), 540x49 at (1267, 108).`
-pub fn parts_line(game: &GameDetector, width: u32, height: u32) -> String {
-    let Some(rects) = game_rects(game, width, height) else {
-        return format!(
-            "Highlights: the picture is {width}x{height}, not 16:9: fn8 reads no part of it."
+/// The content size of the frames of the last call of the region function of the tap
+/// ([`game_rects`]), for the detection thread: it gives the place of the pictures that the tap
+/// copies after that call. The video thread writes it, the detection thread reads it.
+#[derive(Debug, Default)]
+pub struct FrameSize(AtomicU64);
+
+impl FrameSize {
+    /// The frames are `width` x `height`.
+    pub fn set(&self, width: u32, height: u32) {
+        self.0.store(
+            (u64::from(width) << 32) | u64::from(height),
+            Ordering::Release,
         );
+    }
+
+    /// The size of [`FrameSize::set`], or `None` before the first call (or for a size of 0).
+    pub fn get(&self) -> Option<(u32, u32)> {
+        let value = self.0.load(Ordering::Acquire);
+        let (width, height) = ((value >> 32) as u32, value as u32);
+        (width > 0 && height > 0).then_some((width, height))
+    }
+}
+
+/// The log line of a place, 1 time for each capture size (numbers only), for example
+/// `Highlights: picture 1440x1080 (1.333), place fill (measured, proxy): fn8 reads 1 part, 2
+/// times each second: 614x378 at (825, 75). The bar test above and below reads 2 strips:
+/// 1440x8 at (0, 63), 1440x8 at (0, 1008).` A place with the status `guess` says so in a
+/// second sentence, so that the first live match at that shape checks it.
+pub fn parts_line(place: &Place, interval: Ticks) -> String {
+    let list = |rects: &[fn8_highlights::PixelRect]| {
+        rects
+            .iter()
+            .map(|r| format!("{}x{} at ({}, {})", r.width, r.height, r.x, r.y))
+            .collect::<Vec<_>>()
+            .join(", ")
     };
-    let rects = rects.as_slice();
-    let list: Vec<String> = rects
-        .iter()
-        .map(|r| format!("{}x{} at ({}, {})", r.width(), r.height(), r.left, r.top))
-        .collect();
-    let rate = Ticks::PER_SECOND / game.interval.0.max(1);
-    format!(
-        "Highlights: fn8 reads {} {} of the {width}x{height} picture, {rate} times each second: {}.",
-        rects.len(),
-        if rects.len() == 1 { "part" } else { "parts" },
-        list.join(", ")
-    )
+    let parts = place.parts();
+    let rate = Ticks::PER_SECOND / interval.0.max(1);
+    let mut line = format!(
+        "Highlights: picture {}x{} ({:.3}), place {} ({}): fn8 reads {} {}, {rate} times each second: {}.",
+        place.width,
+        place.height,
+        place.aspect(),
+        place.shape.place,
+        place.shape.status,
+        parts.len(),
+        if parts.len() == 1 { "part" } else { "parts" },
+        list(parts)
+    );
+    let strips = place.strips();
+    if !strips.is_empty() {
+        line.push_str(&format!(
+            " The bar test above and below reads {} strips: {}.",
+            strips.len(),
+            list(strips)
+        ));
+    }
+    if place.shape.status == PlaceStatus::Guess {
+        line.push_str(" The place is a guess: no match at this shape proves it yet.");
+    }
+    line
 }
 
 #[cfg(test)]
@@ -109,64 +148,97 @@ mod tests {
         detector_for(OVERWATCH_GAME).unwrap()
     }
 
-    /// The tap reads the region of the research document in 16:9 frames, and nothing in
-    /// frames of another shape.
-    #[test]
-    fn the_tap_reads_the_kill_feed_of_16_by_9_frames_only() {
-        let feed_rect = |w, h| game_rects(valorant(), w, h).map(|r| r.as_slice()[0]);
-        let rect = feed_rect(2560, 1440).unwrap();
-        assert_eq!(
-            (rect.left, rect.top, rect.width(), rect.height()),
-            (1740, 100, 819, 504)
-        );
-        let rect = feed_rect(1920, 1080).unwrap();
-        assert_eq!(
-            (rect.left, rect.top, rect.width(), rect.height()),
-            (1305, 75, 614, 378)
-        );
-        assert!(rect.right <= 1920 && rect.bottom <= 1080);
-        assert_eq!(
-            game_rects(valorant(), 1920, 1080).unwrap().as_slice().len(),
-            1
-        );
-        assert_eq!(feed_rect(1440, 1080), None);
-        assert_eq!(feed_rect(1920, 1200), None);
-        assert_eq!(feed_rect(0, 0), None);
+    /// The rectangles of a game at a frame size: (width, height, left, top) of each.
+    fn rects(game: &GameDetector, w: u32, h: u32) -> Option<Vec<(u32, u32, u32, u32)>> {
+        game_rects(game, w, h).map(|r| {
+            r.as_slice()
+                .iter()
+                .map(|r| (r.width(), r.height(), r.left, r.top))
+                .collect()
+        })
     }
 
-    /// WP-AC19, part C: the tap reads the 2 parts of Overwatch 2 with the yes of the owner in
-    /// 16:9 frames (nothing else), and the log line names each rectangle and the rate.
+    /// WP-AC21: the tap reads the kill feed region of a 16:9 frame as before, the place `fill`
+    /// of a 4:3 and of a 16:10 frame with the 2 strips of the bar test above and below, and
+    /// nothing in a frame of another shape (21:9, 5:4).
+    #[test]
+    fn the_tap_reads_the_place_of_each_shape_of_valorant() {
+        assert_eq!(
+            rects(valorant(), 2560, 1440).unwrap(),
+            [(819, 504, 1740, 100)]
+        );
+        assert_eq!(
+            rects(valorant(), 1920, 1080).unwrap(),
+            [(614, 378, 1305, 75)]
+        );
+        assert_eq!(
+            rects(valorant(), 1440, 1080).unwrap(),
+            [(614, 378, 825, 75), (1440, 8, 0, 63), (1440, 8, 0, 1008)]
+        );
+        assert_eq!(
+            rects(valorant(), 1920, 1200).unwrap(),
+            [(682, 420, 1237, 84), (1920, 8, 0, 26), (1920, 8, 0, 1166)]
+        );
+        assert_eq!(rects(valorant(), 2560, 1080), None);
+        assert_eq!(rects(valorant(), 1280, 1024), None);
+        assert_eq!(rects(valorant(), 0, 0), None);
+    }
+
+    /// WP-AC19, part C, and WP-AC21: the tap reads the 2 parts of Overwatch 2 with the yes of
+    /// the owner at their fractions of a 16:9 frame, at the place `16:10` of a 16:10 frame
+    /// with the 2 strips, and nothing in a 4:3 frame. The log line names the size, the place,
+    /// its status, each rectangle and the rate.
     #[test]
     fn the_tap_reads_the_2_parts_of_overwatch() {
-        let rects = |w, h| {
-            game_rects(overwatch(), w, h).map(|r| {
-                r.as_slice()
-                    .iter()
-                    .map(|r| (r.width(), r.height(), r.left, r.top))
-                    .collect::<Vec<_>>()
-            })
-        };
         assert_eq!(
-            rects(1920, 1080).unwrap(),
+            rects(overwatch(), 1920, 1080).unwrap(),
             [(422, 198, 749, 729), (540, 49, 1267, 108)]
         );
         assert_eq!(
-            rects(2560, 1440).unwrap(),
+            rects(overwatch(), 2560, 1440).unwrap(),
             [(564, 264, 998, 972), (719, 65, 1690, 144)]
         );
-        assert_eq!(rects(1920, 1200), None);
         assert_eq!(
-            parts_line(overwatch(), 1920, 1080),
-            "Highlights: fn8 reads 2 parts of the 1920x1080 picture, 4 times each second: 422x198 at (749, 729), 540x49 at (1267, 108)."
+            rects(overwatch(), 1920, 1200).unwrap(),
+            [
+                (422, 198, 749, 849),
+                (540, 49, 1267, 108),
+                (1920, 8, 0, 26),
+                (1920, 8, 0, 1166)
+            ]
+        );
+        assert_eq!(rects(overwatch(), 1440, 1080), None);
+        assert_eq!(rects(overwatch(), 2560, 1080), None);
+        let line =
+            |game: &GameDetector, w, h| parts_line(&game.place(w, h).unwrap(), game.interval);
+        assert_eq!(
+            line(overwatch(), 1920, 1080),
+            "Highlights: picture 1920x1080 (1.778), place 16:9 (measured): fn8 reads 2 parts, 4 times each second: 422x198 at (749, 729), 540x49 at (1267, 108)."
         );
         assert_eq!(
-            parts_line(valorant(), 2560, 1440),
-            "Highlights: fn8 reads 1 part of the 2560x1440 picture, 2 times each second: 819x504 at (1740, 100)."
+            line(valorant(), 2560, 1440),
+            "Highlights: picture 2560x1440 (1.778), place 16:9 (measured): fn8 reads 1 part, 2 times each second: 819x504 at (1740, 100)."
         );
         assert_eq!(
-            parts_line(overwatch(), 1920, 1200),
-            "Highlights: the picture is 1920x1200, not 16:9: fn8 reads no part of it."
+            line(valorant(), 1440, 1080),
+            "Highlights: picture 1440x1080 (1.333), place fill (measured, proxy): fn8 reads 1 part, 2 times each second: 614x378 at (825, 75). The bar test above and below reads 2 strips: 1440x8 at (0, 63), 1440x8 at (0, 1008)."
         );
+        assert_eq!(
+            line(overwatch(), 1920, 1200),
+            "Highlights: picture 1920x1200 (1.600), place 16:10 (guess): fn8 reads 2 parts, 4 times each second: 422x198 at (749, 849), 540x49 at (1267, 108). The bar test above and below reads 2 strips: 1920x8 at (0, 26), 1920x8 at (0, 1166). The place is a guess: no match at this shape proves it yet."
+        );
+        assert!(line(valorant(), 1920, 1200).contains("place fill (guess)"));
+    }
+
+    /// The frame size goes from the video thread to the detection thread whole.
+    #[test]
+    fn the_frame_size_keeps_both_numbers() {
+        let size = FrameSize::default();
+        assert_eq!(size.get(), None);
+        size.set(1920, 1200);
+        assert_eq!(size.get(), Some((1920, 1200)));
+        size.set(u32::MAX, 1);
+        assert_eq!(size.get(), Some((u32::MAX, 1)));
     }
 
     /// The pixels that the tap reads from a frame drawn with `fills` at `width` x `height`:
@@ -378,5 +450,51 @@ mod tests {
             .map(|(_, at)| *at)
             .collect();
         assert_eq!(kills[1] - kills[0], Ticks::from_secs(9));
+    }
+
+    /// WP-AC21, the CPU twin of the GPU test `gpu_a_4_by_3_picture_gives_the_highlights_of_16_by_9_at_the_place_fill`:
+    /// the synthetic video at 1440x1080 (its kill feed at the fractions of a 16:9 frame,
+    /// 460x378 at (979, 75), inside the place `fill` 614x378 at (825, 75)), cut to the 3
+    /// rectangles of the tap, gives the own rows of the script at their times in 2 periods, as
+    /// at 1920x1080. The bar tests do not fire.
+    #[test]
+    fn the_synthetic_video_at_4_by_3_gives_the_rows_of_the_script_at_the_place_fill() {
+        let fps = u64::from(SyntheticSource::KILL_FEED_FPS);
+        let period = SyntheticSource::KILL_FEED_PERIOD;
+        let (width, height) = (1440, 1080);
+        let mut watch = fn8_highlights::GameWatch::new(valorant());
+        watch.set_place(valorant().place(width, height));
+        let mut fills = Vec::new();
+        let mut got = Vec::new();
+        for frame in (0..2 * period).step_by((fps / 2) as usize) {
+            SyntheticSource::kill_feed_fills(width, height, frame, &mut fills);
+            let pictures = tap_pictures(valorant(), width, height, &fills);
+            assert_eq!(pictures.len(), 3);
+            let at = Ticks(frame as i64 * Ticks::PER_SECOND / fps as i64);
+            let pictures: Vec<FeedPicture> = pictures
+                .iter()
+                .map(|(bgra, w, h)| FeedPicture {
+                    bgra,
+                    width: *w,
+                    height: *h,
+                    stride: *w as usize * 4,
+                    at,
+                })
+                .collect();
+            let found = watch.sample(&pictures).unwrap();
+            got.extend(found.iter().map(|(h, _)| (h.kind, h.at)));
+            assert!(!watch.no_detection(), "black bars at frame {frame}");
+        }
+        let want: Vec<(HighlightKind, Ticks)> = (0..2)
+            .flat_map(|p| {
+                SyntheticSource::KILL_FEED_SCRIPT
+                    .iter()
+                    .filter_map(move |&(from, _, _, kind)| {
+                        let frame = from + p * period;
+                        kind.map(|k| (k, Ticks(frame as i64 * Ticks::PER_SECOND / fps as i64)))
+                    })
+            })
+            .collect();
+        assert_eq!(got, want);
     }
 }
