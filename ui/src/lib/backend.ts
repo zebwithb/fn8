@@ -226,6 +226,13 @@ export interface Backend {
   checkGameFolder(path: string): Promise<boolean>;
   /** The active microphones. Opens no microphone. */
   listInputDevices(): Promise<InputDevice[]>;
+  /**
+   * The mic meter of Settings > Audio (WP-U15, way 2). `true`: the app reads the microphone of the
+   * config and sends the event `mic_level` 10 times each second. The page asks every 5 s; the stream
+   * closes 15 s after the last ask. `false`: the stream closes at once. Opens no stream while
+   * `Microphone` is off or the window is hidden or minimized.
+   */
+  watchMic(on: boolean): Promise<void>;
   /** `null`: the user cancelled. */
   pickFolder(start: string | null): Promise<string | null>;
   /** The full path of the chosen program. `null`: the user cancelled. */
@@ -323,6 +330,7 @@ const tauriBackend: Backend = {
   gamePrograms: () => invoke("game_programs"),
   checkGameFolder: (path) => invoke("check_game_folder", { path }),
   listInputDevices: () => invoke("list_input_devices"),
+  watchMic: (on) => invoke("watch_mic", { on }),
   pickFolder: (start) => invoke("pick_folder", { start }),
   pickProgram: () => invoke("pick_program"),
   onEvent(handler) {

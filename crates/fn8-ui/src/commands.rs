@@ -22,6 +22,7 @@ use crate::error::BackendError;
 use crate::export_queue::ExportQueue;
 use crate::highlights::{HighlightGame, HighlightsUsage};
 use crate::log_export::LogExportError;
+use crate::mic_level::{MicWatch, wanted_microphone};
 use crate::pc_check::{PcCheck, PcChecks, WindowsSettingsPage};
 use crate::types::{
     AppInfo, ClipCopy, ClipFilter, DeletedClip, ExportPrediction, ExportPredictionRequest,
@@ -913,6 +914,35 @@ pub fn check_game_folder(path: PathBuf) -> bool {
 #[tauri::command(async)]
 pub fn list_input_devices(state: State<'_, AppState>) -> CommandResult<Vec<InputDevice>> {
     text(state.backend().list_input_devices())
+}
+
+/// The row `Mic level` of Settings > Audio asks for the level of the microphone (`on: true`,
+/// every 5 s while the page shows) or stops it (`on: false`). With the window hidden or
+/// minimized, or `Microphone` off, the stream closes ([`crate::mic_level`]).
+#[tauri::command(async)]
+pub fn watch_mic(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    mic: State<'_, MicWatch>,
+    on: bool,
+) -> CommandResult<()> {
+    if !on {
+        mic.stop();
+        return Ok(());
+    }
+    let audio = match state.backend().read_config() {
+        Ok(config) => config.audio,
+        Err(err) => {
+            mic.stop();
+            return Err(err.to_string());
+        }
+    };
+    let shown = window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(true);
+    mic.ask(
+        wanted_microphone(on, shown, &audio),
+        std::time::Instant::now(),
+    );
+    Ok(())
 }
 
 /// The graphics cards of the PC with their encoders, for the row `GPU`. Opens no encoder.

@@ -40,10 +40,10 @@ use fn8_ui::{
     AppInfo, Backend, BackendError, ClipCopy, ClipFilter, ClipList, ClipSort, DeletedClip,
     ExportOutput, ExportPrediction, ExportPredictionRequest, ExportRequest, ExportState,
     ExportTarget, ExportTask, GameProgram, GameScan, GpuInfo, HighlightGame, HighlightsUsage,
-    HotkeyTestResult, InputDevice, JobKind, LibraryClip, LogExport, LogExportError, MockBackend,
-    PcCheck, QueuedExport, RealBackend, RealPaths, RunningProgram, SpeakerChange, SpeakerEdit,
-    SplitSummary, StorageUsage, SubtitlesRequest, SubtitlesStart, SubtitlesStep, SubtitlesTask,
-    TrackAudio, UiEvent, UpdateInfo, predict_export_budget,
+    HotkeyTestResult, InputDevice, JobKind, LibraryClip, LogExport, LogExportError, MicHealth,
+    MockBackend, PcCheck, QueuedExport, RealBackend, RealPaths, RunningProgram, SpeakerChange,
+    SpeakerEdit, SplitSummary, StorageUsage, SubtitlesRequest, SubtitlesStart, SubtitlesStep,
+    SubtitlesTask, TrackAudio, UiEvent, UpdateInfo, predict_export_budget,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -1220,6 +1220,15 @@ fn fixtures_match_the_rust_types() {
             thumb: PathBuf::from(
                 r"C:\Users\Sam\AppData\Local\fn8\thumbs\3f9a1c27b84e60d5a2c1e9f07b3d8a46.jpg",
             ),
+        },
+        // WP-U15: the mic meter of the app, while Settings > Audio shows (spec section 25).
+        UiEvent::MicLevel {
+            health: MicHealth::Open,
+            peak_db: -9,
+        },
+        UiEvent::MicLevel {
+            health: MicHealth::Reopening,
+            peak_db: -60,
         },
     ];
     let info = AppInfo {

@@ -23,6 +23,7 @@ import updateInfoFixture from "./fixtures/update_info.json";
 import { codeToVk, fileStem, folderOf, mbps, vkLabel } from "./format";
 import { entryFits, normalize, scanGameOf } from "./games";
 import { type MockGame, MockGames } from "./mock_games";
+import { MockMic } from "./mock_mic";
 import {
   capVictims,
   expiringClips,
@@ -523,6 +524,8 @@ export class MockBackend implements Backend {
   private detectors: HighlightGame[] = MOCK_HIGHLIGHT_GAMES;
   /** The cached picture of each clip that has one (the `thumbs` hook only). */
   private thumbs = new Map<string, string>();
+  /** The mic meter of the mock (WP-U15): invented readings while Settings > Audio asks. The checks use `paused` and `send`. */
+  readonly mic = new MockMic((event) => this.emit(event));
 
   /** `scenario`: a name of `SCENARIOS`. `theme`: the `ui.theme` of the mock config. */
   constructor(scenario: string | null = null, theme: string | null = null) {
@@ -2135,6 +2138,10 @@ export class MockBackend implements Backend {
 
   async listInputDevices(): Promise<InputDevice[]> {
     return structuredClone(inputDevicesFixture);
+  }
+
+  async watchMic(on: boolean): Promise<void> {
+    this.mic.watch(on, this.config.audio.microphone);
   }
 
   /** The scan: the launcher games, and one game for each folder in a library of `games.folders`. */

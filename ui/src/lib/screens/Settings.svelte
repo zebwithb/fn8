@@ -9,6 +9,7 @@
   import InfoBar from "../components/InfoBar.svelte";
   import KeysList from "../components/KeysList.svelte";
   import Mark, { type MarkKind } from "../components/Mark.svelte";
+  import MicLevel from "../components/MicLevel.svelte";
   import Menu, { type MenuItem } from "../components/Menu.svelte";
   import Segmented from "../components/Segmented.svelte";
   import Select from "../components/Select.svelte";
@@ -19,6 +20,7 @@
   import { newEdits } from "../edits";
   import { codeToVk, format, gb, isFunctionKey, limitMb, mbps, reservedKeyName, versionText, vkLabel } from "../format";
   import { FOLDER_TITLE, LogExporter, type LogExportView, LOGS_TIP, pressTime, pressView, shortPath, zipText } from "../logs";
+  import { TIP_MICROPHONE } from "../mic_level";
   import PcFindings from "../components/PcFindings.svelte";
   import { countFindings, LEVELS, sortFindings, TIP_FOUND, TIP_LAST_RUN, TITLE_RUN } from "../pc_check";
   import { downloadPercent, FAILED_TIPS } from "../subtitles";
@@ -802,7 +804,7 @@
           {#snippet microphone()}
             <Switch aria="Microphone" checked={c.audio.microphone} onchange={(on) => update((next) => (next.audio.microphone = on))} />
           {/snippet}
-          {@render row("Microphone", "Adds the microphone, which fn8 opens only while the buffer is on.", microphone)}
+          {@render row("Microphone", TIP_MICROPHONE, microphone)}
           {#snippet micDevice()}
             {#if micMissing}<Mark kind="warning" />{/if}
             <Select
@@ -818,6 +820,7 @@
             micMissing ? "This microphone is not connected, so fn8 records the default device." : "The microphone that fn8 adds to each clip.",
             micDevice,
           )}
+          <MicLevel microphone={c.audio.microphone} device={c.audio.microphone_device} />
           {#snippet loudness()}
             <Switch
               aria="Loudness"
