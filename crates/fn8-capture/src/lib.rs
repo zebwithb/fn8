@@ -14,6 +14,10 @@
 //!   (`AdapterInfo { description, vendor_id, luid, dedicated_video_memory }`), for the GPU
 //!   list of the app.
 //! - `CaptureTarget::{Monitor(isize), Window(isize)}` (`HMONITOR` or `HWND` value).
+//! - `game_window(pid, current) -> Option<isize>`: the current main window of a game process
+//!   for the window capture (`current` while it is still one, else the largest visible
+//!   top-level window that is not a tool window). `choose_game_window(&[WindowInfo], pid,
+//!   current)` is the rule, `top_windows()` the list of the desktop.
 //! - `CaptureSession::start(device, target, options, on_frame) -> Result<CaptureSession, CaptureError>`:
 //!   free-threaded frame pool with 2 buffers, border off, cursor from options,
 //!   `MinUpdateInterval` = half the output frame interval when the property exists.
@@ -57,6 +61,7 @@ mod monitor;
 mod pacer;
 mod region;
 mod synthetic;
+mod window;
 
 pub use capture::{
     CaptureOptions, CaptureSession, CaptureTarget, CapturedFrame, UpdateIntervalRatio,
@@ -73,3 +78,4 @@ pub use monitor::{
 pub use pacer::{FrameDecision, Pacer, Tick, TickAction};
 pub use region::{RegionPicture, RegionReader};
 pub use synthetic::{OverwatchRow, OverwatchSign, SyntheticMode, SyntheticSource};
+pub use window::{WindowInfo, choose_game_window, game_window, top_windows};

@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use crossbeam_channel::{Receiver, Sender, select};
-use fn8_capture::{CaptureTarget, SyntheticMode, qpc_now};
+use fn8_capture::{CaptureTarget, SyntheticMode, game_window, qpc_now};
 use fn8_encode::{PipelineStats, RegionTap};
 use fn8_highlights::{ClipPlan, GameDetector, LogOnly, SAMPLE_INTERVAL, Switches, detector_for};
 use fn8_input::{FULLSCREEN_SLACK_PX, GameWatcher, HotkeyListener, Rect};
@@ -59,7 +59,7 @@ use crate::out::say;
 use crate::press::{PressLog, PressTarget, SaveStart, on_save_key};
 use crate::recorder::{
     AudioInput, Fault, Health, Recorder, RecorderConfig, SYNTHETIC_SIZE, VideoInput,
-    monitor_of_window, release_device,
+    WindowFallback, monitor_of_window, release_device,
 };
 use crate::save::{
     CutClip, NoClip, PendingTracks, SaveTarget, SavedClip, cut_clip, save_clip_file,
@@ -365,6 +365,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         buffer_restarts: 0,
         last_open: None,
         told_larger: None,
+        game_window: None,
         setup_cpu: Duration::ZERO,
         first_scan_pending,
         tap,
@@ -1013,6 +1014,10 @@ struct LiveController {
     /// The game process whose window larger than its monitor fn8 reported, so it reports it
     /// once.
     told_larger: Option<u32>,
+    /// The game window of the buffer: the window that the buffer captures, or whose monitor
+    /// it records. It differs from `ArmedGame::hwnd` when the game made a new window after
+    /// it armed (WP-R5).
+    game_window: Option<isize>,
     /// The CPU time of the setup: the start, and the first scan of the installed games (a
     /// one-time cost). The rest is the cost of the run.
     setup_cpu: Duration,
@@ -1045,7 +1050,7 @@ struct LiveController {
 impl LiveController {
     fn start_recorder(&mut self, target: BufferTarget) -> anyhow::Result<BufferStatus> {
         let cursor = self.settings.cursor;
-        let (name, video, game_pid) = match &target {
+        let (name, video, armed) = match &target {
             BufferTarget::Synthetic => {
                 let (name, mode) = if self.settings.kill_feed {
                     (KILL_FEED_GAME, SyntheticMode::KillFeed)
@@ -1066,14 +1071,16 @@ impl LiveController {
                 None,
             ),
             BufferTarget::Game(game) => {
+                // The game can have made a new window since it armed: its handle is stale.
+                let window = game_window(game.pid, game.hwnd).unwrap_or(game.hwnd);
                 let target = match self.settings.capture_mode {
-                    CaptureMode::Window => self.window_target(game),
-                    CaptureMode::Monitor => monitor_of_window(game.hwnd),
+                    CaptureMode::Window => self.window_target(game, window),
+                    CaptureMode::Monitor => monitor_of_window(window),
                 };
                 (
                     game.name.clone(),
                     VideoInput::Capture { target, cursor },
-                    Some(game.pid),
+                    Some((game.pid, window)),
                 )
             }
         };
@@ -1082,7 +1089,7 @@ impl LiveController {
         } else {
             AudioInput::Live {
                 config: self.settings.audio.clone(),
-                game_pid,
+                game_pid: armed.map(|(pid, _)| pid),
             }
         };
         // The tap is off before the change, so that one detector never gets the pictures of
@@ -1111,6 +1118,14 @@ impl LiveController {
                 return Err(e);
             }
         };
+        let game_window = match (&target, armed) {
+            (BufferTarget::Game(game), Some((_, window))) => {
+                let window = recorder.window().unwrap_or(window);
+                say_window_change(game, window, &recorder);
+                Some(window)
+            }
+            _ => None,
+        };
         let status = BufferStatus {
             label: buffer_label(&name, &recorder),
             audio_label: recorder.audio_label().to_string(),
@@ -1131,6 +1146,7 @@ impl LiveController {
             self.previous = Some(previous);
         }
         self.target = Some(target);
+        self.game_window = game_window;
         self.retry_at = None;
         self.buffer_name = name;
         self.video_failed = false;
@@ -1151,12 +1167,13 @@ impl LiveController {
         Ok(status)
     }
 
-    /// The capture of the window of `game`, or of its monitor when the client area is larger
-    /// than the monitor (WP-R3, item 6). Such a window gave no frame in each measured
-    /// session, and the switch after 3 s lost the clip ("Older clips are lost"): the monitor
-    /// records from the start, and fn8 says why once for each game process.
-    fn window_target(&mut self, game: &ArmedGame) -> CaptureTarget {
-        match client_and_monitor(game.hwnd) {
+    /// The capture of `window` (the current window of `game`), or of its monitor when the
+    /// client area is larger than the monitor (WP-R3, item 6). Such a window gave no frame in
+    /// each measured session, and the switch after 3 s lost the clip ("Older clips are
+    /// lost"): the monitor records from the start, and fn8 says why once for each game
+    /// process.
+    fn window_target(&mut self, game: &ArmedGame, window: isize) -> CaptureTarget {
+        match client_and_monitor(window) {
             Some((client, monitor)) if exceeds_monitor(client, monitor) => {
                 if self.told_larger != Some(game.pid) {
                     self.told_larger = Some(game.pid);
@@ -1169,9 +1186,9 @@ impl LiveController {
                         monitor.bottom - monitor.top
                     );
                 }
-                monitor_of_window(game.hwnd)
+                monitor_of_window(window)
             }
-            _ => CaptureTarget::Window(game.hwnd),
+            _ => CaptureTarget::Window(window),
         }
     }
 
@@ -1420,9 +1437,9 @@ impl LiveController {
         }
     }
 
-    /// The game of a buffer that records a monitor, while the highlights know the game (a game
-    /// in exclusive fullscreen records the monitor).
-    fn monitor_game(&self) -> Option<&ArmedGame> {
+    /// The window of the game of a buffer that records a monitor, while the highlights know
+    /// the game (a game in exclusive fullscreen records the monitor).
+    fn monitor_window(&self) -> Option<isize> {
         match (&self.recorder, &self.target) {
             (Some(rec), Some(BufferTarget::Game(game)))
                 if !matches!(
@@ -1433,7 +1450,7 @@ impl LiveController {
                     }
                 ) && self.detection.game().is_some() =>
             {
-                Some(game)
+                Some(self.game_window.unwrap_or(game.hwnd))
             }
             _ => None,
         }
@@ -1443,8 +1460,8 @@ impl LiveController {
     /// game has no focus: the game closes, and the monitor shows the desktop until the game
     /// ends. A game that made its window again has the focus, so it is not gone.
     fn window_gone(&self) -> bool {
-        self.monitor_game()
-            .is_some_and(|game| client_and_monitor(game.hwnd).is_none())
+        self.monitor_window()
+            .is_some_and(|window| client_and_monitor(window).is_none())
             && !self.games.armed_has_focus()
     }
 
@@ -1454,9 +1471,7 @@ impl LiveController {
     /// of the game is gone ([`Self::window_gone`]) the tap and the detection thread stop, with
     /// no change of the state.
     fn check_window(&mut self) {
-        let rect = self
-            .monitor_game()
-            .map(|game| client_and_monitor(game.hwnd));
+        let rect = self.monitor_window().map(client_and_monitor);
         let fills = rect.is_none_or(|opt| {
             opt.is_none_or(|(client, monitor)| window_fills_monitor(client, monitor))
         });
@@ -2877,6 +2892,35 @@ fn client_size(hwnd: isize) -> Option<(u32, u32)> {
 /// `Overwatch (window)`.
 fn buffer_label(name: &str, recorder: &Recorder) -> String {
     format!("{name} ({})", recorder.capture_label())
+}
+
+/// The one log line of a game window that fn8 found again (WP-R5): the handle of the armed
+/// game, the window that the buffer uses, and whether its window capture started. Writes
+/// nothing when the handle did not change and no window capture failed.
+fn say_window_change(game: &ArmedGame, window: isize, recorder: &Recorder) {
+    let failed = matches!(recorder.fallback(), Some(WindowFallback::StartFailed(_)));
+    if window == game.hwnd && !failed {
+        return;
+    }
+    let started = matches!(
+        recorder.video_input(),
+        VideoInput::Capture {
+            target: CaptureTarget::Window(_),
+            ..
+        }
+    );
+    let new = if window == game.hwnd {
+        "none".to_string()
+    } else {
+        format!("Window({window})")
+    };
+    tracing::info!(
+        "game window of {} (process {}): old Window({}), new {new}, window capture started: {}",
+        game.name,
+        game.pid,
+        game.hwnd,
+        if started { "yes" } else { "no" }
+    );
 }
 
 /// The console line for the game that the buffer records next.

@@ -12,7 +12,7 @@ use fn8_audio::{
     AudioCapture, AudioError, AudioPlan, AudioTarget, SilenceFiller, SourceKind, TrackSink,
 };
 pub use fn8_capture::monitor_of_window;
-use fn8_capture::{CaptureTarget, GpuDevice, SyntheticMode, qpc_now};
+use fn8_capture::{CaptureTarget, GpuDevice, SyntheticMode, game_window, qpc_now};
 use fn8_encode::{
     EncodeError, EncoderFamily, EncoderSettings, PipelineStats, RateControl, RegionTap,
     VideoPipeline,
@@ -174,6 +174,15 @@ impl RecorderConfig {
             self.encode.audio_bitrate
         } else {
             0
+        }
+    }
+
+    /// The game process: the process of the live game audio (`AudioInput::Live`), the one
+    /// place where the config names it. `None` for synthetic audio.
+    fn game_pid(&self) -> Option<u32> {
+        match &self.audio {
+            AudioInput::Live { game_pid, .. } => *game_pid,
+            _ => None,
         }
     }
 }
@@ -516,6 +525,8 @@ pub struct Recorder {
     /// Why the GPU of `advanced.gpu` is not used, or `None`.
     gpu_note: Option<String>,
     fallback: Option<WindowFallback>,
+    /// The game window of the run ([`Recorder::window`]).
+    window: Option<isize>,
     /// Why the profile wanted AV1 and the video runs H.264, or `None`.
     no_av1: Option<String>,
     no_frame: NoFrameWatch,
@@ -570,6 +581,15 @@ impl Recorder {
             None => ring.clone(),
         };
         let mut fallback = None;
+        // The game window of the run: the captured window, or the window whose monitor the
+        // video records after a fallback.
+        let mut window = match config.video {
+            VideoInput::Capture {
+                target: CaptureTarget::Window(hwnd),
+                ..
+            } => Some(hwnd),
+            _ => None,
+        };
         let plan = VideoPlan {
             device: &device,
             config: &config,
@@ -577,28 +597,54 @@ impl Recorder {
             rate,
             tap,
         };
-        let opened = match plan.open(config.video, true, &video_sink) {
-            Ok(opened) => opened,
+        let (opened, input) = match plan.open(config.video, true, &video_sink) {
+            Ok(opened) => (opened, config.video),
             Err(e) if e.is::<NoVideoEncoder>() => return Err(e),
             Err(e) => match config.video {
                 VideoInput::Capture {
                     target: CaptureTarget::Window(hwnd),
                     cursor,
                 } => {
-                    let reason = WindowFallback::StartFailed(format!("{e:#}"));
-                    tracing::warn!("{reason}; fn8 captures the monitor of the window");
-                    let monitor = VideoInput::Capture {
-                        target: monitor_of_window(hwnd),
-                        cursor,
-                    };
-                    fallback = Some(reason);
-                    let opened = plan.open(monitor, true, &video_sink)?;
-                    config.video = monitor;
-                    opened
+                    let mut error = e;
+                    // The handle can be stale: the game made a new window (WP-R5).
+                    let new = config
+                        .game_pid()
+                        .and_then(|pid| game_window(pid, hwnd))
+                        .filter(|&new| new != hwnd);
+                    let mut opened = None;
+                    if let Some(new) = new {
+                        tracing::warn!(
+                            "the window capture of Window({hwnd}) did not start ({error:#}); fn8 tries the current window of the game, Window({new})"
+                        );
+                        window = Some(new);
+                        let input = VideoInput::Capture {
+                            target: CaptureTarget::Window(new),
+                            cursor,
+                        };
+                        match plan.open(input, true, &video_sink) {
+                            Ok(started) => opened = Some((started, input)),
+                            Err(e) if e.is::<NoVideoEncoder>() => return Err(e),
+                            Err(e) => error = e,
+                        }
+                    }
+                    match opened {
+                        Some(opened) => opened,
+                        None => {
+                            let reason = WindowFallback::StartFailed(format!("{error:#}"));
+                            tracing::warn!("{reason}; fn8 captures the monitor of the window");
+                            let monitor = VideoInput::Capture {
+                                target: monitor_of_window(window.unwrap_or(hwnd)),
+                                cursor,
+                            };
+                            fallback = Some(reason);
+                            (plan.open(monitor, true, &video_sink)?, monitor)
+                        }
+                    }
                 }
                 _ => return Err(e),
             },
         };
+        config.video = input;
         let OpenedVideo {
             video,
             settings,
@@ -630,6 +676,7 @@ impl Recorder {
             rate,
             gpu_note,
             fallback,
+            window,
             no_av1,
             no_frame: NoFrameWatch::new(now),
             tap: tap.cloned(),
@@ -663,6 +710,14 @@ impl Recorder {
     /// Why a window capture became a monitor capture, or `None`.
     pub fn fallback(&self) -> Option<&WindowFallback> {
         self.fallback.as_ref()
+    }
+
+    /// The game window of the run: the window that the video captures, or the window whose
+    /// monitor it records after a fallback. A window that the start found again (the game
+    /// made a new window) replaces the window of the config. `None` for a monitor or a
+    /// synthetic input.
+    pub fn window(&self) -> Option<isize> {
+        self.window
     }
 
     /// The capture mode for the console and the tray: `window`, `monitor`,
