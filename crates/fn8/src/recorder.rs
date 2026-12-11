@@ -11,6 +11,7 @@ use anyhow::Context;
 use fn8_audio::{
     AudioCapture, AudioError, AudioPlan, AudioTarget, SilenceFiller, SourceKind, TrackSink,
 };
+pub use fn8_capture::monitor_of_window;
 use fn8_capture::{CaptureTarget, GpuDevice, SyntheticMode, qpc_now};
 use fn8_encode::{
     EncodeError, EncoderFamily, EncoderSettings, PipelineStats, RateControl, RegionTap,
@@ -28,7 +29,6 @@ use fn8_types::media::{
     VideoStreamInfo,
 };
 use windows::Win32::Foundation::HWND;
-use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
 use windows::Win32::UI::WindowsAndMessaging::IsWindow;
 
 use crate::source_tracks::{RingTracks, TRACK_RING_MARGIN};
@@ -312,13 +312,6 @@ fn new_device(gpu: Option<&str>) -> anyhow::Result<(GpuDevice, Option<String>)> 
         }
     }
     Ok((device, note))
-}
-
-/// The monitor that shows most of window `hwnd`, as a capture target.
-pub fn monitor_of_window(hwnd: isize) -> CaptureTarget {
-    // SAFETY: plain query; MONITOR_DEFAULTTONEAREST returns a monitor also for a stale handle.
-    let monitor = unsafe { MonitorFromWindow(HWND(hwnd as *mut c_void), MONITOR_DEFAULTTONEAREST) };
-    CaptureTarget::Monitor(monitor.0 as isize)
 }
 
 /// True while window `hwnd` exists.

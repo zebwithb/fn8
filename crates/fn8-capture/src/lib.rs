@@ -53,6 +53,7 @@ mod clock;
 mod convert;
 mod device;
 mod error;
+mod monitor;
 mod pacer;
 mod region;
 mod synthetic;
@@ -66,6 +67,9 @@ pub use device::{
     AdapterInfo, DeviceLock, GPU_THREAD_PRIORITY_MAX, GPU_THREAD_PRIORITY_MIN, GpuDevice, adapters,
 };
 pub use error::CaptureError;
+pub use monitor::{
+    MonitorChoice, MonitorInfo, ScreenRect, choose_monitor, monitor_of_window, monitors,
+};
 pub use pacer::{FrameDecision, Pacer, Tick, TickAction};
 pub use region::{RegionPicture, RegionReader};
 pub use synthetic::{OverwatchRow, OverwatchSign, SyntheticMode, SyntheticSource};
