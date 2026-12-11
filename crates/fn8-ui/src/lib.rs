@@ -193,6 +193,14 @@
 //!   picture sends [`UiEvent::ThumbReady`] `{ path, thumb }` (JSON type `thumb_ready`; `path` is
 //!   the clip of the card). [`Backend::thumb_folder`] is the folder that the asset protocol
 //!   serves (not recursive). The mock makes no pictures.
+//! - Mic level (WP-U15, `design/v2/spec.md` section 25, way 2): [`mic_level`]. The command
+//!   `watch_mic(on: bool)`: with `on` true, the window visible and `audio.microphone` on, the
+//!   app opens its own capture stream on the microphone of the config
+//!   ([`fn8_audio::MicMeter`]) and sends [`UiEvent::MicLevel`] `{ health, peak_db }` (JSON type
+//!   `mic_level`; [`MicHealth`] `open | muted | reopening | failed`) for each window of 100
+//!   ms. The page asks every 5 s; the stream closes 15 s after the last ask
+//!   ([`mic_level::MIC_LEASE`]), and at once on `on: false`, a new device (it opens again on
+//!   it), a hide or a minimize of the window, and the exit of the app.
 //!
 //! The frontend lives in `ui/`. `ui/src/lib/types.ts` mirrors the JSON of
 //! these types, and `tests/contract.rs` writes the fixtures that its tests read.
@@ -213,6 +221,7 @@ pub mod games;
 pub mod gpus;
 pub mod highlights;
 pub mod log_export;
+pub mod mic_level;
 pub mod pc_check;
 pub mod pc_facts;
 pub mod real;
@@ -245,9 +254,10 @@ pub use types::{
     AppInfo, ClipCopy, ClipFilter, ClipSort, DeletedClip, EditedVersion, ExportOutput,
     ExportPrediction, ExportPredictionRequest, ExportRequest, ExportState, ExportTarget, FileFacts,
     GameProgram, GameScan, GpuInfo, HotkeyTestResult, InputDevice, JobKind, LibraryClip, LogExport,
-    QueuedExport, RunningProgram, SpeakerChange, SpeakerEdit, SplitSummary, StorageUsage,
-    SubtitlesRequest, SubtitlesStart, SubtitlesStep, TrackAudio, UI_EVENT, UiEvent, UpdateInfo,
-    edits_match, has_edits, predict_export_budget, profile_encoding, screen_hash, vk_to_label,
+    MicHealth, QueuedExport, RunningProgram, SpeakerChange, SpeakerEdit, SplitSummary,
+    StorageUsage, SubtitlesRequest, SubtitlesStart, SubtitlesStep, TrackAudio, UI_EVENT, UiEvent,
+    UpdateInfo, edits_match, has_edits, predict_export_budget, profile_encoding, screen_hash,
+    vk_to_label,
 };
 
 /// Start the window with the [`RealBackend`] of the current Windows user.
@@ -305,6 +315,12 @@ pub fn run_with_backend(
             }
 
             let handle = app.handle().clone();
+            let mic_handle = handle.clone();
+            app.manage(mic_level::MicWatch::real(move |event| {
+                if let Err(err) = mic_handle.emit(UI_EVENT, event) {
+                    tracing::warn!("cannot send the mic level to the window: {err}");
+                }
+            }));
             let sink: EventSink = Arc::new(move |event: UiEvent| {
                 match &event {
                     // The tray of the recorder: the app handles it, the window never gets it.
@@ -391,7 +407,15 @@ pub fn run_with_backend(
                         apply_window_icon(&window);
                     }
                 }
+                // A minimized window shows no page: the mic meter closes its stream (spec
+                // section 25.7 rule 7). The page asks again when the window comes back.
+                tauri::WindowEvent::Resized(_) => {
+                    if window.is_minimized().unwrap_or(false) {
+                        window.state::<mic_level::MicWatch>().stop();
+                    }
+                }
                 tauri::WindowEvent::CloseRequested { api, .. } => {
+                    window.state::<mic_level::MicWatch>().stop();
                     let queue = window.state::<AppState>();
                     let rule = window.state::<CloseRule>();
                     if rule.on_close(queue.exports().has_unfinished()) == CloseAction::Hide {
@@ -489,6 +513,7 @@ pub fn run_with_backend(
             commands::game_programs,
             commands::check_game_folder,
             commands::list_input_devices,
+            commands::watch_mic,
             commands::list_gpus,
             commands::pick_folder,
             commands::pick_program,
@@ -501,6 +526,7 @@ pub fn run_with_backend(
     app.run(|app, event| {
         if let tauri::RunEvent::Exit = event {
             app.state::<AppState>().exports().shutdown();
+            app.state::<mic_level::MicWatch>().stop();
             app.state::<AppState>().backend().shutdown_subtitle_model();
         }
     });
@@ -523,6 +549,7 @@ fn exit_from_tray(handle: &tauri::AppHandle) {
         return;
     }
     tracing::info!("Exit in the tray of the recorder: the app closes after its export jobs");
+    handle.state::<mic_level::MicWatch>().stop();
     if let Some(window) = handle.get_webview_window("main")
         && let Err(err) = window.hide()
     {

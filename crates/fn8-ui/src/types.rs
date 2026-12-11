@@ -439,6 +439,30 @@ pub enum UiEvent {
     },
     /// A background library scan added or removed clips on disk: the library refreshes.
     LibraryChanged,
+    /// The mic meter of the app read 1 window of 100 ms (WP-U15, `design/v2/spec.md` section 25,
+    /// way 2): about 10 events each second while Settings > Audio shows and asks for them
+    /// ([`crate::mic_level::MicWatch`]).
+    MicLevel {
+        /// The state of the capture stream of the app.
+        health: MicHealth,
+        /// The peak of the window in dB below full scale, rounded, from -60 to 0 (-60 for only
+        /// zeros, and in each state other than [`MicHealth::Open`]).
+        peak_db: i8,
+    },
+}
+
+/// The state of the capture stream of the mic meter (`design/v2/spec.md` section 25.10).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MicHealth {
+    /// The stream gives packets: the bar moves.
+    Open,
+    /// Only silent packets or only zero samples for 10 s: `Muted`.
+    Muted,
+    /// The first open, or a stop up to the first packet after it: `Reconnecting`.
+    Reopening,
+    /// The last open failed, and the meter tries again every 2 s: `Cannot open`.
+    Failed,
 }
 
 impl UiEvent {

@@ -5234,7 +5234,7 @@ Added to the `Keys` list of the editor (`EDITOR_KEYS` and `WORKSPACE_KEYS`, righ
 
 ## 25. Mic level: a bar in Settings > Audio that moves when you speak (WP-D18)
 
-Status: proposal, waiting for the owner (questions in section 25.13). Nothing is built.
+Status: built with way 2 (WP-U15). The owner answered the 3 questions of section 25.13 on 2026-12-11. Where this section names way 1 (the recorder), way 2 is correct for the build: the app reads the microphone while Settings > Audio shows.
 
 The owner said on 2026-12-11, in this order: "would also like to see if there's a microphone regression, seemingly, a lot of my recent clips don't pick up my microphone anymore", then "also would like to add a mic check". In a form the owner then chose only "A level bar in Settings > Audio that moves when you speak". The owner did NOT choose: a warning when the mic gives no sound, a line in PC check, a 5 s test recording.
 
@@ -5438,6 +5438,19 @@ Each question has the recommendation first (`A`).
 | 1 | Where does the level come from? | Way 1: the recorder. The bar shows exactly what each clip gets. With the buffer off, the bar is still and reads `Buffer off`. | `B`: Way 2: the app opens the microphone while Settings > Audio is open, also with the buffer off. Windows shows its microphone mark then. The bar can move while the clips stay silent. `C`: Both: the recorder while the buffer records, the app while it is off. |
 | 2 | The number at the left of the bar (`-9 dB`)? | Keep it: it tells a quiet room (`-57 dB`) from a stream of only zeros (`-60 dB`). | `B`: No number: only the bar. |
 | 3 | The look and the 5 new words (`Mic level`, `Loud`, `Muted`, `Reconnecting`, `Cannot open`)? | Yes | `B`: Change: say which. |
+
+The owner's answers (2026-12-11):
+
+1. Question 1: "B: the app opens the mic while Settings > Audio is open, also with the buffer off. It can move while clips stay silent." Way 2 is the chosen way. It is not the recommended way 1, and not both (C).
+2. Question 2: "Yes". The number at the left of the bar stays.
+3. Question 3: "Yes: build it". The look and the words `Mic level`, `Loud`, `Muted`, `Reconnecting`, `Cannot open` stay.
+
+As built (WP-U15, way 2):
+
+1. `fn8-ui.exe` opens its own shared-mode capture stream on the microphone of `Mic device` (`fn8_audio::MicMeter`), with the device choice and the reopen rules of the recorder (section 25.10, the column `From MicSlot`). The recorder does not change.
+2. The command `watch_mic(on)` and the event `mic_level { health, peak_db }` (`open`, `muted`, `reopening`, `failed`) replace `Request::WatchMic` and `Event::MicLevel` of section 25.10. The page asks every 5 s. The stream closes 15 s after the last ask, and at once when the page leaves Settings > Audio, when the window hides or is minimized, and when `Microphone` goes off.
+3. The states are `Live`, `Muted`, `Reconnecting`, `Cannot open` and `Off`. `Buffer off` does not apply (the bar moves with the buffer off). `Not running` does not apply: the app reads the microphone also when the recorder does not run.
+4. The tooltip of `Microphone` is the text of way 2 (section 25.3), and the tooltip of `Live` is the text of way 2 (section 25.6).
 
 ### 25.14 Not in this version
 

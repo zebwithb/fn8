@@ -337,6 +337,7 @@ const uiEvent: Check = (v, at) => {
     pc_check: object<Extract<UiEvent, { type: "pc_check" }>>({ type: str, check: pcCheck }),
     thumb_ready: object<Extract<UiEvent, { type: "thumb_ready" }>>({ type: str, path: str, thumb: str }),
     library_changed: object<Extract<UiEvent, { type: "library_changed" }>>({ type: str }),
+    mic_level: object<Extract<UiEvent, { type: "mic_level" }>>({ type: str, health: oneOf("open", "muted", "reopening", "failed"), peak_db: int }),
   };
   const check = shapes[type as UiEvent["type"]];
   if (!check) fail(`${at}.type`, Object.keys(shapes).join(" | "), type);

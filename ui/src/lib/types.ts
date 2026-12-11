@@ -836,7 +836,12 @@ export type UiEvent =
   /** The cache made the picture of the clip `path` (WP-U14): the card shows `thumb`. `path` is the clip of the card. */
   | { type: "thumb_ready"; path: string; thumb: string }
   /** A background library scan added or removed clips on disk: the library refreshes. */
-  | { type: "library_changed" };
+  | { type: "library_changed" }
+  /** The mic meter of the app read 1 window of 100 ms (WP-U15, design/v2/spec.md section 25, way 2): about 10 events each second while Settings > Audio asks with `watchMic`. `peak_db`: the peak in dB, an integer from -60 to 0 (-60 in each state other than `open`). */
+  | { type: "mic_level"; health: MicHealth; peak_db: number };
+
+/** fn8_ui::MicHealth: the state of the capture stream of the mic meter. `reopening`: the first open, or a stop up to the first packet after it. `failed`: the last open failed, and the meter tries again every 2 s. `muted`: only silence for 10 s. */
+export type MicHealth = "open" | "muted" | "reopening" | "failed";
 
 /** fn8_ui::FindingLevel: how much a finding matters. The list is in this order: `blocks` first. */
 export type FindingLevel = "blocks" | "may_affect" | "info";

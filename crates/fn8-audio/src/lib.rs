@@ -43,6 +43,14 @@
 //!   client (listing never opens a microphone). `choose_input_device(configured, devices) ->
 //!   MicChoice { endpoint: MicEndpoint, missing }`: the pure device choice.
 //!   `is_endpoint_active(enumerator, id)`: the state of one endpoint, for the device watch.
+//! - WP-U15 (`docs/workplan/WP-U15.md`, `design/v2/spec.md` section 25, way 2): the level
+//!   meter of Settings > Audio. `MicMeter::start(device: Option<String>, sink: FnMut(MeterReading)
+//!   -> ControlFlow<()>) -> Result<MicMeter, AudioError>` opens its own shared-mode capture stream
+//!   on the microphone (chosen as the recorder chooses it) and gives a `MeterReading { health:
+//!   MeterHealth, peak_db: i8 }` for each 100 ms window (`METER_WINDOW`): the peak of all
+//!   channels in dB, rounded, from -60 (`METER_FLOOR_DB`, also for only zeros) to 0.
+//!   `MeterHealth::{Open, Muted, Reopening, Failed}` follow the rules of `mic_watch`. A drop of the
+//!   `MicMeter`, or `Break` from the sink, closes the stream. `peak_db(peak: f32) -> i8`.
 //! - Pure functions with tests: the app root-finders (`find_discord_roots`, `find_music_roots`,
 //!   `find_app_roots`), the app routing (`route_sources`), plan rules (`should_capture_discord`,
 //!   `should_capture_music`), the N-stream QPC mixer (`MultiStreamMixer`, plus WP-A1's
@@ -55,6 +63,7 @@ pub mod apps;
 pub mod capture;
 pub mod device;
 pub mod discord;
+mod meter;
 mod mic_watch;
 pub mod mixer;
 pub mod silence;
@@ -76,5 +85,6 @@ pub use discord::{
     AppRoot, DISCORD_EXES, ProcessInfo, find_app_roots, find_discord_roots,
     find_running_discord_roots, is_discord_exe, list_running_processes,
 };
+pub use meter::{METER_FLOOR_DB, METER_WINDOW, MeterHealth, MeterReading, MicMeter, peak_db};
 pub use mixer::{MultiStreamMixer, StreamId, StreamMixer, mix_sample};
 pub use silence::{DEFAULT_MIN_SILENCE_GAP, SilenceFiller, silence_frames_for_gap};
