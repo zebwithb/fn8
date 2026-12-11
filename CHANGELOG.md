@@ -1,10 +1,11 @@
 # Changelog
 
-## 0.1.479
+## 0.1.490
 
 - Highlights work on more screen shapes: Valorant at 4:3 (stretched) and at 16:10, and Overwatch at 16:10. The 16:10 places are a first guess: the log says `(guess)` until a match proves them. Other shapes still show `No detection`.
 - The microphone comes back by itself when its stream stops during a session (for example when mixer software restarts its devices). Before, the `Mic` track stayed silent for the rest of the session.
 - When a game makes a new window (for example at the switch to exclusive fullscreen), fn8 finds it and records the window. If the window capture still fails, fn8 records 1 monitor, never all monitors side by side.
+- `Mic level` in Settings > Audio: a bar that moves when you speak, with the loudest level of the last 2 s (for example `-9 dB`). fn8 opens the microphone only while this page is open and the window shows, also with the buffer off. It shows `Muted`, `Reconnecting` or `Cannot open` when the microphone gives no sound.
 
 ## 0.1.468
 
