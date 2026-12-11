@@ -296,7 +296,7 @@ impl Detection {
                 "Highlights: no detection in {game} (picture_shape): fn8 records the monitor, and the game window does not fill it. fn8 saves no highlight."
             ),
             (DetectionState::Lost, None) => format!(
-                "Highlights: no detection in {game} (black_bars): the picture has black bars at its sides, or above and below it. fn8 saves no highlight."
+                "Highlights: no detection in {game} (black_bars): the picture has black bars at its sides. fn8 saves no highlight."
             ),
         }
     }
@@ -401,7 +401,8 @@ mod tests {
 
         let line = d.set_bars(true, at(t0, 1), 5_000).unwrap();
         assert!(
-            line.contains("black_bars") && line.contains("above and below"),
+            line.contains("black_bars")
+                && line.ends_with("black bars at its sides. fn8 saves no highlight."),
             "{line}"
         );
         assert_eq!(d.work(), Work::Bars);

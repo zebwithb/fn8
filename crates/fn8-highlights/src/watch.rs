@@ -5,14 +5,13 @@ use std::fmt;
 
 use fn8_types::Ticks;
 
-use crate::bars::EdgeBars;
 use crate::games::DetectorKind;
 use crate::overwatch::{
     DeathEvidence, MultiKillEvidence, OverwatchDetector, OverwatchTotals, Stopped,
 };
 use crate::{
-    BlackBarRule, DetectorTotals, FEED_REGION, FeedPicture, GameDetector, Highlight,
-    KillFeedDetector, PictureError, Place, RowEvidence,
+    DetectorTotals, FEED_REGION, FeedPicture, GameDetector, Highlight, KillFeedDetector,
+    PictureError, Place, RowEvidence,
 };
 
 /// The numbers of one highlight. [`fmt::Display`] gives 1 log line.
@@ -83,11 +82,10 @@ enum Detector {
 }
 
 /// The detector of a game of [`crate::games`] behind one front: it takes the pictures of the
-/// parts of 1 sample ([`GameDetector::parts`], in their order, of one frame; with a place, also
-/// the strips of the bar test above and below) and gives the highlights with their numbers, the
-/// things for the log only, [`GameWatch::complete_before`], the tests of "No detection", the
-/// totals and a reset. One watch lives for the watch of one game; a change of the game needs a
-/// new watch.
+/// parts of 1 sample ([`GameDetector::parts`], in their order, of one frame) and gives the
+/// highlights with their numbers, the things for the log only, [`GameWatch::complete_before`],
+/// the tests of "No detection", the totals and a reset. One watch lives for the watch of one
+/// game; a change of the game needs a new watch.
 #[derive(Debug)]
 pub struct GameWatch {
     game: &'static GameDetector,
@@ -95,8 +93,6 @@ pub struct GameWatch {
     /// The place of the parts in the frames that come now (`None`: the parts only, at the
     /// place of a 16:9 frame).
     place: Option<Place>,
-    /// The bar test above and below the picture (a place with strips only).
-    edges: EdgeBars,
     found: Vec<(Highlight, Evidence)>,
     log: Vec<LogOnly>,
 }
@@ -115,7 +111,6 @@ impl GameWatch {
             game,
             detector,
             place: None,
-            edges: EdgeBars::new(BlackBarRule::default()),
             found: Vec::new(),
             log: Vec::new(),
         }
@@ -128,10 +123,9 @@ impl GameWatch {
 
     /// The place of the parts in the frames that come now ([`GameDetector::place`] of their
     /// size), or `None`: the pictures of the parts only, at the place of a 16:9 frame. With a
-    /// place, [`GameWatch::sample`] takes one picture of each rectangle of [`Place::rects`]
-    /// (the parts, then the strips of the bar test above and below), and the black bar test at
-    /// the sides reads its columns from the place of the first part. A place of another game
-    /// counts as `None`. A new place resets the bar tests.
+    /// place, [`GameWatch::sample`] takes one picture of each rectangle of [`Place::parts`],
+    /// and the black bar test at the sides reads its columns from the place of the first part.
+    /// A place of another game counts as `None`. A new place resets the black bar test.
     pub fn set_place(&mut self, place: Option<Place>) {
         let place = place.filter(|p| p.parts().len() == self.game.parts.len());
         if place == self.place {
@@ -142,7 +136,6 @@ impl GameWatch {
             let (left, width) = place.map_or((FEED_REGION.x, FEED_REGION.width), |p| p.span(0));
             detector.set_span(left, width);
         }
-        self.edges.reset();
     }
 
     /// The place of [`GameWatch::set_place`].
@@ -151,32 +144,23 @@ impl GameWatch {
     }
 
     /// Takes the pictures of 1 sample (one for each part of [`GameDetector::parts`], in that
-    /// order, then one for each strip of the place, with one capture time) and gives the new
-    /// highlights with their numbers, oldest first. [`GameWatch::log_only`] then gives the
-    /// things of the same sample for the log only. A sample that the detector cannot read gives
-    /// an error ([`PictureError::Parts`] for a wrong count of pictures, a picture whose size is
-    /// not the size of its rectangle of the place, or 2 capture times), and the detector keeps
-    /// its state.
+    /// order, with one capture time) and gives the new highlights with their numbers, oldest
+    /// first. [`GameWatch::log_only`] then gives the things of the same sample for the log
+    /// only. A sample that the detector cannot read gives an error ([`PictureError::Parts`]
+    /// for a wrong count of pictures, a picture whose size is not the size of its rectangle of
+    /// the place, or 2 capture times), and the detector keeps its state.
     pub fn sample(
         &mut self,
         pictures: &[FeedPicture],
     ) -> Result<&[(Highlight, Evidence)], PictureError> {
         self.found.clear();
         self.log.clear();
-        let parts = self.game.parts.len();
         match &self.place {
             Some(place) if !place.fits(pictures.iter().map(|p| (p.width, p.height))) => {
                 return Err(PictureError::Parts);
             }
-            None if pictures.len() != parts => return Err(PictureError::Parts),
+            None if pictures.len() != self.game.parts.len() => return Err(PictureError::Parts),
             _ => {}
-        }
-        let (pictures, strips) = pictures.split_at(parts);
-        for strip in strips {
-            strip.check()?;
-            if strip.at != pictures[0].at {
-                return Err(PictureError::Parts);
-            }
         }
         match &mut self.detector {
             Detector::KillFeed(detector, _) => {
@@ -202,9 +186,6 @@ impl GameWatch {
                     .extend(detector.stopped().iter().map(|&s| LogOnly::Stopped(s)));
             }
         }
-        if !strips.is_empty() {
-            self.edges.sample(strips, &pictures[0], pictures[0].at);
-        }
         Ok(&self.found)
     }
 
@@ -223,15 +204,13 @@ impl GameWatch {
         }
     }
 
-    /// True while a black bar test fires: test B (black bars at the sides, Valorant only: the
-    /// parts of Overwatch 2 do not hold the edge of the frame), or the bar test above and below
-    /// the picture (both games, a place with strips only).
+    /// True while the black bar test at the sides fires (test B, Valorant only: the parts of
+    /// Overwatch 2 do not hold the edge of the frame).
     pub fn no_detection(&self) -> bool {
-        let sides = match &self.detector {
+        match &self.detector {
             Detector::KillFeed(d, _) => d.no_detection(),
             Detector::Overwatch(..) => false,
-        };
-        sides || self.edges.fires()
+        }
     }
 
     /// True while the layout test of Valorant fires (log only). Always false for Overwatch 2.
@@ -255,7 +234,6 @@ impl GameWatch {
                 d.reset();
             }
         }
-        self.edges.reset();
         self.found.clear();
         self.log.clear();
     }

@@ -27,10 +27,9 @@ pub struct GameDetector {
     /// The kinds that the detector gives now. `Ace` and `Clutch` come in step 2 (WP-AC4 measures
     /// them first). Until then, an ace in one clip has the label `5 kills`.
     pub kinds: &'static [HighlightKind],
-    /// The parts of the frame that the detector reads, 1 to [`crate::MAX_PARTS`]. A sample
-    /// has one picture of each part, in this order, of one frame. The recorder copies no other
-    /// pixel of the frame for this game, except the 2 strips of the bar test above and below
-    /// the picture in a frame that is not 16:9 ([`Place::strips`]).
+    /// The parts of the frame that the detector reads, 1 to [`crate::MAX_PARTS`]: the recorder
+    /// copies no other pixel of the frame for this game, at each shape. A sample has one
+    /// picture of each part, in this order, of one frame.
     pub parts: &'static [PicturePart],
     /// The shapes of the frame that the detector reads, with the place of the parts in each
     /// ([`GameDetector::place`]). The first shape is 16:9 (the parts at their fractions).
@@ -42,8 +41,7 @@ pub struct GameDetector {
     pub(crate) detector: DetectorKind,
 }
 
-/// The most rectangles of the frame that the recorder reads for a detector: its parts and the
-/// 2 strips of the bar test ([`Place::rects`]).
+/// The most parts of the frame that a detector reads.
 pub const MAX_PARTS: usize = 4;
 
 /// The kill feed region of Valorant (x 0.68 to 1.00, y 0.07 to 0.42), each value rounded down.
