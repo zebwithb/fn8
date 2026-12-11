@@ -52,6 +52,12 @@ impl CaptureTarget {
     }
 
     fn item(&self) -> Result<GraphicsCaptureItem, CaptureError> {
+        if *self == CaptureTarget::Monitor(0) {
+            // CreateForMonitor with a null HMONITOR captures the whole desktop.
+            return Err(CaptureError::InvalidArgument(
+                "null monitor handle (it would capture all monitors)".into(),
+            ));
+        }
         init_winrt();
         let interop = windows_core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
         // SAFETY: the handle values come from the caller. A stale handle makes the call fail.
