@@ -4407,3 +4407,89 @@ button.job-name:hover {
 .wheel-side > .btn {
   margin-top: auto;
 }
+
+/* ---------- Settings > Audio: the mic level (spec section 25) ---------- */
+
+/* The select of Mic device while Microphone is off. */
+.select:disabled {
+  border-color: var(--stroke);
+  color: var(--text-disabled);
+}
+
+/* The bar: 30 cells of 2 dB, from -60 dB at the left to 0 dB at the right. A lit cell has the text color.
+   The last 3 cells (above -6 dB) are hatched while they are not lit: near the limit, with no hue.
+   No transition and no animation: the app sets the classes of the cells at each update (10 each second),
+   and it writes nothing while the count of the lit cells and the peak mark stay the same. */
+.mic-meter {
+  display: inline-flex;
+  flex: none;
+  padding: 2px;
+  border: var(--line) solid var(--stroke-control);
+  background: var(--bg);
+}
+
+/* No sound comes from the microphone: a dashed frame, and no cell is lit. */
+.mic-meter--idle {
+  border-style: dashed;
+}
+
+.mic-cells {
+  display: flex;
+  gap: 2px;
+}
+
+.mic-cell {
+  display: block;
+  width: 6px;
+  height: 12px;
+  background: var(--sunken);
+}
+
+.mic-cell--hot {
+  background: repeating-linear-gradient(135deg, var(--text-tertiary) 0, var(--text-tertiary) 1px, var(--sunken) 1px, var(--sunken) var(--hatch-step));
+}
+
+/* A lit cell, and the peak mark: the highest level of the last 2 s, alone above the lit cells. */
+.mic-cell.is-lit,
+.mic-cell.is-peak {
+  background: var(--text);
+}
+
+/* The text at the left of the bar has a fixed width, so that a state word or Loud never moves the bar. */
+.mic-text {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  width: 136px;
+}
+
+/* The peak mark as a number: "-60 dB" is the widest value. */
+.mic-readout {
+  flex: none;
+  width: 6ch;
+  color: var(--text-secondary);
+  font: var(--font-caption);
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* Near the limit: an inverse cell, as an over-limit size. */
+.mic-loud {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  background: var(--inv);
+  color: var(--on-inv);
+  font: var(--font-caption-strong);
+}
+
+.mic-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}

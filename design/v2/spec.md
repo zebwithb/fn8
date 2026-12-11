@@ -800,6 +800,7 @@ Section 21.4 adds the info bar `PC check failed` of Settings > `PC check`. Secti
 | Audio | `Discord voice` | | `Adds the voice chat of Discord to each clip.` |
 | Audio | `Microphone` | | `Adds the microphone, which fn8 opens only while the buffer is on.` |
 | Audio | `Mic device` | `Default · <name>`, `Missing` | `The microphone that fn8 adds to each clip.` When missing: `This microphone is not connected, so fn8 records the default device.` |
+| Audio | `Mic level` (proposal, section 25) | `Loud`, `Muted`, `Reconnecting`, `Cannot open`, `Buffer off`, `Off`, `Not running`, the level (data: `-9 dB`) | One tooltip for each state: section 25.6. |
 | Audio | `Loudness` | | `fn8 sets each saved clip to a common loudness.` While `Balance` is on: `Balance already sets the loudness of each clip.` |
 | Audio | `Balance` | | `fn8 makes the game, the voices and the music about equally loud in each saved clip.` |
 | Save | `Key` | `Change`, `Test`, `Cancel` | `The game also receives this key.` |
@@ -5230,3 +5231,218 @@ Added to the `Keys` list of the editor (`EDITOR_KEYS` and `WORKSPACE_KEYS`, righ
 1. Unit tests (`ui/src/lib/navigation.test.ts`, `ui/src/lib/editor_keys.test.ts`): `Prev`/`Next` bounds and no-wrap, no-list disabled, return-focus fallback when a clip leaves the list, and `PageUp`/`PageDown` in `EDITOR_KEYS` and `WORKSPACE_KEYS` with zero conflicts.
 2. Headless browser check (`ui/scripts/nav-check.ts`, `bun run nav-check`): verifies `Highlights` + game filter + 3rd card + `Esc` focus and viewport visibility, 2 `Next` presses + `Esc` focusing the 5th card, `Prev`/`Next` disabled at first/last and without a list, `PageUp`/`PageDown` ignored at ends and while renaming, click-name inline rename persisting back to the Library card, and deleted-clip index fallback.
 3. `python design/v2/check.py`, `bun run design-check`, `bun run timeline-check`, `bun run settings-check` and all motion checks of section 23.7 keep passing.
+
+## 25. Mic level: a bar in Settings > Audio that moves when you speak (WP-D18)
+
+Status: proposal, waiting for the owner (questions in section 25.13). Nothing is built.
+
+The owner said on 2026-12-11, in this order: "would also like to see if there's a microphone regression, seemingly, a lot of my recent clips don't pick up my microphone anymore", then "also would like to add a mic check". In a form the owner then chose only "A level bar in Settings > Audio that moves when you speak". The owner did NOT choose: a warning when the mic gives no sound, a line in PC check, a 5 s test recording.
+
+The cause of the silent clips: the microphone stream of the recorder stopped, and fn8 did not see it. WP-A9 (`crates/fn8-audio/src/mic_watch.rs`) repaired it: the recorder opens the microphone again after a read error or 2 s with no packet, tries again every 2 s, and notes 10 s of only silent packets. This section uses those states.
+
+The design in 8 lines:
+
+1. Settings > Audio gets 1 row, `Mic level`, right below `Mic device`. It is not a control.
+2. The bar has 30 square cells of 2 dB, from -60 dB at the left to 0 dB at the right. A lit cell has the text color.
+3. The last 3 cells (above -6 dB) are hatched while they are not lit. A peak in the top cell shows the inverse cell `Loud`. No hue.
+4. 1 cell above the bar is the peak mark: the highest level of the last 2 s. A number at the left of the bar gives it: `-9 dB`.
+5. While no sound comes, the frame of the bar is dashed, no cell is lit, and 1 word with a mark says why: `Muted`, `Reconnecting`, `Cannot open`, `Buffer off`, `Off`, `Not running`.
+6. The level comes from the recorder, from the stream that goes into the clip (way 1, recommended). The bar thus shows what each clip gets.
+7. The bar gets 10 updates each second, rises at once and falls 4 dB each update. No CSS transition, no loop, no work while the page is closed.
+8. A screen reader reads the bar as a meter with 1 value, and hears a change of the state once.
+
+If this section and sections 1 to 24 disagree, this section is correct.
+
+### 25.1 New words (the owner must say yes)
+
+| # | Word | Where | Meaning |
+|---|---|---|---|
+| 1 | `Mic level` | The name of the new row of Settings > Audio | The sound level of the microphone, as the buffer gets it |
+| 2 | `Loud` | An inverse cell at the left of the bar | A peak reached the top cell (above -2 dB): the voice can distort |
+| 3 | `Muted` | The state word, with the exclamation mark on mid gray | The microphone sent only silence for 10 s |
+| 4 | `Reconnecting` | The state word, with the waiting mark | The stream stopped, and the recorder opens the microphone again |
+| 5 | `Cannot open` | The state word, with the inverse cross | The recorder cannot open a microphone, and it tries again every 2 s |
+
+Words of sections 1 to 24 with a new place: `Buffer off` (section 19.7), `Off`, `Not running` (section 19.7).
+
+The level is data: `-9 dB`. The names of the devices are data: the mockups show invented names (`Headset Mic`).
+
+### 25.2 Mockups
+
+10 pages, each in dark and light (20 screenshots in `design/v2/screenshots/`). Each level and each device name is invented: `build.py` reads no device and no sound.
+
+| Mockup | Content |
+|---|---|
+| `settings-audio-mic.html` | A game records, and the owner speaks: the bar at -14 dB, the peak mark at -9 dB. The tooltip is open. |
+| `settings-audio-mic-silence.html` | A game records, and the owner says nothing: the noise of the room lights 2 cells (-57 dB) |
+| `settings-audio-mic-loud.html` | A loud peak: the bar at -3 dB, the peak mark in the top cell, `Loud`, and the tooltip of `Loud` |
+| `settings-audio-mic-muted.html` | `Muted`, with its tooltip |
+| `settings-audio-mic-reconnecting.html` | `Reconnecting`, with its tooltip |
+| `settings-audio-mic-cannot-open.html` | `Cannot open`: no microphone opens. `Mic device` reads `Default`. |
+| `settings-audio-mic-buffer-off.html` | Way 1: fn8 waits for a game (`Auto`), so the bar is still and reads `Buffer off` |
+| `settings-audio-mic-off.html` | `Microphone` is off: `Mic device` is disabled, and the bar reads `Off` |
+| `settings-audio-mic-app.html` | Way 2 (question 1, B): fn8 waits for a game, and the bar moves, because the app reads the microphone. The new tooltip of `Microphone` is open. |
+| `components-mic.html` | A sheet: the bar at 4 levels, each state with its tooltip, the motion of 1 word in 8 moments, a change of `Mic device`, way 2, and the table of the states |
+
+`settings-audio.html` did not change: it shows Settings > Audio of version 2. The mockups of this section show the rows as WP-U13 built them: `Source`, `Discord voice`, `Microphone`, `Mic device`, `Mic level`, `Loudness`, `Balance`.
+
+### 25.3 Where the level comes from (question 1)
+
+A bar needs the sound of the microphone. 2 ways exist.
+
+| | Way 1: the recorder (recommended) | Way 2: the app |
+|---|---|---|
+| Who reads the microphone | The recorder, from the stream of the buffer. It already reads it. | `fn8-ui.exe` opens a second stream while Settings > Audio is open |
+| With the buffer off | The bar is still and reads `Buffer off` | The bar moves |
+| What the bar proves | The clip gets this sound | The device gives sound. The stream of the buffer can still be dead. |
+| The fault of 2026-12-11 (a dead stream in the recorder) | The bar shows `Reconnecting`, or no sound | The bar moves, and the clip stays silent |
+| Windows microphone mark | Only while the buffer is on, as today | Also while the page is open with the buffer off |
+| Tooltip of `Microphone` | No change | `Adds the microphone, which fn8 opens while the buffer is on or while this page is open.` |
+| New code | A peak in the drain of the recorder, 1 request, 1 event | A capture stream in the app (WASAPI), its own reopen and its own states |
+| Cost while a game runs | 1 comparison for each sample of the microphone, only while the page is open, and about 10 short lines each second on the pipe (not measured) | A second capture stream and a thread in the app while the page is open (not measured) |
+
+The recommendation is way 1, because the owner asked for a check of the clips: "a lot of my recent clips don't pick up my microphone anymore". Only the stream of the buffer can show that a clip gets the voice. Way 2 can show a moving bar while the clips stay silent. The owner usually has `Auto`, so with way 1 the bar moves while a game runs: the owner opens fn8 during a match, or the owner selects `On` for a moment.
+
+Option C of question 1 uses both: way 1 while the buffer records, way 2 while it is off. It has the cost and the code of both ways.
+
+### 25.4 The row `Mic level`
+
+1. Place: right below `Mic device`, above `Loudness`. The row has the height of each row (44 px).
+2. From left to right: the name `Mic level` and its help glyph, then at the right edge the text part and the bar.
+3. The bar is at the right edge, as each control of Settings. Its size is 244 x 18 px: 30 cells of 6 x 12 px with gaps of 2 px, 2 px padding and a 1 px frame.
+4. The text part at the left of the bar has a fixed width of 136 px and is aligned to the right. A state word or `Loud` never moves the bar.
+5. The row shows in each state. While `Microphone` is off, the row stays and reads `Off`, so that the owner sees why no voice comes.
+
+### 25.5 The bar
+
+1. Scale: cell k (1 to 30) is lit when the level is above -60 + 2 (k - 1) dB. -60 dB and lower lights no cell. 0 dB lights 30 cells.
+2. Levels: the recorder sends the peak of each 100 ms window, in dB below full scale (dBFS), as an integer, clamped to -60 to 0. The peak is the largest absolute sample value of all channels. It is not RMS and not LUFS: a peak shows the risk of distortion.
+3. Lit cell: `--text`. Cell that is not lit: `--sunken`. Frame: `--stroke-control`, 1 px. Background inside the frame: `--bg`.
+4. Near the limit: the last 3 cells (above -6 dB) have a hatch (`--text-tertiary` lines on `--sunken`, `--hatch-step`) while they are not lit. A lit cell there is solid, as each lit cell.
+5. Peak mark: 1 cell with `--text`, alone above the lit cells: the highest level of the last 2 s. When the bar reaches it, it is a lit cell like the others.
+6. Readout: the level of the peak mark as `-9 dB`, at the left of the bar, `--font-caption`, `--text-secondary`, 6 characters wide (`-60 dB` is the widest). It changes at most when the peak mark changes.
+7. `Loud`: an inverse cell (`--inv`, `--on-inv`, `--font-caption-strong`, 20 px high) at the left of the readout. It shows while the peak mark is in the top cell (a peak above -2 dB). It thus holds for 2 s after the last loud peak.
+8. No sound (each state of section 25.6 other than `Live`): the frame is dashed, no cell is lit, no peak mark, no readout, no `Loud`. The state word and its mark take the text part.
+
+The mockups show a whole number of cells. The build sets the classes `is-lit` and `is-peak` on the cells. It does not draw a part of a cell.
+
+### 25.6 States
+
+The app selects the first line that applies.
+
+| # | State | When | Word and mark | Tooltip of the help glyph | `aria-valuetext` |
+|---|---|---|---|---|---|
+| 1 | Not running | The app has no connection to the recorder | `Not running` | `The recorder is not running, so fn8 cannot read the microphone.` | `Not running` |
+| 2 | Off | `audio.microphone` is false | `Off` | `Microphone is off, so clips have no voice.` | `Off` |
+| 3 | Buffer off (way 1) | `Status.state` is not `buffering` or `saving` (the mode `Off`, or `Auto` with no game) | `Buffer off` | `fn8 reads the microphone only while the buffer records, so the bar moves while a game runs.` | `Buffer off` |
+| 4 | Cannot open | `Status.mic` is `failed` | `Cannot open`, the inverse cross | `fn8 cannot open a microphone and tries again every 2 s, so check the cable and Mic device.` | `Cannot open` |
+| 5 | Reconnecting | `Status.mic` is `reopening`, or `off` while the buffer records (the first open) | `Reconnecting`, the waiting mark | `The microphone stopped, so fn8 opens it again, and clips have no voice until then.` | `Reconnecting` |
+| 6 | Muted | `Status.mic` is `muted` | `Muted`, the exclamation mark on mid gray | `The microphone sends only silence for 10 s, so check its mute button and the microphone access of Windows.` | `Muted` |
+| 7 | Live | `Status.mic` is `open` | No word. `Loud` while the peak mark is in the top cell. | `The sound that the buffer gets from this microphone, so each clip has this level.` With `Loud`: `The voice is near the limit and can distort, so lower the gain of the microphone.` | `-9 dB`, with `Loud`: `-1 dB, loud` |
+
+Way 2 changes state 3: the bar moves with the level from the app, and the tooltip of state 7 is `The sound of this microphone, also with the buffer off, while this page is open.`
+
+Before `Muted` (the first 10 s of only silence), the bar is in the state `Live`: no cell is lit, and the readout reads `-60 dB`. The noise of a room usually gives a peak above -60 dB with a microphone at a usual gain (not measured on the owner's microphone). Thus 1 or 2 lit cells that move a little mean "the microphone works, the room is quiet", and a still `-60 dB` means "no sound, or a very quiet microphone".
+
+A change of `Mic device`: the app saves the setting, the recorder opens the new microphone, the state is `Reconnecting` up to the first packet, then `Live` with the level of the new microphone. With `Missing` (the saved device is gone), the bar shows the default device, which the recorder then uses.
+
+### 25.7 Motion
+
+Section 23 applies. The bar is data, as a progress fill: its updates are not an animation of section 23.3.
+
+1. Updates: 10 each second, 1 for each 100 ms window of the recorder.
+2. Rise: at once. The bar takes a higher level in the same update.
+3. Fall: at most 4 dB (2 cells) in 1 update, 40 dB each second. After a word, the bar is down in about 1.2 s.
+4. Peak mark: it takes each higher level at once, holds it for 20 updates (2 s), then goes to the bar. It does not fall slowly.
+5. No CSS transition and no keyframe on the bar, the cells, the readout or `Loud`. The cells change in steps: the look of a terminal.
+6. No work while nothing changes: the app writes to the DOM only when the count of the lit cells, the peak mark or the state changes. At silence, nothing repaints.
+7. No work while nobody looks: the app asks for the level only while Settings > Audio shows and the window is visible (section 25.10). In the tray, on another screen or with the window minimized, the recorder sends no level.
+8. Reduced motion and `Motion` off: no change. The bar has no animation to turn off, and the level is the content that the owner asked for.
+9. `Muted`, `Reconnecting` and `Cannot open` do not blink and do not pulse (section 23.4, rule 5).
+
+`components-mic.html` shows 1 word and the silence after it in 8 moments (0.0 s to 2.2 s), made with the rule of this section (`mic_ballistics` in `build.py`).
+
+### 25.8 Keyboard and screen reader
+
+1. The bar is not a control: `role="meter"`, no `tabindex`, no key. Tab goes from the help glyph of `Mic level` to the switch of `Loudness`. The help glyph takes the focus and shows the tooltip of the state.
+2. Name: `aria-label="Mic level"`. Range: `aria-valuemin="-60"`, `aria-valuemax="0"`.
+3. Value: `aria-valuenow` is the peak mark (the readout), not the bar. It changes at most when the peak mark changes: about 1 time in 2 s while the owner speaks. `aria-valuetext` is `-9 dB`, or `-1 dB, loud`, or the state word.
+4. The cells, the readout and `Loud` have `aria-hidden="true"`: the value of the meter says them once.
+5. The state word is in an element with `role="status"` (polite). It is always in the DOM and is empty in the state `Live`. A screen reader thus hears `Muted`, `Reconnecting` or `Cannot open` once, when the state changes, and never a level.
+6. The meter is not a live region. A screen reader reads the level only when the user moves to it.
+
+### 25.9 States with no color (additions to section 9)
+
+| State | Signal |
+|---|---|
+| Speech | Lit cells from the left, and 1 lit cell alone above them (the peak mark) |
+| Near the limit | A hatch in the 3 top cells while they are not lit |
+| Loud | The top cell is lit, and the inverse cell `Loud` |
+| No sound | A dashed frame, no lit cell, and a word |
+| Muted, Reconnecting, Cannot open | The marks of section 3: the exclamation mark on mid gray, the dashed waiting mark, the inverse cross |
+
+### 25.10 Data: a proposal for the engine
+
+This section does not change `crates/fn8-types`. An engine package makes the change after the owner's yes. If it uses different names, the names of that package are correct.
+
+1. `Status.mic: MicHealth`, sent with each `Status` when it changes (never in a hot loop, as the comment of `Event` asks). Values:
+
+| Value | From `MicSlot` (WP-A9) |
+|---|---|
+| `off` | The recorder has no microphone stream: the buffer is off, or `audio.microphone` is false |
+| `open` | A stream gives packets |
+| `muted` | Only silent packets (`AUDCLNT_BUFFERFLAGS_SILENT`) for 10 s (`MIC_SILENT_LOG`), or only zero samples for 10 s (new, see point 4) |
+| `reopening` | From a stop (a read error, or `MIC_STALL` with no packet) to the first packet after it (the `outage` of `MicSlot`) |
+| `failed` | The last open failed, and the recorder tries again every `MIC_RETRY` |
+
+   A recorder of an older version sends no field. The app then hides the row `Mic level`.
+
+2. `Request::WatchMic { on: bool }`. The app sends `on: true` when Settings > Audio shows and the window is visible, again every 5 s while it stays, and `on: false` when the page or the window closes. The recorder stops the levels after `on: false`, after 15 s with no new `on: true`, and when the app disconnects. A request answers with the `Status`.
+3. `Event::MicLevel { peak_db: i8 }`: every 100 ms while a watch runs and `Status.mic` is `open` or `muted`. `peak_db` is the peak of the last 100 ms window, rounded, clamped to -60 to 0 (-60 for only zeros). About 40 bytes for each line, 10 lines each second.
+4. A request to the engine: `muted` also for 10 s of only zero samples with no silent flag. A real microphone never gives exact zeros, and the clips of the owner had a `Mic` track of only zeros. Then `Muted` shows for both kinds of a silent stream.
+5. The recorder computes the peak only while a watch runs: 1 comparison for each sample in the drain that it already does. With no watch, its work does not change. Not measured: an engine package measures the CPU time with and without a watch.
+6. Way 2 needs none of points 2 and 3 for the buffer off, but a capture stream in `crates/fn8-ui` with the same states.
+
+### 25.11 Styles and checks
+
+New rules in `design/v2/components.css` (section "Settings > Audio: the mic level"): `.mic-meter`, `.mic-meter--idle`, `.mic-cells`, `.mic-cell`, `.mic-cell--hot`, `.is-lit`, `.is-peak`, `.mic-text`, `.mic-readout`, `.mic-loud`, `.mic-state`, and `.select:disabled` (the select of `Mic device` while `Microphone` is off). Each color is a token. No transition.
+
+`design/v2/check.py` checks each row `[data-mic]` of each mockup. The self-test gives these rules 24 bad rows and 5 good rows, and the CSS check 1 bad rule (a color literal in the mic rules):
+
+1. The row has a known state, the name `Mic level`, and is right below `Mic device` in Settings > Audio.
+2. The bar is a meter with the name `Mic level`, the range -60 to 0, a value and a text. It takes no keyboard focus.
+3. 30 cells. Only the last 3 are near the limit, and they look different from a cell below -6 dB while they are not lit.
+4. While the bar moves: the lit cells start at the left and agree with the level (`data-level`), the peak mark is 1 cell above them at the value, 1 readout (hidden from a screen reader) gives the value, `Loud` shows only while the peak mark is in the top cell and is an inverse cell, and the text of the value ends with `, loud` exactly then.
+5. With no sound: a dashed frame, no lit cell, no peak mark, no readout, no `Loud`, the value -60, the word and the mark of the state, in 1 element with `role="status"`.
+6. In way 1 the bar moves only while the top bar says that the buffer records, and `Buffer off` never shows while it records.
+7. The state `Off` shows exactly while the switch `Microphone` is off.
+
+The checks of section 12 (radius 0, no hue, monospace, word limits, help glyphs, overflow, no animation on mount) apply to the 10 pages.
+
+### 25.12 Decisions that the integrator must know
+
+1. The bar shows the peak, not the loudness (LUFS): the owner checks that the voice arrives and does not distort. `Loudness` and `Balance` change the clip after the save, not the bar.
+2. The readout is the peak mark, not the bar, so that the number stays readable for 2 s.
+3. `Muted` waits for the 10 s of WP-A9, so that the log line and the window agree. Before that, the empty bar and `-60 dB` show the silence at once.
+4. `Reconnecting` covers a device that stays listed but gives no packet: the recorder reopens it every 2 s (WP-A9), and the state stays until a packet comes.
+5. With way 1 the owner sees the bar only while a game records or the mode is `On`. Question 1 asks if that is enough.
+6. No warning outside Settings > Audio: no info bar, no tray mark, no sound. The owner did not choose them.
+7. The row has no button. A test recording was not chosen.
+
+### 25.13 Questions for the owner
+
+Each question has the recommendation first (`A`).
+
+| # | Question | A (recommended) | Other choices |
+|---|---|---|---|
+| 1 | Where does the level come from? | Way 1: the recorder. The bar shows exactly what each clip gets. With the buffer off, the bar is still and reads `Buffer off`. | `B`: Way 2: the app opens the microphone while Settings > Audio is open, also with the buffer off. Windows shows its microphone mark then. The bar can move while the clips stay silent. `C`: Both: the recorder while the buffer records, the app while it is off. |
+| 2 | The number at the left of the bar (`-9 dB`)? | Keep it: it tells a quiet room (`-57 dB`) from a stream of only zeros (`-60 dB`). | `B`: No number: only the bar. |
+| 3 | The look and the 5 new words (`Mic level`, `Loud`, `Muted`, `Reconnecting`, `Cannot open`)? | Yes | `B`: Change: say which. |
+
+### 25.14 Not in this version
+
+1. A warning in the library or in the tray when the microphone gives no sound (not chosen).
+2. A line of the PC check for the microphone (not chosen).
+3. A test recording (not chosen).
+4. A gain control: Windows and the device set the gain.
+5. A bar for the game, Discord or the music.
