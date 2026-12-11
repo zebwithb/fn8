@@ -25,8 +25,10 @@
 //!   each app in one track only (`apps` module documentation).
 //! - `AudioCapture::active_target(&self)`, `per_app(&self)` (WP-A6: each app on its own),
 //!   `fallback_reason(&self)`, `sources(&self) -> Vec<SourceStatus>`, `stop(self)`.
-//!   `has_failed(&self)`: the primary stream or the microphone had a read error (device
-//!   removed). The capture does not recover by itself; the recorder starts a new one.
+//!   `has_failed(&self)`: the primary stream had a read error (device removed). The
+//!   capture does not recover by itself; the recorder starts a new one.
+//!   WP-A9: the microphone reopens by itself (the same device, or the default device when it
+//!   is gone) after a read error or 2 s without a packet, and logs it (`mic_watch`).
 //!   `missing_microphone(&self) -> Option<&str>`: the name of a chosen microphone that was
 //!   not active at the start (the capture records the default microphone instead).
 //! - WP-A4 (`docs/workplan/WP-A4.md`): `AudioCapture::start_plan_with_tracks(plan, sink,
@@ -53,6 +55,7 @@ pub mod apps;
 pub mod capture;
 pub mod device;
 pub mod discord;
+mod mic_watch;
 pub mod mixer;
 pub mod silence;
 

@@ -30,6 +30,7 @@ use windows::core::HRESULT;
 
 use crate::apps::{AppPlanner, AppRouter, AppSource, LiveView, RouteRules};
 use crate::device::{MicEndpoint, choose_input_device, endpoint_name, enumerate_input_devices};
+use crate::mic_watch::MicSlot;
 use crate::mixer::{MultiStreamMixer, StreamId};
 
 /// Output sample rate of [`AudioCapture`] in Hz.
@@ -593,16 +594,25 @@ impl DrainBuffers {
     }
 }
 
+/// The packets of one [`SourceStream::drain`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct DrainStats {
+    /// The packets read.
+    pub(crate) packets: u32,
+    /// The packets flagged `AUDCLNT_BUFFERFLAGS_SILENT`.
+    pub(crate) silent: u32,
+}
+
 /// One capture stream: WASAPI, or a fake in the tests.
 pub(crate) trait SourceStream {
-    /// Moves all queued packets into `mixer` under `id`. `false` on a read error.
+    /// Moves all queued packets into `mixer` under `id`. `None` on a read error.
     fn drain(
         &self,
         id: StreamId,
         label: &str,
         bufs: &mut DrainBuffers,
         mixer: &mut MultiStreamMixer,
-    ) -> bool;
+    ) -> Option<DrainStats>;
     /// Stops the stream. The packets that are queued can still be drained.
     fn stop(&self);
 }
@@ -614,15 +624,16 @@ impl SourceStream for OpenWasapiStream {
         label: &str,
         bufs: &mut DrainBuffers,
         mixer: &mut MultiStreamMixer,
-    ) -> bool {
+    ) -> Option<DrainStats> {
         let bytes_per_frame = self.channels as usize * BYTES_PER_SAMPLE;
+        let mut stats = DrainStats::default();
         loop {
             let next_frames = match self.capture.get_next_packet_size() {
                 Ok(Some(n)) if n > 0 => n as usize,
-                Ok(_) => return true,
+                Ok(_) => return Some(stats),
                 Err(err) => {
                     tracing::warn!(source = label, "WASAPI packet query error: {err}");
-                    return false;
+                    return None;
                 }
             };
             let min_bytes = next_frames * bytes_per_frame;
@@ -632,7 +643,9 @@ impl SourceStream for OpenWasapiStream {
             match self.capture.read_from_device(&mut bufs.raw) {
                 Ok((frames_read, info)) if frames_read > 0 => {
                     let sample_count = frames_read as usize * self.channels as usize;
+                    stats.packets += 1;
                     if info.flags.silent {
+                        stats.silent += 1;
                         bufs.decoded.clear();
                         bufs.decoded.resize(sample_count, 0.0);
                     } else {
@@ -645,10 +658,10 @@ impl SourceStream for OpenWasapiStream {
                     });
                     mixer.push_samples(id, pkt_time, &bufs.decoded, self.channels);
                 }
-                Ok(_) => return true,
+                Ok(_) => return Some(stats),
                 Err(err) => {
                     tracing::warn!(source = label, "WASAPI read error: {err}");
-                    return false;
+                    return None;
                 }
             }
         }
@@ -766,7 +779,11 @@ impl<S: SourceStream> AppStreams<S> {
     pub(crate) fn drain(&mut self, bufs: &mut DrainBuffers, mixer: &mut MultiStreamMixer) -> bool {
         let mut any_failed = false;
         for a in &mut self.active {
-            if !a.failed && !a.stream.drain(a.stream_id, &a.source.exe, bufs, mixer) {
+            if !a.failed
+                && a.stream
+                    .drain(a.stream_id, &a.source.exe, bufs, mixer)
+                    .is_none()
+            {
                 a.failed = true;
                 any_failed = true;
             }
@@ -1077,12 +1094,13 @@ fn run_audio_worker(
     } else {
         (None, None)
     };
+    let has_mic = mic_stream.is_some();
 
     let mut bufs = DrainBuffers::new();
     let process_loopback = mode != Mode::SystemLoopback;
     let discord = should_capture_discord(&plan, process_loopback);
     let music = should_capture_music(&plan, process_loopback);
-    let tracks = active_tracks(track_sink.is_some(), discord, music, mic_stream.is_some());
+    let tracks = active_tracks(track_sink.is_some(), discord, music, has_mic);
     let group_channels: Vec<u16> = tracks.iter().map(|t| t.channels()).collect();
     let group_of = |id: TrackId| tracks.iter().position(|&t| t == id);
 
@@ -1117,9 +1135,12 @@ fn run_audio_worker(
     let primary_stream_id = primary
         .as_ref()
         .map(|_| add_stream(&mut mixer, group_of(TrackId::Game)));
-    let mic_stream_id = mic_stream
-        .as_ref()
-        .map(|_| add_stream(&mut mixer, group_of(TrackId::Mic)));
+    let mut mic = mic_stream.map(|stream| {
+        let id = add_stream(&mut mixer, group_of(TrackId::Mic));
+        MicSlot::new(stream, id, Instant::now())
+    });
+    // The same device (or the default device when it is gone), as at the start.
+    let mut open_mic = || open_plan_microphone(&plan).0;
     let mut apps: AppStreams<OpenWasapiStream> = AppStreams::new(&tracks);
     apps.reconcile(
         &initial,
@@ -1134,7 +1155,7 @@ fn run_audio_worker(
 
     let mic_status = if !plan.microphone {
         None
-    } else if mic_stream.is_some() {
+    } else if has_mic {
         Some(Ok(()))
     } else {
         Some(Err(mic_error
@@ -1150,11 +1171,12 @@ fn run_audio_worker(
     };
     publish_statuses(&sources_state, status, &apps);
 
-    let stop_all = |apps: &AppStreams<OpenWasapiStream>| {
+    let stop_all = |apps: &AppStreams<OpenWasapiStream>,
+                    mic: &Option<MicSlot<OpenWasapiStream>>| {
         if let Some(primary) = &primary {
             primary.stop();
         }
-        if let Some(mic) = &mic_stream {
+        if let Some(mic) = mic {
             mic.stop();
         }
         apps.stop();
@@ -1169,7 +1191,7 @@ fn run_audio_worker(
         }))
         .is_err()
     {
-        stop_all(&apps);
+        stop_all(&apps, &mic);
         return;
     }
 
@@ -1181,7 +1203,11 @@ fn run_audio_worker(
         wait_handles.clear();
         wait_handles.push(stop_event.raw());
         wait_handles.extend(primary.iter().map(|p| p.event.as_handle()));
-        wait_handles.extend(mic_stream.iter().map(|m| m.event.as_handle()));
+        wait_handles.extend(
+            mic.as_ref()
+                .and_then(MicSlot::stream)
+                .map(|m| m.event.as_handle()),
+        );
         for a in &apps.active {
             if wait_handles.len() >= MAX_WAIT_HANDLES {
                 break;
@@ -1195,32 +1221,28 @@ fn run_audio_worker(
 
         let stopping = wait_result == WAIT_OBJECT_0 || stop_flag.load(Ordering::Acquire);
 
-        // A read error on the primary stream or the microphone (for example
-        // `AUDCLNT_E_DEVICE_INVALIDATED` after the device was removed) does not heal by
-        // itself. The owner of the capture sees it through `AudioCapture::has_failed` and
-        // starts a new capture. App streams reattach by themselves.
-        for (stream, id, label) in [
-            (primary.as_ref(), primary_stream_id, "primary"),
-            (mic_stream.as_ref(), mic_stream_id, "microphone"),
-        ] {
-            if let (Some(stream), Some(id)) = (stream, id)
-                && !stream.drain(id, label, &mut bufs, &mut mixer)
-            {
-                failed.store(true, Ordering::Release);
-            }
+        // A read error on the primary stream (for example `AUDCLNT_E_DEVICE_INVALIDATED`
+        // after the device was removed) does not heal by itself. The owner of the capture
+        // sees it through `AudioCapture::has_failed` and starts a new capture. App streams
+        // reattach by themselves. The microphone reopens by itself (WP-A9, `mic_watch`).
+        if let (Some(stream), Some(id)) = (primary.as_ref(), primary_stream_id)
+            && stream.drain(id, "primary", &mut bufs, &mut mixer).is_none()
+        {
+            failed.store(true, Ordering::Release);
+        }
+        if let Some(mic) = mic.as_mut() {
+            mic.service(Instant::now(), &mut bufs, &mut mixer, &mut open_mic);
         }
         let any_app_failed = apps.drain(&mut bufs, &mut mixer);
 
         if stopping {
             let stop_time = qpc_now_ticks();
-            stop_all(&apps);
-            for (stream, id, label) in [
-                (primary.as_ref(), primary_stream_id, "primary"),
-                (mic_stream.as_ref(), mic_stream_id, "microphone"),
-            ] {
-                if let (Some(stream), Some(id)) = (stream, id) {
-                    let _ = stream.drain(id, label, &mut bufs, &mut mixer);
-                }
+            stop_all(&apps, &mic);
+            if let (Some(stream), Some(id)) = (primary.as_ref(), primary_stream_id) {
+                let _ = stream.drain(id, "primary", &mut bufs, &mut mixer);
+            }
+            if let Some(mic) = &mic {
+                mic.drain_last(&mut bufs, &mut mixer);
             }
             let _ = apps.drain(&mut bufs, &mut mixer);
             emit_mix(
@@ -1424,10 +1446,10 @@ impl AudioCapture {
             .unwrap_or_default()
     }
 
-    /// True after a read error on the primary stream or the microphone, for example when
-    /// the device was removed. The stream does not recover: stop this capture and start a
-    /// new one. App sources (Discord, music, Desktop apps) are not counted: the capture
-    /// reattaches them by itself.
+    /// True after a read error on the primary stream, for example when the device was
+    /// removed. The stream does not recover: stop this capture and start a new one. App
+    /// sources (Discord, music, Desktop apps) and the microphone are not counted: the
+    /// capture reattaches and reopens them by itself.
     pub fn has_failed(&self) -> bool {
         self.failed.load(Ordering::Acquire)
     }
@@ -1696,7 +1718,7 @@ mod tests {
             _label: &str,
             _bufs: &mut DrainBuffers,
             mixer: &mut MultiStreamMixer,
-        ) -> bool {
+        ) -> Option<DrainStats> {
             let (from, to) = (self.next.get(), self.clock.get());
             if to > from {
                 let samples: Vec<f32> = (from..to)
@@ -1709,7 +1731,7 @@ mod tests {
                 mixer.push_samples(id, frame_ticks(from), &samples, 2);
                 self.next.set(to);
             }
-            true
+            Some(DrainStats::default())
         }
         fn stop(&self) {}
     }
@@ -2483,7 +2505,7 @@ mod tests {
         while Instant::now() < deadline {
             thread::sleep(Duration::from_millis(10));
             for ((_, stream), &id) in opened.iter().zip(&ids) {
-                assert!(stream.drain(id, "live", &mut bufs, &mut mixer));
+                assert!(stream.drain(id, "live", &mut bufs, &mut mixer).is_some());
             }
             mixer.emit_until_split(qpc_now_ticks() - REALTIME_MIX_LAG, &mut out, &mut groups);
             out.clear();
