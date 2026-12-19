@@ -16,6 +16,7 @@ bench = []
 crossbeam-channel.workspace = true
 gpui.workspace = true
 rsmpeg.workspace = true
+image.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 

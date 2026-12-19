@@ -33,7 +33,7 @@ pub struct PlayStats {
     pub decode_time: Duration,
     /// The time in the scale and the GPUI image.
     pub convert_time: Duration,
-    /// The part of `convert_time` that makes the GPUI image (a copy and a swap to BGRA).
+    /// The part of `convert_time` that wraps the scaled buffer as a GPUI image (no copy).
     pub image_time: Duration,
 }
 

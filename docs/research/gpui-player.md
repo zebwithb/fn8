@@ -8,7 +8,9 @@ The new crate `crates/fn8-player` plays a clip in a GPUI element. It decodes wit
 
 In a hidden GPUI window on the owner's PC, the player shows 60 frames each second with 0 to 0.33 % dropped frames for each of the 6 cases of the brief. 5 cases cost 0.6 to 1.3 CPU cores while the clip plays. The sixth case, a 2560 x 1440 clip in a 2200 x 1238 area, costs 1.9 cores. The GPU memory stays flat over 1,800 frames.
 
-The advice (section 5): CPU decode is enough for the editor at 2560 x 1440 for clips up to 1600 x 900. For larger clips in a large area, cap the decoded size and let the GPU scale the rest. Do not build a GPU decode path now.
+WP-GP1F removed the copy of each frame into a GPUI image (section 4.2). In 2 repeated cases on the same day, the CPU time fell by 28 to 34 %: the 2560 x 1440 clip in the large area now costs 1.4 cores, with 0 dropped frames (section 3.5).
+
+The advice (section 5): CPU decode is enough for the editor at 2560 x 1440. For larger clips in a large area, a cap of the decoded size can still lower the cost. Do not build a GPU decode path now.
 
 ## 2. How it was measured
 
@@ -41,7 +43,7 @@ The 900p clips in the 2200 x 1238 area decode at 1600 x 900, because the player 
 
 ### 3.2 Decode and conversion on the CPU, no window
 
-Each number is the average for each frame of 600 frames, as fast as the decoder thread runs (`perf_decode_table`). "Scale" is `swscale` (YUV to RGBA and the resize, with 1 slice thread for each started million output pixels, at most 3). "Image" is the copy into a GPUI image (section 4.2).
+Each number is the average for each frame of 600 frames, as fast as the decoder thread runs (`perf_decode_table`). "Scale" is `swscale` (YUV to RGBA and the resize, with 1 slice thread for each started million output pixels, at most 3). "Image" is the copy into a GPUI image (section 4.2). The table shows the numbers of WP-GP1, before WP-GP1F; section 3.5 has the numbers after.
 
 | Clip | Decoded picture | Decode | Scale | Image | Sum | Frames each second, at most |
 |---|---|---|---|---|---|---|
@@ -78,15 +80,39 @@ A seek decodes from the key frame before the time (one key frame each second in 
 
 The GPU test `gpu_atlas_keeps_two_frames` (`tests/gpu.rs`) plays 1,800 frames through the element. It fails when the GPU memory grows by more than 2 pictures (5.5 MB at 1110 x 624). It grew by 0.0 MB on both counters. One picture kept for each frame would grow 5 GB.
 
+### 3.5 After WP-GP1F: no copy into the GPUI image
+
+WP-GP1F lets `swscale` write BGRA straight into the buffer that becomes the GPUI image (section 4.2). The 2 cases with the highest cost ran in the bench before and after the change, on the same day, with the same method as section 3.1 (20 s each, hidden window). The PC was in use, so the "before" numbers of this table are higher than those of section 3.1.
+
+| Clip and area | Before: CPU (ms each s) | Before: dropped | After: CPU (ms each s) | After: dropped | CPU change |
+|---|---|---|---|---|---|
+| 1440p60 H.264 in 2200 x 1238 | 2,068 | 5.33 % (70 frames) | 1,360 | 0.00 % | -34 % |
+| 900p60 AV1 in 1110 x 625 | 1,447 | 0.00 % | 1,044 | 0.00 % | -28 % |
+
+After the change, `perf_decode_table` gives these numbers for each frame. "Image" is now only the wrap of the buffer, with no copy. The scale includes the first writes into the new buffer of each frame.
+
+| Clip | Decoded picture | Decode | Scale | Image | Sum | Frames each second, at most |
+|---|---|---|---|---|---|---|
+| 900p60 H.264 | 1110 x 624 | 1.77 ms | 2.33 ms | 0.00 ms | 4.10 ms | 243 |
+| 900p60 AV1 | 1110 x 624 | 0.86 ms | 2.40 ms | 0.00 ms | 3.27 ms | 306 |
+| 1440p60 H.264 | 1110 x 624 | 4.91 ms | 3.63 ms | 0.00 ms | 8.54 ms | 117 |
+| 900p60 H.264 | 1600 x 900 | 2.60 ms | 0.88 ms | 0.00 ms | 3.49 ms | 286 |
+| 900p60 AV1 | 1600 x 900 | 2.86 ms | 0.65 ms | 0.00 ms | 3.50 ms | 285 |
+| 1440p60 H.264 | 2200 x 1238 | 5.12 ms | 3.58 ms | 0.00 ms | 8.70 ms | 115 |
+
+`perf_decode_and_convert_900p_h264` measured 4.12 ms for each frame (5.01 ms before). The GPU test `gpu_atlas_keeps_two_frames` grew by 0.0 MB on both counters. The test `the_picture_matches_a_plain_rgb_decode` compares pixels of the GPUI image with the same frame that the test converts to plain RGB; it fails on a swap of red and blue (checked) and on a wrong row.
+
 ## 4. What the numbers mean
 
 ### 4.1 The CPU cost
 
-Playing costs 0.6 to 1.3 CPU cores in 5 cases, and 1.9 cores for a 2560 x 1440 clip in the large area. AV1 costs about twice as much as H.264, because `libdav1d` decodes on the CPU with 4 threads. For a 900p H.264 clip in the small area GPUI uses 0.58 cores; the CPUI spike used 0.54 cores for a real 900p clip in the same area (`docs/research/cpui-spike.md`). The editor plays while the owner edits, not while a game runs, so this cost matters less than the idle cost.
+Playing costs 0.6 to 1.3 CPU cores in 5 cases, and 1.9 cores for a 2560 x 1440 clip in the large area (1.4 cores after WP-GP1F, section 3.5). AV1 costs about twice as much as H.264, because `libdav1d` decodes on the CPU with 4 threads. For a 900p H.264 clip in the small area GPUI uses 0.58 cores; the CPUI spike used 0.54 cores for a real 900p clip in the same area (`docs/research/cpui-spike.md`). The editor plays while the owner edits, not while a game runs, so this cost matters less than the idle cost.
 
-### 4.2 The detour through a PAM file
+### 4.2 The detour through a PAM file (removed by WP-GP1F)
 
-GPUI 0.3.0 makes a `RenderImage` only from an `image::Frame`, and the root `Cargo.toml` has no `image` dependency. So the player writes the pixels into a PAM file in memory and lets GPUI read it. That costs a copy, a swap of red and blue, and a new buffer for each frame: 1.0 ms at 1110 x 624 and 6.3 ms at 2200 x 1238. With `image` as a workspace dependency, `swscale` could write BGRA into the new buffer of the frame directly, and the copy and the swap would go (contract change request 1 of the report).
+GPUI 0.3.0 makes a `RenderImage` only from an `image::Frame`. In WP-GP1 the root `Cargo.toml` had no `image` dependency, so the player wrote the pixels into a PAM file in memory and let GPUI read it. That cost a copy, a swap of red and blue, and a new buffer for each frame: 1.0 ms at 1110 x 624 and 6.3 ms at 2200 x 1238.
+
+Now `image` is a workspace dependency. For each frame the player makes a new buffer, `swscale` writes BGRA into it, and the buffer becomes the frame of the GPUI image with no copy (a test checks that the address stays the same). A new buffer for each frame is still necessary, because GPUI keeps the image until the window draws it. Section 3.5 has the numbers.
 
 ### 4.3 The idle cost
 
@@ -94,16 +120,15 @@ A paused player decodes 0 frames (test `a_paused_player_decodes_nothing`) and th
 
 ## 5. Advice: is CPU decode enough?
 
-Yes, for the editor at 2560 x 1440 with clips up to 1600 x 900 (the size of the owner's clip in the CPUI spike): 60 frames each second, no dropped frames, and no work for the video engine of the GPU that the game uses. For a 2560 x 1440 clip in a large area it holds 60 frames each second only with 3 scale threads and 1.9 CPU cores.
+Yes, for the editor at 2560 x 1440 with clips up to 1600 x 900 (the size of the owner's clip in the CPUI spike): 60 frames each second, no dropped frames, and no work for the video engine of the GPU that the game uses. For a 2560 x 1440 clip in a large area it holds 60 frames each second with 3 scale threads and 1.4 CPU cores (section 3.5).
 
 | Option | What it gives | What it needs from the owner |
 |---|---|---|
-| A. Keep CPU decode; add `image` to the workspace | About 5 ms less CPU for each large frame (section 4.2) | Nothing. The integrator adds 1 line to the root `Cargo.toml` |
 | B. Cap the decoded size (for example 1600 x 900) and let the GPU scale up | The cost of the large area falls to that of the 900p rows | Look at a 1440p clip in the full window and judge if the picture is sharp enough |
 | C. GPU decode (D3D11VA) into a texture that GPUI draws | Decode and scale leave the CPU | A yes for Direct3D video code on this PC (no today: `COMMON.md` section 2.10). GPUI 0.3.0 has no external texture on Windows (`paint_surface` is for macOS only), so it needs a fork of `gpui_renderer_d3d11` |
 | D. GPU decode (D3D11VA) with a copy back to the CPU | Decode leaves the CPU; scale and upload stay | A yes for Direct3D video code on this PC |
 
-The advice is A and B. Do not build C or D now: the numbers do not need them, and each needs a yes that the owner gave as a no on 2026-12-06.
+Option A (keep CPU decode, write BGRA into the GPUI image with no copy) is done by WP-GP1F. The advice is B. Do not build C or D now: the numbers do not need them, and each needs a yes that the owner gave as a no on 2026-12-06.
 
 ## 6. Not measured
 

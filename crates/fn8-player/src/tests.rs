@@ -1,6 +1,7 @@
 //! The acceptance tests of WP-GP1 that need no GPU (`docs/workplan/WP-GP1.md`).
 
 use std::collections::hash_map::DefaultHasher;
+use std::ffi::c_int;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -8,10 +9,13 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use gpui::{Context, Entity, IntoElement, Render, RenderImage, TestAppContext, Window};
+use rsmpeg::avutil::AVFrame;
+use rsmpeg::ffi;
 
 use crate::clock::manual::ManualTime;
 use crate::clock::{Monotonic, TimeSource};
 use crate::media::{Scaler, VideoDecoder};
+use crate::picture;
 use crate::sound::SoundFormat;
 use crate::sound::fake::{FakeOutput, Log, MarkSource};
 use crate::testclip::{self, ClipSpec, TestCodec};
@@ -55,11 +59,11 @@ fn clip_900p_h264() -> PathBuf {
 
 const FRAME: f64 = 1.0 / 60.0;
 
-/// Each frame of `path` decoded in order: its time and a hash of its RGBA pixels at `out`.
+/// Each frame of `path` decoded in order: its time and a hash of its BGRA pixels at `out`.
 fn reference(path: &Path, out: (u32, u32)) -> Vec<(f64, u64)> {
     let mut dec = VideoDecoder::open(path).unwrap();
     let mut scaler = Scaler::new();
-    let mut pixels = vec![0u8; out.0 as usize * out.1 as usize * 4];
+    let mut pixels = picture::new_pixels(out.0, out.1);
     let mut frames = Vec::new();
     while let Some(mut frame) = dec.next().unwrap() {
         scaler.scale(&mut frame, out.0, out.1, &mut pixels).unwrap();
@@ -74,13 +78,93 @@ fn hash(bytes: &[u8]) -> u64 {
     h.finish()
 }
 
-/// The hash of a BGRA picture as RGBA, to compare with [`reference`].
+/// The hash of the pixels of a GPUI image, to compare with [`reference`].
 fn image_hash(image: &RenderImage) -> u64 {
-    let mut rgba = image.as_bytes(0).unwrap().to_vec();
-    for px in rgba.as_chunks_mut::<4>().0 {
-        px.swap(0, 2);
+    hash(image.as_bytes(0).unwrap())
+}
+
+/// The frame of `path` at clip time `time`, converted by the test itself to plain RGB24
+/// (rows of `out.0 * 3` bytes) with a scaler context of its own.
+fn plain_rgb(path: &Path, time: f64, out: (u32, u32)) -> Vec<u8> {
+    let mut dec = VideoDecoder::open(path).unwrap();
+    let mut scaler = Scaler::new();
+    let mut scratch = picture::new_pixels(out.0, out.1);
+    while let Some(mut frame) = dec.next().unwrap() {
+        if (dec.seconds(dec.pts(&frame)) - time).abs() > 1e-6 {
+            continue;
+        }
+        // The scaler of the player fills the colors that the clip leaves open, so that both
+        // conversions use the same matrix and range.
+        scaler
+            .scale(&mut frame, out.0, out.1, &mut scratch)
+            .unwrap();
+        let mut rgb = AVFrame::new();
+        let d = rgb.as_mut_ptr();
+        let mut rows = Vec::with_capacity(out.0 as usize * out.1 as usize * 3);
+        // SAFETY: `d` is a new frame that only this test owns; FFmpeg allocates its buffer.
+        // `ctx` is a new context, freed before the block ends. The rows read stay inside
+        // the buffer: `height` rows of `linesize` bytes, each at least `width * 3` bytes.
+        unsafe {
+            (*d).format = ffi::AV_PIX_FMT_RGB24;
+            (*d).width = out.0 as c_int;
+            (*d).height = out.1 as c_int;
+            (*d).color_range = ffi::AVCOL_RANGE_JPEG;
+            (*d).colorspace = ffi::AVCOL_SPC_RGB;
+            (*d).color_primaries = frame.color_primaries;
+            (*d).color_trc = frame.color_trc;
+            assert!(ffi::av_frame_get_buffer(d, 0) >= 0);
+            let mut ctx = ffi::sws_alloc_context();
+            assert!(!ctx.is_null());
+            (*ctx).flags = ffi::SWS_BILINEAR as _;
+            let ret = ffi::sws_scale_frame(ctx, d, frame.as_ptr());
+            ffi::sws_free_context(&raw mut ctx);
+            assert!(ret >= 0, "swscale error {ret}");
+            for row in 0..out.1 as usize {
+                let start = (*d).data[0].add(row * (*d).linesize[0] as usize);
+                rows.extend_from_slice(std::slice::from_raw_parts(start, out.0 as usize * 3));
+            }
+        }
+        return rows;
     }
-    hash(&rgba)
+    panic!("no frame at {time} s");
+}
+
+/// WP-GP1F acceptance 2: the picture that the player gives GPUI has the colors and rows of
+/// the same frame decoded to plain RGB. Fails on a swap of red and blue or a wrong row.
+#[test]
+fn the_picture_matches_a_plain_rgb_decode() {
+    let path = small(TestCodec::H264, 10);
+    let mut p = Playback::open(&path, (320, 180)).unwrap();
+    let (w, h) = p.picture_size();
+    assert_eq!((w, h), (320, 180));
+    p.seek(2.5);
+    let image = settle_frame(&mut p);
+    let bgra = image.as_bytes(0).unwrap();
+    let rgb = plain_rgb(&path, p.image_time().unwrap(), (w, h));
+    let mut colored = 0;
+    for y in (0..h).step_by(7) {
+        for x in (0..w).step_by(13) {
+            let i = (y * w + x) as usize;
+            let want = &rgb[i * 3..i * 3 + 3];
+            let got = [bgra[i * 4 + 2], bgra[i * 4 + 1], bgra[i * 4]];
+            for c in 0..3 {
+                assert!(
+                    got[c].abs_diff(want[c]) <= 2,
+                    "channel {c} (0 red, 1 green, 2 blue) at ({x}, {y}): {} in the picture, {} in plain RGB",
+                    got[c],
+                    want[c]
+                );
+            }
+            if want[0].abs_diff(want[2]) > 8 {
+                colored += 1;
+            }
+        }
+    }
+    // A swap of red and blue shows only where red and blue differ.
+    assert!(
+        colored >= 20,
+        "only {colored} sampled pixels differ in red and blue"
+    );
 }
 
 /// The frame of the reference that shows at clip time `t`.
