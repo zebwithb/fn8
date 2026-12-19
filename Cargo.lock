@@ -2049,13 +2049,14 @@ dependencies = [
 name = "fn8-app"
 version = "0.1.0"
 dependencies = [
+ "embed-resource",
  "fn8-types",
  "fn8-ui",
  "gpui",
  "gpui_platform",
- "tempfile",
- "thiserror 2.0.21",
+ "serde_json",
  "tracing",
+ "windows 0.62.2",
 ]
 
 [[package]]
