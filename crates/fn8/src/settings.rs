@@ -227,7 +227,8 @@ pub struct ReloadPlan {
     /// changed. The clips in the ring are lost.
     pub rebuild: bool,
     /// Only the audio sources changed (game or system audio, Discord voice, music, microphone,
-    /// the microphone device): the audio capture starts again with them. The video ring stays.
+    /// the microphone device, the noise filter of the microphone): the audio capture starts
+    /// again with them. The video ring stays.
     pub restart_audio: bool,
     /// The clip folder changed: the library index opens again with the new folder.
     pub reopen_library: bool,
@@ -249,7 +250,8 @@ impl ReloadPlan {
             || old.audio.microphone != new.audio.microphone
             || old.audio.discord_voice != new.audio.discord_voice
             || old.audio.music != new.audio.music
-            || old.audio.microphone_device != new.audio.microphone_device;
+            || old.audio.microphone_device != new.audio.microphone_device
+            || old.audio.noise_suppression != new.audio.noise_suppression;
         ReloadPlan {
             rebuild,
             restart_audio: sources_changed && !rebuild,
@@ -595,12 +597,13 @@ mod tests {
     fn reload_restarts_only_the_audio_for_source_switches() {
         let old_config = Config::default();
         let old = settings(&old_config);
-        let changes: [fn(&mut Config); 5] = [
+        let changes: [fn(&mut Config); 6] = [
             |c| c.audio.microphone = false,
             |c| c.audio.discord_voice = false,
             |c| c.audio.music = false,
             |c| c.audio.source = AudioSource::System,
             |c| c.audio.microphone_device = Some("{0.0.1.00000000}.{fn8-test-mic}".into()),
+            |c| c.audio.noise_suppression = true,
         ];
         for change in changes {
             let mut config = old_config.clone();

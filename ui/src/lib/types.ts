@@ -267,6 +267,8 @@ export interface AudioConfig {
   normalize: boolean;
   /** Make the game, the voices, the music and the microphone about equally loud on save. While it is on, `normalize` has no effect. */
   balance: boolean;
+  /** Run the noise filter on the microphone before its track and the mix. Off by default. */
+  noise_suppression: boolean;
 }
 
 /** fn8_types::config::HotkeyConfig */

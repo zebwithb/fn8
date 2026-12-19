@@ -305,6 +305,12 @@ pub struct AudioConfig {
     /// sources", with the name `Balance`. While it is on, `normalize` has no effect
     /// ([`AudioConfig::loudness_step`]), because the rule also sets the loudness of the clip.
     pub balance: bool,
+    /// Run the noise filter (RNNoise) on the microphone before it reaches its track and the
+    /// mix, so keyboard clicks, fans and room noise stay out of the clip. Off by default: it
+    /// changes what a clip contains. A change applies at the next start of the microphone
+    /// stream, as a change of `microphone_device` does (WP-MD4, Settings > Audio
+    /// `Noise filter`).
+    pub noise_suppression: bool,
 }
 
 impl Default for AudioConfig {
@@ -318,6 +324,7 @@ impl Default for AudioConfig {
             bitrate: DEFAULT_AUDIO_BITRATE,
             normalize: false,
             balance: false,
+            noise_suppression: false,
         }
     }
 }

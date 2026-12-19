@@ -1,6 +1,7 @@
 //! WASAPI process loopback (the game, Discord, the music apps and the apps of a Desktop clip),
 //! the system loopback fallback, and the optional microphone.
 
+use std::cell::RefCell;
 use std::mem::size_of;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
@@ -29,6 +30,7 @@ use windows::Win32::System::Threading::{
 use windows::core::HRESULT;
 
 use crate::apps::{AppPlanner, AppRouter, AppSource, LiveView, RouteRules};
+use crate::denoise::{MicDenoiser, push_packet};
 use crate::device::{MicEndpoint, choose_input_device, endpoint_name, enumerate_input_devices};
 use crate::mic_watch::MicSlot;
 use crate::mixer::{MultiStreamMixer, StreamId};
@@ -103,6 +105,10 @@ pub struct AudioPlan {
     /// active at the start records the default device instead
     /// ([`AudioCapture::missing_microphone`]).
     pub microphone_device: Option<String>,
+    /// Run the noise filter on the microphone (WP-MD4, `crate::denoise`): RNNoise cleans the
+    /// microphone before it reaches its track and the mix. The other sources never pass
+    /// through it. A change applies at the next start of the capture.
+    pub noise_suppression: bool,
 }
 
 /// Receives the sound of each source on its own, next to the mix (the separate tracks of
@@ -402,6 +408,9 @@ struct OpenWasapiStream {
     capture: AudioCaptureClient,
     event: WasapiHandle,
     channels: u16,
+    /// The noise filter of a microphone stream (`AudioPlan::noise_suppression`); `None` for
+    /// every other stream. A `RefCell`, because a drain borrows the stream shared.
+    denoise: Option<RefCell<MicDenoiser>>,
 }
 
 fn desired_stereo_float_format(channels: u16) -> WaveFormat {
@@ -449,6 +458,7 @@ fn open_process_loopback_stream(pid: u32) -> Result<OpenWasapiStream, String> {
         capture,
         event,
         channels: CHANNELS,
+        denoise: None,
     })
 }
 
@@ -474,6 +484,7 @@ fn open_system_loopback_stream() -> Result<OpenWasapiStream, AudioError> {
         capture,
         event,
         channels: CHANNELS,
+        denoise: None,
     })
 }
 
@@ -495,8 +506,12 @@ fn resolve_microphone(configured: Option<&str>) -> (MicEndpoint, Option<String>)
     (choice.endpoint, missing)
 }
 
-/// Opens and starts the microphone stream on `endpoint`.
-fn open_microphone_stream(endpoint: &MicEndpoint) -> Result<OpenWasapiStream, String> {
+/// Opens and starts the microphone stream on `endpoint`, with the noise filter when
+/// `noise_suppression` is on.
+fn open_microphone_stream(
+    endpoint: &MicEndpoint,
+    noise_suppression: bool,
+) -> Result<OpenWasapiStream, String> {
     let unavailable = |e: wasapi::WasapiError| format!("microphone device unavailable: {e}");
     let mut client = match endpoint {
         MicEndpoint::Default => match AudioClient::new_default_device_client(Direction::Capture) {
@@ -556,6 +571,7 @@ fn open_microphone_stream(endpoint: &MicEndpoint) -> Result<OpenWasapiStream, St
         capture,
         event,
         channels: chosen_channels,
+        denoise: noise_suppression.then(|| RefCell::new(MicDenoiser::new())),
     })
 }
 
@@ -582,6 +598,8 @@ fn packet_time(info: &BufferInfo) -> Option<Ticks> {
 pub(crate) struct DrainBuffers {
     raw: Vec<u8>,
     decoded: Vec<f32>,
+    /// The output of the noise filter of the microphone.
+    cleaned: Vec<f32>,
 }
 
 impl DrainBuffers {
@@ -590,6 +608,7 @@ impl DrainBuffers {
         DrainBuffers {
             raw: vec![0_u8; SAMPLE_RATE as usize * BYTES_PER_FRAME],
             decoded: Vec::with_capacity(SAMPLE_RATE as usize * CHANNELS as usize / 10),
+            cleaned: Vec::with_capacity(SAMPLE_RATE as usize / 10),
         }
     }
 }
@@ -653,10 +672,16 @@ impl SourceStream for OpenWasapiStream {
                         decode_f32_le(&bufs.raw[..valid_bytes], &mut bufs.decoded);
                     }
 
-                    let pkt_time = packet_time(&info).unwrap_or_else(|| {
-                        mixer.stream_next_time(id).unwrap_or_else(qpc_now_ticks)
-                    });
-                    mixer.push_samples(id, pkt_time, &bufs.decoded, self.channels);
+                    let mut denoise = self.denoise.as_ref().map(RefCell::borrow_mut);
+                    push_packet(
+                        mixer,
+                        id,
+                        packet_time(&info),
+                        &bufs.decoded,
+                        self.channels,
+                        denoise.as_deref_mut(),
+                        &mut bufs.cleaned,
+                    );
                 }
                 Ok(_) => return Some(stats),
                 Err(err) => {
@@ -1015,7 +1040,7 @@ struct StartupOutcome {
 /// of a chosen device that is missing.
 fn open_plan_microphone(plan: &AudioPlan) -> (Result<OpenWasapiStream, String>, Option<String>) {
     let (endpoint, mut missing) = resolve_microphone(plan.microphone_device.as_deref());
-    let mut opened = open_microphone_stream(&endpoint);
+    let mut opened = open_microphone_stream(&endpoint, plan.noise_suppression);
     if let (Err(err), MicEndpoint::Device(id)) = (&opened, &endpoint) {
         // The device went away between the list and the open: record the default device.
         tracing::warn!(device = %id, "the chosen microphone does not open ({err}); using the default microphone");
@@ -1024,7 +1049,7 @@ fn open_plan_microphone(plan: &AudioPlan) -> (Result<OpenWasapiStream, String>, 
                 .map(|e| endpoint_name(&e, id))
                 .unwrap_or_else(|_| id.clone()),
         );
-        opened = open_microphone_stream(&MicEndpoint::Default);
+        opened = open_microphone_stream(&MicEndpoint::Default, plan.noise_suppression);
     }
     if let Some(name) = &missing {
         tracing::warn!(device = %name, "the chosen microphone is missing; recording the default microphone");
@@ -1317,6 +1342,7 @@ impl AudioCapture {
                 music: false,
                 microphone,
                 microphone_device: None,
+                noise_suppression: false,
             },
             sink,
         )
@@ -1568,6 +1594,7 @@ mod tests {
             // `microphone = false`: the microphone is never opened.
             microphone: false,
             microphone_device: None,
+            noise_suppression: false,
         }
     }
 

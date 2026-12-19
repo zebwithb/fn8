@@ -8,6 +8,7 @@ publish.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 fn8-types.workspace = true
+nnnoiseless.workspace = true
 wasapi.workspace = true
 windows = { workspace = true, features = [
     "Wdk_System_SystemServices",

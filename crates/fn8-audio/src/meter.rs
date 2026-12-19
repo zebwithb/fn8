@@ -7,6 +7,10 @@
 //! a read error or [`MIC_STALL`] without a packet, tries again every [`MIC_RETRY`] while it does
 //! not open, and is [`MeterHealth::Muted`] after [`MIC_SILENT_LOG`] of only silent packets or
 //! only zero samples. The recorder does not use this module: its stream stays as it is.
+//!
+//! With the noise filter on (WP-MD4, `audio.noise_suppression`), the meter runs its own
+//! [`MicDenoiser`] on the samples, and the bar shows the level after the filter: what a clip
+//! gets. The state of the stream (muted or not) still comes from the samples as they are.
 
 use std::ops::ControlFlow;
 use std::sync::Arc;
@@ -20,6 +24,7 @@ use wasapi::{
 };
 
 use crate::capture::{AudioError, ComGuard, SAMPLE_RATE};
+use crate::denoise::MicDenoiser;
 use crate::device::{MicEndpoint, choose_input_device, enumerate_input_devices};
 use crate::mic_watch::{MIC_RETRY, MIC_SILENT_LOG, MIC_STALL};
 
@@ -79,6 +84,9 @@ pub(crate) struct MeterPackets {
     pub(crate) packets: u32,
     /// The largest absolute sample value of all channels; 0 for silent packets.
     pub(crate) peak: f32,
+    /// The peak that the bar shows: of the sound after the noise filter when it is on, else
+    /// `peak`.
+    pub(crate) level: f32,
 }
 
 /// One capture stream of the meter: WASAPI, or a fake in the tests.
@@ -155,7 +163,7 @@ impl<S: MeterSource> MeterCore<S> {
     fn observe(&mut self, now: Instant, read: MeterPackets) {
         self.last_packet = now;
         if read.peak > 0.0 {
-            self.window_peak = self.window_peak.max(read.peak);
+            self.window_peak = self.window_peak.max(read.level);
             self.zero_since = None;
             self.health = MeterHealth::Open;
             return;
@@ -198,20 +206,22 @@ pub struct MicMeter {
 impl MicMeter {
     /// Starts the meter on `device` (an endpoint ID of [`crate::InputDevice::id`]; `None`: the
     /// default input device). The device is chosen as the recorder chooses it: a device that is
-    /// not active, or that does not open, gives the default device.
+    /// not active, or that does not open, gives the default device. `noise_filter`: the bar
+    /// shows the level after the noise filter of the recorder (`AudioPlan::noise_suppression`).
     ///
     /// `sink` gets 1 [`MeterReading`] for each [`METER_WINDOW`], on the meter thread. When it
     /// returns [`ControlFlow::Break`], the meter closes its stream and its thread ends
     /// ([`MicMeter::is_finished`]).
     pub fn start(
         device: Option<String>,
+        noise_filter: bool,
         mut sink: impl FnMut(MeterReading) -> ControlFlow<()> + Send + 'static,
     ) -> Result<MicMeter, AudioError> {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
         let thread = thread::Builder::new()
             .name("fn8-mic-meter".into())
-            .spawn(move || run_meter(device.as_deref(), &flag, &mut sink))
+            .spawn(move || run_meter(device.as_deref(), noise_filter, &flag, &mut sink))
             .map_err(AudioError::ThreadSpawn)?;
         Ok(MicMeter {
             stop,
@@ -244,13 +254,14 @@ impl Drop for MicMeter {
 /// The meter thread: services the stream, and gives a reading at the end of each window.
 fn run_meter(
     device: Option<&str>,
+    noise_filter: bool,
     stop: &AtomicBool,
     sink: &mut dyn FnMut(MeterReading) -> ControlFlow<()>,
 ) {
     // `com` is the first binding, so the stream (in `core`) drops before `CoUninitialize`.
     let com = ComGuard::join();
     let mut open = || match &com {
-        Ok(_) => open_meter_stream(device),
+        Ok(_) => open_meter_stream(device, noise_filter),
         Err(err) => Err(err.to_string()),
     };
     let mut core: MeterCore<WasapiMeterStream> = MeterCore::new(Instant::now());
@@ -285,6 +296,45 @@ struct WasapiMeterStream {
     event: WasapiHandle,
     channels: u16,
     raw: Vec<u8>,
+    /// The noise filter, when it is on.
+    filter: Option<MeterFilter>,
+}
+
+/// The noise filter of the meter and its buffers.
+struct MeterFilter {
+    denoise: MicDenoiser,
+    decoded: Vec<f32>,
+    cleaned: Vec<f32>,
+}
+
+impl MeterFilter {
+    fn new() -> MeterFilter {
+        MeterFilter {
+            denoise: MicDenoiser::new(),
+            decoded: Vec::new(),
+            cleaned: Vec::new(),
+        }
+    }
+
+    /// Runs one packet of `frames` frames through the filter and returns the peak of the
+    /// cleaned samples that are ready. `bytes`: the 32-bit float samples (little endian), or
+    /// `None` for a silent packet.
+    fn level(&mut self, bytes: Option<&[u8]>, frames: usize, channels: u16) -> f32 {
+        self.decoded.clear();
+        match bytes {
+            Some(bytes) => self.decoded.extend(
+                bytes
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|&b| f32::from_le_bytes(b)),
+            ),
+            None => self.decoded.resize(frames * usize::from(channels), 0.0),
+        }
+        self.denoise
+            .process(&self.decoded, channels, &mut self.cleaned);
+        self.cleaned.iter().fold(0.0, |peak, s| peak.max(s.abs()))
+    }
 }
 
 impl WasapiMeterStream {
@@ -315,10 +365,15 @@ impl MeterSource for WasapiMeterStream {
             match self.capture.read_from_device(&mut self.raw) {
                 Ok((frames_read, info)) if frames_read > 0 => {
                     read.packets += 1;
-                    if !info.flags.silent {
-                        let valid = frames_read as usize * bytes_per_frame;
-                        read.peak = read.peak.max(peak_of(&self.raw[..valid]));
-                    }
+                    let valid = frames_read as usize * bytes_per_frame;
+                    let bytes = (!info.flags.silent).then(|| &self.raw[..valid]);
+                    let peak = bytes.map_or(0.0, peak_of);
+                    read.peak = read.peak.max(peak);
+                    let level = match &mut self.filter {
+                        Some(filter) => filter.level(bytes, frames_read as usize, self.channels),
+                        None => peak,
+                    };
+                    read.level = read.level.max(level);
                 }
                 Ok(_) => return Some(read),
                 Err(err) => {
@@ -346,8 +401,11 @@ fn peak_of(bytes: &[u8]) -> f32 {
 }
 
 /// Opens the microphone of the config as the recorder does: the configured device when it is
-/// active and opens, else the default device.
-fn open_meter_stream(configured: Option<&str>) -> Result<WasapiMeterStream, String> {
+/// active and opens, else the default device. `noise_filter`: the stream gets a noise filter.
+fn open_meter_stream(
+    configured: Option<&str>,
+    noise_filter: bool,
+) -> Result<WasapiMeterStream, String> {
     let endpoint = match configured {
         None => MicEndpoint::Default,
         Some(_) => {
@@ -358,10 +416,14 @@ fn open_meter_stream(configured: Option<&str>) -> Result<WasapiMeterStream, Stri
             choose_input_device(configured, &devices).endpoint
         }
     };
-    match open_endpoint(&endpoint) {
+    let opened = match open_endpoint(&endpoint) {
         Err(_) if endpoint != MicEndpoint::Default => open_endpoint(&MicEndpoint::Default),
         opened => opened,
-    }
+    };
+    opened.map(|mut stream| {
+        stream.filter = noise_filter.then(MeterFilter::new);
+        stream
+    })
 }
 
 /// Opens and starts a shared-mode capture stream on `endpoint`: 32-bit float at 48 kHz,
@@ -423,6 +485,7 @@ fn open_endpoint(endpoint: &MicEndpoint) -> Result<WasapiMeterStream, String> {
         event,
         channels,
         raw: vec![0; SAMPLE_RATE as usize / 10 * 2 * size_of::<f32>()],
+        filter: None,
     })
 }
 
@@ -438,6 +501,8 @@ mod tests {
     enum Behavior {
         /// 1 packet with this peak sample value (0: zeros or a silent packet).
         Packet(f32),
+        /// 1 packet with this peak, and this level after the noise filter.
+        Filtered(f32, f32),
         /// No packet, no error.
         Stalled,
         /// A read error.
@@ -449,7 +514,16 @@ mod tests {
     impl MeterSource for FakeMic {
         fn read(&mut self) -> Option<MeterPackets> {
             match self.0.get() {
-                Behavior::Packet(peak) => Some(MeterPackets { packets: 1, peak }),
+                Behavior::Packet(peak) => Some(MeterPackets {
+                    packets: 1,
+                    peak,
+                    level: peak,
+                }),
+                Behavior::Filtered(peak, level) => Some(MeterPackets {
+                    packets: 1,
+                    peak,
+                    level,
+                }),
                 Behavior::Stalled => Some(MeterPackets::default()),
                 Behavior::Fails => None,
             }
@@ -637,5 +711,86 @@ mod tests {
             }
         );
         assert_eq!(*bench.opens.borrow(), 1, "a muted microphone is kept");
+    }
+
+    /// WP-MD4: with the noise filter on, the bar shows the level after the filter, and the
+    /// state of the stream follows the samples as they are.
+    #[test]
+    fn the_bar_shows_the_level_after_the_filter() {
+        let mut bench = Bench::new();
+        bench.behavior.set(Behavior::Filtered(0.5, 0.01));
+        bench.at(0);
+        assert_eq!(
+            bench.at(100),
+            MeterReading {
+                health: MeterHealth::Open,
+                peak_db: -40
+            }
+        );
+        // The filter removed all sound: the stream is live, the bar reads the floor.
+        bench.behavior.set(Behavior::Filtered(0.5, 0.0));
+        for ms in (200..=11_000).step_by(100) {
+            assert_eq!(
+                bench.at(ms),
+                MeterReading {
+                    health: MeterHealth::Open,
+                    peak_db: METER_FLOOR_DB
+                },
+                "at {ms} ms"
+            );
+        }
+    }
+
+    /// WP-MD4: with the noise filter on, each packet reads the peak of what the noise filter of
+    /// the recorder gives for the same samples. On a voice-like tone with white noise, the
+    /// pauses read 10 dB or more below the noise as it is, and silent packets read silence.
+    #[test]
+    fn the_meter_filter_reads_the_filtered_sound() {
+        use crate::denoise::test_signal::{Lcg, in_pause, voice};
+
+        let mut filter = MeterFilter::new();
+        let mut recorder = MicDenoiser::new();
+        let mut cleaned = Vec::new();
+        let mut noise = Lcg(8);
+        // Packets of 10 ms: the output of a packet is the input of the packet before it.
+        let frames = SAMPLE_RATE as usize / 100;
+        let (mut pause_raw, mut pause_level) = (0.0_f32, 0.0_f32);
+        let mut previous: Option<(usize, f32)> = None;
+        for packet in 0..300 {
+            let first = packet * frames;
+            let mono: Vec<f32> = (first..first + frames)
+                .map(|i| voice(i) + 0.01 * noise.next())
+                .collect();
+            // The same sound in both channels, so the average to mono does not lower it.
+            let bytes: Vec<u8> = mono
+                .iter()
+                .flat_map(|v| [v.to_le_bytes(), v.to_le_bytes()])
+                .flatten()
+                .collect();
+            let level = filter.level(Some(&bytes), frames, 2);
+            recorder.process(&mono, 1, &mut cleaned);
+            let expected = cleaned.iter().fold(0.0_f32, |peak, s| peak.max(s.abs()));
+            assert_eq!(level, expected, "packet {packet}");
+            // After the first second: the pauses, by the packet that the output belongs to.
+            if let Some((before, raw)) = previous
+                && before >= SAMPLE_RATE as usize
+                && (before..before + frames).all(in_pause)
+            {
+                pause_raw = pause_raw.max(raw);
+                pause_level = pause_level.max(level);
+            }
+            previous = Some((first, peak_of(&bytes)));
+        }
+        let drop_db = 20.0 * (pause_raw / pause_level).log10();
+        assert!(
+            drop_db >= 10.0,
+            "the noise in the pauses drops by {drop_db:.1} dB only"
+        );
+        // The first 2 silent packets still give the held sound of the last packet.
+        let silent = (0..10)
+            .map(|_| filter.level(None, frames, 2))
+            .skip(2)
+            .fold(0.0, f32::max);
+        assert!(silent < 1e-3, "silent packets read {silent}");
     }
 }

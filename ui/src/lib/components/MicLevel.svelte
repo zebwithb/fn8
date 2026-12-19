@@ -13,8 +13,11 @@
   // The bar is data, not an animation: no transition, and the DOM changes only when the count of
   // the lit cells, the peak mark or the state changes (section 25.7).
 
-  /** `microphone`: `audio.microphone`. `device`: `audio.microphone_device`; a change opens the stream again on it. */
-  let { microphone, device }: { microphone: boolean; device: string | null } = $props();
+  /**
+   * `microphone`: `audio.microphone`. `device`: `audio.microphone_device`; `filter`: `audio.noise_suppression` (the bar
+   * then shows the level after the noise filter). A change of `device` or `filter` opens the stream again.
+   */
+  let { microphone, device, filter }: { microphone: boolean; device: string | null; filter: boolean } = $props();
 
   const CELLS = Array.from({ length: MIC_CELLS }, (_, index) => index + 1);
   const ballistics = new MicBallistics();
@@ -56,6 +59,7 @@
   // leaves, when the window hides, and before the stream opens on a new device.
   $effect(() => {
     void device;
+    void filter;
     if (!microphone) return;
     health = null;
     frame = ballistics.reset();

@@ -21,7 +21,8 @@
     "music": true,
     "bitrate": 128000,
     "normalize": true,
-    "balance": false
+    "balance": false,
+    "noise_suppression": false
   },
   "hotkey": {
     "save_vk": 119
