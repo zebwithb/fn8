@@ -58,7 +58,7 @@
     validateEdits,
   } from "../edits";
   import { followExport, originalOf } from "../exports";
-  import { approxTime, clock, dateText, duration, exportFailure, fileName, format, limitMb, mb, seconds, timeOfDay } from "../format";
+  import { approxTime, clipLength, clock, dateText, duration, exportFailure, fileName, format, limitMb, mb, seconds, timeOfDay } from "../format";
   import { cardLabel, isListed } from "../highlights";
   import { syncIndicator } from "../motion";
   import { neighborPath } from "../navigation";
@@ -414,7 +414,7 @@
     if (prediction.output.below_quality_floor) {
       if (limit === null) return { kind: "warning", title: "Low quality", tip: "This bitrate is low for the picture, so use a smaller resolution or a higher bitrate." };
       const fix = limit < 50_000_000 ? "a shorter selection or Fit 50 MB" : "a shorter selection";
-      return { kind: "warning", title: "Low quality", tip: `${lengthS} s is long for ${limitMb(limit)} MB, so use ${fix}.` };
+      return { kind: "warning", title: "Low quality", tip: `${clipLength(lengthS)} is long for ${limitMb(limit)} MB, so use ${fix}.` };
     }
     if (kind !== "original" && prediction.output.fps === 30 && clip.fps >= 60 && keeps60Seconds !== null) {
       return { kind: "warning", title: "30 fps", tip: `A selection of ${keeps60Seconds} s or less keeps 60 fps.` };
