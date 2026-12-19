@@ -30,6 +30,11 @@ use super::{
 use crate::icons::IconName;
 use crate::theme::{font, size, theme};
 
+/// The narrowest menu (`.menu`: `min-width: 168px`).
+pub(crate) const MENU_MIN_WIDTH: f32 = 168.0;
+/// The widest menu: a menu is as wide as its longest item up to the widest column of the
+/// design (`--settings-max-width`); a longer item is cut.
+pub(crate) const MENU_MAX_WIDTH: f32 = size::SETTINGS_MAX_WIDTH;
 /// The highest list before it scrolls (`.menu--list`).
 pub(crate) const LIST_MAX_HEIGHT: f32 = 264.0;
 /// The height of a separator: the line and its margins.
@@ -114,6 +119,8 @@ pub(crate) struct MenuState {
     pub(crate) scroll: ScrollHandle,
     /// The opener asked for 1 more frame because it had no bounds yet.
     pub(crate) asked: bool,
+    /// A picture opened the menu by force once ([`super::Select::open`]).
+    pub(crate) forced: bool,
 }
 
 impl MenuState {
@@ -509,7 +516,8 @@ impl RenderOnce for Menu {
             .occlude()
             .flex()
             .flex_col()
-            .min_w(px(168.0))
+            .min_w(px(MENU_MIN_WIDTH))
+            .max_w(px(MENU_MAX_WIDTH))
             .py(px(size::SPACE_1))
             .border(px(size::LINE))
             .border_color(c.stroke_control)
@@ -522,23 +530,20 @@ impl RenderOnce for Menu {
                     el.h(px(height)).child(
                         ScrollArea::new(child_id(&self.id, "list"))
                             .track(&scroll)
+                            .fit_width()
                             .children(rows),
                     )
                 } else {
                     el.children(rows)
                 }
             });
-        let opening = !closing
-            && motion_on(cx)
-            && running(
-                state.changed,
-                MotionToken::Enter,
-                cx.background_executor().now(),
-            );
-        if !(opening || closing) {
+        if !motion_on(cx) {
             return body.into_any_element();
         }
-        // The shutter: the menu shows from its top edge down (and back up as it closes).
+        // The shutter: the menu shows from its top edge down (and back up as it closes). An
+        // open menu keeps the same element path after its shutter ended (a finished animation
+        // asks for no frame), so a press during the shutter and its release after it is 1
+        // click.
         div()
             .h(px(height))
             .child(div().overflow_hidden().child(body).with_animation(

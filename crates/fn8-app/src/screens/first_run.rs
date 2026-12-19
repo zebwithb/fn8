@@ -1,15 +1,13 @@
 //! The first run (`FirstRun.svelte`, `design/v2/spec.md` section 9): 3 steps on 1 screen, the
 //! top bar shows `fn8` and `Setup` only, and the status bar has no Queue and no Keys button.
 //!
-//! Slot of WP-GP12: until that package fills it, the screen shows its title only.
+//! Slot of WP-GP12: until that package fills it, the screen shows its title only. The PC check
+//! of step 2 is the part `PartKind::Pc` of the model.
 
-use gpui::{
-    Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _,
-    Window, div,
-};
+use gpui::{Context, Entity, FocusHandle, IntoElement, ParentElement as _, Render, Window};
 
 use crate::model::AppModel;
-use crate::shell::{AppView, Route, Screen, ScreenEntry, ScreenId};
+use crate::shell::{AppView, Route, Screen, ScreenEntry, ScreenId, screen_root};
 
 /// The entry of the first run in [`crate::shell::SCREENS`]: no tab, no keys.
 pub const ENTRY: ScreenEntry =
@@ -19,6 +17,7 @@ pub const ENTRY: ScreenEntry =
 pub struct FirstRunView {
     _model: Entity<AppModel>,
     _app: Entity<AppView>,
+    focus: FocusHandle,
     step: u8,
 }
 
@@ -26,12 +25,14 @@ impl Screen for FirstRunView {
     fn new(
         model: Entity<AppModel>,
         app: Entity<AppView>,
+        focus: FocusHandle,
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Self {
         Self {
             _model: model,
             _app: app,
+            focus,
             step: 1,
         }
     }
@@ -53,9 +54,6 @@ impl FirstRunView {
 
 impl Render for FirstRunView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .id("first-run")
-            .size_full()
-            .child(super::slot_title("first-run", "Setup", cx))
+        screen_root("Setup", &self.focus).child(super::slot_title("first-run", "Setup", cx))
     }
 }

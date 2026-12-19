@@ -10,7 +10,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 
-use super::{Look, StyleExt as _, child_id, focus_ring, key, use_focus};
+use super::{Look, StyleExt as _, child_id, focus_ring, use_focus};
 use crate::theme::{font, size, theme};
 
 /// The widest tooltip.
@@ -19,6 +19,8 @@ const TIP_MAX_WIDTH: f32 = 280.0;
 const TIP_GAP: f32 = 6.0;
 /// The side of the glyph.
 const GLYPH: f32 = 16.0;
+/// The key context of a help glyph: Esc hides its tip first ([`super::HideTip`]).
+pub(crate) const HELP_CONTEXT: &str = "Help";
 
 /// The box of a tooltip: the text of the help in a frame of the text color.
 fn tip_box(id: ElementId, text: SharedString, lines: Vec<SharedString>, cx: &App) -> Stateful<Div> {
@@ -212,13 +214,17 @@ impl RenderOnce for Help {
                     cx.notify();
                 });
             })
-            .on_key_down(move |event, _, cx| {
-                if key(event) == Some("escape") && !key_state.read(cx).closed {
+            .key_context(HELP_CONTEXT)
+            .on_action(move |_: &super::HideTip, _, cx| {
+                // The first Esc hides the tip and keeps the focus; with the tip hidden, Esc goes
+                // on to the next binding (the shell closes the Keys list).
+                if key_state.read(cx).closed {
+                    cx.propagate();
+                } else {
                     key_state.update(cx, |state, cx| {
                         state.closed = true;
                         cx.notify();
                     });
-                    cx.stop_propagation();
                 }
             })
             .child(

@@ -248,6 +248,18 @@ fn main() {
                 if cpu_average > MAX_CPU_MS {
                     failures.push(format!("{cpu_average:.2} ms CPU, limit {MAX_CPU_MS} ms"));
                 }
+                // The GPU while idle: each sample after the warm-up must be 0 %.
+                let busy: Vec<f64> = gpu
+                    .lines()
+                    .skip(WARM_UP as usize)
+                    .filter_map(|line| line.split_whitespace().nth(1))
+                    .filter_map(|value| value.replace(',', ".").parse::<f64>().ok())
+                    .collect();
+                if busy.is_empty() {
+                    failures.push("no GPU sample after the warm-up".to_owned());
+                } else if busy.iter().any(|percent| *percent > 0.0) {
+                    failures.push(format!("the GPU worked while idle: {busy:?} %"));
+                }
                 for failure in &failures {
                     eprintln!("FAIL {failure}");
                 }

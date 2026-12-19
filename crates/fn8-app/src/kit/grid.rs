@@ -16,10 +16,11 @@ use std::sync::Arc;
 use fn8_ui::{AppEvent, UiEvent};
 use gpui::{
     AnyElement, App, AppContext as _, AvailableSpace, Bounds, ContentMask, DispatchPhase, Element,
-    ElementId, Entity, GlobalElementId, Hitbox, HitboxBehavior, ImageCache, ImageCacheError,
-    ImageCacheItem, InspectorElementId, InteractiveElement as _, IntoElement, LayoutId, ObjectFit,
-    ParentElement as _, Pixels, RenderImage, RenderOnce, Resource, ScrollEvent, Style, Styled as _,
-    StyledImage as _, Window, div, img, point, prelude::FluentBuilder as _, px, relative, size,
+    ElementId, Entity, EntityId, GlobalElementId, Hitbox, HitboxBehavior, ImageCache,
+    ImageCacheError, ImageCacheItem, InspectorElementId, InteractiveElement as _, IntoElement,
+    LayoutId, ObjectFit, ParentElement as _, Pixels, RenderImage, RenderOnce, Resource,
+    ScrollEvent, Style, Styled as _, StyledImage as _, Window, div, img, point,
+    prelude::FluentBuilder as _, px, relative, size,
 };
 
 use super::child_id;
@@ -30,6 +31,11 @@ use crate::theme::{size as tokens, theme};
 /// The least count of pictures that the cache keeps: 8 rows of 6 cards on a screen of
 /// 2560 x 1440, twice. The cache keeps at least 2 times the cards in view.
 pub const THUMB_CACHE_SIZE: usize = 96;
+/// The most bytes of decoded pictures that the cache keeps outside the current frame: 160 MB,
+/// about 173 pictures of 640 x 360. At 3840 x 2160 (140 cards in view) 2 times the cards in
+/// view would be 258 MB; the cache drops the pictures out of view above this limit, and keeps
+/// each picture of the current frame.
+pub const THUMB_CACHE_BYTES: usize = 160_000_000;
 
 /// The count of columns of cards of `min` px with `gap` px between them in `width` px
 /// (`repeat(auto-fill, minmax(min, 1fr))`). At least 1.
@@ -47,32 +53,61 @@ struct Entry {
     stamp: u64,
 }
 
+impl Entry {
+    /// The bytes of the decoded picture (0 while it loads or after it failed).
+    fn bytes(&self) -> usize {
+        match self.item.get() {
+            Some(Ok(image)) => (0..image.frame_count())
+                .filter_map(|frame| image.as_bytes(frame).map(<[u8]>::len))
+                .sum(),
+            _ => 0,
+        }
+    }
+}
+
 /// A bounded image cache for the pictures of the cards. It keeps at least [`THUMB_CACHE_SIZE`]
-/// pictures, and 2 times the cards that the grid shows. It never drops a picture that the
-/// current frame of the grid uses. A picture that failed to load stays out of the count until
-/// the backend sends `ThumbReady` for its file: then it loads again. The key of a picture is
-/// its resource (the path), not only its hash.
+/// pictures, and 2 times the cards that the grid shows, at most [`THUMB_CACHE_BYTES`] of
+/// decoded pictures out of view. It never drops a picture that the current frame of the grid
+/// uses. A picture that failed to load stays out of the count until the backend sends
+/// `ThumbReady` for its file: then it loads again, and the view that drew the grid draws again
+/// (also a cached view). The key of a picture is its resource (the path), not only its hash.
 pub struct ThumbCache {
     base: usize,
+    max_bytes: usize,
     frame: u64,
     visible: usize,
     clock: u64,
     loaded: HashMap<u64, Vec<Entry>>,
     failed: HashMap<u64, Vec<(Resource, ImageCacheItem)>>,
+    /// The views that drew a grid with this cache: a notify of the cache is no notify of a
+    /// cached view, so [`ThumbCache::forget`] notifies them.
+    views: Vec<EntityId>,
     _ready: gpui::Subscription,
 }
 
 impl ThumbCache {
-    /// A new cache of at least `base` pictures. It loads a picture again after the event
-    /// `ThumbReady` of `model` for its file.
+    /// A new cache of at least `base` pictures and at most [`THUMB_CACHE_BYTES`]. It loads a
+    /// picture again after the event `ThumbReady` of `model` for its file.
     pub fn new(base: usize, model: &Entity<AppModel>, cx: &mut App) -> Entity<Self> {
+        Self::with_bytes(base, THUMB_CACHE_BYTES, model, cx)
+    }
+
+    /// [`ThumbCache::new`] with a limit of `max_bytes` of decoded pictures out of view.
+    pub fn with_bytes(
+        base: usize,
+        max_bytes: usize,
+        model: &Entity<AppModel>,
+        cx: &mut App,
+    ) -> Entity<Self> {
         let cache = cx.new(|cx| Self {
             base: base.max(1),
+            max_bytes,
             frame: 0,
             visible: 0,
             clock: 0,
             loaded: HashMap::new(),
             failed: HashMap::new(),
+            views: Vec::new(),
             _ready: cx.subscribe(model, |cache: &mut Self, _, event: &AppEvent, cx| {
                 if let AppEvent::Ui(UiEvent::ThumbReady { thumb, .. }) = event {
                     cache.forget(thumb, cx);
@@ -102,19 +137,46 @@ impl ThumbCache {
         self.len() == 0
     }
 
+    /// The bytes of the decoded pictures in the cache.
+    pub fn bytes(&self) -> usize {
+        self.loaded.values().flatten().map(Entry::bytes).sum()
+    }
+
+    /// The bytes of the decoded pictures that the current frame does not use.
+    pub fn bytes_out_of_view(&self) -> usize {
+        self.loaded
+            .values()
+            .flatten()
+            .filter(|entry| entry.frame < self.frame)
+            .map(Entry::bytes)
+            .sum()
+    }
+
     /// The count of pictures that it keeps now: at least the base, and 2 times the cards in
     /// view.
     pub fn capacity(&self) -> usize {
         self.base.max(2 * self.visible)
     }
 
-    /// The grid starts a frame with `visible` cards in view.
-    fn begin_frame(&mut self, visible: usize) {
+    /// The grid of the view `view` starts a frame with `visible` cards in view.
+    fn begin_frame(&mut self, visible: usize, view: EntityId) {
         self.frame += 1;
         self.visible = visible;
+        if !self.views.contains(&view) {
+            self.views.push(view);
+        }
     }
 
-    /// Drop the picture of `path` (loaded or failed): its next use loads it again.
+    /// The grid laid out its cards: drop the oldest pictures out of view above the count and
+    /// the bytes.
+    fn end_frame(&mut self, window: &mut Window, cx: &mut App) {
+        while (self.len() > self.capacity() || self.bytes_out_of_view() > self.max_bytes)
+            && self.evict_one(window, cx)
+        {}
+    }
+
+    /// Drop the picture of `path` (loaded or failed): its next use loads it again, and each
+    /// view that drew a grid with the cache draws again.
     pub fn forget(&mut self, path: &Path, cx: &mut gpui::Context<Self>) {
         let resource = Resource::Path(Arc::from(path));
         let hash = gpui::hash(&resource);
@@ -131,6 +193,10 @@ impl ThumbCache {
             });
         }
         cx.notify();
+        for view in self.views.clone() {
+            let app: &mut App = cx;
+            app.notify(view);
+        }
     }
 
     /// Drop the oldest picture that the current frame does not use. `false`: each picture is in
@@ -588,17 +654,24 @@ impl Element for GridBody {
             })
             .sum();
         self.handle.0.borrow_mut().visible = visible;
-        self.cache.update(cx, |cache, _| cache.begin_frame(visible));
+        let view = window.current_view();
+        self.cache
+            .update(cx, |cache, _| cache.begin_frame(visible, view));
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         let mask = ContentMask { bounds };
         let mut elements = Vec::with_capacity(shown.len());
         window.with_content_mask(Some(mask), |window| {
             for (top, row_height, row) in shown {
                 let mut element = match row {
-                    Row::Header(section) => match self.render_header.as_ref() {
-                        Some(render) => render(section, window, cx),
-                        None => div().into_any_element(),
-                    },
+                    Row::Header(section) => div()
+                        .id(ElementId::NamedInteger("header".into(), section as u64))
+                        .size_full()
+                        .children(
+                            self.render_header
+                                .as_ref()
+                                .map(|render| render(section, window, cx)),
+                        )
+                        .into_any_element(),
                     Row::Cards(first, end) => div()
                         .flex()
                         .gap(px(gap))
@@ -625,6 +698,8 @@ impl Element for GridBody {
                 elements.push(element);
             }
         });
+        self.cache
+            .update(cx, |cache, cx| cache.end_frame(window, cx));
         GridPaint {
             rows: elements,
             hitbox,
@@ -658,6 +733,8 @@ impl Element for GridBody {
             let before = handle.scrolled();
             Scrolled::scroll_to(&handle, before - delta);
             if handle.scrolled() != before {
+                // The grid moved: the scroll area around it keeps its place.
+                cx.stop_propagation();
                 cx.notify(view);
             }
         });

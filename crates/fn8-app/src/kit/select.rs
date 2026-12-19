@@ -84,7 +84,8 @@ impl<T: Clone + PartialEq + 'static> Select<T> {
         self
     }
 
-    /// The gallery: the menu shows open with no click.
+    /// A picture of the gallery: the menu shows open with no click, once; a close keeps it
+    /// closed.
     pub fn open(mut self) -> Self {
         self.force_open = true;
         self
@@ -113,8 +114,6 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Select<T> {
         let button_id = child_id(&self.id, "button");
         let focus = use_focus(&button_id, window, cx);
         let menu_focus = use_focus(&child_id(&self.id, "menu"), window, cx);
-        let open = (state.read(cx).open || self.force_open) && !self.disabled;
-        let shown = open || (!self.disabled && state.read(cx).closing(cx));
         let label = self
             .options
             .iter()
@@ -139,13 +138,16 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Select<T> {
             })
             .collect();
         let first = first_active(&items);
-        if self.force_open && !state.read(cx).open {
-            // The gallery: the menu shows as after a click, on the checked item.
+        if self.force_open && !state.read(cx).forced {
+            // A picture: the menu shows as after a click, on the checked item, once.
             state.update(cx, |state, _| {
+                state.forced = true;
                 state.open = true;
                 state.active = first;
             });
         }
+        let open = state.read(cx).open && !self.disabled;
+        let shown = open || (!self.disabled && state.read(cx).closing(cx));
         let values: Rc<Vec<T>> = Rc::new(self.options.iter().map(|(v, _)| v.clone()).collect());
         let on_active = self.on_preview.clone().map(|preview| {
             let values = Rc::clone(&values);

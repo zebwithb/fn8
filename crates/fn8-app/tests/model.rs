@@ -298,13 +298,20 @@ fn the_section_list_moves_with_the_arrow_keys(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn tab_reaches_the_top_bar_and_the_keys_list_opens(cx: &mut TestAppContext) {
+fn tab_reaches_the_screen_and_the_keys_list_opens(cx: &mut TestAppContext) {
     let (_, model, _, cx) = settings(cx);
+    // The open screen has the focus: the first Tab stop is in the screen (its section list),
+    // and Shift+Tab goes back to the top bar.
     keys(cx, "tab");
     assert_eq!(
         focused_name(cx).as_deref(),
-        Some("Library"),
-        "the first Tab stop"
+        Some("Capture"),
+        "the first Tab stop of the screen"
+    );
+    keys(cx, "shift-tab");
+    assert!(
+        focused_name(cx).is_some(),
+        "Shift+Tab reaches a control before it"
     );
     keys(cx, "shift-/");
     assert!(
@@ -488,5 +495,654 @@ fn the_model_drops_the_events_after_it_ends(cx: &mut TestAppContext) {
     assert!(
         weak.upgrade().is_none(),
         "the sink holds no strong reference to the model"
+    );
+}
+
+// ---------- WP-GP0G: the second fix round ----------
+
+use fn8_app::gallery::Gallery;
+use fn8_app::model::{RealCall, ScreenData, Startup, quiet_app, ungated_methods};
+use fn8_app::screens::editor::{EditorEvent, EditorState};
+use fn8_app::screens::settings::{SaveSection, SectionOrder, SettingsView};
+use fn8_app::shell;
+use gpui::{ScrollDelta, ScrollEvent, point, px, size};
+
+/// Navigate the window of `view` to `route`.
+fn go(cx: &mut VisualTestContext, view: &Entity<AppView>, route: Route) {
+    cx.update(|window, cx| view.update(cx, |app, cx| app.navigate(route, window, cx)));
+    cx.run_until_parked();
+}
+
+/// The text of the open snackbar and its detail.
+fn snack_text(cx: &mut VisualTestContext, model: &Entity<AppModel>) -> Option<(String, String)> {
+    model.read_with(cx, |model, cx| {
+        model.snack(cx).map(|snack| {
+            (
+                snack.text.to_string(),
+                snack.detail.clone().unwrap_or_default().to_string(),
+            )
+        })
+    })
+}
+
+#[gpui::test]
+fn the_first_theme_applies_the_frame_dark_and_light(cx: &mut TestAppContext) {
+    for dark in [true, false] {
+        // The app sets the font first: the global theme is dark before the window follows
+        // the config.
+        cx.update(|cx| fn8_app::theme::Theme::set_font("Consolas".into(), cx));
+        let mock = Arc::new(common::themed_mock(dark));
+        let (_, _, view, cx) = app_on(cx, mock, Route::settings(Some("capture")), false);
+        let (frame, applies) = view.read_with(cx, |view, _| view.frame_style());
+        assert_eq!(
+            frame,
+            Some(dark),
+            "the frame of the first theme (dark: {dark})"
+        );
+        assert!(applies >= 1, "the frame was applied");
+        // A config with the same theme applies no frame again.
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        assert_eq!(view.read_with(cx, |view, _| view.frame_style().1), applies);
+    }
+}
+
+/// The gallery of a demo window of 2560 x 4000.
+fn kit(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<AppModel>,
+    Entity<AppView>,
+    Entity<Gallery>,
+    &mut VisualTestContext,
+) {
+    let (_, model, view, cx) = app(cx, Route::Kit, true);
+    cx.simulate_resize(size(px(2560.0), px(4000.0)));
+    // The motion of the menus is the test of tests/kit.rs: here a click on an item follows the
+    // click on its select at once.
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.run_until_parked();
+    let gallery = view
+        .read_with(cx, |view, _| view.screen_view(ScreenId::Kit).cloned())
+        .expect("the gallery")
+        .downcast::<Gallery>()
+        .expect("a gallery view");
+    (model, view, gallery, cx)
+}
+
+#[gpui::test]
+fn no_control_of_the_demo_opens_by_itself(cx: &mut TestAppContext) {
+    let (_, _, _, cx) = kit(cx);
+    assert_eq!(count_nodes(cx, "Menu", None), 0, "no menu is open");
+    assert_eq!(count_nodes(cx, "Tooltip", None), 0, "no tip is open");
+    // A press outside and a second frame keep it so.
+    let at = common::center(cx, "b-copy");
+    cx.simulate_click(point(at.x + px(600.0), at.y), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(count_nodes(cx, "Menu", None), 0);
+}
+
+#[gpui::test]
+fn each_live_control_of_the_kit_reacts(cx: &mut TestAppContext) {
+    let (model, _, gallery, cx) = kit(cx);
+    let values = |cx: &mut VisualTestContext| gallery.read_with(cx, |g, _| g.values().clone());
+    let start = values(cx);
+    click(cx, "s-desktop");
+    assert!(values(cx).desktop, "the switch switches");
+    click(cx, "g-buffer-segment-2");
+    assert_ne!(values(cx).buffer, start.buffer, "the segment selects");
+    click(cx, "sel-length");
+    click(cx, "sel-length-menu-item-1");
+    assert_eq!(values(cx).length, 60, "the select selects");
+    assert_eq!(count_nodes(cx, "Menu", None), 0, "the menu closed");
+    // The long list: a letter goes to the next item with it, Enter chooses it.
+    click(cx, "sel-game");
+    keys(cx, "m enter");
+    assert_eq!(
+        fn8_app::gallery::GAMES[values(cx).game],
+        "Marvel Rivals",
+        "a letter in the list"
+    );
+    click(cx, "sl-volume");
+    keys(cx, "right");
+    assert_ne!(values(cx).volume, start.volume, "the slider moves");
+    click(cx, "lists-tab-1");
+    assert_eq!(values(cx).list, "highlights", "the list tabs change");
+    click(cx, "more-button");
+    click(cx, "more-menu-item-0");
+    assert_eq!(
+        snack_text(cx, &model).map(|(text, _)| text).as_deref(),
+        Some("Rename"),
+        "a menu item shows a snackbar with its name"
+    );
+    click(cx, "in-search");
+    cx.simulate_input("Ascent");
+    let typed = gallery.read_with(cx, |g, cx| g.inputs().0.read(cx).text().to_string());
+    assert_eq!(typed, "Ascent", "the text input takes text");
+}
+
+#[gpui::test]
+fn the_keys_work_after_a_change_of_the_screen(cx: &mut TestAppContext) {
+    let (_, model, view, cx) = app(cx, Route::settings(Some("capture")), true);
+    click(cx, "section-audio");
+    keys(cx, "ctrl-1");
+    assert_eq!(
+        view.read_with(cx, |view, _| view.route().clone()),
+        Route::Library
+    );
+    keys(cx, "shift-/");
+    assert!(
+        model.read_with(cx, |model, cx| model.popups(cx).keys),
+        "? after Ctrl+1 opens the Keys list"
+    );
+    keys(cx, "escape ctrl-, q");
+    assert!(
+        model.read_with(cx, |model, cx| model.popups(cx).queue),
+        "Q after Ctrl+, opens the queue"
+    );
+    keys(cx, "q");
+    // From a focused text input of the tab Kit.
+    go(cx, &view, Route::Kit);
+    cx.simulate_resize(size(px(2560.0), px(4000.0)));
+    cx.run_until_parked();
+    click(cx, "in-search");
+    keys(cx, "ctrl-,");
+    assert!(matches!(
+        view.read_with(cx, |view, _| view.route().clone()),
+        Route::Settings { .. }
+    ));
+    keys(cx, "shift-/");
+    assert!(
+        model.read_with(cx, |model, cx| model.popups(cx).keys),
+        "? after Ctrl+, from a text input"
+    );
+    keys(cx, "escape tab");
+    assert!(focused_name(cx).is_some(), "Tab reaches a control");
+}
+
+#[gpui::test]
+fn each_screen_has_the_focus_when_it_opens(cx: &mut TestAppContext) {
+    let (_, model, view, cx) = app(cx, Route::Library, true);
+    let routes = [
+        Route::settings(Some("capture")),
+        Route::Editor {
+            path: "C:/Users/Sam/Videos/fn8/Valorant.mp4".into(),
+        },
+        Route::Kit,
+        Route::Library,
+    ];
+    for route in routes {
+        let screen = route.screen();
+        go(cx, &view, route);
+        let focused = cx.update(|window, cx| {
+            view.read(cx)
+                .screen_focus(screen)
+                .is_some_and(|focus| focus.is_focused(window))
+        });
+        assert!(focused, "{screen:?} has the focus");
+        keys(cx, "shift-/");
+        assert!(
+            model.read_with(cx, |model, cx| model.popups(cx).keys),
+            "{screen:?}: the keys reach the screen and the shell"
+        );
+        keys(cx, "escape");
+    }
+}
+
+#[gpui::test]
+fn esc_hides_the_tip_of_a_help_glyph_before_the_keys_list(cx: &mut TestAppContext) {
+    let (_, model, _, cx) = settings(cx);
+    keys(cx, "shift-/");
+    let mut found = false;
+    for _ in 0..40 {
+        keys(cx, "tab");
+        if focused_name(cx).is_some_and(|name| name.starts_with("Help:")) {
+            found = true;
+            break;
+        }
+    }
+    assert!(found, "Tab reaches a help glyph");
+    assert_eq!(count_nodes(cx, "Tooltip", None), 1, "its tip shows");
+    keys(cx, "escape");
+    assert_eq!(
+        count_nodes(cx, "Tooltip", None),
+        0,
+        "the first Esc hides the tip"
+    );
+    assert!(
+        model.read_with(cx, |model, cx| model.popups(cx).keys),
+        "the Keys list stays"
+    );
+    keys(cx, "escape");
+    assert!(
+        !model.read_with(cx, |model, cx| model.popups(cx).keys),
+        "the second Esc closes the Keys list"
+    );
+    let glyph = focused_name(cx);
+    keys(cx, "tab");
+    assert_ne!(focused_name(cx), glyph, "Tab leaves the glyph");
+}
+
+#[gpui::test]
+fn a_close_writes_the_newest_config(cx: &mut TestAppContext) {
+    common::init(cx);
+    let mock = Arc::new(MockBackend::new());
+    let backend: Arc<dyn Backend> = mock.clone();
+    let app = quiet_app(backend);
+    let model = cx.new(|cx| AppModel::new(Arc::clone(&app), Startup::Quiet, cx));
+    cx.run_until_parked();
+    let flush = model.read_with(cx, |model, _| model.config_flush());
+    // A: its write is in flight and has not run; B waits for it.
+    cx.update(|cx| {
+        model.update(cx, |model, cx| {
+            model.update_config(|c| c.capture.desktop = true, cx);
+            model.update_config(|c| c.capture.max_fps = 30, cx);
+        });
+    });
+    assert!(
+        !mock.read_config().expect("config").capture.desktop,
+        "A did not run yet"
+    );
+    // The window closes now: the shell ends the app.
+    shell::end_app(&app, Some(&flush));
+    let stored = mock.read_config().expect("config");
+    assert!(stored.capture.desktop, "A is stored");
+    assert_eq!(stored.capture.max_fps, 30, "B is stored");
+    // The write of A that was in flight ends later and does not go back.
+    cx.run_until_parked();
+    let stored = mock.read_config().expect("config");
+    assert_eq!(stored.capture.max_fps, 30, "B stays");
+}
+
+#[gpui::test]
+fn the_demo_makes_no_real_call(cx: &mut TestAppContext) {
+    let (_, model, _, cx) = app(cx, Route::Library, true);
+    let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    for call in RealCall::ALL {
+        let flag = Arc::clone(&ran);
+        let task = cx.update(|_, cx| {
+            model.update(cx, |model, cx| {
+                model.real(call, cx, move |_| {
+                    flag.store(true, std::sync::atomic::Ordering::SeqCst)
+                })
+            })
+        });
+        assert!(task.is_none(), "{call:?} runs in the demo");
+        assert_eq!(
+            snack_text(cx, &model),
+            Some(("Not in demo".to_owned(), call.label().to_owned())),
+            "{call:?} names its action"
+        );
+    }
+    cx.run_until_parked();
+    assert!(!ran.load(std::sync::atomic::Ordering::SeqCst));
+    // The pickers and the drag take the window and also stop.
+    let picked = cx.update(|window, cx| {
+        model.update(cx, |model, cx| {
+            model.choose_folder(None, window, cx).is_some()
+                || model.choose_program(window, cx).is_some()
+        })
+    });
+    assert!(!picked, "no picker in the demo");
+    cx.update(|window, cx| {
+        model.update(cx, |model, cx| model.drag_out(Vec::new(), window, cx));
+    });
+    assert_eq!(
+        snack_text(cx, &model).map(|(_, detail)| detail).as_deref(),
+        Some("Drag")
+    );
+    let checks = cx.update(|_, cx| model.update(cx, |model, cx| model.start_update_checks(cx)));
+    assert!(!checks, "the demo never checks for an update");
+}
+
+#[gpui::test]
+fn each_call_of_the_app_that_reaches_the_pc_is_gated(_: &mut TestAppContext) {
+    let app = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fn8-ui/src/app.rs"),
+    )
+    .expect("the source of AppState");
+    assert!(
+        app.contains("pub fn install_update"),
+        "the reader finds the methods"
+    );
+    let ungated = ungated_methods(&app);
+    assert!(
+        ungated.is_empty(),
+        "add these to RealCall or REAL_READS: {ungated:?}"
+    );
+}
+
+/// The section Save of the Settings of `view`.
+fn save_section(cx: &mut VisualTestContext, view: &Entity<AppView>) -> Entity<SaveSection> {
+    view.read_with(cx, |view, cx| {
+        view.screen_view(ScreenId::Settings)
+            .cloned()
+            .and_then(|settings| settings.downcast::<SettingsView>().ok())
+            .and_then(|settings| settings.read(cx).section_of("Save").cloned())
+    })
+    .expect("the section Save")
+    .downcast::<SaveSection>()
+    .expect("a SaveSection")
+}
+
+#[gpui::test]
+fn a_section_gets_each_order_of_its_route_once(cx: &mut TestAppContext) {
+    let (_, _, view, cx) = app(cx, Route::settings(Some("save")), false);
+    let save = save_section(cx, &view);
+    assert!(save.read_with(cx, |s, _| s.orders().is_empty()));
+    assert!(
+        save.read_with(cx, |s, _| s.is_shown()),
+        "the open section shows"
+    );
+    go(cx, &view, Route::Library);
+    assert!(
+        !save.read_with(cx, |s, _| s.is_shown()),
+        "it hides when the user leaves"
+    );
+    let order = |test, change| Route::Settings {
+        section: Some("save".into()),
+        test,
+        change,
+    };
+    go(cx, &view, order(true, false));
+    go(cx, &view, order(false, true));
+    go(cx, &view, order(false, false));
+    assert_eq!(
+        save.read_with(cx, |s, _| s.orders().to_vec()),
+        vec![SectionOrder::Test, SectionOrder::Change],
+        "each order once, also when the section exists"
+    );
+    assert!(save.read_with(cx, |s, _| s.is_shown()));
+    click(cx, "section-capture");
+    assert!(
+        !save.read_with(cx, |s, _| s.is_shown()),
+        "another section hides it"
+    );
+}
+
+#[gpui::test]
+fn a_kept_screen_keeps_its_scroll_position(cx: &mut TestAppContext) {
+    let (_, view, gallery, cx) = kit(cx);
+    cx.simulate_resize(size(px(1280.0), px(800.0)));
+    cx.run_until_parked();
+    let at = common::center(cx, "b-copy");
+    cx.simulate_event(ScrollEvent {
+        position: at,
+        delta: ScrollDelta::Pixels(point(px(0.0), px(-300.0))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    let scrolled = gallery.read_with(cx, |g, _| g.scroll().offset().y);
+    assert!(scrolled < px(0.0), "the wheel scrolled the tab");
+    go(cx, &view, Route::settings(Some("capture")));
+    go(cx, &view, Route::Kit);
+    let again = gallery.read_with(cx, |g, _| g.scroll().offset().y);
+    assert_eq!(again, scrolled, "the tab Kit kept its place");
+}
+
+#[gpui::test]
+fn the_status_poll_runs_only_while_the_recorder_is_absent(cx: &mut TestAppContext) {
+    let (_, model, _, cx) = settings(cx);
+    let polls = |cx: &mut VisualTestContext| model.read_with(cx, |m, _| m.polls());
+    assert!(!polls(cx), "the mock recorder runs: no poll");
+    let send = |cx: &mut VisualTestContext, status| {
+        cx.update(|_, cx| {
+            model.update(cx, |model, cx| {
+                model.handle_event(AppEvent::Ui(UiEvent::Status { status }), cx)
+            });
+        });
+    };
+    send(cx, None);
+    assert!(polls(cx), "no recorder: the poll runs");
+    send(cx, Some(fn8_ui::backend::sample_status()));
+    assert!(!polls(cx), "the recorder is back: the poll stops");
+}
+
+#[gpui::test]
+fn the_shared_parts_follow_their_events_and_notify_alone(cx: &mut TestAppContext) {
+    let (mock, model, _, cx) = settings(cx);
+    let counts: Rc<RefCell<Vec<PartKind>>> = Rc::default();
+    let observer = model.clone();
+    let seen = Rc::clone(&counts);
+    let _watch = cx.update(|_, cx| {
+        cx.new(|cx| {
+            let subscriptions = [
+                PartKind::Update,
+                PartKind::Models,
+                PartKind::Pc,
+                PartKind::Library,
+                PartKind::QueueNames,
+                PartKind::Screens,
+            ]
+            .into_iter()
+            .map(|kind| {
+                let seen = Rc::clone(&seen);
+                AppModel::observe(&observer, kind, cx, move |_: &mut Watches, _| {
+                    seen.borrow_mut().push(kind)
+                })
+            })
+            .collect();
+            Watches(subscriptions)
+        })
+    });
+    let send = |cx: &mut VisualTestContext, event: UiEvent| {
+        cx.update(|_, cx| {
+            model.update(cx, |model, cx| model.handle_event(AppEvent::Ui(event), cx))
+        });
+        cx.run_until_parked();
+    };
+    send(
+        cx,
+        UiEvent::UpdateProgress {
+            done_bytes: 5,
+            total_bytes: 10,
+        },
+    );
+    assert_eq!(*counts.borrow(), vec![PartKind::Update]);
+    assert_eq!(
+        model.read_with(cx, |m, cx| m.update(cx).download.map(|d| d.done_bytes)),
+        Some(5)
+    );
+    let ready = fn8_subtitles::ModelState::Ready { disk_bytes: 7 };
+    send(cx, UiEvent::VoiceModel { model: ready });
+    assert_eq!(counts.borrow().last(), Some(&PartKind::Models));
+    assert_eq!(model.read_with(cx, |m, cx| m.models(cx).voice), Some(ready));
+    let check = fn8_ui::PcCheck {
+        at_ms: 1,
+        findings: Vec::new(),
+    };
+    send(
+        cx,
+        UiEvent::PcCheck {
+            check: check.clone(),
+        },
+    );
+    assert_eq!(
+        model.read_with(cx, |m, cx| m.pc(cx).check.clone()),
+        Some(check)
+    );
+    // The queue gets the names of its clips from the library.
+    let clips = mock
+        .list_clips(&fn8_ui::ClipFilter::default())
+        .expect("the mock clips");
+    let path = clips[0].meta.path.clone();
+    let mut queued = job(40);
+    queued.id = 5;
+    queued.clip_path = path.clone();
+    send(cx, UiEvent::Exports { jobs: vec![queued] });
+    assert!(
+        model.read_with(cx, |m, cx| m.queue_names(cx).names.contains_key(&path)),
+        "the name of the clip of a job"
+    );
+    cx.update(|_, cx| model.update(cx, |m, cx| m.mark_reverted(&path, cx)));
+    assert_eq!(
+        model.read_with(cx, |m, cx| m
+            .queue_names(cx)
+            .reverted_through
+            .get(&path)
+            .copied()),
+        Some(5)
+    );
+    // Prev and Next of the editor walk the order of the Library.
+    let order: Vec<std::path::PathBuf> = clips.iter().map(|c| c.meta.path.clone()).collect();
+    assert!(order.len() >= 2, "the mock has 2 clips or more");
+    let next = cx.update(|_, cx| {
+        model.update(cx, |m, cx| {
+            m.open_clip_from_list(&order[0], order.clone(), cx);
+            m.step_clip(fn8_view::navigation::Step::Next, cx)
+        })
+    });
+    assert_eq!(next.as_ref(), Some(&order[1]));
+    // The same keys twice notify once.
+    let before = counts.borrow().len();
+    cx.update(|_, cx| {
+        model.update(cx, |m, cx| {
+            let keys = Some(vec![("K".into(), "Keep".into())]);
+            m.set_screen_keys(ScreenId::Library, keys.clone(), cx);
+            m.set_screen_keys(ScreenId::Library, keys, cx);
+        });
+    });
+    cx.run_until_parked();
+    let screens = counts.borrow()[before..]
+        .iter()
+        .filter(|kind| **kind == PartKind::Screens)
+        .count();
+    assert_eq!(screens, 1, "an equal list notifies nobody");
+    let data: ScreenData = model.read_with(cx, |m, cx| m.screen_data(cx).clone());
+    assert_eq!(data.keys[&ScreenId::Library].len(), 1);
+}
+
+/// An entity that keeps subscriptions for a test.
+struct Watches(#[allow(dead_code)] Vec<gpui::Subscription>);
+
+/// A part of the editor in a test: it keeps the events that it hears.
+struct Part {
+    heard: Vec<EditorEvent>,
+    _subscription: gpui::Subscription,
+}
+
+#[gpui::test]
+fn a_change_of_1_editor_part_reaches_the_others_and_undoes(cx: &mut TestAppContext) {
+    let (mock, model, _, cx) = settings(cx);
+    let clip = mock
+        .list_clips(&fn8_ui::ClipFilter::default())
+        .expect("the mock clips")
+        .remove(0)
+        .meta;
+    let state = cx.update(|_, cx| cx.new(|_| EditorState::new(model.clone())));
+    let listen = |cx: &mut VisualTestContext| {
+        let state = state.clone();
+        cx.update(|_, cx| {
+            cx.new(|cx| Part {
+                heard: Vec::new(),
+                _subscription: cx.subscribe(&state, |part: &mut Part, _, event, _| {
+                    part.heard.push(event.clone())
+                }),
+            })
+        })
+    };
+    let timeline = listen(cx);
+    let panel = listen(cx);
+    cx.update(|_, cx| {
+        state.update(cx, |state, cx| {
+            state.open(clip.path.clone(), cx);
+            state.set_clip(clip.clone(), cx);
+            state.set_loaded(None, cx);
+        });
+    });
+    cx.run_until_parked();
+    let duration = f64::from(clip.duration_ms);
+    // The panel trims the clip: 1 change is 1 undo step, and the timeline hears it.
+    let changed = cx.update(|_, cx| {
+        state.update(cx, |state, cx| {
+            let next = fn8_view::edits::set_handles(
+                state.edits().expect("the edits"),
+                1000.0,
+                duration - 1000.0,
+            );
+            state.commit(next, Some("handles"), cx)
+        })
+    });
+    assert!(changed);
+    cx.run_until_parked();
+    assert!(timeline.read_with(cx, |p, _| p.heard.contains(&EditorEvent::Edits)));
+    assert!(panel.read_with(cx, |p, _| p.heard.contains(&EditorEvent::Edits)));
+    let start = |cx: &mut VisualTestContext| {
+        state.read_with(cx, |s, _| s.edits().expect("the edits").start_ms)
+    };
+    assert_eq!(start(cx), 1000);
+    // A second drag step with the same key joins the same undo step.
+    cx.update(|_, cx| {
+        state.update(cx, |state, cx| {
+            let next = fn8_view::edits::set_handles(
+                state.edits().expect("the edits"),
+                2000.0,
+                duration - 1000.0,
+            );
+            state.commit(next, Some("handles"), cx)
+        })
+    });
+    assert_eq!(start(cx), 2000);
+    assert!(cx.update(|_, cx| state.update(cx, |s, cx| s.undo(cx))));
+    assert_eq!(start(cx), 0, "1 undo step for the drag");
+    assert!(!state.read_with(cx, |s, _| s.can_undo()));
+    assert!(cx.update(|_, cx| state.update(cx, |s, cx| s.redo(cx))));
+    assert_eq!(start(cx), 2000, "redo");
+    // The seek order of 1 part reaches the player of another, clamped to the clip.
+    cx.update(|_, cx| state.update(cx, |s, cx| s.seek(duration + 5000.0, cx)));
+    cx.run_until_parked();
+    assert!(
+        timeline.read_with(cx, |p, _| p.heard.contains(&EditorEvent::Seek(duration))),
+        "the seek reaches the player"
+    );
+    // The stored edits follow 400 ms after the last change.
+    cx.executor()
+        .advance_clock(fn8_app::screens::editor::state::SAVE_DELAY + Duration::from_millis(50));
+    cx.run_until_parked();
+    let stored = mock.clip_edits(&clip.path).expect("the stored edits");
+    assert_eq!(stored.map(|edits| edits.start_ms), Some(2000));
+}
+
+#[gpui::test]
+fn the_demo_log_never_touches_the_log_of_the_app(_: &mut TestAppContext) {
+    use fn8_app::shell::{DEMO_LOG, Launch, LogPlan, log_plan, open_demo_log};
+    let temp = std::env::temp_dir().join(format!("fn8-app-log-{}", std::process::id()));
+    std::fs::create_dir_all(&temp).expect("the temp folder");
+    let launch = |demo, stats| Launch {
+        demo,
+        stats,
+        ..Launch::default()
+    };
+    assert_eq!(log_plan(&launch(false, false), &temp), LogPlan::App);
+    assert_eq!(log_plan(&launch(false, true), &temp), LogPlan::App);
+    assert_eq!(
+        log_plan(&launch(true, false), &temp),
+        LogPlan::None,
+        "no file"
+    );
+    let plan = log_plan(&launch(true, true), &temp);
+    assert_eq!(plan, LogPlan::Demo(temp.join(DEMO_LOG)));
+    // The file of the demo starts new at each run.
+    let path = temp.join(DEMO_LOG);
+    std::fs::write(&path, "the last run").expect("an old log");
+    {
+        use std::io::Write as _;
+        let mut file = open_demo_log(&path).expect("the demo log");
+        writeln!(file, "stats: 1 frames").expect("a line");
+    }
+    let text = std::fs::read_to_string(&path).expect("the demo log");
+    std::fs::remove_dir_all(&temp).ok();
+    assert_eq!(text.trim(), "stats: 1 frames", "a new file");
+}
+
+#[gpui::test]
+fn a_stats_line_has_the_frames_the_cpu_the_memory_and_the_size(_: &mut TestAppContext) {
+    assert_eq!(
+        shell::stats_header("0.1.0", true),
+        "stats: fn8-app 0.1.0 demo"
+    );
+    assert_eq!(
+        shell::stats_line(3, Duration::from_micros(12_340), 123_400_000, 1280.0, 800.0),
+        "stats: 3 frames, 12.3 ms CPU, 123.4 MB private, 1280x800"
     );
 }

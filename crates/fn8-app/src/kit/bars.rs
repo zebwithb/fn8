@@ -1,3 +1,4 @@
-//! The disk bar, the cap meter and the progress bar (`DiskBar.svelte`, `CapMeter.svelte`, the
-//! progress of a download) (WP-GP10 fills this file; WP-GP11 uses the progress bar; it is empty
-//! until then).
+//! The bars: the disk bar (`DiskBar.svelte`), the cap meter (`CapMeter.svelte`) and the
+//! progress bar (`.progress`). WP-GP5, WP-GP10 and WP-GP11 use them.
+//!
+//! Slot of WP-GP0K (the shared kit controls): empty until that package fills it.

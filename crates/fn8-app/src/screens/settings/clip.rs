@@ -1,4 +1,5 @@
-//! Settings > Clip: the clip length, the save key with its test and change, the size limit.
+//! Settings > Clip: the clip length, the limit, the resolution, the copy after a save and the
+//! group Advanced (`Settings.svelte`, `current === "Clip"`). The save key is in the section Save.
 //!
 //! Slot of WP-GP9: until that package fills it, the section shows its title only. The pattern is
 //! `capture.rs`.

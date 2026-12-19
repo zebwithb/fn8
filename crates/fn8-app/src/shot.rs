@@ -33,6 +33,10 @@ pub const EMPTY_SHARE: f64 = 0.98;
 /// The call of a rounded corner that the source check looks for (in 2 parts, so that this
 /// file passes its own check).
 const ROUNDED: &str = concat!(".", "rounded");
+/// The calls that the source check looks for (in 2 parts, so that this file passes its own
+/// check): a child, and a click.
+const CHILD: &str = concat!(".chi", "ld(");
+const ON_CLICK: &str = concat!(".on_", "click(");
 
 /// The roles of a control: each one needs a name.
 const CONTROL_ROLES: [&str; 13] = [
@@ -242,35 +246,124 @@ pub fn focus_failures(json: &str) -> Vec<String> {
     }
 }
 
-/// The failures of 1 source file `file`: a string child of more than [`MAX_WORDS`] words
-/// (`.child("…")` has no node in the accessibility tree, so [`tree_failures`] cannot see it),
-/// and a rounded corner (`.rounded`), which the scene check cannot see on a picture or an
-/// image.
+/// The failures of 1 source file `file`:
+///
+/// - a string child of more than [`MAX_WORDS`] words (`.child(` has no node in the
+///   accessibility tree, so [`tree_failures`] cannot see it): a literal, also on the line after
+///   `.child(`, the literal of `.child(format!(..))` (its `{..}` parts do not count), and a
+///   constant of the same file (`.child(TIP)` with `const TIP: &str = ".."`). A constant of
+///   another file, a `String` that the code builds, or a function call is not checked: the
+///   tree check sees each of them when it is drawn through [`crate::kit::text`];
+/// - a clickable `div()` (`.on_click(`) with no `.role(` between the `div()` and the
+///   `.on_click(`, also when it is no Tab stop. A click on a kit control
+///   (`Button::new(..).on_click(..)`) is the kit's own role;
+/// - a rounded corner (`.rounded`), which the scene check cannot see on a picture or an image.
 pub fn source_failures(file: &str, source: &str) -> Vec<String> {
+    // The lines of comments are blank, so the line numbers stay.
+    let code: String = source
+        .lines()
+        .map(|line| {
+            if line.trim_start().starts_with("//") {
+                ""
+            } else {
+                line
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let line_of = |at: usize| code[..at].matches('\n').count() + 1;
     let mut failures = Vec::new();
-    for (index, line) in source.lines().enumerate() {
-        let line_number = index + 1;
-        let code = line.trim_start();
-        if code.starts_with("//") {
-            continue;
+    for (index, line) in code.lines().enumerate() {
+        if line.contains(ROUNDED) {
+            failures.push(format!("{file}:{}: a rounded corner", index + 1));
         }
-        if code.contains(ROUNDED) {
-            failures.push(format!("{file}:{line_number}: a rounded corner"));
-        }
-        let mut rest = code;
-        while let Some(at) = rest.find(".child(\"") {
-            let text = &rest[at + ".child(\"".len()..];
-            let end = text.find('"').unwrap_or(text.len());
-            let words = text[..end].split_whitespace().count();
+    }
+    let mut at = 0;
+    while let Some(found) = code[at..].find(CHILD) {
+        let start = at + found + CHILD.len();
+        at = start;
+        let rest = code[start..].trim_start();
+        let text = if let Some(literal) = string_literal(rest) {
+            Some(literal.to_owned())
+        } else if let Some(inner) = rest.strip_prefix("format!(") {
+            string_literal(inner.trim_start()).map(without_placeholders)
+        } else {
+            constant_name(rest).and_then(|name| constant_value(&code, name))
+        };
+        if let Some(text) = text {
+            let words = text.split_whitespace().count();
             if words > MAX_WORDS {
                 failures.push(format!(
-                    "{file}:{line_number}: a string child of {words} words"
+                    "{file}:{}: a string child of {words} words",
+                    line_of(start + (code[start..].len() - rest.len()))
                 ));
             }
-            rest = &text[end..];
+        }
+    }
+    let mut at = 0;
+    while let Some(found) = code[at..].find(ON_CLICK) {
+        let click = at + found;
+        at = click + 1;
+        let before = &code[..click];
+        let Some(div) = before.rfind("div()") else {
+            continue;
+        };
+        let control = before.rfind("::new(").is_some_and(|new| new > div);
+        if !control && !before[div..].contains(".role(") {
+            failures.push(format!(
+                "{file}:{}: a clickable element with no role",
+                line_of(click)
+            ));
         }
     }
     failures
+}
+
+/// The text of the string literal at the start of `text`, or `None`.
+fn string_literal(text: &str) -> Option<&str> {
+    let body = text.strip_prefix('"')?;
+    let mut escaped = false;
+    for (index, c) in body.char_indices() {
+        match c {
+            '\\' if !escaped => escaped = true,
+            '"' if !escaped => return Some(&body[..index]),
+            _ => escaped = false,
+        }
+    }
+    None
+}
+
+/// `text` with each `{..}` part of a format string left out.
+fn without_placeholders(text: &str) -> String {
+    let mut out = String::new();
+    let mut depth = 0;
+    for c in text.chars() {
+        match c {
+            '{' => depth += 1,
+            '}' if depth > 0 => depth -= 1,
+            _ if depth == 0 => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The name of a constant (`UPPER_CASE`) that is the whole argument at the start of `text`.
+fn constant_name(text: &str) -> Option<&str> {
+    let end = text
+        .find(|c: char| !(c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_'))
+        .unwrap_or(text.len());
+    let name = &text[..end];
+    let next = text[end..].trim_start();
+    (end > 1 && next.starts_with(')') && name.starts_with(|c: char| c.is_ascii_uppercase()))
+        .then_some(name)
+}
+
+/// The text of `const name: &str = "..";` in `code`, also with the literal on the next line.
+fn constant_value(code: &str, name: &str) -> Option<String> {
+    let declaration = format!("const {name}: &str =");
+    let at = code.find(&declaration)? + declaration.len();
+    string_literal(code[at..].trim_start()).map(str::to_owned)
 }
 
 /// The failures of 1 source file for the app of a test, a picture or `--demo`: the real mic
@@ -354,6 +447,37 @@ mod tests {
         let round = format!("img(path){ROUNDED}(px(4.0))");
         let round = round.as_str();
         assert_eq!(source_failures("a.rs", round).len(), 1);
+    }
+
+    #[test]
+    fn source_check_finds_a_wrapped_a_formatted_and_a_constant_sentence() {
+        let wrapped = "div().child(\n    \"one two three four five six seven\",\n)";
+        assert_eq!(
+            source_failures("a.rs", wrapped),
+            vec!["a.rs:2: a string child of 7 words"]
+        );
+        let formatted = "div().child(format!(\"{n} one two three four five six seven\"))";
+        assert_eq!(source_failures("a.rs", formatted).len(), 1);
+        let short = "div().child(format!(\"{count} clips\"))";
+        assert!(source_failures("a.rs", short).is_empty());
+        let constant = "const TIP: &str =\n    \"one two three four five six seven\";\nfn f() { div().child(TIP) }";
+        assert_eq!(source_failures("a.rs", constant).len(), 1);
+        let comment = "// div().child(\"one two three four five six seven\")";
+        assert!(source_failures("a.rs", comment).is_empty());
+    }
+
+    #[test]
+    fn source_check_finds_a_clickable_element_with_no_role() {
+        // In 2 parts, so that this file passes its own check.
+        let bare = concat!("div()\n    .id(\"x\")\n    .on_", "click(|_, _, _| {})");
+        assert_eq!(
+            source_failures("a.rs", bare),
+            vec!["a.rs:3: a clickable element with no role"]
+        );
+        let named = "div().id(\"x\").role(Role::Button).on_click(|_, _, _| {})";
+        assert!(source_failures("a.rs", named).is_empty());
+        let control = "div().child(Button::new(\"copy\", \"Copy\").on_click(|_, _, _| {}))";
+        assert!(source_failures("a.rs", control).is_empty());
     }
 
     #[test]

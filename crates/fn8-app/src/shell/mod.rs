@@ -7,18 +7,42 @@
 //! entry ([`ScreenEntry::of`]) is 1 line of [`SCREENS`]; WP-GP0F made each entry and each file,
 //! so a screen package edits only its own files. A [`Route`] names a screen and its argument;
 //! [`AppView::navigate`] opens it. The shell keeps 1 view for each screen: going back to a
-//! screen keeps its scroll position, its selection, its search and its picture cache.
+//! screen keeps its state (see "Kept views" below).
 //!
 //! The shell draws the parts that each screen shares: the top bar ([`TopBar`]), the status bar
 //! ([`StatusBar`]) with the word of the screen ([`ScreenEntry::mode`]) and its data
-//! ([`AppView::set_status_data`]), the Keys list of the screen ([`ScreenEntry::keys`]), the
-//! list of the export queue ([`queue::QueuePopup`]) and the snackbar.
+//! ([`AppModel::set_screen_data`]), the Keys list of the screen ([`ScreenEntry::keys`], or
+//! [`AppModel::set_screen_keys`]), the list of the export queue ([`queue::QueuePopup`]) and the
+//! snackbar.
 //!
-//! # The keys
+//! # The focus and the keys of a screen
 //!
-//! Ctrl+1 (the Library), Ctrl+, (Settings), `?` (the Keys list), `Q` (the queue) and Esc (close
-//! the Keys list). The plain keys skip a text input; no key of the shell reaches a
-//! [`kit::KEY_CAPTURE`] control (a menu, a key recorder). The first run has none of them.
+//! The shell gives each screen a focus handle in [`Screen::new`]. The screen draws its root
+//! with [`screen_root`]: the handle and the key context `Screen <name>`. Each time the screen
+//! opens, the shell gives it the focus, so the keys reach the screen and the shell after a
+//! change of the screen. A plain key of a screen (`F`, `Del`, Space, `J`) is an action with a
+//! binding in the context of [`screen_keys`]: it reaches the screen only while no text input
+//! and no menu has the focus.
+//!
+//! The keys of the shell: Ctrl+1 (the Library), Ctrl+, (Settings), `?` (the Keys list), `Q`
+//! (the queue) and Esc (close the Keys list). The plain keys skip a text input; no key of the
+//! shell reaches a [`kit::KEY_CAPTURE`] control (a menu, a key recorder). The first run has
+//! none of them.
+//!
+//! # Kept views
+//!
+//! The view of a screen lives as long as the window. The state that GPUI keeps for an element
+//! (`use_keyed_state`: the scroll position of a [`kit::ScrollArea`] with no `.track(..)`, the
+//! open menu, the state of a grid with no handle) ends when the screen is not drawn. So a
+//! screen keeps each scroll handle that must outlive a change of the screen in its view
+//! (`ScrollArea::track`, `VirtualGrid::track`). A screen is a cached view: a notify of an
+//! entity that is no view does not draw it again; observe that entity in the screen.
+//!
+//! # What a screen must not do in `new` and `open`
+//!
+//! Both run inside an update of the [`AppView`]: a read or an update of the app view there
+//! panics. Set the status data and the keys through the model, and defer a navigation
+//! (`cx.defer`).
 
 mod frame;
 pub mod queue;
@@ -30,22 +54,22 @@ pub use status_bar::{QueueView, StatusBar};
 pub use top_bar::{TopBar, modes};
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use fn8_types::ipc::Screen as IpcScreen;
 use fn8_ui::{AppEvent, AppState, CloseAction};
 use gpui::{
-    AnyView, App, AppContext as _, Bounds, Context, Entity, InteractiveElement as _, IntoElement,
-    KeyBinding, ParentElement as _, Render, SharedString, StyleRefinement, Styled as _,
-    Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions, actions, div,
-    prelude::FluentBuilder as _, px, size,
+    AnyView, AnyWindowHandle, App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle,
+    InteractiveElement as _, IntoElement, KeyBinding, KeyContext, ParentElement as _, Render,
+    SharedString, Stateful, StyleRefinement, Styled as _, Subscription, TitlebarOptions, Window,
+    WindowBounds, WindowOptions, actions, div, prelude::FluentBuilder as _, px, size,
 };
 
 use crate::icons::IconName;
 use crate::kit::{self, KeysList, SnackbarView};
-use crate::model::{AppModel, PartKind, Snack, Startup, quiet_app};
+use crate::model::{AppModel, ConfigFlush, PartKind, Snack, Startup, quiet_app};
 use crate::screens;
 use crate::theme::{self, Theme};
 
@@ -92,7 +116,8 @@ pub enum Route {
     },
     /// Settings on `section` (its slug, for example `pc-check`; `None`: the section that was
     /// open last). `test`: start the test of the save key; `change`: start the change of the
-    /// save key (the tray of the recorder asks for both).
+    /// save key (the tray of the recorder and a PC check finding ask for them). Settings gives
+    /// them to the section once ([`crate::screens::settings::Section::order`]).
     Settings {
         /// The slug of the section.
         section: Option<SharedString>,
@@ -156,25 +181,62 @@ impl From<IpcScreen> for Route {
 
 /// A screen of the app: a view that the shell builds once and keeps.
 pub trait Screen: Render + Sized {
-    /// The view of the screen.
+    /// The view of the screen. `focus`: the focus handle of the screen; draw the root with
+    /// [`screen_root`]. It runs inside an update of the [`AppView`]: do not read or update
+    /// `app` here.
     fn new(
         model: Entity<AppModel>,
         app: Entity<AppView>,
+        focus: FocusHandle,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self;
 
     /// The shell opens the screen with `route` (each time, also the first). The default does
-    /// nothing. It must not update the [`AppView`]: the shell is in its own update.
+    /// nothing. It must not read or update the [`AppView`]: the shell is in its own update.
     fn open(&mut self, route: &Route, window: &mut Window, cx: &mut Context<Self>) {
         let _ = (route, window, cx);
     }
+
+    /// The user left the screen for another one: stop what runs only while it shows (a
+    /// player, a mic meter). The default does nothing. The same rule as [`Screen::open`].
+    fn left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let _ = (window, cx);
+    }
+}
+
+/// The key context of the root of the screen `name`: `Screen <name>`.
+pub fn screen_context(name: &str) -> KeyContext {
+    let mut context = KeyContext::default();
+    context.add("Screen");
+    context.add(name.to_owned());
+    context
+}
+
+/// The context of a binding of a plain key of the screen `name`: it matches only while no text
+/// input and no menu has the focus. Example:
+/// `KeyBinding::new("f", Favorite, Some(&screen_keys("Library")))`.
+pub fn screen_keys(name: &str) -> String {
+    format!("{name} && !TextInput && !{}", kit::KEY_CAPTURE)
+}
+
+/// The root element of the screen `name` with its focus handle and key context. Add the
+/// actions of the screen with `.on_action(cx.listener(...))` on it.
+pub fn screen_root(name: &'static str, focus: &FocusHandle) -> Stateful<Div> {
+    div()
+        .id(name)
+        .key_context(screen_context(name))
+        .track_focus(focus)
+        .size_full()
 }
 
 /// Builds the view of a screen.
-type BuildScreen = fn(&Entity<AppModel>, &Entity<AppView>, &mut Window, &mut App) -> AnyView;
+type BuildScreen =
+    fn(&Entity<AppModel>, &Entity<AppView>, FocusHandle, &mut Window, &mut App) -> AnyView;
 /// Opens the view of a screen with a route.
 type OpenScreen = fn(&AnyView, &Route, &mut Window, &mut App);
+/// Tells the view of a screen that the user left it.
+type LeaveScreen = fn(&AnyView, &mut Window, &mut App);
 
 /// One screen of the app.
 #[derive(Clone, Copy)]
@@ -193,6 +255,7 @@ pub struct ScreenEntry {
     pub demo_only: bool,
     build: BuildScreen,
     open: OpenScreen,
+    leave: LeaveScreen,
 }
 
 impl ScreenEntry {
@@ -213,6 +276,7 @@ impl ScreenEntry {
             demo_only: false,
             build: build_screen::<V>,
             open: open_screen::<V>,
+            leave: leave_screen::<V>,
         }
     }
 
@@ -226,16 +290,23 @@ impl ScreenEntry {
 fn build_screen<V: Screen>(
     model: &Entity<AppModel>,
     app: &Entity<AppView>,
+    focus: FocusHandle,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
     let (model, app) = (model.clone(), app.clone());
-    cx.new(|cx| V::new(model, app, window, cx)).into()
+    cx.new(|cx| V::new(model, app, focus, window, cx)).into()
 }
 
 fn open_screen<V: Screen>(view: &AnyView, route: &Route, window: &mut Window, cx: &mut App) {
     if let Ok(view) = view.clone().downcast::<V>() {
         view.update(cx, |view, cx| view.open(route, window, cx));
+    }
+}
+
+fn leave_screen<V: Screen>(view: &AnyView, window: &mut Window, cx: &mut App) {
+    if let Ok(view) = view.clone().downcast::<V>() {
+        view.update(cx, |view, cx| view.left(window, cx));
     }
 }
 
@@ -269,20 +340,29 @@ pub fn init(cx: &mut App) {
     ]);
 }
 
+/// The handle of the Windows window of `window`, as a number (0 on the test platform). For
+/// the owner of a picker and the source of a drag; on the thread of the window.
+pub fn window_handle(window: &Window) -> isize {
+    frame::handle(window)
+}
+
 /// The root view of the window.
 pub struct AppView {
     model: Entity<AppModel>,
     route: Route,
     demo: bool,
     views: HashMap<ScreenId, AnyView>,
+    focus: HashMap<ScreenId, FocusHandle>,
     last_settings: Option<SharedString>,
-    status_data: HashMap<ScreenId, SharedString>,
-    keys: HashMap<ScreenId, Vec<(SharedString, SharedString)>>,
     top_bar: Entity<TopBar>,
     status_bar: Entity<StatusBar>,
     snackbar: Entity<SnackbarView>,
     queue: Option<AnyView>,
     frames: u64,
+    /// The theme of the frame of the window (square corners, caption color, icons) that the
+    /// shell applied last, and the count of the times that it applied a frame.
+    frame_dark: Option<bool>,
+    frame_applies: u32,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -301,6 +381,9 @@ impl AppView {
         let snackbar = cx.new(|cx| SnackbarView::new(model.clone(), window, cx));
         let subscriptions = vec![
             AppModel::observe(&model, PartKind::Popups, cx, |_, cx| cx.notify()),
+            AppModel::observe(&model, PartKind::Screens, cx, |this: &mut Self, cx| {
+                this.follow_screen_data(cx);
+            }),
             AppModel::observe_in(
                 &model,
                 PartKind::Config,
@@ -348,18 +431,19 @@ impl AppView {
             route: route.clone(),
             demo,
             views: HashMap::new(),
+            focus: HashMap::new(),
             last_settings: None,
-            status_data: HashMap::new(),
-            keys: HashMap::new(),
             top_bar,
             status_bar,
             snackbar,
             queue: None,
             frames: 0,
+            frame_dark: None,
+            frame_applies: 0,
             _subscriptions: subscriptions,
         };
         view.follow_theme(window, cx);
-        view.navigate(route, window, cx);
+        view.open_route(route, true, window, cx);
         view.first_page(window, cx);
         view
     }
@@ -379,6 +463,11 @@ impl AppView {
         self.views.get(&screen)
     }
 
+    /// The focus handle that the shell gave to `screen`, once it built the screen.
+    pub fn screen_focus(&self, screen: ScreenId) -> Option<&FocusHandle> {
+        self.focus.get(&screen)
+    }
+
     /// The app of `--demo`.
     pub fn demo(&self) -> bool {
         self.demo
@@ -389,8 +478,24 @@ impl AppView {
         self.frames
     }
 
+    /// The theme of the frame of the window that the shell applied last (`Some(true)`: dark),
+    /// and the count of the times that it applied a frame.
+    pub fn frame_style(&self) -> (Option<bool>, u32) {
+        (self.frame_dark, self.frame_applies)
+    }
+
     /// Open `route`. An unknown or a demo screen outside `--demo` keeps the open one.
     pub fn navigate(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_route(route, false, window, cx);
+    }
+
+    fn open_route(
+        &mut self,
+        route: Route,
+        first: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let route = match route {
             Route::Settings {
                 section: None,
@@ -415,18 +520,38 @@ impl AppView {
             self.last_settings = Some(section.clone());
         }
         self.model.update(cx, |model, cx| model.close_popups(cx));
+        let changed = first || self.route.screen() != entry.id;
+        if changed
+            && !first
+            && let Some(old) = self.views.get(&self.route.screen()).cloned()
+        {
+            (crate::shell::entry(self.route.screen()).leave)(&old, window, cx);
+        }
         let this = cx.entity();
         let view = match self.views.get(&entry.id) {
             Some(view) => view.clone(),
             None => {
-                let view = (entry.build)(&self.model, &this, window, cx);
+                let focus = cx.focus_handle();
+                self.focus.insert(entry.id, focus.clone());
+                let view = (entry.build)(&self.model, &this, focus, window, cx);
                 self.views.insert(entry.id, view.clone());
                 view
             }
         };
         (entry.open)(&view, &route, window, cx);
         self.route = route;
-        let data = self.status_data.get(&entry.id).cloned();
+        if changed && let Some(focus) = self.focus.get(&entry.id) {
+            // The keys reach the new screen and the shell: the focus of the old screen is in
+            // no element any more.
+            window.focus(focus, cx);
+        }
+        let data = self
+            .model
+            .read(cx)
+            .screen_data(cx)
+            .data
+            .get(&entry.id)
+            .cloned();
         self.top_bar
             .update(cx, |bar, cx| bar.set_active(entry.id, cx));
         self.status_bar.update(cx, |bar, cx| {
@@ -440,19 +565,19 @@ impl AppView {
         self.last_settings = Some(section);
     }
 
-    /// The data item of the status bar of `screen` (`None`: no data).
-    pub fn set_status_data(
-        &mut self,
-        screen: ScreenId,
-        data: Option<SharedString>,
-        cx: &mut Context<Self>,
-    ) {
-        match data.clone() {
-            Some(data) => self.status_data.insert(screen, data),
-            None => self.status_data.remove(&screen),
-        };
-        if self.route.screen() == screen {
-            self.status_bar.update(cx, |bar, cx| bar.set_data(data, cx));
+    /// The data or the keys of a screen changed: the status bar and the Keys list follow.
+    fn follow_screen_data(&mut self, cx: &mut Context<Self>) {
+        let screen = self.route.screen();
+        let data = self
+            .model
+            .read(cx)
+            .screen_data(cx)
+            .data
+            .get(&screen)
+            .cloned();
+        self.status_bar.update(cx, |bar, cx| bar.set_data(data, cx));
+        if self.model.read(cx).popups(cx).keys {
+            cx.notify();
         }
     }
 
@@ -484,7 +609,9 @@ impl AppView {
         .detach();
     }
 
-    /// The theme of the config (`ui.theme`), with the appearance of Windows for `System`.
+    /// The theme of the config (`ui.theme`), with the appearance of Windows for `System`. The
+    /// frame of the window follows it, also for the first theme (the global theme can be dark
+    /// already: the frame is applied once for each theme of the window).
     fn follow_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let setting = self
             .model
@@ -493,8 +620,13 @@ impl AppView {
             .map(|config| config.ui.theme)
             .unwrap_or_default();
         let dark = Theme::is_dark(setting, window.appearance());
-        if Theme::set(dark, cx) {
+        let changed = Theme::set(dark, cx);
+        if self.frame_dark != Some(dark) {
             frame::apply(window, dark);
+            self.frame_dark = Some(dark);
+            self.frame_applies += 1;
+        }
+        if changed {
             // Each cached part draws again in the new theme.
             window.refresh();
         }
@@ -515,25 +647,10 @@ impl AppView {
         }
     }
 
-    /// The keys of the Keys list of `screen` while its state changes them (the Library with
-    /// the list `Highlights`); `None`: the keys of its entry.
-    pub fn set_keys(
-        &mut self,
-        screen: ScreenId,
-        keys: Option<Vec<(SharedString, SharedString)>>,
-        cx: &mut Context<Self>,
-    ) {
-        match keys {
-            Some(keys) => self.keys.insert(screen, keys),
-            None => self.keys.remove(&screen),
-        };
-        cx.notify();
-    }
-
     /// The Keys list of the open screen.
-    fn keys_list(&self) -> KeysList {
+    fn keys_list(&self, cx: &App) -> KeysList {
         let screen = self.route.screen();
-        let items = match self.keys.get(&screen) {
+        let items = match self.model.read(cx).screen_data(cx).keys.get(&screen) {
             Some(keys) => keys.clone(),
             None => entry(screen)
                 .keys
@@ -633,7 +750,7 @@ impl Render for AppView {
                                 .absolute()
                                 .right(px(theme::size::SPACE_2))
                                 .bottom(px(theme::size::STATUSBAR_HEIGHT + theme::size::SPACE_2))
-                                .child(self.keys_list()),
+                                .child(self.keys_list(cx)),
                         )
                     })
                     .when(popups.queue, |el| {
@@ -674,17 +791,46 @@ pub fn window_options(title: &'static str, cx: &App) -> WindowOptions {
 pub const TITLE: &str = "fn8";
 /// The title of the window of `--demo`.
 pub const DEMO_TITLE: &str = "fn8 demo";
+/// The file of the log of `--demo --stats`, in the temp folder of the user.
+pub const DEMO_LOG: &str = "fn8-demo.log";
 
 /// How the program starts.
 #[derive(Clone, Debug, Default)]
 pub struct Launch {
-    /// `--demo`: the mock backend with sample clips, the tab `Kit`, no recorder start and no
-    /// file of the user.
+    /// `--demo`: the mock backend with sample clips, the tab `Kit`, no recorder start, no
+    /// real call ([`crate::model::RealCall`]) and no file of the user.
     pub demo: bool,
-    /// `--stats`: 1 log line each second with the frames drawn and the CPU time of the process.
+    /// `--stats`: 1 log line each second with the frames drawn, the CPU time, the private
+    /// memory and the size of the window.
     pub stats: bool,
     /// The flags of `fn8_ui`: `--updated <version>`, `--screen library|settings`.
     pub flags: fn8_ui::Flags,
+}
+
+/// Where the log of a launch goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LogPlan {
+    /// The real app: `fn8-ui.log` in the log folder of fn8, after the single-instance claim
+    /// (`fn8_ui::claim_instance`).
+    App,
+    /// `--demo --stats`: this file, new at each run. No file of the app is touched.
+    Demo(PathBuf),
+    /// `--demo`: no file; stderr only.
+    None,
+}
+
+/// The log of `launch`, with the temp folder `temp` of the user.
+pub fn log_plan(launch: &Launch, temp: &Path) -> LogPlan {
+    match (launch.demo, launch.stats) {
+        (false, _) => LogPlan::App,
+        (true, true) => LogPlan::Demo(temp.join(DEMO_LOG)),
+        (true, false) => LogPlan::None,
+    }
+}
+
+/// Open the log file of the demo at `path`: a new empty file at each run.
+pub fn open_demo_log(path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::File::create(path)
 }
 
 /// The empty window while the backend opens: the background of the theme.
@@ -707,10 +853,28 @@ fn open_app(launch: &Launch) -> Result<Arc<AppState>, String> {
     Ok(AppState::new(Arc::new(backend), updated))
 }
 
-/// Run the app until its window closes, then shut the app down: the window shows at once, the
-/// backend and the font list load on the background executor, then the screen opens.
+/// The end of the app: write the newest config that no write stored (a close with a write in
+/// flight or waiting), then shut the app down.
+pub fn end_app(app: &AppState, flush: Option<&ConfigFlush>) {
+    if let Some(flush) = flush
+        && flush.flush(app)
+    {
+        tracing::info!("wrote the newest config at the end");
+    }
+    app.shutdown();
+}
+
+/// What [`run`] keeps for the end of the app.
+#[derive(Default)]
+struct Opened {
+    app: Option<Arc<AppState>>,
+    flush: Option<Arc<ConfigFlush>>,
+}
+
+/// Run the app until its window closes, then end the app ([`end_app`]): the window shows at
+/// once, the backend and the font list load on the background executor, then the screen opens.
 pub fn run(launch: Launch) {
-    let opened: std::rc::Rc<std::cell::RefCell<Option<Arc<AppState>>>> = Default::default();
+    let opened: std::rc::Rc<std::cell::RefCell<Opened>> = Default::default();
     let keep = std::rc::Rc::clone(&opened);
     gpui_platform::application()
         .with_assets(crate::icons::Assets)
@@ -753,27 +917,33 @@ pub fn run(launch: Launch) {
                         return;
                     }
                 };
-                *keep.borrow_mut() = Some(Arc::clone(&app));
+                keep.borrow_mut().app = Some(Arc::clone(&app));
                 let route = start_route(&launch);
                 let startup = if launch.demo {
                     Startup::Quiet
                 } else {
                     Startup::Real
                 };
-                let view = cx.update_window(window.into(), |_, window, cx| {
+                let handle: AnyWindowHandle = window.into();
+                let view = cx.update_window(handle, |_, window, cx| {
                     let model = cx.new(|cx| AppModel::new(app, startup, cx));
+                    keep.borrow_mut().flush = Some(model.read(cx).config_flush());
+                    // The automatic update check of the window: at the start and each hour.
+                    // A quiet model (the demo) never checks.
+                    model.update(cx, |model, cx| model.start_update_checks(cx));
                     window.replace_root(cx, |window, cx| {
                         AppView::new(model, route, launch.demo, window, cx)
                     })
                 });
                 if let (Ok(view), true) = (view, launch.stats) {
-                    stats(view.downgrade(), cx).await;
+                    stats(view.downgrade(), handle, launch.demo, cx).await;
                 }
             })
             .detach();
         });
-    if let Some(app) = opened.borrow_mut().take() {
-        app.shutdown();
+    let opened = opened.borrow_mut();
+    if let Some(app) = opened.app.as_ref() {
+        end_app(app, opened.flush.as_deref());
     }
 }
 
@@ -785,9 +955,39 @@ fn start_route(launch: &Launch) -> Route {
     }
 }
 
-/// `--stats`: each second, 1 log line with the frames that the window drew and the CPU time
-/// of the process in that second. It ends with the window.
-async fn stats(view: gpui::WeakEntity<AppView>, cx: &mut gpui::AsyncApp) {
+/// The first line of `--stats`: the version and the kind of the build.
+pub fn stats_header(version: &str, demo: bool) -> String {
+    format!(
+        "stats: fn8-app {version} {}",
+        if demo { "demo" } else { "real" }
+    )
+}
+
+/// One line of `--stats`: the frames drawn in that second, the CPU time of the process in that
+/// second, the private memory and the size of the window in px.
+pub fn stats_line(
+    frames: u64,
+    cpu: Duration,
+    private_bytes: u64,
+    width: f32,
+    height: f32,
+) -> String {
+    format!(
+        "stats: {frames} frames, {:.1} ms CPU, {:.1} MB private, {width:.0}x{height:.0}",
+        cpu.as_secs_f64() * 1000.0,
+        private_bytes as f64 / 1_000_000.0,
+    )
+}
+
+/// `--stats`: a first line with the build, then each second 1 line ([`stats_line`]). It ends
+/// with the window.
+async fn stats(
+    view: gpui::WeakEntity<AppView>,
+    window: AnyWindowHandle,
+    demo: bool,
+    cx: &mut gpui::AsyncApp,
+) {
+    tracing::info!("{}", stats_header(env!("CARGO_PKG_VERSION"), demo));
     let mut frames = 0;
     let mut cpu = frame::process_cpu_time();
     loop {
@@ -795,11 +995,19 @@ async fn stats(view: gpui::WeakEntity<AppView>, cx: &mut gpui::AsyncApp) {
         let Some(now) = cx.update(|cx| view.upgrade().map(|view| view.read(cx).frames())) else {
             return;
         };
+        let size = cx
+            .update_window(window, |_, window, _| window.viewport_size())
+            .unwrap_or_default();
         let cpu_now = frame::process_cpu_time();
         tracing::info!(
-            "stats: {} frames, {:.1} ms CPU in 1 s",
-            now - frames,
-            cpu_now.saturating_sub(cpu).as_secs_f64() * 1000.0
+            "{}",
+            stats_line(
+                now - frames,
+                cpu_now.saturating_sub(cpu),
+                frame::private_bytes(),
+                f32::from(size.width),
+                f32::from(size.height),
+            )
         );
         frames = now;
         cpu = cpu_now;

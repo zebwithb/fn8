@@ -9,7 +9,8 @@
 //! The caret moves by what the user sees as 1 character (a grapheme: a flag, an emoji with a
 //! skin tone, a letter with a combining accent). Ctrl+Left and Ctrl+Right move by word,
 //! Ctrl+Backspace and Ctrl+Delete delete a word, a double click selects a word, Ctrl+Z undoes
-//! the last change. The line scrolls with the caret. A drag selection goes on outside the box.
+//! the last change (a run of typed characters is 1 step), Ctrl+Y and Ctrl+Shift+Z do it again.
+//! The line scrolls with the caret. A drag selection goes on outside the box.
 
 use std::ops::Range;
 
@@ -72,6 +73,8 @@ actions!(
         Copy,
         /// Undo the last change.
         Undo,
+        /// Do the change again that Ctrl+Z undid.
+        Redo,
         /// Enter: the input submits.
         Submit,
     ]
@@ -106,6 +109,8 @@ pub(super) fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-c", Copy, Some(CONTEXT)),
         KeyBinding::new("ctrl-x", Cut, Some(CONTEXT)),
         KeyBinding::new("ctrl-z", Undo, Some(CONTEXT)),
+        KeyBinding::new("ctrl-y", Redo, Some(CONTEXT)),
+        KeyBinding::new("ctrl-shift-z", Redo, Some(CONTEXT)),
         KeyBinding::new("enter", Submit, Some(CONTEXT)),
     ]);
 }
@@ -177,6 +182,11 @@ pub struct TextInput {
     disabled: bool,
     /// The text and the selection before each change, newest last.
     undo: Vec<(SharedString, Range<usize>)>,
+    /// The steps that Ctrl+Z took back, newest last; a new change clears them.
+    redo: Vec<(SharedString, Range<usize>)>,
+    /// The caret after the last typed character of a run of typed characters: a next typed
+    /// character there joins the same undo step. `None` after any other change or move.
+    typing: Option<usize>,
 }
 
 impl EventEmitter<TextInputEvent> for TextInput {}
@@ -204,6 +214,8 @@ impl TextInput {
             selecting: false,
             disabled: false,
             undo: Vec::new(),
+            redo: Vec::new(),
+            typing: None,
         }
     }
 
@@ -224,6 +236,8 @@ impl TextInput {
         self.reversed = false;
         self.marked = None;
         self.undo.clear();
+        self.redo.clear();
+        self.typing = None;
         cx.notify();
     }
 
@@ -341,19 +355,23 @@ impl TextInput {
         self.select_to(self.content.len(), window, cx);
     }
 
-    /// Delete the selection, or the text from the caret to `to` (a key that deletes).
+    /// Delete the selection, or the text from the caret to `to` (a key that deletes). Ctrl+Z
+    /// gives back the text and the caret as they were before the delete.
     fn delete_to(&mut self, to: usize, window: &mut Window, cx: &mut Context<Self>) {
         if self.disabled {
             return;
         }
         self.commit_composition();
-        if self.selected.is_empty() {
-            if to == self.cursor() {
+        let range = if self.selected.is_empty() {
+            let caret = self.cursor();
+            if to == caret {
                 return;
             }
-            self.select_to(to, window, cx);
-        }
-        self.replace_text_in_range(None, "", window, cx);
+            caret.min(to)..caret.max(to)
+        } else {
+            self.selected.clone()
+        };
+        self.replace_bytes(range, "", false, window, cx);
     }
 
     fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
@@ -380,7 +398,7 @@ impl TextInput {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
             // One line: each line break (CR LF, LF or CR) becomes 1 space.
             let line = text.replace("\r\n", " ").replace(['\r', '\n'], " ");
-            self.replace_text_in_range(None, &line, window, cx);
+            self.replace_bytes(self.selected.clone(), &line, false, window, cx);
         }
     }
 
@@ -400,20 +418,45 @@ impl TextInput {
         cx.write_to_clipboard(ClipboardItem::new_string(
             self.content[self.selected.clone()].to_owned(),
         ));
-        self.replace_text_in_range(None, "", window, cx);
+        self.replace_bytes(self.selected.clone(), "", false, window, cx);
     }
 
     fn undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) {
         if self.disabled {
             return;
         }
-        let Some((content, selected)) = self.undo.pop() else {
+        let Some(step) = self.undo.pop() else {
             return;
         };
+        let current = (self.content.clone(), self.selected.clone());
+        self.redo.push(current);
+        self.restore(step, window, cx);
+    }
+
+    fn redo(&mut self, _: &Redo, window: &mut Window, cx: &mut Context<Self>) {
+        if self.disabled {
+            return;
+        }
+        let Some(step) = self.redo.pop() else {
+            return;
+        };
+        let current = (self.content.clone(), self.selected.clone());
+        self.undo.push(current);
+        self.restore(step, window, cx);
+    }
+
+    /// Show a step of Ctrl+Z or Ctrl+Y.
+    fn restore(
+        &mut self,
+        (content, selected): (SharedString, Range<usize>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.content = content;
         self.selected = selected;
         self.reversed = false;
         self.marked = None;
+        self.typing = None;
         window.notify_text_selection_changed(&self.focus);
         self.changed(window, cx);
     }
@@ -457,6 +500,7 @@ impl TextInput {
     fn move_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
         self.selected = offset..offset;
         self.reversed = false;
+        self.typing = None;
         window.notify_text_selection_changed(&self.focus);
         cx.notify();
     }
@@ -481,6 +525,7 @@ impl TextInput {
     }
 
     fn select_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
+        self.typing = None;
         if self.reversed {
             self.selected.start = offset;
         } else {
@@ -528,13 +573,48 @@ impl TextInput {
         self.offset_from_utf16(range.start)..self.offset_from_utf16(range.end)
     }
 
-    /// Keep the text and the selection before a change, for Ctrl+Z.
-    fn remember(&mut self) {
+    /// Keep the text and the selection before a change, for Ctrl+Z, and drop the steps of
+    /// Ctrl+Y. A typed character at the end of a run of typed characters joins the step of the
+    /// run.
+    fn remember(&mut self, typed: bool) {
+        self.redo.clear();
+        let continues =
+            typed && self.selected.is_empty() && self.typing == Some(self.selected.start);
+        if continues {
+            return;
+        }
         if self.undo.len() == UNDO_DEPTH {
             self.undo.remove(0);
         }
         self.undo
             .push((self.content.clone(), self.selected.clone()));
+    }
+
+    /// Replace the bytes `range` with `new_text` (a key, a paste, a cut, a delete); the caret
+    /// goes after the new text. `typed`: a typed character, which can join the undo step of
+    /// the run before it.
+    fn replace_bytes(
+        &mut self,
+        range: Range<usize>,
+        new_text: &str,
+        typed: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.disabled {
+            return;
+        }
+        if self.marked.is_none() {
+            self.remember(typed);
+        }
+        self.content =
+            (self.content[..range.start].to_owned() + new_text + &self.content[range.end..]).into();
+        let caret = range.start + new_text.len();
+        self.selected = caret..caret;
+        self.reversed = false;
+        self.marked = None;
+        self.typing = (typed && !new_text.is_empty()).then_some(caret);
+        self.changed(window, cx);
     }
 }
 
@@ -596,23 +676,12 @@ impl EntityInputHandler for TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.disabled {
-            return;
-        }
         let range = range
             .as_ref()
             .map(|range| self.range_from_utf16(range))
             .or(self.marked.clone())
             .unwrap_or(self.selected.clone());
-        if self.marked.is_none() {
-            self.remember();
-        }
-        self.content =
-            (self.content[..range.start].to_owned() + new_text + &self.content[range.end..]).into();
-        self.selected = range.start + new_text.len()..range.start + new_text.len();
-        self.reversed = false;
-        self.marked = None;
-        self.changed(window, cx);
+        self.replace_bytes(range, new_text, true, window, cx);
     }
 
     fn replace_and_mark_text_in_range(
@@ -632,8 +701,9 @@ impl EntityInputHandler for TextInput {
             .or(self.marked.clone())
             .unwrap_or(self.selected.clone());
         if self.marked.is_none() {
-            self.remember();
+            self.remember(false);
         }
+        self.typing = None;
         self.content =
             (self.content[..range.start].to_owned() + new_text + &self.content[range.end..]).into();
         self.marked = (!new_text.is_empty()).then(|| range.start..range.start + new_text.len());
@@ -988,6 +1058,7 @@ impl Render for TextInput {
                     .on_action(cx.listener(Self::cut))
                     .on_action(cx.listener(Self::copy))
                     .on_action(cx.listener(Self::undo))
+                    .on_action(cx.listener(Self::redo))
                     .on_action(cx.listener(Self::submit))
                     .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
                     .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))

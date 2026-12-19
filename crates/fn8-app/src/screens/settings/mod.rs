@@ -9,6 +9,10 @@
 //! subscriptions) and draws its rows with [`row`]. Settings builds it the first time the user
 //! opens it and keeps it. Each section has its line in [`SECTIONS`] and its file already;
 //! a package fills only its own file. A section that draws nothing shows its title only.
+//!
+//! A route that names a section with `test` or `change` gives the section the order once
+//! ([`Section::order`]; the save key is in the section `Save`). [`Section::shown`] tells a
+//! section that it shows or hides, so a mic meter runs only while its section shows.
 
 mod app;
 mod audio;
@@ -25,16 +29,17 @@ use std::collections::HashMap;
 
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Entity, FocusHandle, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _, px,
 };
 
 pub use capture::CaptureSection;
+pub use save::SaveSection;
 
 use crate::kit::{self, Help, InfoBar, MarkKind, ScrollArea, StyleExt as _, text};
 use crate::model::{AppModel, PartKind};
-use crate::shell::{AppView, Route, Screen, ScreenEntry, ScreenId};
+use crate::shell::{AppView, Route, Screen, ScreenEntry, ScreenId, screen_root};
 use crate::theme::{font, size, theme};
 
 /// The keys of the Keys list of Settings.
@@ -54,19 +59,48 @@ pub const ENTRY: ScreenEntry = ScreenEntry::of::<SettingsView>(
     KEYS,
 );
 
+/// An order of a route for a section: the tray of the recorder and a PC check finding ask the
+/// section `Save` to start the test or the change of the save key (`Settings.svelte`:
+/// `startTest`, `startChange`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SectionOrder {
+    /// Start the test of the save key.
+    Test,
+    /// Start the change of the save key.
+    Change,
+}
+
 /// A section of Settings: a view with its own state, built once and kept.
 pub trait Section: Render + Sized {
-    /// The view of the section.
+    /// The view of the section. It runs inside an update of the app view: do not read or
+    /// update `app` here.
     fn new(
         model: Entity<AppModel>,
         app: Entity<AppView>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self;
+
+    /// An order of the route that names this section, once for each route (also when the
+    /// section exists already). The default does nothing.
+    fn order(&mut self, order: SectionOrder, window: &mut Window, cx: &mut Context<Self>) {
+        let _ = (order, window, cx);
+    }
+
+    /// The section shows (`true`: the user opened it, or Settings opened on it) or hides
+    /// (another section, or the user left Settings): a mic meter starts or stops. The default
+    /// does nothing.
+    fn shown(&mut self, shown: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let _ = (shown, window, cx);
+    }
 }
 
 /// Builds the view of a section.
 type BuildSection = fn(&Entity<AppModel>, &Entity<AppView>, &mut Window, &mut App) -> AnyView;
+/// Gives an order to the view of a section.
+type OrderSection = fn(&AnyView, SectionOrder, &mut Window, &mut App);
+/// Tells the view of a section that it shows or hides.
+type ShowSection = fn(&AnyView, bool, &mut Window, &mut App);
 
 /// One section of Settings.
 #[derive(Clone, Copy)]
@@ -74,6 +108,8 @@ pub struct SectionEntry {
     /// The name in the list, for example `PC check`.
     pub name: &'static str,
     build: BuildSection,
+    order: OrderSection,
+    shown: ShowSection,
 }
 
 impl SectionEntry {
@@ -82,6 +118,8 @@ impl SectionEntry {
         Self {
             name,
             build: build_section::<V>,
+            order: order_section::<V>,
+            shown: show_section::<V>,
         }
     }
 }
@@ -94,6 +132,23 @@ fn build_section<V: Section>(
 ) -> AnyView {
     let (model, app) = (model.clone(), app.clone());
     cx.new(|cx| V::new(model, app, window, cx)).into()
+}
+
+fn order_section<V: Section>(
+    view: &AnyView,
+    order: SectionOrder,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if let Ok(view) = view.clone().downcast::<V>() {
+        view.update(cx, |view, cx| view.order(order, window, cx));
+    }
+}
+
+fn show_section<V: Section>(view: &AnyView, shown: bool, window: &mut Window, cx: &mut App) {
+    if let Ok(view) = view.clone().downcast::<V>() {
+        view.update(cx, |view, cx| view.shown(shown, window, cx));
+    }
 }
 
 /// The sections of Settings, in the order of the list (spec sections 20.4 and 21.4). Each line
@@ -127,12 +182,15 @@ pub fn section_index(slug_name: Option<&str>) -> usize {
 pub struct SettingsView {
     model: Entity<AppModel>,
     app: Entity<AppView>,
+    focus: FocusHandle,
     section: usize,
     sections: HashMap<usize, AnyView>,
+    /// The section that was told that it shows ([`Section::shown`]).
+    showing: Option<usize>,
     nav: Vec<FocusHandle>,
+    /// The scroll position of the pane: it outlives a change of the screen.
+    pane: ScrollHandle,
     config_path: Option<SharedString>,
-    start_test: bool,
-    start_change: bool,
     _observe: Subscription,
 }
 
@@ -140,6 +198,7 @@ impl Screen for SettingsView {
     fn new(
         model: Entity<AppModel>,
         app: Entity<AppView>,
+        focus: FocusHandle,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -155,45 +214,55 @@ impl Screen for SettingsView {
             }
         })
         .detach();
-        // The version is the data item of the status bar (after the shell opened the screen).
-        let version_app = app.clone();
-        cx.defer(move |cx| {
-            version_app.update(cx, |app, cx| {
-                app.set_status_data(
-                    ScreenId::Settings,
-                    Some(format!("fn8 {}", env!("CARGO_PKG_VERSION")).into()),
-                    cx,
-                );
-            });
+        // The version is the data item of the status bar.
+        model.update(cx, |model, cx| {
+            model.set_screen_data(
+                ScreenId::Settings,
+                Some(format!("fn8 {}", env!("CARGO_PKG_VERSION")).into()),
+                cx,
+            );
         });
         Self {
             model,
             app,
+            focus,
             section: 0,
             sections: HashMap::new(),
+            showing: None,
             nav: SECTIONS
                 .iter()
                 .enumerate()
                 .map(|(index, _)| cx.focus_handle().tab_stop(index == 0))
                 .collect(),
+            pane: ScrollHandle::new(),
             config_path: None,
-            start_test: false,
-            start_change: false,
             _observe: observe,
         }
     }
 
-    fn open(&mut self, route: &Route, _window: &mut Window, cx: &mut Context<Self>) {
-        if let Route::Settings {
+    fn open(&mut self, route: &Route, window: &mut Window, cx: &mut Context<Self>) {
+        let Route::Settings {
             section,
             test,
             change,
         } = route
-        {
-            self.start_test = *test;
-            self.start_change = *change;
-            self.select(section_index(section.as_deref()), cx);
+        else {
+            return;
+        };
+        let index = section_index(section.as_deref());
+        self.select(index, window, cx);
+        self.show(Some(index), window, cx);
+        let orders = [(*test, SectionOrder::Test), (*change, SectionOrder::Change)];
+        let view = self.section_view(window, cx);
+        for (asked, order) in orders {
+            if asked {
+                (SECTIONS[index].order)(&view, order, window, cx);
+            }
         }
+    }
+
+    fn left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show(None, window, cx);
     }
 }
 
@@ -203,27 +272,43 @@ impl SettingsView {
         SECTIONS[self.section].name
     }
 
-    /// The route asked to start the test of the save key (the section `Clip` reads it).
-    pub fn start_test(&self) -> bool {
-        self.start_test
+    /// The view of the section `name`, once Settings built it.
+    pub fn section_of(&self, name: &str) -> Option<&AnyView> {
+        let index = SECTIONS.iter().position(|entry| entry.name == name)?;
+        self.sections.get(&index)
     }
 
-    /// The route asked to start the change of the save key (the section `Clip` reads it).
-    pub fn start_change(&self) -> bool {
-        self.start_change
-    }
-
-    fn select(&mut self, index: usize, cx: &mut Context<Self>) {
+    fn select(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let index = index % SECTIONS.len();
         self.nav[self.section] = self.nav[self.section].clone().tab_stop(false);
         self.section = index;
         self.nav[index] = self.nav[index].clone().tab_stop(true);
+        self.section_view(window, cx);
         cx.notify();
     }
 
+    /// Tell the sections that `index` shows (`None`: no section shows).
+    fn show(&mut self, index: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.showing == index {
+            return;
+        }
+        if let Some(old) = self.showing
+            && let Some(view) = self.sections.get(&old).cloned()
+        {
+            (SECTIONS[old].shown)(&view, false, window, cx);
+        }
+        self.showing = index;
+        if let Some(new) = index
+            && let Some(view) = self.sections.get(&new).cloned()
+        {
+            (SECTIONS[new].shown)(&view, true, window, cx);
+        }
+    }
+
     /// Open the section at `index` (a click or an arrow key in the list).
-    pub fn open_section(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.select(index, cx);
+    pub fn open_section(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.select(index, window, cx);
+        self.show(Some(self.section), window, cx);
         let slug = SharedString::from(slug(SECTIONS[self.section].name));
         self.app
             .update(cx, |app, _| app.keep_settings_section(slug));
@@ -277,7 +362,9 @@ impl SettingsView {
                             .hover(|s| s.bg(c.surface_hover).text_color(c.text))
                     }
                 })
-                .on_click(move |_, _, cx| this.update(cx, |view, cx| view.open_section(index, cx)))
+                .on_click(move |_, window, cx| {
+                    this.update(cx, |view, cx| view.open_section(index, window, cx));
+                })
                 .on_key_down(move |event, window, cx| {
                     let step = match kit::key(event) {
                         Some("down") => 1,
@@ -287,7 +374,7 @@ impl SettingsView {
                     cx.stop_propagation();
                     keys.update(cx, |view, cx| {
                         let next = (view.section + step) % SECTIONS.len();
-                        view.open_section(next, cx);
+                        view.open_section(next, window, cx);
                         window.focus(&view.nav[next], cx);
                     });
                 })
@@ -360,14 +447,12 @@ impl Render for SettingsView {
                 )
             })
             .child(section);
-        div()
-            .id("settings")
-            .size_full()
+        screen_root("Settings", &self.focus)
             .flex()
             .child(sidebar)
             .child(
                 div().flex().flex_1().min_w_0().child(
-                    ScrollArea::new("settings-pane").child(
+                    ScrollArea::new("settings-pane").track(&self.pane).child(
                         div()
                             .px(px(size::SPACE_6))
                             .py(px(size::SPACE_2))

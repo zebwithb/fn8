@@ -1,28 +1,33 @@
 //! The part of the editor for the save of an edited version and the revert.
 //!
-//! Slot of WP-GP7: until that package fills it, the part draws nothing.
+//! Slot of WP-GP7: until that package fills it, the part draws nothing. It reads and changes the
+//! shared state of the editor only through [`EditorState`].
 
 use gpui::{Context, Entity, IntoElement, Render, Window, div};
 
-use super::{EditorClip, EditorPart};
+use super::{EditorPart, EditorState};
 use crate::model::AppModel;
+use crate::shell::AppView;
 
 /// The part of the editor for the save of an edited version and the revert.
 pub struct SavePart {
     _model: Entity<AppModel>,
-    _clip: Entity<EditorClip>,
+    _app: Entity<AppView>,
+    _state: Entity<EditorState>,
 }
 
 impl EditorPart for SavePart {
     fn new(
         model: Entity<AppModel>,
-        clip: Entity<EditorClip>,
+        app: Entity<AppView>,
+        state: Entity<EditorState>,
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Self {
         Self {
             _model: model,
-            _clip: clip,
+            _app: app,
+            _state: state,
         }
     }
 }

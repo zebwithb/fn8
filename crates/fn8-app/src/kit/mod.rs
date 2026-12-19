@@ -39,8 +39,10 @@
 //!   [`SnackbarView`], [`InfoBar`], [`SizeBadge`], [`Mark`], [`KeysList`], [`KindTag`].
 //! - [`VirtualGrid`], [`Thumb`], [`ThumbCache`]: a grid with sections that draws only the rows
 //!   in view, and the thumbnail pictures in a cache that follows the visible cards.
-//! - The modules that the screen packages fill: [`card`], [`hatch`], [`wheel`], [`keycap`],
-//!   [`level`], [`number`], [`bars`], [`findings`] (`docs/workplan/GPUI-KIT.md`).
+//! - The modules that the screen packages fill: [`card`] (WP-GP5), [`wheel`] (WP-GP8),
+//!   [`level`] (WP-GP9). The shared controls that 2 or more screen packages use are the work
+//!   of WP-GP0K: [`hatch`], [`bars`], [`keycap`], [`number`], [`findings`], [`update_bar`],
+//!   [`lost_bar`], [`speaker_name`] (`docs/workplan/GPUI-KIT.md`).
 
 mod button;
 mod grid;
@@ -60,13 +62,17 @@ pub mod findings;
 pub mod hatch;
 pub mod keycap;
 pub mod level;
+pub mod lost_bar;
 pub mod number;
+pub mod speaker_name;
+pub mod update_bar;
 pub mod wheel;
 
 pub use button::{Button, ButtonKind, ButtonSize, Icon, IconButton};
 pub(crate) use button::{tip_view, transparent};
 pub use grid::{
-    GridHandle, GridSection, THUMB_CACHE_SIZE, Thumb, ThumbCache, VirtualGrid, grid_columns,
+    GridHandle, GridSection, THUMB_CACHE_BYTES, THUMB_CACHE_SIZE, Thumb, ThumbCache, VirtualGrid,
+    grid_columns,
 };
 pub use help::{Help, Placement, Tip};
 pub use info::{InfoBar, KeysList, KindTag, Mark, MarkKind, SizeBadge, SnackbarView};
@@ -95,6 +101,8 @@ actions!(
         FocusNext,
         /// Move the focus to the previous control (Shift+Tab).
         FocusPrev,
+        /// Esc on a help glyph: hide its tip (the next Esc goes on).
+        HideTip,
     ]
 );
 
@@ -109,6 +117,7 @@ pub fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("tab", FocusNext, free),
         KeyBinding::new("shift-tab", FocusPrev, free),
+        KeyBinding::new("escape", HideTip, Some(help::HELP_CONTEXT)),
     ]);
     // Gray text only: ClearType gives each glyph color fringes (the rule of the gray look).
     cx.set_text_rendering_mode(TextRenderingMode::Grayscale);

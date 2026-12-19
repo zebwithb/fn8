@@ -12,7 +12,7 @@ use gpui::{
     AnyElement, App, Bounds, DispatchPhase, ElementId, EntityId, HitboxBehavior,
     InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ParentElement, Pixels, RenderOnce, ScrollHandle, StatefulInteractiveElement as _,
-    Styled as _, Window, canvas, div, fill, point, px, size as area,
+    Styled as _, Window, canvas, div, fill, point, prelude::FluentBuilder as _, px, size as area,
 };
 
 use super::{FocusReveal, child_id, key, use_focus};
@@ -94,10 +94,18 @@ pub(crate) fn reveal(view: Bounds<Pixels>, rect: Bounds<Pixels>, scrolled: f32) 
 
 /// A scroll area with the always visible bar. The content goes in with `child` and
 /// `children`.
+///
+/// The wheel moves the innermost area that can move: an area that moved takes the wheel event,
+/// and an area at its end passes it to the area around it.
+///
+/// The scroll position lives in the element state while the area is drawn. An area of a
+/// screen that must keep its position while another screen shows needs a handle that the view
+/// keeps ([`ScrollArea::track`]).
 #[derive(IntoElement)]
 pub struct ScrollArea {
     id: ElementId,
     handle: Option<ScrollHandle>,
+    fit_width: bool,
     children: Vec<AnyElement>,
 }
 
@@ -107,13 +115,22 @@ impl ScrollArea {
         Self {
             id: id.into(),
             handle: None,
+            fit_width: false,
             children: Vec::new(),
         }
     }
 
-    /// Use `handle` (a screen that scrolls to an item keeps the handle).
+    /// Use `handle`: a screen that scrolls to an item, or that keeps its position while
+    /// another screen shows, keeps the handle in its view.
     pub fn track(mut self, handle: &ScrollHandle) -> Self {
         self.handle = Some(handle.clone());
+        self
+    }
+
+    /// The area is as wide as its content (a list menu); by default it fills its parent and
+    /// its content gets the width that is left.
+    pub fn fit_width(mut self) -> Self {
+        self.fit_width = true;
         self
     }
 }
@@ -137,6 +154,15 @@ impl RenderOnce for ScrollArea {
         let bar = bar(&self.id, handle.clone(), Some(focus.clone()), window, cx);
         let view = window.current_view();
         let keys = handle.clone();
+        let wheel = handle.clone();
+        // The position after the last layout or the last wheel event of this area.
+        let last: Rc<Cell<f32>> = window
+            .use_keyed_state(child_id(&self.id, "wheel"), cx, |_, _| {
+                Rc::new(Cell::new(0.0))
+            })
+            .read(cx)
+            .clone();
+        last.set(handle.scrolled());
         div()
             .id(self.id.clone())
             .track_focus(&focus)
@@ -158,11 +184,27 @@ impl RenderOnce for ScrollArea {
                     cx.notify(view);
                 }
             })
+            // After the scroll of GPUI on the content (an inner element runs first): an area
+            // that moved takes the event; an area at its end gives it to the area around it.
+            .on_scroll(move |_, _, cx| {
+                let after = wheel.scrolled();
+                wheel.scroll_to(after);
+                let clamped = wheel.scrolled();
+                if (clamped - last.get()).abs() > 0.5 {
+                    last.set(clamped);
+                    cx.stop_propagation();
+                }
+            })
             .child(
                 div()
                     .id(child_id(&self.id, "content"))
-                    .flex_1()
-                    .min_w_0()
+                    .map(|el| {
+                        if self.fit_width {
+                            el.flex_auto()
+                        } else {
+                            el.flex_1().min_w_0()
+                        }
+                    })
                     .h_full()
                     .overflow_y_scroll()
                     .track_scroll(&handle)

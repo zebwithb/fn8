@@ -1,2 +1,3 @@
-//! The list of the findings of the PC check and the update bar (`PcFindings.svelte`,
-//! `UpdateBar.svelte`) (WP-GP11 fills this file; it is empty until then).
+//! The findings of the PC check (`PcFindings.svelte`). WP-GP11 and WP-GP12 use them.
+//!
+//! Slot of WP-GP0K (the shared kit controls): empty until that package fills it.

@@ -89,6 +89,8 @@ fn main() {
             shell::init(cx);
             let names = cx.text_system().all_font_names();
             Theme::set_font(theme::pick_font(&names), cx);
+            // The pictures show the forced open states of the gallery (the demo never does).
+            fn8_app::gallery::show_open_states(cx);
             cx.spawn(async move |cx| {
                 let mut failures = Vec::new();
                 let mut pictures = 0;

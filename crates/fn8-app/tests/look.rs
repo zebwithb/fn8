@@ -244,6 +244,7 @@ fn the_source_has_no_sentence_and_no_round_corner_and_no_real_microphone(_: &mut
             .replace('\\', "/");
         if name.starts_with("src/") {
             failures.extend(shot::source_failures(&name, &source));
+            failures.extend(fn8_app::model::gate_failures(&name, &source));
         }
         failures.extend(shot::quiet_app_failures(&name, &source, "src/shell/mod.rs"));
     }

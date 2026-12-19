@@ -51,6 +51,19 @@ pub fn process_cpu_time() -> Duration {
     windows_impl::process_cpu_time()
 }
 
+/// The private memory of this process in bytes (0 when Windows does not give it).
+pub fn private_bytes() -> u64 {
+    windows_impl::private_bytes()
+}
+
+/// The handle of the window of this thread as a number, or 0 (the test platform has no
+/// Windows window). The app has 1 window.
+pub fn handle(_window: &Window) -> isize {
+    windows_impl::thread_windows()
+        .first()
+        .map_or(0, |hwnd| hwnd.0 as isize)
+}
+
 /// Give each hidden GPUI window of this thread a client area of `width` x `height` device
 /// pixels, for a picture of it (`tests/gpu_shot.rs`). GPUI 0.3.0 applies the size of a hidden
 /// window only when it shows it, and its own resize may activate the window; this call never
@@ -191,6 +204,27 @@ mod windows_impl {
             )
         };
         read.is_ok() && !on.as_bool()
+    }
+
+    /// The private bytes of this process (`PROCESS_MEMORY_COUNTERS_EX::PrivateUsage`).
+    pub(super) fn private_bytes() -> u64 {
+        use windows::Win32::System::ProcessStatus::{
+            GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX,
+        };
+        let mut counters = PROCESS_MEMORY_COUNTERS_EX::default();
+        // SAFETY: the pseudo handle of this process; `counters` lives for the call and its
+        // size is given.
+        let read = unsafe {
+            GetProcessMemoryInfo(
+                GetCurrentProcess(),
+                (&raw mut counters).cast(),
+                size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+            )
+        };
+        if read.is_err() {
+            return 0;
+        }
+        counters.PrivateUsage as u64
     }
 
     /// The kernel and user time of this process.

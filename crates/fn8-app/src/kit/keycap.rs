@@ -1,3 +1,5 @@
-//! The keycap and the key recorder: a key that listens for a press, and the large keycap of the
-//! first run (`.keycap--hero`). The key recorder sets the key context `KeyCapture` (WP-GP9 fills
-//! this file; it is empty until then).
+//! The keycap (`.keycap`, `.keycap--hero`): the look of a key, normal and hero size, with the
+//! listening and the pressed state. WP-GP9 (its key recorder is in a file of its own of WP-GP9)
+//! and WP-GP12 use it.
+//!
+//! Slot of WP-GP0K (the shared kit controls): empty until that package fills it.

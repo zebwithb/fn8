@@ -370,6 +370,8 @@ impl RenderOnce for KeysList {
             .id(self.id.clone())
             .role(Role::List)
             .aria_label("Keys")
+            // A popup: the pointer on it reaches no control below it.
+            .occlude()
             .flex()
             .flex_col()
             .gap(px(size::SPACE_1))
@@ -479,6 +481,7 @@ impl SnackbarView {
                     self.leaving = Some((snack, id, now));
                 }
                 self.hovered = false;
+                self.focused = false;
             }
         }
         cx.notify();

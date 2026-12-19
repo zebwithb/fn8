@@ -4,15 +4,14 @@
 //!
 //! Slot of WP-GP5 (it owns `screens/library/`): until that package fills it, the screen shows its
 //! title only. The Keys list of the clips is the default; the screen sets the keys of its list
-//! with `AppView::set_keys` (the highlights add `K`).
+//! with `AppModel::set_screen_keys` (the highlights add `K`). The state that outlives the screen
+//! (the list, the filter, the search, the order for Prev and Next of the editor) is the part
+//! `PartKind::Library` of the model.
 
-use gpui::{
-    Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _,
-    Window, div,
-};
+use gpui::{Context, Entity, FocusHandle, IntoElement, ParentElement as _, Render, Window};
 
 use crate::model::AppModel;
-use crate::shell::{AppView, Screen, ScreenEntry, ScreenId};
+use crate::shell::{AppView, Screen, ScreenEntry, ScreenId, screen_root};
 
 /// The keys of the Library with the list `Clips`.
 const KEYS: &[(&str, &str)] = &[
@@ -42,27 +41,27 @@ pub const ENTRY: ScreenEntry = ScreenEntry::of::<LibraryView>(
 pub struct LibraryView {
     _model: Entity<AppModel>,
     _app: Entity<AppView>,
+    focus: FocusHandle,
 }
 
 impl Screen for LibraryView {
     fn new(
         model: Entity<AppModel>,
         app: Entity<AppView>,
+        focus: FocusHandle,
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Self {
         Self {
             _model: model,
             _app: app,
+            focus,
         }
     }
 }
 
 impl Render for LibraryView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .id("library")
-            .size_full()
-            .child(super::slot_title("library", "Library", cx))
+        screen_root("Library", &self.focus).child(super::slot_title("library", "Library", cx))
     }
 }

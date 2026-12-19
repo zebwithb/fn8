@@ -26,6 +26,24 @@
 //! 6. Get the events with `cx.subscribe(&model, |this, _, event: &AppEvent, cx| ...)`:
 //!    [`AppEvent::Ui`] for each event of the recorder and the queue. The shell handles the
 //!    window orders ([`AppEvent::ShowWindow`], [`AppEvent::HideWindow`], [`AppEvent::Exit`]).
+//! 7. A call that reaches the real PC and not the backend (the updater, a sound, File Explorer,
+//!    a picker, the drag-out, the programs of the PC: [`RealCall`]) goes through
+//!    [`AppModel::real`], never [`AppModel::call`]. A quiet model (a test, a picture,
+//!    `--demo`) runs none of them: it shows the snackbar `Not in demo` with the name of the
+//!    action. The pickers and the drag have their own methods ([`AppModel::choose_folder`],
+//!    [`AppModel::choose_program`], [`AppModel::drag_out`]), which take the window.
+//! 8. A screen sets its data item of the status bar and its Keys list with
+//!    [`AppModel::set_screen_data`] and [`AppModel::set_screen_keys`], also in its `new`.
+//!
+//! Besides the 5 parts of the base, the model has the parts that 2 or more screens read
+//! ([`shared`]): the update, the 2 models, the PC check, the Library state with the order of
+//! Prev and Next, the names of the clips of the queue, and the data of each screen.
+
+mod real;
+pub mod shared;
+
+pub use real::{REAL_READS, RealCall, gate_failures, ungated_methods};
+pub use shared::{ModelsState, PcState, QueueNames, ScreenData, UpdateState};
 
 use std::pin::Pin;
 use std::rc::Rc;
@@ -38,11 +56,14 @@ use fn8_types::config::{BufferMode, Config};
 use fn8_types::ipc::Status;
 use fn8_ui::mic_level::MicWatch;
 use fn8_ui::{AppEvent, AppResult, AppSink, AppState, Backend, CloseAction, QueuedExport, UiEvent};
+use fn8_view::navigation::{LibraryViewState, Step, neighbor_path};
+use fn8_view::update_check::{CheckTrigger, DownloadState, UPDATE_CHECK_MS, UpdateChecker};
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, SharedString, Subscription, Task, Window,
 };
 
 use crate::icons::IconName;
+use crate::shell::ScreenId;
 use crate::theme;
 
 /// How often the model asks for the status while the recorder does not run.
@@ -164,6 +185,71 @@ pub enum PartKind {
     Snack,
     /// [`Popups`].
     Popups,
+    /// [`UpdateState`].
+    Update,
+    /// [`ModelsState`].
+    Models,
+    /// [`PcState`].
+    Pc,
+    /// The state of the Library that outlives the screen ([`LibraryViewState`]): the list,
+    /// the filter, the search, the order of the clips for Prev and Next of the editor.
+    Library,
+    /// [`QueueNames`].
+    QueueNames,
+    /// [`ScreenData`].
+    Screens,
+}
+
+/// Run `$body` with `$part` bound to the entity of the part `$kind` of `$parts`.
+macro_rules! with_part {
+    ($parts:expr, $kind:expr, $part:ident => $body:expr) => {
+        match $kind {
+            PartKind::Status => {
+                let $part = $parts.status.clone();
+                $body
+            }
+            PartKind::Config => {
+                let $part = $parts.config.clone();
+                $body
+            }
+            PartKind::Jobs => {
+                let $part = $parts.jobs.clone();
+                $body
+            }
+            PartKind::Snack => {
+                let $part = $parts.snack.clone();
+                $body
+            }
+            PartKind::Popups => {
+                let $part = $parts.popups.clone();
+                $body
+            }
+            PartKind::Update => {
+                let $part = $parts.update.clone();
+                $body
+            }
+            PartKind::Models => {
+                let $part = $parts.models.clone();
+                $body
+            }
+            PartKind::Pc => {
+                let $part = $parts.pc.clone();
+                $body
+            }
+            PartKind::Library => {
+                let $part = $parts.library.clone();
+                $body
+            }
+            PartKind::QueueNames => {
+                let $part = $parts.names.clone();
+                $body
+            }
+            PartKind::Screens => {
+                let $part = $parts.screens.clone();
+                $body
+            }
+        }
+    };
 }
 
 /// The recorder status and the restart wait.
@@ -261,6 +347,68 @@ impl ConfigWrites {
     }
 }
 
+/// The newest config of the window and the writes of the config file. The shell keeps it and
+/// writes the newest config at the end of the app ([`ConfigFlush::flush`]), so a close with a
+/// write in flight or waiting loses no change.
+#[derive(Debug, Default)]
+pub struct ConfigFlush {
+    state: Mutex<FlushState>,
+}
+
+#[derive(Debug, Default)]
+struct FlushState {
+    /// The newest local change and its generation.
+    newest: Option<(u64, Config)>,
+    /// The generation of the last config that a write stored.
+    written: u64,
+}
+
+impl ConfigFlush {
+    fn lock(&self) -> std::sync::MutexGuard<'_, FlushState> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    fn changed(&self, generation: u64, config: &Config) {
+        self.lock().newest = Some((generation, config.clone()));
+    }
+
+    /// Write the config of `generation`, unless a newer one is stored already. The lock holds
+    /// while the file is written, so 2 writes never cross.
+    fn write(&self, app: &AppState, generation: u64, config: &Config) -> AppResult<Config> {
+        let mut state = self.lock();
+        if generation <= state.written {
+            return Ok(config.clone());
+        }
+        let written = app.write_config(config)?;
+        state.written = generation;
+        Ok(written)
+    }
+
+    /// The app ends: write the newest config when no write stored it. Waits for a write in
+    /// flight. `true`: it wrote.
+    pub fn flush(&self, app: &AppState) -> bool {
+        let mut state = self.lock();
+        let Some((generation, config)) = state.newest.clone() else {
+            return false;
+        };
+        if generation <= state.written {
+            return false;
+        }
+        match app.write_config(&config) {
+            Ok(_) => {
+                state.written = generation;
+                true
+            }
+            Err(error) => {
+                tracing::warn!("cannot write the config at the end: {error}");
+                false
+            }
+        }
+    }
+}
+
 /// The state of the app for each screen. See the module doc for the rules.
 pub struct AppModel {
     app: Arc<AppState>,
@@ -270,7 +418,14 @@ pub struct AppModel {
     jobs: Entity<Part<Vec<QueuedExport>>>,
     snack: Entity<Part<SnackState>>,
     popups: Entity<Part<Popups>>,
+    update: Entity<Part<UpdateState>>,
+    models: Entity<Part<ModelsState>>,
+    pc: Entity<Part<PcState>>,
+    library: Entity<Part<LibraryViewState>>,
+    names: Entity<Part<QueueNames>>,
+    screens: Entity<Part<ScreenData>>,
     writes: ConfigWrites,
+    flush: Arc<ConfigFlush>,
     /// The sequence of the status requests and events, and the one that the status shows.
     status_seq: u64,
     status_shown: u64,
@@ -284,6 +439,12 @@ pub struct AppModel {
     snack_timer: Option<Task<()>>,
     restart_timer: Option<Task<()>>,
     poll: Option<Task<()>>,
+    /// The rules of the update check and the start of its clock.
+    checker: UpdateChecker,
+    checks_from: Option<Instant>,
+    check_timer: Option<Task<()>>,
+    /// A read of the names of the clips of the queue runs.
+    names_busy: bool,
     _events: Task<()>,
 }
 
@@ -329,7 +490,14 @@ impl AppModel {
             jobs: cx.new(|_| Part::new(Vec::new())),
             snack: cx.new(|_| Part::new(SnackState::default())),
             popups: cx.new(|_| Part::new(Popups::default())),
+            update: cx.new(|_| Part::new(UpdateState::default())),
+            models: cx.new(|_| Part::new(ModelsState::default())),
+            pc: cx.new(|_| Part::new(PcState::default())),
+            library: cx.new(|_| Part::new(LibraryViewState::default())),
+            names: cx.new(|_| Part::new(QueueNames::default())),
+            screens: cx.new(|_| Part::new(ScreenData::default())),
             writes: ConfigWrites::default(),
+            flush: Arc::default(),
             status_seq: 0,
             status_shown: 0,
             mode_busy: false,
@@ -340,6 +508,10 @@ impl AppModel {
             snack_timer: None,
             restart_timer: None,
             poll: None,
+            checker: UpdateChecker::new(),
+            checks_from: None,
+            check_timer: None,
+            names_busy: false,
             _events: listen,
         };
         model.load(cx);
@@ -355,28 +527,7 @@ impl AppModel {
         mut f: impl FnMut(&mut V, &mut Context<V>) + 'static,
     ) -> Subscription {
         let parts = model.read(cx);
-        match kind {
-            PartKind::Status => {
-                let part = parts.status.clone();
-                cx.observe(&part, move |view, _, cx| f(view, cx))
-            }
-            PartKind::Config => {
-                let part = parts.config.clone();
-                cx.observe(&part, move |view, _, cx| f(view, cx))
-            }
-            PartKind::Jobs => {
-                let part = parts.jobs.clone();
-                cx.observe(&part, move |view, _, cx| f(view, cx))
-            }
-            PartKind::Snack => {
-                let part = parts.snack.clone();
-                cx.observe(&part, move |view, _, cx| f(view, cx))
-            }
-            PartKind::Popups => {
-                let part = parts.popups.clone();
-                cx.observe(&part, move |view, _, cx| f(view, cx))
-            }
-        }
+        with_part!(parts, kind, part => cx.observe(&part, move |view, _, cx| f(view, cx)))
     }
 
     /// [`Self::observe`] with the window of the view: `f` gets it too.
@@ -388,38 +539,9 @@ impl AppModel {
         mut f: impl FnMut(&mut V, &mut Window, &mut Context<V>) + 'static,
     ) -> Subscription {
         let parts = model.read(cx);
-        match kind {
-            PartKind::Status => {
-                let part = parts.status.clone();
-                cx.observe_in(&part, window, move |view, _, window, cx| {
-                    f(view, window, cx)
-                })
-            }
-            PartKind::Config => {
-                let part = parts.config.clone();
-                cx.observe_in(&part, window, move |view, _, window, cx| {
-                    f(view, window, cx)
-                })
-            }
-            PartKind::Jobs => {
-                let part = parts.jobs.clone();
-                cx.observe_in(&part, window, move |view, _, window, cx| {
-                    f(view, window, cx)
-                })
-            }
-            PartKind::Snack => {
-                let part = parts.snack.clone();
-                cx.observe_in(&part, window, move |view, _, window, cx| {
-                    f(view, window, cx)
-                })
-            }
-            PartKind::Popups => {
-                let part = parts.popups.clone();
-                cx.observe_in(&part, window, move |view, _, window, cx| {
-                    f(view, window, cx)
-                })
-            }
-        }
+        with_part!(parts, kind, part => cx.observe_in(&part, window, move |view, _, window, cx| {
+            f(view, window, cx)
+        }))
     }
 
     /// The recorder status. `None`: not read yet. `Some(None)`: the recorder does not run.
@@ -447,6 +569,12 @@ impl AppModel {
         self.config.read(cx).get().not_saved
     }
 
+    /// The model asks for the status every [`STATUS_POLL`]: only while the recorder does not
+    /// run.
+    pub fn polls(&self) -> bool {
+        self.poll.is_some()
+    }
+
     /// The count of the config writes that started since the model exists.
     pub fn config_writes(&self) -> u64 {
         self.writes.started
@@ -470,6 +598,262 @@ impl AppModel {
     /// The open popups of the shell.
     pub fn popups(&self, cx: &App) -> Popups {
         *self.popups.read(cx).get()
+    }
+
+    /// The update: the found update, the state of the last check, the download.
+    pub fn update<'a>(&self, cx: &'a App) -> &'a UpdateState {
+        self.update.read(cx).get()
+    }
+
+    /// The 2 models (speech and voices).
+    pub fn models(&self, cx: &App) -> ModelsState {
+        *self.models.read(cx).get()
+    }
+
+    /// The PC check.
+    pub fn pc<'a>(&self, cx: &'a App) -> &'a PcState {
+        self.pc.read(cx).get()
+    }
+
+    /// The state of the Library that outlives the screen, with the order of Prev and Next.
+    pub fn library<'a>(&self, cx: &'a App) -> &'a LibraryViewState {
+        self.library.read(cx).get()
+    }
+
+    /// The names of the clips of the queue and `revertedThrough`.
+    pub fn queue_names<'a>(&self, cx: &'a App) -> &'a QueueNames {
+        self.names.read(cx).get()
+    }
+
+    /// The data item and the Keys list of each screen.
+    pub fn screen_data<'a>(&self, cx: &'a App) -> &'a ScreenData {
+        self.screens.read(cx).get()
+    }
+
+    /// Set the data item of the status bar of `screen` (`None`: no data).
+    pub fn set_screen_data(
+        &mut self,
+        screen: ScreenId,
+        data: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut next = self.screens.read(cx).get().clone();
+        match data {
+            Some(data) => next.data.insert(screen, data),
+            None => next.data.remove(&screen),
+        };
+        self.screens.update(cx, |part, cx| part.set(next, cx));
+    }
+
+    /// Set the keys of the Keys list of `screen` while its state changes them (`None`: the
+    /// keys of its entry). A list that did not change notifies nobody.
+    pub fn set_screen_keys(
+        &mut self,
+        screen: ScreenId,
+        keys: Option<Vec<(SharedString, SharedString)>>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut next = self.screens.read(cx).get().clone();
+        match keys {
+            Some(keys) => next.keys.insert(screen, keys),
+            None => next.keys.remove(&screen),
+        };
+        self.screens.update(cx, |part, cx| part.set(next, cx));
+    }
+
+    /// Change the state of the Library that outlives the screen.
+    pub fn update_library(
+        &mut self,
+        change: impl FnOnce(&mut LibraryViewState),
+        cx: &mut Context<Self>,
+    ) {
+        let mut next = self.library.read(cx).get().clone();
+        change(&mut next);
+        self.library.update(cx, |part, cx| part.set(next, cx));
+    }
+
+    /// The Library opens `path` in the editor from the grid `order` (`openClipFromList`): Prev
+    /// and Next of the editor walk that order.
+    pub fn open_clip_from_list(
+        &mut self,
+        path: &std::path::Path,
+        order: Vec<std::path::PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        let index = order.iter().position(|item| item == path);
+        self.update_library(
+            |library| {
+                library.editor_order = order;
+                library.editor_index = index;
+                library.return_path = Some(path.to_path_buf());
+            },
+            cx,
+        );
+    }
+
+    /// Prev or Next of the editor: the clip to open, which becomes the current one. `None` at
+    /// an end or with no order.
+    pub fn step_clip(&mut self, step: Step, cx: &mut Context<Self>) -> Option<std::path::PathBuf> {
+        let library = self.library.read(cx).get();
+        let next = neighbor_path(&library.editor_order, library.editor_index, step)?.clone();
+        self.update_library(
+            |library| {
+                library.editor_index = library.editor_order.iter().position(|p| *p == next);
+                library.return_path = Some(next.clone());
+            },
+            cx,
+        );
+        Some(next)
+    }
+
+    /// `Original` of a clip: the done Save rows of the clip up to its newest job have no file
+    /// any more (`markReverted`).
+    pub fn mark_reverted(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
+        let newest = self
+            .jobs(cx)
+            .iter()
+            .filter(|job| job.clip_path == path)
+            .map(|job| job.id)
+            .max()
+            .unwrap_or(0);
+        let mut next = self.names.read(cx).get().clone();
+        next.reverted_through.insert(path.to_path_buf(), newest);
+        self.names.update(cx, |part, cx| part.set(next, cx));
+    }
+
+    /// `Run` or `Retry` of the PC check ([`RealCall::PcCheck`]): the result comes with the
+    /// event `pc_check`.
+    pub fn run_pc_check(&mut self, cx: &mut Context<Self>) {
+        let Some(task) = self.real(RealCall::PcCheck, cx, |app| app.pc_check()) else {
+            return;
+        };
+        self.set_pc(|pc| pc.running = true, cx);
+        cx.spawn(async move |this, cx| {
+            let check = task.await;
+            this.update(cx, |model, cx| {
+                model.set_pc(
+                    |pc| {
+                        pc.read = true;
+                        pc.running = false;
+                        pc.error = None;
+                        pc.check = Some(check);
+                    },
+                    cx,
+                );
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn set_pc(&mut self, change: impl FnOnce(&mut PcState), cx: &mut Context<Self>) {
+        let mut next = self.pc.read(cx).get().clone();
+        change(&mut next);
+        self.pc.update(cx, |part, cx| part.set(next, cx));
+    }
+
+    /// The automatic update check of the shell: now and each hour
+    /// (`fn8_view::update_check`). A quiet model never checks. `false`: it did not start.
+    pub fn start_update_checks(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.startup == Startup::Quiet || self.check_timer.is_some() {
+            return false;
+        }
+        let now = cx.background_executor().now();
+        self.checks_from = Some(now);
+        let trigger = self.checker.start(0);
+        self.check_timer = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(UPDATE_CHECK_MS))
+                    .await;
+                let ticked = this.update(cx, |model, cx| {
+                    let now = model.check_clock(cx);
+                    if let Some(trigger) = model.checker.tick(now) {
+                        model.run_update_check(trigger, cx);
+                    }
+                });
+                if ticked.is_err() {
+                    return;
+                }
+            }
+        }));
+        if let Some(trigger) = trigger {
+            self.run_update_check(trigger, cx);
+        }
+        true
+    }
+
+    /// `Check` of Settings > App: a manual update check.
+    pub fn check_update_now(&mut self, cx: &mut Context<Self>) {
+        if self.blocks(RealCall::CheckUpdate, cx) {
+            return;
+        }
+        let now = self.check_clock(cx);
+        if let Some(trigger) = self.checker.check_now(now) {
+            self.run_update_check(trigger, cx);
+        }
+        self.show_update(cx);
+    }
+
+    /// The ms since the update checks started.
+    fn check_clock(&self, cx: &App) -> u64 {
+        let now = cx.background_executor().now();
+        self.checks_from.map_or(0, |from| {
+            now.saturating_duration_since(from).as_millis() as u64
+        })
+    }
+
+    fn run_update_check(&mut self, trigger: CheckTrigger, cx: &mut Context<Self>) {
+        let manual = trigger.manual;
+        let Some(task) = self.real(RealCall::CheckUpdate, cx, move |app| {
+            app.check_update(manual)
+        }) else {
+            return;
+        };
+        self.show_update(cx);
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |model, cx| {
+                let next = model.checker.finish(result);
+                model.show_update(cx);
+                if let Some(next) = next {
+                    model.run_update_check(next, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The update part from the rules of the checker.
+    fn show_update(&mut self, cx: &mut Context<Self>) {
+        let mut next = self.update.read(cx).get().clone();
+        next.found = self.checker.update().cloned();
+        next.check = self.checker.state().clone();
+        self.update.update(cx, |part, cx| part.set(next, cx));
+    }
+
+    /// `Install` of the update bar ([`RealCall::InstallUpdate`]): the download shows its
+    /// progress; the app exits when the updater starts. A failure shows `Failed`.
+    pub fn install(&mut self, online: bool, cx: &mut Context<Self>) {
+        let Some(task) = self.real(RealCall::InstallUpdate, cx, move |app| {
+            app.install_update(online)
+        }) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |model, cx| {
+                let mut next = model.update.read(cx).get().clone();
+                next.download = None;
+                model.update.update(cx, |part, cx| part.set(next, cx));
+                if let Err(error) = result {
+                    model.fail(&error, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Run `job` with the app on the background executor. Await the task in `cx.spawn`.
@@ -517,13 +901,11 @@ impl AppModel {
     }
 
     /// Start the recorder (`Start` of the top bar), then read the status. A quiet model
-    /// starts no program.
-    pub fn start_recorder(&mut self, cx: &mut Context<Self>) {
-        if self.startup == Startup::Quiet {
-            self.fail("the demo starts no recorder", cx);
+    /// starts no program ([`RealCall::StartRecorder`]).
+    pub fn launch_recorder(&mut self, cx: &mut Context<Self>) {
+        let Some(task) = self.real(RealCall::StartRecorder, cx, |app| app.start_recorder()) else {
             return;
-        }
-        let task = self.call(cx, |app| app.start_recorder());
+        };
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |model, cx| {
@@ -531,6 +913,93 @@ impl AppModel {
                     model.show_snack(Snack::new(Some(IconName::Cross), "Failed"), cx);
                 }
                 model.refresh_status(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Run the real call `call` with `job` on the background executor (module doc, rule 7).
+    /// `None` in a quiet model: the job does not run, and the snackbar `Not in demo` names
+    /// the action.
+    pub fn real<T, F>(&mut self, call: RealCall, cx: &mut Context<Self>, job: F) -> Option<Task<T>>
+    where
+        T: Send + 'static,
+        F: FnOnce(&AppState) -> T + Send + 'static,
+    {
+        if self.blocks(call, cx) {
+            return None;
+        }
+        Some(self.call(cx, job))
+    }
+
+    /// A quiet model blocks each real call: it shows `Not in demo` with the name of the
+    /// action. `true`: blocked.
+    fn blocks(&mut self, call: RealCall, cx: &mut Context<Self>) -> bool {
+        if self.startup == Startup::Real {
+            return false;
+        }
+        tracing::info!("the demo makes no real call: {}", call.method());
+        let mut snack = Snack::new(Some(IconName::Info), "Not in demo");
+        snack.detail = Some(call.label().into());
+        self.show_snack(snack, cx);
+        true
+    }
+
+    /// The folder picker of Windows, owned by `window`, from `start` ([`RealCall::PickFolder`]).
+    /// It runs on the background executor, not on the thread of the window. `None` in a quiet
+    /// model; the task gives `None` when the user cancelled.
+    pub fn choose_folder(
+        &mut self,
+        start: Option<std::path::PathBuf>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Task<AppResult<Option<std::path::PathBuf>>>> {
+        let owner = crate::shell::window_handle(window);
+        self.real(RealCall::PickFolder, cx, move |app| {
+            app.pick_folder(fn8_ui::HWND(owner as *mut _), start)
+        })
+    }
+
+    /// The file picker of Windows for a program (`*.exe`), owned by `window`
+    /// ([`RealCall::PickProgram`]). As [`Self::choose_folder`].
+    pub fn choose_program(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Task<AppResult<Option<std::path::PathBuf>>>> {
+        let owner = crate::shell::window_handle(window);
+        self.real(RealCall::PickProgram, cx, move |app| {
+            app.pick_program(fn8_ui::HWND(owner as *mut _))
+        })
+    }
+
+    /// The drag of the files of `paths` out of `window` ([`RealCall::DragFiles`]): the files of
+    /// the current versions come from the background executor (`start_drag`), then the drag
+    /// loop runs on the thread of the window, which it blocks until the drop. A quiet model
+    /// starts no drag.
+    pub fn drag_out(
+        &mut self,
+        paths: Vec<std::path::PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.blocks(RealCall::DragFiles, cx) {
+            return;
+        }
+        let task = self.call(cx, move |app| app.start_drag(&paths));
+        cx.spawn_in(window, async move |this, cx| {
+            let files = task.await;
+            this.update_in(cx, |model, window, cx| match files {
+                Ok(files) => {
+                    let owner = crate::shell::window_handle(window);
+                    if let Err(error) =
+                        fn8_ui::drag::drag_files(fn8_ui::HWND(owner as *mut _), &files)
+                    {
+                        model.fail(&error.to_string(), cx);
+                    }
+                }
+                Err(error) => model.fail(&error, cx),
             })
             .ok();
         })
@@ -556,13 +1025,22 @@ impl AppModel {
                 cx,
             );
         });
-        if let Some(write) = self.writes.change(next) {
+        let write = self.writes.change(next.clone());
+        self.flush.changed(self.writes.local, &next);
+        if let Some(write) = write {
             self.write_config(write, cx);
         }
     }
 
+    /// The newest config and the writes, for the end of the app: the shell writes the newest
+    /// config before `AppState::shutdown` ([`ConfigFlush::flush`]).
+    pub fn config_flush(&self) -> Arc<ConfigFlush> {
+        Arc::clone(&self.flush)
+    }
+
     fn write_config(&mut self, (generation, config): (u64, Config), cx: &mut Context<Self>) {
-        let task = self.call(cx, move |app| match app.write_config(&config) {
+        let flush = Arc::clone(&self.flush);
+        let task = self.call(cx, move |app| match flush.write(app, generation, &config) {
             Ok(written) => Ok(written),
             Err(error) => Err((error, app.read_config().ok().map(Box::new))),
         });
@@ -713,7 +1191,45 @@ impl AppModel {
                 }
                 UiEvent::Exports { jobs } => {
                     let jobs = jobs.clone();
+                    if self.names.read(cx).get().misses(&jobs) {
+                        self.read_names(cx);
+                    }
                     self.jobs.update(cx, |part, cx| part.set(jobs, cx));
+                }
+                UiEvent::UpdateProgress {
+                    done_bytes,
+                    total_bytes,
+                } => {
+                    let mut next = self.update.read(cx).get().clone();
+                    next.download = Some(DownloadState {
+                        done_bytes: *done_bytes,
+                        total_bytes: *total_bytes,
+                    });
+                    self.update.update(cx, |part, cx| part.set(next, cx));
+                }
+                UiEvent::SubtitleModel { model } => {
+                    let next = ModelsState {
+                        speech: Some(*model),
+                        ..self.models(cx)
+                    };
+                    self.models.update(cx, |part, cx| part.set(next, cx));
+                }
+                UiEvent::VoiceModel { model } => {
+                    let next = ModelsState {
+                        voice: Some(*model),
+                        ..self.models(cx)
+                    };
+                    self.models.update(cx, |part, cx| part.set(next, cx));
+                }
+                UiEvent::PcCheck { check } => {
+                    let check = check.clone();
+                    self.set_pc(
+                        |pc| {
+                            pc.read = true;
+                            pc.check = Some(check);
+                        },
+                        cx,
+                    );
                 }
                 _ => {}
             }
@@ -847,7 +1363,58 @@ impl AppModel {
         })
         .detach();
         self.refresh_status(cx);
+        // The models and the last PC check: the backend gives them (the mock in a quiet model).
+        let shared = self.call(cx, |app| {
+            (app.subtitle_model(), app.voice_model(), app.last_pc_check())
+        });
+        cx.spawn(async move |this, cx| {
+            let (speech, voice, check) = shared.await;
+            this.update(cx, |model, cx| {
+                let next = ModelsState {
+                    speech: Some(speech),
+                    voice: Some(voice),
+                };
+                model.models.update(cx, |part, cx| part.set(next, cx));
+                model.set_pc(
+                    |pc| {
+                        pc.read = true;
+                        pc.check = pc.check.take().or(check);
+                    },
+                    cx,
+                );
+            })
+            .ok();
+        })
+        .detach();
     }
+
+    /// Read the names of the clips of the queue (`readClipNames`). 1 read at a time.
+    fn read_names(&mut self, cx: &mut Context<Self>) {
+        if self.names_busy {
+            return;
+        }
+        self.names_busy = true;
+        let task = self.call(cx, |app| app.list_clips(None));
+        cx.spawn(async move |this, cx| {
+            let clips = task.await;
+            this.update(cx, |model, cx| {
+                model.names_busy = false;
+                // The names stay as they are on a failure: the queue shows the file name.
+                if let Ok(clips) = clips {
+                    let mut next = model.names.read(cx).get().clone();
+                    next.names = QueueNames::of(&clips, local_offset_min());
+                    model.names.update(cx, |part, cx| part.set(next, cx));
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+}
+
+/// The offset of the local time from UTC in minutes, for the time of a clip name.
+fn local_offset_min() -> i32 {
+    fn8_ui::pc_facts::now_and_offset().1
 }
 
 /// The shared part of an event channel: the queue and the waker of the receiver.
@@ -952,5 +1519,20 @@ mod tests {
     fn failure_texts() {
         assert_eq!(failure_text(NOT_RUNNING), "Not running");
         assert_eq!(failure_text("disk full"), "Failed");
+    }
+
+    #[test]
+    fn the_sink_keeps_no_strong_reference_to_the_queue() {
+        let (sink, receiver) = event_channel();
+        let queue = Arc::downgrade(&receiver.0);
+        sink(AppEvent::HideWindow);
+        assert_eq!(receiver.0.lock().expect("the queue").queue.len(), 1);
+        drop(receiver);
+        assert!(
+            queue.upgrade().is_none(),
+            "the sink keeps the queue alive after the model ended"
+        );
+        // An event after the end is dropped.
+        sink(AppEvent::HideWindow);
     }
 }

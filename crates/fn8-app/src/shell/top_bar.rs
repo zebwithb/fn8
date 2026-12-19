@@ -200,7 +200,7 @@ impl TopBar {
                 })
                 .when(absent, |el| {
                     el.child(Button::new("start", "Start").on_click(move |_, _, cx| {
-                        model.update(cx, |model, cx| model.start_recorder(cx));
+                        model.update(cx, |model, cx| model.launch_recorder(cx));
                     }))
                 })
             })
