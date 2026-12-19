@@ -20,7 +20,9 @@ use fn8_encode::{
 use fn8_media::{AacEncoder, AacSink, TrackRing};
 use fn8_ring::PacketRing;
 use fn8_types::Ticks;
-use fn8_types::budget::{NO_AV1_MARK, OutputFormat, capped_bitrate, pick_output, video_bitrate};
+use fn8_types::budget::{
+    MAX_BITS_PER_PIXEL, NO_AV1_MARK, OutputFormat, capped_bitrate, pick_output, video_bitrate,
+};
 use fn8_types::config::{
     AudioConfig, AudioSource as ConfigAudioSource, ClipEncode, EncodeProfile, SizeRule,
 };
@@ -768,6 +770,21 @@ impl Recorder {
             RateControl::Bitrate(bitrate) => format!("{:.2} Mbps", f64::from(bitrate) / 1e6),
             RateControl::Quality(q) => format!("quality {q}"),
         }
+    }
+
+    /// The bytes that one second of the clip stream takes in the packet ring: the video
+    /// bitrate and the AAC bitrate. With constant quality the video has no bitrate, so this is
+    /// the upper bound of the UI (2 x `MAX_BITS_PER_PIXEL` of the output).
+    pub fn stream_bytes_per_second(&self) -> u64 {
+        let output = self.settings.output;
+        let video = match self.settings.rate {
+            RateControl::Bitrate(bitrate) => u64::from(bitrate),
+            RateControl::Quality(_) => {
+                let pixels = u64::from(output.width) * u64::from(output.height);
+                (2.0 * MAX_BITS_PER_PIXEL * (pixels * u64::from(output.fps)) as f64) as u64
+            }
+        };
+        (video + u64::from(self.config.audio_bitrate())) / 8
     }
 
     /// The encoder for the fn8 app, for example `h264_nvenc 1600x900 60 fps 4.94 Mbps`,

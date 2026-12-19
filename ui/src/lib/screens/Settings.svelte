@@ -118,10 +118,7 @@
   $effect(() => keepSettingsSection(slug(current)));
   // `Change key` of a PC check finding: the row Key waits for the new key, as after a click on `Change`.
   $effect(() => {
-    if (startChange && current === "Save") {
-      listening = true;
-      keyNotice = null;
-    }
+    if (startChange && current === "Save") listen("save", true);
   });
   const config = $derived(app.config);
 
@@ -141,10 +138,8 @@
   type KeyNotice = { kind: "ok" | "warning" | "error"; title: string; detail?: string; tip: string; retry?: boolean };
   /** The 2 keys of Settings > Save: the save key (`Key`) and the long key (`Long key`). */
   type KeyRole = "save" | "long";
-  /** The row `Key` waits for a new key. */
-  let listening = $state(false);
-  /** The row `Long key` waits for a new key. */
-  let longListening = $state(false);
+  /** The row whose key recorder waits for a new key: one at a time, so 2 rows never take the same press. */
+  let listeningRole = $state<KeyRole | null>(null);
   /** The key whose test runs. */
   let testing = $state<KeyRole | null>(null);
   let keyNotice = $state<KeyNotice | null>(null);
@@ -362,6 +357,15 @@
     else longNotice = notice;
   }
 
+  /** The key recorder of `role` starts (`on`) or stops listening. A start stops the other recorder and clears the notices of both rows. */
+  function listen(role: KeyRole, on: boolean) {
+    if (on) {
+      listeningRole = role;
+      keyNotice = null;
+      longNotice = null;
+    } else if (listeningRole === role) listeningRole = null;
+  }
+
   /** `Test` of the row `Key` or `Long key`: the recorder takes the next press of a key of fn8 and does not save. */
   async function testKey(role: KeyRole = "save") {
     if (!config || testing) return;
@@ -514,6 +518,16 @@
     }
     if (output.video_bitrate === null) return "How fn8 encodes each clip.";
     return `How fn8 encodes each clip, now at video ${mbps(output.video_bitrate)} Mbps and ${Math.round(output.predicted_bytes / 1_000_000)} MB of memory.`;
+  });
+  /** The memory of the buffer with the long key at the bitrate of now: the ring keeps the longer of the 2 lengths (fn8::settings::RunSettings::ring_seconds). */
+  const longMemoryTip = $derived.by(() => {
+    if (!config || !output || !encode) return "";
+    const keep = Math.max(config.clip.seconds, config.clip.long_seconds);
+    const { width, height, fps } = output.output;
+    const video = encode.size.kind === "quality" || output.video_bitrate === null ? 2 * MAX_BITS_PER_PIXEL * width * height * fps : output.video_bitrate;
+    const megabytes = Math.round(((video + encode.audio_bitrate) * keep) / 8 / 1_000_000);
+    const length = LONG_LENGTHS.find((option) => option.value === config.clip.long_seconds)?.label ?? clipLength(config.clip.long_seconds);
+    return `About ${megabytes} MB of memory at ${length}.`;
   });
   const sizeTip = $derived.by(() => {
     if (config?.advanced.size_mode === "bitrate" && output) {
@@ -912,30 +926,32 @@
             <KeyRecorder
               vk={c.hotkey.save_vk}
               mods={c.hotkey.save_mods}
-              bind:listening
+              bind:listening={() => listeningRole === "save", (on) => listen("save", on)}
               busy={testing === "save"}
               onpick={(chord) => pickKey("save", chord)}
               onreserved={(name) => reservedKey("save", name)}
             >
               {#snippet actions()}
-                <button class="btn" type="button" disabled={testing !== null || !app.status} onclick={() => testKey("save")}>Test</button>
+                {#if listeningRole !== "save"}
+                  <button class="btn" type="button" disabled={testing !== null || !app.status} onclick={() => testKey("save")}>Test</button>
+                {/if}
               {/snippet}
             </KeyRecorder>
           {/snippet}
-          {@render row("Key", listening ? "Press a key, Ctrl and a key, or a mouse side button." : "The game also receives this key.", key)}
+          {@render row("Key", listeningRole === "save" ? "Press a key, Ctrl and a key, or a mouse side button." : "The game also receives this key.", key)}
           {@render keyInfo("save", keyNotice)}
           {#snippet longKey()}
             <KeyRecorder
               vk={c.hotkey.long_vk}
               mods={c.hotkey.long_mods}
-              bind:listening={longListening}
+              bind:listening={() => listeningRole === "long", (on) => listen("long", on)}
               busy={testing === "long"}
               name="long key"
               onpick={(chord) => pickKey("long", chord)}
               onreserved={(name) => reservedKey("long", name)}
             >
               {#snippet actions()}
-                {#if !longListening}
+                {#if listeningRole !== "long"}
                   <!-- The keycap says `Off` while no long key is set, so the button `Off` shows only while one is set. -->
                   {#if longOn}<button class="btn" type="button" aria-label="Long key off" onclick={longKeyOff}>Off</button>{/if}
                   <button class="btn" type="button" aria-label="Test long key" disabled={!longOn || testing !== null || !app.status} onclick={() => testKey("long")}
@@ -947,7 +963,7 @@
           {/snippet}
           {@render row(
             "Long key",
-            longListening ? "Press a key, Ctrl and a key, or a mouse side button." : "This key saves a longer clip, and the game also receives it.",
+            listeningRole === "long" ? "Press a key, Ctrl and a key, or a mouse side button." : "This key saves a longer clip, and the game also receives it.",
             longKey,
           )}
           {@render keyInfo("long", longNotice)}
@@ -962,7 +978,7 @@
           {/snippet}
           {@render row(
             "Long length",
-            longOn ? "A long clip can be over the size limit, so use Fit in the library." : "Set a long key first.",
+            longOn ? `${longMemoryTip} A long clip can be over the size limit, so use Fit in the library.` : "Set a long key first.",
             longLength,
           )}
           {#snippet sound()}

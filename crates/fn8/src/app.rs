@@ -340,6 +340,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         ipc,
         last_sent: None,
         hotkey_test_until: None,
+        hotkey_test_long: false,
         presses: PressLog::default(),
         pending_rebuild: false,
         retry_at: None,
@@ -757,6 +758,16 @@ fn print_start(settings: &RunSettings, label: &str, recorder: &Recorder) {
             settings.long_seconds
         );
     }
+    say!("{}", ring_line(settings, recorder));
+}
+
+/// The line of the memory of the packet ring: its length ([`RunSettings::ring_seconds`]) at
+/// the bitrate of `recorder`. A long key of 5 min at 50 MB or an Advanced bitrate can hold
+/// several hundred MB.
+fn ring_line(settings: &RunSettings, recorder: &Recorder) -> String {
+    let seconds = settings.ring_seconds();
+    let megabytes = recorder.stream_bytes_per_second() * u64::from(seconds) / 1_000_000;
+    format!("The buffer keeps {seconds} s of video: about {megabytes} MB of memory.")
 }
 
 /// `window` or `monitor`.
@@ -930,8 +941,13 @@ impl PressTarget for SaveKeyPress<'_> {
             .then(|| self.ctrl.buffer_name.clone())
     }
 
-    fn take_key_test(&mut self) -> bool {
-        self.ctrl.hotkey_test_until.take().is_some()
+    fn take_key_test(&mut self, long: bool) -> bool {
+        if self.ctrl.hotkey_test_until.is_some() && self.ctrl.hotkey_test_long == long {
+            self.ctrl.hotkey_test_until = None;
+            true
+        } else {
+            false
+        }
     }
 
     fn key_test_pressed(&mut self) {
@@ -982,8 +998,10 @@ struct LiveController {
     ipc: Option<IpcHost>,
     /// The last status sent to the fn8 app.
     last_sent: Option<Status>,
-    /// The end of a running save-key test.
+    /// The end of a running key test.
     hotkey_test_until: Option<Instant>,
+    /// The running key test is the test of the long key (`Request::TestHotkey::long`).
+    hotkey_test_long: bool,
     /// The presses of the save key: the last one goes to the app (`Status::last_press`).
     presses: PressLog,
     /// A reload needs a new recorder, but a save runs: start it after the save.
@@ -2113,8 +2131,9 @@ impl LiveController {
                     self.send_event(Event::Error { message });
                 }
             }
-            Request::TestHotkey => {
+            Request::TestHotkey { long } => {
                 self.hotkey_test_until = Some(Instant::now() + HOTKEY_TEST);
+                self.hotkey_test_long = long;
             }
             Request::CancelHotkeyTest => self.hotkey_test_until = None,
             Request::Quit => {
@@ -2223,6 +2242,9 @@ impl LiveController {
                 None => "no long key".to_owned(),
             }
         );
+        if let Some(rec) = &self.recorder {
+            say!("{}", ring_line(&self.settings, rec));
+        }
         let fx = tray_model.set_context(TooltipContext {
             seconds: self.settings.seconds,
             limit_bytes: self.settings.limit_bytes(),

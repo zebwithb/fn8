@@ -49,9 +49,10 @@
     onpick(chord);
   }
 
+  // `stopImmediatePropagation`: no other capture listener of the window (a second recorder, the keys of the screen) sees the press.
   function onKeyDown(event: KeyboardEvent) {
     event.preventDefault();
-    event.stopPropagation();
+    event.stopImmediatePropagation();
     if (event.key === "Escape") {
       listening = false;
       held = 0;
@@ -78,16 +79,24 @@
     const key = mouseButtonToVk(event.button);
     if (key === null) return;
     event.preventDefault();
-    event.stopPropagation();
+    event.stopImmediatePropagation();
     swallowButton = event.button;
     pick({ vk: key, mods: eventMods(event) });
   }
 
+  // The `mouseup` and `auxclick` of the side button that chose the key: swallowed, so the window does not go back in the
+  // history. The mark ends after the `auxclick`, after the `mouseup` (a timer of 0 lets its `auxclick` come first), and when
+  // the window loses the focus (the release came elsewhere).
   function onMouseUp(event: MouseEvent) {
     if (event.button !== swallowButton) return;
     event.preventDefault();
-    event.stopPropagation();
+    event.stopImmediatePropagation();
     if (event.type === "auxclick") swallowButton = null;
+    else setTimeout(() => (swallowButton = null), 0);
+  }
+
+  function onBlur() {
+    swallowButton = null;
   }
 
   $effect(() => {
@@ -106,9 +115,11 @@
   $effect(() => {
     window.addEventListener("mouseup", onMouseUp, true);
     window.addEventListener("auxclick", onMouseUp, true);
+    window.addEventListener("blur", onBlur);
     return () => {
       window.removeEventListener("mouseup", onMouseUp, true);
       window.removeEventListener("auxclick", onMouseUp, true);
+      window.removeEventListener("blur", onBlur);
     };
   });
 </script>

@@ -433,7 +433,7 @@ impl Backend for RealBackend {
 
     fn test_hotkey(&self, long: bool) -> Result<HotkeyTestResult, BackendError> {
         let chord = crate::backend::key_to_test(&self.read_config()?, long)?;
-        let pressed = self.recorder.test_hotkey()?;
+        let pressed = self.recorder.test_hotkey(long)?;
         Ok(HotkeyTestResult::new(chord, pressed))
     }
 
@@ -1326,10 +1326,11 @@ impl RecorderLink {
         }
     }
 
-    /// Ask the recorder for one press of the save key. `true`: it came.
-    fn test_hotkey(&self) -> Result<bool, BackendError> {
+    /// Ask the recorder for one press of the save key, or of the long key when `long`.
+    /// `true`: it came.
+    fn test_hotkey(&self, long: bool) -> Result<bool, BackendError> {
         let presses = lock(&self.shared.0).hotkey_presses;
-        self.send(&Request::TestHotkey)?;
+        self.send(&Request::TestHotkey { long })?;
         let (mutex, answer) = &*self.shared;
         let pressed = {
             let (state, _) = answer
@@ -1893,7 +1894,7 @@ mod tests {
                         };
                         events.send(&Event::Status(status.clone())).unwrap();
                     }
-                    Request::TestHotkey => {
+                    Request::TestHotkey { .. } => {
                         events.send(&Event::HotkeyPressed).unwrap();
                         // Closing the pipe ends the reader thread of the backend.
                         break;

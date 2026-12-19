@@ -1786,6 +1786,19 @@ const STATES: State[] = [
     },
   },
   {
+    name: "settings-save-long-help",
+    hash: "#/settings/save",
+    setup: async (page) => {
+      await page.getByRole("button", { name: "Change long key" }).click();
+      await page.keyboard.press("Control+F9");
+      await page.getByText("Ctrl+F9").waitFor();
+      await page.getByRole("radio", { name: "5 min" }).click();
+      await page.getByRole("radio", { name: "5 min", checked: true }).waitFor();
+      await page.getByRole("button", { name: "Help: Long length" }).hover();
+      await page.getByText(/MB of memory at 5 min/).waitFor();
+    },
+  },
+  {
     name: "settings-save-mouse",
     hash: "#/settings/save",
     setup: async (page) => {

@@ -37,7 +37,7 @@ mod win_util;
 
 use thiserror::Error;
 
-pub use chord::{ChordMatcher, HotkeyKeys, KeyRole, parse_mouse_buttons};
+pub use chord::{ChordMatcher, HotkeyKeys, KeyRole, SIDE_VKS, parse_mouse_buttons};
 pub use game_detect::{FULLSCREEN_SLACK_PX, GameWatcher, Rect, is_elevated, is_fullscreen};
 pub use raw_input::{HotkeyListener, RawKeyEvent, parse_raw_keyboard};
 pub use win_util::{qpc_now, qpc_to_ticks};

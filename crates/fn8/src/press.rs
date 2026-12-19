@@ -28,8 +28,9 @@ pub enum SaveStart {
 pub trait PressTarget {
     /// The name of what the buffer records (a game, `Desktop`), or `None` when no buffer runs.
     fn buffer(&self) -> Option<String>;
-    /// Ends a running key test of the app. True when one ran: the press belongs to it.
-    fn take_key_test(&mut self) -> bool;
+    /// Ends a running key test of the app for the save key, or for the long key when `long`.
+    /// True when one ran for that key: the press belongs to it. A test of the other key stays.
+    fn take_key_test(&mut self, long: bool) -> bool;
     /// Tells the app that the key test saw the press.
     fn key_test_pressed(&mut self);
     /// Asks for a save of the clip before `press`: the clip length, or the long length when
@@ -52,7 +53,7 @@ pub fn on_save_key(
     now_ms: u64,
 ) -> String {
     let buffer = target.buffer();
-    let result = if target.take_key_test() {
+    let result = if target.take_key_test(long) {
         target.key_test_pressed();
         PressResult::Test
     } else {
@@ -147,7 +148,8 @@ mod tests {
     #[derive(Default)]
     struct FakeRecorder {
         buffer: Option<String>,
-        key_test: bool,
+        /// A running key test: of the long key when `Some(true)`.
+        key_test: Option<bool>,
         busy: bool,
         saves: Vec<(Ticks, bool)>,
         off_feedback: usize,
@@ -159,8 +161,12 @@ mod tests {
         fn buffer(&self) -> Option<String> {
             self.buffer.clone()
         }
-        fn take_key_test(&mut self) -> bool {
-            std::mem::take(&mut self.key_test)
+        fn take_key_test(&mut self, long: bool) -> bool {
+            let taken = self.key_test == Some(long);
+            if taken {
+                self.key_test = None;
+            }
+            taken
         }
         fn key_test_pressed(&mut self) {
             self.key_test_events += 1;
@@ -243,7 +249,7 @@ mod tests {
 
         // The key test of the app: one line, no save, also with the buffer off.
         let mut rec = FakeRecorder {
-            key_test: true,
+            key_test: Some(false),
             ..FakeRecorder::default()
         };
         let lines = press(&mut rec, 3_000);
@@ -269,6 +275,27 @@ mod tests {
         );
         assert_eq!(rec.saves, [(Ticks::from_millis(5_000), true)]);
         assert_eq!(rec.presses.last().unwrap().key, "Ctrl+F9");
+    }
+
+    /// The test of the long key takes only a press of the long key: the save key saves.
+    #[test]
+    fn a_key_test_takes_only_the_press_of_its_key() {
+        let mut rec = FakeRecorder {
+            buffer: Some("Valorant".into()),
+            key_test: Some(true),
+            ..FakeRecorder::default()
+        };
+        on_save_key(&mut rec, "F8", false, Ticks::from_millis(1_000), 1_000);
+        assert_eq!((rec.saves.len(), rec.key_test_events), (1, 0));
+        assert_eq!(
+            rec.key_test,
+            Some(true),
+            "the test of the long key still runs"
+        );
+        rec.busy = false;
+        on_save_key(&mut rec, "Ctrl+F9", true, Ticks::from_millis(2_000), 2_000);
+        assert_eq!((rec.saves.len(), rec.key_test_events), (1, 1));
+        assert_eq!(rec.presses.last().unwrap().result, PressResult::Test);
     }
 
     #[test]

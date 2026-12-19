@@ -102,6 +102,11 @@ impl HotkeyKeys {
 /// 2 keys is down.
 const SIDES: [u8; 4] = [MOD_CTRL, MOD_ALT, MOD_SHIFT, MOD_WIN];
 
+/// The virtual-key codes of the 8 modifier keys in the bit order of
+/// [`ChordMatcher::sync_sides`]: bit `i` is the key `SIDE_VKS[i]` (Left Ctrl, Right Ctrl,
+/// Left Alt, Right Alt, Left Shift, Right Shift, Left Win, Right Win).
+pub const SIDE_VKS: [u16; 8] = [0xA2, 0xA3, 0xA4, 0xA5, 0xA0, 0xA1, 0x5B, 0x5C];
+
 /// Scan code of Right Shift (Left Shift is 0x2A). Raw Input gives both as `VK_SHIFT`.
 const RIGHT_SHIFT_MAKE_CODE: u16 = 0x36;
 
@@ -183,14 +188,52 @@ impl ChordMatcher {
             .fold(0, |mods, (_, &bit)| mods | bit)
     }
 
-    /// Feeds the `usButtonFlags` of one `RAWMOUSE` record. A record without a side-button
-    /// transition (a move, a wheel step, another button) returns at once. Returns the key
-    /// whose press it is, or `None`.
-    pub fn feed_mouse(&mut self, button_flags: u16) -> Option<KeyRole> {
+    /// Replaces the modifier keys that are down with `down` (bit `i` = [`SIDE_VKS`]`[i]`).
+    /// A key-up that Raw Input never delivers (Win+L, Ctrl+Alt+Del, a UAC prompt, an elevated
+    /// window) would else leave a modifier down for good.
+    pub fn sync_sides(&mut self, down: u8) {
+        self.sides = down;
+    }
+
+    /// True for the key-down of a watched main key (the save key or the long key): only then
+    /// the modifiers matter, so only then the listener reads their true state.
+    pub fn watches_press(&self, event: &RawKeyEvent) -> bool {
+        match *event {
+            RawKeyEvent::Down { vk, .. } => {
+                self.keys.save.vk == vk || self.keys.long.is_some_and(|chord| chord.vk == vk)
+            }
+            RawKeyEvent::Up { .. } => false,
+        }
+    }
+
+    /// [`ChordMatcher::feed`], after [`ChordMatcher::sync_sides`] with `read_sides()` when the
+    /// event is the key-down of a watched main key.
+    pub fn feed_synced(
+        &mut self,
+        event: RawKeyEvent,
+        read_sides: &mut impl FnMut() -> u8,
+    ) -> Option<KeyRole> {
+        if self.watches_press(&event) {
+            self.sync_sides(read_sides());
+        }
+        self.feed(event)
+    }
+
+    /// Feeds the `usButtonFlags` of one `RAWMOUSE` record ([`ChordMatcher::feed_synced`] for
+    /// each side-button transition). A record without a side-button transition (a move, a
+    /// wheel step, another button) returns at once. Returns the key whose press it is, or
+    /// `None`.
+    pub fn feed_mouse(
+        &mut self,
+        button_flags: u16,
+        read_sides: &mut impl FnMut() -> u8,
+    ) -> Option<KeyRole> {
         if button_flags & SIDE_BUTTON_FLAGS == 0 {
             return None;
         }
-        parse_mouse_buttons(button_flags).fold(None, |fired, event| self.feed(event).or(fired))
+        parse_mouse_buttons(button_flags).fold(None, |fired, event| {
+            self.feed_synced(event, read_sides).or(fired)
+        })
     }
 
     /// Feeds one key transition. Returns the key whose press it is, or `None`.
@@ -471,6 +514,50 @@ mod tests {
         assert_eq!(m.feed(down(VK_F8)), None);
     }
 
+    /// A lost key-up of a modifier (Win+L, Ctrl+Alt+Del, a UAC prompt) does not block a chord:
+    /// the press of a watched main key reads the true modifiers first.
+    #[test]
+    fn a_lost_modifier_key_up_is_cleared_at_the_next_press() {
+        let mut m = keys(
+            KeyChord::new(VK_F8, MOD_CTRL),
+            Some(KeyChord::new(VK_F8, 0)),
+        );
+        // Alt goes down; its key-up never comes.
+        assert_eq!(m.feed(down(VK_MENU)), None);
+        assert_eq!(m.mods(), MOD_ALT);
+        // The brief's case: sync to nothing, then Ctrl and F8 save.
+        m.sync_sides(0);
+        assert_eq!(m.feed(down(VK_CONTROL)), None);
+        assert_eq!(m.feed(down(VK_F8)), Some(KeyRole::Save));
+        assert_eq!(m.feed(up(VK_F8)), None);
+        // Through `feed_synced`: the stuck Alt is gone, Ctrl (left) is still down.
+        assert_eq!(m.feed(down(VK_MENU)), None);
+        let mut reads = 0;
+        let mut read = || {
+            reads += 1;
+            1 // Left Ctrl.
+        };
+        assert_eq!(m.feed_synced(down(VK_F8), &mut read), Some(KeyRole::Save));
+        assert_eq!(m.mods(), MOD_CTRL);
+        // Other keys and key-ups read nothing.
+        assert_eq!(m.feed_synced(up(VK_F8), &mut read), None);
+        assert_eq!(m.feed_synced(down(0x41), &mut read), None);
+        assert_eq!(reads, 1);
+        // Ctrl up was lost too: plain F8 is the long key again, not blocked by Ctrl.
+        assert_eq!(m.feed_synced(down(VK_F8), &mut || 0), Some(KeyRole::Long));
+        // A side button reads the modifiers too.
+        let mut mouse = keys(KeyChord::new(VK_XBUTTON1, MOD_SHIFT), None);
+        assert_eq!(mouse.feed(down(VK_CONTROL)), None);
+        assert_eq!(
+            mouse.feed_mouse(RI_MOUSE_BUTTON_4_DOWN, &mut || 0b1_0000),
+            Some(KeyRole::Save)
+        );
+        // The bit order of `sync_sides` is the order of `SIDE_VKS`.
+        for (i, &vk) in SIDE_VKS.iter().enumerate() {
+            assert_eq!(side_bit(vk, 0, false), Some(1 << i), "{vk:#x}");
+        }
+    }
+
     #[test]
     fn packed_keys_round_trip() {
         for set in [
@@ -507,7 +594,7 @@ mod tests {
                     1001 => RI_MOUSE_BUTTON_4_UP,
                     _ => std::hint::black_box(0),
                 };
-                fired += usize::from(m.feed_mouse(flags).is_some());
+                fired += usize::from(m.feed_mouse(flags, &mut || 0).is_some());
             }
             best = best.min(start.elapsed());
         }

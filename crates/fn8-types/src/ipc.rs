@@ -31,10 +31,15 @@ pub enum Request {
     },
     SaveNow,
     ReloadConfig,
-    /// The next save-key press sends `Event::HotkeyPressed` and does not save.
-    /// The test ends after that press, after 10 s, on `CancelHotkeyTest`, or when the
-    /// UI disconnects. Then the save key saves clips again.
-    TestHotkey,
+    /// The next press of the key of the test sends `Event::HotkeyPressed` and does not save:
+    /// the save key, or the long key when `long` (a press of the other key saves as usual).
+    /// The test ends after that press, after 10 s, on `CancelHotkeyTest`, or when the UI
+    /// disconnects. Then the key saves clips again. An app of an older version sends no
+    /// `long`: the save key.
+    TestHotkey {
+        #[serde(default)]
+        long: bool,
+    },
     /// Ends a running `TestHotkey` at once.
     CancelHotkeyTest,
     /// The recorder finishes a running save, then exits. `fn8-update.exe` sends it
@@ -215,6 +220,15 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&Request::CancelHotkeyTest).unwrap(),
             r#"{"type":"cancel_hotkey_test"}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&Request::TestHotkey { long: true }).unwrap(),
+            r#"{"type":"test_hotkey","long":true}"#
+        );
+        // The request of an older app: the save key.
+        assert_eq!(
+            serde_json::from_str::<Request>(r#"{"type":"test_hotkey"}"#).unwrap(),
+            Request::TestHotkey { long: false }
         );
         assert_eq!(
             serde_json::to_string(&Request::Quit).unwrap(),

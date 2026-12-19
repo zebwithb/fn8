@@ -50,7 +50,8 @@ pub struct SaveTarget {
     /// A clip of the long key (WP-MD1): the mux keeps every GOP even over `limit_bytes` (no
     /// re-encode; the card shows the size over the limit and offers `Fit`), and the clip
     /// gets the mixed sound only, no separate tracks: the track ring keeps the clip length
-    /// only ([`crate::settings::RunSettings::ring_seconds`]).
+    /// only ([`crate::settings::RunSettings::ring_seconds`]). Without tracks `Balance` cannot
+    /// run, so with `balance` on a long clip gets the loudness step instead.
     pub long: bool,
 }
 
@@ -352,7 +353,7 @@ pub fn write_clip(
         .filter(|p| p.keyframe)
         .map(|p| p.time)
         .collect();
-    let (loudness, balance) = if target.balance {
+    let (loudness, balance) = if target.balance && !target.long {
         // `balance_audio` changes the clip only after its last step that can fail. So after
         // an error the clip still has its live sound, and the save goes on with it.
         let step = match balance_audio(&mut clip, &track_audio, &BalanceRule::default()) {
@@ -361,7 +362,7 @@ pub fn write_clip(
             Err(e) => BalanceStep::Failed(e.to_string()),
         };
         (None, Some(step))
-    } else if target.normalize && !clip.audio.is_empty() {
+    } else if (target.normalize || (target.long && target.balance)) && !clip.audio.is_empty() {
         let report = normalize_audio(&mut clip, LoudnessTarget::default())
             .context("cannot normalize the clip audio")?;
         (Some(report), None)
@@ -802,9 +803,12 @@ pub(crate) mod tests {
         );
         // A clip of the long key over the same tight limit keeps every GOP (no re-encode), its
         // row keeps the limit so the card shows the size over it, and it has no tracks.
+        // With `Balance` on (and no tracks) it gets the loudness step instead.
         let target_long = SaveTarget {
             out_dir: dir.path().join("long"),
             long: true,
+            normalize: false,
+            balance: true,
             ..target_tight.clone()
         };
         let saved_long = save_clip(&ring, &tracks, &library, &target_long, press).unwrap();
@@ -815,6 +819,8 @@ pub(crate) mod tests {
         assert_eq!(row.limit_bytes, Some(tight_limit));
         assert!(row.bytes > tight_limit);
         assert!(saved_long.write_tracks(&library).unwrap().is_none());
+        assert!(saved_long.balance.is_none());
+        assert!(saved_long.loudness.is_some_and(|r| r.applied));
         // The tracks start at the new first video frame and last as long as the clip.
         saved_tight.write_tracks(&library).unwrap().unwrap();
         let out = tracks_path(&saved_tight.path);

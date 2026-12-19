@@ -1142,7 +1142,7 @@ export class MockBackend implements Backend {
 
   /**
    * Waits for a key of fn8 in this browser window, like the recorder waits for it in Windows: the save key, or the long key when
-   * `long`. As in the recorder, the next press of either key ends the test. A key without modifiers also counts with other modifiers.
+   * `long`. As in the recorder, only a press of that key ends the test. A key without modifiers also counts with other modifiers.
    */
   async testHotkey(long = false): Promise<HotkeyTestResult> {
     this.recorder();
@@ -1152,11 +1152,7 @@ export class MockBackend implements Backend {
     const mods = long ? hotkey.long_mods : hotkey.save_mods;
     const result = (pressed: boolean): HotkeyTestResult => ({ pressed, vk, key_name: chordLabel(vk, mods) });
     if (typeof window === "undefined") return result(false);
-    const keys = [
-      { vk: hotkey.save_vk, mods: hotkey.save_mods },
-      { vk: hotkey.long_vk, mods: hotkey.long_mods },
-    ].filter((key) => key.vk !== 0);
-    const matches = (pressed: number | null, held: number) => keys.some((key) => key.vk === pressed && (key.mods === held || key.mods === 0));
+    const matches = (pressed: number | null, held: number) => pressed === vk && (held === mods || mods === 0);
     const { promise, resolve } = Promise.withResolvers<HotkeyTestResult>();
     const onKey = (event: KeyboardEvent) => {
       if (!matches(codeToVk(event.code), eventMods(event))) return;
