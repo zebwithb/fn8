@@ -151,12 +151,21 @@ pub fn update_config_toml(existing_toml: &str, config: &Config) -> Result<String
         allow,
         deny,
         folders,
+        overrides,
     } = games;
     let t = section(root, "games");
     set(t, "auto_arm", Some(edit_value(auto_arm)?));
     set(t, "allow", Some(edit_value(allow)?));
     set(t, "deny", Some(edit_value(deny)?));
     set(t, "folders", Some(edit_value(folders)?));
+    // No override: no key, so a file of an earlier build gets no new key.
+    set(
+        t,
+        "overrides",
+        (!overrides.is_empty())
+            .then(|| edit_value(overrides))
+            .transpose()?,
+    );
 
     let UiConfig {
         theme,
@@ -423,6 +432,25 @@ answer = 42
                 allow: vec!["cs2.exe".into(), r"D:\Games\Celeste".into()],
                 deny: vec!["explorer.exe".into(), "obs64.exe".into()],
                 folders: vec![PathBuf::from(r"D:\Games"), PathBuf::from(r"E:\Old Games")],
+                overrides: [
+                    (
+                        r"D:\Games\Celeste".to_string(),
+                        fn8_types::config::GameOverride {
+                            clip_seconds: Some(90),
+                            profile: Some(EncodeProfile::Sharp),
+                            ..Default::default()
+                        },
+                    ),
+                    (
+                        "cs2.exe".to_string(),
+                        fn8_types::config::GameOverride {
+                            microphone: Some(false),
+                            discord_voice: Some(true),
+                            ..Default::default()
+                        },
+                    ),
+                ]
+                .into(),
             },
             ui: UiConfig {
                 theme: Theme::Light,

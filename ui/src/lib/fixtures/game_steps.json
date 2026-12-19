@@ -10,7 +10,8 @@
     "folders": [
       "D:\\Games",
       "E:\\Itch"
-    ]
+    ],
+    "overrides": {}
   },
   "scan": {
     "games": [
@@ -53,7 +54,8 @@
         "folders": [
           "D:\\Games",
           "E:\\Itch"
-        ]
+        ],
+        "overrides": {}
       }
     },
     {
@@ -72,7 +74,8 @@
         "folders": [
           "D:\\Games",
           "E:\\Itch"
-        ]
+        ],
+        "overrides": {}
       }
     },
     {
@@ -91,7 +94,8 @@
         "folders": [
           "D:\\Games",
           "E:\\Itch"
-        ]
+        ],
+        "overrides": {}
       }
     }
   ]

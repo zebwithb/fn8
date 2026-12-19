@@ -1858,7 +1858,8 @@ fn default_mock_config_toml(clip_folder: &Path) -> String {
          auto_arm = true\n\
          allow = [\"osu!.exe\"]\n\
          deny = []\n\
-         folders = ['D:\\Games']\n"
+         folders = ['D:\\Games']\n\
+         overrides = {{ 'D:\\Games\\Hollow Knight' = {{ clip_seconds = 60, microphone = false }} }}\n"
     )
 }
 

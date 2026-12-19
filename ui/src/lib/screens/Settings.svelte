@@ -1125,7 +1125,12 @@
           {/snippet}
           {@render row("Cap", c.storage.cap_bytes === null ? TIP_NO_CAP : TIP_CAP, cap)}
         {:else if current === "Games"}
-          <GamesSection games={c.games} save={(games) => update((next) => (next.games = $state.snapshot(games)))} />
+          <GamesSection
+            games={c.games}
+            defaults={{ seconds: c.clip.seconds, profile: c.clip.profile, microphone: c.audio.microphone, discord_voice: c.audio.discord_voice, lengths: LENGTHS, profiles: PROFILES }}
+            {restarts}
+            save={(games, restartsBuffer) => update((next) => (next.games = $state.snapshot(games)), restartsBuffer)}
+          />
         {:else if current === "Highlights"}
           <HighlightsSection highlights={c.highlights} save={(highlights) => update((next) => (next.highlights = $state.snapshot(highlights)))} />
         {:else if current === "Subtitles"}

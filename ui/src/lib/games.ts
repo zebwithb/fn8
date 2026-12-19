@@ -7,7 +7,7 @@
 // fn8_games (docs/games.md). The fixture fixtures/game_paths.json, which Rust writes with the
 // answers of fn8_games, keeps the 2 equal (games.test.ts).
 
-import type { GameScan, GameSource, GamesConfig, ScanGame } from "./types";
+import type { GameOverride, GameScan, GameSource, GamesConfig, ScanGame } from "./types";
 
 /** The source of a row that comes from `games.allow` or `games.deny`. */
 export const ADDED = "Added";
@@ -105,8 +105,8 @@ export interface Row {
   locked: boolean;
 }
 
-/** The 3 lists that the section edits, and that `Undo` sets back. */
-export type Lists = Pick<GamesConfig, "allow" | "deny" | "folders">;
+/** The 3 lists that the section edits, and the settings of each game, that `Undo` sets back. */
+export type Lists = Pick<GamesConfig, "allow" | "deny" | "folders" | "overrides">;
 
 const sameEntry = (a: string, b: string) => normalize(a) === normalize(b);
 const without = (list: string[], text: string) => list.filter((entry) => !sameEntry(entry, text));
@@ -175,9 +175,13 @@ export function setEntry(games: GamesConfig, entry: string, on: boolean): GamesC
     : { ...games, allow: without(games.allow, entry), deny: append(games.deny, entry) };
 }
 
-/** Remove (cross) of an added program: the entry leaves `games.allow` and `games.deny`. */
+/**
+ * Remove (cross) of an added program: the entry leaves `games.allow` and `games.deny`, and its
+ * settings (`games.overrides`) go with it.
+ */
 export function removeEntry(games: GamesConfig, entry: string): GamesConfig {
-  return { ...games, allow: without(games.allow, entry), deny: without(games.deny, entry) };
+  const overrides = Object.fromEntries(Object.entries(games.overrides).filter(([key]) => !sameEntry(key, entry)));
+  return { ...games, allow: without(games.allow, entry), deny: without(games.deny, entry), overrides };
 }
 
 /** A change of the lists and the row that shows it. */
@@ -228,12 +232,13 @@ export function removeFolder(games: GamesConfig, folder: string): GamesConfig {
   return { ...games, folders: without(games.folders, folder) };
 }
 
-/** A copy of the 3 lists, for `Undo`. */
+/** A copy of the 3 lists and of the settings of each game, for `Undo`. */
 export function listsOf(games: GamesConfig): Lists {
-  return { allow: [...games.allow], deny: [...games.deny], folders: [...games.folders] };
+  const overrides = Object.fromEntries(Object.entries(games.overrides).map(([key, own]) => [key, { ...own }]));
+  return { allow: [...games.allow], deny: [...games.deny], folders: [...games.folders], overrides };
 }
 
-/** `Undo` and Ctrl+Z: the 3 lists of before. `Auto start` keeps its value. */
+/** `Undo` and Ctrl+Z: the 3 lists and the settings of each game of before. `Auto start` keeps its value. */
 export function restore(games: GamesConfig, lists: Lists): GamesConfig {
   return { ...games, ...listsOf({ ...games, ...lists }) };
 }
@@ -250,4 +255,35 @@ export function newGamesIn(before: GameScan, after: GameScan, folder: string): S
   const known = new Set(before.games.map((game) => game.id));
   const root = normalize(folder);
   return after.games.filter((game) => !known.has(game.id) && isWithin(normalize(game.folder), root));
+}
+
+/** An override with each field at the global setting (`Default`). */
+export const NO_OVERRIDE: GameOverride = { clip_seconds: null, profile: null, microphone: null, discord_voice: null };
+
+/** True when the override changes no setting. */
+export function isEmptyOverride(own: GameOverride): boolean {
+  return own.clip_seconds === null && own.profile === null && own.microphone === null && own.discord_voice === null;
+}
+
+/**
+ * The settings of the game of `row` (WP-MD7): the entry of `games.overrides` whose key is the
+ * key of the row (`Row.title`: the folder of a scan game, the entry of an added program) by the
+ * path compare, or `null`. An entry that changes no setting is `null` too: no tag, no Reset.
+ * The recorder fits the key to a program by the rule of an entry (fn8::settings::game_override).
+ */
+export function overrideOf(games: GamesConfig, row: Row): GameOverride | null {
+  const key = normalize(row.title);
+  const found = Object.entries(games.overrides).find(([entry, own]) => normalize(entry) === key && !isEmptyOverride(own));
+  return found ? found[1] : null;
+}
+
+/**
+ * `own` as the settings of the game of `row`. Only `games.overrides` changes: a key of the row
+ * in another form goes, and an override that changes nothing (Reset) leaves no key.
+ */
+export function setOverride(games: GamesConfig, row: Row, own: GameOverride): GamesConfig {
+  const key = normalize(row.title);
+  const overrides = Object.fromEntries(Object.entries(games.overrides).filter(([entry]) => normalize(entry) !== key));
+  if (!isEmptyOverride(own)) overrides[row.title] = { ...own };
+  return { ...games, overrides };
 }

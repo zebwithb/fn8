@@ -4,6 +4,7 @@
 //! edits the file with `toml_edit` (keeps comments and unknown keys) and then
 //! sends `Request::ReloadConfig`.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -545,6 +546,11 @@ pub struct GamesConfig {
     /// one game, with the name of its folder. A drive root, or a folder that holds the
     /// Windows folder, is ignored.
     pub folders: Vec<PathBuf>,
+    /// Settings of one game (WP-MD7). The key names the game in the form of an entry of
+    /// `allow`: a file name (`cs2.exe`) or an absolute path of the program or of a folder above
+    /// it (the folder of a scan game, `D:\Games\Celeste`). While that game records, each field
+    /// of the value replaces the global setting. Empty: each game uses the global settings.
+    pub overrides: BTreeMap<String, GameOverride>,
 }
 
 impl Default for GamesConfig {
@@ -554,8 +560,24 @@ impl Default for GamesConfig {
             allow: Vec::new(),
             deny: Vec::new(),
             folders: Vec::new(),
+            overrides: BTreeMap::new(),
         }
     }
+}
+
+/// The settings of one game (`games.overrides`, WP-MD7). `None` is the global setting. The
+/// size limit and the Advanced settings have no field: they decide the Discord fit.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GameOverride {
+    /// `clip.seconds` of this game.
+    pub clip_seconds: Option<u32>,
+    /// `clip.profile` of this game.
+    pub profile: Option<EncodeProfile>,
+    /// `audio.microphone` of this game.
+    pub microphone: Option<bool>,
+    /// `audio.discord_voice` of this game.
+    pub discord_voice: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1143,5 +1165,47 @@ mod tests {
         assert!(old.ui.preview);
         let off: Config = toml::from_str("[ui]\npreview = false\n").unwrap();
         assert!(!off.ui.preview);
+    }
+
+    /// WP-MD7: an old file without `games.overrides` keeps each of its values and gets an empty
+    /// map. An override with some fields reads and writes, also with a path as its key; a
+    /// missing field is the global setting.
+    #[test]
+    fn game_overrides_are_new_and_old_files_keep_their_values() {
+        let old = "[clip]\nseconds = 45\nprofile = \"sharp\"\n[audio]\nmicrophone = false\n\
+                   [games]\nauto_arm = false\nallow = [\"cs2.exe\"]\ndeny = [\"blender.exe\"]\n\
+                   folders = ['D:\\Games']\n";
+        let c: Config = toml::from_str(old).unwrap();
+        assert_eq!((c.clip.seconds, c.clip.profile), (45, EncodeProfile::Sharp));
+        assert!(!c.audio.microphone && !c.games.auto_arm);
+        assert_eq!(c.games.allow, ["cs2.exe"]);
+        assert_eq!(c.games.deny, ["blender.exe"]);
+        assert_eq!(c.games.folders, [PathBuf::from(r"D:\Games")]);
+        assert!(c.games.overrides.is_empty());
+        assert!(!toml::to_string(&c).unwrap().contains("clip_seconds"));
+
+        let text = "[games.overrides.'D:\\Games\\Celeste']\nclip_seconds = 90\n\
+                    [games.overrides.\"cs2.exe\"]\nmicrophone = false\nprofile = \"classic\"\n";
+        let edited: Config = toml::from_str(text).unwrap();
+        let celeste = &edited.games.overrides[r"D:\Games\Celeste"];
+        assert_eq!(
+            *celeste,
+            GameOverride {
+                clip_seconds: Some(90),
+                ..GameOverride::default()
+            }
+        );
+        let cs2 = &edited.games.overrides["cs2.exe"];
+        assert_eq!(
+            (
+                cs2.clip_seconds,
+                cs2.profile,
+                cs2.microphone,
+                cs2.discord_voice
+            ),
+            (None, Some(EncodeProfile::Classic), Some(false), None)
+        );
+        let round: Config = toml::from_str(&toml::to_string(&edited).unwrap()).unwrap();
+        assert_eq!(round, edited);
     }
 }
