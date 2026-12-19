@@ -45,6 +45,8 @@
     <video src="{backend.mediaUrl(path)}#t=1" preload="metadata" muted tabindex="-1" aria-hidden="true" onerror={() => onbroken?.()}></video>
   {/if}
   {#if playing}
+    <!-- A new file (an export ends during the hover) gets a new element, so the old source is released. -->
+    {#key path}
     <video
       class="thumb-preview"
       class:is-started={started}
@@ -61,5 +63,6 @@
       onerror={(event) => event.currentTarget.hasAttribute("src") && onbroken?.()}
       {@attach release}
     ></video>
+    {/key}
   {/if}
 </div>

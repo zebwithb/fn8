@@ -152,6 +152,7 @@
   onfocus={(event) => event.target === event.currentTarget && onfocus()}
   onpointerenter={(event) => event.pointerType === "mouse" && !broken && onpreview?.(true)}
   onpointerleave={() => onpreview?.(false)}
+  onpointercancel={() => onpreview?.(false)}
 >
   <div class="thumb">
     <Thumb

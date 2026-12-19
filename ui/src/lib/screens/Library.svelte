@@ -674,6 +674,9 @@
     const unsubscribe = preview.subscribe((path) => (previewPath = path));
     const stopPreview = () => preview.stop();
     window.addEventListener("blur", stopPreview);
+    // A hidden window (minimized, tray) can skip the blur event.
+    const stopHidden = () => document.hidden && preview.stop();
+    document.addEventListener("visibilitychange", stopHidden);
     const stop = backend.onEvent(async (event) => {
       if (event.type === "clip_saved") {
         await refresh([event.path]);
@@ -699,6 +702,7 @@
       clearTimeout(flipTimer);
       window.removeEventListener("keydown", onWindowKey);
       window.removeEventListener("blur", stopPreview);
+      document.removeEventListener("visibilitychange", stopHidden);
       preview.stop();
       unsubscribe();
     };
