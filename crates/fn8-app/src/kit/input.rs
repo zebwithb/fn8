@@ -1,22 +1,28 @@
 //! The text input (`.input`): one line of text with a caret, a selection with the pointer and
-//! the keys, copy, cut and paste, and the input methods of Windows. It follows the text input
-//! example of GPUI 0.3.0 (`crates/gpui/examples/input.rs`, Apache-2.0), with the look of the
-//! design.
+//! the keys, copy, cut, paste and undo, and the input methods of Windows. It follows the text
+//! input example of GPUI 0.3.0 (`crates/gpui/examples/input.rs`, Apache-2.0), with the look of
+//! the design and the keys of an HTML input.
 //!
 //! A text input is an entity: a screen creates it once with [`TextInput::new`], draws it as a
 //! child, and subscribes to its [`TextInputEvent`]s.
+//!
+//! The caret moves by what the user sees as 1 character (a grapheme: a flag, an emoji with a
+//! skin tone, a letter with a combining accent). Ctrl+Left and Ctrl+Right move by word,
+//! Ctrl+Backspace and Ctrl+Delete delete a word, a double click selects a word, Ctrl+Z undoes
+//! the last change. The line scrolls with the caret. A drag selection goes on outside the box.
 
 use std::ops::Range;
 
 use gpui::{
-    App, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity,
-    EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, InspectorElementId,
-    InteractiveElement as _, IntoElement, KeyBinding, LayoutId, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PaintQuad, ParentElement as _, Pixels, Point, Render, Role,
-    ShapedLine, SharedString, StatefulInteractiveElement as _, Style, Styled as _, TextRun,
-    UTF16Selection, Window, actions, div, fill, point, prelude::FluentBuilder as _, px, relative,
-    size as area,
+    App, Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, ElementId,
+    ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
+    GlobalElementId, InspectorElementId, InteractiveElement as _, IntoElement, KeyBinding,
+    LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
+    ParentElement as _, Pixels, Point, Render, Role, ShapedLine, SharedString,
+    StatefulInteractiveElement as _, Style, Styled as _, TextRun, UTF16Selection, Window, actions,
+    div, fill, point, prelude::FluentBuilder as _, px, relative, size as area,
 };
+use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::{Look, StyleExt as _, focus_ring};
 use crate::theme::{font, size, theme};
@@ -28,14 +34,26 @@ actions!(
         Backspace,
         /// Delete the character after the caret or the selection.
         Delete,
+        /// Delete the word before the caret.
+        BackspaceWord,
+        /// Delete the word after the caret.
+        DeleteWord,
         /// Move the caret left.
         Left,
         /// Move the caret right.
         Right,
+        /// Move the caret to the start of the word before it.
+        WordLeft,
+        /// Move the caret to the end of the word after it.
+        WordRight,
         /// Extend the selection left.
         SelectLeft,
         /// Extend the selection right.
         SelectRight,
+        /// Extend the selection to the start of the word before the caret.
+        SelectWordLeft,
+        /// Extend the selection to the end of the word after the caret.
+        SelectWordRight,
         /// Select the whole text.
         SelectAll,
         /// Move the caret to the start.
@@ -52,6 +70,8 @@ actions!(
         Cut,
         /// Copy the selection.
         Copy,
+        /// Undo the last change.
+        Undo,
         /// Enter: the input submits.
         Submit,
     ]
@@ -59,16 +79,24 @@ actions!(
 
 /// The key context of a text input.
 const CONTEXT: &str = "TextInput";
+/// The most changes that Ctrl+Z can undo.
+const UNDO_DEPTH: usize = 100;
 
 /// Bind the keys of the text input.
 pub(super) fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("backspace", Backspace, Some(CONTEXT)),
         KeyBinding::new("delete", Delete, Some(CONTEXT)),
+        KeyBinding::new("ctrl-backspace", BackspaceWord, Some(CONTEXT)),
+        KeyBinding::new("ctrl-delete", DeleteWord, Some(CONTEXT)),
         KeyBinding::new("left", Left, Some(CONTEXT)),
         KeyBinding::new("right", Right, Some(CONTEXT)),
+        KeyBinding::new("ctrl-left", WordLeft, Some(CONTEXT)),
+        KeyBinding::new("ctrl-right", WordRight, Some(CONTEXT)),
         KeyBinding::new("shift-left", SelectLeft, Some(CONTEXT)),
         KeyBinding::new("shift-right", SelectRight, Some(CONTEXT)),
+        KeyBinding::new("ctrl-shift-left", SelectWordLeft, Some(CONTEXT)),
+        KeyBinding::new("ctrl-shift-right", SelectWordRight, Some(CONTEXT)),
         KeyBinding::new("ctrl-a", SelectAll, Some(CONTEXT)),
         KeyBinding::new("home", Home, Some(CONTEXT)),
         KeyBinding::new("end", End, Some(CONTEXT)),
@@ -77,6 +105,7 @@ pub(super) fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-v", Paste, Some(CONTEXT)),
         KeyBinding::new("ctrl-c", Copy, Some(CONTEXT)),
         KeyBinding::new("ctrl-x", Cut, Some(CONTEXT)),
+        KeyBinding::new("ctrl-z", Undo, Some(CONTEXT)),
         KeyBinding::new("enter", Submit, Some(CONTEXT)),
     ]);
 }
@@ -84,10 +113,51 @@ pub(super) fn bind_keys(cx: &mut App) {
 /// What a text input tells its screen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TextInputEvent {
-    /// The text changed (a key, a paste, a cut, an input method).
+    /// The text changed (a key, a paste, a cut, an undo, an input method).
     Changed(SharedString),
     /// Enter.
     Submitted(SharedString),
+}
+
+/// The start of the grapheme before `offset` in `text`.
+pub(crate) fn previous_grapheme(text: &str, offset: usize) -> usize {
+    text[..offset]
+        .grapheme_indices(true)
+        .next_back()
+        .map_or(0, |(index, _)| index)
+}
+
+/// The end of the grapheme at `offset` in `text`.
+pub(crate) fn next_grapheme(text: &str, offset: usize) -> usize {
+    text[offset..]
+        .graphemes(true)
+        .next()
+        .map_or(text.len(), |grapheme| offset + grapheme.len())
+}
+
+/// The start of the word before `offset`: skip the spaces, then the word.
+pub(crate) fn previous_word(text: &str, offset: usize) -> usize {
+    text[..offset]
+        .split_word_bound_indices()
+        .rev()
+        .find(|(_, word)| !word.trim().is_empty())
+        .map_or(0, |(index, _)| index)
+}
+
+/// The end of the word after `offset`: skip the spaces, then the word.
+pub(crate) fn next_word(text: &str, offset: usize) -> usize {
+    text[offset..]
+        .split_word_bound_indices()
+        .find(|(_, word)| !word.trim().is_empty())
+        .map_or(text.len(), |(index, word)| offset + index + word.len())
+}
+
+/// The word around `offset` (a double click).
+pub(crate) fn word_at(text: &str, offset: usize) -> Range<usize> {
+    text.split_word_bound_indices()
+        .map(|(index, word)| index..index + word.len())
+        .find(|range| range.contains(&offset) || range.end == offset && offset == text.len())
+        .unwrap_or(offset..offset)
 }
 
 /// One line of text. See the module doc.
@@ -101,8 +171,12 @@ pub struct TextInput {
     marked: Option<Range<usize>>,
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
+    /// How far the line scrolled to the left, so the caret shows.
+    scroll_x: Pixels,
     selecting: bool,
     disabled: bool,
+    /// The text and the selection before each change, newest last.
+    undo: Vec<(SharedString, Range<usize>)>,
 }
 
 impl EventEmitter<TextInputEvent> for TextInput {}
@@ -126,8 +200,10 @@ impl TextInput {
             marked: None,
             last_layout: None,
             last_bounds: None,
+            scroll_x: px(0.0),
             selecting: false,
             disabled: false,
+            undo: Vec::new(),
         }
     }
 
@@ -141,12 +217,13 @@ impl TextInput {
         &self.content
     }
 
-    /// Replace the text; the caret goes to the end. Sends no event.
+    /// Replace the text; the caret goes to the end. Sends no event and clears the undo list.
     pub fn set_text(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.content = text.into();
         self.selected = self.content.len()..self.content.len();
         self.reversed = false;
         self.marked = None;
+        self.undo.clear();
         cx.notify();
     }
 
@@ -155,10 +232,17 @@ impl TextInput {
         self.selected.clone()
     }
 
-    /// A disabled input takes no focus and no text.
-    pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
+    /// A disabled input takes no focus, no text and no key; it loses the focus that it has.
+    pub fn set_disabled(&mut self, disabled: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.disabled = disabled;
         self.focus = self.focus.clone().tab_stop(!disabled);
+        if disabled {
+            self.selecting = false;
+            self.marked = None;
+            if self.focus.is_focused(window) {
+                window.blur(cx);
+            }
+        }
         cx.notify();
     }
 
@@ -168,76 +252,135 @@ impl TextInput {
         cx.notify();
     }
 
+    /// A key or the pointer: an open composition of the input method ends as it is.
+    fn commit_composition(&mut self) {
+        self.marked = None;
+    }
+
     fn left(&mut self, _: &Left, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_composition();
         if self.selected.is_empty() {
-            self.move_to(self.previous_boundary(self.cursor()), window, cx);
+            self.move_to(previous_grapheme(&self.content, self.cursor()), window, cx);
         } else {
             self.move_to(self.selected.start, window, cx);
         }
     }
 
     fn right(&mut self, _: &Right, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_composition();
         if self.selected.is_empty() {
-            self.move_to(self.next_boundary(self.selected.end), window, cx);
+            self.move_to(next_grapheme(&self.content, self.selected.end), window, cx);
         } else {
             self.move_to(self.selected.end, window, cx);
         }
     }
 
+    fn word_left(&mut self, _: &WordLeft, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_composition();
+        self.move_to(previous_word(&self.content, self.cursor()), window, cx);
+    }
+
+    fn word_right(&mut self, _: &WordRight, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_composition();
+        self.move_to(next_word(&self.content, self.cursor()), window, cx);
+    }
+
     fn select_left(&mut self, _: &SelectLeft, window: &mut Window, cx: &mut Context<Self>) {
-        self.select_to(self.previous_boundary(self.cursor()), window, cx);
+        self.commit_composition();
+        self.select_to(previous_grapheme(&self.content, self.cursor()), window, cx);
     }
 
     fn select_right(&mut self, _: &SelectRight, window: &mut Window, cx: &mut Context<Self>) {
-        self.select_to(self.next_boundary(self.cursor()), window, cx);
+        self.commit_composition();
+        self.select_to(next_grapheme(&self.content, self.cursor()), window, cx);
+    }
+
+    fn select_word_left(
+        &mut self,
+        _: &SelectWordLeft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.commit_composition();
+        self.select_to(previous_word(&self.content, self.cursor()), window, cx);
+    }
+
+    fn select_word_right(
+        &mut self,
+        _: &SelectWordRight,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.commit_composition();
+        self.select_to(next_word(&self.content, self.cursor()), window, cx);
     }
 
     fn select_all(&mut self, _: &SelectAll, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_composition();
         self.move_to(0, window, cx);
         self.select_to(self.content.len(), window, cx);
     }
 
     fn home(&mut self, _: &Home, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_composition();
         self.move_to(0, window, cx);
     }
 
     fn end(&mut self, _: &End, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_composition();
         self.move_to(self.content.len(), window, cx);
     }
 
     fn select_home(&mut self, _: &SelectHome, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_composition();
         self.select_to(0, window, cx);
     }
 
     fn select_end(&mut self, _: &SelectEnd, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_composition();
         self.select_to(self.content.len(), window, cx);
     }
 
-    fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
+    /// Delete the selection, or the text from the caret to `to` (a key that deletes).
+    fn delete_to(&mut self, to: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.disabled {
+            return;
+        }
+        self.commit_composition();
         if self.selected.is_empty() {
-            let previous = self.previous_boundary(self.cursor());
-            if previous == self.cursor() {
+            if to == self.cursor() {
                 return;
             }
-            self.select_to(previous, window, cx);
+            self.select_to(to, window, cx);
         }
         self.replace_text_in_range(None, "", window, cx);
+    }
+
+    fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
+        self.delete_to(previous_grapheme(&self.content, self.cursor()), window, cx);
     }
 
     fn delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<Self>) {
-        if self.selected.is_empty() {
-            let next = self.next_boundary(self.cursor());
-            if next == self.cursor() {
-                return;
-            }
-            self.select_to(next, window, cx);
-        }
-        self.replace_text_in_range(None, "", window, cx);
+        self.delete_to(next_grapheme(&self.content, self.cursor()), window, cx);
+    }
+
+    fn backspace_word(&mut self, _: &BackspaceWord, window: &mut Window, cx: &mut Context<Self>) {
+        self.delete_to(previous_word(&self.content, self.cursor()), window, cx);
+    }
+
+    fn delete_word(&mut self, _: &DeleteWord, window: &mut Window, cx: &mut Context<Self>) {
+        self.delete_to(next_word(&self.content, self.cursor()), window, cx);
     }
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
+        if self.disabled {
+            return;
+        }
+        self.commit_composition();
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            self.replace_text_in_range(None, &text.replace(['\r', '\n'], " "), window, cx);
+            // One line: each line break (CR LF, LF or CR) becomes 1 space.
+            let line = text.replace("\r\n", " ").replace(['\r', '\n'], " ");
+            self.replace_text_in_range(None, &line, window, cx);
         }
     }
 
@@ -250,16 +393,35 @@ impl TextInput {
     }
 
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.selected.is_empty() {
-            cx.write_to_clipboard(ClipboardItem::new_string(
-                self.content[self.selected.clone()].to_owned(),
-            ));
-            self.replace_text_in_range(None, "", window, cx);
+        if self.disabled || self.selected.is_empty() {
+            return;
         }
+        self.commit_composition();
+        cx.write_to_clipboard(ClipboardItem::new_string(
+            self.content[self.selected.clone()].to_owned(),
+        ));
+        self.replace_text_in_range(None, "", window, cx);
+    }
+
+    fn undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) {
+        if self.disabled {
+            return;
+        }
+        let Some((content, selected)) = self.undo.pop() else {
+            return;
+        };
+        self.content = content;
+        self.selected = selected;
+        self.reversed = false;
+        self.marked = None;
+        window.notify_text_selection_changed(&self.focus);
+        self.changed(window, cx);
     }
 
     fn submit(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(TextInputEvent::Submitted(self.content.clone()));
+        if !self.disabled {
+            cx.emit(TextInputEvent::Submitted(self.content.clone()));
+        }
     }
 
     fn on_mouse_down(
@@ -271,9 +433,16 @@ impl TextInput {
         if self.disabled {
             return;
         }
-        self.selecting = true;
+        self.commit_composition();
         window.focus(&self.focus, cx);
         let at = self.index_for_position(event.position);
+        if event.click_count >= 2 {
+            let word = word_at(&self.content, at);
+            self.move_to(word.start, window, cx);
+            self.select_to(word.end, window, cx);
+            return;
+        }
+        self.selecting = true;
         if event.modifiers.shift {
             self.select_to(at, window, cx);
         } else {
@@ -283,17 +452,6 @@ impl TextInput {
 
     fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
         self.selecting = false;
-    }
-
-    fn on_mouse_move(
-        &mut self,
-        event: &MouseMoveEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.selecting {
-            self.select_to(self.index_for_position(event.position), window, cx);
-        }
     }
 
     fn move_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
@@ -319,13 +477,7 @@ impl TextInput {
         else {
             return 0;
         };
-        if position.y < bounds.top() {
-            return 0;
-        }
-        if position.y > bounds.bottom() {
-            return self.content.len();
-        }
-        line.closest_index_for_x(position.x - bounds.left())
+        line.closest_index_for_x(position.x - bounds.left() + self.scroll_x)
     }
 
     fn select_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
@@ -376,21 +528,13 @@ impl TextInput {
         self.offset_from_utf16(range.start)..self.offset_from_utf16(range.end)
     }
 
-    /// The start of the character before `offset` (a char; GPUI 0.3.0 gives no grapheme
-    /// table without another crate).
-    fn previous_boundary(&self, offset: usize) -> usize {
-        self.content[..offset]
-            .char_indices()
-            .next_back()
-            .map_or(0, |(index, _)| index)
-    }
-
-    /// The end of the character at `offset`.
-    fn next_boundary(&self, offset: usize) -> usize {
-        self.content[offset..]
-            .chars()
-            .next()
-            .map_or(self.content.len(), |ch| offset + ch.len_utf8())
+    /// Keep the text and the selection before a change, for Ctrl+Z.
+    fn remember(&mut self) {
+        if self.undo.len() == UNDO_DEPTH {
+            self.undo.remove(0);
+        }
+        self.undo
+            .push((self.content.clone(), self.selected.clone()));
     }
 }
 
@@ -460,6 +604,9 @@ impl EntityInputHandler for TextInput {
             .map(|range| self.range_from_utf16(range))
             .or(self.marked.clone())
             .unwrap_or(self.selected.clone());
+        if self.marked.is_none() {
+            self.remember();
+        }
         self.content =
             (self.content[..range.start].to_owned() + new_text + &self.content[range.end..]).into();
         self.selected = range.start + new_text.len()..range.start + new_text.len();
@@ -484,6 +631,9 @@ impl EntityInputHandler for TextInput {
             .map(|range| self.range_from_utf16(range))
             .or(self.marked.clone())
             .unwrap_or(self.selected.clone());
+        if self.marked.is_none() {
+            self.remember();
+        }
         self.content =
             (self.content[..range.start].to_owned() + new_text + &self.content[range.end..]).into();
         self.marked = (!new_text.is_empty()).then(|| range.start..range.start + new_text.len());
@@ -512,15 +662,10 @@ impl EntityInputHandler for TextInput {
             return None;
         }
         let range = self.range_from_utf16(&range);
+        let left = bounds.left() - self.scroll_x;
         Some(Bounds::from_corners(
-            point(
-                bounds.left() + layout.x_for_index(range.start),
-                bounds.top(),
-            ),
-            point(
-                bounds.left() + layout.x_for_index(range.end),
-                bounds.bottom(),
-            ),
+            point(left + layout.x_for_index(range.start), bounds.top()),
+            point(left + layout.x_for_index(range.end), bounds.bottom()),
         ))
     }
 
@@ -547,8 +692,28 @@ impl EntityInputHandler for TextInput {
         if layout.text != self.content {
             return None;
         }
-        Some(self.offset_to_utf16(layout.closest_index_for_x(local.x)))
+        Some(self.offset_to_utf16(layout.closest_index_for_x(local.x + self.scroll_x)))
     }
+}
+
+/// The scroll of a line of `line_width` in a box of `width` that keeps the caret at
+/// `caret_x` in view, from the scroll `scroll` of the last frame.
+pub(crate) fn scroll_for_caret(
+    scroll: Pixels,
+    caret_x: Pixels,
+    line_width: Pixels,
+    width: Pixels,
+) -> Pixels {
+    let room = (width - px(1.0)).max(px(0.0));
+    let mut scroll = scroll;
+    if caret_x - scroll > room {
+        scroll = caret_x - room;
+    }
+    if caret_x < scroll {
+        scroll = caret_x;
+    }
+    let max = (line_width - room).max(px(0.0));
+    scroll.min(max).max(px(0.0))
 }
 
 /// The line of text with its caret and selection.
@@ -556,9 +721,10 @@ struct TextLine {
     input: Entity<TextInput>,
 }
 
-/// The shaped line and the quads of one frame.
+/// The shaped line, its scroll and the quads of one frame.
 struct LinePaint {
     line: Option<ShapedLine>,
+    scroll_x: Pixels,
     caret: Option<PaintQuad>,
     selection: Option<PaintQuad>,
 }
@@ -602,6 +768,7 @@ impl gpui::Element for TextLine {
         let content = input.content.clone();
         let selected = input.selected.clone();
         let cursor = input.cursor();
+        let focused = input.focus.is_focused(window) && !input.disabled;
         let style = window.text_style();
         let (shown, color) = if content.is_empty() {
             (input.placeholder.clone(), c.text_tertiary.into())
@@ -618,8 +785,12 @@ impl gpui::Element for TextLine {
             underline: None,
             strikethrough: None,
         };
+        let composing = input.marked.is_some() && !input.content.is_empty();
+        let show_selection = focused && !selected.is_empty() && !input.content.is_empty();
         let runs = match input.marked.as_ref() {
-            Some(marked) if !input.content.is_empty() => [
+            // The text of an input method: underlined, in the text color, with no selection
+            // fill under it, so it stays readable.
+            Some(marked) if composing => [
                 TextRun {
                     len: marked.start,
                     ..run.clone()
@@ -642,7 +813,7 @@ impl gpui::Element for TextLine {
             .filter(|run| run.len > 0)
             .collect(),
             // The selected text is in `--on-inv` on the inverse fill (`::selection`).
-            _ if !selected.is_empty() && !input.content.is_empty() => [
+            _ if show_selection => [
                 TextRun {
                     len: selected.start,
                     ..run.clone()
@@ -666,38 +837,41 @@ impl gpui::Element for TextLine {
         let line = window
             .text_system()
             .shape_line(shown, font_size, &runs, None);
-        let (selection, caret) = if selected.is_empty() || input.content.is_empty() {
-            let x = if input.content.is_empty() {
-                px(0.0)
-            } else {
-                line.x_for_index(cursor)
-            };
+        let caret_x = if input.content.is_empty() {
+            px(0.0)
+        } else {
+            line.x_for_index(cursor)
+        };
+        let scroll_x = if input.content.is_empty() {
+            px(0.0)
+        } else {
+            scroll_for_caret(input.scroll_x, caret_x, line.width, bounds.size.width)
+        };
+        let left = bounds.left() - scroll_x;
+        let (selection, caret) = if show_selection && !composing {
+            let quad = fill(
+                Bounds::from_corners(
+                    point(left + line.x_for_index(selected.start), bounds.top()),
+                    point(left + line.x_for_index(selected.end), bounds.bottom()),
+                ),
+                c.inv,
+            );
+            (Some(quad), None)
+        } else if focused {
             let caret = fill(
                 Bounds::new(
-                    point(bounds.left() + x, bounds.top()),
+                    point(left + caret_x, bounds.top()),
                     area(px(1.0), bounds.size.height),
                 ),
                 c.text,
             );
             (None, Some(caret))
         } else {
-            let quad = fill(
-                Bounds::from_corners(
-                    point(
-                        bounds.left() + line.x_for_index(selected.start),
-                        bounds.top(),
-                    ),
-                    point(
-                        bounds.left() + line.x_for_index(selected.end),
-                        bounds.bottom(),
-                    ),
-                ),
-                c.inv,
-            );
-            (Some(quad), None)
+            (None, None)
         };
         LinePaint {
             line: Some(line),
+            scroll_x,
             caret,
             selection,
         }
@@ -713,7 +887,10 @@ impl gpui::Element for TextLine {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let focus = self.input.read(cx).focus.clone();
+        let (focus, selecting) = {
+            let input = self.input.read(cx);
+            (input.focus.clone(), input.selecting)
+        };
         window.handle_input(
             &focus,
             ElementInputHandler::new(bounds, self.input.clone()),
@@ -725,8 +902,9 @@ impl gpui::Element for TextLine {
         let Some(line) = paint.line.take() else {
             return;
         };
+        let scroll_x = paint.scroll_x;
         if let Err(error) = line.paint(
-            bounds.origin,
+            point(bounds.left() - scroll_x, bounds.top()),
             window.line_height(),
             gpui::TextAlign::Left,
             None,
@@ -735,15 +913,34 @@ impl gpui::Element for TextLine {
         ) {
             tracing::warn!("cannot paint the text of an input: {error}");
         }
-        if focus.is_focused(window)
-            && let Some(caret) = paint.caret.take()
-        {
+        if let Some(caret) = paint.caret.take() {
             window.paint_quad(caret);
         }
         self.input.update(cx, |input, _| {
             input.last_layout = Some(line);
             input.last_bounds = Some(bounds);
+            input.scroll_x = scroll_x;
         });
+        if selecting {
+            // The drag of a selection follows the pointer outside the box until the release.
+            let input = self.input.clone();
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                if phase != DispatchPhase::Bubble {
+                    return;
+                }
+                input.update(cx, |input, cx| {
+                    if !input.selecting {
+                        return;
+                    }
+                    if event.pressed_button != Some(MouseButton::Left) {
+                        input.selecting = false;
+                        return;
+                    }
+                    let at = input.index_for_position(event.position);
+                    input.select_to(at, window, cx);
+                });
+            });
+        }
     }
 }
 
@@ -770,26 +967,32 @@ impl Render for TextInput {
                 el.track_focus(&self.focus)
                     .cursor(CursorStyle::IBeam)
                     .hover(|s| s.border_color(c.text))
+                    .on_action(cx.listener(Self::backspace))
+                    .on_action(cx.listener(Self::delete))
+                    .on_action(cx.listener(Self::backspace_word))
+                    .on_action(cx.listener(Self::delete_word))
+                    .on_action(cx.listener(Self::left))
+                    .on_action(cx.listener(Self::right))
+                    .on_action(cx.listener(Self::word_left))
+                    .on_action(cx.listener(Self::word_right))
+                    .on_action(cx.listener(Self::select_left))
+                    .on_action(cx.listener(Self::select_right))
+                    .on_action(cx.listener(Self::select_word_left))
+                    .on_action(cx.listener(Self::select_word_right))
+                    .on_action(cx.listener(Self::select_all))
+                    .on_action(cx.listener(Self::home))
+                    .on_action(cx.listener(Self::end))
+                    .on_action(cx.listener(Self::select_home))
+                    .on_action(cx.listener(Self::select_end))
+                    .on_action(cx.listener(Self::paste))
+                    .on_action(cx.listener(Self::cut))
+                    .on_action(cx.listener(Self::copy))
+                    .on_action(cx.listener(Self::undo))
+                    .on_action(cx.listener(Self::submit))
+                    .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+                    .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+                    .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             })
-            .on_action(cx.listener(Self::backspace))
-            .on_action(cx.listener(Self::delete))
-            .on_action(cx.listener(Self::left))
-            .on_action(cx.listener(Self::right))
-            .on_action(cx.listener(Self::select_left))
-            .on_action(cx.listener(Self::select_right))
-            .on_action(cx.listener(Self::select_all))
-            .on_action(cx.listener(Self::home))
-            .on_action(cx.listener(Self::end))
-            .on_action(cx.listener(Self::select_home))
-            .on_action(cx.listener(Self::select_end))
-            .on_action(cx.listener(Self::paste))
-            .on_action(cx.listener(Self::cut))
-            .on_action(cx.listener(Self::copy))
-            .on_action(cx.listener(Self::submit))
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
-            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
-            .on_mouse_move(cx.listener(Self::on_mouse_move))
             .relative()
             .flex()
             .items_center()
@@ -804,8 +1007,52 @@ impl Render for TextInput {
                 c.text
             })
             .type_style(font::BODY)
-            .overflow_hidden()
-            .child(TextLine { input: cx.entity() })
+            // The line is clipped to the box; the focus ring outside the box is not.
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(TextLine { input: cx.entity() }),
+            )
             .children(ring)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn graphemes_keep_a_flag_and_an_accent_whole() {
+        let flag = "a\u{1F1F3}\u{1F1F1}";
+        assert_eq!(previous_grapheme(flag, flag.len()), 1);
+        let accent = "e\u{301}x";
+        assert_eq!(next_grapheme(accent, 0), 3);
+    }
+
+    #[test]
+    fn words_skip_the_spaces() {
+        let text = "Ace on  Ascent";
+        assert_eq!(previous_word(text, text.len()), 8);
+        assert_eq!(previous_word(text, 8), 4);
+        assert_eq!(next_word(text, 0), 3);
+        assert_eq!(next_word(text, 3), 6);
+        assert_eq!(word_at(text, 9), 8..14);
+    }
+
+    #[test]
+    fn the_scroll_keeps_the_caret_in_the_box() {
+        // A caret at 300 px in a box of 240 px: the line scrolls 61 px.
+        assert_eq!(
+            scroll_for_caret(px(0.0), px(300.0), px(300.0), px(240.0)),
+            px(61.0)
+        );
+        // Home: the caret at 0 scrolls back.
+        assert_eq!(
+            scroll_for_caret(px(61.0), px(0.0), px(300.0), px(240.0)),
+            px(0.0)
+        );
     }
 }

@@ -1,33 +1,33 @@
-//! `fn8-app.exe`: the GPUI window of fn8 with the real backend. `--screen settings` opens it on
-//! Settings (the tray item `Settings` of `fn8.exe` starts the app this way).
+//! `fn8-app.exe`: the GPUI window of fn8.
+//!
+//! - `--screen library|settings`: the screen to open (the tray of `fn8.exe`).
+//! - `--updated <version>`: the version that `fn8-update.exe` installed.
+//! - `--demo`: the mock backend with sample clips (no file of the user, no recorder start, no
+//!   single-instance claim) and the tab `Kit` with each control of the kit. No real setting
+//!   changes.
+//! - `--stats`: 1 log line each second with the frames drawn and the CPU time of the process.
 
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
-use std::sync::Arc;
-
-use fn8_ui::{Backend, RealBackend};
+use fn8_app::shell::{self, Launch};
 
 fn main() {
-    fn8_ui::app_log::init();
-    let backend: Arc<dyn Backend> = match RealBackend::open_default() {
-        Ok(backend) => Arc::new(backend),
-        Err(error) => {
-            tracing::error!("cannot open the backend: {error}");
-            std::process::exit(1);
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let launch = Launch {
+        demo: args.iter().any(|arg| arg == "--demo"),
+        stats: args.iter().any(|arg| arg == "--stats"),
+        flags: fn8_ui::Flags::parse(args.into_iter()),
+    };
+    // The real app claims the single instance (a second start brings this window to the front)
+    // and starts its log; the demo claims nothing.
+    let _guard = if launch.demo {
+        fn8_ui::app_log::init();
+        None
+    } else {
+        match fn8_ui::claim_instance() {
+            Some(guard) => Some(guard),
+            None => return,
         }
     };
-    backend.scan_library_in_background();
-    let mut args = std::env::args().skip(1);
-    let mut start = fn8_app::shell::SCREENS[0].id;
-    while let Some(arg) = args.next() {
-        if arg == "--screen"
-            && let Some(screen) = args.next()
-            && let Some(entry) = fn8_app::shell::SCREENS
-                .iter()
-                .find(|entry| entry.id == screen)
-        {
-            start = entry.id;
-        }
-    }
-    fn8_app::shell::run(backend, start, None);
+    shell::run(launch);
 }

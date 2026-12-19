@@ -3,36 +3,44 @@
 //! (rest, hover, press, focus, disabled, selected), works with a click, with Tab and with its
 //! keys, shows the focus ring after keyboard input, and has a name for a screen reader.
 //!
-//! The controls are `RenderOnce` elements with a builder API. Each one takes an
-//! [`gpui::ElementId`] that is unique among its siblings, and its callbacks get
-//! `(&value, &mut Window, &mut App)`.
+//! The controls are `RenderOnce` elements with a builder API, except [`TextInput`] (an entity).
+//! A callback gets `(&value, &mut Window, &mut App)`.
+//!
+//! # The state of a control
+//!
+//! A control keeps its state (its focus, an open menu, a drag) under its
+//! [`gpui::ElementId`] and the IDs of its ancestors. So the ID of a control must be unique in
+//! the nearest ancestor that has an ID: a control in a list item never shares its state with
+//! the other items only when each item has its own ID ([`VirtualGrid`] gives each cell one).
+//!
+//! # The keys
+//!
+//! A control that takes keys for itself (a menu, the list of a select, the key recorder of a
+//! later package) sets the key context [`KEY_CAPTURE`]. The bindings of the shell and Tab of
+//! the kit exclude it, so `q`, `?`, Esc and Tab reach the control first. A text input has the
+//! context `TextInput`: the plain keys of the shell skip it, and Tab moves the focus.
+//!
+//! # The motion
+//!
+//! The kit follows `design/v2/spec.md` section 23 (the times of [`fn8_view::motion`]): the
+//! pill of a switch and of a segmented control slides, a menu opens with a shutter, the
+//! snackbar slides in and out. [`motion_on`] is false when `ui.motion` is off or Windows
+//! reduces motion (the shell sets `App::set_reduce_motion`); then each change is instant. A
+//! motion that ended asks for no frame.
 //!
 //! # API
 //!
-//! - [`init`]: the key bindings of the kit (Tab, Shift+Tab, the keys of a text input). Call it
-//!   once at the start of the app.
+//! - [`init`]: the key bindings of the kit. Call it once at the start of the app.
 //! - [`root`]: the root element of a window: the font, the colors and the Tab order.
 //! - [`text`], [`data`]: a visible text. `data` marks a name, a number or a path (the check of
 //!   the words skips it). [`StyleExt::type_style`]: a step of the type scale.
-//! - [`Button`]: text, icon with text, primary, quiet, large, small; pressed and disabled.
-//! - [`IconButton`]: a symbol with no word and a name for a screen reader.
-//! - [`Icon`]: a symbol of [`crate::icons::IconName`].
-//! - [`Help`]: the help glyph `?`. Its tooltip shows on hover and on keyboard focus.
-//! - [`Switch`]: the 2 cells `Off` and `On`.
-//! - [`Segmented`]: one value of a few, with the arrow keys.
-//! - [`Select`]: a button with the value that opens a [`Menu`] of the values.
-//! - [`Menu`]: the `...` menu and the list of a select. [`MenuButton`] opens one.
-//! - [`Slider`]: 0 to 100, with the arrow, Page, Home and End keys and the pointer.
-//! - [`TextInput`]: one line of text with a caret, a selection, copy, cut and paste.
-//! - [`ScrollArea`]: a vertical scroll area with the square 10 px bar that is always visible.
-//! - [`ListTabs`]: the tabs `Clips` and `Highlights` of the library sidebar.
-//! - [`SnackbarView`]: the snackbar of [`crate::model::Snack`].
-//! - [`InfoBar`]: one line with a mark, a title, data, a help glyph and buttons.
-//! - [`SizeBadge`]: the size of a clip against its limit.
-//! - [`Mark`]: a state as a symbol in a small cell.
-//! - [`KeysList`]: the list of the keys of a screen.
-//! - [`VirtualGrid`], [`Thumb`], [`ThumbCache`]: a grid that draws only the visible rows, and
-//!   thumbnail pictures in a bounded cache.
+//! - [`Button`], [`IconButton`], [`Icon`], [`Help`], [`Switch`], [`Segmented`], [`Select`],
+//!   [`Menu`] with [`MenuButton`], [`Slider`], [`TextInput`], [`ScrollArea`], [`ListTabs`],
+//!   [`SnackbarView`], [`InfoBar`], [`SizeBadge`], [`Mark`], [`KeysList`], [`KindTag`].
+//! - [`VirtualGrid`], [`Thumb`], [`ThumbCache`]: a grid with sections that draws only the rows
+//!   in view, and the thumbnail pictures in a cache that follows the visible cards.
+//! - The modules that the screen packages fill: [`card`], [`hatch`], [`wheel`], [`keycap`],
+//!   [`level`], [`number`], [`bars`], [`findings`] (`docs/workplan/GPUI-KIT.md`).
 
 mod button;
 mod grid;
@@ -40,18 +48,31 @@ mod help;
 mod info;
 mod input;
 mod menu;
+mod motion;
 mod scroll;
 mod select;
 mod slider;
 mod switch;
 
+pub mod bars;
+pub mod card;
+pub mod findings;
+pub mod hatch;
+pub mod keycap;
+pub mod level;
+pub mod number;
+pub mod wheel;
+
 pub use button::{Button, ButtonKind, ButtonSize, Icon, IconButton};
 pub(crate) use button::{tip_view, transparent};
-pub use grid::{THUMB_CACHE_SIZE, Thumb, ThumbCache, VirtualGrid, grid_columns};
-pub use help::{Help, Tip};
-pub use info::{InfoBar, KeysList, Mark, MarkKind, SizeBadge, SnackbarView};
+pub use grid::{
+    GridHandle, GridSection, THUMB_CACHE_SIZE, Thumb, ThumbCache, VirtualGrid, grid_columns,
+};
+pub use help::{Help, Placement, Tip};
+pub use info::{InfoBar, KeysList, KindTag, Mark, MarkKind, SizeBadge, SnackbarView};
 pub use input::{TextInput, TextInputEvent};
 pub use menu::{Menu, MenuButton, MenuItem};
+pub use motion::motion_on;
 pub use scroll::ScrollArea;
 pub use select::{ListTabs, Select};
 pub use slider::Slider;
@@ -60,8 +81,9 @@ pub use switch::{Segment, Segmented, Switch};
 use std::sync::Arc;
 
 use gpui::{
-    App, Div, ElementId, FocusHandle, InteractiveElement as _, KeyBinding, SharedString, Stateful,
-    Styled, Text, TextRenderingMode, Window, actions, div, px,
+    App, Bounds, Div, Element, ElementId, FocusHandle, GlobalElementId, InspectorElementId,
+    InteractiveElement as _, KeyBinding, LayoutId, ParentElement as _, Pixels, SharedString,
+    Stateful, Styled, Text, TextRenderingMode, Window, actions, canvas, div, px,
 };
 
 use crate::theme::{TypeStyle, font, theme};
@@ -76,17 +98,32 @@ actions!(
     ]
 );
 
-/// The key bindings of the kit: Tab and Shift+Tab move the focus, and the keys of
-/// [`TextInput`]. Call it once at the start of the app (and of each test).
+/// The key context of a control that takes each key first (a menu, a key recorder).
+pub const KEY_CAPTURE: &str = "KeyCapture";
+
+/// The key bindings of the kit: Tab and Shift+Tab move the focus outside a [`KEY_CAPTURE`]
+/// control, and the keys of [`TextInput`]. Call it once at the start of the app (and of each
+/// test).
 pub fn init(cx: &mut App) {
+    let free = Some("!KeyCapture");
     cx.bind_keys([
-        KeyBinding::new("tab", FocusNext, None),
-        KeyBinding::new("shift-tab", FocusPrev, None),
+        KeyBinding::new("tab", FocusNext, free),
+        KeyBinding::new("shift-tab", FocusPrev, free),
     ]);
     // Gray text only: ClearType gives each glyph color fringes (the rule of the gray look).
     cx.set_text_rendering_mode(TextRenderingMode::Grayscale);
     input::bind_keys(cx);
 }
+
+/// The control that Tab focused asks the nearest [`ScrollArea`] to scroll it into view: the
+/// bounds of its focus ring in this frame.
+#[derive(Default)]
+pub(crate) struct FocusReveal {
+    pub(crate) pending: bool,
+    pub(crate) rect: Option<Bounds<Pixels>>,
+}
+
+impl gpui::Global for FocusReveal {}
 
 /// The root element of a window or of a test view: the background, the text color, the font
 /// of the theme, the body type, and the Tab order of [`FocusNext`] and [`FocusPrev`].
@@ -112,8 +149,34 @@ pub fn root(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> Stat
         .text_color(theme.colors.text)
         .font_family(theme.font.clone())
         .type_style(font::BODY)
-        .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
-        .on_action(|_: &FocusPrev, window, cx| window.focus_prev(cx))
+        .on_action(|_: &FocusNext, window, cx| {
+            window.focus_next(cx);
+            cx.set_global(FocusReveal {
+                pending: true,
+                rect: None,
+            });
+        })
+        .on_action(|_: &FocusPrev, window, cx| {
+            window.focus_prev(cx);
+            cx.set_global(FocusReveal {
+                pending: true,
+                rect: None,
+            });
+        })
+        // At the end of each frame (the paint comes after each prepaint): a reveal that no
+        // scroll area took ends.
+        .child(
+            canvas(
+                |_, _, _| {},
+                |_, _, _, cx| {
+                    if cx.try_global::<FocusReveal>().is_some_and(|r| r.pending) {
+                        cx.set_global(FocusReveal::default());
+                    }
+                },
+            )
+            .absolute()
+            .size_0(),
+        )
 }
 
 /// A step of the type scale on any element.
@@ -129,22 +192,88 @@ pub trait StyleExt: Styled + Sized {
 impl<E: Styled> StyleExt for E {}
 
 /// A visible text of the design (a label, 1 to 3 words). It is a node of the accessibility
-/// tree, so the check of the words reads it. `id` is unique among its siblings.
+/// tree, so the check of the words reads it. `id` is unique in the nearest ancestor with an ID.
 pub fn text(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Text {
     Text::new(id.into(), text.into())
 }
 
-/// A visible text that is data: a name, a number, a path or an error of the recorder. The
-/// check of the words skips it.
-pub fn data(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Text {
-    Text::new(data_id(id.into()), text.into())
+/// A visible text that is data: a name, a number, a path or an error of the recorder. Its node
+/// has the role description [`DATA_ROLE`], so the check of the words skips it (also in a
+/// release build, which has no element IDs in the tree).
+pub fn data(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Data {
+    Data(Text::new(id.into(), text.into()))
 }
 
-/// The suffix of the ID of a data text, which the check of the words reads.
-pub const DATA_SUFFIX: &str = "data";
+/// The role description of a data text in the accessibility tree.
+pub const DATA_ROLE: &str = "data";
 
-fn data_id(id: ElementId) -> ElementId {
-    ElementId::NamedChild(Arc::new(id), DATA_SUFFIX.into())
+/// A text that is data ([`data`]).
+pub struct Data(Text);
+
+impl Element for Data {
+    type RequestLayoutState = <Text as Element>::RequestLayoutState;
+    type PrepaintState = <Text as Element>::PrepaintState;
+
+    fn id(&self) -> Option<ElementId> {
+        Element::id(&self.0)
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        Element::source_location(&self.0)
+    }
+
+    fn a11y_role(&self) -> Option<gpui::Role> {
+        Element::a11y_role(&self.0)
+    }
+
+    fn write_a11y_info(&self, node: &mut gpui::accesskit::Node) {
+        Element::write_a11y_info(&self.0, node);
+        node.set_role_description(DATA_ROLE);
+    }
+
+    fn request_layout(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        Element::request_layout(&mut self.0, id, inspector_id, window, cx)
+    }
+
+    fn prepaint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        layout: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        Element::prepaint(&mut self.0, id, inspector_id, bounds, layout, window, cx)
+    }
+
+    fn paint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        layout: &mut Self::RequestLayoutState,
+        prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        Element::paint(
+            &mut self.0,
+            id,
+            inspector_id,
+            bounds,
+            layout,
+            prepaint,
+            window,
+            cx,
+        );
+    }
 }
 
 /// The focus handle of the control `id`, kept while the control is drawn in each frame.
@@ -176,6 +305,7 @@ pub enum Look {
 
 /// The ring of `:focus-visible`: 2 px in `--focus`, 2 px outside the border box of a control
 /// with a border of `border` px. Only after keyboard input. The control must be `relative`.
+/// After Tab, the ring asks the nearest [`ScrollArea`] to show it.
 pub(crate) fn focus_ring(
     focus: &FocusHandle,
     border: f32,
@@ -196,9 +326,30 @@ pub(crate) fn focus_ring(
             .right(out)
             .bottom(out)
             .border(px(2.0))
-            .border_color(theme(cx).colors.focus),
+            .border_color(theme(cx).colors.focus)
+            .when(keyboard, |el| {
+                el.child(
+                    canvas(
+                        |bounds, _, cx| {
+                            if let Some(reveal) = cx.try_global::<FocusReveal>()
+                                && reveal.pending
+                            {
+                                cx.set_global(FocusReveal {
+                                    pending: true,
+                                    rect: Some(bounds),
+                                });
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .size_full(),
+                )
+            }),
     )
 }
+
+use gpui::prelude::FluentBuilder as _;
 
 /// The ID `id` with a child name: the parts of a control.
 pub(crate) fn child_id(id: &ElementId, name: impl Into<SharedString>) -> ElementId {

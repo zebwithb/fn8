@@ -1,23 +1,54 @@
-//! The frame of the window on Windows: square corners (`DWMWCP_DONOTROUND`), the title bar in
-//! the theme color, and the small and large icon of the exact size (the calls of
-//! `crates/fn8-ui/src/window.rs` and `window_icon.rs` for the Tauri app).
+//! The frame of the window on Windows: square corners and the title bar in the theme color
+//! (`fn8_ui::window::apply_frame_style`), the small and large icon of the exact size, the hide
+//! and the show for the export queue and the tray, the reduced motion of Windows, and the CPU
+//! time of the process for `--stats`.
 //!
 //! GPUI 0.3.0 gives no window handle without the `raw-window-handle` crate, so the frame finds
-//! its windows on the thread of the window by the window class of GPUI.
+//! its windows on the thread of the window by the window class of GPUI. The app has 1 window.
 
-use gpui::Window;
+use std::time::Duration;
+
+use fn8_types::config::Config;
+use gpui::{App, Window};
 
 /// Set the frame of the GPUI windows of this thread: square corners, the dark or light
 /// title bar in `--bg`, and the icons. A failure is logged: older Windows versions ignore
 /// attributes that they do not know.
 pub fn apply(_window: &Window, dark: bool) {
-    #[cfg(windows)]
     for hwnd in windows_impl::thread_windows() {
-        windows_impl::style(hwnd, dark);
+        fn8_ui::window::apply_frame_style(hwnd, dark);
         windows_impl::icons(hwnd);
     }
-    #[cfg(not(windows))]
-    let _ = dark;
+}
+
+/// Hide the window (`AppEvent::HideWindow`, `CloseAction::Hide`); it stays alive. On the thread
+/// of the window.
+pub fn hide(_window: &Window) {
+    if let Some(hwnd) = windows_impl::thread_windows().first() {
+        fn8_ui::window::hide(*hwnd);
+    }
+}
+
+/// Show the window, restore it and give it the focus (`AppEvent::ShowWindow`). On the thread
+/// of the window. GPUI 0.3.0 cannot show a hidden window on Windows.
+pub fn show(_window: &Window) {
+    if let Some(hwnd) = windows_impl::thread_windows().first()
+        && !fn8_ui::window::show(*hwnd)
+    {
+        tracing::info!("Windows did not give the focus to the window");
+    }
+}
+
+/// Motion is off when `ui.motion` is off or Windows reduces motion (the setting "Animation
+/// effects", `SPI_GETCLIENTAREAANIMATION`): the kit reads it from `App::reduce_motion`.
+pub fn follow_reduced_motion(config: Option<&Config>, cx: &mut App) {
+    let setting = config.is_none_or(|config| config.ui.motion);
+    cx.set_reduce_motion(!setting || windows_impl::windows_reduces_motion());
+}
+
+/// The CPU time of this process: kernel and user, all threads.
+pub fn process_cpu_time() -> Duration {
+    windows_impl::process_cpu_time()
 }
 
 /// Give each hidden GPUI window of this thread a client area of `width` x `height` device
@@ -28,42 +59,58 @@ pub fn apply(_window: &Window, dark: bool) {
 ///
 /// Call it outside an update of the app: the size message reaches GPUI at once.
 pub fn size_hidden_windows(width: u32, height: u32) -> usize {
-    #[cfg(windows)]
-    {
-        windows_impl::thread_windows()
-            .into_iter()
-            .filter(|hwnd| windows_impl::size_hidden(*hwnd, width, height))
-            .count()
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = (width, height);
-        0
-    }
+    windows_impl::thread_windows()
+        .into_iter()
+        .filter(|hwnd| windows_impl::size_hidden(*hwnd, width, height))
+        .count()
 }
 
-#[cfg(windows)]
+/// Ask each hidden GPUI window of this thread for a frame, as Windows does for a visible
+/// window on each vertical blank (`WM_PAINT`): GPUI draws only when a view changed. For the
+/// idle test (`tests/gpu_idle.rs`); a hidden window gets no paint message from Windows. It
+/// skips each visible window. Returns the count of windows that it asked.
+///
+/// Call it outside an update of the app: the window procedure runs at once.
+pub fn paint_hidden_windows() -> usize {
+    windows_impl::thread_windows()
+        .into_iter()
+        .filter(|hwnd| windows_impl::paint_hidden(*hwnd))
+        .count()
+}
+
 mod windows_impl {
     use std::cell::RefCell;
+    use std::time::Duration;
 
     use fn8_ui::window_icon::WindowIcons;
-    use windows::Win32::Foundation::RECT;
-    use windows::Win32::Foundation::{COLORREF, HWND, LPARAM};
-    use windows::Win32::Graphics::Dwm::{
-        DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
-        DWMWCP_DONOTROUND, DWMWINDOWATTRIBUTE, DwmSetWindowAttribute,
-    };
+    use windows::Win32::Foundation::{FILETIME, HWND, LPARAM, RECT, WPARAM};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::System::Threading::{
+        GetCurrentProcess, GetCurrentThreadId, GetProcessTimes,
+    };
     use windows::Win32::UI::HiDpi::GetDpiForWindow;
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumThreadWindows, GetClassNameW, GetClientRect, GetWindowRect, IsWindowVisible,
-        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOZORDER, SetWindowPos,
+        SPI_GETCLIENTAREAANIMATION, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOZORDER,
+        SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW, SetWindowPos, SystemParametersInfoW,
+        WM_PAINT,
     };
     use windows::core::BOOL;
 
     /// The window class of GPUI on Windows (`gpui_platform_windows`, `WINDOW_CLASS_NAME`).
     const GPUI_CLASS: &str = "Zed::Window";
+
+    /// Send `WM_PAINT` to the hidden window `hwnd`. `false`: the window is visible.
+    pub(super) fn paint_hidden(hwnd: HWND) -> bool {
+        // SAFETY: `hwnd` is a live window of this thread.
+        if unsafe { IsWindowVisible(hwnd) }.as_bool() {
+            return false;
+        }
+        // SAFETY: a window of this thread: the window procedure runs at once, on this thread,
+        // outside an update of the app.
+        unsafe { SendMessageW(hwnd, WM_PAINT, Some(WPARAM(0)), Some(LPARAM(0))) };
+        true
+    }
 
     thread_local! {
         /// The icons of the window: they live as long as the thread of the window.
@@ -130,36 +177,42 @@ mod windows_impl {
         .is_ok()
     }
 
-    /// Square corners, the dark or light title bar, and the caption in `--bg`.
-    pub(super) fn style(hwnd: HWND, dark: bool) {
-        let set = |attribute: DWMWINDOWATTRIBUTE, value: *const core::ffi::c_void, size: usize| {
-            let result =
-                // SAFETY: `hwnd` is a live window of this thread, and `value` points to `size`
-                // bytes of the type that `attribute` expects, which live for the call.
-                unsafe { DwmSetWindowAttribute(hwnd, attribute, value, size as u32) };
-            if let Err(error) = result {
-                tracing::warn!("DwmSetWindowAttribute({}) failed: {error}", attribute.0);
-            }
+    /// Windows reduces motion: the setting "Animation effects" is off.
+    pub(super) fn windows_reduces_motion() -> bool {
+        let mut on = BOOL::from(true);
+        // SAFETY: SPI_GETCLIENTAREAANIMATION writes 1 BOOL to the pointer, which lives for the
+        // call.
+        let read = unsafe {
+            SystemParametersInfoW(
+                SPI_GETCLIENTAREAANIMATION,
+                0,
+                Some((&raw mut on).cast()),
+                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+            )
         };
-        let corners = DWMWCP_DONOTROUND;
-        set(
-            DWMWA_WINDOW_CORNER_PREFERENCE,
-            (&raw const corners).cast(),
-            size_of_val(&corners),
-        );
-        let dark_mode = BOOL::from(dark);
-        set(
-            DWMWA_USE_IMMERSIVE_DARK_MODE,
-            (&raw const dark_mode).cast(),
-            size_of_val(&dark_mode),
-        );
-        // COLORREF is 0x00BBGGRR: black for the dark theme, white for the light theme.
-        let caption = COLORREF(if dark { 0x0000_0000 } else { 0x00FF_FFFF });
-        set(
-            DWMWA_CAPTION_COLOR,
-            (&raw const caption).cast(),
-            size_of_val(&caption),
-        );
+        read.is_ok() && !on.as_bool()
+    }
+
+    /// The kernel and user time of this process.
+    pub(super) fn process_cpu_time() -> Duration {
+        let ticks =
+            |time: FILETIME| (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
+        let (mut created, mut exited, mut kernel, mut user) = Default::default();
+        // SAFETY: the pseudo handle of this process; each FILETIME lives for the call.
+        let read = unsafe {
+            GetProcessTimes(
+                GetCurrentProcess(),
+                &mut created,
+                &mut exited,
+                &mut kernel,
+                &mut user,
+            )
+        };
+        if read.is_err() {
+            return Duration::ZERO;
+        }
+        // FILETIME counts 100 ns steps.
+        Duration::from_nanos((ticks(kernel) + ticks(user)) * 100)
     }
 
     /// The small and the large icon at the exact size for the DPI of the window.

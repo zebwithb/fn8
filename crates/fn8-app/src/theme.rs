@@ -447,7 +447,9 @@ impl Theme {
     }
 
     /// Set the theme of the app: dark or light, with the font of the current theme (or the
-    /// font that [`pick_font`] finds, the first time). Returns `true` when it changed.
+    /// font that [`pick_font`] finds, the first time: a test or a picture; the app sets the font
+    /// first with [`Theme::set_font`], from a list read on the background executor). Returns
+    /// `true` when it changed.
     pub fn set(dark: bool, cx: &mut App) -> bool {
         if let Some(theme) = cx.try_global::<Theme>() {
             if theme.dark == dark {
@@ -460,6 +462,12 @@ impl Theme {
         let font = pick_font(&cx.text_system().all_font_names());
         cx.set_global(Theme::new(dark, font));
         true
+    }
+
+    /// Set the font of the theme (the dark theme until [`Theme::set`] runs).
+    pub fn set_font(font: SharedString, cx: &mut App) {
+        let dark = cx.try_global::<Theme>().is_none_or(|theme| theme.dark);
+        cx.set_global(Theme::new(dark, font));
     }
 }
 

@@ -1,9 +1,13 @@
 //! The help glyph `?` and its tooltip (`.help`, `.tip`): the only place for an explanation.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::{
-    Anchor, App, Context, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-    Window, anchored, deferred, div, prelude::FluentBuilder as _, px,
+    Anchor, App, Bounds, Context, Div, ElementId, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Render, RenderOnce, Role, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Window, anchored, canvas, deferred, div, point,
+    prelude::FluentBuilder as _, px,
 };
 
 use super::{Look, StyleExt as _, child_id, focus_ring, key, use_focus};
@@ -17,11 +21,11 @@ const TIP_GAP: f32 = 6.0;
 const GLYPH: f32 = 16.0;
 
 /// The box of a tooltip: the text of the help in a frame of the text color.
-fn tip_box(text: SharedString, lines: Vec<SharedString>, cx: &App) -> Stateful<Div> {
+fn tip_box(id: ElementId, text: SharedString, lines: Vec<SharedString>, cx: &App) -> Stateful<Div> {
     let c = theme(cx).colors;
     let theme = theme(cx);
     div()
-        .id("tip")
+        .id(id)
         .role(Role::Tooltip)
         .aria_label(if lines.is_empty() {
             text.clone()
@@ -57,27 +61,46 @@ impl Tip {
 
 impl Render for Tip {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        tip_box(self.text.clone(), Vec::new(), cx)
+        tip_box("tip".into(), self.text.clone(), Vec::new(), cx)
     }
 }
 
 /// The open state of a help glyph.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct HelpState {
     hovered: bool,
     /// Esc closed the tooltip; it opens again after the pointer or the focus leaves.
     closed: bool,
+    /// The bounds of the glyph in the last frame: the tooltip opens next to them.
+    glyph: Rc<Cell<Bounds<Pixels>>>,
+    /// The glyph asked for 1 more frame because it had no bounds yet.
+    asked: bool,
+}
+
+/// The place of a tooltip next to its glyph (`Help.svelte`: `up`, `end`, `center`). When the
+/// window has no room on that side, the tooltip goes to the other side: it never covers the
+/// glyph.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Placement {
+    /// Below the glyph, from its left edge.
+    #[default]
+    Start,
+    /// Below the glyph, to its right edge (a glyph at the right edge).
+    End,
+    /// Below the glyph, centered on it.
+    Center,
 }
 
 /// The help glyph `?` with its tooltip. The tooltip shows on hover and on focus, Esc hides it
-/// and keeps the focus. Near the right or the bottom edge, it opens to the left or upward.
+/// and keeps the focus.
 #[derive(IntoElement)]
 pub struct Help {
     id: ElementId,
     subject: SharedString,
     text: SharedString,
     lines: Vec<SharedString>,
-    end: bool,
+    placement: Placement,
+    up: bool,
     force_open: bool,
 }
 
@@ -94,7 +117,8 @@ impl Help {
             subject: subject.into(),
             text: text.into(),
             lines: Vec::new(),
-            end: false,
+            placement: Placement::Start,
+            up: false,
             force_open: false,
         }
     }
@@ -111,9 +135,21 @@ impl Help {
         self
     }
 
-    /// The tooltip opens to the left of the glyph (a glyph at the right edge).
+    /// The tooltip lines up with the right edge of the glyph (a glyph at the right edge).
     pub fn end(mut self) -> Self {
-        self.end = true;
+        self.placement = Placement::End;
+        self
+    }
+
+    /// The tooltip is centered on the glyph.
+    pub fn center(mut self) -> Self {
+        self.placement = Placement::Center;
+        self
+    }
+
+    /// The tooltip opens above the glyph (a glyph at the bottom edge).
+    pub fn up(mut self) -> Self {
+        self.up = true;
         self
     }
 }
@@ -125,7 +161,7 @@ impl RenderOnce for Help {
         let state =
             window.use_keyed_state(child_id(&self.id, "state"), cx, |_, _| HelpState::default());
         let focused = focus.is_focused(window);
-        let current = *state.read(cx);
+        let current = state.read(cx).clone();
         if current.closed && !focused && !current.hovered {
             state.update(cx, |state, _| state.closed = false);
         }
@@ -147,6 +183,7 @@ impl RenderOnce for Help {
         };
         let hover_state = state.clone();
         let key_state = state.clone();
+        let measure = Rc::clone(&current.glyph);
         let glyph = div()
             .id(self.id.clone())
             .debug_selector(|| self.id.to_string())
@@ -184,22 +221,44 @@ impl RenderOnce for Help {
                     cx.stop_propagation();
                 }
             })
+            .child(
+                canvas(move |bounds, _, _| measure.set(bounds), |_, _, _, _| {})
+                    .absolute()
+                    .size_full(),
+            )
             .child("?")
             .children(ring);
+        let glyph_bounds = current.glyph.get();
+        if open && glyph_bounds.size.width <= px(0.0) && !current.asked {
+            // A tooltip open in the first frame: its place needs 1 more frame, once.
+            state.update(cx, |state, _| state.asked = true);
+            let view = window.current_view();
+            cx.defer(move |cx| cx.notify(view));
+        }
         let tip = open.then(|| {
-            let anchor = div()
-                .absolute()
-                .top(px(GLYPH + TIP_GAP))
-                .when(self.end, |el| el.right_0())
-                .when(!self.end, |el| el.left_0());
-            let tip = tip_box(self.text.clone(), self.lines.clone(), cx);
-            let corner = if self.end {
-                Anchor::TopRight
-            } else {
-                Anchor::TopLeft
+            let (corner, anchor) = match (self.placement, self.up) {
+                (Placement::Start, false) => (Anchor::BottomLeft, Anchor::TopLeft),
+                (Placement::End, false) => (Anchor::BottomRight, Anchor::TopRight),
+                (Placement::Center, false) => (Anchor::BottomCenter, Anchor::TopCenter),
+                (Placement::Start, true) => (Anchor::TopLeft, Anchor::BottomLeft),
+                (Placement::End, true) => (Anchor::TopRight, Anchor::BottomRight),
+                (Placement::Center, true) => (Anchor::TopCenter, Anchor::BottomCenter),
             };
-            let tip = anchored().anchor(corner).snap_to_window().child(tip);
-            anchor.child(deferred(tip).with_priority(2))
+            let gap = if self.up { -TIP_GAP } else { TIP_GAP };
+            let tip = tip_box(
+                child_id(&self.id, "tip"),
+                self.text.clone(),
+                self.lines.clone(),
+                cx,
+            );
+            deferred(
+                anchored()
+                    .attach(glyph_bounds, corner)
+                    .anchor(anchor)
+                    .offset(point(px(0.0), px(gap)))
+                    .child(tip),
+            )
+            .with_priority(2)
         });
         div()
             .relative()

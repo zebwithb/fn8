@@ -1,24 +1,39 @@
 //! The menu (`.menu`) that a button opens: the `...` menu ([`MenuButton`]) and the list of a
 //! [`super::Select`]. The item with the focus is inverse. Up and Down move, Home and End jump,
-//! Enter and Space choose, Esc and Tab close, a click outside closes. A long list (`list`)
-//! scrolls, and a letter goes to the next item that starts with it.
+//! Enter and Space choose, Esc and Tab close, a press outside closes. A long list (`list`)
+//! scrolls in 264 px with the square scroll bar, keeps the active item in view, and a letter
+//! goes to the next item that starts with it.
+//!
+//! The menu has the key context [`super::KEY_CAPTURE`]: each key reaches it before the keys of
+//! the shell. Each close gives the focus back to the opener (unless a press outside put the
+//! focus on another control) and ends a preview (`on_active(None)`). The menu opens below its
+//! opener, or above it when the window has no room below, with the shutter of
+//! `design/v2/spec.md` section 23.
 
+use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Instant;
 
+use fn8_view::motion::MotionToken;
 use gpui::{
-    Anchor, App, Div, ElementId, Entity, FocusHandle, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Toggled, Window, anchored, deferred, div,
-    prelude::FluentBuilder as _, px,
+    Anchor, AnimationExt as _, App, Bounds, Div, ElementId, Entity, FocusHandle, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce, Role,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Toggled, Window,
+    anchored, canvas, deferred, div, point, prelude::FluentBuilder as _, px,
 };
 
 use super::button::OnClick;
-use super::{Icon, IconButton, StyleExt as _, child_id, data, key, text, use_focus};
+use super::motion::{animation, motion_on, running};
+use super::{
+    Icon, IconButton, KEY_CAPTURE, ScrollArea, StyleExt as _, child_id, data, key, text, use_focus,
+};
 use crate::icons::IconName;
 use crate::theme::{font, size, theme};
 
 /// The highest list before it scrolls (`.menu--list`).
-const LIST_MAX_HEIGHT: f32 = 320.0;
+pub(crate) const LIST_MAX_HEIGHT: f32 = 264.0;
+/// The height of a separator: the line and its margins.
+const SEPARATOR: f32 = size::LINE + 2.0 * size::SPACE_1;
 
 /// An action of a menu item.
 pub(crate) type Run = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -83,13 +98,35 @@ impl MenuItem {
     }
 }
 
-/// The open state of a menu: whether it shows, and the item with the focus.
-#[derive(Clone, Copy, Debug, Default)]
+/// The open state of a menu: whether it shows, the item with the focus, and the bounds of its
+/// opener.
+#[derive(Clone, Default)]
 pub(crate) struct MenuState {
     pub(crate) open: bool,
     pub(crate) active: usize,
     /// The current press started on the opener of the open menu.
     pub(crate) opener_down: bool,
+    /// The last open or close: the shutter runs from it.
+    pub(crate) changed: Option<Instant>,
+    /// The bounds of the opener in the last frame: the menu opens next to them.
+    pub(crate) opener: Rc<Cell<Bounds<Pixels>>>,
+    /// The scroll position of a long list.
+    pub(crate) scroll: ScrollHandle,
+    /// The opener asked for 1 more frame because it had no bounds yet.
+    pub(crate) asked: bool,
+}
+
+impl MenuState {
+    /// The menu closed a moment ago and its shutter still runs.
+    pub(crate) fn closing(&self, cx: &App) -> bool {
+        !self.open
+            && motion_on(cx)
+            && running(
+                self.changed,
+                MotionToken::Exit,
+                cx.background_executor().now(),
+            )
+    }
 }
 
 /// The indexes of the items that the keys reach: no separator, no disabled item.
@@ -118,57 +155,128 @@ pub(crate) fn open_menu(
     window: &mut Window,
     cx: &mut App,
 ) {
+    let now = cx.background_executor().now();
     state.update(cx, |state, cx| {
         state.open = true;
         state.active = active;
         state.opener_down = false;
+        state.changed = Some(now);
+        state.scroll.scroll_to_item(active);
         cx.notify();
     });
     window.focus(menu_focus, cx);
 }
 
-/// A click on the opener of a menu: it opens the menu, or closes an open one.
-pub(crate) fn toggle_menu(
-    state: &Entity<MenuState>,
-    menu_focus: &FocusHandle,
-    active: usize,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    if state.read(cx).open {
-        state.update(cx, |state, cx| {
+/// The ways to the opener and the preview that a close needs.
+#[derive(Clone)]
+pub(crate) struct Closer {
+    pub(crate) state: Entity<MenuState>,
+    pub(crate) menu_focus: FocusHandle,
+    pub(crate) opener: FocusHandle,
+    pub(crate) on_active: Option<OnActive>,
+}
+
+impl Closer {
+    /// Close the menu, end a preview, and give the focus back to the opener when the focus is
+    /// still in the menu (a press outside can put it on another control).
+    pub(crate) fn close(&self, window: &mut Window, cx: &mut App) {
+        if !self.state.read(cx).open {
+            return;
+        }
+        let now = cx.background_executor().now();
+        self.state.update(cx, |state, cx| {
             state.open = false;
             state.opener_down = false;
+            state.changed = Some(now);
             cx.notify();
         });
-    } else {
-        open_menu(state, menu_focus, active, window, cx);
+        if let Some(on_active) = self.on_active.as_ref() {
+            on_active(None, window, cx);
+        }
+        if window.focused(cx).is_none() || self.menu_focus.contains_focused(window, cx) {
+            window.focus(&self.opener, cx);
+        }
     }
 }
 
+/// A click on the opener of a menu: it opens the menu, or closes an open one.
+pub(crate) fn toggle_menu(closer: &Closer, active: usize, window: &mut Window, cx: &mut App) {
+    if closer.state.read(cx).open {
+        closer.close(window, cx);
+    } else {
+        open_menu(&closer.state, &closer.menu_focus, active, window, cx);
+    }
+}
+
+/// The bounds of the opener for the place of its menu. Before the first measure (a menu that
+/// shows open in its first frame), the opener asks once for 1 more frame: the measure of this
+/// frame then places it.
+pub(crate) fn opener_place(
+    state: &Entity<MenuState>,
+    shown: bool,
+    window: &Window,
+    cx: &mut App,
+) -> Bounds<Pixels> {
+    let (bounds, asked) = {
+        let state = state.read(cx);
+        (state.opener.get(), state.asked)
+    };
+    if shown && bounds.size.width <= px(0.0) && !asked {
+        state.update(cx, |state, _| state.asked = true);
+        let view = window.current_view();
+        cx.defer(move |cx| cx.notify(view));
+    }
+    bounds
+}
+
 /// The area of an opener: a press on it does not count as a press outside the open menu,
-/// so the click of the opener can close the menu.
+/// so the click of the opener can close the menu. It keeps the bounds of the opener.
 pub(crate) fn opener_area(
     area: gpui::Stateful<Div>,
     state: &Entity<MenuState>,
+    cx: &App,
 ) -> gpui::Stateful<Div> {
-    let state = state.clone();
+    let down = state.clone();
+    let bounds = Rc::clone(&state.read(cx).opener);
     area.capture_any_mouse_down(move |_, _, cx| {
-        state.update(cx, |state, _| state.opener_down = state.open);
+        down.update(cx, |state, _| state.opener_down = state.open);
     })
+    .child(
+        canvas(move |area, _, _| bounds.set(area), |_, _, _, _| {})
+            .absolute()
+            .size_full(),
+    )
 }
 
-/// A menu. It is drawn by its opener ([`super::Select`], [`MenuButton`]) while it is open.
+/// The height of the menu body of `items`: the rows, the padding and the border.
+fn body_height(items: &[Option<MenuItem>], list: bool) -> f32 {
+    let rows: f32 = items
+        .iter()
+        .map(|item| {
+            if item.is_some() {
+                size::CONTROL_HEIGHT
+            } else {
+                SEPARATOR
+            }
+        })
+        .sum();
+    let rows = if list {
+        rows.min(LIST_MAX_HEIGHT)
+    } else {
+        rows
+    };
+    rows + 2.0 * size::SPACE_1 + 2.0 * size::LINE
+}
+
+/// A menu. It is drawn by its opener ([`super::Select`], [`MenuButton`]) while it is open, and
+/// for the time of its shutter after it closed.
 #[derive(IntoElement)]
 pub struct Menu {
     id: ElementId,
     aria: SharedString,
     items: Vec<Option<MenuItem>>,
     list: bool,
-    state: Entity<MenuState>,
-    focus: FocusHandle,
-    opener: FocusHandle,
-    on_active: Option<OnActive>,
+    closer: Closer,
 }
 
 impl Menu {
@@ -176,19 +284,14 @@ impl Menu {
         id: ElementId,
         aria: SharedString,
         items: Vec<Option<MenuItem>>,
-        state: Entity<MenuState>,
-        focus: FocusHandle,
-        opener: FocusHandle,
+        closer: Closer,
     ) -> Self {
         Self {
             id,
             aria,
             items,
             list: false,
-            state,
-            focus,
-            opener,
-            on_active: None,
+            closer,
         }
     }
 
@@ -197,156 +300,212 @@ impl Menu {
         self.list = list;
         self
     }
-
-    /// Called with the item that gets the pointer or the focus, and with `None` on close.
-    pub(crate) fn on_active(mut self, f: Option<OnActive>) -> Self {
-        self.on_active = f;
-        self
-    }
-}
-
-/// Close the menu of `state` and give the focus back to its opener.
-fn close(
-    state: &Entity<MenuState>,
-    opener: &FocusHandle,
-    on_active: Option<&OnActive>,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    state.update(cx, |state, cx| {
-        state.open = false;
-        cx.notify();
-    });
-    if let Some(on_active) = on_active {
-        on_active(None, window, cx);
-    }
-    window.focus(opener, cx);
 }
 
 impl RenderOnce for Menu {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = theme(cx).colors;
-        let active = self.state.read(cx).active;
+        let state = self.closer.state.read(cx).clone();
+        let closing = !state.open;
+        let active = state.active;
+        let height = body_height(&self.items, self.list);
         let items = Rc::new(self.items);
         let reach = reachable(&items);
-        let rows = items.iter().enumerate().map(|(index, item)| {
-            let Some(item) = item else {
-                return div()
-                    .id(child_id(&self.id, format!("separator-{index}")))
-                    .role(Role::Splitter)
-                    .h(px(size::LINE))
-                    .my(px(size::SPACE_1))
-                    .bg(c.stroke)
-                    .into_any_element();
-            };
-            let id = child_id(&self.id, format!("item-{index}"));
-            let is_active = index == active && !item.disabled;
-            let fg = if item.disabled {
-                c.text_disabled
-            } else if is_active {
-                c.on_inv
-            } else {
-                c.text
-            };
-            let hint_fg = if item.disabled {
-                c.text_disabled
-            } else if is_active {
-                c.on_inv
-            } else {
-                c.text_tertiary
-            };
-            let state = self.state.clone();
-            let hover_state = self.state.clone();
-            let opener = self.opener.clone();
-            let run = item.run.clone();
-            let on_active = self.on_active.clone();
-            let hover_active = self.on_active.clone();
-            let disabled = item.disabled;
-            div()
-                .id(id.clone())
-                .debug_selector(|| id.to_string())
-                .role(if item.checked.is_some() {
-                    Role::MenuItemRadio
+        let rows: Vec<_> = items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| {
+                let Some(item) = item else {
+                    return div()
+                        .id(child_id(&self.id, format!("separator-{index}")))
+                        .flex_none()
+                        .h(px(size::LINE))
+                        .my(px(size::SPACE_1))
+                        .bg(c.stroke)
+                        .into_any_element();
+                };
+                let id = child_id(&self.id, format!("item-{index}"));
+                let is_active = index == active && !item.disabled;
+                let fg = if item.disabled {
+                    c.text_disabled
+                } else if is_active {
+                    c.on_inv
                 } else {
-                    Role::MenuItem
-                })
-                .aria_label(item.label.clone())
-                .when_some(item.checked, |el, checked| {
-                    el.aria_toggled(if checked {
-                        Toggled::True
-                    } else {
-                        Toggled::False
+                    c.text
+                };
+                let hint_fg = if item.disabled {
+                    c.text_disabled
+                } else if is_active {
+                    c.on_inv
+                } else {
+                    c.text_tertiary
+                };
+                let closer = self.closer.clone();
+                let hover_state = self.closer.state.clone();
+                let hover_active = self.closer.on_active.clone();
+                let run = item.run.clone();
+                let disabled = item.disabled;
+                div()
+                    .id(id.clone())
+                    .debug_selector(|| id.to_string())
+                    .when(!closing, |el| {
+                        el.role(if item.checked.is_some() {
+                            Role::MenuItemRadio
+                        } else {
+                            Role::MenuItem
+                        })
+                        .aria_label(item.label.clone())
+                        .when_some(item.checked, |el, checked| {
+                            el.aria_toggled(if checked {
+                                Toggled::True
+                            } else {
+                                Toggled::False
+                            })
+                        })
+                        .when(is_active, |el| el.aria_active_descendant())
                     })
-                })
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_between()
-                .gap(px(size::SPACE_6))
-                .h(px(size::CONTROL_HEIGHT))
-                .px(px(size::SPACE_3))
-                .whitespace_nowrap()
-                .text_color(fg)
-                .when(is_active, |el| el.bg(c.inv))
-                .when(item.checked == Some(true), |el| {
-                    el.font_weight(FontWeight::BOLD)
-                })
-                .when(!disabled, |el| {
-                    el.cursor_pointer()
-                        .on_hover(move |hovered, window, cx| {
-                            if *hovered {
-                                hover_state.update(cx, |state, cx| {
-                                    state.active = index;
-                                    cx.notify();
-                                });
-                                if let Some(on_active) = hover_active.as_ref() {
-                                    on_active(Some(index), window, cx);
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(size::SPACE_6))
+                    .h(px(size::CONTROL_HEIGHT))
+                    .px(px(size::SPACE_3))
+                    .whitespace_nowrap()
+                    .text_color(fg)
+                    .when(is_active, |el| el.bg(c.inv))
+                    .when(item.checked == Some(true), |el| {
+                        el.font_weight(FontWeight::BOLD)
+                    })
+                    .when(!disabled && !closing, |el| {
+                        el.cursor_pointer()
+                            .on_hover(move |hovered, window, cx| {
+                                if *hovered {
+                                    hover_state.update(cx, |state, cx| {
+                                        state.active = index;
+                                        cx.notify();
+                                    });
+                                    if let Some(on_active) = hover_active.as_ref() {
+                                        on_active(Some(index), window, cx);
+                                    }
+                                }
+                            })
+                            .on_click(move |_, window, cx| {
+                                closer.close(window, cx);
+                                run(window, cx);
+                            })
+                    })
+                    .map(|el| match &item.detail {
+                        Some(detail) => el
+                            .child(data(child_id(&id, "label"), item.label.clone()))
+                            .child(
+                                div()
+                                    .text_color(hint_fg)
+                                    .type_style(font::CAPTION)
+                                    .child(data(child_id(&id, "detail"), detail.clone())),
+                            ),
+                        None => el
+                            .child(text(child_id(&id, "label"), item.label.clone()))
+                            .when(item.checked == Some(true), |el| {
+                                el.child(Icon::new(IconName::Check, fg))
+                            })
+                            .when(item.checked != Some(true), |el| {
+                                el.when_some(item.hint.clone(), |el, hint| {
+                                    el.child(
+                                        div()
+                                            .text_color(hint_fg)
+                                            .type_style(font::CAPTION)
+                                            .child(text(child_id(&id, "hint"), hint)),
+                                    )
+                                })
+                            }),
+                    })
+                    .into_any_element()
+            })
+            .collect();
+        let key_state = self.closer.state.clone();
+        let key_items = Rc::clone(&items);
+        let key_closer = self.closer.clone();
+        let out_closer = self.closer.clone();
+        let list = self.list;
+        let scroll = state.scroll.clone();
+        let body = div()
+            .id(self.id.clone())
+            .when(!closing, |el| {
+                el.role(Role::Menu)
+                    .aria_label(self.aria.clone())
+                    .key_context(KEY_CAPTURE)
+                    .track_focus(&self.closer.menu_focus)
+                    .on_mouse_down_out(move |_, window, cx| {
+                        let opener_down = out_closer.state.read(cx).opener_down;
+                        if opener_down {
+                            // The press is on the opener: its click closes the menu.
+                            out_closer
+                                .state
+                                .update(cx, |state, _| state.opener_down = false);
+                        } else {
+                            out_closer.close(window, cx);
+                        }
+                    })
+                    .on_key_down(move |event, window, cx| {
+                        let Some(pressed) = key(event) else {
+                            return;
+                        };
+                        cx.stop_propagation();
+                        let next = match pressed {
+                            "escape" | "tab" => {
+                                key_closer.close(window, cx);
+                                return;
+                            }
+                            _ if reach.is_empty() => return,
+                            "enter" | "space" => {
+                                if let Some(Some(item)) = key_items.get(active)
+                                    && !item.disabled
+                                {
+                                    let run = item.run.clone();
+                                    key_closer.close(window, cx);
+                                    run(window, cx);
+                                }
+                                return;
+                            }
+                            moving => {
+                                let at = reach.iter().position(|&i| i == active).unwrap_or(0);
+                                let count = reach.len();
+                                match moving {
+                                    "down" => reach[(at + 1) % count],
+                                    "up" => reach[(at + count - 1) % count],
+                                    "home" => reach[0],
+                                    "end" => reach[count - 1],
+                                    letter if list && letter.chars().count() == 1 => {
+                                        let letter = letter.to_lowercase();
+                                        let found = reach[at + 1..]
+                                            .iter()
+                                            .chain(&reach[..=at])
+                                            .copied()
+                                            .find(|&i| {
+                                                key_items[i].as_ref().is_some_and(|item| {
+                                                    item.label.to_lowercase().starts_with(&letter)
+                                                })
+                                            });
+                                        match found {
+                                            Some(found) => found,
+                                            None => return,
+                                        }
+                                    }
+                                    _ => return,
                                 }
                             }
-                        })
-                        .on_click(move |_, window, cx| {
-                            close(&state, &opener, on_active.as_ref(), window, cx);
-                            run(window, cx);
-                        })
-                })
-                .map(|el| match &item.detail {
-                    Some(detail) => el
-                        .child(data(child_id(&id, "label"), item.label.clone()))
-                        .child(
-                            div()
-                                .text_color(hint_fg)
-                                .type_style(font::CAPTION)
-                                .child(data(child_id(&id, "detail"), detail.clone())),
-                        ),
-                    None => el
-                        .child(text(child_id(&id, "label"), item.label.clone()))
-                        .when(item.checked == Some(true), |el| {
-                            el.child(Icon::new(IconName::Check, fg))
-                        })
-                        .when(item.checked != Some(true), |el| {
-                            el.when_some(item.hint.clone(), |el, hint| {
-                                el.child(
-                                    div()
-                                        .text_color(hint_fg)
-                                        .type_style(font::CAPTION)
-                                        .child(text(child_id(&id, "hint"), hint)),
-                                )
-                            })
-                        }),
-                })
-                .into_any_element()
-        });
-        let key_state = self.state.clone();
-        let key_items = Rc::clone(&items);
-        let key_opener = self.opener.clone();
-        let key_active = self.on_active.clone();
-        let out_state = self.state.clone();
-        let list = self.list;
-        div()
-            .id(self.id.clone())
-            .role(Role::Menu)
-            .aria_label(self.aria)
-            .track_focus(&self.focus)
+                        };
+                        key_state.update(cx, |state, cx| {
+                            state.active = next;
+                            state.scroll.scroll_to_item(next);
+                            cx.notify();
+                        });
+                        if let Some(on_active) = key_closer.on_active.as_ref() {
+                            on_active(Some(next), window, cx);
+                        }
+                    })
+            })
             .occlude()
             .flex()
             .flex_col()
@@ -358,88 +517,65 @@ impl RenderOnce for Menu {
             .text_color(c.text)
             .font_family(theme(cx).font.clone())
             .type_style(font::BODY)
-            .when(list, |el| el.max_h(px(LIST_MAX_HEIGHT)).overflow_y_scroll())
-            .on_mouse_down_out(move |_, _, cx| {
-                out_state.update(cx, |state, cx| {
-                    if state.opener_down {
-                        // The press is on the opener: its click closes the menu.
-                        state.opener_down = false;
-                    } else {
-                        state.open = false;
-                        cx.notify();
-                    }
-                });
-            })
-            .on_key_down(move |event, window, cx| {
-                let Some(pressed) = key(event) else {
-                    return;
-                };
-                let at = reach.iter().position(|&i| i == active).unwrap_or(0);
-                let count = reach.len().max(1);
-                let next = match pressed {
-                    "down" => reach.get((at + 1) % count).copied(),
-                    "up" => reach.get((at + count - 1) % count).copied(),
-                    "home" => reach.first().copied(),
-                    "end" => reach.last().copied(),
-                    "enter" | "space" => {
-                        cx.stop_propagation();
-                        if let Some(Some(item)) = key_items.get(active)
-                            && !item.disabled
-                        {
-                            let run = item.run.clone();
-                            close(&key_state, &key_opener, key_active.as_ref(), window, cx);
-                            run(window, cx);
-                        }
-                        return;
-                    }
-                    "escape" | "tab" => {
-                        cx.stop_propagation();
-                        close(&key_state, &key_opener, key_active.as_ref(), window, cx);
-                        return;
-                    }
-                    letter if list && letter.chars().count() == 1 => {
-                        let letter = letter.to_lowercase();
-                        reach[at + 1..]
-                            .iter()
-                            .chain(&reach[..=at.min(reach.len().saturating_sub(1))])
-                            .copied()
-                            .find(|&i| {
-                                key_items[i].as_ref().is_some_and(|item| {
-                                    item.label.to_lowercase().starts_with(&letter)
-                                })
-                            })
-                    }
-                    _ => return,
-                };
-                cx.stop_propagation();
-                if let Some(next) = next {
-                    key_state.update(cx, |state, cx| {
-                        state.active = next;
-                        cx.notify();
-                    });
-                    if let Some(on_active) = key_active.as_ref() {
-                        on_active(Some(next), window, cx);
-                    }
+            .map(|el| {
+                if list {
+                    el.h(px(height)).child(
+                        ScrollArea::new(child_id(&self.id, "list"))
+                            .track(&scroll)
+                            .children(rows),
+                    )
+                } else {
+                    el.children(rows)
                 }
-            })
-            .children(rows)
+            });
+        let opening = !closing
+            && motion_on(cx)
+            && running(
+                state.changed,
+                MotionToken::Enter,
+                cx.background_executor().now(),
+            );
+        if !(opening || closing) {
+            return body.into_any_element();
+        }
+        // The shutter: the menu shows from its top edge down (and back up as it closes).
+        div()
+            .h(px(height))
+            .child(div().overflow_hidden().child(body).with_animation(
+                child_id(&self.id, if closing { "shutter-out" } else { "shutter-in" }),
+                animation(
+                    if closing {
+                        MotionToken::Exit
+                    } else {
+                        MotionToken::Enter
+                    },
+                    closing,
+                ),
+                move |el, t| {
+                    let shown = if closing { 1.0 - t } else { t };
+                    el.h(px(height * shown)).opacity(shown)
+                },
+            ))
+            .into_any_element()
     }
 }
 
-/// The popup place of a menu below its opener of `height` px: at the left edge of the opener,
-/// or at its right edge with `end`. The menu flips when it would leave the window.
-pub(crate) fn below(height: f32, end: bool, menu: Menu) -> Div {
-    let corner = if end {
-        Anchor::TopRight
+/// The popup place of a menu next to its opener of `opener` bounds: below it, at its left
+/// edge, or at its right edge with `end`; above it when the window has no room below.
+pub(crate) fn below(opener: Bounds<Pixels>, end: bool, menu: Menu) -> impl IntoElement {
+    let (corner, anchor) = if end {
+        (Anchor::BottomRight, Anchor::TopRight)
     } else {
-        Anchor::TopLeft
+        (Anchor::BottomLeft, Anchor::TopLeft)
     };
-    div()
-        .absolute()
-        .top(px(height + size::SPACE_1))
-        .when(end, |el| el.right_0())
-        .when(!end, |el| el.left_0())
-        .child(deferred(anchored().anchor(corner).snap_to_window().child(menu)).with_priority(1))
+    deferred(
+        anchored()
+            .attach(opener, corner)
+            .anchor(anchor)
+            .offset(point(px(0.0), px(size::SPACE_1)))
+            .child(menu),
+    )
+    .with_priority(1)
 }
 
 /// The `...` button of a card or a toolbar, with its menu.
@@ -491,24 +627,29 @@ impl RenderOnce for MenuButton {
         let button_id = child_id(&self.id, "button");
         let opener = use_focus(&button_id, window, cx);
         let menu_focus = use_focus(&child_id(&self.id, "menu"), window, cx);
-        let open = state.read(cx).open;
+        let closer = Closer {
+            state: state.clone(),
+            menu_focus,
+            opener: opener.clone(),
+            on_active: None,
+        };
+        let open = state.read(cx).open && !self.disabled;
+        let shown = open || state.read(cx).closing(cx);
         let first = first_active(&self.items);
-        let click_state = state.clone();
-        let click_focus = menu_focus.clone();
+        let click_closer = closer.clone();
         let on_click: OnClick = Rc::new(move |_, window, cx| {
-            toggle_menu(&click_state, &click_focus, first, window, cx);
+            toggle_menu(&click_closer, first, window, cx);
         });
-        let menu = open.then(|| {
+        let opener_bounds = opener_place(&state, shown, window, cx);
+        let menu = shown.then(|| {
             Menu::new(
                 child_id(&self.id, "menu"),
                 self.aria.clone(),
                 self.items,
-                state.clone(),
-                menu_focus.clone(),
-                opener.clone(),
+                closer,
             )
         });
-        opener_area(div().id(self.id.clone()), &state)
+        opener_area(div().id(self.id.clone()), &state, cx)
             .relative()
             .flex_none()
             .child(
@@ -518,6 +659,6 @@ impl RenderOnce for MenuButton {
                     .disabled(self.disabled)
                     .on_click(move |event, window, cx| on_click(event, window, cx)),
             )
-            .children(menu.map(|menu| below(size::CONTROL_HEIGHT, self.end, menu)))
+            .children(menu.map(|menu| below(opener_bounds, self.end, menu)))
     }
 }

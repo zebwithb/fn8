@@ -2052,10 +2052,13 @@ dependencies = [
  "embed-resource",
  "fn8-types",
  "fn8-ui",
+ "fn8-view",
  "gpui",
  "gpui_platform",
+ "image",
  "serde_json",
  "tracing",
+ "unicode-segmentation",
  "windows 0.62.2",
 ]
 

@@ -4,14 +4,14 @@
 use fn8_types::events::RecorderState;
 use fn8_ui::{ExportState, QueuedExport};
 use gpui::{
-    AnyElement, App, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::icons::IconName;
-use crate::kit::{Button, ButtonKind, ButtonSize, Icon, StyleExt as _, text};
-use crate::model::AppModel;
+use crate::kit::{Button, ButtonKind, ButtonSize, Icon, StyleExt as _, data, text};
+use crate::model::{AppModel, PartKind};
 use crate::theme::{font, size, theme};
 
 /// The state of the Queue button: what runs or waits, else the failed or the done jobs.
@@ -86,77 +86,106 @@ impl QueueView {
     }
 }
 
-/// The status bar of a screen.
-#[derive(IntoElement)]
+/// The status bar of the window: the word of the screen, one data item, the Queue button and
+/// the Keys button. It draws again only when the jobs, the popups, the status or the config
+/// change.
 pub struct StatusBar {
     model: Entity<AppModel>,
     mode: SharedString,
-    data: Option<AnyElement>,
+    data: Option<SharedString>,
     keys: bool,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl StatusBar {
-    /// The status bar of the screen `mode` (for example `Settings`).
-    pub fn new(model: Entity<AppModel>, mode: impl Into<SharedString>) -> Self {
+    /// The status bar of `model`.
+    pub fn new(model: Entity<AppModel>, cx: &mut Context<Self>) -> Self {
+        let subscriptions = [
+            PartKind::Jobs,
+            PartKind::Popups,
+            PartKind::Status,
+            PartKind::Config,
+        ]
+        .into_iter()
+        .map(|kind| AppModel::observe(&model, kind, cx, |_, cx| cx.notify()))
+        .collect();
         Self {
             model,
-            mode: mode.into(),
+            mode: SharedString::default(),
             data: None,
             keys: true,
+            _subscriptions: subscriptions,
         }
     }
 
-    /// The one data item after the screen name.
-    pub fn data(mut self, data: impl IntoElement) -> Self {
-        self.data = Some(data.into_any_element());
-        self
+    /// The screen: its word (for example `Settings`), whether it has the Queue and the Keys
+    /// buttons, and its data item.
+    pub fn set_screen(
+        &mut self,
+        mode: &'static str,
+        keys: bool,
+        data: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        self.mode = mode.into();
+        self.keys = keys;
+        self.data = data;
+        cx.notify();
     }
 
-    /// No Queue and no Keys button (the first run).
-    pub fn without_keys(mut self) -> Self {
-        self.keys = false;
-        self
+    /// The one data item after the word of the screen.
+    pub fn set_data(&mut self, data: Option<SharedString>, cx: &mut Context<Self>) {
+        if self.data != data {
+            self.data = data;
+            cx.notify();
+        }
     }
 }
 
-impl RenderOnce for StatusBar {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+impl Render for StatusBar {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = theme(cx).colors;
         let model = self.model.read(cx);
-        let wait_for_game = model.config().is_some_and(|config| config.ui.wait_for_game);
+        let wait_for_game = model
+            .config(cx)
+            .is_some_and(|config| config.ui.wait_for_game);
         let game = matches!(
-            model.status(),
+            model.status(cx),
             Some(Some(status)) if matches!(status.state, RecorderState::Buffering | RecorderState::Saving)
                 && status.game.is_some()
         );
-        let queue = QueueView::of(model.jobs(), wait_for_game && game);
-        let running = model
-            .jobs()
+        let jobs = model.jobs(cx);
+        let queue = QueueView::of(jobs, wait_for_game && game);
+        let running = jobs
             .iter()
             .filter(|job| matches!(job.state, ExportState::Running { .. }))
             .count();
-        let queue_open = model.queue_open();
-        let keys_open = model.keys_open();
+        let popups = model.popups(cx);
         let queue_model = self.model.clone();
         let keys_model = self.model.clone();
+        let failed = matches!(queue, QueueView::Failed { .. });
         let queue_button = Button::new("queue", "Queue")
             .size(ButtonSize::Small)
             .hint("Q")
             .title("Queue (Q)")
             .aria(queue.name(running))
-            .expanded(queue_open)
-            .when(matches!(queue, QueueView::Failed { .. }), |b| {
-                b.kind(ButtonKind::Primary)
+            .expanded(popups.queue)
+            .when(failed, |b| b.kind(ButtonKind::Primary))
+            .map(|b| {
+                queue_parts(&queue, failed, cx)
+                    .into_iter()
+                    .fold(b, Button::extra)
             })
-            .map(|b| queue_parts(&queue, cx).into_iter().fold(b, Button::extra))
             .on_click(move |_, _, cx| queue_model.update(cx, |model, cx| model.toggle_queue(cx)));
         let keys_button = Button::new("keys", "Keys")
             .size(ButtonSize::Small)
             .hint("?")
-            .expanded(keys_open)
+            .expanded(popups.keys)
             .on_click(move |_, _, cx| keys_model.update(cx, |model, cx| model.toggle_keys(cx)));
         div()
             .id("statusbar")
+            .debug_selector(|| "statusbar".into())
+            .w_full()
             .role(Role::Status)
             .aria_label(self.mode.clone())
             .flex()
@@ -183,7 +212,7 @@ impl RenderOnce for StatusBar {
                     .font_weight(FontWeight::BOLD)
                     .child(text("statusbar-mode", self.mode.to_uppercase())),
             )
-            .children(self.data)
+            .children(self.data.clone().map(|value| data("statusbar-data", value)))
             .when(self.keys, |el| {
                 el.child(
                     div()
@@ -198,11 +227,13 @@ impl RenderOnce for StatusBar {
 }
 
 /// The data of the Queue button after its word: the count, the meter and the percent; or a
-/// symbol and a count.
-fn queue_parts(queue: &QueueView, cx: &App) -> Vec<AnyElement> {
+/// symbol and a count. `inverse`: the button is inverse (a failed job), so the symbol takes
+/// `--on-inv`.
+fn queue_parts(queue: &QueueView, inverse: bool, cx: &App) -> Vec<AnyElement> {
     let c = theme(cx).colors;
-    let count = |n: usize| crate::kit::data("queue-count", n.to_string()).into_any_element();
-    let icon = |name: IconName| Icon::new(name, c.text).into_any_element();
+    let count = |n: usize| data("queue-count", n.to_string()).into_any_element();
+    let fg = if inverse { c.on_inv } else { c.text };
+    let icon = |name: IconName| Icon::new(name, fg).into_any_element();
     match *queue {
         QueueView::None => Vec::new(),
         QueueView::Todo { count: n, percent } => vec![
@@ -220,7 +251,7 @@ fn queue_parts(queue: &QueueView, cx: &App) -> Vec<AnyElement> {
                         .bg(c.text),
                 )
                 .into_any_element(),
-            crate::kit::data("queue-percent", format!("{percent}%")).into_any_element(),
+            data("queue-percent", format!("{percent}%")).into_any_element(),
         ],
         QueueView::Waiting { count: n } => vec![count(n), icon(IconName::More)],
         QueueView::Failed { count: n } => vec![icon(IconName::Cross), count(n)],

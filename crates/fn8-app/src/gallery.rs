@@ -1,45 +1,59 @@
-//! The gallery of the kit: each control in each state, for the pictures and the checks of the
-//! look. The program `fn8-app.exe` never opens it.
-
-use std::sync::Arc;
+//! The gallery of the kit: each control in each state, for the pictures, the checks of the look
+//! and the owner's first look. It is the screen `Kit` of `fn8-app.exe --demo` only.
 
 use fn8_types::config::{BufferMode, CaptureMode};
-use fn8_ui::{Backend, MockBackend};
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Window, div, px,
+    AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Window, div, px,
 };
 
 use crate::icons::IconName;
 use crate::kit::{
-    self, Button, ButtonKind, ButtonSize, Help, IconButton, InfoBar, KeysList, ListTabs, Look,
-    Mark, MarkKind, MenuButton, MenuItem, ScrollArea, Segment, Segmented, Select, SizeBadge,
-    Slider, SnackbarView, StyleExt as _, Switch, TextInput, Thumb, ThumbCache, VirtualGrid, text,
+    self, Button, ButtonKind, ButtonSize, GridSection, Help, IconButton, InfoBar, KeysList,
+    KindTag, ListTabs, Look, Mark, MarkKind, MenuButton, MenuItem, ScrollArea, Segment, Segmented,
+    Select, SizeBadge, Slider, StyleExt as _, Switch, TextInput, Thumb, ThumbCache, VirtualGrid,
+    text,
 };
-use crate::model::{AppModel, Snack, SnackAction};
-use crate::shell::{StatusBar, modes};
+use crate::model::{AppModel, Snack, SnackAction, SnackBadge};
+use crate::shell::{AppView, Screen, ScreenEntry, ScreenId, modes};
 use crate::theme::{font, size, theme};
 
 /// The cards of the grid of the gallery: as many as a large library.
 pub const GRID_CARDS: usize = 600;
 
+/// The height of a card of the gallery below its picture: the title line, its padding and the
+/// border.
+const CARD_EXTRA: f32 = 20.0 + 2.0 * size::SPACE_2 + 2.0 * size::LINE;
+
+/// The entry of the gallery in [`crate::shell::SCREENS`]: the tab `Kit`, only with `--demo`.
+pub const ENTRY: ScreenEntry =
+    ScreenEntry::of::<Gallery>(ScreenId::Kit, Some("Kit"), None, "Kit", &[("Tab", "Next")])
+        .demo_only();
+
 /// The gallery view.
 pub struct Gallery {
-    model: Entity<AppModel>,
     input: Entity<TextInput>,
     filled: Entity<TextInput>,
     cache: Entity<ThumbCache>,
 }
 
-impl Gallery {
-    /// A gallery with a mock backend and an open snackbar.
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let backend: Arc<dyn Backend> = Arc::new(MockBackend::new());
-        let model = cx.new(|cx| AppModel::new(backend, cx));
+impl Screen for Gallery {
+    /// The gallery; it opens a sample snackbar.
+    fn new(
+        model: Entity<AppModel>,
+        _app: Entity<AppView>,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         model.update(cx, |model, cx| {
             let mut snack = Snack::new(Some(IconName::Check), "Copied");
             snack.detail = Some("Valorant 21:30".into());
-            snack.keys = vec!["Ctrl".into(), "V".into()];
+            snack.tag = Some("New".into());
+            snack.badge = Some(SnackBadge {
+                text: "18.4/20 MB".into(),
+                over: Some(false),
+                edited: false,
+            });
             snack.action = Some(SnackAction {
                 label: "Folder".into(),
                 hint: None,
@@ -59,12 +73,10 @@ impl Gallery {
             input.set_text("Ace on Ascent", cx);
             input
         });
-        let _ = window;
         Self {
-            model,
             input,
             filled,
-            cache: ThumbCache::new(kit::THUMB_CACHE_SIZE, cx),
+            cache: ThumbCache::new(kit::THUMB_CACHE_SIZE, &model, cx),
         }
     }
 }
@@ -100,7 +112,7 @@ fn group(id: &str, name: &str, cx: &gpui::App, items: Vec<AnyElement>) -> AnyEle
 }
 
 impl Render for Gallery {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let looks = [Look::Rest, Look::Hover, Look::Press, Look::Focus];
         let buttons: Vec<AnyElement> = looks
             .iter()
@@ -269,6 +281,14 @@ impl Render for Gallery {
             Help::new("h-open", "Source", "Window shows only the game.")
                 .open()
                 .into_any_element(),
+            Help::new(
+                "h-center",
+                "Pointer",
+                "Shows the mouse pointer in the clip.",
+            )
+            .center()
+            .up()
+            .into_any_element(),
         ];
         let tabs = vec![
             div()
@@ -318,6 +338,7 @@ impl Render for Gallery {
                 .edited(true)
                 .into_any_element(),
             SizeBadge::new("bd-none", "88.0 MB", None).into_any_element(),
+            KindTag::new("tag-new", "New").into_any_element(),
         ];
         let marks: Vec<AnyElement> = [
             MarkKind::Ok,
@@ -344,18 +365,20 @@ impl Render for Gallery {
             .into_any_element(),
         ];
         let cache = self.cache.clone();
+        let sections = vec![
+            GridSection::with_header(4),
+            GridSection::with_header(GRID_CARDS - 4),
+        ];
         let grid = vec![
             div()
                 .w_full()
                 .h(px(320.0))
                 .flex()
-                .child(VirtualGrid::new(
-                    "grid",
-                    GRID_CARDS,
-                    cache,
-                    move |index, _, cx| {
+                .child(
+                    VirtualGrid::new("grid", sections, cache, move |index, _, cx| {
                         let c = theme(cx).colors;
                         div()
+                            .size_full()
                             .flex()
                             .flex_col()
                             .border(px(size::LINE))
@@ -373,37 +396,49 @@ impl Render for Gallery {
                                     )),
                             )
                             .into_any_element()
-                    },
-                ))
+                    })
+                    .card_extra(CARD_EXTRA)
+                    .header(size::CONTROL_HEIGHT, |section, _, cx| {
+                        let c = theme(cx).colors;
+                        div()
+                            .flex()
+                            .items_center()
+                            .size_full()
+                            .text_color(c.text_secondary)
+                            .type_style(font::CAPTION_STRONG)
+                            .child(text(
+                                SharedString::from(format!("day-{section}")),
+                                if section == 0 { "TODAY" } else { "YESTERDAY" },
+                            ))
+                            .into_any_element()
+                    }),
+                )
                 .into_any_element(),
         ];
-        kit::root("gallery", window, cx)
-            .child(
-                ScrollArea::new("gallery-scroll").child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(size::SPACE_4))
-                        .p(px(size::SPACE_6))
-                        .child(group("buttons", "Button", cx, buttons))
-                        .child(group("icon-buttons", "Icon button", cx, icon_buttons))
-                        .child(group("icons", "Icon", cx, icons))
-                        .child(group("help", "Help", cx, helps))
-                        .child(group("switches", "Switch", cx, switches))
-                        .child(group("segmented", "Segmented", cx, segmented))
-                        .child(group("selects", "Select", cx, selects))
-                        .child(group("menus", "Menu", cx, menus))
-                        .child(group("sliders", "Slider", cx, sliders))
-                        .child(group("inputs", "Text input", cx, inputs))
-                        .child(group("tabs", "List tabs", cx, tabs))
-                        .child(group("bars", "Info bar", cx, bars))
-                        .child(group("badges", "Size badge", cx, badges))
-                        .child(group("marks", "Mark", cx, marks))
-                        .child(group("keys", "Keys list", cx, keys))
-                        .child(group("grid", "Grid", cx, grid)),
-                ),
-            )
-            .child(StatusBar::new(self.model.clone(), "Gallery"))
-            .child(SnackbarView::new(self.model.clone()))
+        div().id("gallery").size_full().flex().flex_col().child(
+            ScrollArea::new("gallery-scroll").child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(size::SPACE_4))
+                    .p(px(size::SPACE_6))
+                    .child(group("buttons", "Button", cx, buttons))
+                    .child(group("icon-buttons", "Icon button", cx, icon_buttons))
+                    .child(group("icons", "Icon", cx, icons))
+                    .child(group("help", "Help", cx, helps))
+                    .child(group("switches", "Switch", cx, switches))
+                    .child(group("segmented", "Segmented", cx, segmented))
+                    .child(group("selects", "Select", cx, selects))
+                    .child(group("menus", "Menu", cx, menus))
+                    .child(group("sliders", "Slider", cx, sliders))
+                    .child(group("inputs", "Text input", cx, inputs))
+                    .child(group("tabs", "List tabs", cx, tabs))
+                    .child(group("bars", "Info bar", cx, bars))
+                    .child(group("badges", "Size badge", cx, badges))
+                    .child(group("marks", "Mark", cx, marks))
+                    .child(group("keys", "Keys list", cx, keys))
+                    .child(group("grid", "Grid", cx, grid)),
+            ),
+        )
     }
 }

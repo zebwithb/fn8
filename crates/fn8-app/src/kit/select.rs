@@ -10,7 +10,8 @@ use gpui::{
 };
 
 use super::menu::{
-    Menu, MenuItem, MenuState, OnActive, below, first_active, open_menu, opener_area,
+    Closer, Menu, MenuItem, MenuState, OnActive, below, first_active, open_menu, opener_area,
+    opener_place, toggle_menu,
 };
 use super::{Icon, Look, StyleExt as _, child_id, data, focus_ring, key, text, use_focus};
 use crate::icons::IconName;
@@ -113,6 +114,7 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Select<T> {
         let focus = use_focus(&button_id, window, cx);
         let menu_focus = use_focus(&child_id(&self.id, "menu"), window, cx);
         let open = (state.read(cx).open || self.force_open) && !self.disabled;
+        let shown = open || (!self.disabled && state.read(cx).closing(cx));
         let label = self
             .options
             .iter()
@@ -154,17 +156,21 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Select<T> {
                 },
             ) as OnActive
         });
-        let menu = open.then(|| {
+        let closer = Closer {
+            state: state.clone(),
+            menu_focus: menu_focus.clone(),
+            opener: focus.clone(),
+            on_active,
+        };
+        let opener_bounds = opener_place(&state, shown, window, cx);
+        let menu = shown.then(|| {
             Menu::new(
                 child_id(&self.id, "menu"),
                 self.aria.clone(),
                 items,
-                state.clone(),
-                menu_focus.clone(),
-                focus.clone(),
+                closer.clone(),
             )
             .list(self.list)
-            .on_active(on_active)
         });
         let ring = focus_ring(&focus, size::LINE, self.look, window, cx);
         let (border, fg) = if self.disabled {
@@ -172,8 +178,7 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Select<T> {
         } else {
             (c.stroke_control, c.text)
         };
-        let click_state = state.clone();
-        let click_focus = menu_focus.clone();
+        let click_closer = closer.clone();
         let key_state = state.clone();
         let key_focus = menu_focus.clone();
         let button = div()
@@ -202,7 +207,7 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Select<T> {
                     .cursor_pointer()
                     .hover(|s| s.border_color(c.text))
                     .on_click(move |_, window, cx| {
-                        super::menu::toggle_menu(&click_state, &click_focus, first, window, cx);
+                        toggle_menu(&click_closer, first, window, cx);
                     })
                     .on_key_down(move |event, window, cx| {
                         if matches!(key(event), Some("up" | "down")) {
@@ -214,11 +219,11 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Select<T> {
             .child(data(child_id(&self.id, "value"), label))
             .child(Icon::new(IconName::Down, fg))
             .children(ring);
-        opener_area(div().id(self.id.clone()), &state)
+        opener_area(div().id(self.id.clone()), &state, cx)
             .relative()
             .flex_none()
             .child(button)
-            .children(menu.map(|menu| below(size::CONTROL_HEIGHT, self.end, menu)))
+            .children(menu.map(|menu| below(opener_bounds, self.end, menu)))
     }
 }
 
@@ -266,6 +271,9 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for ListTabs<T> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = theme(cx).colors;
         let count = self.tabs.len();
+        if count == 0 {
+            return div().id(self.id.clone());
+        }
         let selected = self
             .tabs
             .iter()

@@ -1,15 +1,20 @@
 //! The parts that give a state: the mark (`.mark`), the info bar (`.infobar`), the size badge
 //! (`.badge-size`), the snackbar (`.snackbar`) and the Keys list (`.keys-list`).
 
+use std::time::Instant;
+
+use fn8_view::motion::MotionToken;
 use gpui::{
-    AnyElement, App, ElementId, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, Rgba, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    AnimationExt as _, AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, RenderOnce, Rgba, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 
+use super::motion::{animation, motion_on, running};
 use super::{Button, ButtonKind, Help, Icon, IconButton, StyleExt as _, child_id, data, text};
 use crate::icons::IconName;
-use crate::model::AppModel;
+use crate::model::{AppModel, PartKind, Snack};
 use crate::theme::{font, size, theme};
 
 /// The kinds of mark: a state as a symbol (`design/v2/spec.md` section 3.5).
@@ -167,9 +172,9 @@ impl RenderOnce for InfoBar {
         let strong = matches!(self.kind, MarkKind::Error | MarkKind::Fail);
         let title_id = child_id(&self.id, "title");
         let title = if self.title_is_data {
-            data(title_id, self.title.clone())
+            data(title_id, self.title.clone()).into_any_element()
         } else {
-            text(title_id, self.title.clone())
+            text(title_id, self.title.clone()).into_any_element()
         };
         div()
             .id(self.id.clone())
@@ -378,30 +383,136 @@ impl RenderOnce for KeysList {
     }
 }
 
-/// The snackbar of the model: a symbol, 1 or 2 words, data, keys, 1 button and a cross. It
-/// does not take the focus. The pointer on it stops its timer.
+/// The kind tag (`.kind-tag`): 1 word in capitals in a small frame, for example `NEW` or
+/// `DESKTOP`.
 #[derive(IntoElement)]
-pub struct SnackbarView {
-    model: Entity<AppModel>,
+pub struct KindTag {
+    id: ElementId,
+    word: SharedString,
 }
 
-impl SnackbarView {
-    /// The snackbar of `model`, or nothing when no snackbar is open.
-    pub fn new(model: Entity<AppModel>) -> Self {
-        Self { model }
+impl KindTag {
+    /// The tag `word` (shown in capitals).
+    pub fn new(id: impl Into<ElementId>, word: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            word: word.into(),
+        }
     }
 }
 
-impl RenderOnce for SnackbarView {
+impl RenderOnce for KindTag {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = theme(cx).colors;
-        let model = self.model.read(cx);
-        let Some(snack) = model.snack().cloned() else {
-            return div().into_any_element();
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(px(16.0))
+            .px(px(size::SPACE_1))
+            .border(px(size::LINE))
+            .border_color(c.stroke_control)
+            .text_color(c.text_secondary)
+            .type_style(font::CAPTION_STRONG)
+            .child(text(self.id, self.word.to_uppercase()))
+    }
+}
+
+/// The snackbar of the model: a symbol, 1 or 2 words, data, keys or a badge or a tag, 1 button
+/// and a cross. It takes no focus by itself. The pointer on it and the keyboard focus in it
+/// stop its timer. It slides in and out (`design/v2/spec.md` section 23).
+pub struct SnackbarView {
+    model: Entity<AppModel>,
+    focus: FocusHandle,
+    hovered: bool,
+    focused: bool,
+    /// The snackbar that shows, its ID and the start of its entry.
+    shown: Option<(Snack, u64, Instant)>,
+    /// The snackbar that closed, while its exit runs.
+    leaving: Option<(Snack, u64, Instant)>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl SnackbarView {
+    /// The snackbar of `model`.
+    pub fn new(model: Entity<AppModel>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus = cx.focus_handle();
+        let subscriptions = vec![
+            AppModel::observe(&model, PartKind::Snack, cx, |this: &mut Self, cx| {
+                this.follow(cx);
+            }),
+            cx.on_focus_in(&focus, window, |this, _, cx| {
+                this.focused = true;
+                this.pause(cx);
+            }),
+            cx.on_focus_out(&focus, window, |this, _, _, cx| {
+                this.focused = false;
+                this.pause(cx);
+            }),
+        ];
+        let mut view = Self {
+            model,
+            focus,
+            hovered: false,
+            focused: false,
+            shown: None,
+            leaving: None,
+            _subscriptions: subscriptions,
         };
-        let id = ElementId::NamedInteger("snackbar".into(), model.snack_id());
-        let hover = self.model.clone();
-        let close = self.model.clone();
+        view.follow(cx);
+        view
+    }
+
+    /// Take the snackbar of the model: a new one enters, a closed one leaves.
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        let (snack, id) = {
+            let model = self.model.read(cx);
+            (model.snack(cx).cloned(), model.snack_id(cx))
+        };
+        let same = self.shown.as_ref().map(|(_, shown, _)| *shown) == Some(id);
+        match snack {
+            Some(snack) if !same => self.shown = Some((snack, id, now)),
+            Some(_) => {}
+            None => {
+                if let Some((snack, id, _)) = self.shown.take() {
+                    self.leaving = Some((snack, id, now));
+                }
+                self.hovered = false;
+            }
+        }
+        cx.notify();
+    }
+
+    /// Stop the timer while the pointer or the focus is on the snackbar; start it again after.
+    fn pause(&mut self, cx: &mut Context<Self>) {
+        let paused = self.hovered || self.focused;
+        self.model.update(cx, |model, cx| {
+            if paused {
+                model.pause_snack();
+            } else {
+                model.resume_snack(cx);
+            }
+        });
+    }
+
+    /// The box of `snack`. `live`: the snackbar that shows (not the one that leaves).
+    fn snack_box(
+        &self,
+        snack: &Snack,
+        snack_id: u64,
+        live: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let c = theme(cx).colors;
+        let id = ElementId::NamedInteger(
+            if live {
+                "snackbar".into()
+            } else {
+                "snackbar-out".into()
+            },
+            snack_id,
+        );
         let keys = snack.keys.iter().enumerate().map(|(index, key)| {
             div()
                 .flex()
@@ -422,8 +533,9 @@ impl RenderOnce for SnackbarView {
                         .child(text(child_id(&id, format!("key-{index}")), key.clone())),
                 )
         });
+        let model = self.model.clone();
         let action = snack.action.clone().map(|action| {
-            let model = self.model.clone();
+            let model = model.clone();
             let run = action.run.clone();
             Button::new(child_id(&id, "action"), action.label.clone())
                 .when_some(action.hint.clone(), |b, hint| b.hint(hint))
@@ -434,62 +546,113 @@ impl RenderOnce for SnackbarView {
                     run(window, cx);
                 })
         });
+        let close = self.model.clone();
+        let this = cx.entity();
         div()
-            .absolute()
-            .bottom(px(size::STATUSBAR_HEIGHT + size::SPACE_4))
-            .left_0()
-            .right_0()
-            .flex()
-            .justify_center()
-            .child(
-                div()
-                    .id(id.clone())
-                    .role(Role::Status)
+            .id(id.clone())
+            .when(live, |el| {
+                el.role(Role::Status)
                     .aria_label(snack.text.clone())
+                    .track_focus(&self.focus)
                     .occlude()
-                    .flex()
-                    .items_center()
-                    .gap(px(size::SPACE_2))
-                    .py(px(size::SPACE_1))
-                    .pr(px(size::SPACE_1))
-                    .pl(px(size::SPACE_3))
-                    .border(px(size::LINE))
-                    .border_color(c.text)
-                    .bg(c.surface_raised)
-                    .whitespace_nowrap()
                     .on_hover(move |hovered, _, cx| {
-                        hover.update(cx, |model, cx| {
-                            if *hovered {
-                                model.pause_snack();
-                            } else {
-                                model.resume_snack(cx);
-                            }
+                        this.update(cx, |view, cx| {
+                            view.hovered = *hovered;
+                            view.pause(cx);
                         });
                     })
-                    .when_some(snack.icon, |el, icon| el.child(Icon::new(icon, c.text)))
-                    .child(text(child_id(&id, "text"), snack.text.clone()))
-                    .when_some(snack.detail.clone(), |el, detail| {
-                        el.child(data(child_id(&id, "detail"), detail))
-                    })
-                    .when(!snack.keys.is_empty(), |el| {
-                        el.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .mx(px(size::SPACE_2))
-                                .children(keys),
-                        )
-                    })
-                    .children(action)
-                    .child(
-                        IconButton::new(child_id(&id, "close"), IconName::Cross, "Close")
-                            .quiet()
-                            .title("Close")
-                            .on_click(move |_, _, cx| {
-                                close.update(cx, |model, cx| model.close_snack(cx));
-                            }),
-                    ),
-            )
-            .into_any_element()
+            })
+            .flex()
+            .items_center()
+            .gap(px(size::SPACE_2))
+            .py(px(size::SPACE_1))
+            .pr(px(size::SPACE_1))
+            .pl(px(size::SPACE_3))
+            .border(px(size::LINE))
+            .border_color(c.text)
+            .bg(c.surface_raised)
+            .whitespace_nowrap()
+            .when_some(snack.icon, |el, icon| el.child(Icon::new(icon, c.text)))
+            .child(text(child_id(&id, "text"), snack.text.clone()))
+            .when_some(snack.detail.clone(), |el, detail| {
+                el.child(data(child_id(&id, "detail"), detail))
+            })
+            .when(!snack.keys.is_empty(), |el| {
+                el.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .mx(px(size::SPACE_2))
+                        .children(keys),
+                )
+            })
+            .when_some(snack.tag.clone(), |el, tag| {
+                el.child(KindTag::new(child_id(&id, "tag"), tag))
+            })
+            .when_some(snack.badge.clone(), |el, badge| {
+                el.child(
+                    SizeBadge::new(child_id(&id, "badge"), badge.text, badge.over)
+                        .edited(badge.edited),
+                )
+            })
+            .when(live, |el| {
+                el.children(action).child(
+                    IconButton::new(child_id(&id, "close"), IconName::Cross, "Close")
+                        .quiet()
+                        .title("Close")
+                        .on_click(move |_, _, cx| {
+                            close.update(cx, |model, cx| model.close_snack(cx));
+                        }),
+                )
+            })
+    }
+}
+
+impl Render for SnackbarView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let now = cx.background_executor().now();
+        let motion = motion_on(cx);
+        if !running(
+            self.leaving.as_ref().map(|(_, _, at)| *at),
+            MotionToken::Exit,
+            now,
+        ) || !motion
+        {
+            self.leaving = None;
+        }
+        let place = || {
+            div()
+                .absolute()
+                .bottom(px(size::STATUSBAR_HEIGHT + size::SPACE_4))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+        };
+        let mut layer = div().absolute().size_full().top_0().left_0();
+        if let Some((snack, id, _)) = self.leaving.clone() {
+            let leaving = self.snack_box(&snack, id, false, cx);
+            layer = layer.child(place().child(leaving.with_animation(
+                ElementId::NamedInteger("snackbar-exit".into(), id),
+                animation(MotionToken::Exit, true),
+                |el, t| el.opacity(1.0 - t).mb(px(-6.0 * t)),
+            )));
+        }
+        if let Some((snack, id, at)) = self.shown.clone() {
+            let shown = self.snack_box(&snack, id, true, cx);
+            let entering = motion && running(Some(at), MotionToken::Enter, now);
+            layer = layer.child(place().map(|el| {
+                if entering {
+                    el.child(shown.with_animation(
+                        ElementId::NamedInteger("snackbar-enter".into(), id),
+                        animation(MotionToken::Enter, false),
+                        |el, t| el.opacity(t).mb(px(-6.0 * (1.0 - t))),
+                    ))
+                } else {
+                    el.child(shown)
+                }
+            }));
+        }
+        layer
     }
 }

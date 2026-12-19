@@ -4,11 +4,24 @@
 //!
 //! # How a section joins
 //!
-//! A section is a function in its own file under `src/screens/settings/` that returns the
-//! rows of the section ([`row`] for each one). It joins with 1 line: its entry in [`SECTIONS`]
-//! gets `Some(the function)`. A section with `None` shows its name only.
+//! A section is a view in its own file under `src/screens/settings/` that implements
+//! [`Section`]: it keeps its own state (text inputs, lists that it reads from the app,
+//! subscriptions) and draws its rows with [`row`]. Settings builds it the first time the user
+//! opens it and keeps it. Each section has its line in [`SECTIONS`] and its file already;
+//! a package fills only its own file. A section that draws nothing shows its title only.
 
+mod app;
+mod audio;
 mod capture;
+mod clip;
+mod games;
+mod highlights;
+mod pc_check;
+mod save;
+mod storage;
+mod subtitles;
+
+use std::collections::HashMap;
 
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Entity, FocusHandle, FontWeight,
@@ -17,43 +30,85 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 
-use crate::kit::{self, Help, InfoBar, KeysList, MarkKind, ScrollArea, StyleExt as _, data, text};
-use crate::model::AppModel;
-use crate::shell::{AppView, SETTINGS, ScreenEntry, StatusBar};
+pub use capture::CaptureSection;
+
+use crate::kit::{self, Help, InfoBar, MarkKind, ScrollArea, StyleExt as _, text};
+use crate::model::{AppModel, PartKind};
+use crate::shell::{AppView, Route, Screen, ScreenEntry, ScreenId};
 use crate::theme::{font, size, theme};
 
-/// The entry of Settings in [`crate::shell::SCREENS`].
-pub const ENTRY: ScreenEntry = ScreenEntry {
-    id: SETTINGS,
-    tab: Some("Settings"),
-    key_hint: Some("Ctrl+,"),
-    build,
-};
-
-/// The rows of one section: the model, the window, the app.
-pub type SectionRows = fn(&Entity<AppModel>, &mut Window, &mut App) -> Vec<AnyElement>;
-
-/// The sections of Settings, in the order of the list (spec sections 20.4 and 21.4), each
-/// with the function of its rows once a package has ported it.
-pub const SECTIONS: &[(&str, Option<SectionRows>)] = &[
-    ("Clip", None),
-    ("Capture", Some(capture::rows)),
-    ("Audio", None),
-    ("Save", None),
-    ("Storage", None),
-    ("Games", None),
-    ("Highlights", None),
-    ("Subtitles", None),
-    ("PC check", None),
-    ("App", None),
-];
-
 /// The keys of the Keys list of Settings.
-const KEYS: [(&str, &str); 4] = [
+const KEYS: &[(&str, &str)] = &[
     ("Tab", "Next"),
     ("Up/Down", "Section"),
     ("Q", "Queue"),
     ("Ctrl+1", "Library"),
+];
+
+/// The entry of Settings in [`crate::shell::SCREENS`].
+pub const ENTRY: ScreenEntry = ScreenEntry::of::<SettingsView>(
+    ScreenId::Settings,
+    Some("Settings"),
+    Some("Ctrl+,"),
+    "Settings",
+    KEYS,
+);
+
+/// A section of Settings: a view with its own state, built once and kept.
+pub trait Section: Render + Sized {
+    /// The view of the section.
+    fn new(
+        model: Entity<AppModel>,
+        app: Entity<AppView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self;
+}
+
+/// Builds the view of a section.
+type BuildSection = fn(&Entity<AppModel>, &Entity<AppView>, &mut Window, &mut App) -> AnyView;
+
+/// One section of Settings.
+#[derive(Clone, Copy)]
+pub struct SectionEntry {
+    /// The name in the list, for example `PC check`.
+    pub name: &'static str,
+    build: BuildSection,
+}
+
+impl SectionEntry {
+    /// The entry of the section view `V` with the name `name`.
+    pub const fn of<V: Section>(name: &'static str) -> Self {
+        Self {
+            name,
+            build: build_section::<V>,
+        }
+    }
+}
+
+fn build_section<V: Section>(
+    model: &Entity<AppModel>,
+    app: &Entity<AppView>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    let (model, app) = (model.clone(), app.clone());
+    cx.new(|cx| V::new(model, app, window, cx)).into()
+}
+
+/// The sections of Settings, in the order of the list (spec sections 20.4 and 21.4). Each line
+/// is 1 section.
+pub const SECTIONS: &[SectionEntry] = &[
+    SectionEntry::of::<clip::ClipSection>("Clip"),
+    SectionEntry::of::<capture::CaptureSection>("Capture"),
+    SectionEntry::of::<audio::AudioSection>("Audio"),
+    SectionEntry::of::<save::SaveSection>("Save"),
+    SectionEntry::of::<storage::StorageSection>("Storage"),
+    SectionEntry::of::<games::GamesSection>("Games"),
+    SectionEntry::of::<highlights::HighlightsSection>("Highlights"),
+    SectionEntry::of::<subtitles::SubtitlesSection>("Subtitles"),
+    SectionEntry::of::<pc_check::PcCheckSection>("PC check"),
+    SectionEntry::of::<app::AppSection>("App"),
 ];
 
 /// The address part of a section: `pc-check` for `PC check`.
@@ -64,21 +119,8 @@ pub fn slug(name: &str) -> String {
 /// The index of the section of `slug`, else `Clip`.
 pub fn section_index(slug_name: Option<&str>) -> usize {
     slug_name
-        .and_then(|wanted| SECTIONS.iter().position(|(name, _)| slug(name) == wanted))
+        .and_then(|wanted| SECTIONS.iter().position(|entry| slug(entry.name) == wanted))
         .unwrap_or(0)
-}
-
-fn build(
-    model: &Entity<AppModel>,
-    argument: Option<SharedString>,
-    app: &Entity<AppView>,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyView {
-    let model = model.clone();
-    let app = app.clone();
-    cx.new(|cx| SettingsView::new(model, app, argument.as_deref(), window, cx))
-        .into()
 }
 
 /// The Settings screen.
@@ -86,24 +128,25 @@ pub struct SettingsView {
     model: Entity<AppModel>,
     app: Entity<AppView>,
     section: usize,
+    sections: HashMap<usize, AnyView>,
     nav: Vec<FocusHandle>,
     config_path: Option<SharedString>,
+    start_test: bool,
+    start_change: bool,
     _observe: Subscription,
 }
 
-impl SettingsView {
-    /// Settings on the section of `slug` (`None`: `Clip`).
-    pub fn new(
+impl Screen for SettingsView {
+    fn new(
         model: Entity<AppModel>,
         app: Entity<AppView>,
-        slug: Option<&str>,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let observe = cx.observe(&model, |_, _, cx| cx.notify());
-        let path = model.read(cx).call(cx, |backend| Ok(backend.config_path()));
+        let observe = AppModel::observe(&model, PartKind::Config, cx, |_, cx| cx.notify());
+        let path = model.read(cx).call(cx, |app| app.backend().config_path());
         cx.spawn(async move |this, cx| {
-            if let Ok(Some(path)) = path.await {
+            if let Some(path) = path.await {
                 this.update(cx, |view, cx| {
                     view.config_path = Some(path.display().to_string().into());
                     cx.notify();
@@ -112,40 +155,94 @@ impl SettingsView {
             }
         })
         .detach();
+        // The version is the data item of the status bar (after the shell opened the screen).
+        let version_app = app.clone();
+        cx.defer(move |cx| {
+            version_app.update(cx, |app, cx| {
+                app.set_status_data(
+                    ScreenId::Settings,
+                    Some(format!("fn8 {}", env!("CARGO_PKG_VERSION")).into()),
+                    cx,
+                );
+            });
+        });
         Self {
             model,
             app,
-            section: section_index(slug),
+            section: 0,
+            sections: HashMap::new(),
             nav: SECTIONS
                 .iter()
                 .enumerate()
-                .map(|(index, _)| cx.focus_handle().tab_stop(index == section_index(slug)))
+                .map(|(index, _)| cx.focus_handle().tab_stop(index == 0))
                 .collect(),
             config_path: None,
+            start_test: false,
+            start_change: false,
             _observe: observe,
         }
     }
 
+    fn open(&mut self, route: &Route, _window: &mut Window, cx: &mut Context<Self>) {
+        if let Route::Settings {
+            section,
+            test,
+            change,
+        } = route
+        {
+            self.start_test = *test;
+            self.start_change = *change;
+            self.select(section_index(section.as_deref()), cx);
+        }
+    }
+}
+
+impl SettingsView {
     /// The open section.
     pub fn section(&self) -> &'static str {
-        SECTIONS[self.section].0
+        SECTIONS[self.section].name
     }
 
-    /// Open the section at `index`.
-    pub fn open(&mut self, index: usize, cx: &mut Context<Self>) {
+    /// The route asked to start the test of the save key (the section `Clip` reads it).
+    pub fn start_test(&self) -> bool {
+        self.start_test
+    }
+
+    /// The route asked to start the change of the save key (the section `Clip` reads it).
+    pub fn start_change(&self) -> bool {
+        self.start_change
+    }
+
+    fn select(&mut self, index: usize, cx: &mut Context<Self>) {
         let index = index % SECTIONS.len();
         self.nav[self.section] = self.nav[self.section].clone().tab_stop(false);
         self.section = index;
         self.nav[index] = self.nav[index].clone().tab_stop(true);
-        let slug = SharedString::from(slug(SECTIONS[index].0));
-        self.app
-            .update(cx, |app, _| app.keep_settings_section(slug));
         cx.notify();
     }
 
-    fn sidebar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Open the section at `index` (a click or an arrow key in the list).
+    pub fn open_section(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.select(index, cx);
+        let slug = SharedString::from(slug(SECTIONS[self.section].name));
+        self.app
+            .update(cx, |app, _| app.keep_settings_section(slug));
+    }
+
+    /// The view of the open section: built the first time, then kept.
+    fn section_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyView {
+        if let Some(view) = self.sections.get(&self.section) {
+            return view.clone();
+        }
+        let view = (SECTIONS[self.section].build)(&self.model, &self.app, window, cx);
+        self.sections.insert(self.section, view.clone());
+        view
+    }
+
+    fn sidebar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = theme(cx).colors;
-        let items = SECTIONS.iter().enumerate().map(|(index, (name, _))| {
+        let items = SECTIONS.iter().enumerate().map(|(index, entry)| {
+            let name = entry.name;
             let current = index == self.section;
             let this = cx.entity();
             let keys = cx.entity();
@@ -155,7 +252,7 @@ impl SettingsView {
                 .id(id.clone())
                 .debug_selector(|| id.to_string())
                 .role(Role::Link)
-                .aria_label(*name)
+                .aria_label(name)
                 .aria_selected(current)
                 .track_focus(&focus)
                 .relative()
@@ -175,12 +272,12 @@ impl SettingsView {
                             .text_color(c.text)
                             .font_weight(FontWeight::BOLD)
                     } else {
-                        el.border_color(crate::kit::transparent())
+                        el.border_color(kit::transparent())
                             .text_color(c.text_secondary)
                             .hover(|s| s.bg(c.surface_hover).text_color(c.text))
                     }
                 })
-                .on_click(move |_, _, cx| this.update(cx, |view, cx| view.open(index, cx)))
+                .on_click(move |_, _, cx| this.update(cx, |view, cx| view.open_section(index, cx)))
                 .on_key_down(move |event, window, cx| {
                     let step = match kit::key(event) {
                         Some("down") => 1,
@@ -190,11 +287,11 @@ impl SettingsView {
                     cx.stop_propagation();
                     keys.update(cx, |view, cx| {
                         let next = (view.section + step) % SECTIONS.len();
-                        view.open(next, cx);
+                        view.open_section(next, cx);
                         window.focus(&view.nav[next], cx);
                     });
                 })
-                .child(text(SharedString::from(format!("{id}-name")), *name))
+                .child(text(SharedString::from(format!("{id}-name")), name))
                 .children(kit::focus_ring(&focus, 0.0, kit::Look::Rest, window, cx))
         });
         div()
@@ -230,15 +327,9 @@ impl SettingsView {
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = theme(cx).colors;
-        let (name, rows) = SECTIONS[self.section];
-        let model = self.model.read(cx);
-        let ready = model.config().is_some();
-        let not_saved = model.config_not_saved();
-        let keys_open = model.keys_open();
-        let rows = match rows {
-            Some(rows) if ready => rows(&self.model, window, cx),
-            _ => Vec::new(),
-        };
+        let name = SECTIONS[self.section].name;
+        let not_saved = self.model.read(cx).config_not_saved(cx);
+        let section = self.section_view(window, cx);
         let sidebar = self.sidebar(window, cx);
         let group = div()
             .id("settings-group")
@@ -268,42 +359,22 @@ impl Render for SettingsView {
                         .tip("fn8 cannot write the settings file."),
                 )
             })
-            .children(rows);
+            .child(section);
         div()
             .id("settings")
             .size_full()
             .flex()
-            .flex_col()
+            .child(sidebar)
             .child(
-                div().flex().flex_1().min_h_0().child(sidebar).child(
-                    div().flex().flex_1().min_w_0().child(
-                        ScrollArea::new("settings-pane").child(
-                            div()
-                                .px(px(size::SPACE_6))
-                                .py(px(size::SPACE_2))
-                                .child(group),
-                        ),
+                div().flex().flex_1().min_w_0().child(
+                    ScrollArea::new("settings-pane").child(
+                        div()
+                            .px(px(size::SPACE_6))
+                            .py(px(size::SPACE_2))
+                            .child(group),
                     ),
                 ),
             )
-            .when(keys_open, |el| {
-                el.child(
-                    div()
-                        .absolute()
-                        .right(px(size::SPACE_2))
-                        .bottom(px(size::STATUSBAR_HEIGHT + size::SPACE_2))
-                        .child(KeysList::new(
-                            "keys-list",
-                            KEYS.iter()
-                                .map(|(key, action)| ((*key).into(), (*action).into()))
-                                .collect(),
-                        )),
-                )
-            })
-            .child(StatusBar::new(self.model.clone(), "Settings").data(data(
-                "version",
-                format!("fn8 {}", env!("CARGO_PKG_VERSION")),
-            )))
     }
 }
 
