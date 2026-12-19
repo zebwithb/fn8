@@ -2674,6 +2674,39 @@ button.game-remove:hover {
   color: var(--text-secondary);
 }
 
+/* The menu `More` of a row (WP-MD7): the last column, 24 px, at the right of the switch. */
+.game-more > .icon-btn {
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  padding: 0;
+}
+
+.game-more > .icon-btn:hover,
+.game-more > .icon-btn[aria-expanded="true"] {
+  background: var(--inv);
+  color: var(--on-inv);
+}
+
+/* The panel `Settings` of a game (WP-MD7): a head in the place of the head of the index, then
+   one settings row for each setting of the game. */
+.game-panel {
+  display: flex;
+  flex-direction: column;
+}
+
+.game-panel .game-head .setting-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.game-panel-name {
+  overflow: hidden;
+  font: var(--font-body-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* ---------- First run ---------- */
 
 .firstrun {

@@ -1,13 +1,15 @@
 //! The settings of one run: the config file values with the flags on top.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::Context;
+use fn8_games::{Entry, paths};
 use fn8_types::Ticks;
 use fn8_types::config::{
     AudioConfig, AudioSource, BufferMode, CaptureMode, ClipEncode, Config, EncodeProfile,
-    GamesConfig, HighlightsConfig, KeyChord, SizeRule,
+    GameOverride, GamesConfig, HighlightsConfig, KeyChord, SizeRule,
 };
 use toml_edit::{DocumentMut, Item, Table, value};
 
@@ -22,7 +24,9 @@ pub const DESKTOP_NAME: &str = "Desktop";
 /// Everything one run of `fn8.exe` needs to know.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RunSettings {
-    /// Game detection rules of the config. `--game` adds its exe to `allow`.
+    /// Game detection rules of the config. `--game` adds its exe to `allow`. A field of
+    /// `overrides` that a flag sets (`--seconds`, `--mic`, `--discord`) is gone: the flag wins
+    /// for each game.
     pub games: GamesConfig,
     /// Window or monitor capture: `capture.mode`, or `--capture`.
     pub capture_mode: CaptureMode,
@@ -202,6 +206,24 @@ pub fn resolve(
     {
         games.allow.push(exe.clone());
     }
+    for (key, own) in &mut games.overrides {
+        if let Some(seconds) = own.clip_seconds {
+            anyhow::ensure!(
+                (1..=crate::cli::MAX_SECONDS).contains(&seconds),
+                "games.overrides.\"{key}\".clip_seconds in the config must be 1 to {}",
+                crate::cli::MAX_SECONDS
+            );
+        }
+        if args.seconds.is_some() {
+            own.clip_seconds = None;
+        }
+        if args.mic.is_some() {
+            own.microphone = None;
+        }
+        if args.discord.is_some() {
+            own.discord_voice = None;
+        }
+    }
     Ok(RunSettings {
         games,
         capture_mode: args.capture.unwrap_or(config.capture.mode),
@@ -292,6 +314,51 @@ pub fn size_limit(encode: &ClipEncode) -> Option<u64> {
     }
 }
 
+/// The override for the program `exe` at `path` (`ArmedGame::exe`, `ArmedGame::path`): the
+/// fields of each key of `overrides` that fits it, merged field by field. A key fits by the
+/// rule of an entry of `games.allow` ([`Entry`]): a file name fits each program with that file
+/// name (no case), an absolute path fits that program and each program below that folder; a
+/// key of another form fits nothing. Each field comes from the most specific key that sets it:
+/// the exact program path, then the file name, then the folders, the deepest first. A key
+/// without a field shadows nothing. No fitting key: the empty override.
+pub fn game_override(
+    overrides: &BTreeMap<String, GameOverride>,
+    exe: &str,
+    path: &str,
+) -> GameOverride {
+    let path = paths::normalize(path);
+    let exe = if exe.trim().is_empty() {
+        paths::last_part(&path).to_owned()
+    } else {
+        exe.trim().to_lowercase()
+    };
+    // (2, _) the program itself, (1, _) its file name, (0, depth) a folder above it.
+    let mut fitting: Vec<((u8, usize), &GameOverride)> = overrides
+        .iter()
+        .filter_map(|(key, own)| {
+            let entry = Entry::new(key)?;
+            if !entry.fits(&exe, &path) {
+                return None;
+            }
+            let rank = match &entry {
+                Entry::Path(program) if *program == path => (2, program.len()),
+                Entry::Exe(_) => (1, 0),
+                Entry::Path(folder) => (0, folder.len()),
+            };
+            Some((rank, own))
+        })
+        .collect();
+    fitting.sort_by_key(|&(rank, _)| std::cmp::Reverse(rank));
+    let mut merged = GameOverride::default();
+    for (_, own) in fitting {
+        merged.clip_seconds = merged.clip_seconds.or(own.clip_seconds);
+        merged.profile = merged.profile.or(own.profile);
+        merged.microphone = merged.microphone.or(own.microphone);
+        merged.discord_voice = merged.discord_voice.or(own.discord_voice);
+    }
+    merged
+}
+
 impl RunSettings {
     /// The size limit of a clip, or `None` when the size rule has no limit ([`size_limit`]).
     pub fn limit_bytes(&self) -> Option<u64> {
@@ -325,6 +392,43 @@ impl RunSettings {
             }
             SizeRule::Quality(q) => format!("quality {q}, no size limit"),
         }
+    }
+
+    /// The settings for the game with the program file name `exe` at `path`: these settings
+    /// with the fields of its override ([`game_override`]) on top. The size limit and the
+    /// Advanced settings stay global. The second value names each field that the override
+    /// changed, for the log line of the arm (`clip 60 s`, `mic off`): empty when the game
+    /// records with the global settings.
+    pub fn for_game(&self, exe: &str, path: &str) -> (RunSettings, Vec<String>) {
+        let mut out = self.clone();
+        let mut changed = Vec::new();
+        let own = game_override(&self.games.overrides, exe, path);
+        let word = |on: bool| if on { "on" } else { "off" };
+        if let Some(seconds) = own.clip_seconds
+            && seconds != out.seconds
+        {
+            out.seconds = seconds;
+            changed.push(format!("clip {seconds} s"));
+        }
+        if let Some(profile) = own.profile
+            && profile != out.profile
+        {
+            out.profile = profile;
+            changed.push(format!("profile {profile:?}"));
+        }
+        if let Some(on) = own.microphone
+            && on != out.audio.microphone
+        {
+            out.audio.microphone = on;
+            changed.push(format!("mic {}", word(on)));
+        }
+        if let Some(on) = own.discord_voice
+            && on != out.audio.discord_voice
+        {
+            out.audio.discord_voice = on;
+            changed.push(format!("Discord voice {}", word(on)));
+        }
+        (out, changed)
     }
 }
 
@@ -839,5 +943,261 @@ mod tests {
         let mut defaults = Config::default();
         defaults.capture.buffer_mode = BufferMode::Off;
         assert_eq!(fresh, defaults);
+    }
+
+    const HADES: &str = r"D:\SteamLibrary\steamapps\common\Hades II\Hades2.exe";
+    const HADES_FOLDER: &str = r"D:\SteamLibrary\steamapps\common\Hades II";
+    const CS2: &str = r"D:\SteamLibrary\steamapps\common\Counter-Strike 2\game\bin\win64\cs2.exe";
+
+    fn seconds_of(seconds: u32) -> GameOverride {
+        GameOverride {
+            clip_seconds: Some(seconds),
+            ..GameOverride::default()
+        }
+    }
+
+    /// WP-MD7: a game with no override records with the global settings. A partial override
+    /// changes only its fields, and the line of the arm names only the fields that differ.
+    /// After a reset (the key is gone) the game records with the global settings again.
+    #[test]
+    fn a_game_override_replaces_only_its_fields() {
+        let mut config = Config::default();
+        let global = settings(&config);
+        assert_eq!(
+            global.for_game("Hades2.exe", HADES),
+            (global.clone(), Vec::<String>::new())
+        );
+
+        config.games.overrides.insert(
+            HADES_FOLDER.into(),
+            GameOverride {
+                clip_seconds: Some(90),
+                microphone: Some(false),
+                ..GameOverride::default()
+            },
+        );
+        let s = settings(&config);
+        let (hades, changed) = s.for_game("Hades2.exe", HADES);
+        assert_eq!(changed, ["clip 90 s", "mic off"]);
+        let mut expected = s.clone();
+        expected.seconds = 90;
+        expected.audio.microphone = false;
+        assert_eq!(hades, expected);
+        assert_eq!(
+            hades.limit_bytes(),
+            Some(20_000_000),
+            "the limit stays global"
+        );
+        assert_eq!(
+            s.for_game("cs2.exe", CS2),
+            (s.clone(), Vec::<String>::new())
+        );
+
+        // A field with the global value changes nothing, so the line does not name it.
+        let hades_own = config.games.overrides.get_mut(HADES_FOLDER).unwrap();
+        hades_own.profile = Some(EncodeProfile::Fluid);
+        hades_own.discord_voice = Some(true);
+        assert_eq!(
+            settings(&config).for_game("Hades2.exe", HADES).1,
+            ["clip 90 s", "mic off"]
+        );
+
+        config.games.overrides.clear();
+        let reset = settings(&config);
+        assert_eq!(reset.for_game("Hades2.exe", HADES).0, reset);
+    }
+
+    /// WP-MD7: a key fits like an entry of `games.allow`. A file name (no case) wins over a
+    /// folder, the deepest folder wins over a folder above it, a folder fits at a folder border
+    /// only, and a relative path fits nothing.
+    #[test]
+    fn the_key_of_a_game_override_fits_like_an_entry_of_allow() {
+        let mut map = BTreeMap::new();
+        map.insert("HADES2.EXE".to_string(), seconds_of(15));
+        map.insert(
+            r"d:/steamlibrary/steamapps/common".to_string(),
+            seconds_of(45),
+        );
+        map.insert(HADES_FOLDER.to_string(), seconds_of(60));
+        map.insert(r"Games\Hades II".to_string(), seconds_of(99));
+        let seconds = |exe: &str, path: &str| game_override(&map, exe, path).clip_seconds;
+        assert_eq!(seconds("hades2.exe", HADES), Some(15));
+        assert_eq!(
+            seconds("", HADES),
+            Some(15),
+            "no file name: the last part of the path"
+        );
+        let tool = r"D:\SteamLibrary\steamapps\common\Hades II\tools\Launcher.exe";
+        assert_eq!(seconds("Launcher.exe", tool), Some(60));
+        assert_eq!(seconds("cs2.exe", CS2), Some(45));
+        let demo = r"D:\SteamLibrary\steamapps\common\Hades II Demo\Demo.exe";
+        assert_eq!(seconds("Demo.exe", demo), Some(45));
+        assert_eq!(
+            seconds("Celeste.exe", r"E:\Games\Celeste\Celeste.exe"),
+            None
+        );
+    }
+
+    /// WP-MD7: the keys that fit one game merge field by field. A folder key with the length
+    /// and a file-name key with the microphone give both. For the same field the full program
+    /// path beats the file name, and the file name beats a folder. A key with no field (an
+    /// empty override) shadows nothing.
+    #[test]
+    fn the_keys_of_one_game_merge_field_by_field() {
+        let mut map = BTreeMap::new();
+        map.insert(HADES_FOLDER.to_string(), seconds_of(90));
+        map.insert(
+            "hades2.exe".to_string(),
+            GameOverride {
+                microphone: Some(false),
+                clip_seconds: Some(45),
+                ..GameOverride::default()
+            },
+        );
+        let both = game_override(&map, "Hades2.exe", HADES);
+        assert_eq!(
+            (both.clip_seconds, both.microphone),
+            (Some(45), Some(false))
+        );
+        map.get_mut("hades2.exe").unwrap().clip_seconds = None;
+        let both = game_override(&map, "Hades2.exe", HADES);
+        assert_eq!(
+            both,
+            GameOverride {
+                clip_seconds: Some(90),
+                microphone: Some(false),
+                ..GameOverride::default()
+            }
+        );
+
+        map.insert(
+            HADES.to_lowercase().replace('\\', "/"),
+            GameOverride {
+                microphone: Some(true),
+                ..GameOverride::default()
+            },
+        );
+        let program = game_override(&map, "Hades2.exe", HADES);
+        assert_eq!(
+            (program.clip_seconds, program.microphone),
+            (Some(90), Some(true)),
+            "the full path beats the file name"
+        );
+
+        let mut shadow = BTreeMap::new();
+        shadow.insert(HADES_FOLDER.to_string(), seconds_of(60));
+        shadow.insert(HADES.to_string(), GameOverride::default());
+        shadow.insert("hades2.exe".to_string(), GameOverride::default());
+        assert_eq!(
+            game_override(&shadow, "Hades2.exe", HADES).clip_seconds,
+            Some(60)
+        );
+        assert_eq!(
+            game_override(&BTreeMap::new(), "Hades2.exe", HADES),
+            GameOverride::default()
+        );
+    }
+
+    /// WP-MD7: a flag wins over the override of each game. A bad length in an override fails
+    /// the config, as a bad `clip.seconds` does.
+    #[test]
+    fn flags_win_over_a_game_override_and_a_bad_length_fails() {
+        let mut config = Config::default();
+        config.games.overrides.insert(
+            "cs2.exe".into(),
+            GameOverride {
+                clip_seconds: Some(90),
+                profile: Some(EncodeProfile::Sharp),
+                microphone: Some(false),
+                discord_voice: Some(false),
+            },
+        );
+        let args = Args {
+            seconds: Some(20),
+            mic: Some(true),
+            ..Args::default()
+        };
+        let s = resolve(&config, &args, env, same).unwrap();
+        let (cs2, changed) = s.for_game("cs2.exe", CS2);
+        assert_eq!(
+            (
+                cs2.seconds,
+                cs2.profile,
+                cs2.audio.microphone,
+                cs2.audio.discord_voice
+            ),
+            (20, EncodeProfile::Sharp, true, false)
+        );
+        assert_eq!(changed, ["profile Sharp", "Discord voice off"]);
+
+        for bad in [0, crate::cli::MAX_SECONDS + 1] {
+            config
+                .games
+                .overrides
+                .get_mut("cs2.exe")
+                .unwrap()
+                .clip_seconds = Some(bad);
+            let err = resolve(&config, &Args::default(), env, same).unwrap_err();
+            assert!(
+                format!("{err:#}").contains("games.overrides.\"cs2.exe\".clip_seconds"),
+                "{err:#}"
+            );
+        }
+    }
+
+    /// WP-MD7, the behavior of a reload: the recorder compares the settings of the armed game
+    /// before and after (`LiveController::reload`). A change of the override of the armed
+    /// game plans like the same change of the global setting: a new length starts the buffer
+    /// again (after a running save, so a clip that saves keeps its length), a new microphone
+    /// restarts only the audio. A change of the override of another game changes nothing now,
+    /// and the next arm of that game takes it.
+    #[test]
+    fn a_reload_with_a_changed_override_plans_like_a_global_change() {
+        let mut config = Config::default();
+        config
+            .games
+            .overrides
+            .insert(HADES_FOLDER.into(), seconds_of(60));
+        let running = settings(&config).for_game("Hades2.exe", HADES).0;
+        assert_eq!(running.seconds, 60);
+
+        let mut other = config.clone();
+        other
+            .games
+            .overrides
+            .insert("cs2.exe".into(), seconds_of(120));
+        let global = settings(&other);
+        let same_game = global.for_game("Hades2.exe", HADES).0;
+        assert_eq!(
+            ReloadPlan::between(&running, &same_game),
+            ReloadPlan::default()
+        );
+        assert_eq!(same_game.seconds, 60);
+        assert_eq!(global.for_game("cs2.exe", CS2).0.seconds, 120);
+
+        let mut longer = config.clone();
+        longer
+            .games
+            .overrides
+            .insert(HADES_FOLDER.into(), seconds_of(90));
+        let plan =
+            ReloadPlan::between(&running, &settings(&longer).for_game("Hades2.exe", HADES).0);
+        assert!(plan.rebuild && plan.ring_length, "{plan:?}");
+
+        let mut quiet = config.clone();
+        quiet
+            .games
+            .overrides
+            .get_mut(HADES_FOLDER)
+            .unwrap()
+            .microphone = Some(false);
+        let plan = ReloadPlan::between(&running, &settings(&quiet).for_game("Hades2.exe", HADES).0);
+        assert!(plan.restart_audio && !plan.rebuild, "{plan:?}");
+
+        let mut reset = config.clone();
+        reset.games.overrides.clear();
+        let back = settings(&reset).for_game("Hades2.exe", HADES).0;
+        assert_eq!(back.seconds, 30);
+        assert!(ReloadPlan::between(&running, &back).rebuild);
     }
 }

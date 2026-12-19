@@ -21,6 +21,8 @@
 //!   ([`Reason`] names the rule). [`Reason::wants_scan`] tells when a new scan can name a
 //!   program that the index does not know. [`GameIndex::offers_to_add`] tells if the menu of
 //!   `Add game` in the app lists a program.
+//! - [`Entry`]: one entry of `games.allow` or `games.deny` (or a key of `games.overrides`):
+//!   [`Entry::new`] parses the config text, [`Entry::fits`] compares it with a program.
 //! - [`can_be_library`]`(folder, &`[`PcFolders`]`)`: the rule for an entry of
 //!   `games.folders`. It refuses a drive root, the Windows folder, a folder that holds Program
 //!   Files, ProgramData or the profile, and the folders of the user (Desktop, Documents, ...).
@@ -43,7 +45,7 @@ mod scan;
 mod vdf;
 
 pub use folders::{PcFolders, can_be_library};
-pub use index::{Decision, GameIndex, Reason};
+pub use index::{Decision, Entry, GameIndex, Reason};
 pub use index_file::IndexFile;
 pub use names::{MAX_NAME_CHARS, exe_stem, safe_name};
 pub use scan::{Game, Scan, Source, scan};
