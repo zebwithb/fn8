@@ -314,7 +314,7 @@ mod tests {
     #[test]
     fn bitrate_streams_fit_the_limit() {
         for limit in [MB20, MB50] {
-            for seconds in [5, 15, 30, 60, 120] {
+            for seconds in [5, 15, 30, 60, 120, 180, 240, 300] {
                 let video = video_bitrate(limit, seconds, DEFAULT_AUDIO_BITRATE).unwrap();
                 let stream_bytes =
                     (u64::from(video) + u64::from(DEFAULT_AUDIO_BITRATE)) * u64::from(seconds) / 8;
@@ -434,6 +434,15 @@ mod tests {
         );
         assert_eq!(
             pick_output(1920, 1080, bitrate, OutputRule::auto(60), FLUID),
+            out(1280, 720, 30)
+        );
+        // 5 min (300 s) in 20 MB is below both floors; in 50 MB it matches 120 s in 20 MB.
+        let b20_5m = video_bitrate(MB20, 300, DEFAULT_AUDIO_BITRATE).unwrap();
+        assert!(pick_output(1920, 1080, b20_5m, OutputRule::auto(60), FLUID).below_quality_floor);
+        let b50_5m = video_bitrate(MB50, 300, DEFAULT_AUDIO_BITRATE).unwrap();
+        assert!(pick_output(1920, 1080, b50_5m, OutputRule::auto(60), CLASSIC).below_quality_floor);
+        assert_eq!(
+            pick_output(1920, 1080, b50_5m, OutputRule::auto(60), FLUID),
             out(1280, 720, 30)
         );
     }
