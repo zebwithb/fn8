@@ -1,8 +1,10 @@
-"""Makes the two fn8 confirmation sounds and checks them.
+"""Makes the three fn8 confirmation sounds and checks them.
 
 Output (owner choice, 2026-12-04: "soft retro is the best one"):
     assets/sounds/saved.wav   soft retro: a filtered triangle wave, two low "bloop" notes that go up (G4, C5)
     assets/sounds/error.wav   the same style, lower and going down (A3, E3), so it is clearly different
+    assets/sounds/mark.wav    the save sound 1.5 times higher (D5, G5), same timing (owner choice, 2026-12-19:
+                              the mark key plays it at half the save volume, so a mark sounds different from a save)
 
 Format: 48 kHz, 16-bit, mono. Limits (the script fails if one is exceeded):
     length  200 ms or shorter
@@ -35,6 +37,10 @@ MAX_PEAK_SAMPLE = int(FULL_SCALE * 10 ** (MAX_PEAK_DBFS / 20))
 MAX_EDGE_SAMPLE = 64
 # The save sound must have at least this many times the zero crossings of the error sound.
 MIN_PITCH_RATIO = 2.0
+# The pitch of the mark sound against the save sound (the owner heard ffmpeg `asetrate=48000*1.5`).
+MARK_PITCH = 1.5
+# The mark sound must have at least this many times the zero crossings of the save sound.
+MIN_MARK_RATIO = 1.3
 
 OUT_DIR = Path(__file__).resolve().parents[2] / "assets" / "sounds"
 
@@ -96,14 +102,15 @@ def to_pcm(samples: list[float], peak_dbfs: float = TARGET_PEAK_DBFS) -> list[in
     return [round(value * scale) for value in samples]
 
 
-def saved_sound() -> list[int]:
+def saved_sound(pitch: float = 1.0) -> list[int]:
     """Soft retro: G4 then C5 (a rising fourth), triangle waves through a 2.2 kHz low-pass.
 
-    The peak level is the one the owner heard in the preview (-7.6 dBFS).
+    The peak level is the one the owner heard in the preview (-7.6 dBFS). `pitch` multiplies the notes
+    and the low-pass (the mark sound: `MARK_PITCH`); the timing stays.
     """
-    first = triangle_note(0.090, 392.00, attack=0.004, decay_tau=0.035)
-    second = triangle_note(0.110, 523.25, attack=0.004, decay_tau=0.035)
-    return to_pcm(fade_out(lowpass(mix([(0.000, first), (0.060, second)], seconds=0.170), 2200)), peak_dbfs=-7.6)
+    first = triangle_note(0.090, 392.00 * pitch, attack=0.004, decay_tau=0.035)
+    second = triangle_note(0.110, 523.25 * pitch, attack=0.004, decay_tau=0.035)
+    return to_pcm(fade_out(lowpass(mix([(0.000, first), (0.060, second)], seconds=0.170), 2200 * pitch)), peak_dbfs=-7.6)
 
 
 def error_sound() -> list[int]:
@@ -157,20 +164,26 @@ def check_file(path: Path) -> list[int]:
 def main() -> int:
     saved_path = OUT_DIR / "saved.wav"
     error_path = OUT_DIR / "error.wav"
+    mark_path = OUT_DIR / "mark.wav"
     if "--check" not in sys.argv[1:]:
         write_wav(saved_path, saved_sound())
         write_wav(error_path, error_sound())
+        write_wav(mark_path, saved_sound(MARK_PITCH))
 
     try:
         saved = check_file(saved_path)
         error = check_file(error_path)
+        mark = check_file(mark_path)
         ratio = zero_crossings_per_second(saved) / zero_crossings_per_second(error)
         assert ratio >= MIN_PITCH_RATIO, f"the two sounds are too similar: pitch ratio {ratio:.2f}, minimum {MIN_PITCH_RATIO}"
         print(f"pitch ratio saved/error (zero crossings): {ratio:.2f}, minimum {MIN_PITCH_RATIO}")
+        mark_ratio = zero_crossings_per_second(mark) / zero_crossings_per_second(saved)
+        assert mark_ratio >= MIN_MARK_RATIO, f"the mark sound is too close to the save sound: pitch ratio {mark_ratio:.2f}, minimum {MIN_MARK_RATIO}"
+        print(f"pitch ratio mark/saved (zero crossings): {mark_ratio:.2f}, minimum {MIN_MARK_RATIO}")
     except (AssertionError, FileNotFoundError, wave.Error) as problem:
         print(f"FAIL: {problem}")
         return 1
-    print("PASS: both sounds are inside the length and peak limits")
+    print("PASS: the 3 sounds are inside the length and peak limits")
     return 0
 
 

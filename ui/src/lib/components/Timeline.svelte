@@ -778,14 +778,26 @@
     {#each marks as mark, index (index)}
       <div class="highlight-line" style:left={percent(mark.at_ms)}></div>
     {/each}
-    {#each bookmarks as at, index (index)}
-      <button class="bookmark-tick" type="button" style:left={percent(at)} aria-label="Mark at {clock(at)}" title="Mark · {clock(at)}" onclick={() => onmark?.(at)}></button>
-    {/each}
     {#each drops as drop (drop.start_ms)}
       <div class="tl-drop" style:left={percent(drop.start_ms)} style:width={percent(drop.end_ms - drop.start_ms)}></div>
     {/each}
     {#each kept as part (part.start_ms)}
       <div class="kept" style:left={percent(part.start_ms)} style:width={percent(part.end_ms - part.start_ms)}></div>
+    {/each}
+    <!-- After `.tl-drop` and `.kept`: a removed range does not dim a mark. Out of the tab order (up to 64 marks; B and Shift+B reach them). -->
+    {#each bookmarks as at, index (index)}
+      <button
+        class="bookmark-tick"
+        type="button"
+        tabindex="-1"
+        style:left={percent(at)}
+        aria-label="Mark at {clock(at)}"
+        title="Mark · {clock(at)}"
+        onclick={(event) => {
+          event.currentTarget.blur();
+          onmark?.(at);
+        }}
+      ></button>
     {/each}
     <div class="selection" style:left={percent(edits.start_ms)} style:right={percent(durationMs - edits.end_ms)}>
       <div

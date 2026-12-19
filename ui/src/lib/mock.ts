@@ -246,6 +246,7 @@ export const SCENARIOS = [
   // Ceiling shot has an edited version, and the video of the Valorant clip of 21:12 does not play (Broken).
   "card-marks",
   // The mark key (WP-MD6): the mark key is Ctrl+F9, and the Malenia clip (60 s) has 3 marks at 0:08.5, 0:21.0 and 0:47.3.
+  // The clip Clutch 1v3 on Ascent (30 s) has subtitles, 2 kills (0:12.0, 0:19.0) and 3 marks (0:05.2, 0:14.8, 0:23.4).
   "bookmarks",
 ] as const;
 export type Scenario = (typeof SCENARIOS)[number];
@@ -665,6 +666,12 @@ export class MockBackend implements Backend {
       this.config.hotkey.bookmark_mods = 1;
       const malenia = this.clips.find((c) => c.title === "Malenia, finally");
       if (malenia) malenia.bookmarks = [8_500, 21_000, 47_300];
+      const clutch = this.clips.find((c) => c.title === "Clutch 1v3 on Ascent");
+      if (clutch) {
+        clutch.bookmarks = [5_200, 14_800, 23_400];
+        const kill = (at_ms: number) => ({ kind: "kill" as const, at_ms });
+        clutch.highlight = { label: { kind: "kills", count: 2 }, marks: [kill(12_000), kill(19_000)], listed: false, kept: false };
+      }
     }
     if (this.scenario === "versions") {
       // library-edited.html: 2 clips with an edited version for Fit 20 MB.
@@ -893,6 +900,7 @@ export class MockBackend implements Backend {
     };
     switch (this.scenario) {
       case "subtitles":
+      case "bookmarks":
         give(clutch, {});
         break;
       case "subtitles-pop":

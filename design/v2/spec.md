@@ -5478,14 +5478,14 @@ Medal has a key that marks a moment in the recording, and its editor shows the m
 
 ### 26.2 The recorder
 
-1. A press of the mark key stores the time of the press in memory: the last 64 presses, and none older than the longest ring. It writes no file. While `Sound` is on, it plays the save sound at half the volume.
+1. A press of the mark key stores the time of the press in memory: the last 64 presses, and none older than the longest ring. It writes no file. While `Sound` is on, it plays the mark sound (`assets/sounds/mark.wav`: the save sound 1.5 times higher, the owner's choice of 2026-12-19) at half the volume of the save sound. Windows plays one sound of fn8 at a time, so a mark during the save sound cuts it. A press while no buffer runs does nothing and plays nothing.
 2. A save (F8, the long key, an automatic highlight) takes the presses at its request. Each press inside the saved file (from its first frame to its end, both edges included) becomes a mark: milliseconds from the first frame (`ClipMeta.bookmarks`, the column `bookmarks` of schema 7).
 3. An export (`Save as new`) has no marks. A clip of an older version has no marks.
 
 ### 26.3 Editor: the marks on the timeline
 
-1. Each mark is a short vertical tick, 2 px wide and 12 px high, on the top edge of the video row, at the time of the mark. It has the color of the text. No new lane or panel.
-2. A tick is a button of 10 px for the pointer. A click moves the playhead to the mark. The hover makes the tick 4 px wide.
+1. Each mark is a short vertical tick, 2 px wide and 12 px high, inside the top edge of the video row, at the time of the mark. It has 2 tones like the playhead (a line of the handle color with an edge of the other tone), so it shows on each picture. It lies above the dark of a removed range. It never covers a lane above the video or the ruler. No new lane or panel.
+2. A tick is a button of 10 px for the pointer, out of the tab order. A click moves the playhead to the mark. The hover makes the tick 4 px wide.
 3. B moves the playhead to the next mark, Shift+B to the previous mark (M is `Mute player`). The Keys list gets the rows `B Next mark` and `Shift+B Previous mark` after `Shift+N`.
 4. A mark has no edit, and it is not in the exported video.
 

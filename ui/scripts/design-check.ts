@@ -1370,6 +1370,23 @@ async function malenia(page: Page) {
   await page.locator(".size-meter small", { hasText: "/20 MB" }).waitFor();
 }
 
+/** The marks of the mark key (WP-MD6) lie inside the video row, never in a lane above it or the ruler, and come after the dark of the removed ranges. */
+async function ticksInVideo(page: Page) {
+  const problem = await page.evaluate(() => {
+    const video = document.querySelector(".tl-row--video .filmstrip")?.getBoundingClientRect();
+    if (!video) return "no video row";
+    for (const tick of document.querySelectorAll(".bookmark-tick")) {
+      const box = tick.getBoundingClientRect();
+      if (box.top < video.top - 0.5 || box.bottom > video.bottom + 0.5) return `${tick.getAttribute("aria-label")}: ${box.top}-${box.bottom} px, video ${video.top}-${video.bottom} px`;
+      const dim = [...document.querySelectorAll(".tl-drop, .kept")].find((d) => d.compareDocumentPosition(tick) & Node.DOCUMENT_POSITION_PRECEDING);
+      if (dim) return `${tick.getAttribute("aria-label")} comes before .${dim.className}`;
+      if (tick.getAttribute("tabindex") !== "-1") return `${tick.getAttribute("aria-label")} is in the tab order`;
+    }
+    return null;
+  });
+  expectThat(problem === null, `mark ticks: ${problem}`);
+}
+
 const STATES: State[] = [
   {
     name: "library",
@@ -1862,9 +1879,32 @@ const STATES: State[] = [
       expectThat((await at()) === "0:08.5", `Shift+B moves the playhead to ${await at()}, not to the mark at 0:08.5`);
       await page.getByRole("button", { name: "Mark at 0:47.3" }).click();
       expectThat((await at()) === "0:47.3", `a click on the mark at 0:47.3 moves the playhead to ${await at()}`);
-      // The screenshot: each of the 3 ticks free, the playhead between 2 marks, no focus frame.
+      expectThat(
+        await page.evaluate(() => !document.activeElement?.classList.contains("bookmark-tick")),
+        "a clicked mark keeps the focus, so Space seeks again",
+      );
+      await ticksInVideo(page);
+      // The screenshot: each of the 3 ticks free, the playhead between 2 marks.
       await seekTo(page, 30_000);
-      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      await page.mouse.move(0, HEIGHT - 1);
+    },
+  },
+  {
+    name: "editor-bookmarks-lanes",
+    scenario: "bookmarks",
+    hash: CLUTCH,
+    long: true,
+    setup: async (page) => {
+      // 3 marks on a clip with the subtitle lane and the highlights lane: the ticks stay in the video row.
+      await page.locator(".tl-row--highlights .highlight-mark").first().waitFor();
+      await page.locator(".tl-row--subs .sub-bar").first().waitFor();
+      await page.locator(".bookmark-tick").nth(2).waitFor();
+      await ticksInVideo(page);
+      await seekTo(page, 0);
+      await page.keyboard.press("b");
+      const at = await page.locator(".transport-time b").textContent();
+      expectThat(at === "0:05.2", `B moves the playhead to ${at}, not to the mark at 0:05.2`);
+      await seekTo(page, 9_000);
       await page.mouse.move(0, HEIGHT - 1);
     },
   },

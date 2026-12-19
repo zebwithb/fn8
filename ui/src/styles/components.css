@@ -3816,11 +3816,13 @@ button.job-name:hover {
   pointer-events: none;
 }
 
-/* A press of the mark key (WP-MD6): a short tick that stands on the top edge of the video. The button
-   is 10 px wide for the pointer; the tick is its 2 px middle. A click moves the playhead to the mark. */
+/* A press of the mark key (WP-MD6): a short tick inside the top edge of the video row, so it never
+   covers a lane above the video or the ruler. The button is 10 px wide for the pointer; the tick is its
+   2 px middle, with the 2 tones of the playhead so that it shows on each picture. In `.tl-over` it
+   comes after `.tl-drop` and `.kept`: a removed range does not dim it. A click moves the playhead. */
 .bookmark-tick {
   position: absolute;
-  top: calc(var(--tl-top) - 12px);
+  top: var(--tl-top);
   width: 10px;
   height: 12px;
   margin-left: -5px;
@@ -3835,7 +3837,8 @@ button.job-name:hover {
   bottom: 0;
   left: 4px;
   width: 2px;
-  background: var(--text);
+  outline: var(--line) solid var(--on-handle);
+  background: var(--handle);
   content: "";
 }
 

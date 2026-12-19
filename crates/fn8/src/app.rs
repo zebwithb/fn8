@@ -86,6 +86,9 @@ use self::tray::{
 
 static SAVED_WAV: &[u8] = include_bytes!("../../../assets/sounds/saved.wav");
 static ERROR_WAV: &[u8] = include_bytes!("../../../assets/sounds/error.wav");
+/// The sound of the mark key (WP-MD6): the save sound 1.5 times higher
+/// (`design/sounds/make_sounds.py`).
+static MARK_WAV: &[u8] = include_bytes!("../../../assets/sounds/mark.wav");
 
 /// Exit code of a second `fn8.exe` while one runs.
 pub const EXIT_ALREADY_RUNNING: u8 = 2;
@@ -341,6 +344,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         failures,
         sounds,
         highlight_sounds,
+        mark_sound: Sounds::new(MARK_WAV, ERROR_WAV),
         device,
         event_tx,
         wake: Arc::clone(&wake),
@@ -1007,6 +1011,10 @@ struct LiveController {
     sounds: Option<Arc<Sounds>>,
     /// The sounds of an automatic save: only with `highlights.sound`.
     highlight_sounds: Option<Arc<Sounds>>,
+    /// The sound of the mark key: [`MARK_WAV`] as its save sound, played only while `sounds`
+    /// is on. `PlaySoundW` plays one sound for each process, so a mark during the save sound
+    /// cuts it (and a save cuts the mark sound).
+    mark_sound: Sounds,
     device: AudioDevice,
     event_tx: Sender<MainEvent>,
     wake: Arc<WakeEvent>,
@@ -1931,8 +1939,9 @@ impl LiveController {
 
     /// A press of the mark key at `time` (WP-MD6): the key test of the app, or a mark. A mark
     /// writes no file: it waits in memory for the saves whose clip holds it (no press older
-    /// than the longest ring stays), and plays the save sound at half the volume while `Sound`
-    /// is on. A press of a mark key that a reload just turned off does nothing.
+    /// than the longest ring stays), and plays the mark sound (the save sound 1.5 times higher)
+    /// at half the volume while `Sound` is on. A press while no buffer runs, or of a mark key
+    /// that a reload just turned off, does nothing and stays silent.
     fn on_bookmark_key(&mut self, time: Ticks) {
         let Some(key) = self.settings.bookmark_key else {
             return;
@@ -1945,11 +1954,15 @@ impl LiveController {
             );
             return;
         }
+        // No buffer: nothing to mark, and a press stays silent (a desktop Mouse 4 click).
+        if self.recorder.is_none() {
+            return;
+        }
         let seconds = self.settings.seconds;
         let keep = Ticks::from_secs(i64::from(seconds)) + self.ring_margin(seconds);
         self.bookmarks.push(time, keep);
-        if let Some(sounds) = &self.sounds {
-            sounds.play_saved(self.settings.volume / 2);
+        if self.sounds.is_some() {
+            self.mark_sound.play_saved(self.settings.volume / 2);
         }
         say!("Mark key {} pressed: the moment is marked.", key.label());
     }
@@ -3709,6 +3722,51 @@ mod tests {
         assert!(reason.contains("cannot make the folder"), "{reason}");
         assert!(list_rx.try_recv().is_err(), "no replace and no cap");
         assert!(library.all_highlights().unwrap().is_empty());
+    }
+
+    /// WP-MD6: an F8 save (`SaveJob`) writes the presses of the mark key inside its file to the
+    /// library row, in ms from its first frame; a press before the buffer stays out.
+    #[test]
+    fn an_f8_save_writes_its_marks_to_the_library_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Arc::new(Library::open(&dir.path().join("lib.db"), dir.path()).unwrap());
+        let (ring, tracks, last) = crate::save::tests::make_quiet_ring_clip(4);
+        let inside = last - Ticks::from_secs(2);
+        let job = SaveJob {
+            ring: Arc::new(ring),
+            tracks: Arc::new(tracks),
+            press: last,
+            wait: false,
+            library: Arc::clone(&library),
+            target: SaveTarget {
+                out_dir: dir.path().to_path_buf(),
+                game_name: "Valorant".into(),
+                seconds: 30,
+                limit_bytes: Some(20_000_000),
+                normalize: false,
+                balance: false,
+                long: false,
+            },
+            clipboard: false,
+            sounds: None,
+            volume: 0,
+            describe: false,
+            bookmarks: vec![last - Ticks::from_secs(60), inside],
+        };
+        let (report, failed) = job.run(&TracksSender::from_fn(|_| {}));
+        assert!(!failed, "{:?}", report.error);
+        let (path, _) = report.clip.expect("a clip");
+        let row = library.get(&path).unwrap().expect("the row");
+        let [mark] = row.bookmarks[..] else {
+            panic!("marks {:?}", row.bookmarks);
+        };
+        // The file ends at the last frame: the mark is 2 s (and up to 1 frame) before its end.
+        let from_end = i64::from(row.duration_ms) - i64::from(mark);
+        assert!(
+            (2_000..=2_050).contains(&from_end),
+            "mark {mark} of {} ms",
+            row.duration_ms
+        );
     }
 
     /// `Status.version` is the version of `version.json`, else the version of the crate.
