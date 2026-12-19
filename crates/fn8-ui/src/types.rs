@@ -420,7 +420,7 @@ pub enum UiEvent {
     },
     /// The tray of the recorder asks to show the window (`Open fn8`, `Settings`, a click on
     /// the icon), on `screen` when it names one. The app process handles it
-    /// (`run_with_backend`); the window never gets it.
+    /// ([`crate::AppState`]); the window never gets it.
     ShowWindow {
         /// The screen to show, or `None` for the screen that the window shows.
         screen: Option<Screen>,

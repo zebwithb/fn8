@@ -1,23 +1,22 @@
 //! The look of the native window frame: square corners and a title bar in
 //! the theme color (design v2, section 3.1).
 
-use tauri::WebviewWindow;
+use windows::Win32::Foundation::HWND;
 
 /// Set square corners, the dark or light title bar, and the caption color
-/// `--bg` (black or white) on `window`.
+/// `--bg` (black or white) on the window `hwnd`.
 ///
 /// Windows 11 rounds the corners of each window unless the window asks for
 /// `DWMWCP_DONOTROUND`. Older Windows versions ignore the attributes that
 /// they do not know, so a failure is logged and not returned.
-pub fn apply_frame_style(window: &WebviewWindow, dark: bool) -> Result<(), String> {
-    use windows::Win32::Foundation::{COLORREF, HWND};
+pub fn apply_frame_style(hwnd: HWND, dark: bool) {
+    use windows::Win32::Foundation::COLORREF;
     use windows::Win32::Graphics::Dwm::{
         DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
         DWMWCP_DONOTROUND, DWMWINDOWATTRIBUTE, DwmSetWindowAttribute,
     };
     use windows::core::BOOL;
 
-    let hwnd: HWND = window.hwnd().map_err(|err| err.to_string())?;
     let set = |attribute: DWMWINDOWATTRIBUTE, value: *const core::ffi::c_void, size: usize| {
         // SAFETY: `hwnd` is the live window of this app, and `value` points to
         // `size` bytes of the type that `attribute` expects, which live for the call.
@@ -44,5 +43,4 @@ pub fn apply_frame_style(window: &WebviewWindow, dark: bool) -> Result<(), Strin
         (&raw const caption).cast(),
         size_of_val(&caption),
     );
-    Ok(())
 }

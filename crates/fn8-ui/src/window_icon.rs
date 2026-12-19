@@ -19,8 +19,34 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PCWSTR;
 
-/// The resource ID of the app icon (the ID that tauri-build gives it).
-pub const APP_ICON_RESOURCE_ID: u16 = tauri::utils::platform::WINDOWS_APP_ICON_RESOURCE_ID;
+/// The resource ID of the app icon (the ID that tauri-build gives it, `IDI_APPLICATION`). A
+/// program without tauri-build must put its icon at this ID.
+pub const APP_ICON_RESOURCE_ID: u16 = 32512;
+
+// The Tauri app gets its icon from tauri-build at its ID.
+#[cfg(feature = "webview")]
+const _: () = assert!(APP_ICON_RESOURCE_ID == tauri::utils::platform::WINDOWS_APP_ICON_RESOURCE_ID);
+
+/// The icons that [`apply_app_icons`] loaded for the window of the app.
+static APP_ICONS: std::sync::Mutex<WindowIcons> = std::sync::Mutex::new(WindowIcons::new());
+
+/// Give the window `hwnd` of the app the small and large icon of the icon resource of this
+/// program at the DPI of the window. Call it when the window opens and when its DPI changes. A
+/// failure writes 1 warning and keeps the current icon.
+pub fn apply_app_icons(hwnd: HWND) {
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::HiDpi::GetDpiForWindow;
+
+    // SAFETY: a null name gives the handle of the program; `hwnd` is the live window.
+    let (module, dpi) = unsafe { (GetModuleHandleW(None), GetDpiForWindow(hwnd)) };
+    let result = module.and_then(|module| {
+        let mut icons = APP_ICONS.lock().unwrap_or_else(|p| p.into_inner());
+        icons.apply(hwnd, module, dpi)
+    });
+    if let Err(err) = result {
+        tracing::warn!("cannot set the window icons: {err}");
+    }
+}
 
 /// The small and the large icon that this module loaded and gave to a window.
 ///
