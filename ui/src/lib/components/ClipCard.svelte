@@ -1,8 +1,10 @@
 <script lang="ts">
   import { onMount } from "svelte";
 
+  import { cardMark, markSpoken, markText, type CardMark, type QueueState } from "../card_marks";
   import { duration, fileName, format, limitMb, mb, timeOfDay } from "../format";
   import { cardLabel, isListed } from "../highlights";
+  import type { IconName } from "../icons";
   import { isMotionEnabled } from "../motion";
   import type { ClipMeta } from "../types";
   import Highlight from "./Highlight.svelte";
@@ -12,8 +14,11 @@
   import SizeBadge from "./SizeBadge.svelte";
   import Thumb from "./Thumb.svelte";
 
+  /** The symbol of each status mark (WP-MD3). */
+  const MARK_ICONS: Record<CardMark["kind"], IconName> = { broken: "cross", export: "play", queued: "more", edited: "edit" };
+
   // One clip card (design/v2/spec.md section 5.5). The Library owns the
-  // selection, the focus and the actions. The card shows them.
+  // selection, the focus, the actions and the hover preview. The card shows them.
   let {
     clip,
     limit,
@@ -38,6 +43,9 @@
     onkeydown,
     expiring = false,
     onkeep,
+    queue = null,
+    previewing = false,
+    onpreview,
   }: {
     clip: ClipMeta;
     /** The limit of the clip, or `null` for a clip with no limit (Bitrate or Quality). */
@@ -69,6 +77,12 @@
     expiring?: boolean;
     /** `Keep` of a clip of the list Highlights. */
     onkeep?: () => void;
+    /** The export of the clip in the export queue that the card foot does not show (WP-MD3), or `null`. */
+    queue?: QueueState | null;
+    /** The picture plays the clip muted (the hover preview, WP-MD3). */
+    previewing?: boolean;
+    /** The pointer rests on the card (`true`) or leaves it, or its video failed (`false`). */
+    onpreview?: (on: boolean) => void;
   } = $props();
 
   const over = $derived(limit !== null && clip.bytes > limit);
@@ -76,10 +90,17 @@
   const highlight = $derived(cardLabel(clip));
   /** A clip of the list Highlights: no star, and `Keep` is the main button. */
   const listed = $derived(isListed(clip));
+  /** The file that the picture shows. */
+  const shown = $derived(clip.edited?.path ?? clip.path);
+  /** The file whose video did not play (WP-MD3). A new version of the clip gets its own try. */
+  let brokenPath = $state<string | null>(null);
+  const broken = $derived(brokenPath === shown);
+  const mark = $derived(cardMark({ broken, queue, edited: clip.edited !== null }));
   const label = $derived(
     `${clip.title ? `${clip.title}, ` : ""}${clip.game}, ${highlight ? `${highlight}, ` : ""}${Math.round(clip.duration_ms / 1000)} seconds, ` +
       (limit === null ? `${mb(clip.bytes)} megabytes` : `${mb(clip.bytes)} of ${limitMb(limit)} megabytes${over ? ", over the limit" : ""}`) +
       (clip.edited ? ", edited" : "") +
+      (mark !== null && mark.kind !== "edited" ? `, ${markSpoken(mark)}` : "") +
       (expiring ? ", expires next" : ""),
   );
   /** The tooltip of the card: the file, its format and, for an edited version, the size of the original (spec section 16.8). */
@@ -127,9 +148,19 @@
   {ondragstart}
   {onkeydown}
   onfocus={(event) => event.target === event.currentTarget && onfocus()}
+  onpointerenter={(event) => event.pointerType === "mouse" && !broken && onpreview?.(true)}
+  onpointerleave={() => onpreview?.(false)}
 >
   <div class="thumb">
-    <Thumb path={clip.edited?.path ?? clip.path} thumb={clip.thumb} />
+    <Thumb
+      path={shown}
+      thumb={clip.thumb}
+      playing={previewing && !broken}
+      onbroken={() => {
+        brokenPath = shown;
+        onpreview?.(false);
+      }}
+    />
     <label class="thumb-cell thumb-select">
       <input
         class="visually-hidden"
@@ -141,6 +172,15 @@
       />
       <span class="check-mark"><Icon name="check" /></span>
     </label>
+    {#if mark}
+      <span
+        class="thumb-cell thumb-status"
+        data-mark={mark.kind}
+        title={markText(mark)}
+        style:--progress={mark.kind === "export" ? mark.percent / 100 : undefined}
+        ><Icon name={MARK_ICONS[mark.kind]} /><span aria-hidden="true">{markText(mark)}</span><span class="visually-hidden">{markSpoken(mark)}</span></span
+      >
+    {/if}
     {#if expiring}<span class="thumb-cell thumb-expires">Expires next</span>{/if}
     {#if !listed}
       <button

@@ -11,6 +11,8 @@
 // 5. Settings > Audio: the rows end with Loudness, Balance. Balance is off with its tooltip. A click
 //    on Balance sets only `audio.balance`, disables Loudness (its state stays) and changes its
 //    tooltip. A second click undoes it. With Source Off and Microphone off, both are disabled.
+// 6. Settings > App: Motion below Theme, on by default, and its tokens.
+// 7. Settings > App: Preview below Motion (WP-MD3), on by default; off writes `ui.preview` only.
 // No page error and no console error. Run: bun run settings-check. Exit code 1 on a failure.
 
 import { resolve } from "node:path";
@@ -28,6 +30,7 @@ const BALANCE_TIP = "fn8 makes the game, the voices and the music about equally 
 const LOUDNESS_TIP = "fn8 sets each saved clip to a common loudness.";
 const LOUDNESS_BALANCED_TIP = "Balance already sets the loudness of each clip.";
 const MOTION_TIP = "Short moves when a state changes, and Windows reduced motion turns them off.";
+const PREVIEW_TIP = "A card plays its clip muted while the pointer rests on it. Motion off stops it.";
 
 const deadline = setTimeout(() => {
   console.error(`Time limit of ${TIME_LIMIT_MS / 1000} s reached.`);
@@ -186,6 +189,20 @@ try {
   expect((await page.evaluate(() => document.documentElement.dataset.motion)) === "on", "Motion on did not restore data-motion='on'");
   expect((await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--dur-screen").trim())) === "180ms", "Motion on did not restore --dur-screen=180ms");
   console.log(`settings-check: App ${appRows.length} rows, Motion below Theme, off/on updates data-motion and tokens immediately`);
+
+  // 7. Settings > App: the switch Preview below Motion (WP-MD3).
+  expect(appRows[appRows.indexOf("Motion") + 1] === "Preview", `App: expected Preview directly below Motion, got ${JSON.stringify(appRows)}`);
+  const previewSwitch = page.getByRole("switch", { name: "Preview", exact: true });
+  expect((await previewSwitch.isChecked()) === true, "Preview is off by default");
+  expect((await tooltip(page, "Preview")) === PREVIEW_TIP, `Preview tooltip: ${await tooltip(page, "Preview")}`);
+  const beforePreview = await page.evaluate(() => window.fn8Mock!.readConfig());
+  await previewSwitch.uncheck({ force: true });
+  await page.waitForFunction(async () => (await window.fn8Mock!.readConfig()).ui.preview === false);
+  const afterPreview = await page.evaluate(() => window.fn8Mock!.readConfig());
+  expect(JSON.stringify({ ...afterPreview, ui: { ...afterPreview.ui, preview: true } }) === JSON.stringify(beforePreview), "Preview off changed another key of the config");
+  await previewSwitch.check({ force: true });
+  await page.waitForFunction(async () => (await window.fn8Mock!.readConfig()).ui.preview === true);
+  console.log("settings-check: App, Preview below Motion, on by default, off and on write only ui.preview");
 } catch (err) {
   failures.push(`step: ${err instanceof Error ? err.message.split("\n")[0] : String(err)}`);
 } finally {

@@ -516,6 +516,7 @@ const checks = {
     ui: object<UiConfig>({
       theme: oneOf("dark", "light", "system"),
       motion: bool,
+      preview: bool,
       wait_for_game: bool,
       subtitle_style: nullable(subtitleStyle),
       subtitles_workspace: object<SubtitlesWorkspace>({ clip_lanes_unfolded: bool, unfolded_speakers: array(uint) }),

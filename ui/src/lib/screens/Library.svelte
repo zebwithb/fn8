@@ -6,7 +6,9 @@
   import { app, claimJob, CONFIRM_MS, doneSnack, errorText, markReverted, openClipFromList, runPcCheck, showSnack } from "../app.svelte";
   import { modeOf, noVideoView } from "../buffer";
   import { backend } from "../backend";
-  import { cardShutterIn, easeOut, motionDuration } from "../motion";
+  import { queueState } from "../card_marks";
+  import { CardPreview } from "../card_preview";
+  import { cardShutterIn, easeOut, isMotionEnabled, motionDuration } from "../motion";
   import { resolveReturnFocus } from "../navigation";
   import CapMeter from "../components/CapMeter.svelte";
   import ClipCard from "../components/ClipCard.svelte";
@@ -96,6 +98,12 @@
   let flipTimer: number | undefined;
   /** The export job of each card with a Fit (`-1` while the queue takes it), for its foot and its Cancel. */
   const fitJobs = new SvelteMap<string, number>();
+  /** `Preview` (Settings > App, WP-MD3): a card plays its clip while the pointer rests on it. */
+  const previewOn = $derived(app.config?.ui.preview ?? true);
+  /** The one card that plays its preview: only with `Preview` on, motion on and the window in focus. */
+  const preview = new CardPreview(() => previewOn && isMotionEnabled() && document.hasFocus());
+  /** The path of the card that plays its preview, or `null`. */
+  let previewPath = $state<string | null>(null);
   let lastDeleted: ClipMeta[] = [];
 
   let saveError = $state<string | null>(null);
@@ -283,6 +291,11 @@
     if (state?.kind === "queued") return { queued: true, part: 0 };
     if (state?.kind === "running" && state.total_ms > 0) return { queued: false, part: state.done_ms / state.total_ms };
     return { queued: false, part: 0 };
+  }
+
+  /** The export of `clip` in the queue for its status mark: none for a card with a Fit, whose foot shows its job. */
+  function queueOf(clip: ClipMeta) {
+    return fitJobs.has(clip.path) ? null : queueState(clip.path, app.jobs);
   }
 
   function edit(clip: ClipMeta) {
@@ -642,7 +655,15 @@
     view.game = null;
   }
 
+  $effect(() => {
+    // `Preview` or `Motion` turned off: the card that plays stops at once.
+    if (!previewOn || !(app.config?.ui.motion ?? true)) preview.stop();
+  });
+
   onMount(() => {
+    const unsubscribe = preview.subscribe((path) => (previewPath = path));
+    const stopPreview = () => preview.stop();
+    window.addEventListener("blur", stopPreview);
     const stop = backend.onEvent(async (event) => {
       if (event.type === "clip_saved") {
         await refresh([event.path]);
@@ -667,6 +688,9 @@
       stop();
       clearTimeout(flipTimer);
       window.removeEventListener("keydown", onWindowKey);
+      window.removeEventListener("blur", stopPreview);
+      preview.stop();
+      unsubscribe();
     };
   });
 </script>
@@ -909,6 +933,9 @@
                   isNew={newPaths.has(clip.path)}
                   copied={copiedPath === clip.path}
                   fit={fitOf(clip)}
+                  queue={queueOf(clip)}
+                  previewing={previewPath === clip.path}
+                  onpreview={(on) => (on ? preview.enter(clip.path) : preview.leave(clip.path))}
                   renaming={renamingPath === clip.path}
                   focusable={view.focusPath === clip.path}
                   menu={menuPath === clip.path ? menuFor(clip) : null}
