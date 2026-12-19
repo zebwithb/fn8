@@ -705,8 +705,11 @@ impl Render for AppView {
             })
             .on_action(move |_: &CloseKeys, _, cx| {
                 close_model.update(cx, |model, cx| {
-                    if model.popups(cx).keys {
+                    let popups = model.popups(cx);
+                    if popups.keys {
                         model.toggle_keys(cx);
+                    } else if popups.queue {
+                        model.toggle_queue(cx);
                     } else {
                         cx.propagate();
                     }
@@ -888,7 +891,12 @@ pub fn run(launch: Launch) {
             let app = cx.background_spawn(async move { open_app(&app_launch) });
             let title = if launch.demo { DEMO_TITLE } else { TITLE };
             let options = window_options(title, cx);
-            let window = cx.open_window(options, |_, cx| cx.new(|_| Opening));
+            // The frame of the dark theme at once (the default theme): the window never shows
+            // the round corners and the light title bar of Windows while the app loads.
+            let window = cx.open_window(options, |window, cx| {
+                frame::apply(window, true);
+                cx.new(|_| Opening)
+            });
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();

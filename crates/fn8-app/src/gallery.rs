@@ -20,10 +20,10 @@ use gpui::{
 
 use crate::icons::IconName;
 use crate::kit::{
-    self, Button, ButtonKind, ButtonSize, GridSection, Help, IconButton, InfoBar, KeysList,
-    KindTag, ListTabs, Look, Mark, MarkKind, MenuButton, MenuItem, ScrollArea, Segment, Segmented,
-    Select, SizeBadge, Slider, StyleExt as _, Switch, TextInput, Thumb, ThumbCache, VirtualGrid,
-    text,
+    self, Button, ButtonKind, ButtonSize, GridHandle, GridSection, Help, IconButton, InfoBar,
+    KeysList, KindTag, ListTabs, Look, Mark, MarkKind, MenuButton, MenuItem, ScrollArea, Segment,
+    Segmented, Select, SizeBadge, Slider, StyleExt as _, Switch, TextInput, Thumb, ThumbCache,
+    VirtualGrid, text,
 };
 use crate::model::{AppModel, Snack, SnackAction, SnackBadge};
 use crate::shell::{AppView, Screen, ScreenEntry, ScreenId, modes, screen_root};
@@ -129,6 +129,7 @@ pub struct Gallery {
     filled: Entity<TextInput>,
     cache: Entity<ThumbCache>,
     scroll: ScrollHandle,
+    grid: GridHandle,
 }
 
 impl Screen for Gallery {
@@ -140,6 +141,7 @@ impl Screen for Gallery {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let folder = snack(&model, "Folder");
         model.update(cx, |model, cx| {
             let mut snack = Snack::new(Some(IconName::Check), "Copied");
             snack.detail = Some("Valorant 21:30".into());
@@ -154,7 +156,7 @@ impl Screen for Gallery {
                 hint: None,
                 primary: false,
                 title: Some("Show the clip in its folder".into()),
-                run: std::rc::Rc::new(|_, _| {}),
+                run: std::rc::Rc::new(folder),
             });
             model.show_snack(snack, cx);
         });
@@ -176,6 +178,7 @@ impl Screen for Gallery {
             input,
             filled,
             scroll: ScrollHandle::new(),
+            grid: GridHandle::default(),
         }
     }
 }
@@ -294,14 +297,26 @@ impl Render for Gallery {
                 .into_any_element(),
             Button::new("b-quiet", "Cancel")
                 .kind(ButtonKind::Quiet)
+                .on_click({
+                    let run = snack(&self.model, "Cancel");
+                    move |_, window, cx| run(window, cx)
+                })
                 .into_any_element(),
             Button::new("b-large", "Start")
                 .size(ButtonSize::Large)
                 .kind(ButtonKind::Primary)
+                .on_click({
+                    let run = snack(&self.model, "Start");
+                    move |_, window, cx| run(window, cx)
+                })
                 .into_any_element(),
             Button::new("b-small", "Keys")
                 .size(ButtonSize::Small)
                 .hint("?")
+                .on_click({
+                    let run = snack(&self.model, "Keys");
+                    move |_, window, cx| run(window, cx)
+                })
                 .into_any_element(),
         ];
         let buttons_states: Vec<AnyElement> = looks
@@ -334,6 +349,10 @@ impl Render for Gallery {
                 .into_any_element(),
             IconButton::new("i-quiet", IconName::Cross, "Close")
                 .quiet()
+                .on_click({
+                    let run = snack(&self.model, "Close");
+                    move |_, window, cx| run(window, cx)
+                })
                 .into_any_element(),
         ];
         let icon_states: Vec<AnyElement> = looks
@@ -625,6 +644,7 @@ impl Render for Gallery {
                             )
                             .into_any_element()
                     })
+                    .track(&self.grid)
                     .card_extra(CARD_EXTRA)
                     .header(size::CONTROL_HEIGHT, |section, _, cx| {
                         let c = theme(cx).colors;

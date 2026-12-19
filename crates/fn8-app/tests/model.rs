@@ -615,6 +615,24 @@ fn each_live_control_of_the_kit_reacts(cx: &mut TestAppContext) {
         Some("Rename"),
         "a menu item shows a snackbar with its name"
     );
+    // Each button of the live rows shows a snackbar with its name.
+    for (id, name) in [
+        ("b-copy", "Copy"),
+        ("b-icon", "Save"),
+        ("b-primary", "Export"),
+        ("b-quiet", "Cancel"),
+        ("b-large", "Start"),
+        ("b-small", "Keys"),
+        ("i-star", "Favorite"),
+        ("i-quiet", "Close"),
+    ] {
+        click(cx, id);
+        assert_eq!(
+            snack_text(cx, &model).map(|(text, _)| text).as_deref(),
+            Some(name),
+            "the button {id} shows a snackbar with its name"
+        );
+    }
     click(cx, "in-search");
     cx.simulate_input("Ascent");
     let typed = gallery.read_with(cx, |g, cx| g.inputs().0.read(cx).text().to_string());
@@ -721,6 +739,22 @@ fn esc_hides_the_tip_of_a_help_glyph_before_the_keys_list(cx: &mut TestAppContex
     let glyph = focused_name(cx);
     keys(cx, "tab");
     assert_ne!(focused_name(cx), glyph, "Tab leaves the glyph");
+}
+
+#[gpui::test]
+fn esc_and_a_press_outside_close_the_queue(cx: &mut TestAppContext) {
+    let (_, model, _, cx) = settings(cx);
+    let open = |cx: &mut VisualTestContext| model.read_with(cx, |model, cx| model.popups(cx).queue);
+    keys(cx, "q");
+    assert!(open(cx), "Q opens the queue");
+    keys(cx, "escape");
+    assert!(!open(cx), "Esc closes the queue");
+    keys(cx, "q");
+    // A press on the status bar leaves it to the Queue button there.
+    click(cx, "statusbar");
+    assert!(open(cx), "a press on the status bar keeps the queue");
+    click(cx, "section-audio");
+    assert!(!open(cx), "a press outside closes the queue");
 }
 
 #[gpui::test]
