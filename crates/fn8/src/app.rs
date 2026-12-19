@@ -45,6 +45,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::buffer::{Previous, save_source};
 use crate::cli::{Args, TestFault, USAGE, restart_args};
 use crate::control::{BufferControl, Shown, Source, mode_of_switch, request};
+use crate::disk::{
+    DiskWatch, FixedFreeSpace, FreeSpace, SaveCheck, SystemFreeSpace, expected_clip_bytes, gb,
+};
 use crate::game::{ArmedGame, BufferRules, GameCommand, GameController, ScanStarter, Wanted};
 use crate::health::{Verdict, Watchdog};
 use crate::highlights::auto::{AutoSaved, save_highlight};
@@ -318,6 +321,12 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         .collect();
     faults.sort_by_key(|&(at, _)| at);
     let first_scan_pending = !settings.synthetic;
+    let free_space: Box<dyn FreeSpace> = match args.test_free_bytes {
+        Some(free) => Box::new(FixedFreeSpace(free)),
+        None => Box::new(SystemFreeSpace::default()),
+    };
+    // The first check runs at once, also before any buffer: a full drive shows at the start.
+    let disk = DiskWatch::new(free_space, settings.out_dir.clone(), Instant::now());
     let mut ctrl = LiveController {
         settings,
         args,
@@ -379,6 +388,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         epoch: 0,
         describes: HashMap::new(),
         next_describe: 0,
+        disk,
     };
 
     let run_loop = if ctrl.settings.synthetic {
@@ -902,6 +912,8 @@ fn say_save_start(start: SaveStart) {
         SaveStart::Started => {}
         SaveStart::Busy => say!("A save is still running: this request is ignored."),
         SaveStart::BufferOff => say!("Buffer is off: clip not saved."),
+        // `LiveController::request_save` wrote the line with the free bytes.
+        SaveStart::DiskFull { .. } => {}
     }
 }
 
@@ -1074,6 +1086,8 @@ struct LiveController {
     describes: HashMap<u64, PathBuf>,
     /// The number of the next description request.
     next_describe: u64,
+    /// The free space of the drive of the clip folder: `Status.disk` and the save guard.
+    disk: DiskWatch,
 }
 
 impl LiveController {
@@ -1190,6 +1204,7 @@ impl LiveController {
         self.next_video_check = Some(now + VIDEO_CHECK_EVERY);
         self.hinted = self.settings.synthetic;
         self.watchdog = Some(Watchdog::new(now));
+        self.disk.start(now);
         self.failure = None;
         // The old recorder stopped: the tap can serve the new buffer.
         self.watch_buffer();
@@ -1600,6 +1615,17 @@ impl LiveController {
             say!("Highlight not saved: the buffer stopped (clip {label}).");
             return;
         };
+        if let SaveCheck::Full { free_bytes } = self
+            .disk
+            .before_save(expected_clip_bytes(limit_bytes, ring.stats().bytes))
+        {
+            say!(
+                "Highlight not saved: the disk is full, {} free on the drive of the clip folder (clip {label}).",
+                gb(free_bytes)
+            );
+            play_error(&self.highlight_sounds, self.settings.volume);
+            return;
+        }
         let cut = match cut_clip(&ring, &tracks, end, plan.end - plan.start) {
             Ok(cut) => cut,
             Err(e) => {
@@ -1805,7 +1831,9 @@ impl LiveController {
     /// automatic save runs, the save starts after it (one line says so). While fn8 watches
     /// the game, the clip rule learns the press, and the clip gets its label later. `long`:
     /// a press of the long key, which saves the last `clip.long_seconds` (`SaveTarget::long`).
-    fn request_save(&self, press: Ticks, long: bool) -> SaveStart {
+    /// A drive without room for the clip (`disk::DiskWatch::before_save`) starts no save: the
+    /// error sound and one line with the free bytes.
+    fn request_save(&mut self, press: Ticks, long: bool) -> SaveStart {
         let live = self
             .recorder
             .as_ref()
@@ -1813,6 +1841,18 @@ impl LiveController {
         let Some(source) = save_source(live, self.previous.as_ref(), press) else {
             return SaveStart::BufferOff;
         };
+        // A long clip ignores the size limit (it keeps every GOP), so it can need the whole ring.
+        let ring_bytes = source.ring.stats().bytes;
+        let expected = if long {
+            ring_bytes as u64
+        } else {
+            expected_clip_bytes(source.limit_bytes, ring_bytes)
+        };
+        if let SaveCheck::Full { free_bytes } = self.disk.before_save(expected) {
+            say!("{}", self.disk.line(free_bytes, expected));
+            play_error(&self.sounds, self.settings.volume);
+            return SaveStart::DiskFull { free_bytes };
+        }
         let watched = source.wait && self.detection.state() == DetectionState::Watching;
         let started = self.saver.request(SaveJob {
             ring: source.ring,
@@ -1949,6 +1989,7 @@ impl LiveController {
             buffer_mode: self.games.mode(),
             version: self.version.clone(),
             highlights: self.detection.status(),
+            disk: self.disk.status(),
         }
     }
 
@@ -2202,6 +2243,10 @@ impl LiveController {
         let highlights_changed = new.highlights != self.settings.highlights
             || new.highlight_sound != self.settings.highlight_sound;
         self.settings = new;
+        if plan.reopen_library {
+            self.disk
+                .set_folder(self.settings.out_dir.clone(), Instant::now());
+        }
         self.highlight_sounds = highlight_sounds(&self.settings, self.sounds.as_ref());
         if (highlights_changed || plan.ring_length)
             && let Some(rec) = &self.recorder
@@ -2301,7 +2346,7 @@ impl LiveController {
     }
 
     fn next_deadline(&self) -> Option<Instant> {
-        let mut candidates = [None; 12];
+        let mut candidates = [None; 13];
         let mut len = 0;
         let mut push = |opt: Option<Instant>| {
             if let Some(t) = opt {
@@ -2320,6 +2365,7 @@ impl LiveController {
         push(self.retry_at);
         push(self.faults.first().map(|&(at, _)| at));
         push(self.detection.deadline());
+        push(Some(self.disk.next_check()));
         if self.recorder.is_some() {
             push(self.next_video_check);
             push(self.next_device_check);
@@ -2764,6 +2810,18 @@ fn main_loop(
             ctrl.next_device_check = Some(now + DEVICE_CHECK_EVERY);
             ctrl.check_audio_restart(true, tray_model, tray);
         }
+        // The disk check runs also while no buffer runs: the bar of the app goes away when the
+        // user frees space. With no ring, the expected clip is the size limit (or 0).
+        if ctrl.disk.due(now) {
+            let ring_bytes = ctrl
+                .recorder
+                .as_ref()
+                .map_or(0, |rec| rec.ring().stats().bytes);
+            let expected = expected_clip_bytes(ctrl.settings.limit_bytes(), ring_bytes);
+            if let Some(line) = ctrl.disk.check(now, expected) {
+                say!("{line}");
+            }
+        }
 
         ctrl.report_missing_microphone();
 
@@ -2783,6 +2841,8 @@ fn main_loop(
         }
 
         ctrl.show_highlights(tray_model, tray);
+        let fx = tray_model.set_disk(ctrl.disk.status().state);
+        apply_effects(tray, &fx);
         ctrl.publish_status(tray_model, tray, false);
 
         // Drain any messages queued synchronously by our own calls (such as `Tray::set_state`)

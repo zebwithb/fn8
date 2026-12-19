@@ -285,6 +285,9 @@ export function exportFailure(text: string): ExportFailure {
   if (text.startsWith("text item cannot be drawn")) {
     return { title: "Text failed", tip: "fn8 cannot draw the text, because the font Cascadia Mono is missing.", retry: true };
   }
+  if (text.startsWith("disk full")) {
+    return { title: "Disk full", tip: "The disk has no room for this export, so free some space and retry.", retry: true };
+  }
   return { title: "Export failed", tip: "The encoder returned an error, and the original clip did not change.", retry: true };
 }
 

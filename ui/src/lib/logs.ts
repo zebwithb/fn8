@@ -52,7 +52,7 @@ export function logFailure(err: unknown): LogFailure {
 }
 
 /** The states of the row `Last F8` (`data-press`). `other`: a result that this version does not know. */
-export type PressState = "none" | "saving" | "saved" | "buffer-off" | "save-failed" | "no-frames" | "test" | "not-running" | "other";
+export type PressState = "none" | "saving" | "saved" | "buffer-off" | "save-failed" | "no-frames" | "disk-full" | "test" | "not-running" | "other";
 
 /** The mark of a state: the kinds of `Mark.svelte`. */
 export type PressMark = "ok" | "fail" | "wait" | "info";
@@ -78,6 +78,7 @@ export const PRESS_RESULTS: Record<PressResult["kind"], { state: PressState; mar
   buffer_off: { state: "buffer-off", mark: "fail", word: "Buffer off", tip: "fn8 saw the key, but the buffer was off, so there was nothing to save." },
   save_failed: { state: "save-failed", mark: "fail", word: "Save failed", tip: "fn8 saw the key, but it could not write the clip, and the logs have the reason." },
   no_frames: { state: "no-frames", mark: "fail", word: "No frames", tip: "fn8 saw the key, but the buffer had no frames, so set the game to borderless mode." },
+  disk_full: { state: "disk-full", mark: "fail", word: "Disk full", tip: "fn8 saw the key, but the disk had no room, so free some space." },
   test: { state: "test", mark: "info", word: "Test", tip: "fn8 saw the key during the key test, so it saved no clip." },
 };
 

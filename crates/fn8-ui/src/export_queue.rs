@@ -46,6 +46,10 @@
 //!   parts (`Running::step`). A failed split keeps the lines with the speaker of their track
 //!   and fails the job. [`ExportQueue::split_voices`] (`Split voices`, kind `split_voices`)
 //!   splits the lines of the edits again: the owner, the words and the times stay.
+//! - The disk check (WP-MD2): before an export starts, the queue reads the free space of the
+//!   drive of the clip. An export that would not fit (`fn8_types::ipc::DiskState::of`: the
+//!   size limit of the target, else the size of the source, plus 500 MB) does not start: it
+//!   fails with [`BackendError::DiskFull`] and stays in the list, so `Retry` can run it later.
 
 use std::cell::Cell;
 use std::panic::AssertUnwindSafe;
@@ -59,6 +63,7 @@ use fn8_subtitles::{JobProgress, JobStep, ModelState, VoiceStore};
 use fn8_types::config::Config;
 use fn8_types::edit::{ClipEdits, SubtitleLine, SubtitleStyle, Transcript, VoiceSplit, VoiceTrack};
 use fn8_types::events::RecorderState;
+use fn8_types::ipc::DiskState;
 
 use crate::backend::{Backend, EventSink};
 use crate::error::BackendError;
@@ -110,6 +115,10 @@ type ExportRunner = Arc<
         + Send
         + Sync,
 >;
+
+/// The bytes free on the drive of a folder, or `None` when Windows cannot tell (the export
+/// then starts).
+type FreeSpace = Arc<dyn Fn(&Path) -> Option<u64> + Send + Sync>;
 
 /// What a job does, with its fixed inputs.
 #[derive(Clone)]
@@ -241,6 +250,8 @@ impl Entry {
 struct Shared {
     backend: Arc<dyn Backend>,
     runner: ExportRunner,
+    /// The free space of a drive, for the disk check before each export.
+    free_space: FreeSpace,
     state: Mutex<QueueState>,
     /// Wakes the worker for a new job, a new recorder status or the shutdown, and
     /// [`ExportQueue::revert_to_original`] at the end of each job.
@@ -275,16 +286,19 @@ impl ExportQueue {
         Self::with_runner(
             backend,
             Arc::new(move |task, progress, cancel| runner.run_export(task, progress, cancel)),
+            Arc::new(crate::system::free_bytes),
         )
     }
 
     /// A queue that checks requests, reads the config and the recorder status, and copies
-    /// through `backend`, and runs each job with `runner`.
-    fn with_runner(backend: Arc<dyn Backend>, runner: ExportRunner) -> Self {
+    /// through `backend`, runs each job with `runner`, and reads the free space of a drive
+    /// with `free_space`.
+    fn with_runner(backend: Arc<dyn Backend>, runner: ExportRunner, free_space: FreeSpace) -> Self {
         Self {
             shared: Arc::new(Shared {
                 backend,
                 runner,
+                free_space,
                 state: Mutex::new(QueueState {
                     jobs: Vec::new(),
                     next_id: 1,
@@ -1048,6 +1062,32 @@ impl Shared {
         }
     }
 
+    /// The disk check of an export (WP-MD2): [`BackendError::DiskFull`] when the export would
+    /// not fit on the drive of its clip. The expected size is the size limit of the target,
+    /// else the size of the source file.
+    fn disk_check(&self, task: &ExportTask) -> Result<(), BackendError> {
+        let clip = task.request.clip_path.as_path();
+        let Some(free_bytes) = clip.parent().and_then(|folder| (self.free_space)(folder)) else {
+            return Ok(());
+        };
+        let needed_bytes = task
+            .request
+            .target
+            .limit_bytes()
+            .unwrap_or_else(|| std::fs::metadata(clip).map_or(0, |meta| meta.len()));
+        if DiskState::of(free_bytes, needed_bytes) == DiskState::Full {
+            tracing::warn!(
+                "export of {} not started: {free_bytes} bytes free, the export needs {needed_bytes}",
+                clip.display()
+            );
+            return Err(BackendError::DiskFull {
+                free_bytes,
+                needed_bytes,
+            });
+        }
+        Ok(())
+    }
+
     fn run_export(
         &self,
         id: u64,
@@ -1055,6 +1095,11 @@ impl Shared {
         cancel: &AtomicBool,
         total_ms: u32,
     ) -> ExportState {
+        if let Err(err) = self.disk_check(task) {
+            return ExportState::Failed {
+                error: err.to_string(),
+            };
+        }
         let report = self.reporter(id);
         let progress = |part: f32| {
             let part = f64::from(part.clamp(0.0, 1.0));
@@ -1222,7 +1267,7 @@ fn style_of(config: &Config) -> SubtitleStyle {
 mod tests {
     use std::collections::HashMap;
     use std::path::PathBuf;
-    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::{AtomicU64, AtomicUsize};
     use std::time::{Duration, Instant};
 
     use fn8_types::config::EncodeProfile;
@@ -1265,6 +1310,8 @@ mod tests {
         /// The most exports that ran at the same time.
         most_at_once: Arc<AtomicUsize>,
         events: Arc<Mutex<Vec<Vec<QueuedExport>>>>,
+        /// The free bytes of the drive of the clips (the disk check). Default: no limit.
+        free: Arc<AtomicU64>,
     }
 
     impl Bench {
@@ -1340,7 +1387,13 @@ mod tests {
                     },
                 )
             };
-            let queue = ExportQueue::with_runner(backend.clone(), runner);
+            let free = Arc::new(AtomicU64::new(u64::MAX));
+            let drive = Arc::clone(&free);
+            let queue = ExportQueue::with_runner(
+                backend.clone(),
+                runner,
+                Arc::new(move |_: &Path| Some(drive.load(Ordering::SeqCst))),
+            );
             let events = Arc::new(Mutex::new(Vec::new()));
             let seen = Arc::clone(&events);
             queue.subscribe(Arc::new(move |event| {
@@ -1358,6 +1411,7 @@ mod tests {
                 gate,
                 most_at_once,
                 events,
+                free,
             }
         }
 
@@ -1735,6 +1789,32 @@ mod tests {
         assert!(matches!(bench.state(again), ExportState::Done { .. }));
         // A done job cannot retry.
         assert!(bench.queue.retry(again).is_err());
+    }
+
+    /// WP-MD2: an export that would not fit on the drive does not start, fails with
+    /// `disk full`, and stays in the list; `Retry` runs it when the drive has room again.
+    #[test]
+    fn an_export_that_does_not_fit_on_the_disk_fails_and_can_retry() {
+        let bench = Bench::new(&[Fake::Quick]);
+        // Fit 20 MB needs 20 MB and 500 MB to spare.
+        bench.free.store(519_999_999, Ordering::SeqCst);
+        let id = bench.add(0);
+        bench.wait_all_finished();
+        let ExportState::Failed { error } = bench.state(id) else {
+            panic!("{:?}", bench.state(id));
+        };
+        assert_eq!(
+            error,
+            "disk full: 0.52 GB free, the export needs 0.02 GB and 0.5 GB to spare"
+        );
+        assert!(bench.ran().is_empty(), "the export did not start");
+        assert_eq!(bench.queue.list().len(), 1, "the job stays in the list");
+
+        bench.free.store(520_000_000, Ordering::SeqCst);
+        let retried = bench.queue.retry(id).unwrap();
+        bench.wait_all_finished();
+        assert!(matches!(bench.state(retried), ExportState::Done { .. }));
+        assert_eq!(bench.ran(), [bench.clips[0].clone()]);
     }
 
     #[test]
@@ -2632,6 +2712,7 @@ mod tests {
                 *lock(&slot) = Some(crate::system::current_thread_priority());
                 Ok(made(&task.request.clip_path))
             }),
+            Arc::new(|_: &Path| None),
         );
         queue
             .add(ExportRequest {
@@ -2921,6 +3002,7 @@ mod tests {
         let queue = ExportQueue::with_runner(
             spy.clone(),
             Arc::new(|task, _, _| Ok(made(&task.request.clip_path))),
+            Arc::new(|_: &Path| None),
         );
         queue
             .add(ExportRequest {

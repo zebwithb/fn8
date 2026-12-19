@@ -20,6 +20,7 @@
     "buffer-check": "bun run scripts/buffer-check.ts",
     "thumbs-check": "bun run scripts/thumbs-check.ts",
     "nav-check": "bun run scripts/nav-check.ts",
+    "preview-check": "bun run scripts/preview-check.ts",
     "mic-check": "bun run scripts/mic-check.ts"
   },
   "dependencies": {

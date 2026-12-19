@@ -66,7 +66,7 @@ pub(super) fn gather(input: &RunInput) -> Facts {
         fn8_elevated,
         game,
         gpus: gpus(),
-        disk: free_bytes(&input.clip_folder).map(|free_bytes| DiskFacts {
+        disk: crate::system::free_bytes(&input.clip_folder).map(|free_bytes| DiskFacts {
             folder: input.clip_folder.clone(),
             free_bytes,
         }),
@@ -330,27 +330,6 @@ fn gpus() -> Vec<GpuFacts> {
             }
         })
         .collect()
-}
-
-/// The bytes free for this user on the disk of `folder`. A folder that does not exist yet
-/// gives the space of its nearest existing parent.
-fn free_bytes(folder: &Path) -> Option<u64> {
-    use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
-
-    let existing = folder.ancestors().find(|dir| dir.is_dir())?;
-    let mut free = 0u64;
-    // SAFETY: the path is a NUL-terminated string that lives for the call; `free` is a valid
-    // output location.
-    unsafe {
-        GetDiskFreeSpaceExW(
-            &HSTRING::from(existing.as_os_str()),
-            Some(&mut free),
-            None,
-            None,
-        )
-    }
-    .ok()?;
-    Some(free)
 }
 
 /// The active power plan, the battery and Energy saver.

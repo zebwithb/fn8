@@ -19,7 +19,8 @@ Usage:
       [--library-db <path>] [--no-sound] [--no-clipboard] [--no-tray]
       [--synthetic] [--synthetic-size <w>x<h>] [--kill-feed] [--overwatch] [--capture-foreground]
       [--save-after <s>] [--run-for <s>] [--pipe <name>] [--no-ipc]
-      [--test-fault <kind>@<s>] [--test-vendor <id>] [--console] [--after <pid>]
+      [--test-fault <kind>@<s>] [--test-vendor <id>] [--test-free-mb <n>] [--console]
+      [--after <pid>]
   fn8 --self-test
 
 Flags:
@@ -76,6 +77,8 @@ Flags:
                       audio-stream-fail. Use the flag again for more faults.
   --test-vendor <id>  With --synthetic only: treat the GPU as one of this PCI vendor ID, for
                       example 0x8086 (tests of a GPU without a video encoder).
+  --test-free-mb <n>  With --synthetic only: the drive of the clip folder has this many MB
+                      free (tests of the low-disk warning and the save guard).
   --console           Print each line on the console (stdout) instead of the log file
                       %LOCALAPPDATA%\\fn8\\logs\\fn8.log (tests, and fn8 as a service).
   --after <pid>       Wait until this process ends, at most 20 s, then start. The tray item
@@ -169,6 +172,8 @@ pub struct Args {
     pub test_faults: Vec<(TestFault, Duration)>,
     /// `--test-vendor`: the PCI vendor ID that the recorder sees instead of the real one.
     pub test_vendor: Option<u32>,
+    /// `--test-free-mb`, converted to bytes: the free space of the drive of the clip folder.
+    pub test_free_bytes: Option<u64>,
     /// `--self-test`: test the video encoder and exit.
     pub self_test: bool,
     /// `--console`: lines to stdout, `tracing` messages to stderr, no log file.
@@ -267,6 +272,10 @@ where
                     format!("--test-vendor needs a hexadecimal vendor ID, not {text}")
                 })?);
             }
+            "--test-free-mb" => {
+                let mb: u64 = number(&value("--test-free-mb")?, "--test-free-mb")?;
+                parsed.test_free_bytes = Some(mb.saturating_mul(1_000_000));
+            }
             "--self-test" => parsed.self_test = true,
             "--after" => parsed.after = Some(number(&value("--after")?, "--after")?),
             "--console" => parsed.console = true,
@@ -279,6 +288,9 @@ where
     }
     if parsed.test_vendor.is_some() && !parsed.synthetic {
         return Err("--test-vendor needs --synthetic".into());
+    }
+    if parsed.test_free_bytes.is_some() && !parsed.synthetic {
+        return Err("--test-free-mb needs --synthetic".into());
     }
     if parsed.kill_feed && !parsed.synthetic {
         return Err("--kill-feed needs --synthetic".into());

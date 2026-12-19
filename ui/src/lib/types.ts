@@ -33,6 +33,18 @@ export interface Status {
   version?: string;
   /** What the highlights do for the game that records (design/v2/spec.md section 20.6); an older recorder sends no field, and fn8-ui gives `off`. */
   highlights: HighlightsStatus;
+  /** The free space of the drive of the clip folder (WP-MD2); an older recorder sends no field (read it as `ok`). */
+  disk?: DiskStatus;
+}
+
+/** fn8_types::ipc::DiskState: `low` under 5 GB free; `full` under the next clip plus 500 MB, and a save does not start. */
+export type DiskState = "ok" | "low" | "full";
+
+/** fn8_types::ipc::DiskStatus: the last read of the free space of the drive of the clip folder. */
+export interface DiskStatus {
+  state: DiskState;
+  /** The bytes free for the user. 0 before the first read. */
+  free_bytes: number;
 }
 
 /** fn8_types::config::BufferMode: `Off`, `Auto` or `On` (design/v2/spec.md section 21.8). */
@@ -134,7 +146,8 @@ export type PressResult =
   | { kind: "buffer_off" }
   | { kind: "test" }
   | { kind: "save_failed"; reason: string }
-  | { kind: "no_frames" };
+  | { kind: "no_frames" }
+  | { kind: "disk_full"; free_bytes: number };
 
 /** fn8_types::tracks::TrackId: one source of the clip sound. */
 export type TrackId = "game" | "discord" | "music" | "mic";
@@ -269,6 +282,8 @@ export interface AudioConfig {
   normalize: boolean;
   /** Make the game, the voices, the music and the microphone about equally loud on save. While it is on, `normalize` has no effect. */
   balance: boolean;
+  /** Run the noise filter on the microphone before its track and the mix. Off by default. */
+  noise_suppression: boolean;
 }
 
 /** fn8_types::config::HotkeyConfig */
@@ -312,6 +327,8 @@ export interface UiConfig {
   theme: Theme;
   /** Short moves when a state changes (`Motion`, design/v2/spec.md section 23.10). On by default; Windows reduced motion still forces 0 ms. */
   motion: boolean;
+  /** A clip card plays its clip muted while the pointer rests on it (`Preview`, WP-MD3). On by default; `motion` off or Windows reduced motion stops it. */
+  preview: boolean;
   /** The export queue starts no job while fn8 records a game. */
   wait_for_game: boolean;
   /** The last subtitle style that the user set: new subtitles get it. `null`: the default style. */

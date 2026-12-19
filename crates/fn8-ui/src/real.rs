@@ -1882,6 +1882,7 @@ mod tests {
                 buffer_mode: fn8_types::config::BufferMode::Auto,
                 version: String::new(),
                 highlights: fn8_types::highlight::HighlightsStatus::default(),
+                disk: fn8_types::ipc::DiskStatus::default(),
             };
             while let Some(request) = conn.recv().unwrap() {
                 match request {

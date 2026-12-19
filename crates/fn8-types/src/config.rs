@@ -326,6 +326,12 @@ pub struct AudioConfig {
     /// sources", with the name `Balance`. While it is on, `normalize` has no effect
     /// ([`AudioConfig::loudness_step`]), because the rule also sets the loudness of the clip.
     pub balance: bool,
+    /// Run the noise filter (RNNoise) on the microphone before it reaches its track and the
+    /// mix, so keyboard clicks, fans and room noise stay out of the clip. Off by default: it
+    /// changes what a clip contains. A change applies at the next start of the microphone
+    /// stream, as a change of `microphone_device` does (WP-MD4, Settings > Audio
+    /// `Noise filter`).
+    pub noise_suppression: bool,
 }
 
 impl Default for AudioConfig {
@@ -339,6 +345,7 @@ impl Default for AudioConfig {
             bitrate: DEFAULT_AUDIO_BITRATE,
             normalize: false,
             balance: false,
+            noise_suppression: false,
         }
     }
 }
@@ -534,6 +541,9 @@ pub struct UiConfig {
     /// with a `Motion` switch in Settings > App, on by default. Windows reduced motion still
     /// forces `0ms`.
     pub motion: bool,
+    /// A clip card plays its clip muted while the pointer rests on it (`Preview`, Settings >
+    /// App, WP-MD3). On by default. `Motion` off or Windows reduced motion stops it too.
+    pub preview: bool,
     /// The export queue starts no job while fn8 records a game, so an export never lowers
     /// the FPS (`Wait for game`, design v2 section 15.14; owner yes 2026-12-06). On by
     /// default (owner 2026-12-09). A stored `false` stays.
@@ -551,6 +561,7 @@ impl Default for UiConfig {
         UiConfig {
             theme: Theme::default(),
             motion: true,
+            preview: true,
             wait_for_game: true,
             subtitle_style: None,
             subtitles_workspace: SubtitlesWorkspace::default(),
@@ -1033,5 +1044,15 @@ mod tests {
         assert!(def.ui.motion);
         let off: Config = toml::from_str("[ui]\nmotion = false\n").unwrap();
         assert!(!off.ui.motion);
+    }
+
+    /// `ui.preview` is on by default (WP-MD3). An older file without the key reads as on, and a
+    /// stored `false` stays.
+    #[test]
+    fn ui_preview_defaults_true_and_reads_false() {
+        let old: Config = toml::from_str("[ui]\nmotion = false\n").unwrap();
+        assert!(old.ui.preview);
+        let off: Config = toml::from_str("[ui]\npreview = false\n").unwrap();
+        assert!(!off.ui.preview);
     }
 }

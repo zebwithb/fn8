@@ -6,6 +6,10 @@
       "buffer_mode": "auto",
       "buffer_restarts": 0,
       "clip_seconds": 30,
+      "disk": {
+        "free_bytes": 0,
+        "state": "ok"
+      },
       "encoder": "h264_nvenc 1600x900 60 fps 4.94 Mbps",
       "error": null,
       "game": null,
@@ -31,6 +35,10 @@
       "buffer_mode": "auto",
       "buffer_restarts": 0,
       "clip_seconds": 30,
+      "disk": {
+        "free_bytes": 0,
+        "state": "ok"
+      },
       "encoder": "h264_nvenc 1600x900 60 fps 4.94 Mbps",
       "error": null,
       "game": "Valorant",
@@ -56,6 +64,10 @@
       "buffer_mode": "on",
       "buffer_restarts": 0,
       "clip_seconds": 30,
+      "disk": {
+        "free_bytes": 0,
+        "state": "ok"
+      },
       "encoder": "h264_nvenc 1600x900 60 fps 4.94 Mbps",
       "error": null,
       "game": "Valorant",
@@ -81,6 +93,10 @@
       "buffer_mode": "on",
       "buffer_restarts": 0,
       "clip_seconds": 30,
+      "disk": {
+        "free_bytes": 0,
+        "state": "ok"
+      },
       "encoder": "h264_nvenc 1600x900 60 fps 4.94 Mbps",
       "error": null,
       "game": null,
@@ -106,6 +122,10 @@
       "buffer_mode": "auto",
       "buffer_restarts": 0,
       "clip_seconds": 30,
+      "disk": {
+        "free_bytes": 0,
+        "state": "ok"
+      },
       "encoder": "h264_nvenc 1600x900 60 fps 4.94 Mbps",
       "error": null,
       "game": null,
@@ -131,6 +151,10 @@
       "buffer_mode": "off",
       "buffer_restarts": 0,
       "clip_seconds": 30,
+      "disk": {
+        "free_bytes": 0,
+        "state": "ok"
+      },
       "encoder": "h264_nvenc 1600x900 60 fps 4.94 Mbps",
       "error": null,
       "game": null,
@@ -156,6 +180,10 @@
       "buffer_mode": "auto",
       "buffer_restarts": 0,
       "clip_seconds": 30,
+      "disk": {
+        "free_bytes": 0,
+        "state": "ok"
+      },
       "encoder": "h264_nvenc 1600x900 60 fps 4.94 Mbps",
       "error": null,
       "game": "Valorant",
@@ -181,6 +209,10 @@
       "buffer_mode": "on",
       "buffer_restarts": 1,
       "clip_seconds": 30,
+      "disk": {
+        "free_bytes": 0,
+        "state": "ok"
+      },
       "encoder": "h264_nvenc 1600x900 60 fps 4.94 Mbps",
       "error": null,
       "game": "Valorant",
@@ -207,6 +239,10 @@
       "buffer_mode": "on",
       "buffer_restarts": 1,
       "clip_seconds": 30,
+      "disk": {
+        "free_bytes": 0,
+        "state": "ok"
+      },
       "encoder": "h264_nvenc 1600x900 60 fps 4.94 Mbps",
       "error": "No video",
       "game": "Valorant",
@@ -233,6 +269,10 @@
       "buffer_mode": "auto",
       "buffer_restarts": 1,
       "clip_seconds": 30,
+      "disk": {
+        "free_bytes": 0,
+        "state": "ok"
+      },
       "encoder": "h264_nvenc 1600x900 60 fps 4.94 Mbps",
       "error": "No video",
       "game": "Valorant",

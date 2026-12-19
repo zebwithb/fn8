@@ -21,6 +21,13 @@ pub enum SaveStart {
     Busy,
     /// No buffer runs: no clip.
     BufferOff,
+    /// The drive of the clip folder has `free_bytes` free, too little for the clip
+    /// (`disk::DiskWatch::before_save`): no save, no file. The recorder played the error
+    /// sound and wrote the log line.
+    DiskFull {
+        /// The free bytes of the drive.
+        free_bytes: u64,
+    },
 }
 
 /// The parts of the recorder that a press of the save key uses. The live recorder and the
@@ -66,6 +73,7 @@ pub fn on_save_key(
                 target.save_while_off();
                 PressResult::BufferOff
             }
+            SaveStart::DiskFull { free_bytes } => PressResult::DiskFull { free_bytes },
         }
     };
     let press = KeyPress {
@@ -137,15 +145,20 @@ fn result_text(result: &PressResult) -> String {
         PressResult::Test => "key test, no save".to_owned(),
         PressResult::SaveFailed { reason } => format!("save failed: {reason}"),
         PressResult::NoFrames => "no clip saved: the buffer had no frames yet".to_owned(),
+        PressResult::DiskFull { free_bytes } => format!(
+            "no clip saved: the disk is full ({} free)",
+            crate::disk::gb(*free_bytes)
+        ),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::disk::{DiskWatch, FixedFreeSpace, SaveCheck};
 
-    /// A recorder without capture: a buffer name or none, a key test, a busy save thread.
-    #[derive(Default)]
+    /// A recorder without capture: a buffer name or none, a key test, a busy save thread, and
+    /// the drive of its clip folder.
     struct FakeRecorder {
         buffer: Option<String>,
         /// A running key test: of the long key when `Some(true)`.
@@ -155,6 +168,43 @@ mod tests {
         off_feedback: usize,
         key_test_events: usize,
         presses: PressLog,
+        /// The clip folder (a temp folder): a started save writes its file here.
+        folder: tempfile::TempDir,
+        disk: DiskWatch,
+    }
+
+    impl Default for FakeRecorder {
+        fn default() -> Self {
+            Self::on_drive(u64::MAX)
+        }
+    }
+
+    impl FakeRecorder {
+        /// A recorder whose clip folder is on a drive with `free` bytes free.
+        fn on_drive(free: u64) -> Self {
+            let folder = tempfile::tempdir().unwrap();
+            let disk = DiskWatch::new(
+                Box::new(FixedFreeSpace(free)),
+                folder.path().into(),
+                std::time::Instant::now(),
+            );
+            Self {
+                buffer: None,
+                key_test: None,
+                busy: false,
+                saves: Vec::new(),
+                off_feedback: 0,
+                key_test_events: 0,
+                presses: PressLog::default(),
+                folder,
+                disk,
+            }
+        }
+
+        /// The count of the files in the clip folder.
+        fn files(&self) -> usize {
+            std::fs::read_dir(self.folder.path()).unwrap().count()
+        }
     }
 
     impl PressTarget for FakeRecorder {
@@ -176,6 +226,11 @@ mod tests {
                 (None, _) => SaveStart::BufferOff,
                 (Some(_), true) => SaveStart::Busy,
                 (Some(_), false) => {
+                    // The live recorder: the disk check, then the save thread gets the job.
+                    if let SaveCheck::Full { free_bytes } = self.disk.before_save(20_000_000) {
+                        return SaveStart::DiskFull { free_bytes };
+                    }
+                    std::fs::write(self.folder.path().join("Valorant 1.mp4"), b"clip").unwrap();
                     self.saves.push((press, long));
                     self.busy = true;
                     SaveStart::Started
@@ -296,6 +351,43 @@ mod tests {
         on_save_key(&mut rec, "Ctrl+F9", true, Ticks::from_millis(2_000), 2_000);
         assert_eq!((rec.saves.len(), rec.key_test_events), (1, 1));
         assert_eq!(rec.presses.last().unwrap().result, PressResult::Test);
+    }
+
+    #[test]
+    fn a_press_on_a_full_disk_writes_no_file_and_gives_disk_full() {
+        // 400 MB free: under the 20 MB clip plus 500 MB.
+        let mut rec = FakeRecorder::on_drive(400_000_000);
+        rec.buffer = Some("Valorant".into());
+        let lines = press(&mut rec, 1_000);
+        assert_eq!(
+            lines,
+            [
+                "Save key F8 pressed: buffer on (Valorant), no clip saved: the disk is full (0.40 GB free)."
+            ]
+        );
+        assert_eq!((rec.saves.len(), rec.files()), (0, 0));
+        let last = rec.presses.last().unwrap();
+        assert_eq!(
+            (last.buffer_on, &last.result),
+            (
+                true,
+                &PressResult::DiskFull {
+                    free_bytes: 400_000_000
+                }
+            )
+        );
+        // No save runs, so no result line follows.
+        assert_eq!(rec.presses.save_done(PressResult::NoFrames), None);
+
+        // A low disk (1 GB free) saves.
+        let mut rec = FakeRecorder::on_drive(1_000_000_000);
+        rec.buffer = Some("Valorant".into());
+        let lines = press(&mut rec, 2_000);
+        assert_eq!(
+            lines,
+            ["Save key F8 pressed: buffer on (Valorant), the save starts."]
+        );
+        assert_eq!((rec.saves.len(), rec.files()), (1, 1));
     }
 
     #[test]

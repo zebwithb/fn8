@@ -903,7 +903,16 @@
             micMissing ? "This microphone is not connected, so fn8 records the default device." : "The microphone that fn8 adds to each clip.",
             micDevice,
           )}
-          <MicLevel microphone={c.audio.microphone} device={c.audio.microphone_device} />
+          <MicLevel microphone={c.audio.microphone} device={c.audio.microphone_device} filter={c.audio.noise_suppression} />
+          {#snippet noiseFilter()}
+            <Switch
+              aria="Noise filter"
+              checked={c.audio.noise_suppression}
+              disabled={!c.audio.microphone}
+              onchange={(on) => update((next) => (next.audio.noise_suppression = on))}
+            />
+          {/snippet}
+          {@render row("Noise filter", "fn8 removes keyboard clicks, fans and room noise from the microphone.", noiseFilter)}
           {#snippet loudness()}
             <Switch
               aria="Loudness"
@@ -1151,6 +1160,10 @@
             />
           {/snippet}
           {@render row("Motion", "Short moves when a state changes, and Windows reduced motion turns them off.", motion)}
+          {#snippet previewSwitch()}
+            <Switch aria="Preview" checked={c.ui.preview} onchange={(on) => update((next) => (next.ui.preview = on))} />
+          {/snippet}
+          {@render row("Preview", "A card plays its clip muted while the pointer rests on it. Motion off stops it.", previewSwitch)}
           {#snippet configFile()}
             <span class="path" data-content>{info?.config_path ?? ""}</span>
             <button class="btn" type="button" disabled={!info?.config_path} onclick={() => backend.openConfig()}>Open</button>

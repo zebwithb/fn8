@@ -6,10 +6,13 @@
   import { app, claimJob, CONFIRM_MS, doneSnack, errorText, markReverted, openClipFromList, runPcCheck, showSnack } from "../app.svelte";
   import { modeOf, noVideoView } from "../buffer";
   import { backend } from "../backend";
-  import { cardShutterIn, easeOut, motionDuration } from "../motion";
+  import { queueState } from "../card_marks";
+  import { CardPreview } from "../card_preview";
+  import { cardShutterIn, easeOut, isMotionEnabled, motionDuration } from "../motion";
   import { resolveReturnFocus } from "../navigation";
   import CapMeter from "../components/CapMeter.svelte";
   import ClipCard from "../components/ClipCard.svelte";
+  import DiskBar from "../components/DiskBar.svelte";
   import Help from "../components/Help.svelte";
   import Icon from "../components/Icon.svelte";
   import InfoBar from "../components/InfoBar.svelte";
@@ -96,6 +99,12 @@
   let flipTimer: number | undefined;
   /** The export job of each card with a Fit (`-1` while the queue takes it), for its foot and its Cancel. */
   const fitJobs = new SvelteMap<string, number>();
+  /** `Preview` (Settings > App, WP-MD3): a card plays its clip while the pointer rests on it. */
+  const previewOn = $derived(app.config?.ui.preview ?? true);
+  /** The one card that plays its preview: only with `Preview` on, motion on and the window in focus. */
+  const preview = new CardPreview(() => previewOn && isMotionEnabled() && document.hasFocus());
+  /** The path of the card that plays its preview, or `null`. */
+  let previewPath = $state<string | null>(null);
   let lastDeleted: ClipMeta[] = [];
 
   let saveError = $state<string | null>(null);
@@ -223,6 +232,8 @@
 
   /** `Keep` (K): the clips move to the list Clips; the snackbar `Kept` has `Undo` (spec section 20.5). */
   async function keep(targets: ClipMeta[]) {
+    // The preview must not read a file that moves to the clip list (review B1).
+    preview.stop();
     const listed = targets.filter(isListed);
     if (listed.length === 0) return;
     const flat = shown.map((clip) => clip.path);
@@ -285,6 +296,11 @@
     return { queued: false, part: 0 };
   }
 
+  /** The export of `clip` in the queue for its status mark: none for a card with a Fit, whose foot shows its job. */
+  function queueOf(clip: ClipMeta) {
+    return fitJobs.has(clip.path) ? null : queueState(clip.path, app.jobs);
+  }
+
   function edit(clip: ClipMeta) {
     openClipFromList(
       clip.path,
@@ -324,6 +340,8 @@
 
   async function remove(targets: ClipMeta[]) {
     if (targets.length === 0) return;
+    // The preview must not read a file that fn8 recycles (review B1).
+    preview.stop();
     const flat = clips.map((clip) => clip.path);
     const last = Math.max(...targets.map((clip) => flat.indexOf(clip.path)));
     const next = clips.slice(last + 1).find((clip) => !targets.includes(clip)) ?? clips.find((clip) => !targets.includes(clip));
@@ -378,6 +396,8 @@
    * clip (section 16.6). The card shows the job; the queue shows no snackbar for it.
    */
   async function fit(targets: ClipMeta[]) {
+    // The preview must not read a file that the export replaces (review B1).
+    preview.stop();
     for (const clip of targets) if (!fitJobs.has(clip.path)) {
       fitJobs.set(clip.path, -1);
       fitError = null;
@@ -433,6 +453,8 @@
 
   /** `Original` of a card: the edited version goes, the edits stay, and the card shows the original (spec section 16.8 rule 4). */
   async function revert(clip: ClipMeta) {
+    // The preview must not read the edited file that goes to the Recycle Bin (review B1).
+    preview.stop();
     try {
       const back = await backend.revertToOriginal(clip.path);
       markReverted(clip.path);
@@ -642,7 +664,24 @@
     view.game = null;
   }
 
+  $effect(() => {
+    // `Preview` or `Motion` turned off: the card that plays stops at once.
+    if (!previewOn || !(app.config?.ui.motion ?? true)) preview.stop();
+  });
+
+  $effect(() => {
+    // The card that plays or waits left the list (a search, a delete): its preview stops, so it
+    // does not play again with no hover when it comes back (review M2).
+    if (previewPath !== null && !shown.some((clip) => clip.path === previewPath)) preview.stop();
+  });
+
   onMount(() => {
+    const unsubscribe = preview.subscribe((path) => (previewPath = path));
+    const stopPreview = () => preview.stop();
+    window.addEventListener("blur", stopPreview);
+    // A hidden window (minimized, tray) can skip the blur event.
+    const stopHidden = () => document.hidden && preview.stop();
+    document.addEventListener("visibilitychange", stopHidden);
     const stop = backend.onEvent(async (event) => {
       if (event.type === "clip_saved") {
         await refresh([event.path]);
@@ -667,6 +706,10 @@
       stop();
       clearTimeout(flipTimer);
       window.removeEventListener("keydown", onWindowKey);
+      window.removeEventListener("blur", stopPreview);
+      document.removeEventListener("visibilitychange", stopHidden);
+      preview.stop();
+      unsubscribe();
     };
   });
 </script>
@@ -727,12 +770,14 @@
 
   <section class="library-main" aria-label={view.list === "highlights" ? "Highlights" : "Clips"} data-list={tabs ? view.list : undefined}>
     {#if loaded && all.length === 0 && view.list === "highlights"}
+      <DiskBar />
       <div class="empty">
         <span class="highlight-hero"><Icon name="highlight" /></span>
         <p class="empty-line">No highlights yet<Help subject="No highlights yet" text={emptyTip(detectors)} /></p>
       </div>
       <LostBar />
     {:else if loaded && all.length === 0}
+      <DiskBar />
       <div class="empty">
         <span class="keycap keycap--hero" data-content>{key}</span>
         <p class="empty-line">
@@ -873,6 +918,7 @@
           {/snippet}
         </InfoBar>
       {/if}
+      <DiskBar />
       <LostBar />
       <UpdateBar />
 
@@ -909,6 +955,9 @@
                   isNew={newPaths.has(clip.path)}
                   copied={copiedPath === clip.path}
                   fit={fitOf(clip)}
+                  queue={queueOf(clip)}
+                  previewing={previewPath === clip.path}
+                  onpreview={(on) => (on ? preview.enter(clip.path) : preview.leave(clip.path))}
                   renaming={renamingPath === clip.path}
                   focusable={view.focusPath === clip.path}
                   menu={menuPath === clip.path ? menuFor(clip) : null}

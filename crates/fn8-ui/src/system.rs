@@ -103,6 +103,28 @@ pub fn recorder_pipe_exists(name: &str) -> bool {
     error != ERROR_FILE_NOT_FOUND
 }
 
+/// The bytes free for this user on the disk of `folder`, or `None` when Windows cannot tell.
+/// A folder that does not exist yet gives the space of its nearest existing parent.
+pub fn free_bytes(folder: &Path) -> Option<u64> {
+    use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    use windows::core::HSTRING;
+
+    let existing = folder.ancestors().find(|dir| dir.is_dir())?;
+    let mut free = 0u64;
+    // SAFETY: the path is a NUL-terminated string that lives for the call; `free` is a valid
+    // output location.
+    unsafe {
+        GetDiskFreeSpaceExW(
+            &HSTRING::from(existing.as_os_str()),
+            Some(&mut free),
+            None,
+            None,
+        )
+    }
+    .ok()?;
+    Some(free)
+}
+
 /// The install root when `fn8-ui.exe` runs from `<root>\app\`, else `None`
 /// (a development build: it shows no update).
 pub fn install_root() -> Option<PathBuf> {

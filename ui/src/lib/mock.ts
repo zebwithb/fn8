@@ -221,6 +221,13 @@ export const SCENARIOS = [
   "press-no-frames",
   "press-test",
   "press-other-day",
+  "press-disk-full",
+  // WP-MD2: the drive of the clip folder. `disk-low`: 3.2 GB free (the bar Disk low). `disk-full`: 0.4 GB free, under
+  // the next clip plus 500 MB (the bar Disk full; F8 saves no clip). `press-disk-full`: the same, and the last F8 press found no room.
+  // `empty-disk-full`: no clip yet and the drive is full (the bar above the empty library).
+  "disk-low",
+  "disk-full",
+  "empty-disk-full",
   // Highlights (design/v2/screens/settings-highlights*.html, library-highlights*.html, editor-highlights.html).
   // `highlights`: on with the 5 kinds, Valorant records, 163 clips of 3.0 GB. `highlights-full`: 536 clips of 10 GB
   // with 3 that expire next. `highlights-empty`: no clip yet. `highlights-first`: off, the defaults, no game.
@@ -234,8 +241,14 @@ export const SCENARIOS = [
   // A test hook of the thumbs check (WP-U14), off by default: each clip except the newest has a cached picture
   // (`thumb`, an invented plain picture). `sendThumbReady(path)` gives a clip its picture with the event `thumb_ready`.
   "thumbs",
+  // The status marks of the clip cards (WP-MD3): Clutch exports at 40%, Ace on Mirage waits in the queue,
+  // Ceiling shot has an edited version, and the video of the Valorant clip of 21:12 does not play (Broken).
+  "card-marks",
 ] as const;
 export type Scenario = (typeof SCENARIOS)[number];
+
+/** The media URL of a file whose video does not play (the scenario `card-marks`): 3 bytes that are no video. */
+const BROKEN_VIDEO = "data:video/mp4;base64,AAAA";
 
 /** A mock run of the PC check takes this long, so `Running` shows. */
 const PC_RUN_MS = 200;
@@ -335,6 +348,7 @@ const PRESS_SCENARIOS: Partial<Record<Scenario, PressResult>> = {
   "press-buffer-off": { kind: "buffer_off" },
   "press-save-failed": { kind: "save_failed", reason: "Disk full" },
   "press-no-frames": { kind: "no_frames" },
+  "press-disk-full": { kind: "disk_full", free_bytes: 412_000_000 },
   "press-test": { kind: "test" },
 };
 /** The rejections of the failed `logs-*` scenarios. */
@@ -524,6 +538,8 @@ export class MockBackend implements Backend {
   private detectors: HighlightGame[] = MOCK_HIGHLIGHT_GAMES;
   /** The cached picture of each clip that has one (the `thumbs` hook only). */
   private thumbs = new Map<string, string>();
+  /** The files whose video does not play (the scenario `card-marks`): their media URL is a video that fails. */
+  private brokenFiles = new Set<string>();
   /** The mic meter of the mock (WP-U15): invented readings while Settings > Audio asks. The checks use `paused` and `send`. */
   readonly mic = new MockMic((event) => this.emit(event));
 
@@ -533,8 +549,10 @@ export class MockBackend implements Backend {
     if (theme === "dark" || theme === "light" || theme === "system") this.config.ui.theme = theme;
     switch (this.scenario) {
       case "empty":
+      case "empty-disk-full":
         this.clips = [];
         this.state = { ...(this.state as Status), state: "off", game: null, game_path: null };
+        if (this.scenario === "empty-disk-full") this.state.disk = { state: "full", free_bytes: 412_000_000 };
         this.config.storage.cap_bytes = null;
         break;
       case "encoder-error":
@@ -596,6 +614,13 @@ export class MockBackend implements Backend {
       case "highlights-unsupported":
         this.state = { ...(this.state as Status), game: "Elden Ring", game_path: "D:\\SteamLibrary\\steamapps\\common\\ELDEN RING\\Game\\eldenring.exe" };
         break;
+      case "disk-low":
+        this.state = { ...(this.state as Status), disk: { state: "low", free_bytes: 3_200_000_000 } };
+        break;
+      case "disk-full":
+      case "press-disk-full":
+        this.state = { ...(this.state as Status), disk: { state: "full", free_bytes: 412_000_000 } };
+        break;
       default:
         break;
     }
@@ -627,7 +652,11 @@ export class MockBackend implements Backend {
       this.gameSource = [1920, 1080];
       this.updateRecorder();
     }
-    if (this.scenario.startsWith("queue")) this.seedQueue();
+    if (this.scenario.startsWith("queue") || this.scenario === "card-marks") this.seedQueue();
+    if (this.scenario === "card-marks") {
+      this.seedVersion("Ceiling shot", 0, 24_000, { kind: "fit_20mb" });
+      this.brokenFiles.add("C:\\Users\\Sam\\Videos\\fn8\\Valorant\\Valorant 2026-12-04 21-12-33.mp4");
+    }
     if (this.scenario === "versions") {
       // library-edited.html: 2 clips with an edited version for Fit 20 MB.
       this.seedVersion("Malenia, finally", 12_000, 46_000, { kind: "fit_20mb" });
@@ -797,6 +826,10 @@ export class MockBackend implements Backend {
         ["Ace on Mirage", fit20, { kind: "queued" }, "save"],
         ["Valorant 2026-12-04 21-12-33", fit20, { kind: "queued" }, "save", "auto_subtitles"],
         ["Ceiling shot", fit20, { kind: "queued" }, "save", "auto_subtitles"],
+      ],
+      "card-marks": [
+        ["Clutch 1v3 on Ascent", fit20, running(0.4), "save"],
+        ["Ace on Mirage", fit20, { kind: "queued" }, "save"],
       ],
     };
     if (this.scenario === "queue-waiting") this.config.ui.wait_for_game = true;
@@ -2222,6 +2255,7 @@ export class MockBackend implements Backend {
 
   /** Every mock clip plays the same short sample video (mock-public/sample.webm). A picture of the `thumbs` hook is its own data URL. */
   mediaUrl(path: string): string {
+    if (this.brokenFiles.has(path)) return BROKEN_VIDEO;
     return path.startsWith("data:") ? path : `${import.meta.env.BASE_URL}sample.webm`;
   }
 }
