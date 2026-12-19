@@ -235,6 +235,30 @@ impl NumberField {
         cx.notify();
     }
 
+    /// Change the rules of the field (a kept view: `Limit in MB` has the maximum 50 or 10,000
+    /// with `Advanced`, the fallback of `Floor` follows the profile). The name of the field
+    /// stays the name of [`Self::new`]. As the browser field when its `max` changes, the field
+    /// keeps the text that it shows: the next Enter, loss of the focus, Up or Down takes it
+    /// inside the new limits. A screen that shows a clamped value (the `value` of
+    /// `Settings.svelte`, `Math.min(limit, max)`) calls [`Self::set_value`] after it, which
+    /// clamps to the new limits. A new count of decimals shows the value with them. An equal
+    /// spec changes nothing.
+    pub fn set_spec(&mut self, spec: NumberSpec, cx: &mut Context<Self>) {
+        if spec == self.spec {
+            return;
+        }
+        let decimals = spec.decimals != self.spec.decimals;
+        self.spec = spec;
+        let accepts = self.spec.clone();
+        self.input.update(cx, |input, _| {
+            input.set_filter(move |text| accepts.accepts(text))
+        });
+        if decimals {
+            self.show(self.value, cx);
+        }
+        cx.notify();
+    }
+
     /// A disabled field takes no text, no key and no focus.
     pub fn set_disabled(&mut self, disabled: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.disabled == disabled {

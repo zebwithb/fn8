@@ -168,6 +168,15 @@ fn open_view<T: gpui::Render>(
     cx: &mut TestAppContext,
     make: impl Fn(&mut gpui::Window, &mut gpui::Context<T>) -> T + 'static,
 ) -> (Entity<T>, &mut VisualTestContext) {
+    open_view_at(cx, 40.0, make)
+}
+
+/// [`open_view`] with the view `top` px below the top of the window.
+fn open_view_at<T: gpui::Render>(
+    cx: &mut TestAppContext,
+    top: f32,
+    make: impl Fn(&mut gpui::Window, &mut gpui::Context<T>) -> T + 'static,
+) -> (Entity<T>, &mut VisualTestContext) {
     let slot: Slot<T> = Rc::new(RefCell::new(None));
     let draw = Rc::clone(&slot);
     let make = Rc::new(make);
@@ -182,6 +191,7 @@ fn open_view<T: gpui::Render>(
         div()
             .w(px(400.0))
             .p(px(40.0))
+            .pt(px(top))
             .child(entity)
             .into_any_element()
     });
@@ -546,6 +556,74 @@ fn a_refused_key_keeps_the_caret_the_selection_and_the_undo(cx: &mut TestAppCont
         input_value(cx, "Bitrate in Mbps"),
         "7",
         "the selection stayed: the next digit replaces the whole text"
+    );
+}
+
+fn limit_mb(max: f64) -> NumberSpec {
+    NumberSpec::new("Limit in MB", "MB")
+        .range(1.0, Some(max))
+        .fallback(25.0)
+}
+
+#[gpui::test]
+fn a_new_spec_gives_the_field_its_new_limits(cx: &mut TestAppContext) {
+    // Advanced turns on: the limit goes from 50 to 10,000 in the kept view.
+    let (field, cx) = open_view(cx, |window, cx| {
+        NumberField::new(limit_mb(50.0), 20.0, window, cx)
+    });
+    field.update(cx, |field, cx| field.set_spec(limit_mb(10_000.0), cx));
+    keys(cx, "tab ctrl-a 1 0 0 enter");
+    assert_eq!(input_value(cx, "Limit in MB"), "100");
+    assert_eq!(field.read_with(cx, |field, _| field.value()), 100.0);
+    // Advanced turns off: the field keeps its text, as the browser field when `max` changes,
+    // and Enter takes the new limit.
+    field.update(cx, |field, cx| field.set_spec(limit_mb(50.0), cx));
+    assert_eq!(input_value(cx, "Limit in MB"), "100");
+    keys(cx, "enter");
+    assert_eq!(input_value(cx, "Limit in MB"), "50");
+    assert_eq!(field.read_with(cx, |field, _| field.value()), 50.0);
+    // The value of the screen (`Math.min(limit, max)`) is clamped to the new limit too.
+    field.update(cx, |field, cx| {
+        field.set_spec(limit_mb(10_000.0), cx);
+        field.set_value(500.0, cx);
+        field.set_spec(limit_mb(50.0), cx);
+        field.set_value(500.0, cx);
+    });
+    assert_eq!(input_value(cx, "Limit in MB"), "50");
+    // A new fallback (the floor of the profile) is the value of an empty field.
+    field.update(cx, |field, cx| {
+        field.set_spec(limit_mb(50.0).fallback(8.0), cx)
+    });
+    keys(cx, "ctrl-a backspace enter");
+    assert_eq!(input_value(cx, "Limit in MB"), "8");
+    // An equal spec notifies nobody.
+    let notified = Rc::new(Cell::new(0));
+    let count = Rc::clone(&notified);
+    cx.update(|_, cx| {
+        cx.observe(&field, move |_, _| count.set(count.get() + 1))
+            .detach();
+    });
+    field.update(cx, |field, cx| {
+        field.set_spec(limit_mb(50.0).fallback(8.0), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(notified.get(), 0);
+}
+
+#[gpui::test]
+fn a_new_count_of_decimals_shows_the_value_with_them(cx: &mut TestAppContext) {
+    let (field, cx) = open_view(cx, |window, cx| {
+        NumberField::new(bitrate(), 20.0, window, cx)
+    });
+    field.update(cx, |field, cx| {
+        field.set_spec(bitrate().step(0.5, 1), cx);
+    });
+    assert_eq!(input_value(cx, "Bitrate in Mbps"), "20.0");
+    keys(cx, "tab end backspace 5 enter");
+    assert_eq!(
+        input_value(cx, "Bitrate in Mbps"),
+        "20.5",
+        "the point goes in now"
     );
 }
 
@@ -987,6 +1065,143 @@ fn a_double_click_selects_the_name_and_a_voice_of_the_list_can_be_taken(cx: &mut
         events.borrow().last(),
         Some(&SpeakerNameEvent::End(Some("z".into())))
     );
+}
+
+#[gpui::test]
+fn a_speaker_name_takes_a_new_number_and_a_cancel_from_outside(cx: &mut TestAppContext) {
+    let (name, events, cx) = speaker(cx, "Speaker 2");
+    keys(cx, "tab enter");
+    assert_eq!(focused_name(cx).as_deref(), Some("Name of speaker 2"));
+    // Another action ends the typing: no event, and the name keeps the focus.
+    cx.update(|window, cx| name.update(cx, |name, cx| name.cancel(window, cx)));
+    cx.run_until_parked();
+    assert!(!name.read_with(cx, |name, _| name.typing()));
+    assert_eq!(*events.borrow(), [SpeakerNameEvent::Start]);
+    assert_eq!(focused_name(cx).as_deref(), Some("Speaker 2"));
+    // The panel shows another speaker: a typing of the old one ends with no event.
+    keys(cx, "enter");
+    cx.update(|window, cx| name.update(cx, |name, cx| name.set_number(5, window, cx)));
+    cx.run_until_parked();
+    assert!(!name.read_with(cx, |name, _| name.typing()));
+    assert_eq!(
+        *events.borrow(),
+        [SpeakerNameEvent::Start, SpeakerNameEvent::Start]
+    );
+    assert!(texts(cx).contains(&"5".to_owned()), "the number cell");
+    click(cx, "speaker-name-5");
+    keys(cx, "enter");
+    assert_eq!(focused_name(cx).as_deref(), Some("Name of speaker 5"));
+    keys(cx, "k a i enter");
+    assert_eq!(
+        events.borrow().last(),
+        Some(&SpeakerNameEvent::End(Some("kai".into()))),
+        "the field of the new number ends the typing"
+    );
+}
+
+#[gpui::test]
+fn a_hidden_speaker_is_gray_and_the_panel_name_is_large(cx: &mut TestAppContext) {
+    let (name, _, cx) = speaker(cx, "Speaker 2");
+    let (stroke, control) = cx.update(|_, cx| {
+        let c = theme(cx).colors;
+        (c.stroke, c.stroke_control)
+    });
+    let scale = cx.update(|window, _| window.scale_factor());
+    // The frame of the number cell: the quad of 16 x 16 px.
+    let cell_border = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        cx.update(|window, _| window.painted_quads())
+            .into_iter()
+            .find(|quad| {
+                (quad.bounds.size.width.0 / scale - 16.0).abs() < 0.01
+                    && (quad.bounds.size.height.0 / scale - 16.0).abs() < 0.01
+            })
+            .expect("the number cell")
+            .border_color
+    };
+    assert_eq!(cell_border(cx), control.into());
+    name.update(cx, |name, cx| name.set_hidden(true, cx));
+    assert_eq!(
+        cell_border(cx),
+        stroke.into(),
+        "the light frame of a hidden speaker"
+    );
+    name.update(cx, |name, cx| name.set_hidden(false, cx));
+    assert_eq!(cell_border(cx), control.into());
+    // `.spk-block .spk-name`: the body type of 20 px lines, not the caption of 16 px.
+    let height = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        f32::from(
+            cx.debug_bounds("speaker-name-2")
+                .expect("the name")
+                .size
+                .height,
+        )
+    };
+    assert_eq!(height(cx), 16.0);
+    name.update(cx, |name, cx| name.set_large(true, cx));
+    assert_eq!(height(cx), 20.0);
+}
+
+/// The bounds of the field and of the voice list after `m` in the field of speaker 2.
+fn voice_list_bounds(
+    cx: &mut VisualTestContext,
+) -> (gpui::Bounds<gpui::Pixels>, gpui::Bounds<gpui::Pixels>) {
+    keys(cx, "tab enter m");
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    let field = cx.debug_bounds("speaker-typing-2").expect("the field");
+    let list = cx.debug_bounds("speaker-voices").expect("the voice list");
+    (field, list)
+}
+
+#[gpui::test]
+fn the_voice_list_opens_below_the_field_when_it_has_room(cx: &mut TestAppContext) {
+    let (_, cx) = open_view_at(cx, 40.0, |window, cx| {
+        let mut name = SpeakerName::new(2, "Speaker 2", window, cx);
+        name.set_voices(voices(), Vec::new(), cx);
+        name
+    });
+    cx.simulate_resize(size(px(400.0), px(300.0)));
+    let (field, list) = voice_list_bounds(cx);
+    assert!(list.top() >= field.bottom(), "below: {list:?} {field:?}");
+    assert_eq!(list.left(), field.left());
+}
+
+#[gpui::test]
+fn the_voice_list_opens_above_a_field_at_the_bottom_of_the_window(cx: &mut TestAppContext) {
+    let (_, cx) = open_view_at(cx, 240.0, |window, cx| {
+        let mut name = SpeakerName::new(2, "Speaker 2", window, cx);
+        name.set_voices(voices(), Vec::new(), cx);
+        name
+    });
+    cx.simulate_resize(size(px(400.0), px(300.0)));
+    let (field, list) = voice_list_bounds(cx);
+    assert!(
+        list.bottom() <= field.top() && list.top() >= px(0.0),
+        "above and inside the window: {list:?} {field:?}"
+    );
+}
+
+#[gpui::test]
+fn equal_voices_notify_nobody(cx: &mut TestAppContext) {
+    let (name, _, cx) = speaker(cx, "Speaker 2");
+    let notified = Rc::new(Cell::new(0));
+    let count = Rc::clone(&notified);
+    cx.update(|_, cx| {
+        cx.observe(&name, move |_, _| count.set(count.get() + 1))
+            .detach();
+    });
+    name.update(cx, |name, cx| name.set_voices(voices(), Vec::new(), cx));
+    cx.run_until_parked();
+    assert_eq!(notified.get(), 0);
+    name.update(cx, |name, cx| {
+        name.set_voices(voices(), vec!["v0".into()], cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(notified.get(), 1, "a new refused voice draws again");
 }
 
 // ---------- The gallery ----------

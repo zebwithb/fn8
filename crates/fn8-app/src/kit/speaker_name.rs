@@ -1,5 +1,6 @@
 //! The name of a speaker (`SpeakerName.svelte`, `design/v2/spec.md` section 22.6): the number
-//! cell and the name that the user types. WP-GP6 and WP-GP8 use it.
+//! cell and the name that the user types. WP-GP6 (a lane of the timeline) and WP-GP8 (the
+//! panel of the subtitles) use it.
 //!
 //! - [`SpeakerCell`] (`.spk-cell`): the number of a speaker in a square of 16 px, dashed when
 //!   fn8 is not sure of the speaker of a line. No hue.
@@ -11,15 +12,22 @@
 //!   move in it, Enter takes the voice ([`SpeakerNameEvent::Take`]). Enter ends the typing
 //!   with the new name, Esc keeps the old name ([`SpeakerNameEvent::End`] with `None`), Tab and
 //!   a click outside end it with the new name. The screen makes an empty name `Speaker` and
-//!   the number again (`fn8_types::edit::Speaker::label`).
+//!   the number again (`fn8_types::edit::Speaker::label`). The list opens above the field
+//!   when the window has no room below it, as a menu of the kit does.
+//! - The screen sets the rest: [`SpeakerName::set_number`] (the panel shows another speaker),
+//!   [`SpeakerName::set_hidden`] (`.tl-row--speaker.is-hidden`),
+//!   [`SpeakerName::set_large`] (`.spk-block .spk-name`), [`SpeakerName::set_current`]
+//!   (`.is-current`) and [`SpeakerName::cancel`] (the typing ends from outside, with no event,
+//!   as the field of Svelte goes when `typing` turns false).
 
 use fn8_subtitles::VoiceInfo;
 use fn8_types::edit::MAX_SPEAKER_NAME;
 use gpui::{
-    App, AppContext as _, Context, ElementId, Entity, EventEmitter, FocusHandle, Focusable,
-    FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Window, deferred, div, prelude::FluentBuilder as _, px, relative,
+    Anchor, AnchoredPositionMode, App, AppContext as _, Bounds, Context, ElementId, Entity,
+    EventEmitter, FocusHandle, Focusable, FontWeight, InteractiveElement as _, IntoElement,
+    MouseButton, ParentElement as _, Render, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, anchored, deferred, div,
+    point, prelude::FluentBuilder as _, px, size as area,
 };
 
 use super::{
@@ -41,6 +49,7 @@ pub struct SpeakerCell {
     id: ElementId,
     number: u32,
     unsure: bool,
+    hidden: bool,
 }
 
 impl SpeakerCell {
@@ -50,6 +59,7 @@ impl SpeakerCell {
             id: id.into(),
             number,
             unsure: false,
+            hidden: false,
         }
     }
 
@@ -59,11 +69,23 @@ impl SpeakerCell {
         self.unsure = unsure;
         self
     }
+
+    /// The speaker is hidden on the video (`.tl-row--speaker.is-hidden .spk-cell`): a gray
+    /// number and a light frame.
+    pub fn hidden(mut self, hidden: bool) -> Self {
+        self.hidden = hidden;
+        self
+    }
 }
 
 impl RenderOnce for SpeakerCell {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = theme(cx).colors;
+        let (fg, border) = if self.hidden {
+            (c.text_tertiary, c.stroke)
+        } else {
+            (c.text, c.stroke_control)
+        };
         div()
             .flex()
             .flex_none()
@@ -71,8 +93,8 @@ impl RenderOnce for SpeakerCell {
             .justify_center()
             .size(px(CELL))
             .border(px(size::LINE))
-            .border_color(c.stroke_control)
-            .text_color(c.text)
+            .border_color(border)
+            .text_color(fg)
             .type_style(font::CAPTION_STRONG)
             .line_height(px(CELL - 2.0 * size::LINE))
             .when(self.unsure, |el| {
@@ -136,6 +158,8 @@ pub struct SpeakerName {
     voices: Vec<VoiceInfo>,
     refused: Vec<String>,
     current: bool,
+    hidden: bool,
+    large: bool,
     typing: bool,
     /// The voice of the list with the keyboard focus, or `None` (the field).
     active: Option<usize>,
@@ -161,6 +185,29 @@ impl SpeakerName {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let (input, subscriptions) = Self::field(number, window, cx);
+        Self {
+            number,
+            label: label.into(),
+            voices: Vec::new(),
+            refused: Vec::new(),
+            current: false,
+            hidden: false,
+            large: false,
+            typing: false,
+            active: None,
+            focus: cx.focus_handle().tab_stop(true),
+            input,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    /// The field of speaker `number` with its events.
+    fn field(
+        number: u32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Entity<TextInput>, Vec<Subscription>) {
         let input = cx.new(|cx| {
             let mut input = TextInput::new(format!("Name of speaker {number}"), cx);
             input.set_max_chars(MAX_SPEAKER_NAME);
@@ -182,18 +229,57 @@ impl SpeakerName {
                 }
             }),
         ];
-        Self {
-            number,
-            label: label.into(),
-            voices: Vec::new(),
-            refused: Vec::new(),
-            current: false,
-            typing: false,
-            active: None,
-            focus: cx.focus_handle().tab_stop(true),
-            input,
-            _subscriptions: subscriptions,
+        (input, subscriptions)
+    }
+
+    /// The number of the speaker that shows (the panel shows the speaker of another line).
+    /// A typing of the old speaker ends with no event ([`Self::cancel`]).
+    pub fn set_number(&mut self, number: u32, window: &mut Window, cx: &mut Context<Self>) {
+        if number == self.number {
+            return;
         }
+        self.cancel(window, cx);
+        self.number = number;
+        let (input, subscriptions) = Self::field(number, window, cx);
+        self.input = input;
+        self._subscriptions = subscriptions;
+        cx.notify();
+    }
+
+    /// The number of the speaker.
+    pub fn number(&self) -> u32 {
+        self.number
+    }
+
+    /// The speaker is hidden on the video (`.tl-row--speaker.is-hidden`): a gray name and
+    /// number.
+    pub fn set_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
+        if hidden != self.hidden {
+            self.hidden = hidden;
+            cx.notify();
+        }
+    }
+
+    /// The name in the panel of the subtitles (`.spk-block .spk-name`): the body type, bold.
+    pub fn set_large(&mut self, large: bool, cx: &mut Context<Self>) {
+        if large != self.large {
+            self.large = large;
+            cx.notify();
+        }
+    }
+
+    /// End the typing from outside (another speaker, another action): the field goes with no
+    /// event, and the name takes the focus that the field had.
+    pub fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.typing {
+            return;
+        }
+        self.typing = false;
+        self.active = None;
+        if self.input.focus_handle(cx).is_focused(window) {
+            window.focus(&self.focus, cx);
+        }
+        cx.notify();
     }
 
     /// The name that shows.
@@ -232,6 +318,9 @@ impl SpeakerName {
         refused: Vec<String>,
         cx: &mut Context<Self>,
     ) {
+        if voices == self.voices && refused == self.refused {
+            return;
+        }
         self.voices = voices;
         self.refused = refused;
         cx.notify();
@@ -345,8 +434,9 @@ impl SpeakerName {
         cx.notify();
     }
 
-    /// The list of the voices below the field.
-    fn voice_list(&self, cx: &mut Context<Self>) -> Option<gpui::Deferred> {
+    /// The list of the voices below the field (above it when the window has no room below):
+    /// the place of a menu of the kit (`menu::below`), from the height of the field.
+    fn voice_list(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let c = theme(cx).colors;
         let items: Vec<_> = self
             .matches(cx)
@@ -395,28 +485,37 @@ impl SpeakerName {
                     name,
                 ))
         });
+        let list = div()
+            .id("voices")
+            .debug_selector(|| "speaker-voices".to_owned())
+            .role(Role::Menu)
+            .aria_label("Voices")
+            .occlude()
+            .flex()
+            .flex_col()
+            .min_w(px(168.0))
+            .py(px(size::SPACE_1))
+            .border(px(size::LINE))
+            .border_color(c.stroke_control)
+            .bg(c.surface_raised)
+            .type_style(font::BODY)
+            .children(rows);
+        let field = Bounds::new(
+            point(px(0.0), px(0.0)),
+            area(px(0.0), px(size::CONTROL_HEIGHT)),
+        );
         Some(
-            deferred(
-                div()
-                    .id("voices")
-                    .role(Role::Menu)
-                    .aria_label("Voices")
-                    .occlude()
-                    .absolute()
-                    .top(relative(1.0))
-                    .left_0()
-                    .mt(px(size::SPACE_1))
-                    .flex()
-                    .flex_col()
-                    .min_w(px(168.0))
-                    .py(px(size::SPACE_1))
-                    .border(px(size::LINE))
-                    .border_color(c.stroke_control)
-                    .bg(c.surface_raised)
-                    .type_style(font::BODY)
-                    .children(rows),
-            )
-            .with_priority(1),
+            div().absolute().top_0().left_0().size_0().child(
+                deferred(
+                    anchored()
+                        .position_mode(AnchoredPositionMode::Local)
+                        .attach(field, Anchor::BottomLeft)
+                        .anchor(Anchor::TopLeft)
+                        .offset(point(px(0.0), px(size::SPACE_1)))
+                        .child(list),
+                )
+                .with_priority(1),
+            ),
         )
     }
 }
@@ -433,13 +532,14 @@ impl Render for SpeakerName {
             .min_w_0()
             .items_center()
             .gap(px(size::SPACE_2))
-            .child(SpeakerCell::new("cell", number));
+            .child(SpeakerCell::new("cell", number).hidden(self.hidden));
         if self.typing {
             let list = self.voice_list(cx);
             return row
                 .child(
                     div()
                         .id("typing")
+                        .debug_selector(move || format!("speaker-typing-{number}"))
                         .key_context(KEY_CAPTURE)
                         .relative()
                         .flex_1()
@@ -467,9 +567,15 @@ impl Render for SpeakerName {
                 .overflow_hidden()
                 .text_ellipsis()
                 .whitespace_nowrap()
-                .text_color(c.text)
-                .type_style(font::CAPTION)
-                .when(self.current, |el| el.font_weight(FontWeight::BOLD))
+                .text_color(if self.hidden { c.text_tertiary } else { c.text })
+                .map(|el| {
+                    if self.large {
+                        el.type_style(font::BODY_STRONG)
+                    } else {
+                        el.type_style(font::CAPTION)
+                            .when(self.current, |el| el.font_weight(FontWeight::BOLD))
+                    }
+                })
                 .cursor_pointer()
                 .hover(|s| s.underline())
                 .tooltip(move |_, cx| tip_view(title.clone(), cx))

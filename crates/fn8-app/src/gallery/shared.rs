@@ -600,8 +600,12 @@ fn voice(id: &str, name: &str, own: bool) -> VoiceInfo {
     }
 }
 
+/// The width of the name in the panel of the subtitles in the gallery.
+const PANEL_NAME_WIDTH: f32 = 240.0;
+
 /// The live speaker names: a click makes a name current, the typing renames, a voice of the
-/// list gives its name.
+/// list gives its name. Speaker 3 is hidden on the video (a lane), speaker 4 is the name of
+/// the panel of the subtitles (large).
 struct SpeakerLive {
     names: Vec<Entity<SpeakerName>>,
     _subscriptions: Vec<Subscription>,
@@ -615,13 +619,21 @@ impl SpeakerLive {
             voice("v-max", "Max", false),
             voice("v-mo", "Mo", false),
         ];
-        let names: Vec<_> = [(1, "Sam"), (2, "Speaker 2")]
+        let rows = [
+            (1, "Sam", false, false),
+            (2, "Speaker 2", false, false),
+            (3, "Mo", true, false),
+            (4, "Kai", false, true),
+        ];
+        let names: Vec<_> = rows
             .into_iter()
-            .map(|(number, label)| {
+            .map(|(number, label, hidden, large)| {
                 let voices = voices.clone();
                 cx.new(|cx| {
                     let mut name = SpeakerName::new(number, label, window, cx);
                     name.set_voices(voices, Vec::new(), cx);
+                    name.set_hidden(hidden, cx);
+                    name.set_large(large, cx);
                     name
                 })
             })
@@ -668,12 +680,25 @@ impl SpeakerLive {
 }
 
 impl Render for SpeakerLive {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div().flex().flex_col().gap(px(size::SPACE_2)).children(
-            self.names
-                .iter()
-                .map(|name| div().w(px(size::LANE_HEAD_WIDTH)).child(name.clone())),
-        )
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let panel = |name: &Entity<SpeakerName>| name.read(cx).number() == 4;
+        let rows: Vec<_> = self
+            .names
+            .iter()
+            .map(|name| {
+                let width = if panel(name) {
+                    PANEL_NAME_WIDTH
+                } else {
+                    size::LANE_HEAD_WIDTH
+                };
+                div().w(px(width)).child(name.clone())
+            })
+            .collect();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(size::SPACE_2))
+            .children(rows)
     }
 }
 
@@ -682,6 +707,9 @@ fn speaker_states() -> Vec<AnyElement> {
         SpeakerCell::new("k-cell", 3).into_any_element(),
         SpeakerCell::new("k-cell-unsure", 3)
             .unsure(true)
+            .into_any_element(),
+        SpeakerCell::new("k-cell-hidden", 3)
+            .hidden(true)
             .into_any_element(),
         div()
             .flex()
