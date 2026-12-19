@@ -24,7 +24,8 @@
     "normalize": true,
     "balance": false,
     "noise_suppression": false,
-    "push_to_talk": null
+    "push_to_talk_vk": 0,
+    "push_to_talk_mods": 0
   },
   "hotkey": {
     "save_vk": 119,

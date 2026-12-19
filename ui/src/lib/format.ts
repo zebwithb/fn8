@@ -1,7 +1,10 @@
 // Text formats of the screens (design/spec.md section 3.6, design/v2/spec.md
 // section 3.7). 1 MB = 1,000,000 bytes, as Discord counts.
 
-import type { ExportTarget, KeyChord } from "./types";
+import type { ExportTarget } from "./types";
+
+/** A key with its modifiers (Ctrl 1, Alt 2, Shift 4, Win 8), or a mouse side button (`vk` 5 or 6), as fn8_types::config::KeyChord. `vk` 0: no key. The config stores each key flat (`save_vk`, `save_mods`). */
+export type KeyChord = { vk: number; mods: number };
 
 /**
  * Megabytes with one decimal, rounded up, so a number that is not larger

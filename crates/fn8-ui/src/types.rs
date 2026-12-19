@@ -1101,7 +1101,7 @@ pub enum TestKey {
     Save,
     /// The long key (`hotkey.long_vk`).
     Long,
-    /// The push-to-talk key (`audio.push_to_talk`): the test waits for its key-down.
+    /// The push-to-talk key (`audio.push_to_talk_vk`): the test waits for its key-down.
     Talk,
 }
 

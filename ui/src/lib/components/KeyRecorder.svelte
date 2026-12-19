@@ -1,8 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
 
-  import { chordLabel, codeToVk, eventMods, heldModsLabel, isModifierCode, mouseButtonToVk, reservedKeyName } from "../format";
-  import type { KeyChord } from "../types";
+  import { chordLabel, codeToVk, eventMods, heldModsLabel, isModifierCode, type KeyChord, mouseButtonToVk, reservedKeyName } from "../format";
 
   // The key recorder (WP-MD1): a keycap and `Change`. While it listens, the next key with its
   // modifiers (Ctrl, Alt, Shift, Win) or a mouse side button becomes the key, and the keycap
@@ -48,6 +47,11 @@
     held = 0;
     onpick(chord);
   }
+
+  // A row that becomes disabled (Microphone off) stops listening: its key would have no effect.
+  $effect(() => {
+    if (disabled && listening) listening = false;
+  });
 
   // `stopImmediatePropagation`: no other capture listener of the window (a second recorder, the keys of the screen) sees the press.
   function onKeyDown(event: KeyboardEvent) {

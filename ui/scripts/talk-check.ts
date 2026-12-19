@@ -2,9 +2,9 @@
 //
 // 1. The row Push to talk is right below Noise filter, with the key recorder of WP-MD1: the keycap Off, Change, and Test
 //    (disabled while no key is set). Each visible text of the row has 6 words or fewer.
-// 2. Change and a key set `audio.push_to_talk`; the keycap shows the key, `Off` shows, and Test is enabled. The recorder
+// 2. Change and a key set `audio.push_to_talk_vk`; the keycap shows the key, `Off` shows, and Test is enabled. The recorder
 //    reports the key up (`Status.mic_held`): Mic level shows Held (gray, no mark, dashed frame, its own tooltip).
-// 3. The key down gives the bar again; the key up gives Held again.
+// 3. The key down gives the bar again; the key up gives Held again. A fault of the stream (Cannot open) shows over Held.
 // 4. A key on the main key of the save key (F8, also with Ctrl) shows the info bar Same key and changes nothing.
 // 5. Test takes the next press of the key: `V works`.
 // 6. Microphone off: Change, Off and Test are disabled, the keycap is dim, Mic level reads Off.
@@ -147,7 +147,9 @@ try {
     // 2. Change and V.
     await button(page, "Change push to talk").click();
     await page.keyboard.press("KeyV");
-    await page.waitForFunction(async (vk) => (await window.fn8Mock!.readConfig()).audio.push_to_talk?.vk === vk, VK_V);
+    await page.waitForFunction(async (vk) => (await window.fn8Mock!.readConfig()).audio.push_to_talk_vk === vk, VK_V);
+    // The app sends a reading every 100 ms while the page shows: one reading of silence.
+    await page.evaluate(() => window.fn8Mock!.mic.send("open", -60));
     await frame(page);
     v = await view(page);
     expect(v.keycap === "V" && !v.dim, `${theme}: set: keycap ${v.keycap}`);
@@ -174,6 +176,14 @@ try {
     await page.evaluate(() => window.fn8Mock!.setTalkKey(false));
     await frame(page);
     expect((await view(page)).mic === "held", `${theme}: key up: not Held`);
+    // A fault of the stream shows over Held: the user must see that the microphone does not open.
+    await page.evaluate(() => window.fn8Mock!.mic.send("failed", -60));
+    await frame(page);
+    v = await view(page);
+    expect(v.mic === "failed" && v.micWord === "Cannot open", `${theme}: key up and a failed stream: ${v.mic} ${v.micWord}`);
+    await page.evaluate(() => window.fn8Mock!.mic.send("open", -60));
+    await frame(page);
+    expect((await view(page)).mic === "held", `${theme}: the stream opens again: not Held`);
 
     // 4. Same key: F8 (the save key), and Ctrl+F8 (the same main key).
     for (const key of ["F8", "Control+F8"]) {
@@ -182,7 +192,7 @@ try {
       await frame(page);
       v = await view(page);
       expect(v.info === "Same key" && v.infoTip === "The save key already uses this key, so pick a different one.", `${theme}: ${key}: info ${v.info} / ${v.infoTip}`);
-      expect((await config(page)).audio.push_to_talk?.vk === VK_V, `${theme}: ${key} changed the key`);
+      expect((await config(page)).audio.push_to_talk_vk === VK_V, `${theme}: ${key} changed the key`);
     }
     await shot(page, theme, "same-key", null);
 
@@ -192,13 +202,15 @@ try {
     await page.keyboard.press("KeyV");
     await page.waitForFunction(() => [...document.querySelectorAll(".infobar-title")].some((el) => el.textContent === "V works"));
 
-    // 6. Microphone off.
+    // 6. Microphone off, also while the row listens for a key: the row stops listening.
+    await button(page, "Change push to talk").click();
     const sw = page.getByRole("switch", { name: "Microphone", exact: true });
     await sw.click({ force: true });
     await page.waitForFunction(async () => !(await window.fn8Mock!.readConfig()).audio.microphone);
     await frame(page);
     v = await view(page);
     expect(v.dim && v.buttons.every((b) => b.disabled) && v.mic === "off", `${theme}: Microphone off ${JSON.stringify(v)}`);
+    expect(v.buttons[0]?.name === "Change push to talk", `${theme}: Microphone off: still listening ${JSON.stringify(v.buttons)}`);
     expect(v.tip === "Microphone is off, so clips have no voice.", `${theme}: Microphone off tooltip ${v.tip}`);
     await shot(page, theme, "mic-off", null);
     await sw.click({ force: true });
@@ -206,7 +218,7 @@ try {
 
     // 7. Off.
     await button(page, "Push to talk off").click();
-    await page.waitForFunction(async () => (await window.fn8Mock!.readConfig()).audio.push_to_talk === null);
+    await page.waitForFunction(async () => (await window.fn8Mock!.readConfig()).audio.push_to_talk_vk === 0);
     await page.evaluate(() => window.fn8Mock!.mic.send("open", -60));
     await frame(page);
     v = await view(page);

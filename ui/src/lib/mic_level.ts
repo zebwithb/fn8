@@ -43,16 +43,16 @@ export const MIC_STATES: Record<MicState, { word: string; mark: MicMark | null; 
 };
 
 /**
- * The state of the row: `off` while `Microphone` is off; `held` while push-to-talk is set and its key is up (`held`, the
- * `mic_held` of the recorder); else the state of the stream of the app. `null`: no reading since the page asked (the first
- * open), so `reconnecting`.
+ * The state of the row: `off` while `Microphone` is off; else the state of the stream of the app, where an open stream
+ * reads `held` while push-to-talk is set and its key is up (`held`, the `mic_held` of the recorder). A fault of the stream
+ * (`muted`, `reconnecting`, `failed`) shows over `held`. `null`: no reading since the page asked (the first open), so
+ * `reconnecting`.
  */
 export function micState(microphone: boolean, health: MicHealth | null, held = false): MicState {
   if (!microphone) return "off";
-  if (held) return "held";
   switch (health) {
     case "open":
-      return "live";
+      return held ? "held" : "live";
     case "muted":
       return "muted";
     case "failed":

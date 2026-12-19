@@ -63,7 +63,7 @@ pub enum KeyRole {
     Save,
     /// The long key (`hotkey.long_vk`): saves the last `clip.long_seconds`.
     Long,
-    /// The push-to-talk key (`audio.push_to_talk`) went down: the microphone opens.
+    /// The push-to-talk key (`audio.push_to_talk_vk`) went down: the microphone opens.
     TalkDown,
     /// The push-to-talk key went up (or [`ChordMatcher::check_talk`] found it up): the
     /// microphone closes.
@@ -193,7 +193,7 @@ pub struct ChordMatcher {
     long_down: bool,
     /// The push-to-talk key is held: [`KeyRole::TalkDown`] came, [`KeyRole::TalkUp`] did not.
     talk_down: bool,
-    /// A key-down of the push-to-talk key (also auto-repeat) came since the last
+    /// An auto-repeat key-down of the held push-to-talk key came since the last
     /// [`ChordMatcher::check_talk`].
     talk_fresh: bool,
 }
@@ -234,20 +234,25 @@ impl ChordMatcher {
     }
 
     /// Watches `keys` from now on. The held state of a main key that changed is cleared; the
-    /// modifiers stay as they are. A new push-to-talk key starts up: the owner of the gate
-    /// closes it on the change of the setting.
-    pub fn set_keys(&mut self, keys: HotkeyKeys) {
+    /// modifiers stay as they are. A new push-to-talk key starts up. Returns
+    /// [`KeyRole::TalkUp`] when the change ends a held push-to-talk key, so the owner of the
+    /// gate never keeps a stale key-down.
+    pub fn set_keys(&mut self, keys: HotkeyKeys) -> Option<KeyRole> {
         if keys.save != self.keys.save {
             self.save_down = false;
         }
         if keys.long != self.keys.long {
             self.long_down = false;
         }
+        let mut ended = None;
         if keys.talk_key() != self.keys.talk_key() {
-            self.talk_down = false;
+            if std::mem::take(&mut self.talk_down) {
+                ended = Some(KeyRole::TalkUp);
+            }
             self.talk_fresh = false;
         }
         self.keys = keys;
+        ended
     }
 
     /// The modifiers that are down now (`MOD_*` bits).
@@ -288,9 +293,9 @@ impl ChordMatcher {
     /// The stuck-key check of the push-to-talk key, every 1 s while it is held. A key-up that
     /// Raw Input never delivers (focus to a secure desktop: Ctrl+Alt+Del, Win+L, a UAC
     /// prompt) must not leave the microphone open. `key_down`: the key state now
-    /// (`GetAsyncKeyState` of the main key). Returns [`KeyRole::TalkUp`] when no key-down of
-    /// the key came since the last check (a held keyboard key repeats; a mouse button reads
-    /// as down) and the key state says up.
+    /// (`GetAsyncKeyState` of the main key). Returns [`KeyRole::TalkUp`] when no auto-repeat
+    /// of the key came since the last check and the key state says up (a held keyboard key
+    /// repeats; a held mouse button reads as down). So a lost key-up closes within 1 to 2 s.
     pub fn check_talk(&mut self, key_down: bool) -> Option<KeyRole> {
         if !self.talk_down {
             return None;
@@ -317,23 +322,26 @@ impl ChordMatcher {
     }
 
     /// Feeds the `usButtonFlags` of one `RAWMOUSE` record at `now_ms`
-    /// ([`ChordMatcher::feed_synced`] for each side-button transition). A record without a
-    /// side-button transition (a move, a wheel step, another button) returns at once. Returns
-    /// the key whose press it is, or `None`. A record with 2 transitions of 2 keys of fn8
-    /// (both side buttons in one report) returns the last one; a lost push-to-talk key-up then
-    /// ends at the next [`ChordMatcher::check_talk`].
+    /// ([`ChordMatcher::feed_synced`] for each side-button transition) and gives each role
+    /// that fires to `fired`, in the order of the transitions. One record can hold 2
+    /// transitions of 2 keys of fn8 (Mouse 4 up and Mouse 5 down in one report): both reach
+    /// `fired`. A record without a side-button transition (a move, a wheel step, another
+    /// button) returns at once.
     pub fn feed_mouse(
         &mut self,
         button_flags: u16,
         now_ms: u64,
         read_sides: &mut impl FnMut() -> u8,
-    ) -> Option<KeyRole> {
+        fired: &mut impl FnMut(KeyRole),
+    ) {
         if button_flags & SIDE_BUTTON_FLAGS == 0 {
-            return None;
+            return;
         }
-        parse_mouse_buttons(button_flags).fold(None, |fired, event| {
-            self.feed_synced(event, now_ms, read_sides).or(fired)
-        })
+        for event in parse_mouse_buttons(button_flags) {
+            if let Some(role) = self.feed_synced(event, now_ms, read_sides) {
+                fired(role);
+            }
+        }
     }
 
     /// Feeds one key transition at the time `now_ms` (any clock in ms; only differences
@@ -359,7 +367,6 @@ impl ChordMatcher {
                         return None;
                     }
                     self.talk_down = true;
-                    self.talk_fresh = true;
                     return Some(KeyRole::TalkDown);
                 }
                 let long = self.keys.long.filter(|chord| chord.vk == vk);
@@ -626,11 +633,23 @@ mod tests {
         }
     }
 
+    /// The roles that one `RAWMOUSE` record fires, in order ([`ChordMatcher::feed_mouse`]).
+    fn mouse_roles(
+        m: &mut ChordMatcher,
+        flags: u16,
+        now_ms: u64,
+        read_sides: &mut impl FnMut() -> u8,
+    ) -> Vec<KeyRole> {
+        let mut roles = Vec::new();
+        m.feed_mouse(flags, now_ms, read_sides, &mut |role| roles.push(role));
+        roles
+    }
+
     #[test]
     fn new_keys_clear_the_held_state_of_a_changed_key() {
         let mut m = keys(KeyChord::new(VK_F8, 0), None);
         assert_eq!(m.feed(down(VK_F8), 0), Some(KeyRole::Save));
-        m.set_keys(HotkeyKeys {
+        let _ = m.set_keys(HotkeyKeys {
             save: KeyChord::new(VK_F9, 0),
             long: None,
             talk: None,
@@ -682,8 +701,8 @@ mod tests {
         let mut mouse = keys(KeyChord::new(VK_XBUTTON1, MOD_SHIFT), None);
         assert_eq!(mouse.feed(down(VK_CONTROL), 0), None);
         assert_eq!(
-            mouse.feed_mouse(RI_MOUSE_BUTTON_4_DOWN, 2_000, &mut || 0b1_0000),
-            Some(KeyRole::Save)
+            mouse_roles(&mut mouse, RI_MOUSE_BUTTON_4_DOWN, 2_000, &mut || 0b1_0000),
+            [KeyRole::Save]
         );
         // The bit order of `sync_sides` is the order of `SIDE_VKS`.
         for (i, &vk) in SIDE_VKS.iter().enumerate() {
@@ -752,13 +771,70 @@ mod tests {
         let mut mouse = talk(KeyChord::new(VK_F8, 0), None, KeyChord::new(VK_XBUTTON2, 0));
         assert!(mouse.keys().uses_mouse());
         assert_eq!(
-            mouse.feed_mouse(RI_MOUSE_BUTTON_5_DOWN, 0, &mut || 0),
-            Some(KeyRole::TalkDown)
+            mouse_roles(&mut mouse, RI_MOUSE_BUTTON_5_DOWN, 0, &mut || 0),
+            [KeyRole::TalkDown]
         );
         assert_eq!(
-            mouse.feed_mouse(RI_MOUSE_BUTTON_5_UP, 0, &mut || 0),
-            Some(KeyRole::TalkUp)
+            mouse_roles(&mut mouse, RI_MOUSE_BUTTON_5_UP, 0, &mut || 0),
+            [KeyRole::TalkUp]
         );
+    }
+
+    /// One mouse report with 2 side-button changes of 2 keys of fn8 gives both roles: the
+    /// release of the push-to-talk button is never lost behind a save on the other button.
+    #[test]
+    fn one_mouse_record_reports_every_role() {
+        // Push to talk on Mouse 4, the save key on Mouse 5.
+        let mut m = talk(
+            KeyChord::new(VK_XBUTTON2, 0),
+            None,
+            KeyChord::new(VK_XBUTTON1, 0),
+        );
+        assert_eq!(
+            mouse_roles(&mut m, RI_MOUSE_BUTTON_4_DOWN, 0, &mut || 0),
+            [KeyRole::TalkDown]
+        );
+        assert_eq!(
+            mouse_roles(
+                &mut m,
+                RI_MOUSE_BUTTON_4_UP | RI_MOUSE_BUTTON_5_DOWN,
+                0,
+                &mut || 0
+            ),
+            [KeyRole::TalkUp, KeyRole::Save]
+        );
+        assert!(!m.talk_held());
+        // The reverse: Mouse 5 (the save key) up and Mouse 4 (push to talk) down.
+        assert_eq!(
+            mouse_roles(
+                &mut m,
+                RI_MOUSE_BUTTON_4_DOWN | RI_MOUSE_BUTTON_5_UP,
+                0,
+                &mut || 0
+            ),
+            [KeyRole::TalkDown]
+        );
+        assert!(m.talk_held());
+        // Push to talk on Mouse 5, the long key on Mouse 4: Mouse 4 down and Mouse 5 up.
+        let mut long = talk(
+            KeyChord::new(VK_F8, 0),
+            Some(KeyChord::new(VK_XBUTTON1, 0)),
+            KeyChord::new(VK_XBUTTON2, 0),
+        );
+        assert_eq!(
+            mouse_roles(&mut long, RI_MOUSE_BUTTON_5_DOWN, 0, &mut || 0),
+            [KeyRole::TalkDown]
+        );
+        assert_eq!(
+            mouse_roles(
+                &mut long,
+                RI_MOUSE_BUTTON_4_DOWN | RI_MOUSE_BUTTON_5_UP,
+                0,
+                &mut || 0
+            ),
+            [KeyRole::Long, KeyRole::TalkUp]
+        );
+        assert!(!long.talk_held());
     }
 
     /// The clash rule of the matcher: a push-to-talk key on the main key of the save key or
@@ -793,38 +869,54 @@ mod tests {
     }
 
     /// The stuck-key guard: a key-up that never arrives (focus to a secure desktop) closes at
-    /// the first 1 s check without a key-down since the last check while the key state reads
-    /// up. A held key (auto-repeat, or the key state down) stays open. A new push-to-talk key
-    /// clears the held state.
+    /// the first 1 s check without an auto-repeat since the last check while the key state
+    /// reads up. A held key (auto-repeat, or the key state down) stays open. A new
+    /// push-to-talk key ends a held one with `TalkUp`.
     #[test]
     fn a_lost_push_to_talk_key_up_closes_at_the_next_check() {
         const VK_V: u16 = 0x56;
         let mut m = talk(KeyChord::new(VK_F8, 0), None, KeyChord::new(VK_V, 0));
         assert_eq!(m.check_talk(false), None, "nothing held");
         assert_eq!(m.feed(down(VK_V), 0), Some(KeyRole::TalkDown));
-        // The key-down of the press is fresh at the first check.
-        assert_eq!(m.check_talk(false), None);
-        // Held keyboard key: auto-repeat came since the last check.
-        assert_eq!(m.feed(down(VK_V), 0), None);
-        assert_eq!(m.check_talk(false), None);
-        // Held mouse button (no repeat): the key state says down.
-        assert_eq!(m.check_talk(true), None);
-        assert!(m.talk_held());
-        // The key-up was lost: no key-down since the last check, the key state says up.
+        // The first check after the press: the key-up was lost, the key state says up.
         assert_eq!(m.check_talk(false), Some(KeyRole::TalkUp));
         assert!(!m.talk_held());
         assert_eq!(m.check_talk(false), None);
         // The late key-up gives nothing; the next press opens again.
         assert_eq!(m.feed(up(VK_V), 0), None);
         assert_eq!(m.feed(down(VK_V), 0), Some(KeyRole::TalkDown));
-        // A new push-to-talk key clears the held state.
-        m.set_keys(HotkeyKeys {
-            save: KeyChord::new(VK_F8, 0),
-            long: None,
-            talk: Some(KeyChord::new(VK_F9, 0)),
-        });
+        // Held keyboard key: auto-repeat came since the last check.
+        assert_eq!(m.feed(down(VK_V), 0), None);
+        assert_eq!(m.check_talk(false), None);
+        // Held mouse button (no repeat): the key state says down.
+        assert_eq!(m.check_talk(true), None);
+        assert!(m.talk_held());
+        // The key-up was lost: no auto-repeat since the last check, the key state says up.
+        assert_eq!(m.check_talk(false), Some(KeyRole::TalkUp));
+        // A new push-to-talk key ends the held key with `TalkUp`; the same key keeps it.
+        assert_eq!(m.feed(down(VK_V), 0), Some(KeyRole::TalkDown));
+        let same = m.keys();
+        assert_eq!(m.set_keys(same), None);
+        assert!(m.talk_held());
+        assert_eq!(
+            m.set_keys(HotkeyKeys {
+                save: KeyChord::new(VK_F8, 0),
+                long: None,
+                talk: Some(KeyChord::new(VK_F9, 0)),
+            }),
+            Some(KeyRole::TalkUp)
+        );
         assert!(!m.talk_held());
         assert_eq!(m.feed(up(VK_V), 0), None);
+        assert_eq!(
+            m.set_keys(HotkeyKeys {
+                save: KeyChord::new(VK_F8, 0),
+                long: None,
+                talk: None,
+            }),
+            None,
+            "no key held"
+        );
         // The press of the push-to-talk key reads the true modifiers first (WP-MD1 sync): a
         // lost Ctrl key-up does not block a key that needs no Ctrl.
         let mut ctrl = talk(
@@ -889,7 +981,7 @@ mod tests {
                     1001 => RI_MOUSE_BUTTON_4_UP,
                     _ => std::hint::black_box(0),
                 };
-                fired += usize::from(m.feed_mouse(flags, 0, &mut || 0).is_some());
+                m.feed_mouse(flags, 0, &mut || 0, &mut |_| fired += 1);
             }
             best = best.min(start.elapsed());
         }

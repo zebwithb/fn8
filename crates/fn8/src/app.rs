@@ -222,9 +222,10 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     let hotkey = HotkeyListener::start(hotkeys(&settings), input_tx)
         .context("the save key listener does not start")?;
     // The push-to-talk state: the wake thread sets the key, the audio thread of each capture
-    // reads it (WP-MD5).
+    // reads it (WP-MD5). It is on only for a key that the listener watches: a push-to-talk key
+    // on the main key of the save key or of the long key is ignored, and must not mute the mic.
     let talk = Arc::new(TalkSwitch::new());
-    talk.set_enabled(settings.audio.talk_chord().is_some());
+    talk.reset(hotkeys(&settings).talk_key().is_some());
     // Unbounded: the watcher drops events when a bounded channel is full.
     let (game_tx, game_rx) = crossbeam_channel::unbounded();
     let watcher = if settings.synthetic {
@@ -1034,7 +1035,7 @@ struct LiveController {
     hotkey_test_long: bool,
     /// The running key test is the test of the push-to-talk key (`Request::TestTalkKey`).
     hotkey_test_talk: bool,
-    /// The push-to-talk state of the microphone (WP-MD5): on while `audio.push_to_talk` is
+    /// The push-to-talk state of the microphone (WP-MD5): on while `audio.push_to_talk_vk` is
     /// set, and the key state from the listener. Each live audio capture gates its
     /// microphone with it.
     talk: Arc<TalkSwitch>,
@@ -2252,15 +2253,19 @@ impl LiveController {
         {
             hotkey.set_keys(hotkeys(&new));
         }
-        if new.audio.talk_chord() != self.settings.audio.talk_chord() {
-            // A new key starts up (the listener clears its held state too); no key is off.
-            self.talk.set_enabled(false);
-            self.talk.set_enabled(new.audio.talk_chord().is_some());
+        let talk_key = hotkeys(&new).talk_key();
+        if talk_key != hotkeys(&self.settings).talk_key() {
+            // A new key starts up (the listener ends a held old key too); no key is off. The
+            // listener ignores a key on the main key of the save key or of the long key, so the
+            // switch follows the key that the listener watches.
+            self.talk.reset(talk_key.is_some());
             say!(
                 "Push to talk: {}.",
-                new.audio
-                    .talk_chord()
-                    .map_or_else(|| "off".to_owned(), |key| key.label())
+                match (talk_key, new.audio.talk_chord()) {
+                    (Some(key), _) => key.label(),
+                    (None, Some(key)) => format!("{} is ignored, another key uses it", key.label()),
+                    (None, None) => "off".to_owned(),
+                }
             );
         }
         if let Some(GameCommand::Disarm(game)) =

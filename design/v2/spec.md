@@ -559,7 +559,7 @@ Section 10.6 gives the tooltip of each row.
 | Audio | `Microphone` | Switch | `audio.microphone` |
 | Audio | `Mic device` | Select: `Default · <name>`, then each active input device by its full Windows name. Disabled while `Microphone` is off. A saved device that is not connected shows a warning mark and `Missing`. | `audio.microphone_device` (new, WP-A5) |
 | Audio | `Noise filter` | Switch. Disabled while `Microphone` is off. | `audio.noise_suppression` (new, WP-MD4) |
-| Audio | `Push to talk` | The key recorder of `Key` (WP-MD1): the key or `Off`, `Change`, then `Off` (only while a key is set) and `Test`. Disabled while `Microphone` is off. A key on the main key of the save key or of the long key shows the info bar `Same key`. While a key is set and up, the row `Mic level` shows `Held` (gray, no mark). | `audio.push_to_talk` (new, WP-MD5) |
+| Audio | `Push to talk` | The key recorder of `Key` (WP-MD1): the key or `Off`, `Change`, then `Off` (only while a key is set) and `Test`. Disabled while `Microphone` is off. A key on the main key of the save key or of the long key shows the info bar `Same key`. While a key is set and up, the row `Mic level` shows `Held` (gray, no mark). | `audio.push_to_talk_vk`, `audio.push_to_talk_mods` (new, WP-MD5) |
 | Audio | `Loudness` | Switch | `audio.normalize` (new) |
 | Audio | `Balance` | Switch | `audio.balance` (new, WP-A8) |
 | Save | `Key` | The key, `Change`, `Test` | `hotkey.save_vk` |

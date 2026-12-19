@@ -60,7 +60,7 @@
 //!   averaged to mono and cleaned before it reaches the `Mic` track and the mix; its packets
 //!   keep the time of their input, so the filter adds no delay to the clip.
 //! - WP-MD5 (`docs/workplan/WP-MD5.md`): push-to-talk (`talk`). `TalkSwitch` (`new`,
-//!   `set_enabled(bool)`, `set_held(bool)`, `state() -> TalkState { Off, Up, Down }`,
+//!   `reset(on: bool)`, `set_held(bool)`, `state() -> TalkState { Off, Up, Down }`,
 //!   `mic_held()`) is the shared state of the key. With `AudioPlan::push_to_talk`, the gate of
 //!   the microphone stream (after the noise filter, before its track and the mix) gives zeros
 //!   while the key is up, fades each edge over `TALK_FADE_FRAMES` (20 ms) and keeps the voice

@@ -224,8 +224,11 @@ describe("push to talk in the mock recorder (WP-MD5)", () => {
     expect((await mock.status())?.mic_held).toBe(false);
     mock.setTalkKey(false);
     const config = await mock.readConfig();
-    expect(config.audio.push_to_talk).toEqual({ vk: 0x56, mods: 0 });
-    await mock.writeConfig({ ...config, audio: { ...config.audio, push_to_talk: null } });
+    expect([config.audio.push_to_talk_vk, config.audio.push_to_talk_mods]).toEqual([0x56, 0]);
+    // A key on the main key of the save key: the recorder ignores it, so the mic is not held.
+    await mock.writeConfig({ ...config, audio: { ...config.audio, push_to_talk_vk: config.hotkey.save_vk, push_to_talk_mods: 1 } });
+    expect((await mock.status())?.mic_held).toBe(false);
+    await mock.writeConfig({ ...config, audio: { ...config.audio, push_to_talk_vk: 0 } });
     expect((await mock.status())?.mic_held).toBe(false);
     await expect(mock.testHotkey("talk")).rejects.toThrow("no push-to-talk key is set");
   });

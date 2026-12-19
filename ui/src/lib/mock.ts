@@ -583,7 +583,7 @@ export class MockBackend implements Backend {
         this.config.audio.microphone_device = "{0.0.1.00000000}.{fn8-unplugged-mic}";
         break;
       case "talk-held":
-        this.config.audio.push_to_talk = { vk: 0x56, mods: 0 };
+        this.config.audio.push_to_talk_vk = 0x56;
         break;
       case "no-av1":
         // A graphics card without an AV1 encoder: Fluid records H.264.
@@ -1146,6 +1146,7 @@ export class MockBackend implements Backend {
     if (this.state === null || this.state.state === "error") return;
     const wanted = this.games.wanted();
     const game = wanted === "desktop" ? null : wanted;
+    const talkVk = this.config.audio.push_to_talk_vk;
     this.state = {
       ...this.state,
       state: wanted === null ? "off" : "buffering",
@@ -1154,7 +1155,8 @@ export class MockBackend implements Backend {
       watching: wanted === null && this.games.mode === "auto",
       health: { kind: wanted === null ? "idle" : "ok" },
       buffer_mode: this.games.mode,
-      mic_held: this.config.audio.push_to_talk !== null && !this.talkDown,
+      // The recorder watches the push-to-talk key only when it is not on the main key of the save key or of the long key (fn8_input::HotkeyKeys::talk_key).
+      mic_held: talkVk !== 0 && talkVk !== this.config.hotkey.save_vk && talkVk !== this.config.hotkey.long_vk && !this.talkDown,
     };
     this.state.highlights = highlightsStatus(this.config.highlights, this.state.game, this.lost, this.detectors);
   }
@@ -1191,10 +1193,14 @@ export class MockBackend implements Backend {
     this.recorder();
     const { hotkey } = this.config;
     if (key === "long" && hotkey.long_vk === 0) throw new Error("invalid input: no long key is set");
-    const talk = this.config.audio.push_to_talk;
-    if (key === "talk" && talk === null) throw new Error("invalid input: no push-to-talk key is set");
-    const { vk, mods } =
-      key === "talk" && talk ? talk : key === "long" ? { vk: hotkey.long_vk, mods: hotkey.long_mods } : { vk: hotkey.save_vk, mods: hotkey.save_mods };
+    const { audio } = this.config;
+    if (key === "talk" && audio.push_to_talk_vk === 0) throw new Error("invalid input: no push-to-talk key is set");
+    const [vk, mods] =
+      key === "talk"
+        ? [audio.push_to_talk_vk, audio.push_to_talk_mods]
+        : key === "long"
+          ? [hotkey.long_vk, hotkey.long_mods]
+          : [hotkey.save_vk, hotkey.save_mods];
     const result = (pressed: boolean): HotkeyTestResult => ({ pressed, vk, key_name: chordLabel(vk, mods) });
     if (typeof window === "undefined") return result(false);
     const matches = (pressed: number | null, held: number) => pressed === vk && (held === mods || mods === 0);

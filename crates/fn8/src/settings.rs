@@ -681,7 +681,7 @@ mod tests {
         let old_config = Config::default();
         let old = settings(&old_config);
         let mut config = old_config.clone();
-        config.audio.push_to_talk = Some(KeyChord::new(0x56, 0));
+        config.audio.push_to_talk_vk = 0x56;
         let on = settings(&config);
         assert_eq!(on.audio.talk_chord(), Some(KeyChord::new(0x56, 0)));
         let expected = ReloadPlan {
@@ -689,7 +689,7 @@ mod tests {
             ..ReloadPlan::default()
         };
         assert_eq!(ReloadPlan::between(&old, &on), expected);
-        config.audio.push_to_talk = Some(KeyChord::new(0x56, MOD_SHIFT));
+        config.audio.push_to_talk_mods = MOD_SHIFT;
         assert_eq!(ReloadPlan::between(&on, &settings(&config)), expected);
         assert_eq!(ReloadPlan::between(&on, &old), expected);
     }

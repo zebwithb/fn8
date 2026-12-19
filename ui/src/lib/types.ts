@@ -286,14 +286,10 @@ export interface AudioConfig {
   balance: boolean;
   /** Run the noise filter on the microphone before its track and the mix. Off by default. */
   noise_suppression: boolean;
-  /** Push-to-talk (WP-MD5): the microphone reaches the clip only while this key is held. `null`: off, the microphone records all the time. */
-  push_to_talk: KeyChord | null;
-}
-
-/** fn8_types::config::KeyChord: a key with its modifiers (Ctrl 1, Alt 2, Shift 4, Win 8), or a mouse side button (`vk` 5 or 6). `vk` 0: no key. */
-export interface KeyChord {
-  vk: number;
-  mods: number;
+  /** Push-to-talk (WP-MD5): Windows virtual-key code of the key, or 5 and 6 for the mouse side buttons; the microphone reaches the clip only while it is held. 0: off, the microphone records all the time. */
+  push_to_talk_vk: number;
+  /** The modifiers of the push-to-talk key: Ctrl 1, Alt 2, Shift 4, Win 8. */
+  push_to_talk_mods: number;
 }
 
 /** fn8_types::config::HotkeyConfig */

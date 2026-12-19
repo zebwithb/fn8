@@ -10,7 +10,10 @@
 //!
 //! The gate reads the switch once for each packet (10 ms of sound). A packet that the audio
 //! thread reads after an edge holds sound from up to about 20 ms before the edge: the gate
-//! then opens that much early and closes that much late, never late at the open.
+//! then opens that much early and closes that much late. The key event itself can be late:
+//! while the listener batches mouse records (a mouse side button is a key of fn8), it reaches
+//! the switch 8 to 16 ms after the press. Then at most the first 20 ms of the voice, which
+//! the fade-in dims anyway, stay out of the clip.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -26,7 +29,7 @@ pub const TALK_TAIL_FRAMES: u32 = SAMPLE_RATE * 3 / 20;
 /// The state of the push-to-talk key, as [`TalkSwitch::state`] reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TalkState {
-    /// Push-to-talk is off (`audio.push_to_talk` is `None`): the microphone records all the
+    /// Push-to-talk is off (`audio.push_to_talk_vk` is 0): the microphone records all the
     /// time.
     Off,
     /// Push-to-talk is on and its key is up: the microphone is silent.
@@ -55,16 +58,12 @@ impl TalkSwitch {
         }
     }
 
-    /// Turns push-to-talk on (from [`TalkState::Off`] to [`TalkState::Up`]; an on switch
-    /// keeps its key state) or off ([`TalkState::Off`]).
-    pub fn set_enabled(&self, on: bool) {
-        if on {
-            let _ = self
-                .state
-                .compare_exchange(OFF, UP, Ordering::AcqRel, Ordering::Acquire);
-        } else {
-            self.state.store(OFF, Ordering::Release);
-        }
+    /// Sets push-to-talk on with its key up ([`TalkState::Up`]) or off ([`TalkState::Off`]),
+    /// in one store. For the start and for each change of the push-to-talk key: a new key
+    /// starts up.
+    pub fn reset(&self, on: bool) {
+        self.state
+            .store(if on { UP } else { OFF }, Ordering::Release);
     }
 
     /// The key went down (`held`) or up. No effect while push-to-talk is off.
@@ -204,7 +203,7 @@ mod tests {
     fn switch(state: TalkState) -> Arc<TalkSwitch> {
         let switch = Arc::new(TalkSwitch::new());
         if state != TalkState::Off {
-            switch.set_enabled(true);
+            switch.reset(true);
             switch.set_held(state == TalkState::Down);
         }
         switch
@@ -216,15 +215,17 @@ mod tests {
         assert_eq!(s.state(), TalkState::Off);
         s.set_held(true);
         assert_eq!(s.state(), TalkState::Off, "no key state while off");
-        s.set_enabled(true);
+        s.reset(true);
         assert!(s.mic_held());
         s.set_held(true);
         assert_eq!(s.state(), TalkState::Down);
-        s.set_enabled(true);
-        assert_eq!(s.state(), TalkState::Down, "on again keeps the key");
+        // A new key starts up: a stale key-down does not stay.
+        s.reset(true);
+        assert_eq!(s.state(), TalkState::Up, "a reset starts up");
+        s.set_held(true);
         s.set_held(false);
         assert_eq!(s.state(), TalkState::Up);
-        s.set_enabled(false);
+        s.reset(false);
         assert_eq!(s.state(), TalkState::Off);
         assert!(!s.mic_held());
         assert_ne!(&TalkSwitch::new(), &TalkSwitch::new());
@@ -337,9 +338,9 @@ mod tests {
         let off = 40 * PACKET;
         let out = run(&mut gate, 50 * PACKET, 1, 1.0, |frame| {
             if frame == on {
-                s.set_enabled(true);
+                s.reset(true);
             } else if frame == off {
-                s.set_enabled(false);
+                s.reset(false);
             }
         });
         let fade = TALK_FADE_FRAMES as usize;

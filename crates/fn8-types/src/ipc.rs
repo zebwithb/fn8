@@ -40,7 +40,7 @@ pub enum Request {
         #[serde(default)]
         long: bool,
     },
-    /// The test of the push-to-talk key (WP-MD5, `audio.push_to_talk`): its next key-down
+    /// The test of the push-to-talk key (WP-MD5, `audio.push_to_talk_vk`): its next key-down
     /// sends `Event::HotkeyPressed`, and the microphone opens as usual. The save keys save as
     /// usual. The test ends as `TestHotkey` does.
     TestTalkKey,
@@ -176,7 +176,7 @@ pub struct Status {
     /// of an older version sends no such field: it reads as `ok` with 0 bytes.
     #[serde(default)]
     pub disk: DiskStatus,
-    /// Push-to-talk is set (`audio.push_to_talk`) and its key is up: the microphone of a clip
+    /// Push-to-talk is set (`audio.push_to_talk_vk`) and its key is up: the microphone of a clip
     /// is silent now (WP-MD5). The app shows `Held` in the row `Mic level`. A recorder of an
     /// older version sends no such field: it reads as `false`.
     #[serde(default)]

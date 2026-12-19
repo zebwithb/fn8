@@ -22,7 +22,7 @@ pub enum InputEvent {
     /// The long key (`hotkey.long_vk`) went down: save the last `clip.long_seconds`. `time`
     /// is the QPC time of the key event.
     LongKey { time: Ticks },
-    /// The push-to-talk key (`audio.push_to_talk`) went down: the microphone opens. `time`
+    /// The push-to-talk key (`audio.push_to_talk_vk`) went down: the microphone opens. `time`
     /// is the QPC time of the key event.
     TalkDown { time: Ticks },
     /// The push-to-talk key went up, or the stuck-key check of the listener found it up: the

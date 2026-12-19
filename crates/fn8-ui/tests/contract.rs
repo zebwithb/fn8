@@ -1029,6 +1029,8 @@ fn old_settings_survive_the_advanced_settings() {
             "audio.balance",
             "audio.music",
             "audio.noise_suppression",
+            "audio.push_to_talk_mods",
+            "audio.push_to_talk_vk",
             "capture.desktop",
             "clip.long_seconds",
             "clip.resolution",

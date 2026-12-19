@@ -19,7 +19,7 @@
   import Switch from "../components/Switch.svelte";
   import UpdateBar from "../components/UpdateBar.svelte";
   import { newEdits } from "../edits";
-  import { chordLabel, clipLength, format, gb, isFunctionKey, keyClash, type KeyRole, limitMb, mbps, VK_XBUTTON1, VK_XBUTTON2, versionText } from "../format";
+  import { chordLabel, clipLength, format, gb, isFunctionKey, keyClash, type KeyChord, type KeyRole, limitMb, mbps, VK_XBUTTON1, VK_XBUTTON2, versionText } from "../format";
   import { FOLDER_TITLE, LogExporter, type LogExportView, LOGS_TIP, pressTime, pressView, shortPath, zipText } from "../logs";
   import { TIP_MICROPHONE } from "../mic_level";
   import PcFindings from "../components/PcFindings.svelte";
@@ -36,7 +36,6 @@
     ExportTarget,
     GpuInfo,
     InputDevice,
-    KeyChord,
     Resolution,
     SizeMode,
     Theme,
@@ -367,7 +366,7 @@
     return {
       save: { vk: c.hotkey.save_vk, mods: c.hotkey.save_mods },
       long: { vk: c.hotkey.long_vk, mods: c.hotkey.long_mods },
-      talk: c.audio.push_to_talk ?? { vk: 0, mods: 0 },
+      talk: { vk: c.audio.push_to_talk_vk, mods: c.audio.push_to_talk_mods },
     };
   }
 
@@ -418,7 +417,8 @@
         c.hotkey.long_vk = chord.vk;
         c.hotkey.long_mods = chord.mods;
       } else {
-        c.audio.push_to_talk = { vk: chord.vk, mods: chord.mods };
+        c.audio.push_to_talk_vk = chord.vk;
+        c.audio.push_to_talk_mods = chord.mods;
       }
     });
   }
@@ -439,7 +439,10 @@
   /** `Off` of the row `Push to talk`: the microphone records all the time again. */
   function talkKeyOff() {
     notices.talk = null;
-    void update((c) => (c.audio.push_to_talk = null));
+    void update((c) => {
+      c.audio.push_to_talk_vk = 0;
+      c.audio.push_to_talk_mods = 0;
+    });
   }
 
   /** Arrow keys move the profile, like the Segmented control. */
@@ -871,7 +874,7 @@
           {/snippet}
           {@render row("Pointer", "Shows the mouse pointer in the clip.", pointer)}
         {:else if current === "Audio"}
-          {@const talk = c.audio.push_to_talk}
+          {@const talkOn = c.audio.push_to_talk_vk !== 0}
           {#snippet source()}
             <Segmented
               options={[
@@ -921,7 +924,7 @@
             microphone={c.audio.microphone}
             device={c.audio.microphone_device}
             filter={c.audio.noise_suppression}
-            held={talk !== null && (app.status?.mic_held ?? false)}
+            held={talkOn && (app.status?.mic_held ?? false)}
           />
           {#snippet noiseFilter()}
             <Switch
@@ -934,8 +937,8 @@
           {@render row("Noise filter", "fn8 removes keyboard clicks, fans and room noise from the microphone.", noiseFilter)}
           {#snippet talkKey()}
             <KeyRecorder
-              vk={talk?.vk ?? 0}
-              mods={talk?.mods ?? 0}
+              vk={c.audio.push_to_talk_vk}
+              mods={c.audio.push_to_talk_mods}
               bind:listening={() => listeningRole === "talk", (on) => listen("talk", on)}
               busy={testing === "talk"}
               disabled={!c.audio.microphone}
@@ -946,14 +949,14 @@
               {#snippet actions()}
                 {#if listeningRole !== "talk"}
                   <!-- The keycap says `Off` while no key is set, so the button `Off` shows only while one is set. -->
-                  {#if talk !== null}<button class="btn" type="button" aria-label="Push to talk off" disabled={!c.audio.microphone} onclick={talkKeyOff}
+                  {#if talkOn}<button class="btn" type="button" aria-label="Push to talk off" disabled={!c.audio.microphone} onclick={talkKeyOff}
                       >Off</button
                     >{/if}
                   <button
                     class="btn"
                     type="button"
                     aria-label="Test push to talk"
-                    disabled={talk === null || !c.audio.microphone || testing !== null || !app.status}
+                    disabled={!talkOn || !c.audio.microphone || testing !== null || !app.status}
                     onclick={() => testKey("talk")}>Test</button
                   >
                 {/if}

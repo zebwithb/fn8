@@ -71,8 +71,12 @@ describe("the states (spec section 25.6, way 2)", () => {
     expect(micState(true, "open")).toBe("live");
   });
 
-  test("push-to-talk with its key up is Held, over the stream; Microphone off stays Off (WP-MD5)", () => {
-    for (const health of ["open", "muted", "failed", "reopening", null] as const) expect(micState(true, health, true)).toBe("held");
+  test("push-to-talk with its key up is Held while the stream is open; a fault shows over it; Microphone off stays Off (WP-MD5)", () => {
+    expect(micState(true, "open", true)).toBe("held");
+    expect(micState(true, "muted", true)).toBe("muted");
+    expect(micState(true, "failed", true)).toBe("failed");
+    expect(micState(true, "reopening", true)).toBe("reconnecting");
+    expect(micState(true, null, true)).toBe("reconnecting");
     expect(micState(false, "open", true)).toBe("off");
     expect(micState(true, "open", false)).toBe("live");
     expect(micView("held", { shown: -14, peak: -9 })).toMatchObject({ lit: 0, readout: null, valueText: "Held", word: "Held", mark: null, tip: TIP_MIC_HELD });
