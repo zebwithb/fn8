@@ -47,7 +47,15 @@
     "deny": [],
     "folders": [
       "D:\\Games"
-    ]
+    ],
+    "overrides": {
+      "D:\\Games\\Hollow Knight": {
+        "clip_seconds": 60,
+        "profile": null,
+        "microphone": false,
+        "discord_voice": null
+      }
+    }
   },
   "ui": {
     "theme": "dark",

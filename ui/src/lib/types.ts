@@ -320,6 +320,16 @@ export interface GamesConfig {
   deny: string[];
   /** Library folders of games without a launcher: each folder inside is one game. */
   folders: string[];
+  /** The settings of one game (WP-MD7), by the key of its row: the folder of a scan game or the entry of an added program. Empty: each game uses the global settings. */
+  overrides: Record<string, GameOverride>;
+}
+
+/** fn8_types::config::GameOverride: `null` is the global setting. */
+export interface GameOverride {
+  clip_seconds: number | null;
+  profile: EncodeProfile | null;
+  microphone: boolean | null;
+  discord_voice: boolean | null;
 }
 
 /** fn8_types::config::UiConfig. Only fn8-ui reads it. */

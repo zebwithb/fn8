@@ -69,6 +69,7 @@ import type {
   GameProgram,
   GpuInfo,
   Resolution,
+  GameOverride,
   GameScan,
   GamesConfig,
   HighlightsConfig,
@@ -164,6 +165,13 @@ const array =
   (v, at) => {
     if (!Array.isArray(v)) fail(at, "array", v);
     (v as unknown[]).forEach((item, i) => check(item, `${at}[${i}]`));
+  };
+/** A map with string keys (a Rust `BTreeMap<String, _>`): each value must pass `check`. */
+const dict =
+  (check: Check): Check =>
+  (v, at) => {
+    if (typeof v !== "object" || v === null || Array.isArray(v)) fail(at, "object", v);
+    for (const [key, item] of Object.entries(v as Record<string, unknown>)) check(item, `${at}[${JSON.stringify(key)}]`);
   };
 /** A key that Rust leaves out for `None` (`skip_serializing_if`): it can be missing, and when it is there it must pass `check`. */
 const OPTIONAL = Symbol("optional");
@@ -515,7 +523,15 @@ const checks = {
     hotkey: object<HotkeyConfig>({ save_vk: uint, save_mods: uint, long_vk: uint, long_mods: uint }),
     confirm: object<ConfirmConfig>({ sound: bool, volume: uint }),
     storage: object<StorageConfig>({ folder: nullable(str), cap_bytes: nullable(uint) }),
-    games: object<GamesConfig>({ auto_arm: bool, allow: array(str), deny: array(str), folders: array(str) }),
+    games: object<GamesConfig>({
+      auto_arm: bool,
+      allow: array(str),
+      deny: array(str),
+      folders: array(str),
+      overrides: dict(
+        object<GameOverride>({ clip_seconds: nullable(uint), profile: nullable(oneOf("fluid", "sharp", "classic")), microphone: nullable(bool), discord_voice: nullable(bool) }),
+      ),
+    }),
     ui: object<UiConfig>({
       theme: oneOf("dark", "light", "system"),
       motion: bool,

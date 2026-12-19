@@ -328,6 +328,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     // The first check runs at once, also before any buffer: a full drive shows at the start.
     let disk = DiskWatch::new(free_space, settings.out_dir.clone(), Instant::now());
     let mut ctrl = LiveController {
+        global: settings.clone(),
         settings,
         args,
         config_file,
@@ -981,7 +982,12 @@ impl PressTarget for SaveKeyPress<'_> {
 
 /// Runtime state of the live recorder and its periodic timers.
 struct LiveController {
+    /// The settings of the buffer that runs or starts next: [`LiveController::global`] with the
+    /// override of the armed game on top (`RunSettings::for_game`, WP-MD7). Without a buffer,
+    /// and for the desktop and the test pattern, they are the global settings.
     settings: RunSettings,
+    /// The settings of the config and the flags for each game: a reload replaces them.
+    global: RunSettings,
     /// The flags: a config reload applies them on top of the new file again.
     args: Args,
     config_file: Option<PathBuf>,
@@ -1092,6 +1098,11 @@ struct LiveController {
 
 impl LiveController {
     fn start_recorder(&mut self, target: BufferTarget) -> anyhow::Result<BufferStatus> {
+        let settings = match &target {
+            BufferTarget::Game(game) => self.global.for_game(&game.exe, &game.path).0,
+            BufferTarget::Synthetic | BufferTarget::Desktop => self.global.clone(),
+        };
+        self.use_settings(settings);
         let cursor = self.settings.cursor;
         let (name, video, armed) = match &target {
             BufferTarget::Synthetic => {
@@ -1340,6 +1351,11 @@ impl LiveController {
         }
         let Some(target) = wanted else {
             self.stop_recorder(why);
+            let fx = tray_model.set_context(TooltipContext {
+                seconds: self.settings.seconds,
+                limit_bytes: self.settings.limit_bytes(),
+            });
+            apply_effects(tray, &fx);
             if self.is_watching() {
                 say!("fn8 waits for a game.");
             }
@@ -1347,9 +1363,16 @@ impl LiveController {
             return true;
         };
         if let BufferTarget::Game(game) = &target {
-            say_game(game);
+            say_game(game, &self.global.for_game(&game.exe, &game.path).1);
         }
-        match self.start_recorder(target.clone()) {
+        let started = self.start_recorder(target.clone());
+        // The clip length of the tooltip is the length of the game (its override).
+        let fx = tray_model.set_context(TooltipContext {
+            seconds: self.settings.seconds,
+            limit_bytes: self.settings.limit_bytes(),
+        });
+        apply_effects(tray, &fx);
+        match started {
             Ok(status) => {
                 let fx = tray_model.on_event(TrayEvent::BufferStarted(status));
                 apply_effects(tray, &fx);
@@ -1390,6 +1413,8 @@ impl LiveController {
         }
         // No recorder runs: the idle fn8 holds no GPU device.
         release_device();
+        // The next buffer takes its own settings; until then the global settings show.
+        self.use_settings(self.global.clone());
         self.target = None;
         self.retry_at = None;
         self.pending_rebuild = false;
@@ -1399,6 +1424,19 @@ impl LiveController {
         self.next_video_check = None;
         self.watchdog = None;
         self.watch_buffer();
+    }
+
+    /// Makes `settings` the settings of the buffer ([`LiveController::settings`]). A change
+    /// of the microphone switch (the override of a game) also changes the microphone that the
+    /// device check follows.
+    fn use_settings(&mut self, settings: RunSettings) {
+        if settings.audio.microphone != self.settings.audio.microphone {
+            self.device.sync_chosen(
+                settings.audio.microphone,
+                settings.audio.microphone_device.as_deref(),
+            );
+        }
+        self.settings = settings;
     }
 
     /// The game that the buffer records, for the highlights: the armed game, `VALORANT` for
@@ -2185,20 +2223,27 @@ impl LiveController {
     }
 
     /// Reads `config.toml` again and applies it (`docs/PLAN.md` section 5.9). An invalid
-    /// file changes nothing and returns the reason.
+    /// file changes nothing and returns the reason. The plan compares the settings of the
+    /// running buffer with the new settings for the same target, so a change of the override
+    /// of the armed game applies like a change of the global setting, and a change of the
+    /// override of another game applies at the next arm of that game.
     fn reload(
         &mut self,
         tray_model: &mut TrayStateMachine,
         tray: Option<&Tray>,
     ) -> Result<(), String> {
         let config = load_config(self.config_file.as_deref()).map_err(|e| format!("{e:#}"))?;
-        let new = resolve(
+        let global = resolve(
             &config,
             &self.args,
             |name| std::env::var_os(name).map(PathBuf::from),
             |path| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()),
         )
         .map_err(|e| format!("{e:#}"))?;
+        let new = match &self.target {
+            Some(BufferTarget::Game(game)) => global.for_game(&game.exe, &game.path).0,
+            _ => global.clone(),
+        };
         let plan = ReloadPlan::between(&self.settings, &new);
         if plan.reopen_library {
             self.library = Arc::new(open_library(&new).map_err(|e| format!("{e:#}"))?);
@@ -2243,6 +2288,7 @@ impl LiveController {
         let highlights_changed = new.highlights != self.settings.highlights
             || new.highlight_sound != self.settings.highlight_sound;
         self.settings = new;
+        self.global = global;
         if plan.reopen_library {
             self.disk
                 .set_folder(self.settings.out_dir.clone(), Instant::now());
@@ -3048,16 +3094,28 @@ fn say_window_change(game: &ArmedGame, window: isize, recorder: &Recorder) {
     );
 }
 
-/// The console line for the game that the buffer records next.
-fn say_game(game: &ArmedGame) {
+/// The console line for the game that the buffer records next. `own` names the settings that
+/// the override of the game changed (`RunSettings::for_game`): `Own settings: clip 60 s, mic
+/// off.` at the end of the line.
+fn say_game(game: &ArmedGame, own: &[String]) {
+    let own = if own.is_empty() {
+        String::new()
+    } else {
+        format!(" Own settings: {}.", own.join(", "))
+    };
     match client_size(game.hwnd) {
         Some((w, h)) => say!(
-            "Game: {} ({}, process {}), window client {w}x{h}.",
+            "Game: {} ({}, process {}), window client {w}x{h}.{own}",
             game.name,
             game.exe,
             game.pid
         ),
-        None => say!("Game: {} ({}, process {}).", game.name, game.exe, game.pid),
+        None => say!(
+            "Game: {} ({}, process {}).{own}",
+            game.name,
+            game.exe,
+            game.pid
+        ),
     }
 }
 

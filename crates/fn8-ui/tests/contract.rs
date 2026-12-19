@@ -17,8 +17,8 @@ use fn8_subtitles::{DownloadFailure, JobStep, ModelState, VoiceInfo, voice_id};
 use fn8_types::budget::Resolution;
 use fn8_types::clip::ClipMeta;
 use fn8_types::config::{
-    AdvancedConfig, Config, EncodeProfile, EncoderSpeed, GamesConfig, HighlightsConfig, SizeMode,
-    SubtitlesWorkspace,
+    AdvancedConfig, Config, EncodeProfile, EncoderSpeed, GameOverride, GamesConfig,
+    HighlightsConfig, SizeMode, SubtitlesWorkspace,
 };
 use fn8_types::edit::{
     ClipEdits, Part, SPEAKER_COLORS, Slot, Speaker, Speed, SubtitleKind, SubtitleLine,
@@ -34,7 +34,7 @@ use fn8_types::tracks::TrackId;
 use fn8_ui::backend::{
     default_mock_clip_folder, mock_highlight_games, sample_clips, sample_status,
 };
-use fn8_ui::config_store::{parse_config, read_config_file, write_config_file};
+use fn8_ui::config_store::{parse_config, read_config_file, update_config_toml, write_config_file};
 use fn8_ui::highlights::expires_room;
 use fn8_ui::{
     AppInfo, Backend, BackendError, ClipCopy, ClipFilter, ClipList, ClipSort, DeletedClip,
@@ -1109,6 +1109,41 @@ fn old_settings_survive_the_game_controls() {
         before = step.games.clone();
     }
     assert!(!Path::new(&path.with_extension("toml.part")).exists());
+}
+
+/// WP-MD7: the panel `Settings` of a game on the settings of fn8 0.1.172 writes only the key
+/// `games.overrides`: each other value, line and comment is as after a write without it. Reset
+/// (the map is empty again) removes the key.
+#[test]
+fn a_game_override_writes_only_its_key() {
+    let old = parse_config(CONFIG_0_1_172).unwrap();
+    let plain = update_config_toml(CONFIG_0_1_172, &old).unwrap();
+    let mut own = old.clone();
+    own.games.overrides.insert(
+        r"D:\Games\Celeste".into(),
+        GameOverride {
+            clip_seconds: Some(90),
+            microphone: Some(true),
+            ..GameOverride::default()
+        },
+    );
+    let text = update_config_toml(CONFIG_0_1_172, &own).unwrap();
+    assert_eq!(parse_config(&text).unwrap(), own);
+    let added: Vec<&str> = text
+        .lines()
+        .filter(|line| !plain.lines().any(|kept| kept == *line))
+        .collect();
+    assert_eq!(added.len(), 1, "one new line:\n{text}");
+    assert!(added[0].starts_with("overrides = "), "{text}");
+    assert!(
+        plain
+            .lines()
+            .all(|line| text.lines().any(|now| now == line)),
+        "a line changed:\n{text}"
+    );
+
+    let reset = update_config_toml(&text, &old).unwrap();
+    assert_eq!(reset, plain);
 }
 
 #[test]

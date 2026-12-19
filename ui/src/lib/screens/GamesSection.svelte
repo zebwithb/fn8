@@ -5,6 +5,7 @@
     ["Up/Down", "Move"],
     ["Space", "On/Off"],
     ["Del", "Remove"],
+    ["Shift+F10", "More"],
     ["A", "Add game"],
     ["/", "Search"],
     ["Ctrl+Z", "Undo"],
@@ -19,12 +20,13 @@
   import { app, CONFIRM_MS, showSnack } from "../app.svelte";
   import { backend } from "../backend";
   import { nowView } from "../buffer";
+  import GameSettings, { type GameDefaults } from "../components/GameSettings.svelte";
   import Help from "../components/Help.svelte";
   import Icon from "../components/Icon.svelte";
   import Mark from "../components/Mark.svelte";
   import Menu, { type MenuItem } from "../components/Menu.svelte";
   import Switch from "../components/Switch.svelte";
-  import { folderOf } from "../format";
+  import { clipLength, folderOf } from "../format";
   import {
     addFolder,
     addGame,
@@ -35,20 +37,27 @@
     listsOf,
     matches,
     newGamesIn,
+    NO_OVERRIDE,
     normalize,
+    overrideOf,
     removeEntry,
     removeFolder,
     restore,
     type Row,
     setEntry,
     setGame,
+    setOverride,
   } from "../games";
-  import type { GameScan, GamesConfig } from "../types";
+  import type { GameOverride, GameScan, GamesConfig } from "../types";
 
   // Settings > Games (design/v2/spec.md section 14): Auto start, Now, Folders and the index.
   // games.ts gives the rows and each change of the lists; `save` writes the config file.
 
-  let { games, save }: { games: GamesConfig; save: (games: GamesConfig) => Promise<boolean> } = $props();
+  let {
+    games,
+    defaults,
+    save,
+  }: { games: GamesConfig; defaults: GameDefaults; save: (games: GamesConfig) => Promise<boolean> } = $props();
 
   const TIP_AUTO_START = "The buffer starts when a game window has focus and stays on until the game closes.";
   const TIP_FOLDERS = "Folders with games that have no launcher: each folder inside is one game.";
@@ -75,6 +84,10 @@
   let search = $state<HTMLInputElement | null>(null);
   let addButton = $state<HTMLButtonElement | null>(null);
   let folderCells = $state<HTMLElement | null>(null);
+  /** The row whose menu `More` is open, and whether it opens upward (a row in the lower half of the index). */
+  let more = $state<{ key: string; up: boolean } | null>(null);
+  /** The row whose panel `Settings` shows in the place of the index (WP-MD7). */
+  let panelKey = $state<string | null>(null);
 
   const rows = $derived(scan ? indexRows(games, scan) : []);
   const shown = $derived(rows.filter((row) => matches(row, query) && (!offOnly || !row.on || offShown.has(row.key))));
@@ -91,6 +104,51 @@
     return TIP_FOLDERS;
   });
   const now = $derived(nowView(app.status));
+  /** The row of the open panel: `null` when no panel is open, or when its row went away. */
+  const panelRow = $derived(rows.find((row) => row.key === panelKey) ?? null);
+
+  /** The settings that the override of a game changes, for the `title` of its mark. */
+  function ownText(own: GameOverride): string {
+    const parts: string[] = [];
+    if (own.clip_seconds !== null) parts.push(clipLength(own.clip_seconds));
+    if (own.profile !== null) parts.push(defaults.profiles.find((option) => option.value === own.profile)?.label ?? own.profile);
+    if (own.microphone !== null) parts.push(`Mic ${own.microphone ? "on" : "off"}`);
+    if (own.discord_voice !== null) parts.push(`Discord ${own.discord_voice ? "on" : "off"}`);
+    return `Own settings: ${parts.join(", ")}`;
+  }
+
+  /** Opens the menu `More` of `row`, below the row, or above it in the lower half of the index. */
+  function openMore(row: Row) {
+    if (more?.key === row.key) {
+      more = null;
+      return;
+    }
+    const item = list?.querySelector<HTMLElement>(`[data-key="${CSS.escape(row.key)}"]`);
+    const box = list?.getBoundingClientRect();
+    const up = item !== null && item !== undefined && box !== undefined && item.getBoundingClientRect().bottom > box.top + box.height / 2;
+    more = { key: row.key, up };
+  }
+
+  function closeMore(chosen: boolean) {
+    const key = more?.key ?? null;
+    more = null;
+    if (!chosen) void focusRow(key);
+  }
+
+  function openPanel(row: Row) {
+    focusKey = row.key;
+    panelKey = row.key;
+  }
+
+  function closePanel() {
+    const key = panelKey;
+    panelKey = null;
+    void focusRow(key);
+  }
+
+  function setOwn(row: Row, own: GameOverride) {
+    void save(setOverride(games, row, own));
+  }
 
   async function rescan(): Promise<GameScan | null> {
     try {
@@ -239,6 +297,8 @@
       void focusRow(focusKey);
     } else if (event.key === "Delete" && row?.entry !== null && row !== undefined) {
       void remove(row);
+    } else if ((event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) && row !== undefined) {
+      openMore(row);
     } else return;
     event.preventDefault();
   }
@@ -253,7 +313,8 @@
 
   /** The keys of the section. A letter key is off while a text field has the focus. */
   function onWindowKey(event: KeyboardEvent) {
-    if (app.keysOpen || event.defaultPrevented) return;
+    // The panel of a game shows in the place of the head of the index: its keys are off.
+    if (app.keysOpen || event.defaultPrevented || panelKey !== null) return;
     const typing = event.target instanceof HTMLInputElement && event.target.type === "text";
     const ctrl = event.ctrlKey || event.metaKey;
     if (!ctrl && !event.altKey && !typing && event.key.toLowerCase() === "a") void openMenu();
@@ -328,40 +389,51 @@
     <button class="btn" type="button" onclick={addFolderNow}><Icon name="plus" />Add folder</button>
   </div>
 </div>
-<div class="game-head">
-  <div class="setting-name">
-    <span>Index</span><Help subject="Index" text={games.auto_arm ? TIP_INDEX : TIP_INDEX_AUTO_OFF} /><span class="game-count" data-content
-      >{filtered ? `${shown.length}/${rows.length}` : rows.length}</span
-    >
-  </div>
-  <div class="game-head-end">
-    {#if offCount > 0 || offOnly}
-      <button class="btn" type="button" aria-pressed={offOnly} aria-label="Off only" title="Off only" onclick={() => setOffOnly(!offOnly)}
-        >Off<span data-content>{offCount}</span></button
+<!-- The panel `Settings` of a game (WP-MD7) shows in the place of the head and of the index. -->
+{#if panelRow === null}
+  <div class="game-head">
+    <div class="setting-name">
+      <span>Index</span><Help subject="Index" text={games.auto_arm ? TIP_INDEX : TIP_INDEX_AUTO_OFF} /><span class="game-count" data-content
+        >{filtered ? `${shown.length}/${rows.length}` : rows.length}</span
       >
-    {/if}
-    <label class="search">
-      <span class="kbd">/</span>
-      <input type="text" placeholder="Search" aria-label="Search games" bind:value={query} bind:this={search} onkeydown={onSearchKey} />
-    </label>
-    <span class="menu-anchor">
-      <button
-        class="btn"
-        class:is-press={menuOpen}
-        type="button"
-        aria-haspopup="menu"
-        aria-expanded={menuOpen}
-        title="Add a program as a game (A)"
-        bind:this={addButton}
-        onclick={() => (menuOpen ? closeMenu(false) : openMenu())}><Icon name="plus" />Add game<span class="hint">A</span></button
-      >
-      {#if menuItems}
-        <Menu items={menuItems} aria="Add game" end onclose={closeMenu} />
+    </div>
+    <div class="game-head-end">
+      {#if offCount > 0 || offOnly}
+        <button class="btn" type="button" aria-pressed={offOnly} aria-label="Off only" title="Off only" onclick={() => setOffOnly(!offOnly)}
+          >Off<span data-content>{offCount}</span></button
+        >
       {/if}
-    </span>
+      <label class="search">
+        <span class="kbd">/</span>
+        <input type="text" placeholder="Search" aria-label="Search games" bind:value={query} bind:this={search} onkeydown={onSearchKey} />
+      </label>
+      <span class="menu-anchor">
+        <button
+          class="btn"
+          class:is-press={menuOpen}
+          type="button"
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          title="Add a program as a game (A)"
+          bind:this={addButton}
+          onclick={() => (menuOpen ? closeMenu(false) : openMenu())}><Icon name="plus" />Add game<span class="hint">A</span></button
+        >
+        {#if menuItems}
+          <Menu items={menuItems} aria="Add game" end onclose={closeMenu} />
+        {/if}
+      </span>
+    </div>
   </div>
-</div>
-{#if scan !== null && rows.length === 0}
+{/if}
+{#if panelRow}
+  <GameSettings
+    name={panelRow.name}
+    own={overrideOf(games, panelRow) ?? NO_OVERRIDE}
+    {defaults}
+    onchange={(own) => setOwn(panelRow, own)}
+    onclose={closePanel}
+  />
+{:else if scan !== null && rows.length === 0}
   <div class="game-empty"><Mark kind="info" /><span>No games</span><Help subject="No games" text={TIP_NO_GAMES} /></div>
 {:else if scan !== null && shown.length === 0}
   <div class="game-empty">
@@ -378,8 +450,10 @@
   <ul class="game-list" aria-label="Index" bind:this={list}>
     {#each shown as row (row.key)}
       {@const [before, found, after] = parts(row.name)}
+      {@const own = overrideOf(games, row)}
       <li class="game" class:is-new={newKeys.has(row.key)} aria-label="{row.name}, {row.source}" title={row.title} data-key={row.key}>
         <span class="game-name" data-content>{before}{#if found}<mark>{found}</mark>{/if}{after}</span>
+        {#if own}<span class="kind-tag game-own" title={ownText(own)}>Own</span>{/if}
         <span class="game-source">{row.source}</span>
         {#if row.entry !== null}
           <button class="icon-btn icon-btn--quiet game-remove" type="button" aria-label="Remove {row.name}" title="Remove {row.name}" tabindex="-1" onclick={() => remove(row)}
@@ -403,6 +477,21 @@
             ><span class="switch-cell switch-cell--off">Off</span><span class="switch-cell switch-cell--on">On</span></span
           ></button
         >
+        <span class="menu-anchor game-more">
+          <button
+            class="icon-btn icon-btn--quiet"
+            type="button"
+            aria-label="More for {row.name}"
+            title="More (Shift+F10)"
+            aria-haspopup="menu"
+            aria-expanded={more?.key === row.key}
+            tabindex="-1"
+            onclick={() => openMore(row)}><Icon name="more" /></button
+          >
+          {#if more?.key === row.key}
+            <Menu items={[{ label: "Settings", run: () => openPanel(row) }]} aria="More for {row.name}" end up={more.up} onclose={closeMore} />
+          {/if}
+        </span>
       </li>
     {/each}
   </ul>

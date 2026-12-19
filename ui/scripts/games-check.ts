@@ -11,6 +11,9 @@
 // 6. Add folder gives the cell and the snackbar with the count. A refused folder gives
 //    Not a game folder and writes nothing.
 // 7. The path of spec 14.8: 2 clicks from the section to a program in the index.
+// 8. WP-MD7: Shift+F10 opens the menu More of a game and Enter its panel Settings. A change
+//    writes only games.overrides, the row gets the mark Own, Esc goes back to the index, and
+//    Reset removes the override.
 //
 // Run: bun run games-check. Nothing opens on the desktop. Exit code 1 on a failure.
 
@@ -184,6 +187,47 @@ try {
     expect((await games(page)).allow.includes(POE), "7: games.allow has no full path");
     await page.close();
   }
+
+  // 8. The settings of one game.
+  {
+    const page = await open();
+    const before = await games(page);
+    expect((await row(page, "Celeste").locator(".game-own").count()) === 0, "8: Celeste has the mark Own before a change");
+    await row(page, "Celeste").locator(".game-toggle").focus();
+    await page.keyboard.press("Shift+F10");
+    await page.getByRole("menu", { name: "More for Celeste" }).waitFor();
+    await page.keyboard.press("Enter");
+    const panel = page.getByRole("region", { name: "Settings of Celeste" });
+    await panel.waitFor();
+    expect((await page.locator(".game-list").count()) === 0, "8: the index shows next to the panel");
+    await panel.getByRole("button", { name: "Length", exact: true }).click();
+    await page.getByRole("menuitemradio", { name: "60 s" }).click();
+    await panel.getByRole("radiogroup", { name: "Microphone" }).getByRole("radio", { name: "Off" }).click();
+    await page.waitForFunction(async () => {
+      const own = (await window.fn8Mock!.readConfig()).games.overrides["D:\\Games\\Celeste"];
+      return own?.clip_seconds === 60 && own.microphone === false;
+    });
+    const after = await games(page);
+    expect(
+      JSON.stringify({ ...after, overrides: before.overrides }) === JSON.stringify(before),
+      `8: a change in the panel wrote more than games.overrides: ${JSON.stringify(after)}`,
+    );
+    expect(
+      JSON.stringify(after.overrides["D:\\Games\\Celeste"]) === JSON.stringify({ clip_seconds: 60, profile: null, microphone: false, discord_voice: null }),
+      `8: the override of Celeste: ${JSON.stringify(after.overrides)}`,
+    );
+    expect(JSON.stringify(after.overrides["D:\\Games\\Hollow Knight"]) === JSON.stringify(before.overrides["D:\\Games\\Hollow Knight"]), "8: the override of another game changed");
+    await page.keyboard.press("Escape");
+    await row(page, "Celeste").locator(".game-own").waitFor();
+    expect((await page.evaluate(() => document.activeElement?.getAttribute("aria-label"))) === "Record Celeste", "8: Esc does not give the focus back to the row");
+    await row(page, "Celeste").getByRole("button", { name: "More for Celeste" }).click();
+    await page.getByRole("menuitem", { name: "Settings" }).click();
+    await panel.getByRole("button", { name: "Reset" }).click();
+    await page.waitForFunction(async () => !("D:\\Games\\Celeste" in (await window.fn8Mock!.readConfig()).games.overrides));
+    expect(JSON.stringify(await games(page)) === JSON.stringify(before), "8: Reset does not give the settings of before");
+    expect(await panel.getByRole("button", { name: "Reset" }).isDisabled(), "8: Reset is enabled with no override");
+    await page.close();
+  }
 } finally {
   await browser.close();
   await server.close();
@@ -194,4 +238,4 @@ if (failures.length > 0) {
   console.error(`${failures.length} failure(s):\n${failures.join("\n")}`);
   process.exit(1);
 }
-console.log(`games-check: ${passed} checks in 7 cases, 0 failures`);
+console.log(`games-check: ${passed} checks in 8 cases, 0 failures`);

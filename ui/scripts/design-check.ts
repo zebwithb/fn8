@@ -1927,6 +1927,28 @@ const STATES: State[] = [
       await page.keyboard.press("?");
     },
   },
+  // WP-MD7: the menu More of a game with its own settings (the mark Own), and its panel Settings.
+  {
+    name: "settings-games-more",
+    hash: "#/settings/games",
+    setup: async (page) => {
+      await page.locator(".game-own").first().waitFor();
+      await page.getByRole("button", { name: "More for Hollow Knight" }).click();
+      await page.getByRole("menu", { name: "More for Hollow Knight" }).waitFor();
+    },
+  },
+  {
+    name: "settings-games-panel",
+    hash: "#/settings/games",
+    setup: async (page) => {
+      await page.getByRole("button", { name: "More for Hollow Knight" }).click();
+      await page.getByRole("menuitem", { name: "Settings" }).click();
+      await page.getByRole("region", { name: "Settings of Hollow Knight" }).waitFor();
+      await page.getByRole("radio", { name: "Sharp" }).click();
+      await page.getByRole("radio", { name: "Sharp", checked: true }).waitFor();
+      await page.getByRole("button", { name: "Help: Length" }).hover();
+    },
+  },
   {
     name: "settings-storage-no-cap",
     hash: "#/settings/storage",

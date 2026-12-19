@@ -17,12 +17,15 @@ import {
   listsOf,
   matches,
   newGamesIn,
+  NO_OVERRIDE,
   normalize,
+  overrideOf,
   removeEntry,
   removeFolder,
   restore,
   setEntry,
   setGame,
+  setOverride,
 } from "./games";
 import type { GameScan, GamesConfig, ScanGame } from "./types";
 
@@ -32,11 +35,11 @@ const HADES = game("steam:1145350", "Hades II", `${STEAM}\\Hades II`);
 const CELESTE = game("folder:d:\\games\\celeste", "Celeste", "D:\\Games\\Celeste", "folder");
 const VALORANT = game("riot:valorant.live", "Valorant", "C:\\Riot Games\\Valorant", "riot");
 const SCAN: GameScan = { games: [CELESTE, HADES, VALORANT], missing_folders: [] };
-const BASE: GamesConfig = { auto_arm: true, allow: ["osu!.exe"], deny: ["blender.exe"], folders: ["D:\\Games"] };
+const BASE: GamesConfig = { auto_arm: true, allow: ["osu!.exe"], deny: ["blender.exe"], folders: ["D:\\Games"], overrides: {} };
 const config = (change: Partial<GamesConfig> = {}): GamesConfig => ({ ...BASE, ...change });
 /** Each other entry is as it was: only `changed` differs. */
 const onlyChanged = (before: GamesConfig, after: GamesConfig, changed: (keyof GamesConfig)[]) => {
-  for (const key of ["auto_arm", "allow", "deny", "folders"] as const) {
+  for (const key of ["auto_arm", "allow", "deny", "folders", "overrides"] as const) {
     if (!changed.includes(key)) expect({ key, value: after[key] }).toEqual({ key, value: before[key] });
   }
 };
@@ -226,5 +229,52 @@ describe("old settings of fn8 0.1.172 (fixtures/game_steps.json)", () => {
       else games = ignore(games, scan, step.target).games;
       expect({ action: step.action, games }).toEqual({ action: step.action, games: step.games });
     }
+  });
+});
+
+describe("the settings of one game (WP-MD7)", () => {
+  const rowOf = (games: GamesConfig, name: string) => {
+    const row = indexRows(games, SCAN).find((item) => item.name === name);
+    if (!row) throw new Error(`no row ${name}`);
+    return row;
+  };
+
+  test("a row finds its override by the path compare: the folder of a scan game, the entry of an added program", () => {
+    const games = config({
+      overrides: {
+        "d:/steamlibrary/steamapps/common/hades ii/": { ...NO_OVERRIDE, clip_seconds: 90 },
+        "OSU!.EXE": { ...NO_OVERRIDE, microphone: false },
+      },
+    });
+    expect(overrideOf(games, rowOf(games, "Hades II"))?.clip_seconds).toBe(90);
+    expect(overrideOf(games, rowOf(games, "osu!.exe"))?.microphone).toBe(false);
+    expect(overrideOf(games, rowOf(games, "Celeste"))).toBeNull();
+  });
+
+  test("the panel writes only the override, keeps the other games and replaces a key in another form", () => {
+    const before = config({ overrides: { "D:\\Games\\Celeste": { ...NO_OVERRIDE, profile: "sharp" }, "hades ii": { ...NO_OVERRIDE, clip_seconds: 15 } } });
+    const hadesKey = `${STEAM}\\Hades II`;
+    const lower = config({ ...before, overrides: { ...before.overrides, [hadesKey.toLowerCase()]: { ...NO_OVERRIDE, clip_seconds: 15 } } });
+    const after = setOverride(lower, rowOf(lower, "Hades II"), { ...NO_OVERRIDE, clip_seconds: 60, discord_voice: false });
+    onlyChanged(lower, after, ["overrides"]);
+    expect(after.overrides).toEqual({
+      "D:\\Games\\Celeste": { ...NO_OVERRIDE, profile: "sharp" },
+      "hades ii": { ...NO_OVERRIDE, clip_seconds: 15 },
+      [hadesKey]: { ...NO_OVERRIDE, clip_seconds: 60, discord_voice: false },
+    });
+    expect(lower.overrides[hadesKey.toLowerCase()]).toEqual({ ...NO_OVERRIDE, clip_seconds: 15 });
+  });
+
+  test("Reset, or each field back to Default, removes the key", () => {
+    const games = config({ overrides: { "osu!.exe": { ...NO_OVERRIDE, microphone: false } } });
+    const reset = setOverride(games, rowOf(games, "osu!.exe"), NO_OVERRIDE);
+    onlyChanged(games, reset, ["overrides"]);
+    expect(reset.overrides).toEqual({});
+  });
+
+  test("Undo of the lists keeps the overrides", () => {
+    const games = config({ overrides: { "osu!.exe": { ...NO_OVERRIDE, microphone: false } } });
+    const lists = listsOf(games);
+    expect(restore(removeEntry(games, "osu!.exe"), lists)).toEqual(games);
   });
 });
