@@ -7,11 +7,15 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+fn8-export.workspace = true
 fn8-games.workspace = true
 fn8-highlights.workspace = true
+fn8-subtitles.workspace = true
 fn8-types.workspace = true
 fn8-ui.workspace = true
 serde.workspace = true
+
+[dev-dependencies]
 serde_json.workspace = true
 
 [lints]

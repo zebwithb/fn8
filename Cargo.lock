@@ -2315,8 +2315,10 @@ dependencies = [
 name = "fn8-view"
 version = "0.1.0"
 dependencies = [
+ "fn8-export",
  "fn8-games",
  "fn8-highlights",
+ "fn8-subtitles",
  "fn8-types",
  "fn8-ui",
  "serde",
