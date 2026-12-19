@@ -31,11 +31,11 @@ use crate::theme::{size as tokens, theme};
 /// The least count of pictures that the cache keeps: 8 rows of 6 cards on a screen of
 /// 2560 x 1440, twice. The cache keeps at least 2 times the cards in view.
 pub const THUMB_CACHE_SIZE: usize = 96;
-/// The most bytes of decoded pictures that the cache keeps outside the current frame: 160 MB,
-/// about 173 pictures of 640 x 360. At 3840 x 2160 (140 cards in view) 2 times the cards in
-/// view would be 258 MB; the cache drops the pictures out of view above this limit, and keeps
-/// each picture of the current frame.
-pub const THUMB_CACHE_BYTES: usize = 160_000_000;
+/// The most bytes of decoded pictures that the cache keeps outside the current frame: 64 MB,
+/// about 69 pictures of 640 x 360 (921,600 bytes each). At 3840 x 2160 (140 cards in view)
+/// 2 times the cards in view would be 258 MB; with this limit the pictures use at most the
+/// 129 MB of the cards in view plus 64 MB. The cache keeps each picture of the current frame.
+pub const THUMB_CACHE_BYTES: usize = 64_000_000;
 
 /// The count of columns of cards of `min` px with `gap` px between them in `width` px
 /// (`repeat(auto-fill, minmax(min, 1fr))`). At least 1.

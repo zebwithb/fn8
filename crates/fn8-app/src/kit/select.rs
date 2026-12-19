@@ -144,6 +144,7 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Select<T> {
                 state.forced = true;
                 state.open = true;
                 state.active = first;
+                state.scroll.scroll_to_item(first);
             });
         }
         let open = state.read(cx).open && !self.disabled;

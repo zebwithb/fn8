@@ -18,10 +18,13 @@
 //! - [`shell`]: the window (square corners, icon, title bar in the theme color), the top bar,
 //!   the status bar, the Keys list, the queue, the snackbar, the routes ([`shell::Route`]) and
 //!   the screens ([`shell::SCREENS`]); [`shell::run`] starts the program.
-//! - [`model`]: the state of the app in 5 parts (status, config, jobs, snackbar, popups) and the
-//!   one way to call the app ([`model::AppModel::call`], never on the thread of the window).
+//! - [`model`]: the state of the app in parts (status, config, jobs, snackbar, popups, and the
+//!   parts that 2 or more screens read: the update, the models, the PC check, the Library
+//!   state, the queue names, the screen data), the one way to call the app
+//!   ([`model::AppModel::call`], never on the thread of the window) and the gate of the calls
+//!   that reach the real PC ([`model::AppModel::real`], [`model::RealCall`]).
 //!   [`model::quiet_app`] builds each app that is not the real one (tests, pictures, `--demo`):
-//!   its mic meter opens no microphone.
+//!   its mic meter opens no microphone, and a quiet model makes no real call.
 //! - [`screens`]: the screens and the sections of Settings, 1 file each.
 //! - [`shot`]: the checks of the look on a picture, on the painted scene, on the accessibility
 //!   tree and on the source. The pictures come from a hidden window (`tests/gpu_shot.rs`).

@@ -134,7 +134,7 @@ VirtualGrid::new("grid", sections, self.cache.clone(), move |index, window, cx| 
     .track(&self.grid) // a GridHandle: columns() and scroll_to(index); it keeps the place
 ```
 
-The grid lays out each row in the frame where it knows its width, so the first frame has the right columns and each card its final size. `ThumbCache::new(THUMB_CACHE_SIZE, &model, cx)` keeps at least 96 pictures and 2 times the cards in view, at most `THUMB_CACHE_BYTES` (160 MB) of decoded pictures out of view, never drops a picture of the current frame, and loads a picture again after `ThumbReady`. Keep 1 cache for each screen, in the view.
+The grid lays out each row in the frame where it knows its width, so the first frame has the right columns and each card its final size. `ThumbCache::new(THUMB_CACHE_SIZE, &model, cx)` keeps at least 96 pictures and 2 times the cards in view, at most `THUMB_CACHE_BYTES` (64 MB) of decoded pictures out of view, never drops a picture of the current frame, and loads a picture again after `ThumbReady`. Keep 1 cache for each screen, in the view.
 
 The theme is in `src/theme.rs`: `theme(cx).colors`, `font::BODY` and the other steps (`.type_style(font::CAPTION)`), `size::CONTROL_HEIGHT` and the other sizes, `motion::MOVE` and the other times.
 

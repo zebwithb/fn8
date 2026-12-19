@@ -13,8 +13,10 @@
 //!   ([`crate::kit::data`]), and a control with no name for a screen reader.
 //! - [`focus_failures`]: a Tab stop that is no named control of the accessibility tree (a
 //!   clickable element with no role and no name).
-//! - [`source_failures`]: a string child of more than [`MAX_WORDS`] words, which has no node in
-//!   the accessibility tree, and a rounded corner, which a picture or an image can have.
+//! - [`source_failures`]: a string child of more than [`MAX_WORDS`] words (also wrapped, in
+//!   `format!` or a constant of the file), which has no node in the accessibility tree, a
+//!   clickable `div()` with no role (also when it is no Tab stop), and a rounded corner, which
+//!   a picture or an image can have.
 //! - [`quiet_app_failures`]: an app built with the real mic meter outside the real start.
 //!
 //! The pictures come from a hidden window on the GPU (`tests/gpu_shot.rs`): `scratch/gpui/`
