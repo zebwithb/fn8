@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use fn8_audio::{
-    AudioCapture, AudioError, AudioPlan, AudioTarget, SilenceFiller, SourceKind, TrackSink,
+    AudioCapture, AudioError, AudioPlan, AudioTarget, SilenceFiller, SourceKind, TalkSwitch,
+    TrackSink,
 };
 pub use fn8_capture::monitor_of_window;
 use fn8_capture::{CaptureTarget, GpuDevice, SyntheticMode, game_window, qpc_now};
@@ -94,6 +95,10 @@ pub enum AudioInput {
         config: AudioConfig,
         /// The game process for `source = game_only`. `None` records each app on its own.
         game_pid: Option<u32>,
+        /// The push-to-talk state of the microphone (WP-MD5). The owner of the key events
+        /// sets it; the capture reads it at each microphone packet, so a change of the
+        /// setting needs no new capture.
+        talk: Arc<TalkSwitch>,
     },
     /// A 440 Hz test tone as the game sound. Nothing from the audio devices.
     Synthetic,
@@ -123,10 +128,13 @@ impl AudioInput {
 /// - `microphone`: mixes the microphone in: `microphone_device` by its endpoint ID, or the
 ///   default input device. A chosen device that is missing records the default device
 ///   ([`Recorder::missing_microphone`]). `noise_suppression` runs the noise filter on it.
+///   `talk` gates it (push-to-talk, WP-MD5): the microphone reaches its track and the mix
+///   only while the switch is off or its key is held.
 /// - Each source also goes on its own into `tracks` (the separate tracks of WP-A4).
 pub fn start_audio_capture(
     audio: &AudioConfig,
     game_pid: Option<u32>,
+    talk: &Arc<TalkSwitch>,
     sink: Arc<dyn AudioSink>,
     tracks: Arc<dyn TrackSink>,
 ) -> Result<Option<AudioCapture>, AudioError> {
@@ -142,6 +150,7 @@ pub fn start_audio_capture(
         microphone: audio.microphone,
         microphone_device: audio.microphone_device.clone(),
         noise_suppression: audio.noise_suppression,
+        push_to_talk: Some(Arc::clone(talk)),
     };
     AudioCapture::start_plan_with_tracks(&plan, sink, tracks).map(Some)
 }
@@ -1181,12 +1190,14 @@ fn start_source(
     tracks: Arc<dyn TrackSink>,
 ) -> anyhow::Result<Option<(AudioSource, String)>> {
     Ok(match input {
-        AudioInput::Live { config, game_pid } => {
-            start_audio_capture(config, *game_pid, sink, tracks)?.map(|capture| {
-                let label = live_label(&capture, config, *game_pid);
-                (AudioSource::Live(capture), label)
-            })
-        }
+        AudioInput::Live {
+            config,
+            game_pid,
+            talk,
+        } => start_audio_capture(config, *game_pid, talk, sink, tracks)?.map(|capture| {
+            let label = live_label(&capture, config, *game_pid);
+            (AudioSource::Live(capture), label)
+        }),
         AudioInput::Synthetic => Some((
             AudioSource::Synthetic(SyntheticAudio::start(
                 SyntheticSources::default(),

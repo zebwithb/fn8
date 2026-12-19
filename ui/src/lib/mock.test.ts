@@ -4,7 +4,7 @@ import { coalesceListClips } from "./backend";
 import { predictExport } from "./budget";
 import { newEdits } from "./edits";
 import { followExport } from "./exports";
-import { chordLabel, clock, codeToVk, dayLabel, eventMods, isModifierCode, mb, mouseButtonToVk, sizeBadge, storageText, vkLabel } from "./format";
+import { chordLabel, clock, codeToVk, dayLabel, eventMods, isModifierCode, keyClash, mb, mouseButtonToVk, sizeBadge, storageText, vkLabel } from "./format";
 import { MockBackend } from "./mock";
 import type { ClipFilter, ExportRequest } from "./types";
 
@@ -196,5 +196,37 @@ describe("formats", () => {
     expect(eventMods({ ctrlKey: true, altKey: false, shiftKey: true, metaKey: false })).toBe(5);
     expect([isModifierCode("ControlRight"), isModifierCode("MetaLeft"), isModifierCode("F8")]).toEqual([true, true, false]);
     expect([mouseButtonToVk(3), mouseButtonToVk(4), mouseButtonToVk(0), mouseButtonToVk(2)]).toEqual([0x05, 0x06, null, null]);
+  });
+
+  test("the clash check of the 3 keys: same chord for save and long, same main key for push to talk (WP-MD5)", () => {
+    const keys = { save: { vk: 0x77, mods: 0 }, long: { vk: 0x77, mods: 1 }, talk: { vk: 0x05, mods: 0 } };
+    // Save and long: only the same chord clashes.
+    expect(keyClash("long", { vk: 0x77, mods: 0 }, keys)).toBe("save");
+    expect(keyClash("long", { vk: 0x77, mods: 4 }, keys)).toBeNull();
+    expect(keyClash("save", { vk: 0x77, mods: 1 }, keys)).toBe("long");
+    // Push to talk: the same main key clashes whatever the modifiers (fn8_input ignores such a key).
+    expect(keyClash("talk", { vk: 0x77, mods: 4 }, keys)).toBe("save");
+    expect(keyClash("talk", { vk: 0x78, mods: 0 }, keys)).toBeNull();
+    expect(keyClash("save", { vk: 0x05, mods: 2 }, keys)).toBe("talk");
+    expect(keyClash("long", { vk: 0x05, mods: 0 }, keys)).toBe("talk");
+    // A key that is not set clashes with nothing; a key never clashes with itself.
+    expect(keyClash("talk", { vk: 0x78, mods: 0 }, { ...keys, long: { vk: 0x78, mods: 0 } })).toBe("long");
+    expect(keyClash("long", { vk: 0, mods: 0 }, { ...keys, long: { vk: 0, mods: 0 }, talk: { vk: 0, mods: 0 } })).toBeNull();
+    expect(keyClash("talk", { vk: 0x05, mods: 1 }, keys)).toBeNull();
+  });
+});
+
+describe("push to talk in the mock recorder (WP-MD5)", () => {
+  test("the status holds the microphone while a key is set and up", async () => {
+    const mock = new MockBackend("talk-held");
+    expect((await mock.status())?.mic_held).toBe(true);
+    mock.setTalkKey(true);
+    expect((await mock.status())?.mic_held).toBe(false);
+    mock.setTalkKey(false);
+    const config = await mock.readConfig();
+    expect(config.audio.push_to_talk).toEqual({ vk: 0x56, mods: 0 });
+    await mock.writeConfig({ ...config, audio: { ...config.audio, push_to_talk: null } });
+    expect((await mock.status())?.mic_held).toBe(false);
+    await expect(mock.testHotkey("talk")).rejects.toThrow("no push-to-talk key is set");
   });
 });

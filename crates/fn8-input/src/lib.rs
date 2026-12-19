@@ -1,6 +1,7 @@
 //! Save hotkey and game detection.
 //!
-//! Work package WP-I1 (`docs/workplan/WP-I1.md`), with the key chords of WP-MD1. Windows only.
+//! Work package WP-I1 (`docs/workplan/WP-I1.md`), with the key chords of WP-MD1 and the
+//! push-to-talk key of WP-MD5. Windows only.
 //!
 //! # API to deliver
 //!
@@ -8,13 +9,16 @@
 //!   own thread, message-only window (`HWND_MESSAGE`), `RegisterRawInputDevices` with
 //!   `RIDEV_INPUTSINK` for the keyboard, and for the mouse only while a key is a mouse side
 //!   button. Sends `InputEvent::SaveKey { time }` on a press of the save key and
-//!   `InputEvent::LongKey { time }` on a press of the long key (no auto-repeat).
+//!   `InputEvent::LongKey { time }` on a press of the long key (no auto-repeat), and
+//!   `InputEvent::TalkDown { time }` / `InputEvent::TalkUp { time }` at the key-down and the
+//!   key-up of the push-to-talk key (`HotkeyKeys::talk`). While that key is held, a timer
+//!   checks it every 1 s and sends `TalkUp` for a lost key-up (`ChordMatcher::check_talk`).
 //!   `set_keys(&self, keys)`, `keys(&self)`, `stop(self)`. Never `RegisterHotKey`, never a
 //!   low-level keyboard or mouse hook, never `RIDEV_NOLEGACY`: the game must still receive
 //!   the key and the click.
 //! - `ChordMatcher`: the one matcher of the key chords (`fn8_types::config::KeyChord`): a key
-//!   with exactly its modifiers (Ctrl, Alt, Shift, Win), or a mouse side button. The later
-//!   keys (push-to-talk, bookmark) reuse it.
+//!   with exactly its modifiers (Ctrl, Alt, Shift, Win), or a mouse side button. The save key,
+//!   the long key and the push-to-talk key use it; the bookmark key reuses it.
 //! - `GameWatcher::start(tx: Sender<GameEvent>) -> Result<GameWatcher, InputError>`:
 //!   `SetWinEventHook(EVENT_SYSTEM_FOREGROUND, ..., WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS)`.
 //!   Sends `GameEvent::Foreground` with the full path and the file name of the program

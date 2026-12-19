@@ -24,9 +24,9 @@ use windows::Win32::UI::Input::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetMessageW,
-    GetWindowLongPtrW, HWND_MESSAGE, MSG, PostMessageW, PostQuitMessage, RI_KEY_BREAK, RI_KEY_E0,
-    RI_KEY_E1, RegisterClassExW, SetWindowLongPtrW, TranslateMessage, UnregisterClassW,
-    WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_INPUT, WNDCLASSEXW,
+    GetWindowLongPtrW, HWND_MESSAGE, KillTimer, MSG, PostMessageW, PostQuitMessage, RI_KEY_BREAK,
+    RI_KEY_E0, RI_KEY_E1, RegisterClassExW, SetTimer, SetWindowLongPtrW, TranslateMessage,
+    UnregisterClassW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_INPUT, WM_TIMER, WNDCLASSEXW,
 };
 use windows::core::{Error as WinError, PCWSTR};
 
@@ -62,6 +62,11 @@ const MOUSE_BATCH_PAUSE_MS: u32 = 8;
 const VK_SENTINEL_OVERRUN: u16 = 0xFF;
 /// Win32 `KEYBOARD_OVERRUN_MAKE_CODE` (`0xFF` in `WinUser.h`).
 const KEYBOARD_OVERRUN_MAKE_CODE: u16 = 0xFF;
+/// The id of the timer of the stuck-key check of the push-to-talk key
+/// ([`ChordMatcher::check_talk`]).
+const TALK_TIMER_ID: usize = 1;
+/// The period of the stuck-key check while the push-to-talk key is held.
+const TALK_CHECK_MS: u32 = 1_000;
 
 static CLASS_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -147,9 +152,11 @@ pub struct HotkeyListener {
 impl HotkeyListener {
     /// Starts the Raw Input listener thread watching `keys`.
     ///
-    /// Sends [`InputEvent::SaveKey`] on a press of the save key and [`InputEvent::LongKey`]
-    /// on a press of the long key ([`ChordMatcher`]). Reads the mouse only while a key is a
-    /// mouse side button.
+    /// Sends [`InputEvent::SaveKey`] on a press of the save key, [`InputEvent::LongKey`] on a
+    /// press of the long key ([`ChordMatcher`]), and [`InputEvent::TalkDown`] and
+    /// [`InputEvent::TalkUp`] at the edges of the push-to-talk key. While that key is held, a
+    /// check every 1 s closes it when its key-up was lost ([`ChordMatcher::check_talk`]).
+    /// Reads the mouse only while a key is a mouse side button.
     pub fn start(keys: HotkeyKeys, tx: Sender<InputEvent>) -> Result<Self, InputError> {
         let shared = Arc::new(AtomicU64::new(keys.pack()));
         let worker_keys = Arc::clone(&shared);
@@ -228,7 +235,36 @@ struct WndState {
     /// The buffer of [`drain_raw_input`] (8-byte aligned): [`DRAIN_WORDS`] while the mouse is
     /// read, else empty, so a listener without a mouse key holds no buffer.
     drain: Vec<u64>,
+    /// The timer of the stuck-key check runs ([`TALK_TIMER_ID`]): only while the push-to-talk
+    /// key is held.
+    talk_timer: bool,
     tx: Sender<InputEvent>,
+}
+
+/// Runs the timer of the stuck-key check while the push-to-talk key is held, and stops it
+/// when the key is up.
+fn sync_talk_timer(hwnd: HWND, state: &mut WndState) {
+    let want = state.matcher.talk_held();
+    if want == state.talk_timer {
+        return;
+    }
+    if want {
+        // SAFETY: `hwnd` is the window of this thread; the timer posts `WM_TIMER` to it.
+        state.talk_timer = unsafe { SetTimer(Some(hwnd), TALK_TIMER_ID, TALK_CHECK_MS, None) } != 0;
+    } else {
+        // SAFETY: `hwnd` is the window of this thread, and the timer is its own.
+        let _ = unsafe { KillTimer(Some(hwnd), TALK_TIMER_ID) };
+        state.talk_timer = false;
+    }
+}
+
+/// The stuck-key check: the key state of the main key of the push-to-talk key now.
+fn talk_key_down(matcher: &ChordMatcher) -> bool {
+    matcher.keys().talk_key().is_some_and(|chord| {
+        // SAFETY: `GetAsyncKeyState` only reads the key state of the input desktop.
+        let state = unsafe { GetAsyncKeyState(i32::from(chord.vk)) } as u16;
+        state & 0x8000 != 0
+    })
 }
 
 /// The Raw Input registration of the mouse for `hwnd` (`RIDEV_INPUTSINK`), or its removal
@@ -361,6 +397,7 @@ fn hotkey_thread_main(
         matcher: ChordMatcher::new(initial),
         mouse: false,
         drain: Vec::new(),
+        talk_timer: false,
         tx,
     };
 
@@ -466,6 +503,21 @@ unsafe extern "system" fn hotkey_wnd_proc(
                     .matcher
                     .set_keys(HotkeyKeys::unpack(state.keys.load(Ordering::Acquire)));
                 sync_mouse(hwnd, state);
+                sync_talk_timer(hwnd, state);
+            }
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == TALK_TIMER_ID => {
+            if let Some(state) = window_state(hwnd) {
+                let key_down = talk_key_down(&state.matcher);
+                let fired = state.matcher.check_talk(key_down);
+                if fired.is_some() {
+                    tracing::info!(
+                        "the push-to-talk key reads up without its key-up: the mic closes"
+                    );
+                }
+                deliver(&state.tx, fired);
+                sync_talk_timer(hwnd, state);
             }
             LRESULT(0)
         }
@@ -530,6 +582,7 @@ fn handle_wm_input(hwnd: HWND, lparam: LPARAM) {
         // SAFETY: `Sleep` only suspends this thread.
         unsafe { Sleep(MOUSE_BATCH_PAUSE_MS) };
     }
+    sync_talk_timer(hwnd, state);
 }
 
 /// Reads the queued Raw Input records with `GetRawInputBuffer`: one call for many records
@@ -578,7 +631,8 @@ fn drain_raw_input(state: &mut WndState) {
 }
 
 /// Feeds one Raw Input record of `len` bytes at `record` (a header, then a `RAWKEYBOARD` or a
-/// `RAWMOUSE`) to `matcher`. Returns the key whose press it is.
+/// `RAWMOUSE`) to `matcher`. Returns the key whose press it is, or the edge of the
+/// push-to-talk key.
 ///
 /// # Safety
 ///
@@ -618,7 +672,8 @@ unsafe fn read_record(
     }
 }
 
-/// Sends the event of the press `fired` (if any) with the QPC time now.
+/// Sends the event of the press or the push-to-talk edge `fired` (if any) with the QPC time
+/// now.
 fn deliver(tx: &Sender<InputEvent>, fired: Option<KeyRole>) {
     let Some(role) = fired else {
         return;
@@ -627,6 +682,8 @@ fn deliver(tx: &Sender<InputEvent>, fired: Option<KeyRole>) {
     let event = match role {
         KeyRole::Save => InputEvent::SaveKey { time },
         KeyRole::Long => InputEvent::LongKey { time },
+        KeyRole::TalkDown => InputEvent::TalkDown { time },
+        KeyRole::TalkUp => InputEvent::TalkUp { time },
     };
     if let Err(err) = tx.try_send(event) {
         tracing::debug!(?err, "could not deliver the key event");
@@ -736,7 +793,11 @@ mod tests {
     #[test]
     fn matcher_fires_once_on_raw_f8_records_and_ignores_repeat() {
         let save = KeyChord::new(VK_F8, 0);
-        let mut m = ChordMatcher::new(HotkeyKeys { save, long: None });
+        let mut m = ChordMatcher::new(HotkeyKeys {
+            save,
+            long: None,
+            talk: None,
+        });
         let mut feed = |raw: RAWKEYBOARD| parse_raw_keyboard(&raw).and_then(|e| m.feed(e, 0));
         assert_eq!(feed(raw_key(0x41, RI_KEY_MAKE)), None);
         assert_eq!(feed(raw_key(VK_F8, RI_KEY_MAKE)), Some(KeyRole::Save));
@@ -754,6 +815,7 @@ mod tests {
         let mut m = ChordMatcher::new(HotkeyKeys {
             save: insert,
             long: None,
+            talk: None,
         });
         let mut ctrl = raw_key(0x11, RI_KEY_E0);
         ctrl.MakeCode = 0x1D;
@@ -768,6 +830,7 @@ mod tests {
         m.set_keys(HotkeyKeys {
             save: insert,
             long: Some(KeyChord::new(0x13, MOD_CTRL)),
+            talk: None,
         });
         assert_eq!(feed(&mut m, raw_key(0x13, RI_KEY_E1)), Some(KeyRole::Long));
         assert_eq!(feed(&mut m, raw_key(0x13, RI_KEY_E1)), None);
@@ -786,6 +849,7 @@ mod tests {
         let mut m = ChordMatcher::new(HotkeyKeys {
             save: KeyChord::new(VK_PAUSE, MOD_CTRL),
             long: None,
+            talk: None,
         });
         let ctrl = parse_raw_keyboard(&raw_key(0x11, RI_KEY_MAKE)).unwrap();
         assert_eq!(m.feed(ctrl, 0), None);
@@ -800,6 +864,7 @@ mod tests {
         let mut m = ChordMatcher::new(HotkeyKeys {
             save: KeyChord::new(VK_F8, 0),
             long: Some(KeyChord::new(fn8_types::config::VK_XBUTTON2, 0)),
+            talk: None,
         });
         let header_len = size_of::<RAWINPUTHEADER>();
         let record = |kind: u32, payload: &[u8]| {
@@ -880,6 +945,7 @@ mod tests {
         let keys = HotkeyKeys {
             save: KeyChord::new(VK_F8, 0),
             long: Some(KeyChord::new(fn8_types::config::VK_XBUTTON1, 0)),
+            talk: None,
         };
         let listener = HotkeyListener::start(keys, tx).expect("HotkeyListener must start");
         let thread = HANDLE(
@@ -911,12 +977,14 @@ mod tests {
         let keys = HotkeyKeys {
             save: KeyChord::new(VK_F8, 0),
             long: None,
+            talk: None,
         };
         let listener = HotkeyListener::start(keys, tx).expect("HotkeyListener must start");
         // A mouse side button: the listener reads the mouse, then stops again.
         let mouse = HotkeyKeys {
             save: KeyChord::new(VK_F8, 0),
             long: Some(KeyChord::new(fn8_types::config::VK_XBUTTON1, 0)),
+            talk: None,
         };
         listener.set_keys(mouse);
         assert_eq!(listener.keys(), mouse);

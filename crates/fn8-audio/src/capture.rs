@@ -30,10 +30,11 @@ use windows::Win32::System::Threading::{
 use windows::core::HRESULT;
 
 use crate::apps::{AppPlanner, AppRouter, AppSource, LiveView, RouteRules};
-use crate::denoise::{MicDenoiser, push_packet};
+use crate::denoise::{MicDenoiser, MicSteps, push_packet};
 use crate::device::{MicEndpoint, choose_input_device, endpoint_name, enumerate_input_devices};
 use crate::mic_watch::MicSlot;
 use crate::mixer::{MultiStreamMixer, StreamId};
+use crate::talk::{MicGate, TalkSwitch};
 
 /// Output sample rate of [`AudioCapture`] in Hz.
 pub const SAMPLE_RATE: u32 = 48_000;
@@ -109,6 +110,10 @@ pub struct AudioPlan {
     /// microphone before it reaches its track and the mix. The other sources never pass
     /// through it. A change applies at the next start of the capture.
     pub noise_suppression: bool,
+    /// The push-to-talk switch of the microphone (WP-MD5, [`crate::talk`]): the microphone
+    /// reaches its track and the mix only while the switch says so, after the noise filter.
+    /// The owner of the key events sets it while the capture runs. `None`: no gate.
+    pub push_to_talk: Option<Arc<TalkSwitch>>,
 }
 
 /// Receives the sound of each source on its own, next to the mix (the separate tracks of
@@ -411,6 +416,9 @@ struct OpenWasapiStream {
     /// The noise filter of a microphone stream (`AudioPlan::noise_suppression`); `None` for
     /// every other stream. A `RefCell`, because a drain borrows the stream shared.
     denoise: Option<RefCell<MicDenoiser>>,
+    /// The push-to-talk gate of a microphone stream (`AudioPlan::push_to_talk`); `None` for
+    /// every other stream.
+    gate: Option<RefCell<MicGate>>,
 }
 
 fn desired_stereo_float_format(channels: u16) -> WaveFormat {
@@ -459,6 +467,7 @@ fn open_process_loopback_stream(pid: u32) -> Result<OpenWasapiStream, String> {
         event,
         channels: CHANNELS,
         denoise: None,
+        gate: None,
     })
 }
 
@@ -485,6 +494,7 @@ fn open_system_loopback_stream() -> Result<OpenWasapiStream, AudioError> {
         event,
         channels: CHANNELS,
         denoise: None,
+        gate: None,
     })
 }
 
@@ -507,10 +517,11 @@ fn resolve_microphone(configured: Option<&str>) -> (MicEndpoint, Option<String>)
 }
 
 /// Opens and starts the microphone stream on `endpoint`, with the noise filter when
-/// `noise_suppression` is on.
+/// `noise_suppression` is on and the push-to-talk gate of `talk`.
 fn open_microphone_stream(
     endpoint: &MicEndpoint,
     noise_suppression: bool,
+    talk: Option<&Arc<TalkSwitch>>,
 ) -> Result<OpenWasapiStream, String> {
     let unavailable = |e: wasapi::WasapiError| format!("microphone device unavailable: {e}");
     let mut client = match endpoint {
@@ -572,6 +583,7 @@ fn open_microphone_stream(
         event,
         channels: chosen_channels,
         denoise: noise_suppression.then(|| RefCell::new(MicDenoiser::new())),
+        gate: talk.map(|switch| RefCell::new(MicGate::new(Arc::clone(switch)))),
     })
 }
 
@@ -673,13 +685,17 @@ impl SourceStream for OpenWasapiStream {
                     }
 
                     let mut denoise = self.denoise.as_ref().map(RefCell::borrow_mut);
+                    let mut gate = self.gate.as_ref().map(RefCell::borrow_mut);
                     push_packet(
                         mixer,
                         id,
                         packet_time(&info),
                         &bufs.decoded,
                         self.channels,
-                        denoise.as_deref_mut(),
+                        MicSteps {
+                            denoise: denoise.as_deref_mut(),
+                            gate: gate.as_deref_mut(),
+                        },
                         &mut bufs.cleaned,
                     );
                 }
@@ -1040,7 +1056,8 @@ struct StartupOutcome {
 /// of a chosen device that is missing.
 fn open_plan_microphone(plan: &AudioPlan) -> (Result<OpenWasapiStream, String>, Option<String>) {
     let (endpoint, mut missing) = resolve_microphone(plan.microphone_device.as_deref());
-    let mut opened = open_microphone_stream(&endpoint, plan.noise_suppression);
+    let talk = plan.push_to_talk.as_ref();
+    let mut opened = open_microphone_stream(&endpoint, plan.noise_suppression, talk);
     if let (Err(err), MicEndpoint::Device(id)) = (&opened, &endpoint) {
         // The device went away between the list and the open: record the default device.
         tracing::warn!(device = %id, "the chosen microphone does not open ({err}); using the default microphone");
@@ -1049,7 +1066,7 @@ fn open_plan_microphone(plan: &AudioPlan) -> (Result<OpenWasapiStream, String>, 
                 .map(|e| endpoint_name(&e, id))
                 .unwrap_or_else(|_| id.clone()),
         );
-        opened = open_microphone_stream(&MicEndpoint::Default, plan.noise_suppression);
+        opened = open_microphone_stream(&MicEndpoint::Default, plan.noise_suppression, talk);
     }
     if let Some(name) = &missing {
         tracing::warn!(device = %name, "the chosen microphone is missing; recording the default microphone");
@@ -1343,6 +1360,7 @@ impl AudioCapture {
                 microphone,
                 microphone_device: None,
                 noise_suppression: false,
+                push_to_talk: None,
             },
             sink,
         )
@@ -1595,6 +1613,7 @@ mod tests {
             microphone: false,
             microphone_device: None,
             noise_suppression: false,
+            push_to_talk: None,
         }
     }
 

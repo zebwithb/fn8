@@ -16,6 +16,7 @@ use nnnoiseless::DenoiseState;
 
 use crate::capture::SAMPLE_RATE;
 use crate::mixer::{MultiStreamMixer, StreamId};
+use crate::talk::MicGate;
 
 /// The frame of RNNoise: 480 mono samples, 10 ms at 48 kHz.
 pub(crate) const DENOISE_FRAME: usize = DenoiseState::FRAME_SIZE;
@@ -123,30 +124,54 @@ fn frames_to_ticks(frames: usize) -> Ticks {
     Ticks(frames as i64 * Ticks::PER_SECOND / i64::from(SAMPLE_RATE))
 }
 
+/// The steps of the microphone before the mixer, in this order: the noise filter (WP-MD4)
+/// and the push-to-talk gate (WP-MD5). Every other stream has neither.
+pub(crate) struct MicSteps<'a> {
+    /// The noise filter, when `audio.noise_suppression` is on.
+    pub(crate) denoise: Option<&'a mut MicDenoiser>,
+    /// The push-to-talk gate.
+    pub(crate) gate: Option<&'a mut MicGate>,
+}
+
 /// Pushes one packet of a capture stream into `mixer` under `id`. `time`: the QPC time of its
 /// first frame, `None` when WASAPI gives no valid time (the packet then follows the last
-/// one). Without `denoise` the samples go in as they are. With it (the microphone with the
-/// noise filter on), the cleaned mono samples go in with the time of their input, so the
-/// filter adds no delay to the clip.
+/// one). Without `steps` the samples go in as they are. With the noise filter, the cleaned
+/// mono samples go in with the time of their input, so the filter adds no delay to the clip.
+/// The push-to-talk gate then works on the cleaned samples, or on a copy of the packet; while
+/// it passes the packet unchanged, no copy is made.
 pub(crate) fn push_packet(
     mixer: &mut MultiStreamMixer,
     id: StreamId,
     time: Option<Ticks>,
     samples: &[f32],
     channels: u16,
-    denoise: Option<&mut MicDenoiser>,
+    steps: MicSteps<'_>,
     cleaned: &mut Vec<f32>,
 ) {
+    let MicSteps { denoise, gate } = steps;
     let held = frames_to_ticks(denoise.as_ref().map_or(0, |d| d.held_frames()));
     let time = time.unwrap_or_else(|| {
         mixer
             .stream_next_time(id)
             .map_or_else(crate::capture::qpc_now_ticks, |next| next + held)
     });
-    match denoise {
-        None => mixer.push_samples(id, time, samples, channels),
-        Some(denoise) => {
+    match (denoise, gate) {
+        (None, None) => mixer.push_samples(id, time, samples, channels),
+        (None, Some(gate)) => {
+            if gate.passes() {
+                mixer.push_samples(id, time, samples, channels);
+            } else {
+                cleaned.clear();
+                cleaned.extend_from_slice(samples);
+                gate.process(cleaned, channels);
+                mixer.push_samples(id, time, cleaned, channels);
+            }
+        }
+        (Some(denoise), gate) => {
             denoise.process(samples, channels, cleaned);
+            if let Some(gate) = gate {
+                gate.process(cleaned, 1);
+            }
             mixer.push_samples(id, time - held, cleaned, 1);
         }
     }
@@ -272,7 +297,10 @@ mod tests {
                     valid.then_some(time),
                     packet,
                     1,
-                    denoise.as_mut(),
+                    MicSteps {
+                        denoise: denoise.as_mut(),
+                        gate: None,
+                    },
                     &mut cleaned,
                 );
                 // The realtime mix runs 100 ms behind the packets.

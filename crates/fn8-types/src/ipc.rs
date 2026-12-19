@@ -40,7 +40,11 @@ pub enum Request {
         #[serde(default)]
         long: bool,
     },
-    /// Ends a running `TestHotkey` at once.
+    /// The test of the push-to-talk key (WP-MD5, `audio.push_to_talk`): its next key-down
+    /// sends `Event::HotkeyPressed`, and the microphone opens as usual. The save keys save as
+    /// usual. The test ends as `TestHotkey` does.
+    TestTalkKey,
+    /// Ends a running `TestHotkey` or `TestTalkKey` at once.
     CancelHotkeyTest,
     /// The recorder finishes a running save, then exits. `fn8-update.exe` sends it
     /// before it replaces the program files.
@@ -172,6 +176,11 @@ pub struct Status {
     /// of an older version sends no such field: it reads as `ok` with 0 bytes.
     #[serde(default)]
     pub disk: DiskStatus,
+    /// Push-to-talk is set (`audio.push_to_talk`) and its key is up: the microphone of a clip
+    /// is silent now (WP-MD5). The app shows `Held` in the row `Mic level`. A recorder of an
+    /// older version sends no such field: it reads as `false`.
+    #[serde(default)]
+    pub mic_held: bool,
 }
 
 /// The free space of the drive of the clip folder, as the recorder last read it: every 30 s
@@ -274,6 +283,10 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&Request::TestHotkey { long: true }).unwrap(),
             r#"{"type":"test_hotkey","long":true}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&Request::TestTalkKey).unwrap(),
+            r#"{"type":"test_talk_key"}"#
         );
         // The request of an older app: the save key.
         assert_eq!(
@@ -575,5 +588,26 @@ mod tests {
                 serde_json::from_str(text.replacen(r#""type":"status","#, "", 1).as_str()).unwrap();
             assert_eq!(old.limit_bytes, 0);
         }
+    }
+
+    /// WP-MD5: the push-to-talk state of the status. An app reads the status of an older
+    /// recorder as `false`, and an older app reads the new status.
+    #[test]
+    fn the_held_mic_goes_over_the_pipe() {
+        let old = r#"{"state":"buffering","game":null,"clip_seconds":30,"limit_bytes":20000000,"encoder":"","error":null}"#;
+        assert!(!serde_json::from_str::<Status>(old).unwrap().mic_held);
+        let new = Status {
+            mic_held: true,
+            ..Status::default()
+        };
+        let text = serde_json::to_string(&Event::Status(new.clone())).unwrap();
+        assert!(text.contains(r#""mic_held":true"#), "{text}");
+        assert_eq!(
+            serde_json::from_str::<Event>(&text).unwrap(),
+            Event::Status(new)
+        );
+        let old: OldStatus =
+            serde_json::from_str(text.replacen(r#""type":"status","#, "", 1).as_str()).unwrap();
+        assert_eq!(old.state, RecorderState::Off);
     }
 }

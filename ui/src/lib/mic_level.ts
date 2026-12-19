@@ -26,8 +26,11 @@ export const TIP_MIC_LOUD = "The voice is near the limit and can distort, so low
 /** The marks of the states (a part of `MarkKind` of `components/Mark.svelte`). */
 export type MicMark = "warning" | "wait" | "fail";
 
-/** The states of the row with way 2 (section 25.6): `live` is the bar that moves. */
-export type MicState = "live" | "muted" | "reconnecting" | "failed" | "off";
+/** The states of the row with way 2 (section 25.6): `live` is the bar that moves. `held`: push-to-talk is set and its key is up (WP-MD5). */
+export type MicState = "live" | "muted" | "reconnecting" | "failed" | "held" | "off";
+
+/** The tooltip of `Mic level` while push-to-talk holds the microphone (WP-MD5). */
+export const TIP_MIC_HELD = "Push to talk is set, so clips get the microphone only while its key is held.";
 
 /** The word, the mark and the tooltip of each state. `live` has no word. */
 export const MIC_STATES: Record<MicState, { word: string; mark: MicMark | null; tip: string }> = {
@@ -35,15 +38,18 @@ export const MIC_STATES: Record<MicState, { word: string; mark: MicMark | null; 
   muted: { word: "Muted", mark: "warning", tip: "The microphone sends only silence for 10 s, so check its mute button and the microphone access of Windows." },
   reconnecting: { word: "Reconnecting", mark: "wait", tip: "The microphone stopped, so fn8 opens it again, and clips have no voice until then." },
   failed: { word: "Cannot open", mark: "fail", tip: "fn8 cannot open a microphone and tries again every 2 s, so check the cable and Mic device." },
+  held: { word: "Held", mark: null, tip: TIP_MIC_HELD },
   off: { word: "Off", mark: null, tip: "Microphone is off, so clips have no voice." },
 };
 
 /**
- * The state of the row: `off` while `Microphone` is off; else the state of the stream of the app.
- * `null`: no reading since the page asked (the first open), so `reconnecting`.
+ * The state of the row: `off` while `Microphone` is off; `held` while push-to-talk is set and its key is up (`held`, the
+ * `mic_held` of the recorder); else the state of the stream of the app. `null`: no reading since the page asked (the first
+ * open), so `reconnecting`.
  */
-export function micState(microphone: boolean, health: MicHealth | null): MicState {
+export function micState(microphone: boolean, health: MicHealth | null, held = false): MicState {
   if (!microphone) return "off";
+  if (held) return "held";
   switch (health) {
     case "open":
       return "live";

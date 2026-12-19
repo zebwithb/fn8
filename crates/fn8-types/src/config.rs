@@ -332,6 +332,13 @@ pub struct AudioConfig {
     /// stream, as a change of `microphone_device` does (WP-MD4, Settings > Audio
     /// `Noise filter`).
     pub noise_suppression: bool,
+    /// Push-to-talk (WP-MD5, Settings > Audio `Push to talk`): the microphone reaches its track
+    /// and the mix only while this key is held, with a release tail of 150 ms and a fade of
+    /// 20 ms at each edge. `None` (the default) records the microphone all the time, as
+    /// before. The game still receives the key. A change applies at once, also to a running
+    /// buffer. A chord with `vk` 0 counts as `None` ([`AudioConfig::talk_chord`]). TOML:
+    /// `push_to_talk = { vk = 86, mods = 0 }`.
+    pub push_to_talk: Option<KeyChord>,
 }
 
 impl Default for AudioConfig {
@@ -346,6 +353,7 @@ impl Default for AudioConfig {
             normalize: false,
             balance: false,
             noise_suppression: false,
+            push_to_talk: None,
         }
     }
 }
@@ -357,12 +365,20 @@ impl AudioConfig {
     pub fn loudness_step(&self) -> bool {
         self.normalize && !self.balance
     }
+
+    /// The push-to-talk key, or `None` when push-to-talk is off. A chord without a main key
+    /// (`vk` 0) is off too.
+    pub fn talk_chord(&self) -> Option<KeyChord> {
+        self.push_to_talk.filter(|chord| chord.vk != 0)
+    }
 }
 
 /// A key with its modifiers, for example `Ctrl+F8`, or a mouse side button (WP-MD1). The save
 /// key, the long key and the later keys (push-to-talk, bookmark) all use it. The default is
-/// no key (`vk` 0).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+/// no key (`vk` 0). JSON and TOML: `{ vk, mods }`; reading drops the modifier bits outside
+/// [`MOD_ALL`], as [`KeyChord::new`] does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(from = "ChordFields")]
 pub struct KeyChord {
     /// Windows virtual-key code of the main key: a keyboard key, or [`VK_XBUTTON1`] or
     /// [`VK_XBUTTON2`] for a mouse side button.
@@ -370,6 +386,20 @@ pub struct KeyChord {
     /// The modifiers that must be down, and no other: [`MOD_CTRL`], [`MOD_ALT`],
     /// [`MOD_SHIFT`], [`MOD_WIN`]. 0 = none. Other bits are ignored.
     pub mods: u8,
+}
+
+/// The fields of a [`KeyChord`] as a file has them, before [`KeyChord::new`] cleans them.
+#[derive(Deserialize)]
+struct ChordFields {
+    vk: u16,
+    #[serde(default)]
+    mods: u8,
+}
+
+impl From<ChordFields> for KeyChord {
+    fn from(fields: ChordFields) -> KeyChord {
+        KeyChord::new(fields.vk, fields.mods)
+    }
 }
 
 impl KeyChord {
@@ -854,6 +884,35 @@ mod tests {
         assert_eq!(old.hotkey.long_chord(), None);
         assert_eq!(old.clip.long_seconds, 120);
         assert_eq!(Config::default().hotkey.save_chord().label(), "F8");
+    }
+
+    /// An old file without `push_to_talk` records the microphone all the time; a set key
+    /// reads and writes, drops unknown modifier bits, and `vk` 0 counts as off.
+    #[test]
+    fn push_to_talk_is_off_in_old_files_and_round_trips() {
+        let old: Config =
+            toml::from_str("[audio]\nmicrophone = true\nnoise_suppression = true\n").unwrap();
+        assert_eq!(old.audio.push_to_talk, None);
+        assert_eq!(old.audio.talk_chord(), None);
+        assert!(old.audio.noise_suppression);
+        let set: Config =
+            toml::from_str("[audio]\npush_to_talk = { vk = 86, mods = 0xF1 }\n").unwrap();
+        assert_eq!(set.audio.talk_chord(), Some(KeyChord::new(0x56, MOD_CTRL)));
+        assert_eq!(
+            toml::from_str::<Config>(&toml::to_string(&set).unwrap()).unwrap(),
+            set
+        );
+        let mouse: Config = toml::from_str("[audio]\npush_to_talk = { vk = 5 }\n").unwrap();
+        assert_eq!(
+            mouse.audio.talk_chord(),
+            Some(KeyChord::new(VK_XBUTTON1, 0))
+        );
+        let zero: Config = toml::from_str("[audio]\npush_to_talk = { vk = 0 }\n").unwrap();
+        assert_eq!(zero.audio.talk_chord(), None);
+        assert_eq!(
+            serde_json::to_string(&KeyChord::new(0x56, MOD_SHIFT)).unwrap(),
+            r#"{"vk":86,"mods":4}"#
+        );
     }
 
     #[test]

@@ -1,7 +1,7 @@
 // Text formats of the screens (design/spec.md section 3.6, design/v2/spec.md
 // section 3.7). 1 MB = 1,000,000 bytes, as Discord counts.
 
-import type { ExportTarget } from "./types";
+import type { ExportTarget, KeyChord } from "./types";
 
 /**
  * Megabytes with one decimal, rounded up, so a number that is not larger
@@ -217,6 +217,26 @@ export function mouseButtonToVk(button: number): number | null {
 /** True for F1 to F24: a function key, the safe kind of save key. */
 export function isFunctionKey(vk: number): boolean {
   return vk >= 0x70 && vk <= 0x87;
+}
+
+/** The keys of fn8 that a key recorder of Settings sets: the save key, the long key and the push-to-talk key (WP-MD5). */
+export type KeyRole = "save" | "long" | "talk";
+
+/**
+ * The key of fn8 that `chord` for `role` clashes with, or `null` (the info bar `Same key` of Settings). The save key and the
+ * long key clash on the same chord. The push-to-talk key clashes on the same main key, whatever the modifiers: the recorder
+ * ignores a push-to-talk key on the main key of the save key or of the long key (fn8_input::HotkeyKeys::talk_key). A key
+ * with `vk` 0 is not set and clashes with nothing.
+ */
+export function keyClash(role: KeyRole, chord: KeyChord, keys: Record<KeyRole, KeyChord>): KeyRole | null {
+  const roles: KeyRole[] = ["save", "long", "talk"];
+  return (
+    roles.find((other) => {
+      const key = keys[other];
+      if (other === role || key.vk === 0 || key.vk !== chord.vk) return false;
+      return role === "talk" || other === "talk" || key.mods === chord.mods;
+    }) ?? null
+  );
 }
 
 /** Windows virtual-key code of a `KeyboardEvent.code`, or `null` for keys the save key cannot use. */
