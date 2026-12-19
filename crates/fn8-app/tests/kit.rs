@@ -1430,3 +1430,178 @@ fn an_open_menu_moves_with_its_opener_in_the_same_frame(cx: &mut TestAppContext)
     assert!(opener_after < opener_before, "the page moved");
     assert_eq!(gap_after, gap_before, "the menu stayed behind its opener");
 }
+
+// ---------- WP-GP0H: the additions that WP-GP0K asked for ----------
+
+use fn8_app::kit::{InfoBar, Mark, MarkKind};
+
+/// Type each character of `text` as 1 key.
+fn type_chars(cx: &mut gpui::VisualTestContext, text: &str) {
+    for c in text.chars() {
+        cx.simulate_input(&c.to_string());
+    }
+}
+
+/// The selection of `input`.
+fn selection_of(
+    input: &gpui::Entity<TextInput>,
+    cx: &mut gpui::VisualTestContext,
+) -> std::ops::Range<usize> {
+    input.read_with(cx, |input, _| input.selection())
+}
+
+#[gpui::test]
+fn a_filter_refuses_a_change_and_keeps_the_text_the_caret_and_the_undo(cx: &mut TestAppContext) {
+    let (input, cx) = input_of_240_px(cx);
+    // The number field: digits and 1 decimal point.
+    input.update(cx, |input, _| {
+        input.set_filter(|text| {
+            text.chars().all(|c| c.is_ascii_digit() || c == '.') && text.matches('.').count() <= 1
+        })
+    });
+    type_chars(cx, "12a.5.3");
+    assert_eq!(
+        text_of(&input, cx),
+        "12.53",
+        "a letter and a second point are refused"
+    );
+    // A refused change over a selection keeps the selection.
+    input.update(cx, |input, cx| input.select_all(cx));
+    cx.simulate_input("x");
+    assert_eq!(text_of(&input, cx), "12.53");
+    assert_eq!(selection_of(&input, cx), 0..5, "the selection stays");
+    // A refused paste adds no undo step: Ctrl+Z takes back the typed run.
+    cx.write_to_clipboard(ClipboardItem::new_string("1.2.3".into()));
+    keys(cx, "end ctrl-v");
+    assert_eq!(text_of(&input, cx), "12.53", "the paste is refused");
+    keys(cx, "ctrl-z");
+    assert_eq!(
+        text_of(&input, cx),
+        "",
+        "the refused paste made no undo step"
+    );
+}
+
+#[gpui::test]
+fn a_max_of_characters_refuses_typed_text_and_cuts_a_paste(cx: &mut TestAppContext) {
+    let (input, cx) = input_of_240_px(cx);
+    input.update(cx, |input, _| input.set_max_chars(5));
+    // A flag is 1 character for the user.
+    type_chars(cx, "ab\u{1F1F3}\u{1F1F1}cdef");
+    assert_eq!(
+        text_of(&input, cx),
+        "ab\u{1F1F3}\u{1F1F1}cd",
+        "5 characters"
+    );
+    keys(cx, "backspace backspace");
+    cx.write_to_clipboard(ClipboardItem::new_string("1234".into()));
+    keys(cx, "ctrl-v");
+    assert_eq!(
+        text_of(&input, cx),
+        "ab\u{1F1F3}\u{1F1F1}12",
+        "the paste is cut to what fits"
+    );
+}
+
+#[gpui::test]
+fn select_all_from_the_code_selects_the_whole_text(cx: &mut TestAppContext) {
+    let (input, cx) = input_of_240_px(cx);
+    cx.simulate_input("Sam");
+    input.update(cx, |input, cx| input.select_all(cx));
+    assert_eq!(selection_of(&input, cx), 0..3);
+    cx.simulate_input("Alex");
+    assert_eq!(text_of(&input, cx), "Alex", "typing replaces the selection");
+}
+
+/// The x of the caret of the window in logical px.
+fn caret_x(cx: &mut gpui::VisualTestContext) -> f32 {
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    let scale = cx.update(|window, _| window.scale_factor());
+    let quads = cx.update(|window, _| window.painted_quads());
+    let caret = quads
+        .iter()
+        .find(|quad| (quad.bounds.size.width.0 - scale).abs() < 0.01)
+        .expect("the caret");
+    caret.bounds.origin.x.0 / scale
+}
+
+#[gpui::test]
+fn a_click_on_a_digit_of_a_right_aligned_field_puts_the_caret_there(cx: &mut TestAppContext) {
+    let (input, cx) = input_of_240_px(cx);
+    input.update(cx, |input, _| input.set_align_end(true));
+    cx.simulate_input("12345");
+    let field = cx.debug_bounds("field").expect("the input");
+    let end = caret_x(cx);
+    // The padding of the input box is inside the field: the end is within 1 padding of its
+    // right edge.
+    assert!(
+        end > f32::from(field.right()) - 16.0 && end <= f32::from(field.right()),
+        "the end of the text at the right edge: {end} in {field:?}"
+    );
+    keys(cx, "home");
+    let start = caret_x(cx);
+    assert!(
+        start > f32::from(field.center().x),
+        "the text sits at the right"
+    );
+    // A click in the middle of the 3rd digit puts the caret before or after it.
+    let digit = (end - start) / 5.0;
+    let at = point(px(start + digit * 2.4), field.center().y);
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        selection_of(&input, cx),
+        2..2,
+        "the caret at the clicked digit"
+    );
+    // A click left of the text puts the caret at its start.
+    cx.simulate_click(
+        point(field.left() + px(4.0), field.center().y),
+        Modifiers::none(),
+    );
+    cx.run_until_parked();
+    assert_eq!(selection_of(&input, cx), 0..0);
+}
+
+#[gpui::test]
+fn a_long_right_aligned_text_keeps_the_caret_in_the_box(cx: &mut TestAppContext) {
+    let (input, cx) = input_of_240_px(cx);
+    input.update(cx, |input, _| input.set_align_end(true));
+    cx.simulate_input(&"9".repeat(60));
+    let field = cx.debug_bounds("field").expect("the input");
+    for keys_now in ["", "home", "end"] {
+        if !keys_now.is_empty() {
+            keys(cx, keys_now);
+        }
+        let x = caret_x(cx);
+        assert!(
+            x >= f32::from(field.left()) && x <= f32::from(field.right()),
+            "{keys_now}: the caret at {x} is outside the box {field:?}"
+        );
+    }
+    assert_eq!(text_of(&input, cx).len(), 60);
+}
+
+#[gpui::test]
+fn an_info_bar_shows_tip_lines_and_a_mark_has_its_own_name(cx: &mut TestAppContext) {
+    let cx = open(cx, |_, _| {
+        div()
+            .p(px(80.0))
+            .child(Mark::new("finding", MarkKind::Error).label("Blocks"))
+            .child(
+                InfoBar::new("update", MarkKind::Info, "Update ready")
+                    .tip_lines(vec!["0.2.0".into(), "Faster export".into()]),
+            )
+            .into_any_element()
+    });
+    assert_eq!(common::count_nodes(cx, "Image", Some("Blocks")), 1);
+    assert_eq!(common::count_nodes(cx, "Image", Some("Error")), 0);
+    keys(cx, "tab");
+    assert_eq!(focused_name(cx).as_deref(), Some("Help: Update ready"));
+    assert_eq!(
+        common::count_nodes(cx, "Tooltip", Some("0.2.0 Faster export")),
+        1,
+        "the tip of the bar has the lines"
+    );
+}

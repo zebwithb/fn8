@@ -1,4 +1,4 @@
-# The cost of the GPUI base (WP-GP0, WP-GP0F, WP-GP0G)
+# The cost of the GPUI base (WP-GP0, WP-GP0F, WP-GP0G, WP-GP0H)
 
 The GPUI window of fn8 costs a fraction of the Tauri app in the measures that an agent can take. With Settings open and idle at 2560 x 1440 in a hidden window, it is 1 process with 122 MB of private memory, against 8 processes and 339 MB for the Tauri app. It draws 0 frames while nothing changes, and it uses no GPU time while idle. The idle cost of a visible window is not measured: only the owner opens the window, and `fn8-app.exe --stats` measures it then.
 
@@ -10,20 +10,20 @@ The test fails above its limits: more than 0 frames in the 10 s, more than 0 % o
 
 ## Numbers
 
-The runs were on 2026-12-19 on the owner's PC, with the release build of the test (the numbers of the WP-GP0 report came from a debug build). The column of the base has the run of WP-GP0G; the run of WP-GP0F gave 123.1 MB, 0 frames and 10.9 ms of CPU time each second.
+The runs were on 2026-12-19 on the owner's PC, with the release build of the test (the numbers of the WP-GP0 report came from a debug build). The column of the base has the run of WP-GP0H, the third fix round. The run of WP-GP0G gave 122.2 MB of private memory, 96.1 MB of working set, 0 frames, 9.4 ms of CPU time each second and 646 ms to the first frame; the run of WP-GP0F gave 123.1 MB, 0 frames and 10.9 ms.
 
 | Measurement | GPUI base (`fn8-app`) | Tauri app (`fn8-ui.exe`) |
 |---|---|---|
 | Processes | 1 | 8 |
-| Settings idle, 2560 x 1440: private memory | 122.2 MB | 339 MB |
-| Settings idle: working set | 96.1 MB | 475 MB |
+| Settings idle, 2560 x 1440: private memory | 122.3 MB | 339 MB |
+| Settings idle: working set | 80.1 MB | 475 MB |
 | Frames drawn while idle, 10 s, with a paint message each 16 ms | 0 | not measured |
-| CPU time for each second, idle, with the paint messages | 9.4 ms average, 31.3 ms highest second | not measured |
+| CPU time for each second, idle, with the paint messages | 6.25 ms average, 15.62 ms highest second | not measured |
 | GPU engine use, idle | 13 engine instances, 0 % in each of 13 samples | not measured |
-| Start of the process to the end of the first frame | 646 ms | not measured |
-| Size of the release exe | 26.8 MB (26,822,656 bytes) | 13.5 MB, plus the WebView2 runtime of Windows |
+| Start of the process to the end of the first frame | 623 ms | not measured |
+| Size of the release exe | 27.7 MB (27,685,376 bytes; WP-GP0G: 27,525,120) | 13.5 MB, plus the WebView2 runtime of Windows |
 
-The debug build of the same test gave 123.4 MB, 0 frames and 21.9 ms of CPU time in each second.
+The debug build of the same test gave 123.4 MB, 0 frames and 21.9 ms of CPU time in each second (WP-GP0G). The run of WP-GP0H measured the commit before the 6 small additions of the text input and the info bar; the exe size is that of the last commit.
 
 ## What the numbers mean
 

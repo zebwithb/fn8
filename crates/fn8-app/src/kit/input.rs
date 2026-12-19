@@ -165,6 +165,9 @@ pub(crate) fn word_at(text: &str, offset: usize) -> Range<usize> {
         .unwrap_or(offset..offset)
 }
 
+/// The filter of a text input ([`TextInput::set_filter`]): `true` accepts the text.
+type TextFilter = Box<dyn Fn(&str) -> bool>;
+
 /// One line of text. See the module doc.
 pub struct TextInput {
     focus: FocusHandle,
@@ -187,6 +190,12 @@ pub struct TextInput {
     /// The caret after the last typed character of a run of typed characters: a next typed
     /// character there joins the same undo step. `None` after any other change or move.
     typing: Option<usize>,
+    /// A change whose resulting text this refuses does not happen ([`Self::set_filter`]).
+    filter: Option<TextFilter>,
+    /// The most graphemes of the text ([`Self::set_max_chars`]).
+    max_chars: Option<usize>,
+    /// The text sits at the right edge of the box ([`Self::set_align_end`]).
+    align_end: bool,
 }
 
 impl EventEmitter<TextInputEvent> for TextInput {}
@@ -216,7 +225,63 @@ impl TextInput {
             undo: Vec::new(),
             redo: Vec::new(),
             typing: None,
+            filter: None,
+            max_chars: None,
+            align_end: false,
         }
+    }
+
+    /// Refuse each change (a typed key, a paste, a cut, a delete, a text of the input method)
+    /// whose resulting text `accepts` refuses: the text, the caret, the selection and the undo
+    /// list stay as they are. The number field allows digits and 1 decimal point.
+    pub fn set_filter(&mut self, accepts: impl Fn(&str) -> bool + 'static) {
+        self.filter = Some(Box::new(accepts));
+    }
+
+    /// The most characters that the user sees (graphemes), as `maxlength` of an HTML input:
+    /// typed text beyond it is refused, and a paste is cut to what fits. The name of a speaker
+    /// has 24.
+    pub fn set_max_chars(&mut self, max: usize) {
+        self.max_chars = Some(max);
+    }
+
+    /// The text sits at the right edge of the box (`.input--number`). The caret, the
+    /// selection, the scroll of a long text and a click land on the right character.
+    pub fn set_align_end(&mut self, end: bool) {
+        self.align_end = end;
+    }
+
+    /// Select the whole text, as Ctrl+A does; for example right after the field shows.
+    pub fn select_all(&mut self, cx: &mut Context<Self>) {
+        self.commit_composition();
+        self.selected = 0..self.content.len();
+        self.reversed = false;
+        self.typing = None;
+        cx.notify();
+    }
+
+    /// The text that the change of the bytes `range` to `new_text` gives, with `new_text` cut
+    /// to the room of [`Self::set_max_chars`]; `None` when the filter refuses it or no typed
+    /// character fits.
+    fn admit(&self, range: &Range<usize>, new_text: &str) -> Option<(SharedString, usize)> {
+        let rest = self.content[..range.start].to_owned() + &self.content[range.end..];
+        let mut inserted = new_text;
+        if let Some(max) = self.max_chars {
+            let room = max.saturating_sub(rest.graphemes(true).count());
+            let end = new_text
+                .grapheme_indices(true)
+                .nth(room)
+                .map_or(new_text.len(), |(at, _)| at);
+            inserted = &new_text[..end];
+            if inserted.is_empty() && !new_text.is_empty() {
+                return None;
+            }
+        }
+        let next = self.content[..range.start].to_owned() + inserted + &self.content[range.end..];
+        if self.filter.as_ref().is_some_and(|accepts| !accepts(&next)) {
+            return None;
+        }
+        Some((next.into(), inserted.len()))
     }
 
     /// The gray text while the input is empty.
@@ -329,10 +394,9 @@ impl TextInput {
         self.select_to(next_word(&self.content, self.cursor()), window, cx);
     }
 
-    fn select_all(&mut self, _: &SelectAll, window: &mut Window, cx: &mut Context<Self>) {
-        self.commit_composition();
-        self.move_to(0, window, cx);
-        self.select_to(self.content.len(), window, cx);
+    fn on_select_all(&mut self, _: &SelectAll, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_all(cx);
+        window.notify_text_selection_changed(&self.focus);
     }
 
     fn home(&mut self, _: &Home, window: &mut Window, cx: &mut Context<Self>) {
@@ -521,7 +585,9 @@ impl TextInput {
         else {
             return 0;
         };
-        line.closest_index_for_x(position.x - bounds.left() + self.scroll_x)
+        // A right-aligned text has a negative scroll: a click left of the text gives 0.
+        let x = (position.x - bounds.left() + self.scroll_x).max(px(0.0));
+        line.closest_index_for_x(x)
     }
 
     fn select_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
@@ -604,16 +670,18 @@ impl TextInput {
         if self.disabled {
             return;
         }
+        let Some((content, inserted)) = self.admit(&range, new_text) else {
+            return;
+        };
         if self.marked.is_none() {
             self.remember(typed);
         }
-        self.content =
-            (self.content[..range.start].to_owned() + new_text + &self.content[range.end..]).into();
-        let caret = range.start + new_text.len();
+        self.content = content;
+        let caret = range.start + inserted;
         self.selected = caret..caret;
         self.reversed = false;
         self.marked = None;
-        self.typing = (typed && !new_text.is_empty()).then_some(caret);
+        self.typing = (typed && inserted > 0).then_some(caret);
         self.changed(window, cx);
     }
 }
@@ -700,12 +768,15 @@ impl EntityInputHandler for TextInput {
             .map(|range| self.range_from_utf16(range))
             .or(self.marked.clone())
             .unwrap_or(self.selected.clone());
+        let Some((content, inserted)) = self.admit(&range, new_text) else {
+            return;
+        };
+        let new_text = &new_text[..inserted];
         if self.marked.is_none() {
             self.remember(false);
         }
         self.typing = None;
-        self.content =
-            (self.content[..range.start].to_owned() + new_text + &self.content[range.end..]).into();
+        self.content = content;
         self.marked = (!new_text.is_empty()).then(|| range.start..range.start + new_text.len());
         let start = self.offset_to_utf16(range.start);
         let inserted = new_text.encode_utf16().count();
@@ -762,7 +833,8 @@ impl EntityInputHandler for TextInput {
         if layout.text != self.content {
             return None;
         }
-        Some(self.offset_to_utf16(layout.closest_index_for_x(local.x + self.scroll_x)))
+        let x = (local.x + self.scroll_x).max(px(0.0));
+        Some(self.offset_to_utf16(layout.closest_index_for_x(x)))
     }
 }
 
@@ -907,15 +979,26 @@ impl gpui::Element for TextLine {
         let line = window
             .text_system()
             .shape_line(shown, font_size, &runs, None);
+        // The caret of an empty right-aligned input is at the right edge.
         let caret_x = if input.content.is_empty() {
-            px(0.0)
+            if input.align_end { line.width } else { px(0.0) }
         } else {
             line.x_for_index(cursor)
         };
-        let scroll_x = if input.content.is_empty() {
+        let room = (bounds.size.width - px(1.0)).max(px(0.0));
+        let scroll_x = if input.align_end && line.width <= room {
+            // A right-aligned line that fits: a negative scroll puts its end at the right edge.
+            line.width - room
+        } else if input.content.is_empty() {
             px(0.0)
         } else {
-            scroll_for_caret(input.scroll_x, caret_x, line.width, bounds.size.width)
+            // A line that does not fit scrolls as a left-aligned one: the caret stays in view.
+            scroll_for_caret(
+                input.scroll_x.max(px(0.0)),
+                caret_x,
+                line.width,
+                bounds.size.width,
+            )
         };
         let left = bounds.left() - scroll_x;
         let (selection, caret) = if show_selection && !composing {
@@ -1049,7 +1132,7 @@ impl Render for TextInput {
                     .on_action(cx.listener(Self::select_right))
                     .on_action(cx.listener(Self::select_word_left))
                     .on_action(cx.listener(Self::select_word_right))
-                    .on_action(cx.listener(Self::select_all))
+                    .on_action(cx.listener(Self::on_select_all))
                     .on_action(cx.listener(Self::home))
                     .on_action(cx.listener(Self::end))
                     .on_action(cx.listener(Self::select_home))

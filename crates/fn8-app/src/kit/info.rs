@@ -59,6 +59,7 @@ impl MarkKind {
 pub struct Mark {
     id: ElementId,
     kind: MarkKind,
+    label: Option<SharedString>,
     stretch: bool,
 }
 
@@ -68,8 +69,16 @@ impl Mark {
         Self {
             id: id.into(),
             kind,
+            label: None,
             stretch: false,
         }
+    }
+
+    /// The name of the mark for a screen reader instead of the name of its kind (the findings
+    /// list names a mark `Blocks`, `May affect` or `Info`).
+    pub fn label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
+        self
     }
 
     /// The mark of an info bar: 36 px wide, the height of the bar, a line at the right only.
@@ -92,7 +101,7 @@ impl RenderOnce for Mark {
         div()
             .id(self.id)
             .role(Role::Image)
-            .aria_label(name)
+            .aria_label(self.label.unwrap_or_else(|| name.into()))
             .flex()
             .flex_none()
             .items_center()
@@ -123,6 +132,7 @@ pub struct InfoBar {
     title_is_data: bool,
     detail: Option<SharedString>,
     tip: Option<SharedString>,
+    tip_lines: Vec<SharedString>,
     actions: Vec<AnyElement>,
 }
 
@@ -136,6 +146,7 @@ impl InfoBar {
             title_is_data: false,
             detail: None,
             tip: None,
+            tip_lines: Vec::new(),
             actions: Vec::new(),
         }
     }
@@ -149,6 +160,13 @@ impl InfoBar {
     /// The sentence of the help glyph at the end of the line.
     pub fn tip(mut self, tip: impl Into<SharedString>) -> Self {
         self.tip = Some(tip.into());
+        self
+    }
+
+    /// The tip of the help glyph as data lines (the notes of an update), passed to
+    /// [`Help::lines`]. With no sentence of [`Self::tip`], the glyph shows the lines only.
+    pub fn tip_lines(mut self, lines: Vec<SharedString>) -> Self {
+        self.tip_lines = lines;
         self
     }
 
@@ -201,8 +219,15 @@ impl RenderOnce for InfoBar {
                         .child(data(child_id(&self.id, "detail"), detail)),
                 )
             })
-            .when_some(self.tip, |el, tip| {
-                el.child(Help::new(child_id(&self.id, "help"), self.title.clone(), tip).end())
+            .when(self.tip.is_some() || !self.tip_lines.is_empty(), |el| {
+                let help = Help::new(
+                    child_id(&self.id, "help"),
+                    self.title.clone(),
+                    self.tip.unwrap_or_default(),
+                )
+                .lines(self.tip_lines)
+                .end();
+                el.child(help)
             })
             .when(!self.actions.is_empty(), |el| {
                 el.child(
