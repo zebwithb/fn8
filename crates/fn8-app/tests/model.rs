@@ -547,7 +547,7 @@ fn the_first_theme_applies_the_frame_dark_and_light(cx: &mut TestAppContext) {
     }
 }
 
-/// The gallery of a demo window of 2560 x 4000.
+/// The gallery of a demo window of 2560 x 4000, with the motion off.
 fn kit(
     cx: &mut TestAppContext,
 ) -> (
@@ -556,11 +556,23 @@ fn kit(
     Entity<Gallery>,
     &mut VisualTestContext,
 ) {
+    kit_with(cx, false)
+}
+
+/// The gallery of a demo window of 2560 x 4000, with the motion on (as Windows has it for the
+/// owner) or off.
+fn kit_with(
+    cx: &mut TestAppContext,
+    motion: bool,
+) -> (
+    Entity<AppModel>,
+    Entity<AppView>,
+    Entity<Gallery>,
+    &mut VisualTestContext,
+) {
     let (_, model, view, cx) = app(cx, Route::Kit, true);
     cx.simulate_resize(size(px(2560.0), px(4000.0)));
-    // The motion of the menus is the test of tests/kit.rs: here a click on an item follows the
-    // click on its select at once.
-    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.update(|_, cx| cx.set_reduce_motion(!motion));
     cx.run_until_parked();
     let gallery = view
         .read_with(cx, |view, _| view.screen_view(ScreenId::Kit).cloned())
@@ -568,6 +580,13 @@ fn kit(
         .downcast::<Gallery>()
         .expect("a gallery view");
     (model, view, gallery, cx)
+}
+
+/// Let a motion of the kit (a shutter, a pill, a snackbar) end and draw.
+fn settle(cx: &mut VisualTestContext) {
+    cx.executor().advance_clock(Duration::from_millis(300));
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
 }
 
 #[gpui::test]
@@ -584,7 +603,7 @@ fn no_control_of_the_demo_opens_by_itself(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn each_live_control_of_the_kit_reacts(cx: &mut TestAppContext) {
-    let (model, _, gallery, cx) = kit(cx);
+    let (model, _, gallery, cx) = kit_with(cx, true);
     let values = |cx: &mut VisualTestContext| gallery.read_with(cx, |g, _| g.values().clone());
     let start = values(cx);
     click(cx, "s-desktop");
@@ -592,12 +611,17 @@ fn each_live_control_of_the_kit_reacts(cx: &mut TestAppContext) {
     click(cx, "g-buffer-segment-2");
     assert_ne!(values(cx).buffer, start.buffer, "the segment selects");
     click(cx, "sel-length");
+    settle(cx);
     click(cx, "sel-length-menu-item-1");
+    settle(cx);
     assert_eq!(values(cx).length, 60, "the select selects");
     assert_eq!(count_nodes(cx, "Menu", None), 0, "the menu closed");
-    // The long list: a letter goes to the next item with it, Enter chooses it.
+    // The long list with the motion on: a letter goes to the next item with it, Enter
+    // chooses it.
     click(cx, "sel-game");
+    settle(cx);
     keys(cx, "m enter");
+    settle(cx);
     assert_eq!(
         fn8_app::gallery::GAMES[values(cx).game],
         "Marvel Rivals",
@@ -609,7 +633,9 @@ fn each_live_control_of_the_kit_reacts(cx: &mut TestAppContext) {
     click(cx, "lists-tab-1");
     assert_eq!(values(cx).list, "highlights", "the list tabs change");
     click(cx, "more-button");
+    settle(cx);
     click(cx, "more-menu-item-0");
+    settle(cx);
     assert_eq!(
         snack_text(cx, &model).map(|(text, _)| text).as_deref(),
         Some("Rename"),
@@ -761,8 +787,7 @@ fn esc_and_a_press_outside_close_the_queue(cx: &mut TestAppContext) {
 fn a_close_writes_the_newest_config(cx: &mut TestAppContext) {
     common::init(cx);
     let mock = Arc::new(MockBackend::new());
-    let backend: Arc<dyn Backend> = mock.clone();
-    let app = quiet_app(backend);
+    let app = quiet_app(Arc::clone(&mock));
     let model = cx.new(|cx| AppModel::new(Arc::clone(&app), Startup::Quiet, cx));
     cx.run_until_parked();
     let flush = model.read_with(cx, |model, _| model.config_flush());
@@ -778,7 +803,7 @@ fn a_close_writes_the_newest_config(cx: &mut TestAppContext) {
         "A did not run yet"
     );
     // The window closes now: the shell ends the app.
-    shell::end_app(&app, Some(&flush));
+    shell::end_app(&app, Some(&flush), None);
     let stored = mock.read_config().expect("config");
     assert!(stored.capture.desktop, "A is stored");
     assert_eq!(stored.capture.max_fps, 30, "B is stored");
@@ -786,6 +811,97 @@ fn a_close_writes_the_newest_config(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let stored = mock.read_config().expect("config");
     assert_eq!(stored.capture.max_fps, 30, "B stays");
+}
+
+/// A mock backend with a config file in a new temp folder `name`, and the file.
+fn mock_with_file(name: &str) -> (Arc<MockBackend>, std::path::PathBuf) {
+    let folder = std::env::temp_dir().join(format!("fn8-app-{name}-{}", std::process::id()));
+    std::fs::remove_dir_all(&folder).ok();
+    std::fs::create_dir_all(&folder).expect("the temp folder");
+    let file = folder.join("config.toml");
+    let mock = Arc::new(MockBackend::with_config_path(
+        file.clone(),
+        Arc::new(fn8_ui::RecordingRecycler::new()),
+    ));
+    let config = mock.read_config().expect("the default config");
+    mock.write_config(&config).expect("the first file");
+    (mock, file)
+}
+
+#[gpui::test]
+fn a_failed_write_is_taken_back_and_a_close_does_not_write_it(cx: &mut TestAppContext) {
+    common::init(cx);
+    let (mock, file) = mock_with_file("failed-write");
+    let app = quiet_app(Arc::clone(&mock));
+    let model = cx.new(|cx| AppModel::new(Arc::clone(&app), Startup::Quiet, cx));
+    cx.run_until_parked();
+    let flush = model.read_with(cx, |model, _| model.config_flush());
+    let before = mock.read_config().expect("config");
+    // Another program holds the file: the write of the config fails (its `.part` file is a
+    // folder), and a read still works.
+    let part = file.with_extension("toml.part");
+    std::fs::create_dir_all(&part).expect("a folder in the way");
+    cx.update(|cx| {
+        model.update(cx, |model, cx| {
+            model.update_config(|c| c.capture.desktop = !before.capture.desktop, cx)
+        })
+    });
+    cx.run_until_parked();
+    let (shown, not_saved) = model.read_with(cx, |model, cx| {
+        (model.config(cx).cloned(), model.config_not_saved(cx))
+    });
+    assert!(not_saved, "Settings not saved");
+    assert_eq!(
+        shown.as_ref(),
+        Some(&before),
+        "the window took the file back"
+    );
+    // The other program lets the file go, and the user closes fn8.
+    std::fs::remove_dir_all(&part).expect("the folder goes");
+    shell::end_app(&app, Some(&flush), None);
+    let stored = mock.read_config().expect("config");
+    std::fs::remove_dir_all(file.parent().expect("the folder")).ok();
+    assert_eq!(
+        stored, before,
+        "the close wrote the change that the window took back"
+    );
+}
+
+#[gpui::test]
+fn a_read_of_the_config_keeps_a_change_of_the_backend(cx: &mut TestAppContext) {
+    let (mock, model, _, cx) = settings(cx);
+    // The backend changes a value by itself (`Remove` of the speech model turns `Auto
+    // subtitles` off), and the model reads the config again.
+    let mut config = mock.read_config().expect("config");
+    config.subtitles.auto = !config.subtitles.auto;
+    let auto = config.subtitles.auto;
+    mock.write_config(&config).expect("the backend writes");
+    cx.update(|_, cx| model.update(cx, |model, cx| model.reload_config(cx)));
+    cx.run_until_parked();
+    let shown = model.read_with(cx, |m, cx| m.config(cx).map(|c| c.subtitles.auto));
+    assert_eq!(
+        shown,
+        Some(auto),
+        "the window shows the value of the backend"
+    );
+    // The next change does not write the old value back.
+    change(cx, &model, |c| c.capture.desktop = true);
+    cx.run_until_parked();
+    let stored = mock.read_config().expect("config");
+    assert_eq!(stored.subtitles.auto, auto, "the old value came back");
+    assert!(stored.capture.desktop);
+    // A read behind a write in flight: it comes after the write.
+    change(cx, &model, |c| c.capture.max_fps = 30);
+    cx.update(|_, cx| model.update(cx, |model, cx| model.reload_config(cx)));
+    cx.run_until_parked();
+    let shown = model.read_with(cx, |m, cx| m.config(cx).cloned());
+    let stored = mock.read_config().expect("config");
+    assert_eq!(stored.capture.max_fps, 30);
+    assert_eq!(
+        shown,
+        Some(stored),
+        "the read shows the file after the write"
+    );
 }
 
 #[gpui::test]
@@ -972,11 +1088,11 @@ fn the_shared_parts_follow_their_events_and_notify_alone(cx: &mut TestAppContext
             total_bytes: 10,
         },
     );
-    assert_eq!(*counts.borrow(), vec![PartKind::Update]);
-    assert_eq!(
-        model.read_with(cx, |m, cx| m.update(cx).download.map(|d| d.done_bytes)),
-        Some(5)
+    assert!(
+        counts.borrow().is_empty(),
+        "a progress with no download of Install changes nothing"
     );
+    assert_eq!(model.read_with(cx, |m, cx| m.update(cx).download), None);
     let ready = fn8_subtitles::ModelState::Ready { disk_bytes: 7 };
     send(cx, UiEvent::VoiceModel { model: ready });
     assert_eq!(counts.borrow().last(), Some(&PartKind::Models));
@@ -1063,7 +1179,7 @@ fn a_change_of_1_editor_part_reaches_the_others_and_undoes(cx: &mut TestAppConte
         .expect("the mock clips")
         .remove(0)
         .meta;
-    let state = cx.update(|_, cx| cx.new(|_| EditorState::new(model.clone())));
+    let state = cx.update(|_, cx| cx.new(|cx| EditorState::new(model.clone(), cx)));
     let listen = |cx: &mut VisualTestContext| {
         let state = state.clone();
         cx.update(|_, cx| {
@@ -1081,7 +1197,7 @@ fn a_change_of_1_editor_part_reaches_the_others_and_undoes(cx: &mut TestAppConte
         state.update(cx, |state, cx| {
             state.open(clip.path.clone(), cx);
             state.set_clip(clip.clone(), cx);
-            state.set_loaded(None, cx);
+            state.set_loaded(&clip.path, None, cx);
         });
     });
     cx.run_until_parked();
@@ -1139,7 +1255,7 @@ fn a_change_of_1_editor_part_reaches_the_others_and_undoes(cx: &mut TestAppConte
 
 #[gpui::test]
 fn the_demo_log_never_touches_the_log_of_the_app(_: &mut TestAppContext) {
-    use fn8_app::shell::{DEMO_LOG, Launch, LogPlan, log_plan, open_demo_log};
+    use fn8_app::shell::{DEMO_LOG, Launch, LogPlan, LogStart, log_plan, start_log};
     let temp = std::env::temp_dir().join(format!("fn8-app-log-{}", std::process::id()));
     std::fs::create_dir_all(&temp).expect("the temp folder");
     let launch = |demo, stats| Launch {
@@ -1154,19 +1270,30 @@ fn the_demo_log_never_touches_the_log_of_the_app(_: &mut TestAppContext) {
         LogPlan::None,
         "no file"
     );
-    let plan = log_plan(&launch(true, true), &temp);
-    assert_eq!(plan, LogPlan::Demo(temp.join(DEMO_LOG)));
-    // The file of the demo starts new at each run.
+    // The start of `main` with `--demo --stats`: a new file of the demo, no claim of the app.
     let path = temp.join(DEMO_LOG);
     std::fs::write(&path, "the last run").expect("an old log");
-    {
-        use std::io::Write as _;
-        let mut file = open_demo_log(&path).expect("the demo log");
-        writeln!(file, "stats: 1 frames").expect("a line");
-    }
+    let started = start_log(&launch(true, true), &temp);
+    assert!(
+        matches!(&started, LogStart::Demo(Some(file)) if *file == path),
+        "the demo log of the plan"
+    );
     let text = std::fs::read_to_string(&path).expect("the demo log");
     std::fs::remove_dir_all(&temp).ok();
-    assert_eq!(text.trim(), "stats: 1 frames", "a new file");
+    assert!(!text.contains("the last run"), "a new file at each run");
+    // `main` starts the log of the plan, and only through `start_log`.
+    let main = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/main.rs"),
+    )
+    .expect("the source of main");
+    assert!(
+        main.contains("shell::start_log(&launch"),
+        "main ignores the log plan"
+    );
+    assert!(
+        !main.contains("claim_instance") && !main.contains("tracing_subscriber"),
+        "main starts a log of its own"
+    );
 }
 
 #[gpui::test]
@@ -1176,7 +1303,432 @@ fn a_stats_line_has_the_frames_the_cpu_the_memory_and_the_size(_: &mut TestAppCo
         "stats: fn8-app 0.1.0 demo"
     );
     assert_eq!(
-        shell::stats_line(3, Duration::from_micros(12_340), 123_400_000, 1280.0, 800.0),
-        "stats: 3 frames, 12.3 ms CPU, 123.4 MB private, 1280x800"
+        shell::stats_line(
+            3,
+            Duration::from_micros(12_340),
+            123_400_000,
+            1707.0,
+            960.0,
+            1.5
+        ),
+        "stats: 3 frames, 12.3 ms CPU, 123.4 MB private, 1707x960 at 150 %"
     );
+}
+
+// ---------- WP-GP0H: the third fix round ----------
+
+use fn8_app::screens::editor::{EditorView, Selection};
+
+/// A job of the queue with `id`, `kind` and `state`.
+fn job_in(id: u64, kind: JobKind, state: ExportState) -> QueuedExport {
+    QueuedExport {
+        id,
+        kind,
+        state,
+        ..job(0)
+    }
+}
+
+#[gpui::test]
+fn the_end_of_a_job_shows_its_snackbar_also_with_the_queue_never_open(cx: &mut TestAppContext) {
+    let (mock, model, _, cx) = settings(cx);
+    let clip = mock
+        .list_clips(&fn8_ui::ClipFilter::default())
+        .expect("the mock clips")
+        .remove(0);
+    let running = || ExportState::Running {
+        done_ms: 10,
+        total_ms: 100,
+        step: None,
+    };
+    let send = |cx: &mut VisualTestContext, jobs: Vec<QueuedExport>| {
+        cx.update(|_, cx| {
+            model.update(cx, |model, cx| {
+                model.close_snack(cx);
+                model.handle_event(AppEvent::Ui(UiEvent::Exports { jobs }), cx);
+            })
+        });
+        cx.run_until_parked();
+    };
+    let snack = |cx: &mut VisualTestContext| {
+        model.read_with(cx, |model, cx| {
+            model.snack(cx).map(|snack| {
+                (
+                    snack.text.to_string(),
+                    snack.tag.as_ref().map(ToString::to_string),
+                    snack.action.as_ref().map(|action| action.label.to_string()),
+                )
+            })
+        })
+    };
+    let done = ExportState::Done {
+        clip: Box::new(clip.clone()),
+        copied: false,
+    };
+    // A Save as new ends: `Saved`, the tag `New` and `Copy`.
+    send(cx, vec![job_in(1, JobKind::Export, running())]);
+    assert_eq!(snack(cx), None, "a running job shows nothing");
+    send(cx, vec![job_in(1, JobKind::Export, done.clone())]);
+    assert_eq!(
+        snack(cx),
+        Some(("Saved".into(), Some("New".into()), Some("Copy".into())))
+    );
+    // A job that a screen claimed shows nothing.
+    cx.update(|_, cx| model.update(cx, |model, _| model.claim_job(2)));
+    send(cx, vec![job_in(2, JobKind::Export, running())]);
+    send(cx, vec![job_in(2, JobKind::Export, done.clone())]);
+    assert_eq!(snack(cx), None, "a claimed job");
+    // A failed export: the title of its error and `Retry`.
+    send(cx, vec![job_in(3, JobKind::Export, running())]);
+    let failed = ExportState::Failed {
+        error: "the disk is full".into(),
+    };
+    send(cx, vec![job_in(3, JobKind::Export, failed)]);
+    let title = fn8_view::format::export_failure("the disk is full").title;
+    assert_eq!(snack(cx), Some((title.into(), None, Some("Retry".into()))));
+    // Subtitles of a clip that the editor does not show: `Subtitles ready` with `Edit`.
+    let transcribed = ExportState::Transcribed {
+        lines: 3,
+        written: true,
+        split: None,
+    };
+    send(cx, vec![job_in(4, JobKind::Subtitles, running())]);
+    send(cx, vec![job_in(4, JobKind::Subtitles, transcribed.clone())]);
+    assert_eq!(
+        snack(cx),
+        Some(("Subtitles ready".into(), None, Some("Edit".into())))
+    );
+    // The editor shows the clip: no snackbar.
+    let path = job(0).clip_path;
+    cx.update(|_, cx| model.update(cx, |model, _| model.set_editor_clip(Some(path))));
+    send(cx, vec![job_in(5, JobKind::Subtitles, running())]);
+    send(cx, vec![job_in(5, JobKind::Subtitles, transcribed)]);
+    assert_eq!(snack(cx), None, "the editor shows the clip");
+    // The open queue shows the end itself.
+    cx.update(|_, cx| model.update(cx, |model, cx| model.toggle_queue(cx)));
+    send(cx, vec![job_in(6, JobKind::Export, running())]);
+    send(cx, vec![job_in(6, JobKind::Export, done)]);
+    assert_eq!(snack(cx), None, "the queue is open");
+}
+
+/// The editor of a window on the first clip of the mock, with its app for the end.
+struct EditorApp<'a> {
+    mock: Arc<MockBackend>,
+    app: Arc<fn8_ui::AppState>,
+    model: Entity<AppModel>,
+    view: Entity<AppView>,
+    state: Entity<EditorState>,
+    path: std::path::PathBuf,
+    duration: f64,
+    cx: &'a mut VisualTestContext,
+}
+
+fn editor_app(cx: &mut TestAppContext) -> EditorApp<'_> {
+    common::init(cx);
+    let mock = Arc::new(MockBackend::new());
+    let app = quiet_app(Arc::clone(&mock));
+    let model = cx.new(|cx| AppModel::new(Arc::clone(&app), Startup::Quiet, cx));
+    let clip = mock
+        .list_clips(&fn8_ui::ClipFilter::default())
+        .expect("the mock clips")
+        .remove(0)
+        .meta;
+    let route = Route::Editor {
+        path: clip.path.clone(),
+    };
+    let view_model = model.clone();
+    let (view, cx) =
+        cx.add_window_view(move |window, cx| AppView::new(view_model, route, false, window, cx));
+    cx.run_until_parked();
+    let state = view
+        .read_with(cx, |view, _| view.screen_view(ScreenId::Editor).cloned())
+        .expect("the editor")
+        .downcast::<EditorView>()
+        .expect("an editor view")
+        .read_with(cx, |editor, _| editor.state().clone());
+    EditorApp {
+        mock,
+        app,
+        model,
+        view,
+        state,
+        path: clip.path,
+        duration: f64::from(clip.duration_ms),
+        cx,
+    }
+}
+
+/// Trim the start of the clip of `state` to `start` ms: 1 commit.
+fn trim(cx: &mut VisualTestContext, state: &Entity<EditorState>, start: f64, duration: f64) {
+    let changed = cx.update(|_, cx| {
+        state.update(cx, |state, cx| {
+            let next = fn8_view::edits::set_handles(
+                state.edits().expect("the edits"),
+                start,
+                duration - 1000.0,
+            );
+            state.commit(next, Some("handles"), cx)
+        })
+    });
+    assert!(changed, "the trim changed the edits");
+}
+
+#[gpui::test]
+fn the_edits_are_stored_when_the_user_leaves_and_when_the_app_ends(cx: &mut TestAppContext) {
+    let EditorApp {
+        mock,
+        app,
+        model,
+        view,
+        state,
+        path,
+        duration,
+        cx,
+    } = editor_app(cx);
+    let stored = |mock: &MockBackend| {
+        mock.clip_edits(&path)
+            .expect("the stored edits")
+            .map(|edits| edits.start_ms)
+    };
+    assert!(state.read_with(cx, |s, _| s.card().is_some()), "the card");
+    // `flush` stores now and its task ends when the edits are on the disk.
+    trim(cx, &state, 1000.0, duration);
+    let task = cx.update(|_, cx| state.update(cx, |state, cx| state.flush(cx)));
+    let ended: Rc<Cell<Option<bool>>> = Rc::default();
+    let end = Rc::clone(&ended);
+    cx.update(|_, cx| {
+        cx.spawn(async move |_| end.set(Some(task.await.is_ok())))
+            .detach()
+    });
+    cx.run_until_parked();
+    assert_eq!(ended.get(), Some(true), "the task of flush ended");
+    assert_eq!(stored(&mock), Some(1000), "Save waits for these edits");
+    // The user leaves the editor within the 400 ms of the store.
+    trim(cx, &state, 2000.0, duration);
+    go(cx, &view, Route::Library);
+    assert_eq!(
+        stored(&mock),
+        Some(2000),
+        "the edits are stored when the user leaves"
+    );
+    // Back to the clip; the window closes within the 400 ms.
+    go(cx, &view, Route::Editor { path: path.clone() });
+    trim(cx, &state, 3000.0, duration);
+    let edits = model.read_with(cx, |model, _| model.edits_flush());
+    assert_eq!(edits.waiting(), 1, "1 change waits for its store");
+    shell::end_app(&app, None, Some(&edits));
+    assert_eq!(
+        stored(&mock),
+        Some(3000),
+        "the end of the app stores the edits"
+    );
+}
+
+#[gpui::test]
+fn the_store_waits_while_a_subtitles_job_writes_its_lines(cx: &mut TestAppContext) {
+    let EditorApp {
+        mock,
+        state,
+        path,
+        duration,
+        cx,
+        ..
+    } = editor_app(cx);
+    trim(cx, &state, 1000.0, duration);
+    cx.update(|_, cx| state.update(cx, |state, _| state.hold_store(true)));
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+    assert_eq!(
+        mock.clip_edits(&path).expect("the stored edits"),
+        None,
+        "no store during the hold"
+    );
+    cx.update(|_, cx| state.update(cx, |state, _| state.hold_store(false)));
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert_eq!(
+        mock.clip_edits(&path)
+            .expect("the stored edits")
+            .map(|edits| edits.start_ms),
+        Some(1000)
+    );
+}
+
+#[gpui::test]
+fn a_read_of_a_clip_that_is_no_longer_open_changes_nothing(cx: &mut TestAppContext) {
+    let (mock, model, _, cx) = settings(cx);
+    let clips = mock
+        .list_clips(&fn8_ui::ClipFilter::default())
+        .expect("the mock clips");
+    let (a, b) = (clips[0].meta.clone(), clips[1].meta.clone());
+    let state = cx.update(|_, cx| cx.new(|cx| EditorState::new(model.clone(), cx)));
+    let mut stored_a = fn8_view::edits::new_edits(a.duration_ms, &[]);
+    stored_a.start_ms = 1000;
+    cx.update(|_, cx| {
+        state.update(cx, |state, cx| {
+            // A opens, then B opens before the slow read of A ends.
+            state.open(a.path.clone(), cx);
+            state.open(b.path.clone(), cx);
+            state.set_clip(b.clone(), cx);
+            state.set_loaded(&a.path, Some(stored_a), cx);
+        })
+    });
+    assert!(
+        state.read_with(cx, |s, _| s.edits().is_none()),
+        "the edits of A landed on B"
+    );
+    cx.update(|_, cx| state.update(cx, |state, cx| state.set_loaded(&b.path, None, cx)));
+    assert_eq!(
+        state.read_with(cx, |s, _| s.edits().map(|e| e.start_ms)),
+        Some(0)
+    );
+}
+
+#[gpui::test]
+fn a_part_that_does_not_draw_the_playhead_draws_no_frame_while_a_clip_plays(
+    cx: &mut TestAppContext,
+) {
+    let (mock, model, _, cx) = settings(cx);
+    let clip = mock
+        .list_clips(&fn8_ui::ClipFilter::default())
+        .expect("the mock clips")
+        .remove(0)
+        .meta;
+    let state = cx.update(|_, cx| cx.new(|cx| EditorState::new(model.clone(), cx)));
+    cx.update(|_, cx| {
+        state.update(cx, |state, cx| {
+            state.open(clip.path.clone(), cx);
+            state.set_clip(clip.clone(), cx);
+            state.set_loaded(&clip.path, None, cx);
+        })
+    });
+    let (panel, timeline) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+    let (seen_panel, seen_timeline) = (Rc::clone(&panel), Rc::clone(&timeline));
+    let playhead = state.read_with(cx, |s, _| s.playhead().clone());
+    let watched = state.clone();
+    let _watch = cx.update(|_, cx| {
+        cx.new(|cx| {
+            Watches(vec![
+                cx.observe(&watched, move |_: &mut Watches, _, _| {
+                    seen_panel.set(seen_panel.get() + 1)
+                }),
+                cx.observe(&playhead, move |_: &mut Watches, _, _| {
+                    seen_timeline.set(seen_timeline.get() + 1)
+                }),
+            ])
+        })
+    });
+    // 60 frames of the player.
+    for frame in 1..=60 {
+        cx.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.set_playhead(f64::from(frame) * 16.0, cx)
+            })
+        });
+    }
+    cx.run_until_parked();
+    assert_eq!(panel.get(), 0, "a part with no playhead heard each frame");
+    assert!(timeline.get() > 0, "the part of the playhead hears it");
+    assert_eq!(state.read_with(cx, |s, cx| s.playhead_ms(cx)), 960.0);
+    // A selection is a change of the state: the panel hears it.
+    cx.update(|_, cx| state.update(cx, |state, cx| state.select(Selection::Text(0), cx)));
+    cx.run_until_parked();
+    assert_eq!(panel.get(), 1);
+}
+
+gpui::actions!(fn8_keys_test, [Play, Seek]);
+
+/// A screen `Test` with the keys Space (play) and Left (seek), a button and a slider.
+struct KeysScreen {
+    focus: gpui::FocusHandle,
+    played: Rc<Cell<u32>>,
+    seeks: Rc<Cell<u32>>,
+    clicks: Rc<Cell<u32>>,
+    volume: Rc<Cell<u8>>,
+}
+
+impl gpui::Render for KeysScreen {
+    fn render(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{InteractiveElement as _, ParentElement as _};
+        let (played, seeks) = (Rc::clone(&self.played), Rc::clone(&self.seeks));
+        let (clicks, volume) = (Rc::clone(&self.clicks), Rc::clone(&self.volume));
+        fn8_app::kit::root("root", window, cx).child(
+            shell::screen_root("Test", &self.focus)
+                .on_action(move |_: &Play, _, _| played.set(played.get() + 1))
+                .on_action(move |_: &Seek, _, _| seeks.set(seeks.get() + 1))
+                .child(
+                    fn8_app::kit::Button::new("copy", "Copy")
+                        .on_click(move |_, _, _| clicks.set(clicks.get() + 1)),
+                )
+                .child(
+                    fn8_app::kit::Slider::new("volume", "Volume", volume.get())
+                        .on_change(move |value, _, _| volume.set(*value)),
+                ),
+        )
+    }
+}
+
+#[gpui::test]
+fn a_key_of_a_screen_never_takes_the_key_of_a_focused_control(cx: &mut TestAppContext) {
+    common::init(cx);
+    cx.update(|cx| {
+        cx.bind_keys([
+            shell::screen_key("space", Play, "Test"),
+            shell::screen_key("left", Seek, "Test"),
+        ]);
+    });
+    let counts = (
+        Rc::new(Cell::new(0)),
+        Rc::new(Cell::new(0)),
+        Rc::new(Cell::new(0)),
+        Rc::new(Cell::new(40)),
+    );
+    let (played, seeks, clicks, volume) = counts.clone();
+    let (view, cx) = cx.add_window_view(move |_, cx| KeysScreen {
+        focus: cx.focus_handle(),
+        played,
+        seeks,
+        clicks,
+        volume,
+    });
+    let (played, seeks, clicks, volume) = counts;
+    let focus_screen = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let focus = view.read(cx).focus.clone();
+            window.focus(&focus, cx);
+        });
+        cx.run_until_parked();
+    };
+    // The focus on the screen: Space and Left are the keys of the screen.
+    focus_screen(cx);
+    keys(cx, "space left");
+    assert_eq!(
+        (played.get(), seeks.get()),
+        (1, 1),
+        "the keys of the screen"
+    );
+    // Space on the focused button clicks the button.
+    keys(cx, "tab");
+    assert_eq!(focused_name(cx).as_deref(), Some("Copy"));
+    keys(cx, "space");
+    assert_eq!(clicks.get(), 1, "Space clicks the focused button");
+    assert_eq!(played.get(), 1, "Space on a button reached the screen");
+    // Left on the focused slider moves the slider.
+    keys(cx, "tab left");
+    assert_eq!(volume.get(), 39, "Left moves the focused slider");
+    assert_eq!(seeks.get(), 1, "Left on a slider reached the screen");
+    // A plain letter of a screen still works with a button in focus (`screen_keys`).
+    assert_eq!(
+        shell::screen_keys("Test", "f"),
+        "Test && !TextInput && !KeyCapture"
+    );
+    assert_eq!(
+        shell::screen_keys("Test", "shift-enter"),
+        "Test && !TextInput && !KeyCapture && !Control"
+    );
+    assert_eq!(shell::screen_keys("Test", "ctrl-c"), "Test && !KeyCapture");
 }

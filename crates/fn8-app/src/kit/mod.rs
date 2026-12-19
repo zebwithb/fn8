@@ -20,6 +20,12 @@
 //! the kit exclude it, so `q`, `?`, Esc and Tab reach the control first. A text input has the
 //! context `TextInput`: the plain keys of the shell skip it, and Tab moves the focus.
 //!
+//! Each other control that takes a key while it has the focus (a button, an icon button, a
+//! help glyph, a switch, a segmented control, a slider, a select, the list tabs, and each
+//! shared control of WP-GP0K that takes a key) sets the key context [`CONTROL`]. A binding of a
+//! screen for Space, Enter, an arrow, Home, End, Page Up or Page Down excludes it
+//! (`shell::screen_key`), so the focused control keeps its key.
+//!
 //! # The motion
 //!
 //! The kit follows `design/v2/spec.md` section 23 (the times of [`fn8_view::motion`]): the
@@ -108,6 +114,11 @@ actions!(
 
 /// The key context of a control that takes each key first (a menu, a key recorder).
 pub const KEY_CAPTURE: &str = "KeyCapture";
+
+/// The key context of a focused control that takes Space, Enter, the arrows, Home, End, Page Up
+/// or Page Down (`shell::CONTROL_KEYS`): a key of a screen for one of them skips the control.
+/// WP-GP0K sets the same string in its controls.
+pub const CONTROL: &str = "Control";
 
 /// The key bindings of the kit: Tab and Shift+Tab move the focus outside a [`KEY_CAPTURE`]
 /// control, and the keys of [`TextInput`]. Call it once at the start of the app (and of each

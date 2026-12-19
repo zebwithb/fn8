@@ -25,7 +25,6 @@ use std::time::{Duration, Instant};
 use fn8_app::model::{AppModel, Startup, quiet_app};
 use fn8_app::shell::{self, AppView, Route};
 use fn8_app::{icons, kit};
-use fn8_ui::Backend;
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Bounds, Point, QuitMode, WindowBounds, WindowHandle,
     WindowOptions, px, size,
@@ -135,7 +134,7 @@ fn main() {
             kit::init(cx);
             shell::init(cx);
             cx.spawn(async move |cx| {
-                let backend: Arc<dyn Backend> = Arc::new(common::themed_mock(true));
+                let backend = Arc::new(common::themed_mock(true));
                 let options = WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(Bounds {
                         origin: Point::default(),

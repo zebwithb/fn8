@@ -55,8 +55,7 @@ pub fn open(
 
 /// A quiet model of `mock`.
 pub fn model(cx: &mut TestAppContext, mock: Arc<MockBackend>) -> Entity<AppModel> {
-    let backend: Arc<dyn Backend> = mock;
-    cx.new(|cx| AppModel::new(quiet_app(backend), Startup::Quiet, cx))
+    cx.new(|cx| AppModel::new(quiet_app(mock), Startup::Quiet, cx))
 }
 
 /// The window of the app on `route` with a mock backend. `demo`: the app of `--demo`.

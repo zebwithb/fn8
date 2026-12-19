@@ -206,7 +206,8 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Select<T> {
             .type_style(font::BODY)
             .whitespace_nowrap()
             .when(!self.disabled, |el| {
-                el.track_focus(&focus.tab_stop(true))
+                el.key_context(super::CONTROL)
+                    .track_focus(&focus.tab_stop(true))
                     .cursor_pointer()
                     .hover(|s| s.border_color(c.text))
                     .on_click(move |_, window, cx| {
@@ -309,6 +310,7 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for ListTabs<T> {
                     .role(Role::Tab)
                     .aria_label(name.clone())
                     .aria_selected(is_selected)
+                    .key_context(super::CONTROL)
                     .track_focus(&focus.tab_stop(is_selected))
                     .relative()
                     .flex()

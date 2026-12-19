@@ -16,13 +16,17 @@
 //!    the thread of the window. Await the task in `cx.spawn`. There is no other way to the
 //!    app or the backend; the calls that `fn8_ui::AppState` makes for the thread of the window
 //!    are methods of the model ([`AppModel::close_requested`], [`AppModel::window_hidden`],
-//!    [`AppModel::window_focused`], [`AppModel::window_minimized`]).
+//!    [`AppModel::window_focused`], [`AppModel::set_window_shown`]).
 //! 4. Change the config with [`AppModel::update_config`]: the window shows the change at once.
 //!    1 write runs at a time; the newest config replaces the one that waits; a reply changes
-//!    the shown config only when no newer local change exists. A failed write sets
-//!    [`ConfigState::not_saved`].
+//!    the shown config only when no newer local change exists. No call on the thread of the
+//!    window waits for a write ([`ConfigFlush`]). A failed write sets
+//!    [`ConfigState::not_saved`] and shows the config of the file again. After a backend call
+//!    that writes the config itself, [`AppModel::reload_config`] reads it again.
 //! 5. Show an error with [`AppModel::fail`] (the snackbar `Failed` or `Not running`), and any
-//!    other short message with [`AppModel::show_snack`].
+//!    other short message with [`AppModel::show_snack`]. The model shows the snackbar of each
+//!    export or subtitles job that ended, unless the queue is open or a screen claimed the job
+//!    ([`AppModel::claim_job`]).
 //! 6. Get the events with `cx.subscribe(&model, |this, _, event: &AppEvent, cx| ...)`:
 //!    [`AppEvent::Ui`] for each event of the recorder and the queue. The shell handles the
 //!    window orders ([`AppEvent::ShowWindow`], [`AppEvent::HideWindow`], [`AppEvent::Exit`]).
@@ -45,6 +49,8 @@ pub mod shared;
 pub use real::{REAL_READS, RealCall, gate_failures, ungated_methods};
 pub use shared::{ModelsState, PcState, QueueNames, ScreenData, UpdateState};
 
+use std::collections::HashSet;
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -55,14 +61,18 @@ use std::time::{Duration, Instant};
 use fn8_types::config::{BufferMode, Config};
 use fn8_types::ipc::Status;
 use fn8_ui::mic_level::MicWatch;
-use fn8_ui::{AppEvent, AppResult, AppSink, AppState, Backend, CloseAction, QueuedExport, UiEvent};
+use fn8_ui::{
+    AppEvent, AppResult, AppSink, AppState, CloseAction, ExportOutput, ExportState, JobKind,
+    LibraryClip, MockBackend, QueuedExport, UiEvent,
+};
 use fn8_view::navigation::{LibraryViewState, Step, neighbor_path};
-use fn8_view::update_check::{CheckTrigger, DownloadState, UPDATE_CHECK_MS, UpdateChecker};
+use fn8_view::update_check::{CheckTrigger, DownloadState, UpdateChecker};
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, SharedString, Subscription, Task, Window,
 };
 
 use crate::icons::IconName;
+use crate::screens::editor::state::EditsFlush;
 use crate::shell::ScreenId;
 use crate::theme;
 
@@ -93,6 +103,19 @@ pub struct SnackAction {
     pub run: SnackRun,
 }
 
+impl SnackAction {
+    /// A button with the word `label` that runs `run`.
+    pub fn new(label: impl Into<SharedString>, run: SnackRun) -> Self {
+        Self {
+            label: label.into(),
+            hint: None,
+            primary: false,
+            title: None,
+            run,
+        }
+    }
+}
+
 /// The size badge of a snackbar (`Snackbar.svelte`, `snack.badge`): the text comes from the
 /// view logic (`fn8-view`), for example `18.4/20 MB`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -103,6 +126,25 @@ pub struct SnackBadge {
     pub over: Option<bool>,
     /// The file is the edited version of a clip.
     pub edited: bool,
+}
+
+impl SnackBadge {
+    /// The badge of a file of `bytes` against `limit` (`None`: no limit), as `SizeBadge.svelte`
+    /// shows it (`fn8_view::format`).
+    pub fn of(bytes: u64, limit: Option<u64>, edited: bool) -> Self {
+        let (text, over) = match limit {
+            Some(limit) => {
+                let badge = fn8_view::format::size_badge(bytes, limit);
+                (badge.text, Some(badge.over))
+            }
+            None => (fn8_view::format::plain_size(bytes, false), None),
+        };
+        Self {
+            text: text.into(),
+            over,
+            edited,
+        }
+    }
 }
 
 /// One snackbar: a symbol, 1 or 2 words, data, keys or a badge, 1 button. A new one replaces
@@ -146,6 +188,86 @@ pub fn failure_text(error: &str) -> &'static str {
     } else {
         "Failed"
     }
+}
+
+/// The snackbar of a done job (`doneSnack`, spec section 16.9): `Copied` with `Folder` when
+/// the clipboard has the result, else `Saved` (`New` for a new clip) with `Copy`.
+fn done_snack(
+    job: &QueuedExport,
+    made: &LibraryClip,
+    copied: bool,
+    model: &Entity<AppModel>,
+) -> Snack {
+    let badge = SnackBadge::of(
+        made.meta.bytes,
+        made.meta.limit_bytes,
+        made.edited.is_some(),
+    );
+    let model = model.clone();
+    if copied {
+        let folder = made
+            .edited
+            .as_ref()
+            .map_or_else(|| made.meta.path.clone(), |edited| edited.path.clone());
+        let mut snack = Snack::new(Some(IconName::Check), "Copied");
+        snack.keys = vec!["Ctrl".into(), "V".into()];
+        snack.badge = Some(badge);
+        snack.action = Some(SnackAction::new(
+            "Folder",
+            Rc::new(move |_, cx| {
+                let folder = folder.clone();
+                run_and_report(&model, cx, move |app| app.open_folder(&folder), |_| None);
+            }),
+        ));
+        return snack;
+    }
+    let path = made.meta.path.clone();
+    let mut snack = Snack::new(Some(IconName::Check), "Saved");
+    if job.output != ExportOutput::Save {
+        snack.tag = Some("New".into());
+    }
+    snack.badge = Some(badge);
+    snack.action = Some(SnackAction::new(
+        "Copy",
+        Rc::new(move |_, cx| {
+            let path = path.clone();
+            run_and_report(
+                &model,
+                cx,
+                move |app| app.copy_to_clipboard(std::slice::from_ref(&path)),
+                |_| {
+                    let mut copied = Snack::new(Some(IconName::Check), "Copied");
+                    copied.keys = vec!["Ctrl".into(), "V".into()];
+                    Some(copied)
+                },
+            );
+        }),
+    ));
+    snack
+}
+
+/// Run `job` with the app of `model` on the background executor; show the snackbar of `done`
+/// for its result, or `Failed` for an error.
+fn run_and_report<T: Send + 'static>(
+    model: &Entity<AppModel>,
+    cx: &mut App,
+    job: impl FnOnce(&AppState) -> AppResult<T> + Send + 'static,
+    done: impl FnOnce(T) -> Option<Snack> + 'static,
+) {
+    let task = model.read(cx).call(cx, job);
+    let model = model.clone();
+    cx.spawn(async move |cx| {
+        let result = task.await;
+        model.update(cx, |model, cx| match result {
+            Ok(value) => {
+                if let Some(snack) = done(value) {
+                    model.show_snack(snack, cx);
+                }
+            }
+            Err(error) => model.fail(&error, cx),
+        });
+    })
+    .detach();
 }
 
 /// One part of the state: an entity that notifies its observers only when its value changes.
@@ -350,55 +472,91 @@ impl ConfigWrites {
 /// The newest config of the window and the writes of the config file. The shell keeps it and
 /// writes the newest config at the end of the app ([`ConfigFlush::flush`]), so a close with a
 /// write in flight or waiting loses no change.
+///
+/// It has 2 locks. The state (the newest change and the generation that a write stored) is held
+/// only for a copy, never across a write: the thread of the window takes only this one
+/// ([`AppModel::update_config`]), so it never waits for the disk. The write lock is held around
+/// each write of the file, on the background executor and at the end of the app, so 2 writes
+/// never cross.
 #[derive(Debug, Default)]
 pub struct ConfigFlush {
     state: Mutex<FlushState>,
+    io: Mutex<()>,
 }
 
 #[derive(Debug, Default)]
 struct FlushState {
-    /// The newest local change and its generation.
+    /// The newest local change that a close must write, and its generation.
     newest: Option<(u64, Config)>,
     /// The generation of the last config that a write stored.
     written: u64,
 }
 
+/// Lock `mutex`, also after a panic of another holder.
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
 impl ConfigFlush {
-    fn lock(&self) -> std::sync::MutexGuard<'_, FlushState> {
-        self.state
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-    }
-
+    /// A local change of `generation` (the thread of the window): it holds no lock of a write.
     fn changed(&self, generation: u64, config: &Config) {
-        self.lock().newest = Some((generation, config.clone()));
+        lock(&self.state).newest = Some((generation, config.clone()));
     }
 
-    /// Write the config of `generation`, unless a newer one is stored already. The lock holds
-    /// while the file is written, so 2 writes never cross.
-    fn write(&self, app: &AppState, generation: u64, config: &Config) -> AppResult<Config> {
-        let mut state = self.lock();
-        if generation <= state.written {
+    /// The write of `generation` failed and the window shows the config of the file again: a
+    /// close writes no change that the window took back. A newer change stays.
+    fn taken_back(&self, generation: u64) {
+        let mut state = lock(&self.state);
+        if state
+            .newest
+            .as_ref()
+            .is_some_and(|(newest, _)| *newest <= generation)
+        {
+            state.newest = None;
+        }
+    }
+
+    /// Write the config of `generation` with `write`, unless a newer one is stored already
+    /// (the background executor).
+    fn write_with(
+        &self,
+        generation: u64,
+        config: &Config,
+        write: impl FnOnce(&Config) -> AppResult<Config>,
+    ) -> AppResult<Config> {
+        let _io = lock(&self.io);
+        if generation <= lock(&self.state).written {
             return Ok(config.clone());
         }
-        let written = app.write_config(config)?;
-        state.written = generation;
+        let written = write(config)?;
+        let mut state = lock(&self.state);
+        state.written = state.written.max(generation);
         Ok(written)
     }
 
     /// The app ends: write the newest config when no write stored it. Waits for a write in
     /// flight. `true`: it wrote.
     pub fn flush(&self, app: &AppState) -> bool {
-        let mut state = self.lock();
-        let Some((generation, config)) = state.newest.clone() else {
+        self.flush_with(|config| app.write_config(config))
+    }
+
+    /// [`Self::flush`] with the write `write`.
+    fn flush_with(&self, write: impl FnOnce(&Config) -> AppResult<Config>) -> bool {
+        let _io = lock(&self.io);
+        let newest = {
+            let state = lock(&self.state);
+            state
+                .newest
+                .clone()
+                .filter(|(generation, _)| *generation > state.written)
+        };
+        let Some((generation, config)) = newest else {
             return false;
         };
-        if generation <= state.written {
-            return false;
-        }
-        match app.write_config(&config) {
+        match write(&config) {
             Ok(_) => {
-                state.written = generation;
+                let mut state = lock(&self.state);
+                state.written = state.written.max(generation);
                 true
             }
             Err(error) => {
@@ -445,14 +603,29 @@ pub struct AppModel {
     check_timer: Option<Task<()>>,
     /// A read of the names of the clips of the queue runs.
     names_busy: bool,
+    /// The jobs whose end a screen shows itself ([`AppModel::claim_job`]).
+    claimed: HashSet<u64>,
+    /// A read of the config waits for the write in flight ([`AppModel::reload_config`]).
+    reload_waiting: bool,
+    /// `Cancel` of the download of `Install` was asked ([`AppModel::cancel_install`]).
+    cancel_requested: bool,
+    /// The clip that the editor shows ([`AppModel::set_editor_clip`]).
+    editor_clip: Option<PathBuf>,
+    /// The stored edits of the editor that the end of the app writes.
+    edits_flush: Arc<EditsFlush>,
     _events: Task<()>,
 }
 
 impl EventEmitter<AppEvent> for AppModel {}
 
-/// The app of a test, a picture or `--demo` on `backend`: the mic meter opens no microphone
-/// (`COMMON.md` section 2.2). Each app that is not the real one is built here.
-pub fn quiet_app(backend: Arc<dyn Backend>) -> Arc<AppState> {
+/// The app of a test, a picture or `--demo` on the mock backend `backend`: the mic meter opens
+/// no microphone (`COMMON.md` section 2.2). Each app that is not the real one is built here.
+///
+/// It takes only [`MockBackend`]: the mock sends no recorder event to the app
+/// (`Backend::subscribe` drops the sink), so no status with a new game reaches the rule of
+/// `fn8_ui::AppState` that starts a PC check of the real PC
+/// (the test `a_quiet_app_takes_only_the_mock_that_sends_no_event`).
+pub fn quiet_app(backend: Arc<MockBackend>) -> Arc<AppState> {
     AppState::with_mic(backend, None, |_emit| {
         MicWatch::new(Box::new(|_, _| {
             Err("no microphone in a test or the demo".to_owned())
@@ -512,6 +685,11 @@ impl AppModel {
             checks_from: None,
             check_timer: None,
             names_busy: false,
+            claimed: HashSet::new(),
+            reload_waiting: false,
+            cancel_requested: false,
+            editor_clip: None,
+            edits_flush: Arc::default(),
             _events: listen,
         };
         model.load(cx);
@@ -752,8 +930,9 @@ impl AppModel {
         self.pc.update(cx, |part, cx| part.set(next, cx));
     }
 
-    /// The automatic update check of the shell: now and each hour
-    /// (`fn8_view::update_check`). A quiet model never checks. `false`: it did not start.
+    /// The automatic update check of the shell: now, then at the time that the checker gives
+    /// (`fn8_view::update_check`: each hour, an hour after a manual check). A quiet model never
+    /// checks. `false`: it did not start.
     pub fn start_update_checks(&mut self, cx: &mut Context<Self>) -> bool {
         if self.startup == Startup::Quiet || self.check_timer.is_some() {
             return false;
@@ -761,29 +940,38 @@ impl AppModel {
         let now = cx.background_executor().now();
         self.checks_from = Some(now);
         let trigger = self.checker.start(0);
-        self.check_timer = Some(cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(UPDATE_CHECK_MS))
-                    .await;
-                let ticked = this.update(cx, |model, cx| {
-                    let now = model.check_clock(cx);
-                    if let Some(trigger) = model.checker.tick(now) {
-                        model.run_update_check(trigger, cx);
-                    }
-                });
-                if ticked.is_err() {
-                    return;
-                }
-            }
-        }));
+        self.check_timer = Some(self.update_timer(cx));
         if let Some(trigger) = trigger {
             self.run_update_check(trigger, cx);
         }
         true
     }
 
-    /// `Check` of Settings > App: a manual update check.
+    /// The timer of the automatic checks: it sleeps until the next check of the checker, and
+    /// a wake before that time sleeps the rest ([`update_step`]), so no hour is skipped.
+    fn update_timer(&mut self, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            loop {
+                let wait = this.update(cx, |model, cx| {
+                    let now = model.check_clock(cx);
+                    let (trigger, wait) = update_step(&mut model.checker, now);
+                    if let Some(trigger) = trigger {
+                        model.run_update_check(trigger, cx);
+                    }
+                    wait
+                });
+                let Ok(Some(wait)) = wait else {
+                    return;
+                };
+                cx.background_executor()
+                    .timer(Duration::from_millis(wait))
+                    .await;
+            }
+        })
+    }
+
+    /// `Check` of Settings > App: a manual update check. The next automatic check comes an
+    /// hour after it, as in the Svelte app.
     pub fn check_update_now(&mut self, cx: &mut Context<Self>) {
         if self.blocks(RealCall::CheckUpdate, cx) {
             return;
@@ -791,6 +979,9 @@ impl AppModel {
         let now = self.check_clock(cx);
         if let Some(trigger) = self.checker.check_now(now) {
             self.run_update_check(trigger, cx);
+        }
+        if self.check_timer.is_some() {
+            self.check_timer = Some(self.update_timer(cx));
         }
         self.show_update(cx);
     }
@@ -825,35 +1016,68 @@ impl AppModel {
         .detach();
     }
 
-    /// The update part from the rules of the checker.
+    /// The update part from the rules of the checker. A running download keeps its found
+    /// update (`app.svelte.ts`).
     fn show_update(&mut self, cx: &mut Context<Self>) {
         let mut next = self.update.read(cx).get().clone();
-        next.found = self.checker.update().cloned();
+        if next.download.is_none() {
+            next.found = self.checker.update().cloned();
+        }
         next.check = self.checker.state().clone();
         self.update.update(cx, |part, cx| part.set(next, cx));
     }
 
-    /// `Install` of the update bar ([`RealCall::InstallUpdate`]): the download shows its
-    /// progress; the app exits when the updater starts. A failure shows `Failed`.
+    /// `Install` of the update bar ([`RealCall::InstallUpdate`]). `online` (the release on
+    /// GitHub): the download state exists at once and shows the progress. The app exits when
+    /// the updater starts. A failure shows `Failed`; a cancel ([`Self::cancel_install`]) shows
+    /// nothing.
     pub fn install(&mut self, online: bool, cx: &mut Context<Self>) {
         let Some(task) = self.real(RealCall::InstallUpdate, cx, move |app| {
             app.install_update(online)
         }) else {
             return;
         };
+        self.install_started(online, task, cx);
+    }
+
+    /// The install of `task` started.
+    fn install_started(&mut self, online: bool, task: Task<AppResult<()>>, cx: &mut Context<Self>) {
+        self.cancel_requested = false;
+        if online {
+            let mut next = self.update.read(cx).get().clone();
+            next.download = Some(DownloadState::default());
+            self.update.update(cx, |part, cx| part.set(next, cx));
+        }
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            this.update(cx, |model, cx| {
-                let mut next = model.update.read(cx).get().clone();
-                next.download = None;
-                model.update.update(cx, |part, cx| part.set(next, cx));
-                if let Err(error) = result {
-                    model.fail(&error, cx);
-                }
-            })
-            .ok();
+            this.update(cx, |model, cx| model.install_ended(result, cx))
+                .ok();
         })
         .detach();
+    }
+
+    /// The install ended with `result` (it failed or was cancelled: a started updater ends
+    /// the app).
+    fn install_ended(&mut self, result: AppResult<()>, cx: &mut Context<Self>) {
+        let cancelled = std::mem::take(&mut self.cancel_requested);
+        let mut next = self.update.read(cx).get().clone();
+        next.download = None;
+        self.update.update(cx, |part, cx| part.set(next, cx));
+        if let Err(error) = result
+            && !cancelled
+        {
+            self.fail(&error, cx);
+        }
+    }
+
+    /// `Cancel` of the download of `Install` ([`RealCall::CancelUpdate`]): the download stops,
+    /// and [`Self::install`] shows no `Failed`.
+    pub fn cancel_install(&mut self, cx: &mut Context<Self>) {
+        let Some(task) = self.real(RealCall::CancelUpdate, cx, |app| app.cancel_update()) else {
+            return;
+        };
+        self.cancel_requested = true;
+        task.detach();
     }
 
     /// Run `job` with the app on the background executor. Await the task in `cx.spawn`.
@@ -987,21 +1211,39 @@ impl AppModel {
         if self.blocks(RealCall::DragFiles, cx) {
             return;
         }
+        self.drag_with(paths, window, cx, |owner, files| {
+            fn8_ui::drag::drag_files(fn8_ui::HWND(owner as *mut _), files)
+                .map_err(|error| error.to_string())
+        });
+    }
+
+    /// The steps of the drag-out with the drag `drag` (the handle of the window, the files).
+    /// The Windows drag loop pumps messages, and the tasks of the window run inside it: a task
+    /// that updates an entity would panic inside an update. So the drag runs in the body of the
+    /// task, between 2 short updates: 1 reads the handle of the window, 2 shows a failure.
+    fn drag_with(
+        &mut self,
+        paths: Vec<std::path::PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        drag: impl FnOnce(isize, &[std::path::PathBuf]) -> Result<(), String> + 'static,
+    ) {
         let task = self.call(cx, move |app| app.start_drag(&paths));
         cx.spawn_in(window, async move |this, cx| {
-            let files = task.await;
-            this.update_in(cx, |model, window, cx| match files {
-                Ok(files) => {
-                    let owner = crate::shell::window_handle(window);
-                    if let Err(error) =
-                        fn8_ui::drag::drag_files(fn8_ui::HWND(owner as *mut _), &files)
-                    {
-                        model.fail(&error.to_string(), cx);
-                    }
+            let files = match task.await {
+                Ok(files) => files,
+                Err(error) => {
+                    this.update(cx, |model, cx| model.fail(&error, cx)).ok();
+                    return;
                 }
-                Err(error) => model.fail(&error, cx),
-            })
-            .ok();
+            };
+            let Ok(owner) = cx.update(|window, _| crate::shell::window_handle(window)) else {
+                return;
+            };
+            let dragged = drag(owner, &files);
+            if let Err(error) = dragged {
+                this.update(cx, |model, cx| model.fail(&error, cx)).ok();
+            }
         })
         .detach();
     }
@@ -1040,9 +1282,11 @@ impl AppModel {
 
     fn write_config(&mut self, (generation, config): (u64, Config), cx: &mut Context<Self>) {
         let flush = Arc::clone(&self.flush);
-        let task = self.call(cx, move |app| match flush.write(app, generation, &config) {
-            Ok(written) => Ok(written),
-            Err(error) => Err((error, app.read_config().ok().map(Box::new))),
+        let task = self.call(cx, move |app| {
+            match flush.write_with(generation, &config, |config| app.write_config(config)) {
+                Ok(written) => Ok(written),
+                Err(error) => Err((error, app.read_config().ok().map(Box::new))),
+            }
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -1071,14 +1315,84 @@ impl AppModel {
                 tracing::warn!("cannot write the config: {error}");
                 state.not_saved = true;
                 if newest && let Some(current) = current {
+                    // The window takes the config of the file back, and so does a close.
                     state.config = Some(*current);
+                    self.flush.taken_back(generation);
                 }
             }
         }
         self.config.update(cx, |part, cx| part.set(state, cx));
         if let Some(next) = next {
             self.write_config(next, cx);
+        } else if std::mem::take(&mut self.reload_waiting) {
+            self.read_config_now(cx);
         }
+    }
+
+    /// Read the config file again (`loadConfig` of the Svelte app), after a backend call that
+    /// writes the config itself: `Remove` of the speech model, the end of the first run, the
+    /// rows of Settings > App. The read waits behind a write in flight. A local change after
+    /// the call wins over the read, so a value never jumps back; the next
+    /// [`Self::update_config`] starts from the config that the read gave.
+    pub fn reload_config(&mut self, cx: &mut Context<Self>) {
+        if self.writes.in_flight.is_some() {
+            self.reload_waiting = true;
+            return;
+        }
+        self.read_config_now(cx);
+    }
+
+    /// Read the config file now. The reply shows when no local change came after the read.
+    fn read_config_now(&mut self, cx: &mut Context<Self>) {
+        let generation = self.writes.local;
+        let task = self.call(cx, |app| app.read_config());
+        cx.spawn(async move |this, cx| {
+            let config = task.await;
+            this.update(cx, |model, cx| model.config_read(generation, config, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    fn config_read(&mut self, generation: u64, config: AppResult<Config>, cx: &mut Context<Self>) {
+        match config {
+            Ok(config) => {
+                if self.writes.local != generation || self.writes.in_flight.is_some() {
+                    return;
+                }
+                // The file is the newest state: a close writes no older change.
+                self.flush.taken_back(generation);
+                let not_saved = self.config_not_saved(cx);
+                self.config.update(cx, |part, cx| {
+                    part.set(
+                        ConfigState {
+                            config: Some(config),
+                            not_saved,
+                        },
+                        cx,
+                    );
+                });
+            }
+            Err(error) => self.fail(&error, cx),
+        }
+    }
+
+    /// The screen that added the export job `id` shows its end itself (the Fit of the Library,
+    /// Quick cut, a Copy of the editor): the model shows no snackbar for it (`claimJob`).
+    pub fn claim_job(&mut self, id: u64) {
+        self.claimed.insert(id);
+    }
+
+    /// The editor shows the clip `path` (`None`: the user left it). The snackbar
+    /// `Subtitles ready` shows only for a clip that the editor does not show.
+    pub fn set_editor_clip(&mut self, path: Option<PathBuf>) {
+        self.editor_clip = path;
+    }
+
+    /// The stores of the edits of the editor, for the end of the app: the shell writes each
+    /// change that no store wrote ([`EditsFlush::flush`]).
+    pub fn edits_flush(&self) -> Arc<EditsFlush> {
+        Arc::clone(&self.edits_flush)
     }
 
     /// Show the snackbar of a failed call: `Not running` or `Failed`, with a cross.
@@ -1189,23 +1503,20 @@ impl AppModel {
                     let seq = self.next_status_seq();
                     self.take_status(seq, status.clone(), cx);
                 }
-                UiEvent::Exports { jobs } => {
-                    let jobs = jobs.clone();
-                    if self.names.read(cx).get().misses(&jobs) {
-                        self.read_names(cx);
-                    }
-                    self.jobs.update(cx, |part, cx| part.set(jobs, cx));
-                }
+                UiEvent::Exports { jobs } => self.take_jobs(jobs.clone(), cx),
                 UiEvent::UpdateProgress {
                     done_bytes,
                     total_bytes,
                 } => {
+                    // Only the download of `Install` shows its progress (`app.svelte.ts`).
                     let mut next = self.update.read(cx).get().clone();
-                    next.download = Some(DownloadState {
-                        done_bytes: *done_bytes,
-                        total_bytes: *total_bytes,
-                    });
-                    self.update.update(cx, |part, cx| part.set(next, cx));
+                    if next.download.is_some() {
+                        next.download = Some(DownloadState {
+                            done_bytes: *done_bytes,
+                            total_bytes: *total_bytes,
+                        });
+                        self.update.update(cx, |part, cx| part.set(next, cx));
+                    }
                 }
                 UiEvent::SubtitleModel { model } => {
                     let next = ModelsState {
@@ -1235,6 +1546,100 @@ impl AppModel {
             }
         }
         cx.emit(event);
+    }
+
+    /// A new list of the queue (`takeJobs`): the names of new clips, and the snackbar of each
+    /// job that just ended.
+    fn take_jobs(&mut self, jobs: Vec<QueuedExport>, cx: &mut Context<Self>) {
+        if self.names.read(cx).get().misses(&jobs) {
+            self.read_names(cx);
+        }
+        let ended: Vec<QueuedExport> = {
+            let before = self.jobs(cx);
+            jobs.iter()
+                .filter(|job| {
+                    let was = before.iter().find(|old| old.id == job.id);
+                    was.is_some_and(|old| {
+                        matches!(old.state, ExportState::Queued | ExportState::Running { .. })
+                    }) && matches!(
+                        job.state,
+                        ExportState::Done { .. }
+                            | ExportState::Transcribed { .. }
+                            | ExportState::Failed { .. }
+                    )
+                })
+                .cloned()
+                .collect()
+        };
+        self.jobs.update(cx, |part, cx| part.set(jobs, cx));
+        for job in &ended {
+            self.snack_for_end(job, cx);
+        }
+    }
+
+    /// The snackbar of a job that ended while the queue list is closed (`snackForEnd`,
+    /// spec sections 15.8 and 16.9): the result of a done job, `Subtitles ready`, or the title
+    /// of the error with `Retry`. A job that a screen claimed ([`Self::claim_job`]) shows none.
+    fn snack_for_end(&mut self, job: &QueuedExport, cx: &mut Context<Self>) {
+        if self.popups(cx).queue || self.claimed.contains(&job.id) {
+            return;
+        }
+        let name = self.names.read(cx).get().job_name(&job.clip_path);
+        let model = cx.entity();
+        match &job.state {
+            ExportState::Done { clip, copied } => {
+                let snack = done_snack(job, clip, *copied, &model);
+                self.show_snack(snack, cx);
+            }
+            ExportState::Transcribed { written, .. } => {
+                // `Subtitles ready`: a job of the editor wrote its lines, and the editor does
+                // not show that clip. An automatic job shows nothing (spec section 18.12).
+                if job.kind != JobKind::Subtitles
+                    || !*written
+                    || self.editor_clip.as_ref() == Some(&job.clip_path)
+                {
+                    return;
+                }
+                let path = job.clip_path.clone();
+                let mut snack = Snack::new(Some(IconName::Check), "Subtitles ready");
+                snack.detail = Some(name);
+                snack.action = Some(SnackAction::new(
+                    "Edit",
+                    Rc::new(move |window, cx| {
+                        if let Some(Some(app)) = window.root::<crate::shell::AppView>() {
+                            let route = crate::shell::Route::Editor { path: path.clone() };
+                            app.update(cx, |app, cx| app.navigate(route, window, cx));
+                        }
+                    }),
+                ));
+                self.show_snack(snack, cx);
+            }
+            ExportState::Failed { error } => {
+                let title = if job.kind == JobKind::Export {
+                    fn8_view::format::export_failure(error).title
+                } else {
+                    "Subtitles failed"
+                };
+                let id = job.id;
+                let mut snack = Snack::new(Some(IconName::Cross), title);
+                snack.detail = Some(name);
+                snack.action = Some(SnackAction::new(
+                    "Retry",
+                    Rc::new(move |_, cx| {
+                        let task = model.read(cx).call(cx, move |app| app.retry_export_job(id));
+                        let model = model.clone();
+                        cx.spawn(async move |cx| {
+                            if let Err(error) = task.await {
+                                model.update(cx, |model, cx| model.fail(&error, cx));
+                            }
+                        })
+                        .detach();
+                    }),
+                ));
+                self.show_snack(snack, cx);
+            }
+            _ => {}
+        }
     }
 
     fn next_status_seq(&mut self) -> u64 {
@@ -1341,27 +1746,7 @@ impl AppModel {
 
     /// The first read of the status and the config.
     fn load(&mut self, cx: &mut Context<Self>) {
-        let config = self.call(cx, |app| app.read_config());
-        cx.spawn(async move |this, cx| {
-            let config = config.await;
-            this.update(cx, |model, cx| match config {
-                Ok(config) => {
-                    let not_saved = model.config_not_saved(cx);
-                    model.config.update(cx, |part, cx| {
-                        part.set(
-                            ConfigState {
-                                config: Some(config),
-                                not_saved,
-                            },
-                            cx,
-                        );
-                    });
-                }
-                Err(error) => model.fail(&error, cx),
-            })
-            .ok();
-        })
-        .detach();
+        self.read_config_now(cx);
         self.refresh_status(cx);
         // The models and the last PC check: the backend gives them (the mock in a quiet model).
         let shared = self.call(cx, |app| {
@@ -1410,6 +1795,18 @@ impl AppModel {
         })
         .detach();
     }
+}
+
+/// One wake of the timer of the automatic update checks at `now_ms` (ms since the checks
+/// started): the check to run when its time came, and the ms to sleep until the next one
+/// (`None`: the checker stopped). A wake before the time of the checker runs nothing and
+/// sleeps the rest, so a timer that wakes early skips no hour.
+fn update_step(checker: &mut UpdateChecker, now_ms: u64) -> (Option<CheckTrigger>, Option<u64>) {
+    let trigger = checker.tick(now_ms);
+    let wait = checker
+        .next_check_at_ms()
+        .map(|at| at.saturating_sub(now_ms).max(1));
+    (trigger, wait)
 }
 
 /// The offset of the local time from UTC in minutes, for the time of a clip name.
@@ -1477,6 +1874,7 @@ impl Future for Next<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fn8_ui::Backend as _;
 
     fn config(cursor: bool, desktop: bool, fps: u32) -> Config {
         let mut config = Config::default();
@@ -1534,5 +1932,223 @@ mod tests {
         );
         // An event after the end is dropped.
         sink(AppEvent::HideWindow);
+    }
+
+    #[test]
+    fn a_change_on_the_thread_of_the_window_never_waits_for_a_slow_write() {
+        use std::sync::mpsc::channel;
+        let flush = Arc::new(ConfigFlush::default());
+        flush.changed(1, &config(false, true, 60));
+        let (started, wait_started) = channel();
+        let (release, wait_release) = channel::<()>();
+        let writer = {
+            let flush = Arc::clone(&flush);
+            std::thread::spawn(move || {
+                flush.write_with(1, &config(false, true, 60), |written| {
+                    started.send(()).expect("the test waits");
+                    // A slow disk: the write ends when the test says so.
+                    wait_release.recv().ok();
+                    Ok(written.clone())
+                })
+            })
+        };
+        wait_started.recv().expect("the write started");
+        // The window changes the config while the write is in flight.
+        let (done, wait_done) = channel();
+        {
+            let flush = Arc::clone(&flush);
+            std::thread::spawn(move || {
+                flush.changed(2, &config(true, true, 30));
+                done.send(()).ok();
+            });
+        }
+        assert!(
+            wait_done.recv_timeout(Duration::from_secs(2)).is_ok(),
+            "the change of the window waited for the write in flight"
+        );
+        release.send(()).expect("the writer waits");
+        writer.join().expect("the writer").expect("the write");
+        // The close writes the newest change after the slow write.
+        let mut written = Vec::new();
+        assert!(flush.flush_with(|config| {
+            written.push(config.capture.max_fps);
+            Ok(config.clone())
+        }));
+        assert_eq!(written, vec![30]);
+    }
+
+    #[test]
+    fn a_close_writes_no_change_that_the_window_took_back() {
+        let flush = ConfigFlush::default();
+        flush.changed(1, &config(true, true, 60));
+        let failed = flush.write_with(1, &config(true, true, 60), |_| Err("locked".to_owned()));
+        assert!(failed.is_err());
+        // The window shows the config of the file again.
+        flush.taken_back(1);
+        let mut written = Vec::new();
+        let mut write = |config: &Config| {
+            written.push(config.capture.max_fps);
+            Ok(config.clone())
+        };
+        assert!(
+            !flush.flush_with(&mut write),
+            "the failed change is not written"
+        );
+        // A newer change after the failure is written.
+        flush.changed(2, &config(true, true, 30));
+        flush.taken_back(1);
+        assert!(flush.flush_with(&mut write));
+        assert_eq!(written, vec![30]);
+    }
+
+    #[test]
+    fn an_early_wake_of_the_update_timer_skips_no_hour() {
+        const HOUR: u64 = fn8_view::update_check::UPDATE_CHECK_MS;
+        let mut checker = UpdateChecker::new();
+        assert!(checker.start(0).is_some(), "the check at the start");
+        checker.finish(Ok(None));
+        // The timer wakes 1 ms early: no check, and it sleeps the rest.
+        let (trigger, wait) = update_step(&mut checker, HOUR - 1);
+        assert!(trigger.is_none());
+        assert_eq!(wait, Some(1));
+        let (trigger, wait) = update_step(&mut checker, HOUR);
+        assert!(trigger.is_some(), "the check of the hour runs");
+        assert_eq!(wait, Some(HOUR));
+        checker.finish(Ok(None));
+        // A manual check half an hour later moves the next automatic one.
+        assert!(checker.check_now(HOUR + HOUR / 2).is_some());
+        checker.finish(Ok(None));
+        let (trigger, wait) = update_step(&mut checker, 2 * HOUR);
+        assert!(trigger.is_none(), "no check at the old time");
+        assert_eq!(wait, Some(HOUR / 2));
+    }
+
+    /// A quiet model of the mock in a test.
+    fn quiet(cx: &mut gpui::TestAppContext) -> (Arc<MockBackend>, Entity<AppModel>) {
+        let mock = Arc::new(MockBackend::new());
+        let app = quiet_app(Arc::clone(&mock));
+        let model = cx.new(|cx| AppModel::new(app, Startup::Quiet, cx));
+        cx.run_until_parked();
+        (mock, model)
+    }
+
+    fn update_info() -> fn8_ui::UpdateInfo {
+        fn8_ui::UpdateInfo {
+            version: "0.2.0".to_owned(),
+            sha: "abc".to_owned(),
+            built_at: "2026-12-19".to_owned(),
+            notes: Vec::new(),
+            package: None,
+        }
+    }
+
+    #[gpui::test]
+    fn an_install_shows_its_download_at_once_and_a_cancel_is_no_failure(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (_, model) = quiet(cx);
+        // A found update.
+        model.update(cx, |model, cx| {
+            model.checker.start(0);
+            model.checker.finish(Ok(Some(update_info())));
+            model.show_update(cx);
+        });
+        model.update(cx, |model, cx| {
+            let task = cx.background_spawn(async { Err("cancelled".to_owned()) });
+            model.install_started(true, task, cx);
+            assert_eq!(
+                model.update(cx).download,
+                Some(DownloadState::default()),
+                "the download state exists at once"
+            );
+            // A check during the download finds nothing: the found update stays.
+            model.checker.start(1);
+            model.checker.finish(Ok(None));
+            model.show_update(cx);
+            assert_eq!(model.update(cx).found, Some(update_info()));
+            // The user cancels (the gate of the quiet model blocks the real call).
+            model.cancel_requested = true;
+        });
+        cx.run_until_parked();
+        model.read_with(cx, |model, cx| {
+            assert_eq!(model.update(cx).download, None);
+            assert!(model.snack(cx).is_none(), "a cancel shows no Failed");
+        });
+        // A failed download shows Failed.
+        model.update(cx, |model, cx| {
+            let task = cx.background_spawn(async { Err("the network is down".to_owned()) });
+            model.install_started(true, task, cx);
+        });
+        cx.run_until_parked();
+        model.read_with(cx, |model, cx| {
+            assert_eq!(
+                model
+                    .snack(cx)
+                    .map(|snack| snack.text.to_string())
+                    .as_deref(),
+                Some("Failed")
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn the_drag_runs_in_no_update_between_2_short_ones(cx: &mut gpui::TestAppContext) {
+        let (mock, model) = quiet(cx);
+        let clip = mock
+            .list_clips(&fn8_ui::ClipFilter::default())
+            .expect("the mock clips")
+            .remove(0)
+            .meta
+            .path;
+        let steps: Rc<std::cell::RefCell<Vec<String>>> = Rc::default();
+        let seen = Rc::clone(&steps);
+        let mut probe = cx.to_async();
+        let probe_model = model.clone();
+        let window = cx.add_empty_window();
+        window.update(|window, cx| {
+            model.update(cx, |model, cx| {
+                model.drag_with(vec![clip.clone()], window, cx, move |owner, files| {
+                    // A task of the window that runs inside the drag loop can update an
+                    // entity: no update holds the app (this panics inside an update).
+                    probe_model.update(&mut probe, |_, _| ());
+                    seen.borrow_mut()
+                        .push(format!("drag {owner} {}", files.len()));
+                    Err("no drop target".to_owned())
+                });
+            });
+        });
+        window.run_until_parked();
+        // The real drag (`fn8_ui::drag::drag_files`) is not run in a test.
+        assert_eq!(*steps.borrow(), vec!["drag 0 1".to_owned()]);
+        assert_eq!(mock.audit_log().dragged_paths, vec![clip]);
+        model.read_with(window, |model, cx| {
+            assert_eq!(
+                model
+                    .snack(cx)
+                    .map(|snack| snack.text.to_string())
+                    .as_deref(),
+                Some("Failed"),
+                "the result shows in a second update"
+            );
+        });
+    }
+
+    #[test]
+    fn a_quiet_app_takes_only_the_mock_that_sends_no_event() {
+        // The mock drops the sink of `Backend::subscribe`: no status with a new game reaches
+        // the rule of `fn8_ui::AppState::on_event` that starts a PC check of the real PC.
+        let source = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fn8-ui/src/backend.rs"),
+        )
+        .expect("the source of the mock");
+        let mock = source
+            .split("impl Backend for MockBackend {")
+            .nth(1)
+            .expect("the impl of the mock");
+        let mock = &mock[..mock.find("\n}").unwrap_or(mock.len())];
+        assert!(
+            !mock.contains("fn subscribe("),
+            "the mock sends events: a quiet app can start a real PC check"
+        );
     }
 }

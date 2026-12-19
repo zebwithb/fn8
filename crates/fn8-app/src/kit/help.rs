@@ -214,7 +214,13 @@ impl RenderOnce for Help {
                     cx.notify();
                 });
             })
-            .key_context(HELP_CONTEXT)
+            .key_context({
+                // A glyph is a button: a key of a screen for Space or Enter skips it.
+                let mut context = gpui::KeyContext::default();
+                context.add(HELP_CONTEXT);
+                context.add(super::CONTROL);
+                context
+            })
             .on_action(move |_: &super::HideTip, _, cx| {
                 // The first Esc hides the tip and keeps the focus; with the tip hidden, Esc goes
                 // on to the next binding (the shell closes the Keys list).

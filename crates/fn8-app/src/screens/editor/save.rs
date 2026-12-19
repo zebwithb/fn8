@@ -1,4 +1,7 @@
-//! The part of the editor for the save of an edited version and the revert.
+//! The part of the editor at the end of the header: `Keep` of a clip of the list Highlights and
+//! `Copy` with what it gives (the original, the edited version, or a Save with a copy; spec
+//! sections 16.5 and 20.7). It shares the versions of the clip with the tab `Export`
+//! ([`super::panel`]) through [`EditorState::versions`].
 //!
 //! Slot of WP-GP7: until that package fills it, the part draws nothing. It reads and changes the
 //! shared state of the editor only through [`EditorState`].
@@ -9,7 +12,7 @@ use super::{EditorPart, EditorState};
 use crate::model::AppModel;
 use crate::shell::AppView;
 
-/// The part of the editor for the save of an edited version and the revert.
+/// The part of the editor for `Keep` and `Copy` at the end of the header.
 pub struct SavePart {
     _model: Entity<AppModel>,
     _app: Entity<AppView>,

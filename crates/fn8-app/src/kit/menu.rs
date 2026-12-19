@@ -16,10 +16,10 @@ use std::time::Instant;
 
 use fn8_view::motion::MotionToken;
 use gpui::{
-    Anchor, AnimationExt as _, App, Bounds, Div, ElementId, Entity, FocusHandle, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce, Role,
-    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Toggled, Window,
-    anchored, canvas, deferred, div, point, prelude::FluentBuilder as _, px,
+    Anchor, AnchoredPositionMode, AnimationExt as _, App, Bounds, Div, ElementId, Entity,
+    FocusHandle, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
+    RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Toggled, Window, anchored, canvas, deferred, div, point, prelude::FluentBuilder as _, px,
 };
 
 use super::button::OnClick;
@@ -567,20 +567,27 @@ impl RenderOnce for Menu {
 
 /// The popup place of a menu next to its opener of `opener` bounds: below it, at its left
 /// edge, or at its right edge with `end`; above it when the window has no room below.
+///
+/// The place comes from the layout of the opener area in the same frame (`Menu.svelte` puts
+/// the menu in the box of its opener): when the opener moves (the page scrolls), the menu
+/// moves in that frame. Only the size of the opener comes from the frame before.
 pub(crate) fn below(opener: Bounds<Pixels>, end: bool, menu: Menu) -> impl IntoElement {
     let (corner, anchor) = if end {
         (Anchor::BottomRight, Anchor::TopRight)
     } else {
         (Anchor::BottomLeft, Anchor::TopLeft)
     };
-    deferred(
-        anchored()
-            .attach(opener, corner)
-            .anchor(anchor)
-            .offset(point(px(0.0), px(size::SPACE_1)))
-            .child(menu),
+    div().absolute().top_0().left_0().size_0().child(
+        deferred(
+            anchored()
+                .position_mode(AnchoredPositionMode::Local)
+                .attach(Bounds::new(point(px(0.0), px(0.0)), opener.size), corner)
+                .anchor(anchor)
+                .offset(point(px(0.0), px(size::SPACE_1)))
+                .child(menu),
+        )
+        .with_priority(1),
     )
-    .with_priority(1)
 }
 
 /// The `...` button of a card or a toolbar, with its menu.

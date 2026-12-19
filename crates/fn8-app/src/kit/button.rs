@@ -325,7 +325,8 @@ impl RenderOnce for Button {
             .whitespace_nowrap()
             .when(!self.disabled, |el| {
                 let on_click = self.on_click.clone();
-                el.track_focus(&focus.tab_stop(true))
+                el.key_context(super::CONTROL)
+                    .track_focus(&focus.tab_stop(true))
                     .cursor_pointer()
                     .hover(|s| {
                         s.border_color(colors.hover_border)
@@ -488,7 +489,8 @@ impl RenderOnce for IconButton {
             .bg(bg)
             .when(!self.disabled, |el| {
                 let on_click = self.on_click.clone();
-                el.track_focus(&focus.tab_stop(true))
+                el.key_context(super::CONTROL)
+                    .track_focus(&focus.tab_stop(true))
                     .cursor_pointer()
                     .when(!on, |el| {
                         el.hover(|s| s.border_color(c.text).bg(c.control_hover))

@@ -186,7 +186,7 @@ async fn shoot_all(
     cx.update(|cx| {
         Theme::set(dark, cx);
     });
-    let backend: Arc<dyn fn8_ui::Backend> = Arc::new(common::themed_mock(dark));
+    let backend = Arc::new(common::themed_mock(dark));
     let window: WindowHandle<AppView> = cx
         .update(|cx| {
             let model = cx.new(|cx| AppModel::new(quiet_app(backend), Startup::Quiet, cx));

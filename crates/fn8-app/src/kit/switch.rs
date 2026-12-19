@@ -129,7 +129,8 @@ impl RenderOnce for Switch {
             .gap(px(size::SPACE_2))
             .when(!self.disabled, |el| {
                 let on_change = self.on_change.clone();
-                el.track_focus(&focus.tab_stop(true))
+                el.key_context(super::CONTROL)
+                    .track_focus(&focus.tab_stop(true))
                     .cursor_pointer()
                     .when_some(on_change, |el, on_change| {
                         el.on_click(move |_, window, cx| on_change(&!checked, window, cx))
@@ -318,7 +319,8 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Segmented<T> {
                     })
                     .when(!self.disabled, |el| {
                         let value = values[index].clone();
-                        el.track_focus(&focus.tab_stop(stop))
+                        el.key_context(super::CONTROL)
+                            .track_focus(&focus.tab_stop(stop))
                             .cursor_pointer()
                             .when_some(on_change, move |el, on_change| {
                                 el.on_click(move |_, window, cx| on_change(&value, window, cx))

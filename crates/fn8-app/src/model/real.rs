@@ -9,9 +9,12 @@
 //! action.
 //!
 //! `tests/model.rs` reads `crates/fn8-ui/src/app.rs`: a public method of `AppState` that
-//! reaches the PC and is neither in [`RealCall::ALL`] nor in [`REAL_READS`] fails the test, and
-//! a source file that names the method of a [`RealCall`] with no `RealCall::<name>` of it
-//! fails the source check ([`gate_failures`]).
+//! reaches the PC and is neither in [`RealCall::ALL`] nor in [`REAL_READS`] fails the test. The
+//! source check of `tests/look.rs` runs [`gate_failures`] on each source file: each call of the
+//! method of a [`RealCall`] needs its `RealCall::<name>` in the same statement, and a file of a
+//! screen, of the kit or of the queue calls no free function of `fn8_ui` that reaches the PC
+//! ([`FREE_CALLS`]) and no call of GPUI that reaches the PC or shows something
+//! ([`GPUI_CALLS`]; the text input of the kit may use the clipboard).
 
 /// A call of the app that reaches the real PC. See the module doc.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -161,28 +164,191 @@ pub const REAL_READS: &[(&str, &str)] = &[
     ),
 ];
 
-/// The failures of the gate in 1 source file `file`: each method of a [`RealCall`] that the
-/// file calls (`.method(`) needs a `RealCall::<name>` in the same file (the call through
-/// [`super::AppModel::real`]). `model.rs` and `model/real.rs` hold the gate and are skipped.
+/// The free functions of `fn8_ui` that reach the PC: a screen uses the methods of the model
+/// instead ([`super::AppModel::drag_out`]; the shell opens the backend).
+pub const FREE_CALLS: [&str; 2] = ["drag_files(", "open_backend("];
+
+/// The methods of GPUI that reach the PC, show something outside the window, or change the
+/// window or the app (GPUI 0.3.0 `App` and `Window`). The text input of the kit
+/// (`kit/input.rs`) may use the 2 calls of the clipboard: Ctrl+C, Ctrl+X and Ctrl+V are the
+/// action of the user.
+pub const GPUI_CALLS: [&str; 33] = [
+    "open_url",
+    "open_with_system",
+    "reveal_path",
+    "prompt_for_paths",
+    "prompt_for_new_path",
+    "prompt",
+    "write_to_clipboard",
+    "read_from_clipboard",
+    "read_from_clipboard_async",
+    "write_to_primary",
+    "read_from_primary",
+    "write_credentials",
+    "read_credentials",
+    "delete_credentials",
+    "register_url_scheme",
+    "add_recent_document",
+    "update_jump_list",
+    "set_dock_menu",
+    "set_menus",
+    "show_system_notification",
+    "prevent_idle_sleep",
+    "restart",
+    "quit",
+    "hide_other_apps",
+    "activate",
+    "activate_window",
+    "open_window",
+    "play_system_bell",
+    "request_attention",
+    "minimize_window",
+    "toggle_fullscreen",
+    "start_window_move",
+    "preview_file",
+];
+
+/// The GPUI calls of the clipboard, which `kit/input.rs` may make.
+const CLIPBOARD: [&str; 2] = ["write_to_clipboard", "read_from_clipboard"];
+
+/// The failures of the gate in 1 source file `file` (its path from the crate folder, for
+/// example `src/screens/library/mod.rs`):
+///
+/// - each call of the method of a [`RealCall`] (`.method(`) needs `RealCall::<name>` in the
+///   same statement (the call through [`super::AppModel::real`]); a comment does not count;
+/// - a file under `src/screens/` or `src/kit/`, and `src/shell/queue.rs`, calls no function of
+///   [`FREE_CALLS`] and no method of [`GPUI_CALLS`] (`kit/input.rs` may use the clipboard).
+///
+/// `model.rs` and `model/real.rs` hold the gate and are skipped.
 pub fn gate_failures(file: &str, source: &str) -> Vec<String> {
     let file = file.replace('\\', "/");
     if file.ends_with("src/model.rs") || file.ends_with("src/model/real.rs") {
         return Vec::new();
     }
-    RealCall::ALL
-        .iter()
-        .filter(|call| {
-            let named = source.contains(&format!(".{}(", call.method()));
-            named && !source.contains(&format!("RealCall::{}", call.name()))
+    let code = without_comments(source);
+    let line_of = |at: usize| code[..at].matches('\n').count() + 1;
+    let mut failures = Vec::new();
+    for call in RealCall::ALL {
+        let method = format!(".{}(", call.method());
+        let named = format!("RealCall::{}", call.name());
+        for (at, _) in code.match_indices(&method) {
+            if !statement_at(&code, at).contains(&named) {
+                failures.push(format!(
+                    "{file}:{}: `{}` with no `{named}` in its statement; call it through \
+                     AppModel::real",
+                    line_of(at),
+                    call.method(),
+                ));
+            }
+        }
+    }
+    let screen = file.contains("src/screens/")
+        || file.contains("src/kit/")
+        || file.ends_with("src/shell/queue.rs");
+    if !screen {
+        return failures;
+    }
+    for name in FREE_CALLS {
+        for (at, _) in code.match_indices(name) {
+            let free = code[..at]
+                .chars()
+                .next_back()
+                .is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
+            if free {
+                failures.push(format!(
+                    "{file}:{}: `{name}..)` reaches the PC; use the model",
+                    line_of(at)
+                ));
+            }
+        }
+    }
+    for name in GPUI_CALLS {
+        if CLIPBOARD.contains(&name) && file.ends_with("src/kit/input.rs") {
+            continue;
+        }
+        for (at, _) in code.match_indices(&format!(".{name}(")) {
+            failures.push(format!(
+                "{file}:{}: `{name}` of GPUI reaches the PC or shows something",
+                line_of(at)
+            ));
+        }
+    }
+    failures
+}
+
+/// `source` with each `//` comment blanked (not in a string literal), so the line numbers stay.
+fn without_comments(source: &str) -> String {
+    source
+        .lines()
+        .map(|line| {
+            let mut quoted = false;
+            let mut escaped = false;
+            let bytes = line.as_bytes();
+            for (at, &byte) in bytes.iter().enumerate() {
+                match byte {
+                    b'\\' if quoted && !escaped => {
+                        escaped = true;
+                        continue;
+                    }
+                    b'"' if !escaped => quoted = !quoted,
+                    b'/' if !quoted && bytes.get(at + 1) == Some(&b'/') => return &line[..at],
+                    _ => {}
+                }
+                escaped = false;
+            }
+            line
         })
-        .map(|call| {
-            format!(
-                "{file}: `{}` with no `RealCall::{}`; call it through AppModel::real",
-                call.method(),
-                call.name()
-            )
-        })
-        .collect()
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The statement of `code` around the byte `at`: back to a `;` or the `{` of a block, and on to
+/// a `;` or the `}` of a block, past the parentheses of the expression and the braces of a
+/// closure body (`model.real(RealCall::X, cx, move |app| { app.x() })` is 1 statement).
+fn statement_at(code: &str, at: usize) -> &str {
+    let bytes = code.as_bytes();
+    let mut start = 0;
+    let mut depth = 0i32;
+    for index in (0..at).rev() {
+        match bytes[index] {
+            b')' | b']' | b'}' => depth += 1,
+            b'(' | b'[' => depth = (depth - 1).max(0),
+            b'{' if depth == 0 => {
+                // The body of a closure (`|app| {`) is part of the statement.
+                let before = code[..index].trim_end();
+                if before.ends_with('|') {
+                    continue;
+                }
+                start = index + 1;
+                break;
+            }
+            b'{' => depth -= 1,
+            b';' if depth == 0 => {
+                start = index + 1;
+                break;
+            }
+            _ => {}
+        }
+    }
+    let mut end = code.len();
+    let mut depth = 0i32;
+    for (index, &byte) in bytes.iter().enumerate().skip(at) {
+        match byte {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' => depth = (depth - 1).max(0),
+            b'}' if depth == 0 => {
+                end = index;
+                break;
+            }
+            b'}' => depth -= 1,
+            b';' if depth == 0 => {
+                end = index;
+                break;
+            }
+            _ => {}
+        }
+    }
+    &code[start..end]
 }
 
 /// The public methods of `AppState` in the source `app` (the text of
@@ -235,6 +401,38 @@ mod tests {
         assert_eq!(gate_failures("src/screens/settings/app.rs", bad).len(), 1);
         let good = "model.real(RealCall::InstallUpdate, cx, |app| app.install_update(true));";
         assert!(gate_failures("src/screens/settings/app.rs", good).is_empty());
+    }
+
+    #[test]
+    fn the_gate_wants_the_real_call_in_the_same_statement() {
+        let file = "src/screens/settings/app.rs";
+        // A second, ungated call in a file that names the real call elsewhere.
+        let second = "model.real(RealCall::InstallUpdate, cx, |app| app.install_update(true));\nmodel.call(cx, |app| app.install_update(false));";
+        assert_eq!(gate_failures(file, second).len(), 1);
+        // A name in a comment does not count.
+        let comment = "// RealCall::InstallUpdate\nmodel.call(cx, |app| app.install_update(true));";
+        assert_eq!(gate_failures(file, comment).len(), 1);
+        // A closure body in braces (rustfmt) is part of the statement.
+        let braces = "let task = model.real(RealCall::InstallUpdate, cx, move |app| {\n    app.install_update(online)\n});";
+        assert!(gate_failures(file, braces).is_empty());
+    }
+
+    #[test]
+    fn a_screen_calls_no_free_function_and_no_gpui_call_that_reaches_the_pc() {
+        let drag = "fn8_ui::drag::drag_files(hwnd, &files);";
+        assert_eq!(gate_failures("src/screens/library/mod.rs", drag).len(), 1);
+        let backend = "let backend = fn8_ui::open_backend(false);";
+        assert_eq!(gate_failures("src/shell/queue.rs", backend).len(), 1);
+        for call in [
+            "cx.open_url(URL);",
+            "cx.prompt_for_paths(options);",
+            "cx.write_to_clipboard(item);",
+        ] {
+            assert_eq!(gate_failures("src/kit/card.rs", call).len(), 1, "{call}");
+        }
+        // The text input may use the clipboard; the shell opens the backend.
+        assert!(gate_failures("src/kit/input.rs", "cx.write_to_clipboard(item);").is_empty());
+        assert!(gate_failures("src/shell/mod.rs", backend).is_empty());
     }
 
     #[test]

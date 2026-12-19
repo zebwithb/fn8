@@ -1,4 +1,7 @@
-//! The part of the editor for the player of WP-GP1, the filmstrip, the trim handles and the sound lanes.
+//! The part of the editor for the player of WP-GP1 and the parts under it: the picture (the
+//! video frames of `fn8-player`), the transport (play, the time, the length, mute, the volume),
+//! the tools row `Edit`, and the timeline with the filmstrip, the trim handles, the splits,
+//! the text and subtitle bars, the speaker lanes and the sound lanes.
 //!
 //! Slot of WP-GP6: until that package fills it, the part draws nothing. It reads and changes the
 //! shared state of the editor only through [`EditorState`].
@@ -9,7 +12,7 @@ use super::{EditorPart, EditorState};
 use crate::model::AppModel;
 use crate::shell::AppView;
 
-/// The part of the editor for the player of WP-GP1, the filmstrip, the trim handles and the sound lanes.
+/// The part of the editor for the player, the transport, the tools row `Edit` and the timeline.
 pub struct TimelinePart {
     _model: Entity<AppModel>,
     _app: Entity<AppView>,

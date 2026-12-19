@@ -176,21 +176,31 @@ impl ThumbCache {
     }
 
     /// Drop the picture of `path` (loaded or failed): its next use loads it again, and each
-    /// view that drew a grid with the cache draws again.
+    /// view that drew a grid with the cache draws again. A path that the cache does not hold
+    /// (a card out of view, another screen) notifies nobody.
     pub fn forget(&mut self, path: &Path, cx: &mut gpui::Context<Self>) {
         let resource = Resource::Path(Arc::from(path));
         let hash = gpui::hash(&resource);
+        let mut removed = false;
         if let Some(failed) = self.failed.get_mut(&hash) {
+            let before = failed.len();
             failed.retain(|(r, _)| *r != resource);
+            removed |= failed.len() != before;
         }
         if let Some(entries) = self.loaded.get_mut(&hash) {
             entries.retain(|entry| {
                 let keep = entry.resource != resource;
-                if !keep && let Some(Ok(image)) = entry.item.get() {
-                    cx.drop_image(image, None);
+                if !keep {
+                    removed = true;
+                    if let Some(Ok(image)) = entry.item.get() {
+                        cx.drop_image(image, None);
+                    }
                 }
                 keep
             });
+        }
+        if !removed {
+            return;
         }
         cx.notify();
         for view in self.views.clone() {

@@ -1,4 +1,7 @@
-//! The part of the editor for the export panel: the targets, the size meter and the export.
+//! The part of the editor for the tab `Export` of the right panel: the targets and their
+//! predicted sizes, the fields of Custom, Smooth, the info bars, and the buttons Save, Save as
+//! new, Quick cut and Original (spec sections 15 and 16). It shares the versions of the clip
+//! with the Copy of the header ([`super::save`]) through [`EditorState::versions`].
 //!
 //! Slot of WP-GP7: until that package fills it, the part draws nothing. It reads and changes the
 //! shared state of the editor only through [`EditorState`].
@@ -9,7 +12,7 @@ use super::{EditorPart, EditorState};
 use crate::model::AppModel;
 use crate::shell::AppView;
 
-/// The part of the editor for the export panel: the targets, the size meter and the export.
+/// The part of the editor for the tab `Export` of the right panel.
 pub struct PanelPart {
     _model: Entity<AppModel>,
     _app: Entity<AppView>,

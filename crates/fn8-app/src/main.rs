@@ -11,9 +11,7 @@
 
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
-use std::sync::Mutex;
-
-use fn8_app::shell::{self, Launch, LogPlan};
+use fn8_app::shell::{self, Launch, LogStart};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -24,26 +22,9 @@ fn main() {
     };
     // The real app claims the single instance (a second start brings this window to the front)
     // and starts its log; the demo claims nothing and never touches the log of the app.
-    let _guard = match shell::log_plan(&launch, &std::env::temp_dir()) {
-        LogPlan::App => match fn8_ui::claim_instance() {
-            Some(guard) => Some(guard),
-            None => return,
-        },
-        LogPlan::Demo(path) => {
-            match shell::open_demo_log(&path) {
-                Ok(file) => tracing_subscriber::fmt()
-                    .with_max_level(tracing::Level::INFO)
-                    .with_ansi(false)
-                    .with_writer(Mutex::new(file))
-                    .init(),
-                Err(_) => fn8_ui::app_log::init_stderr(),
-            }
-            None
-        }
-        LogPlan::None => {
-            fn8_ui::app_log::init_stderr();
-            None
-        }
+    let _guard = match shell::start_log(&launch, &std::env::temp_dir()) {
+        LogStart::Second => return,
+        start => start,
     };
     shell::run(launch);
 }

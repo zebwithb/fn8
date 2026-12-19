@@ -229,7 +229,8 @@ impl RenderOnce for Slider {
             .w(px(if self.small { WIDTH_SMALL } else { WIDTH }))
             .h(px(size::CONTROL_HEIGHT))
             .when(!self.disabled, |el| {
-                el.track_focus(&focus.tab_stop(true))
+                el.key_context(super::CONTROL)
+                    .track_focus(&focus.tab_stop(true))
                     .cursor_pointer()
                     .on_key_down(move |event, window, cx| {
                         let Some(next) = key(event).and_then(|k| key_value(k, value, min)) else {

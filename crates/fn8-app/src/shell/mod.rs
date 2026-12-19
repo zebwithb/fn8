@@ -21,8 +21,9 @@
 //! with [`screen_root`]: the handle and the key context `Screen <name>`. Each time the screen
 //! opens, the shell gives it the focus, so the keys reach the screen and the shell after a
 //! change of the screen. A plain key of a screen (`F`, `Del`, Space, `J`) is an action with a
-//! binding in the context of [`screen_keys`]: it reaches the screen only while no text input
-//! and no menu has the focus.
+//! binding of [`screen_key`]: it reaches the screen only while no text input and no menu has
+//! the focus, and a key that a focused control takes ([`CONTROL_KEYS`]) reaches the control,
+//! not the screen.
 //!
 //! The keys of the shell: Ctrl+1 (the Library), Ctrl+, (Settings), `?` (the Keys list), `Q`
 //! (the queue) and Esc (close the Keys list). The plain keys skip a text input; no key of the
@@ -71,6 +72,7 @@ use crate::icons::IconName;
 use crate::kit::{self, KeysList, SnackbarView};
 use crate::model::{AppModel, ConfigFlush, PartKind, Snack, Startup, quiet_app};
 use crate::screens;
+use crate::screens::editor::state::EditsFlush;
 use crate::theme::{self, Theme};
 
 actions!(
@@ -203,6 +205,13 @@ pub trait Screen: Render + Sized {
     fn left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let _ = (window, cx);
     }
+
+    /// The key bindings of the screen, each from [`screen_key`]. The shell calls it once at
+    /// the start of the app ([`init`]), also for a screen that never opens. The default binds
+    /// nothing.
+    fn bind_keys(cx: &mut App) {
+        let _ = cx;
+    }
 }
 
 /// The key context of the root of the screen `name`: `Screen <name>`.
@@ -213,11 +222,48 @@ pub fn screen_context(name: &str) -> KeyContext {
     context
 }
 
-/// The context of a binding of a plain key of the screen `name`: it matches only while no text
-/// input and no menu has the focus. Example:
-/// `KeyBinding::new("f", Favorite, Some(&screen_keys("Library")))`.
-pub fn screen_keys(name: &str) -> String {
-    format!("{name} && !TextInput && !{}", kit::KEY_CAPTURE)
+/// The keys that a focused kit control takes for itself (`Editor.svelte` line 1329: a button,
+/// a switch, a segmented control, a slider, a select, the list tabs). A control sets the key
+/// context [`kit::CONTROL`] while it has the focus, and a binding of a screen for one of these
+/// keys does not match then ([`screen_keys`]).
+pub const CONTROL_KEYS: [&str; 10] = [
+    "space", "enter", "left", "right", "up", "down", "home", "end", "pageup", "pagedown",
+];
+
+/// The context of a binding of the key `keystroke` of the screen `name`:
+///
+/// - a key with Ctrl or Alt (`ctrl-c`): `name && !KeyCapture`, so it works also from a text
+///   input (a text input binds its own Ctrl keys deeper, and they win there);
+/// - a key of [`CONTROL_KEYS`] (Space, Enter, the arrows, Home, End, Page Up, Page Down, also
+///   with Shift): `name && !TextInput && !KeyCapture && !Control`, so a focused control keeps it;
+/// - each other plain key (`f`, `delete`, `j`): `name && !TextInput && !KeyCapture`, so it
+///   works also while a button has the focus, as in the Svelte app.
+pub fn screen_keys(name: &str, keystroke: &str) -> String {
+    let last = keystroke.split(' ').next_back().unwrap_or(keystroke);
+    let parts: Vec<&str> = last.split('-').collect();
+    let key = parts.last().copied().unwrap_or(last);
+    let command = parts[..parts.len().saturating_sub(1)]
+        .iter()
+        .any(|modifier| matches!(*modifier, "ctrl" | "alt" | "cmd" | "super" | "platform"));
+    if command {
+        format!("{name} && !{}", kit::KEY_CAPTURE)
+    } else if CONTROL_KEYS.contains(&key) {
+        format!(
+            "{name} && !TextInput && !{} && !{}",
+            kit::KEY_CAPTURE,
+            kit::CONTROL
+        )
+    } else {
+        format!("{name} && !TextInput && !{}", kit::KEY_CAPTURE)
+    }
+}
+
+/// The binding of the key `keystroke` of the screen `name` to `action`, in the context of
+/// [`screen_keys`]. Bind the keys of a screen once (`cx.bind_keys`) and handle the action with
+/// `.on_action(cx.listener(...))` on the root of [`screen_root`]. Example:
+/// `cx.bind_keys([screen_key("space", TogglePlay, "Editor"), screen_key("f", Favorite, "Library")])`.
+pub fn screen_key<A: gpui::Action>(keystroke: &'static str, action: A, name: &str) -> KeyBinding {
+    KeyBinding::new(keystroke, action, Some(&screen_keys(name, keystroke)))
 }
 
 /// The root element of the screen `name` with its focus handle and key context. Add the
@@ -256,6 +302,7 @@ pub struct ScreenEntry {
     build: BuildScreen,
     open: OpenScreen,
     leave: LeaveScreen,
+    bind: fn(&mut App),
 }
 
 impl ScreenEntry {
@@ -277,6 +324,7 @@ impl ScreenEntry {
             build: build_screen::<V>,
             open: open_screen::<V>,
             leave: leave_screen::<V>,
+            bind: V::bind_keys,
         }
     }
 
@@ -327,7 +375,8 @@ pub fn entry(screen: ScreenId) -> &'static ScreenEntry {
         .unwrap_or(&SCREENS[0])
 }
 
-/// The global keys of the shell: Ctrl+1, Ctrl+,, `?`, `Q` and Esc.
+/// The global keys of the shell (Ctrl+1, Ctrl+,, `?`, `Q` and Esc), and the keys of each screen
+/// of [`SCREENS`] ([`Screen::bind_keys`]).
 pub fn init(cx: &mut App) {
     let free = Some("Fn8 && !KeyCapture");
     let plain = Some("Fn8 && !TextInput && !KeyCapture");
@@ -338,6 +387,9 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("q", ToggleQueue, plain),
         KeyBinding::new("escape", CloseKeys, free),
     ]);
+    for entry in SCREENS {
+        (entry.bind)(cx);
+    }
 }
 
 /// The handle of the Windows window of `window`, as a number (0 on the test platform). For
@@ -473,7 +525,8 @@ impl AppView {
         self.demo
     }
 
-    /// The count of frames that the window drew (the root view draws in each frame).
+    /// The count of the frames that GPUI drew for the window: the root view draws in each
+    /// frame that GPUI builds (a present of the last frame with no new build is not counted).
     pub fn frames(&self) -> u64 {
         self.frames
     }
@@ -836,6 +889,49 @@ pub fn open_demo_log(path: &Path) -> std::io::Result<std::fs::File> {
     std::fs::File::create(path)
 }
 
+/// What [`start_log`] did.
+pub enum LogStart {
+    /// The real app claimed the single instance and logs to `fn8-ui.log`: keep the guard until
+    /// the app ends.
+    App(fn8_ui::SingleInstanceGuard),
+    /// Another fn8 window runs and came to the front: this start ends.
+    Second,
+    /// The demo: its log is this file (`--demo --stats`), or stderr (`None`). No file of the
+    /// app is touched.
+    Demo(Option<PathBuf>),
+}
+
+/// Start the log of `launch` by its plan ([`log_plan`]), with the temp folder `temp` of the
+/// user. `main` calls it before [`run`], and `tests/model.rs` calls it for the demo.
+pub fn start_log(launch: &Launch, temp: &Path) -> LogStart {
+    match log_plan(launch, temp) {
+        LogPlan::App => match fn8_ui::claim_instance() {
+            Some(guard) => LogStart::App(guard),
+            None => LogStart::Second,
+        },
+        LogPlan::Demo(path) => match open_demo_log(&path) {
+            Ok(file) => {
+                // A second log in 1 process (a test) keeps the first one.
+                tracing_subscriber::fmt()
+                    .with_max_level(tracing::Level::INFO)
+                    .with_ansi(false)
+                    .with_writer(std::sync::Mutex::new(file))
+                    .try_init()
+                    .ok();
+                LogStart::Demo(Some(path))
+            }
+            Err(_) => {
+                fn8_ui::app_log::init_stderr();
+                LogStart::Demo(None)
+            }
+        },
+        LogPlan::None => {
+            fn8_ui::app_log::init_stderr();
+            LogStart::Demo(None)
+        }
+    }
+}
+
 /// The empty window while the backend opens: the background of the theme.
 struct Opening;
 
@@ -856,13 +952,20 @@ fn open_app(launch: &Launch) -> Result<Arc<AppState>, String> {
     Ok(AppState::new(Arc::new(backend), updated))
 }
 
-/// The end of the app: write the newest config that no write stored (a close with a write in
-/// flight or waiting), then shut the app down.
-pub fn end_app(app: &AppState, flush: Option<&ConfigFlush>) {
+/// The end of the app: write the newest config and the edits of the editor that no write
+/// stored (a close with a write in flight or waiting, or within the 400 ms of the store of the
+/// edits), then shut the app down.
+pub fn end_app(app: &AppState, flush: Option<&ConfigFlush>, edits: Option<&EditsFlush>) {
     if let Some(flush) = flush
         && flush.flush(app)
     {
         tracing::info!("wrote the newest config at the end");
+    }
+    if let Some(edits) = edits {
+        let written = edits.flush(app);
+        if written > 0 {
+            tracing::info!("stored the edits of {written} clips at the end");
+        }
     }
     app.shutdown();
 }
@@ -872,6 +975,7 @@ pub fn end_app(app: &AppState, flush: Option<&ConfigFlush>) {
 struct Opened {
     app: Option<Arc<AppState>>,
     flush: Option<Arc<ConfigFlush>>,
+    edits: Option<Arc<EditsFlush>>,
 }
 
 /// Run the app until its window closes, then end the app ([`end_app`]): the window shows at
@@ -935,7 +1039,11 @@ pub fn run(launch: Launch) {
                 let handle: AnyWindowHandle = window.into();
                 let view = cx.update_window(handle, |_, window, cx| {
                     let model = cx.new(|cx| AppModel::new(app, startup, cx));
-                    keep.borrow_mut().flush = Some(model.read(cx).config_flush());
+                    {
+                        let mut keep = keep.borrow_mut();
+                        keep.flush = Some(model.read(cx).config_flush());
+                        keep.edits = Some(model.read(cx).edits_flush());
+                    }
                     // The automatic update check of the window: at the start and each hour.
                     // A quiet model (the demo) never checks.
                     model.update(cx, |model, cx| model.start_update_checks(cx));
@@ -951,7 +1059,7 @@ pub fn run(launch: Launch) {
         });
     let opened = opened.borrow_mut();
     if let Some(app) = opened.app.as_ref() {
-        end_app(app, opened.flush.as_deref());
+        end_app(app, opened.flush.as_deref(), opened.edits.as_deref());
     }
 }
 
@@ -971,19 +1079,23 @@ pub fn stats_header(version: &str, demo: bool) -> String {
     )
 }
 
-/// One line of `--stats`: the frames drawn in that second, the CPU time of the process in that
-/// second, the private memory and the size of the window in px.
+/// One line of `--stats`: the frames that GPUI drew in that second ([`AppView::frames`]), the
+/// CPU time of the process in that second, the private memory, the size of the window in
+/// logical px, and the scale factor of the window (at 150 %, a window of 2560 device px is
+/// 1707 logical px).
 pub fn stats_line(
     frames: u64,
     cpu: Duration,
     private_bytes: u64,
     width: f32,
     height: f32,
+    scale: f32,
 ) -> String {
     format!(
-        "stats: {frames} frames, {:.1} ms CPU, {:.1} MB private, {width:.0}x{height:.0}",
+        "stats: {frames} frames, {:.1} ms CPU, {:.1} MB private, {width:.0}x{height:.0} at {:.0} %",
         cpu.as_secs_f64() * 1000.0,
         private_bytes as f64 / 1_000_000.0,
+        scale * 100.0,
     )
 }
 
@@ -1003,9 +1115,11 @@ async fn stats(
         let Some(now) = cx.update(|cx| view.upgrade().map(|view| view.read(cx).frames())) else {
             return;
         };
-        let size = cx
-            .update_window(window, |_, window, _| window.viewport_size())
-            .unwrap_or_default();
+        let (size, scale) = cx
+            .update_window(window, |_, window, _| {
+                (window.viewport_size(), window.scale_factor())
+            })
+            .unwrap_or((Default::default(), 1.0));
         let cpu_now = frame::process_cpu_time();
         tracing::info!(
             "{}",
@@ -1015,6 +1129,7 @@ async fn stats(
                 frame::private_bytes(),
                 f32::from(size.width),
                 f32::from(size.height),
+                scale,
             )
         );
         frames = now;

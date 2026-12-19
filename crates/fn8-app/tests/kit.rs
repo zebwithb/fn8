@@ -1203,10 +1203,27 @@ fn the_wheel_over_an_inner_area_moves_only_it_until_its_end(cx: &mut TestAppCont
     wheel(cx, -100.0);
     assert!(row(cx) < row_before, "the inner area moved");
     assert_eq!(outer(cx), outer_before, "the outer area stays");
-    // The inner area at its top: the wheel up goes to the outer area (at its top too).
+    // The inner area at its end: the wheel down goes on to the outer area.
+    wheel(cx, -1000.0);
+    assert_eq!(
+        outer(cx),
+        outer_before,
+        "the inner area took the wheel to its end"
+    );
+    wheel(cx, -100.0);
+    assert!(
+        outer(cx) < outer_before,
+        "the inner area at its end hands the wheel to the outer one"
+    );
+    // The inner area at its top: the wheel up goes to the outer area, which goes back to its
+    // top.
     wheel(cx, 1000.0);
-    wheel(cx, 100.0);
-    assert_eq!(outer(cx), outer_before, "nothing above the top");
+    wheel(cx, 1000.0);
+    assert_eq!(
+        outer(cx),
+        outer_before,
+        "the outer area is at its top again"
+    );
 }
 
 /// A view that draws a grid of 1 card with a picture, inside a cached child view.
@@ -1276,6 +1293,25 @@ fn a_picture_that_arrives_later_shows_in_a_cached_view(cx: &mut TestAppContext) 
     cx.run_until_parked();
     let before = draws.get();
     assert!(before > 0, "the card drew");
+    // A picture of a card that the cache does not hold draws nothing.
+    cx.update(|_, cx| {
+        model.update(cx, |model, cx| {
+            let other = folder.join("other.png");
+            model.handle_event(
+                fn8_ui::AppEvent::Ui(fn8_ui::UiEvent::ThumbReady {
+                    path: other.clone(),
+                    thumb: other,
+                }),
+                cx,
+            )
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        draws.get(),
+        before,
+        "a picture of no card in view drew a frame"
+    );
     // The picture is made now, and the backend says so.
     image::RgbaImage::from_pixel(4, 4, image::Rgba([90, 90, 90, 255]))
         .save(&file)
@@ -1358,4 +1394,39 @@ fn the_picture_cache_keeps_its_byte_limit_out_of_view(cx: &mut TestAppContext) {
     );
     let kept = cx.update(|_, cx| cache.read(cx).len());
     assert!(kept < 40, "the cache dropped pictures: {kept}");
+}
+
+#[gpui::test]
+fn an_open_menu_moves_with_its_opener_in_the_same_frame(cx: &mut TestAppContext) {
+    let cx = open(cx, |_, _| {
+        let options: Vec<(u32, SharedString)> = vec![(60, "60".into()), (30, "30".into())];
+        div()
+            .w(px(400.0))
+            .h(px(300.0))
+            .flex()
+            .child(
+                ScrollArea::new("page")
+                    .child(div().h(px(100.0)))
+                    .child(div().child(Select::new("fps", "Max FPS", options, 60)))
+                    .child(div().h(px(1000.0))),
+            )
+            .into_any_element()
+    });
+    click(cx, "fps");
+    let gap = |cx: &mut gpui::VisualTestContext| {
+        let opener = cx.debug_bounds("fps").expect("the opener");
+        let item = cx.debug_bounds("fps-menu-item-0").expect("an open menu");
+        (opener.bottom(), item.top() - opener.bottom())
+    };
+    let (opener_before, gap_before) = gap(cx);
+    // The wheel over the page beside the menu: the page moves 1 notch.
+    cx.simulate_event(ScrollEvent {
+        position: point(px(380.0), px(20.0)),
+        delta: ScrollDelta::Pixels(point(px(0.0), px(-40.0))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    let (opener_after, gap_after) = gap(cx);
+    assert!(opener_after < opener_before, "the page moved");
+    assert_eq!(gap_after, gap_before, "the menu stayed behind its opener");
 }

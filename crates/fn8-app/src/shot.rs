@@ -258,7 +258,8 @@ pub fn focus_failures(json: &str) -> Vec<String> {
 ///   tree check sees each of them when it is drawn through [`crate::kit::text`];
 /// - a clickable `div()` (`.on_click(`) with no `.role(` between the `div()` and the
 ///   `.on_click(`, also when it is no Tab stop. A click on a kit control
-///   (`Button::new(..).on_click(..)`) is the kit's own role;
+///   (`Button::new(..).on_click(..)`) is the kit's own role; a `::new(` inside a child of the
+///   `div()` (`div().child(Icon::new(..)).on_click(..)`) is not;
 /// - a rounded corner (`.rounded`), which the scene check cannot see on a picture or an image.
 pub fn source_failures(file: &str, source: &str) -> Vec<String> {
     // The lines of comments are blank, so the line numbers stay.
@@ -310,7 +311,19 @@ pub fn source_failures(file: &str, source: &str) -> Vec<String> {
         let Some(div) = before.rfind("div()") else {
             continue;
         };
-        let control = before.rfind("::new(").is_some_and(|new| new > div);
+        // A kit control owns the click when its `::new(` starts the chain of the click: the
+        // parentheses between them never close a group that opened before the `::new(`.
+        let control = before[div..].match_indices("::new(").any(|(new, _)| {
+            let mut depth = 0i32;
+            before[div + new..].chars().all(|c| {
+                match c {
+                    '(' => depth += 1,
+                    ')' => depth -= 1,
+                    _ => {}
+                }
+                depth >= 0
+            })
+        });
         if !control && !before[div..].contains(".role(") {
             failures.push(format!(
                 "{file}:{}: a clickable element with no role",
@@ -480,6 +493,12 @@ mod tests {
         assert!(source_failures("a.rs", named).is_empty());
         let control = "div().child(Button::new(\"copy\", \"Copy\").on_click(|_, _, _| {}))";
         assert!(source_failures("a.rs", control).is_empty());
+        // A `::new(` of a kit control in a child of the `div()` gives the `div()` no role.
+        let child = concat!(
+            "div().id(\"x\").child(Icon::new(IconName::Check, c.text)).on_",
+            "click(|_, _, _| {})"
+        );
+        assert_eq!(source_failures("a.rs", child).len(), 1);
     }
 
     #[test]

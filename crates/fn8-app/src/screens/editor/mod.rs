@@ -1,10 +1,22 @@
 //! The editor of 1 clip (`Editor.svelte`, `design/v2/spec.md` sections 5, 18 and 24). The
 //! screen holds the shared state of the editor ([`EditorState`]) and its parts, each a view in
-//! its own file: the player and the timeline ([`timeline`], WP-GP6), the export panel
-//! ([`panel`], WP-GP7), the save of a version ([`save`], WP-GP7), the subtitles
-//! ([`subtitles`], WP-GP8) and the speakers ([`speakers`], WP-GP8). The layout of this file
-//! belongs to WP-GP6; a part package fills only its own files and changes the shared state only
-//! through the methods of [`EditorState`] ([`state`]).
+//! its own file ([`EditorParts`]): the player, the transport, the tools row `Edit` and the
+//! timeline ([`timeline`], WP-GP6), the crop frame and the text items over the video
+//! ([`video_texts`], WP-GP6), the subtitles over the video ([`video_subs`], WP-GP8), `Keep`
+//! and `Copy` of the header ([`save`], WP-GP7), the tab `Export` ([`panel`], WP-GP7), the tab
+//! `Subtitles` ([`subtitles`], WP-GP8) and the tools row `Line` of the workspace ([`speakers`],
+//! WP-GP8).
+//!
+//! The layout of this file and its keys belong to WP-GP6: the header (Library, Prev, Next, the
+//! title, the facts, the tag, the size badge, `More`, then the slot [`EditorParts::save`]), the
+//! player column, the right panel with its 2 tabs, and the status bar data. A part package
+//! fills only its own files and changes the shared state only through the methods of
+//! [`EditorState`] ([`state`]). A key whose action is in another part is an
+//! [`state::EditorOrder`].
+//!
+//! The base code of this file opens the clip (the card, the hold of a clip of the list
+//! Highlights, the stored edits, the transcript) and leaves it (the store of the edits, the
+//! end of the hold, the pause). WP-GP6 keeps it.
 
 pub mod panel;
 pub mod save;
@@ -12,16 +24,24 @@ pub mod speakers;
 pub mod state;
 pub mod subtitles;
 pub mod timeline;
+pub mod video_subs;
+pub mod video_texts;
 
-pub use state::{EditorEvent, EditorState, Lanes, Selection, Workspace};
+pub use state::{
+    EditorEvent, EditorOrder, EditorState, Lanes, Playhead, Selection, SpeakerRename, Versions,
+    Workspace,
+};
+
+use std::path::PathBuf;
 
 // The clip player of WP-GP6 (`fn8-player`): a dependency of the crate already, so the package
 // needs no change of `Cargo.toml`.
 use fn8_player as _;
+use fn8_ui::LibraryClip;
 use fn8_view::editor_keys::EDITOR_KEYS;
 use gpui::{
     AnyView, AppContext as _, Context, Entity, FocusHandle, IntoElement, ParentElement as _,
-    Render, Styled as _, Window,
+    Render, Styled as _, Subscription, Window,
 };
 
 use crate::model::AppModel;
@@ -55,12 +75,39 @@ fn part<V: EditorPart>(
     cx.new(|cx| V::new(model, app, state, window, cx)).into()
 }
 
+/// The views of the parts of the editor, 1 for each slot of the layout (WP-GP6 places them).
+pub struct EditorParts {
+    /// The player, the transport, the tools row `Edit` and the timeline (WP-GP6).
+    pub timeline: AnyView,
+    /// Over the picture box, below the subtitles: the crop frame and the text items (WP-GP6).
+    pub video_texts: AnyView,
+    /// Over the picture box, on top: the subtitles at the playhead (WP-GP8).
+    pub video_subs: AnyView,
+    /// At the end of the header: `Keep` and `Copy` (WP-GP7).
+    pub save: AnyView,
+    /// The tab `Export` of the right panel (WP-GP7).
+    pub panel: AnyView,
+    /// The tab `Subtitles` of the right panel (WP-GP8).
+    pub subtitles: AnyView,
+    /// Between the transport and the timeline, in the workspace `Subtitles` only: the tools
+    /// row `Line` (WP-GP8).
+    pub speakers: AnyView,
+}
+
 /// The editor screen.
 pub struct EditorView {
     model: Entity<AppModel>,
     focus: FocusHandle,
     state: Entity<EditorState>,
-    parts: Vec<AnyView>,
+    parts: EditorParts,
+    /// The clip has no file or no card (`missing` of `Editor.svelte`): the screen shows its
+    /// empty state.
+    missing: bool,
+    /// The editor shows (between `open` and `left`).
+    shown: bool,
+    /// The clip of the list Highlights that the editor holds (`heldPath`).
+    held: Option<PathBuf>,
+    _subscription: Subscription,
 }
 
 impl Screen for EditorView {
@@ -71,19 +118,34 @@ impl Screen for EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let state = cx.new(|_| EditorState::new(model.clone()));
-        let parts = vec![
-            part::<timeline::TimelinePart>(&model, &app, &state, window, cx),
-            part::<panel::PanelPart>(&model, &app, &state, window, cx),
-            part::<save::SavePart>(&model, &app, &state, window, cx),
-            part::<subtitles::SubtitlesPart>(&model, &app, &state, window, cx),
-            part::<speakers::SpeakersPart>(&model, &app, &state, window, cx),
-        ];
+        let state = cx.new(|cx| EditorState::new(model.clone(), cx));
+        let parts = EditorParts {
+            timeline: part::<timeline::TimelinePart>(&model, &app, &state, window, cx),
+            video_texts: part::<video_texts::VideoTextsPart>(&model, &app, &state, window, cx),
+            video_subs: part::<video_subs::VideoSubsPart>(&model, &app, &state, window, cx),
+            save: part::<save::SavePart>(&model, &app, &state, window, cx),
+            panel: part::<panel::PanelPart>(&model, &app, &state, window, cx),
+            subtitles: part::<subtitles::SubtitlesPart>(&model, &app, &state, window, cx),
+            speakers: part::<speakers::SpeakersPart>(&model, &app, &state, window, cx),
+        };
+        // The layout follows the open tab and the workspace.
+        let subscription = cx.subscribe(&state, |_, _, event, cx| {
+            if matches!(
+                event,
+                EditorEvent::Workspace | EditorEvent::Loaded | EditorEvent::Edits
+            ) {
+                cx.notify();
+            }
+        });
         Self {
             model,
             focus,
             state,
             parts,
+            missing: false,
+            shown: false,
+            held: None,
+            _subscription: subscription,
         }
     }
 
@@ -91,38 +153,80 @@ impl Screen for EditorView {
         let Route::Editor { path } = route else {
             return;
         };
-        if self.state.read(cx).path() == Some(path) || path.as_os_str().is_empty() {
+        if path.as_os_str().is_empty() {
             return;
         }
         let path = path.clone();
+        self.model
+            .update(cx, |model, _| model.set_editor_clip(Some(path.clone())));
+        let again = self.state.read(cx).path() == Some(&path);
+        if again {
+            // Back to the same clip: the state stays; a clip of the list Highlights is held
+            // again.
+            if !self.shown {
+                self.shown = true;
+                let card = self.state.read(cx).card().cloned();
+                if let Some(card) = card.filter(listed) {
+                    self.hold(card.meta.path, cx);
+                }
+            }
+            return;
+        }
+        self.shown = true;
+        self.missing = false;
+        self.release(cx);
         self.state
             .update(cx, |state, cx| state.open(path.clone(), cx));
-        // The facts of the clip, then its stored edits.
+        // The card, then the hold of a clip of the list Highlights before the editor reads its
+        // file (spec 20.3 rule 7, 20.5), then the stored edits and the transcript.
+        let read = path.clone();
         let task = self.model.read(cx).call(cx, move |app| {
-            (app.get_clip(&path), app.get_clip_edits(&path))
+            let card = app.get_clip(&read)?;
+            let Some(card) = card else {
+                return Ok(None);
+            };
+            let held = listed(&card) && app.hold_clip(&card.meta.path).is_ok();
+            if listed(&card) && !held {
+                return Ok(None);
+            }
+            let edits = app.get_clip_edits(&read);
+            let transcript = app.clip_transcript(&read);
+            Ok(Some((card, held, edits, transcript)))
         });
-        let state = self.state.clone();
-        let model = self.model.clone();
-        cx.spawn(async move |_, cx| {
-            let (clip, edits) = task.await;
-            state.update(cx, |state, cx| {
-                if let Ok(Some(clip)) = clip {
-                    state.set_clip(clip.meta, cx);
-                }
-                match edits {
-                    Ok(edits) => state.set_loaded(edits, cx),
-                    Err(error) => model.update(cx, |model, cx| model.fail(&error, cx)),
-                }
-            });
+        cx.spawn(async move |this, cx| {
+            let read: fn8_ui::AppResult<_> = task.await;
+            this.update(cx, |view, cx| view.opened(&path, read, cx))
+                .ok();
         })
         .detach();
     }
 
     fn left(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        // The player stops when the user leaves the editor.
-        self.state
-            .update(cx, |state, cx| state.set_playing(false, cx));
+        // The player stops, the edits are stored now, and the hold ends.
+        self.shown = false;
+        self.model
+            .update(cx, |model, _| model.set_editor_clip(None));
+        self.state.update(cx, |state, cx| {
+            state.set_playing(false, cx);
+            state.flush(cx).detach();
+        });
+        self.release(cx);
     }
+}
+
+/// The reply of the reads of an open: the card, the hold, the stored edits, the transcript.
+type Opened = Option<(
+    LibraryClip,
+    bool,
+    fn8_ui::AppResult<Option<fn8_types::edit::ClipEdits>>,
+    fn8_ui::AppResult<Option<fn8_types::edit::Transcript>>,
+)>;
+
+/// The clip is in the list Highlights (`isListed`).
+fn listed(card: &LibraryClip) -> bool {
+    card.highlight
+        .as_ref()
+        .is_some_and(|highlight| highlight.listed)
 }
 
 impl EditorView {
@@ -130,14 +234,105 @@ impl EditorView {
     pub fn state(&self) -> &Entity<EditorState> {
         &self.state
     }
+
+    /// The views of the parts, for the layout.
+    pub fn parts(&self) -> &EditorParts {
+        &self.parts
+    }
+
+    /// The clip has no file or no card: the screen shows its empty state.
+    pub fn missing(&self) -> bool {
+        self.missing
+    }
+
+    /// The reads of the open of `path` ended.
+    fn opened(
+        &mut self,
+        path: &std::path::Path,
+        read: fn8_ui::AppResult<Opened>,
+        cx: &mut Context<Self>,
+    ) {
+        let open = self.state.read(cx).path().map(PathBuf::as_path) == Some(path);
+        let Ok(Some((card, held, edits, transcript))) = read else {
+            if open {
+                self.missing = true;
+                cx.notify();
+            }
+            return;
+        };
+        if held {
+            if open && self.shown {
+                self.held = Some(card.meta.path.clone());
+            } else {
+                // The user left or opened another clip before the hold came back.
+                let held = card.meta.path.clone();
+                self.model
+                    .read(cx)
+                    .call(cx, move |app| app.release_clip(&held))
+                    .detach();
+            }
+        }
+        if !open {
+            return;
+        }
+        let model = self.model.clone();
+        self.state.update(cx, |state, cx| {
+            state.set_card(card, cx);
+            match edits {
+                Ok(edits) => state.set_loaded(path, edits, cx),
+                Err(error) => model.update(cx, |model, cx| model.fail(&error, cx)),
+            }
+            match transcript {
+                Ok(transcript) => state.set_transcript(transcript, cx),
+                Err(error) => tracing::warn!("cannot read the transcript: {error}"),
+            }
+        });
+    }
+
+    /// Hold the clip at `path` again (back to the editor).
+    fn hold(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.held = Some(path.clone());
+        let task = self
+            .model
+            .read(cx)
+            .call(cx, move |app| app.hold_clip(&path));
+        cx.spawn(async move |_, _| {
+            if let Err(error) = task.await {
+                tracing::warn!("cannot hold the clip: {error}");
+            }
+        })
+        .detach();
+    }
+
+    /// End the hold of the held clip.
+    fn release(&mut self, cx: &mut Context<Self>) {
+        if let Some(held) = self.held.take() {
+            self.model
+                .read(cx)
+                .call(cx, move |app| app.release_clip(&held))
+                .detach();
+        }
+    }
 }
 
 impl Render for EditorView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let state = self.state.read(cx);
+        let tab = if state.workspace() == Workspace::Export {
+            self.parts.panel.clone()
+        } else {
+            self.parts.subtitles.clone()
+        };
+        let parts = &self.parts;
         screen_root("Editor", &self.focus)
             .flex()
             .flex_col()
             .child(super::slot_title("editor", "Editor", cx))
-            .children(self.parts.iter().cloned())
+            .child(parts.save.clone())
+            .child(parts.timeline.clone())
+            .child(parts.video_texts.clone())
+            .child(parts.video_subs.clone())
+            .children(state.in_workspace().then(|| parts.speakers.clone()))
+            .child(tab)
     }
 }
