@@ -41,9 +41,14 @@
   const word = $derived(view.word);
   const mark = $derived(view.mark);
 
+  /** The asks to the app, one after the other: a stop of the old stream lands before the next ask. */
+  let pending: Promise<void> = Promise.resolve();
+
   function ask(on: boolean) {
     watching = on;
-    void backend.watchMic(on).catch((err: unknown) => console.warn(err instanceof Error ? err.message : String(err)));
+    pending = pending
+      .then(() => backend.watchMic(on))
+      .catch((err: unknown) => console.warn(err instanceof Error ? err.message : String(err)));
   }
 
   onMount(() =>

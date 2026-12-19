@@ -28,6 +28,15 @@ pub(crate) const DENOISE_DELAY_FRAMES: usize = DENOISE_FRAME;
 /// RNNoise works on the range of 16-bit PCM, fn8 on -1.0 to 1.0.
 const PCM_SCALE: f32 = 32_768.0;
 
+/// After this many input frames of only zeros (250 ms: a mute key, or WASAPI silent packets),
+/// the filter gives zeros without running RNNoise. Its state decays into subnormal floats on
+/// digital silence, and each frame on subnormals is slow on some CPUs.
+const SILENT_FRAMES_TO_SKIP: u32 = 25;
+
+/// The largest input sample magnitude the filter takes, as the mixer takes
+/// (`MultiStreamMixer`): a larger value is clamped, a value that is not finite becomes 0.
+const INPUT_LIMIT: f32 = 100.0;
+
 /// The noise filter of one microphone stream. A new stream gets a new filter.
 pub(crate) struct MicDenoiser {
     state: Box<DenoiseState<'static>>,
@@ -41,6 +50,8 @@ pub(crate) struct MicDenoiser {
     frames_out: u64,
     /// The output samples still to drop at the start ([`DENOISE_DELAY_FRAMES`]).
     skip: usize,
+    /// The input frames of only zeros in a row, up to [`SILENT_FRAMES_TO_SKIP`].
+    zero_frames: u32,
 }
 
 impl MicDenoiser {
@@ -53,6 +64,7 @@ impl MicDenoiser {
             frames_in: 0,
             frames_out: 0,
             skip: DENOISE_DELAY_FRAMES,
+            zero_frames: 0,
         }
     }
 
@@ -66,18 +78,37 @@ impl MicDenoiser {
     /// Takes `samples` (interleaved, `channels` per frame, -1.0 to 1.0), averages each frame to
     /// mono, and appends the cleaned mono samples that are ready to `out` (cleared first). The
     /// first appended sample is the input frame [`MicDenoiser::held_frames`] before the first
-    /// frame of `samples`.
+    /// frame of `samples`. A sample that is not finite counts as 0. After
+    /// [`SILENT_FRAMES_TO_SKIP`] frames of only zeros, the output is zeros and RNNoise does not
+    /// run, up to the next frame with a sample that is not 0.
     pub(crate) fn process(&mut self, samples: &[f32], channels: u16, out: &mut Vec<f32>) {
         out.clear();
         let channels = usize::from(channels.max(1));
         let scale = PCM_SCALE / channels as f32;
+        let sanitize = |s: f32| {
+            if s.is_finite() {
+                s.clamp(-INPUT_LIMIT, INPUT_LIMIT)
+            } else {
+                0.0
+            }
+        };
         for frame in samples.chunks_exact(channels) {
-            self.input.push(frame.iter().sum::<f32>() * scale);
+            self.input
+                .push(frame.iter().map(|&s| sanitize(s)).sum::<f32>() * scale);
             self.frames_in += 1;
             if self.input.len() < DENOISE_FRAME {
                 continue;
             }
-            self.state.process_frame(&mut self.output, &self.input);
+            if self.input.iter().all(|&s| s == 0.0) {
+                self.zero_frames = (self.zero_frames + 1).min(SILENT_FRAMES_TO_SKIP);
+            } else {
+                self.zero_frames = 0;
+            }
+            if self.zero_frames >= SILENT_FRAMES_TO_SKIP {
+                self.output.fill(0.0);
+            } else {
+                self.state.process_frame(&mut self.output, &self.input);
+            }
             self.input.clear();
             let skip = self.skip.min(DENOISE_FRAME);
             self.skip -= skip;
@@ -283,6 +314,65 @@ mod tests {
         assert_eq!(denoise.held_frames(), DENOISE_DELAY_FRAMES);
     }
 
+    /// A NaN or an infinite sample counts as 0: the output after it stays finite, and the
+    /// filter keeps working on the sound that follows.
+    #[test]
+    fn a_nan_in_the_input_does_not_reach_the_output() {
+        let mut denoise = MicDenoiser::new();
+        let mut noise = Lcg(9);
+        let mut input: Vec<f32> = (0..SAMPLE_RATE as usize)
+            .map(|i| voice(i) + 0.01 * noise.next())
+            .collect();
+        input[1_000] = f32::NAN;
+        input[2_000] = f32::INFINITY;
+        input[3_000] = f32::NEG_INFINITY;
+        let mut out = Vec::new();
+        let mut all = Vec::new();
+        for packet in input.chunks(480) {
+            denoise.process(packet, 1, &mut out);
+            all.extend_from_slice(&out);
+        }
+        assert!(all.iter().all(|s| s.is_finite()), "a sample is not finite");
+        assert!(
+            all[SAMPLE_RATE as usize / 2..].iter().any(|&s| s != 0.0),
+            "the filter gives no sound after the NaN"
+        );
+    }
+
+    /// After 250 ms of digital zeros, the output is exact zeros (RNNoise does not run); the
+    /// first frame with sound runs RNNoise again.
+    #[test]
+    fn digital_silence_gives_zeros_and_sound_comes_back() {
+        let mut denoise = MicDenoiser::new();
+        let mut noise = Lcg(4);
+        let mut out = Vec::new();
+        let noisy: Vec<f32> = (0..SAMPLE_RATE as usize / 2)
+            .map(|i| voice(i) + 0.01 * noise.next())
+            .collect();
+        for packet in noisy.chunks(480) {
+            denoise.process(packet, 1, &mut out);
+        }
+        let zeros = vec![0.0_f32; 480];
+        for _ in 0..SILENT_FRAMES_TO_SKIP {
+            denoise.process(&zeros, 1, &mut out);
+        }
+        for _ in 0..100 {
+            denoise.process(&zeros, 1, &mut out);
+            assert!(out.iter().all(|&s| s == 0.0), "digital silence gives sound");
+        }
+        assert_eq!(denoise.zero_frames, SILENT_FRAMES_TO_SKIP);
+        let mut back = Vec::new();
+        for packet in noisy.chunks(480) {
+            denoise.process(packet, 1, &mut out);
+            back.extend_from_slice(&out);
+        }
+        assert_eq!(denoise.zero_frames, 0);
+        assert!(
+            back.iter().any(|&s| s.abs() > 0.01),
+            "the voice does not come back"
+        );
+    }
+
     /// The CPU time of the calling thread.
     fn thread_cpu_time() -> Duration {
         use windows::Win32::Foundation::FILETIME;
@@ -326,6 +416,44 @@ mod tests {
         let percent = median.as_secs_f64() / 10.0 * 100.0;
         println!(
             "noise filter, 10 s of 48 kHz mono: {:.1} ms CPU (median of 5): {percent:.3} % of one core",
+            median.as_secs_f64() * 1e3
+        );
+        assert!(percent < 1.0, "the filter takes {percent:.3} % of one core");
+    }
+
+    /// WP-MD4 cost limit on digital silence (a mute key, WASAPI silent packets): after 1 s of
+    /// noise, 10 s of zeros take under 1.0 % of one core. Only the zeros are timed; the value
+    /// is the median of 5 runs. Run it in a release build.
+    #[test]
+    #[ignore = "measurement: run in a release build"]
+    fn measure_denoise_cpu_10_s_silence_after_noise() {
+        let mut noise = Lcg(12);
+        let noisy: Vec<f32> = (0..SAMPLE_RATE as usize)
+            .map(|_| 0.05 * noise.next())
+            .collect();
+        let zeros = vec![0.0_f32; SAMPLE_RATE as usize * 10];
+        let run = || {
+            let mut denoise = MicDenoiser::new();
+            let mut out = Vec::with_capacity(DENOISE_FRAME * 2);
+            for packet in noisy.chunks(480) {
+                denoise.process(packet, 1, &mut out);
+            }
+            let before = thread_cpu_time();
+            let mut sink = 0.0_f32;
+            for packet in zeros.chunks(480) {
+                denoise.process(packet, 1, &mut out);
+                sink += out.first().copied().unwrap_or(0.0);
+            }
+            std::hint::black_box(sink);
+            thread_cpu_time() - before
+        };
+        run();
+        let mut runs: Vec<Duration> = (0..5).map(|_| run()).collect();
+        runs.sort();
+        let median = runs[2];
+        let percent = median.as_secs_f64() / 10.0 * 100.0;
+        println!(
+            "noise filter, 10 s of zeros after 1 s of noise: {:.1} ms CPU (median of 5): {percent:.3} % of one core",
             median.as_secs_f64() * 1e3
         );
         assert!(percent < 1.0, "the filter takes {percent:.3} % of one core");

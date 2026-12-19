@@ -558,6 +558,7 @@ Section 10.6 gives the tooltip of each row.
 | Audio | `Discord voice` | Switch | `audio.discord_voice` (new) |
 | Audio | `Microphone` | Switch | `audio.microphone` |
 | Audio | `Mic device` | Select: `Default · <name>`, then each active input device by its full Windows name. Disabled while `Microphone` is off. A saved device that is not connected shows a warning mark and `Missing`. | `audio.microphone_device` (new, WP-A5) |
+| Audio | `Noise filter` | Switch. Disabled while `Microphone` is off. | `audio.noise_suppression` (new, WP-MD4) |
 | Audio | `Loudness` | Switch | `audio.normalize` (new) |
 | Audio | `Balance` | Switch | `audio.balance` (new, WP-A8) |
 | Save | `Key` | The key, `Change`, `Test` | `hotkey.save_vk` |
@@ -800,6 +801,7 @@ Section 21.4 adds the info bar `PC check failed` of Settings > `PC check`. Secti
 | Audio | `Discord voice` | | `Adds the voice chat of Discord to each clip.` |
 | Audio | `Microphone` | | `Adds the microphone, which fn8 opens only while the buffer is on.` |
 | Audio | `Mic device` | `Default · <name>`, `Missing` | `The microphone that fn8 adds to each clip.` When missing: `This microphone is not connected, so fn8 records the default device.` |
+| Audio | `Noise filter` | | `fn8 removes keyboard clicks, fans and room noise from the microphone.` |
 | Audio | `Mic level` (proposal, section 25) | `Loud`, `Muted`, `Reconnecting`, `Cannot open`, `Buffer off`, `Off`, `Not running`, the level (data: `-9 dB`) | One tooltip for each state: section 25.6. |
 | Audio | `Loudness` | | `fn8 sets each saved clip to a common loudness.` While `Balance` is on: `Balance already sets the loudness of each clip.` |
 | Audio | `Balance` | | `fn8 makes the game, the voices and the music about equally loud in each saved clip.` |
