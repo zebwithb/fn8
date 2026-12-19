@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.521
+
+- Clip cards play a short muted preview when the pointer rests on them, and show their state: `Export 40%`, `Queued`, `Edited` or `Broken`. `Preview` in Settings > App turns the preview off.
+- A full drive no longer breaks a save: if a clip would not fit, F8 saves nothing and plays the error sound. Under 5 GB free, the Library shows `Disk low` with a `Storage` button.
+- `Noise filter` (Settings > Audio, off at first) removes keyboard clicks, fans and room noise from the microphone. With it on, the microphone track is mono.
+- The save key can be a key with Ctrl, Alt, Shift or Win, or a mouse side button. The game still receives it.
+- `Long key` (Settings > Save, off at first) saves the last 1, 2, 3 or 5 minutes. A long clip has one mixed sound track and can be over the size limit: `Fit` makes it fit.
+- `Length` (Settings > Clip) goes up to 5 minutes.
+
 ## 0.1.490
 
 - Highlights work on more screen shapes: Valorant at 4:3 (stretched) and at 16:10, and Overwatch at 16:10. The 16:10 places are a first guess: the log says `(guess)` until a match proves them. Other shapes still show `No detection`.
