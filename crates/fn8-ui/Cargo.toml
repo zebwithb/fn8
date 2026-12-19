@@ -1,6 +1,6 @@
 [package]
 name = "fn8-ui"
-description = "Tauri 2 desktop UI for fn8: library, trim and export, settings, and first run."
+description = "The fn8 app: the backend of library, trim and export, settings and first run, and with the feature `webview` its Tauri 2 window."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,12 +10,24 @@ publish.workspace = true
 name = "fn8_ui"
 path = "src/lib.rs"
 
+[features]
+default = ["webview"]
+# The Tauri app: the window with the page of `ui/` and the binary `fn8-ui`. Without it the crate
+# is the backend with no web view, for the GPUI app.
+webview = ["dep:tauri", "dep:tauri-build"]
+
 [[bin]]
 name = "fn8-ui"
 path = "src/main.rs"
+required-features = ["webview"]
+
+# It loads the icon resource of `fn8-ui.exe`.
+[[test]]
+name = "window_icon"
+required-features = ["webview"]
 
 [build-dependencies]
-tauri-build.workspace = true
+tauri-build = { workspace = true, optional = true }
 
 [dependencies]
 fn8-export.workspace = true
@@ -29,7 +41,7 @@ rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-tauri = { workspace = true, features = ["protocol-asset"] }
+tauri = { workspace = true, features = ["protocol-asset"], optional = true }
 thiserror.workspace = true
 toml.workspace = true
 toml_edit.workspace = true

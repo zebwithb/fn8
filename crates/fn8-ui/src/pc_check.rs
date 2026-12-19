@@ -858,20 +858,19 @@ fn spawn_pc_check_thread(
         })
 }
 
-/// Runs a check on a thread of its own when no check runs, then sends the event `pc_check`
-/// to the window. For the start of the app and a game start.
-pub fn run_in_background(app: tauri::AppHandle) {
-    use tauri::{Emitter, Manager};
-
+/// Runs a check with `checks` on a thread of its own when no check runs, then gives the event
+/// `pc_check` to `emit`. For the start of the app and a game start.
+pub fn run_in_background(
+    checks: std::sync::Arc<PcChecks>,
+    backend: std::sync::Arc<dyn Backend>,
+    emit: impl FnOnce(crate::UiEvent) + Send + 'static,
+) {
     let spawned = spawn_pc_check_thread(move || {
-        let state = app.state::<crate::AppState>();
-        let Some(check) = app.state::<PcChecks>().try_run(state.backend()) else {
+        let Some(check) = checks.try_run(backend.as_ref()) else {
             return;
         };
         tracing::info!("PC check: {} findings", check.findings.len());
-        if let Err(err) = app.emit(crate::UI_EVENT, crate::UiEvent::PcCheck { check }) {
-            tracing::warn!("cannot send the PC check to the window: {err}");
-        }
+        emit(crate::UiEvent::PcCheck { check });
     });
     if let Err(err) = spawned {
         tracing::warn!("cannot start the PC check: {err}");

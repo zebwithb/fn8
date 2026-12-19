@@ -10,22 +10,7 @@
 
 use std::path::PathBuf;
 
-use tauri::WebviewWindow;
-
-/// Start the OS drag of `files` from `window`. The drag loop runs on the
-/// window thread and ends when the user drops or cancels.
-pub fn start(window: &WebviewWindow, files: Vec<PathBuf>) -> Result<(), String> {
-    // The raw handle crosses to the window thread as an integer, because
-    // `HWND` holds a pointer and is not `Send`.
-    let hwnd = window.hwnd().map_err(|err| err.to_string())?.0 as isize;
-    window
-        .run_on_main_thread(move || {
-            if let Err(err) = drag_files(hwnd, &files) {
-                tracing::warn!("drag-out of {} file(s) failed: {err}", files.len());
-            }
-        })
-        .map_err(|err| err.to_string())
-}
+use windows::Win32::Foundation::HWND;
 
 /// Item ID lists of the files. Each list is freed on drop.
 struct IdLists(Vec<*mut windows::Win32::UI::Shell::Common::ITEMIDLIST>);
@@ -39,8 +24,10 @@ impl Drop for IdLists {
     }
 }
 
-fn drag_files(hwnd: isize, files: &[PathBuf]) -> windows::core::Result<()> {
-    use windows::Win32::Foundation::HWND;
+/// The OS drag of `files` (from [`crate::AppState::start_drag`]) from the window `hwnd`. Call
+/// it on the thread of the window, which must be an OLE thread (`OleInitialize`). It blocks
+/// until the user drops or cancels.
+pub fn drag_files(hwnd: HWND, files: &[PathBuf]) -> windows::core::Result<()> {
     use windows::Win32::System::Com::IDataObject;
     use windows::Win32::System::Ole::{DROPEFFECT_COPY, IDropSource};
     use windows::Win32::UI::Shell::{
@@ -63,18 +50,12 @@ fn drag_files(hwnd: isize, files: &[PathBuf]) -> windows::core::Result<()> {
     let items: IShellItemArray = unsafe { SHCreateShellItemArrayFromIDLists(&constant)? };
     // SAFETY: `items` is a valid shell item array. `BHID_DataObject` asks for
     // its `IDataObject`, the type of the result. The window thread is an OLE
-    // thread (tao calls `OleInitialize`), which the data object needs.
+    // thread (the contract of the caller; tao calls `OleInitialize`), which the data object
+    // needs.
     let data: IDataObject = unsafe { items.BindToHandler(None, &BHID_DataObject)? };
     // SAFETY: `hwnd` is the live window that started the drag, and `data`
     // is a valid data object. A null drop source makes the shell use its
     // default one. The call blocks until the drop or the cancel.
-    unsafe {
-        SHDoDragDrop(
-            Some(HWND(hwnd as *mut _)),
-            &data,
-            None::<&IDropSource>,
-            DROPEFFECT_COPY,
-        )?
-    };
+    unsafe { SHDoDragDrop(Some(hwnd), &data, None::<&IDropSource>, DROPEFFECT_COPY)? };
     Ok(())
 }
