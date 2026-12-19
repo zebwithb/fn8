@@ -1,91 +1,47 @@
 //! The decoded picture as a GPUI image.
 //!
-//! GPUI 0.3.0 makes a `RenderImage` only from an `image::Frame`, and the root `Cargo.toml`
-//! has no `image` dependency. So the decoder thread writes the pixels into a PAM file in
-//! memory (a Netpbm header and the raw RGBA pixels), and `gpui::Image::to_image_data`
-//! reads it: a copy of the pixels and a swap to BGRA. The bytes of the file are reused for
-//! the next frame. `docs/research/gpui-player.md` measures this copy.
+//! GPUI 0.3.0 makes a `RenderImage` from `image::Frame`s and uploads their bytes as BGRA.
+//! So the scaler writes BGRA straight into a new buffer for each frame, and that buffer
+//! becomes the frame of the image: no second copy and no swap of red and blue.
+//! `docs/research/gpui-player.md` measures the cost before and after this change.
 
 use std::sync::Arc;
 
-use gpui::{Image, ImageFormat, RenderImage, SvgRenderer};
+use gpui::RenderImage;
+use image::{Frame, RgbaImage};
 use rsmpeg::ffi;
 
-use crate::PlayerError;
+/// The pixel format that the scaler writes: BGRA, the byte order of a GPUI image.
+pub(crate) const PIXEL_FORMAT: ffi::AVPixelFormat = ffi::AV_PIX_FMT_BGRA;
 
-/// The pixel format that the scaler writes: RGBA, because GPUI swaps a decoded image to BGRA.
-pub(crate) const PIXEL_FORMAT: ffi::AVPixelFormat = ffi::AV_PIX_FMT_RGBA;
-
-/// A PAM file in memory that holds one picture, reused from frame to frame.
-pub(crate) struct Picture {
-    bytes: Vec<u8>,
-    header: usize,
-    size: (u32, u32),
-    svg: SvgRenderer,
+/// A new buffer for one `width` x `height` picture: rows of `width * 4` bytes.
+pub(crate) fn new_pixels(width: u32, height: u32) -> Vec<u8> {
+    vec![0; width as usize * height as usize * 4]
 }
 
-impl Picture {
-    /// An empty picture.
-    pub(crate) fn new() -> Self {
-        Self {
-            bytes: Vec::new(),
-            header: 0,
-            size: (0, 0),
-            // The renderer is only an argument of `Image::to_image_data`; a PAM file never
-            // reaches it, and it loads no fonts until an SVG needs them.
-            svg: SvgRenderer::new(Arc::new(())),
-        }
-    }
-
-    /// The pixels of a `width` x `height` picture: rows of `width * 4` bytes of RGBA.
-    pub(crate) fn pixels_mut(&mut self, width: u32, height: u32) -> &mut [u8] {
-        if self.size != (width, height) {
-            let header = format!(
-                "P7\nWIDTH {width}\nHEIGHT {height}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n"
-            );
-            self.header = header.len();
-            self.bytes.clear();
-            self.bytes.extend_from_slice(header.as_bytes());
-            self.bytes
-                .resize(self.header + width as usize * height as usize * 4, 0);
-            self.size = (width, height);
-        }
-        &mut self.bytes[self.header..]
-    }
-
-    /// The picture as a GPUI image (BGRA).
-    pub(crate) fn make_image(&mut self) -> Result<Arc<RenderImage>, PlayerError> {
-        let image = Image {
-            format: ImageFormat::Pnm,
-            bytes: std::mem::take(&mut self.bytes),
-            // The id is the key of the asset cache, which this image never enters.
-            id: 0,
-        };
-        let result = image.to_image_data(self.svg.clone());
-        self.bytes = image.bytes;
-        result.map_err(|e| PlayerError::Ffmpeg {
-            what: "make the GPUI image",
-            detail: e.to_string(),
-        })
-    }
+/// Makes `pixels` (BGRA, `width` x `height`, from [`new_pixels`]) a GPUI image, with no copy.
+pub(crate) fn make_image(width: u32, height: u32, pixels: Vec<u8>) -> Arc<RenderImage> {
+    let buffer = RgbaImage::from_raw(width, height, pixels)
+        .expect("new_pixels gives a buffer of the exact size");
+    Arc::new(RenderImage::new([Frame::new(buffer)]))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Picture;
+    use super::{make_image, new_pixels};
 
     #[test]
-    fn a_picture_becomes_a_bgra_image_of_its_size() {
-        let mut picture = Picture::new();
+    fn the_buffer_becomes_the_image_with_no_copy() {
         for size in [(4u32, 2u32), (6, 4)] {
-            let pixels = picture.pixels_mut(size.0, size.1);
+            let mut pixels = new_pixels(size.0, size.1);
             for px in pixels.as_chunks_mut::<4>().0 {
-                px.copy_from_slice(&[10, 20, 30, 255]);
+                px.copy_from_slice(&[30, 20, 10, 255]);
             }
-            let image = picture.make_image().unwrap();
+            let address = pixels.as_ptr();
+            let image = make_image(size.0, size.1, pixels);
             let bytes = image.as_bytes(0).unwrap();
-            assert_eq!(bytes.len(), (size.0 * size.1 * 4) as usize);
-            assert_eq!(&bytes[..4], &[30, 20, 10, 255], "RGBA in, BGRA out");
+            assert_eq!(bytes.as_ptr(), address, "the same buffer, no copy");
+            assert_eq!(&bytes[..4], &[30, 20, 10, 255], "BGRA in, BGRA out");
             let got = image.size(0);
             assert_eq!((got.width.0 as u32, got.height.0 as u32), size);
         }

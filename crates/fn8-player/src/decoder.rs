@@ -15,7 +15,7 @@ use rsmpeg::avutil::AVFrame;
 use crate::PlayerError;
 use crate::clock::Timing;
 use crate::media::{ClipInfo, Scaler, VideoDecoder};
-use crate::picture::Picture;
+use crate::picture;
 use crate::signal::Signal;
 
 /// Frames that the decoder may hold ready ahead of the clock.
@@ -116,7 +116,6 @@ impl Decoder {
                         frame_seconds: dec.info.frame_seconds(),
                         dec,
                         scaler: Scaler::new(),
-                        picture: Picture::new(),
                         out: (2, 2),
                         generation: 0,
                         woken: 0,
@@ -198,7 +197,6 @@ type Seek = (f64, u64);
 struct Worker {
     dec: VideoDecoder,
     scaler: Scaler,
-    picture: Picture,
     frame_seconds: f64,
     out: (u32, u32),
     generation: u64,
@@ -385,10 +383,10 @@ impl Worker {
     fn send(&mut self, mut frame: Decoded) -> Result<Option<Seek>, PlayerError> {
         let started = Instant::now();
         let (w, h) = self.out;
-        let pixels = self.picture.pixels_mut(w, h);
-        self.scaler.scale(&mut frame.1, w, h, pixels)?;
+        let mut pixels = picture::new_pixels(w, h);
+        self.scaler.scale(&mut frame.1, w, h, &mut pixels)?;
         let scaled = Instant::now();
-        let image = self.picture.make_image()?;
+        let image = picture::make_image(w, h, pixels);
         self.counters
             .image_ns
             .fetch_add(elapsed_ns(scaled), Ordering::Relaxed);

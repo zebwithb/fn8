@@ -2197,6 +2197,7 @@ dependencies = [
  "crossbeam-channel",
  "gpui",
  "gpui_platform",
+ "image",
  "rsmpeg",
  "thiserror 2.0.21",
  "tracing",
