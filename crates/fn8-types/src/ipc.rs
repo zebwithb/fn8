@@ -31,22 +31,37 @@ pub enum Request {
     },
     SaveNow,
     ReloadConfig,
-    /// The next press of the key of the test sends `Event::HotkeyPressed` and does not save
-    /// (or mark): the save key, the long key when `long`, or the mark key when `bookmark`
-    /// (WP-MD6; a press of another key works as usual). The test ends after that press, after
-    /// 10 s, on `CancelHotkeyTest`, or when the UI disconnects. Then the key works again. An app
-    /// of an older version sends no `long` and no `bookmark`: the save key.
+    /// The key test of `key` (Settings > Save `Test`, Settings > Audio `Test`). The next press
+    /// of the save key, the long key or the mark key sends `Event::HotkeyPressed` and does not
+    /// save or mark; the next key-down of the push-to-talk key sends it and opens the
+    /// microphone as usual. A press of another key works as usual. The test ends after that
+    /// press, after 10 s, on `CancelHotkeyTest`, or when the UI disconnects. A request without
+    /// `key` (an older app) tests the save key.
     TestHotkey {
         #[serde(default)]
-        long: bool,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        bookmark: bool,
+        key: TestKey,
     },
     /// Ends a running `TestHotkey` at once.
     CancelHotkeyTest,
     /// The recorder finishes a running save, then exits. `fn8-update.exe` sends it
     /// before it replaces the program files.
     Quit,
+}
+
+/// The key of a key test (`Request::TestHotkey`, and the command `test_hotkey` of the app).
+/// JSON: `save`, `long`, `talk`, `bookmark`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TestKey {
+    /// The save key (`hotkey.save_vk`).
+    #[default]
+    Save,
+    /// The long key (`hotkey.long_vk`).
+    Long,
+    /// The push-to-talk key (`audio.push_to_talk_vk`, WP-MD5): the test waits for its key-down.
+    Talk,
+    /// The mark key (`hotkey.bookmark_vk`, WP-MD6).
+    Bookmark,
 }
 
 // One event for each change of the state, never in a hot loop: a `Box` would only change the
@@ -174,6 +189,11 @@ pub struct Status {
     /// of an older version sends no such field: it reads as `ok` with 0 bytes.
     #[serde(default)]
     pub disk: DiskStatus,
+    /// Push-to-talk is set (`audio.push_to_talk_vk`) and its key is up: the microphone of a clip
+    /// is silent now (WP-MD5). The app shows `Held` in the row `Mic level`. A recorder of an
+    /// older version sends no such field: it reads as `false`.
+    #[serde(default)]
+    pub mic_held: bool,
 }
 
 /// The free space of the drive of the clip folder, as the recorder last read it: every 30 s
@@ -273,29 +293,20 @@ mod tests {
             serde_json::to_string(&Request::CancelHotkeyTest).unwrap(),
             r#"{"type":"cancel_hotkey_test"}"#
         );
-        assert_eq!(
-            serde_json::to_string(&Request::TestHotkey {
-                long: true,
-                bookmark: false
-            })
-            .unwrap(),
-            r#"{"type":"test_hotkey","long":true}"#
-        );
-        assert_eq!(
-            serde_json::to_string(&Request::TestHotkey {
-                long: false,
-                bookmark: true
-            })
-            .unwrap(),
-            r#"{"type":"test_hotkey","long":false,"bookmark":true}"#
-        );
+        for (key, word) in [
+            (TestKey::Long, "long"),
+            (TestKey::Talk, "talk"),
+            (TestKey::Bookmark, "bookmark"),
+        ] {
+            let request = Request::TestHotkey { key };
+            let text = serde_json::to_string(&request).unwrap();
+            assert_eq!(text, format!(r#"{{"type":"test_hotkey","key":"{word}"}}"#));
+            assert_eq!(serde_json::from_str::<Request>(&text).unwrap(), request);
+        }
         // The request of an older app: the save key.
         assert_eq!(
             serde_json::from_str::<Request>(r#"{"type":"test_hotkey"}"#).unwrap(),
-            Request::TestHotkey {
-                long: false,
-                bookmark: false
-            }
+            Request::TestHotkey { key: TestKey::Save }
         );
         assert_eq!(
             serde_json::to_string(&Request::Quit).unwrap(),
@@ -592,5 +603,26 @@ mod tests {
                 serde_json::from_str(text.replacen(r#""type":"status","#, "", 1).as_str()).unwrap();
             assert_eq!(old.limit_bytes, 0);
         }
+    }
+
+    /// WP-MD5: the push-to-talk state of the status. An app reads the status of an older
+    /// recorder as `false`, and an older app reads the new status.
+    #[test]
+    fn the_held_mic_goes_over_the_pipe() {
+        let old = r#"{"state":"buffering","game":null,"clip_seconds":30,"limit_bytes":20000000,"encoder":"","error":null}"#;
+        assert!(!serde_json::from_str::<Status>(old).unwrap().mic_held);
+        let new = Status {
+            mic_held: true,
+            ..Status::default()
+        };
+        let text = serde_json::to_string(&Event::Status(new.clone())).unwrap();
+        assert!(text.contains(r#""mic_held":true"#), "{text}");
+        assert_eq!(
+            serde_json::from_str::<Event>(&text).unwrap(),
+            Event::Status(new)
+        );
+        let old: OldStatus =
+            serde_json::from_str(text.replacen(r#""type":"status","#, "", 1).as_str()).unwrap();
+        assert_eq!(old.state, RecorderState::Off);
     }
 }

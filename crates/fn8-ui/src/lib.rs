@@ -202,6 +202,9 @@
 //!   ([`mic_level::MIC_LEASE`]), and at once on `on: false`, a new device or a new
 //!   `audio.noise_suppression` (it opens again with it: WP-MD4, the bar then shows the level
 //!   after the noise filter), a hide or a minimize of the window, and the exit of the app.
+//!   Push-to-talk (WP-MD5, `audio.push_to_talk_vk`): the recorder sends `Status::mic_held` while
+//!   its key is up, and the row shows `Held` instead of the bar. The command
+//!   `test_hotkey(key: TestKey)` (`save | long | talk | bookmark`) tests each of the 4 keys.
 //!
 //! The frontend lives in `ui/`. `ui/src/lib/types.ts` mirrors the JSON of
 //! these types, and `tests/contract.rs` writes the fixtures that its tests read.

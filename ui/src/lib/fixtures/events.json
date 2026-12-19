@@ -33,7 +33,8 @@
       "disk": {
         "state": "ok",
         "free_bytes": 412300000000
-      }
+      },
+      "mic_held": false
     }
   },
   {
@@ -68,7 +69,8 @@
       "disk": {
         "state": "ok",
         "free_bytes": 412300000000
-      }
+      },
+      "mic_held": false
     }
   },
   {
@@ -105,7 +107,8 @@
       "disk": {
         "state": "ok",
         "free_bytes": 412300000000
-      }
+      },
+      "mic_held": false
     }
   },
   {
@@ -143,7 +146,8 @@
       "disk": {
         "state": "ok",
         "free_bytes": 412300000000
-      }
+      },
+      "mic_held": false
     }
   },
   {
@@ -181,7 +185,8 @@
       "disk": {
         "state": "ok",
         "free_bytes": 412300000000
-      }
+      },
+      "mic_held": false
     }
   },
   {
@@ -218,7 +223,8 @@
       "disk": {
         "state": "low",
         "free_bytes": 3200000000
-      }
+      },
+      "mic_held": false
     }
   },
   {
@@ -254,7 +260,46 @@
       "disk": {
         "state": "full",
         "free_bytes": 412000000
-      }
+      },
+      "mic_held": false
+    }
+  },
+  {
+    "type": "status",
+    "status": {
+      "state": "buffering",
+      "game": "Valorant",
+      "game_path": "C:\\Riot Games\\VALORANT\\live\\ShooterGame\\Binaries\\Win64\\VALORANT-Win64-Shipping.exe",
+      "watching": false,
+      "clip_seconds": 30,
+      "limit_bytes": 20000000,
+      "encoder": "h264_nvenc 1600x900 60 fps 4.94 Mbps",
+      "error": null,
+      "last_press": {
+        "key": "F8",
+        "at_ms": 1796675405000,
+        "buffer_on": true,
+        "result": {
+          "kind": "saved",
+          "path": "C:\\Users\\Sam\\Videos\\fn8\\Valorant\\Valorant 2026-12-07 21-30-05.mp4",
+          "bytes": 18420000
+        }
+      },
+      "health": {
+        "kind": "ok"
+      },
+      "buffer_restarts": 0,
+      "buffer_mode": "auto",
+      "version": "0.1.240",
+      "highlights": {
+        "state": "off",
+        "lost": null
+      },
+      "disk": {
+        "state": "ok",
+        "free_bytes": 412300000000
+      },
+      "mic_held": true
     }
   },
   {
@@ -350,7 +395,8 @@
       "disk": {
         "state": "ok",
         "free_bytes": 412300000000
-      }
+      },
+      "mic_held": false
     }
   },
   {

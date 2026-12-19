@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { cellsLit, MIC_CELLS, MIC_FLOOR_DB, MIC_HOLD, MicBallistics, micState, micView, TIP_MIC_LIVE, TIP_MIC_LOUD } from "./mic_level";
+import { cellsLit, MIC_CELLS, MIC_FLOOR_DB, MIC_HOLD, MicBallistics, micState, micView, TIP_MIC_HELD, TIP_MIC_LIVE, TIP_MIC_LOUD } from "./mic_level";
 
 /** The bar and the peak mark after each reading. */
 function run(peaks: number[]): [number, number][] {
@@ -71,6 +71,17 @@ describe("the states (spec section 25.6, way 2)", () => {
     expect(micState(true, "open")).toBe("live");
   });
 
+  test("push-to-talk with its key up is Held while the stream is open; a fault shows over it; Microphone off stays Off (WP-MD5)", () => {
+    expect(micState(true, "open", true)).toBe("held");
+    expect(micState(true, "muted", true)).toBe("muted");
+    expect(micState(true, "failed", true)).toBe("failed");
+    expect(micState(true, "reopening", true)).toBe("reconnecting");
+    expect(micState(true, null, true)).toBe("reconnecting");
+    expect(micState(false, "open", true)).toBe("off");
+    expect(micState(true, "open", false)).toBe("live");
+    expect(micView("held", { shown: -14, peak: -9 })).toMatchObject({ lit: 0, readout: null, valueText: "Held", word: "Held", mark: null, tip: TIP_MIC_HELD });
+  });
+
   test("live: lit cells, the peak mark, the readout and the value of the meter", () => {
     const view = micView("live", { shown: -14, peak: -9 });
     expect(view).toMatchObject({ lit: 23, peakCell: 26, readout: "-9 dB", loud: false, valueNow: -9, valueText: "-9 dB", word: "", mark: null, tip: TIP_MIC_LIVE });
@@ -86,7 +97,7 @@ describe("the states (spec section 25.6, way 2)", () => {
   });
 
   test("each state with no sound: no cell, no readout, no Loud, the value -60 and the word", () => {
-    const words = { muted: ["Muted", "warning"], reconnecting: ["Reconnecting", "wait"], failed: ["Cannot open", "fail"], off: ["Off", null] } as const;
+    const words = { muted: ["Muted", "warning"], reconnecting: ["Reconnecting", "wait"], failed: ["Cannot open", "fail"], held: ["Held", null], off: ["Off", null] } as const;
     for (const [state, [word, mark]] of Object.entries(words)) {
       const view = micView(state as keyof typeof words, { shown: -3, peak: -1 });
       expect(view).toMatchObject({ lit: 0, peakCell: 0, readout: null, loud: false, valueNow: -60, valueText: word, word, mark });

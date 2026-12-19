@@ -15,10 +15,11 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use crossbeam_channel::{Receiver, Sender, select};
+use fn8_audio::TalkSwitch;
 use fn8_capture::{CaptureTarget, SyntheticMode, game_window, qpc_now};
 use fn8_encode::{PipelineStats, RegionTap};
 use fn8_highlights::{ClipPlan, GameDetector, LogOnly, SAMPLE_INTERVAL, Switches, detector_for};
-use fn8_input::{FULLSCREEN_SLACK_PX, GameWatcher, HotkeyKeys, HotkeyListener, KeyRole, Rect};
+use fn8_input::{FULLSCREEN_SLACK_PX, GameWatcher, HotkeyKeys, HotkeyListener, Rect};
 use fn8_library::{Library, LibraryError};
 use fn8_media::{TrackRing, write_tracks};
 use fn8_ring::{PacketRing, RingStats};
@@ -27,7 +28,7 @@ use fn8_types::Ticks;
 use fn8_types::config::{AudioSource, CaptureMode, GamesConfig};
 use fn8_types::events::{GameEvent, InputEvent, RecorderState};
 use fn8_types::highlight::DetectionState;
-use fn8_types::ipc::{BufferHealth, Event, PressResult, Request, Screen, Status};
+use fn8_types::ipc::{BufferHealth, Event, PressResult, Request, Screen, Status, TestKey};
 use fn8_types::tracks::tracks_path;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
@@ -224,6 +225,11 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     let (input_tx, input_rx) = crossbeam_channel::unbounded();
     let hotkey = HotkeyListener::start(hotkeys(&settings), input_tx)
         .context("the save key listener does not start")?;
+    // The push-to-talk state: the wake thread sets the key, the audio thread of each capture
+    // reads it (WP-MD5). It is on only for a key that the listener watches: a push-to-talk key
+    // on the main key of the save key or of the long key is ignored, and must not mute the mic.
+    let talk = Arc::new(TalkSwitch::new());
+    talk.reset(hotkeys(&settings).talk_key().is_some());
     // Unbounded: the watcher drops events when a bounded channel is full.
     let (game_tx, game_rx) = crossbeam_channel::unbounded();
     let watcher = if settings.synthetic {
@@ -235,6 +241,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         ctrl_rx,
         input_rx,
         game_rx,
+        Arc::clone(&talk),
         event_tx.clone(),
         Arc::clone(&wake),
     )?;
@@ -354,7 +361,8 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         ipc,
         last_sent: None,
         hotkey_test_until: None,
-        hotkey_test_key: KeyRole::Save,
+        hotkey_test_key: TestKey::Save,
+        talk,
         bookmarks: Bookmarks::default(),
         presses: PressLog::default(),
         pending_rebuild: false,
@@ -808,11 +816,13 @@ enum BufferTarget {
     Game(ArmedGame),
 }
 
-/// The keys of `settings` for the listener: the save key, the long key and the mark key.
+/// The keys of `settings` for the listener: the save key, the long key, the push-to-talk key
+/// and the mark key.
 fn hotkeys(settings: &RunSettings) -> HotkeyKeys {
     HotkeyKeys {
         save: settings.save_key,
         long: settings.long_key,
+        talk: settings.audio.talk_chord(),
         bookmark: settings.bookmark_key,
     }
 }
@@ -825,6 +835,11 @@ enum MainEvent {
     SaveKey {
         time: Ticks,
         long: bool,
+    },
+    /// The push-to-talk key went down (`down`) or up. The wake thread already set the
+    /// [`TalkSwitch`]; the main loop runs the key test and sends the status.
+    Talk {
+        down: bool,
     },
     /// A press of the mark key at `time` (WP-MD6).
     BookmarkKey {
@@ -968,7 +983,7 @@ impl PressTarget for SaveKeyPress<'_> {
     }
 
     fn take_key_test(&mut self, long: bool) -> bool {
-        let key = if long { KeyRole::Long } else { KeyRole::Save };
+        let key = if long { TestKey::Long } else { TestKey::Save };
         self.ctrl.take_key_test(key)
     }
 
@@ -1026,9 +1041,13 @@ struct LiveController {
     last_sent: Option<Status>,
     /// The end of a running key test.
     hotkey_test_until: Option<Instant>,
-    /// The key of the running key test (`Request::TestHotkey`): the save key, the long key or
-    /// the mark key.
-    hotkey_test_key: KeyRole,
+    /// The key of the running key test (`Request::TestHotkey`): the save key, the long key,
+    /// the push-to-talk key or the mark key.
+    hotkey_test_key: TestKey,
+    /// The push-to-talk state of the microphone (WP-MD5): on while `audio.push_to_talk_vk` is
+    /// set, and the key state from the listener. Each live audio capture gates its
+    /// microphone with it.
+    talk: Arc<TalkSwitch>,
     /// The presses of the save key: the last one goes to the app (`Status::last_press`).
     presses: PressLog,
     /// The presses of the mark key (WP-MD6): each save takes the ones inside its clip.
@@ -1150,6 +1169,7 @@ impl LiveController {
             AudioInput::Live {
                 config: self.settings.audio.clone(),
                 game_pid: armed.map(|(pid, _)| pid),
+                talk: Arc::clone(&self.talk),
             }
         };
         // The tap is off before the change, so that one detector never gets the pictures of
@@ -1928,7 +1948,7 @@ impl LiveController {
 
     /// Ends a running key test of the app for `key`. True when one ran for that key: the press
     /// belongs to it, and the app learns of it. A test of another key stays.
-    fn take_key_test(&mut self, key: KeyRole) -> bool {
+    fn take_key_test(&mut self, key: TestKey) -> bool {
         if self.hotkey_test_until.is_some() && self.hotkey_test_key == key {
             self.hotkey_test_until = None;
             true
@@ -1946,7 +1966,7 @@ impl LiveController {
         let Some(key) = self.settings.bookmark_key else {
             return;
         };
-        if self.take_key_test(KeyRole::Bookmark) {
+        if self.take_key_test(TestKey::Bookmark) {
             self.send_event(Event::HotkeyPressed);
             say!(
                 "Mark key {} pressed: the key test of the app took it.",
@@ -2051,6 +2071,7 @@ impl LiveController {
             version: self.version.clone(),
             highlights: self.detection.status(),
             disk: self.disk.status(),
+            mic_held: self.talk.mic_held(),
         }
     }
 
@@ -2200,6 +2221,17 @@ impl LiveController {
         }
     }
 
+    /// An edge of the push-to-talk key (`down`, else up). The wake thread already set
+    /// `talk`, so the microphone follows without the main loop. A running test of that key
+    /// takes its key-down. The status with the new `mic_held` goes out at the end of the
+    /// loop turn.
+    fn on_talk(&mut self, down: bool) {
+        if down && self.take_key_test(TestKey::Talk) {
+            self.send_event(Event::HotkeyPressed);
+            say!("Push-to-talk test: fn8 received the key.");
+        }
+    }
+
     /// Answers one input of the IPC server.
     fn on_ipc(&mut self, input: IpcInput, tray_model: &mut TrayStateMachine, tray: Option<&Tray>) {
         let request = match input {
@@ -2233,15 +2265,9 @@ impl LiveController {
                     self.send_event(Event::Error { message });
                 }
             }
-            Request::TestHotkey { long, bookmark } => {
+            Request::TestHotkey { key } => {
                 self.hotkey_test_until = Some(Instant::now() + HOTKEY_TEST);
-                self.hotkey_test_key = if bookmark {
-                    KeyRole::Bookmark
-                } else if long {
-                    KeyRole::Long
-                } else {
-                    KeyRole::Save
-                };
+                self.hotkey_test_key = key;
             }
             Request::CancelHotkeyTest => self.hotkey_test_until = None,
             Request::Quit => {
@@ -2269,6 +2295,22 @@ impl LiveController {
         let plan = ReloadPlan::between(&self.settings, &new);
         if plan.reopen_library {
             self.library = Arc::new(open_library(&new).map_err(|e| format!("{e:#}"))?);
+        }
+        // The push-to-talk switch follows the new key BEFORE the listener gets it: a key-down of
+        // the new key right after `set_keys` must find the switch on (and an old held key ends
+        // through the listener's `TalkUp`). The listener ignores a key on the main key of
+        // another key, so the switch follows the key that the listener watches.
+        let talk_key = hotkeys(&new).talk_key();
+        if talk_key != hotkeys(&self.settings).talk_key() {
+            self.talk.reset(talk_key.is_some());
+            say!(
+                "Push to talk: {}.",
+                match (talk_key, new.audio.talk_chord()) {
+                    (Some(key), _) => key.label(),
+                    (None, Some(key)) => format!("{} is ignored, another key uses it", key.label()),
+                    (None, None) => "off".to_owned(),
+                }
+            );
         }
         if plan.save_key
             && let Some(hotkey) = &self.hotkey
@@ -2612,6 +2654,7 @@ fn main_loop(
                         say!("{line}");
                     }
                 }
+                MainEvent::Talk { down } => ctrl.on_talk(down),
                 MainEvent::BookmarkKey { time } => ctrl.on_bookmark_key(time),
                 MainEvent::Game(event) => {
                     let cmd = ctrl.games.on_event(&event, Instant::now());
@@ -3012,7 +3055,8 @@ impl Drop for WakeEvent {
 }
 
 /// Bridges the read-only Ctrl+C, hotkey and game watcher channels onto [`MainEvent`] and wakes
-/// the Win32 message loop immediately whenever an event arrives.
+/// the Win32 message loop immediately whenever an event arrives. The edges of the push-to-talk
+/// key set `talk` here first, so the microphone does not wait for the main loop.
 struct WakeBridge {
     stop_tx: Option<Sender<()>>,
     thread: Option<JoinHandle<()>>,
@@ -3023,6 +3067,7 @@ impl WakeBridge {
         ctrl_rx: Receiver<()>,
         input_rx: Receiver<InputEvent>,
         game_rx: Receiver<GameEvent>,
+        talk: Arc<TalkSwitch>,
         event_tx: Sender<MainEvent>,
         wake: Arc<WakeEvent>,
     ) -> anyhow::Result<Self> {
@@ -3048,6 +3093,16 @@ impl WakeBridge {
                             }
                             Ok(InputEvent::LongKey { time }) => {
                                 let _ = event_tx.send(MainEvent::SaveKey { time, long: true });
+                                wake.signal();
+                            }
+                            Ok(InputEvent::TalkDown { .. }) => {
+                                talk.set_held(true);
+                                let _ = event_tx.send(MainEvent::Talk { down: true });
+                                wake.signal();
+                            }
+                            Ok(InputEvent::TalkUp { .. }) => {
+                                talk.set_held(false);
+                                let _ = event_tx.send(MainEvent::Talk { down: false });
                                 wake.signal();
                             }
                             Ok(InputEvent::BookmarkKey { time }) => {

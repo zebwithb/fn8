@@ -576,8 +576,7 @@ mod tests {
             let (mut tx, mut rx) = Client::connect_to(&name, CONNECT).unwrap().split();
             let mut conn = server.accept().unwrap();
             let test = Request::TestHotkey {
-                long: true,
-                bookmark: false,
+                key: fn8_types::ipc::TestKey::Long,
             };
             tx.send(&test).unwrap();
             assert_eq!(conn.recv().unwrap(), Some(test));

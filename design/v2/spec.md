@@ -559,6 +559,7 @@ Section 10.6 gives the tooltip of each row.
 | Audio | `Microphone` | Switch | `audio.microphone` |
 | Audio | `Mic device` | Select: `Default · <name>`, then each active input device by its full Windows name. Disabled while `Microphone` is off. A saved device that is not connected shows a warning mark and `Missing`. | `audio.microphone_device` (new, WP-A5) |
 | Audio | `Noise filter` | Switch. Disabled while `Microphone` is off. | `audio.noise_suppression` (new, WP-MD4) |
+| Audio | `Push to talk` | The key recorder of `Key` (WP-MD1): the key or `Off`, `Change`, then `Off` (only while a key is set) and `Test`. Disabled while `Microphone` is off. A key on the main key of the save key or of the long key shows the info bar `Same key`. While a key is set and up, the row `Mic level` shows `Held` (gray, no mark). | `audio.push_to_talk_vk`, `audio.push_to_talk_mods` (new, WP-MD5) |
 | Audio | `Loudness` | Switch | `audio.normalize` (new) |
 | Audio | `Balance` | Switch | `audio.balance` (new, WP-A8) |
 | Save | `Key` | The key, `Change`, `Test` | `hotkey.save_vk` |
@@ -804,6 +805,7 @@ Section 21.4 adds the info bar `PC check failed` of Settings > `PC check`. Secti
 | Audio | `Mic device` | `Default · <name>`, `Missing` | `The microphone that fn8 adds to each clip.` When missing: `This microphone is not connected, so fn8 records the default device.` |
 | Audio | `Mic level` (proposal, section 25) | `Loud`, `Muted`, `Reconnecting`, `Cannot open`, `Buffer off`, `Off`, `Not running`, the level (data: `-9 dB`) | One tooltip for each state: section 25.6. |
 | Audio | `Noise filter` | | `fn8 removes keyboard clicks, fans and room noise from the microphone.` |
+| Audio | `Push to talk` | `Change`, `Off`, `Test`, `Cancel`, `Same key`, `Held` | `Clips get the microphone only while you hold this key, and the game also receives it.` While listening: `Press a key, Ctrl and a key, or a mouse side button.` With `Microphone` off: `Microphone is off, so clips have no voice.` `Mic level` in the state `Held`: `Push to talk is set, so clips get the microphone only while its key is held.` |
 | Audio | `Loudness` | | `fn8 sets each saved clip to a common loudness.` While `Balance` is on: `Balance already sets the loudness of each clip.` |
 | Audio | `Balance` | | `fn8 makes the game, the voices and the music about equally loud in each saved clip.` |
 | Save | `Key` | `Change`, `Test`, `Cancel` | `The game also receives this key.` |

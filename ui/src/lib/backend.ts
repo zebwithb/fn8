@@ -76,7 +76,7 @@ export interface Backend {
   /** Selects `Off`, `Auto` or `On` (`Request::SetBufferMode`): the 3 cells of the top bar and `Retry` of `No video`. */
   setBufferMode(mode: BufferMode): Promise<Status>;
   saveNow(): Promise<void>;
-  /** The key test of `key` (default: the save key). The recorder takes the next press of that key and does not save or mark. */
+  /** The key test of `key` (default: the save key): the save key, the long key, the push-to-talk key or the mark key. The recorder takes the next press of that key and does not save or mark. */
   testHotkey(key?: TestKey): Promise<HotkeyTestResult>;
   isFirstRun(): Promise<boolean>;
   completeFirstRun(limitBytes: number): Promise<Config>;

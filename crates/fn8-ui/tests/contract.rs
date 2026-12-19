@@ -1029,6 +1029,8 @@ fn old_settings_survive_the_advanced_settings() {
             "audio.balance",
             "audio.music",
             "audio.noise_suppression",
+            "audio.push_to_talk_mods",
+            "audio.push_to_talk_vk",
             "capture.desktop",
             "clip.long_seconds",
             "clip.resolution",
@@ -1214,6 +1216,13 @@ fn fixtures_match_the_rust_types() {
                         free_bytes: 412_000_000,
                     },
                 }),
+                ..status.clone()
+            }),
+        },
+        // WP-MD5: push-to-talk is set and its key is up: the microphone of a clip is silent.
+        UiEvent::Status {
+            status: Some(Status {
+                mic_held: true,
                 ..status.clone()
             }),
         },

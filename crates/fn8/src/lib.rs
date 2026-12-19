@@ -37,11 +37,13 @@
 //!   audio restart, library, save key, ring length). `RunSettings::ring_seconds`: the packet
 //!   ring keeps `max(clip.seconds, clip.long_seconds)` while a long key is set (WP-MD1); the
 //!   track ring keeps the clip length, so a long clip has the mixed sound only.
-//! - `recorder::start_audio_capture(audio: &AudioConfig, game_pid, sink, tracks) -> Result<Option<AudioCapture>, AudioError>`:
+//! - `recorder::start_audio_capture(audio: &AudioConfig, game_pid, talk: &Arc<TalkSwitch>, sink, tracks) -> Result<Option<AudioCapture>, AudioError>`:
 //!   the one place that turns the audio settings into a live capture: a `fn8_audio::AudioPlan`
 //!   with the game (or each app on its own, WP-A6), `discord_voice`, `music` and
 //!   `microphone`. Each source also goes on its own into `tracks` (`fn8_audio::TrackSink`,
-//!   WP-A4).
+//!   WP-A4). `talk` is the push-to-talk switch of the run (WP-MD5): the wake thread sets it
+//!   at each edge of the push-to-talk key, a reload turns it on or off, and the gate of the
+//!   microphone reads it, so a change needs no new capture. `Status::mic_held` shows it.
 //! - `game::GameController`: pure arming rules. `new(games, BufferRules { desktop }, mode,
 //!   starter)`, `on_event(&GameEvent) -> Option<GameCommand>` (`Arm`, `Switch`, `Disarm` of
 //!   an `ArmedGame { pid, hwnd, exe }`), `set_mode(BufferMode)` (`Off`, `Auto`, `On`: the 3

@@ -7,7 +7,7 @@
   import Help from "../components/Help.svelte";
   import Icon from "../components/Icon.svelte";
   import InfoBar from "../components/InfoBar.svelte";
-  import KeyRecorder, { type Chord } from "../components/KeyRecorder.svelte";
+  import KeyRecorder from "../components/KeyRecorder.svelte";
   import KeysList from "../components/KeysList.svelte";
   import Mark, { type MarkKind } from "../components/Mark.svelte";
   import MicLevel from "../components/MicLevel.svelte";
@@ -19,7 +19,7 @@
   import Switch from "../components/Switch.svelte";
   import UpdateBar from "../components/UpdateBar.svelte";
   import { newEdits } from "../edits";
-  import { chordLabel, clipLength, format, gb, isFunctionKey, limitMb, mbps, VK_XBUTTON1, VK_XBUTTON2, versionText } from "../format";
+  import { chordLabel, clipLength, format, gb, isFunctionKey, keyClash, KEY_ROLES, type KeyChord, type KeyRole, limitMb, mbps, VK_XBUTTON1, VK_XBUTTON2, versionText } from "../format";
   import { FOLDER_TITLE, LogExporter, type LogExportView, LOGS_TIP, pressTime, pressView, shortPath, zipText } from "../logs";
   import { TIP_MICROPHONE } from "../mic_level";
   import PcFindings from "../components/PcFindings.svelte";
@@ -136,16 +136,12 @@
   let storageFolder = $state("");
 
   type KeyNotice = { kind: "ok" | "warning" | "error"; title: string; detail?: string; tip: string; retry?: boolean };
-  /** The 3 keys of Settings > Save: the save key (`Key`), the long key (`Long key`) and the mark key (`Mark key`, WP-MD6). */
-  type KeyRole = "save" | "long" | "bookmark";
-  /** The name of each key in a tooltip. */
-  const KEY_NAMES: Record<KeyRole, string> = { save: "save key", long: "long key", bookmark: "mark key" };
-  /** The row whose key recorder waits for a new key: one at a time, so 2 rows never take the same press. */
+  /** The row whose key recorder waits for a new key (`Key`, `Long key`, `Mark key`, `Push to talk`): one at a time, so 2 rows never take the same press. */
   let listeningRole = $state<KeyRole | null>(null);
   /** The key whose test runs. */
   let testing = $state<KeyRole | null>(null);
   /** The last notice of each key row. */
-  let notices = $state<Record<KeyRole, KeyNotice | null>>({ save: null, long: null, bookmark: null });
+  let notices = $state<Record<KeyRole, KeyNotice | null>>({ save: null, long: null, talk: null, bookmark: null });
   /** A program that also uses F8, and the row whose key is F8 alone. */
   let clash = $state<{ program: string; role: KeyRole } | null>(null);
 
@@ -323,21 +319,21 @@
     void update((next) => (next.clip.limit_bytes = value * 1_000_000), true);
   }
 
-  /** The chord of each key row (`vk` 0: no key). */
-  function chordOf(role: KeyRole): Chord {
-    const hotkey = config!.hotkey;
-    if (role === "save") return { vk: hotkey.save_vk, mods: hotkey.save_mods };
-    if (role === "long") return { vk: hotkey.long_vk, mods: hotkey.long_mods };
-    return { vk: hotkey.bookmark_vk, mods: hotkey.bookmark_mods };
+  /** The keys of the config, `vk` 0 for a key that is not set. */
+  function keysOf(c: Config): Record<KeyRole, KeyChord> {
+    return {
+      save: { vk: c.hotkey.save_vk, mods: c.hotkey.save_mods },
+      long: { vk: c.hotkey.long_vk, mods: c.hotkey.long_mods },
+      talk: { vk: c.audio.push_to_talk_vk, mods: c.audio.push_to_talk_mods },
+      bookmark: { vk: c.hotkey.bookmark_vk, mods: c.hotkey.bookmark_mods },
+    };
   }
 
   /** The row whose key is F8 alone (the default key of Medal too): the save key first. */
   const f8Role = $derived.by<KeyRole | null>(() => {
     if (!config) return null;
-    return (["save", "long", "bookmark"] as const).find((role) => {
-      const chord = chordOf(role);
-      return chord.vk === 0x77 && chord.mods === 0;
-    }) ?? null;
+    const keys = keysOf(config);
+    return KEY_ROLES.find((role) => keys[role].vk === 0x77 && keys[role].mods === 0) ?? null;
   });
 
   $effect(() => {
@@ -362,61 +358,56 @@
     );
   });
 
-  function setNotice(role: KeyRole, notice: KeyNotice | null) {
-    notices[role] = notice;
-  }
-
-  /** The key recorder of `role` starts (`on`) or stops listening. A start stops the other recorders and clears the notices of each row. */
+  /** The key recorder of `role` starts (`on`) or stops listening. A start stops the other recorders and clears the notices of all key rows. */
   function listen(role: KeyRole, on: boolean) {
     if (on) {
       listeningRole = role;
-      notices = { save: null, long: null, bookmark: null };
+      notices = { save: null, long: null, talk: null, bookmark: null };
     } else if (listeningRole === role) listeningRole = null;
   }
 
-  /** `Test` of the row `Key`, `Long key` or `Mark key`: the recorder takes the next press of that key and does not save or mark. */
+  /** The name of each key in the tooltips of the info bar `Same key`. */
+  const KEY_NAMES: Record<KeyRole, string> = { save: "The save key", long: "The long key", talk: "Push to talk", bookmark: "The mark key" };
+
+  /** `Test` of the row `Key`, `Long key`, `Mark key` or `Push to talk`: the recorder takes the next press of that key and does not save or mark. */
   async function testKey(role: KeyRole = "save") {
     if (!config || testing) return;
     listeningRole = null;
     testing = role;
-    setNotice(role, null);
+    notices[role] = null;
     try {
       const result = await backend.testHotkey(role);
-      setNotice(
-        role,
-        result.pressed
-          ? { kind: "ok", title: `${result.key_name} works`, tip: "fn8 received the key and played the save sound." }
-          : { kind: "warning", title: "No key", detail: result.key_name, tip: "If the game runs as administrator, fn8 cannot see the key.", retry: true },
-      );
+      notices[role] = result.pressed
+        ? {
+            kind: "ok",
+            title: `${result.key_name} works`,
+            tip: role === "talk" ? "fn8 received the key, so the microphone records while it is held." : "fn8 received the key and played the save sound.",
+          }
+        : { kind: "warning", title: "No key", detail: result.key_name, tip: "If the game runs as administrator, fn8 cannot see the key.", retry: true };
     } catch (err) {
       showSnack({ icon: "cross", text: errorText(err) === "the recorder is not running" ? "Not running" : "Failed" });
     }
     testing = null;
   }
 
-  /** A key of the key recorder of `role`: a key that another row uses is refused; a letter or digit alone gets a warning. */
-  function pickKey(role: KeyRole, chord: Chord) {
+  /** A key of the key recorder of `role`: a key that another row uses is refused (`keyClash`); a letter or digit alone gets a warning, except for push to talk. */
+  function pickKey(role: KeyRole, chord: KeyChord) {
     if (!config) return;
-    const other = (["save", "long", "bookmark"] as const).find((r) => {
-      const used = chordOf(r);
-      return r !== role && used.vk !== 0 && used.vk === chord.vk && used.mods === chord.mods;
-    });
+    const other = keyClash(role, chord, keysOf(config));
     if (other) {
-      setNotice(role, {
+      notices[role] = {
         kind: "error",
         title: "Same key",
         detail: chordLabel(chord.vk, chord.mods),
-        tip: `The ${KEY_NAMES[other]} already uses this key, so pick a different one.`,
-      });
+        tip: `${KEY_NAMES[other]} already uses this key, so pick a different one.`,
+      };
       return;
     }
     const mouse = chord.vk === VK_XBUTTON1 || chord.vk === VK_XBUTTON2;
-    setNotice(
-      role,
-      chord.mods === 0 && !mouse && !isFunctionKey(chord.vk)
+    notices[role] =
+      role !== "talk" && chord.mods === 0 && !mouse && !isFunctionKey(chord.vk)
         ? { kind: "warning", title: "Game key", detail: chordLabel(chord.vk, chord.mods), tip: "Games and chat use this key, so a function key or Ctrl is safer." }
-        : null,
-    );
+        : null;
     void update((c) => {
       if (role === "save") {
         c.hotkey.save_vk = chord.vk;
@@ -424,27 +415,33 @@
       } else if (role === "long") {
         c.hotkey.long_vk = chord.vk;
         c.hotkey.long_mods = chord.mods;
-      } else {
+      } else if (role === "bookmark") {
         c.hotkey.bookmark_vk = chord.vk;
         c.hotkey.bookmark_mods = chord.mods;
+      } else {
+        c.audio.push_to_talk_vk = chord.vk;
+        c.audio.push_to_talk_mods = chord.mods;
       }
     });
   }
 
   function reservedKey(role: KeyRole, key: string) {
-    setNotice(role, { kind: "error", title: "Key not permitted", detail: key, tip: "Esc, Enter, Space and Tab control the UI, so fn8 cannot use them." });
+    notices[role] = { kind: "error", title: "Key not permitted", detail: key, tip: "Esc, Enter, Space and Tab control the UI, so fn8 cannot use them." };
   }
 
-  /** `Off` of the row `Long key` (the rings keep the clip length again) or `Mark key`. */
-  function keyOff(role: "long" | "bookmark") {
-    setNotice(role, null);
+  /** `Off` of the row `Long key` (the rings keep the clip length again), `Mark key` or `Push to talk` (the microphone records all the time again). */
+  function keyOff(role: "long" | "bookmark" | "talk") {
+    notices[role] = null;
     void update((c) => {
       if (role === "long") {
         c.hotkey.long_vk = 0;
         c.hotkey.long_mods = 0;
-      } else {
+      } else if (role === "bookmark") {
         c.hotkey.bookmark_vk = 0;
         c.hotkey.bookmark_mods = 0;
+      } else {
+        c.audio.push_to_talk_vk = 0;
+        c.audio.push_to_talk_mods = 0;
       }
     });
   }
@@ -601,12 +598,17 @@
   </div>
 {/snippet}
 
-<!-- The info bar under the row `Key` or `Long key`: the last notice of the row, else `F8 clash` for the row whose key is F8 alone. -->
+<!-- The info bar under the row `Key`, `Long key`, `Mark key` or `Push to talk`: the last notice of the row, else `F8 clash` for the row whose key is F8 alone. -->
 {#snippet keyInfo(role: KeyRole, notice: KeyNotice | null)}
   {#if notice}
     <InfoBar kind={notice.kind} title={notice.title} detail={notice.detail} tip={notice.tip}>
       {#snippet actions()}
-        {#if notice.retry}<button class="btn" type="button" aria-label={role === "save" ? undefined : `Retry ${KEY_NAMES[role]}`} onclick={() => testKey(role)}>Retry</button>{/if}
+        {#if notice.retry}<button
+            class="btn"
+            type="button"
+            aria-label={role === "save" ? undefined : `Retry ${role === "long" ? "long key" : role === "talk" ? "push to talk" : "mark key"}`}
+            onclick={() => testKey(role)}>Retry</button
+          >{/if}
       {/snippet}
     </InfoBar>
   {:else if clash?.role === role}
@@ -876,6 +878,7 @@
           {/snippet}
           {@render row("Pointer", "Shows the mouse pointer in the clip.", pointer)}
         {:else if current === "Audio"}
+          {@const talkOn = c.audio.push_to_talk_vk !== 0}
           {#snippet source()}
             <Segmented
               options={[
@@ -921,7 +924,12 @@
             micMissing ? "This microphone is not connected, so fn8 records the default device." : "The microphone that fn8 adds to each clip.",
             micDevice,
           )}
-          <MicLevel microphone={c.audio.microphone} device={c.audio.microphone_device} filter={c.audio.noise_suppression} />
+          <MicLevel
+            microphone={c.audio.microphone}
+            device={c.audio.microphone_device}
+            filter={c.audio.noise_suppression}
+            held={talkOn && (app.status?.mic_held ?? false)}
+          />
           {#snippet noiseFilter()}
             <Switch
               aria="Noise filter"
@@ -931,6 +939,44 @@
             />
           {/snippet}
           {@render row("Noise filter", "fn8 removes keyboard clicks, fans and room noise from the microphone.", noiseFilter)}
+          {#snippet talkKey()}
+            <KeyRecorder
+              vk={c.audio.push_to_talk_vk}
+              mods={c.audio.push_to_talk_mods}
+              bind:listening={() => listeningRole === "talk", (on) => listen("talk", on)}
+              busy={testing === "talk"}
+              disabled={!c.audio.microphone}
+              name="push to talk"
+              onpick={(chord) => pickKey("talk", chord)}
+              onreserved={(name) => reservedKey("talk", name)}
+            >
+              {#snippet actions()}
+                {#if listeningRole !== "talk"}
+                  <!-- The keycap says `Off` while no key is set, so the button `Off` shows only while one is set. -->
+                  {#if talkOn}<button class="btn" type="button" aria-label="Push to talk off" disabled={!c.audio.microphone} onclick={() => keyOff("talk")}
+                      >Off</button
+                    >{/if}
+                  <button
+                    class="btn"
+                    type="button"
+                    aria-label="Test push to talk"
+                    disabled={!talkOn || !c.audio.microphone || testing !== null || !app.status}
+                    onclick={() => testKey("talk")}>Test</button
+                  >
+                {/if}
+              {/snippet}
+            </KeyRecorder>
+          {/snippet}
+          {@render row(
+            "Push to talk",
+            listeningRole === "talk"
+              ? "Press a key, Ctrl and a key, or a mouse side button."
+              : c.audio.microphone
+                ? "Clips get the microphone only while you hold this key, and the game also receives it."
+                : "Microphone is off, so clips have no voice.",
+            talkKey,
+          )}
+          {@render keyInfo("talk", notices.talk)}
           {#snippet loudness()}
             <Switch
               aria="Loudness"

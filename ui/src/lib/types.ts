@@ -35,6 +35,8 @@ export interface Status {
   highlights: HighlightsStatus;
   /** The free space of the drive of the clip folder (WP-MD2); an older recorder sends no field (read it as `ok`). */
   disk?: DiskStatus;
+  /** Push-to-talk is set and its key is up, so the microphone of a clip is silent (WP-MD5): the row Mic level shows `Held`. An older recorder sends no field (read it as `false`). */
+  mic_held?: boolean;
 }
 
 /** fn8_types::ipc::DiskState: `low` under 5 GB free; `full` under the next clip plus 500 MB, and a save does not start. */
@@ -286,6 +288,10 @@ export interface AudioConfig {
   balance: boolean;
   /** Run the noise filter on the microphone before its track and the mix. Off by default. */
   noise_suppression: boolean;
+  /** Push-to-talk (WP-MD5): Windows virtual-key code of the key, or 5 and 6 for the mouse side buttons; the microphone reaches the clip only while it is held. 0: off, the microphone records all the time. */
+  push_to_talk_vk: number;
+  /** The modifiers of the push-to-talk key: Ctrl 1, Alt 2, Shift 4, Win 8. */
+  push_to_talk_mods: number;
 }
 
 /** fn8_types::config::HotkeyConfig */
@@ -804,8 +810,8 @@ export interface DeletedClip {
   can_undo: boolean;
 }
 
-/** fn8_ui::TestKey: the key of a key test (the rows Key, Long key and Mark key). */
-export type TestKey = "save" | "long" | "bookmark";
+/** fn8_types::ipc::TestKey: the key of a key test (the rows Key, Long key, Mark key and Push to talk). */
+export type TestKey = "save" | "long" | "talk" | "bookmark";
 
 /** fn8_ui::HotkeyTestResult */
 export interface HotkeyTestResult {

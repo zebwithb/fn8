@@ -1328,13 +1328,11 @@ impl RecorderLink {
         }
     }
 
-    /// Ask the recorder for one press of `key`. `true`: it came.
+    /// Ask the recorder for one press of `key` (for the push-to-talk key: its next key-down).
+    /// `true`: it came.
     fn test_hotkey(&self, key: TestKey) -> Result<bool, BackendError> {
         let presses = lock(&self.shared.0).hotkey_presses;
-        self.send(&Request::TestHotkey {
-            long: key == TestKey::Long,
-            bookmark: key == TestKey::Bookmark,
-        })?;
+        self.send(&Request::TestHotkey { key })?;
         let (mutex, answer) = &*self.shared;
         let pressed = {
             let (state, _) = answer
@@ -1888,6 +1886,7 @@ mod tests {
                 version: String::new(),
                 highlights: fn8_types::highlight::HighlightsStatus::default(),
                 disk: fn8_types::ipc::DiskStatus::default(),
+                mic_held: false,
             };
             while let Some(request) = conn.recv().unwrap() {
                 match request {

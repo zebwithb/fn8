@@ -107,8 +107,9 @@ pub trait Backend: Send + Sync {
     /// Ask the recorder to save the current ring buffer immediately.
     fn save_now(&self) -> Result<(), BackendError>;
 
-    /// Run a hotkey test press check for `key`: the save key, the long key or the mark key.
-    /// The recorder takes the next press of that key as the test press.
+    /// Run a key test for `key`: the save key, the long key, the push-to-talk key or the mark
+    /// key. The recorder takes the next press of that key as the test press (for the
+    /// push-to-talk key: its next key-down).
     fn test_hotkey(&self, key: TestKey) -> Result<HotkeyTestResult, BackendError>;
 
     /// Return whether the first-run wizard should be shown.
@@ -406,8 +407,8 @@ pub trait Backend: Send + Sync {
     }
 }
 
-/// The key that a key test checks: the save key, the long key or the mark key. An error when
-/// the long key or the mark key is tested and not set.
+/// The key that a key test checks. An error when the long key, the push-to-talk key or the
+/// mark key is tested while it is not set.
 pub(crate) fn key_to_test(config: &Config, key: TestKey) -> Result<KeyChord, BackendError> {
     match key {
         TestKey::Save => Ok(config.hotkey.save_chord()),
@@ -415,6 +416,10 @@ pub(crate) fn key_to_test(config: &Config, key: TestKey) -> Result<KeyChord, Bac
             .hotkey
             .long_chord()
             .ok_or_else(|| BackendError::InvalidInput("no long key is set".into())),
+        TestKey::Talk => config
+            .audio
+            .talk_chord()
+            .ok_or_else(|| BackendError::InvalidInput("no push-to-talk key is set".into())),
         TestKey::Bookmark => config
             .hotkey
             .bookmark_chord()
@@ -1593,6 +1598,7 @@ pub fn sample_status() -> Status {
             state: fn8_types::ipc::DiskState::Ok,
             free_bytes: 412_300_000_000,
         },
+        mic_held: false,
     }
 }
 

@@ -119,6 +119,8 @@ export const SCENARIOS = [
   "export-failed",
   "no-smooth",
   "mic-missing",
+  // Settings > Audio, push-to-talk (WP-MD5): the key V is set and up, so the row Mic level shows Held.
+  "talk-held",
   "no-av1",
   "update",
   "updated",
@@ -538,6 +540,8 @@ export class MockBackend implements Backend {
   private removedVoices: { at: number; voices: VoiceInfo[] } | null = null;
   /** The detection that stopped (`highlights-lost`), until the user turns the game or the highlights off. */
   private lost: LostDetection | null = null;
+  /** The push-to-talk key of the mock recorder is held (`setTalkKey`). */
+  private talkDown = false;
   /** The games with a detector (fn8_ui::backend::mock_highlight_games). */
   private detectors: HighlightGame[] = MOCK_HIGHLIGHT_GAMES;
   /** The cached picture of each clip that has one (the `thumbs` hook only). */
@@ -580,6 +584,9 @@ export class MockBackend implements Backend {
       case "mic-missing":
         // A saved microphone that is not active now (unplugged).
         this.config.audio.microphone_device = "{0.0.1.00000000}.{fn8-unplugged-mic}";
+        break;
+      case "talk-held":
+        this.config.audio.push_to_talk_vk = 0x56;
         break;
       case "no-av1":
         // A graphics card without an AV1 encoder: Fluid records H.264.
@@ -1155,6 +1162,7 @@ export class MockBackend implements Backend {
     if (this.state === null || this.state.state === "error") return;
     const wanted = this.games.wanted();
     const game = wanted === "desktop" ? null : wanted;
+    const talkVk = this.config.audio.push_to_talk_vk;
     this.state = {
       ...this.state,
       state: wanted === null ? "off" : "buffering",
@@ -1163,6 +1171,8 @@ export class MockBackend implements Backend {
       watching: wanted === null && this.games.mode === "auto",
       health: { kind: wanted === null ? "idle" : "ok" },
       buffer_mode: this.games.mode,
+      // The recorder watches the push-to-talk key only when it is not on the main key of the save key or of the long key (fn8_input::HotkeyKeys::talk_key).
+      mic_held: talkVk !== 0 && talkVk !== this.config.hotkey.save_vk && talkVk !== this.config.hotkey.long_vk && !this.talkDown,
     };
     this.state.highlights = highlightsStatus(this.config.highlights, this.state.game, this.lost, this.detectors);
   }
@@ -1192,15 +1202,24 @@ export class MockBackend implements Backend {
 
   /**
    * Waits for a key of fn8 in this browser window, like the recorder waits for it in Windows: the save key, the long key or
-   * the mark key. As in the recorder, only a press of that key ends the test. A key without modifiers also counts with other modifiers.
+   * the push-to-talk key or the mark key (`key`). As in the recorder, only a press of that key ends the test. A key without
+   * modifiers also counts with other modifiers.
    */
   async testHotkey(key: TestKey = "save"): Promise<HotkeyTestResult> {
     this.recorder();
     const { hotkey } = this.config;
     if (key === "long" && hotkey.long_vk === 0) throw new Error("invalid input: no long key is set");
+    const { audio } = this.config;
+    if (key === "talk" && audio.push_to_talk_vk === 0) throw new Error("invalid input: no push-to-talk key is set");
     if (key === "bookmark" && hotkey.bookmark_vk === 0) throw new Error("invalid input: no mark key is set");
     const [vk, mods] =
-      key === "long" ? [hotkey.long_vk, hotkey.long_mods] : key === "bookmark" ? [hotkey.bookmark_vk, hotkey.bookmark_mods] : [hotkey.save_vk, hotkey.save_mods];
+      key === "talk"
+        ? [audio.push_to_talk_vk, audio.push_to_talk_mods]
+        : key === "long"
+          ? [hotkey.long_vk, hotkey.long_mods]
+          : key === "bookmark"
+            ? [hotkey.bookmark_vk, hotkey.bookmark_mods]
+            : [hotkey.save_vk, hotkey.save_mods];
     const result = (pressed: boolean): HotkeyTestResult => ({ pressed, vk, key_name: chordLabel(vk, mods) });
     if (typeof window === "undefined") return result(false);
     const matches = (pressed: number | null, held: number) => pressed === vk && (held === mods || mods === 0);
@@ -1225,6 +1244,14 @@ export class MockBackend implements Backend {
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("mousedown", onButton, true);
     return promise;
+  }
+
+  /** The push-to-talk key of the mock recorder goes down or up, as the recorder reports it (`Status::mic_held`). For the headless checks. */
+  setTalkKey(down: boolean) {
+    this.talkDown = down;
+    if (this.state === null) return;
+    this.syncRecorder();
+    this.emit({ type: "status", status: structuredClone(this.state) });
   }
 
   async isFirstRun(): Promise<boolean> {

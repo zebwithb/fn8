@@ -23,6 +23,7 @@
       },
       "last_press": null,
       "limit_bytes": 20000000,
+      "mic_held": false,
       "state": "off",
       "version": "0.1.240",
       "watching": true
@@ -52,6 +53,7 @@
       },
       "last_press": null,
       "limit_bytes": 20000000,
+      "mic_held": false,
       "state": "buffering",
       "version": "0.1.240",
       "watching": false
@@ -81,6 +83,7 @@
       },
       "last_press": null,
       "limit_bytes": 20000000,
+      "mic_held": false,
       "state": "buffering",
       "version": "0.1.240",
       "watching": false
@@ -110,6 +113,7 @@
       },
       "last_press": null,
       "limit_bytes": 20000000,
+      "mic_held": false,
       "state": "buffering",
       "version": "0.1.240",
       "watching": false
@@ -139,6 +143,7 @@
       },
       "last_press": null,
       "limit_bytes": 20000000,
+      "mic_held": false,
       "state": "buffering",
       "version": "0.1.240",
       "watching": false
@@ -168,6 +173,7 @@
       },
       "last_press": null,
       "limit_bytes": 20000000,
+      "mic_held": false,
       "state": "off",
       "version": "0.1.240",
       "watching": false
@@ -197,6 +203,7 @@
       },
       "last_press": null,
       "limit_bytes": 20000000,
+      "mic_held": false,
       "state": "saving",
       "version": "0.1.240",
       "watching": false
@@ -227,6 +234,7 @@
       },
       "last_press": null,
       "limit_bytes": 20000000,
+      "mic_held": false,
       "state": "buffering",
       "version": "0.1.240",
       "watching": false
@@ -257,6 +265,7 @@
       },
       "last_press": null,
       "limit_bytes": 20000000,
+      "mic_held": false,
       "state": "error",
       "version": "0.1.240",
       "watching": false
@@ -287,6 +296,7 @@
       },
       "last_press": null,
       "limit_bytes": 20000000,
+      "mic_held": false,
       "state": "error",
       "version": "0.1.240",
       "watching": false

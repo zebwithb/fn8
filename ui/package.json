@@ -21,7 +21,8 @@
     "thumbs-check": "bun run scripts/thumbs-check.ts",
     "nav-check": "bun run scripts/nav-check.ts",
     "preview-check": "bun run scripts/preview-check.ts",
-    "mic-check": "bun run scripts/mic-check.ts"
+    "mic-check": "bun run scripts/mic-check.ts",
+    "talk-check": "bun run scripts/talk-check.ts"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0"
