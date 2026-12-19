@@ -179,7 +179,9 @@
   let grabOffsetPx = 0;
 
   const totalSeconds = $derived(Math.max(1, Math.round(durationMs / 1000)));
-  const labels = $derived(Array.from({ length: Math.ceil(totalSeconds / 10) }, (_, index) => index * 10));
+  const labelStep = $derived(totalSeconds > 300 ? 60 : totalSeconds > 120 ? 30 : 10);
+  const labels = $derived(Array.from({ length: Math.ceil(totalSeconds / labelStep) }, (_, index) => index * labelStep));
+  const rulerTicks = $derived(totalSeconds > 120 ? Math.max(1, Math.round(totalSeconds / 5)) : totalSeconds);
   const percent = (ms: number) => `${(Math.min(Math.max(ms, 0), durationMs) / durationMs) * 100}%`;
   const frameMs = $derived(1000 / Math.max(fps, 1));
   const kept = $derived(keptSegments(edits));
@@ -477,6 +479,7 @@
   data-workspace={workspace ? "subtitles" : undefined}
   data-clip-lanes={workspace ? (workspace.clipUnfolded ? "unfolded" : "folded") : undefined}
   style:--seconds={totalSeconds}
+  style:--ruler-ticks={rulerTicks}
   style:--tl-top={workspace ? `${workspaceTop}px` : undefined}
 >
   <div class="tl-row tl-row--ruler">

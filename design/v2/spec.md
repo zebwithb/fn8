@@ -543,7 +543,7 @@ Section 10.6 gives the tooltip of each row.
 
 | Section | Row | Control | Config field |
 |---|---|---|---|
-| Clip | `Length` | Select: 15, 30, 45, 60, 90, 120 s | `clip.seconds` |
+| Clip | `Length` | Select: 15 s, 30 s, 45 s, 60 s, 90 s, 2 min, 3 min, 4 min, 5 min | `clip.seconds` |
 | Clip | `Limit` | Segments: `20 MB`, `50 MB`, `Custom`. `Custom` shows a number field and `MB`. With `Advanced` on: also `100 MB`, `500 MB` and `1 GB`, or `No limit` (section 15.4). | `clip.limit_bytes` |
 | Clip | `Resolution` | Segments: `Auto`, `720p`, `1080p`, `1440p`, `4K`. Then the output format as data: `1920 x 1080 · 60 fps` (section 15.3). | `clip.resolution` (new) |
 | Clip | `Profile` | Segments `Fluid`, `Sharp`, `Classic`, each with a help glyph. When the recorder reports no AV1 (`Status.encoder` has `(no AV1)`): a warning mark, `No AV1` and a help glyph before the segments. The output format moved to the row `Resolution`. | `clip.profile` |
