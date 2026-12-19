@@ -47,6 +47,7 @@
   "ui": {
     "theme": "dark",
     "motion": true,
+    "preview": true,
     "wait_for_game": true,
     "subtitle_style": null,
     "subtitles_workspace": {

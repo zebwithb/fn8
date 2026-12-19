@@ -1320,6 +1320,54 @@ button.thumb-cell.is-hover {
   display: block;
 }
 
+/* The status mark of a card (WP-MD3): Queued, Export 40%, Edited, Broken. Top left, at the right
+   of the select box while it shows. Broken is inverse; the export has a bar of its part. */
+.thumb-status {
+  top: 0;
+  left: 0;
+  gap: var(--space-1);
+  padding: 0 6px;
+  font: var(--font-caption-strong);
+  letter-spacing: var(--label-spacing);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.clip-card:hover .thumb-status,
+.clip-card.is-hover .thumb-status,
+.clip-card.is-focus .thumb-status,
+.clip-grid.is-selecting .thumb-status,
+.clip-card.is-selected .thumb-status {
+  left: calc(22px + var(--line));
+}
+
+.thumb-status[data-mark="broken"] {
+  /* Theme-independent: the mark sits on the black empty picture in both themes (review M3). */
+  background: var(--on-scrim);
+  color: var(--video-bg);
+}
+
+.thumb-status[data-mark="export"]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  height: var(--line-strong);
+  background: currentColor;
+  transform: scaleX(var(--progress, 0));
+  transform-origin: left;
+}
+
+/* The hover preview (WP-MD3): over the picture, visible from its first frame. */
+.thumb-preview {
+  opacity: 0;
+}
+
+.thumb-preview.is-started {
+  opacity: 1;
+}
+
 .card-body {
   min-width: 0;
   padding: var(--space-2) 10px 0;
