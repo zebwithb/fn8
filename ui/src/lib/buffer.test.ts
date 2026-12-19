@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import { bufferView, MODES, noVideoView, nowView, TEXT_AUTO, TEXT_OFF } from "./buffer";
 import bufferTable from "./fixtures/buffer_table.json";
+import { clipLength } from "./format";
 import { MockBackend } from "./mock";
 import type { BufferMode, Status } from "./types";
 
@@ -148,5 +149,25 @@ describe("the status text", () => {
     expect(nowView(await new MockBackend("auto").status()).kind).toBe("auto");
     expect(nowView(await new MockBackend("buffer-off").status()).kind).toBe("off");
     expect(nowView(await new MockBackend("no-games").status()).kind).toBe("auto");
+  });
+
+  test("clip lengths format as minutes from 2 min on", async () => {
+    expect([15, 30, 45, 60, 90, 120, 150, 180, 240, 300].map(clipLength)).toEqual([
+      "15 s",
+      "30 s",
+      "45 s",
+      "60 s",
+      "90 s",
+      "2 min",
+      "150 s",
+      "3 min",
+      "4 min",
+      "5 min",
+    ]);
+    const mock = new MockBackend("default");
+    const cfg = await mock.readConfig();
+    await mock.writeConfig({ ...cfg, clip: { ...cfg.clip, seconds: 300 } });
+    const view = bufferView(await mock.status(), await mock.readConfig());
+    expect([view.text, view.full]).toEqual(["Valorant · 5 min · 20 MB", "Buffering: Valorant, 5 min, 20 MB"]);
   });
 });

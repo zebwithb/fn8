@@ -90,6 +90,11 @@ export function seconds(ms: number): string {
   return `${(ms / 1000).toFixed(1)} s`;
 }
 
+/** Clip length: "30 s", "90 s", or whole minutes from 2 min on ("2 min", "5 min"). */
+export function clipLength(secs: number): string {
+  return secs >= 120 && secs % 60 === 0 ? `${secs / 60} min` : `${secs} s`;
+}
+
 /** Local calendar day of a time, as "YYYY-MM-DD". Groups the library. */
 export function dayKey(unixMs: number): string {
   const d = new Date(unixMs);
