@@ -58,8 +58,14 @@ pub fn run_with_backend(
             let handle = app.handle().clone();
             let shell: AppSink = Arc::new(move |event: AppEvent| match event {
                 AppEvent::Ui(event) => {
+                    let what = match &event {
+                        crate::UiEvent::MicLevel { .. } => "the mic level",
+                        crate::UiEvent::UpdateProgress { .. } => "the download progress",
+                        crate::UiEvent::PcCheck { .. } => "the PC check",
+                        _ => "an event",
+                    };
                     if let Err(err) = handle.emit(UI_EVENT, event) {
-                        tracing::warn!("cannot send an event to the window: {err}");
+                        tracing::warn!("cannot send {what} to the window: {err}");
                     }
                 }
                 AppEvent::ShowWindow { screen } => show_window(&handle, screen),

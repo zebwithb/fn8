@@ -5,6 +5,16 @@
 //! Most calls return [`AppResult`]: the error is the text that the window shows. It is the text
 //! of the command result of the Tauri app, so the window can compare it (for example `clip not
 //! found`).
+//!
+//! # Threads
+//!
+//! Call [`AppState`] from a background thread, never from the thread of the window, as the
+//! Tauri commands do. Some calls block: `test_hotkey` waits for a key, `install_update` for the
+//! whole download, `pc_check`, `export_logs` and [`AppState::shutdown`] for their work, and
+//! [`AppState::pick_folder`] and [`AppState::pick_program`] until the user closes the dialog,
+//! which needs the thread of its owner window free. The exceptions, made for the thread of the
+//! window: [`AppState::close_requested`], [`AppState::window_focused`] and
+//! [`AppState::window_minimized`].
 
 use std::path::{Path, PathBuf};
 use std::process::ChildStdin;
@@ -65,7 +75,10 @@ pub enum AppEvent {
     Exit,
 }
 
-/// The shell of the window: it gets each [`AppEvent`].
+/// The shell of the window: it gets each [`AppEvent`]. The app calls it from any thread (the
+/// export worker, the reader of the recorder pipe, the mic meter, the PC check) and, inside
+/// [`AppState::close_requested`], from the thread of the window. It must not block: hand the
+/// event to the thread of the window and return.
 pub type AppSink = Arc<dyn Fn(AppEvent) + Send + Sync>;
 
 /// Sends `event` to the shell, when [`AppState::start`] gave one.
@@ -230,7 +243,8 @@ impl AppState {
     }
 
     /// The user closes the window. The mic meter closes its stream. [`CloseAction::Exit`]: the
-    /// window closes and the app exits. [`CloseAction::Hide`]: export jobs run or wait, so the
+    /// shell closes the window and then calls [`AppState::shutdown`], as for
+    /// [`AppEvent::Exit`]. [`CloseAction::Hide`]: export jobs run or wait, so the
     /// shell keeps the window; the app sent [`AppEvent::HideWindow`] and exits after the last
     /// job ([`CloseRule`]).
     pub fn close_requested(&self) -> CloseAction {
@@ -1047,6 +1061,7 @@ mod tests {
 
     /// `app_info` and the log export of a development build show [`DEV_VERSION`], where the
     /// Tauri app showed the version of `tauri.conf.json`. The two must stay the same.
+    #[cfg(feature = "webview")]
     #[test]
     fn the_dev_version_is_the_version_of_tauri_conf() {
         let conf: serde_json::Value =

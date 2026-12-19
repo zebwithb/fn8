@@ -2,7 +2,11 @@
 //! (WP-GP2, acceptance 1): its normal and build dependencies have no Tauri, no `wry`, no `tao`
 //! and no WebView2.
 
+use std::os::windows::process::CommandExt;
 use std::process::Command;
+
+/// `CREATE_NO_WINDOW`: `cargo tree` never shows a console, also when the test has none.
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// The crates of the web view: Tauri and its window and WebView2 libraries.
 const WEB_VIEW_PREFIXES: [&str; 4] = ["tauri", "wry", "tao", "webview2"];
@@ -24,6 +28,7 @@ fn without_webview_the_dependency_tree_has_no_web_view_crate() {
             "--offline",
         ])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .creation_flags(CREATE_NO_WINDOW)
         .output()
         .expect("run cargo tree");
     let tree = String::from_utf8_lossy(&output.stdout);

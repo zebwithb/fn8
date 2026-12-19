@@ -44,3 +44,33 @@ pub fn apply_frame_style(hwnd: HWND, dark: bool) {
         size_of_val(&caption),
     );
 }
+
+/// Brings the window `hwnd` to the front: shows it when a close hid it for the export queue,
+/// restores it when it is minimized, and gives it the focus. A window with no Tauri calls it
+/// for [`crate::AppEvent::ShowWindow`]; a second start of the app calls it for the window of
+/// the app that runs. Any thread. Returns `false` when Windows refuses the focus.
+pub fn show(hwnd: HWND) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        IsIconic, IsWindowVisible, SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow,
+    };
+
+    // SAFETY: each call takes only the window handle; a closed window makes the calls fail.
+    unsafe {
+        if !IsWindowVisible(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_SHOW);
+        }
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        }
+        SetForegroundWindow(hwnd).as_bool()
+    }
+}
+
+/// Hides the window `hwnd` and keeps it alive: export jobs run or wait
+/// ([`crate::AppEvent::HideWindow`]). [`show`] brings it back. Any thread.
+pub fn hide(hwnd: HWND) {
+    use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, ShowWindow};
+
+    // SAFETY: the call takes only the window handle; a closed window makes it fail.
+    let _ = unsafe { ShowWindow(hwnd, SW_HIDE) };
+}

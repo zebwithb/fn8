@@ -71,10 +71,12 @@ impl Drop for SingleInstanceGuard {
     }
 }
 
-/// Brings the window of the `fn8-ui.exe` that already runs to the front. It
+/// Brings the window of the app that already runs to the front ([`crate::window::show`]). It
 /// restores the window when it is minimized, and shows it when a close hid it
 /// while exports ran or waited (`crate::close_rule`). A second start calls this
-/// before it exits. Returns `false` when no such window is found.
+/// before it exits. The app is `fn8-ui.exe` or, until the cutover, the GPUI app
+/// `fn8-app.exe`: both hold [`UI_INSTANCE_MUTEX`], so a start of one shows the window of the
+/// other. Returns `false` when no such window is found.
 #[cfg(windows)]
 pub fn focus_running_window() -> bool {
     use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM};
@@ -83,13 +85,14 @@ pub fn focus_running_window() -> bool {
         QueryFullProcessImageNameW,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-        SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow,
+        EnumWindows, GetWindowTextW, GetWindowThreadProcessId,
     };
     use windows::core::{BOOL, PWSTR};
 
-    /// The title of the library window (`tauri.conf.json`).
+    /// The title of the library window (`tauri.conf.json`, and the window of the GPUI app).
     const TITLE: &str = "fn8";
+    /// The programs of the app, besides the program of this process (a test program).
+    const APP_PROGRAMS: [&str; 2] = ["fn8-ui.exe", "fn8-app.exe"];
 
     struct Search {
         own_pid: u32,
@@ -133,8 +136,12 @@ pub fn focus_running_window() -> bool {
         let mut pid = 0u32;
         // SAFETY: `pid` is a valid out pointer for the call.
         unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
-        let same_program =
-            exe_name(pid).is_some_and(|name| name.eq_ignore_ascii_case(&search.exe_name));
+        let same_program = exe_name(pid).is_some_and(|name| {
+            name.eq_ignore_ascii_case(&search.exe_name)
+                || APP_PROGRAMS
+                    .iter()
+                    .any(|program| name.eq_ignore_ascii_case(program))
+        });
         if pid != search.own_pid && same_program {
             search.found = Some(hwnd);
             return BOOL::from(false);
@@ -159,16 +166,7 @@ pub fn focus_running_window() -> bool {
     let Some(hwnd) = search.found else {
         return false;
     };
-    // SAFETY: `hwnd` is a top-level window found above; a closed window makes the calls fail.
-    unsafe {
-        if !IsWindowVisible(hwnd).as_bool() {
-            let _ = ShowWindow(hwnd, SW_SHOW);
-        }
-        if IsIconic(hwnd).as_bool() {
-            let _ = ShowWindow(hwnd, SW_RESTORE);
-        }
-        SetForegroundWindow(hwnd).as_bool()
-    }
+    crate::window::show(hwnd)
 }
 
 #[cfg(all(test, windows))]

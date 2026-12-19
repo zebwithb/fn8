@@ -237,19 +237,24 @@
 //!   [`AppEvent::Exit`].
 //! - The window rules: [`AppState::close_requested`] (the close rule with the export queue:
 //!   [`CloseAction`]), [`AppState::window_focused`], [`AppState::window_minimized`],
-//!   [`AppState::shutdown`] (each exit of the app).
+//!   [`AppState::shutdown`] (each exit of the app: after [`AppEvent::Exit`] and after
+//!   [`CloseAction::Exit`]).
+//! - The threads ([`app`], section "Threads"): the calls of [`AppState`] run on a background
+//!   thread, and the [`AppSink`] gets its events on any thread and must not block.
 //! - The commands: 1 method of [`AppState`] for each command, with the name of the command,
 //!   for the recorder, the clips, the highlights, the config, the exports, the subtitles and
 //!   voices, the editor, the updates, the logs, the PC check, the games, the microphones and
 //!   the GPUs. [`AppResult`]: the error is the text of the command. Exceptions:
 //!   `set_frame_theme` is [`window::apply_frame_style`], and the Tauri app adds the clip
 //!   folder to the scope of its asset protocol after `write_config`.
-//! - The calls that need the window take its handle (`HWND`): [`window::apply_frame_style`]
-//!   (square corners, title bar), [`window_icon::apply_app_icons`] (the window icon at its
+//! - The calls that need the window take its handle ([`HWND`]): [`window::apply_frame_style`]
+//!   (square corners, title bar), [`window::show`] and [`window::hide`] (what
+//!   [`AppEvent::ShowWindow`] and [`AppEvent::HideWindow`] ask of a window with no Tauri),
+//!   [`window_icon::apply_app_icons`] (the window icon at its
 //!   DPI), [`drag::drag_files`] (the drag-out, on the window thread, with the files of
 //!   [`AppState::start_drag`]), [`AppState::pick_folder`] and [`AppState::pick_program`] (the
 //!   pickers owned by the window). [`focus_running_window`] finds the window by its title
-//!   `fn8`.
+//!   `fn8`, in `fn8-ui.exe` and in `fn8-app.exe`.
 
 #[cfg(not(windows))]
 compile_error!("fn8-ui is a Windows app: it needs the Windows shell, clipboard and window manager");
@@ -307,3 +312,5 @@ pub use types::{
 };
 #[cfg(feature = "webview")]
 pub use webview::{run, run_with_backend};
+/// The window handle of the calls that need the window, in the `windows` version of this crate.
+pub use windows::Win32::Foundation::HWND;
