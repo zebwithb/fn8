@@ -1,0 +1,22 @@
+[package]
+name = "fn8-player"
+description = "The clip player of the fn8 app: decoded frames of a clip in a GPUI element, a play clock, seek and sound. Work package WP-GP1."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+fn8-media.workspace = true
+fn8-types.workspace = true
+gpui.workspace = true
+rsmpeg.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

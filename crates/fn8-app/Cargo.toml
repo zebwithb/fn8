@@ -1,0 +1,22 @@
+[package]
+name = "fn8-app"
+description = "The native fn8 window in GPUI: theme, kit, shell and screens. It replaces the Tauri app. Work package WP-GP0 and the screen packages."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+fn8-types.workspace = true
+fn8-ui.workspace = true
+gpui.workspace = true
+gpui_platform.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true
