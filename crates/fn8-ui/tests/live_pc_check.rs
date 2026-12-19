@@ -21,7 +21,7 @@ fn live_a_full_pc_check_finishes_in_2_s() {
         .map(|home| std::path::PathBuf::from(home).join("Videos").join("fn8"))
         .unwrap_or_default();
     let input = RunInput {
-        save_vk: 0x77,
+        save_key: fn8_types::config::KeyChord::new(0x77, 0),
         clip_folder,
         status: None,
     };

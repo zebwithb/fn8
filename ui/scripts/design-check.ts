@@ -1743,13 +1743,13 @@ const STATES: State[] = [
   {
     name: "settings-save-listening",
     hash: "#/settings/save",
-    setup: async (page) => page.getByRole("button", { name: "Change" }).click(),
+    setup: async (page) => page.getByRole("button", { name: "Change", exact: true }).click(),
   },
   {
     name: "settings-save-game-key",
     hash: "#/settings/save",
     setup: async (page) => {
-      await page.getByRole("button", { name: "Change" }).click();
+      await page.getByRole("button", { name: "Change", exact: true }).click();
       await page.keyboard.press("g");
       await page.getByText("Game key").waitFor();
     },
@@ -1758,9 +1758,41 @@ const STATES: State[] = [
     name: "settings-save-tested",
     hash: "#/settings/save",
     setup: async (page) => {
-      await page.getByRole("button", { name: "Test" }).click();
+      await page.getByRole("button", { name: "Test", exact: true }).click();
       await page.keyboard.press("F8");
       await page.getByText("F8 works").waitFor();
+    },
+  },
+  // WP-MD1: a chord while the modifiers are held, the long key Ctrl+F9 with 5 min, and a mouse side button as the save key.
+  {
+    name: "settings-save-chord-held",
+    hash: "#/settings/save",
+    setup: async (page) => {
+      await page.getByRole("button", { name: "Change", exact: true }).click();
+      await page.keyboard.down("Control");
+      await page.keyboard.down("Shift");
+      await page.getByText("Ctrl+Shift+…").waitFor();
+    },
+  },
+  {
+    name: "settings-save-long-key",
+    hash: "#/settings/save",
+    setup: async (page) => {
+      await page.getByRole("button", { name: "Change long key" }).click();
+      await page.keyboard.press("Control+F9");
+      await page.getByText("Ctrl+F9").waitFor();
+      await page.getByRole("radio", { name: "5 min" }).click();
+      await page.getByRole("radio", { name: "5 min", checked: true }).waitFor();
+    },
+  },
+  {
+    name: "settings-save-mouse",
+    hash: "#/settings/save",
+    setup: async (page) => {
+      await page.getByRole("button", { name: "Change", exact: true }).click();
+      // Playwright presses no side button: the page gets the event of the button "Mouse 4" (button 3).
+      await page.evaluate(() => window.dispatchEvent(new MouseEvent("mousedown", { button: 3, bubbles: true })));
+      await page.getByText("Mouse 4").waitFor();
     },
   },
   // Settings > Games (WP-U4): the 12 states of the mockups of WP-D8.

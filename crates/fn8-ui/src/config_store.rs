@@ -57,6 +57,7 @@ pub fn update_config_toml(existing_toml: &str, config: &Config) -> Result<String
         profile,
         copy_to_clipboard,
         resolution,
+        long_seconds,
     } = clip;
     let t = section(root, "clip");
     set(t, "seconds", Some(edit_value(seconds)?));
@@ -66,6 +67,7 @@ pub fn update_config_toml(existing_toml: &str, config: &Config) -> Result<String
     set(t, "codec", None);
     set(t, "copy_to_clipboard", Some(edit_value(copy_to_clipboard)?));
     set(t, "resolution", Some(edit_value(resolution)?));
+    set(t, "long_seconds", Some(edit_value(long_seconds)?));
 
     let CaptureConfig {
         mode,
@@ -108,9 +110,17 @@ pub fn update_config_toml(existing_toml: &str, config: &Config) -> Result<String
     set(t, "normalize", Some(edit_value(normalize)?));
     set(t, "balance", Some(edit_value(balance)?));
 
-    let HotkeyConfig { save_vk } = hotkey;
+    let HotkeyConfig {
+        save_vk,
+        save_mods,
+        long_vk,
+        long_mods,
+    } = hotkey;
     let t = section(root, "hotkey");
     set(t, "save_vk", Some(edit_value(save_vk)?));
+    set(t, "save_mods", Some(edit_value(save_mods)?));
+    set(t, "long_vk", Some(edit_value(long_vk)?));
+    set(t, "long_mods", Some(edit_value(long_mods)?));
 
     let ConfirmConfig { sound, volume } = confirm;
     let t = section(root, "confirm");
@@ -358,6 +368,7 @@ answer = 42
                 profile: EncodeProfile::Classic,
                 copy_to_clipboard: false,
                 resolution: Resolution::P1080,
+                long_seconds: 300,
             },
             capture: CaptureConfig {
                 mode: CaptureMode::Window,
@@ -376,7 +387,12 @@ answer = 42
                 normalize: true,
                 balance: true,
             },
-            hotkey: HotkeyConfig { save_vk: 0x78 },
+            hotkey: HotkeyConfig {
+                save_vk: 0x78,
+                save_mods: fn8_types::config::MOD_CTRL,
+                long_vk: fn8_types::config::VK_XBUTTON2,
+                long_mods: fn8_types::config::MOD_SHIFT,
+            },
             confirm: ConfirmConfig {
                 sound: false,
                 volume: 10,

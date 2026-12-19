@@ -4,7 +4,7 @@ import { coalesceListClips } from "./backend";
 import { predictExport } from "./budget";
 import { newEdits } from "./edits";
 import { followExport } from "./exports";
-import { clock, codeToVk, dayLabel, mb, sizeBadge, storageText, vkLabel } from "./format";
+import { chordLabel, clock, codeToVk, dayLabel, eventMods, isModifierCode, mb, mouseButtonToVk, sizeBadge, storageText, vkLabel } from "./format";
 import { MockBackend } from "./mock";
 import type { ClipFilter, ExportRequest } from "./types";
 
@@ -185,5 +185,16 @@ describe("formats", () => {
     expect(vkLabel(codeToVk("KeyQ") ?? 0)).toBe("Q");
     expect(codeToVk("ShiftLeft")).toBeNull();
     expect(codeToVk("Space")).toBeNull();
+  });
+
+  test("key chords match KeyChord::label of the Rust side", () => {
+    // The same labels as the test `chords_have_labels_and_drop_unknown_modifier_bits` of fn8_types::config.
+    expect(chordLabel(0x77, 1)).toBe("Ctrl+F8");
+    expect(chordLabel(0x06, 0)).toBe("Mouse 5");
+    expect(chordLabel(0x41, 15)).toBe("Ctrl+Alt+Shift+Win+A");
+    expect(chordLabel(0x05, 4)).toBe("Shift+Mouse 4");
+    expect(eventMods({ ctrlKey: true, altKey: false, shiftKey: true, metaKey: false })).toBe(5);
+    expect([isModifierCode("ControlRight"), isModifierCode("MetaLeft"), isModifierCode("F8")]).toEqual([true, true, false]);
+    expect([mouseButtonToVk(3), mouseButtonToVk(4), mouseButtonToVk(0), mouseButtonToVk(2)]).toEqual([0x05, 0x06, null, null]);
   });
 });

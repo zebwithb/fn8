@@ -23,7 +23,7 @@
   import UpdateBar from "../components/UpdateBar.svelte";
   import { newEdits, validateEdits } from "../edits";
   import { followExport, originalOf } from "../exports";
-  import { dayKey, dayLabel, limitMb, mb, storageText, timeOfDay, vkLabel } from "../format";
+  import { chordLabel, dayKey, dayLabel, limitMb, mb, storageText, timeOfDay } from "../format";
   import { emptyTip, isListed, tabsShown } from "../highlights";
   import { ReadyThumbs } from "../thumbs";
   import type { BufferMode, ClipEdits, ClipFilter, ClipList, ClipMeta, ClipSort, HighlightGame, HighlightsUsage, StorageUsage } from "../types";
@@ -134,7 +134,7 @@
   });
   const selection = $derived(clips.filter((clip) => selected.has(clip.path)));
   const selectionOver = $derived(selection.filter(isOver));
-  const key = $derived(vkLabel(app.config?.hotkey.save_vk ?? 0x77));
+  const key = $derived(chordLabel(app.config?.hotkey.save_vk ?? 0x77, app.config?.hotkey.save_mods ?? 0));
 
   function filter(): ClipFilter {
     return { game: view.game, favorites_only: view.favoritesOnly && view.list === "clips", query: view.query.trim() || null, sort: view.sort, list: view.list };

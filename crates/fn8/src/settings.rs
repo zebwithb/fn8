@@ -4,9 +4,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::Context;
+use fn8_types::Ticks;
 use fn8_types::config::{
     AudioConfig, AudioSource, BufferMode, CaptureMode, ClipEncode, Config, EncodeProfile,
-    GamesConfig, HighlightsConfig, SizeRule,
+    GamesConfig, HighlightsConfig, KeyChord, SizeRule,
 };
 use toml_edit::{DocumentMut, Item, Table, value};
 
@@ -47,8 +48,12 @@ pub struct RunSettings {
     /// `--synthetic` ignores the capture sources and records a test tone. The recorder takes
     /// the AAC bitrate from `encode.audio_bitrate`, not from `audio.bitrate`.
     pub audio: AudioConfig,
-    /// Windows virtual-key code of the save key.
-    pub save_vk: u16,
+    /// The save key with its modifiers (`hotkey.save_vk`, `hotkey.save_mods`).
+    pub save_key: KeyChord,
+    /// The long key (`hotkey.long_vk`, `hotkey.long_mods`), or `None` when it is off.
+    pub long_key: Option<KeyChord>,
+    /// Length of a clip of the long key in seconds (`clip.long_seconds`).
+    pub long_seconds: u32,
     /// Play the save and error sounds.
     pub sound: bool,
     /// Sound volume, 0 to 100.
@@ -184,6 +189,13 @@ pub fn resolve(
         "clip.seconds in the config must be 1 to {}",
         crate::cli::MAX_SECONDS
     );
+    let long_key = config.hotkey.long_chord();
+    let long_seconds = config.clip.long_seconds;
+    anyhow::ensure!(
+        long_key.is_none() || (1..=crate::cli::MAX_SECONDS).contains(&long_seconds),
+        "clip.long_seconds in the config must be 1 to {}",
+        crate::cli::MAX_SECONDS
+    );
     let mut games = config.games.clone();
     if let Some(exe) = &args.game
         && !games.allow.iter().any(|e| e.eq_ignore_ascii_case(exe))
@@ -201,7 +213,9 @@ pub fn resolve(
         profile: config.clip.profile,
         cursor: config.capture.cursor,
         audio,
-        save_vk: config.hotkey.save_vk,
+        save_key: config.hotkey.save_chord(),
+        long_key,
+        long_seconds,
         sound: config.confirm.sound && !args.no_sound,
         volume: config.confirm.volume.min(100),
         clipboard: config.clip.copy_to_clipboard && !args.no_clipboard,
@@ -231,8 +245,12 @@ pub struct ReloadPlan {
     pub restart_audio: bool,
     /// The clip folder changed: the library index opens again with the new folder.
     pub reopen_library: bool,
-    /// The save key changed.
+    /// The save key or the long key changed.
     pub save_key: bool,
+    /// The length that the packet ring keeps changed ([`RunSettings::ring_seconds`]): the
+    /// long key went on or off, or its length changed. The running ring follows at once, no
+    /// new recorder.
+    pub ring_length: bool,
 }
 
 impl ReloadPlan {
@@ -254,7 +272,8 @@ impl ReloadPlan {
             rebuild,
             restart_audio: sources_changed && !rebuild,
             reopen_library: old.out_dir != new.out_dir,
-            save_key: old.save_vk != new.save_vk,
+            save_key: old.save_key != new.save_key || old.long_key != new.long_key,
+            ring_length: old.ring_seconds() != new.ring_seconds(),
         }
     }
 }
@@ -274,6 +293,24 @@ impl RunSettings {
         size_limit(&self.encode)
     }
 
+    /// The seconds of video that the packet ring keeps (before the margin of the highlights):
+    /// the clip length, or the long length when a long key is set and its length is longer.
+    /// The track ring (separate sound tracks) keeps the clip length only, so a long clip has
+    /// the mixed sound only (WP-MD1: 300 s of 4 tracks of 16-bit PCM would add over 100 MB).
+    pub fn ring_seconds(&self) -> u32 {
+        match self.long_key {
+            Some(_) => self.seconds.max(self.long_seconds),
+            None => self.seconds,
+        }
+    }
+
+    /// What the packet ring of a buffer with the clip length `seconds` keeps more than that
+    /// length for the long key: the rest of [`RunSettings::ring_seconds`]. The recorder adds
+    /// the margin of the highlights (`app`).
+    pub fn long_margin(&self, seconds: u32) -> Ticks {
+        Ticks::from_secs(i64::from(self.ring_seconds().saturating_sub(seconds)))
+    }
+
     /// The size rule for the console, for example `limit 20 MB` or `quality 80, no size limit`.
     pub fn size_text(&self) -> String {
         match self.encode.size {
@@ -289,7 +326,7 @@ impl RunSettings {
 #[cfg(test)]
 mod tests {
     use fn8_types::budget::Resolution;
-    use fn8_types::config::{EncoderSpeed, SizeMode, VK_F8};
+    use fn8_types::config::{EncoderSpeed, MOD_CTRL, MOD_SHIFT, SizeMode, VK_F8};
 
     use super::*;
 
@@ -319,7 +356,9 @@ mod tests {
         );
         assert_eq!(s.limit_bytes(), Some(20_000_000));
         assert_eq!(s.size_text(), "limit 20 MB");
-        assert_eq!(s.save_vk, fn8_types::config::VK_F8);
+        assert_eq!(s.save_key, KeyChord::new(VK_F8, 0));
+        assert_eq!((s.long_key, s.long_seconds), (None, 120));
+        assert_eq!(s.ring_seconds(), 30);
         assert_eq!(s.audio, AudioConfig::default());
         assert_eq!(s.games, GamesConfig::default());
         assert_eq!(s.capture_mode, CaptureMode::Window);
@@ -626,7 +665,64 @@ mod tests {
         config.hotkey.save_vk = VK_F8 + 1;
         config.storage.folder = Some(PathBuf::from(r"D:\clips"));
         let plan = ReloadPlan::between(&old, &settings(&config));
-        assert!(plan.save_key && plan.reopen_library && !plan.rebuild);
+        assert!(plan.save_key && plan.reopen_library && !plan.rebuild && !plan.ring_length);
+    }
+
+    /// WP-MD1: the ring length follows the long key. A long key, its length and the
+    /// modifiers of the save key apply without a new recorder; the long key and its length
+    /// change the length of the ring, the save key does not.
+    #[test]
+    fn the_ring_length_follows_the_long_key() {
+        let old_config = Config::default();
+        let old = settings(&old_config);
+
+        // Ctrl+F8 as the save key: a new key, the same ring.
+        let mut config = old_config.clone();
+        config.hotkey.save_mods = MOD_CTRL;
+        let new = settings(&config);
+        assert_eq!(new.save_key.label(), "Ctrl+F8");
+        let plan = ReloadPlan::between(&old, &new);
+        assert!(
+            plan.save_key && !plan.ring_length && !plan.rebuild,
+            "{plan:?}"
+        );
+
+        // A long key with the default length: the ring keeps 120 s.
+        config.hotkey.long_vk = 0x78;
+        config.hotkey.long_mods = MOD_SHIFT;
+        let long = settings(&config);
+        assert_eq!(long.long_key, Some(KeyChord::new(0x78, MOD_SHIFT)));
+        assert_eq!(long.ring_seconds(), 120);
+        let plan = ReloadPlan::between(&new, &long);
+        assert!(
+            plan.save_key && plan.ring_length && !plan.rebuild,
+            "{plan:?}"
+        );
+
+        // 5 minutes: 300 s. A clip length above the long length keeps its own length.
+        config.clip.long_seconds = 300;
+        let five = settings(&config);
+        assert_eq!(five.ring_seconds(), 300);
+        let plan = ReloadPlan::between(&long, &five);
+        assert!(
+            plan.ring_length && !plan.save_key && !plan.rebuild,
+            "{plan:?}"
+        );
+        config.clip.seconds = 400;
+        assert_eq!(settings(&config).ring_seconds(), 400);
+
+        // The long key off: back to the clip length, whatever `long_seconds` is.
+        config.clip.seconds = 30;
+        config.hotkey.long_vk = 0;
+        let off = settings(&config);
+        assert_eq!((off.long_key, off.ring_seconds()), (None, 30));
+        assert!(ReloadPlan::between(&five, &off).ring_length);
+
+        // A bad length fails only while a long key is set.
+        config.clip.long_seconds = 0;
+        assert!(resolve(&config, &Args::default(), env, same).is_ok());
+        config.hotkey.long_vk = 0x78;
+        assert!(resolve(&config, &Args::default(), env, same).is_err());
     }
 
     /// WP-AC7, test 6: a change of each field of `[highlights]` makes no new recorder, no

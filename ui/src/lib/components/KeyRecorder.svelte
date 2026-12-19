@@ -1,0 +1,122 @@
+<script lang="ts" module>
+  /** A key with its modifiers (`MOD_*` bits), or a mouse side button: fn8_types::config::KeyChord. `vk` 0: no key. */
+  export type Chord = { vk: number; mods: number };
+</script>
+
+<script lang="ts">
+  import type { Snippet } from "svelte";
+
+  import { chordLabel, codeToVk, eventMods, heldModsLabel, isModifierCode, mouseButtonToVk, reservedKeyName } from "../format";
+
+  // The key recorder (WP-MD1): a keycap and `Change`. While it listens, the next key with its
+  // modifiers (Ctrl, Alt, Shift, Win) or a mouse side button becomes the key, and the keycap
+  // shows the modifiers that are held so far. Esc cancels. The save key, the long key and the
+  // later keys of fn8 (push-to-talk, bookmark) use this one component. `actions`: the buttons
+  // after `Change` (`Test`, `Off`). `name`: the key in the names of the buttons that are not
+  // the first one of the page, for example "long key" gives `Change long key`.
+  let {
+    vk,
+    mods,
+    listening = $bindable(false),
+    busy = false,
+    name,
+    onpick,
+    onreserved,
+    actions,
+  }: {
+    vk: number;
+    mods: number;
+    listening?: boolean;
+    /** A key test runs: the keycap shows the listening look and `Change` is off. */
+    busy?: boolean;
+    name?: string;
+    onpick: (chord: Chord) => void;
+    /** A key that the UI needs (Esc, Enter, Space, Tab): its name. The recorder keeps listening. */
+    onreserved?: (key: string) => void;
+    actions?: Snippet;
+  } = $props();
+
+  /** The modifiers that are down while the recorder listens. */
+  let held = $state(0);
+  /** The side button that chose the key: its mouseup and auxclick must not go back in the history. */
+  let swallowButton: number | null = null;
+
+  const shown = $derived(listening && held !== 0 ? heldModsLabel(held) : vk === 0 ? "Off" : chordLabel(vk, mods));
+
+  function pick(chord: Chord) {
+    listening = false;
+    held = 0;
+    onpick(chord);
+  }
+
+  function onKeyDown(event: KeyboardEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.key === "Escape") {
+      listening = false;
+      held = 0;
+      return;
+    }
+    if (isModifierCode(event.code)) {
+      held = eventMods(event);
+      return;
+    }
+    const reserved = reservedKeyName(event.code);
+    if (reserved) {
+      onreserved?.(reserved);
+      return;
+    }
+    const key = codeToVk(event.code);
+    if (key !== null) pick({ vk: key, mods: eventMods(event) });
+  }
+
+  function onKeyUp(event: KeyboardEvent) {
+    if (isModifierCode(event.code)) held = eventMods(event);
+  }
+
+  function onMouseDown(event: MouseEvent) {
+    const key = mouseButtonToVk(event.button);
+    if (key === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    swallowButton = event.button;
+    pick({ vk: key, mods: eventMods(event) });
+  }
+
+  function onMouseUp(event: MouseEvent) {
+    if (event.button !== swallowButton) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.type === "auxclick") swallowButton = null;
+  }
+
+  $effect(() => {
+    if (!listening) return;
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("keyup", onKeyUp, true);
+    window.addEventListener("mousedown", onMouseDown, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("keyup", onKeyUp, true);
+      window.removeEventListener("mousedown", onMouseDown, true);
+      held = 0;
+    };
+  });
+
+  $effect(() => {
+    window.addEventListener("mouseup", onMouseUp, true);
+    window.addEventListener("auxclick", onMouseUp, true);
+    return () => {
+      window.removeEventListener("mouseup", onMouseUp, true);
+      window.removeEventListener("auxclick", onMouseUp, true);
+    };
+  });
+</script>
+
+<span class="keycap" class:keycap--listening={listening || busy} class:dim={vk === 0 && !listening} data-content>{shown}</span>
+{#if listening}
+  <button class="btn" type="button" aria-label={name ? `Cancel ${name}` : undefined} onclick={() => (listening = false)}>Cancel<span class="hint">Esc</span></button>
+{:else}
+  <button class="btn" type="button" aria-label={name ? `Change ${name}` : undefined} disabled={busy} onclick={() => (listening = true)}>Change</button>
+{/if}
+{@render actions?.()}

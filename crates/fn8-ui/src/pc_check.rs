@@ -29,6 +29,7 @@ mod probe;
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
+use fn8_types::config::KeyChord;
 use fn8_types::ipc::Status;
 use serde::{Deserialize, Serialize};
 
@@ -757,8 +758,8 @@ fn power_checks(power: &PowerFacts, out: &mut Out) {
 /// What a live run needs from the app.
 #[derive(Clone, Debug, Default)]
 pub struct RunInput {
-    /// The Windows virtual-key code of the save key (`hotkey.save_vk`).
-    pub save_vk: u16,
+    /// The save key with its modifiers (`hotkey.save_vk`, `hotkey.save_mods`).
+    pub save_key: KeyChord,
     /// The clip folder.
     pub clip_folder: PathBuf,
     /// The recorder status: `Some(None)` when the recorder does not run, `None` when fn8 could
@@ -786,7 +787,7 @@ pub fn input_of(backend: &dyn Backend) -> RunInput {
             .unwrap_or_default()
     });
     RunInput {
-        save_vk: config.hotkey.save_vk,
+        save_key: config.hotkey.save_chord(),
         clip_folder,
         status: backend.status().ok(),
     }

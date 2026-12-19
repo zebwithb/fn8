@@ -10,7 +10,7 @@
   import Slider from "../components/Slider.svelte";
   import StatusBar from "../components/StatusBar.svelte";
   import PcFindings from "../components/PcFindings.svelte";
-  import { vkLabel } from "../format";
+  import { chordLabel } from "../format";
   import { firstRunLine, LEVELS, TIP_FIRST_RUN, TITLE_RUN } from "../pc_check";
 
   // The first run (design/v2/spec.md section 8): 3 steps, Encoder, Limit, Key. Step 1 has the line
@@ -29,7 +29,7 @@
   let key = $state<"waiting" | "received" | "missed">("waiting");
   let nextButton = $state<HTMLButtonElement | null>(null);
 
-  const keyName = $derived(vkLabel(app.config?.hotkey.save_vk ?? 0x77));
+  const keyName = $derived(chordLabel(app.config?.hotkey.save_vk ?? 0x77, app.config?.hotkey.save_mods ?? 0));
   const seconds = $derived(app.config?.clip.seconds ?? 30);
   const tips = $derived([
     "fn8 records with the encoder of your graphics card, which keeps the FPS cost low.",

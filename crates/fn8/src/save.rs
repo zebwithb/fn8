@@ -47,6 +47,11 @@ pub struct SaveTarget {
     /// WP-A8): the rule of `fn8_media::balance_audio` on the separate tracks of the clip, and
     /// 1 encode of the new mix. While it is on, `normalize` has no effect.
     pub balance: bool,
+    /// A clip of the long key (WP-MD1): the mux keeps every GOP even over `limit_bytes` (no
+    /// re-encode; the card shows the size over the limit and offers `Fit`), and the clip
+    /// gets the mixed sound only, no separate tracks: the track ring keeps the clip length
+    /// only ([`crate::settings::RunSettings::ring_seconds`]).
+    pub long: bool,
 }
 
 /// The save error when the ring holds no clip at the press: no video, or no keyframe in the
@@ -236,6 +241,13 @@ pub fn save_clip_file(
     if wait && !ring.wait_for(press, PACKET_WAIT) {
         tracing::warn!("no video packet after the key press within 1 s; the clip ends earlier");
     }
+    let no_tracks;
+    let tracks = if target.long {
+        no_tracks = TrackRing::new(Ticks::ZERO);
+        &no_tracks
+    } else {
+        tracks
+    };
     let cut = cut_clip(
         ring,
         tracks,
@@ -317,10 +329,11 @@ pub fn cut_clip(
 }
 
 /// Writes `cut` as the MP4 `path` under the size limit of `target` (the oldest GOPs go
-/// first). Before the mux: with `target.balance` the rule of `Balance` (the sources about
-/// equally loud, 1 encode of the new mix, measured over the whole cut before the size check
-/// drops a GOP); else the loudness step when `target.normalize` is set. Returns the clip and
-/// the row for the index; it writes no row. The save time counts from `since`.
+/// first; a long clip keeps each GOP). Before the mux: with `target.balance` the rule of
+/// `Balance` (the sources about equally loud, 1 encode of the new mix, measured over the
+/// whole cut before the size check drops a GOP); else the loudness step when
+/// `target.normalize` is set. Returns the clip and the row for the index; it writes no row.
+/// The save time counts from `since`.
 pub fn write_clip(
     cut: CutClip,
     path: &Path,
@@ -370,7 +383,11 @@ pub fn write_clip(
         std::fs::create_dir_all(dir)
             .with_context(|| format!("cannot make the folder {}", dir.display()))?;
     }
-    let outcome = save_within_limit(clip, path, target.limit_bytes.unwrap_or(u64::MAX))
+    let mux_limit = match target.limit_bytes {
+        Some(limit) if !target.long => limit,
+        _ => u64::MAX,
+    };
+    let outcome = save_within_limit(clip, path, mux_limit)
         .with_context(|| format!("cannot write {}", path.display()))?;
     let save_time = Duration::from_nanos((qpc_now() - since).0.max(0) as u64 * 100);
     let created_unix_ms = SystemTime::now()
@@ -403,7 +420,9 @@ pub fn write_clip(
         duration: outcome.duration,
         start,
         gops_dropped: outcome.gops_dropped,
-        over_limit: outcome.over_limit,
+        over_limit: target
+            .limit_bytes
+            .is_some_and(|limit| outcome.bytes > limit),
         audio_packets,
         loudness,
         balance,
@@ -713,6 +732,7 @@ pub(crate) mod tests {
             limit_bytes: Some(20_000_000),
             normalize: true,
             balance: false,
+            long: false,
         };
         let saved_on = save_clip(&ring, &tracks, &library, &target_on, press).unwrap();
         let rep = saved_on.loudness.expect("loudness report present");
@@ -743,6 +763,7 @@ pub(crate) mod tests {
             limit_bytes: Some(20_000_000),
             normalize: false,
             balance: false,
+            long: false,
         };
         let saved_off = save_clip(&ring, &tracks, &library, &target_off, press).unwrap();
         assert!(saved_off.loudness.is_none());
@@ -760,6 +781,7 @@ pub(crate) mod tests {
             limit_bytes: Some(tight_limit),
             normalize: true,
             balance: false,
+            long: false,
         };
         let saved_tight = save_clip(&ring, &tracks, &library, &target_tight, press).unwrap();
         assert!(saved_tight.gops_dropped >= 1);
@@ -778,6 +800,21 @@ pub(crate) mod tests {
             library.get(&saved_free.path).unwrap().unwrap().limit_bytes,
             None
         );
+        // A clip of the long key over the same tight limit keeps every GOP (no re-encode), its
+        // row keeps the limit so the card shows the size over it, and it has no tracks.
+        let target_long = SaveTarget {
+            out_dir: dir.path().join("long"),
+            long: true,
+            ..target_tight.clone()
+        };
+        let saved_long = save_clip(&ring, &tracks, &library, &target_long, press).unwrap();
+        assert_eq!(saved_long.gops_dropped, 0);
+        assert!(saved_long.over_limit && saved_long.bytes > tight_limit);
+        assert_eq!(saved_long.duration, saved_free.duration);
+        let row = library.get(&saved_long.path).unwrap().unwrap();
+        assert_eq!(row.limit_bytes, Some(tight_limit));
+        assert!(row.bytes > tight_limit);
+        assert!(saved_long.write_tracks(&library).unwrap().is_none());
         // The tracks start at the new first video frame and last as long as the clip.
         saved_tight.write_tracks(&library).unwrap().unwrap();
         let out = tracks_path(&saved_tight.path);
@@ -1029,6 +1066,7 @@ pub(crate) mod tests {
             limit_bytes: Some(limit_bytes),
             normalize: true,
             balance: false,
+            long: false,
         };
         let started = Instant::now();
         let saved =

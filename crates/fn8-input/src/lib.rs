@@ -1,14 +1,20 @@
 //! Save hotkey and game detection.
 //!
-//! Work package WP-I1 (`docs/workplan/WP-I1.md`). Windows only.
+//! Work package WP-I1 (`docs/workplan/WP-I1.md`), with the key chords of WP-MD1. Windows only.
 //!
 //! # API to deliver
 //!
-//! - `HotkeyListener::start(vk: u16, tx: Sender<InputEvent>) -> Result<HotkeyListener, InputError>`:
+//! - `HotkeyListener::start(keys: HotkeyKeys, tx: Sender<InputEvent>) -> Result<HotkeyListener, InputError>`:
 //!   own thread, message-only window (`HWND_MESSAGE`), `RegisterRawInputDevices` with
-//!   `RIDEV_INPUTSINK` for the keyboard. Sends `InputEvent::SaveKey { time }` on key-down only
-//!   (no auto-repeat). `set_key(&self, vk)`, `stop(self)`. Never `RegisterHotKey`, never a
-//!   low-level keyboard hook, never `RIDEV_NOLEGACY`: the game must still receive the key.
+//!   `RIDEV_INPUTSINK` for the keyboard, and for the mouse only while a key is a mouse side
+//!   button. Sends `InputEvent::SaveKey { time }` on a press of the save key and
+//!   `InputEvent::LongKey { time }` on a press of the long key (no auto-repeat).
+//!   `set_keys(&self, keys)`, `keys(&self)`, `stop(self)`. Never `RegisterHotKey`, never a
+//!   low-level keyboard or mouse hook, never `RIDEV_NOLEGACY`: the game must still receive
+//!   the key and the click.
+//! - `ChordMatcher`: the one matcher of the key chords (`fn8_types::config::KeyChord`): a key
+//!   with exactly its modifiers (Ctrl, Alt, Shift, Win), or a mouse side button. The later
+//!   keys (push-to-talk, bookmark) reuse it.
 //! - `GameWatcher::start(tx: Sender<GameEvent>) -> Result<GameWatcher, InputError>`:
 //!   `SetWinEventHook(EVENT_SYSTEM_FOREGROUND, ..., WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS)`.
 //!   Sends `GameEvent::Foreground` with the full path and the file name of the program
@@ -18,20 +24,22 @@
 //!   `GameWatcher::watch_exit(Option<u32>)`: `GameEvent::Exited` is sent only for the process
 //!   that this call names (the armed game).
 //! - Pure functions with tests: `is_fullscreen(window_rect, monitor_rect)` (each window edge
-//!   can end `FULLSCREEN_SLACK_PX` = 2 pixels inside the monitor edge), and the parser for one
-//!   `RAWKEYBOARD` record.
+//!   can end `FULLSCREEN_SLACK_PX` = 2 pixels inside the monitor edge), the parser for one
+//!   `RAWKEYBOARD` record, and the parser of the side buttons of one `RAWMOUSE` record.
 
 #![cfg(windows)]
 #![warn(missing_docs)]
 
+mod chord;
 mod game_detect;
 mod raw_input;
 mod win_util;
 
 use thiserror::Error;
 
+pub use chord::{ChordMatcher, HotkeyKeys, KeyRole, parse_mouse_buttons};
 pub use game_detect::{FULLSCREEN_SLACK_PX, GameWatcher, Rect, is_elevated, is_fullscreen};
-pub use raw_input::{HotkeyListener, HotkeyState, RawKeyEvent, parse_raw_keyboard};
+pub use raw_input::{HotkeyListener, RawKeyEvent, parse_raw_keyboard};
 pub use win_util::{qpc_now, qpc_to_ticks};
 pub use windows::Win32::UI::Input::RAWKEYBOARD;
 

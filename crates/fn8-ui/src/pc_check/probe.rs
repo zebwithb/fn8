@@ -11,6 +11,8 @@ use windows::Win32::System::Registry::{
 };
 use windows::core::HSTRING;
 
+use fn8_types::config::{KeyChord, MOD_ALT, MOD_CTRL, MOD_SHIFT, MOD_WIN};
+
 use super::{DiskFacts, Facts, GameFacts, GpuFacts, PowerFacts, RunInput, parse_driver_date};
 
 /// The Xbox Game Bar key of the user.
@@ -53,11 +55,11 @@ pub(super) fn gather(input: &RunInput) -> Facts {
             exe,
         })
     });
-    let save_key_taken = save_key_taken(input.save_vk);
+    let save_key_taken = save_key_taken(input.save_key);
     Facts {
         game_bar_background: reg_dword(HKEY_CURRENT_USER, GAME_DVR, "HistoricalCaptureEnabled"),
         obs_replay_buffer: obs_replay_buffer(),
-        save_key: crate::types::vk_to_label(input.save_vk),
+        save_key: input.save_key.label(),
         save_key_taken,
         recorder_runs: input.status.as_ref().map(Option::is_some),
         encoder_line: status.map(|s| s.encoder.clone()).unwrap_or_default(),
@@ -242,22 +244,37 @@ fn obs_replay_buffer() -> bool {
     })
 }
 
-/// `Some(true)` when another program holds the save key `vk` as a global hotkey without
-/// modifiers. The probe registers the key on a new thread, with no window, and releases it at
-/// once. `None` when the probe fails for another reason.
-fn save_key_taken(vk: u16) -> Option<bool> {
+/// `Some(true)` when another program holds the save key `chord` (with its modifiers) as a
+/// global hotkey. The probe registers the key on a new thread, with no window, and releases
+/// it at once. `None` when the probe fails for another reason, and for a mouse side button
+/// (a global hotkey cannot hold one).
+fn save_key_taken(chord: KeyChord) -> Option<bool> {
     use windows::Win32::Foundation::ERROR_HOTKEY_ALREADY_REGISTERED;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey,
+        MOD_ALT as WIN_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT as WIN_SHIFT, MOD_WIN as WIN_WIN,
+        RegisterHotKey, UnregisterHotKey,
     };
     use windows::core::HRESULT;
 
     /// The ID of the probe; any value in 0x0000 to 0xBFFF.
     const PROBE_ID: i32 = 0x0F08;
 
+    if chord.is_mouse() {
+        return None;
+    }
+    let modifiers = [
+        (MOD_CTRL, MOD_CONTROL),
+        (MOD_ALT, WIN_ALT),
+        (MOD_SHIFT, WIN_SHIFT),
+        (MOD_WIN, WIN_WIN),
+    ]
+    .into_iter()
+    .filter(|&(bit, _)| chord.mods & bit != 0)
+    .fold(MOD_NOREPEAT, |all, (_, win)| all | win);
+    let vk = chord.vk;
     let probe = move || {
         // SAFETY: no window: the hotkey belongs to this thread, which ends after the release.
-        match unsafe { RegisterHotKey(None, PROBE_ID, MOD_NOREPEAT, u32::from(vk)) } {
+        match unsafe { RegisterHotKey(None, PROBE_ID, modifiers, u32::from(vk)) } {
             Ok(()) => {
                 // SAFETY: releases the hotkey that this thread registered just before.
                 if let Err(err) = unsafe { UnregisterHotKey(None, PROBE_ID) } {

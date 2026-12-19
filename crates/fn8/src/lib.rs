@@ -13,14 +13,17 @@
 //!   stdout and stderr, else `%LOCALAPPDATA%\fn8\logs\fn8.log` (`tracing-appender`; the folder
 //!   and the rotation are `fn8_types::logs`: each start keeps the last `KEEP_LOGS` = 5 files).
 //! - `press::{on_save_key, PressTarget, PressLog, SaveStart}`: one log line for each press of
-//!   the save key (`Save key F8 pressed: buffer on (Valorant), the save starts.`), also with
-//!   the buffer off and during the key test of the app, and one result line when its save
-//!   ends. `PressLog::last()` is `Status::last_press`.
+//!   the save key or the long key (`Save key F8 pressed: buffer on (Valorant), the save
+//!   starts.`, `Save key Ctrl+F9 pressed: ...`), also with the buffer off and during the key
+//!   test of the app, and one result line when its save ends. `PressLog::last()` is
+//!   `Status::last_press`.
 //! - `settings::{load_config, config_path, resolve}`: `%APPDATA%\fn8\config.toml`
 //!   (`fn8_types::config::Config`, a missing file gives the defaults) with the flags on top,
 //!   as one `RunSettings` (`encode`: `Config::clip_encode` after `--limit-mb`).
 //!   `settings::ReloadPlan::between(old, new)`: what a config reload changes (new recorder,
-//!   audio restart, library, save key).
+//!   audio restart, library, save key, ring length). `RunSettings::ring_seconds`: the packet
+//!   ring keeps `max(clip.seconds, clip.long_seconds)` while a long key is set (WP-MD1); the
+//!   track ring keeps the clip length, so a long clip has the mixed sound only.
 //! - `recorder::start_audio_capture(audio: &AudioConfig, game_pid, sink, tracks) -> Result<Option<AudioCapture>, AudioError>`:
 //!   the one place that turns the audio settings into a live capture: a `fn8_audio::AudioPlan`
 //!   with the game (or each app on its own, WP-A6), `discord_voice`, `music` and

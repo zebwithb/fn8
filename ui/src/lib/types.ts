@@ -238,6 +238,8 @@ export interface ClipConfig {
   profile: EncodeProfile;
   copy_to_clipboard: boolean;
   resolution: Resolution;
+  /** Length of a clip of the long key in seconds: 60, 120, 180 or 300. Used only while `hotkey.long_vk` is set. */
+  long_seconds: number;
 }
 
 /** fn8_types::config::CaptureConfig */
@@ -271,8 +273,14 @@ export interface AudioConfig {
 
 /** fn8_types::config::HotkeyConfig */
 export interface HotkeyConfig {
-  /** Windows virtual-key code. */
+  /** Windows virtual-key code of the save key, or 5 and 6 for the mouse side buttons. */
   save_vk: number;
+  /** The modifiers of the save key: Ctrl 1, Alt 2, Shift 4, Win 8. */
+  save_mods: number;
+  /** Windows virtual-key code of the long key, or 0: no long key. */
+  long_vk: number;
+  /** The modifiers of the long key. */
+  long_mods: number;
 }
 
 /** fn8_types::config::ConfirmConfig */

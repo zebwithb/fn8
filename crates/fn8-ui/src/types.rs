@@ -10,7 +10,7 @@ use fn8_types::budget::{
     Resolution,
 };
 use fn8_types::clip::ClipMeta;
-use fn8_types::config::{EncodeProfile, MAX_FPS};
+use fn8_types::config::{EncodeProfile, KeyChord, MAX_FPS};
 use fn8_types::edit::{ClipEdits, Speed, VoiceTrack};
 use fn8_types::ipc::{Screen, Status};
 use serde::{Deserialize, Serialize};
@@ -1095,12 +1095,24 @@ pub struct DeletedClip {
 /// Result of running a hotkey test press (used in first run and settings).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HotkeyTestResult {
-    /// True when the configured save key was detected.
+    /// True when the configured key was detected.
     pub pressed: bool,
-    /// Virtual-key code that was tested.
+    /// Virtual-key code of the main key that was tested.
     pub vk: u16,
-    /// Human-readable label for the key (for example `"F8"`).
+    /// Human-readable label for the key with its modifiers (for example `"F8"`, `"Ctrl+F9"`,
+    /// `"Mouse 4"`).
     pub key_name: String,
+}
+
+impl HotkeyTestResult {
+    /// The result of a test of `chord`.
+    pub fn new(chord: KeyChord, pressed: bool) -> HotkeyTestResult {
+        HotkeyTestResult {
+            pressed,
+            vk: chord.vk,
+            key_name: chord.label(),
+        }
+    }
 }
 
 /// The decoded sound of one track of the tracks file, for the player of the editor
@@ -1197,22 +1209,6 @@ pub fn predict_export_budget(
 pub fn profile_encoding(profile: EncodeProfile, status: Option<&Status>) -> Encoding {
     let av1 = !status.is_some_and(|s| s.encoder.contains(NO_AV1_MARK));
     profile.encoding(av1)
-}
-
-/// Convert a Windows virtual-key code into a readable key label.
-pub fn vk_to_label(vk: u16) -> String {
-    match vk {
-        0x70..=0x87 => format!("F{}", vk - 0x6F),
-        0x30..=0x39 => format!("{}", (vk as u8) as char),
-        0x41..=0x5A => format!("{}", (vk as u8) as char),
-        0x20 => "Space".into(),
-        0x2C => "PrintScreen".into(),
-        0x2D => "Insert".into(),
-        0x2E => "Delete".into(),
-        0x91 => "ScrollLock".into(),
-        0x13 => "Pause".into(),
-        _ => format!("VK 0x{vk:02X}"),
-    }
 }
 
 #[cfg(test)]

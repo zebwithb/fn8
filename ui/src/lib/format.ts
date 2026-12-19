@@ -146,11 +146,22 @@ export function fileStem(path: string): string {
   return dot > 0 ? name.slice(0, dot) : name;
 }
 
-/** Label of a Windows virtual-key code. Same table as fn8_ui::vk_to_label. */
+/** Windows virtual-key codes of the mouse side buttons (`VK_XBUTTON1`, `VK_XBUTTON2`). */
+export const VK_XBUTTON1 = 0x05;
+export const VK_XBUTTON2 = 0x06;
+/** The modifier bits of a key chord (fn8_types::config::MOD_*). */
+export const MOD_CTRL = 1;
+export const MOD_ALT = 2;
+export const MOD_SHIFT = 4;
+export const MOD_WIN = 8;
+
+/** Label of a Windows virtual-key code. Same table as fn8_types::config::key_label. */
 export function vkLabel(vk: number): string {
   if (vk >= 0x70 && vk <= 0x87) return `F${vk - 0x6f}`;
   if ((vk >= 0x30 && vk <= 0x39) || (vk >= 0x41 && vk <= 0x5a)) return String.fromCharCode(vk);
   const named: Record<number, string> = {
+    [VK_XBUTTON1]: "Mouse 4",
+    [VK_XBUTTON2]: "Mouse 5",
     0x20: "Space",
     0x2c: "PrintScreen",
     0x2d: "Insert",
@@ -159,6 +170,43 @@ export function vkLabel(vk: number): string {
     0x13: "Pause",
   };
   return named[vk] ?? `VK 0x${vk.toString(16).toUpperCase().padStart(2, "0")}`;
+}
+
+/** The names of the modifier bits of `mods`, in the order of fn8_types::config::KeyChord::label. */
+function modNames(mods: number): string[] {
+  const names: [number, string][] = [
+    [MOD_CTRL, "Ctrl"],
+    [MOD_ALT, "Alt"],
+    [MOD_SHIFT, "Shift"],
+    [MOD_WIN, "Win"],
+  ];
+  return names.filter(([bit]) => (mods & bit) !== 0).map(([, name]) => name);
+}
+
+/** Label of a key chord: "F8", "Ctrl+F8", "Mouse 4". Same as fn8_types::config::KeyChord::label. */
+export function chordLabel(vk: number, mods: number): string {
+  return [...modNames(mods), vkLabel(vk)].join("+");
+}
+
+/** The modifiers that are down in a keyboard or mouse event, as `MOD_*` bits. */
+export function eventMods(event: { ctrlKey: boolean; altKey: boolean; shiftKey: boolean; metaKey: boolean }): number {
+  return (event.ctrlKey ? MOD_CTRL : 0) | (event.altKey ? MOD_ALT : 0) | (event.shiftKey ? MOD_SHIFT : 0) | (event.metaKey ? MOD_WIN : 0);
+}
+
+/** The modifiers so far while the user holds them, for example "Ctrl+Shift+…". Empty with none. */
+export function heldModsLabel(mods: number): string {
+  const names = modNames(mods);
+  return names.length === 0 ? "" : `${names.join("+")}+…`;
+}
+
+/** True for the `KeyboardEvent.code` of Ctrl, Alt, Shift or Win: a modifier, never the main key. */
+export function isModifierCode(code: string): boolean {
+  return /^(Control|Alt|Shift|Meta|OS)(Left|Right)$/.test(code);
+}
+
+/** The virtual-key code of a mouse side button (`MouseEvent.button` 3 or 4), else `null`. */
+export function mouseButtonToVk(button: number): number | null {
+  return button === 3 ? VK_XBUTTON1 : button === 4 ? VK_XBUTTON2 : null;
 }
 
 /** True for F1 to F24: a function key, the safe kind of save key. */

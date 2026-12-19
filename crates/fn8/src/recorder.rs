@@ -211,6 +211,17 @@ fn no_video_encoder(device: &GpuDevice) -> anyhow::Error {
     })
 }
 
+/// The lengths that the 2 rings of a recorder keep, for the clip length `seconds` and the
+/// margin `ring_margin` of [`Recorder::start_with_tap`]: the packet ring (video and mixed
+/// sound) keeps `seconds + ring_margin`; the track ring (the separate tracks, 16-bit PCM)
+/// keeps `seconds + TRACK_RING_MARGIN` and never the margin. So the long key (WP-MD1), which
+/// puts the rest of its length into the margin, grows the packet ring only: 300 s of 4 tracks
+/// would hold over 100 MB more, and a long clip has the mixed sound only.
+pub fn ring_lengths(seconds: u32, ring_margin: Ticks) -> (Ticks, Ticks) {
+    let clip = Ticks::from_secs(i64::from(seconds));
+    (clip + ring_margin, clip + TRACK_RING_MARGIN)
+}
+
 /// The video rate of a run before the output format is known.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum VideoRate {
@@ -552,9 +563,10 @@ impl Recorder {
     ///
     /// `tap`: the region tap of the highlights. Each video pipeline of this recorder (also
     /// after a restart or a switch to the monitor) starts with it; it stays off until the
-    /// caller turns it on. `ring_margin`: the ring keeps this much video more than the clip
-    /// length, so that an automatic clip that the detector confirms a few seconds after its
-    /// end still has its first seconds.
+    /// caller turns it on. `ring_margin`: the packet ring keeps this much video more than the
+    /// clip length ([`ring_lengths`]): the margin of the highlights, so that an automatic clip
+    /// that the detector confirms a few seconds after its end still has its first seconds,
+    /// and the rest of the long length while a long key is set.
     pub fn start_with_tap(
         mut config: RecorderConfig,
         tap: Option<&RegionTap>,
@@ -564,12 +576,9 @@ impl Recorder {
         let vendor = config.fault_vendor.unwrap_or_else(|| device.vendor_id());
         let family = EncoderFamily::for_vendor(vendor).ok_or_else(|| no_video_encoder(&device))?;
         let rate = VideoRate::new(config.encode.size, config.seconds, config.audio_bitrate())?;
-        let ring = Arc::new(PacketRing::new(
-            Ticks::from_secs(i64::from(config.seconds)) + ring_margin,
-        ));
-        let track_ring = Arc::new(TrackRing::new(
-            Ticks::from_secs(i64::from(config.seconds)) + TRACK_RING_MARGIN,
-        ));
+        let (packet_keep, track_keep) = ring_lengths(config.seconds, ring_margin);
+        let ring = Arc::new(PacketRing::new(packet_keep));
+        let track_ring = Arc::new(TrackRing::new(track_keep));
         let gate = config.fault_hooks.then(|| {
             Arc::new(VideoGate {
                 ring: Arc::clone(&ring),

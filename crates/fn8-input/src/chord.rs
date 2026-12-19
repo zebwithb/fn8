@@ -1,0 +1,521 @@
+//! The matcher of the key chords of fn8 (WP-MD1): the save key and the long key, each a key
+//! with modifiers or a mouse side button. Pure code: the Raw Input thread feeds it one key
+//! transition at a time, and the tests feed it made-up transitions.
+
+use fn8_types::config::{
+    KeyChord, MOD_ALT, MOD_CTRL, MOD_SHIFT, MOD_WIN, VK_XBUTTON1, VK_XBUTTON2,
+};
+
+use crate::raw_input::RawKeyEvent;
+
+/// `RI_MOUSE_BUTTON_4_DOWN` of `WinUser.h`: the first side button (`VK_XBUTTON1`) went down.
+const RI_MOUSE_BUTTON_4_DOWN: u16 = 0x0040;
+/// `RI_MOUSE_BUTTON_4_UP` of `WinUser.h`.
+const RI_MOUSE_BUTTON_4_UP: u16 = 0x0080;
+/// `RI_MOUSE_BUTTON_5_DOWN` of `WinUser.h`: the second side button (`VK_XBUTTON2`) went down.
+const RI_MOUSE_BUTTON_5_DOWN: u16 = 0x0100;
+/// `RI_MOUSE_BUTTON_5_UP` of `WinUser.h`.
+const RI_MOUSE_BUTTON_5_UP: u16 = 0x0200;
+
+/// The side-button transitions of one `RAWMOUSE.usButtonFlags`, in the order of the table.
+const MOUSE_BUTTONS: [(u16, u16, bool); 4] = [
+    (RI_MOUSE_BUTTON_4_DOWN, VK_XBUTTON1, true),
+    (RI_MOUSE_BUTTON_4_UP, VK_XBUTTON1, false),
+    (RI_MOUSE_BUTTON_5_DOWN, VK_XBUTTON2, true),
+    (RI_MOUSE_BUTTON_5_UP, VK_XBUTTON2, false),
+];
+
+/// Every side-button flag of `RAWMOUSE.usButtonFlags`.
+const SIDE_BUTTON_FLAGS: u16 =
+    RI_MOUSE_BUTTON_4_DOWN | RI_MOUSE_BUTTON_4_UP | RI_MOUSE_BUTTON_5_DOWN | RI_MOUSE_BUTTON_5_UP;
+
+/// The side-button transitions in the `usButtonFlags` of one `RAWMOUSE` record, as key
+/// events of [`VK_XBUTTON1`] and [`VK_XBUTTON2`]. A move or a wheel record gives none. One
+/// record can hold more than one transition.
+pub fn parse_mouse_buttons(button_flags: u16) -> impl Iterator<Item = RawKeyEvent> {
+    MOUSE_BUTTONS
+        .into_iter()
+        .filter(move |&(flag, _, _)| button_flags & flag != 0)
+        .map(|(_, vk, down)| {
+            if down {
+                RawKeyEvent::Down {
+                    vk,
+                    make_code: 0,
+                    e0: false,
+                    e1: false,
+                }
+            } else {
+                RawKeyEvent::Up {
+                    vk,
+                    make_code: 0,
+                    e0: false,
+                    e1: false,
+                }
+            }
+        })
+}
+
+/// Which key of fn8 a press belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum KeyRole {
+    /// The save key (`hotkey.save_vk`): saves the last `clip.seconds`.
+    Save,
+    /// The long key (`hotkey.long_vk`): saves the last `clip.long_seconds`.
+    Long,
+}
+
+/// The keys that the listener watches: the save key, and the long key when one is set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HotkeyKeys {
+    /// The save key.
+    pub save: KeyChord,
+    /// The long key, or `None`.
+    pub long: Option<KeyChord>,
+}
+
+impl HotkeyKeys {
+    /// True when a key of the set is a mouse side button: only then the listener reads the
+    /// mouse (each mouse move costs a message).
+    pub fn uses_mouse(&self) -> bool {
+        self.save.is_mouse() || self.long.is_some_and(|chord| chord.is_mouse())
+    }
+
+    /// The set as one number, for an atomic store.
+    pub(crate) fn pack(self) -> u64 {
+        let one = |chord: KeyChord| u64::from(chord.vk) | (u64::from(chord.mods) << 16);
+        one(self.save) | (self.long.map_or(0, one) << 24)
+    }
+
+    /// The set of [`HotkeyKeys::pack`].
+    pub(crate) fn unpack(packed: u64) -> HotkeyKeys {
+        let one = |bits: u64| KeyChord::new(bits as u16, (bits >> 16) as u8);
+        let long = one(packed >> 24);
+        HotkeyKeys {
+            save: one(packed & 0xFF_FFFF),
+            long: (long.vk != 0).then_some(long),
+        }
+    }
+}
+
+/// The modifier keys, each side on its own bit: Left Ctrl, Right Ctrl, Left Alt, Right Alt,
+/// Left Shift, Right Shift, Left Win, Right Win. A modifier counts as down while one of its
+/// 2 keys is down.
+const SIDES: [u8; 4] = [MOD_CTRL, MOD_ALT, MOD_SHIFT, MOD_WIN];
+
+/// Scan code of Right Shift (Left Shift is 0x2A). Raw Input gives both as `VK_SHIFT`.
+const RIGHT_SHIFT_MAKE_CODE: u16 = 0x36;
+
+/// The bit of the modifier key of one key event in the side set ([`SIDES`]: bit `2 * i` is
+/// the left key of modifier `i`, bit `2 * i + 1` the right key), or `None` for a key that is
+/// no modifier. Raw Input gives `VK_CONTROL`, `VK_MENU` and `VK_SHIFT`; the side comes from
+/// the E0 prefix (Ctrl, Alt) or the scan code (Shift). The side codes (`VK_LCONTROL` ...)
+/// are read too.
+fn side_bit(vk: u16, make_code: u16, e0: bool) -> Option<u8> {
+    let (modifier, right) = match vk {
+        0x11 => (0, e0),
+        0xA2 => (0, false),
+        0xA3 => (0, true),
+        0x12 => (1, e0),
+        0xA4 => (1, false),
+        0xA5 => (1, true),
+        0x10 => (2, make_code == RIGHT_SHIFT_MAKE_CODE),
+        0xA0 => (2, false),
+        0xA1 => (2, true),
+        0x5B => (3, false),
+        0x5C => (3, true),
+        _ => return None,
+    };
+    Some(1 << (2 * modifier + u8::from(right)))
+}
+
+/// Finds the presses of the save key and the long key in a stream of key transitions.
+///
+/// A chord triggers on the key-down of its main key while exactly its modifiers are down.
+/// One exception keeps a key without modifiers (the default `F8`) working as before: it also
+/// triggers while other modifiers are down (a game key such as Shift to run), unless the
+/// other key matches those modifiers exactly (save `F8` and long `Ctrl+F8`). Auto-repeat of a
+/// held key never triggers again; the next press after its key-up does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChordMatcher {
+    keys: HotkeyKeys,
+    /// The modifier keys that are down, one bit for each side ([`side_bit`]).
+    sides: u8,
+    /// The main key of the save key is down.
+    save_down: bool,
+    /// The main key of the long key is down.
+    long_down: bool,
+}
+
+impl ChordMatcher {
+    /// A matcher of `keys` with no key down.
+    pub const fn new(keys: HotkeyKeys) -> ChordMatcher {
+        ChordMatcher {
+            keys,
+            sides: 0,
+            save_down: false,
+            long_down: false,
+        }
+    }
+
+    /// The keys that the matcher watches.
+    pub const fn keys(&self) -> HotkeyKeys {
+        self.keys
+    }
+
+    /// Watches `keys` from now on. The held state of a main key that changed is cleared; the
+    /// modifiers stay as they are.
+    pub fn set_keys(&mut self, keys: HotkeyKeys) {
+        if keys.save != self.keys.save {
+            self.save_down = false;
+        }
+        if keys.long != self.keys.long {
+            self.long_down = false;
+        }
+        self.keys = keys;
+    }
+
+    /// The modifiers that are down now (`MOD_*` bits).
+    pub fn mods(&self) -> u8 {
+        SIDES
+            .iter()
+            .enumerate()
+            .filter(|&(i, _)| self.sides & (0b11 << (2 * i)) != 0)
+            .fold(0, |mods, (_, &bit)| mods | bit)
+    }
+
+    /// Feeds the `usButtonFlags` of one `RAWMOUSE` record. A record without a side-button
+    /// transition (a move, a wheel step, another button) returns at once. Returns the key
+    /// whose press it is, or `None`.
+    pub fn feed_mouse(&mut self, button_flags: u16) -> Option<KeyRole> {
+        if button_flags & SIDE_BUTTON_FLAGS == 0 {
+            return None;
+        }
+        parse_mouse_buttons(button_flags).fold(None, |fired, event| self.feed(event).or(fired))
+    }
+
+    /// Feeds one key transition. Returns the key whose press it is, or `None`.
+    pub fn feed(&mut self, event: RawKeyEvent) -> Option<KeyRole> {
+        match event {
+            RawKeyEvent::Down {
+                vk, make_code, e0, ..
+            } => {
+                if let Some(bit) = side_bit(vk, make_code, e0) {
+                    self.sides |= bit;
+                    return None;
+                }
+                let mods = self.mods();
+                let long = self.keys.long.filter(|chord| chord.vk == vk);
+                // A held key: only its first key-down is a press.
+                let save_new =
+                    self.keys.save.vk == vk && !std::mem::replace(&mut self.save_down, true);
+                let long_new = long.is_some() && !std::mem::replace(&mut self.long_down, true);
+                let save_exact = save_new && self.keys.save.mods == mods;
+                let long_exact = long_new && long.is_some_and(|chord| chord.mods == mods);
+                if save_exact {
+                    Some(KeyRole::Save)
+                } else if long_exact {
+                    Some(KeyRole::Long)
+                } else if save_new
+                    && self.keys.save.mods == 0
+                    && !long.is_some_and(|chord| chord.mods == mods)
+                {
+                    Some(KeyRole::Save)
+                } else if long_new
+                    && long.is_some_and(|chord| chord.mods == 0)
+                    && !(self.keys.save.vk == vk && self.keys.save.mods == mods)
+                {
+                    Some(KeyRole::Long)
+                } else {
+                    None
+                }
+            }
+            RawKeyEvent::Up {
+                vk, make_code, e0, ..
+            } => {
+                if let Some(bit) = side_bit(vk, make_code, e0) {
+                    self.sides &= !bit;
+                    return None;
+                }
+                if self.keys.save.vk == vk {
+                    self.save_down = false;
+                }
+                if self.keys.long.is_some_and(|chord| chord.vk == vk) {
+                    self.long_down = false;
+                }
+                None
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use fn8_types::config::{MOD_ALL, VK_F8};
+
+    use super::*;
+
+    const VK_F9: u16 = 0x78;
+    const VK_CONTROL: u16 = 0x11;
+    const VK_SHIFT: u16 = 0x10;
+    const VK_MENU: u16 = 0x12;
+
+    fn down(vk: u16) -> RawKeyEvent {
+        RawKeyEvent::Down {
+            vk,
+            make_code: 0x42,
+            e0: false,
+            e1: false,
+        }
+    }
+
+    fn up(vk: u16) -> RawKeyEvent {
+        RawKeyEvent::Up {
+            vk,
+            make_code: 0x42,
+            e0: false,
+            e1: false,
+        }
+    }
+
+    fn side(vk: u16, make_code: u16, e0: bool, is_down: bool) -> RawKeyEvent {
+        if is_down {
+            RawKeyEvent::Down {
+                vk,
+                make_code,
+                e0,
+                e1: false,
+            }
+        } else {
+            RawKeyEvent::Up {
+                vk,
+                make_code,
+                e0,
+                e1: false,
+            }
+        }
+    }
+
+    fn keys(save: KeyChord, long: Option<KeyChord>) -> ChordMatcher {
+        ChordMatcher::new(HotkeyKeys { save, long })
+    }
+
+    #[test]
+    fn plain_f8_fires_once_and_ignores_auto_repeat_and_other_keys() {
+        let mut m = keys(KeyChord::new(VK_F8, 0), None);
+        assert_eq!(m.feed(down(0x41)), None);
+        assert_eq!(m.feed(up(0x41)), None);
+        assert_eq!(m.feed(down(VK_F8)), Some(KeyRole::Save));
+        // Auto-repeat while held does not fire, also around another key.
+        assert_eq!(m.feed(down(VK_F8)), None);
+        assert_eq!(m.feed(down(0x41)), None);
+        assert_eq!(m.feed(up(0x41)), None);
+        assert_eq!(m.feed(down(VK_F8)), None);
+        assert_eq!(m.feed(up(VK_F8)), None);
+        assert_eq!(m.feed(down(VK_F8)), Some(KeyRole::Save));
+    }
+
+    #[test]
+    fn plain_key_still_fires_while_a_game_modifier_is_held() {
+        // F8 alone as before: Shift held to run in a game does not block the save.
+        let mut m = keys(KeyChord::new(VK_F8, 0), None);
+        assert_eq!(m.feed(down(VK_SHIFT)), None);
+        assert_eq!(m.mods(), MOD_SHIFT);
+        assert_eq!(m.feed(down(VK_F8)), Some(KeyRole::Save));
+    }
+
+    #[test]
+    fn chord_needs_exactly_its_modifiers() {
+        let mut m = keys(KeyChord::new(VK_F8, MOD_CTRL), None);
+        // No modifier: no press.
+        assert_eq!(m.feed(down(VK_F8)), None);
+        assert_eq!(m.feed(up(VK_F8)), None);
+        // The wrong modifier: no press.
+        assert_eq!(m.feed(down(VK_MENU)), None);
+        assert_eq!(m.feed(down(VK_F8)), None);
+        assert_eq!(m.feed(up(VK_F8)), None);
+        // Ctrl and Alt: one modifier too many.
+        assert_eq!(m.feed(down(VK_CONTROL)), None);
+        assert_eq!(m.feed(down(VK_F8)), None);
+        assert_eq!(m.feed(up(VK_F8)), None);
+        assert_eq!(m.feed(up(VK_MENU)), None);
+        // Ctrl alone: the press.
+        assert_eq!(m.feed(down(VK_F8)), Some(KeyRole::Save));
+        assert_eq!(m.feed(down(VK_F8)), None, "auto-repeat");
+        assert_eq!(m.feed(up(VK_F8)), None);
+        // Ctrl up: F8 alone does nothing again.
+        assert_eq!(m.feed(up(VK_CONTROL)), None);
+        assert_eq!(m.mods(), 0);
+        assert_eq!(m.feed(down(VK_F8)), None);
+    }
+
+    #[test]
+    fn modifier_counts_while_either_side_is_down() {
+        let mut m = keys(KeyChord::new(VK_F8, MOD_CTRL | MOD_SHIFT), None);
+        // Left Ctrl, Right Ctrl (E0), Left Shift, Right Shift (scan code 0x36).
+        assert_eq!(m.feed(side(VK_CONTROL, 0x1D, false, true)), None);
+        assert_eq!(m.feed(side(VK_CONTROL, 0x1D, true, true)), None);
+        assert_eq!(m.feed(side(VK_SHIFT, 0x36, false, true)), None);
+        // Left Ctrl up: Right Ctrl still holds Ctrl.
+        assert_eq!(m.feed(side(VK_CONTROL, 0x1D, false, false)), None);
+        assert_eq!(m.mods(), MOD_CTRL | MOD_SHIFT);
+        assert_eq!(m.feed(down(VK_F8)), Some(KeyRole::Save));
+        assert_eq!(m.feed(up(VK_F8)), None);
+        assert_eq!(m.feed(side(VK_SHIFT, 0x36, false, false)), None);
+        assert_eq!(m.mods(), MOD_CTRL);
+        assert_eq!(m.feed(down(VK_F8)), None);
+        // The side codes and the Windows keys.
+        let mut all = keys(KeyChord::new(0x41, MOD_ALL), None);
+        for vk in [0xA3, 0xA4, 0xA1, 0x5C] {
+            assert_eq!(all.feed(down(vk)), None);
+        }
+        assert_eq!(all.mods(), MOD_ALL);
+        assert_eq!(all.feed(down(0x41)), Some(KeyRole::Save));
+    }
+
+    #[test]
+    fn save_and_long_on_one_key_split_by_modifiers() {
+        let mut m = keys(
+            KeyChord::new(VK_F8, 0),
+            Some(KeyChord::new(VK_F8, MOD_CTRL)),
+        );
+        assert_eq!(m.feed(down(VK_F8)), Some(KeyRole::Save));
+        assert_eq!(m.feed(up(VK_F8)), None);
+        assert_eq!(m.feed(down(VK_CONTROL)), None);
+        assert_eq!(m.feed(down(VK_F8)), Some(KeyRole::Long));
+        assert_eq!(m.feed(down(VK_F8)), None, "auto-repeat");
+        assert_eq!(m.feed(up(VK_F8)), None);
+        assert_eq!(m.feed(up(VK_CONTROL)), None);
+        // Shift: no exact match, so the key without modifiers takes it.
+        assert_eq!(m.feed(down(VK_SHIFT)), None);
+        assert_eq!(m.feed(down(VK_F8)), Some(KeyRole::Save));
+    }
+
+    #[test]
+    fn long_key_without_modifiers_on_its_own_key() {
+        let mut m = keys(KeyChord::new(VK_F8, 0), Some(KeyChord::new(VK_F9, 0)));
+        assert_eq!(m.feed(down(VK_F9)), Some(KeyRole::Long));
+        assert_eq!(m.feed(down(VK_F8)), Some(KeyRole::Save));
+        assert_eq!(m.feed(down(VK_F9)), None, "auto-repeat");
+        assert_eq!(m.feed(up(VK_F9)), None);
+        assert_eq!(m.feed(down(VK_SHIFT)), None);
+        assert_eq!(m.feed(down(VK_F9)), Some(KeyRole::Long));
+    }
+
+    #[test]
+    fn mouse_side_buttons_map_to_xbutton_keys() {
+        let events: Vec<RawKeyEvent> = parse_mouse_buttons(RI_MOUSE_BUTTON_4_DOWN).collect();
+        assert_eq!(events, [down_code(VK_XBUTTON1)]);
+        let both: Vec<RawKeyEvent> =
+            parse_mouse_buttons(RI_MOUSE_BUTTON_4_UP | RI_MOUSE_BUTTON_5_DOWN).collect();
+        assert_eq!(both, [up_code(VK_XBUTTON1), down_code(VK_XBUTTON2)]);
+        // A move (no flag), the left button (0x0001) and the wheel (0x0400) give nothing.
+        assert_eq!(parse_mouse_buttons(0).count(), 0);
+        assert_eq!(parse_mouse_buttons(0x0001 | 0x0400).count(), 0);
+
+        let mut m = keys(KeyChord::new(VK_F8, 0), Some(KeyChord::new(VK_XBUTTON2, 0)));
+        assert!(m.keys().uses_mouse());
+        let mut fired = Vec::new();
+        for flags in [
+            RI_MOUSE_BUTTON_5_DOWN,
+            RI_MOUSE_BUTTON_5_UP,
+            RI_MOUSE_BUTTON_4_DOWN,
+        ] {
+            fired.extend(parse_mouse_buttons(flags).filter_map(|e| m.feed(e)));
+        }
+        assert_eq!(fired, [KeyRole::Long]);
+        // Shift+Mouse 4 as the save key.
+        let mut shift = keys(KeyChord::new(VK_XBUTTON1, MOD_SHIFT), None);
+        assert_eq!(shift.feed(down(VK_SHIFT)), None);
+        let fired: Vec<KeyRole> = parse_mouse_buttons(RI_MOUSE_BUTTON_4_DOWN)
+            .filter_map(|e| shift.feed(e))
+            .collect();
+        assert_eq!(fired, [KeyRole::Save]);
+        assert!(
+            !HotkeyKeys {
+                save: KeyChord::new(VK_F8, MOD_CTRL),
+                long: None
+            }
+            .uses_mouse()
+        );
+    }
+
+    fn down_code(vk: u16) -> RawKeyEvent {
+        RawKeyEvent::Down {
+            vk,
+            make_code: 0,
+            e0: false,
+            e1: false,
+        }
+    }
+
+    fn up_code(vk: u16) -> RawKeyEvent {
+        RawKeyEvent::Up {
+            vk,
+            make_code: 0,
+            e0: false,
+            e1: false,
+        }
+    }
+
+    #[test]
+    fn new_keys_clear_the_held_state_of_a_changed_key() {
+        let mut m = keys(KeyChord::new(VK_F8, 0), None);
+        assert_eq!(m.feed(down(VK_F8)), Some(KeyRole::Save));
+        m.set_keys(HotkeyKeys {
+            save: KeyChord::new(VK_F9, 0),
+            long: None,
+        });
+        assert_eq!(m.feed(down(VK_F9)), Some(KeyRole::Save));
+        assert_eq!(m.feed(down(VK_F8)), None);
+    }
+
+    #[test]
+    fn packed_keys_round_trip() {
+        for set in [
+            HotkeyKeys {
+                save: KeyChord::new(VK_F8, 0),
+                long: None,
+            },
+            HotkeyKeys {
+                save: KeyChord::new(VK_XBUTTON1, MOD_ALL),
+                long: Some(KeyChord::new(0x5A, MOD_CTRL | MOD_WIN)),
+            },
+        ] {
+            assert_eq!(HotkeyKeys::unpack(set.pack()), set);
+        }
+    }
+
+    /// The CPU limit of the mouse path: with a side button bound, each mouse record reaches
+    /// the listener. 10 s of an 8000 Hz mouse (80,000 move records, 1 click) go through
+    /// [`ChordMatcher::feed_mouse`] in less than 20 ms (a debug build): under 0.2% of one
+    /// core. The Win32 part (`GetRawInputData`, one call for each record) is not in this
+    /// number.
+    #[test]
+    fn mouse_records_of_an_8_khz_mouse_cost_under_the_limit() {
+        const RECORDS: usize = 80_000;
+        const LIMIT: Duration = Duration::from_millis(20);
+        let mut m = keys(KeyChord::new(VK_F8, 0), Some(KeyChord::new(VK_XBUTTON1, 0)));
+        let mut best = Duration::MAX;
+        let mut fired = 0usize;
+        for _ in 0..5 {
+            let start = Instant::now();
+            for i in 0..RECORDS {
+                let flags = match i {
+                    1000 => RI_MOUSE_BUTTON_4_DOWN,
+                    1001 => RI_MOUSE_BUTTON_4_UP,
+                    _ => std::hint::black_box(0),
+                };
+                fired += usize::from(m.feed_mouse(flags).is_some());
+            }
+            best = best.min(start.elapsed());
+        }
+        assert_eq!(fired, 5);
+        println!("{RECORDS} mouse records: {best:?}");
+        assert!(
+            best < LIMIT,
+            "{RECORDS} mouse records took {best:?}, limit {LIMIT:?}"
+        );
+    }
+}

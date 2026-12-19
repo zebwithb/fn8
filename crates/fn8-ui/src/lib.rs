@@ -257,7 +257,6 @@ pub use types::{
     MicHealth, QueuedExport, RunningProgram, SpeakerChange, SpeakerEdit, SplitSummary,
     StorageUsage, SubtitlesRequest, SubtitlesStart, SubtitlesStep, TrackAudio, UI_EVENT, UiEvent,
     UpdateInfo, edits_match, has_edits, predict_export_budget, profile_encoding, screen_hash,
-    vk_to_label,
 };
 
 /// Start the window with the [`RealBackend`] of the current Windows user.
