@@ -227,8 +227,9 @@
 //!   brings the open window to the front with [`focus_running_window`]), [`open_backend`] (the
 //!   [`RealBackend`]; it starts `fn8.exe` when its pipe is absent, and a recorder of another
 //!   version starts again through the backend, once).
-//! - The app ([`app`]): [`AppState::new`], then [`AppState::start`] with an [`AppSink`] when
-//!   the window exists ([`AppState::connect`] and the jobs of the start), and
+//! - The app ([`app`]): [`AppState::new`] (or [`AppState::with_mic`] with a mic meter that
+//!   opens no microphone, for tests and a demo), then [`AppState::start`] with an [`AppSink`]
+//!   when the window exists ([`AppState::connect`] and the jobs of the start), and
 //!   [`AppState::scan_library_once`] when it shows its first page.
 //! - The events: the [`AppSink`] gets each [`AppEvent`]: [`AppEvent::Ui`] with each
 //!   [`UiEvent`] for the window (status, clip saved, highlight saved, recorder error, exports,
@@ -236,9 +237,10 @@
 //!   orders of the app rules: [`AppEvent::ShowWindow`], [`AppEvent::HideWindow`],
 //!   [`AppEvent::Exit`].
 //! - The window rules: [`AppState::close_requested`] (the close rule with the export queue:
-//!   [`CloseAction`]), [`AppState::window_focused`], [`AppState::window_minimized`],
-//!   [`AppState::shutdown`] (each exit of the app: after [`AppEvent::Exit`] and after
-//!   [`CloseAction::Exit`]).
+//!   [`CloseAction`]; for [`CloseAction::Hide`] the shell keeps the window, hides it and then
+//!   calls [`AppState::window_hidden`]), [`AppState::window_focused`],
+//!   [`AppState::window_minimized`], [`AppState::shutdown`] (each exit of the app: after
+//!   [`AppEvent::Exit`] and after [`CloseAction::Exit`]).
 //! - The threads ([`app`], section "Threads"): the calls of [`AppState`] run on a background
 //!   thread, and the [`AppSink`] gets its events on any thread and must not block.
 //! - The commands: 1 method of [`AppState`] for each command, with the name of the command,

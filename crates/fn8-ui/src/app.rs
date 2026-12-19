@@ -13,8 +13,8 @@
 //! whole download, `pc_check`, `export_logs` and [`AppState::shutdown`] for their work, and
 //! [`AppState::pick_folder`] and [`AppState::pick_program`] until the user closes the dialog,
 //! which needs the thread of its owner window free. The exceptions, made for the thread of the
-//! window: [`AppState::close_requested`], [`AppState::window_focused`] and
-//! [`AppState::window_minimized`].
+//! window: [`AppState::close_requested`], [`AppState::window_hidden`],
+//! [`AppState::window_focused`] and [`AppState::window_minimized`].
 
 use std::path::{Path, PathBuf};
 use std::process::ChildStdin;
@@ -77,14 +77,19 @@ pub enum AppEvent {
 
 /// The shell of the window: it gets each [`AppEvent`]. The app calls it from any thread (the
 /// export worker, the reader of the recorder pipe, the mic meter, the PC check) and, inside
-/// [`AppState::close_requested`], from the thread of the window. It must not block: hand the
+/// [`AppState::window_hidden`], from the thread of the window. It must not block: hand the
 /// event to the thread of the window and return.
 pub type AppSink = Arc<dyn Fn(AppEvent) + Send + Sync>;
 
-/// Sends `event` to the shell, when [`AppState::start`] gave one.
+/// Sends `event` to the shell, when [`AppState::start`] gave one. An order for the window with
+/// no shell is lost, so the log names it.
 fn send(shell: &OnceLock<AppSink>, event: AppEvent) {
-    if let Some(sink) = shell.get() {
-        sink(event);
+    match shell.get() {
+        Some(sink) => sink(event),
+        None if !matches!(event, AppEvent::Ui(_)) => {
+            tracing::warn!("the app has no window shell yet: {event:?} is lost");
+        }
+        None => {}
     }
 }
 
@@ -111,9 +116,21 @@ pub struct AppState {
 }
 
 impl AppState {
-    /// The state of the app on `backend`. `updated`: the version that `fn8-update.exe` just
-    /// installed (`--updated <version>`). It sends no event before [`AppState::start`].
+    /// The state of the app on `backend`, with the mic meter on the real microphone. `updated`:
+    /// the version that `fn8-update.exe` just installed (`--updated <version>`). It sends no
+    /// event before [`AppState::start`].
     pub fn new(backend: Arc<dyn Backend>, updated: Option<String>) -> Arc<Self> {
+        Self::with_mic(backend, updated, MicWatch::real)
+    }
+
+    /// [`AppState::new`] with the mic meter that `mic` builds from the function that sends its
+    /// events to the window. A test or a demo on a [`crate::MockBackend`] gives a
+    /// [`MicWatch::new`] that opens no microphone.
+    pub fn with_mic(
+        backend: Arc<dyn Backend>,
+        updated: Option<String>,
+        mic: impl FnOnce(Box<dyn Fn(UiEvent) + Send + Sync>) -> MicWatch,
+    ) -> Arc<Self> {
         let shell: Arc<OnceLock<AppSink>> = Arc::new(OnceLock::new());
         let mic_shell = Arc::clone(&shell);
         Arc::new(Self {
@@ -125,7 +142,7 @@ impl AppState {
             auto_before_remove: Mutex::new(false),
             close: CloseRule::default(),
             checks: Arc::new(PcChecks::default()),
-            mic: MicWatch::real(move |event| send(&mic_shell, AppEvent::Ui(event))),
+            mic: mic(Box::new(move |event| send(&mic_shell, AppEvent::Ui(event)))),
             scanned: AtomicBool::new(false),
             shell,
         })
@@ -233,27 +250,29 @@ impl AppState {
         self.hide_for_exports();
     }
 
-    /// Hides the window for the export jobs. The last job can end between the check and the
-    /// hide: then the app exits.
+    /// Hides the window for the export jobs after `Exit` in the tray: the shell gets
+    /// [`AppEvent::HideWindow`].
     fn hide_for_exports(&self) {
         send(&self.shell, AppEvent::HideWindow);
-        if self.close.on_queue_change(self.exports.has_unfinished()) {
-            send(&self.shell, AppEvent::Exit);
-        }
+        self.window_hidden();
     }
 
     /// The user closes the window. The mic meter closes its stream. [`CloseAction::Exit`]: the
     /// shell closes the window and then calls [`AppState::shutdown`], as for
-    /// [`AppEvent::Exit`]. [`CloseAction::Hide`]: export jobs run or wait, so the
-    /// shell keeps the window; the app sent [`AppEvent::HideWindow`] and exits after the last
-    /// job ([`CloseRule`]).
+    /// [`AppEvent::Exit`]. [`CloseAction::Hide`]: export jobs run or wait, so the shell keeps
+    /// the window, hides it, and then calls [`AppState::window_hidden`]; the app exits after
+    /// the last job ([`CloseRule`]). This call sends no event.
     pub fn close_requested(&self) -> CloseAction {
         self.mic.stop();
-        let action = self.close.on_close(self.exports.has_unfinished());
-        if action == CloseAction::Hide {
-            self.hide_for_exports();
+        self.close.on_close(self.exports.has_unfinished())
+    }
+
+    /// The shell hid the window for [`CloseAction::Hide`]. The last job can end between the
+    /// check and the hide: then the app exits now ([`AppEvent::Exit`]).
+    pub fn window_hidden(&self) {
+        if self.close.on_queue_change(self.exports.has_unfinished()) {
+            send(&self.shell, AppEvent::Exit);
         }
-        action
     }
 
     /// The window has the focus: a second start showed the hidden window, so the app stays
@@ -943,9 +962,10 @@ impl AppState {
 
     /// The row `Mic level` of Settings > Audio asks for the level of the microphone (`on:
     /// true`, every 5 s while the page shows) or stops it (`on: false`). `shown`: the window
-    /// is visible and not minimized. With the window hidden or minimized, or `Microphone` off,
+    /// is visible and not minimized; the app asks it after it read the config, right before
+    /// the meter starts. With the window hidden or minimized, or `Microphone` off,
     /// the stream closes ([`crate::mic_level`]).
-    pub fn watch_mic(&self, on: bool, shown: bool) -> AppResult<()> {
+    pub fn watch_mic(&self, on: bool, shown: impl FnOnce() -> bool) -> AppResult<()> {
         if !on {
             self.mic.stop();
             return Ok(());
@@ -958,7 +978,7 @@ impl AppState {
             }
         };
         self.mic.ask(
-            wanted_microphone(on, shown, &audio),
+            wanted_microphone(on, shown(), &audio),
             std::time::Instant::now(),
         );
         Ok(())

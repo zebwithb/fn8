@@ -123,8 +123,14 @@ pub fn run_with_backend(
                     }
                 }
                 tauri::WindowEvent::CloseRequested { api, .. } => {
-                    if window.state::<Arc<AppState>>().close_requested() == CloseAction::Hide {
+                    let state = window.state::<Arc<AppState>>();
+                    if state.close_requested() == CloseAction::Hide {
                         api.prevent_close();
+                        if let Err(err) = window.hide() {
+                            tracing::warn!("cannot hide the window: {err}");
+                        }
+                        // The last job can end between the check and the hide.
+                        state.window_hidden();
                     }
                 }
                 tauri::WindowEvent::Focused(true) => {
