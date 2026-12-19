@@ -25,7 +25,7 @@ use crate::recycler::Recycler;
 pub const BUSY_TIMEOUT_MS: u64 = 2_000;
 
 /// Highest database schema version understood by this crate.
-pub const LATEST_SCHEMA_VERSION: u32 = 6;
+pub const LATEST_SCHEMA_VERSION: u32 = 7;
 
 /// Ordered, numbered SQL migrations applied inside an `IMMEDIATE` transaction.
 ///
@@ -51,6 +51,10 @@ pub const LATEST_SCHEMA_VERSION: u32 = 6;
 /// `highlight_label` (`fn8_types::highlight::HighlightLabel` as JSON) and `highlight_marks`
 /// (a JSON array of `HighlightMark`). The table `highlight_memory` keeps the label and the
 /// marks of a clip that went to the recycler, so that a restore brings them back.
+///
+/// Version 7 (WP-MD6): `bookmarks`, the presses of the mark key inside the clip
+/// (`ClipMeta::bookmarks`): milliseconds from the first video frame, comma-separated, in time
+/// order. Empty: no mark (each row of an older version).
 const MIGRATIONS: &[(u32, &str)] = &[
     (
         1,
@@ -127,6 +131,12 @@ const MIGRATIONS: &[(u32, &str)] = &[
         highlight_label TEXT,
         highlight_marks TEXT
     );
+    "#,
+    ),
+    (
+        7,
+        r#"
+    ALTER TABLE clips ADD COLUMN bookmarks TEXT NOT NULL DEFAULT '';
     "#,
     ),
 ];
@@ -586,7 +596,7 @@ impl Library {
             .query_row(
                 r#"
                 SELECT path, game, created_unix_ms, duration_ms, bytes,
-                       limit_bytes, width, height, fps, favorite, title, tracks
+                       limit_bytes, width, height, fps, favorite, title, tracks, bookmarks
                 FROM clips
                 WHERE path = ?1
                 "#,
@@ -607,7 +617,7 @@ impl Library {
                 let mut stmt = conn.prepare(
                     r#"
                     SELECT path, game, created_unix_ms, duration_ms, bytes,
-                           limit_bytes, width, height, fps, favorite, title, tracks
+                           limit_bytes, width, height, fps, favorite, title, tracks, bookmarks
                     FROM clips
                     WHERE game = ?1 AND favorite = 1
                     ORDER BY created_unix_ms DESC, path DESC
@@ -622,7 +632,7 @@ impl Library {
                 let mut stmt = conn.prepare(
                     r#"
                     SELECT path, game, created_unix_ms, duration_ms, bytes,
-                           limit_bytes, width, height, fps, favorite, title, tracks
+                           limit_bytes, width, height, fps, favorite, title, tracks, bookmarks
                     FROM clips
                     WHERE game = ?1
                     ORDER BY created_unix_ms DESC, path DESC
@@ -637,7 +647,7 @@ impl Library {
                 let mut stmt = conn.prepare(
                     r#"
                     SELECT path, game, created_unix_ms, duration_ms, bytes,
-                           limit_bytes, width, height, fps, favorite, title, tracks
+                           limit_bytes, width, height, fps, favorite, title, tracks, bookmarks
                     FROM clips
                     WHERE favorite = 1
                     ORDER BY created_unix_ms DESC, path DESC
@@ -652,7 +662,7 @@ impl Library {
                 let mut stmt = conn.prepare(
                     r#"
                     SELECT path, game, created_unix_ms, duration_ms, bytes,
-                           limit_bytes, width, height, fps, favorite, title, tracks
+                           limit_bytes, width, height, fps, favorite, title, tracks, bookmarks
                     FROM clips
                     ORDER BY created_unix_ms DESC, path DESC
                     "#,
@@ -927,6 +937,7 @@ impl Library {
                     favorite: false,
                     title: None,
                     tracks,
+                    bookmarks: Vec::new(),
                 },
                 tracks_bytes,
                 listed,
@@ -1212,9 +1223,9 @@ pub(crate) fn upsert_clip(
         r#"
         INSERT INTO clips (
             path, game, created_unix_ms, duration_ms, bytes,
-            limit_bytes, width, height, fps, favorite, title, tracks, tracks_bytes
+            limit_bytes, width, height, fps, favorite, title, tracks, tracks_bytes, bookmarks
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
         ON CONFLICT(path) DO UPDATE SET
             game = excluded.game,
             created_unix_ms = excluded.created_unix_ms,
@@ -1227,7 +1238,8 @@ pub(crate) fn upsert_clip(
             favorite = excluded.favorite,
             title = excluded.title,
             tracks = excluded.tracks,
-            tracks_bytes = excluded.tracks_bytes
+            tracks_bytes = excluded.tracks_bytes,
+            bookmarks = excluded.bookmarks
         "#,
         params![
             path_to_string(&meta.path),
@@ -1243,6 +1255,7 @@ pub(crate) fn upsert_clip(
             meta.title.as_deref(),
             &tracks.tracks,
             u64_to_i64(tracks.bytes),
+            encode_bookmarks(&meta.bookmarks),
         ],
     )?;
     Ok(())
@@ -1301,6 +1314,22 @@ fn decode_tracks(text: &str) -> Vec<TrackInfo> {
             let id = TrackId::from_title(title)?;
             Some(TrackInfo::new(id, channels.parse().ok()?))
         })
+        .collect()
+}
+
+/// `1200,15400`: the `bookmarks` column (milliseconds from the start of the clip).
+fn encode_bookmarks(bookmarks: &[u32]) -> String {
+    bookmarks
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// The marks of a `bookmarks` column. Entries that are no number are skipped.
+fn decode_bookmarks(text: &str) -> Vec<u32> {
+    text.split(',')
+        .filter_map(|item| item.parse().ok())
         .collect()
 }
 
@@ -1405,6 +1434,7 @@ fn row_to_clip_meta(row: &Row<'_>) -> rusqlite::Result<ClipMeta> {
     let favorite: i64 = row.get(9)?;
     let title: Option<String> = row.get(10)?;
     let tracks: String = row.get(11)?;
+    let bookmarks: String = row.get(12)?;
 
     Ok(ClipMeta {
         path: PathBuf::from(path),
@@ -1419,13 +1449,14 @@ fn row_to_clip_meta(row: &Row<'_>) -> rusqlite::Result<ClipMeta> {
         favorite: favorite != 0,
         title,
         tracks: decode_tracks(&tracks),
+        bookmarks: decode_bookmarks(&bookmarks),
     })
 }
 
 /// The columns of a [`ClipRecord`]: the columns of [`row_to_clip_meta`], then the edits, the
 /// edited version and the last export target.
 const RECORD_COLUMNS: &str = "path, game, created_unix_ms, duration_ms, bytes, limit_bytes, \
-    width, height, fps, favorite, title, tracks, edits, edited_edits, edited_bytes, \
+    width, height, fps, favorite, title, tracks, bookmarks, edits, edited_edits, edited_bytes, \
     edited_duration_ms, edited_width, edited_height, edited_fps, edited_limit_bytes, \
     export_target, edited_target";
 
@@ -1477,18 +1508,18 @@ impl RawRecord {
 fn row_to_raw_record(row: &Row<'_>) -> rusqlite::Result<RawRecord> {
     Ok(RawRecord {
         meta: row_to_clip_meta(row)?,
-        edits: row.get(12)?,
-        edited_edits: row.get(13)?,
+        edits: row.get(13)?,
+        edited_edits: row.get(14)?,
         edited: [
-            row.get(14)?,
             row.get(15)?,
             row.get(16)?,
             row.get(17)?,
             row.get(18)?,
+            row.get(19)?,
         ],
-        edited_limit_bytes: row.get(19)?,
-        export_target: row.get(20)?,
-        edited_target: row.get(21)?,
+        edited_limit_bytes: row.get(20)?,
+        export_target: row.get(21)?,
+        edited_target: row.get(22)?,
     })
 }
 
@@ -1685,6 +1716,7 @@ mod tests {
             favorite: true,
             title: Some("Ace".into()),
             tracks: Vec::new(),
+            bookmarks: Vec::new(),
         };
         assert_eq!(lib.get(&clip).unwrap().unwrap(), expected);
         assert_eq!(lib.total_bytes().unwrap(), 8);
@@ -1753,6 +1785,7 @@ mod tests {
                 .into_iter()
                 .map(|id| TrackInfo::new(id, id.channels()))
                 .collect(),
+            bookmarks: Vec::new(),
         };
         assert_eq!(lib.get(&clip).unwrap().unwrap(), expected);
         assert_eq!(lib.edits(&clip).unwrap(), None);
@@ -1909,6 +1942,7 @@ mod tests {
                 .into_iter()
                 .map(|id| TrackInfo::new(id, id.channels()))
                 .collect(),
+            bookmarks: Vec::new(),
         };
         let before = ClipRecord {
             meta: expected.clone(),
@@ -2261,7 +2295,7 @@ mod tests {
         let copy = dir.path().join("library-copy.db");
         fs::copy(&db_path, &copy).unwrap();
         let lib = Library::open(&copy, &clip_root).unwrap();
-        assert_eq!(lib.schema_version().unwrap(), 6);
+        assert_eq!(lib.schema_version().unwrap(), LATEST_SCHEMA_VERSION);
         let before = lib.record(&clip).unwrap().unwrap();
         assert!(before.meta.favorite);
         assert_eq!(before.meta.title.as_deref(), Some("Sam clutch on Lotus"));
@@ -2320,6 +2354,165 @@ mod tests {
                 touched: true,
             })
         );
+        assert!(clip.is_file() && edited_path(&clip).is_file());
+    }
+
+    /// WP-MD6 on a copy of a schema 6 library with a value that is not the default in each
+    /// column: it opens as schema 7 with each old value the same and no mark, and the first
+    /// writes of the feature (a new clip with marks, the `Undo` of a delete that adds the old
+    /// row again, an old row that gets marks) keep each other value.
+    #[test]
+    fn schema_6_rows_survive_the_bookmarks_migration_and_the_first_bookmarks_write() {
+        use crate::highlights::ClipHighlights;
+        use fn8_types::edit::{SubtitleLine, SubtitleWord, VoiceTrack};
+        use fn8_types::highlight::{HighlightKind, HighlightLabel, HighlightMark};
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("library.db");
+        let clip_root = dir.path().join("clips");
+        let clip = clip_root
+            .join("Valorant")
+            .join("Valorant 2026-12-12 21-30-33.mp4");
+        fs::create_dir_all(clip.parent().unwrap()).unwrap();
+        fs::write(&clip, b"old clip").unwrap();
+        fs::write(tracks_path(&clip), b"four tracks").unwrap();
+        fs::write(edited_path(&clip), b"edited version").unwrap();
+        let mut edits = ClipEdits::new(30_000);
+        edits.start_ms = 4_000;
+        edits.crop_9x16 = Some(0.3);
+        let edits_json = serde_json::to_string(&edits).unwrap();
+        let transcript = Transcript {
+            lines: vec![SubtitleLine {
+                start_ms: 9_000,
+                end_ms: 10_000,
+                words: vec![SubtitleWord {
+                    text: "nice".into(),
+                    start_ms: 9_000,
+                    end_ms: 9_400,
+                }],
+                track: VoiceTrack::Mic,
+                speaker: 1,
+                unsure: None,
+                share: None,
+            }],
+            tracks: vec![VoiceTrack::Mic],
+            split: None,
+        };
+        let marks = vec![HighlightMark {
+            kind: HighlightKind::Kill,
+            at_ms: 26_000,
+        }];
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE schema_version (version INTEGER PRIMARY KEY, \
+                 applied_unix_ms INTEGER NOT NULL);",
+            )
+            .unwrap();
+            for (version, sql) in &MIGRATIONS[..6] {
+                conn.execute_batch(sql).unwrap();
+                conn.execute(
+                    "INSERT INTO schema_version VALUES (?1, 0)",
+                    params![i64::from(*version)],
+                )
+                .unwrap();
+            }
+            conn.execute(
+                "INSERT INTO clips (path, game, created_unix_ms, duration_ms, bytes, \
+                 limit_bytes, width, height, fps, favorite, title, tracks, tracks_bytes, edits, \
+                 edited_edits, edited_bytes, edited_duration_ms, edited_width, edited_height, \
+                 edited_fps, edited_limit_bytes, edited_target, export_target, transcript, \
+                 auto_subtitles, listed, kept, touched, highlight_label, highlight_marks) \
+                 VALUES (?1, 'Valorant', 1797197433000, 30000, 8, 20000000, 1600, 900, 60, 1, \
+                 'Sam clutch on Lotus', 'Game:2,Discord:2,Mic:1', 11, ?2, ?2, 14, 26000, 1280, \
+                 720, 60, 20000000, '{\"kind\":\"fit_20mb\"}', '{\"kind\":\"fit_50mb\"}', ?3, \
+                 1, 0, 1, 1, ?4, ?5)",
+                params![
+                    path_to_string(&clip),
+                    edits_json,
+                    serde_json::to_string(&transcript).unwrap(),
+                    serde_json::to_string(&HighlightLabel::Kill).unwrap(),
+                    serde_json::to_string(&marks).unwrap(),
+                ],
+            )
+            .unwrap();
+        }
+        // The test works on a copy of that index, as the integrator does with the real one.
+        let copy = dir.path().join("library-copy.db");
+        fs::copy(&db_path, &copy).unwrap();
+        let lib = Library::open(&copy, &clip_root).unwrap();
+        assert_eq!(lib.schema_version().unwrap(), 7);
+        let before = lib.record(&clip).unwrap().unwrap();
+        assert!(before.meta.bookmarks.is_empty());
+        assert!(before.meta.favorite);
+        assert_eq!(before.meta.title.as_deref(), Some("Sam clutch on Lotus"));
+        assert_eq!(before.meta.tracks.len(), 3);
+        assert_eq!(before.edits, Some(edits.clone()));
+        assert_eq!(before.edited.as_ref().map(|e| e.bytes), Some(14));
+        assert_eq!(
+            before.export_target.as_deref(),
+            Some(r#"{"kind":"fit_50mb"}"#)
+        );
+        let highlights = ClipHighlights {
+            label: Some(HighlightLabel::Kill),
+            marks: marks.clone(),
+            listed: false,
+            kept: true,
+            touched: true,
+        };
+        assert_eq!(lib.highlights(&clip).unwrap(), Some(highlights.clone()));
+        assert_eq!(lib.total_bytes().unwrap(), 8 + 11 + 14);
+
+        // The first writes: the recorder adds a new clip with 3 marks, the app adds the old
+        // row again (the `Undo` of a delete), and the old row gets a mark.
+        let new_clip = clip_root
+            .join("Valorant")
+            .join("Valorant 2026-12-19 20-01-02.mp4");
+        fs::write(&new_clip, b"new clip").unwrap();
+        let new_meta = ClipMeta {
+            path: new_clip.clone(),
+            created_unix_ms: 1_797_800_462_000,
+            favorite: false,
+            title: None,
+            tracks: Vec::new(),
+            bookmarks: vec![1_200, 15_400, 30_000],
+            ..before.meta.clone()
+        };
+        lib.add(&new_meta).unwrap();
+        lib.add(&before.meta).unwrap();
+        assert_eq!(lib.record(&clip).unwrap().unwrap(), before);
+        let marked = ClipMeta {
+            bookmarks: vec![3_000],
+            ..before.meta.clone()
+        };
+        lib.add(&marked).unwrap();
+        drop(lib);
+
+        let lib = Library::open(&copy, &clip_root).unwrap();
+        let after = lib.record(&clip).unwrap().unwrap();
+        assert_eq!(
+            after,
+            ClipRecord {
+                meta: marked.clone(),
+                ..before
+            }
+        );
+        assert_eq!(lib.get(&clip).unwrap(), Some(marked));
+        assert_eq!(lib.transcript(&clip).unwrap(), Some(transcript));
+        assert_eq!(lib.highlights(&clip).unwrap(), Some(highlights));
+        let conn = lib.lock_conn().unwrap();
+        let auto_subtitles: bool = conn
+            .query_row(
+                "SELECT auto_subtitles FROM clips WHERE path = ?1",
+                params![path_to_string(&clip)],
+                |row| row.get(0),
+            )
+            .unwrap();
+        drop(conn);
+        assert!(auto_subtitles);
+        assert_eq!(lib.get(&new_clip).unwrap(), Some(new_meta.clone()));
+        let listed = lib.list(&ClipFilter::default()).unwrap();
+        assert_eq!(listed.first(), Some(&new_meta));
         assert!(clip.is_file() && edited_path(&clip).is_file());
     }
 }

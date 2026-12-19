@@ -117,12 +117,16 @@ pub fn update_config_toml(existing_toml: &str, config: &Config) -> Result<String
         save_mods,
         long_vk,
         long_mods,
+        bookmark_vk,
+        bookmark_mods,
     } = hotkey;
     let t = section(root, "hotkey");
     set(t, "save_vk", Some(edit_value(save_vk)?));
     set(t, "save_mods", Some(edit_value(save_mods)?));
     set(t, "long_vk", Some(edit_value(long_vk)?));
     set(t, "long_mods", Some(edit_value(long_mods)?));
+    set(t, "bookmark_vk", Some(edit_value(bookmark_vk)?));
+    set(t, "bookmark_mods", Some(edit_value(bookmark_mods)?));
 
     let ConfirmConfig { sound, volume } = confirm;
     let t = section(root, "confirm");
@@ -397,6 +401,8 @@ answer = 42
                 save_mods: fn8_types::config::MOD_CTRL,
                 long_vk: fn8_types::config::VK_XBUTTON2,
                 long_mods: fn8_types::config::MOD_SHIFT,
+                bookmark_vk: 0x79,
+                bookmark_mods: fn8_types::config::MOD_ALT,
             },
             confirm: ConfirmConfig {
                 sound: false,

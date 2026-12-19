@@ -256,8 +256,9 @@ pub use types::{
     ExportPrediction, ExportPredictionRequest, ExportRequest, ExportState, ExportTarget, FileFacts,
     GameProgram, GameScan, GpuInfo, HotkeyTestResult, InputDevice, JobKind, LibraryClip, LogExport,
     MicHealth, QueuedExport, RunningProgram, SpeakerChange, SpeakerEdit, SplitSummary,
-    StorageUsage, SubtitlesRequest, SubtitlesStart, SubtitlesStep, TrackAudio, UI_EVENT, UiEvent,
-    UpdateInfo, edits_match, has_edits, predict_export_budget, profile_encoding, screen_hash,
+    StorageUsage, SubtitlesRequest, SubtitlesStart, SubtitlesStep, TestKey, TrackAudio, UI_EVENT,
+    UiEvent, UpdateInfo, edits_match, has_edits, predict_export_budget, profile_encoding,
+    screen_hash,
 };
 
 /// Start the window with the [`RealBackend`] of the current Windows user.

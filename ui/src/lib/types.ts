@@ -185,6 +185,8 @@ export interface ClipMeta {
   title: string | null;
   /** The separate tracks in file order (Game, Discord, Music, Mic). Empty: no tracks file (an older clip or an export). */
   tracks: TrackInfo[];
+  /** The presses of the mark key inside the clip (WP-MD6): ms from the start of the original, in time order. Empty: no mark. */
+  bookmarks: number[];
   /** The edited version (a render of the edits), or `null`. */
   edited: EditedVersion | null;
   /** The target of the last export of the clip (Save or Save as new), or `null`. */
@@ -296,6 +298,10 @@ export interface HotkeyConfig {
   long_vk: number;
   /** The modifiers of the long key. */
   long_mods: number;
+  /** Windows virtual-key code of the mark key (WP-MD6), or 0: no mark key. */
+  bookmark_vk: number;
+  /** The modifiers of the mark key. */
+  bookmark_mods: number;
 }
 
 /** fn8_types::config::ConfirmConfig */
@@ -797,6 +803,9 @@ export interface DeletedClip {
   clip: ClipMeta;
   can_undo: boolean;
 }
+
+/** fn8_ui::TestKey: the key of a key test (the rows Key, Long key and Mark key). */
+export type TestKey = "save" | "long" | "bookmark";
 
 /** fn8_ui::HotkeyTestResult */
 export interface HotkeyTestResult {

@@ -43,7 +43,7 @@ use fn8_ui::{
     HotkeyTestResult, InputDevice, JobKind, LibraryClip, LogExport, LogExportError, MicHealth,
     MockBackend, PcCheck, QueuedExport, RealBackend, RealPaths, RunningProgram, SpeakerChange,
     SpeakerEdit, SplitSummary, StorageUsage, SubtitlesRequest, SubtitlesStart, SubtitlesStep,
-    SubtitlesTask, TrackAudio, UiEvent, UpdateInfo, predict_export_budget,
+    SubtitlesTask, TestKey, TrackAudio, UiEvent, UpdateInfo, predict_export_budget,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -1041,6 +1041,8 @@ fn old_settings_survive_the_advanced_settings() {
             "highlights.kill",
             "highlights.multi_kill",
             "highlights.sound",
+            "hotkey.bookmark_mods",
+            "hotkey.bookmark_vk",
             "hotkey.long_mods",
             "hotkey.long_vk",
             "hotkey.save_mods",
@@ -1118,7 +1120,7 @@ fn fixtures_match_the_rust_types() {
     let status: Status = sample_status();
     let config: Config = backend.read_config().unwrap();
     let storage: StorageUsage = backend.storage_usage().unwrap();
-    let hotkey: HotkeyTestResult = backend.test_hotkey(false).unwrap();
+    let hotkey: HotkeyTestResult = backend.test_hotkey(TestKey::Save).unwrap();
     let first = backend.list_clips(&ClipFilter::default()).unwrap()[0]
         .path
         .clone();
@@ -2406,6 +2408,7 @@ fn highlights_fixture() -> HighlightsFixture {
             favorite: false,
             title: None,
             tracks: Vec::new(),
+            bookmarks: Vec::new(),
         }
     };
     for (time, bytes, label, marks) in &list {

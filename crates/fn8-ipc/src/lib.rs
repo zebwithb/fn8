@@ -575,11 +575,12 @@ mod tests {
 
             let (mut tx, mut rx) = Client::connect_to(&name, CONNECT).unwrap().split();
             let mut conn = server.accept().unwrap();
-            tx.send(&Request::TestHotkey { long: true }).unwrap();
-            assert_eq!(
-                conn.recv().unwrap(),
-                Some(Request::TestHotkey { long: true })
-            );
+            let test = Request::TestHotkey {
+                long: true,
+                bookmark: false,
+            };
+            tx.send(&test).unwrap();
+            assert_eq!(conn.recv().unwrap(), Some(test));
             conn.sender().send(&Event::HotkeyPressed).unwrap();
             assert_eq!(rx.recv().unwrap(), Some(Event::HotkeyPressed));
         });

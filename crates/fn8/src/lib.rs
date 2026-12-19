@@ -17,6 +17,11 @@
 //!   starts.`, `Save key Ctrl+F9 pressed: ...`), also with the buffer off and during the key
 //!   test of the app, and one result line when its save ends. `PressLog::last()` is
 //!   `Status::last_press`.
+//! - `bookmarks::{Bookmarks, offsets}` (WP-MD6): the presses of the mark key in memory (the
+//!   last 64, none older than the longest ring), no file and no save. Each save (the save key,
+//!   the long key, an automatic highlight) takes them at its request, and the presses inside
+//!   the file become `ClipMeta::bookmarks` (ms from its first video frame). A press plays the
+//!   save sound at half the volume while `Sound` is on.
 //! - `disk::{DiskWatch, FreeSpace, SystemFreeSpace, FixedFreeSpace, expected_clip_bytes}`
 //!   (WP-MD2): the free space of the drive of the clip folder, at the start of fn8, every
 //!   30 s (also while no buffer runs) and right before each save. `Status.disk` is `ok`, `low` (under
@@ -169,6 +174,7 @@
 //!   `Balanced`, checks each file (duration, frames, codec, constant frame rate), deletes it,
 //!   and prints a report. Console only; no window, no screen capture, no sound, no microphone.
 
+pub mod bookmarks;
 pub mod cli;
 pub mod disk;
 pub mod health;

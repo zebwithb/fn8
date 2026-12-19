@@ -1,5 +1,6 @@
 // The Keys list of the editor (design/v2/spec.md sections 6, 15.10, 16.12, 18.15, 20.11 and 24):
-// one row for each key and what it does. The keys of the subtitles follow the row of T.
+// one row for each key and what it does. The keys of the subtitles follow the row of T. B and
+// Shift+B (the marks of the mark key, WP-MD6) follow N and Shift+N: M is Mute player.
 
 /** The rows of the Keys list of the editor, in their order. */
 export const EDITOR_KEYS: [string, string][] = [
@@ -21,6 +22,8 @@ export const EDITOR_KEYS: [string, string][] = [
   ["M", "Mute player"],
   ["N", "Next highlight"],
   ["Shift+N", "Previous highlight"],
+  ["B", "Next mark"],
+  ["Shift+B", "Previous mark"],
   ["K", "Keep"],
   ["Ctrl+Z", "Undo"],
   ["Ctrl+Y", "Redo"],

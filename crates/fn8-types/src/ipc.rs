@@ -31,14 +31,16 @@ pub enum Request {
     },
     SaveNow,
     ReloadConfig,
-    /// The next press of the key of the test sends `Event::HotkeyPressed` and does not save:
-    /// the save key, or the long key when `long` (a press of the other key saves as usual).
-    /// The test ends after that press, after 10 s, on `CancelHotkeyTest`, or when the UI
-    /// disconnects. Then the key saves clips again. An app of an older version sends no
-    /// `long`: the save key.
+    /// The next press of the key of the test sends `Event::HotkeyPressed` and does not save
+    /// (or mark): the save key, the long key when `long`, or the mark key when `bookmark`
+    /// (WP-MD6; a press of another key works as usual). The test ends after that press, after
+    /// 10 s, on `CancelHotkeyTest`, or when the UI disconnects. Then the key works again. An app
+    /// of an older version sends no `long` and no `bookmark`: the save key.
     TestHotkey {
         #[serde(default)]
         long: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        bookmark: bool,
     },
     /// Ends a running `TestHotkey` at once.
     CancelHotkeyTest,
@@ -272,13 +274,28 @@ mod tests {
             r#"{"type":"cancel_hotkey_test"}"#
         );
         assert_eq!(
-            serde_json::to_string(&Request::TestHotkey { long: true }).unwrap(),
+            serde_json::to_string(&Request::TestHotkey {
+                long: true,
+                bookmark: false
+            })
+            .unwrap(),
             r#"{"type":"test_hotkey","long":true}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&Request::TestHotkey {
+                long: false,
+                bookmark: true
+            })
+            .unwrap(),
+            r#"{"type":"test_hotkey","long":false,"bookmark":true}"#
         );
         // The request of an older app: the save key.
         assert_eq!(
             serde_json::from_str::<Request>(r#"{"type":"test_hotkey"}"#).unwrap(),
-            Request::TestHotkey { long: false }
+            Request::TestHotkey {
+                long: false,
+                bookmark: false
+            }
         );
         assert_eq!(
             serde_json::to_string(&Request::Quit).unwrap(),

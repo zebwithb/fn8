@@ -1821,6 +1821,53 @@ const STATES: State[] = [
       await page.getByText("Mouse 4").waitFor();
     },
   },
+  // WP-MD6: the row `Mark key` with Ctrl+F10, the refusal of the save key F8 (`Same key`), and the editor with 3 marks.
+  {
+    name: "settings-save-mark-key",
+    hash: "#/settings/save",
+    setup: async (page) => {
+      await page.getByRole("button", { name: "Change mark key" }).click();
+      await page.keyboard.press("Control+F10");
+      await page.getByText("Ctrl+F10").waitFor();
+      await page.getByRole("button", { name: "Mark key off" }).waitFor();
+      await page.getByRole("button", { name: "Help: Mark key" }).focus();
+    },
+  },
+  {
+    name: "settings-save-mark-same",
+    hash: "#/settings/save",
+    setup: async (page) => {
+      await page.getByRole("button", { name: "Change mark key" }).click();
+      await page.keyboard.press("F8");
+      await page.locator(".infobar", { hasText: "Same key" }).waitFor();
+      const keys = (await page.evaluate(() => window.fn8Mock!.readConfig())).hotkey;
+      expectThat(keys.bookmark_vk === 0, `the mark key took the save key: ${JSON.stringify(keys)}`);
+    },
+  },
+  {
+    name: "editor-bookmarks",
+    scenario: "bookmarks",
+    hash: MALENIA,
+    long: true,
+    setup: async (page) => {
+      await page.locator(".bookmark-tick").nth(2).waitFor();
+      expectThat((await page.locator(".bookmark-tick").count()) === 3, "the Malenia clip does not show 3 marks");
+      await seekTo(page, 0);
+      const at = () => page.locator(".transport-time b").textContent();
+      await page.keyboard.press("b");
+      expectThat((await at()) === "0:08.5", `B moves the playhead to ${await at()}, not to the mark at 0:08.5`);
+      await page.keyboard.press("b");
+      expectThat((await at()) === "0:21.0", `B moves the playhead to ${await at()}, not to the mark at 0:21.0`);
+      await page.keyboard.press("Shift+B");
+      expectThat((await at()) === "0:08.5", `Shift+B moves the playhead to ${await at()}, not to the mark at 0:08.5`);
+      await page.getByRole("button", { name: "Mark at 0:47.3" }).click();
+      expectThat((await at()) === "0:47.3", `a click on the mark at 0:47.3 moves the playhead to ${await at()}`);
+      // The screenshot: each of the 3 ticks free, the playhead between 2 marks, no focus frame.
+      await seekTo(page, 30_000);
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      await page.mouse.move(0, HEIGHT - 1);
+    },
+  },
   // Settings > Games (WP-U4): the 12 states of the mockups of WP-D8.
   { name: "settings-games-many", scenario: "games-many", hash: "#/settings/games", mockup: "settings-games-many" },
   {

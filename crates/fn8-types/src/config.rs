@@ -423,7 +423,7 @@ pub fn key_label(vk: u16) -> String {
 }
 
 /// The keys of fn8. A file of an earlier build has `save_vk` only: the save key then has no
-/// modifier and no long key is set, so it works as before.
+/// modifier, and no long key and no mark key are set, so it works as before.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HotkeyConfig {
@@ -436,6 +436,12 @@ pub struct HotkeyConfig {
     pub long_vk: u16,
     /// The modifiers of the long key (`MOD_*` bits). 0 = none.
     pub long_mods: u8,
+    /// Windows virtual-key code of the mark key (Settings > Save > `Mark key`, WP-MD6), or 0 =
+    /// no mark key (the default). A press marks the moment: the next save of a clip that holds
+    /// the moment shows a mark there on the timeline of the editor.
+    pub bookmark_vk: u16,
+    /// The modifiers of the mark key (`MOD_*` bits). 0 = none.
+    pub bookmark_mods: u8,
 }
 
 impl HotkeyConfig {
@@ -452,6 +458,15 @@ impl HotkeyConfig {
             Some(KeyChord::new(self.long_vk, self.long_mods))
         }
     }
+
+    /// The mark key with its modifiers, or `None` when no mark key is set.
+    pub const fn bookmark_chord(&self) -> Option<KeyChord> {
+        if self.bookmark_vk == 0 {
+            None
+        } else {
+            Some(KeyChord::new(self.bookmark_vk, self.bookmark_mods))
+        }
+    }
 }
 
 impl Default for HotkeyConfig {
@@ -461,6 +476,8 @@ impl Default for HotkeyConfig {
             save_mods: 0,
             long_vk: 0,
             long_mods: 0,
+            bookmark_vk: 0,
+            bookmark_mods: 0,
         }
     }
 }
@@ -852,8 +869,31 @@ mod tests {
             toml::from_str("[hotkey]\nsave_vk = 120 # F9\n[clip]\nseconds = 45\n").unwrap();
         assert_eq!(old.hotkey.save_chord(), KeyChord::new(0x78, 0));
         assert_eq!(old.hotkey.long_chord(), None);
+        assert_eq!(old.hotkey.bookmark_chord(), None);
         assert_eq!(old.clip.long_seconds, 120);
         assert_eq!(Config::default().hotkey.save_chord().label(), "F8");
+    }
+
+    /// The mark key (WP-MD6): a file of WP-MD1 with a long key keeps its keys and gets no
+    /// mark key, and a set mark key reads and writes.
+    #[test]
+    fn mark_key_is_new_and_old_keys_stay() {
+        let old: Config =
+            toml::from_str("[hotkey]\nsave_vk = 119\nsave_mods = 1\nlong_vk = 6\nlong_mods = 4\n")
+                .unwrap();
+        assert_eq!(old.hotkey.save_chord(), KeyChord::new(VK_F8, MOD_CTRL));
+        assert_eq!(
+            old.hotkey.long_chord(),
+            Some(KeyChord::new(VK_XBUTTON2, MOD_SHIFT))
+        );
+        assert_eq!(old.hotkey.bookmark_chord(), None);
+        let mut new = old.clone();
+        new.hotkey.bookmark_vk = VK_XBUTTON1;
+        new.hotkey.bookmark_mods = MOD_ALT;
+        let text = toml::to_string(&new).unwrap();
+        let back: Config = toml::from_str(&text).unwrap();
+        assert_eq!(back, new);
+        assert_eq!(back.hotkey.bookmark_chord().unwrap().label(), "Alt+Mouse 4");
     }
 
     #[test]

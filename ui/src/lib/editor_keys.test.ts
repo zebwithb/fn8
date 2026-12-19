@@ -40,6 +40,10 @@ describe("the key table of the editor", () => {
     expect(owner.get("s")).toBe("Split");
     expect(owner.get("PageUp")).toBe("Prev/Next");
     expect(owner.get("PageDown")).toBe("Prev/Next");
+    // The marks of the mark key (WP-MD6): B, because M is Mute player.
+    expect(owner.get("b")).toBe("Next mark");
+    expect(owner.get("Shift+b")).toBe("Previous mark");
+    expect(owner.get("m")).toBe("Mute player");
   });
 
   test("the 5 rows of the subtitles follow the row of T", () => {

@@ -28,7 +28,7 @@ use crate::types::{
     AppInfo, ClipCopy, ClipFilter, DeletedClip, ExportPrediction, ExportPredictionRequest,
     ExportRequest, ExportTarget, GameProgram, GameScan, GpuInfo, HotkeyTestResult, InputDevice,
     LibraryClip, LogExport, QueuedExport, RunningProgram, SpeakerChange, SpeakerEdit, StorageUsage,
-    SubtitlesRequest, SubtitlesStart, UI_EVENT, UiEvent, UpdateInfo,
+    SubtitlesRequest, SubtitlesStart, TestKey, UI_EVENT, UiEvent, UpdateInfo,
 };
 
 /// Tauri state that holds the active [`Backend`], its export queue, the version of a finished
@@ -117,11 +117,11 @@ pub fn save_now(state: State<'_, AppState>) -> CommandResult<()> {
     text(state.backend().save_now())
 }
 
-/// Wait for one press of the save key, or of the long key when `long`. The recorder does not
-/// save on it.
+/// Wait for one press of `key`: the save key, the long key or the mark key. The recorder does
+/// not save or mark on it.
 #[tauri::command(async)]
-pub fn test_hotkey(state: State<'_, AppState>, long: bool) -> CommandResult<HotkeyTestResult> {
-    text(state.backend().test_hotkey(long))
+pub fn test_hotkey(state: State<'_, AppState>, key: TestKey) -> CommandResult<HotkeyTestResult> {
+    text(state.backend().test_hotkey(key))
 }
 
 /// True if the first-run screen must show.

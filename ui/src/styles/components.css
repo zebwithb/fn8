@@ -3816,6 +3816,34 @@ button.job-name:hover {
   pointer-events: none;
 }
 
+/* A press of the mark key (WP-MD6): a short tick that stands on the top edge of the video. The button
+   is 10 px wide for the pointer; the tick is its 2 px middle. A click moves the playhead to the mark. */
+.bookmark-tick {
+  position: absolute;
+  top: calc(var(--tl-top) - 12px);
+  width: 10px;
+  height: 12px;
+  margin-left: -5px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.bookmark-tick::before {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 2px;
+  background: var(--text);
+  content: "";
+}
+
+.bookmark-tick:hover::before {
+  left: 3px;
+  width: 4px;
+}
+
 /* ---------- PC check, buffer health (design/v2/spec.md section 21, copied from design/v2/components.css) ---------- */
 
 /* The button Run of the row Last run. Its 2 words, Run and Running, get the same width,

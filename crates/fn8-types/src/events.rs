@@ -22,6 +22,9 @@ pub enum InputEvent {
     /// The long key (`hotkey.long_vk`) went down: save the last `clip.long_seconds`. `time`
     /// is the QPC time of the key event.
     LongKey { time: Ticks },
+    /// The mark key (`hotkey.bookmark_vk`, WP-MD6) went down: mark the moment `time` (the QPC
+    /// time of the key event) for the next saves. It saves nothing.
+    BookmarkKey { time: Ticks },
 }
 
 /// The window that has focus.

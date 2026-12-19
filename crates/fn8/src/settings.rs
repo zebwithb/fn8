@@ -54,6 +54,9 @@ pub struct RunSettings {
     pub long_key: Option<KeyChord>,
     /// Length of a clip of the long key in seconds (`clip.long_seconds`).
     pub long_seconds: u32,
+    /// The mark key (`hotkey.bookmark_vk`, `hotkey.bookmark_mods`, WP-MD6), or `None` when it
+    /// is off.
+    pub bookmark_key: Option<KeyChord>,
     /// Play the save and error sounds.
     pub sound: bool,
     /// Sound volume, 0 to 100.
@@ -216,6 +219,7 @@ pub fn resolve(
         save_key: config.hotkey.save_chord(),
         long_key,
         long_seconds,
+        bookmark_key: config.hotkey.bookmark_chord(),
         sound: config.confirm.sound && !args.no_sound,
         volume: config.confirm.volume.min(100),
         clipboard: config.clip.copy_to_clipboard && !args.no_clipboard,
@@ -246,7 +250,7 @@ pub struct ReloadPlan {
     pub restart_audio: bool,
     /// The clip folder changed: the library index opens again with the new folder.
     pub reopen_library: bool,
-    /// The save key or the long key changed.
+    /// The save key, the long key or the mark key changed.
     pub save_key: bool,
     /// The length that the packet ring keeps changed ([`RunSettings::ring_seconds`]): the
     /// long key went on or off, or its length changed. The running ring follows at once, no
@@ -274,7 +278,9 @@ impl ReloadPlan {
             rebuild,
             restart_audio: sources_changed && !rebuild,
             reopen_library: old.out_dir != new.out_dir,
-            save_key: old.save_key != new.save_key || old.long_key != new.long_key,
+            save_key: old.save_key != new.save_key
+                || old.long_key != new.long_key
+                || old.bookmark_key != new.bookmark_key,
             ring_length: old.ring_seconds() != new.ring_seconds(),
         }
     }
@@ -726,6 +732,25 @@ mod tests {
         assert!(resolve(&config, &Args::default(), env, same).is_ok());
         config.hotkey.long_vk = 0x78;
         assert!(resolve(&config, &Args::default(), env, same).is_err());
+    }
+
+    /// WP-MD6: a mark key goes to the listener at a reload (`save_key`), and changes no ring
+    /// length and no recorder: a press writes nothing to the ring.
+    #[test]
+    fn the_mark_key_reloads_the_keys_only() {
+        let mut config = Config::default();
+        let old = settings(&config);
+        assert_eq!(old.bookmark_key, None);
+        config.hotkey.bookmark_vk = 0x79;
+        config.hotkey.bookmark_mods = MOD_SHIFT;
+        let new = settings(&config);
+        assert_eq!(new.bookmark_key, Some(KeyChord::new(0x79, MOD_SHIFT)));
+        assert_eq!(new.ring_seconds(), old.ring_seconds());
+        let plan = ReloadPlan::between(&old, &new);
+        assert!(
+            plan.save_key && !plan.ring_length && !plan.rebuild && !plan.restart_audio,
+            "{plan:?}"
+        );
     }
 
     /// WP-AC7, test 6: a change of each field of `[highlights]` makes no new recorder, no

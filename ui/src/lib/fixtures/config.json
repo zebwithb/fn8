@@ -29,7 +29,9 @@
     "save_vk": 119,
     "save_mods": 0,
     "long_vk": 0,
-    "long_mods": 0
+    "long_mods": 0,
+    "bookmark_vk": 0,
+    "bookmark_mods": 0
   },
   "confirm": {
     "sound": true,

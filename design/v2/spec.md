@@ -562,6 +562,7 @@ Section 10.6 gives the tooltip of each row.
 | Audio | `Loudness` | Switch | `audio.normalize` (new) |
 | Audio | `Balance` | Switch | `audio.balance` (new, WP-A8) |
 | Save | `Key` | The key, `Change`, `Test` | `hotkey.save_vk` |
+| Save | `Mark key` | After `Long length`. The key, `Change`, `Off` (only while a key is set), `Test` (section 26) | `hotkey.bookmark_vk`, `hotkey.bookmark_mods` (new, WP-MD6) |
 | Save | `Sound` | Switch | `confirm.sound` |
 | Save | `Volume` | Slider, the number, Play (symbol) | `confirm.volume` |
 | Storage | `Folder` | The path, `Change`, `Open` | `storage.folder` |
@@ -806,6 +807,7 @@ Section 21.4 adds the info bar `PC check failed` of Settings > `PC check`. Secti
 | Audio | `Loudness` | | `fn8 sets each saved clip to a common loudness.` While `Balance` is on: `Balance already sets the loudness of each clip.` |
 | Audio | `Balance` | | `fn8 makes the game, the voices and the music about equally loud in each saved clip.` |
 | Save | `Key` | `Change`, `Test`, `Cancel` | `The game also receives this key.` |
+| Save | `Mark key` | `Change`, `Off`, `Test`, `Cancel`, `Same key` | `This key marks the moment, and the editor shows a mark there. The game also receives it.` |
 | Save | `Sound` | | `fn8 plays a short sound when the clip is on the disk.` |
 | Save | `Volume` | | `The volume of the save sound and the error sound.` |
 | Storage | `Folder` | `Change`, `Open` | `New clips go here, and fn8 does not move old clips.` |
@@ -5461,3 +5463,32 @@ As built (WP-U15, way 2):
 3. A test recording (not chosen).
 4. A gain control: Windows and the device set the gain.
 5. A bar for the game, Discord or the music.
+
+## 26. The mark key and the marks on the timeline (WP-MD6)
+
+Medal has a key that marks a moment in the recording, and its editor shows the marks. fn8 has the mark key. A long clip (the long key) is then easy to trim: the marks show where the moments are.
+
+### 26.1 Settings > Save: the row `Mark key`
+
+1. The row comes after `Long length`. It is the key recorder of the rows `Key` and `Long key`: the keycap, `Change`, and while a key is set `Off`, then `Test`. The keycap says `Off` while no key is set (the default).
+2. `Change`: the same rules as `Key` (section 7.2, rule 5). One key recorder listens at a time.
+3. A key that the save key or the long key already uses is refused: the info bar `Same key` with the key, and the tooltip `The save key already uses this key, so pick a different one.` (or `long key`). The rows `Key` and `Long key` refuse the mark key the same way.
+4. `Test`: the recorder takes the next press of the mark key and does not mark. The info bar is the one of `Key` (`Ctrl+F9 works`, or `No key` with `Retry`).
+5. The info bar `F8 clash` shows below the row whose key is F8 alone.
+
+### 26.2 The recorder
+
+1. A press of the mark key stores the time of the press in memory: the last 64 presses, and none older than the longest ring. It writes no file. While `Sound` is on, it plays the save sound at half the volume.
+2. A save (F8, the long key, an automatic highlight) takes the presses at its request. Each press inside the saved file (from its first frame to its end, both edges included) becomes a mark: milliseconds from the first frame (`ClipMeta.bookmarks`, the column `bookmarks` of schema 7).
+3. An export (`Save as new`) has no marks. A clip of an older version has no marks.
+
+### 26.3 Editor: the marks on the timeline
+
+1. Each mark is a short vertical tick, 2 px wide and 12 px high, on the top edge of the video row, at the time of the mark. It has the color of the text. No new lane or panel.
+2. A tick is a button of 10 px for the pointer. A click moves the playhead to the mark. The hover makes the tick 4 px wide.
+3. B moves the playhead to the next mark, Shift+B to the previous mark (M is `Mute player`). The Keys list gets the rows `B Next mark` and `Shift+B Previous mark` after `Shift+N`.
+4. A mark has no edit, and it is not in the exported video.
+
+| Element | Markup | Meaning |
+|---|---|---|
+| `.bookmark-tick` in `.tl-over` | `<button class="bookmark-tick" type="button" style="left: 14.167%" aria-label="Mark at 0:08.5" title="Mark · 0:08.5">` | One mark |

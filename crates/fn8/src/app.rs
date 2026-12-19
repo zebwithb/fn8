@@ -18,7 +18,7 @@ use crossbeam_channel::{Receiver, Sender, select};
 use fn8_capture::{CaptureTarget, SyntheticMode, game_window, qpc_now};
 use fn8_encode::{PipelineStats, RegionTap};
 use fn8_highlights::{ClipPlan, GameDetector, LogOnly, SAMPLE_INTERVAL, Switches, detector_for};
-use fn8_input::{FULLSCREEN_SLACK_PX, GameWatcher, HotkeyKeys, HotkeyListener, Rect};
+use fn8_input::{FULLSCREEN_SLACK_PX, GameWatcher, HotkeyKeys, HotkeyListener, KeyRole, Rect};
 use fn8_library::{Library, LibraryError};
 use fn8_media::{TrackRing, write_tracks};
 use fn8_ring::{PacketRing, RingStats};
@@ -42,6 +42,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     QS_ALLINPUT, TranslateMessage, WM_QUIT,
 };
 
+use crate::bookmarks::{Bookmarks, offsets};
 use crate::buffer::{Previous, save_source};
 use crate::cli::{Args, TestFault, USAGE, restart_args};
 use crate::control::{BufferControl, Shown, Source, mode_of_switch, request};
@@ -349,7 +350,8 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         ipc,
         last_sent: None,
         hotkey_test_until: None,
-        hotkey_test_long: false,
+        hotkey_test_key: KeyRole::Save,
+        bookmarks: Bookmarks::default(),
         presses: PressLog::default(),
         pending_rebuild: false,
         retry_at: None,
@@ -768,6 +770,9 @@ fn print_start(settings: &RunSettings, label: &str, recorder: &Recorder) {
             settings.long_seconds
         );
     }
+    if let Some(mark) = settings.bookmark_key {
+        say!("Press {} to mark a moment (mark key).", mark.label());
+    }
     say!("{}", ring_line(settings, recorder));
 }
 
@@ -799,11 +804,12 @@ enum BufferTarget {
     Game(ArmedGame),
 }
 
-/// The keys of `settings` for the listener: the save key and the long key.
+/// The keys of `settings` for the listener: the save key, the long key and the mark key.
 fn hotkeys(settings: &RunSettings) -> HotkeyKeys {
     HotkeyKeys {
         save: settings.save_key,
         long: settings.long_key,
+        bookmark: settings.bookmark_key,
     }
 }
 
@@ -815,6 +821,10 @@ enum MainEvent {
     SaveKey {
         time: Ticks,
         long: bool,
+    },
+    /// A press of the mark key at `time` (WP-MD6).
+    BookmarkKey {
+        time: Ticks,
     },
     Game(GameEvent),
     SaveDone(SaveReport),
@@ -954,12 +964,8 @@ impl PressTarget for SaveKeyPress<'_> {
     }
 
     fn take_key_test(&mut self, long: bool) -> bool {
-        if self.ctrl.hotkey_test_until.is_some() && self.ctrl.hotkey_test_long == long {
-            self.ctrl.hotkey_test_until = None;
-            true
-        } else {
-            false
-        }
+        let key = if long { KeyRole::Long } else { KeyRole::Save };
+        self.ctrl.take_key_test(key)
     }
 
     fn key_test_pressed(&mut self) {
@@ -1012,10 +1018,13 @@ struct LiveController {
     last_sent: Option<Status>,
     /// The end of a running key test.
     hotkey_test_until: Option<Instant>,
-    /// The running key test is the test of the long key (`Request::TestHotkey::long`).
-    hotkey_test_long: bool,
+    /// The key of the running key test (`Request::TestHotkey`): the save key, the long key or
+    /// the mark key.
+    hotkey_test_key: KeyRole,
     /// The presses of the save key: the last one goes to the app (`Status::last_press`).
     presses: PressLog,
+    /// The presses of the mark key (WP-MD6): each save takes the ones inside its clip.
+    bookmarks: Bookmarks,
     /// A reload needs a new recorder, but a save runs: start it after the save.
     pending_rebuild: bool,
     /// The next try to start the buffer after the GPU device was lost.
@@ -1640,6 +1649,7 @@ impl LiveController {
             (now - end).as_secs_f64()
         );
         let seconds = u32::try_from((plan.end - plan.start).as_millis() / 1000).unwrap_or(0);
+        let bookmarks = self.bookmarks.presses();
         self.saver.push_auto(AutoJob {
             cut,
             plan,
@@ -1658,6 +1668,7 @@ impl LiveController {
             since: now,
             sounds: self.highlight_sounds.clone(),
             volume: self.settings.volume,
+            bookmarks,
             list: self.list.as_ref().and_then(ListThread::sender),
         });
     }
@@ -1877,6 +1888,7 @@ impl LiveController {
             sounds: self.sounds.clone(),
             volume: self.settings.volume,
             describe: watched,
+            bookmarks: self.bookmarks.presses(),
         });
         match started {
             Some(start) => {
@@ -1904,6 +1916,42 @@ impl LiveController {
         self.send_event(Event::Error {
             message: OFF_MESSAGE.into(),
         });
+    }
+
+    /// Ends a running key test of the app for `key`. True when one ran for that key: the press
+    /// belongs to it, and the app learns of it. A test of another key stays.
+    fn take_key_test(&mut self, key: KeyRole) -> bool {
+        if self.hotkey_test_until.is_some() && self.hotkey_test_key == key {
+            self.hotkey_test_until = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// A press of the mark key at `time` (WP-MD6): the key test of the app, or a mark. A mark
+    /// writes no file: it waits in memory for the saves whose clip holds it (no press older
+    /// than the longest ring stays), and plays the save sound at half the volume while `Sound`
+    /// is on. A press of a mark key that a reload just turned off does nothing.
+    fn on_bookmark_key(&mut self, time: Ticks) {
+        let Some(key) = self.settings.bookmark_key else {
+            return;
+        };
+        if self.take_key_test(KeyRole::Bookmark) {
+            self.send_event(Event::HotkeyPressed);
+            say!(
+                "Mark key {} pressed: the key test of the app took it.",
+                key.label()
+            );
+            return;
+        }
+        let seconds = self.settings.seconds;
+        let keep = Ticks::from_secs(i64::from(seconds)) + self.ring_margin(seconds);
+        self.bookmarks.push(time, keep);
+        if let Some(sounds) = &self.sounds {
+            sounds.play_saved(self.settings.volume / 2);
+        }
+        say!("Mark key {} pressed: the moment is marked.", key.label());
     }
 
     /// Queues `event` for the fn8 app, if one is connected.
@@ -2172,9 +2220,15 @@ impl LiveController {
                     self.send_event(Event::Error { message });
                 }
             }
-            Request::TestHotkey { long } => {
+            Request::TestHotkey { long, bookmark } => {
                 self.hotkey_test_until = Some(Instant::now() + HOTKEY_TEST);
-                self.hotkey_test_long = long;
+                self.hotkey_test_key = if bookmark {
+                    KeyRole::Bookmark
+                } else if long {
+                    KeyRole::Long
+                } else {
+                    KeyRole::Save
+                };
             }
             Request::CancelHotkeyTest => self.hotkey_test_until = None,
             Request::Quit => {
@@ -2207,6 +2261,10 @@ impl LiveController {
             && let Some(hotkey) = &self.hotkey
         {
             hotkey.set_keys(hotkeys(&new));
+        }
+        // The mark key off: its presses go, so no later save shows them.
+        if new.bookmark_key.is_none() {
+            self.bookmarks = Bookmarks::default();
         }
         if let Some(GameCommand::Disarm(game)) =
             self.games.set_games(new.games.clone(), Instant::now())
@@ -2274,7 +2332,7 @@ impl LiveController {
             self.apply_work();
         }
         say!(
-            "Config reloaded: clip {} s, {}, save key {}, {}.",
+            "Config reloaded: clip {} s, {}, save key {}, {}, {}.",
             self.settings.seconds,
             self.settings.size_text(),
             self.settings.save_key.label(),
@@ -2285,6 +2343,10 @@ impl LiveController {
                     self.settings.long_seconds
                 ),
                 None => "no long key".to_owned(),
+            },
+            match self.settings.bookmark_key {
+                Some(mark) => format!("mark key {}", mark.label()),
+                None => "no mark key".to_owned(),
             }
         );
         if let Some(rec) = &self.recorder {
@@ -2537,6 +2599,7 @@ fn main_loop(
                         say!("{line}");
                     }
                 }
+                MainEvent::BookmarkKey { time } => ctrl.on_bookmark_key(time),
                 MainEvent::Game(event) => {
                     let cmd = ctrl.games.on_event(&event, Instant::now());
                     ctrl.say_game_notes();
@@ -2974,6 +3037,10 @@ impl WakeBridge {
                                 let _ = event_tx.send(MainEvent::SaveKey { time, long: true });
                                 wake.signal();
                             }
+                            Ok(InputEvent::BookmarkKey { time }) => {
+                                let _ = event_tx.send(MainEvent::BookmarkKey { time });
+                                wake.signal();
+                            }
                             Err(_) => break,
                         },
                         recv(game_rx) -> msg => match msg {
@@ -3257,6 +3324,8 @@ struct SaveJob {
     volume: u8,
     /// fn8 watched the game at the press: the clip gets its label and its marks.
     describe: bool,
+    /// The presses of the mark key at the request (WP-MD6): the clip keeps those inside it.
+    bookmarks: Vec<Ticks>,
 }
 
 impl SaveJob {
@@ -3271,7 +3340,7 @@ impl SaveJob {
             self.press,
             self.wait,
         );
-        let (mut clip, meta) = match saved {
+        let (mut clip, mut meta) = match saved {
             Ok(pair) => pair,
             Err(e) => {
                 let reason = format!("{e:#}");
@@ -3286,6 +3355,7 @@ impl SaveJob {
                 return (report, true);
             }
         };
+        meta.bookmarks = offsets(&self.bookmarks, clip.start, clip.duration);
         let (mut report, failed) = finish_f8_save(
             &clip,
             || self.confirm(&clip),
@@ -3477,6 +3547,8 @@ struct AutoJob {
     volume: u8,
     /// The list thread: the replace and the cap after a whole save.
     list: Option<Sender<ListJob>>,
+    /// The presses of the mark key when the plan arrived (WP-MD6).
+    bookmarks: Vec<Ticks>,
 }
 
 impl AutoJob {
@@ -3492,6 +3564,7 @@ impl AutoJob {
             &self.library,
             &self.target,
             self.since,
+            &self.bookmarks,
         );
         let saved = match saved {
             Ok(AutoSaved::Saved { clip, mut saved }) => {
@@ -3629,6 +3702,7 @@ mod tests {
             sounds: None,
             volume: 0,
             list: Some(list_tx),
+            bookmarks: Vec::new(),
         };
         let tracks = TracksSender::from_fn(|_| {});
         let reason = job.run(&tracks).expect("the save fails");

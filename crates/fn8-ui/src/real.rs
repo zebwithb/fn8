@@ -38,7 +38,7 @@ use crate::highlights::{
 use crate::thumbs::{THUMB_FOLDER, Thumbs, real_maker};
 use crate::types::{
     ClipFilter, DeletedClip, ExportOutput, ExportRequest, ExportTarget, GpuInfo, HotkeyTestResult,
-    InputDevice, LibraryClip, StorageUsage, TrackAudio, UiEvent,
+    InputDevice, LibraryClip, StorageUsage, TestKey, TrackAudio, UiEvent,
 };
 
 /// The most waveform columns that [`Backend::track_levels`] gives: one for each 3 px of a lane
@@ -431,9 +431,9 @@ impl Backend for RealBackend {
         self.recorder.send(&Request::SaveNow)
     }
 
-    fn test_hotkey(&self, long: bool) -> Result<HotkeyTestResult, BackendError> {
-        let chord = crate::backend::key_to_test(&self.read_config()?, long)?;
-        let pressed = self.recorder.test_hotkey(long)?;
+    fn test_hotkey(&self, key: TestKey) -> Result<HotkeyTestResult, BackendError> {
+        let chord = crate::backend::key_to_test(&self.read_config()?, key)?;
+        let pressed = self.recorder.test_hotkey(key)?;
         Ok(HotkeyTestResult::new(chord, pressed))
     }
 
@@ -859,6 +859,8 @@ impl Backend for RealBackend {
                     title: source.title.clone(),
                     // An export has one mixed track and no tracks file (spec section 6.14).
                     tracks: Vec::new(),
+                    // The marks of the source count from its start, not from the export.
+                    bookmarks: Vec::new(),
                 };
                 library.add(&clip)?;
                 clip.path
@@ -1326,11 +1328,13 @@ impl RecorderLink {
         }
     }
 
-    /// Ask the recorder for one press of the save key, or of the long key when `long`.
-    /// `true`: it came.
-    fn test_hotkey(&self, long: bool) -> Result<bool, BackendError> {
+    /// Ask the recorder for one press of `key`. `true`: it came.
+    fn test_hotkey(&self, key: TestKey) -> Result<bool, BackendError> {
         let presses = lock(&self.shared.0).hotkey_presses;
-        self.send(&Request::TestHotkey { long })?;
+        self.send(&Request::TestHotkey {
+            long: key == TestKey::Long,
+            bookmark: key == TestKey::Bookmark,
+        })?;
         let (mutex, answer) = &*self.shared;
         let pressed = {
             let (state, _) = answer
@@ -1576,6 +1580,7 @@ mod tests {
                 favorite: false,
                 title: title.map(str::to_string),
                 tracks: Vec::new(),
+                bookmarks: Vec::new(),
             };
         vec![
             clip(
@@ -1855,7 +1860,7 @@ mod tests {
             Err(BackendError::RecorderNotRunning)
         ));
         assert!(matches!(
-            backend.test_hotkey(false),
+            backend.test_hotkey(TestKey::Save),
             Err(BackendError::RecorderNotRunning)
         ));
     }
@@ -1914,7 +1919,7 @@ mod tests {
         assert_eq!(status.state, RecorderState::Off);
         let status = backend.set_buffer(true).unwrap();
         assert_eq!(status.state, RecorderState::Buffering);
-        assert!(backend.test_hotkey(false).unwrap().pressed);
+        assert!(backend.test_hotkey(TestKey::Save).unwrap().pressed);
         assert!(events.lock().unwrap().iter().any(|e| matches!(
             e,
             UiEvent::Status {
@@ -2531,6 +2536,7 @@ mod tests {
             favorite: false,
             title: None,
             tracks: Vec::new(),
+            bookmarks: Vec::new(),
         };
         library.add_highlight(&meta, label, marks).unwrap();
         path
@@ -3008,6 +3014,7 @@ mod tests {
                 favorite: false,
                 title: None,
                 tracks: Vec::new(),
+                bookmarks: Vec::new(),
             };
             library.add(&clip).unwrap();
         }
@@ -3029,6 +3036,7 @@ mod tests {
                 favorite: false,
                 title: None,
                 tracks: Vec::new(),
+                bookmarks: Vec::new(),
             };
             library
                 .add_highlight(&clip, HighlightLabel::Kill, &[])

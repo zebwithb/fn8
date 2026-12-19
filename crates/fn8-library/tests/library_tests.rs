@@ -269,6 +269,7 @@ fn sample_meta(path: PathBuf, game: &str, created_unix_ms: i64, bytes: u64) -> C
         favorite: false,
         title: None,
         tracks: Vec::new(),
+        bookmarks: Vec::new(),
     }
 }
 

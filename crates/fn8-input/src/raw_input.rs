@@ -147,9 +147,9 @@ pub struct HotkeyListener {
 impl HotkeyListener {
     /// Starts the Raw Input listener thread watching `keys`.
     ///
-    /// Sends [`InputEvent::SaveKey`] on a press of the save key and [`InputEvent::LongKey`]
-    /// on a press of the long key ([`ChordMatcher`]). Reads the mouse only while a key is a
-    /// mouse side button.
+    /// Sends [`InputEvent::SaveKey`] on a press of the save key, [`InputEvent::LongKey`] on a
+    /// press of the long key and [`InputEvent::BookmarkKey`] on a press of the mark key
+    /// ([`ChordMatcher`]). Reads the mouse only while a key is a mouse side button.
     pub fn start(keys: HotkeyKeys, tx: Sender<InputEvent>) -> Result<Self, InputError> {
         let shared = Arc::new(AtomicU64::new(keys.pack()));
         let worker_keys = Arc::clone(&shared);
@@ -627,6 +627,7 @@ fn deliver(tx: &Sender<InputEvent>, fired: Option<KeyRole>) {
     let event = match role {
         KeyRole::Save => InputEvent::SaveKey { time },
         KeyRole::Long => InputEvent::LongKey { time },
+        KeyRole::Bookmark => InputEvent::BookmarkKey { time },
     };
     if let Err(err) = tx.try_send(event) {
         tracing::debug!(?err, "could not deliver the key event");
@@ -736,7 +737,11 @@ mod tests {
     #[test]
     fn matcher_fires_once_on_raw_f8_records_and_ignores_repeat() {
         let save = KeyChord::new(VK_F8, 0);
-        let mut m = ChordMatcher::new(HotkeyKeys { save, long: None });
+        let mut m = ChordMatcher::new(HotkeyKeys {
+            save,
+            long: None,
+            bookmark: None,
+        });
         let mut feed = |raw: RAWKEYBOARD| parse_raw_keyboard(&raw).and_then(|e| m.feed(e, 0));
         assert_eq!(feed(raw_key(0x41, RI_KEY_MAKE)), None);
         assert_eq!(feed(raw_key(VK_F8, RI_KEY_MAKE)), Some(KeyRole::Save));
@@ -754,6 +759,7 @@ mod tests {
         let mut m = ChordMatcher::new(HotkeyKeys {
             save: insert,
             long: None,
+            bookmark: None,
         });
         let mut ctrl = raw_key(0x11, RI_KEY_E0);
         ctrl.MakeCode = 0x1D;
@@ -768,6 +774,7 @@ mod tests {
         m.set_keys(HotkeyKeys {
             save: insert,
             long: Some(KeyChord::new(0x13, MOD_CTRL)),
+            bookmark: None,
         });
         assert_eq!(feed(&mut m, raw_key(0x13, RI_KEY_E1)), Some(KeyRole::Long));
         assert_eq!(feed(&mut m, raw_key(0x13, RI_KEY_E1)), None);
@@ -786,6 +793,7 @@ mod tests {
         let mut m = ChordMatcher::new(HotkeyKeys {
             save: KeyChord::new(VK_PAUSE, MOD_CTRL),
             long: None,
+            bookmark: None,
         });
         let ctrl = parse_raw_keyboard(&raw_key(0x11, RI_KEY_MAKE)).unwrap();
         assert_eq!(m.feed(ctrl, 0), None);
@@ -800,6 +808,7 @@ mod tests {
         let mut m = ChordMatcher::new(HotkeyKeys {
             save: KeyChord::new(VK_F8, 0),
             long: Some(KeyChord::new(fn8_types::config::VK_XBUTTON2, 0)),
+            bookmark: None,
         });
         let header_len = size_of::<RAWINPUTHEADER>();
         let record = |kind: u32, payload: &[u8]| {
@@ -880,6 +889,7 @@ mod tests {
         let keys = HotkeyKeys {
             save: KeyChord::new(VK_F8, 0),
             long: Some(KeyChord::new(fn8_types::config::VK_XBUTTON1, 0)),
+            bookmark: None,
         };
         let listener = HotkeyListener::start(keys, tx).expect("HotkeyListener must start");
         let thread = HANDLE(
@@ -911,12 +921,14 @@ mod tests {
         let keys = HotkeyKeys {
             save: KeyChord::new(VK_F8, 0),
             long: None,
+            bookmark: None,
         };
         let listener = HotkeyListener::start(keys, tx).expect("HotkeyListener must start");
         // A mouse side button: the listener reads the mouse, then stops again.
         let mouse = HotkeyKeys {
             save: KeyChord::new(VK_F8, 0),
             long: Some(KeyChord::new(fn8_types::config::VK_XBUTTON1, 0)),
+            bookmark: None,
         };
         listener.set_keys(mouse);
         assert_eq!(listener.keys(), mouse);

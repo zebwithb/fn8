@@ -1,6 +1,6 @@
-//! The matcher of the key chords of fn8 (WP-MD1): the save key and the long key, each a key
-//! with modifiers or a mouse side button. Pure code: the Raw Input thread feeds it one key
-//! transition at a time, and the tests feed it made-up transitions.
+//! The matcher of the key chords of fn8 (WP-MD1): the save key, the long key and the mark key
+//! (WP-MD6), each a key with modifiers or a mouse side button. Pure code: the Raw Input thread
+//! feeds it one key transition at a time, and the tests feed it made-up transitions.
 
 use fn8_types::config::{
     KeyChord, MOD_ALT, MOD_CTRL, MOD_SHIFT, MOD_WIN, VK_XBUTTON1, VK_XBUTTON2,
@@ -62,37 +62,63 @@ pub enum KeyRole {
     Save,
     /// The long key (`hotkey.long_vk`): saves the last `clip.long_seconds`.
     Long,
+    /// The mark key (`hotkey.bookmark_vk`, WP-MD6): marks the moment for the next saves.
+    Bookmark,
 }
 
-/// The keys that the listener watches: the save key, and the long key when one is set.
+/// The roles in the order of [`HotkeyKeys::slots`]: on a tie the earlier role wins.
+const ROLES: [KeyRole; 3] = [KeyRole::Save, KeyRole::Long, KeyRole::Bookmark];
+
+/// The bits of one chord in [`HotkeyKeys::pack`]: 16 for the key, 4 for the modifiers.
+const PACKED_BITS: u32 = 20;
+
+/// The keys that the listener watches: the save key, and the long key and the mark key when
+/// they are set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HotkeyKeys {
     /// The save key.
     pub save: KeyChord,
     /// The long key, or `None`.
     pub long: Option<KeyChord>,
+    /// The mark key, or `None`.
+    pub bookmark: Option<KeyChord>,
 }
 
 impl HotkeyKeys {
+    /// The chord of each role in the order of [`ROLES`] (`None`: the role has no key).
+    fn slots(&self) -> [Option<KeyChord>; 3] {
+        [Some(self.save), self.long, self.bookmark]
+    }
+
     /// True when a key of the set is a mouse side button: only then the listener reads the
     /// mouse (each mouse move costs a message).
     pub fn uses_mouse(&self) -> bool {
-        self.save.is_mouse() || self.long.is_some_and(|chord| chord.is_mouse())
+        self.slots().iter().flatten().any(KeyChord::is_mouse)
     }
 
-    /// The set as one number, for an atomic store.
+    /// The set as one number, for an atomic store: [`PACKED_BITS`] for each chord, in the
+    /// order of [`ROLES`]. A chord of `vk` 0 is no key.
     pub(crate) fn pack(self) -> u64 {
-        let one = |chord: KeyChord| u64::from(chord.vk) | (u64::from(chord.mods) << 16);
-        one(self.save) | (self.long.map_or(0, one) << 24)
+        self.slots()
+            .iter()
+            .enumerate()
+            .fold(0, |packed, (i, chord)| {
+                let bits = chord.map_or(0, |c| u64::from(c.vk) | (u64::from(c.mods) << 16));
+                packed | (bits << (PACKED_BITS * i as u32))
+            })
     }
 
     /// The set of [`HotkeyKeys::pack`].
     pub(crate) fn unpack(packed: u64) -> HotkeyKeys {
-        let one = |bits: u64| KeyChord::new(bits as u16, (bits >> 16) as u8);
-        let long = one(packed >> 24);
+        let one = |i: u32| {
+            let bits = packed >> (PACKED_BITS * i);
+            KeyChord::new(bits as u16, ((bits >> 16) & 0xF) as u8)
+        };
+        let set = |chord: KeyChord| (chord.vk != 0).then_some(chord);
         HotkeyKeys {
-            save: one(packed & 0xFF_FFFF),
-            long: (long.vk != 0).then_some(long),
+            save: one(0),
+            long: set(one(1)),
+            bookmark: set(one(2)),
         }
     }
 }
@@ -133,13 +159,15 @@ fn side_bit(vk: u16, make_code: u16, e0: bool) -> Option<u8> {
     Some(1 << (2 * modifier + u8::from(right)))
 }
 
-/// Finds the presses of the save key and the long key in a stream of key transitions.
+/// Finds the presses of the save key, the long key and the mark key in a stream of key
+/// transitions.
 ///
 /// A chord triggers on the key-down of its main key while exactly its modifiers are down.
 /// One exception keeps a key without modifiers (the default `F8`) working as before: it also
-/// triggers while other modifiers are down (a game key such as Shift to run), unless the
-/// other key matches those modifiers exactly (save `F8` and long `Ctrl+F8`). Auto-repeat of a
-/// held key never triggers again; the next press after its key-up does.
+/// triggers while other modifiers are down (a game key such as Shift to run), unless another
+/// key on the same main key matches those modifiers exactly (save `F8` and long `Ctrl+F8`).
+/// When 2 keys match, the earlier of save, long, mark wins. Auto-repeat of a held key never
+/// triggers again; the next press after its key-up does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChordMatcher {
     keys: HotkeyKeys,
@@ -148,10 +176,8 @@ pub struct ChordMatcher {
     /// The time in ms of the last key-down of each side (the bit order of `sides`), for
     /// [`ChordMatcher::sync_sides`].
     side_downs: [u64; 8],
-    /// The main key of the save key is down.
-    save_down: bool,
-    /// The main key of the long key is down.
-    long_down: bool,
+    /// The main key of each role (the order of [`ROLES`]) is down.
+    held: [bool; 3],
 }
 
 /// A modifier key-down younger than this stays down at [`ChordMatcher::sync_sides`], even
@@ -159,8 +185,8 @@ pub struct ChordMatcher {
 /// F8 up, Ctrl up at once) ends before the listener reads the key state. Two late reads stay
 /// possible while the listener pauses for a batch of mouse records (up to 16 ms): a modifier
 /// pressed just after the main key reads as down, and a modifier held over 1 s and released
-/// just after the main key-down reads as up. Both change the result only when the save key
-/// and the long key share one main key (`F8` and `Ctrl+F8`).
+/// just after the main key-down reads as up. Both change the result only when 2 keys of fn8
+/// share one main key (`F8` and `Ctrl+F8`).
 const FRESH_SIDE_MS: u64 = 1_000;
 
 impl ChordMatcher {
@@ -170,8 +196,7 @@ impl ChordMatcher {
             keys,
             sides: 0,
             side_downs: [0; 8],
-            save_down: false,
-            long_down: false,
+            held: [false; 3],
         }
     }
 
@@ -183,11 +208,14 @@ impl ChordMatcher {
     /// Watches `keys` from now on. The held state of a main key that changed is cleared; the
     /// modifiers stay as they are.
     pub fn set_keys(&mut self, keys: HotkeyKeys) {
-        if keys.save != self.keys.save {
-            self.save_down = false;
-        }
-        if keys.long != self.keys.long {
-            self.long_down = false;
+        for (held, (old, new)) in self
+            .held
+            .iter_mut()
+            .zip(self.keys.slots().into_iter().zip(keys.slots()))
+        {
+            if old != new {
+                *held = false;
+            }
         }
         self.keys = keys;
     }
@@ -213,13 +241,11 @@ impl ChordMatcher {
         self.sides = down | (self.sides & fresh);
     }
 
-    /// True for the key-down of a watched main key (the save key or the long key): only then
-    /// the modifiers matter, so only then the listener reads their true state.
+    /// True for the key-down of a watched main key (the save key, the long key or the mark
+    /// key): only then the modifiers matter, so only then the listener reads their true state.
     pub fn watches_press(&self, event: &RawKeyEvent) -> bool {
         match *event {
-            RawKeyEvent::Down { vk, .. } => {
-                self.keys.save.vk == vk || self.keys.long.is_some_and(|chord| chord.vk == vk)
-            }
+            RawKeyEvent::Down { vk, .. } => self.keys.slots().iter().flatten().any(|c| c.vk == vk),
             RawKeyEvent::Up { .. } => false,
         }
     }
@@ -259,6 +285,8 @@ impl ChordMatcher {
     /// Feeds one key transition at the time `now_ms` (any clock in ms; only differences
     /// count). Returns the key whose press it is, or `None`.
     pub fn feed(&mut self, event: RawKeyEvent, now_ms: u64) -> Option<KeyRole> {
+        let slots = self.keys.slots();
+        let on_key = |vk: u16| slots.map(|chord| chord.filter(|c| c.vk == vk));
         match event {
             RawKeyEvent::Down {
                 vk, make_code, e0, ..
@@ -269,30 +297,25 @@ impl ChordMatcher {
                     return None;
                 }
                 let mods = self.mods();
-                let long = self.keys.long.filter(|chord| chord.vk == vk);
+                let chords = on_key(vk);
                 // A held key: only its first key-down is a press.
-                let save_new =
-                    self.keys.save.vk == vk && !std::mem::replace(&mut self.save_down, true);
-                let long_new = long.is_some() && !std::mem::replace(&mut self.long_down, true);
-                let save_exact = save_new && self.keys.save.mods == mods;
-                let long_exact = long_new && long.is_some_and(|chord| chord.mods == mods);
-                if save_exact {
-                    Some(KeyRole::Save)
-                } else if long_exact {
-                    Some(KeyRole::Long)
-                } else if save_new
-                    && self.keys.save.mods == 0
-                    && !long.is_some_and(|chord| chord.mods == mods)
-                {
-                    Some(KeyRole::Save)
-                } else if long_new
-                    && long.is_some_and(|chord| chord.mods == 0)
-                    && !(self.keys.save.vk == vk && self.keys.save.mods == mods)
-                {
-                    Some(KeyRole::Long)
-                } else {
-                    None
+                let mut new = [false; 3];
+                for (i, chord) in chords.iter().enumerate() {
+                    if chord.is_some() {
+                        new[i] = !std::mem::replace(&mut self.held[i], true);
+                    }
                 }
+                let pick = |want: u8| {
+                    (0..ROLES.len())
+                        .find(|&i| new[i] && chords[i].is_some_and(|c| c.mods == want))
+                        .map(|i| ROLES[i])
+                };
+                // A chord with exactly these modifiers, else a key without modifiers while no
+                // key on this main key has exactly these modifiers.
+                pick(mods).or_else(|| {
+                    let exact = chords.iter().flatten().any(|c| c.mods == mods);
+                    if exact { None } else { pick(0) }
+                })
             }
             RawKeyEvent::Up {
                 vk, make_code, e0, ..
@@ -301,11 +324,10 @@ impl ChordMatcher {
                     self.sides &= !bit;
                     return None;
                 }
-                if self.keys.save.vk == vk {
-                    self.save_down = false;
-                }
-                if self.keys.long.is_some_and(|chord| chord.vk == vk) {
-                    self.long_down = false;
+                for (held, chord) in self.held.iter_mut().zip(on_key(vk)) {
+                    if chord.is_some() {
+                        *held = false;
+                    }
                 }
                 None
             }
@@ -363,7 +385,78 @@ mod tests {
     }
 
     fn keys(save: KeyChord, long: Option<KeyChord>) -> ChordMatcher {
-        ChordMatcher::new(HotkeyKeys { save, long })
+        ChordMatcher::new(HotkeyKeys {
+            save,
+            long,
+            bookmark: None,
+        })
+    }
+
+    fn three(save: KeyChord, long: Option<KeyChord>, bookmark: KeyChord) -> ChordMatcher {
+        ChordMatcher::new(HotkeyKeys {
+            save,
+            long,
+            bookmark: Some(bookmark),
+        })
+    }
+
+    /// The mark key (WP-MD6) on its own key, and on the main key of the save key and the
+    /// long key, split by the modifiers: each press goes to exactly one key.
+    #[test]
+    fn mark_key_fires_once_and_splits_a_shared_key_by_modifiers() {
+        let mut own = three(KeyChord::new(VK_F8, 0), None, KeyChord::new(VK_F9, 0));
+        assert_eq!(own.feed(down(VK_F9), 0), Some(KeyRole::Bookmark));
+        assert_eq!(own.feed(down(VK_F9), 0), None, "auto-repeat");
+        assert_eq!(own.feed(down(VK_F8), 0), Some(KeyRole::Save));
+        assert_eq!(own.feed(up(VK_F9), 0), None);
+        // A game modifier does not block a mark key without modifiers.
+        assert_eq!(own.feed(down(VK_SHIFT), 0), None);
+        assert_eq!(own.feed(down(VK_F9), 0), Some(KeyRole::Bookmark));
+
+        let mut shared = three(
+            KeyChord::new(VK_F8, 0),
+            Some(KeyChord::new(VK_F8, MOD_CTRL)),
+            KeyChord::new(VK_F8, MOD_SHIFT),
+        );
+        let press = |m: &mut ChordMatcher, mods: &[u16]| {
+            for &vk in mods {
+                m.feed(down(vk), 0);
+            }
+            let fired = m.feed(down(VK_F8), 0);
+            m.feed(up(VK_F8), 0);
+            for &vk in mods {
+                m.feed(up(vk), 0);
+            }
+            fired
+        };
+        assert_eq!(press(&mut shared, &[]), Some(KeyRole::Save));
+        assert_eq!(press(&mut shared, &[VK_CONTROL]), Some(KeyRole::Long));
+        assert_eq!(press(&mut shared, &[VK_SHIFT]), Some(KeyRole::Bookmark));
+        // Alt matches no key exactly: the key without modifiers (the save key) takes it.
+        assert_eq!(press(&mut shared, &[VK_MENU]), Some(KeyRole::Save));
+        // A mouse side button as the mark key turns the mouse on.
+        let mouse = HotkeyKeys {
+            save: KeyChord::new(VK_F8, 0),
+            long: None,
+            bookmark: Some(KeyChord::new(VK_XBUTTON2, 0)),
+        };
+        assert!(mouse.uses_mouse());
+        let mut m = ChordMatcher::new(mouse);
+        assert_eq!(
+            m.feed_mouse(RI_MOUSE_BUTTON_5_DOWN, 0, &mut || 0),
+            Some(KeyRole::Bookmark)
+        );
+        // A new mark key clears the held state of the old one only.
+        assert_eq!(m.feed(down(VK_F8), 0), Some(KeyRole::Save));
+        m.set_keys(HotkeyKeys {
+            bookmark: Some(KeyChord::new(VK_XBUTTON1, 0)),
+            ..mouse
+        });
+        assert_eq!(m.feed(down(VK_F8), 0), None, "the save key is still held");
+        assert_eq!(
+            m.feed_mouse(RI_MOUSE_BUTTON_4_DOWN, 0, &mut || 0),
+            Some(KeyRole::Bookmark)
+        );
     }
 
     #[test]
@@ -500,7 +593,8 @@ mod tests {
         assert!(
             !HotkeyKeys {
                 save: KeyChord::new(VK_F8, MOD_CTRL),
-                long: None
+                long: None,
+                bookmark: None,
             }
             .uses_mouse()
         );
@@ -531,6 +625,7 @@ mod tests {
         m.set_keys(HotkeyKeys {
             save: KeyChord::new(VK_F9, 0),
             long: None,
+            bookmark: None,
         });
         assert_eq!(m.feed(down(VK_F9), 0), Some(KeyRole::Save));
         assert_eq!(m.feed(down(VK_F8), 0), None);
@@ -610,10 +705,22 @@ mod tests {
             HotkeyKeys {
                 save: KeyChord::new(VK_F8, 0),
                 long: None,
+                bookmark: None,
             },
             HotkeyKeys {
                 save: KeyChord::new(VK_XBUTTON1, MOD_ALL),
                 long: Some(KeyChord::new(0x5A, MOD_CTRL | MOD_WIN)),
+                bookmark: None,
+            },
+            HotkeyKeys {
+                save: KeyChord::new(0xFE, MOD_ALL),
+                long: None,
+                bookmark: Some(KeyChord::new(VK_XBUTTON2, MOD_ALL)),
+            },
+            HotkeyKeys {
+                save: KeyChord::new(VK_F8, MOD_SHIFT),
+                long: Some(KeyChord::new(0xFFFF, MOD_ALT)),
+                bookmark: Some(KeyChord::new(0x13, MOD_CTRL | MOD_WIN)),
             },
         ] {
             assert_eq!(HotkeyKeys::unpack(set.pack()), set);

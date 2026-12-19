@@ -95,6 +95,7 @@ import type {
   RunningProgram,
   Status,
   StorageUsage,
+  TestKey,
   TrackAudio,
   TrackId,
   UiEvent,
@@ -244,6 +245,8 @@ export const SCENARIOS = [
   // The status marks of the clip cards (WP-MD3): Clutch exports at 40%, Ace on Mirage waits in the queue,
   // Ceiling shot has an edited version, and the video of the Valorant clip of 21:12 does not play (Broken).
   "card-marks",
+  // The mark key (WP-MD6): the mark key is Ctrl+F9, and the Malenia clip (60 s) has 3 marks at 0:08.5, 0:21.0 and 0:47.3.
+  "bookmarks",
 ] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
@@ -657,6 +660,12 @@ export class MockBackend implements Backend {
       this.seedVersion("Ceiling shot", 0, 24_000, { kind: "fit_20mb" });
       this.brokenFiles.add("C:\\Users\\Sam\\Videos\\fn8\\Valorant\\Valorant 2026-12-04 21-12-33.mp4");
     }
+    if (this.scenario === "bookmarks") {
+      this.config.hotkey.bookmark_vk = 0x78;
+      this.config.hotkey.bookmark_mods = 1;
+      const malenia = this.clips.find((c) => c.title === "Malenia, finally");
+      if (malenia) malenia.bookmarks = [8_500, 21_000, 47_300];
+    }
     if (this.scenario === "versions") {
       // library-edited.html: 2 clips with an edited version for Fit 20 MB.
       this.seedVersion("Malenia, finally", 12_000, 46_000, { kind: "fit_20mb" });
@@ -775,7 +784,7 @@ export class MockBackend implements Backend {
     const clip = (title: string) => this.clips.find((c) => c.title === title || fileStem(c.path) === title) as ClipMeta;
     const done = (title: string, bytes: number, limit: number | null): ExportState => ({
       kind: "done",
-      clip: { ...structuredClone(clip(title)), path: `${folderOf(clip(title).path)}\\${fileStem(clip(title).path)} (export).mp4`, bytes, limit_bytes: limit, tracks: [] },
+      clip: { ...structuredClone(clip(title)), path: `${folderOf(clip(title).path)}\\${fileStem(clip(title).path)} (export).mp4`, bytes, limit_bytes: limit, tracks: [], bookmarks: [] },
       copied: false,
     });
     const fit20: ExportTarget = { kind: "fit_20mb" };
@@ -1174,15 +1183,16 @@ export class MockBackend implements Backend {
   }
 
   /**
-   * Waits for a key of fn8 in this browser window, like the recorder waits for it in Windows: the save key, or the long key when
-   * `long`. As in the recorder, only a press of that key ends the test. A key without modifiers also counts with other modifiers.
+   * Waits for a key of fn8 in this browser window, like the recorder waits for it in Windows: the save key, the long key or
+   * the mark key. As in the recorder, only a press of that key ends the test. A key without modifiers also counts with other modifiers.
    */
-  async testHotkey(long = false): Promise<HotkeyTestResult> {
+  async testHotkey(key: TestKey = "save"): Promise<HotkeyTestResult> {
     this.recorder();
     const { hotkey } = this.config;
-    if (long && hotkey.long_vk === 0) throw new Error("invalid input: no long key is set");
-    const vk = long ? hotkey.long_vk : hotkey.save_vk;
-    const mods = long ? hotkey.long_mods : hotkey.save_mods;
+    if (key === "long" && hotkey.long_vk === 0) throw new Error("invalid input: no long key is set");
+    if (key === "bookmark" && hotkey.bookmark_vk === 0) throw new Error("invalid input: no mark key is set");
+    const [vk, mods] =
+      key === "long" ? [hotkey.long_vk, hotkey.long_mods] : key === "bookmark" ? [hotkey.bookmark_vk, hotkey.bookmark_mods] : [hotkey.save_vk, hotkey.save_mods];
     const result = (pressed: boolean): HotkeyTestResult => ({ pressed, vk, key_name: chordLabel(vk, mods) });
     if (typeof window === "undefined") return result(false);
     const matches = (pressed: number | null, held: number) => pressed === vk && (held === mods || mods === 0);
@@ -1766,6 +1776,8 @@ export class MockBackend implements Backend {
       favorite: false,
       title: source.title,
       tracks: [],
+      // The marks of the source count from its start, not from the start of the export.
+      bookmarks: [],
       edited: null,
       last_target: null,
     };

@@ -116,6 +116,7 @@
     oncolumns,
     marks = [],
     onmark,
+    bookmarks = [],
     workspace = null,
     actions,
   }: {
@@ -158,6 +159,8 @@
     marks?: HighlightMark[];
     /** A click on a mark: the playhead goes to the highlight. */
     onmark?: (ms: number) => void;
+    /** The presses of the mark key in the clip (WP-MD6), ms from its start: a short tick above the video for each. A click moves the playhead there (`onmark`). */
+    bookmarks?: number[];
     /** The workspace `Subtitles` (section 22.4), or `null`: the timeline of the tab `Export`. */
     workspace?: WorkspaceView | null;
     actions?: WorkspaceActions;
@@ -774,6 +777,9 @@
   <div class="tl-over" bind:this={over}>
     {#each marks as mark, index (index)}
       <div class="highlight-line" style:left={percent(mark.at_ms)}></div>
+    {/each}
+    {#each bookmarks as at, index (index)}
+      <button class="bookmark-tick" type="button" style:left={percent(at)} aria-label="Mark at {clock(at)}" title="Mark · {clock(at)}" onclick={() => onmark?.(at)}></button>
     {/each}
     {#each drops as drop (drop.start_ms)}
       <div class="tl-drop" style:left={percent(drop.start_ms)} style:width={percent(drop.end_ms - drop.start_ms)}></div>

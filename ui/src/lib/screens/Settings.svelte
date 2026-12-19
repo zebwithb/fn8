@@ -136,14 +136,16 @@
   let storageFolder = $state("");
 
   type KeyNotice = { kind: "ok" | "warning" | "error"; title: string; detail?: string; tip: string; retry?: boolean };
-  /** The 2 keys of Settings > Save: the save key (`Key`) and the long key (`Long key`). */
-  type KeyRole = "save" | "long";
+  /** The 3 keys of Settings > Save: the save key (`Key`), the long key (`Long key`) and the mark key (`Mark key`, WP-MD6). */
+  type KeyRole = "save" | "long" | "bookmark";
+  /** The name of each key in a tooltip. */
+  const KEY_NAMES: Record<KeyRole, string> = { save: "save key", long: "long key", bookmark: "mark key" };
   /** The row whose key recorder waits for a new key: one at a time, so 2 rows never take the same press. */
   let listeningRole = $state<KeyRole | null>(null);
   /** The key whose test runs. */
   let testing = $state<KeyRole | null>(null);
-  let keyNotice = $state<KeyNotice | null>(null);
-  let longNotice = $state<KeyNotice | null>(null);
+  /** The last notice of each key row. */
+  let notices = $state<Record<KeyRole, KeyNotice | null>>({ save: null, long: null, bookmark: null });
   /** A program that also uses F8, and the row whose key is F8 alone. */
   let clash = $state<{ program: string; role: KeyRole } | null>(null);
 
@@ -321,13 +323,21 @@
     void update((next) => (next.clip.limit_bytes = value * 1_000_000), true);
   }
 
+  /** The chord of each key row (`vk` 0: no key). */
+  function chordOf(role: KeyRole): Chord {
+    const hotkey = config!.hotkey;
+    if (role === "save") return { vk: hotkey.save_vk, mods: hotkey.save_mods };
+    if (role === "long") return { vk: hotkey.long_vk, mods: hotkey.long_mods };
+    return { vk: hotkey.bookmark_vk, mods: hotkey.bookmark_mods };
+  }
+
   /** The row whose key is F8 alone (the default key of Medal too): the save key first. */
   const f8Role = $derived.by<KeyRole | null>(() => {
-    const hotkey = config?.hotkey;
-    if (!hotkey) return null;
-    if (hotkey.save_vk === 0x77 && hotkey.save_mods === 0) return "save";
-    if (hotkey.long_vk === 0x77 && hotkey.long_mods === 0) return "long";
-    return null;
+    if (!config) return null;
+    return (["save", "long", "bookmark"] as const).find((role) => {
+      const chord = chordOf(role);
+      return chord.vk === 0x77 && chord.mods === 0;
+    }) ?? null;
   });
 
   $effect(() => {
@@ -353,27 +363,25 @@
   });
 
   function setNotice(role: KeyRole, notice: KeyNotice | null) {
-    if (role === "save") keyNotice = notice;
-    else longNotice = notice;
+    notices[role] = notice;
   }
 
-  /** The key recorder of `role` starts (`on`) or stops listening. A start stops the other recorder and clears the notices of both rows. */
+  /** The key recorder of `role` starts (`on`) or stops listening. A start stops the other recorders and clears the notices of each row. */
   function listen(role: KeyRole, on: boolean) {
     if (on) {
       listeningRole = role;
-      keyNotice = null;
-      longNotice = null;
+      notices = { save: null, long: null, bookmark: null };
     } else if (listeningRole === role) listeningRole = null;
   }
 
-  /** `Test` of the row `Key` or `Long key`: the recorder takes the next press of a key of fn8 and does not save. */
+  /** `Test` of the row `Key`, `Long key` or `Mark key`: the recorder takes the next press of that key and does not save or mark. */
   async function testKey(role: KeyRole = "save") {
     if (!config || testing) return;
     listeningRole = null;
     testing = role;
     setNotice(role, null);
     try {
-      const result = await backend.testHotkey(role === "long");
+      const result = await backend.testHotkey(role);
       setNotice(
         role,
         result.pressed
@@ -386,17 +394,19 @@
     testing = null;
   }
 
-  /** A key of the key recorder of `role`: a key that the other row uses is refused; a letter or digit alone gets a warning. */
+  /** A key of the key recorder of `role`: a key that another row uses is refused; a letter or digit alone gets a warning. */
   function pickKey(role: KeyRole, chord: Chord) {
     if (!config) return;
-    const { hotkey } = config;
-    const other = role === "save" ? { vk: hotkey.long_vk, mods: hotkey.long_mods } : { vk: hotkey.save_vk, mods: hotkey.save_mods };
-    if (other.vk === chord.vk && other.mods === chord.mods) {
+    const other = (["save", "long", "bookmark"] as const).find((r) => {
+      const used = chordOf(r);
+      return r !== role && used.vk !== 0 && used.vk === chord.vk && used.mods === chord.mods;
+    });
+    if (other) {
       setNotice(role, {
         kind: "error",
         title: "Same key",
         detail: chordLabel(chord.vk, chord.mods),
-        tip: role === "save" ? "The long key already uses this key, so pick a different one." : "The save key already uses this key, so pick a different one.",
+        tip: `The ${KEY_NAMES[other]} already uses this key, so pick a different one.`,
       });
       return;
     }
@@ -411,9 +421,12 @@
       if (role === "save") {
         c.hotkey.save_vk = chord.vk;
         c.hotkey.save_mods = chord.mods;
-      } else {
+      } else if (role === "long") {
         c.hotkey.long_vk = chord.vk;
         c.hotkey.long_mods = chord.mods;
+      } else {
+        c.hotkey.bookmark_vk = chord.vk;
+        c.hotkey.bookmark_mods = chord.mods;
       }
     });
   }
@@ -422,12 +435,17 @@
     setNotice(role, { kind: "error", title: "Key not permitted", detail: key, tip: "Esc, Enter, Space and Tab control the UI, so fn8 cannot use them." });
   }
 
-  /** `Off` of the row `Long key`: no long key, and the rings keep the clip length again. */
-  function longKeyOff() {
-    longNotice = null;
+  /** `Off` of the row `Long key` (the rings keep the clip length again) or `Mark key`. */
+  function keyOff(role: "long" | "bookmark") {
+    setNotice(role, null);
     void update((c) => {
-      c.hotkey.long_vk = 0;
-      c.hotkey.long_mods = 0;
+      if (role === "long") {
+        c.hotkey.long_vk = 0;
+        c.hotkey.long_mods = 0;
+      } else {
+        c.hotkey.bookmark_vk = 0;
+        c.hotkey.bookmark_mods = 0;
+      }
     });
   }
 
@@ -588,7 +606,7 @@
   {#if notice}
     <InfoBar kind={notice.kind} title={notice.title} detail={notice.detail} tip={notice.tip}>
       {#snippet actions()}
-        {#if notice.retry}<button class="btn" type="button" aria-label={role === "long" ? "Retry long key" : undefined} onclick={() => testKey(role)}>Retry</button>{/if}
+        {#if notice.retry}<button class="btn" type="button" aria-label={role === "save" ? undefined : `Retry ${KEY_NAMES[role]}`} onclick={() => testKey(role)}>Retry</button>{/if}
       {/snippet}
     </InfoBar>
   {:else if clash?.role === role}
@@ -932,6 +950,7 @@
           {@render row("Balance", "fn8 makes the game, the voices and the music about equally loud in each saved clip.", balance)}
         {:else if current === "Save"}
           {@const longOn = c.hotkey.long_vk !== 0}
+          {@const markOn = c.hotkey.bookmark_vk !== 0}
           {#snippet key()}
             <KeyRecorder
               vk={c.hotkey.save_vk}
@@ -949,7 +968,7 @@
             </KeyRecorder>
           {/snippet}
           {@render row("Key", listeningRole === "save" ? "Press a key, Ctrl and a key, or a mouse side button." : "The game also receives this key.", key)}
-          {@render keyInfo("save", keyNotice)}
+          {@render keyInfo("save", notices.save)}
           {#snippet longKey()}
             <KeyRecorder
               vk={c.hotkey.long_vk}
@@ -963,7 +982,7 @@
               {#snippet actions()}
                 {#if listeningRole !== "long"}
                   <!-- The keycap says `Off` while no long key is set, so the button `Off` shows only while one is set. -->
-                  {#if longOn}<button class="btn" type="button" aria-label="Long key off" onclick={longKeyOff}>Off</button>{/if}
+                  {#if longOn}<button class="btn" type="button" aria-label="Long key off" onclick={() => keyOff("long")}>Off</button>{/if}
                   <button class="btn" type="button" aria-label="Test long key" disabled={!longOn || testing !== null || !app.status} onclick={() => testKey("long")}
                     >Test</button
                   >
@@ -976,7 +995,7 @@
             listeningRole === "long" ? "Press a key, Ctrl and a key, or a mouse side button." : "This key saves a longer clip, and the game also receives it.",
             longKey,
           )}
-          {@render keyInfo("long", longNotice)}
+          {@render keyInfo("long", notices.long)}
           {#snippet longLength()}
             <Segmented
               options={LONG_LENGTHS}
@@ -991,6 +1010,35 @@
             longOn ? `${longMemoryTip} A long clip can be over the size limit, so use Fit in the library.` : "Set a long key first.",
             longLength,
           )}
+          {#snippet markKey()}
+            <KeyRecorder
+              vk={c.hotkey.bookmark_vk}
+              mods={c.hotkey.bookmark_mods}
+              bind:listening={() => listeningRole === "bookmark", (on) => listen("bookmark", on)}
+              busy={testing === "bookmark"}
+              name="mark key"
+              onpick={(chord) => pickKey("bookmark", chord)}
+              onreserved={(name) => reservedKey("bookmark", name)}
+            >
+              {#snippet actions()}
+                {#if listeningRole !== "bookmark"}
+                  <!-- As in the row `Long key`: the keycap says `Off` while no mark key is set. -->
+                  {#if markOn}<button class="btn" type="button" aria-label="Mark key off" onclick={() => keyOff("bookmark")}>Off</button>{/if}
+                  <button class="btn" type="button" aria-label="Test mark key" disabled={!markOn || testing !== null || !app.status} onclick={() => testKey("bookmark")}
+                    >Test</button
+                  >
+                {/if}
+              {/snippet}
+            </KeyRecorder>
+          {/snippet}
+          {@render row(
+            "Mark key",
+            listeningRole === "bookmark"
+              ? "Press a key, Ctrl and a key, or a mouse side button."
+              : "This key marks the moment, and the editor shows a mark there. The game also receives it.",
+            markKey,
+          )}
+          {@render keyInfo("bookmark", notices.bookmark)}
           {#snippet sound()}
             <Switch aria="Sound" checked={c.confirm.sound} onchange={(on) => update((next) => (next.confirm.sound = on))} />
           {/snippet}
