@@ -92,7 +92,8 @@ struct Running {
     run: Box<dyn MeterRun>,
 }
 
-/// The mic meter of the app: at most 1 stream, while the page asks for it. Tauri state.
+/// The mic meter of the app: at most 1 stream, while the page asks for it. Part of
+/// [`crate::AppState`].
 pub struct MicWatch {
     lease: Arc<MicLease>,
     running: Mutex<Option<Running>>,
