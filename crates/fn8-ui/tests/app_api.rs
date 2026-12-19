@@ -107,9 +107,15 @@ fn a_close_with_a_waiting_job_hides_the_window_and_the_app_exits_after_the_job()
     // `Wait for game` is on and the mock records a game: the job waits.
     let id = app.queue_export(request(&app)).unwrap();
     assert_eq!(app.close_requested(), CloseAction::Hide);
+    // The shell keeps the window, hides it and tells the app. The job still waits: no exit.
+    app.window_hidden();
     assert!(
-        matches!(events.lock().unwrap().last(), Some(AppEvent::HideWindow)),
-        "the shell did not get the order to hide the window"
+        !events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|event| matches!(event, AppEvent::Exit)),
+        "the app exited while a job waits"
     );
 
     app.run_exports_now();

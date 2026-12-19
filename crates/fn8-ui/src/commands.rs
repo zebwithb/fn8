@@ -573,9 +573,9 @@ pub fn list_input_devices(state: App<'_>) -> AppResult<Vec<InputDevice>> {
 /// is visible and not minimized.
 #[tauri::command(async)]
 pub fn watch_mic(window: WebviewWindow, state: App<'_>, on: bool) -> AppResult<()> {
-    let shown =
-        on && window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(true);
-    state.watch_mic(on, shown)
+    state.watch_mic(on, || {
+        window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(true)
+    })
 }
 
 /// The graphics cards of the PC with their encoders, for the row `GPU`. Opens no encoder.
