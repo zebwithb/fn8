@@ -728,13 +728,14 @@
 
   <section class="library-main" aria-label={view.list === "highlights" ? "Highlights" : "Clips"} data-list={tabs ? view.list : undefined}>
     {#if loaded && all.length === 0 && view.list === "highlights"}
+      <DiskBar />
       <div class="empty">
         <span class="highlight-hero"><Icon name="highlight" /></span>
         <p class="empty-line">No highlights yet<Help subject="No highlights yet" text={emptyTip(detectors)} /></p>
       </div>
-      <DiskBar />
       <LostBar />
     {:else if loaded && all.length === 0}
+      <DiskBar />
       <div class="empty">
         <span class="keycap keycap--hero" data-content>{key}</span>
         <p class="empty-line">
@@ -742,7 +743,6 @@
         </p>
         <button class="btn" type="button" onclick={() => (location.hash = "#/settings/save/test")}>Test {key}</button>
       </div>
-      <DiskBar />
     {:else}
       {#if selected.size > 0 && view.list === "highlights"}
         <div class="toolbar toolbar--selection" role="toolbar" aria-label="Selected clips">

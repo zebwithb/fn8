@@ -325,7 +325,8 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         Some(free) => Box::new(FixedFreeSpace(free)),
         None => Box::new(SystemFreeSpace::default()),
     };
-    let disk = DiskWatch::new(free_space, settings.out_dir.clone());
+    // The first check runs at once, also before any buffer: a full drive shows at the start.
+    let disk = DiskWatch::new(free_space, settings.out_dir.clone(), Instant::now());
     let mut ctrl = LiveController {
         settings,
         args,
@@ -1367,7 +1368,6 @@ impl LiveController {
         self.next_status = None;
         self.next_device_check = None;
         self.next_video_check = None;
-        self.disk.stop();
         self.watchdog = None;
         self.watch_buffer();
     }
@@ -1810,7 +1810,7 @@ impl LiveController {
         };
         let expected = expected_clip_bytes(source.limit_bytes, source.ring.stats().bytes);
         if let SaveCheck::Full { free_bytes } = self.disk.before_save(expected) {
-            say!("{}", self.disk.line(expected));
+            say!("{}", self.disk.line(free_bytes, expected));
             play_error(&self.sounds, self.settings.volume);
             return SaveStart::DiskFull { free_bytes };
         }
@@ -2305,11 +2305,11 @@ impl LiveController {
         push(self.retry_at);
         push(self.faults.first().map(|&(at, _)| at));
         push(self.detection.deadline());
+        push(Some(self.disk.next_check()));
         if self.recorder.is_some() {
             push(self.next_video_check);
             push(self.next_device_check);
             push(self.next_status);
-            push(self.disk.next_check());
             if !self.hinted {
                 push(self.started.map(|s| s + NO_FRAMES_HINT_AFTER));
             }
@@ -2743,11 +2743,14 @@ fn main_loop(
             ctrl.next_device_check = Some(now + DEVICE_CHECK_EVERY);
             ctrl.check_audio_restart(true, tray_model, tray);
         }
-        if let Some(rec) = &ctrl.recorder
-            && ctrl.disk.due(now)
-        {
-            let expected =
-                expected_clip_bytes(ctrl.settings.limit_bytes(), rec.ring().stats().bytes);
+        // The disk check runs also while no buffer runs: the bar of the app goes away when the
+        // user frees space. With no ring, the expected clip is the size limit (or 0).
+        if ctrl.disk.due(now) {
+            let ring_bytes = ctrl
+                .recorder
+                .as_ref()
+                .map_or(0, |rec| rec.ring().stats().bytes);
+            let expected = expected_clip_bytes(ctrl.settings.limit_bytes(), ring_bytes);
             if let Some(line) = ctrl.disk.check(now, expected) {
                 say!("{line}");
             }

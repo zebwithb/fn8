@@ -174,7 +174,11 @@ mod tests {
         /// A recorder whose clip folder is on a drive with `free` bytes free.
         fn on_drive(free: u64) -> Self {
             let folder = tempfile::tempdir().unwrap();
-            let disk = DiskWatch::new(Box::new(FixedFreeSpace(free)), folder.path().into());
+            let disk = DiskWatch::new(
+                Box::new(FixedFreeSpace(free)),
+                folder.path().into(),
+                std::time::Instant::now(),
+            );
             Self {
                 buffer: None,
                 key_test: false,

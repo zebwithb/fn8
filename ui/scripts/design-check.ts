@@ -1408,6 +1408,7 @@ const STATES: State[] = [
   // WP-MD2: the drive of the clip folder is low, then full (no mockup yet: the owner sees the screenshots).
   { name: "library-disk-low", scenario: "disk-low", hash: "#/library", setup: diskHelp("Disk low") },
   { name: "library-disk-full", scenario: "disk-full", hash: "#/library", setup: diskHelp("Disk full") },
+  { name: "library-empty-disk-full", scenario: "empty-disk-full", hash: "#/library" },
   { name: "library-no-recorder", scenario: "no-recorder", hash: "#/library" },
   {
     name: "library-sort-largest",
