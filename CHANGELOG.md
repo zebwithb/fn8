@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.536
+
+- `Push to talk` (Settings > Audio, off at first): the microphone is in the clip only while you hold a key or a mouse side button. While the key is up, `Mic level` shows `Held`.
+- Settings for each game: in Settings > Games, `...` > `Settings` sets the clip length, the profile, the microphone and Discord voice for one game, with `Reset`. A game with its own settings shows `Custom`. The size limit stays the same for all games.
+- `Mark key` (Settings > Save, off at first): a press marks the moment in a game with a short, higher sound. Saved clips show the marks on the editor timeline. B and Shift+B jump to the next and the previous mark.
+- One key can do one job: each key row refuses a key that another row uses (`Same key`).
+
 ## 0.1.521
 
 - Clip cards play a short muted preview when the pointer rests on them, and show their state: `Export 40%`, `Queued`, `Edited` or `Broken`. `Preview` in Settings > App turns the preview off.
