@@ -427,6 +427,9 @@ pub struct UiConfig {
     /// with a `Motion` switch in Settings > App, on by default. Windows reduced motion still
     /// forces `0ms`.
     pub motion: bool,
+    /// A clip card plays its clip muted while the pointer rests on it (`Preview`, Settings >
+    /// App, WP-MD3). On by default. `Motion` off or Windows reduced motion stops it too.
+    pub preview: bool,
     /// The export queue starts no job while fn8 records a game, so an export never lowers
     /// the FPS (`Wait for game`, design v2 section 15.14; owner yes 2026-12-06). On by
     /// default (owner 2026-12-09). A stored `false` stays.
@@ -444,6 +447,7 @@ impl Default for UiConfig {
         UiConfig {
             theme: Theme::default(),
             motion: true,
+            preview: true,
             wait_for_game: true,
             subtitle_style: None,
             subtitles_workspace: SubtitlesWorkspace::default(),
@@ -895,5 +899,15 @@ mod tests {
         assert!(def.ui.motion);
         let off: Config = toml::from_str("[ui]\nmotion = false\n").unwrap();
         assert!(!off.ui.motion);
+    }
+
+    /// `ui.preview` is on by default (WP-MD3). An older file without the key reads as on, and a
+    /// stored `false` stays.
+    #[test]
+    fn ui_preview_defaults_true_and_reads_false() {
+        let old: Config = toml::from_str("[ui]\nmotion = false\n").unwrap();
+        assert!(old.ui.preview);
+        let off: Config = toml::from_str("[ui]\npreview = false\n").unwrap();
+        assert!(!off.ui.preview);
     }
 }

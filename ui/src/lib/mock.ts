@@ -234,8 +234,14 @@ export const SCENARIOS = [
   // A test hook of the thumbs check (WP-U14), off by default: each clip except the newest has a cached picture
   // (`thumb`, an invented plain picture). `sendThumbReady(path)` gives a clip its picture with the event `thumb_ready`.
   "thumbs",
+  // The status marks of the clip cards (WP-MD3): Clutch exports at 40%, Ace on Mirage waits in the queue,
+  // Ceiling shot has an edited version, and the video of the Valorant clip of 21:12 does not play (Broken).
+  "card-marks",
 ] as const;
 export type Scenario = (typeof SCENARIOS)[number];
+
+/** The media URL of a file whose video does not play (the scenario `card-marks`): 3 bytes that are no video. */
+const BROKEN_VIDEO = "data:video/mp4;base64,AAAA";
 
 /** A mock run of the PC check takes this long, so `Running` shows. */
 const PC_RUN_MS = 200;
@@ -524,6 +530,8 @@ export class MockBackend implements Backend {
   private detectors: HighlightGame[] = MOCK_HIGHLIGHT_GAMES;
   /** The cached picture of each clip that has one (the `thumbs` hook only). */
   private thumbs = new Map<string, string>();
+  /** The files whose video does not play (the scenario `card-marks`): their media URL is a video that fails. */
+  private brokenFiles = new Set<string>();
   /** The mic meter of the mock (WP-U15): invented readings while Settings > Audio asks. The checks use `paused` and `send`. */
   readonly mic = new MockMic((event) => this.emit(event));
 
@@ -627,7 +635,11 @@ export class MockBackend implements Backend {
       this.gameSource = [1920, 1080];
       this.updateRecorder();
     }
-    if (this.scenario.startsWith("queue")) this.seedQueue();
+    if (this.scenario.startsWith("queue") || this.scenario === "card-marks") this.seedQueue();
+    if (this.scenario === "card-marks") {
+      this.seedVersion("Ceiling shot", 0, 24_000, { kind: "fit_20mb" });
+      this.brokenFiles.add("C:\\Users\\Sam\\Videos\\fn8\\Valorant\\Valorant 2026-12-04 21-12-33.mp4");
+    }
     if (this.scenario === "versions") {
       // library-edited.html: 2 clips with an edited version for Fit 20 MB.
       this.seedVersion("Malenia, finally", 12_000, 46_000, { kind: "fit_20mb" });
@@ -797,6 +809,10 @@ export class MockBackend implements Backend {
         ["Ace on Mirage", fit20, { kind: "queued" }, "save"],
         ["Valorant 2026-12-04 21-12-33", fit20, { kind: "queued" }, "save", "auto_subtitles"],
         ["Ceiling shot", fit20, { kind: "queued" }, "save", "auto_subtitles"],
+      ],
+      "card-marks": [
+        ["Clutch 1v3 on Ascent", fit20, running(0.4), "save"],
+        ["Ace on Mirage", fit20, { kind: "queued" }, "save"],
       ],
     };
     if (this.scenario === "queue-waiting") this.config.ui.wait_for_game = true;
@@ -2208,6 +2224,7 @@ export class MockBackend implements Backend {
 
   /** Every mock clip plays the same short sample video (mock-public/sample.webm). A picture of the `thumbs` hook is its own data URL. */
   mediaUrl(path: string): string {
+    if (this.brokenFiles.has(path)) return BROKEN_VIDEO;
     return path.startsWith("data:") ? path : `${import.meta.env.BASE_URL}sample.webm`;
   }
 }

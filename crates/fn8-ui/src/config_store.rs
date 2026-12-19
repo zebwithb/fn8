@@ -143,6 +143,7 @@ pub fn update_config_toml(existing_toml: &str, config: &Config) -> Result<String
     let UiConfig {
         theme,
         motion,
+        preview,
         wait_for_game,
         subtitle_style,
         subtitles_workspace,
@@ -150,6 +151,7 @@ pub fn update_config_toml(existing_toml: &str, config: &Config) -> Result<String
     let t = section(root, "ui");
     set(t, "theme", Some(edit_value(theme)?));
     set(t, "motion", Some(edit_value(motion)?));
+    set(t, "preview", Some(edit_value(preview)?));
     set(t, "wait_for_game", Some(edit_value(wait_for_game)?));
     set(
         t,
@@ -397,6 +399,7 @@ answer = 42
             ui: UiConfig {
                 theme: Theme::Light,
                 motion: false,
+                preview: false,
                 wait_for_game: true,
                 subtitle_style: Some(SubtitleStyle {
                     kind: SubtitleKind::Pop,
