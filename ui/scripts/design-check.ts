@@ -894,6 +894,7 @@ function pageRules([noOverflowX, wordLimit, width, height, labelLimit, buttonNam
     "buffer-off": ["Failed", "Buffer off"],
     "save-failed": ["Failed", "Save failed"],
     "no-frames": ["Failed", "No frames"],
+    "disk-full": ["Failed", "Disk full"],
     test: ["Info", "Test"],
     "not-running": ["", "Not running"],
   };
@@ -1278,6 +1279,14 @@ interface State {
   setup?: (page: Page) => Promise<void>;
 }
 
+/** The bar of a low or full drive (WP-MD2) with the tooltip of its help glyph. */
+function diskHelp(title: string) {
+  return async (page: Page) => {
+    await page.locator(".infobar", { hasText: title }).waitFor();
+    await page.getByRole("button", { name: `Help: ${title}` }).focus();
+  };
+}
+
 const MALENIA_PATH = "C:\\Users\\Sam\\Videos\\fn8\\Elden Ring\\Elden Ring 2026-12-03 23-05-41.mp4";
 const MALENIA = "#/editor/" + encodeURIComponent(MALENIA_PATH);
 const CEILING = "#/editor/" + encodeURIComponent("C:\\Users\\Sam\\Videos\\fn8\\Rocket League\\Rocket League 2026-12-04 19-58-33.mp4");
@@ -1396,6 +1405,9 @@ const STATES: State[] = [
   { name: "library-save-failed", scenario: "save-failed", hash: "#/library", mockup: "library-save-failed" },
   { name: "library-over", scenario: "over", hash: "#/library", mockup: "library-over", clock: NOW_OVER },
   { name: "library-no-frames", scenario: "no-frames", hash: "#/library" },
+  // WP-MD2: the drive of the clip folder is low, then full (no mockup yet: the owner sees the screenshots).
+  { name: "library-disk-low", scenario: "disk-low", hash: "#/library", setup: diskHelp("Disk low") },
+  { name: "library-disk-full", scenario: "disk-full", hash: "#/library", setup: diskHelp("Disk full") },
   { name: "library-no-recorder", scenario: "no-recorder", hash: "#/library" },
   {
     name: "library-sort-largest",
@@ -2202,6 +2214,7 @@ function LOG_STATES(): State[] {
     { name: "settings-app-logs-press-buffer-off", scenario: "press-buffer-off", hash: APP, mockup: SHEET, setup: help("Last F8") },
     { name: "settings-app-logs-press-save-failed", scenario: "press-save-failed", hash: APP, mockup: SHEET, setup: help("Last F8") },
     { name: "settings-app-logs-press-no-frames", scenario: "press-no-frames", hash: APP, mockup: SHEET, setup: help("Last F8") },
+    { name: "settings-app-logs-press-disk-full", scenario: "press-disk-full", hash: APP, setup: help("Last F8") },
     { name: "settings-app-logs-press-test", scenario: "press-test", hash: APP, mockup: SHEET, setup: help("Last F8") },
     { name: "settings-app-logs-press-other-day", scenario: "press-other-day", hash: APP, mockup: SHEET },
     { name: "settings-app-logs-not-running", scenario: "no-recorder", hash: APP, mockup: SHEET, setup: help("Last F8") },

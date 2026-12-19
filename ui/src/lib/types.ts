@@ -33,6 +33,18 @@ export interface Status {
   version?: string;
   /** What the highlights do for the game that records (design/v2/spec.md section 20.6); an older recorder sends no field, and fn8-ui gives `off`. */
   highlights: HighlightsStatus;
+  /** The free space of the drive of the clip folder (WP-MD2); an older recorder sends no field (read it as `ok`). */
+  disk?: DiskStatus;
+}
+
+/** fn8_types::ipc::DiskState: `low` under 5 GB free; `full` under the next clip plus 500 MB, and a save does not start. */
+export type DiskState = "ok" | "low" | "full";
+
+/** fn8_types::ipc::DiskStatus: the last read of the free space of the drive of the clip folder. */
+export interface DiskStatus {
+  state: DiskState;
+  /** The bytes free for the user. 0 before the first read. */
+  free_bytes: number;
 }
 
 /** fn8_types::config::BufferMode: `Off`, `Auto` or `On` (design/v2/spec.md section 21.8). */
@@ -134,7 +146,8 @@ export type PressResult =
   | { kind: "buffer_off" }
   | { kind: "test" }
   | { kind: "save_failed"; reason: string }
-  | { kind: "no_frames" };
+  | { kind: "no_frames" }
+  | { kind: "disk_full"; free_bytes: number };
 
 /** fn8_types::tracks::TrackId: one source of the clip sound. */
 export type TrackId = "game" | "discord" | "music" | "mic";

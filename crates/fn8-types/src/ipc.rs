@@ -163,6 +163,53 @@ pub struct Status {
     /// A recorder of an older version sends no such field: it reads as `off`.
     #[serde(default)]
     pub highlights: HighlightsStatus,
+    /// The free space of the drive of the clip folder (`docs/workplan/WP-MD2.md`). A recorder
+    /// of an older version sends no such field: it reads as `ok` with 0 bytes.
+    #[serde(default)]
+    pub disk: DiskStatus,
+}
+
+/// The free space of the drive of the clip folder, as the recorder last read it: every 30 s
+/// while a buffer runs, at the start of a buffer and right before each save.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiskStatus {
+    pub state: DiskState,
+    /// The bytes free for the user on the drive. 0 before the first read.
+    pub free_bytes: u64,
+}
+
+/// How full the drive of the clip folder is. JSON: `ok`, `low` or `full`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiskState {
+    /// 5 GB or more free, and room for the next clip. Also the value before the first read.
+    #[default]
+    Ok,
+    /// Under 5 GB free: a save still runs, and the app shows `Disk low`.
+    Low,
+    /// Under the expected clip size plus 500 MB free: a save does not start (`disk_full`).
+    Full,
+}
+
+/// Under this many free bytes the drive is `low` (5 GB, 1 GB = 1,000,000,000 bytes).
+pub const DISK_LOW_BELOW: u64 = 5_000_000_000;
+/// The room that a save or an export needs above the expected clip size (500 MB): the
+/// tracks file, the index and the other programs of the PC.
+pub const DISK_FULL_MARGIN: u64 = 500_000_000;
+
+impl DiskState {
+    /// The state of a drive with `free_bytes` free for a clip of about `expected_clip` bytes:
+    /// `full` under the clip plus [`DISK_FULL_MARGIN`], else `low` under [`DISK_LOW_BELOW`],
+    /// else `ok`. The recorder and the export queue of the app use the same rule.
+    pub fn of(free_bytes: u64, expected_clip: u64) -> Self {
+        if free_bytes < expected_clip.saturating_add(DISK_FULL_MARGIN) {
+            DiskState::Full
+        } else if free_bytes < DISK_LOW_BELOW {
+            DiskState::Low
+        } else {
+            DiskState::Ok
+        }
+    }
 }
 
 /// One press of the save key, as the recorder saw it (`docs/workplan/WP-LG1.md`).
@@ -196,6 +243,9 @@ pub enum PressResult {
     SaveFailed { reason: String },
     /// The buffer held no frames yet: no clip.
     NoFrames,
+    /// The drive of the clip folder had too little free space (`free_bytes`) for the clip:
+    /// the save did not start, and no file exists.
+    DiskFull { free_bytes: u64 },
 }
 
 #[cfg(test)]
@@ -288,6 +338,9 @@ mod tests {
                 reason: "disk full".into(),
             },
             PressResult::NoFrames,
+            PressResult::DiskFull {
+                free_bytes: 412_000_000,
+            },
         ];
         for result in results {
             let new = Status {
@@ -321,6 +374,10 @@ mod tests {
         })
         .unwrap();
         assert_eq!(text, r#"{"kind":"save_failed","reason":"disk full"}"#);
+        assert_eq!(
+            serde_json::to_string(&PressResult::DiskFull { free_bytes: 7 }).unwrap(),
+            r#"{"kind":"disk_full","free_bytes":7}"#
+        );
     }
 
     /// WP-R3: the health, the restarts, the mode and the version of the recorder, the request
@@ -470,5 +527,39 @@ mod tests {
                 expired: 0,
             }
         );
+    }
+
+    /// WP-MD2: the disk part of the status. An app reads the status of an older recorder, and
+    /// an older app reads the new status.
+    #[test]
+    fn the_disk_goes_over_the_pipe() {
+        let old = r#"{"state":"buffering","game":null,"clip_seconds":30,"limit_bytes":20000000,"encoder":"","error":null}"#;
+        let status: Status = serde_json::from_str(old).unwrap();
+        assert_eq!(status.disk, DiskStatus::default());
+        assert_eq!(status.disk.state, DiskState::Ok);
+
+        for (state, word) in [
+            (DiskState::Ok, "ok"),
+            (DiskState::Low, "low"),
+            (DiskState::Full, "full"),
+        ] {
+            let new = Status {
+                disk: DiskStatus {
+                    state,
+                    free_bytes: 3_200_000_000,
+                },
+                ..Status::default()
+            };
+            let text = serde_json::to_string(&Event::Status(new.clone())).unwrap();
+            let part = format!(r#""disk":{{"state":"{word}","free_bytes":3200000000}}"#);
+            assert!(text.contains(&part), "{part} in {text}");
+            assert_eq!(
+                serde_json::from_str::<Event>(&text).unwrap(),
+                Event::Status(new)
+            );
+            let old: OldStatus =
+                serde_json::from_str(text.replacen(r#""type":"status","#, "", 1).as_str()).unwrap();
+            assert_eq!(old.limit_bytes, 0);
+        }
     }
 }

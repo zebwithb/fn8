@@ -38,6 +38,20 @@ pub enum BackendError {
     /// The export engine failed. The source clip did not change.
     #[error("export error: {0}")]
     Export(String),
+    /// The export would not fit on the drive of the clip (WP-MD2, the rule of
+    /// `fn8_types::ipc::DiskState::of`): it did not start, and the job can retry. The UI
+    /// shows `Disk full`.
+    #[error(
+        "disk full: {:.2} GB free, the export needs {:.2} GB and 0.5 GB to spare",
+        *.free_bytes as f64 / 1e9,
+        *.needed_bytes as f64 / 1e9
+    )]
+    DiskFull {
+        /// The free bytes of the drive.
+        free_bytes: u64,
+        /// The expected size of the export.
+        needed_bytes: u64,
+    },
     /// "Save copy" (a keyframe copy) got edits that need a re-encode
     /// (`fn8_export::ExportError::CopyNeedsReencode`). The UI shows `Needs Export`.
     #[error("Save copy keeps only cuts; speed, crop, text, volume, mute and Smooth need Export")]

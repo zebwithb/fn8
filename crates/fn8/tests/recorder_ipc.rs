@@ -698,6 +698,60 @@ fn gpu_an_audio_device_change_and_a_failed_stream_restart_the_audio_within_2_s()
     assert!(length - (last_start + last_len) > 3.0, "{runs:?}");
 }
 
+/// WP-MD2: a drive with 400 MB free (`--test-free-mb 400`: under the 20 MB clip plus 500 MB).
+/// The first check at the start of the buffer gives `Status.disk` `full`, and a save starts
+/// nothing: one log line with the free bytes, and no file in the clip folder.
+#[test]
+#[ignore = "GPU: NVENC for about 8 s"]
+fn gpu_a_full_disk_shows_in_the_status_and_a_save_writes_no_file() {
+    let run = Run::start(
+        "diskfull",
+        "[clip]\nseconds = 5\n",
+        &["--test-free-mb", "400"],
+    );
+    let mut app = App::connect(&run.pipe);
+    run.wait_line("Buffer on:", Duration::from_secs(20));
+    run.wait_line(
+        "Disk full: 0.40 GB free on the drive of the clip folder",
+        Duration::from_secs(5),
+    );
+    let status = app.status();
+    assert_eq!(
+        status.disk,
+        fn8_types::ipc::DiskStatus {
+            state: fn8_types::ipc::DiskState::Full,
+            free_bytes: 400_000_000,
+        }
+    );
+
+    // Frames in the ring, then a save.
+    std::thread::sleep(Duration::from_secs(3));
+    app.send(&Request::SaveNow);
+    run.wait_nth_line("Disk full: 0.40 GB free", 2, Duration::from_secs(5));
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(run.count_lines("Saved "), 0);
+    let clips = run._dir.path().join("clips");
+    let files: Vec<_> = walk(&clips);
+    assert!(files.is_empty(), "the save wrote {files:?}");
+}
+
+/// Each file under `dir` (none when `dir` does not exist).
+fn walk(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            files.extend(walk(&path));
+        } else {
+            files.push(path);
+        }
+    }
+    files
+}
+
 /// WP-A5: a reload that changes only `audio.microphone_device` restarts only the audio. The
 /// audio source is the test tone (a fake device source: nothing opens a microphone). The
 /// ring stays, so the next clip is longer than the time since the reload.

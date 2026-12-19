@@ -221,6 +221,11 @@ export const SCENARIOS = [
   "press-no-frames",
   "press-test",
   "press-other-day",
+  "press-disk-full",
+  // WP-MD2: the drive of the clip folder. `disk-low`: 3.2 GB free (the bar Disk low). `disk-full`: 0.4 GB free, under
+  // the next clip plus 500 MB (the bar Disk full; F8 saves no clip). `press-disk-full`: the same, and the last F8 press found no room.
+  "disk-low",
+  "disk-full",
   // Highlights (design/v2/screens/settings-highlights*.html, library-highlights*.html, editor-highlights.html).
   // `highlights`: on with the 5 kinds, Valorant records, 163 clips of 3.0 GB. `highlights-full`: 536 clips of 10 GB
   // with 3 that expire next. `highlights-empty`: no clip yet. `highlights-first`: off, the defaults, no game.
@@ -335,6 +340,7 @@ const PRESS_SCENARIOS: Partial<Record<Scenario, PressResult>> = {
   "press-buffer-off": { kind: "buffer_off" },
   "press-save-failed": { kind: "save_failed", reason: "Disk full" },
   "press-no-frames": { kind: "no_frames" },
+  "press-disk-full": { kind: "disk_full", free_bytes: 412_000_000 },
   "press-test": { kind: "test" },
 };
 /** The rejections of the failed `logs-*` scenarios. */
@@ -595,6 +601,13 @@ export class MockBackend implements Backend {
         break;
       case "highlights-unsupported":
         this.state = { ...(this.state as Status), game: "Elden Ring", game_path: "D:\\SteamLibrary\\steamapps\\common\\ELDEN RING\\Game\\eldenring.exe" };
+        break;
+      case "disk-low":
+        this.state = { ...(this.state as Status), disk: { state: "low", free_bytes: 3_200_000_000 } };
+        break;
+      case "disk-full":
+      case "press-disk-full":
+        this.state = { ...(this.state as Status), disk: { state: "full", free_bytes: 412_000_000 } };
         break;
       default:
         break;

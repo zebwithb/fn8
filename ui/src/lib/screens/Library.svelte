@@ -10,6 +10,7 @@
   import { resolveReturnFocus } from "../navigation";
   import CapMeter from "../components/CapMeter.svelte";
   import ClipCard from "../components/ClipCard.svelte";
+  import DiskBar from "../components/DiskBar.svelte";
   import Help from "../components/Help.svelte";
   import Icon from "../components/Icon.svelte";
   import InfoBar from "../components/InfoBar.svelte";
@@ -731,6 +732,7 @@
         <span class="highlight-hero"><Icon name="highlight" /></span>
         <p class="empty-line">No highlights yet<Help subject="No highlights yet" text={emptyTip(detectors)} /></p>
       </div>
+      <DiskBar />
       <LostBar />
     {:else if loaded && all.length === 0}
       <div class="empty">
@@ -740,6 +742,7 @@
         </p>
         <button class="btn" type="button" onclick={() => (location.hash = "#/settings/save/test")}>Test {key}</button>
       </div>
+      <DiskBar />
     {:else}
       {#if selected.size > 0 && view.list === "highlights"}
         <div class="toolbar toolbar--selection" role="toolbar" aria-label="Selected clips">
@@ -873,6 +876,7 @@
           {/snippet}
         </InfoBar>
       {/if}
+      <DiskBar />
       <LostBar />
       <UpdateBar />
 

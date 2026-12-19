@@ -26,5 +26,9 @@
   "highlights": {
     "state": "off",
     "lost": null
+  },
+  "disk": {
+    "state": "ok",
+    "free_bytes": 412300000000
   }
 }
