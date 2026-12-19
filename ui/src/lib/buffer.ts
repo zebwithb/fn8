@@ -4,7 +4,7 @@
 // `Status.buffer_mode`, the same value as the bullet of the tray menu (section 21.9).
 
 import { clipEncode } from "./budget";
-import { limitMb } from "./format";
+import { clipLength, limitMb } from "./format";
 import type { IconName } from "./icons";
 import type { BufferMode, Config, Status } from "./types";
 
@@ -77,7 +77,7 @@ export function bufferView(status: Status | null, config: Config | null): Buffer
       const full = `No video from ${status.game ?? "the desktop"} for 5 s. fn8 restarts the buffer.`;
       return { ...base, state: "buffering", source, health: "restarting", mode, icon: null, text: "Restarting", full };
     }
-    const numbers = [`${status.clip_seconds} s`, sizeRule(status, config)];
+    const numbers = [clipLength(status.clip_seconds), sizeRule(status, config)];
     if (source === "game") {
       const parts = [status.game as string, ...numbers];
       return { ...base, state: "buffering", source, mode, icon: "state-buffering", text: parts.join(" · "), data: true, full: `Buffering: ${parts.join(", ")}` };
