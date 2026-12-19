@@ -2096,6 +2096,24 @@ const STATES: State[] = [
       await page.mouse.move(0, HEIGHT - 1);
     },
   },
+  // The status marks and the hover preview of the clip cards (WP-MD3). No mockup.
+  {
+    name: "library-card-marks",
+    scenario: "card-marks",
+    hash: "#/library",
+    setup: async (page) => {
+      await page.locator('.thumb-status[data-mark="broken"]').waitFor();
+      await page.mouse.move(0, HEIGHT - 1);
+    },
+  },
+  {
+    name: "library-preview",
+    hash: "#/library",
+    setup: async (page) => {
+      await page.locator(".clip-card .thumb").first().hover();
+      await page.locator(".thumb-preview.is-started").waitFor();
+    },
+  },
   { name: "export-queue-save", scenario: "queue-save", hash: "#/library", mockup: "export-queue-save", setup: openQueue },
   {
     name: "editor-save-advanced",

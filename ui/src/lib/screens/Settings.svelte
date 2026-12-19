@@ -1029,6 +1029,10 @@
             />
           {/snippet}
           {@render row("Motion", "Short moves when a state changes, and Windows reduced motion turns them off.", motion)}
+          {#snippet previewSwitch()}
+            <Switch aria="Preview" checked={c.ui.preview} onchange={(on) => update((next) => (next.ui.preview = on))} />
+          {/snippet}
+          {@render row("Preview", "A card plays its clip muted while the pointer rests on it. Motion off stops it.", previewSwitch)}
           {#snippet configFile()}
             <span class="path" data-content>{info?.config_path ?? ""}</span>
             <button class="btn" type="button" disabled={!info?.config_path} onclick={() => backend.openConfig()}>Open</button>
