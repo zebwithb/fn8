@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::Context;
-use fn8_games::paths;
+use fn8_games::{Entry, paths};
 use fn8_types::Ticks;
 use fn8_types::config::{
     AudioConfig, AudioSource, BufferMode, CaptureMode, ClipEncode, Config, EncodeProfile,
@@ -311,46 +311,49 @@ pub fn size_limit(encode: &ClipEncode) -> Option<u64> {
     }
 }
 
-/// The override of `overrides` for the program `exe` at `path` (`ArmedGame::exe`,
-/// `ArmedGame::path`), or `None`. A key fits by the rule of an entry of `games.allow`
-/// (`fn8_games`): a file name fits each program with that file name (no case), an absolute path
-/// fits that program and each program below that folder. A file name wins, else the deepest
-/// path. A key of another form fits nothing.
-pub fn game_override<'a>(
-    overrides: &'a BTreeMap<String, GameOverride>,
+/// The override for the program `exe` at `path` (`ArmedGame::exe`, `ArmedGame::path`): the
+/// fields of each key of `overrides` that fits it, merged field by field. A key fits by the
+/// rule of an entry of `games.allow` ([`Entry`]): a file name fits each program with that file
+/// name (no case), an absolute path fits that program and each program below that folder; a
+/// key of another form fits nothing. Each field comes from the most specific key that sets it:
+/// the exact program path, then the file name, then the folders, the deepest first. A key
+/// without a field shadows nothing. No fitting key: the empty override.
+pub fn game_override(
+    overrides: &BTreeMap<String, GameOverride>,
     exe: &str,
     path: &str,
-) -> Option<&'a GameOverride> {
+) -> GameOverride {
     let path = paths::normalize(path);
     let exe = if exe.trim().is_empty() {
         paths::last_part(&path).to_owned()
     } else {
         exe.trim().to_lowercase()
     };
-    let mut best: Option<(usize, &GameOverride)> = None;
-    for (key, own) in overrides {
-        let key = key.trim();
-        let rank = if key.is_empty() {
-            continue;
-        } else if !key.contains(['\\', '/']) {
-            if key.to_lowercase() != exe {
-                continue;
+    // (2, _) the program itself, (1, _) its file name, (0, depth) a folder above it.
+    let mut fitting: Vec<((u8, usize), &GameOverride)> = overrides
+        .iter()
+        .filter_map(|(key, own)| {
+            let entry = Entry::new(key)?;
+            if !entry.fits(&exe, &path) {
+                return None;
             }
-            usize::MAX
-        } else if paths::is_absolute(key) {
-            let folder = paths::normalize(key);
-            if !paths::is_within(&path, &folder) {
-                continue;
-            }
-            folder.len()
-        } else {
-            continue;
-        };
-        if best.is_none_or(|(at, _)| rank > at) {
-            best = Some((rank, own));
-        }
+            let rank = match &entry {
+                Entry::Path(program) if *program == path => (2, program.len()),
+                Entry::Exe(_) => (1, 0),
+                Entry::Path(folder) => (0, folder.len()),
+            };
+            Some((rank, own))
+        })
+        .collect();
+    fitting.sort_by_key(|&(rank, _)| std::cmp::Reverse(rank));
+    let mut merged = GameOverride::default();
+    for (_, own) in fitting {
+        merged.clip_seconds = merged.clip_seconds.or(own.clip_seconds);
+        merged.profile = merged.profile.or(own.profile);
+        merged.microphone = merged.microphone.or(own.microphone);
+        merged.discord_voice = merged.discord_voice.or(own.discord_voice);
     }
-    best.map(|(_, own)| own)
+    merged
 }
 
 impl RunSettings {
@@ -396,9 +399,7 @@ impl RunSettings {
     pub fn for_game(&self, exe: &str, path: &str) -> (RunSettings, Vec<String>) {
         let mut out = self.clone();
         let mut changed = Vec::new();
-        let Some(own) = game_override(&self.games.overrides, exe, path) else {
-            return (out, changed);
-        };
+        let own = game_override(&self.games.overrides, exe, path);
         let word = |on: bool| if on { "on" } else { "off" };
         if let Some(seconds) = own.clip_seconds
             && seconds != out.seconds
@@ -996,8 +997,7 @@ mod tests {
         );
         map.insert(HADES_FOLDER.to_string(), seconds_of(60));
         map.insert(r"Games\Hades II".to_string(), seconds_of(99));
-        let seconds =
-            |exe: &str, path: &str| game_override(&map, exe, path).and_then(|own| own.clip_seconds);
+        let seconds = |exe: &str, path: &str| game_override(&map, exe, path).clip_seconds;
         assert_eq!(seconds("hades2.exe", HADES), Some(15));
         assert_eq!(
             seconds("", HADES),
@@ -1012,6 +1012,66 @@ mod tests {
         assert_eq!(
             seconds("Celeste.exe", r"E:\Games\Celeste\Celeste.exe"),
             None
+        );
+    }
+
+    /// WP-MD7: the keys that fit one game merge field by field. A folder key with the length
+    /// and a file-name key with the microphone give both. For the same field the full program
+    /// path beats the file name, and the file name beats a folder. A key with no field (an
+    /// empty override) shadows nothing.
+    #[test]
+    fn the_keys_of_one_game_merge_field_by_field() {
+        let mut map = BTreeMap::new();
+        map.insert(HADES_FOLDER.to_string(), seconds_of(90));
+        map.insert(
+            "hades2.exe".to_string(),
+            GameOverride {
+                microphone: Some(false),
+                clip_seconds: Some(45),
+                ..GameOverride::default()
+            },
+        );
+        let both = game_override(&map, "Hades2.exe", HADES);
+        assert_eq!(
+            (both.clip_seconds, both.microphone),
+            (Some(45), Some(false))
+        );
+        map.get_mut("hades2.exe").unwrap().clip_seconds = None;
+        let both = game_override(&map, "Hades2.exe", HADES);
+        assert_eq!(
+            both,
+            GameOverride {
+                clip_seconds: Some(90),
+                microphone: Some(false),
+                ..GameOverride::default()
+            }
+        );
+
+        map.insert(
+            HADES.to_lowercase().replace('\\', "/"),
+            GameOverride {
+                microphone: Some(true),
+                ..GameOverride::default()
+            },
+        );
+        let program = game_override(&map, "Hades2.exe", HADES);
+        assert_eq!(
+            (program.clip_seconds, program.microphone),
+            (Some(90), Some(true)),
+            "the full path beats the file name"
+        );
+
+        let mut shadow = BTreeMap::new();
+        shadow.insert(HADES_FOLDER.to_string(), seconds_of(60));
+        shadow.insert(HADES.to_string(), GameOverride::default());
+        shadow.insert("hades2.exe".to_string(), GameOverride::default());
+        assert_eq!(
+            game_override(&shadow, "Hades2.exe", HADES).clip_seconds,
+            Some(60)
+        );
+        assert_eq!(
+            game_override(&BTreeMap::new(), "Hades2.exe", HADES),
+            GameOverride::default()
         );
     }
 

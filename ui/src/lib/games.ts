@@ -105,8 +105,8 @@ export interface Row {
   locked: boolean;
 }
 
-/** The 3 lists that the section edits, and that `Undo` sets back. */
-export type Lists = Pick<GamesConfig, "allow" | "deny" | "folders">;
+/** The 3 lists that the section edits, and the settings of each game, that `Undo` sets back. */
+export type Lists = Pick<GamesConfig, "allow" | "deny" | "folders" | "overrides">;
 
 const sameEntry = (a: string, b: string) => normalize(a) === normalize(b);
 const without = (list: string[], text: string) => list.filter((entry) => !sameEntry(entry, text));
@@ -175,9 +175,13 @@ export function setEntry(games: GamesConfig, entry: string, on: boolean): GamesC
     : { ...games, allow: without(games.allow, entry), deny: append(games.deny, entry) };
 }
 
-/** Remove (cross) of an added program: the entry leaves `games.allow` and `games.deny`. */
+/**
+ * Remove (cross) of an added program: the entry leaves `games.allow` and `games.deny`, and its
+ * settings (`games.overrides`) go with it.
+ */
 export function removeEntry(games: GamesConfig, entry: string): GamesConfig {
-  return { ...games, allow: without(games.allow, entry), deny: without(games.deny, entry) };
+  const overrides = Object.fromEntries(Object.entries(games.overrides).filter(([key]) => !sameEntry(key, entry)));
+  return { ...games, allow: without(games.allow, entry), deny: without(games.deny, entry), overrides };
 }
 
 /** A change of the lists and the row that shows it. */
@@ -228,12 +232,13 @@ export function removeFolder(games: GamesConfig, folder: string): GamesConfig {
   return { ...games, folders: without(games.folders, folder) };
 }
 
-/** A copy of the 3 lists, for `Undo`. */
+/** A copy of the 3 lists and of the settings of each game, for `Undo`. */
 export function listsOf(games: GamesConfig): Lists {
-  return { allow: [...games.allow], deny: [...games.deny], folders: [...games.folders] };
+  const overrides = Object.fromEntries(Object.entries(games.overrides).map(([key, own]) => [key, { ...own }]));
+  return { allow: [...games.allow], deny: [...games.deny], folders: [...games.folders], overrides };
 }
 
-/** `Undo` and Ctrl+Z: the 3 lists of before. `Auto start` keeps its value. */
+/** `Undo` and Ctrl+Z: the 3 lists and the settings of each game of before. `Auto start` keeps its value. */
 export function restore(games: GamesConfig, lists: Lists): GamesConfig {
   return { ...games, ...listsOf({ ...games, ...lists }) };
 }
@@ -263,12 +268,12 @@ export function isEmptyOverride(own: GameOverride): boolean {
 /**
  * The settings of the game of `row` (WP-MD7): the entry of `games.overrides` whose key is the
  * key of the row (`Row.title`: the folder of a scan game, the entry of an added program) by the
- * path compare, or `null`. The recorder fits the key to a program by the rule of an entry
- * (fn8::settings::game_override).
+ * path compare, or `null`. An entry that changes no setting is `null` too: no tag, no Reset.
+ * The recorder fits the key to a program by the rule of an entry (fn8::settings::game_override).
  */
 export function overrideOf(games: GamesConfig, row: Row): GameOverride | null {
   const key = normalize(row.title);
-  const found = Object.entries(games.overrides).find(([entry]) => normalize(entry) === key);
+  const found = Object.entries(games.overrides).find(([entry, own]) => normalize(entry) === key && !isEmptyOverride(own));
   return found ? found[1] : null;
 }
 

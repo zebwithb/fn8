@@ -69,17 +69,21 @@ pub struct Decision {
     pub reason: Reason,
 }
 
-/// One entry of `games.allow` or `games.deny`.
+/// One entry of `games.allow` or `games.deny` (also a key of `games.overrides`), in the form
+/// that the rules compare (`docs/games.md`, section 4).
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Entry {
+pub enum Entry {
     /// A file name in lowercase: fits the program with that file name.
     Exe(String),
-    /// A normalized absolute path: fits the program or each program below that folder.
+    /// A normalized absolute path ([`paths::normalize`]): fits the program or each program
+    /// below that folder.
     Path(String),
 }
 
 impl Entry {
-    fn new(raw: &str) -> Option<Entry> {
+    /// The entry of the config text `raw`: a file name, or an absolute path. A blank text or a
+    /// relative path is no entry (`None`).
+    pub fn new(raw: &str) -> Option<Entry> {
         let raw = raw.trim();
         if raw.is_empty() {
             None
@@ -92,7 +96,9 @@ impl Entry {
         }
     }
 
-    fn fits(&self, exe: &str, path: &str) -> bool {
+    /// True if the entry fits the program with the lowercase file name `exe` at the
+    /// normalized path `path` ([`paths::normalize`]).
+    pub fn fits(&self, exe: &str, path: &str) -> bool {
         match self {
             Entry::Exe(name) => name == exe,
             Entry::Path(folder) => paths::is_within(path, folder),

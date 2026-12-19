@@ -19,6 +19,7 @@
   import { isEmptyOverride, NO_OVERRIDE } from "../games";
   import type { GameOverride } from "../types";
   import Help from "./Help.svelte";
+  import InfoBar from "./InfoBar.svelte";
   import Icon from "./Icon.svelte";
   import Segmented from "./Segmented.svelte";
   import Select from "./Select.svelte";
@@ -26,14 +27,23 @@
   // The settings of one game (WP-MD7, design/v2/spec.md section 14.15): 4 rows, each with
   // `Default` (the global setting) and the values of the global row, and `Reset`. Each change
   // gives the new override to `onchange`, which writes `games.overrides` at once. Esc and
-  // `Index` close the panel.
+  // `Index` close the panel. `restarts`: a change starts the buffer of this game again, so
+  // the panel shows `Buffer restarts` as Settings > Clip does.
   let {
     name,
     own,
     defaults,
+    restarts,
     onchange,
     onclose,
-  }: { name: string; own: GameOverride; defaults: GameDefaults; onchange: (own: GameOverride) => void; onclose: () => void } = $props();
+  }: {
+    name: string;
+    own: GameOverride;
+    defaults: GameDefaults;
+    restarts: boolean;
+    onchange: (own: GameOverride) => void;
+    onclose: () => void;
+  } = $props();
 
   type Choice = "default" | "off" | "on";
   const SWITCH: { value: Choice; label: string }[] = [
@@ -104,4 +114,7 @@
   {@render row("Profile", `Default is ${profileLabel}, the profile in Clip.`, profile)}
   {@render row("Microphone", `Default is ${word(defaults.microphone)}, the switch in Audio.`, microphone)}
   {@render row("Discord voice", `Default is ${word(defaults.discord_voice)}, the switch in Audio.`, discord)}
+  {#if restarts}
+    <InfoBar kind="info" title="Buffer restarts" tip="The buffer starts again with the new settings." />
+  {/if}
 </section>

@@ -249,6 +249,8 @@ describe("the settings of one game (WP-MD7)", () => {
     expect(overrideOf(games, rowOf(games, "Hades II"))?.clip_seconds).toBe(90);
     expect(overrideOf(games, rowOf(games, "osu!.exe"))?.microphone).toBe(false);
     expect(overrideOf(games, rowOf(games, "Celeste"))).toBeNull();
+    const empty = config({ overrides: { "D:\\Games\\Celeste": NO_OVERRIDE } });
+    expect(overrideOf(empty, rowOf(empty, "Celeste"))).toBeNull();
   });
 
   test("the panel writes only the override, keeps the other games and replaces a key in another form", () => {
@@ -272,9 +274,11 @@ describe("the settings of one game (WP-MD7)", () => {
     expect(reset.overrides).toEqual({});
   });
 
-  test("Undo of the lists keeps the overrides", () => {
-    const games = config({ overrides: { "osu!.exe": { ...NO_OVERRIDE, microphone: false } } });
+  test("Remove of an added program removes its override, and Undo gives it back", () => {
+    const games = config({ overrides: { "OSU!.EXE": { ...NO_OVERRIDE, microphone: false }, "D:\\Games\\Celeste": { ...NO_OVERRIDE, clip_seconds: 90 } } });
     const lists = listsOf(games);
-    expect(restore(removeEntry(games, "osu!.exe"), lists)).toEqual(games);
+    const removed = removeEntry(games, "osu!.exe");
+    expect(removed.overrides).toEqual({ "D:\\Games\\Celeste": { ...NO_OVERRIDE, clip_seconds: 90 } });
+    expect(restore(removed, lists)).toEqual(games);
   });
 });

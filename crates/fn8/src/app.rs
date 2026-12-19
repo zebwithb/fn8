@@ -1351,11 +1351,11 @@ impl LiveController {
         }
         let Some(target) = wanted else {
             self.stop_recorder(why);
-            let fx = tray_model.set_context(TooltipContext {
+            // The next state of the tray (`show_rest`) shows the tooltip with this context.
+            let _ = tray_model.set_context(TooltipContext {
                 seconds: self.settings.seconds,
                 limit_bytes: self.settings.limit_bytes(),
             });
-            apply_effects(tray, &fx);
             if self.is_watching() {
                 say!("fn8 waits for a game.");
             }
@@ -1366,12 +1366,12 @@ impl LiveController {
             say_game(game, &self.global.for_game(&game.exe, &game.path).1);
         }
         let started = self.start_recorder(target.clone());
-        // The clip length of the tooltip is the length of the game (its override).
-        let fx = tray_model.set_context(TooltipContext {
+        // The clip length of the tooltip is the length of the game (its override). The next
+        // state of the tray (`BufferStarted`, or the error) shows the tooltip with it.
+        let _ = tray_model.set_context(TooltipContext {
             seconds: self.settings.seconds,
             limit_bytes: self.settings.limit_bytes(),
         });
-        apply_effects(tray, &fx);
         match started {
             Ok(status) => {
                 let fx = tray_model.on_event(TrayEvent::BufferStarted(status));
@@ -3095,13 +3095,13 @@ fn say_window_change(game: &ArmedGame, window: isize, recorder: &Recorder) {
 }
 
 /// The console line for the game that the buffer records next. `own` names the settings that
-/// the override of the game changed (`RunSettings::for_game`): `Own settings: clip 60 s, mic
+/// the override of the game changed (`RunSettings::for_game`): `Custom settings: clip 60 s, mic
 /// off.` at the end of the line.
 fn say_game(game: &ArmedGame, own: &[String]) {
     let own = if own.is_empty() {
         String::new()
     } else {
-        format!(" Own settings: {}.", own.join(", "))
+        format!(" Custom settings: {}.", own.join(", "))
     };
     match client_size(game.hwnd) {
         Some((w, h)) => say!(

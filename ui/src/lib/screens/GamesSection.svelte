@@ -30,6 +30,7 @@
   import {
     addFolder,
     addGame,
+    entryFits,
     ignore,
     indexRows,
     lastPart,
@@ -51,13 +52,21 @@
   import type { GameOverride, GameScan, GamesConfig } from "../types";
 
   // Settings > Games (design/v2/spec.md section 14): Auto start, Now, Folders and the index.
-  // games.ts gives the rows and each change of the lists; `save` writes the config file.
+  // games.ts gives the rows and each change of the lists; `save` writes the config file
+  // (`restartsBuffer`: the change starts the buffer again, so Settings shows `Buffer restarts`
+  // while `restarts` is true).
 
   let {
     games,
     defaults,
+    restarts,
     save,
-  }: { games: GamesConfig; defaults: GameDefaults; save: (games: GamesConfig) => Promise<boolean> } = $props();
+  }: {
+    games: GamesConfig;
+    defaults: GameDefaults;
+    restarts: boolean;
+    save: (games: GamesConfig, restartsBuffer?: boolean) => Promise<boolean>;
+  } = $props();
 
   const TIP_AUTO_START = "The buffer starts when a game window has focus and stays on until the game closes.";
   const TIP_FOLDERS = "Folders with games that have no launcher: each folder inside is one game.";
@@ -107,14 +116,14 @@
   /** The row of the open panel: `null` when no panel is open, or when its row went away. */
   const panelRow = $derived(rows.find((row) => row.key === panelKey) ?? null);
 
-  /** The settings that the override of a game changes, for the `title` of its mark. */
+  /** The settings that the override of a game changes, for the `title` of its tag `Custom`. */
   function ownText(own: GameOverride): string {
     const parts: string[] = [];
     if (own.clip_seconds !== null) parts.push(clipLength(own.clip_seconds));
     if (own.profile !== null) parts.push(defaults.profiles.find((option) => option.value === own.profile)?.label ?? own.profile);
     if (own.microphone !== null) parts.push(`Mic ${own.microphone ? "on" : "off"}`);
     if (own.discord_voice !== null) parts.push(`Discord ${own.discord_voice ? "on" : "off"}`);
-    return `Own settings: ${parts.join(", ")}`;
+    return `Custom settings: ${parts.join(", ")}`;
   }
 
   /** Opens the menu `More` of `row`, below the row, or above it in the lower half of the index. */
@@ -146,8 +155,17 @@
     void focusRow(key);
   }
 
+  /**
+   * Writes `own` for the game of `row`. A new length or profile of the game that records now
+   * starts the buffer again, as the same change in Settings > Clip does (`Buffer restarts`).
+   */
   function setOwn(row: Row, own: GameOverride) {
-    void save(setOverride(games, row, own));
+    const before = overrideOf(games, row) ?? NO_OVERRIDE;
+    const program = app.status?.game_path ?? null;
+    const recording = program !== null && entryFits(row.title, program);
+    const rebuilds =
+      (before.clip_seconds ?? defaults.seconds) !== (own.clip_seconds ?? defaults.seconds) || (before.profile ?? defaults.profile) !== (own.profile ?? defaults.profile);
+    void save(setOverride(games, row, own), recording && rebuilds);
   }
 
   async function rescan(): Promise<GameScan | null> {
@@ -314,7 +332,7 @@
   /** The keys of the section. A letter key is off while a text field has the focus. */
   function onWindowKey(event: KeyboardEvent) {
     // The panel of a game shows in the place of the head of the index: its keys are off.
-    if (app.keysOpen || event.defaultPrevented || panelKey !== null) return;
+    if (app.keysOpen || event.defaultPrevented || panelRow !== null) return;
     const typing = event.target instanceof HTMLInputElement && event.target.type === "text";
     const ctrl = event.ctrlKey || event.metaKey;
     if (!ctrl && !event.altKey && !typing && event.key.toLowerCase() === "a") void openMenu();
@@ -430,6 +448,7 @@
     name={panelRow.name}
     own={overrideOf(games, panelRow) ?? NO_OVERRIDE}
     {defaults}
+    {restarts}
     onchange={(own) => setOwn(panelRow, own)}
     onclose={closePanel}
   />
@@ -453,7 +472,7 @@
       {@const own = overrideOf(games, row)}
       <li class="game" class:is-new={newKeys.has(row.key)} aria-label="{row.name}, {row.source}" title={row.title} data-key={row.key}>
         <span class="game-name" data-content>{before}{#if found}<mark>{found}</mark>{/if}{after}</span>
-        {#if own}<span class="kind-tag game-own" title={ownText(own)}>Own</span>{/if}
+        {#if own}<span class="kind-tag game-custom" title={ownText(own)}>Custom</span>{/if}
         <span class="game-source">{row.source}</span>
         {#if row.entry !== null}
           <button class="icon-btn icon-btn--quiet game-remove" type="button" aria-label="Remove {row.name}" title="Remove {row.name}" tabindex="-1" onclick={() => remove(row)}

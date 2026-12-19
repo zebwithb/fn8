@@ -1927,12 +1927,13 @@ const STATES: State[] = [
       await page.keyboard.press("?");
     },
   },
-  // WP-MD7: the menu More of a game with its own settings (the mark Own), and its panel Settings.
+  // WP-MD7: the menu More of a game with its own settings (the tag Custom), its panel Settings,
+  // and the panel of the game that records now after a new length (Buffer restarts).
   {
     name: "settings-games-more",
     hash: "#/settings/games",
     setup: async (page) => {
-      await page.locator(".game-own").first().waitFor();
+      await page.locator(".game-custom").first().waitFor();
       await page.getByRole("button", { name: "More for Hollow Knight" }).click();
       await page.getByRole("menu", { name: "More for Hollow Knight" }).waitFor();
     },
@@ -1947,6 +1948,18 @@ const STATES: State[] = [
       await page.getByRole("radio", { name: "Sharp" }).click();
       await page.getByRole("radio", { name: "Sharp", checked: true }).waitFor();
       await page.getByRole("button", { name: "Help: Length" }).hover();
+    },
+  },
+  {
+    name: "settings-games-panel-restarts",
+    hash: "#/settings/games",
+    setup: async (page) => {
+      await page.getByRole("button", { name: "More for Valorant" }).click();
+      await page.getByRole("menuitem", { name: "Settings" }).click();
+      const panel = page.getByRole("region", { name: "Settings of Valorant" });
+      await panel.getByRole("button", { name: "Length", exact: true }).click();
+      await page.getByRole("menuitemradio", { name: "60 s" }).click();
+      await panel.getByText("Buffer restarts").waitFor();
     },
   },
   {

@@ -1297,17 +1297,20 @@ A row of the index gets 2 parts at its right end and in its name column:
 | Part | Content |
 |---|---|
 | `More` | A button with the symbol `...`, 24 px, at the right of the switch. It opens a menu with one item: `Settings`. In the lower half of the index the menu opens upward, so the index does not cut it. |
-| `Own` | A tag in the look of `.kind-tag`, after the name, only for a game with its own settings. Its `title` lists them: `Own settings: 60 s, Mic off`. |
+| `Custom` | A tag in the look of `.kind-tag`, after the name, only for a game with its own settings (the owner's word, 2026-12-19). Its `title` lists them: `Custom settings: 60 s, Mic off`. |
 
 `Settings` shows the panel of the game in the place of the head and of the index. The rows `Auto start`, `Now` and `Folders` stay. The panel has:
 
 1. A head of 44 px: the button `Index` with the back symbol, the name of the game, a help glyph, and `Reset` at the right. `Reset` is disabled while each row is `Default`.
 2. 4 settings rows, each with a label, a help glyph and a control. Each control has `Default` first, then the values of the global row: `Length` (a select with the lengths of Settings > Clip), `Profile` (`Fluid`, `Sharp`, `Classic`), `Microphone` and `Discord voice` (`Off`, `On`). The help glyph gives the global value that `Default` stands for: `Default is 30 s, the length in Clip.`
 3. No row for the size limit or for Advanced: they decide the Discord fit, so they are the same for each game. The help glyph of the head says so.
+4. A new length or profile of the game that fn8 records now (its row fits `Status.game_path`) starts the buffer again: the panel shows the info bar `Buffer restarts`, as the rows of Settings > Clip do.
 
-Each change writes `games.overrides` at once, and nothing else. The key is the key of the row: the folder of a scan game, or the entry of an added program as it is in the config. A row whose controls are all `Default` (also after `Reset`) has no key. The recorder fits a key to the program as an entry of `games.allow` fits it (section 14.2, `Fits`): a file name first, else the deepest folder.
+Each change writes `games.overrides` at once, and nothing else. The key is the key of the row: the folder of a scan game, or the entry of an added program as it is in the config. A row whose controls are all `Default` (also after `Reset`) has no key, and a key with no value shows no tag. Remove of an added program removes its key too, and `Undo` gives it back.
 
-The recorder takes the settings of the game when it arms: the log line of the arm ends with `Own settings: clip 60 s, mic off.` A change of the settings of the armed game applies as the same change of the global setting: a new length or profile starts the buffer again (after a running save), a new microphone or Discord voice restarts the audio. A change for another game applies at its next arm.
+The recorder fits each key to the program as an entry of `games.allow` fits it (section 14.2, `Fits`, `fn8_games::Entry`). When several keys fit one game, they merge field by field: each field comes from the most specific key that sets it, in this order: the full path of the program, its file name, then the folders, the deepest first. A key leaves its empty fields to the next key. Example: `D:\Games\Celeste` with `Length 90 s` and `celeste.exe` with `Microphone Off` give both.
+
+The recorder takes the settings of the game when it arms: the log line of the arm ends with `Custom settings: clip 60 s, mic off.` A change of the settings of the armed game applies as the same change of the global setting: a new length or profile starts the buffer again (after a running save), a new microphone or Discord voice restarts the audio. A change for another game applies at its next arm.
 
 Names and keys:
 
