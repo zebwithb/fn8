@@ -14,6 +14,20 @@
 //!   tracks of the clip with the edits), and the picture follows the clock of the sound. The
 //!   output stream opens only when the app asks for sound.
 //!
+//! The names:
+//!
+//! - [`Player`] (a GPUI entity): `Player::open(path, area, window, cx) -> Result<Entity<Player>>`,
+//!   `play`, `pause`, `toggle`, `seek(seconds)`, `set_rate(rate)`, `position`, `duration`,
+//!   `is_playing`, `rate`, `image_time`, `info`, `stats` (with `PlayStats::dropped`),
+//!   `set_sound(source, output)`, `clear_sound`.
+//! - [`video`]`(&player)`: the element ([`Video`], `Styled`). It fills its parent by default.
+//! - The editor skips a removed part and sets the speed of each part with `seek` and
+//!   `set_rate`, as `ui/src/lib/player.ts` does; the player itself knows no edits.
+//! - [`Playback`]: the same player with no window, for logic and tests; [`Player`] owns one.
+//! - [`SoundSource`] (the app implements it), [`SoundOutput`] and [`SoundStream`] (a device),
+//!   [`WasapiOutput`] (the default device of Windows), [`SoundFormat`].
+//! - [`probe`], [`ClipInfo`], [`VideoCodec`], [`fit`] (the size of the decoded picture).
+//!
 //! # Rules
 //!
 //! - Decode on the CPU, on a thread of the player, never on the thread of the window. No
@@ -22,3 +36,26 @@
 //! - A paused or hidden player uses no CPU time and draws no frame.
 //! - No sound in a test: an output stream opens in a test only when `FN8_ALLOW_AUDIO_RENDER`
 //!   is `1`.
+
+#![warn(missing_docs)]
+
+mod clock;
+mod decoder;
+mod error;
+mod media;
+mod picture;
+mod playback;
+mod signal;
+mod sound;
+mod view;
+
+#[cfg(test)]
+mod testclip;
+#[cfg(test)]
+mod tests;
+
+pub use error::PlayerError;
+pub use media::{ClipInfo, VideoCodec, fit, probe};
+pub use playback::{PlayStats, Playback};
+pub use sound::{SoundFormat, SoundOutput, SoundSource, SoundStream, WasapiOutput};
+pub use view::{Player, Video, video};

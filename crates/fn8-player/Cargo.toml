@@ -6,17 +6,47 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+# The GPU bench (`examples/bench.rs`) and the GPU test (`tests/gpu.rs`): the real GPUI
+# platform in a hidden window. They need the owner's yes for GPUI on the GPU
+# (docs/workplan/GPUI.md section 4 rule 8), so a plain `cargo test` does not build them.
+bench = []
+
 [dependencies]
-fn8-media.workspace = true
-fn8-types.workspace = true
+crossbeam-channel.workspace = true
 gpui.workspace = true
 rsmpeg.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+wasapi.workspace = true
+
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
-tempfile.workspace = true
+# `test-support` gives `Window::render_to_image`: one picture of the hidden window of the
+# bench, drawn off screen with no present.
+gpui_platform = { workspace = true, features = ["test-support"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Dxgi",
+    "Win32_System_Performance",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[[example]]
+name = "bench"
+required-features = ["bench"]
+
+[[test]]
+name = "gpu"
+harness = false
+required-features = ["bench"]
 
 [lints]
 workspace = true
