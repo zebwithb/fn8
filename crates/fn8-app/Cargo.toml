@@ -6,17 +6,66 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[lib]
+name = "fn8_app"
+path = "src/lib.rs"
+
+[[bin]]
+name = "fn8-app"
+path = "src/main.rs"
+
 [dependencies]
+# The clip player of the editor (WP-GP6) and the state of the speech models.
+fn8-player.workspace = true
+fn8-subtitles.workspace = true
 fn8-types.workspace = true
 fn8-ui.workspace = true
+fn8-view.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
-thiserror.workspace = true
+serde_json.workspace = true
 tracing.workspace = true
+# The log file of `--demo --stats` (`fn8-demo.log` in the temp folder).
+tracing-subscriber.workspace = true
+unicode-segmentation.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_System_LibraryLoader",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+embed-resource.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
-tempfile.workspace = true
+gpui_platform = { workspace = true, features = ["test-support"] }
+# Small picture files for the test of the picture cache (`tests/kit.rs`).
+image.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+# The numbers of `tests/gpu_idle.rs`: memory and CPU time of the process.
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_System_ProcessStatus",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }
+
+[[test]]
+name = "gpu_shot"
+path = "tests/gpu_shot.rs"
+harness = false
+
+[[test]]
+name = "gpu_idle"
+path = "tests/gpu_idle.rs"
+harness = false
 
 [lints]
 workspace = true
