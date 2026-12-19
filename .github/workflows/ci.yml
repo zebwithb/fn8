@@ -39,6 +39,10 @@ jobs:
           cargo fmt --all --check
           cargo clippy --workspace --all-targets -- -D warnings
           cargo test --workspace
+      - name: The app backend with no web view (the GPUI app builds fn8-ui this way)
+        run: |
+          cargo clippy -p fn8-ui --no-default-features --all-targets -- -D warnings
+          cargo test -p fn8-ui --no-default-features
       - name: UI checks
         working-directory: ui
         run: |
