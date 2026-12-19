@@ -24,9 +24,9 @@ use windows::Win32::UI::Input::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetMessageW,
-    GetWindowLongPtrW, HWND_MESSAGE, MSG, PostMessageW, PostQuitMessage, RI_KEY_BREAK, RI_KEY_E0,
-    RI_KEY_E1, RegisterClassExW, SetWindowLongPtrW, TranslateMessage, UnregisterClassW,
-    WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_INPUT, WNDCLASSEXW,
+    GetWindowLongPtrW, HWND_MESSAGE, KillTimer, MSG, PostMessageW, PostQuitMessage, RI_KEY_BREAK,
+    RI_KEY_E0, RI_KEY_E1, RegisterClassExW, SetTimer, SetWindowLongPtrW, TranslateMessage,
+    UnregisterClassW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_INPUT, WM_TIMER, WNDCLASSEXW,
 };
 use windows::core::{Error as WinError, PCWSTR};
 
@@ -62,6 +62,11 @@ const MOUSE_BATCH_PAUSE_MS: u32 = 8;
 const VK_SENTINEL_OVERRUN: u16 = 0xFF;
 /// Win32 `KEYBOARD_OVERRUN_MAKE_CODE` (`0xFF` in `WinUser.h`).
 const KEYBOARD_OVERRUN_MAKE_CODE: u16 = 0xFF;
+/// The id of the timer of the stuck-key check of the push-to-talk key
+/// ([`ChordMatcher::check_talk`]).
+const TALK_TIMER_ID: usize = 1;
+/// The period of the stuck-key check while the push-to-talk key is held.
+const TALK_CHECK_MS: u32 = 1_000;
 
 static CLASS_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -147,9 +152,11 @@ pub struct HotkeyListener {
 impl HotkeyListener {
     /// Starts the Raw Input listener thread watching `keys`.
     ///
-    /// Sends [`InputEvent::SaveKey`] on a press of the save key and [`InputEvent::LongKey`]
-    /// on a press of the long key ([`ChordMatcher`]). Reads the mouse only while a key is a
-    /// mouse side button.
+    /// Sends [`InputEvent::SaveKey`] on a press of the save key, [`InputEvent::LongKey`] on a
+    /// press of the long key ([`ChordMatcher`]), and [`InputEvent::TalkDown`] and
+    /// [`InputEvent::TalkUp`] at the edges of the push-to-talk key. While that key is held, a
+    /// check every 1 s closes it when its key-up was lost ([`ChordMatcher::check_talk`]).
+    /// Reads the mouse only while a key is a mouse side button.
     pub fn start(keys: HotkeyKeys, tx: Sender<InputEvent>) -> Result<Self, InputError> {
         let shared = Arc::new(AtomicU64::new(keys.pack()));
         let worker_keys = Arc::clone(&shared);
@@ -228,7 +235,36 @@ struct WndState {
     /// The buffer of [`drain_raw_input`] (8-byte aligned): [`DRAIN_WORDS`] while the mouse is
     /// read, else empty, so a listener without a mouse key holds no buffer.
     drain: Vec<u64>,
+    /// The timer of the stuck-key check runs ([`TALK_TIMER_ID`]): only while the push-to-talk
+    /// key is held.
+    talk_timer: bool,
     tx: Sender<InputEvent>,
+}
+
+/// Runs the timer of the stuck-key check while the push-to-talk key is held, and stops it
+/// when the key is up.
+fn sync_talk_timer(hwnd: HWND, state: &mut WndState) {
+    let want = state.matcher.talk_held();
+    if want == state.talk_timer {
+        return;
+    }
+    if want {
+        // SAFETY: `hwnd` is the window of this thread; the timer posts `WM_TIMER` to it.
+        state.talk_timer = unsafe { SetTimer(Some(hwnd), TALK_TIMER_ID, TALK_CHECK_MS, None) } != 0;
+    } else {
+        // SAFETY: `hwnd` is the window of this thread, and the timer is its own.
+        let _ = unsafe { KillTimer(Some(hwnd), TALK_TIMER_ID) };
+        state.talk_timer = false;
+    }
+}
+
+/// The stuck-key check: the key state of the main key of the push-to-talk key now.
+fn talk_key_down(matcher: &ChordMatcher) -> bool {
+    matcher.keys().talk_key().is_some_and(|chord| {
+        // SAFETY: `GetAsyncKeyState` only reads the key state of the input desktop.
+        let state = unsafe { GetAsyncKeyState(i32::from(chord.vk)) } as u16;
+        state & 0x8000 != 0
+    })
 }
 
 /// The Raw Input registration of the mouse for `hwnd` (`RIDEV_INPUTSINK`), or its removal
@@ -361,6 +397,7 @@ fn hotkey_thread_main(
         matcher: ChordMatcher::new(initial),
         mouse: false,
         drain: Vec::new(),
+        talk_timer: false,
         tx,
     };
 
@@ -462,10 +499,27 @@ unsafe extern "system" fn hotkey_wnd_proc(
         }
         WM_APP_KEYS => {
             if let Some(state) = window_state(hwnd) {
-                state
-                    .matcher
-                    .set_keys(HotkeyKeys::unpack(state.keys.load(Ordering::Acquire)));
+                let keys = HotkeyKeys::unpack(state.keys.load(Ordering::Acquire));
+                // A held push-to-talk key whose key changed ends here, so the gate never
+                // keeps a stale key-down.
+                if let Some(role) = state.matcher.set_keys(keys) {
+                    deliver(&state.tx, role);
+                }
                 sync_mouse(hwnd, state);
+                sync_talk_timer(hwnd, state);
+            }
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == TALK_TIMER_ID => {
+            if let Some(state) = window_state(hwnd) {
+                let key_down = talk_key_down(&state.matcher);
+                if let Some(role) = state.matcher.check_talk(key_down) {
+                    tracing::info!(
+                        "the push-to-talk key reads up without its key-up: the mic closes"
+                    );
+                    deliver(&state.tx, role);
+                }
+                sync_talk_timer(hwnd, state);
             }
             LRESULT(0)
         }
@@ -517,8 +571,14 @@ fn handle_wm_input(hwnd: HWND, lparam: LPARAM) {
     if bytes != u32::MAX {
         let len = (bytes as usize).min(size_of::<RAWINPUT>());
         // SAFETY: `raw` is zeroed `RAWINPUT` memory of at least `len` bytes.
-        let fired = unsafe { read_record(&mut state.matcher, raw.as_ptr().cast::<u8>(), len) };
-        deliver(&state.tx, fired);
+        unsafe {
+            read_record(
+                &mut state.matcher,
+                raw.as_ptr().cast::<u8>(),
+                len,
+                &mut |role| deliver(&state.tx, role),
+            )
+        };
     }
     if state.mouse {
         drain_raw_input(state);
@@ -530,6 +590,7 @@ fn handle_wm_input(hwnd: HWND, lparam: LPARAM) {
         // SAFETY: `Sleep` only suspends this thread.
         unsafe { Sleep(MOUSE_BATCH_PAUSE_MS) };
     }
+    sync_talk_timer(hwnd, state);
 }
 
 /// Reads the queued Raw Input records with `GetRawInputBuffer`: one call for many records
@@ -565,8 +626,11 @@ fn drain_raw_input(state: &mut WndState) {
                 break;
             }
             // SAFETY: the record of `len` bytes lies inside the buffer (checked above).
-            let fired = unsafe { read_record(&mut state.matcher, base.add(offset), len) };
-            deliver(&state.tx, fired);
+            unsafe {
+                read_record(&mut state.matcher, base.add(offset), len, &mut |role| {
+                    deliver(&state.tx, role)
+                })
+            };
             // `NEXTRAWINPUTBLOCK`: the next record starts at the next 8-byte boundary.
             offset = (offset + len).next_multiple_of(size_of::<u64>());
         }
@@ -578,7 +642,8 @@ fn drain_raw_input(state: &mut WndState) {
 }
 
 /// Feeds one Raw Input record of `len` bytes at `record` (a header, then a `RAWKEYBOARD` or a
-/// `RAWMOUSE`) to `matcher`. Returns the key whose press it is.
+/// `RAWMOUSE`) to `matcher`, and gives each key press or push-to-talk edge to `fired`. One
+/// mouse record can give 2 (both side buttons in one report).
 ///
 /// # Safety
 ///
@@ -587,46 +652,47 @@ unsafe fn read_record(
     matcher: &mut ChordMatcher,
     record: *const u8,
     len: usize,
-) -> Option<KeyRole> {
+    fired: &mut impl FnMut(KeyRole),
+) {
     let header_len = size_of::<RAWINPUTHEADER>();
     // The time of the modifier key-downs (`ChordMatcher::sync_sides`): QPC in ms.
     let now_ms = (qpc_now().0 / 10_000).max(0) as u64;
     if len < header_len {
-        return None;
+        return;
     }
     // SAFETY: the caller gives `len` readable bytes, and `len` covers the header.
     let header: RAWINPUTHEADER = unsafe { ptr::read_unaligned(record.cast()) };
     if header.dwType == RIM_TYPEKEYBOARD.0 {
         if len < header_len + size_of::<RAWKEYBOARD>() {
-            return None;
+            return;
         }
         // SAFETY: the length check covers the payload, which starts right after the header.
         let keyboard: RAWKEYBOARD = unsafe { ptr::read_unaligned(record.add(header_len).cast()) };
-        let event = parse_raw_keyboard(&keyboard)?;
-        matcher.feed_synced(event, now_ms, &mut async_sides)
+        if let Some(role) = parse_raw_keyboard(&keyboard)
+            .and_then(|event| matcher.feed_synced(event, now_ms, &mut async_sides))
+        {
+            fired(role);
+        }
     } else if header.dwType == RIM_TYPEMOUSE.0 {
         if len < header_len + size_of::<RAWMOUSE>() {
-            return None;
+            return;
         }
         // SAFETY: the length check covers the payload, which starts right after the header.
         let mouse: RAWMOUSE = unsafe { ptr::read_unaligned(record.add(header_len).cast()) };
         // SAFETY: the button union holds 2 plain integers that each bit pattern makes valid.
         let flags = unsafe { mouse.Anonymous.Anonymous.usButtonFlags };
-        matcher.feed_mouse(flags, now_ms, &mut async_sides)
-    } else {
-        None
+        matcher.feed_mouse(flags, now_ms, &mut async_sides, fired);
     }
 }
 
-/// Sends the event of the press `fired` (if any) with the QPC time now.
-fn deliver(tx: &Sender<InputEvent>, fired: Option<KeyRole>) {
-    let Some(role) = fired else {
-        return;
-    };
+/// Sends the event of the press or the push-to-talk edge `role` with the QPC time now.
+fn deliver(tx: &Sender<InputEvent>, role: KeyRole) {
     let time = qpc_now();
     let event = match role {
         KeyRole::Save => InputEvent::SaveKey { time },
         KeyRole::Long => InputEvent::LongKey { time },
+        KeyRole::TalkDown => InputEvent::TalkDown { time },
+        KeyRole::TalkUp => InputEvent::TalkUp { time },
     };
     if let Err(err) = tx.try_send(event) {
         tracing::debug!(?err, "could not deliver the key event");
@@ -736,7 +802,11 @@ mod tests {
     #[test]
     fn matcher_fires_once_on_raw_f8_records_and_ignores_repeat() {
         let save = KeyChord::new(VK_F8, 0);
-        let mut m = ChordMatcher::new(HotkeyKeys { save, long: None });
+        let mut m = ChordMatcher::new(HotkeyKeys {
+            save,
+            long: None,
+            talk: None,
+        });
         let mut feed = |raw: RAWKEYBOARD| parse_raw_keyboard(&raw).and_then(|e| m.feed(e, 0));
         assert_eq!(feed(raw_key(0x41, RI_KEY_MAKE)), None);
         assert_eq!(feed(raw_key(VK_F8, RI_KEY_MAKE)), Some(KeyRole::Save));
@@ -754,6 +824,7 @@ mod tests {
         let mut m = ChordMatcher::new(HotkeyKeys {
             save: insert,
             long: None,
+            talk: None,
         });
         let mut ctrl = raw_key(0x11, RI_KEY_E0);
         ctrl.MakeCode = 0x1D;
@@ -765,9 +836,10 @@ mod tests {
         assert_eq!(feed(&mut m, raw_key(0x2D, RI_KEY_E0)), None);
         assert_eq!(feed(&mut m, raw_key(0x2D, RI_KEY_E0 | RI_KEY_BREAK)), None);
         // Rebind to an E1 key (Pause = 0x13) as the long key.
-        m.set_keys(HotkeyKeys {
+        let _ = m.set_keys(HotkeyKeys {
             save: insert,
             long: Some(KeyChord::new(0x13, MOD_CTRL)),
+            talk: None,
         });
         assert_eq!(feed(&mut m, raw_key(0x13, RI_KEY_E1)), Some(KeyRole::Long));
         assert_eq!(feed(&mut m, raw_key(0x13, RI_KEY_E1)), None);
@@ -786,6 +858,7 @@ mod tests {
         let mut m = ChordMatcher::new(HotkeyKeys {
             save: KeyChord::new(VK_PAUSE, MOD_CTRL),
             long: None,
+            talk: None,
         });
         let ctrl = parse_raw_keyboard(&raw_key(0x11, RI_KEY_MAKE)).unwrap();
         assert_eq!(m.feed(ctrl, 0), None);
@@ -794,12 +867,14 @@ mod tests {
     }
 
     /// One record in the layout of `GetRawInputData` and `GetRawInputBuffer`: a header and a
-    /// payload, read by `read_record` at any offset (no alignment needed).
+    /// payload, read by `read_record` at any offset (no alignment needed). A mouse record with
+    /// 2 side-button changes gives both roles.
     #[test]
     fn read_record_reads_keyboard_and_mouse_records_and_refuses_short_ones() {
         let mut m = ChordMatcher::new(HotkeyKeys {
             save: KeyChord::new(VK_F8, 0),
             long: Some(KeyChord::new(fn8_types::config::VK_XBUTTON2, 0)),
+            talk: Some(KeyChord::new(fn8_types::config::VK_XBUTTON1, 0)),
         });
         let header_len = size_of::<RAWINPUTHEADER>();
         let record = |kind: u32, payload: &[u8]| {
@@ -825,17 +900,29 @@ mod tests {
         let f8 = record(RIM_TYPEKEYBOARD.0, key_bytes);
         let read = |m: &mut ChordMatcher, bytes: &[u8], len: usize| {
             assert!(len < bytes.len());
+            let mut roles = Vec::new();
             // SAFETY: `bytes[1..]` holds at least `len` readable bytes (asserted above).
-            unsafe { read_record(m, bytes.as_ptr().add(1), len) }
+            unsafe { read_record(m, bytes.as_ptr().add(1), len, &mut |role| roles.push(role)) };
+            roles
         };
-        assert_eq!(read(&mut m, &f8, f8.len() - 2), None, "short record");
-        assert_eq!(read(&mut m, &f8, f8.len() - 1), Some(KeyRole::Save));
-        // The record of the side button 5 going down, built in zeroed bytes (no padding read).
-        let mut mouse_bytes = [0u8; size_of::<RAWMOUSE>()];
-        let flags_at = std::mem::offset_of!(RAWMOUSE, Anonymous);
-        mouse_bytes[flags_at..flags_at + 2].copy_from_slice(&0x0100u16.to_le_bytes()); // RI_MOUSE_BUTTON_5_DOWN
-        let button = record(RIM_TYPEMOUSE.0, &mouse_bytes);
-        assert_eq!(read(&mut m, &button, button.len() - 1), Some(KeyRole::Long));
+        assert!(read(&mut m, &f8, f8.len() - 2).is_empty(), "short record");
+        assert_eq!(read(&mut m, &f8, f8.len() - 1), [KeyRole::Save]);
+        // Mouse records built in zeroed bytes (no padding read).
+        let mouse = |flags: u16| {
+            let mut mouse_bytes = [0u8; size_of::<RAWMOUSE>()];
+            let flags_at = std::mem::offset_of!(RAWMOUSE, Anonymous);
+            mouse_bytes[flags_at..flags_at + 2].copy_from_slice(&flags.to_le_bytes());
+            record(RIM_TYPEMOUSE.0, &mouse_bytes)
+        };
+        // RI_MOUSE_BUTTON_4_DOWN: push to talk opens.
+        let open = mouse(0x0040);
+        assert_eq!(read(&mut m, &open, open.len() - 1), [KeyRole::TalkDown]);
+        // RI_MOUSE_BUTTON_4_UP | RI_MOUSE_BUTTON_5_DOWN: push to talk closes and the long key fires.
+        let both = mouse(0x0080 | 0x0100);
+        assert_eq!(
+            read(&mut m, &both, both.len() - 1),
+            [KeyRole::TalkUp, KeyRole::Long]
+        );
     }
 
     /// The CPU cost of the listener thread while it reads the mouse: with a side button bound,
@@ -880,6 +967,7 @@ mod tests {
         let keys = HotkeyKeys {
             save: KeyChord::new(VK_F8, 0),
             long: Some(KeyChord::new(fn8_types::config::VK_XBUTTON1, 0)),
+            talk: None,
         };
         let listener = HotkeyListener::start(keys, tx).expect("HotkeyListener must start");
         let thread = HANDLE(
@@ -911,12 +999,14 @@ mod tests {
         let keys = HotkeyKeys {
             save: KeyChord::new(VK_F8, 0),
             long: None,
+            talk: None,
         };
         let listener = HotkeyListener::start(keys, tx).expect("HotkeyListener must start");
         // A mouse side button: the listener reads the mouse, then stops again.
         let mouse = HotkeyKeys {
             save: KeyChord::new(VK_F8, 0),
             long: Some(KeyChord::new(fn8_types::config::VK_XBUTTON1, 0)),
+            talk: None,
         };
         listener.set_keys(mouse);
         assert_eq!(listener.keys(), mouse);

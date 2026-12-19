@@ -7,9 +7,10 @@
 //!
 //! - `AudioTarget::{Process(u32), System}`.
 //! - `AudioPlan { primary: AudioTarget, discord_voice: bool, music: bool, microphone: bool,
-//!   microphone_device: Option<String>, noise_suppression: bool }` (WP-A5: the endpoint ID of
-//!   the microphone, `None` = the default input device; WP-A6: `music`; WP-MD4:
-//!   `noise_suppression`).
+//!   microphone_device: Option<String>, noise_suppression: bool, push_to_talk:
+//!   Option<Arc<TalkSwitch>> }` (WP-A5: the endpoint ID of the microphone, `None` = the
+//!   default input device; WP-A6: `music`; WP-MD4: `noise_suppression`; WP-MD5:
+//!   `push_to_talk`).
 //! - `AudioCapture::start(target, microphone: bool, sink: Arc<dyn AudioSink>) -> Result<AudioCapture, AudioError>`:
 //!   48 kHz, 32-bit float, stereo, delivered as `AudioChunk` with the QPC `Ticks` of the first sample.
 //!   `Process(pid)` uses `wasapi::AudioClient::new_application_loopback_client(pid, true)`.
@@ -58,6 +59,13 @@
 //!   RNNoise through `nnnoiseless`). With `AudioPlan::noise_suppression`, the microphone is
 //!   averaged to mono and cleaned before it reaches the `Mic` track and the mix; its packets
 //!   keep the time of their input, so the filter adds no delay to the clip.
+//! - WP-MD5 (`docs/workplan/WP-MD5.md`): push-to-talk (`talk`). `TalkSwitch` (`new`,
+//!   `reset(on: bool)`, `set_held(bool)`, `state() -> TalkState { Off, Up, Down }`,
+//!   `mic_held()`) is the shared state of the key. With `AudioPlan::push_to_talk`, the gate of
+//!   the microphone stream (after the noise filter, before its track and the mix) gives zeros
+//!   while the key is up, fades each edge over `TALK_FADE_FRAMES` (20 ms) and keeps the voice
+//!   `TALK_TAIL_FRAMES` (150 ms) after the key-up. A change of the switch applies at the next
+//!   packet, also in a running capture.
 //! - Pure functions with tests: the app root-finders (`find_discord_roots`, `find_music_roots`,
 //!   `find_app_roots`), the app routing (`route_sources`), plan rules (`should_capture_discord`,
 //!   `should_capture_music`), the N-stream QPC mixer (`MultiStreamMixer`, plus WP-A1's
@@ -75,6 +83,7 @@ mod meter;
 mod mic_watch;
 pub mod mixer;
 pub mod silence;
+pub mod talk;
 
 pub use apps::{
     AUDIO_ROUTER_EXES, AppSource, AudioSession, FN8_EXES, MUSIC_EXES, RouteRules, find_music_roots,
@@ -96,3 +105,4 @@ pub use discord::{
 pub use meter::{METER_FLOOR_DB, METER_WINDOW, MeterHealth, MeterReading, MicMeter, peak_db};
 pub use mixer::{MultiStreamMixer, StreamId, StreamMixer, mix_sample};
 pub use silence::{DEFAULT_MIN_SILENCE_GAP, SilenceFiller, silence_frames_for_gap};
+pub use talk::{TALK_FADE_FRAMES, TALK_TAIL_FRAMES, TalkState, TalkSwitch};

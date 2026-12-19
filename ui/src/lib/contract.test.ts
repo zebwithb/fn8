@@ -318,6 +318,7 @@ const status = object<Status>({
     lost: nullable(object<LostDetection>({ game: str, since_ms: uint, reason: oneOf("picture_shape", "black_bars") })),
   }),
   disk: object<DiskStatus>({ state: oneOf("ok", "low", "full"), free_bytes: uint }),
+  mic_held: bool,
 });
 
 const pcCheck = object<PcCheck>({
@@ -519,7 +520,19 @@ const checks = {
   config: object<Config>({
     clip: object<ClipConfig>({ seconds: uint, limit_bytes: uint, profile: oneOf("fluid", "sharp", "classic"), copy_to_clipboard: bool, resolution: oneOf("auto", "720p", "1080p", "1440p", "2160p"), long_seconds: uint }),
     capture: object<CaptureConfig>({ mode: oneOf("monitor", "window"), max_fps: uint, cursor: bool, desktop: bool, buffer_mode: oneOf("off", "auto", "on") }),
-    audio: object<AudioConfig>({ source: oneOf("game_only", "system", "off"), microphone: bool, microphone_device: nullable(str), discord_voice: bool, music: bool, bitrate: uint, normalize: bool, balance: bool, noise_suppression: bool }),
+    audio: object<AudioConfig>({
+      source: oneOf("game_only", "system", "off"),
+      microphone: bool,
+      microphone_device: nullable(str),
+      discord_voice: bool,
+      music: bool,
+      bitrate: uint,
+      normalize: bool,
+      balance: bool,
+      noise_suppression: bool,
+      push_to_talk_vk: uint,
+      push_to_talk_mods: uint,
+    }),
     hotkey: object<HotkeyConfig>({ save_vk: uint, save_mods: uint, long_vk: uint, long_mods: uint }),
     confirm: object<ConfirmConfig>({ sound: bool, volume: uint }),
     storage: object<StorageConfig>({ folder: nullable(str), cap_bytes: nullable(uint) }),

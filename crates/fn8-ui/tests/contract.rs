@@ -43,7 +43,7 @@ use fn8_ui::{
     HotkeyTestResult, InputDevice, JobKind, LibraryClip, LogExport, LogExportError, MicHealth,
     MockBackend, PcCheck, QueuedExport, RealBackend, RealPaths, RunningProgram, SpeakerChange,
     SpeakerEdit, SplitSummary, StorageUsage, SubtitlesRequest, SubtitlesStart, SubtitlesStep,
-    SubtitlesTask, TrackAudio, UiEvent, UpdateInfo, predict_export_budget,
+    SubtitlesTask, TestKey, TrackAudio, UiEvent, UpdateInfo, predict_export_budget,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -1029,6 +1029,8 @@ fn old_settings_survive_the_advanced_settings() {
             "audio.balance",
             "audio.music",
             "audio.noise_suppression",
+            "audio.push_to_talk_mods",
+            "audio.push_to_talk_vk",
             "capture.desktop",
             "clip.long_seconds",
             "clip.resolution",
@@ -1153,7 +1155,7 @@ fn fixtures_match_the_rust_types() {
     let status: Status = sample_status();
     let config: Config = backend.read_config().unwrap();
     let storage: StorageUsage = backend.storage_usage().unwrap();
-    let hotkey: HotkeyTestResult = backend.test_hotkey(false).unwrap();
+    let hotkey: HotkeyTestResult = backend.test_hotkey(TestKey::Save).unwrap();
     let first = backend.list_clips(&ClipFilter::default()).unwrap()[0]
         .path
         .clone();
@@ -1247,6 +1249,13 @@ fn fixtures_match_the_rust_types() {
                         free_bytes: 412_000_000,
                     },
                 }),
+                ..status.clone()
+            }),
+        },
+        // WP-MD5: push-to-talk is set and its key is up: the microphone of a clip is silent.
+        UiEvent::Status {
+            status: Some(Status {
+                mic_held: true,
                 ..status.clone()
             }),
         },

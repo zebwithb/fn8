@@ -4578,3 +4578,8 @@ button.job-name:hover {
   gap: 6px;
   white-space: nowrap;
 }
+
+/* Push-to-talk holds the microphone (WP-MD5): the word is gray, the state is the user's choice and no fault. */
+[data-mic="held"] .mic-state {
+  color: var(--text-secondary);
+}

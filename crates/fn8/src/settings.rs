@@ -268,7 +268,8 @@ pub struct ReloadPlan {
     pub restart_audio: bool,
     /// The clip folder changed: the library index opens again with the new folder.
     pub reopen_library: bool,
-    /// The save key or the long key changed.
+    /// The save key, the long key or the push-to-talk key changed: the listener gets the new
+    /// keys.
     pub save_key: bool,
     /// The length that the packet ring keeps changed ([`RunSettings::ring_seconds`]): the
     /// long key went on or off, or its length changed. The running ring follows at once, no
@@ -296,7 +297,9 @@ impl ReloadPlan {
             rebuild,
             restart_audio: sources_changed && !rebuild,
             reopen_library: old.out_dir != new.out_dir,
-            save_key: old.save_key != new.save_key || old.long_key != new.long_key,
+            save_key: old.save_key != new.save_key
+                || old.long_key != new.long_key
+                || old.audio.talk_chord() != new.audio.talk_chord(),
             ring_length: old.ring_seconds() != new.ring_seconds(),
         }
     }
@@ -773,6 +776,26 @@ mod tests {
         config.storage.folder = Some(PathBuf::from(r"D:\clips"));
         let plan = ReloadPlan::between(&old, &settings(&config));
         assert!(plan.save_key && plan.reopen_library && !plan.rebuild && !plan.ring_length);
+    }
+
+    /// WP-MD5: push-to-talk applies at once, without a new recorder and without an audio
+    /// restart (the running capture reads the switch); the listener gets the new key.
+    #[test]
+    fn push_to_talk_changes_only_the_keys() {
+        let old_config = Config::default();
+        let old = settings(&old_config);
+        let mut config = old_config.clone();
+        config.audio.push_to_talk_vk = 0x56;
+        let on = settings(&config);
+        assert_eq!(on.audio.talk_chord(), Some(KeyChord::new(0x56, 0)));
+        let expected = ReloadPlan {
+            save_key: true,
+            ..ReloadPlan::default()
+        };
+        assert_eq!(ReloadPlan::between(&old, &on), expected);
+        config.audio.push_to_talk_mods = MOD_SHIFT;
+        assert_eq!(ReloadPlan::between(&on, &settings(&config)), expected);
+        assert_eq!(ReloadPlan::between(&on, &old), expected);
     }
 
     /// WP-MD1: the ring length follows the long key. A long key, its length and the

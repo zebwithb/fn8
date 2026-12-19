@@ -30,5 +30,6 @@
   "disk": {
     "state": "ok",
     "free_bytes": 412300000000
-  }
+  },
+  "mic_held": false
 }

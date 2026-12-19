@@ -25,7 +25,7 @@ use crate::highlights::{HighlightGame, HighlightsUsage};
 use crate::types::{
     ClipFilter, DeletedClip, ExportOutput, ExportPrediction, ExportPredictionRequest,
     ExportRequest, ExportTarget, GpuInfo, HotkeyTestResult, InputDevice, LibraryClip, StorageUsage,
-    TrackAudio, UiEvent, predict_export_budget, profile_encoding,
+    TestKey, TrackAudio, UiEvent, predict_export_budget, profile_encoding,
 };
 
 /// Abstraction for deleting a clip without permanent removal (Recycle Bin in production,
@@ -107,9 +107,10 @@ pub trait Backend: Send + Sync {
     /// Ask the recorder to save the current ring buffer immediately.
     fn save_now(&self) -> Result<(), BackendError>;
 
-    /// Run a hotkey test press check for the save key, or for the long key when `long`. The
-    /// recorder takes the next press of either key as the test press.
-    fn test_hotkey(&self, long: bool) -> Result<HotkeyTestResult, BackendError>;
+    /// Run a key test for the save key, the long key or the push-to-talk key (`key`). The
+    /// recorder takes the next press of that key as the test press (for the push-to-talk key:
+    /// its next key-down).
+    fn test_hotkey(&self, key: TestKey) -> Result<HotkeyTestResult, BackendError>;
 
     /// Return whether the first-run wizard should be shown.
     fn is_first_run(&self) -> Result<bool, BackendError>;
@@ -406,16 +407,19 @@ pub trait Backend: Send + Sync {
     }
 }
 
-/// The key that a key test checks: the save key, or the long key when `long`. An error when
-/// `long` and no long key is set.
-pub(crate) fn key_to_test(config: &Config, long: bool) -> Result<KeyChord, BackendError> {
-    if long {
-        config
+/// The key that a key test checks. An error when the long key or the push-to-talk key is
+/// tested while it is not set.
+pub(crate) fn key_to_test(config: &Config, key: TestKey) -> Result<KeyChord, BackendError> {
+    match key {
+        TestKey::Save => Ok(config.hotkey.save_chord()),
+        TestKey::Long => config
             .hotkey
             .long_chord()
-            .ok_or_else(|| BackendError::InvalidInput("no long key is set".into()))
-    } else {
-        Ok(config.hotkey.save_chord())
+            .ok_or_else(|| BackendError::InvalidInput("no long key is set".into())),
+        TestKey::Talk => config
+            .audio
+            .talk_chord()
+            .ok_or_else(|| BackendError::InvalidInput("no push-to-talk key is set".into())),
     }
 }
 
@@ -611,8 +615,8 @@ impl Backend for MockBackend {
         Ok(())
     }
 
-    fn test_hotkey(&self, long: bool) -> Result<HotkeyTestResult, BackendError> {
-        let chord = key_to_test(&self.read_config()?, long)?;
+    fn test_hotkey(&self, key: TestKey) -> Result<HotkeyTestResult, BackendError> {
+        let chord = key_to_test(&self.read_config()?, key)?;
         Ok(HotkeyTestResult::new(chord, true))
     }
 
@@ -1588,6 +1592,7 @@ pub fn sample_status() -> Status {
             state: fn8_types::ipc::DiskState::Ok,
             free_bytes: 412_300_000_000,
         },
+        mic_held: false,
     }
 }
 

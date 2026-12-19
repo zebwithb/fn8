@@ -333,6 +333,14 @@ pub struct AudioConfig {
     /// stream, as a change of `microphone_device` does (WP-MD4, Settings > Audio
     /// `Noise filter`).
     pub noise_suppression: bool,
+    /// Push-to-talk (WP-MD5, Settings > Audio `Push to talk`): the virtual-key code of the key,
+    /// or a mouse side button. The microphone reaches its track and the mix only while this key
+    /// is held, with a release tail of 150 ms and a fade of 20 ms at each edge. 0 (the default)
+    /// = off: the microphone records all the time, as before. The game still receives the key.
+    /// A change applies at once, also to a running buffer ([`AudioConfig::talk_chord`]).
+    pub push_to_talk_vk: u16,
+    /// The modifiers of the push-to-talk key (`MOD_*` bits). 0 = none.
+    pub push_to_talk_mods: u8,
 }
 
 impl Default for AudioConfig {
@@ -347,6 +355,8 @@ impl Default for AudioConfig {
             normalize: false,
             balance: false,
             noise_suppression: false,
+            push_to_talk_vk: 0,
+            push_to_talk_mods: 0,
         }
     }
 }
@@ -357,6 +367,16 @@ impl AudioConfig {
     /// settings file with both keys on gives the balance alone.
     pub fn loudness_step(&self) -> bool {
         self.normalize && !self.balance
+    }
+
+    /// The push-to-talk key with its modifiers, or `None` when push-to-talk is off
+    /// (`push_to_talk_vk` 0).
+    pub const fn talk_chord(&self) -> Option<KeyChord> {
+        if self.push_to_talk_vk == 0 {
+            None
+        } else {
+            Some(KeyChord::new(self.push_to_talk_vk, self.push_to_talk_mods))
+        }
     }
 }
 
@@ -876,6 +896,35 @@ mod tests {
         assert_eq!(old.hotkey.long_chord(), None);
         assert_eq!(old.clip.long_seconds, 120);
         assert_eq!(Config::default().hotkey.save_chord().label(), "F8");
+    }
+
+    /// An old file without the push-to-talk keys records the microphone all the time; a set
+    /// key reads and writes, drops unknown modifier bits, and `push_to_talk_vk` 0 is off.
+    #[test]
+    fn push_to_talk_is_off_in_old_files_and_round_trips() {
+        let old: Config =
+            toml::from_str("[audio]\nmicrophone = true\nnoise_suppression = true\n").unwrap();
+        assert_eq!(
+            (old.audio.push_to_talk_vk, old.audio.push_to_talk_mods),
+            (0, 0)
+        );
+        assert_eq!(old.audio.talk_chord(), None);
+        assert!(old.audio.noise_suppression);
+        let set: Config =
+            toml::from_str("[audio]\npush_to_talk_vk = 86\npush_to_talk_mods = 0xF1\n").unwrap();
+        assert_eq!(set.audio.talk_chord(), Some(KeyChord::new(0x56, MOD_CTRL)));
+        assert_eq!(
+            toml::from_str::<Config>(&toml::to_string(&set).unwrap()).unwrap(),
+            set
+        );
+        let mouse: Config = toml::from_str("[audio]\npush_to_talk_vk = 5\n").unwrap();
+        assert_eq!(
+            mouse.audio.talk_chord(),
+            Some(KeyChord::new(VK_XBUTTON1, 0))
+        );
+        let zero: Config =
+            toml::from_str("[audio]\npush_to_talk_vk = 0\npush_to_talk_mods = 1\n").unwrap();
+        assert_eq!(zero.audio.talk_chord(), None);
     }
 
     #[test]

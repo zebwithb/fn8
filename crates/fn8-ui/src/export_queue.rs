@@ -2782,8 +2782,11 @@ mod tests {
         fn save_now(&self) -> Result<(), BackendError> {
             self.inner.save_now()
         }
-        fn test_hotkey(&self, long: bool) -> Result<crate::HotkeyTestResult, BackendError> {
-            self.inner.test_hotkey(long)
+        fn test_hotkey(
+            &self,
+            key: crate::TestKey,
+        ) -> Result<crate::HotkeyTestResult, BackendError> {
+            self.inner.test_hotkey(key)
         }
         fn is_first_run(&self) -> Result<bool, BackendError> {
             self.inner.is_first_run()
