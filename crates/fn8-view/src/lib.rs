@@ -24,7 +24,21 @@
 //! `editor_keys`, `versions`, `speakers`, `subtitles`.
 
 // The modules of WP-GP3 go below this line, A to Z.
-
-
+pub mod buffer;
+pub mod card_marks;
+pub mod card_preview;
+pub mod disk;
+pub mod exports;
+pub mod format;
+pub mod games;
+pub mod highlights;
+pub mod icon;
+pub mod logs;
+pub mod mic_level;
+pub mod motion;
+pub mod navigation;
+pub mod pc_check;
+pub mod thumbs;
+pub mod update_check;
 
 // The modules of WP-GP4 go below this line, A to Z.
