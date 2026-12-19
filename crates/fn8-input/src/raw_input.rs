@@ -840,43 +840,63 @@ mod tests {
 
     /// The CPU cost of the listener thread while it reads the mouse: with a side button bound,
     /// 10 s of mouse movement (move the mouse fast the whole time, an 8 kHz mouse at best) cost
-    /// the thread less than 50 ms of CPU time (`GetThreadTimes`, kernel and user): under 0.5%
-    /// of one core. Needs real mouse movement, so the owner runs it:
+    /// the thread less than 50 ms of CPU time: under 0.5% of one core. Needs real mouse
+    /// movement, so the owner runs it:
     /// `cargo test -p fn8-input live_mouse_listener_cpu -- --ignored --nocapture`.
+    ///
+    /// It counts CPU cycles (`QueryThreadCycleTime`), not `GetThreadTimes`: Windows charges
+    /// `GetThreadTimes` in whole clock ticks to the thread that runs at the tick, and a thread
+    /// that wakes right after a tick and sleeps again within microseconds reads as 0. A busy
+    /// spin of this thread for 200 ms converts cycles to time.
     #[test]
     #[ignore = "live: needs 10 s of real mouse movement"]
     fn live_mouse_listener_cpu_stays_under_the_limit() {
         use std::os::windows::io::AsRawHandle;
 
-        use windows::Win32::Foundation::{FILETIME, HANDLE};
-        use windows::Win32::System::Threading::GetThreadTimes;
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::System::Threading::GetCurrentThread;
+        use windows::Win32::System::WindowsProgramming::QueryThreadCycleTime;
 
         const RUN: Duration = Duration::from_secs(10);
         const LIMIT: Duration = Duration::from_millis(50);
-        let cpu = |listener: &HotkeyListener| {
-            let thread = listener.thread.as_ref().expect("the listener runs");
-            let handle = HANDLE(thread.as_raw_handle());
-            let (mut created, mut exited, mut kernel, mut user) = Default::default();
-            // SAFETY: `handle` is the live handle of the listener thread; the 4 outputs are
-            // valid `FILETIME`s.
-            unsafe { GetThreadTimes(handle, &mut created, &mut exited, &mut kernel, &mut user) }
-                .expect("GetThreadTimes");
-            let ticks =
-                |t: FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
-            Duration::from_nanos((ticks(kernel) + ticks(user)) * 100)
+        let cycles = |handle: HANDLE| {
+            let mut count = 0u64;
+            // SAFETY: `handle` is a live thread handle (the listener thread, or the pseudo
+            // handle of this thread); `count` is a valid `u64` output.
+            unsafe { QueryThreadCycleTime(handle, &mut count) }.expect("QueryThreadCycleTime");
+            count
         };
+        // Cycles per second of this PC: 200 ms of busy spin on this thread.
+        // SAFETY: `GetCurrentThread` returns a pseudo handle that needs no close.
+        let me = unsafe { GetCurrentThread() };
+        let spin = Duration::from_millis(200);
+        let (start, c0) = (Instant::now(), cycles(me));
+        while start.elapsed() < spin {
+            std::hint::spin_loop();
+        }
+        let per_second = (cycles(me) - c0) as f64 / start.elapsed().as_secs_f64();
+
         let (tx, _rx) = crossbeam_channel::unbounded();
         let keys = HotkeyKeys {
             save: KeyChord::new(VK_F8, 0),
             long: Some(KeyChord::new(fn8_types::config::VK_XBUTTON1, 0)),
         };
         let listener = HotkeyListener::start(keys, tx).expect("HotkeyListener must start");
+        let thread = HANDLE(
+            listener
+                .thread
+                .as_ref()
+                .expect("the listener runs")
+                .as_raw_handle(),
+        );
         println!("Move the mouse fast for 10 s now.");
-        let before = cpu(&listener);
+        let before = cycles(thread);
         std::thread::sleep(RUN);
-        let used = cpu(&listener) - before;
+        let used = Duration::from_secs_f64((cycles(thread) - before) as f64 / per_second);
         listener.stop();
-        println!("listener CPU over {RUN:?} of mouse movement: {used:?} (limit {LIMIT:?})");
+        println!(
+            "listener CPU over {RUN:?} of mouse movement: {used:?} (limit {LIMIT:?}, {per_second:.0} cycles/s)"
+        );
         assert!(
             used < LIMIT,
             "the listener used {used:?} of CPU, limit {LIMIT:?}"

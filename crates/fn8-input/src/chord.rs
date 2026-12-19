@@ -156,7 +156,11 @@ pub struct ChordMatcher {
 
 /// A modifier key-down younger than this stays down at [`ChordMatcher::sync_sides`], even
 /// when the key state says it is up: an instant chord (a macro that sends Ctrl down, F8 down,
-/// F8 up, Ctrl up at once) ends before the listener reads the key state.
+/// F8 up, Ctrl up at once) ends before the listener reads the key state. Two late reads stay
+/// possible while the listener pauses for a batch of mouse records (up to 16 ms): a modifier
+/// pressed just after the main key reads as down, and a modifier held over 1 s and released
+/// just after the main key-down reads as up. Both change the result only when the save key
+/// and the long key share one main key (`F8` and `Ctrl+F8`).
 const FRESH_SIDE_MS: u64 = 1_000;
 
 impl ChordMatcher {
