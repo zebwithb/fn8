@@ -231,6 +231,8 @@
 
   /** `Keep` (K): the clips move to the list Clips; the snackbar `Kept` has `Undo` (spec section 20.5). */
   async function keep(targets: ClipMeta[]) {
+    // The preview must not read a file that moves to the clip list (review B1).
+    preview.stop();
     const listed = targets.filter(isListed);
     if (listed.length === 0) return;
     const flat = shown.map((clip) => clip.path);
@@ -450,6 +452,8 @@
 
   /** `Original` of a card: the edited version goes, the edits stay, and the card shows the original (spec section 16.8 rule 4). */
   async function revert(clip: ClipMeta) {
+    // The preview must not read the edited file that goes to the Recycle Bin (review B1).
+    preview.stop();
     try {
       const back = await backend.revertToOriginal(clip.path);
       markReverted(clip.path);

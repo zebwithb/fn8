@@ -9,7 +9,14 @@
   // at 1 s of the video, which loads only when the card scrolls into view, so a long library
   // stays light. `playing` (WP-MD3): a muted loop of the clip over the picture, made only while
   // it plays and freed after. `onbroken`: a video of the card does not play.
-  let { path, thumb, playing = false, onbroken }: { path: string; thumb?: string; playing?: boolean; onbroken?: () => void } = $props();
+  // `version`: the file and its size; a new file at the same path gets a new preview element.
+  let {
+    path,
+    version,
+    thumb,
+    playing = false,
+    onbroken,
+  }: { path: string; version?: string; thumb?: string; playing?: boolean; onbroken?: () => void } = $props();
 
   let box = $state<HTMLElement | null>(null);
   let seen = $state(false);
@@ -46,7 +53,7 @@
   {/if}
   {#if playing}
     <!-- A new file (an export ends during the hover) gets a new element, so the old source is released. -->
-    {#key path}
+    {#key version ?? path}
     <video
       class="thumb-preview"
       class:is-started={started}

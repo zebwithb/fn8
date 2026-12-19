@@ -157,6 +157,7 @@
   <div class="thumb">
     <Thumb
       path={shown}
+      {version}
       thumb={clip.thumb}
       playing={previewing && !broken}
       onbroken={() => {
