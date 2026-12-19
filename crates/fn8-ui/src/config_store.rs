@@ -96,6 +96,8 @@ pub fn update_config_toml(existing_toml: &str, config: &Config) -> Result<String
         normalize,
         balance,
         noise_suppression,
+        push_to_talk_vk,
+        push_to_talk_mods,
     } = audio;
     let t = section(root, "audio");
     set(t, "source", Some(edit_value(source)?));
@@ -111,6 +113,8 @@ pub fn update_config_toml(existing_toml: &str, config: &Config) -> Result<String
     set(t, "normalize", Some(edit_value(normalize)?));
     set(t, "balance", Some(edit_value(balance)?));
     set(t, "noise_suppression", Some(edit_value(noise_suppression)?));
+    set(t, "push_to_talk_vk", Some(edit_value(push_to_talk_vk)?));
+    set(t, "push_to_talk_mods", Some(edit_value(push_to_talk_mods)?));
 
     let HotkeyConfig {
         save_vk,
@@ -391,6 +395,8 @@ answer = 42
                 normalize: true,
                 balance: true,
                 noise_suppression: true,
+                push_to_talk_vk: fn8_types::config::VK_XBUTTON1,
+                push_to_talk_mods: fn8_types::config::MOD_CTRL,
             },
             hotkey: HotkeyConfig {
                 save_vk: 0x78,

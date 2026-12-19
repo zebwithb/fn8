@@ -1,24 +1,22 @@
-<script lang="ts" module>
-  /** A key with its modifiers (`MOD_*` bits), or a mouse side button: fn8_types::config::KeyChord. `vk` 0: no key. */
-  export type Chord = { vk: number; mods: number };
-</script>
-
 <script lang="ts">
   import type { Snippet } from "svelte";
 
-  import { chordLabel, codeToVk, eventMods, heldModsLabel, isModifierCode, mouseButtonToVk, reservedKeyName } from "../format";
+  import { chordLabel, codeToVk, eventMods, heldModsLabel, isModifierCode, type KeyChord, mouseButtonToVk, reservedKeyName } from "../format";
 
   // The key recorder (WP-MD1): a keycap and `Change`. While it listens, the next key with its
   // modifiers (Ctrl, Alt, Shift, Win) or a mouse side button becomes the key, and the keycap
-  // shows the modifiers that are held so far. Esc cancels. The save key, the long key and the
-  // later keys of fn8 (push-to-talk, bookmark) use this one component. `actions`: the buttons
-  // after `Change` (`Test`, `Off`). `name`: the key in the names of the buttons that are not
-  // the first one of the page, for example "long key" gives `Change long key`.
+  // shows the modifiers that are held so far. Esc cancels. The save key, the long key, the
+  // push-to-talk key (WP-MD5) and the later keys of fn8 (bookmark) use this one component.
+  // `actions`: the buttons after `Change` (`Test`, `Off`). `name`: the key in the names of the
+  // buttons that are not the first one of the page, for example "long key" gives
+  // `Change long key`. `disabled`: the key has no effect now (push-to-talk while Microphone
+  // is off): the keycap is dim and `Change` is off.
   let {
     vk,
     mods,
     listening = $bindable(false),
     busy = false,
+    disabled = false,
     name,
     onpick,
     onreserved,
@@ -29,8 +27,9 @@
     listening?: boolean;
     /** A key test runs: the keycap shows the listening look and `Change` is off. */
     busy?: boolean;
+    disabled?: boolean;
     name?: string;
-    onpick: (chord: Chord) => void;
+    onpick: (chord: KeyChord) => void;
     /** A key that the UI needs (Esc, Enter, Space, Tab): its name. The recorder keeps listening. */
     onreserved?: (key: string) => void;
     actions?: Snippet;
@@ -43,11 +42,16 @@
 
   const shown = $derived(listening && held !== 0 ? heldModsLabel(held) : vk === 0 ? "Off" : chordLabel(vk, mods));
 
-  function pick(chord: Chord) {
+  function pick(chord: KeyChord) {
     listening = false;
     held = 0;
     onpick(chord);
   }
+
+  // A row that becomes disabled (Microphone off) stops listening: its key would have no effect.
+  $effect(() => {
+    if (disabled && listening) listening = false;
+  });
 
   // `stopImmediatePropagation`: no other capture listener of the window (a second recorder, the keys of the screen) sees the press.
   function onKeyDown(event: KeyboardEvent) {
@@ -124,10 +128,12 @@
   });
 </script>
 
-<span class="keycap" class:keycap--listening={listening || busy} class:dim={vk === 0 && !listening} data-content>{shown}</span>
+<span class="keycap" class:keycap--listening={listening || busy} class:dim={(vk === 0 || disabled) && !listening} data-content>{shown}</span>
 {#if listening}
   <button class="btn" type="button" aria-label={name ? `Cancel ${name}` : undefined} onclick={() => (listening = false)}>Cancel<span class="hint">Esc</span></button>
 {:else}
-  <button class="btn" type="button" aria-label={name ? `Change ${name}` : undefined} disabled={busy} onclick={() => (listening = true)}>Change</button>
+  <button class="btn" type="button" aria-label={name ? `Change ${name}` : undefined} disabled={busy || disabled} onclick={() => (listening = true)}
+    >Change</button
+  >
 {/if}
 {@render actions?.()}

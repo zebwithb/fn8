@@ -23,7 +23,9 @@
     "bitrate": 128000,
     "normalize": true,
     "balance": false,
-    "noise_suppression": false
+    "noise_suppression": false,
+    "push_to_talk_vk": 0,
+    "push_to_talk_mods": 0
   },
   "hotkey": {
     "save_vk": 119,

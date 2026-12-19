@@ -15,9 +15,15 @@
 
   /**
    * `microphone`: `audio.microphone`. `device`: `audio.microphone_device`; `filter`: `audio.noise_suppression` (the bar
-   * then shows the level after the noise filter). A change of `device` or `filter` opens the stream again.
+   * then shows the level after the noise filter). A change of `device` or `filter` opens the stream again. `held`:
+   * push-to-talk is set and its key is up (`Status::mic_held`, WP-MD5): the row shows `Held`, because a clip gets no voice.
    */
-  let { microphone, device, filter }: { microphone: boolean; device: string | null; filter: boolean } = $props();
+  let {
+    microphone,
+    device,
+    filter,
+    held = false,
+  }: { microphone: boolean; device: string | null; filter: boolean; held?: boolean } = $props();
 
   const CELLS = Array.from({ length: MIC_CELLS }, (_, index) => index + 1);
   const ballistics = new MicBallistics();
@@ -27,7 +33,7 @@
   /** True while this row asks the app for the level. */
   let watching = false;
 
-  const view = $derived(micView(micState(microphone, health), frame));
+  const view = $derived(micView(micState(microphone, health, held), frame));
   // Each part on its own, so that an equal value writes nothing.
   const rowState = $derived(view.state);
   const live = $derived(view.state === "live");
