@@ -25,6 +25,13 @@
 
 // The modules of WP-GP3 go below this line, A to Z.
 
-
-
 // The modules of WP-GP4 go below this line, A to Z.
+pub mod audio;
+pub mod budget;
+pub mod editor_keys;
+pub mod edits;
+pub mod speakers;
+pub mod subtitles;
+pub mod versions;
+pub mod waveform;
+pub mod wheel;
