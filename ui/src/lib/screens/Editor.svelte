@@ -1326,7 +1326,8 @@
       }
       return;
     }
-    const target = event.target as HTMLElement;
+    // A key event sent to `window` or `document` has no element target: count it as the page body.
+    const target = event.target instanceof HTMLElement ? event.target : document.body;
     const typing =
       (target instanceof HTMLInputElement && (target.type === "text" || target.type === "number" || target.type === "search")) ||
       target instanceof HTMLTextAreaElement ||
