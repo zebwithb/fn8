@@ -93,6 +93,7 @@ pub fn update_config_toml(existing_toml: &str, config: &Config) -> Result<String
         bitrate,
         normalize,
         balance,
+        noise_suppression,
     } = audio;
     let t = section(root, "audio");
     set(t, "source", Some(edit_value(source)?));
@@ -107,6 +108,7 @@ pub fn update_config_toml(existing_toml: &str, config: &Config) -> Result<String
     set(t, "bitrate", Some(edit_value(bitrate)?));
     set(t, "normalize", Some(edit_value(normalize)?));
     set(t, "balance", Some(edit_value(balance)?));
+    set(t, "noise_suppression", Some(edit_value(noise_suppression)?));
 
     let HotkeyConfig { save_vk } = hotkey;
     let t = section(root, "hotkey");
@@ -377,6 +379,7 @@ answer = 42
                 bitrate: 96_000,
                 normalize: true,
                 balance: true,
+                noise_suppression: true,
             },
             hotkey: HotkeyConfig { save_vk: 0x78 },
             confirm: ConfirmConfig {

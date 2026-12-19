@@ -6,7 +6,9 @@
 //! or the window hides. [`MicWatch`] then runs 1 [`fn8_audio::MicMeter`] on the microphone of
 //! the config: `audio.microphone_device`, or the default device, as the recorder chooses it.
 //! With `audio.microphone` off, no stream opens. A new `Mic device` opens the stream again on
-//! the new device. The meter sends [`UiEvent::MicLevel`] for each window of 100 ms.
+//! the new device. With `audio.noise_suppression` on, the meter runs the noise filter of the
+//! recorder, so the bar shows what a clip gets (WP-MD4); a change of it opens the stream again.
+//! The meter sends [`UiEvent::MicLevel`] for each window of 100 ms.
 //!
 //! The lease: each ask keeps the stream for [`MIC_LEASE`]. The stream closes [`MIC_LEASE`]
 //! after the last ask, and at once on `on: false`, on a hide or a minimize of the window, and at
@@ -23,11 +25,22 @@ use crate::types::{MicHealth, UiEvent};
 /// The stream closes this long after the last ask of the page (the page asks every 5 s).
 pub const MIC_LEASE: Duration = Duration::from_secs(15);
 
-/// The microphone that a `watch_mic` asks for: `None` when no stream may run (the ask is
-/// `on: false`, the window is hidden or minimized, or `Microphone` is off); else the device
-/// (`Some(None)`: the default device).
-pub fn wanted_microphone(on: bool, shown: bool, audio: &AudioConfig) -> Option<Option<String>> {
-    (on && shown && audio.microphone).then(|| audio.microphone_device.clone())
+/// The meter stream that a `watch_mic` asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MicWanted {
+    /// The device (`None`: the default device).
+    pub device: Option<String>,
+    /// The bar shows the level after the noise filter (`audio.noise_suppression`).
+    pub noise_filter: bool,
+}
+
+/// The meter stream that a `watch_mic` asks for: `None` when no stream may run (the ask is
+/// `on: false`, the window is hidden or minimized, or `Microphone` is off).
+pub fn wanted_microphone(on: bool, shown: bool, audio: &AudioConfig) -> Option<MicWanted> {
+    (on && shown && audio.microphone).then(|| MicWanted {
+        device: audio.microphone_device.clone(),
+        noise_filter: audio.noise_suppression,
+    })
 }
 
 /// The time up to which the stream may run.
@@ -69,13 +82,13 @@ impl MeterRun for fn8_audio::MicMeter {
     }
 }
 
-/// Starts a meter on a device (`None`: the default device) under a lease.
+/// Starts a meter for a [`MicWanted`] under a lease.
 pub type StartMeter =
-    dyn Fn(Option<String>, Arc<MicLease>) -> Result<Box<dyn MeterRun>, String> + Send + Sync;
+    dyn Fn(MicWanted, Arc<MicLease>) -> Result<Box<dyn MeterRun>, String> + Send + Sync;
 
-/// The running meter and its device.
+/// The running meter and what it was started for.
 struct Running {
-    device: Option<String>,
+    wanted: MicWanted,
     run: Box<dyn MeterRun>,
 }
 
@@ -100,28 +113,29 @@ impl MicWatch {
     /// goes to `emit` as [`UiEvent::MicLevel`] while the lease is live.
     pub fn real(emit: impl Fn(UiEvent) + Send + Sync + 'static) -> MicWatch {
         let emit = Arc::new(emit);
-        MicWatch::new(Box::new(move |device, lease| {
+        MicWatch::new(Box::new(move |wanted, lease| {
             let emit = Arc::clone(&emit);
-            let meter = fn8_audio::MicMeter::start(device, move |reading| {
-                if !lease.is_live(Instant::now()) {
-                    return ControlFlow::Break(());
-                }
-                emit(UiEvent::MicLevel {
-                    health: health(reading.health),
-                    peak_db: reading.peak_db,
-                });
-                ControlFlow::Continue(())
-            })
-            .map_err(|err| err.to_string())?;
+            let meter =
+                fn8_audio::MicMeter::start(wanted.device, wanted.noise_filter, move |reading| {
+                    if !lease.is_live(Instant::now()) {
+                        return ControlFlow::Break(());
+                    }
+                    emit(UiEvent::MicLevel {
+                        health: health(reading.health),
+                        peak_db: reading.peak_db,
+                    });
+                    ControlFlow::Continue(())
+                })
+                .map_err(|err| err.to_string())?;
             Ok(Box::new(meter) as Box<dyn MeterRun>)
         }))
     }
 
     /// An ask of the page at `now`. `microphone`: the result of [`wanted_microphone`]. Keeps
-    /// the running meter when its device is the same; else closes it and starts one on the new
-    /// device. `None` closes the meter.
-    pub fn ask(&self, microphone: Option<Option<String>>, now: Instant) {
-        let Some(device) = microphone else {
+    /// the running meter when it runs for the same [`MicWanted`]; else closes it and starts
+    /// one for the new one. `None` closes the meter.
+    pub fn ask(&self, microphone: Option<MicWanted>, now: Instant) {
+        let Some(wanted) = microphone else {
             self.stop();
             return;
         };
@@ -129,14 +143,14 @@ impl MicWatch {
         let mut running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
         if running
             .as_ref()
-            .is_some_and(|r| r.device == device && !r.run.is_finished())
+            .is_some_and(|r| r.wanted == wanted && !r.run.is_finished())
         {
             return;
         }
         // The old meter closes its stream before the new one opens.
         *running = None;
-        match (self.start)(device.clone(), Arc::clone(&self.lease)) {
-            Ok(run) => *running = Some(Running { device, run }),
+        match (self.start)(wanted.clone(), Arc::clone(&self.lease)) {
+            Ok(run) => *running = Some(Running { wanted, run }),
             Err(err) => tracing::warn!("cannot start the mic meter: {err}"),
         }
     }
@@ -205,7 +219,7 @@ mod tests {
 
     struct Bench {
         watch: MicWatch,
-        devices: Arc<Mutex<Vec<Option<String>>>>,
+        devices: Arc<Mutex<Vec<MicWanted>>>,
         closed: Arc<AtomicU32>,
         at: Arc<Mutex<Instant>>,
         start: Instant,
@@ -225,11 +239,11 @@ mod tests {
                 Arc::clone(&at),
                 Arc::clone(&fail),
             );
-            let watch = MicWatch::new(Box::new(move |device, lease| {
+            let watch = MicWatch::new(Box::new(move |wanted, lease| {
                 if f.load(Ordering::SeqCst) {
                     return Err("no thread".into());
                 }
-                d.lock().unwrap().push(device);
+                d.lock().unwrap().push(wanted);
                 Ok(Box::new(FakeRun {
                     lease,
                     at: Arc::clone(&a),
@@ -247,11 +261,21 @@ mod tests {
             }
         }
 
-        /// An ask at `s` seconds after the start.
+        /// An ask at `s` seconds after the start, with the noise filter off.
         fn ask(&self, s: u64, microphone: Option<Option<&str>>) {
+            self.ask_for(
+                s,
+                microphone.map(|d| MicWanted {
+                    device: d.map(str::to_owned),
+                    noise_filter: false,
+                }),
+            );
+        }
+
+        /// An ask at `s` seconds after the start.
+        fn ask_for(&self, s: u64, microphone: Option<MicWanted>) {
             let now = self.set(s);
-            self.watch
-                .ask(microphone.map(|d| d.map(str::to_owned)), now);
+            self.watch.ask(microphone, now);
         }
 
         fn set(&self, s: u64) -> Instant {
@@ -280,14 +304,29 @@ mod tests {
     #[test]
     fn no_stream_with_microphone_off_or_a_hidden_window() {
         let on = audio(true, Some("{mic-a}"));
+        let wanted = |device: Option<&str>, noise_filter| {
+            Some(MicWanted {
+                device: device.map(str::to_owned),
+                noise_filter,
+            })
+        };
         assert_eq!(
             wanted_microphone(true, true, &on),
-            Some(Some("{mic-a}".into()))
+            wanted(Some("{mic-a}"), false)
         );
         assert_eq!(
             wanted_microphone(true, true, &audio(true, None)),
-            Some(None),
+            wanted(None, false),
             "the default device"
+        );
+        let filtered = AudioConfig {
+            noise_suppression: true,
+            ..audio(true, None)
+        };
+        assert_eq!(
+            wanted_microphone(true, true, &filtered),
+            wanted(None, true),
+            "the noise filter of the config"
         );
         assert_eq!(
             wanted_microphone(true, true, &audio(false, Some("{mic-a}"))),
@@ -351,13 +390,46 @@ mod tests {
         bench.ask(1, Some(Some("{mic-b}")));
         bench.ask(2, Some(Some("{mic-b}")));
         bench.ask(3, Some(None));
+        let devices: Vec<Option<String>> = bench
+            .devices
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|w| w.device.clone())
+            .collect();
         assert_eq!(
-            *bench.devices.lock().unwrap(),
+            devices,
             vec![Some("{mic-a}".into()), Some("{mic-b}".into()), None]
         );
         assert_eq!(
             bench.closes(),
             2,
+            "the old stream closes before the new one opens"
+        );
+        assert!(bench.watch.is_running());
+    }
+
+    /// WP-MD4: a change of `Noise filter` opens the stream again with the new filter, so the
+    /// bar shows the level that a clip gets.
+    #[test]
+    fn a_new_noise_filter_reopens_the_stream_with_it() {
+        let bench = Bench::new();
+        let filtered = |noise_filter| {
+            Some(MicWanted {
+                device: None,
+                noise_filter,
+            })
+        };
+        bench.ask_for(0, filtered(false));
+        bench.ask_for(1, filtered(true));
+        bench.ask_for(2, filtered(true));
+        assert_eq!(
+            *bench.devices.lock().unwrap(),
+            vec![filtered(false).unwrap(), filtered(true).unwrap()]
+        );
+        assert_eq!(
+            bench.closes(),
+            1,
             "the old stream closes before the new one opens"
         );
         assert!(bench.watch.is_running());

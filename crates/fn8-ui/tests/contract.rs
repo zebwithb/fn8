@@ -1028,6 +1028,7 @@ fn old_settings_survive_the_advanced_settings() {
             "advanced.video_bitrate",
             "audio.balance",
             "audio.music",
+            "audio.noise_suppression",
             "capture.desktop",
             "clip.resolution",
             "highlights.ace",

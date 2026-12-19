@@ -33,6 +33,8 @@ windows = "0.62.2"
 windows-core = "0.62.2"
 rsmpeg = { version = "0.18.0", default-features = false, features = ["ffmpeg8"] }
 wasapi = "0.28.0"
+# Noise filter of the microphone (WP-MD4): RNNoise in pure Rust, BSD-3-Clause, no model download.
+nnnoiseless = { version = "0.5.2", default-features = false }
 
 # Desktop shell
 tray-icon = "0.28.0"

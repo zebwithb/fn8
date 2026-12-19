@@ -199,8 +199,9 @@
 //!   ([`fn8_audio::MicMeter`]) and sends [`UiEvent::MicLevel`] `{ health, peak_db }` (JSON type
 //!   `mic_level`; [`MicHealth`] `open | muted | reopening | failed`) for each window of 100
 //!   ms. The page asks every 5 s; the stream closes 15 s after the last ask
-//!   ([`mic_level::MIC_LEASE`]), and at once on `on: false`, a new device (it opens again on
-//!   it), a hide or a minimize of the window, and the exit of the app.
+//!   ([`mic_level::MIC_LEASE`]), and at once on `on: false`, a new device or a new
+//!   `audio.noise_suppression` (it opens again with it: WP-MD4, the bar then shows the level
+//!   after the noise filter), a hide or a minimize of the window, and the exit of the app.
 //!
 //! The frontend lives in `ui/`. `ui/src/lib/types.ts` mirrors the JSON of
 //! these types, and `tests/contract.rs` writes the fixtures that its tests read.
