@@ -2049,13 +2049,14 @@ dependencies = [
 name = "fn8-app"
 version = "0.1.0"
 dependencies = [
+ "embed-resource",
  "fn8-types",
  "fn8-ui",
  "gpui",
  "gpui_platform",
- "tempfile",
- "thiserror 2.0.21",
+ "serde_json",
  "tracing",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -2992,6 +2993,7 @@ dependencies = [
  "gpui_platform_macos",
  "gpui_platform_web",
  "gpui_platform_windows",
+ "gpui_renderer_wgpu",
 ]
 
 [[package]]
@@ -3203,6 +3205,7 @@ dependencies = [
  "find-msvc-tools",
  "gpui",
  "gpui_util",
+ "image",
  "itertools 0.14.0",
  "log",
  "parking_lot",
@@ -3221,6 +3224,7 @@ dependencies = [
  "etagere",
  "gpui",
  "gpui_util",
+ "image",
  "itertools 0.14.0",
  "js-sys",
  "log",
