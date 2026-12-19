@@ -10,7 +10,7 @@
   import Slider from "../components/Slider.svelte";
   import StatusBar from "../components/StatusBar.svelte";
   import PcFindings from "../components/PcFindings.svelte";
-  import { chordLabel } from "../format";
+  import { chordLabel, clipLength } from "../format";
   import { firstRunLine, LEVELS, TIP_FIRST_RUN, TITLE_RUN } from "../pc_check";
 
   // The first run (design/v2/spec.md section 8): 3 steps, Encoder, Limit, Key. Step 1 has the line
@@ -34,7 +34,7 @@
   const tips = $derived([
     "fn8 records with the encoder of your graphics card, which keeps the FPS cost low.",
     "fn8 makes each clip fit this limit, and you can change it in Settings.",
-    `In a game, ${keyName} saves the last ${seconds} s, so press ${keyName} now to test it.`,
+    `In a game, ${keyName} saves the last ${clipLength(seconds)}, so press ${keyName} now to test it.`,
   ]);
   const recorder = $derived(app.status);
   const encoderFailed = $derived(recorder?.state === "error");

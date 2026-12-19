@@ -23,7 +23,7 @@
   import UpdateBar from "../components/UpdateBar.svelte";
   import { newEdits, validateEdits } from "../edits";
   import { followExport, originalOf } from "../exports";
-  import { chordLabel, dayKey, dayLabel, limitMb, mb, storageText, timeOfDay } from "../format";
+  import { chordLabel, clipLength, dayKey, dayLabel, limitMb, mb, storageText, timeOfDay } from "../format";
   import { emptyTip, isListed, tabsShown } from "../highlights";
   import { ReadyThumbs } from "../thumbs";
   import type { BufferMode, ClipEdits, ClipFilter, ClipList, ClipMeta, ClipSort, HighlightGame, HighlightsUsage, StorageUsage } from "../types";
@@ -736,7 +736,7 @@
       <div class="empty">
         <span class="keycap keycap--hero" data-content>{key}</span>
         <p class="empty-line">
-          No clips yet<Help subject="No clips yet" text="Press {key} in a game to save the last {app.config?.clip.seconds ?? 30} s here." />
+          No clips yet<Help subject="No clips yet" text="Press {key} in a game to save the last {clipLength(app.config?.clip.seconds ?? 30)} here." />
         </p>
         <button class="btn" type="button" onclick={() => (location.hash = "#/settings/save/test")}>Test {key}</button>
       </div>

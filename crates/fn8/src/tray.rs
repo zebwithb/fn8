@@ -191,7 +191,7 @@ pub fn format_tooltip(ctx: &TooltipContext, kind: &TooltipKind<'_>) -> String {
                 || "no limit".to_string(),
                 |l| format!("{} MB", format_limit_mb(l)),
             );
-            let data = format!(" | {} s, {mb}", ctx.seconds);
+            let data = format!(" | {}, {mb}", format_clip_length(ctx.seconds));
             match highlights {
                 None if audio_label.trim().is_empty() => {
                     format!("fn8: buffering {}{data}", label.trim())
@@ -220,6 +220,15 @@ pub fn format_tooltip(ctx: &TooltipContext, kind: &TooltipKind<'_>) -> String {
         TooltipKind::NoVideo { source } => fit_name(&format!("fn8: {NO_VIDEO} from "), source, ""),
     };
     truncate_tooltip(&raw)
+}
+
+/// Formats a clip length as `"30 s"`, `"90 s"`, or whole minutes from 2 min on (`"2 min"`, `"5 min"`).
+fn format_clip_length(seconds: u32) -> String {
+    if seconds >= 120 && seconds.is_multiple_of(60) {
+        format!("{} min", seconds / 60)
+    } else {
+        format!("{seconds} s")
+    }
 }
 
 /// The short reason of `Status.error` after a restart that did not help (need 10 of
@@ -1368,5 +1377,29 @@ mod tests {
             sm.tooltip(),
             "fn8: buffering VALORANT (window) | 30 s, 20 MB"
         );
+    }
+
+    #[test]
+    fn tooltip_formats_minutes_from_two_minutes_on() {
+        assert_eq!(format_clip_length(30), "30 s");
+        assert_eq!(format_clip_length(60), "60 s");
+        assert_eq!(format_clip_length(90), "90 s");
+        assert_eq!(format_clip_length(120), "2 min");
+        assert_eq!(format_clip_length(150), "150 s");
+        assert_eq!(format_clip_length(180), "3 min");
+        assert_eq!(format_clip_length(240), "4 min");
+        assert_eq!(format_clip_length(300), "5 min");
+        let tip = format_tooltip(
+            &TooltipContext {
+                seconds: 300,
+                limit_bytes: Some(50_000_000),
+            },
+            &TooltipKind::Buffering {
+                label: "VALORANT (window)",
+                audio_label: "",
+                highlights: None,
+            },
+        );
+        assert_eq!(tip, "fn8: buffering VALORANT (window) | 5 min, 50 MB");
     }
 }
