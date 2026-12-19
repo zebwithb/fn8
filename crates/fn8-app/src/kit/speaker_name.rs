@@ -19,13 +19,12 @@ use gpui::{
     App, AppContext as _, Context, ElementId, Entity, EventEmitter, FocusHandle, Focusable,
     FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render,
     RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Window, canvas, deferred, div, prelude::FluentBuilder as _, px, relative,
+    Window, deferred, div, prelude::FluentBuilder as _, px, relative,
 };
 
-use super::number::CONTROL;
 use super::{
-    Icon, KEY_CAPTURE, Look, StyleExt as _, TextInput, TextInputEvent, data, focus_ring, key,
-    tip_view,
+    CONTROL, Icon, KEY_CAPTURE, Look, StyleExt as _, TextInput, TextInputEvent, data, focus_ring,
+    key, tip_view,
 };
 use crate::icons::IconName;
 use crate::theme::{font, size, theme};
@@ -34,8 +33,6 @@ use crate::theme::{font, size, theme};
 pub const MAX_VOICES: usize = 5;
 /// The side of a number cell (`.spk-cell`).
 pub const CELL: f32 = 16.0;
-/// The action of the text input that selects its whole text (`TextInput`, Ctrl+A).
-const SELECT_ALL: &str = "fn8_text_input::SelectAll";
 
 /// The number of a speaker in a square: its mark in the UI, and the key that moves a line to
 /// it.
@@ -119,11 +116,6 @@ pub fn start_text(label: &str) -> &str {
     }
 }
 
-/// `text` cut to [`MAX_SPEAKER_NAME`] characters (`maxlength`).
-fn limit(text: &str) -> Option<String> {
-    (text.chars().count() > MAX_SPEAKER_NAME).then(|| text.chars().take(MAX_SPEAKER_NAME).collect())
-}
-
 /// What a speaker name tells its screen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SpeakerNameEvent {
@@ -147,8 +139,6 @@ pub struct SpeakerName {
     typing: bool,
     /// The voice of the list with the keyboard focus, or `None` (the field).
     active: Option<usize>,
-    /// Select the whole text after the frame that draws the field.
-    select_all: bool,
     focus: FocusHandle,
     input: Entity<TextInput>,
     _subscriptions: Vec<Subscription>,
@@ -171,11 +161,15 @@ impl SpeakerName {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let input = cx.new(|cx| TextInput::new(format!("Name of speaker {number}"), cx));
+        let input = cx.new(|cx| {
+            let mut input = TextInput::new(format!("Name of speaker {number}"), cx);
+            input.set_max_chars(MAX_SPEAKER_NAME);
+            input
+        });
         let field = input.focus_handle(cx);
         let subscriptions = vec![
             cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
-                TextInputEvent::Changed(text) => this.typed(text, cx),
+                TextInputEvent::Changed(_) => this.typed(cx),
                 TextInputEvent::Submitted(text) => {
                     let text = text.clone();
                     this.enter(text, window, cx);
@@ -196,7 +190,6 @@ impl SpeakerName {
             current: false,
             typing: false,
             active: None,
-            select_all: false,
             focus: cx.focus_handle().tab_stop(true),
             input,
             _subscriptions: subscriptions,
@@ -259,21 +252,19 @@ impl SpeakerName {
         }
         self.typing = true;
         self.active = None;
-        self.select_all = true;
         let text: SharedString = start_text(&self.label).to_owned().into();
-        self.input.update(cx, |input, cx| input.set_text(text, cx));
+        self.input.update(cx, |input, cx| {
+            input.set_text(text, cx);
+            input.select_all(cx);
+        });
         let field = self.input.focus_handle(cx);
         window.focus(&field, cx);
         cx.emit(SpeakerNameEvent::Start);
         cx.notify();
     }
 
-    /// The text changed: keep it at most [`MAX_SPEAKER_NAME`] characters; the list starts
-    /// with no active voice.
-    fn typed(&mut self, text: &str, cx: &mut Context<Self>) {
-        if let Some(cut) = limit(text) {
-            self.input.update(cx, |input, cx| input.set_text(cut, cx));
-        }
+    /// The text changed: the list starts with no active voice.
+    fn typed(&mut self, cx: &mut Context<Self>) {
         self.active = None;
         cx.notify();
     }
@@ -444,8 +435,6 @@ impl Render for SpeakerName {
             .gap(px(size::SPACE_2))
             .child(SpeakerCell::new("cell", number));
         if self.typing {
-            let select = std::mem::take(&mut self.select_all);
-            let field = self.input.focus_handle(cx);
             let list = self.voice_list(cx);
             return row
                 .child(
@@ -457,24 +446,7 @@ impl Render for SpeakerName {
                         .min_w_0()
                         .on_key_down(cx.listener(Self::field_key))
                         .child(self.input.clone())
-                        .children(list)
-                        // After the frame that draws the field, its whole text is selected.
-                        .when(select, |el| {
-                            el.child(
-                                canvas(
-                                    |_, _, _| {},
-                                    move |_, _, window, _| {
-                                        window.on_next_frame(move |window, cx| {
-                                            if let Ok(action) = cx.build_action(SELECT_ALL, None) {
-                                                field.dispatch_action(action.as_ref(), window, cx);
-                                            }
-                                        });
-                                    },
-                                )
-                                .absolute()
-                                .size_0(),
-                            )
-                        }),
+                        .children(list),
                 )
                 .into_any_element();
         }
@@ -568,10 +540,8 @@ mod tests {
     }
 
     #[test]
-    fn the_field_starts_empty_for_a_speaker_with_no_name_and_keeps_24_characters() {
+    fn the_field_starts_empty_for_a_speaker_with_no_name() {
         assert_eq!(start_text("Speaker 4"), "");
         assert_eq!(start_text("Mira"), "Mira");
-        assert_eq!(limit(&"a".repeat(24)), None);
-        assert_eq!(limit(&"a".repeat(30)).map(|s| s.chars().count()), Some(24));
     }
 }

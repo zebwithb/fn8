@@ -168,6 +168,14 @@ Each control is in `crates/fn8-app/src/kit`. Each one has a name for a screen re
 | `ListTabs` | `ListTabs::new("lists", vec![(List::Clips, "Clips".into(), "124".into())], list)` | Left, Right |
 | `InfoBar` | `InfoBar::new("f8", MarkKind::Warning, "F8 clash").detail("Medal").tip(TIP).action(button)`; `.tip_lines(notes)` for a tip of data lines | |
 | `SizeBadge`, `KindTag`, `Mark`, `KeysList` | `SizeBadge::new("size", "18.4/20 MB", Some(false))`, `KindTag::new("new", "New")`, `Mark::new("m", MarkKind::Error).label("Blocks")` | |
+| `hatch::Hatch` | `Hatch::new().absolute().top_0().right_0().bottom_0().w(px(40.0))`, `.clear()`, `.line(color)` | |
+| `bars::ProgressBar`, `DiskBar`, `CapMeter` | `ProgressBar::new("export", "Export progress", 62.0)`, `DiskBar::new("disk", disk_bar(..), \|_, cx\| ...)`, `CapMeter::new("cap", used, cap)` | Enter, Space on `Storage` |
+| `keycap::Keycap` | `Keycap::new("key", "F8").state(KeycapState::Listening)`, `.hero()`, `.dim(true)` | none: it only draws |
+| `number::NumberField` | `cx.new(\|cx\| NumberField::new(NumberSpec::new("Bitrate in Mbps", "Mbps").range(1.0, Some(200.0)).fallback(20.0), 20.0, window, cx))`, then `cx.subscribe(&field, ...)` (`NumberFieldEvent::Changed`) | digits, Up, Down, Enter, the keys of `TextInput` |
+| `findings::Findings` | `Findings::new("pc", &findings).on_action(\|action, _, cx\| ...)`, `.no_buttons()` (the first run), `.sub()` | Enter, Space on a button |
+| `update_bar::UpdateBar` | `UpdateBar::new("update", &model.read(cx).update(cx), \|_, cx\| ..., \|_, cx\| ...).installing(busy)` | Enter, Space |
+| `lost_bar::LostBar` | `LostBar::new("lost", view, \|game, _, cx\| ...)` with `view` from `fn8_view::highlights::lost_bar` | Enter, Space |
+| `speaker_name::SpeakerName`, `SpeakerCell` | `cx.new(\|cx\| SpeakerName::new(2, "Speaker 2", window, cx))`, `.set_voices(voices, refused, cx)`, `cx.subscribe(&name, ...)` (`SpeakerNameEvent`); `SpeakerCell::new("cell", 2).unsure(true)` | Enter, Space, a double click; while typing Up, Down, Enter, Esc, Tab |
 | `VirtualGrid`, `GridSection`, `GridHandle`, `Thumb`, `ThumbCache` | see below | the wheel; arrows through `GridHandle` |
 
 A list menu (`Select::list()`) is as wide as its longest item, from 168 px up to 640 px (`--settings-max-width`).
@@ -215,7 +223,7 @@ No file is in 2 rows, and no row needs a file of another row of the same wave: t
 
 | Order | Package | Screen files | Kit files | Test module |
 |---|---|---|---|---|
-| 1 | WP-GP0K Shared kit controls | `gallery/shared.rs` | `kit/hatch.rs`, `kit/bars.rs`, `kit/keycap.rs`, `kit/number.rs`, `kit/findings.rs`, `kit/update_bar.rs`, `kit/lost_bar.rs`, `kit/speaker_name.rs` | `tests/kit_shared.rs` |
+| 1 | WP-GP0K Shared kit controls (done) | `gallery/shared.rs` | `kit/hatch.rs`, `kit/bars.rs`, `kit/keycap.rs`, `kit/number.rs`, `kit/findings.rs`, `kit/update_bar.rs`, `kit/lost_bar.rs`, `kit/speaker_name.rs` | `tests/kit_shared.rs` |
 | 2 | WP-GP5 Library | `screens/library/*` | `kit/card.rs` | `tests/screens/library.rs` |
 | 2 | WP-GP6 Editor: player, timeline, layout, keys, text items | `screens/editor/mod.rs`, `screens/editor/timeline.rs`, `screens/editor/video_texts.rs` | none | `tests/screens/editor.rs` |
 | 2 | WP-GP7 Editor: tab Export, Keep and Copy | `screens/editor/panel.rs`, `screens/editor/save.rs` | none | `tests/screens/editor_export.rs` |

@@ -519,6 +519,91 @@ fn the_number_field_takes_digits_clamps_and_steps(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_refused_key_keeps_the_caret_the_selection_and_the_undo(cx: &mut TestAppContext) {
+    let (_, cx) = open_view(cx, |window, cx| {
+        NumberField::new(bitrate(), 20.0, window, cx)
+    });
+    keys(cx, "tab ctrl-a 1 2 left a");
+    assert_eq!(
+        input_value(cx, "Bitrate in Mbps"),
+        "12",
+        "a letter is refused"
+    );
+    keys(cx, "3");
+    assert_eq!(
+        input_value(cx, "Bitrate in Mbps"),
+        "132",
+        "the caret stayed between the digits"
+    );
+    keys(cx, "ctrl-z");
+    assert_eq!(
+        input_value(cx, "Bitrate in Mbps"),
+        "12",
+        "the undo list stayed: Ctrl+Z takes back the 3"
+    );
+    keys(cx, "ctrl-a - 7");
+    assert_eq!(
+        input_value(cx, "Bitrate in Mbps"),
+        "7",
+        "the selection stayed: the next digit replaces the whole text"
+    );
+}
+
+/// The x of the caret in logical px: the only quad of 1 device pixel width.
+fn caret_x(cx: &mut VisualTestContext) -> f32 {
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    let scale = cx.update(|window, _| window.scale_factor());
+    let quads = cx.update(|window, _| window.painted_quads());
+    let caret = quads
+        .iter()
+        .find(|quad| (quad.bounds.size.width.0 - scale).abs() < 0.01)
+        .expect("the caret");
+    caret.bounds.origin.x.0 / scale
+}
+
+#[gpui::test]
+fn the_number_sits_at_the_right_and_a_click_lands_on_its_digit(cx: &mut TestAppContext) {
+    let (_, cx) = open_view(cx, |window, cx| {
+        NumberField::new(bitrate(), 20.0, window, cx)
+    });
+    let field = cx
+        .debug_bounds("number-Bitrate in Mbps")
+        .expect("the field");
+    let (left, right) = (f32::from(field.left()), f32::from(field.right()));
+    keys(cx, "tab end");
+    let end = caret_x(cx);
+    keys(cx, "home");
+    let start = caret_x(cx);
+    let digit = (end - start) / 2.0;
+    assert!(
+        end > right - 16.0 && end <= right,
+        "the end of 20 at the right edge: {end} in {left}..{right}"
+    );
+    assert!(
+        start - left > right - end + digit,
+        "the room is at the left (.input--number): {start} and {end} in {left}..{right}"
+    );
+    // 3 digits; a click in the middle of the 2nd one puts the caret after it.
+    keys(cx, "ctrl-a 1 2 3");
+    let end = caret_x(cx);
+    keys(cx, "home");
+    let start = caret_x(cx);
+    let digit = (end - start) / 3.0;
+    cx.simulate_click(
+        point(px(start + digit * 1.6), field.center().y),
+        Modifiers::none(),
+    );
+    cx.run_until_parked();
+    keys(cx, "0");
+    assert_eq!(
+        input_value(cx, "Bitrate in Mbps"),
+        "1203",
+        "the caret at the clicked digit"
+    );
+}
+
+#[gpui::test]
 fn a_disabled_number_field_takes_no_focus_and_no_key(cx: &mut TestAppContext) {
     let (field, cx) = open_view(cx, |window, cx| {
         let mut field = NumberField::new(
@@ -808,13 +893,6 @@ fn speaker<'a>(
     (name, events, cx)
 }
 
-/// Draw the frame after the start of the typing (the field selects its text then).
-fn next_frame(cx: &mut VisualTestContext) {
-    cx.run_until_parked();
-    cx.update(|window, cx| window.simulate_next_frame(cx));
-    cx.run_until_parked();
-}
-
 #[gpui::test]
 fn a_click_selects_and_enter_types_a_new_name(cx: &mut TestAppContext) {
     let (name, events, cx) = speaker(cx, "Speaker 2");
@@ -828,7 +906,6 @@ fn a_click_selects_and_enter_types_a_new_name(cx: &mut TestAppContext) {
     keys(cx, "tab");
     assert_eq!(focused_name(cx).as_deref(), Some("Speaker 2"));
     keys(cx, "enter");
-    next_frame(cx);
     assert!(name.read_with(cx, |name, _| name.typing()));
     assert_eq!(focused_name(cx).as_deref(), Some("Name of speaker 2"));
     assert_eq!(
@@ -849,7 +926,6 @@ fn a_click_selects_and_enter_types_a_new_name(cx: &mut TestAppContext) {
     );
     // Each typed character after 24 is refused (`maxlength`).
     keys(cx, "enter");
-    next_frame(cx);
     for _ in 0..30 {
         keys(cx, "x");
     }
@@ -859,7 +935,6 @@ fn a_click_selects_and_enter_types_a_new_name(cx: &mut TestAppContext) {
     assert_eq!(events.borrow().last(), Some(&SpeakerNameEvent::End(None)));
     // A click outside (the field loses the focus) ends it with the text.
     keys(cx, "enter");
-    next_frame(cx);
     keys(cx, "z");
     cx.update(|window, cx| {
         window.blur(cx);
@@ -890,7 +965,7 @@ fn a_double_click_selects_the_name_and_a_voice_of_the_list_can_be_taken(cx: &mut
         modifiers: Modifiers::none(),
         click_count: 2,
     });
-    next_frame(cx);
+    cx.run_until_parked();
     assert!(events.borrow().contains(&SpeakerNameEvent::Start));
     assert_eq!(input_value(cx, "Name of speaker 2"), "Mira");
     // The name is selected: a typed letter replaces it.
@@ -907,7 +982,6 @@ fn a_double_click_selects_the_name_and_a_voice_of_the_list_can_be_taken(cx: &mut
     assert!(!name.read_with(cx, |name, _| name.typing()));
     // Tab ends the typing with the text.
     keys(cx, "enter");
-    next_frame(cx);
     keys(cx, "z tab");
     assert_eq!(
         events.borrow().last(),
@@ -1018,12 +1092,10 @@ fn each_live_control_of_the_shared_groups_reacts(cx: &mut TestAppContext) {
     reveal(cx, &gallery, "speaker-name-2");
     click(cx, "speaker-name-2");
     keys(cx, "enter");
-    next_frame(cx);
     keys(cx, "m i down enter");
     assert_eq!(find(cx, "Button", Some("Mira")).len(), 1, "the voice Mira");
     click(cx, "speaker-name-1");
     keys(cx, "enter");
-    next_frame(cx);
     keys(cx, "r i o enter");
     assert_eq!(find(cx, "Button", Some("rio")).len(), 1, "the typed name");
     // The values outlive a change of the screen.
@@ -1157,8 +1229,7 @@ async fn kit_window(
     cx.update(|cx| {
         fn8_app::theme::Theme::set(dark, cx);
     });
-    let backend: std::sync::Arc<dyn fn8_ui::Backend> =
-        std::sync::Arc::new(common::themed_mock(dark));
+    let backend = std::sync::Arc::new(common::themed_mock(dark));
     let window: gpui::WindowHandle<AppView> = cx
         .update(|cx| {
             let model = cx.new(|cx| {

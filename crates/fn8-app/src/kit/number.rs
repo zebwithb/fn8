@@ -9,7 +9,9 @@
 //! The rules of the browser field and its `onchange` handlers:
 //!
 //! - Only digits go in (and 1 decimal point when the field has decimals). A letter, a sign or
-//!   a second point is refused: the text stays as it was.
+//!   a second point is refused: the text, the caret, the selection and the undo list stay
+//!   ([`TextInput::set_filter`]).
+//! - The number sits at the right edge of the field (`.input--number`).
 //! - Enter and the loss of the focus take the value: an empty value or 0 gives the fallback
 //!   (`valueAsNumber || 20`), then the value is clamped to the limits and rounded to the step,
 //!   and the field shows the taken value. A value above the limit becomes the limit.
@@ -29,11 +31,8 @@ use gpui::{
     Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 
-use super::{TextInput, TextInputEvent, key, text};
+use super::{CONTROL, TextInput, TextInputEvent, key, text};
 use crate::theme::{size, theme};
-
-/// The key context of a control that takes keys of its own (`GPUI-KIT.md` section 4).
-pub(crate) const CONTROL: &str = "Control";
 
 /// The width of a number field (`.input--number`).
 pub const WIDTH: f32 = 56.0;
@@ -169,8 +168,6 @@ pub struct NumberField {
     spec: NumberSpec,
     input: Entity<TextInput>,
     value: f64,
-    /// The last text that the field accepted: a refused key puts it back.
-    accepted: SharedString,
     disabled: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -188,16 +185,18 @@ impl NumberField {
     pub fn new(spec: NumberSpec, value: f64, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let value = spec.clamp(value);
         let shown: SharedString = spec.format(value).into();
+        let accepts = spec.clone();
         let input = cx.new(|cx| {
             let mut input = TextInput::new(spec.aria.clone(), cx);
-            input.set_text(shown.clone(), cx);
+            input.set_filter(move |text| accepts.accepts(text));
+            input.set_align_end(true);
+            input.set_text(shown, cx);
             input
         });
         let focus = input.focus_handle(cx);
         let subscriptions = vec![
-            cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
-                TextInputEvent::Changed(text) => this.typed(text.clone(), cx),
-                TextInputEvent::Submitted(text) => {
+            cx.subscribe_in(&input, window, |this, _, event, window, cx| {
+                if let TextInputEvent::Submitted(text) = event {
                     let text = text.clone();
                     this.take(&text, window, cx);
                 }
@@ -211,7 +210,6 @@ impl NumberField {
             spec,
             input,
             value,
-            accepted: shown,
             disabled: false,
             _subscriptions: subscriptions,
         }
@@ -230,7 +228,7 @@ impl NumberField {
     /// Show `value` (a change of the config). Sends no event.
     pub fn set_value(&mut self, value: f64, cx: &mut Context<Self>) {
         let value = self.spec.clamp(value);
-        if value == self.value && self.accepted.as_ref() == self.spec.format(value) {
+        if value == self.value && self.text(cx).as_ref() == self.spec.format(value) {
             return;
         }
         self.show(value, cx);
@@ -246,17 +244,6 @@ impl NumberField {
         self.input
             .update(cx, |input, cx| input.set_disabled(disabled, window, cx));
         cx.notify();
-    }
-
-    /// The text changed: keep it, or put the last accepted text back.
-    fn typed(&mut self, text: SharedString, cx: &mut Context<Self>) {
-        if self.spec.accepts(&text) {
-            self.accepted = text;
-        } else {
-            let accepted = self.accepted.clone();
-            self.input
-                .update(cx, |input, cx| input.set_text(accepted, cx));
-        }
     }
 
     /// Enter or the loss of the focus: take the value of `text`.
@@ -289,7 +276,6 @@ impl NumberField {
     fn show(&mut self, value: f64, cx: &mut Context<Self>) {
         let shown: SharedString = self.spec.format(value).into();
         self.value = value;
-        self.accepted = shown.clone();
         self.input.update(cx, |input, cx| input.set_text(shown, cx));
     }
 }

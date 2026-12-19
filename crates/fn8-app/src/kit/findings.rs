@@ -10,7 +10,7 @@
 
 use std::rc::Rc;
 
-use fn8_ui::PcFinding;
+use fn8_ui::{FindingLevel, PcFinding};
 use fn8_view::pc_check::{
     DETAIL_LIMIT, FindingAction, LEVELS, LevelMeta, LevelStyle, NAME_LIMIT, finding_action,
     shorten, sort_findings,
@@ -21,8 +21,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 
-use super::{Button, Help, Icon, StyleExt as _, child_id, data, tip_view};
-use crate::icons::IconName;
+use super::{Button, Help, Mark, MarkKind, StyleExt as _, child_id, data, tip_view};
 use crate::theme::{font, size, theme};
 
 /// The fix of a finding with no fix: the level says that no action is necessary.
@@ -44,12 +43,15 @@ fn level(finding: &PcFinding) -> &'static LevelMeta {
         .unwrap_or(&LEVELS[2])
 }
 
-/// The symbol of the kit for a symbol of the view logic (the same names as `icons.ts`).
-fn icon(meta: &LevelMeta) -> IconName {
-    IconName::ALL
-        .into_iter()
-        .find(|icon| icon.name() == meta.icon.name())
-        .unwrap_or(IconName::Info)
+/// The kit mark of a level: the symbol and the fill of `LevelMeta::icon` and
+/// `LevelMeta::style` (`Blocks` the error triangle on inverse fill, `May affect` `!` on the mid
+/// gray fill, `Info` `i`).
+fn mark_kind(meta: &LevelMeta) -> MarkKind {
+    match meta.level {
+        FindingLevel::Blocks => MarkKind::Error,
+        FindingLevel::MayAffect => MarkKind::Warning,
+        FindingLevel::Info => MarkKind::Info,
+    }
 }
 
 /// The list of the findings.
@@ -105,24 +107,7 @@ impl RenderOnce for Findings {
             let meta = level(finding);
             let id = child_id(&self.id, format!("{}:{}", finding.id, finding.name));
             let last = index + 1 == count;
-            let (border, bg, fg) = match meta.style {
-                LevelStyle::Inverse => (c.inv, Some(c.inv), c.on_inv),
-                LevelStyle::Mid => (c.mid, Some(c.mid), c.on_mid),
-                LevelStyle::Plain => (c.stroke_control, None, c.text),
-            };
-            let mark = div()
-                .id(child_id(&id, "mark"))
-                .role(Role::Image)
-                .aria_label(meta.word)
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .size(px(20.0))
-                .border(px(size::LINE))
-                .border_color(border)
-                .when_some(bg, |el, bg| el.bg(bg))
-                .child(Icon::new(icon(meta), fg).size(12.0));
+            let mark = Mark::new(child_id(&id, "mark"), mark_kind(meta)).label(meta.word);
             let name = shorten(&finding.name, NAME_LIMIT);
             let detail = shorten(&finding.detail, DETAIL_LIMIT);
             let whole_name: SharedString = finding.name.clone().into();
@@ -215,5 +200,24 @@ impl RenderOnce for Findings {
                 el.border_t(px(size::LINE)).border_color(c.stroke)
             })
             .children(rows)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_mark_of_each_level_has_the_symbol_and_the_fill_of_the_level() {
+        for meta in &LEVELS {
+            let kind = mark_kind(meta);
+            assert_eq!(kind.parts().0.name(), meta.icon.name(), "{}", meta.word);
+            let fill = match kind {
+                MarkKind::Error => LevelStyle::Inverse,
+                MarkKind::Warning => LevelStyle::Mid,
+                _ => LevelStyle::Plain,
+            };
+            assert_eq!(fill, meta.style, "{}", meta.word);
+        }
     }
 }

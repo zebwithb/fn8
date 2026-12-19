@@ -91,8 +91,7 @@ impl RenderOnce for UpdateBar {
         let install = self.on_install;
         InfoBar::new(self.id.clone(), MarkKind::Info, "Update ready")
             .detail(version)
-            // The kit info bar has 1 tooltip text: the notes as lines of it.
-            .tip(lines.join("\n"))
+            .tip_lines(lines)
             .action(
                 Button::new(child_id(&self.id, "install"), "Install")
                     .kind(ButtonKind::Primary)
