@@ -7,8 +7,9 @@
 //!
 //! - `AudioTarget::{Process(u32), System}`.
 //! - `AudioPlan { primary: AudioTarget, discord_voice: bool, music: bool, microphone: bool,
-//!   microphone_device: Option<String> }` (WP-A5: the endpoint ID of the microphone, `None` =
-//!   the default input device; WP-A6: `music`).
+//!   microphone_device: Option<String>, noise_suppression: bool }` (WP-A5: the endpoint ID of
+//!   the microphone, `None` = the default input device; WP-A6: `music`; WP-MD4:
+//!   `noise_suppression`).
 //! - `AudioCapture::start(target, microphone: bool, sink: Arc<dyn AudioSink>) -> Result<AudioCapture, AudioError>`:
 //!   48 kHz, 32-bit float, stereo, delivered as `AudioChunk` with the QPC `Ticks` of the first sample.
 //!   `Process(pid)` uses `wasapi::AudioClient::new_application_loopback_client(pid, true)`.
@@ -44,13 +45,19 @@
 //!   MicChoice { endpoint: MicEndpoint, missing }`: the pure device choice.
 //!   `is_endpoint_active(enumerator, id)`: the state of one endpoint, for the device watch.
 //! - WP-U15 (`docs/workplan/WP-U15.md`, `design/v2/spec.md` section 25, way 2): the level
-//!   meter of Settings > Audio. `MicMeter::start(device: Option<String>, sink: FnMut(MeterReading)
-//!   -> ControlFlow<()>) -> Result<MicMeter, AudioError>` opens its own shared-mode capture stream
-//!   on the microphone (chosen as the recorder chooses it) and gives a `MeterReading { health:
-//!   MeterHealth, peak_db: i8 }` for each 100 ms window (`METER_WINDOW`): the peak of all
+//!   meter of Settings > Audio. `MicMeter::start(device: Option<String>, noise_filter: bool,
+//!   sink: FnMut(MeterReading) -> ControlFlow<()>) -> Result<MicMeter, AudioError>` opens its own
+//!   shared-mode capture stream on the microphone (chosen as the recorder chooses it) and gives
+//!   a `MeterReading { health: MeterHealth, peak_db: i8 }` for each 100 ms window
+//!   (`METER_WINDOW`): the peak of all
 //!   channels in dB, rounded, from -60 (`METER_FLOOR_DB`, also for only zeros) to 0.
 //!   `MeterHealth::{Open, Muted, Reopening, Failed}` follow the rules of `mic_watch`. A drop of the
 //!   `MicMeter`, or `Break` from the sink, closes the stream. `peak_db(peak: f32) -> i8`.
+//!   WP-MD4: with `noise_filter`, the peak is of the sound after the noise filter.
+//! - WP-MD4 (`docs/workplan/WP-MD4.md`): the noise filter of the microphone (`denoise`,
+//!   RNNoise through `nnnoiseless`). With `AudioPlan::noise_suppression`, the microphone is
+//!   averaged to mono and cleaned before it reaches the `Mic` track and the mix; its packets
+//!   keep the time of their input, so the filter adds no delay to the clip.
 //! - Pure functions with tests: the app root-finders (`find_discord_roots`, `find_music_roots`,
 //!   `find_app_roots`), the app routing (`route_sources`), plan rules (`should_capture_discord`,
 //!   `should_capture_music`), the N-stream QPC mixer (`MultiStreamMixer`, plus WP-A1's
@@ -61,6 +68,7 @@
 
 pub mod apps;
 pub mod capture;
+mod denoise;
 pub mod device;
 pub mod discord;
 mod meter;

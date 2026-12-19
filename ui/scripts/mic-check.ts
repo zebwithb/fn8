@@ -1,9 +1,9 @@
 // The row Mic level of Settings > Audio in headless Edge (WP-U15, design/v2/spec.md section 25, way 2).
 //
-// 1. The row Mic level is right below Mic device and above Loudness. The tooltip of Microphone is the
-//    text of way 2.
+// 1. The row Mic level is right below Mic device and above Noise filter (WP-MD4). The tooltip of
+//    Microphone is the text of way 2.
 // 2. The bar is a meter named Mic level with the range -60 to 0, no keyboard focus, 30 cells, and the
-//    3 top cells hatched. Tab goes from the help glyph of Mic level to the switch Loudness.
+//    3 top cells hatched. Tab goes from the help glyph of Mic level to the help glyph of Noise filter.
 // 3. The lease: the page asks the app when Audio opens, again every 5 s, stops when the page goes
 //    hidden, asks again when it is visible, stops when the section changes, and asks no stream with
 //    Microphone off. A new Mic device stops and asks again, and the row reads Reconnecting up to the
@@ -161,7 +161,7 @@ try {
     // 1. The place of the row, and the tooltip of Microphone.
     const names = await rowNames(page);
     const at = names.indexOf("Mic level");
-    expect(at > 0 && names[at - 1] === "Mic device" && names[at + 1] === "Loudness", `${theme}: rows ${JSON.stringify(names)}`);
+    expect(at > 0 && names[at - 1] === "Mic device" && names[at + 1] === "Noise filter", `${theme}: rows ${JSON.stringify(names)}`);
     const micTip = (await page.locator(".setting", { has: page.locator(".setting-name > span:first-child", { hasText: /^Microphone$/ }) }).locator(".tip").textContent())?.trim();
     expect(micTip === TIP_MICROPHONE, `${theme}: Microphone tooltip ${micTip}`);
 
@@ -179,7 +179,7 @@ try {
     await page.locator("[data-mic] .help-glyph").focus();
     await page.keyboard.press("Tab");
     const focused = await page.evaluate(() => document.activeElement?.getAttribute("aria-label"));
-    expect(focused === "Help: Loudness", `${theme}: Tab from the help glyph of Mic level went to ${focused}`);
+    expect(focused === "Help: Noise filter", `${theme}: Tab from the help glyph of Mic level went to ${focused}`);
 
     // 4. Live: speech at -14 dB, the peak mark at -9 dB (the mockup settings-audio-mic-app.html).
     await settle(page);

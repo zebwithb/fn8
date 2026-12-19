@@ -16,6 +16,13 @@
 //!   the save key (`Save key F8 pressed: buffer on (Valorant), the save starts.`), also with
 //!   the buffer off and during the key test of the app, and one result line when its save
 //!   ends. `PressLog::last()` is `Status::last_press`.
+//! - `disk::{DiskWatch, FreeSpace, SystemFreeSpace, FixedFreeSpace, expected_clip_bytes}`
+//!   (WP-MD2): the free space of the drive of the clip folder, at the start of fn8, every
+//!   30 s (also while no buffer runs) and right before each save. `Status.disk` is `ok`, `low` (under
+//!   5 GB) or `full` (under the expected clip plus 500 MB). A save in `full` does not start:
+//!   the error sound, a log line with the free bytes, and the press result `disk_full`
+//!   (`press::SaveStart::DiskFull`). The tray tooltip starts with `fn8: disk low` or `fn8:
+//!   disk full`. The test flag `--test-free-mb <n>` fixes the free space.
 //! - `settings::{load_config, config_path, resolve}`: `%APPDATA%\fn8\config.toml`
 //!   (`fn8_types::config::Config`, a missing file gives the defaults) with the flags on top,
 //!   as one `RunSettings` (`encode`: `Config::clip_encode` after `--limit-mb`).
@@ -160,6 +167,7 @@
 //!   and prints a report. Console only; no window, no screen capture, no sound, no microphone.
 
 pub mod cli;
+pub mod disk;
 pub mod health;
 pub mod out;
 pub mod press;

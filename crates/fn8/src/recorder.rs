@@ -120,7 +120,7 @@ impl AudioInput {
 /// - `music`: the running music apps and browsers, in the `Music` track (WP-A6).
 /// - `microphone`: mixes the microphone in: `microphone_device` by its endpoint ID, or the
 ///   default input device. A chosen device that is missing records the default device
-///   ([`Recorder::missing_microphone`]).
+///   ([`Recorder::missing_microphone`]). `noise_suppression` runs the noise filter on it.
 /// - Each source also goes on its own into `tracks` (the separate tracks of WP-A4).
 pub fn start_audio_capture(
     audio: &AudioConfig,
@@ -139,6 +139,7 @@ pub fn start_audio_capture(
         music: audio.music,
         microphone: audio.microphone,
         microphone_device: audio.microphone_device.clone(),
+        noise_suppression: audio.noise_suppression,
     };
     AudioCapture::start_plan_with_tracks(&plan, sink, tracks).map(Some)
 }

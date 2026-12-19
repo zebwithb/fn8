@@ -11,7 +11,7 @@ use anyhow::Context;
 use fn8_shell::{BufferMode, Tray, TrayCommand, TrayIcons};
 use fn8_types::events::RecorderState;
 use fn8_types::highlight::DetectionState;
-use fn8_types::ipc::Screen;
+use fn8_types::ipc::{DiskState, Screen};
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 
@@ -456,6 +456,9 @@ pub struct TrayStateMachine {
     highlights: Option<HighlightTip>,
     /// Line 2 of the menu.
     highlights_line: Option<String>,
+    /// The state of the drive of the clip folder (WP-MD2): `low` and `full` start the
+    /// tooltips of Off, Auto and Buffering.
+    disk: DiskState,
 }
 
 impl TrayStateMachine {
@@ -474,6 +477,7 @@ impl TrayStateMachine {
             error: String::new(),
             highlights: None,
             highlights_line: None,
+            disk: DiskState::Ok,
         }
     }
 
@@ -501,6 +505,24 @@ impl TrayStateMachine {
             effects.extend(self.refresh_buffering());
         }
         effects
+    }
+
+    /// The state of the drive of the clip folder. A change shows in the tooltip of Off, Auto
+    /// and Buffering at once (`fn8: disk low | buffering …`). No state of the drive changes
+    /// the icon.
+    pub fn set_disk(&mut self, disk: DiskState) -> Vec<TrayEffect> {
+        if disk == self.disk {
+            return Vec::new();
+        }
+        self.disk = disk;
+        match self.state {
+            RecorderState::Buffering => self.refresh_buffering(),
+            RecorderState::Off => {
+                self.tooltip = self.off_tooltip();
+                vec![self.current_set_state()]
+            }
+            RecorderState::Saving | RecorderState::Error => Vec::new(),
+        }
     }
 
     /// The reason of the error while the state is `Error` because of a save or video error,
@@ -655,18 +677,30 @@ impl TrayStateMachine {
             Some(what) => TooltipKind::Auto { waiting_for: what },
             None => TooltipKind::Off,
         };
-        format_tooltip(&self.context, &kind)
+        self.with_disk(format_tooltip(&self.context, &kind))
     }
 
     fn buffering_tooltip(&self) -> String {
-        format_tooltip(
+        self.with_disk(format_tooltip(
             &self.context,
             &TooltipKind::Buffering {
                 label: &self.label,
                 audio_label: &self.audio_label,
                 highlights: self.highlights,
             },
-        )
+        ))
+    }
+
+    /// `tooltip` with the state of the drive at its start when the drive is low or full:
+    /// `fn8: disk low | buffering …`, cut to [`MAX_TOOLTIP_UTF16`].
+    fn with_disk(&self, tooltip: String) -> String {
+        let word = match self.disk {
+            DiskState::Ok => return tooltip,
+            DiskState::Low => "disk low",
+            DiskState::Full => "disk full",
+        };
+        let rest = tooltip.strip_prefix("fn8: ").unwrap_or(&tooltip);
+        truncate_tooltip(&format!("fn8: {word} | {rest}"))
     }
 
     /// Shows the new label or audio in the tooltip if the state is Buffering.
@@ -1377,6 +1411,52 @@ mod tests {
             sm.tooltip(),
             "fn8: buffering VALORANT (window) | 30 s, 20 MB"
         );
+    }
+
+    /// WP-MD2: a low or full drive starts the tooltip of Off, Auto and Buffering, at once and
+    /// with no new icon; a save and an error keep their own tooltip.
+    #[test]
+    fn the_tooltip_names_a_low_or_full_disk() {
+        let mut sm = TrayStateMachine::new(ctx());
+        sm.on_event(TrayEvent::WaitingForGame("a game".into()));
+        let fx = sm.set_disk(DiskState::Low);
+        assert_eq!(sm.tooltip(), "fn8: disk low | auto, waits for a game");
+        assert_eq!(
+            fx,
+            [TrayEffect::SetState {
+                state: RecorderState::Off,
+                icon: TrayIcon::Auto,
+                tooltip: "fn8: disk low | auto, waits for a game".into(),
+            }]
+        );
+        // The same state again: nothing.
+        assert!(sm.set_disk(DiskState::Low).is_empty());
+
+        sm.on_event(TrayEvent::BufferStarted(status("VALORANT (window)", "")));
+        assert_eq!(
+            sm.tooltip(),
+            "fn8: disk low | buffering VALORANT (window) | 30 s, 20 MB"
+        );
+        sm.set_disk(DiskState::Full);
+        assert_eq!(
+            sm.tooltip(),
+            "fn8: disk full | buffering VALORANT (window) | 30 s, 20 MB"
+        );
+        assert_eq!(sm.icon(), TrayIcon::Buffering);
+
+        // A long tooltip stays within the limit.
+        sm.on_event(TrayEvent::AudioUpdated {
+            audio_label: "a".repeat(300),
+        });
+        assert!(sm.tooltip().starts_with("fn8: disk full | buffering"));
+        assert!(sm.tooltip().encode_utf16().count() <= MAX_TOOLTIP_UTF16);
+
+        // An error keeps its tooltip; room again gives the plain tooltip.
+        sm.on_event(TrayEvent::SaveError("disk full".into()));
+        assert!(sm.set_disk(DiskState::Ok).is_empty());
+        assert_eq!(sm.tooltip(), "fn8: error: disk full");
+        sm.on_event(TrayEvent::BufferStopped);
+        assert_eq!(sm.tooltip(), "fn8: off");
     }
 
     #[test]

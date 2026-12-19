@@ -1575,6 +1575,10 @@ pub fn sample_status() -> Status {
         buffer_mode: BufferMode::Auto,
         version: "0.1.240".into(),
         highlights: fn8_types::highlight::HighlightsStatus::default(),
+        disk: fn8_types::ipc::DiskStatus {
+            state: fn8_types::ipc::DiskState::Ok,
+            free_bytes: 412_300_000_000,
+        },
     }
 }
 

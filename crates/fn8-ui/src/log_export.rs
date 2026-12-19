@@ -477,6 +477,10 @@ fn press_text(status: Option<&Status>, local: &dyn Fn(i64) -> Stamp) -> String {
         PressResult::Test => "the key test of the app took the press, no clip saved".to_owned(),
         PressResult::SaveFailed { reason } => format!("save failed: {reason}"),
         PressResult::NoFrames => "no clip saved, because the buffer had no frames".to_owned(),
+        PressResult::DiskFull { free_bytes } => format!(
+            "no clip saved, because the disk was full ({} MB free)",
+            trim_mb(*free_bytes)
+        ),
     };
     format!("Last {key} press: {at}, {buffer}, {what}.")
 }

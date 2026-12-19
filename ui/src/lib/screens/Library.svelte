@@ -12,6 +12,7 @@
   import { resolveReturnFocus } from "../navigation";
   import CapMeter from "../components/CapMeter.svelte";
   import ClipCard from "../components/ClipCard.svelte";
+  import DiskBar from "../components/DiskBar.svelte";
   import Help from "../components/Help.svelte";
   import Icon from "../components/Icon.svelte";
   import InfoBar from "../components/InfoBar.svelte";
@@ -769,12 +770,14 @@
 
   <section class="library-main" aria-label={view.list === "highlights" ? "Highlights" : "Clips"} data-list={tabs ? view.list : undefined}>
     {#if loaded && all.length === 0 && view.list === "highlights"}
+      <DiskBar />
       <div class="empty">
         <span class="highlight-hero"><Icon name="highlight" /></span>
         <p class="empty-line">No highlights yet<Help subject="No highlights yet" text={emptyTip(detectors)} /></p>
       </div>
       <LostBar />
     {:else if loaded && all.length === 0}
+      <DiskBar />
       <div class="empty">
         <span class="keycap keycap--hero" data-content>{key}</span>
         <p class="empty-line">
@@ -915,6 +918,7 @@
           {/snippet}
         </InfoBar>
       {/if}
+      <DiskBar />
       <LostBar />
       <UpdateBar />
 

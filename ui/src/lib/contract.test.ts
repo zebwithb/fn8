@@ -60,6 +60,7 @@ import type {
   Config,
   ConfirmConfig,
   DeletedClip,
+  DiskStatus,
   EncodeProfile,
   ExportPrediction,
   ExportPredictionRequest,
@@ -269,6 +270,7 @@ const pressResult: Check = (v, at) => {
     test: object<Extract<PressResult, { kind: "test" }>>({ kind: str }),
     save_failed: object<Extract<PressResult, { kind: "save_failed" }>>({ kind: str, reason: str }),
     no_frames: object<Extract<PressResult, { kind: "no_frames" }>>({ kind: str }),
+    disk_full: object<Extract<PressResult, { kind: "disk_full" }>>({ kind: str, free_bytes: uint }),
   };
   const check = shapes[kind as PressResult["kind"]];
   if (!check) fail(`${at}.kind`, Object.keys(shapes).join(" | "), kind);
@@ -307,6 +309,7 @@ const status = object<Status>({
     state: oneOf("off", "idle", "unsupported", "game_off", "watching", "lost"),
     lost: nullable(object<LostDetection>({ game: str, since_ms: uint, reason: oneOf("picture_shape", "black_bars") })),
   }),
+  disk: object<DiskStatus>({ state: oneOf("ok", "low", "full"), free_bytes: uint }),
 });
 
 const pcCheck = object<PcCheck>({
@@ -508,7 +511,7 @@ const checks = {
   config: object<Config>({
     clip: object<ClipConfig>({ seconds: uint, limit_bytes: uint, profile: oneOf("fluid", "sharp", "classic"), copy_to_clipboard: bool, resolution: oneOf("auto", "720p", "1080p", "1440p", "2160p") }),
     capture: object<CaptureConfig>({ mode: oneOf("monitor", "window"), max_fps: uint, cursor: bool, desktop: bool, buffer_mode: oneOf("off", "auto", "on") }),
-    audio: object<AudioConfig>({ source: oneOf("game_only", "system", "off"), microphone: bool, microphone_device: nullable(str), discord_voice: bool, music: bool, bitrate: uint, normalize: bool, balance: bool }),
+    audio: object<AudioConfig>({ source: oneOf("game_only", "system", "off"), microphone: bool, microphone_device: nullable(str), discord_voice: bool, music: bool, bitrate: uint, normalize: bool, balance: bool, noise_suppression: bool }),
     hotkey: object<HotkeyConfig>({ save_vk: uint }),
     confirm: object<ConfirmConfig>({ sound: bool, volume: uint }),
     storage: object<StorageConfig>({ folder: nullable(str), cap_bytes: nullable(uint) }),
@@ -984,10 +987,11 @@ describe("TypeScript budget port", () => {
 
 describe("export errors", () => {
   test("each Rust error text that the editor names gets its own info bar", () => {
-    const [copy, missing, smooth, text, other] = exportErrors as string[];
+    const [copy, missing, smooth, text, disk, other] = exportErrors as string[];
     expect(copy).toBe(COPY_NEEDS_REENCODE);
-    expect([copy, missing, smooth, text, other].map((e) => exportFailure(e).title)).toEqual(["Needs Save", "Smooth missing", "Smooth failed", "Text failed", "Export failed"]);
+    expect([copy, missing, smooth, text, disk, other].map((e) => exportFailure(e).title)).toEqual(["Needs Save", "Smooth missing", "Smooth failed", "Text failed", "Disk full", "Export failed"]);
     expect(exportFailure(missing).retry).toBe(false);
+    expect(exportFailure(disk).retry).toBe(true);
     expect(exportFailure(other).retry).toBe(true);
   });
 });

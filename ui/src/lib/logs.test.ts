@@ -22,6 +22,7 @@ describe("the row Last F8 (spec section 19.7)", () => {
     [{ kind: "buffer_off" }, "buffer-off", "fail", "Buffer off", "fn8 saw the key, but the buffer was off, so there was nothing to save."],
     [{ kind: "save_failed", reason: "Disk full" }, "save-failed", "fail", "Save failed", "fn8 saw the key, but it could not write the clip, and the logs have the reason."],
     [{ kind: "no_frames" }, "no-frames", "fail", "No frames", "fn8 saw the key, but the buffer had no frames, so set the game to borderless mode."],
+    [{ kind: "disk_full", free_bytes: 412_000_000 }, "disk-full", "fail", "Disk full", "fn8 saw the key, but the disk had no room, so free some space."],
     [{ kind: "test" }, "test", "info", "Test", "fn8 saw the key during the key test, so it saved no clip."],
   ];
   for (const [result, state, mark, word, tip] of table) {

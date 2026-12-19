@@ -444,6 +444,10 @@ fn export_errors() -> Vec<String> {
         BackendError::SmoothUnavailable("rife-ncnn-vulkan.exe not found".into()),
         BackendError::Smooth("rife-ncnn-vulkan.exe ended with code 1".into()),
         BackendError::Text("the font Cascadia Mono is missing".into()),
+        BackendError::DiskFull {
+            free_bytes: 412_000_000,
+            needed_bytes: 20_000_000,
+        },
         BackendError::Export("the export is 21000000 bytes after 2 retries".into()),
     ]
     .iter()
@@ -1024,6 +1028,7 @@ fn old_settings_survive_the_advanced_settings() {
             "advanced.video_bitrate",
             "audio.balance",
             "audio.music",
+            "audio.noise_suppression",
             "capture.desktop",
             "clip.resolution",
             "highlights.ace",
@@ -1175,6 +1180,34 @@ fn fixtures_match_the_rust_types() {
                 },
                 buffer_restarts: 1,
                 buffer_mode: fn8_types::config::BufferMode::On,
+                ..status.clone()
+            }),
+        },
+        // WP-MD2: the drive of the clip folder is low, then full, and an F8 press found no
+        // room.
+        UiEvent::Status {
+            status: Some(Status {
+                disk: fn8_types::ipc::DiskStatus {
+                    state: fn8_types::ipc::DiskState::Low,
+                    free_bytes: 3_200_000_000,
+                },
+                ..status.clone()
+            }),
+        },
+        UiEvent::Status {
+            status: Some(Status {
+                disk: fn8_types::ipc::DiskStatus {
+                    state: fn8_types::ipc::DiskState::Full,
+                    free_bytes: 412_000_000,
+                },
+                last_press: Some(fn8_types::ipc::KeyPress {
+                    key: "F8".into(),
+                    at_ms: 1_796_676_000_000,
+                    buffer_on: true,
+                    result: fn8_types::ipc::PressResult::DiskFull {
+                        free_bytes: 412_000_000,
+                    },
+                }),
                 ..status.clone()
             }),
         },

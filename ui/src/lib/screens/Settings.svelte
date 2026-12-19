@@ -821,7 +821,16 @@
             micMissing ? "This microphone is not connected, so fn8 records the default device." : "The microphone that fn8 adds to each clip.",
             micDevice,
           )}
-          <MicLevel microphone={c.audio.microphone} device={c.audio.microphone_device} />
+          <MicLevel microphone={c.audio.microphone} device={c.audio.microphone_device} filter={c.audio.noise_suppression} />
+          {#snippet noiseFilter()}
+            <Switch
+              aria="Noise filter"
+              checked={c.audio.noise_suppression}
+              disabled={!c.audio.microphone}
+              onchange={(on) => update((next) => (next.audio.noise_suppression = on))}
+            />
+          {/snippet}
+          {@render row("Noise filter", "fn8 removes keyboard clicks, fans and room noise from the microphone.", noiseFilter)}
           {#snippet loudness()}
             <Switch
               aria="Loudness"
