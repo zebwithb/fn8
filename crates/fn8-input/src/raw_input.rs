@@ -15,6 +15,7 @@ use crossbeam_channel::Sender;
 use fn8_types::events::InputEvent;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::Sleep;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 use windows::Win32::UI::Input::{
     GetRawInputBuffer, GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER,
@@ -55,6 +56,8 @@ const DRAIN_WORDS: usize = 4096;
 /// The most `GetRawInputBuffer` calls after one wake, so a flood of records cannot hold the
 /// thread.
 const DRAIN_ROUNDS: usize = 4;
+/// The pause after each `WM_INPUT` while the mouse is read ([`handle_wm_input`]).
+const MOUSE_BATCH_PAUSE_MS: u32 = 8;
 /// Sentinel `VKey` value (`0xFF`) Windows emits for fake/prefix or overrun records.
 const VK_SENTINEL_OVERRUN: u16 = 0xFF;
 /// Win32 `KEYBOARD_OVERRUN_MAKE_CODE` (`0xFF` in `WinUser.h`).
@@ -411,8 +414,8 @@ fn hotkey_thread_main(
         if status <= 0 {
             break;
         }
-        // SAFETY: `msg` was just filled by `GetMessageW`. `WM_INPUT` makes no character
-        // message, so it skips `TranslateMessage` (one call less for each mouse record).
+        // `WM_INPUT` makes no character message, so it skips `TranslateMessage`.
+        // SAFETY: `msg` was just filled by `GetMessageW`.
         unsafe {
             if msg.message != WM_INPUT {
                 let _ = TranslateMessage(&msg);
@@ -488,8 +491,9 @@ fn window_state<'a>(hwnd: HWND) -> Option<&'a mut WndState> {
     unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut WndState).as_mut() }
 }
 
-/// Handles one `WM_INPUT`: its record (`GetRawInputData`), then, while the mouse is read, the
-/// records that queued up meanwhile in one `GetRawInputBuffer` call ([`drain_raw_input`]).
+/// Handles one `WM_INPUT`: its record (`GetRawInputData`). While the mouse is read, then the
+/// records that queued up meanwhile ([`drain_raw_input`]), and a pause of
+/// [`MOUSE_BATCH_PAUSE_MS`], so that the next wake finds a batch of records.
 fn handle_wm_input(hwnd: HWND, lparam: LPARAM) {
     let Some(state) = window_state(hwnd) else {
         return;
@@ -518,12 +522,19 @@ fn handle_wm_input(hwnd: HWND, lparam: LPARAM) {
     }
     if state.mouse {
         drain_raw_input(state);
+        // A fast mouse sends up to 8,000 records each second. Without the pause each record
+        // wakes the thread on its own and the queue is empty after it; with it, the next wake
+        // reads the records of the pause in one `GetRawInputBuffer` call (about 64 to 125
+        // wakes each second). A press is then up to 8 to 16 ms late, which a clip does not
+        // show. Without a mouse key the listener never pauses.
+        // SAFETY: `Sleep` only suspends this thread.
+        unsafe { Sleep(MOUSE_BATCH_PAUSE_MS) };
     }
 }
 
-/// Reads the queued Raw Input records with `GetRawInputBuffer`: one call for many records,
-/// so a fast mouse (up to 8,000 records each second) wakes the thread fewer times. At most
-/// [`DRAIN_ROUNDS`] calls.
+/// Reads the queued Raw Input records with `GetRawInputBuffer`: one call for many records
+/// (the records of the pause of [`handle_wm_input`]; [`DRAIN_WORDS`] holds about 85 ms of an
+/// 8 kHz mouse). Calls again only after a full buffer, at most [`DRAIN_ROUNDS`] times.
 fn drain_raw_input(state: &mut WndState) {
     let buffer_bytes = state.drain.len() * size_of::<u64>();
     for _ in 0..DRAIN_ROUNDS {
@@ -559,6 +570,10 @@ fn drain_raw_input(state: &mut WndState) {
             // `NEXTRAWINPUTBLOCK`: the next record starts at the next 8-byte boundary.
             offset = (offset + len).next_multiple_of(size_of::<u64>());
         }
+        // Room for one more record: the queue is empty, another call would only give 0.
+        if offset + size_of::<RAWINPUT>() <= buffer_bytes {
+            return;
+        }
     }
 }
 
@@ -574,6 +589,8 @@ unsafe fn read_record(
     len: usize,
 ) -> Option<KeyRole> {
     let header_len = size_of::<RAWINPUTHEADER>();
+    // The time of the modifier key-downs (`ChordMatcher::sync_sides`): QPC in ms.
+    let now_ms = (qpc_now().0 / 10_000).max(0) as u64;
     if len < header_len {
         return None;
     }
@@ -586,7 +603,7 @@ unsafe fn read_record(
         // SAFETY: the length check covers the payload, which starts right after the header.
         let keyboard: RAWKEYBOARD = unsafe { ptr::read_unaligned(record.add(header_len).cast()) };
         let event = parse_raw_keyboard(&keyboard)?;
-        matcher.feed_synced(event, &mut async_sides)
+        matcher.feed_synced(event, now_ms, &mut async_sides)
     } else if header.dwType == RIM_TYPEMOUSE.0 {
         if len < header_len + size_of::<RAWMOUSE>() {
             return None;
@@ -595,7 +612,7 @@ unsafe fn read_record(
         let mouse: RAWMOUSE = unsafe { ptr::read_unaligned(record.add(header_len).cast()) };
         // SAFETY: the button union holds 2 plain integers that each bit pattern makes valid.
         let flags = unsafe { mouse.Anonymous.Anonymous.usButtonFlags };
-        matcher.feed_mouse(flags, &mut async_sides)
+        matcher.feed_mouse(flags, now_ms, &mut async_sides)
     } else {
         None
     }
@@ -720,7 +737,7 @@ mod tests {
     fn matcher_fires_once_on_raw_f8_records_and_ignores_repeat() {
         let save = KeyChord::new(VK_F8, 0);
         let mut m = ChordMatcher::new(HotkeyKeys { save, long: None });
-        let mut feed = |raw: RAWKEYBOARD| parse_raw_keyboard(&raw).and_then(|e| m.feed(e));
+        let mut feed = |raw: RAWKEYBOARD| parse_raw_keyboard(&raw).and_then(|e| m.feed(e, 0));
         assert_eq!(feed(raw_key(0x41, RI_KEY_MAKE)), None);
         assert_eq!(feed(raw_key(VK_F8, RI_KEY_MAKE)), Some(KeyRole::Save));
         assert_eq!(feed(raw_key(VK_F8, RI_KEY_MAKE)), None, "auto-repeat");
@@ -740,9 +757,9 @@ mod tests {
         });
         let mut ctrl = raw_key(0x11, RI_KEY_E0);
         ctrl.MakeCode = 0x1D;
-        assert_eq!(parse_raw_keyboard(&ctrl).and_then(|e| m.feed(e)), None);
+        assert_eq!(parse_raw_keyboard(&ctrl).and_then(|e| m.feed(e, 0)), None);
         let feed = |m: &mut ChordMatcher, raw: RAWKEYBOARD| {
-            parse_raw_keyboard(&raw).and_then(|e| m.feed(e))
+            parse_raw_keyboard(&raw).and_then(|e| m.feed(e, 0))
         };
         assert_eq!(feed(&mut m, raw_key(0x2D, RI_KEY_E0)), Some(KeyRole::Save));
         assert_eq!(feed(&mut m, raw_key(0x2D, RI_KEY_E0)), None);
@@ -771,9 +788,9 @@ mod tests {
             long: None,
         });
         let ctrl = parse_raw_keyboard(&raw_key(0x11, RI_KEY_MAKE)).unwrap();
-        assert_eq!(m.feed(ctrl), None);
+        assert_eq!(m.feed(ctrl, 0), None);
         let pause = parse_raw_keyboard(&cancel).unwrap();
-        assert_eq!(m.feed_synced(pause, &mut || 1), Some(KeyRole::Save));
+        assert_eq!(m.feed_synced(pause, 0, &mut || 1), Some(KeyRole::Save));
     }
 
     /// One record in the layout of `GetRawInputData` and `GetRawInputBuffer`: a header and a
@@ -813,13 +830,11 @@ mod tests {
         };
         assert_eq!(read(&mut m, &f8, f8.len() - 2), None, "short record");
         assert_eq!(read(&mut m, &f8, f8.len() - 1), Some(KeyRole::Save));
-        let mut mouse = RAWMOUSE::default();
-        mouse.Anonymous.Anonymous.usButtonFlags = 0x0100; // RI_MOUSE_BUTTON_5_DOWN
-        // SAFETY: `RAWMOUSE` is plain data.
-        let mouse_bytes = unsafe {
-            std::slice::from_raw_parts((&raw const mouse).cast::<u8>(), size_of::<RAWMOUSE>())
-        };
-        let button = record(RIM_TYPEMOUSE.0, mouse_bytes);
+        // The record of the side button 5 going down, built in zeroed bytes (no padding read).
+        let mut mouse_bytes = [0u8; size_of::<RAWMOUSE>()];
+        let flags_at = std::mem::offset_of!(RAWMOUSE, Anonymous);
+        mouse_bytes[flags_at..flags_at + 2].copy_from_slice(&0x0100u16.to_le_bytes()); // RI_MOUSE_BUTTON_5_DOWN
+        let button = record(RIM_TYPEMOUSE.0, &mouse_bytes);
         assert_eq!(read(&mut m, &button, button.len() - 1), Some(KeyRole::Long));
     }
 

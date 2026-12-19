@@ -145,11 +145,19 @@ pub struct ChordMatcher {
     keys: HotkeyKeys,
     /// The modifier keys that are down, one bit for each side ([`side_bit`]).
     sides: u8,
+    /// The time in ms of the last key-down of each side (the bit order of `sides`), for
+    /// [`ChordMatcher::sync_sides`].
+    side_downs: [u64; 8],
     /// The main key of the save key is down.
     save_down: bool,
     /// The main key of the long key is down.
     long_down: bool,
 }
+
+/// A modifier key-down younger than this stays down at [`ChordMatcher::sync_sides`], even
+/// when the key state says it is up: an instant chord (a macro that sends Ctrl down, F8 down,
+/// F8 up, Ctrl up at once) ends before the listener reads the key state.
+const FRESH_SIDE_MS: u64 = 1_000;
 
 impl ChordMatcher {
     /// A matcher of `keys` with no key down.
@@ -157,6 +165,7 @@ impl ChordMatcher {
         ChordMatcher {
             keys,
             sides: 0,
+            side_downs: [0; 8],
             save_down: false,
             long_down: false,
         }
@@ -188,11 +197,16 @@ impl ChordMatcher {
             .fold(0, |mods, (_, &bit)| mods | bit)
     }
 
-    /// Replaces the modifier keys that are down with `down` (bit `i` = [`SIDE_VKS`]`[i]`).
-    /// A key-up that Raw Input never delivers (Win+L, Ctrl+Alt+Del, a UAC prompt, an elevated
-    /// window) would else leave a modifier down for good.
-    pub fn sync_sides(&mut self, down: u8) {
-        self.sides = down;
+    /// Takes the modifier keys that are down now (`down`, bit `i` = [`SIDE_VKS`]`[i]`) at the
+    /// time `now_ms`. A key-up that Raw Input never delivers (Win+L, Ctrl+Alt+Del, a UAC
+    /// prompt, an elevated window) would else leave a modifier down for good. A modifier whose
+    /// key-down came less than 1 s ago stays down: the key state is read later than the
+    /// events, so a fast chord can already be over when it is read.
+    pub fn sync_sides(&mut self, down: u8, now_ms: u64) {
+        let fresh = (0..8)
+            .filter(|&i| now_ms.saturating_sub(self.side_downs[i]) < FRESH_SIDE_MS)
+            .fold(0u8, |bits, i| bits | (1 << i));
+        self.sides = down | (self.sides & fresh);
     }
 
     /// True for the key-down of a watched main key (the save key or the long key): only then
@@ -206,44 +220,48 @@ impl ChordMatcher {
         }
     }
 
-    /// [`ChordMatcher::feed`], after [`ChordMatcher::sync_sides`] with `read_sides()` when the
-    /// event is the key-down of a watched main key.
+    /// [`ChordMatcher::feed`] at `now_ms`, after [`ChordMatcher::sync_sides`] with
+    /// `read_sides()` when the event is the key-down of a watched main key.
     pub fn feed_synced(
         &mut self,
         event: RawKeyEvent,
+        now_ms: u64,
         read_sides: &mut impl FnMut() -> u8,
     ) -> Option<KeyRole> {
         if self.watches_press(&event) {
-            self.sync_sides(read_sides());
+            self.sync_sides(read_sides(), now_ms);
         }
-        self.feed(event)
+        self.feed(event, now_ms)
     }
 
-    /// Feeds the `usButtonFlags` of one `RAWMOUSE` record ([`ChordMatcher::feed_synced`] for
-    /// each side-button transition). A record without a side-button transition (a move, a
-    /// wheel step, another button) returns at once. Returns the key whose press it is, or
-    /// `None`.
+    /// Feeds the `usButtonFlags` of one `RAWMOUSE` record at `now_ms`
+    /// ([`ChordMatcher::feed_synced`] for each side-button transition). A record without a
+    /// side-button transition (a move, a wheel step, another button) returns at once. Returns
+    /// the key whose press it is, or `None`.
     pub fn feed_mouse(
         &mut self,
         button_flags: u16,
+        now_ms: u64,
         read_sides: &mut impl FnMut() -> u8,
     ) -> Option<KeyRole> {
         if button_flags & SIDE_BUTTON_FLAGS == 0 {
             return None;
         }
         parse_mouse_buttons(button_flags).fold(None, |fired, event| {
-            self.feed_synced(event, read_sides).or(fired)
+            self.feed_synced(event, now_ms, read_sides).or(fired)
         })
     }
 
-    /// Feeds one key transition. Returns the key whose press it is, or `None`.
-    pub fn feed(&mut self, event: RawKeyEvent) -> Option<KeyRole> {
+    /// Feeds one key transition at the time `now_ms` (any clock in ms; only differences
+    /// count). Returns the key whose press it is, or `None`.
+    pub fn feed(&mut self, event: RawKeyEvent, now_ms: u64) -> Option<KeyRole> {
         match event {
             RawKeyEvent::Down {
                 vk, make_code, e0, ..
             } => {
                 if let Some(bit) = side_bit(vk, make_code, e0) {
                     self.sides |= bit;
+                    self.side_downs[bit.trailing_zeros() as usize] = now_ms;
                     return None;
                 }
                 let mods = self.mods();
@@ -347,74 +365,74 @@ mod tests {
     #[test]
     fn plain_f8_fires_once_and_ignores_auto_repeat_and_other_keys() {
         let mut m = keys(KeyChord::new(VK_F8, 0), None);
-        assert_eq!(m.feed(down(0x41)), None);
-        assert_eq!(m.feed(up(0x41)), None);
-        assert_eq!(m.feed(down(VK_F8)), Some(KeyRole::Save));
+        assert_eq!(m.feed(down(0x41), 0), None);
+        assert_eq!(m.feed(up(0x41), 0), None);
+        assert_eq!(m.feed(down(VK_F8), 0), Some(KeyRole::Save));
         // Auto-repeat while held does not fire, also around another key.
-        assert_eq!(m.feed(down(VK_F8)), None);
-        assert_eq!(m.feed(down(0x41)), None);
-        assert_eq!(m.feed(up(0x41)), None);
-        assert_eq!(m.feed(down(VK_F8)), None);
-        assert_eq!(m.feed(up(VK_F8)), None);
-        assert_eq!(m.feed(down(VK_F8)), Some(KeyRole::Save));
+        assert_eq!(m.feed(down(VK_F8), 0), None);
+        assert_eq!(m.feed(down(0x41), 0), None);
+        assert_eq!(m.feed(up(0x41), 0), None);
+        assert_eq!(m.feed(down(VK_F8), 0), None);
+        assert_eq!(m.feed(up(VK_F8), 0), None);
+        assert_eq!(m.feed(down(VK_F8), 0), Some(KeyRole::Save));
     }
 
     #[test]
     fn plain_key_still_fires_while_a_game_modifier_is_held() {
         // F8 alone as before: Shift held to run in a game does not block the save.
         let mut m = keys(KeyChord::new(VK_F8, 0), None);
-        assert_eq!(m.feed(down(VK_SHIFT)), None);
+        assert_eq!(m.feed(down(VK_SHIFT), 0), None);
         assert_eq!(m.mods(), MOD_SHIFT);
-        assert_eq!(m.feed(down(VK_F8)), Some(KeyRole::Save));
+        assert_eq!(m.feed(down(VK_F8), 0), Some(KeyRole::Save));
     }
 
     #[test]
     fn chord_needs_exactly_its_modifiers() {
         let mut m = keys(KeyChord::new(VK_F8, MOD_CTRL), None);
         // No modifier: no press.
-        assert_eq!(m.feed(down(VK_F8)), None);
-        assert_eq!(m.feed(up(VK_F8)), None);
+        assert_eq!(m.feed(down(VK_F8), 0), None);
+        assert_eq!(m.feed(up(VK_F8), 0), None);
         // The wrong modifier: no press.
-        assert_eq!(m.feed(down(VK_MENU)), None);
-        assert_eq!(m.feed(down(VK_F8)), None);
-        assert_eq!(m.feed(up(VK_F8)), None);
+        assert_eq!(m.feed(down(VK_MENU), 0), None);
+        assert_eq!(m.feed(down(VK_F8), 0), None);
+        assert_eq!(m.feed(up(VK_F8), 0), None);
         // Ctrl and Alt: one modifier too many.
-        assert_eq!(m.feed(down(VK_CONTROL)), None);
-        assert_eq!(m.feed(down(VK_F8)), None);
-        assert_eq!(m.feed(up(VK_F8)), None);
-        assert_eq!(m.feed(up(VK_MENU)), None);
+        assert_eq!(m.feed(down(VK_CONTROL), 0), None);
+        assert_eq!(m.feed(down(VK_F8), 0), None);
+        assert_eq!(m.feed(up(VK_F8), 0), None);
+        assert_eq!(m.feed(up(VK_MENU), 0), None);
         // Ctrl alone: the press.
-        assert_eq!(m.feed(down(VK_F8)), Some(KeyRole::Save));
-        assert_eq!(m.feed(down(VK_F8)), None, "auto-repeat");
-        assert_eq!(m.feed(up(VK_F8)), None);
+        assert_eq!(m.feed(down(VK_F8), 0), Some(KeyRole::Save));
+        assert_eq!(m.feed(down(VK_F8), 0), None, "auto-repeat");
+        assert_eq!(m.feed(up(VK_F8), 0), None);
         // Ctrl up: F8 alone does nothing again.
-        assert_eq!(m.feed(up(VK_CONTROL)), None);
+        assert_eq!(m.feed(up(VK_CONTROL), 0), None);
         assert_eq!(m.mods(), 0);
-        assert_eq!(m.feed(down(VK_F8)), None);
+        assert_eq!(m.feed(down(VK_F8), 0), None);
     }
 
     #[test]
     fn modifier_counts_while_either_side_is_down() {
         let mut m = keys(KeyChord::new(VK_F8, MOD_CTRL | MOD_SHIFT), None);
         // Left Ctrl, Right Ctrl (E0), Left Shift, Right Shift (scan code 0x36).
-        assert_eq!(m.feed(side(VK_CONTROL, 0x1D, false, true)), None);
-        assert_eq!(m.feed(side(VK_CONTROL, 0x1D, true, true)), None);
-        assert_eq!(m.feed(side(VK_SHIFT, 0x36, false, true)), None);
+        assert_eq!(m.feed(side(VK_CONTROL, 0x1D, false, true), 0), None);
+        assert_eq!(m.feed(side(VK_CONTROL, 0x1D, true, true), 0), None);
+        assert_eq!(m.feed(side(VK_SHIFT, 0x36, false, true), 0), None);
         // Left Ctrl up: Right Ctrl still holds Ctrl.
-        assert_eq!(m.feed(side(VK_CONTROL, 0x1D, false, false)), None);
+        assert_eq!(m.feed(side(VK_CONTROL, 0x1D, false, false), 0), None);
         assert_eq!(m.mods(), MOD_CTRL | MOD_SHIFT);
-        assert_eq!(m.feed(down(VK_F8)), Some(KeyRole::Save));
-        assert_eq!(m.feed(up(VK_F8)), None);
-        assert_eq!(m.feed(side(VK_SHIFT, 0x36, false, false)), None);
+        assert_eq!(m.feed(down(VK_F8), 0), Some(KeyRole::Save));
+        assert_eq!(m.feed(up(VK_F8), 0), None);
+        assert_eq!(m.feed(side(VK_SHIFT, 0x36, false, false), 0), None);
         assert_eq!(m.mods(), MOD_CTRL);
-        assert_eq!(m.feed(down(VK_F8)), None);
+        assert_eq!(m.feed(down(VK_F8), 0), None);
         // The side codes and the Windows keys.
         let mut all = keys(KeyChord::new(0x41, MOD_ALL), None);
         for vk in [0xA3, 0xA4, 0xA1, 0x5C] {
-            assert_eq!(all.feed(down(vk)), None);
+            assert_eq!(all.feed(down(vk), 0), None);
         }
         assert_eq!(all.mods(), MOD_ALL);
-        assert_eq!(all.feed(down(0x41)), Some(KeyRole::Save));
+        assert_eq!(all.feed(down(0x41), 0), Some(KeyRole::Save));
     }
 
     #[test]
@@ -423,27 +441,27 @@ mod tests {
             KeyChord::new(VK_F8, 0),
             Some(KeyChord::new(VK_F8, MOD_CTRL)),
         );
-        assert_eq!(m.feed(down(VK_F8)), Some(KeyRole::Save));
-        assert_eq!(m.feed(up(VK_F8)), None);
-        assert_eq!(m.feed(down(VK_CONTROL)), None);
-        assert_eq!(m.feed(down(VK_F8)), Some(KeyRole::Long));
-        assert_eq!(m.feed(down(VK_F8)), None, "auto-repeat");
-        assert_eq!(m.feed(up(VK_F8)), None);
-        assert_eq!(m.feed(up(VK_CONTROL)), None);
+        assert_eq!(m.feed(down(VK_F8), 0), Some(KeyRole::Save));
+        assert_eq!(m.feed(up(VK_F8), 0), None);
+        assert_eq!(m.feed(down(VK_CONTROL), 0), None);
+        assert_eq!(m.feed(down(VK_F8), 0), Some(KeyRole::Long));
+        assert_eq!(m.feed(down(VK_F8), 0), None, "auto-repeat");
+        assert_eq!(m.feed(up(VK_F8), 0), None);
+        assert_eq!(m.feed(up(VK_CONTROL), 0), None);
         // Shift: no exact match, so the key without modifiers takes it.
-        assert_eq!(m.feed(down(VK_SHIFT)), None);
-        assert_eq!(m.feed(down(VK_F8)), Some(KeyRole::Save));
+        assert_eq!(m.feed(down(VK_SHIFT), 0), None);
+        assert_eq!(m.feed(down(VK_F8), 0), Some(KeyRole::Save));
     }
 
     #[test]
     fn long_key_without_modifiers_on_its_own_key() {
         let mut m = keys(KeyChord::new(VK_F8, 0), Some(KeyChord::new(VK_F9, 0)));
-        assert_eq!(m.feed(down(VK_F9)), Some(KeyRole::Long));
-        assert_eq!(m.feed(down(VK_F8)), Some(KeyRole::Save));
-        assert_eq!(m.feed(down(VK_F9)), None, "auto-repeat");
-        assert_eq!(m.feed(up(VK_F9)), None);
-        assert_eq!(m.feed(down(VK_SHIFT)), None);
-        assert_eq!(m.feed(down(VK_F9)), Some(KeyRole::Long));
+        assert_eq!(m.feed(down(VK_F9), 0), Some(KeyRole::Long));
+        assert_eq!(m.feed(down(VK_F8), 0), Some(KeyRole::Save));
+        assert_eq!(m.feed(down(VK_F9), 0), None, "auto-repeat");
+        assert_eq!(m.feed(up(VK_F9), 0), None);
+        assert_eq!(m.feed(down(VK_SHIFT), 0), None);
+        assert_eq!(m.feed(down(VK_F9), 0), Some(KeyRole::Long));
     }
 
     #[test]
@@ -465,14 +483,14 @@ mod tests {
             RI_MOUSE_BUTTON_5_UP,
             RI_MOUSE_BUTTON_4_DOWN,
         ] {
-            fired.extend(parse_mouse_buttons(flags).filter_map(|e| m.feed(e)));
+            fired.extend(parse_mouse_buttons(flags).filter_map(|e| m.feed(e, 0)));
         }
         assert_eq!(fired, [KeyRole::Long]);
         // Shift+Mouse 4 as the save key.
         let mut shift = keys(KeyChord::new(VK_XBUTTON1, MOD_SHIFT), None);
-        assert_eq!(shift.feed(down(VK_SHIFT)), None);
+        assert_eq!(shift.feed(down(VK_SHIFT), 0), None);
         let fired: Vec<KeyRole> = parse_mouse_buttons(RI_MOUSE_BUTTON_4_DOWN)
-            .filter_map(|e| shift.feed(e))
+            .filter_map(|e| shift.feed(e, 0))
             .collect();
         assert_eq!(fired, [KeyRole::Save]);
         assert!(
@@ -505,56 +523,80 @@ mod tests {
     #[test]
     fn new_keys_clear_the_held_state_of_a_changed_key() {
         let mut m = keys(KeyChord::new(VK_F8, 0), None);
-        assert_eq!(m.feed(down(VK_F8)), Some(KeyRole::Save));
+        assert_eq!(m.feed(down(VK_F8), 0), Some(KeyRole::Save));
         m.set_keys(HotkeyKeys {
             save: KeyChord::new(VK_F9, 0),
             long: None,
         });
-        assert_eq!(m.feed(down(VK_F9)), Some(KeyRole::Save));
-        assert_eq!(m.feed(down(VK_F8)), None);
+        assert_eq!(m.feed(down(VK_F9), 0), Some(KeyRole::Save));
+        assert_eq!(m.feed(down(VK_F8), 0), None);
     }
 
     /// A lost key-up of a modifier (Win+L, Ctrl+Alt+Del, a UAC prompt) does not block a chord:
-    /// the press of a watched main key reads the true modifiers first.
+    /// the press of a watched main key reads the true modifiers first, and drops a modifier
+    /// whose key-down is 1 s old or older.
     #[test]
     fn a_lost_modifier_key_up_is_cleared_at_the_next_press() {
         let mut m = keys(
             KeyChord::new(VK_F8, MOD_CTRL),
             Some(KeyChord::new(VK_F8, 0)),
         );
-        // Alt goes down; its key-up never comes.
-        assert_eq!(m.feed(down(VK_MENU)), None);
+        // Alt goes down at 0 ms; its key-up never comes.
+        assert_eq!(m.feed(down(VK_MENU), 0), None);
         assert_eq!(m.mods(), MOD_ALT);
-        // The brief's case: sync to nothing, then Ctrl and F8 save.
-        m.sync_sides(0);
-        assert_eq!(m.feed(down(VK_CONTROL)), None);
-        assert_eq!(m.feed(down(VK_F8)), Some(KeyRole::Save));
-        assert_eq!(m.feed(up(VK_F8)), None);
-        // Through `feed_synced`: the stuck Alt is gone, Ctrl (left) is still down.
-        assert_eq!(m.feed(down(VK_MENU)), None);
+        // 5 s later: the key state says nothing is down, so Alt goes. Ctrl and F8 save.
+        m.sync_sides(0, 5_000);
+        assert_eq!(m.mods(), 0);
+        assert_eq!(m.feed(down(VK_CONTROL), 5_000), None);
+        assert_eq!(m.feed(down(VK_F8), 5_000), Some(KeyRole::Save));
+        assert_eq!(m.feed(up(VK_F8), 5_000), None);
+        // Through `feed_synced`: Alt (lost again) goes, Ctrl (left) is still down.
+        assert_eq!(m.feed(down(VK_MENU), 5_100), None);
         let mut reads = 0;
         let mut read = || {
             reads += 1;
             1 // Left Ctrl.
         };
-        assert_eq!(m.feed_synced(down(VK_F8), &mut read), Some(KeyRole::Save));
+        assert_eq!(
+            m.feed_synced(down(VK_F8), 9_000, &mut read),
+            Some(KeyRole::Save)
+        );
         assert_eq!(m.mods(), MOD_CTRL);
         // Other keys and key-ups read nothing.
-        assert_eq!(m.feed_synced(up(VK_F8), &mut read), None);
-        assert_eq!(m.feed_synced(down(0x41), &mut read), None);
+        assert_eq!(m.feed_synced(up(VK_F8), 9_000, &mut read), None);
+        assert_eq!(m.feed_synced(down(0x41), 9_000, &mut read), None);
         assert_eq!(reads, 1);
         // Ctrl up was lost too: plain F8 is the long key again, not blocked by Ctrl.
-        assert_eq!(m.feed_synced(down(VK_F8), &mut || 0), Some(KeyRole::Long));
+        assert_eq!(
+            m.feed_synced(down(VK_F8), 12_000, &mut || 0),
+            Some(KeyRole::Long)
+        );
         // A side button reads the modifiers too.
         let mut mouse = keys(KeyChord::new(VK_XBUTTON1, MOD_SHIFT), None);
-        assert_eq!(mouse.feed(down(VK_CONTROL)), None);
+        assert_eq!(mouse.feed(down(VK_CONTROL), 0), None);
         assert_eq!(
-            mouse.feed_mouse(RI_MOUSE_BUTTON_4_DOWN, &mut || 0b1_0000),
+            mouse.feed_mouse(RI_MOUSE_BUTTON_4_DOWN, 2_000, &mut || 0b1_0000),
             Some(KeyRole::Save)
         );
         // The bit order of `sync_sides` is the order of `SIDE_VKS`.
         for (i, &vk) in SIDE_VKS.iter().enumerate() {
             assert_eq!(side_bit(vk, 0, false), Some(1 << i), "{vk:#x}");
+        }
+    }
+
+    /// An instant chord (a macro: Ctrl down, F8 down, F8 up, Ctrl up, all before the
+    /// listener reads the key state) still saves: the read says nothing is down, but the
+    /// key-down of Ctrl is fresh.
+    #[test]
+    fn an_instant_chord_saves_although_the_key_state_reads_it_as_over() {
+        for long in [None, Some(KeyChord::new(VK_F8, 0))] {
+            let mut m = keys(KeyChord::new(VK_F8, MOD_CTRL), long);
+            let mut fired = Vec::new();
+            for event in [down(VK_CONTROL), down(VK_F8), up(VK_F8), up(VK_CONTROL)] {
+                fired.extend(m.feed_synced(event, 100, &mut || 0));
+            }
+            assert_eq!(fired, [KeyRole::Save], "long key {long:?}");
+            assert_eq!(m.mods(), 0);
         }
     }
 
@@ -594,7 +636,7 @@ mod tests {
                     1001 => RI_MOUSE_BUTTON_4_UP,
                     _ => std::hint::black_box(0),
                 };
-                fired += usize::from(m.feed_mouse(flags, &mut || 0).is_some());
+                fired += usize::from(m.feed_mouse(flags, 0, &mut || 0).is_some());
             }
             best = best.min(start.elapsed());
         }

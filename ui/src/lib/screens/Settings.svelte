@@ -369,6 +369,7 @@
   /** `Test` of the row `Key` or `Long key`: the recorder takes the next press of a key of fn8 and does not save. */
   async function testKey(role: KeyRole = "save") {
     if (!config || testing) return;
+    listeningRole = null;
     testing = role;
     setNotice(role, null);
     try {
