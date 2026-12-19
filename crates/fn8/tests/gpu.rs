@@ -68,6 +68,7 @@ fn record_and_save(limit_bytes: u64) -> MemoryUse {
         limit_bytes: Some(limit_bytes),
         normalize: true,
         balance: false,
+        long: false,
     };
     let clip = save_clip(
         recorder.ring(),
@@ -219,6 +220,7 @@ fn record_profile_clip(
         limit_bytes: Some(PROFILE_LIMIT),
         normalize: true,
         balance: false,
+        long: false,
     };
     let clip = save_clip(
         recorder.ring(),

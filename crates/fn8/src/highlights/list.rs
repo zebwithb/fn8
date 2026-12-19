@@ -606,6 +606,7 @@ mod tests {
             limit_bytes: Some(20_000_000),
             normalize: false,
             balance: false,
+            long: false,
         };
         let (done_tx, done) = crossbeam_channel::unbounded();
         let saver: Saver<(), ()> = Saver::start(

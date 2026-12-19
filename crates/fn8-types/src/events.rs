@@ -19,6 +19,9 @@ pub enum RecorderState {
 pub enum InputEvent {
     /// The save key went down. `time` is the QPC time of the key event.
     SaveKey { time: Ticks },
+    /// The long key (`hotkey.long_vk`) went down: save the last `clip.long_seconds`. `time`
+    /// is the QPC time of the key event.
+    LongKey { time: Ticks },
 }
 
 /// The window that has focus.

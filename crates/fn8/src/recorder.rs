@@ -20,7 +20,9 @@ use fn8_encode::{
 use fn8_media::{AacEncoder, AacSink, TrackRing};
 use fn8_ring::PacketRing;
 use fn8_types::Ticks;
-use fn8_types::budget::{NO_AV1_MARK, OutputFormat, capped_bitrate, pick_output, video_bitrate};
+use fn8_types::budget::{
+    MAX_BITS_PER_PIXEL, NO_AV1_MARK, OutputFormat, capped_bitrate, pick_output, video_bitrate,
+};
 use fn8_types::config::{
     AudioConfig, AudioSource as ConfigAudioSource, ClipEncode, EncodeProfile, SizeRule,
 };
@@ -210,6 +212,17 @@ fn no_video_encoder(device: &GpuDevice) -> anyhow::Error {
     anyhow::Error::new(NoVideoEncoder {
         adapter: device.adapter_name().to_owned(),
     })
+}
+
+/// The lengths that the 2 rings of a recorder keep, for the clip length `seconds` and the
+/// margin `ring_margin` of [`Recorder::start_with_tap`]: the packet ring (video and mixed
+/// sound) keeps `seconds + ring_margin`; the track ring (the separate tracks, 16-bit PCM)
+/// keeps `seconds + TRACK_RING_MARGIN` and never the margin. So the long key (WP-MD1), which
+/// puts the rest of its length into the margin, grows the packet ring only: 300 s of 4 tracks
+/// would hold over 100 MB more, and a long clip has the mixed sound only.
+pub fn ring_lengths(seconds: u32, ring_margin: Ticks) -> (Ticks, Ticks) {
+    let clip = Ticks::from_secs(i64::from(seconds));
+    (clip + ring_margin, clip + TRACK_RING_MARGIN)
 }
 
 /// The video rate of a run before the output format is known.
@@ -553,9 +566,10 @@ impl Recorder {
     ///
     /// `tap`: the region tap of the highlights. Each video pipeline of this recorder (also
     /// after a restart or a switch to the monitor) starts with it; it stays off until the
-    /// caller turns it on. `ring_margin`: the ring keeps this much video more than the clip
-    /// length, so that an automatic clip that the detector confirms a few seconds after its
-    /// end still has its first seconds.
+    /// caller turns it on. `ring_margin`: the packet ring keeps this much video more than the
+    /// clip length ([`ring_lengths`]): the margin of the highlights, so that an automatic clip
+    /// that the detector confirms a few seconds after its end still has its first seconds,
+    /// and the rest of the long length while a long key is set.
     pub fn start_with_tap(
         mut config: RecorderConfig,
         tap: Option<&RegionTap>,
@@ -565,12 +579,9 @@ impl Recorder {
         let vendor = config.fault_vendor.unwrap_or_else(|| device.vendor_id());
         let family = EncoderFamily::for_vendor(vendor).ok_or_else(|| no_video_encoder(&device))?;
         let rate = VideoRate::new(config.encode.size, config.seconds, config.audio_bitrate())?;
-        let ring = Arc::new(PacketRing::new(
-            Ticks::from_secs(i64::from(config.seconds)) + ring_margin,
-        ));
-        let track_ring = Arc::new(TrackRing::new(
-            Ticks::from_secs(i64::from(config.seconds)) + TRACK_RING_MARGIN,
-        ));
+        let (packet_keep, track_keep) = ring_lengths(config.seconds, ring_margin);
+        let ring = Arc::new(PacketRing::new(packet_keep));
+        let track_ring = Arc::new(TrackRing::new(track_keep));
         let gate = config.fault_hooks.then(|| {
             Arc::new(VideoGate {
                 ring: Arc::clone(&ring),
@@ -760,6 +771,21 @@ impl Recorder {
             RateControl::Bitrate(bitrate) => format!("{:.2} Mbps", f64::from(bitrate) / 1e6),
             RateControl::Quality(q) => format!("quality {q}"),
         }
+    }
+
+    /// The bytes that one second of the clip stream takes in the packet ring: the video
+    /// bitrate and the AAC bitrate. With constant quality the video has no bitrate, so this is
+    /// the upper bound of the UI (2 x `MAX_BITS_PER_PIXEL` of the output).
+    pub fn stream_bytes_per_second(&self) -> u64 {
+        let output = self.settings.output;
+        let video = match self.settings.rate {
+            RateControl::Bitrate(bitrate) => u64::from(bitrate),
+            RateControl::Quality(_) => {
+                let pixels = u64::from(output.width) * u64::from(output.height);
+                (2.0 * MAX_BITS_PER_PIXEL * (pixels * u64::from(output.fps)) as f64) as u64
+            }
+        };
+        (video + u64::from(self.config.audio_bitrate())) / 8
     }
 
     /// The encoder for the fn8 app, for example `h264_nvenc 1600x900 60 fps 4.94 Mbps`,

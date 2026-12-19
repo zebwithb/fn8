@@ -1030,6 +1030,7 @@ fn old_settings_survive_the_advanced_settings() {
             "audio.music",
             "audio.noise_suppression",
             "capture.desktop",
+            "clip.long_seconds",
             "clip.resolution",
             "highlights.ace",
             "highlights.cap_bytes",
@@ -1040,6 +1041,9 @@ fn old_settings_survive_the_advanced_settings() {
             "highlights.kill",
             "highlights.multi_kill",
             "highlights.sound",
+            "hotkey.long_mods",
+            "hotkey.long_vk",
+            "hotkey.save_mods",
             "subtitles.auto",
             "subtitles.own_name",
             "subtitles.remember_voices",
@@ -1114,7 +1118,7 @@ fn fixtures_match_the_rust_types() {
     let status: Status = sample_status();
     let config: Config = backend.read_config().unwrap();
     let storage: StorageUsage = backend.storage_usage().unwrap();
-    let hotkey: HotkeyTestResult = backend.test_hotkey().unwrap();
+    let hotkey: HotkeyTestResult = backend.test_hotkey(false).unwrap();
     let first = backend.list_clips(&ClipFilter::default()).unwrap()[0]
         .path
         .clone();

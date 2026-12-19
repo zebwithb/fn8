@@ -38,7 +38,7 @@ use crate::highlights::{
 use crate::thumbs::{THUMB_FOLDER, Thumbs, real_maker};
 use crate::types::{
     ClipFilter, DeletedClip, ExportOutput, ExportRequest, ExportTarget, GpuInfo, HotkeyTestResult,
-    InputDevice, LibraryClip, StorageUsage, TrackAudio, UiEvent, vk_to_label,
+    InputDevice, LibraryClip, StorageUsage, TrackAudio, UiEvent,
 };
 
 /// The most waveform columns that [`Backend::track_levels`] gives: one for each 3 px of a lane
@@ -431,14 +431,10 @@ impl Backend for RealBackend {
         self.recorder.send(&Request::SaveNow)
     }
 
-    fn test_hotkey(&self) -> Result<HotkeyTestResult, BackendError> {
-        let vk = self.read_config()?.hotkey.save_vk;
-        let pressed = self.recorder.test_hotkey()?;
-        Ok(HotkeyTestResult {
-            pressed,
-            vk,
-            key_name: vk_to_label(vk),
-        })
+    fn test_hotkey(&self, long: bool) -> Result<HotkeyTestResult, BackendError> {
+        let chord = crate::backend::key_to_test(&self.read_config()?, long)?;
+        let pressed = self.recorder.test_hotkey(long)?;
+        Ok(HotkeyTestResult::new(chord, pressed))
     }
 
     fn is_first_run(&self) -> Result<bool, BackendError> {
@@ -1330,10 +1326,11 @@ impl RecorderLink {
         }
     }
 
-    /// Ask the recorder for one press of the save key. `true`: it came.
-    fn test_hotkey(&self) -> Result<bool, BackendError> {
+    /// Ask the recorder for one press of the save key, or of the long key when `long`.
+    /// `true`: it came.
+    fn test_hotkey(&self, long: bool) -> Result<bool, BackendError> {
         let presses = lock(&self.shared.0).hotkey_presses;
-        self.send(&Request::TestHotkey)?;
+        self.send(&Request::TestHotkey { long })?;
         let (mutex, answer) = &*self.shared;
         let pressed = {
             let (state, _) = answer
@@ -1858,7 +1855,7 @@ mod tests {
             Err(BackendError::RecorderNotRunning)
         ));
         assert!(matches!(
-            backend.test_hotkey(),
+            backend.test_hotkey(false),
             Err(BackendError::RecorderNotRunning)
         ));
     }
@@ -1898,7 +1895,7 @@ mod tests {
                         };
                         events.send(&Event::Status(status.clone())).unwrap();
                     }
-                    Request::TestHotkey => {
+                    Request::TestHotkey { .. } => {
                         events.send(&Event::HotkeyPressed).unwrap();
                         // Closing the pipe ends the reader thread of the backend.
                         break;
@@ -1917,7 +1914,7 @@ mod tests {
         assert_eq!(status.state, RecorderState::Off);
         let status = backend.set_buffer(true).unwrap();
         assert_eq!(status.state, RecorderState::Buffering);
-        assert!(backend.test_hotkey().unwrap().pressed);
+        assert!(backend.test_hotkey(false).unwrap().pressed);
         assert!(events.lock().unwrap().iter().any(|e| matches!(
             e,
             UiEvent::Status {

@@ -75,7 +75,8 @@ export interface Backend {
   /** Selects `Off`, `Auto` or `On` (`Request::SetBufferMode`): the 3 cells of the top bar and `Retry` of `No video`. */
   setBufferMode(mode: BufferMode): Promise<Status>;
   saveNow(): Promise<void>;
-  testHotkey(): Promise<HotkeyTestResult>;
+  /** The key test: the save key, or the long key when `long`. The recorder takes the next press of either key. */
+  testHotkey(long?: boolean): Promise<HotkeyTestResult>;
   isFirstRun(): Promise<boolean>;
   completeFirstRun(limitBytes: number): Promise<Config>;
   listClips(filter: ClipFilter): Promise<ClipMeta[]>;
@@ -252,7 +253,7 @@ const tauriBackend: Backend = {
   status: () => invoke("get_status"),
   setBufferMode: (mode) => invoke("set_buffer_mode", { mode }),
   saveNow: () => invoke("save_now"),
-  testHotkey: () => invoke("test_hotkey"),
+  testHotkey: (long = false) => invoke("test_hotkey", { long }),
   isFirstRun: () => invoke("is_first_run"),
   completeFirstRun: (limitBytes) => invoke("complete_first_run", { limitBytes }),
   listClips: (filter) => tauriListClips(filter),

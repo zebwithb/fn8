@@ -146,6 +146,7 @@ mod tests {
             limit_bytes: Some(20_000_000),
             normalize: false,
             balance: false,
+            long: false,
         }
     }
 

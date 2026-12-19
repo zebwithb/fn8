@@ -11,7 +11,7 @@ use fn8_subtitles::{
 };
 use fn8_types::budget::DISCORD_FREE_LIMIT_BYTES;
 use fn8_types::clip::ClipMeta;
-use fn8_types::config::{BufferMode, Config, SizeRule};
+use fn8_types::config::{BufferMode, Config, KeyChord, SizeRule};
 use fn8_types::edit::{ClipEdits, SubtitleLine, SubtitleWord, Transcript, VoiceSplit, VoiceTrack};
 use fn8_types::events::RecorderState;
 use fn8_types::ipc::Status;
@@ -25,7 +25,7 @@ use crate::highlights::{HighlightGame, HighlightsUsage};
 use crate::types::{
     ClipFilter, DeletedClip, ExportOutput, ExportPrediction, ExportPredictionRequest,
     ExportRequest, ExportTarget, GpuInfo, HotkeyTestResult, InputDevice, LibraryClip, StorageUsage,
-    TrackAudio, UiEvent, predict_export_budget, profile_encoding, vk_to_label,
+    TrackAudio, UiEvent, predict_export_budget, profile_encoding,
 };
 
 /// Abstraction for deleting a clip without permanent removal (Recycle Bin in production,
@@ -107,8 +107,9 @@ pub trait Backend: Send + Sync {
     /// Ask the recorder to save the current ring buffer immediately.
     fn save_now(&self) -> Result<(), BackendError>;
 
-    /// Run a hotkey test press check for the configured save key.
-    fn test_hotkey(&self) -> Result<HotkeyTestResult, BackendError>;
+    /// Run a hotkey test press check for the save key, or for the long key when `long`. The
+    /// recorder takes the next press of either key as the test press.
+    fn test_hotkey(&self, long: bool) -> Result<HotkeyTestResult, BackendError>;
 
     /// Return whether the first-run wizard should be shown.
     fn is_first_run(&self) -> Result<bool, BackendError>;
@@ -405,6 +406,19 @@ pub trait Backend: Send + Sync {
     }
 }
 
+/// The key that a key test checks: the save key, or the long key when `long`. An error when
+/// `long` and no long key is set.
+pub(crate) fn key_to_test(config: &Config, long: bool) -> Result<KeyChord, BackendError> {
+    if long {
+        config
+            .hotkey
+            .long_chord()
+            .ok_or_else(|| BackendError::InvalidInput("no long key is set".into()))
+    } else {
+        Ok(config.hotkey.save_chord())
+    }
+}
+
 /// Snapshot of side-effect calls recorded by [`MockBackend`] for automated tests.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MockAuditLog {
@@ -597,14 +611,9 @@ impl Backend for MockBackend {
         Ok(())
     }
 
-    fn test_hotkey(&self) -> Result<HotkeyTestResult, BackendError> {
-        let config = self.read_config()?;
-        let vk = config.hotkey.save_vk;
-        Ok(HotkeyTestResult {
-            pressed: true,
-            vk,
-            key_name: vk_to_label(vk),
-        })
+    fn test_hotkey(&self, long: bool) -> Result<HotkeyTestResult, BackendError> {
+        let chord = key_to_test(&self.read_config()?, long)?;
+        Ok(HotkeyTestResult::new(chord, true))
     }
 
     fn is_first_run(&self) -> Result<bool, BackendError> {

@@ -7,6 +7,7 @@
   import Help from "../components/Help.svelte";
   import Icon from "../components/Icon.svelte";
   import InfoBar from "../components/InfoBar.svelte";
+  import KeyRecorder, { type Chord } from "../components/KeyRecorder.svelte";
   import KeysList from "../components/KeysList.svelte";
   import Mark, { type MarkKind } from "../components/Mark.svelte";
   import MicLevel from "../components/MicLevel.svelte";
@@ -18,7 +19,7 @@
   import Switch from "../components/Switch.svelte";
   import UpdateBar from "../components/UpdateBar.svelte";
   import { newEdits } from "../edits";
-  import { clipLength, codeToVk, format, gb, isFunctionKey, limitMb, mbps, reservedKeyName, versionText, vkLabel } from "../format";
+  import { chordLabel, clipLength, format, gb, isFunctionKey, limitMb, mbps, VK_XBUTTON1, VK_XBUTTON2, versionText } from "../format";
   import { FOLDER_TITLE, LogExporter, type LogExportView, LOGS_TIP, pressTime, pressView, shortPath, zipText } from "../logs";
   import { TIP_MICROPHONE } from "../mic_level";
   import PcFindings from "../components/PcFindings.svelte";
@@ -109,16 +110,15 @@
   const NO_ENCODER = "No video encoder on this GPU";
   /** `Undo` of `Remove` of the speech model works this long (fn8_subtitles::REMOVE_UNDO). */
   const MODEL_UNDO_MS = 8_000;
+  /** The choices of `Long length` (clip.long_seconds): 1, 2, 3 and 5 minutes. */
+  const LONG_LENGTHS = [60, 120, 180, 300].map((seconds) => ({ value: seconds, label: `${seconds / 60} min` }));
 
   const current = $derived<Section>(SECTIONS.find((name) => slug(name) === section) ?? "Clip");
   // The tray item `Settings` and Ctrl+, open the section that was open last (spec section 21.8).
   $effect(() => keepSettingsSection(slug(current)));
   // `Change key` of a PC check finding: the row Key waits for the new key, as after a click on `Change`.
   $effect(() => {
-    if (startChange && current === "Save") {
-      listening = true;
-      keyNotice = null;
-    }
+    if (startChange && current === "Save") listen("save", true);
   });
   const config = $derived(app.config);
 
@@ -136,10 +136,16 @@
   let storageFolder = $state("");
 
   type KeyNotice = { kind: "ok" | "warning" | "error"; title: string; detail?: string; tip: string; retry?: boolean };
-  let listening = $state(false);
-  let testing = $state(false);
+  /** The 2 keys of Settings > Save: the save key (`Key`) and the long key (`Long key`). */
+  type KeyRole = "save" | "long";
+  /** The row whose key recorder waits for a new key: one at a time, so 2 rows never take the same press. */
+  let listeningRole = $state<KeyRole | null>(null);
+  /** The key whose test runs. */
+  let testing = $state<KeyRole | null>(null);
   let keyNotice = $state<KeyNotice | null>(null);
-  let clash = $state<string | null>(null);
+  let longNotice = $state<KeyNotice | null>(null);
+  /** A program that also uses F8, and the row whose key is F8 alone. */
+  let clash = $state<{ program: string; role: KeyRole } | null>(null);
 
   let sectionList = $state<HTMLElement | null>(null);
   let profileGroup = $state<HTMLElement | null>(null);
@@ -315,10 +321,23 @@
     void update((next) => (next.clip.limit_bytes = value * 1_000_000), true);
   }
 
+  /** The row whose key is F8 alone (the default key of Medal too): the save key first. */
+  const f8Role = $derived.by<KeyRole | null>(() => {
+    const hotkey = config?.hotkey;
+    if (!hotkey) return null;
+    if (hotkey.save_vk === 0x77 && hotkey.save_mods === 0) return "save";
+    if (hotkey.long_vk === 0x77 && hotkey.long_mods === 0) return "long";
+    return null;
+  });
+
   $effect(() => {
-    if (current === "Save" && config?.hotkey.save_vk === 0x77) {
+    const role = f8Role;
+    if (current === "Save" && role !== null) {
       void backend.runningPrograms().then(
-        (programs) => (clash = programs.map((p) => F8_PROGRAMS[p.exe.toLowerCase()]).find(Boolean) ?? null),
+        (programs) => {
+          const program = programs.map((p) => F8_PROGRAMS[p.exe.toLowerCase()]).find(Boolean);
+          clash = program ? { program, role } : null;
+        },
         () => (clash = null),
       );
     } else clash = null;
@@ -333,41 +352,83 @@
     );
   });
 
-  async function testKey() {
+  function setNotice(role: KeyRole, notice: KeyNotice | null) {
+    if (role === "save") keyNotice = notice;
+    else longNotice = notice;
+  }
+
+  /** The key recorder of `role` starts (`on`) or stops listening. A start stops the other recorder and clears the notices of both rows. */
+  function listen(role: KeyRole, on: boolean) {
+    if (on) {
+      listeningRole = role;
+      keyNotice = null;
+      longNotice = null;
+    } else if (listeningRole === role) listeningRole = null;
+  }
+
+  /** `Test` of the row `Key` or `Long key`: the recorder takes the next press of a key of fn8 and does not save. */
+  async function testKey(role: KeyRole = "save") {
     if (!config || testing) return;
-    testing = true;
-    keyNotice = null;
+    listeningRole = null;
+    testing = role;
+    setNotice(role, null);
     try {
-      const result = await backend.testHotkey();
-      keyNotice = result.pressed
-        ? { kind: "ok", title: `${result.key_name} works`, tip: "fn8 received the key and played the save sound." }
-        : { kind: "warning", title: "No key", detail: result.key_name, tip: "If the game runs as administrator, fn8 cannot see the key.", retry: true };
+      const result = await backend.testHotkey(role === "long");
+      setNotice(
+        role,
+        result.pressed
+          ? { kind: "ok", title: `${result.key_name} works`, tip: "fn8 received the key and played the save sound." }
+          : { kind: "warning", title: "No key", detail: result.key_name, tip: "If the game runs as administrator, fn8 cannot see the key.", retry: true },
+      );
     } catch (err) {
       showSnack({ icon: "cross", text: errorText(err) === "the recorder is not running" ? "Not running" : "Failed" });
     }
-    testing = false;
+    testing = null;
   }
 
-  function onCaptureKey(event: KeyboardEvent) {
-    if (!listening) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (event.key === "Escape") {
-      listening = false;
+  /** A key of the key recorder of `role`: a key that the other row uses is refused; a letter or digit alone gets a warning. */
+  function pickKey(role: KeyRole, chord: Chord) {
+    if (!config) return;
+    const { hotkey } = config;
+    const other = role === "save" ? { vk: hotkey.long_vk, mods: hotkey.long_mods } : { vk: hotkey.save_vk, mods: hotkey.save_mods };
+    if (other.vk === chord.vk && other.mods === chord.mods) {
+      setNotice(role, {
+        kind: "error",
+        title: "Same key",
+        detail: chordLabel(chord.vk, chord.mods),
+        tip: role === "save" ? "The long key already uses this key, so pick a different one." : "The save key already uses this key, so pick a different one.",
+      });
       return;
     }
-    const reserved = reservedKeyName(event.code);
-    if (reserved) {
-      keyNotice = { kind: "error", title: "Key not permitted", detail: reserved, tip: "Esc, Enter, Space and Tab control the UI, so fn8 cannot use them." };
-      return;
-    }
-    const vk = codeToVk(event.code);
-    if (vk === null) return;
-    listening = false;
-    keyNotice = isFunctionKey(vk)
-      ? null
-      : { kind: "warning", title: "Game key", detail: vkLabel(vk), tip: "Games and chat use this key, so a function key is safer." };
-    void update((c) => (c.hotkey.save_vk = vk));
+    const mouse = chord.vk === VK_XBUTTON1 || chord.vk === VK_XBUTTON2;
+    setNotice(
+      role,
+      chord.mods === 0 && !mouse && !isFunctionKey(chord.vk)
+        ? { kind: "warning", title: "Game key", detail: chordLabel(chord.vk, chord.mods), tip: "Games and chat use this key, so a function key or Ctrl is safer." }
+        : null,
+    );
+    void update((c) => {
+      if (role === "save") {
+        c.hotkey.save_vk = chord.vk;
+        c.hotkey.save_mods = chord.mods;
+      } else {
+        c.hotkey.long_vk = chord.vk;
+        c.hotkey.long_mods = chord.mods;
+      }
+    });
+  }
+
+  function reservedKey(role: KeyRole, key: string) {
+    setNotice(role, { kind: "error", title: "Key not permitted", detail: key, tip: "Esc, Enter, Space and Tab control the UI, so fn8 cannot use them." });
+  }
+
+  /** `Off` of the row `Long key`: no long key, and the rings keep the clip length again. */
+  function longKeyOff() {
+    longNotice = null;
+    void update((c) => {
+      c.hotkey.long_vk = 0;
+      c.hotkey.long_mods = 0;
+    });
   }
 
   /** Arrow keys move the profile, like the Segmented control. */
@@ -406,8 +467,7 @@
       (err) => console.warn(errorText(err)),
     );
     void backend.storageUsage().then((usage) => (storageFolder = usage.clip_folder));
-    if (startTest) void tick().then(testKey);
-    window.addEventListener("keydown", onCaptureKey, true);
+    if (startTest) void tick().then(() => testKey("save"));
     // Ctrl+Z within 8 s of `Remove`: the model comes back (spec section 18.14, the snackbar `Model removed`).
     const onUndoKey = (event: KeyboardEvent) => {
       if (!(event.ctrlKey && event.key.toLowerCase() === "z") || modelRemovedAt === 0 || event.target instanceof HTMLInputElement) return;
@@ -416,7 +476,6 @@
     };
     window.addEventListener("keydown", onUndoKey);
     return () => {
-      window.removeEventListener("keydown", onCaptureKey, true);
       window.removeEventListener("keydown", onUndoKey);
     };
   });
@@ -460,6 +519,16 @@
     }
     if (output.video_bitrate === null) return "How fn8 encodes each clip.";
     return `How fn8 encodes each clip, now at video ${mbps(output.video_bitrate)} Mbps and ${Math.round(output.predicted_bytes / 1_000_000)} MB of memory.`;
+  });
+  /** The memory of the buffer with the long key at the bitrate of now: the ring keeps the longer of the 2 lengths (fn8::settings::RunSettings::ring_seconds). */
+  const longMemoryTip = $derived.by(() => {
+    if (!config || !output || !encode) return "";
+    const keep = Math.max(config.clip.seconds, config.clip.long_seconds);
+    const { width, height, fps } = output.output;
+    const video = encode.size.kind === "quality" || output.video_bitrate === null ? 2 * MAX_BITS_PER_PIXEL * width * height * fps : output.video_bitrate;
+    const megabytes = Math.round(((video + encode.audio_bitrate) * keep) / 8 / 1_000_000);
+    const length = LONG_LENGTHS.find((option) => option.value === config.clip.long_seconds)?.label ?? clipLength(config.clip.long_seconds);
+    return `About ${megabytes} MB of memory at ${length}.`;
   });
   const sizeTip = $derived.by(() => {
     if (config?.advanced.size_mode === "bitrate" && output) {
@@ -512,6 +581,19 @@
     <div class="setting-name"><span>{name}</span><Help subject={name} text={tip} {up} /></div>
     <div class="setting-control">{@render control()}</div>
   </div>
+{/snippet}
+
+<!-- The info bar under the row `Key` or `Long key`: the last notice of the row, else `F8 clash` for the row whose key is F8 alone. -->
+{#snippet keyInfo(role: KeyRole, notice: KeyNotice | null)}
+  {#if notice}
+    <InfoBar kind={notice.kind} title={notice.title} detail={notice.detail} tip={notice.tip}>
+      {#snippet actions()}
+        {#if notice.retry}<button class="btn" type="button" aria-label={role === "long" ? "Retry long key" : undefined} onclick={() => testKey(role)}>Retry</button>{/if}
+      {/snippet}
+    </InfoBar>
+  {:else if clash?.role === role}
+    <InfoBar kind="warning" title="F8 clash" detail={clash.program} tip="{clash.program} is running and also uses F8, so change the key in one program." />
+  {/if}
 {/snippet}
 
 <div class="settings-body">
@@ -849,26 +931,66 @@
           {/snippet}
           {@render row("Balance", "fn8 makes the game, the voices and the music about equally loud in each saved clip.", balance)}
         {:else if current === "Save"}
+          {@const longOn = c.hotkey.long_vk !== 0}
           {#snippet key()}
-            <span class="keycap" class:keycap--listening={listening || testing} data-content>{vkLabel(c.hotkey.save_vk)}</span>
-            {#if listening}
-              <button class="btn" type="button" onclick={() => (listening = false)}>Cancel<span class="hint">Esc</span></button>
-            {:else}
-              <button class="btn" type="button" disabled={testing} onclick={() => ((listening = true), (keyNotice = null))}>Change</button>
-              <button class="btn" type="button" disabled={testing || !app.status} onclick={testKey}>Test</button>
-            {/if}
-          {/snippet}
-          {@render row("Key", listening ? "Press the new key, or press Esc to cancel." : "The game also receives this key.", key)}
-          {#if keyNotice}
-            {@const n = keyNotice}
-            <InfoBar kind={n.kind} title={n.title} detail={n.detail} tip={n.tip}>
+            <KeyRecorder
+              vk={c.hotkey.save_vk}
+              mods={c.hotkey.save_mods}
+              bind:listening={() => listeningRole === "save", (on) => listen("save", on)}
+              busy={testing === "save"}
+              onpick={(chord) => pickKey("save", chord)}
+              onreserved={(name) => reservedKey("save", name)}
+            >
               {#snippet actions()}
-                {#if n.retry}<button class="btn" type="button" onclick={testKey}>Retry</button>{/if}
+                {#if listeningRole !== "save"}
+                  <button class="btn" type="button" disabled={testing !== null || !app.status} onclick={() => testKey("save")}>Test</button>
+                {/if}
               {/snippet}
-            </InfoBar>
-          {:else if clash}
-            <InfoBar kind="warning" title="F8 clash" detail={clash} tip="{clash} is running and also uses F8, so change the key in one program." />
-          {/if}
+            </KeyRecorder>
+          {/snippet}
+          {@render row("Key", listeningRole === "save" ? "Press a key, Ctrl and a key, or a mouse side button." : "The game also receives this key.", key)}
+          {@render keyInfo("save", keyNotice)}
+          {#snippet longKey()}
+            <KeyRecorder
+              vk={c.hotkey.long_vk}
+              mods={c.hotkey.long_mods}
+              bind:listening={() => listeningRole === "long", (on) => listen("long", on)}
+              busy={testing === "long"}
+              name="long key"
+              onpick={(chord) => pickKey("long", chord)}
+              onreserved={(name) => reservedKey("long", name)}
+            >
+              {#snippet actions()}
+                {#if listeningRole !== "long"}
+                  <!-- The keycap says `Off` while no long key is set, so the button `Off` shows only while one is set. -->
+                  {#if longOn}<button class="btn" type="button" aria-label="Long key off" onclick={longKeyOff}>Off</button>{/if}
+                  <button class="btn" type="button" aria-label="Test long key" disabled={!longOn || testing !== null || !app.status} onclick={() => testKey("long")}
+                    >Test</button
+                  >
+                {/if}
+              {/snippet}
+            </KeyRecorder>
+          {/snippet}
+          {@render row(
+            "Long key",
+            listeningRole === "long" ? "Press a key, Ctrl and a key, or a mouse side button." : "This key saves a longer clip, and the game also receives it.",
+            longKey,
+          )}
+          {@render keyInfo("long", longNotice)}
+          {#snippet longLength()}
+            <Segmented
+              options={LONG_LENGTHS}
+              value={c.clip.long_seconds}
+              aria="Long length"
+              disabled={!longOn}
+              onchange={(value) => update((next) => (next.clip.long_seconds = value))}
+            />
+          {/snippet}
+          {@render row(
+            "Long length",
+            longOn ? `${longMemoryTip} A long clip can be over the size limit, so use Fit in the library.` : "Set a long key first.",
+            longLength,
+          )}
           {#snippet sound()}
             <Switch aria="Sound" checked={c.confirm.sound} onchange={(on) => update((next) => (next.confirm.sound = on))} />
           {/snippet}
@@ -1047,7 +1169,7 @@
             <button class="btn" type="button" disabled={!info?.config_path} onclick={() => backend.openConfig()}>Open</button>
           {/snippet}
           {@render row("Config", "A change applies at once, and fn8 keeps the comments in the file.", configFile)}
-          {@const saveKey = vkLabel(c.hotkey.save_vk)}
+          {@const saveKey = chordLabel(c.hotkey.save_vk, c.hotkey.save_mods)}
           <div class="setting" data-press={press.state}>
             <div class="setting-name"><span>Last {saveKey}</span><Help subject="Last {saveKey}" text={press.tip} /></div>
             <div class="setting-control">

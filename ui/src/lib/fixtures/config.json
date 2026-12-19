@@ -4,7 +4,8 @@
     "limit_bytes": 20000000,
     "profile": "fluid",
     "copy_to_clipboard": true,
-    "resolution": "auto"
+    "resolution": "auto",
+    "long_seconds": 120
   },
   "capture": {
     "mode": "window",
@@ -25,7 +26,10 @@
     "noise_suppression": false
   },
   "hotkey": {
-    "save_vk": 119
+    "save_vk": 119,
+    "save_mods": 0,
+    "long_vk": 0,
+    "long_mods": 0
   },
   "confirm": {
     "sound": true,

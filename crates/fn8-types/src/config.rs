@@ -17,6 +17,22 @@ use crate::media::VideoCodec;
 
 /// Windows virtual-key code of F8, the default save key.
 pub const VK_F8: u16 = 0x77;
+/// Windows virtual-key code of the first mouse side button (`VK_XBUTTON1`, "Mouse 4").
+pub const VK_XBUTTON1: u16 = 0x05;
+/// Windows virtual-key code of the second mouse side button (`VK_XBUTTON2`, "Mouse 5").
+pub const VK_XBUTTON2: u16 = 0x06;
+/// Modifier bit of Ctrl in [`KeyChord::mods`].
+pub const MOD_CTRL: u8 = 1;
+/// Modifier bit of Alt in [`KeyChord::mods`].
+pub const MOD_ALT: u8 = 2;
+/// Modifier bit of Shift in [`KeyChord::mods`].
+pub const MOD_SHIFT: u8 = 4;
+/// Modifier bit of the Windows key in [`KeyChord::mods`].
+pub const MOD_WIN: u8 = 8;
+/// Every modifier bit of [`KeyChord::mods`].
+pub const MOD_ALL: u8 = MOD_CTRL | MOD_ALT | MOD_SHIFT | MOD_WIN;
+/// The lengths in seconds that `clip.long_seconds` offers: 1, 2, 3 and 5 minutes.
+pub const LONG_SECONDS_CHOICES: [u32; 4] = [60, 120, 180, 300];
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -125,6 +141,10 @@ pub struct ClipConfig {
     /// Picture height: `Auto` or a fixed height. The owner (2026-12-06): "1080p60 option
     /// resize option for higher resolution".
     pub resolution: Resolution,
+    /// Length of a clip of the long key (`hotkey.long_vk`), in seconds: one of
+    /// [`LONG_SECONDS_CHOICES`]. Used only while a long key is set: the rings then keep the
+    /// longer of `seconds` and this. Default 120 (WP-MD1).
+    pub long_seconds: u32,
 }
 
 impl Default for ClipConfig {
@@ -135,6 +155,7 @@ impl Default for ClipConfig {
             profile: EncodeProfile::Fluid,
             copy_to_clipboard: true,
             resolution: Resolution::Auto,
+            long_seconds: 120,
         }
     }
 }
@@ -338,16 +359,109 @@ impl AudioConfig {
     }
 }
 
+/// A key with its modifiers, for example `Ctrl+F8`, or a mouse side button (WP-MD1). The save
+/// key, the long key and the later keys (push-to-talk, bookmark) all use it. The default is
+/// no key (`vk` 0).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct KeyChord {
+    /// Windows virtual-key code of the main key: a keyboard key, or [`VK_XBUTTON1`] or
+    /// [`VK_XBUTTON2`] for a mouse side button.
+    pub vk: u16,
+    /// The modifiers that must be down, and no other: [`MOD_CTRL`], [`MOD_ALT`],
+    /// [`MOD_SHIFT`], [`MOD_WIN`]. 0 = none. Other bits are ignored.
+    pub mods: u8,
+}
+
+impl KeyChord {
+    /// The chord of `vk` and `mods` (bits outside [`MOD_ALL`] are dropped).
+    pub const fn new(vk: u16, mods: u8) -> KeyChord {
+        KeyChord {
+            vk,
+            mods: mods & MOD_ALL,
+        }
+    }
+
+    /// True when the main key is a mouse side button.
+    pub const fn is_mouse(&self) -> bool {
+        self.vk == VK_XBUTTON1 || self.vk == VK_XBUTTON2
+    }
+
+    /// The name of the chord: `F8`, `Ctrl+Shift+F8`, `Mouse 4`.
+    pub fn label(&self) -> String {
+        let mut text = String::new();
+        for (bit, name) in [
+            (MOD_CTRL, "Ctrl+"),
+            (MOD_ALT, "Alt+"),
+            (MOD_SHIFT, "Shift+"),
+            (MOD_WIN, "Win+"),
+        ] {
+            if self.mods & bit != 0 {
+                text.push_str(name);
+            }
+        }
+        text.push_str(&key_label(self.vk));
+        text
+    }
+}
+
+/// The name of the Windows virtual-key code `vk`: `F8`, `A`, `7`, `Mouse 4`, `Space`, or
+/// `VK 0x5D` for a key without a name here. The UI has the same table (`vkLabel`).
+pub fn key_label(vk: u16) -> String {
+    match vk {
+        0x70..=0x87 => format!("F{}", vk - 0x6F),
+        0x30..=0x39 | 0x41..=0x5A => char::from(vk as u8).to_string(),
+        VK_XBUTTON1 => "Mouse 4".into(),
+        VK_XBUTTON2 => "Mouse 5".into(),
+        0x20 => "Space".into(),
+        0x2C => "PrintScreen".into(),
+        0x2D => "Insert".into(),
+        0x2E => "Delete".into(),
+        0x91 => "ScrollLock".into(),
+        0x13 => "Pause".into(),
+        _ => format!("VK 0x{vk:02X}"),
+    }
+}
+
+/// The keys of fn8. A file of an earlier build has `save_vk` only: the save key then has no
+/// modifier and no long key is set, so it works as before.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HotkeyConfig {
-    /// Windows virtual-key code of the save key.
+    /// Windows virtual-key code of the save key, or a mouse side button.
     pub save_vk: u16,
+    /// The modifiers of the save key (`MOD_*` bits). 0 = none.
+    pub save_mods: u8,
+    /// Windows virtual-key code of the long key, or 0 = no long key (the default). A press
+    /// saves the last `clip.long_seconds`.
+    pub long_vk: u16,
+    /// The modifiers of the long key (`MOD_*` bits). 0 = none.
+    pub long_mods: u8,
+}
+
+impl HotkeyConfig {
+    /// The save key with its modifiers.
+    pub const fn save_chord(&self) -> KeyChord {
+        KeyChord::new(self.save_vk, self.save_mods)
+    }
+
+    /// The long key with its modifiers, or `None` when no long key is set.
+    pub const fn long_chord(&self) -> Option<KeyChord> {
+        if self.long_vk == 0 {
+            None
+        } else {
+            Some(KeyChord::new(self.long_vk, self.long_mods))
+        }
+    }
 }
 
 impl Default for HotkeyConfig {
     fn default() -> Self {
-        HotkeyConfig { save_vk: VK_F8 }
+        HotkeyConfig {
+            save_vk: VK_F8,
+            save_mods: 0,
+            long_vk: 0,
+            long_mods: 0,
+        }
     }
 }
 
@@ -730,6 +844,37 @@ mod tests {
         c.storage.cap_bytes = Some(50_000_000_000);
         let text = toml::to_string(&c).unwrap();
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), c);
+    }
+
+    #[test]
+    fn old_hotkey_file_keeps_f8_alone_and_no_long_key() {
+        let old: Config =
+            toml::from_str("[hotkey]\nsave_vk = 120 # F9\n[clip]\nseconds = 45\n").unwrap();
+        assert_eq!(old.hotkey.save_chord(), KeyChord::new(0x78, 0));
+        assert_eq!(old.hotkey.long_chord(), None);
+        assert_eq!(old.clip.long_seconds, 120);
+        assert_eq!(Config::default().hotkey.save_chord().label(), "F8");
+    }
+
+    #[test]
+    fn chords_have_labels_and_drop_unknown_modifier_bits() {
+        let c: Config = toml::from_str(
+            "[hotkey]\nsave_vk = 119\nsave_mods = 0xF1\nlong_vk = 6\nlong_mods = 0\n[clip]\nlong_seconds = 300\n",
+        )
+        .unwrap();
+        assert_eq!(c.hotkey.save_chord(), KeyChord::new(VK_F8, MOD_CTRL));
+        assert_eq!(c.hotkey.save_chord().label(), "Ctrl+F8");
+        let long = c.hotkey.long_chord().unwrap();
+        assert!(long.is_mouse());
+        assert_eq!(long.label(), "Mouse 5");
+        assert_eq!(c.clip.long_seconds, 300);
+        let all = KeyChord::new(0x41, MOD_ALL);
+        assert_eq!(all.label(), "Ctrl+Alt+Shift+Win+A");
+        assert_eq!(
+            KeyChord::new(VK_XBUTTON1, MOD_SHIFT).label(),
+            "Shift+Mouse 4"
+        );
+        assert_eq!(key_label(0x5D), "VK 0x5D");
     }
 
     /// An old file without the subtitle keys keeps each of its values, and the 2 new keys

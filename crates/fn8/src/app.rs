@@ -18,7 +18,7 @@ use crossbeam_channel::{Receiver, Sender, select};
 use fn8_capture::{CaptureTarget, SyntheticMode, game_window, qpc_now};
 use fn8_encode::{PipelineStats, RegionTap};
 use fn8_highlights::{ClipPlan, GameDetector, LogOnly, SAMPLE_INTERVAL, Switches, detector_for};
-use fn8_input::{FULLSCREEN_SLACK_PX, GameWatcher, HotkeyListener, Rect};
+use fn8_input::{FULLSCREEN_SLACK_PX, GameWatcher, HotkeyKeys, HotkeyListener, Rect};
 use fn8_library::{Library, LibraryError};
 use fn8_media::{TrackRing, write_tracks};
 use fn8_ring::{PacketRing, RingStats};
@@ -218,7 +218,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     let (event_tx, event_rx) = crossbeam_channel::unbounded();
 
     let (input_tx, input_rx) = crossbeam_channel::unbounded();
-    let hotkey = HotkeyListener::start(settings.save_vk, input_tx)
+    let hotkey = HotkeyListener::start(hotkeys(&settings), input_tx)
         .context("the save key listener does not start")?;
     // Unbounded: the watcher drops events when a bounded channel is full.
     let (game_tx, game_rx) = crossbeam_channel::unbounded();
@@ -349,6 +349,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         ipc,
         last_sent: None,
         hotkey_test_until: None,
+        hotkey_test_long: false,
         presses: PressLog::default(),
         pending_rebuild: false,
         retry_at: None,
@@ -757,9 +758,26 @@ fn print_start(settings: &RunSettings, label: &str, recorder: &Recorder) {
     );
     say!(
         "Press {} to save the last {} s.",
-        key_name(settings.save_vk),
+        settings.save_key.label(),
         settings.seconds
     );
+    if let Some(long) = settings.long_key {
+        say!(
+            "Press {} to save the last {} s (long key).",
+            long.label(),
+            settings.long_seconds
+        );
+    }
+    say!("{}", ring_line(settings, recorder));
+}
+
+/// The line of the memory of the packet ring: its length ([`RunSettings::ring_seconds`]) at
+/// the bitrate of `recorder`. A long key of 5 min at 50 MB or an Advanced bitrate can hold
+/// several hundred MB.
+fn ring_line(settings: &RunSettings, recorder: &Recorder) -> String {
+    let seconds = settings.ring_seconds();
+    let megabytes = recorder.stream_bytes_per_second() * u64::from(seconds) / 1_000_000;
+    format!("The buffer keeps {seconds} s of video: about {megabytes} MB of memory.")
 }
 
 /// `window` or `monitor`.
@@ -781,11 +799,11 @@ enum BufferTarget {
     Game(ArmedGame),
 }
 
-/// `F8` for 0x77, else the key code.
-fn key_name(vk: u16) -> String {
-    match vk {
-        0x70..=0x87 => format!("F{}", vk - 0x6F),
-        _ => format!("the key with code 0x{vk:02X}"),
+/// The keys of `settings` for the listener: the save key and the long key.
+fn hotkeys(settings: &RunSettings) -> HotkeyKeys {
+    HotkeyKeys {
+        save: settings.save_key,
+        long: settings.long_key,
     }
 }
 
@@ -793,7 +811,11 @@ fn key_name(vk: u16) -> String {
 /// highlights) to the Win32 main loop.
 enum MainEvent {
     CtrlC,
-    SaveKey(Ticks),
+    /// A press of the save key, or of the long key (`long`), at `time`.
+    SaveKey {
+        time: Ticks,
+        long: bool,
+    },
     Game(GameEvent),
     SaveDone(SaveReport),
     Ipc(IpcInput),
@@ -931,16 +953,21 @@ impl PressTarget for SaveKeyPress<'_> {
             .then(|| self.ctrl.buffer_name.clone())
     }
 
-    fn take_key_test(&mut self) -> bool {
-        self.ctrl.hotkey_test_until.take().is_some()
+    fn take_key_test(&mut self, long: bool) -> bool {
+        if self.ctrl.hotkey_test_until.is_some() && self.ctrl.hotkey_test_long == long {
+            self.ctrl.hotkey_test_until = None;
+            true
+        } else {
+            false
+        }
     }
 
     fn key_test_pressed(&mut self) {
         self.ctrl.send_event(Event::HotkeyPressed);
     }
 
-    fn request_save(&mut self, press: Ticks) -> SaveStart {
-        self.ctrl.request_save(press)
+    fn request_save(&mut self, press: Ticks, long: bool) -> SaveStart {
+        self.ctrl.request_save(press, long)
     }
 
     fn save_while_off(&mut self) {
@@ -983,8 +1010,10 @@ struct LiveController {
     ipc: Option<IpcHost>,
     /// The last status sent to the fn8 app.
     last_sent: Option<Status>,
-    /// The end of a running save-key test.
+    /// The end of a running key test.
     hotkey_test_until: Option<Instant>,
+    /// The running key test is the test of the long key (`Request::TestHotkey::long`).
+    hotkey_test_long: bool,
     /// The presses of the save key: the last one goes to the app (`Status::last_press`).
     presses: PressLog,
     /// A reload needs a new recorder, but a save runs: start it after the save.
@@ -1109,7 +1138,7 @@ impl LiveController {
         // The tap is off before the change, so that one detector never gets the pictures of
         // 2 sources; the open groups of the old buffer are saved from its ring.
         self.highlight_flush("a new buffer starts");
-        let ring_margin = self.ring_margin();
+        let ring_margin = self.ring_margin(self.settings.seconds);
         let started = Recorder::start_with_tap(
             RecorderConfig {
                 video,
@@ -1389,14 +1418,16 @@ impl LiveController {
         }
     }
 
-    /// What the ring of a buffer keeps more than the clip length: [`RING_MARGIN`] while
-    /// `Save highlights` is on.
-    fn ring_margin(&self) -> Ticks {
-        if self.settings.highlights.enabled {
+    /// What the ring of a buffer with the clip length `seconds` keeps more than that length:
+    /// the rest of the long length while a long key is set ([`RunSettings::long_margin`]),
+    /// and [`RING_MARGIN`] while `Save highlights` is on.
+    fn ring_margin(&self, seconds: u32) -> Ticks {
+        let highlights = if self.settings.highlights.enabled {
             RING_MARGIN
         } else {
             Ticks::ZERO
-        }
+        };
+        self.settings.long_margin(seconds) + highlights
     }
 
     /// The switches of the settings and the clip length of the running buffer for the clip
@@ -1622,6 +1653,7 @@ impl LiveController {
                 limit_bytes,
                 normalize: self.settings.audio.loudness_step(),
                 balance: self.settings.audio.balance,
+                long: false,
             },
             since: now,
             sounds: self.highlight_sounds.clone(),
@@ -1797,10 +1829,11 @@ impl LiveController {
     /// Starts a save of the clip at `press`: from the running buffer, or right after a switch
     /// from the ring of the old source (`buffer::save_source`). F8 comes first: while an
     /// automatic save runs, the save starts after it (one line says so). While fn8 watches
-    /// the game, the clip rule learns the press, and the clip gets its label later. A drive
-    /// without room for the clip (`disk::DiskWatch::before_save`) starts no save: the error
-    /// sound and one line with the free bytes.
-    fn request_save(&mut self, press: Ticks) -> SaveStart {
+    /// the game, the clip rule learns the press, and the clip gets its label later. `long`:
+    /// a press of the long key, which saves the last `clip.long_seconds` (`SaveTarget::long`).
+    /// A drive without room for the clip (`disk::DiskWatch::before_save`) starts no save: the
+    /// error sound and one line with the free bytes.
+    fn request_save(&mut self, press: Ticks, long: bool) -> SaveStart {
         let live = self
             .recorder
             .as_ref()
@@ -1808,7 +1841,13 @@ impl LiveController {
         let Some(source) = save_source(live, self.previous.as_ref(), press) else {
             return SaveStart::BufferOff;
         };
-        let expected = expected_clip_bytes(source.limit_bytes, source.ring.stats().bytes);
+        // A long clip ignores the size limit (it keeps every GOP), so it can need the whole ring.
+        let ring_bytes = source.ring.stats().bytes;
+        let expected = if long {
+            ring_bytes as u64
+        } else {
+            expected_clip_bytes(source.limit_bytes, ring_bytes)
+        };
         if let SaveCheck::Full { free_bytes } = self.disk.before_save(expected) {
             say!("{}", self.disk.line(free_bytes, expected));
             play_error(&self.sounds, self.settings.volume);
@@ -1824,10 +1863,15 @@ impl LiveController {
             target: SaveTarget {
                 out_dir: self.settings.out_dir.clone(),
                 game_name: source.name,
-                seconds: source.seconds,
+                seconds: if long {
+                    self.settings.long_seconds
+                } else {
+                    source.seconds
+                },
                 limit_bytes: source.limit_bytes,
                 normalize: self.settings.audio.loudness_step(),
                 balance: self.settings.audio.balance,
+                long,
             },
             clipboard: self.settings.clipboard,
             sounds: self.sounds.clone(),
@@ -2116,7 +2160,7 @@ impl LiveController {
                 self.publish_status(tray_model, tray, true);
             }
             Request::SaveNow => {
-                let start = self.request_save(qpc_now());
+                let start = self.request_save(qpc_now(), false);
                 say_save_start(start);
                 if start == SaveStart::BufferOff {
                     self.save_while_off(tray_model, tray);
@@ -2128,8 +2172,9 @@ impl LiveController {
                     self.send_event(Event::Error { message });
                 }
             }
-            Request::TestHotkey => {
+            Request::TestHotkey { long } => {
                 self.hotkey_test_until = Some(Instant::now() + HOTKEY_TEST);
+                self.hotkey_test_long = long;
             }
             Request::CancelHotkeyTest => self.hotkey_test_until = None,
             Request::Quit => {
@@ -2161,7 +2206,7 @@ impl LiveController {
         if plan.save_key
             && let Some(hotkey) = &self.hotkey
         {
-            hotkey.set_key(new.save_vk);
+            hotkey.set_keys(hotkeys(&new));
         }
         if let Some(GameCommand::Disarm(game)) =
             self.games.set_games(new.games.clone(), Instant::now())
@@ -2203,17 +2248,21 @@ impl LiveController {
                 .set_folder(self.settings.out_dir.clone(), Instant::now());
         }
         self.highlight_sounds = highlight_sounds(&self.settings, self.sounds.as_ref());
+        if (highlights_changed || plan.ring_length)
+            && let Some(rec) = &self.recorder
+        {
+            // The ring of the running buffer follows the switch `Save highlights` and the long
+            // key at once: a longer length keeps its packets until it holds the new length, so
+            // a clip of this buffer does not lose its first seconds; a shorter one drops the
+            // oldest GOPs.
+            let seconds = rec.config().seconds;
+            rec.ring()
+                .set_clip_length(Ticks::from_secs(i64::from(seconds)) + self.ring_margin(seconds));
+        }
         if highlights_changed {
             // `[highlights]` applies at once: no new recorder, no new pipeline. A new cap
-            // applies at the next automatic save. The ring of the running buffer follows the
-            // switch `Save highlights`: turned on, it keeps its packets until it holds the
-            // margin too, so a clip of this buffer does not lose its first seconds.
+            // applies at the next automatic save.
             say!("{}", highlights_start_line(&self.settings));
-            if let Some(rec) = &self.recorder {
-                rec.ring().set_clip_length(
-                    Ticks::from_secs(i64::from(rec.config().seconds)) + self.ring_margin(),
-                );
-            }
             self.send_rule();
             if let Some(line) =
                 self.detection
@@ -2225,11 +2274,22 @@ impl LiveController {
             self.apply_work();
         }
         say!(
-            "Config reloaded: clip {} s, {}, save key {}.",
+            "Config reloaded: clip {} s, {}, save key {}, {}.",
             self.settings.seconds,
             self.settings.size_text(),
-            key_name(self.settings.save_vk)
+            self.settings.save_key.label(),
+            match self.settings.long_key {
+                Some(long) => format!(
+                    "long key {} ({} s)",
+                    long.label(),
+                    self.settings.long_seconds
+                ),
+                None => "no long key".to_owned(),
+            }
         );
+        if let Some(rec) = &self.recorder {
+            say!("{}", ring_line(&self.settings, rec));
+        }
         let fx = tray_model.set_context(TooltipContext {
             seconds: self.settings.seconds,
             limit_bytes: self.settings.limit_bytes(),
@@ -2460,15 +2520,22 @@ fn main_loop(
                     ctrl.end = Some(Ending::Quit);
                     return;
                 }
-                MainEvent::SaveKey(time) => {
-                    let key = key_name(ctrl.settings.save_vk);
-                    let mut target = SaveKeyPress {
-                        ctrl: &mut *ctrl,
-                        tray_model: &mut *tray_model,
-                        tray,
+                MainEvent::SaveKey { time, long } => {
+                    let key = if long {
+                        ctrl.settings.long_key
+                    } else {
+                        Some(ctrl.settings.save_key)
                     };
-                    let line = on_save_key(&mut target, &key, time, unix_ms());
-                    say!("{line}");
+                    // A press of a long key that a reload just turned off has no key: no line.
+                    if let Some(key) = key {
+                        let mut target = SaveKeyPress {
+                            ctrl: &mut *ctrl,
+                            tray_model: &mut *tray_model,
+                            tray,
+                        };
+                        let line = on_save_key(&mut target, &key.label(), long, time, unix_ms());
+                        say!("{line}");
+                    }
                 }
                 MainEvent::Game(event) => {
                     let cmd = ctrl.games.on_event(&event, Instant::now());
@@ -2578,7 +2645,7 @@ fn main_loop(
         if ctrl.save_at.is_some_and(|at| now >= at) && !ctrl.auto_saved && ctrl.recorder.is_some() {
             ctrl.auto_saved = true;
             say!("--save-after: saving now.");
-            say_save_start(ctrl.request_save(qpc_now()));
+            say_save_start(ctrl.request_save(qpc_now(), false));
         }
 
         if ctrl.stop_at.is_some_and(|at| now >= at) {
@@ -2900,7 +2967,11 @@ impl WakeBridge {
                         }
                         recv(input_rx) -> msg => match msg {
                             Ok(InputEvent::SaveKey { time }) => {
-                                let _ = event_tx.send(MainEvent::SaveKey(time));
+                                let _ = event_tx.send(MainEvent::SaveKey { time, long: false });
+                                wake.signal();
+                            }
+                            Ok(InputEvent::LongKey { time }) => {
+                                let _ = event_tx.send(MainEvent::SaveKey { time, long: true });
                                 wake.signal();
                             }
                             Err(_) => break,
@@ -3552,6 +3623,7 @@ mod tests {
                 limit_bytes: Some(20_000_000),
                 normalize: false,
                 balance: false,
+                long: false,
             },
             since: last,
             sounds: None,
@@ -3666,6 +3738,7 @@ mod tests {
             limit_bytes: Some(20_000_000),
             normalize: false,
             balance: false,
+            long: false,
         };
         let (mut saved, _meta) =
             save_clip_file(&ring, &tracks_ring, &target, press, false).unwrap();

@@ -117,10 +117,11 @@ pub fn save_now(state: State<'_, AppState>) -> CommandResult<()> {
     text(state.backend().save_now())
 }
 
-/// Wait for one press of the save key. The recorder does not save on it.
+/// Wait for one press of the save key, or of the long key when `long`. The recorder does not
+/// save on it.
 #[tauri::command(async)]
-pub fn test_hotkey(state: State<'_, AppState>) -> CommandResult<HotkeyTestResult> {
-    text(state.backend().test_hotkey())
+pub fn test_hotkey(state: State<'_, AppState>, long: bool) -> CommandResult<HotkeyTestResult> {
+    text(state.backend().test_hotkey(long))
 }
 
 /// True if the first-run screen must show.

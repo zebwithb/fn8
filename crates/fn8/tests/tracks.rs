@@ -62,6 +62,7 @@ fn target(dir: &Path, seconds: u32) -> SaveTarget {
         limit_bytes: Some(LIMIT),
         normalize: true,
         balance: false,
+        long: false,
     }
 }
 

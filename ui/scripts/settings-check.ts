@@ -13,6 +13,9 @@
 //    tooltip. A second click undoes it. With Source Off and Microphone off, both are disabled.
 // 6. Settings > App: Motion below Theme, on by default, and its tokens.
 // 7. Settings > App: Preview below Motion (WP-MD3), on by default; off writes `ui.preview` only.
+// 8. Settings > Save (WP-MD1): one key recorder listens at a time. `Change` of `Key`, then `Change
+//    long key`: only `Long key` listens, `Test` of `Key` shows again, and one press sets only the
+//    long key. `Test` of `Key` hides while `Key` listens. The help of `Long length` names the memory.
 // No page error and no console error. Run: bun run settings-check. Exit code 1 on a failure.
 
 import { resolve } from "node:path";
@@ -218,6 +221,29 @@ try {
   await previewSwitch.check({ force: true });
   await page.waitForFunction(async () => (await window.fn8Mock!.readConfig()).ui.preview === true);
   console.log("settings-check: App, Preview below Motion, on by default, off and on write only ui.preview");
+
+  // 8. Settings > Save: one listening key recorder.
+  await page.evaluate(() => (location.hash = "#/settings/save"));
+  await page.locator(".settings-group[aria-label=Save] .setting").first().waitFor();
+  const saveTest = page.getByRole("button", { name: "Test", exact: true });
+  const cancels = page.getByRole("button", { name: /^Cancel/ });
+  await page.getByRole("button", { name: "Change", exact: true }).click();
+  expect((await cancels.count()) === 1, `Key listens: ${await cancels.count()} Cancel buttons`);
+  expect((await saveTest.count()) === 0, "Key listens: its Test button shows");
+  await page.getByRole("button", { name: "Change long key" }).click();
+  expect((await cancels.count()) === 1, `Long key listens: ${await cancels.count()} Cancel buttons`);
+  expect((await page.getByRole("button", { name: "Cancel long key" }).count()) === 1, "Long key does not listen");
+  expect((await saveTest.count()) === 1, "Key stopped: its Test button is gone");
+  const keysBefore = (await config(page)).hotkey;
+  await page.keyboard.press("Control+F9");
+  await page.waitForFunction(async () => (await window.fn8Mock!.readConfig()).hotkey.long_vk === 0x78);
+  const keysAfter = (await config(page)).hotkey;
+  expect(keysAfter.save_vk === keysBefore.save_vk && keysAfter.save_mods === keysBefore.save_mods, `the press also changed the save key: ${JSON.stringify(keysAfter)}`);
+  expect(keysAfter.long_mods === 1, `long key mods ${keysAfter.long_mods}, not Ctrl`);
+  expect((await cancels.count()) === 0, "a recorder still listens after the press");
+  const memoryTip = await tooltip(page, "Long length");
+  expect(/^About \d+ MB of memory at 2 min\./.test(memoryTip), `Long length tooltip: ${memoryTip}`);
+  console.log(`settings-check: Save, one key recorder at a time, Ctrl+F9 set only the long key, "${memoryTip.split(".")[0]}"`);
 } catch (err) {
   failures.push(`step: ${err instanceof Error ? err.message.split("\n")[0] : String(err)}`);
 } finally {
