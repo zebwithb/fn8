@@ -559,7 +559,7 @@ Section 10.6 gives the tooltip of each row.
 | Audio | `Microphone` | Switch | `audio.microphone` |
 | Audio | `Mic device` | Select: `Default · <name>`, then each active input device by its full Windows name. Disabled while `Microphone` is off. A saved device that is not connected shows a warning mark and `Missing`. | `audio.microphone_device` (new, WP-A5) |
 | Audio | `Noise filter` | Switch. Disabled while `Microphone` is off. | `audio.noise_suppression` (new, WP-MD4) |
-| Audio | `Push to talk` | The key recorder of `Key` (WP-MD1): the key or `Off`, `Change`, then `Off` (only while a key is set) and `Test`. Disabled while `Microphone` is off. A key on the main key of the save key or of the long key shows the info bar `Same key`. While a key is set and up, the row `Mic level` shows `Held` (gray, no mark). | `audio.push_to_talk_vk`, `audio.push_to_talk_mods` (new, WP-MD5) |
+| Audio | `Push to talk` | The key recorder of `Key` (WP-MD1): the key or `Off`, `Change`, then `Off` (only while a key is set) and `Test`. Disabled while `Microphone` is off. A key on the main key of the save key, the long key or the mark key shows the info bar `Same key`. While a key is set and up, the row `Mic level` shows `Held` (gray, no mark). | `audio.push_to_talk_vk`, `audio.push_to_talk_mods` (new, WP-MD5) |
 | Audio | `Loudness` | Switch | `audio.normalize` (new) |
 | Audio | `Balance` | Switch | `audio.balance` (new, WP-A8) |
 | Save | `Key` | The key, `Change`, `Test` | `hotkey.save_vk` |
@@ -5508,7 +5508,7 @@ Medal has a key that marks a moment in the recording, and its editor shows the m
 
 1. The row comes after `Long length`. It is the key recorder of the rows `Key` and `Long key`: the keycap, `Change`, and while a key is set `Off`, then `Test`. The keycap says `Off` while no key is set (the default).
 2. `Change`: the same rules as `Key` (section 7.2, rule 5). One key recorder listens at a time.
-3. A key that the save key or the long key already uses is refused: the info bar `Same key` with the key, and the tooltip `The save key already uses this key, so pick a different one.` (or `long key`). The rows `Key` and `Long key` refuse the mark key the same way.
+3. A key that another key of fn8 already uses is refused: the info bar `Same key` with the key, and the tooltip `The save key already uses this key, so pick a different one.` (or `The long key`, `Push to talk`). The save key and the long key clash with the mark key on the same chord; push to talk clashes on the same main key, whatever the modifiers. The rows `Key`, `Long key` and `Push to talk` refuse the mark key the same way. A modifier key alone (Ctrl, Alt, Shift, Win) is never the mark key or the push-to-talk key.
 4. `Test`: the recorder takes the next press of the mark key and does not mark. The info bar is the one of `Key` (`Ctrl+F9 works`, or `No key` with `Retry`).
 5. The info bar `F8 clash` shows below the row whose key is F8 alone.
 
