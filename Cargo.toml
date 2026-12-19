@@ -53,6 +53,11 @@ tauri-build = "2.8.0"
 # have an exact pin and change together, on purpose.
 gpui = "=0.3.0"
 gpui_platform = "=0.3.0"
+# For GPUI: `image` is the frame type that GPUI takes for a picture (the player writes a decoded
+# frame straight into it, WP-GP1F), the version that gpui 0.3.0 builds. `unicode-segmentation`
+# moves the caret of the text input by what the user sees as 1 character (WP-GP0F).
+image = { version = "0.25", default-features = false }
+unicode-segmentation = "1.13"
 embed-resource = "3.0.12"
 # Online updates from GitHub Releases (WP-UP3): HTTPS download and a signed manifest.
 ureq = "3.6.0"
