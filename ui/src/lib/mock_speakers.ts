@@ -177,6 +177,7 @@ export function teamClip(root: string): ClipMeta {
       { id: "discord", title: "Discord", channels: 2 },
       { id: "mic", title: "Mic", channels: 1 },
     ],
+    bookmarks: [],
     edited: null,
     last_target: null,
   };

@@ -33,6 +33,7 @@
         "channels": 1
       }
     ],
+    "bookmarks": [],
     "edited": null,
     "last_target": null
   },
@@ -60,6 +61,7 @@
         "channels": 1
       }
     ],
+    "bookmarks": [],
     "edited": null,
     "last_target": null
   },
@@ -82,6 +84,7 @@
         "channels": 2
       }
     ],
+    "bookmarks": [],
     "edited": null,
     "last_target": null
   },
@@ -98,6 +101,7 @@
     "favorite": false,
     "title": "Ceiling shot",
     "tracks": [],
+    "bookmarks": [],
     "edited": null,
     "last_target": null
   },
@@ -135,6 +139,7 @@
         "channels": 1
       }
     ],
+    "bookmarks": [],
     "edited": null,
     "last_target": null
   },
@@ -151,6 +156,7 @@
     "favorite": false,
     "title": null,
     "tracks": [],
+    "bookmarks": [],
     "edited": null,
     "last_target": null
   },
@@ -167,6 +173,7 @@
     "favorite": false,
     "title": null,
     "tracks": [],
+    "bookmarks": [],
     "edited": null,
     "last_target": null
   },
@@ -183,6 +190,7 @@
     "favorite": false,
     "title": "Double save",
     "tracks": [],
+    "bookmarks": [],
     "edited": null,
     "last_target": null
   },
@@ -199,6 +207,7 @@
     "favorite": true,
     "title": "Flip reset shot",
     "tracks": [],
+    "bookmarks": [],
     "edited": null,
     "last_target": null
   },
@@ -215,6 +224,7 @@
     "favorite": false,
     "title": "Widow 4k",
     "tracks": [],
+    "bookmarks": [],
     "edited": null,
     "last_target": null
   },
@@ -231,6 +241,7 @@
     "favorite": false,
     "title": null,
     "tracks": [],
+    "bookmarks": [],
     "edited": null,
     "last_target": null
   },
@@ -247,6 +258,7 @@
     "favorite": false,
     "title": "Flick",
     "tracks": [],
+    "bookmarks": [],
     "edited": null,
     "last_target": null
   },
@@ -263,6 +275,7 @@
     "favorite": false,
     "title": null,
     "tracks": [],
+    "bookmarks": [],
     "edited": null,
     "last_target": null
   },
@@ -279,6 +292,7 @@
     "favorite": false,
     "title": "Pinch shot from midfield",
     "tracks": [],
+    "bookmarks": [],
     "edited": null,
     "last_target": null
   },
@@ -295,6 +309,7 @@
     "favorite": false,
     "title": "No-scope shot",
     "tracks": [],
+    "bookmarks": [],
     "edited": null,
     "last_target": null
   }

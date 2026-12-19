@@ -859,6 +859,8 @@ impl Backend for RealBackend {
                     title: source.title.clone(),
                     // An export has one mixed track and no tracks file (spec section 6.14).
                     tracks: Vec::new(),
+                    // The marks of the source count from its start, not from the export.
+                    bookmarks: Vec::new(),
                 };
                 library.add(&clip)?;
                 clip.path
@@ -1326,15 +1328,11 @@ impl RecorderLink {
         }
     }
 
-    /// Ask the recorder for one press of the save key, the long key or the push-to-talk key
-    /// (`key`). `true`: it came.
+    /// Ask the recorder for one press of `key` (for the push-to-talk key: its next key-down).
+    /// `true`: it came.
     fn test_hotkey(&self, key: TestKey) -> Result<bool, BackendError> {
         let presses = lock(&self.shared.0).hotkey_presses;
-        self.send(&match key {
-            TestKey::Save => Request::TestHotkey { long: false },
-            TestKey::Long => Request::TestHotkey { long: true },
-            TestKey::Talk => Request::TestTalkKey,
-        })?;
+        self.send(&Request::TestHotkey { key })?;
         let (mutex, answer) = &*self.shared;
         let pressed = {
             let (state, _) = answer
@@ -1580,6 +1578,7 @@ mod tests {
                 favorite: false,
                 title: title.map(str::to_string),
                 tracks: Vec::new(),
+                bookmarks: Vec::new(),
             };
         vec![
             clip(
@@ -2536,6 +2535,7 @@ mod tests {
             favorite: false,
             title: None,
             tracks: Vec::new(),
+            bookmarks: Vec::new(),
         };
         library.add_highlight(&meta, label, marks).unwrap();
         path
@@ -3013,6 +3013,7 @@ mod tests {
                 favorite: false,
                 title: None,
                 tracks: Vec::new(),
+                bookmarks: Vec::new(),
             };
             library.add(&clip).unwrap();
         }
@@ -3034,6 +3035,7 @@ mod tests {
                 favorite: false,
                 title: None,
                 tracks: Vec::new(),
+                bookmarks: Vec::new(),
             };
             library
                 .add_highlight(&clip, HighlightLabel::Kill, &[])

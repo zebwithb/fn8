@@ -107,9 +107,9 @@ pub trait Backend: Send + Sync {
     /// Ask the recorder to save the current ring buffer immediately.
     fn save_now(&self) -> Result<(), BackendError>;
 
-    /// Run a key test for the save key, the long key or the push-to-talk key (`key`). The
-    /// recorder takes the next press of that key as the test press (for the push-to-talk key:
-    /// its next key-down).
+    /// Run a key test for `key`: the save key, the long key, the push-to-talk key or the mark
+    /// key. The recorder takes the next press of that key as the test press (for the
+    /// push-to-talk key: its next key-down).
     fn test_hotkey(&self, key: TestKey) -> Result<HotkeyTestResult, BackendError>;
 
     /// Return whether the first-run wizard should be shown.
@@ -407,8 +407,8 @@ pub trait Backend: Send + Sync {
     }
 }
 
-/// The key that a key test checks. An error when the long key or the push-to-talk key is
-/// tested while it is not set.
+/// The key that a key test checks. An error when the long key, the push-to-talk key or the
+/// mark key is tested while it is not set.
 pub(crate) fn key_to_test(config: &Config, key: TestKey) -> Result<KeyChord, BackendError> {
     match key {
         TestKey::Save => Ok(config.hotkey.save_chord()),
@@ -420,6 +420,10 @@ pub(crate) fn key_to_test(config: &Config, key: TestKey) -> Result<KeyChord, Bac
             .audio
             .talk_chord()
             .ok_or_else(|| BackendError::InvalidInput("no push-to-talk key is set".into())),
+        TestKey::Bookmark => config
+            .hotkey
+            .bookmark_chord()
+            .ok_or_else(|| BackendError::InvalidInput("no mark key is set".into())),
     }
 }
 
@@ -1435,6 +1439,8 @@ impl MockState {
                 .or_else(|| Some(format!("{stem} ({suffix})"))),
             // An export has one mixed track and no tracks file (spec section 6.14).
             tracks: Vec::new(),
+            // The marks of the source count from its start, not from the start of the export.
+            bookmarks: Vec::new(),
         }
     }
 
@@ -1651,6 +1657,7 @@ pub fn sample_clips(root: &Path) -> Vec<ClipMeta> {
         favorite,
         title: title.map(str::to_string),
         tracks: Vec::new(),
+        bookmarks: Vec::new(),
     };
     let mut clips = vec![
         sample(

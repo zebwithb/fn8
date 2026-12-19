@@ -116,6 +116,7 @@
     oncolumns,
     marks = [],
     onmark,
+    bookmarks = [],
     workspace = null,
     actions,
   }: {
@@ -158,6 +159,8 @@
     marks?: HighlightMark[];
     /** A click on a mark: the playhead goes to the highlight. */
     onmark?: (ms: number) => void;
+    /** The presses of the mark key in the clip (WP-MD6), ms from its start: a short tick above the video for each. A click moves the playhead there (`onmark`). */
+    bookmarks?: number[];
     /** The workspace `Subtitles` (section 22.4), or `null`: the timeline of the tab `Export`. */
     workspace?: WorkspaceView | null;
     actions?: WorkspaceActions;
@@ -780,6 +783,21 @@
     {/each}
     {#each kept as part (part.start_ms)}
       <div class="kept" style:left={percent(part.start_ms)} style:width={percent(part.end_ms - part.start_ms)}></div>
+    {/each}
+    <!-- After `.tl-drop` and `.kept`: a removed range does not dim a mark. Out of the tab order (up to 64 marks; B and Shift+B reach them). -->
+    {#each bookmarks as at, index (index)}
+      <button
+        class="bookmark-tick"
+        type="button"
+        tabindex="-1"
+        style:left={percent(at)}
+        aria-label="Mark at {clock(at)}"
+        title="Mark · {clock(at)}"
+        onclick={(event) => {
+          event.currentTarget.blur();
+          onmark?.(at);
+        }}
+      ></button>
     {/each}
     <div class="selection" style:left={percent(edits.start_ms)} style:right={percent(durationMs - edits.end_ms)}>
       <div

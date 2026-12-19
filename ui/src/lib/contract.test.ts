@@ -387,6 +387,7 @@ const clipMeta = object<ClipMeta>({
   tracks: array(
     object<TrackInfo>({ id: oneOf("game", "discord", "music", "mic"), title: oneOf("Game", "Discord", "Music", "Mic"), channels: uint }),
   ),
+  bookmarks: array(uint),
   edited: nullable(object<EditedVersion>({ path: str, up_to_date: bool, original: fileFacts, target: nullable(exportTarget) })),
   last_target: nullable(exportTarget),
   highlight: optional(object<ClipHighlight>({ label: nullable(highlightLabel), marks: array(highlightMark), listed: bool, kept: bool })),
@@ -533,7 +534,7 @@ const checks = {
       push_to_talk_vk: uint,
       push_to_talk_mods: uint,
     }),
-    hotkey: object<HotkeyConfig>({ save_vk: uint, save_mods: uint, long_vk: uint, long_mods: uint }),
+    hotkey: object<HotkeyConfig>({ save_vk: uint, save_mods: uint, long_vk: uint, long_mods: uint, bookmark_vk: uint, bookmark_mods: uint }),
     confirm: object<ConfirmConfig>({ sound: bool, volume: uint }),
     storage: object<StorageConfig>({ folder: nullable(str), cap_bytes: nullable(uint) }),
     games: object<GamesConfig>({

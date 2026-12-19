@@ -153,10 +153,11 @@ impl HotkeyListener {
     /// Starts the Raw Input listener thread watching `keys`.
     ///
     /// Sends [`InputEvent::SaveKey`] on a press of the save key, [`InputEvent::LongKey`] on a
-    /// press of the long key ([`ChordMatcher`]), and [`InputEvent::TalkDown`] and
-    /// [`InputEvent::TalkUp`] at the edges of the push-to-talk key. While that key is held, a
-    /// check every 1 s closes it when its key-up was lost ([`ChordMatcher::check_talk`]).
-    /// Reads the mouse only while a key is a mouse side button.
+    /// press of the long key and [`InputEvent::BookmarkKey`] on a press of the mark key
+    /// ([`ChordMatcher`]), and [`InputEvent::TalkDown`] and [`InputEvent::TalkUp`] at the edges
+    /// of the push-to-talk key. While that key is held, a check every 1 s closes it when its
+    /// key-up was lost ([`ChordMatcher::check_talk`]). Reads the mouse only while a key is a
+    /// mouse side button.
     pub fn start(keys: HotkeyKeys, tx: Sender<InputEvent>) -> Result<Self, InputError> {
         let shared = Arc::new(AtomicU64::new(keys.pack()));
         let worker_keys = Arc::clone(&shared);
@@ -693,6 +694,7 @@ fn deliver(tx: &Sender<InputEvent>, role: KeyRole) {
         KeyRole::Long => InputEvent::LongKey { time },
         KeyRole::TalkDown => InputEvent::TalkDown { time },
         KeyRole::TalkUp => InputEvent::TalkUp { time },
+        KeyRole::Bookmark => InputEvent::BookmarkKey { time },
     };
     if let Err(err) = tx.try_send(event) {
         tracing::debug!(?err, "could not deliver the key event");
@@ -806,6 +808,7 @@ mod tests {
             save,
             long: None,
             talk: None,
+            bookmark: None,
         });
         let mut feed = |raw: RAWKEYBOARD| parse_raw_keyboard(&raw).and_then(|e| m.feed(e, 0));
         assert_eq!(feed(raw_key(0x41, RI_KEY_MAKE)), None);
@@ -825,6 +828,7 @@ mod tests {
             save: insert,
             long: None,
             talk: None,
+            bookmark: None,
         });
         let mut ctrl = raw_key(0x11, RI_KEY_E0);
         ctrl.MakeCode = 0x1D;
@@ -840,6 +844,7 @@ mod tests {
             save: insert,
             long: Some(KeyChord::new(0x13, MOD_CTRL)),
             talk: None,
+            bookmark: None,
         });
         assert_eq!(feed(&mut m, raw_key(0x13, RI_KEY_E1)), Some(KeyRole::Long));
         assert_eq!(feed(&mut m, raw_key(0x13, RI_KEY_E1)), None);
@@ -859,6 +864,7 @@ mod tests {
             save: KeyChord::new(VK_PAUSE, MOD_CTRL),
             long: None,
             talk: None,
+            bookmark: None,
         });
         let ctrl = parse_raw_keyboard(&raw_key(0x11, RI_KEY_MAKE)).unwrap();
         assert_eq!(m.feed(ctrl, 0), None);
@@ -875,6 +881,7 @@ mod tests {
             save: KeyChord::new(VK_F8, 0),
             long: Some(KeyChord::new(fn8_types::config::VK_XBUTTON2, 0)),
             talk: Some(KeyChord::new(fn8_types::config::VK_XBUTTON1, 0)),
+            bookmark: None,
         });
         let header_len = size_of::<RAWINPUTHEADER>();
         let record = |kind: u32, payload: &[u8]| {
@@ -968,6 +975,7 @@ mod tests {
             save: KeyChord::new(VK_F8, 0),
             long: Some(KeyChord::new(fn8_types::config::VK_XBUTTON1, 0)),
             talk: None,
+            bookmark: None,
         };
         let listener = HotkeyListener::start(keys, tx).expect("HotkeyListener must start");
         let thread = HANDLE(
@@ -1000,6 +1008,7 @@ mod tests {
             save: KeyChord::new(VK_F8, 0),
             long: None,
             talk: None,
+            bookmark: None,
         };
         let listener = HotkeyListener::start(keys, tx).expect("HotkeyListener must start");
         // A mouse side button: the listener reads the mouse, then stops again.
@@ -1007,6 +1016,7 @@ mod tests {
             save: KeyChord::new(VK_F8, 0),
             long: Some(KeyChord::new(fn8_types::config::VK_XBUTTON1, 0)),
             talk: None,
+            bookmark: None,
         };
         listener.set_keys(mouse);
         assert_eq!(listener.keys(), mouse);

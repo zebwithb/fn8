@@ -400,6 +400,7 @@ mod tests {
             favorite: false,
             title: None,
             tracks: Vec::new(),
+            bookmarks: Vec::new(),
         };
         library.add_highlight(&meta, label, &marks).unwrap();
         SavedHighlight {

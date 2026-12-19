@@ -28,7 +28,7 @@ use fn8_types::Ticks;
 use fn8_types::config::{AudioSource, CaptureMode, GamesConfig};
 use fn8_types::events::{GameEvent, InputEvent, RecorderState};
 use fn8_types::highlight::DetectionState;
-use fn8_types::ipc::{BufferHealth, Event, PressResult, Request, Screen, Status};
+use fn8_types::ipc::{BufferHealth, Event, PressResult, Request, Screen, Status, TestKey};
 use fn8_types::tracks::tracks_path;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
@@ -43,6 +43,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     QS_ALLINPUT, TranslateMessage, WM_QUIT,
 };
 
+use crate::bookmarks::{Bookmarks, offsets};
 use crate::buffer::{Previous, save_source};
 use crate::cli::{Args, TestFault, USAGE, restart_args};
 use crate::control::{BufferControl, Shown, Source, mode_of_switch, request};
@@ -86,6 +87,9 @@ use self::tray::{
 
 static SAVED_WAV: &[u8] = include_bytes!("../../../assets/sounds/saved.wav");
 static ERROR_WAV: &[u8] = include_bytes!("../../../assets/sounds/error.wav");
+/// The sound of the mark key (WP-MD6): the save sound 1.5 times higher
+/// (`design/sounds/make_sounds.py`).
+static MARK_WAV: &[u8] = include_bytes!("../../../assets/sounds/mark.wav");
 
 /// Exit code of a second `fn8.exe` while one runs.
 pub const EXIT_ALREADY_RUNNING: u8 = 2;
@@ -348,6 +352,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         failures,
         sounds,
         highlight_sounds,
+        mark_sound: Sounds::new(MARK_WAV, ERROR_WAV),
         device,
         event_tx,
         wake: Arc::clone(&wake),
@@ -357,9 +362,9 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         ipc,
         last_sent: None,
         hotkey_test_until: None,
-        hotkey_test_long: false,
-        hotkey_test_talk: false,
+        hotkey_test_key: TestKey::Save,
         talk,
+        bookmarks: Bookmarks::default(),
         presses: PressLog::default(),
         pending_rebuild: false,
         retry_at: None,
@@ -778,6 +783,9 @@ fn print_start(settings: &RunSettings, label: &str, recorder: &Recorder) {
             settings.long_seconds
         );
     }
+    if let Some(mark) = settings.bookmark_key {
+        say!("Press {} to mark a moment (mark key).", mark.label());
+    }
     say!("{}", ring_line(settings, recorder));
 }
 
@@ -809,13 +817,14 @@ enum BufferTarget {
     Game(ArmedGame),
 }
 
-/// The keys of `settings` for the listener: the save key, the long key and the push-to-talk
-/// key.
+/// The keys of `settings` for the listener: the save key, the long key, the push-to-talk key
+/// and the mark key.
 fn hotkeys(settings: &RunSettings) -> HotkeyKeys {
     HotkeyKeys {
         save: settings.save_key,
         long: settings.long_key,
         talk: settings.audio.talk_chord(),
+        bookmark: settings.bookmark_key,
     }
 }
 
@@ -832,6 +841,10 @@ enum MainEvent {
     /// [`TalkSwitch`]; the main loop runs the key test and sends the status.
     Talk {
         down: bool,
+    },
+    /// A press of the mark key at `time` (WP-MD6).
+    BookmarkKey {
+        time: Ticks,
     },
     Game(GameEvent),
     SaveDone(SaveReport),
@@ -971,15 +984,8 @@ impl PressTarget for SaveKeyPress<'_> {
     }
 
     fn take_key_test(&mut self, long: bool) -> bool {
-        if self.ctrl.hotkey_test_until.is_some()
-            && !self.ctrl.hotkey_test_talk
-            && self.ctrl.hotkey_test_long == long
-        {
-            self.ctrl.hotkey_test_until = None;
-            true
-        } else {
-            false
-        }
+        let key = if long { TestKey::Long } else { TestKey::Save };
+        self.ctrl.take_key_test(key)
     }
 
     fn key_test_pressed(&mut self) {
@@ -1026,6 +1032,10 @@ struct LiveController {
     sounds: Option<Arc<Sounds>>,
     /// The sounds of an automatic save: only with `highlights.sound`.
     highlight_sounds: Option<Arc<Sounds>>,
+    /// The sound of the mark key: [`MARK_WAV`] as its save sound, played only while `sounds`
+    /// is on. `PlaySoundW` plays one sound for each process, so a mark during the save sound
+    /// cuts it (and a save cuts the mark sound).
+    mark_sound: Sounds,
     device: AudioDevice,
     event_tx: Sender<MainEvent>,
     wake: Arc<WakeEvent>,
@@ -1037,16 +1047,17 @@ struct LiveController {
     last_sent: Option<Status>,
     /// The end of a running key test.
     hotkey_test_until: Option<Instant>,
-    /// The running key test is the test of the long key (`Request::TestHotkey::long`).
-    hotkey_test_long: bool,
-    /// The running key test is the test of the push-to-talk key (`Request::TestTalkKey`).
-    hotkey_test_talk: bool,
+    /// The key of the running key test (`Request::TestHotkey`): the save key, the long key,
+    /// the push-to-talk key or the mark key.
+    hotkey_test_key: TestKey,
     /// The push-to-talk state of the microphone (WP-MD5): on while `audio.push_to_talk_vk` is
     /// set, and the key state from the listener. Each live audio capture gates its
     /// microphone with it.
     talk: Arc<TalkSwitch>,
     /// The presses of the save key: the last one goes to the app (`Status::last_press`).
     presses: PressLog,
+    /// The presses of the mark key (WP-MD6): each save takes the ones inside its clip.
+    bookmarks: Bookmarks,
     /// A reload needs a new recorder, but a save runs: start it after the save.
     pending_rebuild: bool,
     /// The next try to start the buffer after the GPU device was lost.
@@ -1704,6 +1715,7 @@ impl LiveController {
             (now - end).as_secs_f64()
         );
         let seconds = u32::try_from((plan.end - plan.start).as_millis() / 1000).unwrap_or(0);
+        let bookmarks = self.bookmarks.presses();
         self.saver.push_auto(AutoJob {
             cut,
             plan,
@@ -1722,6 +1734,7 @@ impl LiveController {
             since: now,
             sounds: self.highlight_sounds.clone(),
             volume: self.settings.volume,
+            bookmarks,
             list: self.list.as_ref().and_then(ListThread::sender),
         });
     }
@@ -1941,6 +1954,7 @@ impl LiveController {
             sounds: self.sounds.clone(),
             volume: self.settings.volume,
             describe: watched,
+            bookmarks: self.bookmarks.presses(),
         });
         match started {
             Some(start) => {
@@ -1968,6 +1982,47 @@ impl LiveController {
         self.send_event(Event::Error {
             message: OFF_MESSAGE.into(),
         });
+    }
+
+    /// Ends a running key test of the app for `key`. True when one ran for that key: the press
+    /// belongs to it, and the app learns of it. A test of another key stays.
+    fn take_key_test(&mut self, key: TestKey) -> bool {
+        if self.hotkey_test_until.is_some() && self.hotkey_test_key == key {
+            self.hotkey_test_until = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// A press of the mark key at `time` (WP-MD6): the key test of the app, or a mark. A mark
+    /// writes no file: it waits in memory for the saves whose clip holds it (no press older
+    /// than the longest ring stays), and plays the mark sound (the save sound 1.5 times higher)
+    /// at half the volume while `Sound` is on. A press while no buffer runs, or of a mark key
+    /// that a reload just turned off, does nothing and stays silent.
+    fn on_bookmark_key(&mut self, time: Ticks) {
+        let Some(key) = self.settings.bookmark_key else {
+            return;
+        };
+        if self.take_key_test(TestKey::Bookmark) {
+            self.send_event(Event::HotkeyPressed);
+            say!(
+                "Mark key {} pressed: the key test of the app took it.",
+                key.label()
+            );
+            return;
+        }
+        // No buffer: nothing to mark, and a press stays silent (a desktop Mouse 4 click).
+        if self.recorder.is_none() {
+            return;
+        }
+        let seconds = self.settings.seconds;
+        let keep = Ticks::from_secs(i64::from(seconds)) + self.ring_margin(seconds);
+        self.bookmarks.push(time, keep);
+        if self.sounds.is_some() {
+            self.mark_sound.play_saved(self.settings.volume / 2);
+        }
+        say!("Mark key {} pressed: the moment is marked.", key.label());
     }
 
     /// Queues `event` for the fn8 app, if one is connected.
@@ -2209,8 +2264,7 @@ impl LiveController {
     /// takes its key-down. The status with the new `mic_held` goes out at the end of the
     /// loop turn.
     fn on_talk(&mut self, down: bool) {
-        if down && self.hotkey_test_until.is_some() && self.hotkey_test_talk {
-            self.hotkey_test_until = None;
+        if down && self.take_key_test(TestKey::Talk) {
             self.send_event(Event::HotkeyPressed);
             say!("Push-to-talk test: fn8 received the key.");
         }
@@ -2249,15 +2303,9 @@ impl LiveController {
                     self.send_event(Event::Error { message });
                 }
             }
-            Request::TestHotkey { long } => {
+            Request::TestHotkey { key } => {
                 self.hotkey_test_until = Some(Instant::now() + HOTKEY_TEST);
-                self.hotkey_test_long = long;
-                self.hotkey_test_talk = false;
-            }
-            Request::TestTalkKey => {
-                self.hotkey_test_until = Some(Instant::now() + HOTKEY_TEST);
-                self.hotkey_test_long = false;
-                self.hotkey_test_talk = true;
+                self.hotkey_test_key = key;
             }
             Request::CancelHotkeyTest => self.hotkey_test_until = None,
             Request::Quit => {
@@ -2293,16 +2341,12 @@ impl LiveController {
         if plan.reopen_library {
             self.library = Arc::new(open_library(&new).map_err(|e| format!("{e:#}"))?);
         }
-        if plan.save_key
-            && let Some(hotkey) = &self.hotkey
-        {
-            hotkey.set_keys(hotkeys(&new));
-        }
+        // The push-to-talk switch follows the new key BEFORE the listener gets it: a key-down of
+        // the new key right after `set_keys` must find the switch on (and an old held key ends
+        // through the listener's `TalkUp`). The listener ignores a key on the main key of
+        // another key, so the switch follows the key that the listener watches.
         let talk_key = hotkeys(&new).talk_key();
         if talk_key != hotkeys(&self.settings).talk_key() {
-            // A new key starts up (the listener ends a held old key too); no key is off. The
-            // listener ignores a key on the main key of the save key or of the long key, so the
-            // switch follows the key that the listener watches.
             self.talk.reset(talk_key.is_some());
             say!(
                 "Push to talk: {}.",
@@ -2312,6 +2356,15 @@ impl LiveController {
                     (None, None) => "off".to_owned(),
                 }
             );
+        }
+        if plan.save_key
+            && let Some(hotkey) = &self.hotkey
+        {
+            hotkey.set_keys(hotkeys(&new));
+        }
+        // The mark key off: its presses go, so no later save shows them.
+        if new.bookmark_key.is_none() {
+            self.bookmarks = Bookmarks::default();
         }
         if let Some(GameCommand::Disarm(game)) =
             self.games.set_games(new.games.clone(), Instant::now())
@@ -2380,7 +2433,7 @@ impl LiveController {
             self.apply_work();
         }
         say!(
-            "Config reloaded: clip {} s, {}, save key {}, {}.",
+            "Config reloaded: clip {} s, {}, save key {}, {}, {}.",
             self.settings.seconds,
             self.settings.size_text(),
             self.settings.save_key.label(),
@@ -2391,6 +2444,10 @@ impl LiveController {
                     self.settings.long_seconds
                 ),
                 None => "no long key".to_owned(),
+            },
+            match self.settings.bookmark_key {
+                Some(mark) => format!("mark key {}", mark.label()),
+                None => "no mark key".to_owned(),
             }
         );
         if let Some(rec) = &self.recorder {
@@ -2644,6 +2701,7 @@ fn main_loop(
                     }
                 }
                 MainEvent::Talk { down } => ctrl.on_talk(down),
+                MainEvent::BookmarkKey { time } => ctrl.on_bookmark_key(time),
                 MainEvent::Game(event) => {
                     let cmd = ctrl.games.on_event(&event, Instant::now());
                     ctrl.say_game_notes();
@@ -3093,6 +3151,10 @@ impl WakeBridge {
                                 let _ = event_tx.send(MainEvent::Talk { down: false });
                                 wake.signal();
                             }
+                            Ok(InputEvent::BookmarkKey { time }) => {
+                                let _ = event_tx.send(MainEvent::BookmarkKey { time });
+                                wake.signal();
+                            }
                             Err(_) => break,
                         },
                         recv(game_rx) -> msg => match msg {
@@ -3388,6 +3450,8 @@ struct SaveJob {
     volume: u8,
     /// fn8 watched the game at the press: the clip gets its label and its marks.
     describe: bool,
+    /// The presses of the mark key at the request (WP-MD6): the clip keeps those inside it.
+    bookmarks: Vec<Ticks>,
 }
 
 impl SaveJob {
@@ -3402,7 +3466,7 @@ impl SaveJob {
             self.press,
             self.wait,
         );
-        let (mut clip, meta) = match saved {
+        let (mut clip, mut meta) = match saved {
             Ok(pair) => pair,
             Err(e) => {
                 let reason = format!("{e:#}");
@@ -3417,6 +3481,7 @@ impl SaveJob {
                 return (report, true);
             }
         };
+        meta.bookmarks = offsets(&self.bookmarks, clip.start, clip.duration);
         let (mut report, failed) = finish_f8_save(
             &clip,
             || self.confirm(&clip),
@@ -3608,6 +3673,8 @@ struct AutoJob {
     volume: u8,
     /// The list thread: the replace and the cap after a whole save.
     list: Option<Sender<ListJob>>,
+    /// The presses of the mark key when the plan arrived (WP-MD6).
+    bookmarks: Vec<Ticks>,
 }
 
 impl AutoJob {
@@ -3623,6 +3690,7 @@ impl AutoJob {
             &self.library,
             &self.target,
             self.since,
+            &self.bookmarks,
         );
         let saved = match saved {
             Ok(AutoSaved::Saved { clip, mut saved }) => {
@@ -3760,12 +3828,58 @@ mod tests {
             sounds: None,
             volume: 0,
             list: Some(list_tx),
+            bookmarks: Vec::new(),
         };
         let tracks = TracksSender::from_fn(|_| {});
         let reason = job.run(&tracks).expect("the save fails");
         assert!(reason.contains("cannot make the folder"), "{reason}");
         assert!(list_rx.try_recv().is_err(), "no replace and no cap");
         assert!(library.all_highlights().unwrap().is_empty());
+    }
+
+    /// WP-MD6: an F8 save (`SaveJob`) writes the presses of the mark key inside its file to the
+    /// library row, in ms from its first frame; a press before the buffer stays out.
+    #[test]
+    fn an_f8_save_writes_its_marks_to_the_library_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Arc::new(Library::open(&dir.path().join("lib.db"), dir.path()).unwrap());
+        let (ring, tracks, last) = crate::save::tests::make_quiet_ring_clip(4);
+        let inside = last - Ticks::from_secs(2);
+        let job = SaveJob {
+            ring: Arc::new(ring),
+            tracks: Arc::new(tracks),
+            press: last,
+            wait: false,
+            library: Arc::clone(&library),
+            target: SaveTarget {
+                out_dir: dir.path().to_path_buf(),
+                game_name: "Valorant".into(),
+                seconds: 30,
+                limit_bytes: Some(20_000_000),
+                normalize: false,
+                balance: false,
+                long: false,
+            },
+            clipboard: false,
+            sounds: None,
+            volume: 0,
+            describe: false,
+            bookmarks: vec![last - Ticks::from_secs(60), inside],
+        };
+        let (report, failed) = job.run(&TracksSender::from_fn(|_| {}));
+        assert!(!failed, "{:?}", report.error);
+        let (path, _) = report.clip.expect("a clip");
+        let row = library.get(&path).unwrap().expect("the row");
+        let [mark] = row.bookmarks[..] else {
+            panic!("marks {:?}", row.bookmarks);
+        };
+        // The file ends at the last frame: the mark is 2 s (and up to 1 frame) before its end.
+        let from_end = i64::from(row.duration_ms) - i64::from(mark);
+        assert!(
+            (2_000..=2_050).contains(&from_end),
+            "mark {mark} of {} ms",
+            row.duration_ms
+        );
     }
 
     /// `Status.version` is the version of `version.json`, else the version of the crate.

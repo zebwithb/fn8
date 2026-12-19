@@ -211,6 +211,7 @@ fn meta(path: &Path, game: &str, n: u32, bytes: u64) -> ClipMeta {
         favorite: false,
         title: None,
         tracks: Vec::new(),
+        bookmarks: Vec::new(),
     }
 }
 

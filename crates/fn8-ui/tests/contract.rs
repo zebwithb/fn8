@@ -1043,6 +1043,8 @@ fn old_settings_survive_the_advanced_settings() {
             "highlights.kill",
             "highlights.multi_kill",
             "highlights.sound",
+            "hotkey.bookmark_mods",
+            "hotkey.bookmark_vk",
             "hotkey.long_mods",
             "hotkey.long_vk",
             "hotkey.save_mods",
@@ -2450,6 +2452,7 @@ fn highlights_fixture() -> HighlightsFixture {
             favorite: false,
             title: None,
             tracks: Vec::new(),
+            bookmarks: Vec::new(),
         }
     };
     for (time, bytes, label, marks) in &list {

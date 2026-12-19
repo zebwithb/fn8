@@ -412,6 +412,8 @@ pub fn write_clip(
         favorite: false,
         title: None,
         tracks: Vec::new(),
+        // The caller adds the presses of the mark key: `crate::bookmarks::offsets`.
+        bookmarks: Vec::new(),
     };
     let start = keyframes[(outcome.gops_dropped as usize).min(keyframes.len() - 1)];
     let saved = SavedClip {
