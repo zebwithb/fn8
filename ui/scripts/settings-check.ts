@@ -88,6 +88,21 @@ try {
   expect((await advancedSwitch(page).isChecked()) === false, "Advanced is on at the start");
   expect(JSON.stringify(await segments(page, "Limit")) === JSON.stringify(["20 MB", "50 MB", "Custom"]), `Advanced off: Limit ${JSON.stringify(await segments(page, "Limit"))}`);
   expect(JSON.stringify(await segments(page, "Resolution")) === JSON.stringify(["Auto", "720p", "1080p", "1440p", "4K"]), "the values of Resolution");
+  const lengthBtn = page.getByRole("button", { name: "Length", exact: true });
+  await lengthBtn.click();
+  const lengthItems = (await page.getByRole("menu", { name: "Length", exact: true }).getByRole("menuitemradio").allTextContents()).map((s) => s.trim());
+  expect(
+    JSON.stringify(lengthItems) === JSON.stringify(["15 s", "30 s", "45 s", "60 s", "90 s", "2 min", "3 min", "4 min", "5 min"]),
+    `Length options: ${JSON.stringify(lengthItems)}`,
+  );
+  await page.getByRole("menu", { name: "Length", exact: true }).getByRole("menuitemradio", { name: "5 min" }).click();
+  await page.waitForFunction(async () => (await window.fn8Mock!.readConfig()).clip.seconds === 300);
+  expect((await lengthBtn.textContent())?.trim() === "5 min", `Length shows ${(await lengthBtn.textContent())?.trim()}, expected 5 min`);
+  await page.getByRole("menu", { name: "Length", exact: true }).waitFor({ state: "detached" });
+  await lengthBtn.click();
+  await page.getByRole("menu", { name: "Length", exact: true }).getByRole("menuitemradio", { name: "30 s" }).click();
+  await page.waitForFunction(async () => (await window.fn8Mock!.readConfig()).clip.seconds === 30);
+  await page.getByRole("menu", { name: "Length", exact: true }).waitFor({ state: "detached" });
   const before = await config(page);
 
   // 4a. 51 MB with Advanced off: the field goes back to 50 MB.

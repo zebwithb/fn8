@@ -18,7 +18,7 @@
   import Switch from "../components/Switch.svelte";
   import UpdateBar from "../components/UpdateBar.svelte";
   import { newEdits } from "../edits";
-  import { codeToVk, format, gb, isFunctionKey, limitMb, mbps, reservedKeyName, versionText, vkLabel } from "../format";
+  import { clipLength, codeToVk, format, gb, isFunctionKey, limitMb, mbps, reservedKeyName, versionText, vkLabel } from "../format";
   import { FOLDER_TITLE, LogExporter, type LogExportView, LOGS_TIP, pressTime, pressView, shortPath, zipText } from "../logs";
   import { TIP_MICROPHONE } from "../mic_level";
   import PcFindings from "../components/PcFindings.svelte";
@@ -92,6 +92,7 @@
     { value: "auto", label: "Auto" },
     { value: "custom", label: "Custom" },
   ];
+  const LENGTHS = [15, 30, 45, 60, 90, 120, 180, 240, 300].map((s) => ({ value: s, label: clipLength(s) }));
   const FRAME_RATES = [30, 60, 120, 144, 240].map((fps) => ({ value: fps, label: String(fps) }));
   const AUDIO_BITRATES = [96, 128, 160, 192, 256, 320].map((kbps) => ({ value: kbps * 1000, label: `${kbps} kbps` }));
   const SPEEDS: { value: EncoderSpeed; label: string }[] = [
@@ -444,11 +445,11 @@
     const fixed = RESOLUTIONS.find((r) => r.value === config.clip.resolution && r.value !== "auto");
     const size = encode.size;
     if (size.kind === "bitrate") return `${mbps(size.bps)} Mbps is low for this picture, so use a smaller resolution or a higher bitrate.`;
-    if (size.kind === "quality" || !fixed) return `${seconds} s is long for ${limitMb(size.kind === "limit" ? size.bytes : 0)} MB, so use a shorter length or a higher limit.`;
+    if (size.kind === "quality" || !fixed) return `${clipLength(seconds)} is long for ${limitMb(size.kind === "limit" ? size.bytes : 0)} MB, so use a shorter length or a higher limit.`;
     const floor = encode.rule.min_bits_per_pixel ?? codecFloor;
     const { width, height, fps } = output.output;
     const needMb = Math.ceil(((floor * width * height * fps + encode.audio_bitrate) * seconds) / 8 / 0.95 / 1_000_000);
-    return `${fixed.label} needs ${needMb} MB for ${seconds} s, so use Auto or a higher limit.`;
+    return `${fixed.label} needs ${needMb} MB for ${clipLength(seconds)}, so use Auto or a higher limit.`;
   });
   const profileTip = $derived.by(() => {
     if (!output || !encode) return "How fn8 encodes each clip.";
@@ -462,7 +463,7 @@
   });
   const sizeTip = $derived.by(() => {
     if (config?.advanced.size_mode === "bitrate" && output) {
-      return `Each clip of ${config.clip.seconds} s is ${(output.predicted_bytes / 1_000_000).toFixed(1)} MB at this bitrate, and fn8 keeps that much in memory.`;
+      return `Each clip of ${clipLength(config.clip.seconds)} is ${(output.predicted_bytes / 1_000_000).toFixed(1)} MB at this bitrate, and fn8 keeps that much in memory.`;
     }
     if (config?.advanced.size_mode === "quality") return "100 is the best picture, and the size of a clip depends on the game.";
     return "Limit fits each clip to a size, Bitrate sets the video bitrate, and Quality keeps one picture quality.";
@@ -546,7 +547,7 @@
           {@const sizeMode = advancedOn ? c.advanced.size_mode : "limit"}
           {#snippet length()}
             <Select
-              options={[15, 30, 45, 60, 90, 120].map((s) => ({ value: s, label: `${s} s` }))}
+              options={LENGTHS}
               value={c.clip.seconds}
               aria="Length"
               onchange={(value) => update((next) => (next.clip.seconds = value), true)}
