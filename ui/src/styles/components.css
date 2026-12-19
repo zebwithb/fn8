@@ -1336,15 +1336,15 @@ button.thumb-cell.is-hover {
 .clip-card:hover .thumb-status,
 .clip-card.is-hover .thumb-status,
 .clip-card.is-focus .thumb-status,
-.clip-card:focus-within .thumb-status,
 .clip-grid.is-selecting .thumb-status,
 .clip-card.is-selected .thumb-status {
   left: calc(22px + var(--line));
 }
 
 .thumb-status[data-mark="broken"] {
-  background: var(--inv);
-  color: var(--on-inv);
+  /* Theme-independent: the mark sits on the black empty picture in both themes (review M3). */
+  background: var(--on-scrim);
+  color: var(--video-bg);
 }
 
 .thumb-status[data-mark="export"]::after {

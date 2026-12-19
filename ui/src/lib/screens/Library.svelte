@@ -337,6 +337,8 @@
 
   async function remove(targets: ClipMeta[]) {
     if (targets.length === 0) return;
+    // The preview must not read a file that fn8 recycles (review B1).
+    preview.stop();
     const flat = clips.map((clip) => clip.path);
     const last = Math.max(...targets.map((clip) => flat.indexOf(clip.path)));
     const next = clips.slice(last + 1).find((clip) => !targets.includes(clip)) ?? clips.find((clip) => !targets.includes(clip));
@@ -391,6 +393,8 @@
    * clip (section 16.6). The card shows the job; the queue shows no snackbar for it.
    */
   async function fit(targets: ClipMeta[]) {
+    // The preview must not read a file that the export replaces (review B1).
+    preview.stop();
     for (const clip of targets) if (!fitJobs.has(clip.path)) {
       fitJobs.set(clip.path, -1);
       fitError = null;
@@ -658,6 +662,12 @@
   $effect(() => {
     // `Preview` or `Motion` turned off: the card that plays stops at once.
     if (!previewOn || !(app.config?.ui.motion ?? true)) preview.stop();
+  });
+
+  $effect(() => {
+    // The card that plays or waits left the list (a search, a delete): its preview stops, so it
+    // does not play again with no hover when it comes back (review M2).
+    if (previewPath !== null && !shown.some((clip) => clip.path === previewPath)) preview.stop();
   });
 
   onMount(() => {

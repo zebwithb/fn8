@@ -92,9 +92,11 @@
   const listed = $derived(isListed(clip));
   /** The file that the picture shows. */
   const shown = $derived(clip.edited?.path ?? clip.path);
-  /** The file whose video did not play (WP-MD3). A new version of the clip gets its own try. */
-  let brokenPath = $state<string | null>(null);
-  const broken = $derived(brokenPath === shown);
+  /** The version (file and size) whose video did not play (WP-MD3). A new version, or the same
+   * file with a new size, gets its own try. */
+  const version = $derived(`${shown}|${clip.bytes}`);
+  let brokenVersion = $state<string | null>(null);
+  const broken = $derived(brokenVersion === version);
   const mark = $derived(cardMark({ broken, queue, edited: clip.edited !== null }));
   const label = $derived(
     `${clip.title ? `${clip.title}, ` : ""}${clip.game}, ${highlight ? `${highlight}, ` : ""}${Math.round(clip.duration_ms / 1000)} seconds, ` +
@@ -157,7 +159,7 @@
       thumb={clip.thumb}
       playing={previewing && !broken}
       onbroken={() => {
-        brokenPath = shown;
+        brokenVersion = version;
         onpreview?.(false);
       }}
     />
