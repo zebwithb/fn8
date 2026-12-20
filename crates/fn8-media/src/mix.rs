@@ -331,8 +331,9 @@ mod tests {
     }
 
     /// WP-GP24 tests 1 and 2: a clip with 1 audio stream gives its sound at the rate and the
-    /// channels of the stream, with the length of the clip within 1 video frame, from the
-    /// clip time zero; the first second of the tone is not silent.
+    /// channels of the stream, with the length of the stream within 1 sample frame (the edit
+    /// list cuts the padding of the last AAC frame), from the clip time zero; the first
+    /// second of the tone is not silent.
     #[test]
     fn a_clip_with_1_audio_stream_gives_its_tone_at_the_clip_length() {
         let dir = tempfile::tempdir().unwrap();
@@ -342,10 +343,7 @@ mod tests {
         assert_eq!((mix.sample_rate, mix.channels), (48_000, 2));
         assert_eq!(mix.start, Ticks::ZERO);
         let frames = mix.samples.len() / 2;
-        assert!(
-            frames.abs_diff(3 * RATE) <= VIDEO_FRAME,
-            "{frames} frames for 3 s"
-        );
+        assert!(frames.abs_diff(3 * RATE) <= 1, "{frames} frames for 3 s");
         let (peak, rms) = peak_and_rms(&mix.samples[..RATE * 2]);
         // The sine of FFmpeg in each channel: peak 0.088, RMS 0.0625. AAC keeps both within
         // 1 dB.
@@ -404,7 +402,7 @@ mod tests {
             mix.samples.len()
         );
         assert!(
-            (mix.samples.len() / 2).abs_diff(300 * RATE) <= VIDEO_FRAME,
+            (mix.samples.len() / 2).abs_diff(300 * RATE) <= 1,
             "{} frames",
             mix.samples.len() / 2
         );
