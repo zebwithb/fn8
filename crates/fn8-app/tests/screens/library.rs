@@ -1611,7 +1611,7 @@ fn a_scroll_during_a_rename_keeps_the_rename_and_the_place(cx: &mut TestAppConte
         !names.iter().any(|name| name.starts_with("Round 0,")),
         "the grid jumped back: {names:?}"
     );
-    // Back in view, the input still has the focus.
+    // Back in view, the input has the focus again: the typed text goes on.
     wheel(cx, 3000.0);
     cx.run_until_parked();
     assert_eq!(common::focused_name(cx).as_deref(), Some("Clip title"));

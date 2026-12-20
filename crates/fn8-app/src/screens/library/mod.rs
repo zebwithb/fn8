@@ -1352,6 +1352,17 @@ impl LibraryView {
         if gone {
             self.stop_preview(window, cx);
         }
+        // A card that scrolls out of view takes the input of its rename out of the frame, and
+        // the shell gives the focus to the screen; the rename stays. Back in view, the input
+        // takes the focus again (the input of `ClipCard.svelte` keeps it in the page).
+        if self.shown_now
+            && self.focus.is_focused(window)
+            && let Some(path) = &self.renaming
+            && self.in_view.borrow().contains(path)
+        {
+            let focus = self.rename.read(cx).focus_handle(cx);
+            window.focus(&focus, cx);
+        }
         self.load_stills(cx);
         self.drop_stills(window, cx);
     }
@@ -1475,7 +1486,7 @@ impl LibraryView {
             let Some(first) = at.next() else {
                 return;
             };
-            (first, at.last().unwrap_or(first))
+            (first, at.next_back().unwrap_or(first))
         };
         let columns = self.grid.columns();
         // The rows in view less the 1 that is cut: about the height of the grid.
