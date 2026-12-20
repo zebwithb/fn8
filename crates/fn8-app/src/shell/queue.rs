@@ -351,7 +351,7 @@ impl JobRowView {
                 popup.update(cx, |popup, cx| popup.copy_job(id, cx)).ok();
             });
         } else if !mods.control && !mods.platform && key == "o" {
-            // `Queue.svelte` line 155: O with no Ctrl, so Shift+O acts too.
+            // `Queue.svelte` line 156: O with no Ctrl, so Shift+O acts too.
             cx.stop_propagation();
             window.defer(cx, move |_, cx| {
                 popup
@@ -359,7 +359,7 @@ impl JobRowView {
                     .ok();
             });
         } else if !mods.control && !mods.platform && key == "r" {
-            // `Queue.svelte` line 156: R with no Ctrl, so Shift+R acts too.
+            // `Queue.svelte` line 157: R with no Ctrl, so Shift+R acts too.
             cx.stop_propagation();
             window.defer(cx, move |window, cx| {
                 popup
@@ -367,7 +367,7 @@ impl JobRowView {
                     .ok();
             });
         } else if !mods.shift && key == "delete" {
-            // `Queue.svelte` line 157: Del with any key but Shift (Shift+Del clears), so
+            // `Queue.svelte` line 158: Del with any key but Shift (Shift+Del clears), so
             // Ctrl+Del cancels too.
             cx.stop_propagation();
             window.defer(cx, move |_, cx| {
