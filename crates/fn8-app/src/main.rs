@@ -13,7 +13,19 @@
 
 use fn8_app::shell::{self, Launch, LogStart};
 
+/// A panic writes 1 line with its message and place to the log of the app, then runs the
+/// default hook: the release build has no console, so the default message on stderr alone
+/// reaches nobody.
+fn log_panics() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        tracing::error!("panic: {info}");
+        default(info);
+    }));
+}
+
 fn main() {
+    log_panics();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let launch = Launch {
         demo: args.iter().any(|arg| arg == "--demo"),
