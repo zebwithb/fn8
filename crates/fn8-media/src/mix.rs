@@ -11,7 +11,6 @@ use std::fs::File;
 use std::io::{ErrorKind, Read, Seek, SeekFrom};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
-use std::ptr;
 use std::sync::Arc;
 
 use fn8_types::Ticks;
@@ -38,25 +37,35 @@ pub struct DecodedMix {
     pub samples: Vec<f32>,
 }
 
-/// Decodes the default audio stream of the clip file `path` in one pass, in the form of
+/// The longest sound that [`decode_mix`] decodes: 3 times the longest clip that fn8 saves. A
+/// longer file (a recording of hours that lies in the clip folder) would hold gigabytes.
+pub const MAX_MIX_SECONDS: i64 = 15 * 60;
+
+/// Decodes the first audio stream of the clip file `path` in one pass, in the form of
 /// [`crate::decode_track`]: the rate of the stream, interleaved float samples, the start after
-/// the clip time zero. A stream with more than 2 channels gives its first 2 (front left and
-/// right). A clip with no audio stream gives [`MediaError::NoAudio`]; an audio stream that is
-/// not AAC gives [`MediaError::InvalidConfig`].
+/// the clip time zero. It is the stream that the waveform and the export of the clip use. A
+/// stream with more than 2 channels gives its first 2 (front left and right). A clip with no
+/// audio stream gives [`MediaError::NoAudio`]; an audio stream that is not AAC, or that is
+/// longer than [`MAX_MIX_SECONDS`], gives [`MediaError::InvalidConfig`].
 ///
 /// The clip stays open only during the call, with a handle that lets other programs rename
 /// and delete it. For a clip of 5 minutes at 48 kHz stereo the result holds 115.2 MB of
 /// samples.
 pub fn decode_mix(path: &Path) -> Result<DecodedMix, MediaError> {
     let mut input = open_shared_input(path)?;
-    decode_input(&mut input, path)
+    decode_input(&mut input, path, MAX_MIX_SECONDS)
 }
 
-/// The decode of [`decode_mix`] on the open clip `input`.
-fn decode_input(input: &mut AVFormatContextInput, path: &Path) -> Result<DecodedMix, MediaError> {
+/// The decode of [`decode_mix`] on the open clip `input`, for a sound of at most
+/// `max_seconds`.
+fn decode_input(
+    input: &mut AVFormatContextInput,
+    path: &Path,
+    max_seconds: i64,
+) -> Result<DecodedMix, MediaError> {
     // SAFETY: `input` is open and owned by the caller; nothing else uses it during the call.
     let ctx = unsafe { &mut *input.as_mut_ptr() };
-    let index = best_stream(ctx, ffi::AVMEDIA_TYPE_AUDIO).ok_or_else(|| MediaError::NoAudio {
+    let index = first_stream(ctx, ffi::AVMEDIA_TYPE_AUDIO).ok_or_else(|| MediaError::NoAudio {
         path: path.to_path_buf(),
     })?;
     let st = stream(ctx, index);
@@ -86,6 +95,17 @@ fn decode_input(input: &mut AVFormatContextInput, path: &Path) -> Result<Decoded
     let (time_base, info) = aac_stream_info(st, channels, || {
         format!("the audio stream of {}", path.display())
     })?;
+    // The decode holds the whole sound. The count of the AAC frames comes from the index of
+    // the file (1,024 samples each), so a wrong duration field does not pass the limit.
+    let max_packets = max_seconds.saturating_mul(i64::from(info.sample_rate)) / 1024 + 64;
+    let max_duration = max_seconds.saturating_mul(i64::from(ffi::AV_TIME_BASE));
+    if st.nb_frames > max_packets || ctx.duration > max_duration {
+        return Err(MediaError::InvalidConfig(format!(
+            "the sound of {} is longer than {} minutes",
+            path.display(),
+            max_seconds / 60
+        )));
+    }
     let start_of = |st: &ffi::AVStream| {
         if st.start_time == ffi::AV_NOPTS_VALUE {
             0
@@ -94,12 +114,19 @@ fn decode_input(input: &mut AVFormatContextInput, path: &Path) -> Result<Decoded
         }
     };
     // The end of the sound by the edit list of the file: the encoder pads the last frame.
-    let stream_end =
-        (st.duration > 0).then(|| rescale_to_ticks(start_of(st) + st.duration, st.time_base));
-    let video_zero = best_stream(ctx, ffi::AVMEDIA_TYPE_VIDEO).map_or(0, |video| {
+    let stream_end = (st.duration > 0)
+        .then(|| rescale_to_ticks(start_of(st).saturating_add(st.duration), st.time_base));
+    let video_zero = first_stream(ctx, ffi::AVMEDIA_TYPE_VIDEO).map_or(0, |video| {
         let st = stream(ctx, video);
         rescale_to_ticks(start_of(st), st.time_base)
     });
+    // Only the audio stream is read: the demuxer skips the bytes of each other stream (the
+    // video of a clip is most of the file).
+    for other in (0..ctx.nb_streams as usize).filter(|&other| other != index) {
+        // SAFETY: `streams` holds `nb_streams` valid stream pointers of the open input, and
+        // no reference to a stream is alive here.
+        unsafe { (**ctx.streams.add(other)).discard = ffi::AVDISCARD_ALL };
+    }
     let decoded = decode_stream(ctx, index, time_base, &info)?;
 
     let ch = usize::from(channels);
@@ -115,16 +142,17 @@ fn decode_input(input: &mut AVFormatContextInput, path: &Path) -> Result<Decoded
     if start < video_zero {
         // The sound before the time zero: the priming frame of the AAC encoder, or sound
         // before the first video frame.
-        let cut = frames_in(video_zero - start)
+        let cut = frames_in(video_zero.saturating_sub(start))
             .saturating_mul(ch)
             .min(samples.len());
         samples.drain(..cut);
         start = video_zero;
     }
-    if let Some(end) = stream_end {
-        samples.truncate(frames_in(end - start).saturating_mul(ch));
+    // A damaged time (an overflow of the rescale) gives an end before the start: no cut then.
+    if let Some(end) = stream_end.filter(|&end| end > start) {
+        samples.truncate(frames_in(end.saturating_sub(start)).saturating_mul(ch));
     }
-    let start = start - video_zero;
+    let start = start.saturating_sub(video_zero).max(0);
     let channels = if ch > 2 {
         front_pair(&mut samples, ch);
         2
@@ -139,11 +167,14 @@ fn decode_input(input: &mut AVFormatContextInput, path: &Path) -> Result<Decoded
     })
 }
 
-/// The index of the default stream of `kind`, by `av_find_best_stream`.
-fn best_stream(ctx: &mut ffi::AVFormatContext, kind: ffi::AVMediaType) -> Option<usize> {
-    // SAFETY: `ctx` is open; no decoder is asked for, so the call only reads the streams.
-    let index = unsafe { ffi::av_find_best_stream(ctx, kind, -1, -1, ptr::null_mut(), 0) };
-    usize::try_from(index).ok()
+/// The index of the first stream of `kind`: the stream that the probe of the export takes
+/// (`fn8_export::probe`), so the editor plays the sound that it draws and exports.
+fn first_stream(ctx: &ffi::AVFormatContext, kind: ffi::AVMediaType) -> Option<usize> {
+    (0..ctx.nb_streams as usize).find(|&index| {
+        // SAFETY: `index` is below `nb_streams`; the codec parameters of a stream of an open
+        // input are valid.
+        unsafe { (*stream(ctx, index).codecpar).codec_type == kind }
+    })
 }
 
 /// Keeps the first 2 channels of the interleaved `samples` with `channels` channels, in place.
@@ -378,16 +409,77 @@ mod tests {
         let mut input = open_shared_input(&clip).unwrap();
         let moved = dir.path().join("Valorant kept.mp4");
         std::fs::rename(&clip, &moved).expect("rename a clip that the decode has open");
-        let mix = decode_input(&mut input, &clip).unwrap();
+        let mix = decode_input(&mut input, &clip, MAX_MIX_SECONDS).unwrap();
         drop(input);
         let frames = mix.samples.len() / 2;
         assert!(frames.abs_diff(2 * RATE) <= VIDEO_FRAME, "{frames} frames");
         std::fs::remove_file(&moved).expect("delete the clip after the decode");
     }
 
-    /// WP-GP24 point 3: the memory and the decode time of the longest clip that fn8 saves
-    /// (5 minutes). The samples are 300 s x 48,000 x 2 channels x 4 bytes = 115.2 MB.
+    /// A sound over the limit gives an error and no samples (a recording of hours in the clip
+    /// folder is a library clip).
     #[test]
+    fn a_sound_over_the_limit_gives_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let clip = dir.path().join("Overwatch 2026-12-20 20-00-00.mp4");
+        make_clip(&clip, 3, true);
+        let mut input = open_shared_input(&clip).unwrap();
+        let err = decode_input(&mut input, &clip, 2).unwrap_err();
+        assert!(
+            matches!(&err, MediaError::InvalidConfig(text) if text.contains("is longer than")),
+            "{err}"
+        );
+        let mut input = open_shared_input(&clip).unwrap();
+        assert!(
+            decode_input(&mut input, &clip, 4).is_ok(),
+            "a sound under the limit"
+        );
+    }
+
+    /// A clip with 2 audio streams gives its first one, as the waveform and the export do,
+    /// also when the second has the higher bit rate (`av_find_best_stream` would take that).
+    #[test]
+    fn a_clip_with_2_audio_streams_gives_the_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let clip = dir.path().join("Apex 2026-12-20 21-00-00.mp4");
+        let status = Command::new(dev_ffmpeg())
+            .args(["-hide_banner", "-loglevel", "error", "-y"])
+            .args(["-f", "lavfi", "-i", "testsrc2=s=64x36:r=30:d=2"])
+            .args(["-f", "lavfi", "-i"])
+            .arg("sine=frequency=440:sample_rate=48000:duration=2")
+            .args(["-f", "lavfi", "-i"])
+            .arg("sine=frequency=1760:sample_rate=48000:duration=2")
+            .args(["-map", "0:v", "-map", "1:a", "-map", "2:a"])
+            .args(["-c:v", "mpeg4", "-c:a", "aac", "-ac", "2"])
+            .args(["-b:a:0", "64k", "-b:a:1", "192k"])
+            .args(["-disposition:a:0", "0", "-disposition:a:1", "default"])
+            .arg(&clip)
+            .status()
+            .expect("start the FFmpeg of .dev");
+        assert!(status.success(), "FFmpeg made no test clip");
+        let mix = decode_mix(&clip).unwrap();
+        // The sign changes of the left channel in the second half second: a 440 Hz tone has
+        // 440 there, a 1,760 Hz tone 1,760.
+        let left: Vec<f32> = mix.samples[RATE..RATE * 2]
+            .iter()
+            .step_by(2)
+            .copied()
+            .collect();
+        let crossings = left
+            .windows(2)
+            .filter(|w| (w[0] < 0.0) != (w[1] < 0.0))
+            .count();
+        assert!(
+            (400..480).contains(&crossings),
+            "{crossings} sign changes: not the 440 Hz tone"
+        );
+    }
+
+    /// WP-GP24 point 3: the memory and the decode time of the longest clip that fn8 saves
+    /// (5 minutes). The samples are 300 s x 48,000 x 2 channels x 4 bytes = 115.2 MB. A
+    /// measure, not a check of each run: `cargo test -p fn8-media --lib -- --ignored a_5_minute`.
+    #[test]
+    #[ignore = "a measure: it encodes a 5 minute clip"]
     fn a_5_minute_clip_decodes_to_115_mb_of_samples() {
         let dir = tempfile::tempdir().unwrap();
         let clip = dir.path().join("Overwatch 2026-12-20 19-00-00.mp4");

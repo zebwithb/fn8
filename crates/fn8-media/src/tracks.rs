@@ -935,10 +935,11 @@ pub fn decode_track(path: &Path, id: TrackId) -> Result<DecodedTrack, MediaError
     })
 }
 
-/// Stream `index` of the open input `ctx`.
+/// Stream `index` of the open input `ctx`. Panics on an index that is not a stream.
 pub(crate) fn stream(ctx: &ffi::AVFormatContext, index: usize) -> &ffi::AVStream {
+    assert!(!ctx.streams.is_null() && index < ctx.nb_streams as usize);
     // SAFETY: `ctx` is open; `streams` holds `nb_streams` valid stream pointers, and the
-    // callers give an index below `nb_streams`.
+    // index is below `nb_streams`.
     unsafe { &**ctx.streams.add(index) }
 }
 
