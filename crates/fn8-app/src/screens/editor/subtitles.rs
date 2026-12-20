@@ -45,9 +45,9 @@ use crate::kit::bars::ProgressBar;
 use crate::kit::speaker_name::{SpeakerCell, SpeakerName, SpeakerNameEvent};
 use crate::kit::wheel::{ColorChange, ColorControl};
 use crate::kit::{
-    Backspace, Button, ButtonKind, ButtonSize, Delete, Help, Icon, InfoBar, InputLook, KEY_CAPTURE,
-    KindTag, Mark, MarkKind, MenuButton, MenuHandle, MenuItem, ScrollArea, Segment, Segmented,
-    Select, StyleExt as _, TextInput, TextInputEvent, data, key, text,
+    Backspace, Button, ButtonKind, ButtonSize, Delete, FocusNext, FocusPrev, Help, Icon, InfoBar,
+    InputLook, KEY_CAPTURE, KindTag, Mark, MarkKind, MenuButton, MenuHandle, MenuItem, ScrollArea,
+    Segment, Segmented, Select, StyleExt as _, TextInput, TextInputEvent, data, key, text,
 };
 use crate::model::{AppModel, ModelKind, PartKind, Snack};
 use crate::shell::AppView;
@@ -404,6 +404,7 @@ impl SubtitlesPart {
                 // Each value starts again; the ended jobs of the queue are older than this clip
                 // of the editor, and a download of the clip before starts nothing here. The
                 // list and the tab start at the top.
+                self.shown_job = self.job(cx).cloned();
                 self.typing = None;
                 self.merge_open = false;
                 self.menu.close(window, cx);
@@ -430,6 +431,7 @@ impl SubtitlesPart {
             }
             EditorEvent::Loaded => {
                 // A job that ended before the stored edits came is taken now.
+                self.shown_job = self.job(cx).cloned();
                 self.jobs_changed(cx);
                 self.workspace_changed(cx);
             }
@@ -494,7 +496,29 @@ impl SubtitlesPart {
                 self.merge_open = false;
                 self.menu.close(window, cx);
                 self.close_wheels(window, cx);
+                // A name that the user types in the panel ends with its text, as at a blur.
+                // With no typed name, a rename of the panel ends: the kept view must not find
+                // it later and take the focus.
+                let typed = {
+                    let field = self.name.read(cx);
+                    field
+                        .typing()
+                        .then(|| (field.number(), field.text(cx).to_string()))
+                };
                 self.name.update(cx, |field, cx| field.cancel(window, cx));
+                if let Some((number, text)) = typed
+                    && let Ok(number) = u8::try_from(number)
+                {
+                    lines::end_rename(&self.model, &self.state, number, Some(text), None, cx);
+                } else if self
+                    .state
+                    .read(cx)
+                    .rename()
+                    .is_some_and(|rename| rename.place == RenamePlace::Panel)
+                {
+                    self.state
+                        .update(cx, |state, cx| state.set_rename(None, cx));
+                }
                 self.start_after_download = None;
                 self.split_after_download = None;
                 self.style_write.write_now(&self.model, cx);
@@ -804,12 +828,13 @@ impl SubtitlesPart {
         }
         let shift = modifiers.shift;
         match key(event) {
+            // The actions of the kit: they also scroll the next control into view.
             Some("tab") => {
                 cx.stop_propagation();
                 if shift {
-                    window.focus_prev(cx);
+                    window.dispatch_action(Box::new(FocusPrev), cx);
                 } else {
-                    window.focus_next(cx);
+                    window.dispatch_action(Box::new(FocusNext), cx);
                 }
             }
             Some("enter") if shift => {

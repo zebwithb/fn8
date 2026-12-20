@@ -2992,8 +2992,10 @@ fn a_frame_inside_a_still_time_computes_no_block(cx: &mut TestAppContext) {
     );
 }
 
+/// A change of the speakers is an action of the user: it lands also when the user leaves the
+/// editor before the reply, and the store of the edits writes it.
 #[gpui::test]
-fn a_speaker_change_that_ends_after_the_leave_commits_nothing(cx: &mut TestAppContext) {
+fn a_speaker_change_of_the_user_lands_also_after_the_leave(cx: &mut TestAppContext) {
     let app = subtitled(cx);
     let (state, view) = (app.state.clone(), app.view.clone());
     common::click(app.cx, "sub-row-2");
@@ -3004,7 +3006,87 @@ fn a_speaker_change_that_ends_after_the_leave_commits_nothing(cx: &mut TestAppCo
         navigate(cx, window, &view, Route::Library);
     });
     app.cx.run_until_parked();
-    assert_eq!(edits(app.cx, &state), before, "no commit after the leave");
+    let after = edits(app.cx, &state);
+    assert_ne!(after, before, "the change lands after the leave");
+    assert_eq!(
+        after.subtitles.as_ref().map(|s| s.lines[2].speaker),
+        Some(2)
+    );
+    app.cx
+        .executor()
+        .advance_clock(SAVE_DELAY + Duration::from_millis(100));
+    app.cx.run_until_parked();
+    assert_eq!(
+        stored_lines(&app, &app.path).map(|s| s.lines[2].speaker),
+        Some(2),
+        "the store has the change"
+    );
+}
+
+/// A name that the user types in the panel ends with its text when the user leaves the editor
+/// in the same frame (no draw, so the field hears no blur), and the rename is over: the kept
+/// view finds no rename later.
+#[gpui::test]
+fn a_name_typed_in_the_panel_ends_with_its_text_at_a_leave(cx: &mut TestAppContext) {
+    let app = subtitled(cx);
+    let (state, view) = (app.state.clone(), app.view.clone());
+    app.cx.update(|window, _| window.activate_window());
+    common::click(app.cx, "sub-row-1");
+    common::click(app.cx, "speaker-name-2");
+    common::keys(app.cx, "enter");
+    app.cx.simulate_input("Mira");
+    app.cx
+        .update(|window, cx| navigate(cx, window, &view, Route::Library));
+    app.cx.run_until_parked();
+    assert_eq!(speaker_name(app.cx, &state, 2).as_deref(), Some("Mira"));
+    assert_eq!(state.read_with(app.cx, |s, _| s.rename()), None);
+}
+
+/// The tab follows the job of the clip that it shows now: after another clip opened, the end
+/// of the job of that clip draws the tab (the job that the tab compares is the one of the new
+/// clip, not of the clip before).
+#[gpui::test]
+fn a_job_that_goes_after_another_clip_opened_draws_the_tab(cx: &mut TestAppContext) {
+    let app = editor_app(cx);
+    real_size(app.cx);
+    let (model, state, view) = (app.model.clone(), app.state.clone(), app.view.clone());
+    app.cx.update(|_, cx| {
+        state.update(cx, |state, cx| {
+            state.set_workspace(Workspace::Subtitles, cx)
+        });
+    });
+    set_model(app.cx, &model, ModelState::Ready { disk_bytes: 1 });
+    // The first clip has no job. The second clip has a failed job before it opens.
+    let second = clip_path(&app, 1);
+    send(
+        app.cx,
+        &model,
+        vec![job(
+            3,
+            &second,
+            JobKind::Subtitles,
+            ExportState::Failed {
+                error: "the model stopped".into(),
+            },
+        )],
+    );
+    app.cx.update(|window, cx| {
+        navigate(cx, window, &view, Route::Editor { path: second });
+    });
+    app.cx.run_until_parked();
+    app.cx.update(|_, cx| {
+        state.update(cx, |state, cx| {
+            state.set_workspace(Workspace::Subtitles, cx)
+        });
+    });
+    assert!(shows(app.cx, "Subtitles failed"));
+    let part = subtitles_part(app.cx, &view);
+    let draws = part.read_with(app.cx, |part, _| part.draws());
+    send(app.cx, &model, Vec::new());
+    assert!(
+        part.read_with(app.cx, |part, _| part.draws()) > draws,
+        "the tab draws when the job of its clip goes"
+    );
 }
 
 #[gpui::test]

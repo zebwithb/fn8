@@ -684,20 +684,6 @@ impl MenuHandle {
         window.focus(&self.menu_focus, cx);
     }
 
-    /// [`Self::open`] during a draw: the menu shows in this frame, and the focus moves to it
-    /// after the frame (a focus during a draw does not hold).
-    pub(crate) fn open_in_draw(&self, window: &mut Window, cx: &mut App) {
-        let now = cx.background_executor().now();
-        self.state.update(cx, |state, _| {
-            state.open = true;
-            state.reset = true;
-            state.opener_down = false;
-            state.changed = Some(now);
-        });
-        let focus = self.menu_focus.clone();
-        window.defer(cx, move |window, cx| window.focus(&focus, cx));
-    }
-
     /// Close the menu from code, with no close callback. The focus goes back to the opener
     /// when it is in the menu.
     pub fn close(&self, window: &mut Window, cx: &mut App) {
@@ -746,7 +732,6 @@ pub struct MenuButton {
     opener: Opener,
     handle: Option<MenuHandle>,
     on_close: Option<OnClose>,
-    on_toggle: Option<OnClose>,
     open_with: Option<Run>,
     tab_stop: bool,
     quiet: bool,
@@ -771,7 +756,6 @@ impl MenuButton {
             opener: Opener::Icon { cell: false },
             handle: None,
             on_close: None,
-            on_toggle: None,
             open_with: None,
             tab_stop: true,
             quiet: false,
@@ -868,13 +852,6 @@ impl MenuButton {
         self.tab_stop = tab_stop;
         self
     }
-
-    /// After each click on the opener: `true` when it opened the menu, `false` when it closed
-    /// it ([`super::wheel::OpenMenu`]).
-    pub(crate) fn on_toggle(mut self, f: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
-        self.on_toggle = Some(Rc::new(f));
-        self
-    }
 }
 
 impl RenderOnce for MenuButton {
@@ -926,15 +903,11 @@ impl RenderOnce for MenuButton {
         let shown = open || state.read(cx).closing(cx);
         let click_closer = closer.clone();
         let open_with = self.open_with.clone();
-        let on_toggle = self.on_toggle.clone();
         let on_click: OnClick = Rc::new(move |_, window, cx| {
             let opening = !click_closer.state.read(cx).open;
             match open_with.as_ref() {
                 Some(open_with) if opening => open_with(window, cx),
                 _ => toggle_menu(&click_closer, first, window, cx),
-            }
-            if let Some(on_toggle) = on_toggle.as_ref() {
-                on_toggle(opening, window, cx);
             }
         });
         let opener_bounds = opener_place(&state, shown, window, cx);

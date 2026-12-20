@@ -12,9 +12,6 @@
 //! The fill of a swatch, the cells of the wheel and the preview square are the only parts of
 //! the window with a hue: each is a declared picture area ([`super::picture_area`]). The
 //! frames, the words and the buttons are gray.
-//!
-//! The file also holds [`OpenMenu`], a menu button whose open state its screen holds (a thin
-//! wrapper over [`super::MenuButton`] with a [`super::MenuHandle`]).
 
 use std::rc::Rc;
 use std::time::Instant;
@@ -28,16 +25,15 @@ use fn8_view::wheel::{
 use gpui::{
     Anchor, AnchoredPositionMode, AnimationExt as _, App, AppContext as _, Bounds, Context,
     ElementId, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, PathBuilder, Pixels, Point, Render, RenderOnce, Rgba, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Toggled, Window,
-    anchored, canvas, deferred, div, point, prelude::FluentBuilder as _, px, rgb,
+    MouseButton, ParentElement as _, PathBuilder, Pixels, Point, Render, Rgba, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Toggled, Window, anchored, canvas,
+    deferred, div, point, prelude::FluentBuilder as _, px, rgb,
 };
 
-use super::menu::{MenuButton, MenuHandle, MenuItem};
 use super::motion::{animation, motion_on, running};
 use super::{
-    Button, ButtonSize, KEY_CAPTURE, PRESS, StyleExt as _, TextInput, TextInputEvent, child_id,
-    data, focus_ring, key, picture_area, tip_view, use_focus,
+    Button, ButtonSize, KEY_CAPTURE, PRESS, StyleExt as _, TextInput, TextInputEvent, data,
+    focus_ring, key, picture_area, tip_view, use_focus,
 };
 use crate::theme::{font, size, theme};
 
@@ -680,96 +676,6 @@ impl Render for ColorControl {
                     .child(wheel),
             )
             .child(div().w(px(HEX_W)).child(self.hex.clone()))
-    }
-}
-
-/// A menu button whose open state its screen holds: `open` is `Some(generation)` while the
-/// menu shows, and a new generation opens it again. The menu closes itself (an item, Esc,
-/// Tab, a press outside): `on_toggle(false)` runs once, after the frame.
-///
-/// A thin wrapper over [`super::MenuButton`] with a [`super::MenuHandle`] (WP-GP17). The tab
-/// `Subtitles` keeps the handle itself now (`MenuButton::track(&handle).on_close(..)`), so no
-/// screen uses this wrapper.
-// CCR 4: delete `OpenMenu` together with `MenuButton::on_toggle` and `MenuHandle::open_in_draw`
-// of `kit/menu.rs`, whose only caller it is (deleting it alone leaves 2 dead functions in a
-// file of the base, and clippy fails).
-#[derive(IntoElement)]
-pub struct OpenMenu {
-    id: ElementId,
-    aria: SharedString,
-    menu_aria: SharedString,
-    items: Vec<Option<MenuItem>>,
-    open: Option<u64>,
-    on_toggle: OnToggle,
-}
-
-/// The callback of an [`OpenMenu`]: `true` when its button opened it, `false` when it closed.
-type OnToggle = Rc<dyn Fn(bool, &mut Window, &mut App)>;
-
-/// The generation of the open menu that the button showed last.
-#[derive(Default)]
-struct Shown(Option<u64>);
-
-impl OpenMenu {
-    /// The button `More` (`aria`) of the menu `menu_aria` with `items`.
-    pub fn new(
-        id: impl Into<ElementId>,
-        aria: impl Into<SharedString>,
-        menu_aria: impl Into<SharedString>,
-        items: Vec<Option<MenuItem>>,
-        open: Option<u64>,
-        on_toggle: impl Fn(bool, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        Self {
-            id: id.into(),
-            aria: aria.into(),
-            menu_aria: menu_aria.into(),
-            items,
-            open,
-            on_toggle: Rc::new(on_toggle),
-        }
-    }
-}
-
-impl RenderOnce for OpenMenu {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let handle = window
-            .use_keyed_state(child_id(&self.id, "menu-handle"), cx, |_, cx| {
-                MenuHandle::new(cx)
-            })
-            .read(cx)
-            .clone();
-        let shown_gen = window.use_keyed_state(child_id(&self.id, "menu-shown"), cx, |_, _| {
-            Shown::default()
-        });
-        let last = shown_gen.read(cx).0;
-        match self.open {
-            Some(generation) if last != Some(generation) => {
-                shown_gen.update(cx, |shown, _| shown.0 = Some(generation));
-                handle.open_in_draw(window, cx);
-            }
-            Some(_) if !handle.is_open(cx) => {
-                // The menu closed itself: the screen hears it once.
-                shown_gen.update(cx, |shown, _| shown.0 = None);
-                let on_toggle = Rc::clone(&self.on_toggle);
-                window.defer(cx, move |window, cx| on_toggle(false, window, cx));
-            }
-            None => {
-                if last.is_some() {
-                    shown_gen.update(cx, |shown, _| shown.0 = None);
-                }
-                if handle.is_open(cx) {
-                    handle.close(window, cx);
-                }
-            }
-            Some(_) => {}
-        }
-        let toggle = Rc::clone(&self.on_toggle);
-        MenuButton::new(self.id, self.aria, self.items)
-            .menu_name(self.menu_aria)
-            .end()
-            .track(&handle)
-            .on_toggle(move |opening, window, cx| toggle(opening, window, cx))
     }
 }
 

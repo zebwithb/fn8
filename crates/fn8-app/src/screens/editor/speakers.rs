@@ -150,7 +150,10 @@ pub(super) fn change_speakers(
     let state = state.clone();
     cx.spawn(async move |cx| match task.await {
         Ok(edit) => state.update(cx, |state, cx| {
-            if !still_open(state, open) || state.edits() != Some(&before) {
+            // The change is an action of the user, so it lands also after a leave (a rename
+            // that the leave ends with its text): it must be the same open, on the edits of
+            // the call. The store of the edits writes it ([`EditorState::commit`]).
+            if state.opens() != open || state.edits() != Some(&before) {
                 return None;
             }
             state.commit(Some(edit.edits.clone()), key.as_deref(), cx);
