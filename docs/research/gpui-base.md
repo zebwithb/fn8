@@ -1,4 +1,4 @@
-# The cost of the GPUI base (WP-GP0, WP-GP0F, WP-GP0G, WP-GP0H)
+# The cost of the GPUI base (WP-GP0, WP-GP0F, WP-GP0G, WP-GP0H, WP-GP0L)
 
 The GPUI window of fn8 costs a fraction of the Tauri app in the measures that an agent can take. With Settings open and idle at 2560 x 1440 in a hidden window, it is 1 process with 122 MB of private memory, against 8 processes and 339 MB for the Tauri app. It draws 0 frames while nothing changes, and it uses no GPU time while idle. The idle cost of a visible window is not measured: only the owner opens the window, and `fn8-app.exe --stats` measures it then.
 
@@ -10,20 +10,20 @@ The test fails above its limits: more than 0 frames in the 10 s, more than 0 % o
 
 ## Numbers
 
-The runs were on 2026-12-19 on the owner's PC, with the release build of the test (the numbers of the WP-GP0 report came from a debug build). The column of the base has the run of WP-GP0H, the third fix round. The run of WP-GP0G gave 122.2 MB of private memory, 96.1 MB of working set, 0 frames, 9.4 ms of CPU time each second and 646 ms to the first frame; the run of WP-GP0F gave 123.1 MB, 0 frames and 10.9 ms.
+The runs were on 2026-12-19 and 2026-12-20 on the owner's PC, with the release build of the test (the numbers of the WP-GP0 report came from a debug build). The column of the base has the run of WP-GP0L, the last round before the screen packages. The run of WP-GP0H gave 122.3 MB of private memory, 0 frames, 6.25 ms of CPU time each second and 623 ms to the first frame; the run of WP-GP0G gave 122.2 MB, 0 frames, 9.4 ms and 646 ms; the run of WP-GP0F gave 123.1 MB, 0 frames and 10.9 ms.
 
 | Measurement | GPUI base (`fn8-app`) | Tauri app (`fn8-ui.exe`) |
 |---|---|---|
 | Processes | 1 | 8 |
-| Settings idle, 2560 x 1440: private memory | 122.3 MB | 339 MB |
-| Settings idle: working set | 80.1 MB | 475 MB |
+| Settings idle, 2560 x 1440: private memory | 122.2 MB | 339 MB |
+| Settings idle: working set | 80.5 MB | 475 MB |
 | Frames drawn while idle, 10 s, with a paint message each 16 ms | 0 | not measured |
-| CPU time for each second, idle, with the paint messages | 6.25 ms average, 15.62 ms highest second | not measured |
+| CPU time for each second, idle, with the paint messages | 6.25 ms average, 31.25 ms highest second | not measured |
 | GPU engine use, idle | 13 engine instances, 0 % in each of 13 samples | not measured |
-| Start of the process to the end of the first frame | 623 ms | not measured |
-| Size of the release exe | 27.7 MB (27,685,376 bytes; WP-GP0G: 27,525,120) | 13.5 MB, plus the WebView2 runtime of Windows |
+| Start of the process to the end of the first frame | 492 ms | not measured |
+| Size of the release exe | 28.3 MB (28,349,952 bytes; WP-GP0H: 27,685,376) | 13.5 MB, plus the WebView2 runtime of Windows |
 
-The debug build of the same test gave 123.4 MB, 0 frames and 21.9 ms of CPU time in each second (WP-GP0G). The run of WP-GP0H measured the commit before the 6 small additions of the text input and the info bar; the exe size is that of the last commit.
+The debug build of the same test gave 123.4 MB, 0 frames and 21.9 ms of CPU time in each second (WP-GP0G). The highest second of the WP-GP0L run is 2 steps of the 15.6 ms clock of `GetProcessTimes`; the average stays at 6.25 ms.
 
 ## What the numbers mean
 
@@ -34,6 +34,8 @@ The frames of a visible window: GPUI on Windows marks each visible window for a 
 The test on the test platform of GPUI (`tests/model.rs`, `an_idle_window_draws_no_frame_in_10_s`) checks the same rule with no GPU: it advances the clock 10 s and fails when the frame number of the window changes.
 
 The exe is larger than the Tauri exe because it holds the whole UI: GPUI, its text and Direct3D code, and the backend of `fn8-ui`. The Tauri exe needs the WebView2 runtime of Windows in addition, which is not counted in its 13.5 MB.
+
+A view that holds a progress bar draws again at each percent step of an export, and a bar of its own does not change that. GPUI 0.3.0 marks each ancestor view of a view that changed as changed too (`Window::mark_view_dirty`), and a changed view renders again, so the owner of a bar renders when its bar moves, also when the bar is a view of its own. The test `a_percent_step_draws_the_view_of_the_bar_once_and_nothing_after_it` (`tests/kit.rs`) measures the cost on the test platform: with the motion off, 10 steps give 10 renders of the owner and none between the steps; with the motion on, 1 step gives 8 renders in 7 frames (the 100 ms of `--dur-fast`), then none. A screen keeps the render of the owner of a bar small: its parts that do not move are cached views.
 
 ## Not measured
 
