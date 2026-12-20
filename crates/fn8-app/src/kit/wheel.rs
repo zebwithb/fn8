@@ -6,44 +6,40 @@
 //! The wheel is a popover with 24 hues in 6 rings of lightness and White in the middle
 //! (`fn8_view::wheel`), the preview square, the value and `Done`. A click on a cell or an
 //! arrow key sets the color at once (Shift: 3 hues); Esc, Enter and `Done` close it and give
-//! the focus back to `Wheel`; a press outside closes it.
+//! the focus back to `Wheel`; a press outside closes it. It opens and closes with the shutter
+//! of a menu (`.wheel-pop`, spec section 23 place 3). The hex field shows capitals.
 //!
 //! The fill of a swatch, the cells of the wheel and the preview square are the only parts of
 //! the window with a hue: each is a declared picture area ([`super::picture_area`]). The
 //! frames, the words and the buttons are gray.
 //!
 //! The file also holds [`OpenMenu`], a menu button whose open state its screen holds (a thin
-//! wrapper over [`super::MenuButton`] with a [`super::MenuHandle`]), and the actions
-//! [`InputBackspace`] and [`InputDelete`] of the text input (`kit::Backspace`, `kit::Delete`).
+//! wrapper over [`super::MenuButton`] with a [`super::MenuHandle`]).
 
 use std::rc::Rc;
+use std::time::Instant;
 
 use fn8_types::edit::parse_hex_color;
+use fn8_view::motion::MotionToken;
 use fn8_view::wheel::{
     Arrow, HUES, RINGS, WheelCell, cell_color, cell_of, cell_shape, cell_text, cells, move_cell,
     nearest_cell,
 };
 use gpui::{
-    Anchor, AnchoredPositionMode, App, AppContext as _, Bounds, Context, ElementId, Entity,
-    EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, PathBuilder, Pixels, Point, Render, RenderOnce, Rgba, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Toggled, Window, anchored, canvas,
-    deferred, div, point, prelude::FluentBuilder as _, px, rgb,
+    Anchor, AnchoredPositionMode, AnimationExt as _, App, AppContext as _, Bounds, Context,
+    ElementId, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
+    MouseButton, ParentElement as _, PathBuilder, Pixels, Point, Render, RenderOnce, Rgba, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Toggled, Window,
+    anchored, canvas, deferred, div, point, prelude::FluentBuilder as _, px, rgb,
 };
 
 use super::menu::{MenuButton, MenuHandle, MenuItem};
+use super::motion::{animation, motion_on, running};
 use super::{
     Button, ButtonSize, KEY_CAPTURE, PRESS, StyleExt as _, TextInput, TextInputEvent, child_id,
     data, focus_ring, key, picture_area, tip_view, use_focus,
 };
 use crate::theme::{font, size, theme};
-
-// The actions Backspace and Delete of the text input, for the typing of a subtitle line
-// (Backspace at the start and Delete at the end join 2 lines, `SubtitlesPanel.svelte` line
-// 198). The kit binds them before the key listeners of a screen see the key, so the screen
-// takes them in the capture phase. `kit::Backspace` and `kit::Delete` are the same actions
-// (WP-GP17); this re-export stays until the editor round uses those.
-pub use super::input::{Backspace as InputBackspace, Delete as InputDelete};
 
 /// The side of the wheel (`.wheel-face`).
 pub const FACE: f32 = 168.0;
@@ -109,6 +105,8 @@ pub struct ColorControl {
     value: String,
     disabled: bool,
     open: bool,
+    /// The last open or close of the wheel: its shutter runs from then.
+    changed: Option<Instant>,
     /// The current press started on `Wheel`: its click closes the open wheel.
     opener_down: bool,
     wheel: FocusHandle,
@@ -142,15 +140,21 @@ impl ColorControl {
         let hex = cx.new(|cx| {
             let mut input = TextInput::new(aria, cx);
             input.set_max_chars(7);
-            input.set_text(value.to_owned(), cx);
+            input.set_text(value.to_uppercase(), cx);
             input.set_look(super::InputLook::Caption, cx);
             input
         });
         let subscriptions = vec![cx.subscribe_in(&hex, window, |this, _, event, _, cx| {
             match event {
-                // A valid value applies at once.
+                // A valid value applies at once. The field shows capitals (`.sub-hex`:
+                // `text-transform: uppercase`): a letter typed at the end shows as a capital.
                 TextInputEvent::Changed(text) => {
                     let typed = text.trim().to_uppercase();
+                    let at_end = this.hex.read(cx).selection().start == text.len();
+                    if at_end && text.as_ref() != text.to_uppercase() {
+                        let upper = text.to_uppercase();
+                        this.hex.update(cx, |input, cx| input.set_text(upper, cx));
+                    }
                     if parse_hex_color(&typed).is_some() {
                         let key = format!("hex-{}", this.name);
                         this.change(typed, Some(key), cx);
@@ -172,6 +176,7 @@ impl ColorControl {
             value: value.to_uppercase(),
             disabled: false,
             open: false,
+            changed: None,
             opener_down: false,
             wheel: cx.focus_handle(),
             face: cx.focus_handle().tab_stop(true),
@@ -188,7 +193,7 @@ impl ColorControl {
         }
         self.value = upper;
         if !self.hex.focus_handle(cx).is_focused(window) {
-            let text = value.to_owned();
+            let text = self.value.clone();
             self.hex.update(cx, |input, cx| input.set_text(text, cx));
         }
         cx.notify();
@@ -210,7 +215,7 @@ impl ColorControl {
         }
         self.disabled = disabled;
         if disabled {
-            self.open = false;
+            self.shut(cx);
         }
         self.hex
             .update(cx, |input, cx| input.set_disabled(disabled, window, cx));
@@ -233,6 +238,7 @@ impl ColorControl {
             return;
         }
         self.open = true;
+        self.changed = Some(cx.background_executor().now());
         window.focus(&self.face, cx);
         cx.notify();
     }
@@ -242,11 +248,30 @@ impl ColorControl {
         if !self.open {
             return;
         }
-        self.open = false;
+        self.shut(cx);
         if refocus {
             window.focus(&self.wheel, cx);
         }
         cx.notify();
+    }
+
+    /// The wheel closes: its shutter starts.
+    fn shut(&mut self, cx: &App) {
+        if self.open {
+            self.open = false;
+            self.changed = Some(cx.background_executor().now());
+        }
+    }
+
+    /// The wheel closed a moment ago and its shutter still runs.
+    fn closing(&self, cx: &App) -> bool {
+        !self.open
+            && motion_on(cx)
+            && running(
+                self.changed,
+                MotionToken::Exit,
+                cx.background_executor().now(),
+            )
     }
 
     fn change(&mut self, hex: String, key: Option<String>, cx: &mut Context<Self>) {
@@ -370,7 +395,12 @@ impl ColorControl {
     }
 
     /// The popover of the wheel, below `Wheel` at its right edge.
-    fn popover(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn popover(
+        &mut self,
+        closing: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let c = theme(cx).colors;
         let current = cell_of(&self.value);
         let focus = self.focus_cell();
@@ -459,8 +489,11 @@ impl ColorControl {
         let pop = div()
             .id("wheel-pop")
             .debug_selector(|| "wheel-pop".to_owned())
-            .role(Role::Dialog)
-            .aria_label(SharedString::from(format!("Wheel: {}", self.hex_name)))
+            // A closing popover is no dialog for a screen reader (its shutter still draws it).
+            .when(!closing, |el| {
+                el.role(Role::Dialog)
+                    .aria_label(SharedString::from(format!("Wheel: {}", self.hex_name)))
+            })
             .key_context(KEY_CAPTURE)
             .occlude()
             .flex()
@@ -500,6 +533,35 @@ impl ColorControl {
             }))
             .child(face)
             .child(side);
+        // The shutter of a menu (`.wheel-pop`, spec section 23 place 3): the popover shows from
+        // its top edge down, and back up as it closes. A finished shutter asks for no frame.
+        let pop = if motion_on(cx) {
+            let height = FACE + 2.0 * size::SPACE_3 + 2.0 * size::LINE;
+            let (token, word) = if closing {
+                (MotionToken::Exit, "out")
+            } else {
+                (MotionToken::Enter, "in")
+            };
+            div()
+                .h(px(height))
+                .child(
+                    div()
+                        .debug_selector(|| "wheel-shutter".to_owned())
+                        .overflow_hidden()
+                        .child(pop)
+                        .with_animation(
+                            SharedString::from(format!("{}-wheel-shutter-{word}", self.id)),
+                            animation(token, closing),
+                            move |el, t| {
+                                let shown = if closing { 1.0 - t } else { t };
+                                el.h(px(height * shown)).opacity(shown)
+                            },
+                        ),
+                )
+                .into_any_element()
+        } else {
+            pop.into_any_element()
+        };
         // `.wheel-pop` has `right: 0`: the right edge of the popover is at the right edge of
         // `Wheel`.
         div().absolute().top_0().right_0().size_0().child(
@@ -590,8 +652,9 @@ impl Render for ColorControl {
             .disabled(self.disabled)
             .with_focus(self.wheel.clone())
             .on_click(toggle);
-        let pop = if open {
-            Some(self.popover(window, cx))
+        let closing = !open && self.closing(cx);
+        let pop = if open || closing {
+            Some(self.popover(closing, window, cx))
         } else {
             None
         };
@@ -620,16 +683,16 @@ impl Render for ColorControl {
     }
 }
 
-/// A menu button whose open state its screen holds: the `More` menu of the current speaker,
-/// which a right-click on its lane opens too (`SubtitlesPanel.svelte` line 471), and whose item
-/// `Merge into` opens a second menu in its place. `open` is `Some(generation)` while the menu
-/// shows: a new generation opens it again (the second menu). The menu closes itself (an item,
-/// Esc, Tab, a press outside): `on_toggle(false)` runs once, after the frame.
+/// A menu button whose open state its screen holds: `open` is `Some(generation)` while the
+/// menu shows, and a new generation opens it again. The menu closes itself (an item, Esc,
+/// Tab, a press outside): `on_toggle(false)` runs once, after the frame.
 ///
-/// A thin wrapper over [`super::MenuButton`] with a [`super::MenuHandle`] (WP-GP17). A screen
-/// keeps the handle itself in place of the generation: `MenuButton::new(id, "More", items)
-/// .menu_name(name).end().track(&handle).on_close(..)`, and `Merge into` calls
-/// `handle.open(window, cx)` in its action with the items of `Merge into` in the next frame.
+/// A thin wrapper over [`super::MenuButton`] with a [`super::MenuHandle`] (WP-GP17). The tab
+/// `Subtitles` keeps the handle itself now (`MenuButton::track(&handle).on_close(..)`), so no
+/// screen uses this wrapper.
+// CCR 4: delete `OpenMenu` together with `MenuButton::on_toggle` and `MenuHandle::open_in_draw`
+// of `kit/menu.rs`, whose only caller it is (deleting it alone leaves 2 dead functions in a
+// file of the base, and clippy fails).
 #[derive(IntoElement)]
 pub struct OpenMenu {
     id: ElementId,
