@@ -2019,6 +2019,14 @@ impl AppModel {
 
     /// Read the status now, on the background executor.
     pub fn refresh_status(&mut self, cx: &mut Context<Self>) {
+        self.refresh_status_task(cx).detach();
+    }
+
+    /// Read the status now. The task ends after the model took the reply, also when the reply
+    /// equals the shown status (no part tells its observers then). The reply has the order
+    /// number of this call: an older reply never replaces a newer status. A dropped task
+    /// reads nothing.
+    pub fn refresh_status_task(&mut self, cx: &mut Context<Self>) -> Task<()> {
         let seq = self.next_status_seq();
         let task = self.call(cx, |app| app.get_status());
         cx.spawn(async move |this, cx| {
@@ -2026,7 +2034,6 @@ impl AppModel {
             this.update(cx, |model, cx| model.take_status(seq, status, cx))
                 .ok();
         })
-        .detach();
     }
 
     /// The first read of the status and the config.

@@ -566,14 +566,12 @@ fn step_3_key_waiting_blocks_finish_then_received_enables_volume_play_and_finish
     assert_eq!(common::focused_name(cx).as_deref(), Some("Finish"));
 
     // Adjust volume slider via keyboard -> writes confirm.volume to config.
-    let before_vol = mock.read_config().expect("config").confirm.volume;
     common::click(cx, "first-run-volume");
     let after_click_vol = mock.read_config().expect("config").confirm.volume;
     common::keys(cx, "right");
     let expected = (after_click_vol + 1).min(100);
     assert_eq!(mock.read_config().expect("config").confirm.volume, expected);
     assert!(visible_labels(cx).contains(&expected.to_string()));
-    let _ = before_vol;
 
     // Play sound goes through RealCall::PlaySaveSound gate -> Not in demo, plays no sound.
     common::click(cx, "first-run-play-sound");
@@ -749,6 +747,46 @@ fn skip_and_change_key_persist_limit_and_navigate(cx: &mut TestAppContext) {
     assert_eq!(
         mock2.read_config().expect("config").clip.limit_bytes,
         DISCORD_NITRO_BASIC_LIMIT_BYTES
+    );
+}
+
+#[gpui::test]
+fn a_status_change_after_skip_on_step_3_starts_no_key_test(cx: &mut TestAppContext) {
+    let (_, model, view, cx) = setup_app(cx, 1);
+    let screen = first_run_view(cx, &view);
+    // Step 3 waits for the key. The hook holds the test, because the mock replies at once.
+    cx.update(|_, cx| {
+        screen.update(cx, |v, cx| v.set_key_state(KeyState::Waiting, true, cx));
+    });
+    cx.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.navigate(Route::Setup { step: 3 }, window, cx)
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        screen.update(cx, |v, cx| v.set_key_state(KeyState::Waiting, false, cx));
+    });
+    common::click(cx, "first-run-skip");
+    assert_eq!(
+        view.read_with(cx, |app, _| app.route().clone()),
+        Route::Library
+    );
+
+    // The recorder reports a new status while the Library shows. A key test now would take
+    // the next press of the save key from the user.
+    let mut changed = fn8_ui::backend::sample_status();
+    changed.state = RecorderState::Error;
+    send_ui(
+        cx,
+        &model,
+        UiEvent::Status {
+            status: Some(changed),
+        },
+    );
+    assert_eq!(
+        screen.read_with(cx, |v, _| v.key_state()),
+        KeyState::Waiting
     );
 }
 

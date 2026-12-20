@@ -5,7 +5,7 @@
 use fn8_types::budget::{DISCORD_FREE_LIMIT_BYTES, DISCORD_NITRO_BASIC_LIMIT_BYTES};
 use fn8_types::config::KeyChord;
 use fn8_types::events::RecorderState;
-use fn8_ui::{AppEvent, AppResult, FindingLevel, HotkeyTestResult, TestKey, UiEvent};
+use fn8_ui::{AppResult, FindingLevel, HotkeyTestResult, TestKey};
 use fn8_view::format::clip_length;
 use fn8_view::pc_check::{
     FIRST_RUN_LIMIT, FirstRunState, LEVELS, TIP_FIRST_RUN, TITLE_RUN, first_run_line,
@@ -128,6 +128,9 @@ pub struct FirstRunView {
     limit: u64,
     key: KeyState,
     finishing: bool,
+    /// Setup is the open screen. The shell keeps this view after the leave, so its observers
+    /// live as long as the window: nothing of the view acts while another screen shows.
+    shown: bool,
     /// Focus the main button (`Next` / `Finish`) on the next render when not blocked.
     need_focus_next: bool,
     /// Whether the main button was disabled on the previous render.
@@ -154,8 +157,16 @@ impl Screen for FirstRunView {
             AppModel::observe(&model, PartKind::Status, cx, |this: &mut Self, cx| {
                 this.on_status_changed(cx);
             }),
-            AppModel::observe(&model, PartKind::Config, cx, |_, cx| cx.notify()),
-            AppModel::observe(&model, PartKind::Pc, cx, |_, cx| cx.notify()),
+            AppModel::observe(&model, PartKind::Config, cx, |this: &mut Self, cx| {
+                if this.shown && this.step == 3 {
+                    cx.notify();
+                }
+            }),
+            AppModel::observe(&model, PartKind::Pc, cx, |this: &mut Self, cx| {
+                if this.shown && this.step == 1 {
+                    cx.notify();
+                }
+            }),
         ];
         let mut view = Self {
             model,
@@ -167,6 +178,7 @@ impl Screen for FirstRunView {
             limit: DISCORD_FREE_LIMIT_BYTES,
             key: KeyState::Waiting,
             finishing: false,
+            shown: false,
             need_focus_next: true,
             was_blocked: true,
             hold_key_test: false,
@@ -187,7 +199,11 @@ impl Screen for FirstRunView {
                 self.key_task = None;
             }
             self.step = next_step;
-            self.finishing = false;
+            self.shown = true;
+            // A leave during a check dropped its task: run the check again.
+            if self.checking && self.check_task.is_none() {
+                self.check(cx);
+            }
             self.need_focus_next = true;
             self.set_status_data(cx);
             if self.step == 3 {
@@ -198,10 +214,11 @@ impl Screen for FirstRunView {
     }
 
     fn left(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
+        // The finish task stays: the model must read the config that `complete_first_run`
+        // wrote, or the next write of a setting puts the old limit back.
+        self.shown = false;
         self.check_task = None;
         self.key_task = None;
-        self.finish_task = None;
-        self.finishing = false;
     }
 
     fn bind_keys(cx: &mut App) {
@@ -279,16 +296,12 @@ impl FirstRunView {
     fn check(&mut self, cx: &mut Context<Self>) {
         self.checking = true;
         cx.notify();
-        // CCR 1: `AppModel::refresh_status` returns `()` and `Part::set` skips equal values,
-        // so `FirstRunView` calls `get_status` and pushes the reply through `handle_event` to
-        // know reliably when the check finishes.
-        let task = self.model.read(cx).call(cx, |app| app.get_status());
+        let task = self
+            .model
+            .update(cx, |model, cx| model.refresh_status_task(cx));
         self.check_task = Some(cx.spawn(async move |this, cx| {
-            let status = task.await.unwrap_or(None);
+            task.await;
             this.update(cx, |view, cx| {
-                view.model.update(cx, |model, cx| {
-                    model.handle_event(AppEvent::Ui(UiEvent::Status { status }), cx);
-                });
                 view.checking = false;
                 view.check_task = None;
                 cx.notify();
@@ -355,14 +368,23 @@ impl FirstRunView {
 
     /// React to a change of `PartKind::Status`.
     fn on_status_changed(&mut self, cx: &mut Context<Self>) {
-        if self.step == 3 {
-            self.maybe_start_key_test(cx);
+        // After the leave, a key test would take the next press of the save key from the user:
+        // the recorder would save no clip for it.
+        if !self.shown {
+            return;
         }
-        cx.notify();
+        match self.step {
+            1 => cx.notify(),
+            3 => self.maybe_start_key_test(cx),
+            _ => {}
+        }
     }
 
     /// Navigate to step `to` (1, 2 or 3).
     fn go(&mut self, to: u8, window: &mut Window, cx: &mut Context<Self>) {
+        if self.finishing {
+            return;
+        }
         let to = to.clamp(1, 3);
         self.app.update(cx, |app, cx| {
             app.navigate(Route::Setup { step: to }, window, cx)
@@ -393,9 +415,11 @@ impl FirstRunView {
                 match result {
                     Ok(_) => {
                         view.model.update(cx, |model, cx| model.reload_config(cx));
-                        let route = next_route.clone();
-                        view.app
-                            .update(cx, |app, cx| app.navigate(route, window, cx));
+                        if view.shown {
+                            let route = next_route.clone();
+                            view.app
+                                .update(cx, |app, cx| app.navigate(route, window, cx));
+                        }
                     }
                     Err(error) => {
                         view.model.update(cx, |model, cx| model.fail(&error, cx));
@@ -780,15 +804,16 @@ impl FirstRunView {
                         }
                     });
                 })
-                // Match CSS `outline: 1px solid var(--text)` on the selected choice.
+                // CSS `outline: 1px solid var(--text)` on the selected choice: 1 px outside the
+                // border of the card. The insets count from the inner edge of that border.
                 .when(selected, |el| {
                     el.child(
                         div()
                             .absolute()
-                            .top(px(-size::LINE))
-                            .left(px(-size::LINE))
-                            .right(px(-size::LINE))
-                            .bottom(px(-size::LINE))
+                            .top(px(-2.0 * size::LINE))
+                            .left(px(-2.0 * size::LINE))
+                            .right(px(-2.0 * size::LINE))
+                            .bottom(px(-2.0 * size::LINE))
                             .border(px(size::LINE))
                             .border_color(c.text),
                     )
@@ -834,6 +859,7 @@ impl FirstRunView {
         let body = div()
             .flex()
             .flex_col()
+            .w_full()
             .items_center()
             .gap(px(size::SPACE_4))
             .child(keycap);
@@ -903,7 +929,8 @@ impl FirstRunView {
                             this_retry.update(cx, |view, cx| view.test_key(cx));
                         },
                     ));
-                body.child(bar).into_any_element()
+                // `.firstrun-body > .infobar { align-self: stretch }` (`ui/src/styles/app.css`).
+                body.child(div().w_full().child(bar)).into_any_element()
             }
             KeyState::Waiting => {
                 let press_label: SharedString = format!("Press {key_name}").into();
